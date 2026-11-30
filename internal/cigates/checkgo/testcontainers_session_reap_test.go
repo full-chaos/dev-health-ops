@@ -1,6 +1,7 @@
 package checkgo_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,6 +80,29 @@ func TestReapTestcontainersSessionRemovesOnlyThatSessionByID(t *testing.T) {
 // `go` that records its start and a stand-in reaper that records the session id it is given.
 func helperHarness(t *testing.T, sid string, signal, noSetsid, slowPS bool) (exit int, marker, goStarted, childAlive, sentinelAlive bool, reaped string) {
 	t.Helper()
+	exit, marker, goStarted, childAlive, sentinelAlive, reaped, _ = helperHarnessWith(t, sid, signal, noSetsid, slowPS, helperExtra{})
+	return
+}
+
+// helperExtra tunes helperHarnessWith: fakeGo replaces the stand-in go; setM / setE put the script in monitor mode / errexit;
+// failFirstPS makes the first ps call fail; hidePgrep makes pgrep fail as a missing binary does; probeReap makes the stand-in
+// reaper log the session id plus whether the stand-in go still ran at that moment; bound kills the whole script after that long.
+type helperExtra struct {
+	fakeGo                  string
+	setM, setE, failFirstPS bool
+	hidePgrep, probeReap    bool
+	bound                   time.Duration
+}
+
+type helperOut struct {
+	elapsed time.Duration
+	goAlive bool
+	done    bool
+	reapLog string
+}
+
+func helperHarnessWith(t *testing.T, sid string, signal, noSetsid, slowPS bool, x helperExtra) (exit int, marker, goStarted, childAlive, sentinelAlive bool, reaped string, out helperOut) {
+	t.Helper()
 	text, err := os.ReadFile(scriptPath(t, "ci/check_go.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -99,11 +123,20 @@ func helperHarness(t *testing.T, sid string, signal, noSetsid, slowPS bool) (exi
 	reapLog := filepath.Join(dir, "reaped")
 	markerPath := filepath.Join(dir, "marker")
 	childPID := filepath.Join(dir, "child-pid")
+	goPID := filepath.Join(dir, "go-pid")
+	donePath := filepath.Join(dir, "go-done")
 	fakeGo := "#!/bin/sh\ntouch " + started + "\nsleep 30 &\necho $! > " + childPID + "\nwait\n"
+	if x.fakeGo != "" {
+		r := strings.NewReplacer("@STARTED@", started, "@CHILD@", childPID, "@GOPID@", goPID, "@DONE@", donePath)
+		fakeGo = r.Replace(x.fakeGo)
+	}
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fakeGo), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	fakeReap := "#!/bin/sh\necho \"$1\" >> " + reapLog + "\n"
+	if x.probeReap {
+		fakeReap = "#!/bin/sh\ns=dead; kill -0 \"$(cat " + goPID + " 2>/dev/null)\" 2>/dev/null && s=alive\necho \"$1 $s\" >> " + reapLog + "\n"
+	}
 	if err := os.WriteFile(filepath.Join(dir, "reap-testcontainers-session.sh"), []byte(fakeReap), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -120,12 +153,35 @@ func helperHarness(t *testing.T, sid string, signal, noSetsid, slowPS bool) (exi
 			t.Fatal(err)
 		}
 	}
+	if x.failFirstPS {
+		realPS, err := exec.LookPath("ps")
+		if err != nil {
+			t.Fatal(err)
+		}
+		flag := filepath.Join(dir, "ps-failed")
+		shim := "#!/bin/sh\nif [ ! -e " + flag + " ]; then : > " + flag + "; exit 1; fi\nexec " + realPS + " \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "ps"), []byte(shim), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if x.hidePgrep {
+		if err := os.WriteFile(filepath.Join(bin, "pgrep"), []byte("#!/bin/sh\nexit 127\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	sentinel := filepath.Join(dir, "sentinel-pid")
 	pre := "sleep 30 &\necho $! > " + sentinel + "\n"
 	if noSetsid {
 		pre += "command() { if [ \"${1:-}\" = -v ] && [ \"${2:-}\" = setsid ]; then return 1; fi; builtin command \"$@\"; }\n"
 	}
-	script := "set -uo pipefail\n" + pre +
+	shellOpts := "set -uo pipefail\n"
+	if x.setE {
+		shellOpts = "set -euo pipefail\n"
+	}
+	if x.setM {
+		shellOpts += "set -m\n"
+	}
+	script := shellOpts + pre +
 		"SCRIPT_DIR=" + dir + "\nROOT=" + dir + "\nGO_ENV_OFF=(env)\nINTEGRATION_TEST_ENV=()\n" +
 		"die() { echo \"$*\" >&2; exit 2; }\n" + jobBudgetSnippet(t) + "\n" + s[start:end] +
 		"run_integration_go_test . ./x &\nHP=$!\n" +
@@ -135,19 +191,29 @@ func helperHarness(t *testing.T, sid string, signal, noSetsid, slowPS bool) (exi
 		"wait $HP\n"
 	// The helper must run in the foreground shell to own its trap: call it directly when no signal is sent.
 	if !signal {
-		script = "set -uo pipefail\n" + pre + "SCRIPT_DIR=" + dir + "\nROOT=" + dir + "\nGO_ENV_OFF=(env)\nINTEGRATION_TEST_ENV=()\n" +
+		script = shellOpts + pre + "SCRIPT_DIR=" + dir + "\nROOT=" + dir + "\nGO_ENV_OFF=(env)\nINTEGRATION_TEST_ENV=()\n" +
 			"die() { echo \"$*\" >&2; exit 2; }\n" + jobBudgetSnippet(t) + "\n" + s[start:end] + "run_integration_go_test . ./x\n"
 	}
-	cmd := exec.Command("bash", "-c", script)
+	ctx := context.Background()
+	if x.bound > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, x.bound)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, "bash", "-c", script)
 	cmd.Env = inheritedEnv(deadlineEnvNames, "PATH="+bin+":"+os.Getenv("PATH"),
 		"TESTCONTAINERS_SESSION_ID="+sid, "PROOF_MARKER="+markerPath)
+	began := time.Now()
 	err = cmd.Run()
+	out.elapsed = time.Since(began)
 	exit = 0
 	if ee, ok := err.(*exec.ExitError); ok {
 		exit = ee.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
 	}
+	_, doneErr := os.Stat(donePath)
+	out.done = doneErr == nil
 	_, e1 := os.Stat(markerPath)
 	_, e2 := os.Stat(started)
 	raw, _ := os.ReadFile(reapLog)
@@ -165,6 +231,19 @@ func helperHarness(t *testing.T, sid string, signal, noSetsid, slowPS bool) (exi
 			}
 		}
 	}
+	if gp, err := os.ReadFile(goPID); err == nil {
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(gp))); err == nil {
+			for i := 0; i < 250; i++ {
+				if out.goAlive = syscall.Kill(pid, 0) == nil; !out.goAlive {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if out.goAlive {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	}
 	if sp, err := os.ReadFile(sentinel); err == nil {
 		if pid, err := strconv.Atoi(strings.TrimSpace(string(sp))); err == nil {
 			sentinelAlive = syscall.Kill(pid, 0) == nil
@@ -173,7 +252,8 @@ func helperHarness(t *testing.T, sid string, signal, noSetsid, slowPS bool) (exi
 			}
 		}
 	}
-	return exit, e1 == nil, e2 == nil, childAlive, sentinelAlive, strings.TrimSpace(string(raw))
+	out.reapLog = strings.TrimSpace(string(raw))
+	return exit, e1 == nil, e2 == nil, childAlive, sentinelAlive, strings.TrimSpace(string(raw)), out
 }
 
 func TestIntegrationHelperRefusesAnUnsafeSessionIDBeforeGoTestStarts(t *testing.T) {
@@ -209,6 +289,52 @@ func TestIntegrationHelperWithoutSetsidStopsOnlyTheRecordedPID(t *testing.T) {
 	exit, _, goStarted, _, sentinelAlive, reaped := helperHarness(t, "sess-abcdef12", true, true, false)
 	if exit != 143 || !goStarted || !sentinelAlive || reaped != "sess-abcdef12" {
 		t.Errorf("exit=%d goStarted=%v sentinelAlive=%v reaped=%q; want 143, go started, a bystander in the helper's group alive (no group kill), reaped", exit, goStarted, sentinelAlive, reaped)
+	}
+}
+
+// CHAOS-11467: a go test that ignores TERM is stopped by KILL inside a bound; the reap is the first step after the TERM.
+const ignoreTermGo = "#!/bin/sh\ntrap '' TERM\necho $$ > @GOPID@\ntouch @STARTED@\nsleep 30 &\necho $! > @CHILD@\nwait\n"
+
+func checkIgnoreTermStop(t *testing.T, noSetsid bool, x helperExtra) {
+	t.Helper()
+	x.fakeGo, x.probeReap, x.bound = ignoreTermGo, true, 25*time.Second
+	exit, _, goStarted, childAlive, sentinelAlive, reaped, out := helperHarnessWith(t, "sess-abcdef12", true, noSetsid, false, x)
+	if exit != 143 || !goStarted || out.goAlive || !sentinelAlive || out.elapsed > 12*time.Second {
+		t.Errorf("exit=%d goStarted=%v goAlive=%v sentinelAlive=%v elapsed=%s; want 143, go started, the go test killed, a bystander in the helper's group alive, back in 12 s or less", exit, goStarted, out.goAlive, sentinelAlive, out.elapsed)
+	}
+	if !noSetsid && childAlive {
+		t.Errorf("the go test's child still runs after the group KILL")
+	}
+	if first := strings.SplitN(reaped, "\n", 2)[0]; first != "sess-abcdef12 alive" {
+		t.Errorf("first reap line %q; want %q (the reap comes right after the TERM, before the KILL); log %q", first, "sess-abcdef12 alive", reaped)
+	}
+}
+
+func TestIntegrationHelperTrapKillsAPIDThatIgnoresTERMInsideTheBound(t *testing.T) {
+	checkIgnoreTermStop(t, true, helperExtra{})
+}
+
+func TestIntegrationHelperTrapKillsAGroupThatIgnoresTERMInsideTheBound(t *testing.T) {
+	checkIgnoreTermStop(t, false, helperExtra{})
+}
+
+func TestIntegrationHelperTrapKillsTheGroupWhenPgrepIsMissing(t *testing.T) {
+	checkIgnoreTermStop(t, false, helperExtra{hidePgrep: true})
+}
+
+const quickGo = "#!/bin/sh\ntouch @STARTED@\nsleep 1\ntouch @DONE@\n"
+
+func TestIntegrationHelperSurvivesAFailingPsUnderErrexit(t *testing.T) {
+	exit, _, goStarted, _, _, _, out := helperHarnessWith(t, "sess-abcdef12", false, false, false, helperExtra{fakeGo: quickGo, setE: true, failFirstPS: true, bound: 25 * time.Second})
+	if exit != 0 || !goStarted || !out.done {
+		t.Errorf("exit=%d goStarted=%v done=%v; want 0, go started and finished (a failed ps read must not end the helper)", exit, goStarted, out.done)
+	}
+}
+
+func TestIntegrationHelperWaitsForGoTestInMonitorMode(t *testing.T) {
+	exit, _, goStarted, _, _, _, out := helperHarnessWith(t, "sess-abcdef12", false, false, false, helperExtra{fakeGo: quickGo, setM: true, bound: 25 * time.Second})
+	if exit != 0 || !goStarted || !out.done {
+		t.Errorf("exit=%d goStarted=%v done=%v; want 0 and the go test finished when the helper returns (setsid forks under set -m: it needs -w)", exit, goStarted, out.done)
 	}
 }
 

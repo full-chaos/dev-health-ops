@@ -25,12 +25,6 @@ type allowedApply struct {
 	Reason string
 }
 
-// workerserviceApplyAllowlist: the two workerservice helpers move in PR B of CHAOS-11760; PR B deletes these rows.
-var workerserviceApplyAllowlist = []allowedApply{
-	{File: "internal/workerservice/daily_no_repository_partition_integration_test.go", Reason: "PR B: CHAOS-11760 PR B"},
-	{File: "internal/workerservice/multi_replica_integration_test.go", Reason: "PR B: CHAOS-11760 PR B"},
-}
-
 // applyCallSites returns file:line (slash form, relative to root) of every pgschema.Apply / ApplyURI call in a test
 // file directly inside dir, comment lines excluded.
 func applyCallSites(t *testing.T, root, dir string) []string {
@@ -107,7 +101,7 @@ func TestWorkerserviceBuildsItsSchemaThroughTheTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unallowed, problems := unallowedApplySites(applyCallSites(t, root, "internal/workerservice"), workerserviceApplyAllowlist)
+	unallowed, problems := unallowedApplySites(applyCallSites(t, root, "internal/workerservice"), nil)
 	for _, site := range unallowed {
 		t.Errorf("%s: pgschema.Apply in a package that runs on a shared server; call pgschema.Start instead", site)
 	}

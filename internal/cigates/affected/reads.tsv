@@ -195,6 +195,7 @@ internal/fixturescli	code	contracts
 internal/fixturescli	test	README.md
 internal/fixturescli	test	ci
 internal/fixturescli	test	deploy
+internal/goapicli/prove	test	deploy
 internal/goapicli/prove	test	docs
 internal/goapicli/restprove	test	docs
 internal/goapicli/routing	test	contracts

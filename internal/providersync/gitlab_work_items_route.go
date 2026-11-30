@@ -118,8 +118,8 @@ type GitLabWorkItemsRouteHandler struct {
 
 func gitLabWorkItemsFlag(value *bool) bool { return value == nil || *value }
 
-// gitLabFetchEpicsEnv is the worker environment flag Python's GitLab provider
-// reads to link issues to epics (providers/gitlab/provider.py:114).
+// gitLabFetchEpicsEnv is the worker environment flag that links issues to
+// epics; it is read with pythonEnvFlag's rule.
 const gitLabFetchEpicsEnv = "GITLAB_FETCH_EPICS"
 
 // gitLabFetchEpicsFromEnv reads GITLAB_FETCH_EPICS from the worker

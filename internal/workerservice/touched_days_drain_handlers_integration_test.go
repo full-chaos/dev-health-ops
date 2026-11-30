@@ -19,7 +19,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 )
 
 // The worker family that buildDailyWorker builds triggers the drain from its
@@ -33,10 +33,7 @@ func TestDailyHandlersOfTheWorkerTriggerTheTouchedDaysDrain(t *testing.T) {
 
 	clickhouse := startLegacyClickHouse(t, ctx)
 	t.Setenv("OPERATIONAL_ORDERING_CONTRACT", "")
-	postgres, err := containers.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	postgres := pgschema.Start(ctx, t)
 	t.Cleanup(func() { _ = postgres.Close(context.Background()) })
 	admin, err := pgxpool.New(ctx, postgres.URI)
 	if err != nil {

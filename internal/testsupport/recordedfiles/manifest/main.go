@@ -26,7 +26,7 @@ func main() {
 
 func run(args []string) int {
 	flags := flag.NewFlagSet("manifest", flag.ContinueOnError)
-	kind := flags.String("kind", "", "the kind of the files: "+strings.Join(recordedfiles.Kinds[:4], ", ")+" (none for a golden of the record verb)")
+	kind := flags.String("kind", "", "the kind of the files: "+strings.Join(recordedfiles.Kinds[:5], ", ")+" (none for a golden of the record verb)")
 	recordedAgain := flags.Bool("recorded-again", false, "allow a python-recorded row to change or to go: the file was recorded again, or replaced on purpose")
 	sync := flags.Bool("sync", false, "drop the rows of deleted files and write every manifest again")
 	check := flags.Bool("check", false, "print what the guard refuses; write nothing")

@@ -104,7 +104,7 @@ Manifest applies with:
 - `imagePullSecrets: ghcr-pull`
 - Environment from `dev-health-query-api-envelope` Secret by `secretKeyRef` (never flags/argv).
 - Registry PostgreSQL DSN: **currently direct `:5432` form** (see section below).
-- `GO_API_QUERY_API_URL`: the Service DNS name (e.g., `http://dev-health-query-api:8000`).
+- `GO_API_QUERY_API_URL`: the Service DNS name (e.g., `http://dev-health-query-api:8090`).
 
 ## Step 5: Wire the API side
 
@@ -112,7 +112,7 @@ On the prod API pod, add environment variables:
 
 ```bash
 kubectl patch deployment dev-health-ops -p '{"spec":{"template":{"spec":{"containers":[{"name":"api","env":[
-  {"name":"GO_API_QUERY_API_URL","value":"http://dev-health-query-api:8000"},
+  {"name":"GO_API_QUERY_API_URL","value":"http://dev-health-query-api:8090"},
   {"name":"PLANE_HEADER_ENABLED","value":"true"}
 ]}}]}}'
 ```
@@ -173,8 +173,8 @@ Real proof run after the metrics drain completes. Tools image carries the `dho` 
 # the proof service principal is minted in process (internal/mintcli/edgetoken).
 dho goapi prove \
   -proof-access-token-file=/run/proof/access-token \
-  -registry-url=http://dev-health-query-api:8000/registry \
-  -buildinfo-url=http://dev-health-query-api:8000/buildinfo \
+  -registry-url=http://dev-health-query-api:8090/registry \
+  -buildinfo-url=http://dev-health-query-api:8090/buildinfo \
   -edge-url=http://dev-health-ops.default.svc.cluster.local:8000/graphql \
   -documents=/app/go-api/documents.json \
   -artifact-dir=/tmp/proof/artifacts \
@@ -189,7 +189,7 @@ The REST routes are proven the same way from the same Pod:
 
 ```bash
 dho goapi rest-prove \
-  -query-api-url=http://dev-health-query-api:8000 \
+  -query-api-url=http://dev-health-query-api:8090 \
   -python-api-url=http://dev-health-ops.default.svc.cluster.local:8000 \
   -candidate-access-token-file=/run/proof/access-token \
   -baseline-bearer-exec='["mint-edge-token","-org","c6a38355-dad6-42e4-8cc9-4c712450827d"]' \
@@ -254,8 +254,8 @@ Only an MCP class operation (`mcp:<root>`) is enabled, with no proof run in fron
 
 ```bash
 GO_API_ROUTING_ACCESS_TOKEN_FILE=<path of a 0600 platform-admin token file> dho goapi routing enable \
-  -registry-url  http://dev-health-query-api:8000/registry \
-  -buildinfo-url http://dev-health-query-api:8000/buildinfo \
+  -registry-url  http://dev-health-query-api:8090/registry \
+  -buildinfo-url http://dev-health-query-api:8090/buildinfo \
   -operations mcp:<root1>,mcp:<root2> \
   -mode canary \
   -recorded-by <operator> \

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -77,38 +76,47 @@ const (
 	commonWarning = "secret_is_a_common_word_redacted_only_in_credential_shapes"
 )
 
-func TestWarnShortNamesKnownNonSecretField(t *testing.T) {
+func TestKnownNonSecretFieldIsNotRegistered(t *testing.T) {
+	for _, value := range []string{"pk7409", "production", "synthetic-project-identifier-001"} {
+		for _, plain := range []string{
+			`{"project_key":"` + value + `"}`,
+			`{"ld":{"project_key":"` + value + `"}}`,
+		} {
+			warnings := captureWarnings(t)
+			RegisterCredentialJSON([]byte(plain))
+			if got := warnings(); len(got) != 0 {
+				t.Errorf("%s: want no warning, got %+v", plain, got)
+			}
+			for _, text := range []string{"seen " + value, "password=" + value} {
+				if got := RedactRegistered(text); got != text {
+					t.Errorf("%s: %q was registered: %q", plain, value, got)
+				}
+			}
+		}
+	}
 	warnings := captureWarnings(t)
 	RegisterCredentialJSON([]byte(`{"api_key":"aaaaaaaaaaaaaaaaaaaa","project_key":"pk7409"}`))
-	got := warnings()
-	if len(got) != 1 || got[0].msg != shortWarning {
-		t.Fatalf("want one short warning, got %+v", got)
+	if got := warnings(); len(got) != 0 {
+		t.Errorf("want no warning, got %+v", got)
 	}
-	w := got[0]
-	want := []any{
-		"setting", "integration credential", "field", "project_key", "minimum_length", MinRegisteredLength,
-		"detail", "the value is shorter than the minimum: redacted only in credential shapes (a password key with its value, or a user and password in front of the @ of a URL), not as a bare word",
-	}
-	if !reflect.DeepEqual(w.args, want) {
-		t.Errorf("attributes = %v, want %v", w.args, want)
-	}
-	if argsContain(w, "pk7409") {
-		t.Errorf("the value reached the warning: %v", w.args)
+	if got := RedactRegistered("aaaaaaaaaaaaaaaaaaaa"); got != RedactedMarker {
+		t.Errorf("the api_key beside it lost its redaction: %q", got)
 	}
 }
 
-func TestWarnCommonWordNamesKnownNonSecretField(t *testing.T) {
-	warnings := captureWarnings(t)
-	RegisterCredentialJSON([]byte(`{"project_key":"production"}`))
-	got := warnings()
-	if len(got) != 1 || got[0].msg != commonWarning {
-		t.Fatalf("want one common-word warning, got %+v", got)
-	}
-	if keys := attrKeys(got[0]); keys != "setting,field" {
-		t.Errorf("attribute keys = %s, want setting,field", keys)
-	}
-	if got[0].attrs["field"] != "project_key" {
-		t.Errorf("want field project_key named, got %v", got[0].args)
+func TestLookAlikesOfAKnownNonSecretFieldStillRegisterTheirValue(t *testing.T) {
+	const value = "synthetic-lookalike-value-0123456789"
+	for _, sent := range []string{
+		"project_key_secret", "my_project_key", "project_keys", "project_key_token", "a_project_key_b",
+		"Project_Key", "PROJECT_KEY", "projectKey", "project-key", "projectkey",
+		" project_key", "project_key ", "project_key\n", "project_key\x00",
+		"project_Key", "prоject_key", "project​_key", "ｐroject_key",
+	} {
+		captureWarnings(t)
+		RegisterCredentialJSON(credentialWithKey(t, sent, value))
+		if got := RedactRegistered("seen " + value); got != "seen "+RedactedMarker {
+			t.Errorf("%q: value not registered, got %q", sent, got)
+		}
 	}
 }
 
@@ -161,8 +169,8 @@ func TestWarnShortHidesLookAlikesOfAKnownNonSecretField(t *testing.T) {
 	}
 	warnings := captureWarnings(t)
 	RegisterCredentialJSON(escaped)
-	if got := warnings(); len(got) != 1 || got[0].attrs["field"] != "project_key" {
-		t.Errorf("a JSON-escaped spelling of the exact key: got %+v", got)
+	if got := warnings(); len(got) != 0 {
+		t.Errorf("a JSON-escaped spelling of the exact key is the same key and is skipped: got %+v", got)
 	}
 }
 
@@ -181,8 +189,8 @@ func TestWarnShortStillNamesDeclaredFieldsAsBefore(t *testing.T) {
 	for _, w := range warnings() {
 		fields[w.attrs["field"]]++
 	}
-	if len(fields) != 2 || fields["client_secret"] != 1 || fields["project_key"] != 1 {
-		t.Errorf("want one warning each for client_secret and project_key, got %v", fields)
+	if len(fields) != 1 || fields["client_secret"] != 1 {
+		t.Errorf("want one warning for client_secret and none for project_key, got %v", fields)
 	}
 }
 
@@ -190,9 +198,9 @@ func TestWarnNeverCarriesTheValue(t *testing.T) {
 	for _, tc := range []struct {
 		plain, value, msg, keys string
 	}{
-		{`{"project_key":"pk7409"}`, "pk7409", shortWarning, "setting,field,minimum_length,detail"},
-		{`{"project_key":"production"}`, "production", commonWarning, "setting,field"},
-		{`{"ld":{"project_key":"pk7409"},"project_key":"pk7409"}`, "pk7409", shortWarning, "setting,field,minimum_length,detail"},
+		{`{"my_project_key":"pk7409"}`, "pk7409", shortWarning, "setting,field,field_length,minimum_length,detail"},
+		{`{"my_project_key":"production"}`, "production", commonWarning, "setting,field,field_length"},
+		{`{"ld":{"my_project_key":"pk7409"},"my_project_key":"pk7409"}`, "pk7409", shortWarning, "setting,field,field_length,minimum_length,detail"},
 	} {
 		warnings := captureWarnings(t)
 		RegisterCredentialJSON([]byte(tc.plain))
@@ -207,8 +215,8 @@ func TestWarnNeverCarriesTheValue(t *testing.T) {
 		if argsContain(got[0], tc.value) {
 			t.Errorf("%s: the value reached the warning: %v", tc.plain, got[0].args)
 		}
-		if got[0].attrs["field"] != "project_key" {
-			t.Errorf("%s: want field project_key, got %v", tc.plain, got[0].args)
+		if got[0].attrs["field"] != "undeclared_name" {
+			t.Errorf("%s: want field undeclared_name, got %v", tc.plain, got[0].args)
 		}
 	}
 }

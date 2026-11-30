@@ -60,7 +60,28 @@ type ReconcilerLoopConfig struct {
 	IsTransientDial func(error) bool
 	MaskUnreachable func(error) error
 	StartupJitter   func(time.Duration) time.Duration
+
+	// RiverJobArgsIndexCheck, when set, runs once in Start after the first step
+	// succeeds. The strand surveys reach the outbox through River's GIN index on
+	// river_job.args; a missing or invalid index turns them into scans. The
+	// check never fails Start: a missing index is a WARN line and a gauge at 0,
+	// a failed check is a WARN line and no series (unknown is not zero).
+	RiverJobArgsIndexCheck func(context.Context) (RiverJobArgsIndexPosture, error)
 }
+
+// RiverJobArgsIndexPosture is the answer of RiverJobArgsIndexCheck.
+type RiverJobArgsIndexPosture struct {
+	Present bool
+	Valid   bool
+}
+
+// The river_job_args_index posture log lines.
+const (
+	RiverJobArgsIndexUnhealthyLogMessage        = "river job args index missing or invalid: strand surveys will scan"
+	RiverJobArgsIndexCheckUnavailableLogMessage = "river job args index check unavailable"
+
+	riverJobArgsIndexCheckTimeout = 10 * time.Second
+)
 
 // StartupRetrySeams carries the clock, wait, jitter and log hook that a
 // StartupRetryFunc must use.
@@ -201,6 +222,11 @@ type ReconcilerLoop struct {
 	lastOK              time.Time
 	up                  bool
 
+	// riverArgsIndexChecked is set once the start-time check answered; the
+	// gauge is not exported before that.
+	riverArgsIndexChecked bool
+	riverArgsIndexOK      bool
+
 	// consecutiveFailures and stepFailures are the CHAOS-4429 telemetry pair:
 	// consecutiveFailures drives the readiness threshold above (reset to zero
 	// the instant a step succeeds), stepFailures is the lifetime counter an
@@ -282,6 +308,8 @@ func (loop *ReconcilerLoop) Start(ctx context.Context) error {
 		return fmt.Errorf("initial outbox reconciliation: %w", err)
 	}
 
+	loop.checkRiverJobArgsIndex(ctx)
+
 	loopCtx, cancel := context.WithCancel(ctx)
 	ticker := loop.clock.NewTicker(loop.config.PollInterval)
 	done := make(chan struct{})
@@ -300,6 +328,32 @@ func (loop *ReconcilerLoop) Start(ctx context.Context) error {
 	loop.mu.Unlock()
 	go loop.run(loopCtx, ticker, done)
 	return nil
+}
+
+func (loop *ReconcilerLoop) checkRiverJobArgsIndex(ctx context.Context) {
+	if loop.config.RiverJobArgsIndexCheck == nil {
+		return
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, riverJobArgsIndexCheckTimeout)
+	defer cancel()
+	posture, err := loop.config.RiverJobArgsIndexCheck(checkCtx)
+	if err != nil {
+		loop.logger().WarnContext(ctx, RiverJobArgsIndexCheckUnavailableLogMessage)
+		return
+	}
+	healthy := posture.Present && posture.Valid
+	loop.mu.Lock()
+	loop.riverArgsIndexChecked = true
+	loop.riverArgsIndexOK = healthy
+	loop.mu.Unlock()
+	if !healthy {
+		loop.logger().WarnContext(
+			ctx, RiverJobArgsIndexUnhealthyLogMessage,
+			"index", "river_job_args_index",
+			"present", posture.Present,
+			"valid", posture.Valid,
+		)
+	}
 }
 
 // startupStep runs the first step, retrying a transient dial failure inside
@@ -732,6 +786,8 @@ func (loop *ReconcilerLoop) WritePrometheus(output io.Writer) error {
 	staleFinalizeErrors := loop.staleFinalizeErrors
 	staleFinalizeDeferred := loop.staleFinalizeDeferred
 	staleFinalizeLevels := loop.staleFinalizeLevels
+	riverArgsIndexChecked := loop.riverArgsIndexChecked
+	riverArgsIndexOK := loop.riverArgsIndexOK
 	claimed := loop.claimed
 	delivered := loop.delivered
 	retried := loop.retried
@@ -796,6 +852,13 @@ func (loop *ReconcilerLoop) WritePrometheus(output io.Writer) error {
 		truncated = 1
 	}
 	fmt.Fprintf(&text, "# HELP worker_outbox_reconciler_stale_finalize_standing_truncated Whether the last stale-finalize level read hit its cap, so the standing counts are a floor.\n# TYPE worker_outbox_reconciler_stale_finalize_standing_truncated gauge\nworker_outbox_reconciler_stale_finalize_standing_truncated %d\n", truncated)
+	if riverArgsIndexChecked {
+		indexOK := 0
+		if riverArgsIndexOK {
+			indexOK = 1
+		}
+		fmt.Fprintf(&text, "# HELP worker_outbox_reconciler_river_job_args_index_ok 1 when River's river_job_args_index existed and was valid at reconciler start, 0 when it was missing or invalid; absent when the check could not run.\n# TYPE worker_outbox_reconciler_river_job_args_index_ok gauge\nworker_outbox_reconciler_river_job_args_index_ok %d\n", indexOK)
+	}
 	writeReconcilerCounter(&text, "worker_outbox_reconciler_claimed_total", "Outbox rows claimed by the reconciler.", claimed)
 	writeReconcilerCounter(&text, "worker_outbox_reconciler_delivered_total", "Outbox rows delivered to River by the reconciler.", delivered)
 	writeReconcilerCounter(&text, "worker_outbox_reconciler_retried_total", "Outbox rows scheduled for relay retry by the reconciler.", retried)

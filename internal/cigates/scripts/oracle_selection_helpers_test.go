@@ -20,7 +20,7 @@ import (
 // venue tests by name.
 
 var oracleCIFiles = []string{
-	"ci/check_go.sh", "ci/check_venue_oracle_registry.sh", "ci/venue_oracle_discovery.awk", "ci/venue_oracle_names.awk",
+	"ci/check_go.sh", "ci/reap-testcontainers-session.sh", "ci/check_venue_oracle_registry.sh", "ci/venue_oracle_discovery.awk", "ci/venue_oracle_names.awk",
 	"ci/venue_oracle_proof.awk", "ci/venue_oracle_shard.awk", "ci/lib/venue_oracle_registry.sh",
 }
 

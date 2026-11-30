@@ -184,34 +184,47 @@ fi
 # starts, with the reaper on or off. After the call (pass, fail, INT, TERM) the
 # containers of that session are removed by id (ci/reap-testcontainers-session.sh:
 # label filter only, never a prune). A caller-set TESTCONTAINERS_SESSION_ID wins.
-# The go test runs in its own session (setsid), so its pid is its process-group id and the trap
-# stops the whole group (TERM, then KILL after 10 s) before the reap, but only when the pgid is that pid and not
-# this shell's own group; otherwise it stops the recorded pid only. A SIGKILL of this script skips the trap; the
-# reaper (when on) or a host sweep by session id covers that case.
+# The go test runs in its own session (setsid -w: under monitor mode setsid forks, and -w keeps the wait on the go test), so its
+# pid is its session and process-group id and the trap stops the whole group (TERM, the reap, then KILL after 5 s if the go test is still there)
+# but only when the session id is that pid and the pgid is not this shell's own group; otherwise it stops the recorded pid only
+# (TERM, the reap, KILL of that pid after 5 s). pgrep that is missing or fails counts as "members remain". A SIGKILL of
+# this script skips the trap; the reaper (when on) or a host sweep by session id covers that case.
 TC_TRAP_PID="" TC_TRAP_SID="" TC_TRAP_PGID=""
 tc_trap() {
-  local i
-  # A TERM before the setup loop recorded the group: resolve it now (the same private-group guard applies below).
+  local i pg_rc=0 sid_of="" killer=""
+  # A TERM before the setup loop recorded the group: resolve it now (the same private-session guard applies below).
   if [ -z "${TC_TRAP_PGID}" ]; then
-    TC_TRAP_PGID="$(ps -o pgid= -p "${TC_TRAP_PID}" 2>/dev/null | tr -d ' ' || true)"
+    sid_of="$(ps -o sid= -p "${TC_TRAP_PID}" 2>/dev/null | tr -d ' ' || true)"
+    if [ -n "${sid_of}" ] && [ "${sid_of}" = "${TC_TRAP_PID}" ]; then TC_TRAP_PGID="${sid_of}"; fi
   fi
   # Group kill only for a private group: pgid == the recorded go test pid and != this shell's own group.
   if [ -n "${TC_TRAP_PGID}" ] && [ "${TC_TRAP_PGID}" = "${TC_TRAP_PID}" ] \
-    && [ "${TC_TRAP_PGID}" != "$(ps -o pgid= -p "$$" | tr -d ' ')" ]; then
+    && [ "${TC_TRAP_PGID}" != "$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ' || true)" ]; then
     kill -TERM -- "-${TC_TRAP_PGID}" 2>/dev/null || true
-    for i in $(seq 1 100); do
-      pgrep -g "${TC_TRAP_PGID}" >/dev/null 2>&1 || break
+    bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
+    ( sleep 5; kill -KILL -- "-${TC_TRAP_PGID}" ) >/dev/null 2>&1 &
+    killer=$!
+    wait "${TC_TRAP_PID}" 2>/dev/null || true
+    kill "${killer}" 2>/dev/null || true
+    for i in $(seq 1 30); do
+      pg_rc=0
+      pgrep -g "${TC_TRAP_PGID}" >/dev/null 2>&1 || pg_rc=$?
+      [ "${pg_rc}" -ne 1 ] || break
       sleep 0.1
     done
-    if pgrep -g "${TC_TRAP_PGID}" >/dev/null 2>&1; then
+    if [ "${pg_rc}" -ne 1 ]; then
       kill -KILL -- "-${TC_TRAP_PGID}" 2>/dev/null || true
+      bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
     fi
   else
     echo "check_go.sh: no private process group for the go test; stopping pid ${TC_TRAP_PID} only" >&2
     kill -TERM "${TC_TRAP_PID}" 2>/dev/null || true
+    bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
+    ( sleep 5; kill -KILL "${TC_TRAP_PID}" ) >/dev/null 2>&1 &
+    killer=$!
+    wait "${TC_TRAP_PID}" 2>/dev/null || true
+    kill "${killer}" 2>/dev/null || true
   fi
-  wait "${TC_TRAP_PID}" 2>/dev/null || true
-  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
   exit 143
 }
 
@@ -266,7 +279,7 @@ run_integration_go_test() {
   [[ "${sid}" =~ ^[A-Za-z0-9._-]{8,64}$ ]] \
     || die "TESTCONTAINERS_SESSION_ID must match ^[A-Za-z0-9._-]{8,64}\$"
   if command -v setsid >/dev/null 2>&1; then
-    private_group=(setsid)
+    private_group=(setsid -w)
   fi
   # With a json file, go test writes -json to that file (never a pipe: a child that keeps stdout open cannot stall a
   # reader, the CHAOS-11794 class) and a renderer (a read loop of the file until go test exits, through
@@ -319,10 +332,10 @@ run_integration_go_test() {
   TC_TRAP_PGID=""
   trap tc_trap INT TERM
   if [ "${#private_group[@]}" -gt 0 ]; then
-    own_pgid="$(ps -o pgid= -p "$$" | tr -d ' ')"
+    own_pgid="$(ps -o pgid= -p "$" 2>/dev/null | tr -d ' ' || true)"
     for i in $(seq 1 50); do
       kill -0 "${pid}" 2>/dev/null || { TC_TRAP_PGID=""; break; }
-      TC_TRAP_PGID="$(ps -o pgid= -p "${pid}" 2>/dev/null | tr -d ' ' || true)"
+      TC_TRAP_PGID="$(ps -o sid= -p "${pid}" 2>/dev/null | tr -d ' ' || true)"
       [ "${TC_TRAP_PGID}" = "${pid}" ] && [ "${TC_TRAP_PGID}" != "${own_pgid}" ] && break
       TC_TRAP_PGID=""
       sleep 0.1
@@ -380,6 +393,48 @@ run_integration_go_test() {
     fi
   fi
   bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" || rc=$?
+  return "${rc}"
+}
+
+# tc_session_id (CHAOS-11460): the testcontainers session id of one call (a caller-set TESTCONTAINERS_SESSION_ID wins).
+tc_session_id() {
+  local sid="${TESTCONTAINERS_SESSION_ID:-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}"
+  [[ "${sid}" =~ ^[A-Za-z0-9._-]{8,64}$ ]] \
+    || die "TESTCONTAINERS_SESSION_ID must match ^[A-Za-z0-9._-]{8,64}\$"
+  printf '%s\n' "${sid}"
+}
+
+# run_tc_session CMD... (CHAOS-11460): the same session id, private group, trap and reap-by-id as run_integration_go_test, for the
+# single-package `go test -tags=integration` calls that keep their own output handling. It adds NO INTEGRATION_TEST_ENV: the Ryuk
+# setting of each caller stays as it was. CMD's status is the status of the call (a failed reap fails a passing call).
+run_tc_session() {
+  local sid pid rc=0 i own_pgid reap_rc
+  local -a private_group=()
+  sid="$(tc_session_id)" || return 2
+  if command -v setsid >/dev/null 2>&1; then
+    private_group=(setsid)
+  fi
+  TESTCONTAINERS_SESSION_ID="${sid}" ${private_group[@]+"${private_group[@]}"} "$@" &
+  pid=$!
+  TC_TRAP_PID="${pid}"
+  TC_TRAP_SID="${sid}"
+  TC_TRAP_PGID=""
+  trap tc_trap INT TERM
+  if [ "${#private_group[@]}" -gt 0 ]; then
+    own_pgid="$(ps -o pgid= -p "$$" | tr -d ' ')"
+    for i in $(seq 1 50); do
+      kill -0 "${pid}" 2>/dev/null || { TC_TRAP_PGID=""; break; }
+      TC_TRAP_PGID="$(ps -o pgid= -p "${pid}" 2>/dev/null | tr -d ' ' || true)"
+      [ "${TC_TRAP_PGID}" = "${pid}" ] && [ "${TC_TRAP_PGID}" != "${own_pgid}" ] && break
+      TC_TRAP_PGID=""
+      sleep 0.1
+    done
+  fi
+  wait "${pid}" || rc=$?
+  trap - INT TERM
+  reap_rc=0
+  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" >&2 || reap_rc=$?
+  [ "${rc}" -ne 0 ] || rc="${reap_rc}"
   return "${rc}"
 }
 
@@ -446,7 +501,7 @@ providersync_bound_watchdog() {
 run_providersync_bounded() {
   local test_regex="$1" json_file="$2"
   local bound="${DEV_HEALTH_GO_STEP_BOUND_SECS:-${PROVIDERSYNC_STEP_BOUND_SECS}}"
-  local pid pgid own_pgid i rc=0 wd marker pidfile tmo remaining
+  local pid pgid own_pgid i rc=0 wd marker pidfile tmo remaining sid reap_rc
   case "${bound}" in ''|*[!0-9]*) die "DEV_HEALTH_GO_STEP_BOUND_SECS must be a whole number of seconds" ;; esac
   if ! command -v setsid >/dev/null 2>&1; then
     echo "check_go.sh: the bounded providersync step needs setsid (util-linux) on PATH; it is missing, so the step does not start. Install a setsid on PATH (Linux: util-linux) or run this shard on Linux." >&2
@@ -455,6 +510,7 @@ run_providersync_bounded() {
   tmo="$(job_go_test_timeout 22)" || return 2
   remaining="$(job_budget_remaining)" || return 2
   if [ "${remaining}" != none ] && [ "${remaining}" -lt "${bound}" ]; then bound="${remaining}"; fi
+  sid="$(tc_session_id)" || return 2
   marker="$(mktemp)"
   pidfile="$(mktemp)"
   (
@@ -462,7 +518,7 @@ run_providersync_bounded() {
     # shellcheck disable=SC2016
     exec setsid bash -c 'echo $$ >"$3"; set -o pipefail; out=$1; filter=$2; shift 3; "$@" | tee "${out}" | jq --unbuffered -rj "${filter}"' _ \
       "${json_file}" 'select(.Action == "output") | .Output' "${pidfile}" \
-      "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -json -run "${test_regex}" ./internal/providersync
+      "${GO_ENV_OFF[@]}" GOWORK=off TESTCONTAINERS_SESSION_ID="${sid}" go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -json -run "${test_regex}" ./internal/providersync
   ) &
   pid=$!
   own_pgid="$(ps -o pgid= -p "$$" | tr -d ' ')"
@@ -478,12 +534,16 @@ run_providersync_bounded() {
       kill -KILL "${pid}" 2>/dev/null || true
       wait "${pid}" 2>/dev/null || true
       rm -f "${marker}" "${pidfile}"
+      bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" || true
       return 2
       ;;
   esac
   providersync_bound_watchdog "${pid}" "${pgid}" "${bound}" "${marker}" &
   wd=$!
+  TC_TRAP_PID="${pid}" TC_TRAP_SID="${sid}" TC_TRAP_PGID="${pgid}"
+  trap tc_trap INT TERM
   wait "${pid}" || rc=$?
+  trap - INT TERM
   wait "${wd}" 2>/dev/null || true
   if pgrep -g "${pgid}" >/dev/null 2>&1; then
     echo "check_go.sh: processes left in the go test process group ${pgid}; stopping them" >&2
@@ -497,6 +557,9 @@ run_providersync_bounded() {
   fi
   [ ! -s "${marker}" ] || rc=124
   rm -f "${marker}" "${pidfile}"
+  reap_rc=0
+  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" || reap_rc=$?
+  [ "${rc}" -ne 0 ] || rc="${reap_rc}"
   return "${rc}"
 }
 
@@ -2823,7 +2886,7 @@ check_venue_oracles() {
     go_test_status=0
     (
       cd "${ROOT}"
-      "${GO_ENV_OFF[@]}" \
+      run_tc_session "${GO_ENV_OFF[@]}" \
         GOWORK=off \
         DEV_HEALTH_VENUE_ORACLES=1 \
         DEV_HEALTH_LIVE_PYTHON_ORACLE_PROOF_DIR="${pkg_proof_dir}" \
@@ -4541,7 +4604,7 @@ check_daily_test_shard() {
   tmo="$(job_go_test_timeout 22)" || return 2
   (
     cd "${ROOT}"
-    run_shard_json "daily-${shard}" "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${DAILY_INTEGRATION_PACKAGE_KEY}"
+    run_shard_json "daily-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${DAILY_INTEGRATION_PACKAGE_KEY}"
   )
 }
 
@@ -4746,7 +4809,7 @@ check_workerservice_test_shard() {
   tmo="$(job_go_test_timeout 22)" || return 2
   (
     cd "${ROOT}"
-    run_shard_json "workerservice-${shard}" "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}"
+    run_shard_json "workerservice-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}"
   )
 }
 
@@ -4951,7 +5014,7 @@ check_queryapiserver_test_shard() {
   tmo="$(job_go_test_timeout 22)" || return 2
   (
     cd "${ROOT}"
-    run_shard_json "queryapiserver-${shard}" "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${QAPISERVER_INTEGRATION_PACKAGE_KEY}"
+    run_shard_json "queryapiserver-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${QAPISERVER_INTEGRATION_PACKAGE_KEY}"
   )
 }
 
@@ -5156,7 +5219,7 @@ check_remaining_test_shard() {
   tmo="$(job_go_test_timeout 22)" || return 2
   (
     cd "${ROOT}"
-    run_shard_json "remaining-${shard}" "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${REMAINING_INTEGRATION_PACKAGE_KEY}"
+    run_shard_json "remaining-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${REMAINING_INTEGRATION_PACKAGE_KEY}"
   )
 }
 
@@ -5730,7 +5793,7 @@ check_multi_replica_workers() {
   result=0
   (
     cd "${ROOT}"
-    "${GO_ENV_OFF[@]}" \
+    run_tc_session "${GO_ENV_OFF[@]}" \
       GOWORK=off \
       DEV_HEALTH_MULTI_REPLICA_PROOF="${proof_file}" \
       go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" \
@@ -5931,7 +5994,7 @@ check_auth_race_integration() {
     [ -n "${want}" ] || die "auth race-integration: no TestRace* test found in ${pkg}"
     output="$(mktemp)"
     printf 'auth go test -race -tags=integration %s\n' "${pkg}"
-    if ! auth_go test -mod=readonly -trimpath -count=1 -race -tags=integration -v -timeout="${tmo}" "${pkg}" >"${output}" 2>&1; then
+    if ! (cd "${ROOT}" && run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -count=1 -race -tags=integration -v -timeout="${tmo}" "${pkg}") >"${output}" 2>&1; then
       cat "${output}" >&2
       rm -f "${output}"
       die "auth race-integration: ${pkg} failed"

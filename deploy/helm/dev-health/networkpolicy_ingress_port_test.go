@@ -2,6 +2,8 @@ package devhealth_test
 
 import (
 	"fmt"
+	"hash/fnv"
+	"net/netip"
 	"sort"
 	"strings"
 	"testing"
@@ -27,6 +29,12 @@ type netpolSelector struct {
 type netpolPeer struct {
 	PodSelector       *netpolSelector `yaml:"podSelector"`
 	NamespaceSelector *netpolSelector `yaml:"namespaceSelector"`
+	IPBlock           *netpolIPBlock  `yaml:"ipBlock"`
+}
+
+type netpolIPBlock struct {
+	CIDR   string   `yaml:"cidr"`
+	Except []string `yaml:"except"`
 }
 
 type netpolRule struct {
@@ -119,7 +127,33 @@ var (
 	sourceStranger       = netpolSource{"an unnamed in-namespace pod", map[string]string{namespaceNameLabel: releaseNamespace}, map[string]string{"app": "stranger"}}
 )
 
+// ip is the pod address of the source: a stable address in a pod CIDR, one per source name.
+func (s netpolSource) ip() netip.Addr {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(s.name))
+	sum := h.Sum32()
+	return netip.AddrFrom4([4]byte{10, 42, byte(sum >> 8), byte(sum) | 1})
+}
+
+// admits models an ipBlock peer: the source address is inside cidr and outside every except range. An unparsable
+// block admits nobody here; the render tests fail on it elsewhere.
+func (block netpolIPBlock) admits(address netip.Addr) bool {
+	prefix, err := netip.ParsePrefix(block.CIDR)
+	if err != nil || !prefix.Contains(address) {
+		return false
+	}
+	for _, except := range block.Except {
+		if excluded, err := netip.ParsePrefix(except); err == nil && excluded.Contains(address) {
+			return false
+		}
+	}
+	return true
+}
+
 func (peer netpolPeer) admits(source netpolSource) bool {
+	if peer.IPBlock != nil {
+		return peer.IPBlock.admits(source.ip())
+	}
 	if peer.NamespaceSelector == nil && peer.PodSelector == nil {
 		return false
 	}

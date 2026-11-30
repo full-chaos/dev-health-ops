@@ -533,7 +533,7 @@ func (c *HTTPClient) doRequest(ctx context.Context, probe *requestProbe, method,
 		// Only a rate limit ends early: it is the provider scheduling the retry, and
 		// the unit defers it without using an attempt. Any other class keeps the
 		// slept-out wait and its context error, so no caller's fallback changes.
-		if classification.Class == ErrorRateLimited && deadlineWithin(ctx, retryDelay) {
+		if (classification.Class == ErrorRateLimited || gatewayClassKeptOnDeadline(ctx, classification)) && deadlineWithin(ctx, retryDelay) {
 			if classification.RetryAfter <= 0 {
 				classification.RetryAfter = retryDelay
 			}
@@ -826,6 +826,32 @@ func (c *HTTPClient) awaitGate(ctx context.Context, probe *requestProbe) error {
 	}
 }
 
+type gatewayDeadlineClassKey struct{}
+
+// WithGatewayDeadlineClass marks ctx so that a 500/502/503/504 answer whose retry
+// wait does not fit the time left ends the try at once with the class kept beside
+// the deadline error, as a rate limit does. Only the provider unit handler sets it,
+// for a chunked unit, so it can defer the burst and keep the chunk checkpoint
+// (CHAOS-14696); every other caller keeps the slept-out wait and its plain
+// deadline error.
+func WithGatewayDeadlineClass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, gatewayDeadlineClassKey{}, true)
+}
+
+func gatewayClassKeptOnDeadline(ctx context.Context, classification *ProviderError) bool {
+	if classification.Class != ErrorTransient {
+		return false
+	}
+	if marked, _ := ctx.Value(gatewayDeadlineClassKey{}).(bool); !marked {
+		return false
+	}
+	switch classification.StatusCode {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
 // deadlineWithin reports whether the context deadline falls inside the wait: the
 // same comparison awaitGate makes.
 func deadlineWithin(ctx context.Context, wait time.Duration) bool {
@@ -1057,10 +1083,16 @@ func rateLimitRetryAfter(provider string, headers http.Header, retryAfter time.D
 
 func ParseRetryAfter(raw string, now time.Time) time.Duration {
 	if seconds, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil {
-		if seconds < 0 {
+		if seconds < 0 || math.IsNaN(seconds) {
 			return 0
 		}
-		return time.Duration(seconds * float64(time.Second))
+		// A float past the int64 range converts to an implementation-defined value (arm64 saturates, amd64 gives the
+		// most negative one), so the range is checked first and every caller caps the saturated delay itself.
+		nanoseconds := seconds * float64(time.Second)
+		if nanoseconds >= 9223372036854775808.0 {
+			return time.Duration(math.MaxInt64)
+		}
+		return time.Duration(nanoseconds)
 	}
 	if date, err := http.ParseTime(raw); err == nil && date.After(now) {
 		return date.Sub(now)

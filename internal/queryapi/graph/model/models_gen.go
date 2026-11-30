@@ -269,6 +269,7 @@ type AIReviewLoadRow struct {
 	PostFirstReviewPushesPerPr *float64 `json:"postFirstReviewPushesPerPr,omitempty"`
 	PickupLatencyHours         *float64 `json:"pickupLatencyHours,omitempty"`
 	ReviewCommentsPerLoc       *float64 `json:"reviewCommentsPerLoc,omitempty"`
+	Day                        *string  `json:"day,omitempty"`
 }
 
 type AIReviewerConcentrationSummary struct {
@@ -619,12 +620,14 @@ type CognitiveLoadResult struct {
 }
 
 type CognitiveLoadSignal struct {
-	Day                   graphqldate.Date `json:"day"`
-	PrInterruptionLoad    float64          `json:"prInterruptionLoad"`
-	ContextSpreadCount    float64          `json:"contextSpreadCount"`
-	ReviewRequestLoad     float64          `json:"reviewRequestLoad"`
-	AfterHoursCommitRatio *float64         `json:"afterHoursCommitRatio,omitempty"`
-	WeekendCommitRatio    *float64         `json:"weekendCommitRatio,omitempty"`
+	Day                graphqldate.Date `json:"day"`
+	PrInterruptionLoad float64          `json:"prInterruptionLoad"`
+	ContextSpreadCount float64          `json:"contextSpreadCount"`
+	ReviewRequestLoad  float64          `json:"reviewRequestLoad"`
+	// How the three developer fields of this day (prInterruptionLoad, contextSpreadCount, reviewRequestLoad) were read: MEASURED (at least one developer row that day, so a 0 is a measured 0) or NO_ROWS (the day has team rows only, so the 0 values are not a measurement). STALE is not used for this field: the day is the day of the row. See NewestDayState.
+	DeveloperState        NewestDayState `json:"developerState"`
+	AfterHoursCommitRatio *float64       `json:"afterHoursCommitRatio,omitempty"`
+	WeekendCommitRatio    *float64       `json:"weekendCommitRatio,omitempty"`
 }
 
 type ComplexityPoint struct {
@@ -1865,8 +1868,12 @@ type ThroughputForecast struct {
 	StaleWip                *ThroughputStaleWip         `json:"staleWip,omitempty"`
 	EstimateCoverage        *ThroughputEstimateCoverage `json:"estimateCoverage,omitempty"`
 	ReviewBottleneck        *ThroughputRiskOverlay      `json:"reviewBottleneck"`
-	IncidentLoad            *ThroughputRiskOverlay      `json:"incidentLoad"`
-	InsufficientHistory     bool                        `json:"insufficientHistory"`
+	// How the review latency of reviewBottleneck was read: MEASURED (at least one repository-day in the window carries a first-review latency) or NO_ROWS (none does, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState).
+	ReviewBottleneckState NewestDayState         `json:"reviewBottleneckState"`
+	IncidentLoad          *ThroughputRiskOverlay `json:"incidentLoad"`
+	// How the incident rate of incidentLoad was read: MEASURED (at least one live repository-day in the window) or NO_ROWS (none, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState).
+	IncidentLoadState   NewestDayState `json:"incidentLoadState"`
+	InsufficientHistory bool           `json:"insufficientHistory"`
 }
 
 type ThroughputForecastInput struct {

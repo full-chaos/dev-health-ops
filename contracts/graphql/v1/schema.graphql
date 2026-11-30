@@ -294,6 +294,7 @@ type AIReviewLoadRow {
   postFirstReviewPushesPerPr: Float
   pickupLatencyHours: Float
   reviewCommentsPerLoc: Float
+  day: String
 }
 
 type AIReviewerConcentrationSummary {
@@ -687,6 +688,10 @@ type CognitiveLoadSignal {
   prInterruptionLoad: Float!
   contextSpreadCount: Float!
   reviewRequestLoad: Float!
+  """
+  How the three developer fields of this day (prInterruptionLoad, contextSpreadCount, reviewRequestLoad) were read: MEASURED (at least one developer row that day, so a 0 is a measured 0) or NO_ROWS (the day has team rows only, so the 0 values are not a measurement). STALE is not used for this field: the day is the day of the row. See NewestDayState.
+  """
+  developerState: NewestDayState!
   afterHoursCommitRatio: Float
   weekendCommitRatio: Float
 }
@@ -1752,7 +1757,7 @@ type Query {
   operatingReview(orgId: String!, input: OperatingReviewInput!): OperatingReview!
 
   """Operator data-health and trust surface"""
-  dataHealth(team: ID!): DataHealth!
+  dataHealth(team: ID): DataHealth!
 
   """
   Source health of the caller's organization (CHAOS-8906): per sync configuration that is active or carries a failure newer than its last successful sync, provider (a platform provider, else ``other``), scope, last successful sync time, and the last failure as a time and a stage code. Served to every member of the organization; no error text.
@@ -2451,7 +2456,11 @@ type ThroughputForecast {
   staleWip: ThroughputStaleWip
   estimateCoverage: ThroughputEstimateCoverage
   reviewBottleneck: ThroughputRiskOverlay!
+  "How the review latency of reviewBottleneck was read: MEASURED (at least one repository-day in the window carries a first-review latency) or NO_ROWS (none does, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState)."
+  reviewBottleneckState: NewestDayState!
   incidentLoad: ThroughputRiskOverlay!
+  "How the incident rate of incidentLoad was read: MEASURED (at least one live repository-day in the window) or NO_ROWS (none, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState)."
+  incidentLoadState: NewestDayState!
   insufficientHistory: Boolean!
 }
 

@@ -10,12 +10,14 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
 	"github.com/full-chaos/dev-health-ops/internal/cli"
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
 	pgstorage "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 )
 
@@ -353,7 +355,7 @@ func BuildPlan(target string, args []string, in Inputs) (plan Plan, help bool, e
 		}
 		plan.GitHub = creds
 	case "gitlab":
-		token := firstNonEmpty(v["auth"], in.envOr("GITLAB_TOKEN"))
+		token := firstNonBlank(v["auth"], in.envOr("GITLAB_TOKEN"))
 		if token == "" {
 			return Plan{}, false, exitRefusal("Missing GitLab token (pass --auth or set GITLAB_TOKEN).")
 		}
@@ -415,6 +417,20 @@ func dbValue(v map[string]string, in Inputs) *string {
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// isBlank reports a value that is empty or only white space: no provider issues such a
+// token, so it counts as not given (Python treats a whitespace-only token as given).
+func isBlank(value string) bool { return strings.TrimSpace(value) == "" }
+
+// firstNonBlank is firstNonEmpty for a token: a blank value does not win.
+func firstNonBlank(values ...string) string {
+	for _, v := range values {
+		if !isBlank(v) {
 			return v
 		}
 	}
@@ -644,7 +660,7 @@ func githubCredentials(v map[string]string, plan Plan, in Inputs) (*GitHubCreden
 }
 
 func githubModeCredentials(token, appID, keyPath, installationID string, base *string, name string, in Inputs) (*GitHubCredentials, *Refusal) {
-	hasToken := token != ""
+	hasToken := !isBlank(token)
 	hasAny := appID != "" || keyPath != "" || installationID != ""
 	hasAll := appID != "" && keyPath != "" && installationID != ""
 	if hasToken && hasAny {
@@ -732,8 +748,9 @@ func runTarget(ctx context.Context, env cli.Env, target string, exec Executor, n
 	// Everything the run logs (the sinks under the executor log database
 	// errors through the process logger) passes through the same boundary as
 	// the error the verb prints.
-	redact := planBoundary(plan)
-	defer redactProcessLogger(redact)()
+	registrar := &credentialRegistrar{boundary: planBoundaryOf(plan)}
+	ctx = context.WithValue(ctx, credentialRegistrarKey{}, registrar)
+	defer redactProcessLogger(registrar.redact)()
 	if err := exec(ctx, plan, env); err != nil {
 		var refused *Refusal
 		if errors.As(err, &refused) {
@@ -746,7 +763,12 @@ func runTarget(ctx context.Context, env cli.Env, target string, exec Executor, n
 		// boundary is built from the sink and the PostgreSQL URI this run
 		// resolved and applied here, so no layer under the executor has to
 		// remember which of its errors can carry them.
-		writeLine(env.Stderr, fmt.Sprintf("dho sync %s: %s", target, redact(err.Error())))
+		text := err.Error()
+		var done redactedError
+		if !errors.As(err, &done) || text != done.text {
+			text = secrets.Join(registrar.snapshot(), driverCredentials(err)).RedactText(text)
+		}
+		writeLine(env.Stderr, fmt.Sprintf("dho sync %s: %s", target, text))
 		if errors.Is(err, ErrNotAvailable) {
 			return cli.ExitRefused
 		}
@@ -943,12 +965,116 @@ func fillSynthetic(plan *Plan, v map[string]string, in Inputs) *Refusal {
 // planBoundary redacts the credential components of the ClickHouse sink URI and
 // of the PostgreSQL URI (resolved the way the driver resolves it) from a text.
 func planBoundary(plan Plan) func(string) string {
-	boundary := secrets.NewBoundary(plan.SinkURI)
+	return planBoundaryOf(plan).RedactText
+}
+
+// planBoundaryOf is one Boundary over the sink URI, the PostgreSQL URI and the
+// provider credential values the plan holds (the token, or the app's private key),
+// which a store-open or provider error can echo.
+func planBoundaryOf(plan Plan) secrets.Boundary {
+	boundary := secrets.Join(secrets.NewBoundary(plan.SinkURI), sinkResolvedCredentials(plan.SinkURI))
 	if plan.DB != nil && strings.TrimSpace(*plan.DB) != "" {
 		boundary = secrets.Join(boundary, pgstorage.Boundary(*plan.DB))
 	}
-	return boundary.RedactText
+	if values := planCredentialValues(plan); len(values) > 0 {
+		boundary = secrets.Join(boundary, secrets.NewBoundaryWith("", values...))
+	}
+	return boundary
 }
+
+// sinkResolvedCredentials is the Boundary of the login and password the
+// ClickHouse driver settles on for the sink URI, for the whole run: the driver's
+// DSN parser takes forms the sink URI's net/url parse does not, and a statement
+// error after a good open can still name the login.
+func sinkResolvedCredentials(sinkURI string) secrets.Boundary {
+	return secrets.NewBoundaryWith("", clickhousestore.ResolvedCredentials(sinkURI)...)
+}
+
+// planCredentialValues are the provider credential values of the plan, each with
+// its terminal whitespace trimmed as a second spelling (an echo of a key often
+// drops the final line feed). The auth input itself is unchanged.
+func planCredentialValues(plan Plan) []string {
+	var raw []string
+	if creds := plan.GitHub; creds != nil && creds.Mode != CredentialDB {
+		raw = append(raw, creds.Token, creds.PrivateKey)
+	}
+	raw = append(raw, plan.GitLabToken)
+	return credentialSpellings(raw...)
+}
+
+// credentialSpellings is each non-blank value and, when it differs, the value with
+// its terminal whitespace trimmed.
+func credentialSpellings(values ...string) []string {
+	var out []string
+	for _, value := range values {
+		if isBlank(value) {
+			continue
+		}
+		out = append(out, value)
+		if trimmed := strings.TrimRightFunc(value, unicode.IsSpace); trimmed != "" && trimmed != value {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// credentialRegistrar is the process logger's Boundary for one run. runTarget
+// builds it from the plan it was given; the executor adds the provider credential
+// values the database lookups resolved afterwards (registerCredentials), so the
+// logger and the print path hold them too.
+type credentialRegistrar struct {
+	mu       sync.RWMutex
+	boundary secrets.Boundary
+}
+
+func (r *credentialRegistrar) add(values ...string) {
+	if len(values) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.boundary = secrets.Join(r.boundary, secrets.NewBoundaryWith("", values...))
+}
+
+func (r *credentialRegistrar) snapshot() secrets.Boundary {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.boundary
+}
+
+func (r *credentialRegistrar) redact(text string) string { return r.snapshot().RedactText(text) }
+
+type credentialRegistrarKey struct{}
+
+// registerCredentials adds values to the registrar of ctx, if runTarget put one
+// there. Its one caller is the inline executor, after resolveDBLookups.
+func registerCredentials(ctx context.Context, values ...string) {
+	if r, ok := ctx.Value(credentialRegistrarKey{}).(*credentialRegistrar); ok {
+		r.add(values...)
+	}
+}
+
+// driverCredentials is the Boundary of the login and password the ClickHouse
+// driver settled on, which the store opener's error carries: the driver's DSN
+// parser takes forms the sink URI's net/url parse does not.
+func driverCredentials(err error) secrets.Boundary {
+	var raw clickhousestore.RawCauseError
+	if errors.As(err, &raw) {
+		return secrets.NewBoundaryWith("", raw.Resolved()...)
+	}
+	return secrets.Boundary{}
+}
+
+// redactedError is an error whose text a print path already redacted once with
+// its whole credential union: runTarget prints it as it is, not through the plan
+// boundary a second time.
+type redactedError struct {
+	text  string
+	cause error
+}
+
+func (e redactedError) Error() string { return e.text }
+func (e redactedError) Unwrap() error { return e.cause }
 
 // redactProcessLogger makes every text the process logger is given pass through
 // redact until the returned function is called: the sinks and collectors under

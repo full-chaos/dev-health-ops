@@ -2,7 +2,6 @@ package synccli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -60,7 +59,9 @@ type InlineDeps struct {
 func defaultInlineDeps() InlineDeps {
 	return InlineDeps{
 		OpenStore: func(ctx context.Context, dsn string) (driver.Conn, error) {
-			return clickhousestore.Open(ctx, clickhousestore.DefaultConfig(dsn))
+			config := clickhousestore.DefaultConfig(dsn)
+			config.RawCause = true
+			return clickhousestore.Open(ctx, config)
 		},
 		Run:  providersync.RunInProcess,
 		List: providersync.ListInProcess,
@@ -110,13 +111,16 @@ func InlineExecutor(deps InlineDeps) Executor {
 		if refusal != nil {
 			return refusal
 		}
+		registerCredentials(ctx, planCredentialValues(plan)...)
 		run, refusal := inlineRun(plan, deps.Now())
 		if refusal != nil {
 			return refusal
 		}
 		conn, err := deps.OpenStore(ctx, plan.SinkURI)
 		if err != nil {
-			return fmt.Errorf("open ClickHouse: %w", errors.New(secrets.NewBoundary(plan.SinkURI).RedactText(err.Error())))
+			// The plan holds the credentials the database lookups resolved by now: the
+			// store-open text is redacted once, here, with the whole union.
+			return redactedError{text: secrets.Join(planBoundaryOf(plan), driverCredentials(err)).RedactText("open ClickHouse: " + err.Error()), cause: err}
 		}
 		if closer, ok := conn.(interface{ Close() error }); ok {
 			defer func() { _ = closer.Close() }()

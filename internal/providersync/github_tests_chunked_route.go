@@ -142,11 +142,11 @@ const githubTestsMaxJobsPerRun = 500
 // githubTestsMaxReportPayloadBytesPerDestination the JSON bytes of any one destination's rows (CHAOS-13794). They sit under the
 // effect contract that one run's rows go through as ONE batch per destination before the split into chunks (maxEffectRows,
 // maxEffectPayloadBytes): a run over either is a failing unit, not a truncated one, so the bound is the contract ceiling, not a
-// guess. Sized from prod: the largest run is 71,896 rows (7b9583ee), the web run with vitest is about 17,300. The payload bound
-// keeps the same 9/10 headroom as the blame route.
+// guess. Sizes: 199,975 rows (200,000 less 25) and 115 MiB, the same 9/10 headroom under 128 MiB as before the raise (CHAOS-14723);
+// the largest prod run seen is 142,951 rows, Nov 2026.
 const (
 	githubTestsMaxReportRowsPerRun                 = maxEffectRows - githubTestsMaxArtifacts
-	githubTestsMaxReportPayloadBytesPerDestination = 57 << 20
+	githubTestsMaxReportPayloadBytesPerDestination = 115 << 20
 )
 
 // githubTestsPerRunPerPage is the per_page this route asks for on its per-run
@@ -1727,7 +1727,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 	cursor.OpenSkipEvent = nil
 	configPrefixes, configPrefixesInvalid := githubTestsConfigExcludePrefixesChecked(claim)
 	if configPrefixesInvalid {
-		slog.Warn("sync configuration artifact exclude prefixes are not valid; only the built-in prefixes apply",
+		slog.Warn("sync configuration artifact exclude prefixes are not valid; no artifact name prefix applies",
 			"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID)
 	}
 	// invocationBaseRequests is the running total every PRIOR chunk
@@ -1749,9 +1749,9 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 	// which cancels it, waits for it and counts the requests it sent.
 	var runPrefetch *githubTestsArtifactPrefetcher
 	defer func() { requests += runPrefetch.close() }()
-	// chunkPrefixSources / chunkPrefixCount are the prefix exclusions of the chunk being built, in memory only: never on the
-	// cursor or the prepared chunk, so a chunk's source set is never carried to a resume (CHAOS-14559).
-	chunkPrefixSources, chunkPrefixCount := 0, 0
+	// chunkPrefixCount is the prefix exclusions of the chunk being built, in memory only: never on the cursor or the
+	// prepared chunk, so it is never carried to a resume (CHAOS-14559).
+	chunkPrefixCount := 0
 	logChunkPrefixSources := func(cursor githubTestsChunkCursor) {
 		if chunkPrefixCount == 0 {
 			return
@@ -1760,9 +1760,9 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 			"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
 			"repository", logging.ProviderText(cursor.Repo),
 			"excluded_"+githubTestsExclusionReasonPrefix, chunkPrefixCount,
-			"excluded_"+githubTestsExclusionReasonPrefix+"_source", githubTestsPrefixExclusionSourceNames(chunkPrefixSources),
+			"excluded_"+githubTestsExclusionReasonPrefix+"_source_name", githubTestsPrefixExclusionSourceName,
 		)
-		chunkPrefixSources, chunkPrefixCount = 0, 0
+		chunkPrefixCount = 0
 	}
 	emitFinalMetadata := func(cursor githubTestsChunkCursor) error {
 		cursor.Phase = "done"
@@ -2757,13 +2757,12 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 						if artifact.ID == "" {
 							return providerfoundation.ErrNormalizationInvalid
 						}
-						if selected, reason, source := githubTestsArtifactSelection(artifact.Name, configPrefixes); !selected {
+						if selected, reason := githubTestsArtifactSelectionSeam(artifact.Name, configPrefixes); !selected {
 							switch reason {
 							case githubTestsExclusionReasonSuffix:
 								cursor.ExcludedNonReportSuffix++
 							case githubTestsExclusionReasonPrefix:
 								cursor.ExcludedNonReportPrefix++
-								chunkPrefixSources |= githubTestsPrefixExclusionSourceBit(source)
 								chunkPrefixCount++
 							}
 							// Bounded the same way as GitHubTestsSkippedArtifact.Name

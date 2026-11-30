@@ -49,10 +49,15 @@ type prefetchCellDoer struct {
 	// rateLimit / rateRemaining: the X-RateLimit-Limit / -Remaining headers of every api.github.com answer (the walk's
 	// rate reading); rateLimit 0 sends none (no reading).
 	rateLimit, rateRemaining int64
-	rangeLatency             time.Duration
-	holdZipUntilRange        map[int]int
-	rangeStarted             map[int]chan struct{}
-	ranged                   map[int]int
+	// rateResource: the X-RateLimit-Resource of every api.github.com answer ("" sends none). blobRate*: rate headers on
+	// every blob.example answer (blobRateLimit 0 sends none): a quota that is not the API's core reading.
+	rateResource                     string
+	blobRateLimit, blobRateRemaining int64
+	blobRateResource                 string
+	rangeLatency                     time.Duration
+	holdZipUntilRange                map[int]int
+	rangeStarted                     map[int]chan struct{}
+	ranged                           map[int]int
 
 	mu          sync.Mutex
 	events      []string
@@ -174,6 +179,17 @@ func (doer *prefetchCellDoer) Do(request *http.Request) (*http.Response, error) 
 		}
 		response.Header.Set("X-RateLimit-Limit", strconv.FormatInt(doer.rateLimit, 10))
 		response.Header.Set("X-RateLimit-Remaining", strconv.FormatInt(doer.rateRemaining, 10))
+		if doer.rateResource != "" {
+			response.Header.Set("X-RateLimit-Resource", doer.rateResource)
+		}
+	}
+	if response != nil && request.URL.Host == "blob.example" && doer.blobRateLimit > 0 {
+		if response.Header == nil {
+			response.Header = http.Header{}
+		}
+		response.Header.Set("X-RateLimit-Limit", strconv.FormatInt(doer.blobRateLimit, 10))
+		response.Header.Set("X-RateLimit-Remaining", strconv.FormatInt(doer.blobRateRemaining, 10))
+		response.Header.Set("X-RateLimit-Resource", doer.blobRateResource)
 	}
 	return response, err
 }
@@ -938,5 +954,33 @@ func TestGitHubTestsPrefetchWaitsForRateHeadroom(t *testing.T) {
 				t.Fatalf("max in flight %d, want %d", doer.maxInFlight, wantMax)
 			}
 		})
+	}
+}
+
+// O3 (r1, code-argued): only the API's core reading may open the brake. The API answers carry a low core reading
+// (2249/5000, under 0.45) and every blob answer carries a full reading of another resource; the walk must stay
+// serial, as with the low core reading alone.
+func TestGitHubTestsPrefetchBrakeReadsOnlyTheCoreResource(t *testing.T) {
+	serialDoer := newPrefetchCellDoer(t, 1, 4)
+	serial, err := prefetchCellWalk(t, prefetchCellClient(t, serialDoer, nil, "medium", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doer := newPrefetchCellDoer(t, 1, 4)
+	doer.rateLimit, doer.rateRemaining, doer.rateResource = 5000, 2249, "core"
+	doer.blobRateLimit, doer.blobRateRemaining, doer.blobRateResource = 5000, 5000, "synthetic_blob"
+	store := newPrefetchCellStore()
+	got, err := prefetchCellWalk(t, prefetchCellClient(t, doer, store, "medium", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefetchCellEqual(t, "non-core blob reading", got, serial)
+	_, _, _, acquired := store.snapshot()
+	if doer.wire() != serialDoer.wire() {
+		t.Fatalf("wire %d, want the serial %d", doer.wire(), serialDoer.wire())
+	}
+	if acquired[prefetchCellPrefetchKey] != 0 || doer.maxInFlight != 1 {
+		t.Fatalf("prefetches %d, max in flight %d: a non-core reading opened the brake (want 0 prefetches, max in flight 1)",
+			acquired[prefetchCellPrefetchKey], doer.maxInFlight)
 	}
 }

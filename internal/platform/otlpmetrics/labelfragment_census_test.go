@@ -90,6 +90,7 @@ var unlabeledWriters = map[string]string{
 	"sync_scheduler_up":                                              noLabelSample,
 	"worker_outbox_reconciler_degraded":                              noLabelSample,
 	"worker_outbox_reconciler_last_success_age_seconds":              noLabelSample,
+	"worker_outbox_reconciler_river_job_args_index_ok":               noLabelSample,
 	"worker_outbox_reconciler_undelivered_blocked":                   noLabelSample,
 	"worker_outbox_reconciler_stale_finalize_standing_live":          noLabelSample,
 	"worker_outbox_reconciler_stale_finalize_standing_no_partitions": noLabelSample,

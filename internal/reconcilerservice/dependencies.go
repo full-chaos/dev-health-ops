@@ -289,6 +289,15 @@ func (database *postgresReconcilerDatabase) PostureManifestLockstep(
 	return postgres.CheckPostureManifestLockstep(ctx, database.pools.ReadinessPool(), binaryDigest)
 }
 
+// RiverJobArgsIndex is the one-shot start check of River's GIN index on river_job.args (CHAOS-8453).
+func (database *postgresReconcilerDatabase) RiverJobArgsIndex(ctx context.Context) (joboutbox.RiverJobArgsIndexPosture, error) {
+	if database == nil || database.pools == nil || database.pools.QueueControl == nil {
+		return joboutbox.RiverJobArgsIndexPosture{}, errReconcilerDependencyUnavailable
+	}
+	posture, err := riverstore.CheckJobArgsIndex(ctx, database.pools.QueueControl, database.riverSchema)
+	return joboutbox.RiverJobArgsIndexPosture{Present: posture.Present, Valid: posture.Valid}, err
+}
+
 func (database *postgresReconcilerDatabase) QueuePool() *pgxpool.Pool {
 	if database == nil || database.pools == nil {
 		return nil
@@ -916,6 +925,11 @@ func buildReconcilerDependencies(
 	loopConfig.IsTransientDial = postgres.IsTransientDialError
 	loopConfig.MaskUnreachable = postgres.MaskUnreachable
 	loopConfig.StartupJitter = postgres.DialRetryJitter
+	if checker, ok := dependencies.database.(interface {
+		RiverJobArgsIndex(context.Context) (joboutbox.RiverJobArgsIndexPosture, error)
+	}); ok {
+		loopConfig.RiverJobArgsIndexCheck = checker.RiverJobArgsIndex
+	}
 	loop, err := sources.newLoop(relay, loopConfig)
 	if err != nil || loop == nil {
 		dependencies.loopErr = dependencyUnavailable("reconciler_relay_loop_construction_failed")

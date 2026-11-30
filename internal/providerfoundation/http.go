@@ -972,6 +972,9 @@ func ClassifyHTTPWithMessage(provider string, status int, headers http.Header, m
 			RetryAfter: rateLimitRetryAfter(provider, headers, retryAfter, now),
 		}
 	}
+	if status > 0 && status < 100 {
+		return &ProviderError{Class: ErrorPermanent, StatusCode: status}
+	}
 	if status >= 500 && status <= 599 {
 		return &ProviderError{Class: ErrorTransient, StatusCode: status, RetryAfter: retryAfter}
 	}
@@ -1068,11 +1071,22 @@ func rateLimitRetryAfter(provider string, headers http.Header, retryAfter time.D
 	if retryAfter > 0 {
 		return retryAfter
 	}
+	if provider == "launchdarkly" {
+		// The access-token limit has its own reset header; with both present the later one ends the wait.
+		general := parseRateLimitResetMillis(headerValue(headers, "x-ratelimit-reset"), now)
+		authToken := parseRateLimitResetMillis(headerValue(headers, "x-ratelimit-auth-token-reset"), now)
+		if authToken > general {
+			general = authToken
+		}
+		if general > 0 {
+			return general
+		}
+	}
 	for _, header := range []string{"x-ratelimit-reset", "ratelimit-reset"} {
 		raw := headerValue(headers, header)
 		delay := ParseRateLimitReset(raw, now)
 		if provider == "launchdarkly" && header == "x-ratelimit-reset" {
-			delay = parseRateLimitResetMillis(raw, now)
+			continue
 		}
 		if delay > 0 {
 			return delay

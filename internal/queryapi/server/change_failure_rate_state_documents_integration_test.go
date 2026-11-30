@@ -159,11 +159,11 @@ func TestRegisteredDocumentsServeTheStateOfChangeFailureRate(t *testing.T) {
 
 	// legacyText is a registered legacy text and what it selects on the change
 	// failure rate object: rateState from Home V5 / review V4 on, the evidence
-	// from Home V11 / review V5 on.
+	// from Home V11 / review V5 on, hasData from V2.
 	type legacyText struct {
-		name                string
-		document            string
-		rateState, evidence bool
+		name                         string
+		document                     string
+		rateState, evidence, hasData bool
 	}
 	for _, tc := range cases {
 		t.Run(tc.org, func(t *testing.T) {
@@ -177,27 +177,27 @@ func TestRegisteredDocumentsServeTheStateOfChangeFailureRate(t *testing.T) {
 			}{
 				// Home serves the rate in percent, the review as a ratio.
 				{"home", registeredHomeDocument, []legacyText{
-					{"V13", registeredHomeV13Document, true, true},
-					{"V12", registeredHomeV12Document, true, true},
-					{"V11", registeredHomeV11Document, true, true},
-					{"V10", registeredHomeV10Document, true, false},
-					{"V9", registeredHomeV9Document, true, false},
-					{"V8", registeredHomeV8Document, true, false},
-					{"V7", registeredHomeV7Document, true, false},
-					{"V6", registeredHomeV6Document, true, false},
-					{"V5", registeredHomeV5Document, true, false},
-					{"V4", registeredHomeV4Document, false, false},
-					{"V3", registeredHomeV3Document, false, false},
-					{"V2", registeredHomeV2Document, false, false},
-					{"V1", registeredHomeV1Document, false, false},
+					{"V13", registeredHomeV13Document, true, true, true},
+					{"V12", registeredHomeV12Document, true, true, true},
+					{"V11", registeredHomeV11Document, true, true, true},
+					{"V10", registeredHomeV10Document, true, false, true},
+					{"V9", registeredHomeV9Document, true, false, true},
+					{"V8", registeredHomeV8Document, true, false, true},
+					{"V7", registeredHomeV7Document, true, false, true},
+					{"V6", registeredHomeV6Document, true, false, true},
+					{"V5", registeredHomeV5Document, true, false, true},
+					{"V4", registeredHomeV4Document, false, false, true},
+					{"V3", registeredHomeV3Document, false, false, true},
+					{"V2", registeredHomeV2Document, false, false, true},
+					{"V1", registeredHomeV1Document, false, false, false},
 				}, map[string]any{"orgId": tc.org, "window": map[string]any{"rangeDays": 7}}, homeDelta, tc.ratio * 100},
 				{"operatingReview", registeredOperatingReviewDocument, []legacyText{
-					{"V6", registeredOperatingReviewV6Document, true, true},
-					{"V5", registeredOperatingReviewV5Document, true, true},
-					{"V4", registeredOperatingReviewV4Document, true, false},
-					{"V3", registeredOperatingReviewV3Document, false, false},
-					{"V2", registeredOperatingReviewV2Document, false, false},
-					{"V1", registeredOperatingReviewV1Document, false, false},
+					{"V6", registeredOperatingReviewV6Document, true, true, true},
+					{"V5", registeredOperatingReviewV5Document, true, true, true},
+					{"V4", registeredOperatingReviewV4Document, true, false, true},
+					{"V3", registeredOperatingReviewV3Document, false, false, true},
+					{"V2", registeredOperatingReviewV2Document, false, false, true},
+					{"V1", registeredOperatingReviewV1Document, false, false, false},
 				}, map[string]any{"orgId": tc.org, "input": map[string]any{"weekStart": "2026-08-24"}}, reviewMetric, tc.ratio},
 			} {
 				current := surface.find(run(t, tc.org, surface.current, surface.variables))
@@ -228,7 +228,7 @@ func TestRegisteredDocumentsServeTheStateOfChangeFailureRate(t *testing.T) {
 					if selected != legacy.evidence || (selected && !reflect.DeepEqual(got, tc.evidence)) {
 						t.Errorf("%s %s: changeFailureEvidence %v (selected %v), want %v (selected %v)", surface.name, legacy.name, got, selected, tc.evidence, legacy.evidence)
 					}
-					if found["value"] != current["value"] || found["hasData"] != current["hasData"] {
+					if found["value"] != current["value"] || (legacy.hasData && found["hasData"] != current["hasData"]) {
 						t.Errorf("%s %s: the legacy text reads value %v hasData %v, the current one %v %v", surface.name, legacy.name, found["value"], found["hasData"], current["value"], current["hasData"])
 					}
 				}

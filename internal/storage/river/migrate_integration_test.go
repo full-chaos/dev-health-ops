@@ -408,6 +408,11 @@ func assertRequiredIndexes(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 			t.Errorf("pinned River schema missing index %s", required)
 		}
 	}
+	// CHAOS-8453: the start-time posture check reads this same index.
+	posture, err := riverstore.CheckJobArgsIndex(ctx, pool, "river")
+	if err != nil || !posture.OK() {
+		t.Errorf("CheckJobArgsIndex() = %+v, %v; want a present, valid %s", posture, err, riverstore.JobArgsIndexName)
+	}
 }
 
 func assertRuntimePrivileges(t *testing.T, ctx context.Context, domainURI, queueURI string) {

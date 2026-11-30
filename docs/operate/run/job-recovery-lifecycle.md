@@ -474,6 +474,7 @@ operator.
 | `worker_outbox_reconciler_stale_finalize_deferred_total` | Candidates left for a later pass because the pass budget ended or two redrives hit their deadline. |
 | `worker_outbox_reconciler_stale_finalize_standing_{live,strand_shape,recent,no_partitions}` | Gauges: standing refusals by class at the last pass that read them. A change of `no_partitions` or `strand_shape` is also one WARN line. |
 | `worker_outbox_reconciler_stale_finalize_standing_truncated` | 1 when the level read hit its cap of 1000 runs, so the gauges are a floor. |
+| `worker_outbox_reconciler_river_job_args_index_ok` | One check at reconciler start: 1 when River's `river_job_args_index` exists and is valid, 0 when it is missing or invalid (one WARN line; the strand surveys then scan). Absent when the check could not run. |
 
 **A stuck finalize LEDGER row defeats a bare republish the same way it
 defeats a partition redrive.** The finalize ledger row (`metric_compatibility_executions`,

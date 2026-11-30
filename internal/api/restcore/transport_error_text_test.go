@@ -182,7 +182,7 @@ func TestRedactRequestURLKeepsEveryOtherByte(t *testing.T) {
 		"https://host.test/x?mail=a@b.test",
 		"",
 	} {
-		if got := redactRequestURL(same); got != same {
+		if got := redactRequestURL(same, ""); got != same {
 			t.Fatalf("redactRequestURL(%q) = %q, want it unchanged", same, got)
 		}
 	}
@@ -197,7 +197,7 @@ func TestRedactRequestURLKeepsEveryOtherByte(t *testing.T) {
 		"https://u:p@ss@host.test/x":                         "https://[REDACTED]@host.test/x",
 		"https://host.test/x?%74oken=abc":                    "https://host.test/x?%74oken=[REDACTED]",
 	} {
-		if got := redactRequestURL(raw); got != want {
+		if got := redactRequestURL(raw, ""); got != want {
 			t.Fatalf("redactRequestURL(%q) = %q, want %q", raw, got, want)
 		}
 	}

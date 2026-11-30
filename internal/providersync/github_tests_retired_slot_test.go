@@ -470,14 +470,43 @@ func TestGitHubTestsMinimalRetractionRowsTakeTheirOwnChunk(t *testing.T) {
 		parsed:  []githubTestsParsedReport{{Suites: []testSuiteResultRow{suite("a1", "kept")}}, {Suites: []testSuiteResultRow{suite("b1", "dropped")}}},
 		dropped: []githubTestsReportDrop{{Index: 1, Cause: githubTestsAggregateOfPartsCause}},
 	}
-	// The largest case message the run's own rows still split with (searched down in 64-byte steps).
-	letters := retiredLetters(githubTestsRetractionSplitPolicy().MaxPreparedBytes)
+	// The largest case message the run's own rows still split with (64-byte steps down from the bound, found by bisection: a case
+	// that splits stays split at every smaller size).
+	policy := githubTestsRetractionSplitPolicy()
+	letters := retiredLetters(policy.MaxPreparedBytes)
+	splits := func(step int) bool {
+		base, err := testOpsEffects(nil, nil, nil, []testSuiteResultRow{suite("a1", "kept")}, []testCaseResultRow{caseRow("c0", "x"), caseRow("c1", letters[:len(letters)-64*step])}, nil)
+		return err == nil && githubTestsEffectsSplit(base)
+	}
+	// The case's chunk is as large as the message plus a constant: one cheap probe of the lone case row gives the step to try
+	// first, and the bisection (which needs no such assumption) closes the bracket around it.
+	lastStep := (len(letters) - 1) / 64
 	near := ""
-	for size := len(letters); size > 0 && near == ""; size -= 64 {
-		base, err := testOpsEffects(nil, nil, nil, []testSuiteResultRow{suite("a1", "kept")}, []testCaseResultRow{caseRow("c0", "x"), caseRow("c1", letters[:size])}, nil)
-		if err == nil && githubTestsEffectsSplit(base) {
-			near = letters[:size]
+	if splits(lastStep) {
+		low, high := -1, lastStep
+		if lone, err := testOpsEffects(nil, nil, nil, nil, []testCaseResultRow{caseRow("c1", letters)}, nil); err == nil {
+			if chunks, err := splitCompleteRouteBatch(CompleteRouteBatch{Effects: lone}, ShadowComparison{}, TestOpsRouteChunkPolicy()); err == nil && len(chunks) == 1 {
+				if guess := (chunks[0].PayloadBytes - policy.MaxPreparedBytes + 63) / 64; guess > low && guess < high {
+					if splits(guess) {
+						high = guess
+						if guess > 0 && !splits(guess-1) {
+							low = guess - 1
+						}
+					} else {
+						low = guess
+					}
+				}
+			}
 		}
+		for high-low > 1 {
+			mid := low + (high-low)/2
+			if splits(mid) {
+				high = mid
+			} else {
+				low = mid
+			}
+		}
+		near = letters[:len(letters)-64*high]
 	}
 	effects, limited, err := githubTestsRunReportEffects(githubTestsRetractionRoom{}, retirement, []testSuiteResultRow{suite("a1", "kept")},
 		[]testCaseResultRow{caseRow("c0", "x"), caseRow("c1", near)}, nil, nil)

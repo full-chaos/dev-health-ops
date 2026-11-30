@@ -559,6 +559,65 @@ func TestEveryGraphQLRootHasTheClassItsReadsDecide(t *testing.T) {
 	}
 }
 
+// cutOverRootsIn reads the keys of the rootCutOver map literal out of the source of pdp/operation.go (the variable is
+// not exported). A source with no such literal is an error, so a rename cannot leave the cell reading nothing.
+func cutOverRootsIn(t *testing.T, path string) []string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roots []string
+	found := false
+	ast.Inspect(file, func(node ast.Node) bool {
+		spec, ok := node.(*ast.ValueSpec)
+		if !ok || len(spec.Names) != 1 || spec.Names[0].Name != "rootCutOver" || len(spec.Values) != 1 {
+			return true
+		}
+		literal, ok := spec.Values[0].(*ast.CompositeLit)
+		if !ok {
+			t.Fatalf("rootCutOver in %s is not a map literal", path)
+		}
+		found = true
+		for _, element := range literal.Elts {
+			pair, ok := element.(*ast.KeyValueExpr)
+			if !ok {
+				t.Fatalf("rootCutOver in %s holds an element that is not a key: value pair", path)
+			}
+			key, ok := pair.Key.(*ast.BasicLit)
+			if !ok || key.Kind != token.STRING {
+				t.Fatalf("rootCutOver in %s holds a key that is not a string literal", path)
+			}
+			root, err := strconv.Unquote(key.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			roots = append(roots, root)
+		}
+		return false
+	})
+	if !found {
+		t.Fatalf("no rootCutOver map literal in %s", path)
+	}
+	sort.Strings(roots)
+	return roots
+}
+
+// Every root in the pdp cut-over registry (rootCutOver, the roots whose resolvers narrow every read to a repository
+// allowlist) is a served root whose class is N: only a root whose every table carries a repository key can be narrowed.
+// The registry is empty today, so the cell holds the tie for the first root put into it.
+func TestEveryCutOverRootHasAClassThatAllowsTheCutOver(t *testing.T) {
+	for _, root := range cutOverRootsIn(t, filepath.Join("..", "pdp", "operation.go")) {
+		row, listed := rootClasses[root]
+		switch {
+		case !listed:
+			t.Errorf("cut-over root %s has no class row", root)
+		case row.class != classNarrowable:
+			t.Errorf("cut-over root %s is classed %s (%s); only an N root can carry a repository allowlist", root, row.class, row.reason)
+		}
+	}
+}
+
 // The walk itself, over a fixture tree: a package-level string a function
 // names, a function of another package, a method selected from a value of
 // another package, and a table named at run time all reach the reads.

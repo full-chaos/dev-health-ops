@@ -32,8 +32,8 @@ import (
 // generated schema on rows the real writer stored: the CURRENT text serves
 // the state of change failure rate (rateState), so unknown, not applicable
 // and "no stored counts" are three answers at the wire; the text the web
-// sends today (the newest legacy text) gets the same value and presence flag
-// and no rateState key. Routing by digest and authorization are not part of
+// sends today (every registered legacy text) gets the same value and presence flag
+// and only the keys its text selects. Routing by digest and authorization are not part of
 // this test (the document tests and the route tests have them).
 func TestRegisteredDocumentsServeTheStateOfChangeFailureRate(t *testing.T) {
 	ctx := context.Background()
@@ -157,25 +157,52 @@ func TestRegisteredDocumentsServeTheStateOfChangeFailureRate(t *testing.T) {
 		return nil
 	}
 
+	// legacyText is a registered legacy text and what it selects on the change
+	// failure rate object: rateState from Home V5 / review V4 on, the evidence
+	// from Home V11 / review V5 on, hasData from V2.
+	type legacyText struct {
+		name                         string
+		document                     string
+		rateState, evidence, hasData bool
+	}
 	for _, tc := range cases {
 		t.Run(tc.org, func(t *testing.T) {
 			for _, surface := range []struct {
-				name            string
-				current, legacy string
-				variables       map[string]any
-				find            func(map[string]any) map[string]any
-				value           float64
+				name      string
+				current   string
+				legacy    []legacyText
+				variables map[string]any
+				find      func(map[string]any) map[string]any
+				value     float64
 			}{
 				// Home serves the rate in percent, the review as a ratio.
-				{"home", registeredHomeDocument, registeredHomeV4Document,
-					map[string]any{"orgId": tc.org, "window": map[string]any{"rangeDays": 7}}, homeDelta, tc.ratio * 100},
-				{"operatingReview", registeredOperatingReviewDocument, registeredOperatingReviewV3Document,
-					map[string]any{"orgId": tc.org, "input": map[string]any{"weekStart": "2026-08-24"}}, reviewMetric, tc.ratio},
+				{"home", registeredHomeDocument, []legacyText{
+					{"V13", registeredHomeV13Document, true, true, true},
+					{"V12", registeredHomeV12Document, true, true, true},
+					{"V11", registeredHomeV11Document, true, true, true},
+					{"V10", registeredHomeV10Document, true, false, true},
+					{"V9", registeredHomeV9Document, true, false, true},
+					{"V8", registeredHomeV8Document, true, false, true},
+					{"V7", registeredHomeV7Document, true, false, true},
+					{"V6", registeredHomeV6Document, true, false, true},
+					{"V5", registeredHomeV5Document, true, false, true},
+					{"V4", registeredHomeV4Document, false, false, true},
+					{"V3", registeredHomeV3Document, false, false, true},
+					{"V2", registeredHomeV2Document, false, false, true},
+					{"V1", registeredHomeV1Document, false, false, false},
+				}, map[string]any{"orgId": tc.org, "window": map[string]any{"rangeDays": 7}}, homeDelta, tc.ratio * 100},
+				{"operatingReview", registeredOperatingReviewDocument, []legacyText{
+					{"V6", registeredOperatingReviewV6Document, true, true, true},
+					{"V5", registeredOperatingReviewV5Document, true, true, true},
+					{"V4", registeredOperatingReviewV4Document, true, false, true},
+					{"V3", registeredOperatingReviewV3Document, false, false, true},
+					{"V2", registeredOperatingReviewV2Document, false, false, true},
+					{"V1", registeredOperatingReviewV1Document, false, false, false},
+				}, map[string]any{"orgId": tc.org, "input": map[string]any{"weekStart": "2026-08-24"}}, reviewMetric, tc.ratio},
 			} {
 				current := surface.find(run(t, tc.org, surface.current, surface.variables))
-				legacy := surface.find(run(t, tc.org, surface.legacy, surface.variables))
-				if current == nil || legacy == nil {
-					t.Fatalf("%s: no change_failure_rate in the response (current %v, legacy %v)", surface.name, current, legacy)
+				if current == nil {
+					t.Fatalf("%s: no change_failure_rate in the current response", surface.name)
 				}
 				state, selected := current["rateState"]
 				if !selected || state != tc.state {
@@ -187,14 +214,23 @@ func TestRegisteredDocumentsServeTheStateOfChangeFailureRate(t *testing.T) {
 				if got := current["changeFailureEvidence"]; !reflect.DeepEqual(got, tc.evidence) {
 					t.Errorf("%s, current text: changeFailureEvidence %v, want %v", surface.name, got, tc.evidence)
 				}
-				if _, selected := legacy["changeFailureEvidence"]; selected {
-					t.Errorf("%s, legacy text: the response has a changeFailureEvidence key the text does not select", surface.name)
-				}
-				if _, selected := legacy["rateState"]; selected {
-					t.Errorf("%s, legacy text: the response has a rateState key the text does not select", surface.name)
-				}
-				if legacy["value"] != current["value"] || legacy["hasData"] != current["hasData"] {
-					t.Errorf("%s: the legacy text reads value %v hasData %v, the current one %v %v", surface.name, legacy["value"], legacy["hasData"], current["value"], current["hasData"])
+				for _, legacy := range surface.legacy {
+					found := surface.find(run(t, tc.org, legacy.document, surface.variables))
+					if found == nil {
+						t.Errorf("%s %s: no change_failure_rate in the legacy response", surface.name, legacy.name)
+						continue
+					}
+					got, selected := found["rateState"]
+					if selected != legacy.rateState || (selected && got != tc.state) {
+						t.Errorf("%s %s: rateState %v (selected %v), want %v (selected %v)", surface.name, legacy.name, got, selected, tc.state, legacy.rateState)
+					}
+					got, selected = found["changeFailureEvidence"]
+					if selected != legacy.evidence || (selected && !reflect.DeepEqual(got, tc.evidence)) {
+						t.Errorf("%s %s: changeFailureEvidence %v (selected %v), want %v (selected %v)", surface.name, legacy.name, got, selected, tc.evidence, legacy.evidence)
+					}
+					if found["value"] != current["value"] || (legacy.hasData && found["hasData"] != current["hasData"]) {
+						t.Errorf("%s %s: the legacy text reads value %v hasData %v, the current one %v %v", surface.name, legacy.name, found["value"], found["hasData"], current["value"], current["hasData"])
+					}
 				}
 			}
 		})

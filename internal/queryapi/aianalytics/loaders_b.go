@@ -188,7 +188,7 @@ type attributedPR struct {
 // (repository, number) is kept before the page is cut (the linked arm first,
 // then kind and work type, for a fixed choice), and LIMIT/OFFSET count pull
 // requests. The candidates are filtered first (the AI kinds in each arm, the
-// requested work type), then one is picked, then the page is cut: a pick
+// requested work type and kinds), then one is picked, then the page is cut: a pick
 // before the filter could keep a candidate the filter then drops.
 const attributedPRsStatement = `SELECT
     repo_id_str, number, kind, work_type, title, merged_at
@@ -251,7 +251,7 @@ LIMIT {limit_n:UInt32} OFFSET {offset_n:UInt32}`
 
 // loadAttributedPRs reads one page of AI-attributed pull requests, first
 // occurrence of each (repository, number) kept.
-func loadAttributedPRs(ctx context.Context, client QueryClient, orgID string, startDay, endDay time.Time, repoID string, repoIDs []string, useIDs bool, workType string, limit, offset int) ([]attributedPR, error) {
+func loadAttributedPRs(ctx context.Context, client QueryClient, orgID string, startDay, endDay time.Time, repoID string, repoIDs []string, useIDs bool, workType string, kinds []string, limit, offset int) ([]attributedPR, error) {
 	start, end := dayBounds(startDay, endDay)
 	bindings := []clickhouse.Binding{
 		{Name: "start", Value: start},
@@ -263,6 +263,10 @@ func loadAttributedPRs(ctx context.Context, client QueryClient, orgID string, st
 	if workType != "" {
 		bindings = append(bindings, clickhouse.Binding{Name: "work_type", Value: workType})
 		wf = "\n      AND work_type = {work_type:String}"
+	}
+	if len(kinds) > 0 {
+		bindings = append(bindings, clickhouse.Binding{Name: "kinds", Value: kinds})
+		wf += "\n      AND kind IN {kinds:Array(String)}"
 	}
 	bindings = append(bindings,
 		clickhouse.Binding{Name: "limit_n", Value: uint32(limit)},

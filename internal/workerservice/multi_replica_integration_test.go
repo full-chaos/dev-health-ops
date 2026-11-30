@@ -24,7 +24,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -42,10 +41,7 @@ func TestExplicitQueueMultiReplicaClaimDrainRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
 
-	postgres, err := containers.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	postgres := pgschema.Start(ctx, t)
 	t.Cleanup(func() { _ = postgres.Close(context.Background()) })
 	admin, err := pgxpool.New(ctx, postgres.URI)
 	if err != nil {
@@ -703,7 +699,6 @@ func prepareMultiReplicaDatabase(t *testing.T, ctx context.Context, pool *pgxpoo
 	// compute reads (organizations, users, org_licenses -- empty on purpose apart from the
 	// migrations' own bootstrap rows; an empty organizations table means no audit_logs row is
 	// attempted, matching phone_home_heartbeat's org_id_for_audit=None branch).
-	pgschema.Apply(ctx, t, pool)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if _, err := pool.Exec(ctx, `CREATE SCHEMA river`); err != nil {
 		t.Fatal(err)

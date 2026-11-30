@@ -247,3 +247,49 @@ func TestExecuteRefusesBadOrgStdinBeforeBuildingARuntime(t *testing.T) {
 		}
 	}
 }
+
+// Go's flag.Bool takes 1, t, T, True and TRUE as true. Every spelling must
+// reach the stdin preflight before any runtime exists, and a spelling that
+// means false must leave stdin alone.
+func TestOrgStdinPreflightReadsEveryGoBooleanSpelling(t *testing.T) {
+	empty := func(string) (string, bool) { return "", false }
+	run := func(base []string, stdin io.Reader, extra ...string) (int, string) {
+		args := append(append(append([]string{}, base...), auditFlags()...), extra...)
+		var stdout, stderr bytes.Buffer
+		code := executeWithStdin(context.Background(), args, empty, stdin, &stdout, &stderr)
+		return code, stderr.String()
+	}
+	for verb, base := range orgStdinVerbs() {
+		for _, spelling := range []string{"true", "TRUE", "True", "T", "t", "1"} {
+			for _, prefix := range []string{"--", "-"} {
+				flag := prefix + "org-stdin=" + spelling
+				t.Run(verb+"/"+flag, func(t *testing.T) {
+					code, stderr := run(base, strings.NewReader(""), flag)
+					if code != 2 || !strings.Contains(stderr, "org_stdin_empty") {
+						t.Fatalf("code=%d stderr=%q, want the stdin preflight refusal", code, stderr)
+					}
+				})
+			}
+		}
+		for _, spelling := range []string{"false", "FALSE", "False", "F", "f", "0"} {
+			flag := "--org-stdin=" + spelling
+			t.Run(verb+"/"+flag, func(t *testing.T) {
+				reader := &countingReader{}
+				_, stderr := run(base, reader, flag)
+				if reader.reads != 0 || strings.Contains(stderr, "org_stdin_") {
+					t.Fatalf("reads=%d stderr=%q, want stdin untouched", reader.reads, stderr)
+				}
+			})
+		}
+		for _, orgFlag := range [][]string{{"--org="}, {"-org="}, {"--org", orgStdinTestOrg}, {"--org=" + orgStdinTestOrg}} {
+			for _, stdinFlag := range []string{"--org-stdin", "--org-stdin=1", "--org-stdin=T"} {
+				t.Run(verb+"/"+stdinFlag+"/"+strings.Join(orgFlag, " "), func(t *testing.T) {
+					code, stderr := run(base, strings.NewReader(orgStdinTestOrg+"\n"), append([]string{stdinFlag}, orgFlag...)...)
+					if code != 2 || stderr != invalidRequestJSON {
+						t.Fatalf("code=%d stderr=%q, want invalid_request", code, stderr)
+					}
+				})
+			}
+		}
+	}
+}

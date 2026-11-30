@@ -19,7 +19,7 @@ import (
 // fails and names the culprit.
 
 var venueRegistryCIFiles = []string{
-	"ci/check_go.sh", "ci/check_venue_oracle_registry.sh", "ci/venue_oracle_discovery.awk", "ci/venue_oracle_names.awk",
+	"ci/check_go.sh", "ci/reap-testcontainers-session.sh", "ci/check_venue_oracle_registry.sh", "ci/venue_oracle_discovery.awk", "ci/venue_oracle_names.awk",
 	"ci/venue_oracle_proof.awk", "ci/lib/venue_oracle_registry.sh",
 }
 

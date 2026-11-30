@@ -640,6 +640,10 @@ func collectGitHubTestsRunsPeeledBy(
 type githubTestsRateObserver struct {
 	remaining, limit int64
 	seen             bool
+	// coreRemaining / coreLimit / coreSeen keep the latest reading of the API's core resource (X-RateLimit-Resource
+	// core or unset), the prefetch brake's only input: a blob or other quota never opens it (CHAOS-14542).
+	coreRemaining, coreLimit int64
+	coreSeen                 bool
 }
 
 func (observer *githubTestsRateObserver) observe(headers http.Header) {
@@ -648,6 +652,9 @@ func (observer *githubTestsRateObserver) observe(headers http.Header) {
 		return
 	}
 	observer.remaining, observer.limit, observer.seen = *rateLimit.Remaining, *rateLimit.Limit, true
+	if rateLimit.Resource == "" || rateLimit.Resource == "core" {
+		observer.coreRemaining, observer.coreLimit, observer.coreSeen = *rateLimit.Remaining, *rateLimit.Limit, true
+	}
 }
 
 // githubTestsRateFloorMin is the least number of requests the open phase leaves

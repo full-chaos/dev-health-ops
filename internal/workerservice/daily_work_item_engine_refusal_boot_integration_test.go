@@ -25,6 +25,7 @@ import (
 	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 )
 
 // TestWorkItemEngineFamilyRefusalDoesNotTakeDownTheDailyWorker pins the boot
@@ -57,10 +58,7 @@ func TestWorkItemEngineFamilyRefusalDoesNotTakeDownTheDailyWorker(t *testing.T) 
 	t.Cleanup(func() { _ = clickhouse.Close(context.Background()) })
 	chschema.Apply(ctx, t, clickhouse)
 
-	postgres, err := containers.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	postgres := pgschema.Start(ctx, t)
 	t.Cleanup(func() { _ = postgres.Close(context.Background()) })
 	admin, err := pgxpool.New(ctx, postgres.URI)
 	if err != nil {

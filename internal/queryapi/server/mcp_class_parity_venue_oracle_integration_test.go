@@ -67,6 +67,10 @@ var mcpParityGeneratedTables = []string{
 	"work_item_metrics_daily",
 }
 
+// mcpParityTopUpTables are generated tables the frozen world fills with rows that hold only zeros: they are seeded
+// even when not empty, so the root that reads them is measured on a non-zero answer.
+var mcpParityTopUpTables = map[string]bool{"repo_complexity_daily": true}
+
 // mcpPolicyRefusalStatuses are the statuses of the MCP listener's own policy gates (a size or cost cap, an
 // allowlist, an identity rule): a shape the class refuses by policy while the document route serves it is not a
 // served shape, so it is excluded and named, never counted as a match.
@@ -306,7 +310,7 @@ func mcpParitySeedGeneratedTables(ctx context.Context, t *testing.T, conn driver
 		if err := conn.QueryRow(ctx, "SELECT count() FROM `"+table+"`").Scan(&existing); err != nil {
 			t.Fatalf("count %s: %v", table, err)
 		}
-		if existing > 0 {
+		if existing > 0 && !mcpParityTopUpTables[table] {
 			continue
 		}
 		columns, err := mcpParityColumns(ctx, conn, table)

@@ -212,7 +212,7 @@ func nextPage(headers http.Header, current *big.Int, count int) (*big.Int, bool)
 // as a rate limit or as _GitLabSecurityForbidden.
 func (c Client) core() restcore.Core {
 	return restcore.Core{Provider: "gitlab", HTTP: c.HTTP, Sleep: c.Sleep, Headers: map[string]string{"PRIVATE-TOKEN": c.Token},
-		IsRetryable: retryable, RetryAfter: retryAfter, Classify: classify}
+		IsRetryable: retryable, RetryAfter: retryAfter, Classify: classify, BaseURL: strings.TrimRight(c.BaseURL, "/") + "/api/v4"}
 }
 
 // request is InstrumentedRESTCore.request for one page of a listing.

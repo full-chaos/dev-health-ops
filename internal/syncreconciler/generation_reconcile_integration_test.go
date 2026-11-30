@@ -140,6 +140,96 @@ func TestRouteCommandReconcilesFinalizeDeliveriesLeftAtAnotherGeneration(t *test
 	})
 }
 
+// CHAOS-10087: a reference_discovery delivery dispatched at route generation 3 while the route is at 4 is re-armed by
+// the route command's reconcile when its River job is gone or terminal and its ledger is still planned, retrying or
+// running. A finished ledger, a live job, a live claim, a terminal run and a paused route are left alone and counted.
+func TestRouteCommandReconcilesReferenceDiscoveryDeliveriesLeftAtAnotherGeneration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	defer cancel()
+	h := startFinalizeBackstopHarness(t, ctx)
+	now := time.Date(2026, time.September, 8, 12, 0, 0, 0, time.UTC)
+
+	seed := func(t *testing.T, jobState, ledgerStatus string) {
+		t.Helper()
+		jobID := h.seed(t, ctx, now, jobState)
+		pgseed.SyncTransportRoute(ctx, t, h.admin, "reference_discovery", "river", 3, false, "none")
+		for _, statement := range []string{
+			`DELETE FROM public.sync_dispatch_outbox WHERE id='` + backstopOutboxID + `'`,
+			`UPDATE river.river_job SET kind='reference_discovery' WHERE id=` + strconv.FormatInt(jobID, 10),
+			`INSERT INTO public.sync_dispatch_outbox
+				(id,org_id,sync_run_id,kind,status,available_at,attempts,dispatched_at,dispatched_transport,dispatched_route_generation,transport_job_id,created_at,updated_at)
+				VALUES ('` + backstopOutboxID + `','org-materializer','` + materializerFinalize + `','reference_discovery','dispatched','` + now.Add(-30*time.Hour).Format(time.RFC3339) + `'::timestamptz,1,
+				'` + now.Add(-30*time.Hour).Format(time.RFC3339) + `'::timestamptz,'river',3,'` + strconv.FormatInt(jobID, 10) + `','` + now.Add(-30*time.Hour).Format(time.RFC3339) + `'::timestamptz,'` + now.Add(-30*time.Hour).Format(time.RFC3339) + `'::timestamptz)`,
+			`INSERT INTO public.sync_run_reference_discoveries (id,org_id,sync_run_id,status,attempts,available_at,created_at,updated_at)
+				VALUES (gen_random_uuid(),'org-materializer','` + materializerFinalize + `','` + ledgerStatus + `',0,now(),now(),now())`,
+			`UPDATE public.sync_dispatch_transport_routes SET generation=generation+1 WHERE kind='reference_discovery'`,
+		} {
+			if _, err := h.admin.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	for _, jobState := range []string{"missing", "completed", "discarded", "cancelled"} {
+		for _, ledgerStatus := range []string{"planned", "retrying", "running"} {
+			t.Run("rearmed when the job is "+jobState+" and the ledger is "+ledgerStatus, func(t *testing.T) {
+				seed(t, jobState, ledgerStatus)
+				report, err := h.repair.ReconcileOtherGenerations(ctx, now, "reference_discovery")
+				if err != nil {
+					t.Fatal(err)
+				}
+				status, generation := h.outboxState(t, ctx)
+				if report.Rearmed != 1 || status != "pending" || generation != nil || len(report.OtherKinds) != 0 {
+					t.Fatalf("reconcile = %+v, outbox status=%s generation=%v; want 1 re-armed, pending, no generation, nothing counted", report, status, generation)
+				}
+				again, err := h.repair.ReconcileOtherGenerations(ctx, now, "reference_discovery")
+				if err != nil || again.Rearmed != 0 {
+					t.Fatalf("second reconcile = %+v err=%v, want nothing left", again, err)
+				}
+			})
+		}
+	}
+
+	for _, tc := range []struct {
+		name, jobState, ledger, sql string
+		wantRearmed                 int
+		wantFinished, wantLive      int
+		wantCounted                 int
+	}{
+		{name: "finished ledger (success)", jobState: "missing", ledger: "success", wantFinished: 1, wantCounted: 1},
+		{name: "finished ledger (failed)", jobState: "completed", ledger: "failed", wantFinished: 1, wantCounted: 1},
+		{name: "running job", jobState: "running", ledger: "running", wantLive: 1},
+		{name: "available job", jobState: "available", ledger: "planned", wantLive: 1},
+		{name: "terminal run", jobState: "missing", ledger: "planned", sql: `UPDATE sync_runs SET status='failed'`},
+		{name: "paused route", jobState: "missing", ledger: "planned", sql: `UPDATE sync_dispatch_transport_routes SET paused=true,paused_at=now(),generation=generation+1 WHERE kind='reference_discovery'`},
+		{name: "live claim", jobState: "completed", ledger: "planned", sql: `UPDATE sync_dispatch_outbox SET claim_token='live',claim_expires_at=now()+interval '1 hour',claim_transport='river',claim_route_generation=3`, wantCounted: 1},
+	} {
+		t.Run("left alone: "+tc.name, func(t *testing.T) {
+			seed(t, tc.jobState, tc.ledger)
+			if tc.sql != "" {
+				if _, err := h.admin.Exec(ctx, tc.sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report, err := h.repair.ReconcileOtherGenerations(ctx, now, "reference_discovery")
+			if err != nil {
+				t.Fatal(err)
+			}
+			counted := 0
+			for _, other := range report.OtherKinds {
+				if other.Kind == "reference_discovery" {
+					counted = other.Stranded
+				}
+			}
+			if status, _ := h.outboxState(t, ctx); report.Rearmed != 0 || status != "dispatched" ||
+				report.SkippedNotReady != tc.wantFinished || report.SkippedLiveJob != tc.wantLive || counted != tc.wantCounted {
+				t.Fatalf("reconcile = %+v status=%s counted=%d, want nothing re-armed, finishedLedger=%d live=%d counted=%d",
+					report, status, counted, tc.wantFinished, tc.wantLive, tc.wantCounted)
+			}
+		})
+	}
+}
+
 // Round 455 finding: the reconcile stopped after a fixed number of batches and reported success with eligible rows
 // left. It must re-arm every eligible delivery, however many there are.
 func TestRouteCommandReconcileHasNoBatchCeiling(t *testing.T) {

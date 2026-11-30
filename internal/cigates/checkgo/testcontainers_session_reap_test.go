@@ -585,7 +585,11 @@ func TestProvidersyncStepRunnerReturnsToItsCaller(t *testing.T) {
 	end := fn + strings.Index(s[fn:], "\n}\n") + 3
 	snippet := s[start:end]
 	r := runProvidersyncStep(t, "exit3", "600", func(script, work string) []string {
+		if err := os.WriteFile(filepath.Join(work, "reap-testcontainers-session.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		harness := "set -uo pipefail\nROOT=" + filepath.Dir(filepath.Dir(script)) + "\nSCRIPT_DIR=" + work + "\nGO_ENV_OFF=(env)\n" +
+			"tc_session_id() { echo stubsess1234; }\ntc_trap() { exit 143; }\n" +
 			"die() { echo \"$*\" >&2; exit 2; }\n" + jobBudgetSnippet(t) + "\n" + snippet +
 			"\nrun_providersync_bounded '^TestX$' " + filepath.Join(work, "out.json") + "\necho \"NEXT-LINE-RAN rc=$?\"\n"
 		return []string{"bash", "-c", harness}

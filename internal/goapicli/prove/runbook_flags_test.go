@@ -1,6 +1,7 @@
 package prove
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // The operator runbook's own invocation is the command an operator
@@ -123,4 +126,49 @@ func runbookArgv(command string) []string {
 		args = append(args, current.String())
 	}
 	return args
+}
+
+var runbookQueryAPIAddress = regexp.MustCompile(`dev-health-query-api:(\d+)`)
+
+// A runbook that sends an operator to the query-api Service must name the
+// port the chart serves it on; a wrong port passes every flag check and
+// fails only at the first connect.
+func TestRunbookQueryAPIPortMatchesChart(t *testing.T) {
+	raw, err := os.ReadFile("../../../deploy/helm/dev-health/values.yaml")
+	if err != nil {
+		t.Fatalf("read chart values: %v", err)
+	}
+	var values struct {
+		QueryAPI struct {
+			Port int `yaml:"port"`
+		} `yaml:"queryApi"`
+	}
+	if err := yaml.Unmarshal(raw, &values); err != nil || values.QueryAPI.Port == 0 {
+		t.Fatalf("chart values carry no queryApi.port: %v", err)
+	}
+	want := fmt.Sprint(values.QueryAPI.Port)
+
+	seen := 0
+	err = filepath.WalkDir("../../../docs", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".md") {
+			return err
+		}
+		doc, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, match := range runbookQueryAPIAddress.FindAllStringSubmatch(string(doc), -1) {
+			seen++
+			if match[1] != want {
+				t.Errorf("%s names dev-health-query-api:%s, but the chart serves query-api on %s", path, match[1], want)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk docs: %v", err)
+	}
+	if seen == 0 {
+		t.Fatal("docs name no dev-health-query-api address")
+	}
 }

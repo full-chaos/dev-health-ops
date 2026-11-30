@@ -402,7 +402,8 @@ var acceptedBaseSegments = map[string]bool{"api": true, "v3": true, "v4": true, 
 func redactBasePath(basePath string) string {
 	segments := strings.Split(logging.RedactURLPath(context.Background(), nil, basePath), "/")
 	for index, segment := range segments {
-		if segment != "" && segment != "[REDACTED]" && !acceptedBaseSegments[segment] {
+		name, _, _ := strings.Cut(segment, ";")
+		if segment != "" && segment != "[REDACTED]" && !acceptedBaseSegments[name] && !logging.ProtectedKey(name) {
 			segments[index] = "[REDACTED]"
 		}
 	}

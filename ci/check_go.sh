@@ -395,7 +395,7 @@ tc_session_id() {
 # single-package `go test -tags=integration` calls that keep their own output handling. It adds NO INTEGRATION_TEST_ENV: the Ryuk
 # setting of each caller stays as it was. CMD's status is the status of the call (a failed reap fails a passing call).
 run_tc_session() {
-  local sid pid rc=0 i own_pgid
+  local sid pid rc=0 i own_pgid reap_rc
   local -a private_group=()
   sid="$(tc_session_id)" || return 2
   if command -v setsid >/dev/null 2>&1; then
@@ -419,7 +419,9 @@ run_tc_session() {
   fi
   wait "${pid}" || rc=$?
   trap - INT TERM
-  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" >&2 || { [ "${rc}" -ne 0 ] || rc=$?; }
+  reap_rc=0
+  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" >&2 || reap_rc=$?
+  [ "${rc}" -ne 0 ] || rc="${reap_rc}"
   return "${rc}"
 }
 
@@ -486,7 +488,7 @@ providersync_bound_watchdog() {
 run_providersync_bounded() {
   local test_regex="$1" json_file="$2"
   local bound="${DEV_HEALTH_GO_STEP_BOUND_SECS:-${PROVIDERSYNC_STEP_BOUND_SECS}}"
-  local pid pgid own_pgid i rc=0 wd marker pidfile tmo remaining sid
+  local pid pgid own_pgid i rc=0 wd marker pidfile tmo remaining sid reap_rc
   case "${bound}" in ''|*[!0-9]*) die "DEV_HEALTH_GO_STEP_BOUND_SECS must be a whole number of seconds" ;; esac
   if ! command -v setsid >/dev/null 2>&1; then
     echo "check_go.sh: the bounded providersync step needs setsid (util-linux) on PATH; it is missing, so the step does not start. Install a setsid on PATH (Linux: util-linux) or run this shard on Linux." >&2
@@ -542,7 +544,9 @@ run_providersync_bounded() {
   fi
   [ ! -s "${marker}" ] || rc=124
   rm -f "${marker}" "${pidfile}"
-  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" || { [ "${rc}" -ne 0 ] || rc=$?; }
+  reap_rc=0
+  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" || reap_rc=$?
+  [ "${rc}" -ne 0 ] || rc="${reap_rc}"
   return "${rc}"
 }
 

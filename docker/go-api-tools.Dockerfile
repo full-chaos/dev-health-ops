@@ -145,6 +145,13 @@ COPY --from=build /out/dho /usr/local/bin/dho
 COPY --from=build /out/documents.json /app/go-api/documents.json
 COPY contracts/graphql/v1/go_api_operations.json /app/go-api/contracts/graphql/v1/go_api_operations.json
 
+# dho workers loads its job, deployment and sync-dispatch contracts from paths
+# relative to WORKDIR (internal/workersctl/main.go); without them every
+# `dho workers` verb fails with contract_registry_invalid.
+COPY contracts/jobs/v1 /app/go-api/contracts/jobs/v1
+COPY contracts/sync-dispatch/v1 /app/go-api/contracts/sync-dispatch/v1
+COPY deploy/go-workers/deployment.json /app/go-api/deploy/go-workers/deployment.json
+
 RUN chown -R toolsuser:toolsuser /app/go-api
 
 # Numeric, so a pod with runAsNonRoot can verify the user without a runAsUser override.

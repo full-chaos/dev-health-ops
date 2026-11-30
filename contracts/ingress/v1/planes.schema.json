@@ -60,7 +60,7 @@
       "properties": {
         "path": {
           "type": "string",
-          "pattern": "^(/[A-Za-z0-9_.-]+)+$"
+          "pattern": "^(/([A-Za-z0-9_-][A-Za-z0-9_.-]*|\\.[A-Za-z0-9_-][A-Za-z0-9_.-]*|\\.\\.[A-Za-z0-9_.-]+))+$"
         },
         "path_type": {"type": "string", "const": "Exact"},
         "plane": {"$ref": "#/$defs/plane"}

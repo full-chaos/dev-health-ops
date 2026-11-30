@@ -51,6 +51,10 @@ const (
 	HandWritten = "hand-written"
 	// GoGenerated is written by Go code of this repository.
 	GoGenerated = "go-generated"
+	// WebPrinted is a file the web repository's own code printed: a wire
+	// capture (testdata/wire_capture/*_captured.graphql) of what its client
+	// puts on the wire.
+	WebPrinted = "web-printed"
 	// Header is a golden the record verb wrote: it holds a header with the
 	// verb's stamp and is pinned by a digest in its own test, so its row
 	// holds no digest.
@@ -70,7 +74,7 @@ const (
 )
 
 // Kinds is every kind a row may hold.
-var Kinds = []string{PythonRecorded, ProviderRecorded, HandWritten, GoGenerated, Header, HeaderBeforeStamp, Unclassified}
+var Kinds = []string{PythonRecorded, ProviderRecorded, HandWritten, GoGenerated, WebPrinted, Header, HeaderBeforeStamp, Unclassified}
 
 // recordVerbStamp is what the record verb writes into a golden's header
 // (venueoracle's recorded_by).
@@ -545,7 +549,7 @@ func valuesOf(rows map[string]Row) []Row {
 
 // addable is the kinds a person may give a file.
 func addable() []string {
-	return []string{PythonRecorded, ProviderRecorded, HandWritten, GoGenerated}
+	return []string{PythonRecorded, ProviderRecorded, HandWritten, GoGenerated, WebPrinted}
 }
 
 // Write writes root's manifest in the verb's form.

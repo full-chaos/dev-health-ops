@@ -5,6 +5,7 @@ package fixturescli
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"testing"
@@ -252,7 +253,8 @@ func firstNonEmpty(values ...string) string {
 }
 
 // checkFullTieOwners judges every full tie the provider's cells count: every tied team holds an open main
-// row (is_primary 1) for the repository, and every shared reader returns every one of them (D5990).
+// row (is_primary 1) for the repository with the equal stored share 1/n of the n tied teams, and every shared
+// reader returns every one of them (D5990).
 func checkFullTieOwners(f matrixFacts, provider string, readers ownerReaders) (r checkResult) {
 	for _, tie := range f.fullTies {
 		if !tie.counts(provider) {
@@ -265,6 +267,10 @@ func checkFullTieOwners(f matrixFacts, provider string, readers ownerReaders) (r
 			for _, row := range rows {
 				if row.TeamID == team && row.IsPrimary == 1 && row.validAt(f.now) {
 					main = true
+					want := 1.0 / float64(len(tie.Teams))
+					if row.Share == nil || math.Abs(*row.Share-want) > 1e-9 {
+						r.Violations = append(r.Violations, fmt.Sprintf("%s holds stored share %v for the tied repository %s, want the equal share %v", team, row.Share, tie.RepoName, want))
+					}
 				}
 			}
 			if !main {
@@ -345,6 +351,30 @@ func rediscoverFullTieDefects(t *testing.T, facts map[string]matrixFacts, reader
 			planted[provider] = f
 			if result := judge(provider, planted, readers); len(result.Violations) == 0 {
 				t.Fatal("a tied team written as a co-owner is not found")
+			}
+		})
+		t.Run(provider+" tied team stored with a forced share of 1", func(t *testing.T) {
+			planted := map[string]matrixFacts{}
+			for key, value := range facts {
+				planted[key] = value
+			}
+			f := facts[provider]
+			rows := append([]ownershipRow{}, f.repoOwners...)
+			forced := false
+			for index := range rows {
+				if rows[index].TeamID == tie.Teams[1] && (rows[index].RepoID == tie.RepoID || strings.EqualFold(rows[index].RepoName, tie.RepoName)) {
+					whole := 1.0
+					rows[index].Share = &whole
+					forced = true
+				}
+			}
+			if !forced {
+				t.Fatalf("%s: no row of the tied team %s to plant on", provider, tie.Teams[1])
+			}
+			f.repoOwners = rows
+			planted[provider] = f
+			if result := judge(provider, planted, readers); len(result.Violations) == 0 {
+				t.Fatal("a tied team stored with a forced share of 1 is not found")
 			}
 		})
 		t.Run(provider+" readers that name one tied owner", func(t *testing.T) {

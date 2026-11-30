@@ -61,6 +61,7 @@ func TestEveryClickHouseOpenSiteIsClassified(t *testing.T) {
 	}
 	found := map[string]int{}
 	rawCause := map[string]int{}
+	factoryExempted := 0
 	files := 0
 	for _, top := range []string{"internal", "cmd"} {
 		root := filepath.Join(module, top)
@@ -73,16 +74,35 @@ func TestEveryClickHouseOpenSiteIsClassified(t *testing.T) {
 			}
 			relative, _ := filepath.Rel(root, path)
 			// The open sites are the places outside the storage package and the test
-			// support; Config.RawCause is counted in every non-test file but the
-			// storage package's factory.go, which defines it.
+			// support; Config.RawCause is counted in every non-test file, and in the
+			// storage package's factory.go outside OpenWith, whose failure branch
+			// is the one place that reads it.
 			skipOpens := top == "internal" && (strings.HasPrefix(filepath.ToSlash(relative), "storage/clickhouse/") ||
 				strings.HasPrefix(filepath.ToSlash(relative), "testsupport/"))
-			countRawCause := !(top == "internal" && filepath.ToSlash(relative) == "storage/clickhouse/factory.go")
+			isFactory := top == "internal" && filepath.ToSlash(relative) == "storage/clickhouse/factory.go"
 			parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 			if err != nil {
 				return err
 			}
 			files++
+			var exemptFrom, exemptTo token.Pos
+			if isFactory {
+				for _, decl := range parsed.Decls {
+					if function, ok := decl.(*ast.FuncDecl); ok && function.Recv == nil && function.Name.Name == "OpenWith" {
+						exemptFrom, exemptTo = function.Pos(), function.End()
+					}
+				}
+				if exemptTo == 0 {
+					t.Fatal("storage/clickhouse/factory.go has no OpenWith: the RawCause exemption has nothing to cover")
+				}
+			}
+			countRawCause := func(node ast.Node) {
+				if node.Pos() >= exemptFrom && node.Pos() < exemptTo {
+					factoryExempted++
+					return
+				}
+				rawCause[filepath.ToSlash(top+"/"+filepath.ToSlash(relative))]++
+			}
 			aliases := map[string]bool{}
 			for _, spec := range parsed.Imports {
 				if value, _ := strconv.Unquote(spec.Path.Value); value == clickhousePackage {
@@ -94,16 +114,14 @@ func TestEveryClickHouseOpenSiteIsClassified(t *testing.T) {
 				}
 			}
 			ast.Inspect(parsed, func(node ast.Node) bool {
-				if countRawCause {
-					switch typed := node.(type) {
-					case *ast.KeyValueExpr:
-						if key, ok := typed.Key.(*ast.Ident); ok && key.Name == "RawCause" {
-							rawCause[filepath.ToSlash(top+"/"+filepath.ToSlash(relative))]++
-						}
-					case *ast.SelectorExpr:
-						if typed.Sel.Name == "RawCause" {
-							rawCause[filepath.ToSlash(top+"/"+filepath.ToSlash(relative))]++
-						}
+				switch typed := node.(type) {
+				case *ast.KeyValueExpr:
+					if key, ok := typed.Key.(*ast.Ident); ok && key.Name == "RawCause" {
+						countRawCause(typed)
+					}
+				case *ast.SelectorExpr:
+					if typed.Sel.Name == "RawCause" {
+						countRawCause(typed)
 					}
 				}
 				call, ok := node.(*ast.CallExpr)
@@ -136,6 +154,9 @@ func TestEveryClickHouseOpenSiteIsClassified(t *testing.T) {
 	// two dho sync openers may ask for it, and each redacts the original text once.
 	if want := map[string]int{"internal/synccli/inline.go": 1, "internal/synccli/synccli.go": 1}; !reflect.DeepEqual(rawCause, want) {
 		t.Errorf("Config.RawCause is set or read in %v, want exactly %v", rawCause, want)
+	}
+	if factoryExempted != 1 {
+		t.Errorf("OpenWith reads Config.RawCause %d times, want exactly 1 (the failure branch)", factoryExempted)
 	}
 	var keys []string
 	for key := range found {

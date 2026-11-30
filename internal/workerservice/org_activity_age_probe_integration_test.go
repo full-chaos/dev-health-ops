@@ -22,7 +22,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 )
 
 // The finalize case of buildDailyWorker registers the org activity age probe on pools.Domain and the global meter. This test builds the
@@ -34,10 +34,7 @@ func TestOrgActivityAgeProbeOfTheWorkerReportsTheNewestRowAgeAndNoSampleWhenEmpt
 
 	clickhouse := startLegacyClickHouse(t, ctx)
 	t.Setenv("OPERATIONAL_ORDERING_CONTRACT", "")
-	postgres, err := containers.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	postgres := pgschema.Start(ctx, t)
 	t.Cleanup(func() { _ = postgres.Close(context.Background()) })
 	admin, err := pgxpool.New(ctx, postgres.URI)
 	if err != nil {

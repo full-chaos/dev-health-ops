@@ -167,8 +167,12 @@ type TerminalDeliveryRepair struct {
 	otherGenerationCountQuery string
 	otherGenerationLiveQuery  string
 	otherGenerationLockSQL    string
-	lockFinalizeJobSQL        string
-	finalizeStaleAge          time.Duration
+
+	otherGenerationDiscoveryQuery     string
+	otherGenerationDiscoveryLiveQuery string
+	otherGenerationDiscoveryLockSQL   string
+	lockFinalizeJobSQL                string
+	finalizeStaleAge                  time.Duration
 }
 
 func NewTerminalDeliveryRepair(
@@ -191,8 +195,12 @@ func NewTerminalDeliveryRepair(
 		otherGenerationCountQuery: fmt.Sprintf(countOtherGenerationStrandedSQL, jobTable),
 		otherGenerationLiveQuery:  fmt.Sprintf(countOtherGenerationLiveFinalizeSQL, jobTable),
 		otherGenerationLockSQL:    fmt.Sprintf(lockOtherGenerationJobSQL, jobTable),
-		lockFinalizeJobSQL:        fmt.Sprintf(lockReadyFinalizeJobSQL, jobTable),
-		finalizeStaleAge:          syncdispatchcontract.DispatchStaleAge(),
+
+		otherGenerationDiscoveryQuery:     fmt.Sprintf(selectOtherGenerationDiscoverySQL, jobTable),
+		otherGenerationDiscoveryLiveQuery: fmt.Sprintf(countOtherGenerationLiveDiscoverySQL, jobTable),
+		otherGenerationDiscoveryLockSQL:   fmt.Sprintf(lockOtherGenerationDiscoveryJobSQL, jobTable),
+		lockFinalizeJobSQL:                fmt.Sprintf(lockReadyFinalizeJobSQL, jobTable),
+		finalizeStaleAge:                  syncdispatchcontract.DispatchStaleAge(),
 	}, nil
 }
 

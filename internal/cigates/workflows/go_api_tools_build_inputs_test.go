@@ -74,6 +74,48 @@ func TestGoAPIToolsBuildStageCopiesEveryContractFileTheBinariesLink(t *testing.T
 	}
 }
 
+// dho workers reads these cwd-relative paths at run time (WORKDIR /app/go-api);
+// the runtime stage must ship them.
+var workersctlRuntimePath = regexp.MustCompile(`"((?:contracts|deploy)/[^"\s]+)"`)
+
+func TestGoAPIToolsImageShipsEveryFileWorkersctlReadsAtRunTime(t *testing.T) {
+	t.Parallel()
+	root := rootOf(t)
+	dockerfile := readFile(t, filepath.Join(root, "docker", "go-api-tools.Dockerfile"))
+	runtimeStage := dockerfile[strings.Index(dockerfile, "FROM ${TOOLS_RUNTIME_IMAGE} AS runtime"):]
+	const workdir = "/app/go-api/"
+	var shipped []string
+	for _, match := range dockerCopyLine.FindAllStringSubmatch(runtimeStage, -1) {
+		args := strings.Fields(match[1])
+		if len(args) < 2 || strings.HasPrefix(args[0], "--from=") {
+			continue
+		}
+		destination := args[len(args)-1]
+		if !strings.HasPrefix(destination, workdir) {
+			continue
+		}
+		shipped = append(shipped, strings.TrimSuffix(strings.TrimPrefix(destination, workdir), "/"))
+	}
+	covered := func(file string) bool {
+		for _, dir := range shipped {
+			if file == dir || strings.HasPrefix(file, dir+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	found := 0
+	for _, match := range workersctlRuntimePath.FindAllStringSubmatch(readFile(t, filepath.Join(root, "internal", "workersctl", "main.go")), -1) {
+		found++
+		if !covered(match[1]) {
+			t.Errorf("the runtime stage of docker/go-api-tools.Dockerfile does not COPY %s into %s, which dho workers reads at run time", match[1], workdir)
+		}
+	}
+	if found < 4 {
+		t.Fatalf("found %d runtime paths in internal/workersctl/main.go; the scan measured nothing", found)
+	}
+}
+
 func goListOutput(t *testing.T, root string, args ...string) string {
 	t.Helper()
 	command := exec.Command("go", args...)

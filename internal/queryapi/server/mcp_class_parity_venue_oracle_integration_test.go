@@ -54,6 +54,7 @@ var mcpParityGeneratedTables = []string{
 	"compounding_risk_daily",
 	"estimate_coverage_metrics_daily",
 	"incident_metrics_daily",
+	"repo_complexity_daily",
 	"repo_metrics_daily",
 	"team_cognitive_load_daily",
 	"team_metrics_daily",

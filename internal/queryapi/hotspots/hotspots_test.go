@@ -279,9 +279,8 @@ func TestResolve_EmptyResultSkipsLabelLookup(t *testing.T) {
 }
 
 func TestResolve_RepoIDsFilterBindsUnboundedByRowLimit(t *testing.T) {
-	// repoIDs truncation uses MaxRepoIDsBound (1000), NOT the row limit
-	// (5 here) -- pinning the divergence documented in the package doc
-	// comment.
+	// repoIDs are bound whole (up to MaxRepoIDsBound), NOT cut to the row
+	// limit (5 here).
 	client := &fakeClient{
 		responses: []*fakeRowScanner{
 			{rows: [][]any{}},
@@ -300,7 +299,7 @@ func TestResolve_RepoIDsFilterBindsUnboundedByRowLimit(t *testing.T) {
 			found = true
 			got := b.Value.([]string)
 			if len(got) != 6 {
-				t.Fatalf("repo_ids binding truncated to %d, want all 6 (bound is MaxRepoIDsBound=1000, not the row limit)", len(got))
+				t.Fatalf("repo_ids binding truncated to %d, want all 6 (not cut to the row limit)", len(got))
 			}
 		}
 	}

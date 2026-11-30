@@ -195,7 +195,7 @@ func AttributedPrs(ctx context.Context, client QueryClient, orgID string, dr mod
 		}
 		teamIDs, useIDs = team.ids, true
 	}
-	raw, err := loadAttributedPRs(ctx, client, orgID, dr.StartDate.Time(), dr.EndDate.Time(), sc.repoID, teamIDs, useIDs, sc.workType, pageSize+1, pageOffset)
+	raw, err := loadAttributedPRs(ctx, client, orgID, dr.StartDate.Time(), dr.EndDate.Time(), sc.repoID, teamIDs, useIDs, sc.workType, sc.buckets, pageSize+1, pageOffset)
 	if err != nil {
 		return nil, err
 	}

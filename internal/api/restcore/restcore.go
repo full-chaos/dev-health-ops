@@ -101,6 +101,9 @@ type Core struct {
 	// Classify is classify_error, run on a terminal non-2xx response before
 	// the default classification; a non-nil result is raised.
 	Classify func(Response, string) *Error
+	// BaseURL is the base URL the caller built its request URLs from. The NotFound text redacts only its path; the rest of
+	// the request path is a provider resource path and stays. Empty: the whole path is redacted.
+	BaseURL string
 }
 
 // DefaultRetryable is _default_is_retryable_status.
@@ -264,7 +267,7 @@ func (c Core) raise(r Response, operation string) error {
 	case r.Status == 403:
 		return &Error{Class: "AuthenticationException", Message: fmt.Sprintf("%s forbidden on %s: %s", c.Provider, operation, r.Text())}
 	case r.Status == 404:
-		return &Error{Class: "NotFoundException", Message: fmt.Sprintf("%s resource not found on %s: %s", c.Provider, operation, redactRequestURL(r.URL))}
+		return &Error{Class: "NotFoundException", Message: fmt.Sprintf("%s resource not found on %s: %s", c.Provider, operation, redactRequestURL(r.URL, c.BaseURL))}
 	case r.Status == 429:
 		return &Error{Class: "RateLimitException", Message: fmt.Sprintf("%s rate limit exceeded on %s", c.Provider, operation)}
 	case r.Status >= 500:
@@ -332,7 +335,7 @@ func isLocationParseFailure(err error) bool { return logging.IsLocationParseRefu
 // frozen venue oracles of the sync admin routes pin that text). Both providers authenticate by header (Authorization,
 // PRIVATE-TOKEN), so the URL the callers build holds no credential today; this is the guard for a base URL an operator
 // configured with one (CHAOS-7935).
-func redactRequestURL(raw string) string {
+func redactRequestURL(raw, baseURL string) string {
 	rest, _, _ := strings.Cut(raw, "#")
 	if scheme := strings.Index(rest, "://"); scheme >= 0 {
 		authorityEnd := len(rest)
@@ -344,7 +347,7 @@ func redactRequestURL(raw string) string {
 		}
 	}
 	path, query, hasQuery := strings.Cut(rest, "?")
-	path = redactPathOfURL(path)
+	path = redactPathOfURL(path, baseURL)
 	rest = path
 	if hasQuery {
 		pairs := strings.Split(query, "&")
@@ -365,7 +368,7 @@ func redactRequestURL(raw string) string {
 // redactPathOfURL hides a credential in the path of a request URL. The path starts with the base URL an operator configured,
 // so it can hold one (CHAOS-8034). The forms are logging.RedactURLPath's closed set; the scheme and the authority stay as
 // they are, and so does every other byte of a plain path.
-func redactPathOfURL(raw string) string {
+func redactPathOfURL(raw, baseURL string) string {
 	pathStart := 0
 	if scheme := strings.Index(raw, "://"); scheme >= 0 {
 		pathStart = len(raw)
@@ -373,5 +376,35 @@ func redactPathOfURL(raw string) string {
 			pathStart = scheme + 3 + cut
 		}
 	}
-	return raw[:pathStart] + logging.RedactURLPath(context.Background(), nil, raw[pathStart:])
+	path := raw[pathStart:]
+	if basePath, ok := basePathOf(baseURL); ok && (path == basePath || strings.HasPrefix(path, basePath+"/")) {
+		return raw[:pathStart] + redactBasePath(basePath) + path[len(basePath):]
+	}
+	return raw[:pathStart] + logging.RedactURLPath(context.Background(), nil, path)
+}
+
+// basePathOf is the path of the configured base URL without a trailing slash; ok is false when there is no usable base URL.
+func basePathOf(baseURL string) (string, bool) {
+	if baseURL == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.Host == "" {
+		return "", false
+	}
+	return strings.TrimRight(parsed.EscapedPath(), "/"), true
+}
+
+// acceptedBaseSegments are the base-path segments that are known API roots; any other segment of the base path can be an
+// opaque secret and is hidden.
+var acceptedBaseSegments = map[string]bool{"api": true, "v3": true, "v4": true, "gitlab": true, "github": true}
+
+func redactBasePath(basePath string) string {
+	segments := strings.Split(logging.RedactURLPath(context.Background(), nil, basePath), "/")
+	for index, segment := range segments {
+		if segment != "" && segment != "[REDACTED]" && !acceptedBaseSegments[segment] {
+			segments[index] = "[REDACTED]"
+		}
+	}
+	return strings.Join(segments, "/")
 }

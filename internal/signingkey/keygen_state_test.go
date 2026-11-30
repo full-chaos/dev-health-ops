@@ -354,3 +354,24 @@ func TestOnlyOldTempFilesAreRemoved(t *testing.T) {
 		t.Error("an old temp file was not removed")
 	}
 }
+
+// A temp-marker name that writeNew did not make for a key file is never
+// removed, however old it is.
+func TestStaleTempCleanupLeavesForeignNames(t *testing.T) {
+	dir, paths := newPair(t)
+	d := filepath.Dir(paths.JWKS)
+	foreign := filepath.Join(d, ".operator.tmp-keep")
+	if err := os.WriteFile(foreign, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-3 * time.Minute)
+	if err := os.Chtimes(foreign, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureKeyFiles(dir, "kid-a"); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(foreign); err != nil || string(b) != "keep" {
+		t.Errorf("a foreign temp-marker file was removed: %v", err)
+	}
+}

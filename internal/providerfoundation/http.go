@@ -972,6 +972,9 @@ func ClassifyHTTPWithMessage(provider string, status int, headers http.Header, m
 			RetryAfter: rateLimitRetryAfter(provider, headers, retryAfter, now),
 		}
 	}
+	if status > 0 && status < 100 {
+		return &ProviderError{Class: ErrorPermanent, StatusCode: status}
+	}
 	if status >= 500 && status <= 599 {
 		return &ProviderError{Class: ErrorTransient, StatusCode: status, RetryAfter: retryAfter}
 	}

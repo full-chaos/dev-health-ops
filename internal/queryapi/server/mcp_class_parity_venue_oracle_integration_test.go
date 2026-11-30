@@ -633,7 +633,7 @@ func mcpParityHasErrors(body string) bool {
 }
 
 // mcpParityHoldsData reports whether the answer carries at least one scalar other than a null, an empty string, a
-// zero-length list or __typename: two empty answers agree without either route having read anything.
+// zero number, false, a zero-length list or __typename: two empty answers agree without either route having read anything.
 func mcpParityHoldsData(value any) bool {
 	switch v := value.(type) {
 	case nil:
@@ -655,11 +655,41 @@ func mcpParityHoldsData(value any) bool {
 	case string:
 		return v != ""
 	case json.Number:
-		return true
-	case float64, bool:
-		return true
+		number, err := v.Float64()
+		return err != nil || number != 0
+	case float64:
+		return v != 0
+	case bool:
+		return v
 	}
 	return true
+}
+
+func TestMCPParityHoldsDataCountsOnlyNonZeroScalars(t *testing.T) {
+	cases := []struct {
+		name  string
+		value any
+		want  bool
+	}{
+		{"zero json number", json.Number("0"), false},
+		{"zero float json number", json.Number("0.0"), false},
+		{"non-zero json number", json.Number("3"), true},
+		{"zero float64", float64(0), false},
+		{"non-zero float64", float64(2.5), true},
+		{"false", false, false},
+		{"true", true, true},
+		{"empty string", "", false},
+		{"non-empty string", "x", true},
+		{"zero KPIs and empty list", map[string]any{"__typename": "Kpi", "count": json.Number("0"), "ok": false, "items": []any{}}, false},
+		{"zero KPIs and one non-zero", map[string]any{"count": json.Number("0"), "items": []any{map[string]any{"n": json.Number("1")}}}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mcpParityHoldsData(tc.value); got != tc.want {
+				t.Fatalf("mcpParityHoldsData(%#v) = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
 }
 
 // mcpParityRegisteredDocuments is every document registrydump lists, current and legacy texts both: the edge oracle's

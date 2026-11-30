@@ -35,3 +35,16 @@ func TestNotFoundTextKeepsResourcePathAndHidesOpaqueBaseSegment(t *testing.T) {
 		t.Fatalf("text = %s", err.Error())
 	}
 }
+
+func TestRedactRequestURLHidesPathParameterInKeptResourcePath(t *testing.T) {
+	for name, row := range map[string]struct{ raw, base, exact string }{
+		"gitlab raw parameter":     {"https://host.test/api/v4/groups/g;access_token=Zq81xT/projects", "https://host.test/api/v4", "https://host.test/api/v4/groups/g;access_token=[REDACTED]/projects"},
+		"gitlab encoded parameter": {"https://host.test/api/v4/groups/g%3Bprivate_token%3DZq81xT/projects", "https://host.test/api/v4", ""},
+		"github default base":      {"https://api.github.com/orgs/g;access_token=Zq81xT/repos", "https://api.github.com", "https://api.github.com/orgs/g;access_token=[REDACTED]/repos"},
+	} {
+		got := redactRequestURL(row.raw, row.base)
+		if strings.Contains(got, "Zq81xT") || !strings.Contains(got, "[REDACTED]") || (row.exact != "" && got != row.exact) {
+			t.Errorf("%s: redactRequestURL(%q, %q) = %q", name, row.raw, row.base, got)
+		}
+	}
+}

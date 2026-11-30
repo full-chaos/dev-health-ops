@@ -378,7 +378,7 @@ func redactPathOfURL(raw, baseURL string) string {
 	}
 	path := raw[pathStart:]
 	if basePath, ok := basePathOf(baseURL); ok && (path == basePath || strings.HasPrefix(path, basePath+"/")) {
-		return raw[:pathStart] + redactBasePath(basePath) + path[len(basePath):]
+		return raw[:pathStart] + redactBasePath(basePath) + logging.RedactURLPathParameters(path[len(basePath):])
 	}
 	return raw[:pathStart] + logging.RedactURLPath(context.Background(), nil, path)
 }

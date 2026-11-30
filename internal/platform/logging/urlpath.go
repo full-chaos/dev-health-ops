@@ -104,3 +104,29 @@ func hasProtectedParameter(decoded string) bool {
 	}
 	return false
 }
+
+// RedactURLPathParameters is the path-parameter step of RedactURLPath alone: it hides the value of a `;name=value` parameter
+// whose name is a protected key, raw or percent-encoded, and keeps every other byte (a protected word in a plain segment stays).
+func RedactURLPathParameters(path string) (result string) {
+	defer func() {
+		if recover() != nil {
+			result = redactionFailed
+		}
+	}()
+	if !strings.Contains(strings.ToLower(path), ";") && !strings.Contains(strings.ToLower(path), "%3b") {
+		return path
+	}
+	segments := strings.Split(path, "/")
+	for index, segment := range segments {
+		decoded, _ := percentDecoded(segment)
+		if !strings.Contains(decoded, ";") {
+			continue
+		}
+		kept := redactPathParameters(segment, strings.Contains(decoded, "/"))
+		if kept == segment && hasProtectedParameter(decoded) {
+			kept = redacted
+		}
+		segments[index] = kept
+	}
+	return strings.Join(segments, "/")
+}

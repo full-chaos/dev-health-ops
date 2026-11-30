@@ -3,6 +3,7 @@ package riverstore
 import (
 	"context"
 	"errors"
+	"regexp"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -67,5 +68,18 @@ func TestCheckJobArgsIndexRefusesBadSchema(t *testing.T) {
 	t.Parallel()
 	if _, err := CheckJobArgsIndex(context.Background(), &jobArgsIndexFake{}, "Bad Schema"); !errors.Is(err, ErrMigrationConfiguration) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestJobArgsIndexSQLUsesOnlyDeclaredAliases(t *testing.T) {
+	t.Parallel()
+	declared := map[string]bool{"pg_catalog": true}
+	for _, match := range regexp.MustCompile(`(?i)\bAS\s+([a-z_][a-z0-9_]*)`).FindAllStringSubmatch(jobArgsIndexSQL, -1) {
+		declared[match[1]] = true
+	}
+	for _, match := range regexp.MustCompile(`\b([a-z_][a-z0-9_]*)\.[a-z_][a-z0-9_]*`).FindAllStringSubmatch(jobArgsIndexSQL, -1) {
+		if !declared[match[1]] {
+			t.Errorf("SQL qualifier %q has no AS alias", match[1])
+		}
 	}
 }

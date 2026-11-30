@@ -27,7 +27,7 @@ type jobArgsIndexQuerier interface {
 const jobArgsIndexSQL = `
 	SELECT idx.indisvalid
 	FROM pg_catalog.pg_index AS idx
-	JOIN pg_catalog.pg_class AS idx_class ON index_class.oid = idx.indexrelid
+	JOIN pg_catalog.pg_class AS index_class ON index_class.oid = idx.indexrelid
 	JOIN pg_catalog.pg_class AS table_class ON table_class.oid = idx.indrelid
 	JOIN pg_catalog.pg_namespace AS ns ON ns.oid = table_class.relnamespace
 	WHERE ns.nspname = $1
@@ -36,7 +36,7 @@ const jobArgsIndexSQL = `
 `
 
 // CheckJobArgsIndex is a read-only catalog check. A query failure is returned
-// as ErrSchemaCheckUnavailable: it says nothing about the idx.
+// as ErrSchemaCheckUnavailable: it says nothing about the index.
 func CheckJobArgsIndex(ctx context.Context, querier jobArgsIndexQuerier, schema string) (JobArgsIndexPosture, error) {
 	if querier == nil || !validIdentifier(schema) {
 		return JobArgsIndexPosture{}, ErrMigrationConfiguration

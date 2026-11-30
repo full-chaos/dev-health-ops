@@ -143,42 +143,27 @@ func TestTwoDistinctUndeclaredFieldsWarnSeparately(t *testing.T) {
 	}
 }
 
-func TestShortCredentialFieldOnTheNonSecretListIsNamedThroughTheRedactor(t *testing.T) {
-	record, line := shortFieldRecord(t, "project_key")
-	if record["field"] != "project_key" {
-		t.Errorf("field = %v, want project_key (%s)", record["field"], line)
+func TestKnownNonSecretCredentialFieldLogsNothingAndRegistersNothing(t *testing.T) {
+	secrets.ResetRegistered()
+	t.Cleanup(secrets.ResetRegistered)
+	var out bytes.Buffer
+	restore := InstallDefault(NewJSON(&out, slog.LevelDebug))
+	t.Cleanup(restore)
+	secrets.RegisterCredentialJSON([]byte(`{"project_key":"abc"}`))
+	if out.Len() != 0 {
+		t.Errorf("want no log line, got: %s", out.String())
 	}
-	if _, has := record["field_length"]; has {
-		t.Errorf("a named field carries no length: %s", line)
-	}
-	if strings.Contains(line, "abc") {
-		t.Errorf("the value reached the log: %s", line)
+	if got := secrets.RedactRegistered("seen abc password=abc"); got != "seen abc password=abc" {
+		t.Errorf("the project_key value was registered: %q", got)
 	}
 }
 
-// The name of a known non-secret field is a plain log string: a registered secret
-// equal to it, or inside it, still redacts it (fail-closed).
-func TestAKnownNonSecretFieldNameIsStillRedactedWhenItEqualsARegisteredValue(t *testing.T) {
-	for _, tc := range []struct{ registered, want string }{
-		{"", "project_key"},
-		{"project_key", "[REDACTED]"},
-		{"project_k", "[REDACTED]ey"},
-	} {
-		secrets.ResetRegistered()
-		var out bytes.Buffer
-		restore := InstallDefault(NewJSON(&out, slog.LevelDebug))
-		if tc.registered != "" {
-			secrets.Register("REVIEW_PLANTED_TOKEN", tc.registered)
-		}
-		secrets.RegisterCredentialJSON([]byte(`{"project_key":"abc"}`))
-		restore()
-		secrets.ResetRegistered()
-		var record map[string]any
-		if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &record); err != nil {
-			t.Fatalf("registered %q: %v: %s", tc.registered, err, out.String())
-		}
-		if record["field"] != tc.want {
-			t.Errorf("registered %q: field = %v, want %q (%s)", tc.registered, record["field"], tc.want, out.String())
-		}
+func TestLookAlikeOfAKnownNonSecretFieldStillWarnsByLengthOnly(t *testing.T) {
+	record, line := shortFieldRecord(t, "my_project_key")
+	if record["field"] != "undeclared_name" || record["field_length"] != float64(len("my_project_key")) {
+		t.Errorf("not reported as undeclared with its length: %s", line)
+	}
+	if strings.Contains(line, "project") {
+		t.Errorf("a name fragment reached the log: %s", line)
 	}
 }

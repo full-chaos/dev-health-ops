@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// The list that lets a short-value warning name an undeclared credential key is
-// closed: widening it is a reviewed edit of this test.
+// The list of credential keys that are not registered as secrets is closed:
+// widening it is a reviewed edit of this test.
 func TestKnownNonSecretCredentialFieldsAreClosed(t *testing.T) {
 	if want := []string{"project_key"}; !reflect.DeepEqual(knownNonSecretCredentialFields, want) {
 		t.Fatalf("knownNonSecretCredentialFields = %q, want %q", knownNonSecretCredentialFields, want)

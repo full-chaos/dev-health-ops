@@ -69,6 +69,39 @@ func TestLaunchDarklyResetIsReadInEpochMilliseconds(t *testing.T) {
 	}
 }
 
+func TestLaunchDarklyAuthTokenResetIsReadInEpochMilliseconds(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		headers http.Header
+		want    time.Duration
+	}{
+		{"auth-token reset alone", http.Header{"X-Ratelimit-Auth-Token-Reset": {resetMillis(7 * time.Second)}}, 7 * time.Second},
+		{"both, auth-token later", http.Header{"X-Ratelimit-Reset": {resetMillis(3 * time.Second)}, "X-Ratelimit-Auth-Token-Reset": {resetMillis(9 * time.Second)}}, 9 * time.Second},
+		{"both, general later", http.Header{"X-Ratelimit-Reset": {resetMillis(9 * time.Second)}, "X-Ratelimit-Auth-Token-Reset": {resetMillis(3 * time.Second)}}, 9 * time.Second},
+		{"auth-token reset past 24 hours, general kept", http.Header{"X-Ratelimit-Reset": {resetMillis(3 * time.Second)}, "X-Ratelimit-Auth-Token-Reset": {resetMillis(24*time.Hour + time.Millisecond)}}, 3 * time.Second},
+		{"auth-token reset in the past", http.Header{"X-Ratelimit-Auth-Token-Reset": {resetMillis(-time.Minute)}}, 0},
+		{"auth-token reset is text", http.Header{"X-Ratelimit-Auth-Token-Reset": {"abc"}}, 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if got := resetDelay("launchdarkly", test.headers, resetNow()); got != test.want {
+				t.Fatalf("RetryAfter %s, want %s", got, test.want)
+			}
+		})
+	}
+}
+
+func TestAuthTokenResetIsIgnoredForOtherProviders(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []string{"github", "gitlab", "pagerduty", "jira", "linear"} {
+		if got := resetDelay(provider, http.Header{"X-Ratelimit-Auth-Token-Reset": {resetMillis(7 * time.Second)}}, resetNow()); got != 0 {
+			t.Fatalf("%s: RetryAfter %s, want 0", provider, got)
+		}
+	}
+}
+
 func TestLaunchDarklyResetHeaderIsReadInEpochMilliseconds(t *testing.T) {
 	t.Parallel()
 	raw := strconv.FormatInt(time.Now().Add(5*time.Second).UnixMilli(), 10)

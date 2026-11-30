@@ -82,7 +82,11 @@ func TestGoAPIToolsImageShipsEveryFileWorkersctlReadsAtRunTime(t *testing.T) {
 	t.Parallel()
 	root := rootOf(t)
 	dockerfile := readFile(t, filepath.Join(root, "docker", "go-api-tools.Dockerfile"))
-	runtimeStage := dockerfile[strings.Index(dockerfile, "FROM ${TOOLS_RUNTIME_IMAGE} AS runtime"):]
+	stageStart := strings.Index(dockerfile, "FROM ${TOOLS_RUNTIME_IMAGE} AS runtime")
+	if stageStart < 0 {
+		t.Fatal("no runtime stage FROM line in docker/go-api-tools.Dockerfile")
+	}
+	runtimeStage := dockerfile[stageStart:]
 	const workdir = "/app/go-api/"
 	var shipped []string
 	for _, match := range dockerCopyLine.FindAllStringSubmatch(runtimeStage, -1) {

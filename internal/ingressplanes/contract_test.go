@@ -176,6 +176,7 @@ func TestValidateRefusesWhatItCannotRoute(t *testing.T) {
 		"public: a dot for a slash":                     {func(c *Contract) { c.PublicHostRules[0].Path = "/api.v1/people" }, "can take a request from rule 2"},
 		"public: a start of a token rule":               {func(c *Contract) { c.PublicHostRules[0].Path = "/api/v1/people/me" }, "can take a request from rule 2"},
 		"public: a token rule in full":                  {func(c *Contract) { c.PublicHostRules[0].Path = "/api/v1/people/me/metric" }, "can take a request from rule 2"},
+		"public: a dot inside a token":                  {func(c *Contract) { c.PublicHostRules[0].Path = "/api/v1/people/a.b/metric" }, "can take a request from rule 2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			contract := validContract()
@@ -340,16 +341,20 @@ func TestSchemaAndValidatorAgree(t *testing.T) {
 			delete(d, "regex_mode")
 		},
 		// The paths that only the public host lists.
-		"no public_host_rules":  func(d map[string]any) { delete(d, "public_host_rules") },
-		"public: not a list":    func(d map[string]any) { d["public_host_rules"] = map[string]any{} },
-		"public: prefix":        func(d map[string]any) { public(d)["path_type"] = "Prefix" },
-		"public: anchored":      func(d map[string]any) { public(d)["path_type"] = "ImplementationSpecific" },
-		"public: regex path":    func(d map[string]any) { public(d)["path"] = "/metrics$" },
-		"public: semicolon":     func(d map[string]any) { public(d)["path"] = "/met;rics" },
-		"public: unknown plane": func(d map[string]any) { public(d)["plane"] = "web" },
-		"public: unknown key":   func(d map[string]any) { public(d)["service"] = "go-api" },
-		"public: missing plane": func(d map[string]any) { delete(public(d), "plane") },
-		"public: key Path":      func(d map[string]any) { public(d)["Path"] = public(d)["path"]; delete(public(d), "path") },
+		"no public_host_rules":    func(d map[string]any) { delete(d, "public_host_rules") },
+		"public: not a list":      func(d map[string]any) { d["public_host_rules"] = map[string]any{} },
+		"public: prefix":          func(d map[string]any) { public(d)["path_type"] = "Prefix" },
+		"public: anchored":        func(d map[string]any) { public(d)["path_type"] = "ImplementationSpecific" },
+		"public: regex path":      func(d map[string]any) { public(d)["path"] = "/metrics$" },
+		"public: semicolon":       func(d map[string]any) { public(d)["path"] = "/met;rics" },
+		"public: unknown plane":   func(d map[string]any) { public(d)["plane"] = "web" },
+		"public: unknown key":     func(d map[string]any) { public(d)["service"] = "go-api" },
+		"public: missing plane":   func(d map[string]any) { delete(public(d), "plane") },
+		"public: dot segment":     func(d map[string]any) { public(d)["path"] = "/docs/./x" },
+		"public: dot-dot segment": func(d map[string]any) { public(d)["path"] = "/docs/../x" },
+		"public: only a dot":      func(d map[string]any) { public(d)["path"] = "/." },
+		"public: only two dots":   func(d map[string]any) { public(d)["path"] = "/.." },
+		"public: key Path":        func(d map[string]any) { public(d)["Path"] = public(d)["path"]; delete(public(d), "path") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			document := load(t)

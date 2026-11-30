@@ -107,6 +107,8 @@ type ownershipRow struct {
 	// IsPrimary, Specificity and Priority are the row's rank (repository and project ownership).
 	IsPrimary             uint8
 	Specificity, Priority int
+	// Share is the stored linked share of a repository ownership row; nil when the row carries none.
+	Share *float64
 }
 
 func (row ownershipRow) joinID() string { return row.ProjectID }
@@ -206,11 +208,11 @@ func loadMatrixFacts(ctx context.Context, t *testing.T, conn driver.Conn, org st
 		return nil
 	})
 	matrixQuery(ctx, t, conn, `SELECT team_id, provider, ifNull(toString(repo_id), ''), repo_full_name, toString(source), valid_from, valid_to,
-	is_primary, toInt64(specificity), toInt64(priority)
+	is_primary, toInt64(specificity), toInt64(priority), share
 FROM team_repo_ownership FINAL WHERE org_id = ?`, args, func(rows driver.Rows) error {
 		var row ownershipRow
 		var specificity, priority int64
-		if err := rows.Scan(&row.TeamID, &row.Provider, &row.RepoID, &row.RepoName, &row.Source, &row.ValidFrom, &row.ValidTo, &row.IsPrimary, &specificity, &priority); err != nil {
+		if err := rows.Scan(&row.TeamID, &row.Provider, &row.RepoID, &row.RepoName, &row.Source, &row.ValidFrom, &row.ValidTo, &row.IsPrimary, &specificity, &priority, &row.Share); err != nil {
 			return err
 		}
 		row.Specificity, row.Priority = int(specificity), int(priority)

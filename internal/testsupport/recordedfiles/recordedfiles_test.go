@@ -137,7 +137,7 @@ func TestTheGuardRefusesEachWayAFileCanChangeUnseen(t *testing.T) {
 	}{
 		{"nothing changed", func(*testing.T, string) {}, nil},
 		{"a new file with no row", func(t *testing.T, repo string) { write(t, repo, "a/testdata/new.json", "{}") },
-			[][]string{{"a/testdata/new.json is not in a/testdata.manifest.tsv", "-kind <python-recorded|provider-recorded|hand-written|go-generated> a/testdata/new.json"}}},
+			[][]string{{"a/testdata/new.json is not in a/testdata.manifest.tsv", "-kind <python-recorded|provider-recorded|hand-written|go-generated|web-printed> a/testdata/new.json"}}},
 		{"one byte more in a hand-written file", func(t *testing.T, repo string) { write(t, repo, "a/testdata/case.json", `{"case": 1} `) },
 			[][]string{{"a/testdata/case.json changed", "its row in a/testdata.manifest.tsv holds", "-kind hand-written a/testdata/case.json"}}},
 		{"one byte more in a recorded Python answer", func(t *testing.T, repo string) {
@@ -151,7 +151,7 @@ func TestTheGuardRefusesEachWayAFileCanChangeUnseen(t *testing.T) {
 		{"one byte more in a provider's recorded page", func(t *testing.T, repo string) { write(t, repo, "a/testdata/pages/page_0.json", `{"page": 0} `) },
 			[][]string{{"a/testdata/pages/page_0.json changed", "-kind provider-recorded"}}},
 		{"one byte more in an unclassified file", func(t *testing.T, repo string) { write(t, repo, "a/testdata/old.sql", "select 2;\n") },
-			[][]string{{"a/testdata/old.sql changed", "It has no kind yet", "-kind <python-recorded|provider-recorded|hand-written|go-generated> a/testdata/old.sql"}}},
+			[][]string{{"a/testdata/old.sql changed", "It has no kind yet", "-kind <python-recorded|provider-recorded|hand-written|go-generated|web-printed> a/testdata/old.sql"}}},
 		{"a file deleted", func(t *testing.T, repo string) { remove(t, repo, "a/testdata/case.json") },
 			[][]string{{"a/testdata.manifest.tsv has a row for case.json and the file is gone", "-sync"}}},
 		{"a manifest deleted", func(t *testing.T, repo string) { remove(t, repo, "tests/fixtures.manifest.tsv") },
@@ -375,6 +375,25 @@ func TestTheVerbRefusesWhatOnlyARecordingMayChange(t *testing.T) {
 		_, err := Set(repo, []string{"a/other/x.json"}, Change{Kind: HandWritten})
 		refused(t, err, "is not under a testdata directory")
 	})
+}
+
+// A wire capture the web repository printed has its own kind, and a change of
+// its bytes is refused with that kind in the fix line.
+func TestTheVerbGivesTheKindWebPrintedToAWireCapture(t *testing.T) {
+	repo := tree(t)
+	write(t, repo, "a/testdata/wire_capture/q_captured.graphql", "query Q { a }\n")
+	set(t, repo, Change{Kind: WebPrinted}, "a/testdata/wire_capture/q_captured.graphql")
+	if got := found(t, repo); len(got) != 0 {
+		t.Fatalf("problems after the verb: %q", got)
+	}
+	if !strings.Contains(read(t, repo, "a/testdata.manifest.tsv"), "\tweb-printed\twire_capture/q_captured.graphql\n") {
+		t.Error("the wire capture's row has another kind")
+	}
+	write(t, repo, "a/testdata/wire_capture/q_captured.graphql", "query Q { b }\n")
+	got := found(t, repo)
+	if len(got) != 1 || !strings.Contains(got[0], "-kind web-printed a/testdata/wire_capture/q_captured.graphql") {
+		t.Errorf("a changed web-printed file: %q, want one problem whose fix line names -kind web-printed", got)
+	}
 }
 
 // What the verb does for the ordinary cases: a file added, a file changed, a

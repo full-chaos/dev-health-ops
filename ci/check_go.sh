@@ -184,34 +184,47 @@ fi
 # starts, with the reaper on or off. After the call (pass, fail, INT, TERM) the
 # containers of that session are removed by id (ci/reap-testcontainers-session.sh:
 # label filter only, never a prune). A caller-set TESTCONTAINERS_SESSION_ID wins.
-# The go test runs in its own session (setsid), so its pid is its process-group id and the trap
-# stops the whole group (TERM, then KILL after 10 s) before the reap, but only when the pgid is that pid and not
-# this shell's own group; otherwise it stops the recorded pid only. A SIGKILL of this script skips the trap; the
-# reaper (when on) or a host sweep by session id covers that case.
+# The go test runs in its own session (setsid -w: under monitor mode setsid forks, and -w keeps the wait on the go test), so its
+# pid is its session and process-group id and the trap stops the whole group (TERM, the reap, then KILL after 5 s if the go test is still there)
+# but only when the session id is that pid and the pgid is not this shell's own group; otherwise it stops the recorded pid only
+# (TERM, the reap, KILL of that pid after 5 s). pgrep that is missing or fails counts as "members remain". A SIGKILL of
+# this script skips the trap; the reaper (when on) or a host sweep by session id covers that case.
 TC_TRAP_PID="" TC_TRAP_SID="" TC_TRAP_PGID=""
 tc_trap() {
-  local i
-  # A TERM before the setup loop recorded the group: resolve it now (the same private-group guard applies below).
+  local i pg_rc=0 sid_of="" killer=""
+  # A TERM before the setup loop recorded the group: resolve it now (the same private-session guard applies below).
   if [ -z "${TC_TRAP_PGID}" ]; then
-    TC_TRAP_PGID="$(ps -o pgid= -p "${TC_TRAP_PID}" 2>/dev/null | tr -d ' ' || true)"
+    sid_of="$(ps -o sid= -p "${TC_TRAP_PID}" 2>/dev/null | tr -d ' ' || true)"
+    if [ -n "${sid_of}" ] && [ "${sid_of}" = "${TC_TRAP_PID}" ]; then TC_TRAP_PGID="${sid_of}"; fi
   fi
   # Group kill only for a private group: pgid == the recorded go test pid and != this shell's own group.
   if [ -n "${TC_TRAP_PGID}" ] && [ "${TC_TRAP_PGID}" = "${TC_TRAP_PID}" ] \
-    && [ "${TC_TRAP_PGID}" != "$(ps -o pgid= -p "$$" | tr -d ' ')" ]; then
+    && [ "${TC_TRAP_PGID}" != "$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ' || true)" ]; then
     kill -TERM -- "-${TC_TRAP_PGID}" 2>/dev/null || true
-    for i in $(seq 1 100); do
-      pgrep -g "${TC_TRAP_PGID}" >/dev/null 2>&1 || break
+    bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
+    ( sleep 5; kill -KILL -- "-${TC_TRAP_PGID}" ) >/dev/null 2>&1 &
+    killer=$!
+    wait "${TC_TRAP_PID}" 2>/dev/null || true
+    kill "${killer}" 2>/dev/null || true
+    for i in $(seq 1 30); do
+      pg_rc=0
+      pgrep -g "${TC_TRAP_PGID}" >/dev/null 2>&1 || pg_rc=$?
+      [ "${pg_rc}" -ne 1 ] || break
       sleep 0.1
     done
-    if pgrep -g "${TC_TRAP_PGID}" >/dev/null 2>&1; then
+    if [ "${pg_rc}" -ne 1 ]; then
       kill -KILL -- "-${TC_TRAP_PGID}" 2>/dev/null || true
+      bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
     fi
   else
     echo "check_go.sh: no private process group for the go test; stopping pid ${TC_TRAP_PID} only" >&2
     kill -TERM "${TC_TRAP_PID}" 2>/dev/null || true
+    bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
+    ( sleep 5; kill -KILL "${TC_TRAP_PID}" ) >/dev/null 2>&1 &
+    killer=$!
+    wait "${TC_TRAP_PID}" 2>/dev/null || true
+    kill "${killer}" 2>/dev/null || true
   fi
-  wait "${TC_TRAP_PID}" 2>/dev/null || true
-  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
   exit 143
 }
 
@@ -266,7 +279,7 @@ run_integration_go_test() {
   [[ "${sid}" =~ ^[A-Za-z0-9._-]{8,64}$ ]] \
     || die "TESTCONTAINERS_SESSION_ID must match ^[A-Za-z0-9._-]{8,64}\$"
   if command -v setsid >/dev/null 2>&1; then
-    private_group=(setsid)
+    private_group=(setsid -w)
   fi
   # With a json file, go test writes -json to that file (never a pipe: a child that keeps stdout open cannot stall a
   # reader, the CHAOS-11794 class) and a renderer (a read loop of the file until go test exits, through
@@ -319,10 +332,10 @@ run_integration_go_test() {
   TC_TRAP_PGID=""
   trap tc_trap INT TERM
   if [ "${#private_group[@]}" -gt 0 ]; then
-    own_pgid="$(ps -o pgid= -p "$$" | tr -d ' ')"
+    own_pgid="$(ps -o pgid= -p "$" 2>/dev/null | tr -d ' ' || true)"
     for i in $(seq 1 50); do
       kill -0 "${pid}" 2>/dev/null || { TC_TRAP_PGID=""; break; }
-      TC_TRAP_PGID="$(ps -o pgid= -p "${pid}" 2>/dev/null | tr -d ' ' || true)"
+      TC_TRAP_PGID="$(ps -o sid= -p "${pid}" 2>/dev/null | tr -d ' ' || true)"
       [ "${TC_TRAP_PGID}" = "${pid}" ] && [ "${TC_TRAP_PGID}" != "${own_pgid}" ] && break
       TC_TRAP_PGID=""
       sleep 0.1

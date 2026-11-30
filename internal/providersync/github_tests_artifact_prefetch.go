@@ -145,14 +145,14 @@ func (prefetcher *githubTestsArtifactPrefetcher) startNext(current int) {
 	prefetcher.pending = prefetch
 }
 
-// headroom reports whether the walk's latest rate reading leaves at least githubTestsPrefetchMinRemainingShare of the
-// limit. No reading yet is no headroom: the walk stays serial until it has one.
+// headroom reports whether the walk's latest core rate reading leaves at least githubTestsPrefetchMinRemainingShare of
+// the limit. No core reading yet is no headroom: the walk stays serial until it has one.
 func (prefetcher *githubTestsArtifactPrefetcher) headroom() bool {
 	observed := prefetcher.observed
-	if !observed.seen || observed.limit <= 0 {
+	if !observed.coreSeen || observed.coreLimit <= 0 {
 		return false
 	}
-	return float64(observed.remaining) >= githubTestsPrefetchMinRemainingShare*float64(observed.limit)
+	return float64(observed.coreRemaining) >= githubTestsPrefetchMinRemainingShare*float64(observed.coreLimit)
 }
 
 // take hands the walk the prefetched download of items[index] when one is pending for it: it waits for the download,

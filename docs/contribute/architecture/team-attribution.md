@@ -3108,6 +3108,36 @@ describes) is UNCHANGED and still Python — only the two wrapper functions that
 into `work_item_metrics_daily`/`work_item_team_attributions`/`work_item_state_durations_daily`
 records are gone.
 
+### 0.8 Readers fail closed on an identity they cannot resolve
+
+Two readers outside this repository pick a team from rows that can disagree. Both fail closed:
+when the rows name different answers, the reader gives none, and never picks a winner.
+
+- **A work item id under two repositories (the team vote).** `work_item_team_attributions` is
+  keyed by (`repo_id`, `work_item_id`), but an evidence ref in
+  `work_unit_investments.structural_evidence_json` carries the id only, and a jira or linear id
+  has no repository part. When the latest primary rows of one id sit under more than one
+  repository AND name more than one team, the id gives no vote. The same team under two
+  repositories still votes once. Several primary teams on one repository's item keep the vote's
+  tie-break (larger team id). Readers: dev-health-go `readers.ReadTeamThemeMix`, and acr's
+  owning-team evidence vote (`devhealthfacts`, the project roll-up's work units without a repo
+  link).
+- **An ownership row whose two columns name two projects.** `team_project_ownership` names a
+  project by `project_id` and by `project_key`. When the two resolve to different projects,
+  the row gives the team neither project. A clean row for the same team and project still
+  counts. Readers: dev-health-go `readers.ProjectOwnershipJoinSQL` and
+  `ProjectOwnershipCatalogJoinSQL` (from v0.50.0), so the project rollups, the work-item
+  authorization relation and acr's team project reach. acr's graph producer applies the same
+  rule to its team-project edges.
+
+**Open in this repository.** Several served readers here still join
+`work_item_team_attributions` on `work_item_id` alone, with no such guard:
+`internal/queryapi/analytics/flowmatrix.go`, `internal/queryapi/drilldown/issues.go`,
+`internal/queryapi/people/drilldownissues.go`, `internal/queryapi/quadrant/quadrant.go`,
+`internal/queryapi/aggflame/clickhouse.go`, `internal/queryapi/home/queries_signal_attribution.go`
+and `internal/queryapi/workgraph/teamattribution.go` (the work-unit team vote). Each is to be
+checked, then fixed with a red cell first.
+
 ---
 
 ## 1. Attribution cascade (decision flow)

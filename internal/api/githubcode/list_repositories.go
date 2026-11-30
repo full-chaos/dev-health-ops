@@ -277,7 +277,7 @@ func merge(base, reference, params string) string {
 func (c Client) core() restcore.Core {
 	return restcore.Core{Provider: "github", HTTP: c.HTTP, Sleep: c.Sleep,
 		Headers:     map[string]string{"Authorization": "token " + c.Token, "Accept": "application/vnd.github+json"},
-		IsRetryable: retryable, RetryAfter: retryAfter, Classify: classify}
+		IsRetryable: retryable, RetryAfter: retryAfter, Classify: classify, BaseURL: strings.TrimRight(orDefault(c.BaseURL), "/")}
 }
 
 // diagnostic is _lowered_github_headers: the diagnostic headers present,

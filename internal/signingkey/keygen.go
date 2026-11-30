@@ -162,8 +162,8 @@ const ensureAttempts = 5
 
 func ensureOnce(dir, keyID string) (changed bool, err error) {
 	paths := PathsIn(dir)
-	removeStaleTemps(filepath.Dir(paths.Private))
-	removeStaleTemps(filepath.Dir(paths.JWKS))
+	removeStaleTemps(paths.Private)
+	removeStaleTemps(paths.JWKS)
 	// Read order matters. Commits go private key first, JWKS second, and
 	// nothing is ever removed, so a JWKS that is present at the first read
 	// implies a private key that is present at the later read. Reading the
@@ -316,7 +316,11 @@ func checkKeySet(paths KeyPaths, keyID string) error {
 // a younger one may belong to a run that is still writing.
 const staleTempAge = time.Minute
 
-func removeStaleTemps(dir string) {
+// removeStaleTemps removes only the temp files writeNew makes for final: a
+// name in the same directory that carries the marker but is not ours is left.
+func removeStaleTemps(final string) {
+	dir := filepath.Dir(final)
+	prefix := "." + filepath.Base(final) + tempMarker
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return // absent, or a symlink: never read or delete through it
 	}
@@ -325,7 +329,7 @@ func removeStaleTemps(dir string) {
 		return
 	}
 	for _, e := range entries {
-		if !strings.Contains(e.Name(), tempMarker) {
+		if !strings.HasPrefix(e.Name(), prefix) {
 			continue
 		}
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) >= staleTempAge {

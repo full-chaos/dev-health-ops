@@ -126,6 +126,27 @@ func TestTestopsPooledSuiteSourceServesTheRowsOfTheOrganizationWideRead(t *testi
 	if final, raw := countOf(org, true), countOf(org, false); final != finalBefore || raw != rawBefore+1 {
 		t.Fatalf("control: after the older version the organization holds %d rows (FINAL %d); want %d (FINAL %d)", raw, final, rawBefore+1, finalBefore)
 	}
+	// One run per raw-arm rule, so that each rule alone decides a row (CHAOS-14613). A slot row is a copy of a kept slot's row.
+	slotRow := func(runID, suiteID, slot string, attempt uint32, retracted uint8, legacy []string, synced time.Time, duration *float64) {
+		t.Helper()
+		copySuiteRows(t, ctx, stack.conn, "FINAL WHERE org_id = ? AND run_id = '43600014601' AND report_slot = 'unit' AND run_attempt = 2 LIMIT 1", []any{org}, func(row map[string]any) {
+			row["run_id"], row["suite_id"], row["report_slot"], row["run_attempt"] = runID, suiteID, slot, attempt
+			row["retracted"], row["legacy_suite_ids"], row["last_synced"], row["duration_seconds"] = retracted, legacy, synced, duration
+		})
+	}
+	// Slot-retired: a live row of the newest attempt in a slot whose newest row (the later sync) is a retraction row.
+	slotRow("43600014606", "c14613-sr-live", "sr", 1, 0, []string{}, dayD.Add(20*time.Hour), ptrFloat(1.5))
+	slotRow("43600014606", "c14613-sr-gone", "sr", 1, 1, []string{}, dayD.Add(21*time.Hour), nil)
+	// Retired-slot legacy ids: the id is listed only by the retired slot's attempt-1 row; no row of its newest attempt lists it.
+	slotRow("43600014607", "c14613-rl-live", "rl", 1, 0, []string{"c14613-rl-old"}, dayD.Add(20*time.Hour), ptrFloat(2.5))
+	slotRow("43600014607", "c14613-rl-gone", "rl", 2, 1, []string{}, dayD.Add(21*time.Hour), nil)
+	retiredInsertPreSlotCopy(t, stack, org, "43600014607", "c14613-rl-old", dayD.Add(10*time.Hour+time.Minute), "")
+	// Newest-attempt legacy ids: the id is listed by a kept slot's newest attempt; no retired slot lists it.
+	slotRow("43600014608", "c14613-nl-live", "nl", 1, 0, []string{"c14613-nl-old"}, dayD.Add(20*time.Hour), ptrFloat(4.5))
+	retiredInsertPreSlotCopy(t, stack, org, "43600014608", "c14613-nl-old", dayD.Add(10*time.Hour+time.Minute), "")
+	// Suite-row retracted: a retraction row of the newest attempt in a slot whose newest row (the later sync) is live.
+	slotRow("43600014609", "c14613-rr-gone", "rr", 1, 1, []string{}, dayD.Add(20*time.Hour), nil)
+	slotRow("43600014609", "c14613-rr-live", "rr", 1, 0, []string{}, dayD.Add(21*time.Hour), ptrFloat(5.5))
 	// The other organization: the same repository and run ids (a copy of every row version).
 	copySuiteRows(t, ctx, stack.conn, "WHERE org_id = ?", []any{org}, func(row map[string]any) { row["org_id"] = other })
 	rawA, finalA, rawB, finalB := countOf(org, false), countOf(org, true), countOf(other, false), countOf(other, true)
@@ -220,13 +241,13 @@ func TestTestopsPooledSuiteSourceServesTheRowsOfTheOrganizationWideRead(t *testi
 			red := !reflect.DeepEqual(mutated.rows, want.rows) || mutated.p95 != want.p95 || mutated.p50 != want.p50
 			t.Logf("MUTANT14595 %s %s red=%v: rows %d -> %d, p95 %s -> %s, median %s -> %s", phase, m.rule, red,
 				len(want.rows), len(mutated.rows), want.p95, mutated.p95, want.p50, mutated.p50)
-			if !red && m.mustBeRed {
+			if !red {
 				t.Errorf("MUTANT14595 %s %s stayed green: the fixture does not exercise the rule", phase, m.rule)
 			}
 		}
 	}
 	mutants("mixed window", mixed, []suiteSourceMutant{
-		{"stored-arm-marker", "WHERE pooled_samples_stored = 1", "WHERE pooled_samples_stored = 0", true},
+		{"stored-arm-marker", "WHERE pooled_samples_stored = 1", "WHERE pooled_samples_stored = 0"},
 	})
 	noSamples(org, dayBefore)
 	whole := compare("every day without samples")
@@ -234,11 +255,11 @@ func TestTestopsPooledSuiteSourceServesTheRowsOfTheOrganizationWideRead(t *testi
 		t.Fatalf("control: every day without samples serves no row")
 	}
 	mutants("every day without samples", whole, []suiteSourceMutant{
-		{"newest-attempt", "report_slot != '' AND run_attempt = newest_attempt AND", "report_slot != '' AND", true},
-		{"slot-retired", " AND slot_retired = 0)", ")", false},
-		{"retired-slot-legacy-ids", " AND NOT has(retired_legacy_ids, suite_id)", "", false},
-		{"newest-attempt-legacy-ids", "AND NOT has(newest_legacy_ids, suite_id) ", "", false},
-		{"suite-row-retracted", "AND retracted = 0 AND slot_retired", "AND slot_retired", false},
+		{"newest-attempt", "report_slot != '' AND run_attempt = newest_attempt AND", "report_slot != '' AND"},
+		{"slot-retired", " AND slot_retired = 0)", ")"},
+		{"retired-slot-legacy-ids", " AND NOT has(retired_legacy_ids, suite_id)", ""},
+		{"newest-attempt-legacy-ids", "AND NOT has(newest_legacy_ids, suite_id) ", ""},
+		{"suite-row-retracted", "AND retracted = 0 AND slot_retired", "AND slot_retired"},
 	})
 	// The other organization's day without samples changes neither the first organization's rows nor its read.
 	noSamples(other, dayD)
@@ -327,9 +348,7 @@ func copySuiteRows(t *testing.T, ctx context.Context, conn driver.Conn, where st
 	}
 }
 
-// suiteSourceMutant drops or flips one rule of testopspooled.SuiteRunsSource. mustBeRed is false for a rule the fixture is
-// not proven to exercise: its result is logged only.
+// suiteSourceMutant drops or flips one rule of testopspooled.SuiteRunsSource.
 type suiteSourceMutant struct {
 	rule, old, new string
-	mustBeRed      bool
 }

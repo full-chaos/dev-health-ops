@@ -229,6 +229,7 @@ func TestEveryGuardRowAnswersADelegatedBearerByItsRow(t *testing.T) {
 	delegatedToken := mountedTokens.MustMint(t, edtokens.Claims{UserID: mountedUser, OrgID: mountedOrg.String(), Actor: &actor})
 	params := regexp.MustCompile(`\{([^}]*)\}`)
 	probed := map[string]int{}
+	var refused []string
 	for _, route := range mountedRoutesWith(t, func(a *policy.Authenticator) { a.DelegatedRows(rows) }) {
 		row := byKey[route.key()]
 		value, has := row["delegated_bearer"].(string)
@@ -269,6 +270,10 @@ func TestEveryGuardRowAnswersADelegatedBearerByItsRow(t *testing.T) {
 		case value == "allowed" && denied:
 			t.Errorf("%s: allowed row refused the delegated bearer", route.key())
 		}
+		if denied {
+			refused = append(refused, route.key())
+			t.Logf("refused row: %s", route.key())
+		}
 		if denied || value == "allowed" {
 			probed[value]++
 		} else {
@@ -276,7 +281,7 @@ func TestEveryGuardRowAnswersADelegatedBearerByItsRow(t *testing.T) {
 		}
 	}
 	if probed["denied"] < 150 || probed["allowed"] == 0 {
-		t.Fatalf("probed %v: the mounted rows were not reached", probed)
+		t.Fatalf("probed %v: the mounted rows were not reached; refused rows %d: %v", probed, len(refused), refused)
 	}
 	t.Logf("probed %v", probed)
 }

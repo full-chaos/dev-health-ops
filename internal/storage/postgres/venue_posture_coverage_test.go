@@ -118,6 +118,9 @@ func TestHandBuiltVenuesCreateEveryDomainPostureTable(t *testing.T) {
 				missing = append(missing, table)
 			}
 		}
+		for _, gap := range venueFixtureGaps(venueDecls(t, filepath.Join(root, pkg)), required) {
+			t.Errorf("%s: fixture %s", pkg, gap)
+		}
 		functions := createdObjects(t, filepath.Join(root, pkg), createFunctionPattern)
 		for _, function := range requiredPostureFunctionNames() {
 			if !functions[function] {
@@ -153,6 +156,172 @@ func TestHandBuiltVenuesCreateEveryDomainPostureTable(t *testing.T) {
 				"stale exemption suppressing nothing, or a misspelled path", pkg)
 		}
 	}
+}
+
+// venueDecl is one top-level declaration of a package's tests: the tables its
+// own string literals create and the same-package top-level names it refers to.
+type venueDecl struct {
+	file    string
+	name    string
+	created map[string]bool
+	refs    map[string]bool
+}
+
+func venueDeclName(decl ast.Decl) []string {
+	switch d := decl.(type) {
+	case *ast.FuncDecl:
+		if d.Recv != nil {
+			return nil
+		}
+		return []string{d.Name.Name}
+	case *ast.GenDecl:
+		var names []string
+		for _, spec := range d.Specs {
+			if v, ok := spec.(*ast.ValueSpec); ok {
+				for _, id := range v.Names {
+					names = append(names, id.Name)
+				}
+			}
+		}
+		return names
+	}
+	return nil
+}
+
+// venueDecls reads every top-level declaration of dir's _test.go files.
+func venueDecls(t *testing.T, dir string) []venueDecl {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decls []venueDecl
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		file, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if parseErr != nil {
+			t.Fatalf("parse %s: %v", path, parseErr)
+		}
+		for _, decl := range file.Decls {
+			names := venueDeclName(decl)
+			if len(names) == 0 {
+				continue
+			}
+			created := map[string]bool{}
+			refs := map[string]bool{}
+			ast.Inspect(decl, func(node ast.Node) bool {
+				switch n := node.(type) {
+				case *ast.Ident:
+					refs[n.Name] = true
+				case *ast.BasicLit:
+					if n.Kind != token.STRING {
+						return true
+					}
+					text, unquoteErr := strconv.Unquote(n.Value)
+					if unquoteErr != nil {
+						return true
+					}
+					for _, match := range createTablePattern.FindAllStringSubmatch(text, -1) {
+						created[strings.ToLower(match[1])] = true
+					}
+				}
+				return true
+			})
+			for _, name := range names {
+				decls = append(decls, venueDecl{file: entry.Name(), name: name, created: created, refs: refs})
+			}
+		}
+	}
+	return decls
+}
+
+// venueFixtureGaps names, per fixture, the required tables it does not create.
+// A fixture is a top-level declaration whose own literals CREATE a posture
+// table, that no other such declaration builds on (those are building blocks,
+// judged inside the fixture that uses them), and that a test calling
+// CheckDomainAuthorization reaches by name. It is judged on its own tables plus
+// those of the same-package declarations it reaches, so a harness composed from
+// helpers is read whole while a sibling fixture's tables never cover it. A
+// package's union can hide a fixture that lacks what another fixture creates.
+func venueFixtureGaps(decls []venueDecl, required []string) []string {
+	byName := map[string][]venueDecl{}
+	for _, decl := range decls {
+		byName[decl.name] = append(byName[decl.name], decl)
+	}
+	isRequired := map[string]bool{}
+	for _, table := range required {
+		isRequired[table] = true
+	}
+	reach := func(root venueDecl) (map[string]bool, map[string]bool) {
+		tables := map[string]bool{}
+		for table := range root.created {
+			tables[table] = true
+		}
+		seen := map[string]bool{root.name: true}
+		queue := []venueDecl{root}
+		for len(queue) > 0 {
+			current := queue[0]
+			queue = queue[1:]
+			for ref := range current.refs {
+				if seen[ref] {
+					continue
+				}
+				seen[ref] = true
+				for _, next := range byName[ref] {
+					for table := range next.created {
+						tables[table] = true
+					}
+					queue = append(queue, next)
+				}
+			}
+		}
+		return tables, seen
+	}
+	owners := map[string]bool{}
+	for _, decl := range decls {
+		for table := range decl.created {
+			if isRequired[table] {
+				owners[decl.name] = true
+			}
+		}
+	}
+	builtOn := map[string]bool{}
+	checked := map[string]bool{}
+	for _, decl := range decls {
+		_, seen := reach(decl)
+		for name := range seen {
+			if name != decl.name && owners[name] && owners[decl.name] {
+				builtOn[name] = true
+			}
+			if decl.refs["CheckDomainAuthorization"] {
+				checked[name] = true
+			}
+		}
+	}
+	var gaps []string
+	for _, decl := range decls {
+		if !owners[decl.name] || builtOn[decl.name] || !checked[decl.name] {
+			continue
+		}
+		reached, _ := reach(decl)
+		var missing []string
+		for _, table := range required {
+			if !reached[table] {
+				missing = append(missing, table)
+			}
+		}
+		if len(missing) > 0 {
+			gaps = append(gaps, decl.file+" "+decl.name+" builds a venue by hand but never creates "+
+				strings.Join(missing, ", ")+", which domainPosture() requires. A sibling "+
+				"fixture creating them does not cover this one: CheckDomainAuthorization "+
+				"fails closed per venue.")
+		}
+	}
+	sort.Strings(gaps)
+	return gaps
 }
 
 // requiredPostureTables is every table the domain role's readiness check
@@ -432,6 +601,24 @@ func columnScopedVenueGaps(created map[string][][]string) []string {
 		}
 	}
 	return gaps
+}
+
+func TestAVenueFixtureMissingAPostureTableIsNamedEvenWhenASiblingCreatesIt(t *testing.T) {
+	required := []string{"t_a", "t_b", "t_c", "t_d"}
+	dir := t.TempDir()
+	full := "package p\n\nconst full = `CREATE TABLE public.t_a (id int); CREATE TABLE public.t_b (id int); CREATE TABLE public.t_c (id int); CREATE TABLE public.t_d (id int);`\n"
+	planted := "package p\n\nconst planted = `CREATE TABLE public.t_a (id int); CREATE TABLE public.t_b (id int); CREATE TABLE public.t_c (id int);`\n"
+	caller := "package p\n\nfunc TestX() { CheckDomainAuthorization(); _ = full; _ = planted }\n"
+	narrow := "package p\n\nconst narrow = `CREATE TABLE public.t_a (id int);`\n"
+	for name, src := range map[string]string{"full_test.go": full, "planted_test.go": planted, "narrow_test.go": narrow, "caller_test.go": caller} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gaps := venueFixtureGaps(venueDecls(t, dir), required)
+	if len(gaps) != 1 || !strings.HasPrefix(gaps[0], "planted_test.go planted ") || !strings.Contains(gaps[0], "t_d") {
+		t.Fatalf("gaps = %v, want exactly one naming planted and t_d", gaps)
+	}
 }
 
 func TestTheVenueColumnCheckReadsColumnListsAndNamesAGap(t *testing.T) {

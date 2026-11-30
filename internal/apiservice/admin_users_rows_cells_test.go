@@ -410,3 +410,35 @@ func TestAdminUsersRowsImpersonationWritesAreRefusedAndReadsKeepTheLegacyAnswer(
 		}
 	}
 }
+
+// adminUsersImpersonationRefusedKeys are the five /admin/users rows an impersonation session is refused on: list, get,
+// update, delete and set password.
+var adminUsersImpersonationRefusedKeys = []string{
+	"GET /api/v1/admin/users",
+	"GET /api/v1/admin/users/{user_id}",
+	"PATCH /api/v1/admin/users/{user_id}",
+	"DELETE /api/v1/admin/users/{user_id}",
+	"POST /api/v1/admin/users/{user_id}/password",
+}
+
+// With the impersonation switch on, the real /admin/users routes refuse the admin's own bearer beside a live
+// impersonation row with the session's 403, one named sub-test per route; with the switch off the same request is
+// not refused (the control: the switch is what refuses).
+func TestAdminUsersRoutesRefuseALegacyImpersonationCallerWithTheSwitchOn(t *testing.T) {
+	for _, key := range adminUsersImpersonationRefusedKeys {
+		t.Run(key, func(t *testing.T) {
+			for _, switchOn := range []bool{true, false} {
+				handler, minter := adminConfigServerScoped(t, nil, withUsersCellCallers, realRoutes, refuseLegacyCaller(switchOn))
+				token := minter.mint(probeAdminUser, map[string]any{"sid": sessionid.Wire(cellAdminSID), "org_id": nil})
+				got := usersCellDo(handler, key, token)
+				refused := got.status == http.StatusForbidden && got.body == impersonationBody
+				if switchOn && (!refused || got.header.Get("X-Impersonating") != "") {
+					t.Errorf("%s: switch on: %d %q X-Impersonating=%q, want 403 %s", key, got.status, got.body, got.header.Get("X-Impersonating"), impersonationBody)
+				}
+				if !switchOn && got.body == impersonationBody {
+					t.Errorf("%s: switch off: refused with %d %q, want the handler's answer", key, got.status, got.body)
+				}
+			}
+		})
+	}
+}

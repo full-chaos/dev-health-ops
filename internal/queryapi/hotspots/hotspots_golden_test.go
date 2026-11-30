@@ -3,6 +3,7 @@ package hotspots
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
 // The golden holds, for neutral synthetic requests (repo filters, row caps,
@@ -106,6 +109,14 @@ func TestHotspotsMatchesTheFrozenGolden(t *testing.T) {
 			}
 			client := &fakeClient{responses: responses, errs: make([]error, len(responses))}
 			got, err := Resolve(context.Background(), client, "org-1", since, until, tc.RepoIDs, limit)
+			if len(tc.RepoIDs) > MaxRepoIDsBound {
+				// CHAOS-14550: the recording cut this list; Go refuses it with no read.
+				var gqlErr *gqlerror.Error
+				if !errors.As(err, &gqlErr) || len(client.statements) != 0 {
+					t.Fatalf("%d repoIds: err %v, %d statements; want a *gqlerror.Error and 0 statements", len(tc.RepoIDs), err, len(client.statements))
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("Resolve: %v", err)
 			}

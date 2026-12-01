@@ -332,7 +332,6 @@ internal/goapicli/routing	docs_guards_test.go	docs	tree	*.md
 internal/goapicli/routing	docs_guards_test.go	internal	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	docs_guards_test.go	src	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	sinks_test.go	internal/goapicli/routing	dir	*
-internal/goapiproof	catalog_path_wiring_test.go	unexpressed	-	-
 internal/goapiproof	edge_bearer_env_var_absence_test.go	unexpressed	-	*.go
 internal/goapiproof	writeskew_inventory_test.go	unexpressed	-	-
 internal/gqlgenguard	confinement_test.go	unexpressed	-	-

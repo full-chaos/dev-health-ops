@@ -1010,8 +1010,9 @@ func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("next Step: %v", err)
 	}
-	if len(next.StaleFinalizeRedriven) != 1 || next.StaleFinalizeRedriven[0] != locked || venue.redriveRows(t, ctx, locked) != 1 {
-		t.Fatalf("after the lock: redriven %v, want the formerly locked run", next.StaleFinalizeRedriven)
+	if rows := venue.redriveRows(t, ctx, locked); len(next.StaleFinalizeRedriven) != 1 || next.StaleFinalizeRedriven[0] != locked || rows != 1 {
+		t.Fatalf("after the lock: redriven %v, failures %+v, deferred %d, %d redrive rows of the run; want the formerly locked run",
+			next.StaleFinalizeRedriven, next.StaleFinalizeFailures, next.StaleFinalizeDeferred, rows)
 	}
 }
 

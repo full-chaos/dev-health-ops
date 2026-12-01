@@ -638,7 +638,7 @@ func readRetiredOffDefault(t *testing.T, stack attemptsStack, client *dhclickhou
 	if err != nil {
 		t.Fatal(err)
 	}
-	risk, err := testopsrisk.Resolve(ctx, client, org, model.TestOpsRiskInput{StartDate: graphqldate.New(day), EndDate: graphqldate.New(day.Add(24 * time.Hour))})
+	risk, err := testopsrisk.Resolve(ctx, client, org, model.TestOpsRiskInput{StartDate: graphqldate.New(day), EndDate: graphqldate.New(day.Add(24 * time.Hour))}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

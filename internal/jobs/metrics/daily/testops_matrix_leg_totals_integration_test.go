@@ -210,7 +210,7 @@ FROM testops_test_metrics_daily WHERE org_id = ? AND repo_id = ? AND day = ? ORD
 	windowJSON, err := json.Marshal(window)
 	must(err)
 	served.window = string(windowJSON)
-	risk, err := testopsrisk.Resolve(ctx, client, org, model.TestOpsRiskInput{StartDate: graphqldate.New(day), EndDate: graphqldate.New(day.Add(24 * time.Hour))})
+	risk, err := testopsrisk.Resolve(ctx, client, org, model.TestOpsRiskInput{StartDate: graphqldate.New(day), EndDate: graphqldate.New(day.Add(24 * time.Hour))}, false)
 	must(err)
 	risk.OrgID = ""
 	riskJSON, err := json.Marshal(risk)

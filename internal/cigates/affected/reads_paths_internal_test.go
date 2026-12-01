@@ -56,7 +56,6 @@ func CheckReadsPathsAreTrackedRepositoryPaths(t *testing.T, scan func(string) ([
 	}
 	// Root names that reach a read only through a helper of their own package stay reads (the value flow, flow.go).
 	for _, want := range []struct{ file, path string }{
-		{"internal/cigates/bigboy/compose_schema_test.go", "compose.yml"},          // g.read("compose.yml")
 		{"internal/cigates/docs/content_test.go", "mkdocs.yml"},                    // d.read("mkdocs.yml")
 		{"internal/cigates/workflows/auth_corpus_external_test.go", "compose.yml"}, // readRepoFile(t, "compose.yml")
 		{"internal/cigates/chpin/chpin_test.go", "compose.yml"},                    // one("compose", "compose.yml", ...)

@@ -1,6 +1,6 @@
 // Package bigboyrender holds bigboy's small ci helpers: the dho_api_ch users.d renderer, the ClickHouse grants
 // comparison, the Postgres posture deltas of a cut and the values sha rewrite of bump-swap. cmd/cigate runs them as
-// `cigate bigboy <verb>`; the ci/bigboy shell scripts call those verbs.
+// `cigate bigboy <verb>`; the bigboy shell scripts of the deploy repo call those verbs.
 //
 // Each was a Python script; the ports keep their arguments, exit codes, output and written files byte for byte
 // (testdata/README.md records the Python runs the tests replay). Where Python stopped on an uncaught exception

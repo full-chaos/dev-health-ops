@@ -281,7 +281,7 @@ func TestThePackagesMeasuredHeavyOnMainHaveRows(t *testing.T) {
 	for _, r := range weightRows(t) {
 		weighted[r.pkg] = true
 	}
-	for _, key := range []string{"internal/cigates/outboundtransport", "internal/cigates/raceunweighted", "internal/cigates/bigboy",
+	for _, key := range []string{"internal/cigates/outboundtransport", "internal/cigates/raceunweighted",
 		"internal/syncdispatchruntime", "internal/testsupport/venueoracle/goldenhygiene", "internal/queryapiservice",
 		"internal/auth/contracts", "internal/cigates/affected",
 		"internal/storage/clickhouse", "internal/cigates/docstools", "internal/platform/tracing"} {

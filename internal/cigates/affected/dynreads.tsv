@@ -168,10 +168,6 @@ internal/auth/writerinventory	users_guard_census_test.go
 internal/auth/writerinventory	usersowned_census_shapes_test.go
 internal/auth/writerinventory	usersowned_census_test.go
 internal/authzenforce	census_test.go
-internal/bigboycompose	billing_edge_override_test.go
-internal/bigboycompose	dsn_class_test.go
-internal/bigboycompose	restart_policy_test.go
-internal/bigboycompose	worker_plane_test.go
 internal/chmigrate	rollback_version_row_test.go
 internal/cigates/abstime	abstime.go
 internal/cigates/affected	ci_script_helpers_test.go
@@ -189,17 +185,6 @@ internal/cigates/affectedmodule	affected_helpers_test.go
 internal/cigates/affectedmodule	ci_script_helpers_test.go
 internal/cigates/affectedreject	affected_helpers_test.go
 internal/cigates/affectedreject	ci_script_helpers_test.go
-internal/cigates/bigboy	compose_ch_users_test.go
-internal/cigates/bigboy	compose_render_test.go
-internal/cigates/bigboy	compose_schema_test.go
-internal/cigates/bigboy	composecfg_misc_test.go
-internal/cigates/bigboy	composecfg_postgres_test.go
-internal/cigates/bigboy	cut_compose_chain_test.go
-internal/cigates/bigboy	cut_entry_point_test.go
-internal/cigates/bigboy	cut_harness_test.go
-internal/cigates/bigboy	harness_test.go
-internal/cigates/bigboy	repin_old8_guard_test.go
-internal/cigates/bigboy	repin_support_test.go
 internal/cigates/bigboyrender	chusers.go
 internal/cigates/bigboyrender	guards_test.go
 internal/cigates/bigboyrender	helpers_test.go
@@ -458,8 +443,6 @@ internal/gqlgenguard	testsupport_test.go
 internal/httpguard	origin_census_test.go
 internal/httpguard	redirect_sites_test.go
 internal/identityalias	resolver.go
-internal/ingressplanes	compose_bigboy_clickhouse_probe_test.go
-internal/ingressplanes	compose_bigboy_system_logs_test.go
 internal/ingressplanes	compose_stack_test.go
 internal/ingressplanes	compose_system_logs_test.go
 internal/ingressplanes	contract.go

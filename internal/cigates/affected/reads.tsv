@@ -52,10 +52,6 @@ internal/auth/repoidentityprojection	test	contracts
 internal/auth/restorefence	test	docs
 internal/auth/revisionfeed	test	contracts
 internal/auth/writerinventory	test	ci
-internal/bigboycompose	test	.env.example
-internal/bigboycompose	test	ci
-internal/bigboycompose	test	compose.yml
-internal/bigboycompose	test	deploy
 internal/cacheinvalidation	test	contracts
 internal/cigates/affected	code	.github
 internal/cigates/affected	code	ci
@@ -72,11 +68,6 @@ internal/cigates/affectedmodule	test	docs
 internal/cigates/affectedreject	test	.github
 internal/cigates/affectedreject	test	ci
 internal/cigates/affectedreject	test	docs
-internal/cigates/bigboy	test	.github
-internal/cigates/bigboy	test	ci
-internal/cigates/bigboy	test	compose.yml
-internal/cigates/bigboy	test	deploy
-internal/cigates/bigboy	test	docker
 internal/cigates/bigboyrender	test	ci
 internal/cigates/cachepoison	test	.github
 internal/cigates/chartgates	test	alerts
@@ -263,7 +254,6 @@ internal/syncdispatchcontract	test	contracts
 internal/syncdispatchruntime	test	contracts
 internal/syncroute	test	contracts
 internal/testsupport/authrows	test	ci
-internal/testsupport/bigboydir	code	ci
 internal/testsupport/idpstub	test	docker
 internal/testsupport/providerstub	test	ci
 internal/testsupport/ratchet	code	ci

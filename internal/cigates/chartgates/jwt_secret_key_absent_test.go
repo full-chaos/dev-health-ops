@@ -233,15 +233,15 @@ func TestNoDeploymentCarriesTheHS256KeyPlanted(t *testing.T) {
 		{"key-line-in-a-ci-yml", surfaces, func(t *testing.T, root string) {
 			writeFile(t, root, "ci/zz.yml", "e: ${"+key+"}\n")
 		}, hs256Surface, "ci/zz.yml:1"},
-		{"key-line-in-a-ci-bigboy-yml", surfaces, func(t *testing.T, root string) {
-			writeFile(t, root, "ci/bigboy/compose.bigboy.yml", "e: ${"+key+"}\n")
-		}, hs256Surface, "ci/bigboy/compose.bigboy.yml:1"},
+		{"key-line-in-a-ci-subdir-yml", surfaces, func(t *testing.T, root string) {
+			writeFile(t, root, "ci/zzdir/compose.zz.yml", "e: ${"+key+"}\n")
+		}, hs256Surface, "ci/zzdir/compose.zz.yml:1"},
 		{"key-line-in-a-ci-sh", surfaces, func(t *testing.T, root string) {
 			writeFile(t, root, "ci/zz.sh", "export "+key+"=x\n")
 		}, hs256Surface, "ci/zz.sh:1"},
 		{"key-line-in-a-ci-subdir-sh", surfaces, func(t *testing.T, root string) {
-			writeFile(t, root, "ci/bigboy/zz.sh", "export "+key+"=x\n")
-		}, hs256Surface, "ci/bigboy/zz.sh:1"},
+			writeFile(t, root, "ci/zzdir/zz.sh", "export "+key+"=x\n")
+		}, hs256Surface, "ci/zzdir/zz.sh:1"},
 		{"key-line-in-a-ci-yaml", surfaces, func(t *testing.T, root string) {
 			writeFile(t, root, "ci/zz.yaml", "name: AUTH_"+key+"\n")
 		}, hs256Surface, "ci/zz.yaml:1"},

@@ -479,7 +479,8 @@ Two rules hold for every read of the tree:
 
 4. **An issue has at most one parent issue, and one open `PART_OF` edge.**
    The edge comes from `work_items.parent_id`. Only Linear
-   (`linear:<IDENT>`) and Jira (`jira:<KEY>`) write it; both keys are unique in
+   (`linear:<IDENT>`), Jira (`jira:<KEY>`) and GitHub issues (`gh:<owner>/<repo>#<n>`,
+   the sub-issue parent) write it; both keys are unique in
    the provider's own namespace, so the parent is the one work item of that
    exact id anywhere in the org (the same exact-id match the investment
    hierarchy cascade walks, `internal/jobs/investment/hierarchycascade.go`).

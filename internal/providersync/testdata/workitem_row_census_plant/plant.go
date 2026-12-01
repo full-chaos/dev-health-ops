@@ -3,12 +3,12 @@
 package plant
 
 type githubWorkItemRow struct {
-	WorkItemID  string
-	Title       string
-	Labels      []string
-	ParentID    *string
-	EpicID      *string
-	DueAtAbsent bool
+	WorkItemID         string
+	Title              string
+	Labels             []string
+	ParentID, Reporter *string
+	EpicID             *string
+	DueAtAbsent        bool
 }
 
 type linearWorkItemRow struct{ WorkItemID string }
@@ -21,7 +21,7 @@ func bypassLiteral() githubWorkItemRow {
 
 func bypassFieldWrites(row *githubWorkItemRow, parent string) {
 	row.DueAtAbsent = true
-	row.ParentID = &parent
+	row.Reporter = &parent
 	row.EpicID = &parent
 }
 
@@ -32,7 +32,7 @@ func bypassLinear() []linearWorkItemRow {
 }
 
 func bypassIndirect(row *githubWorkItemRow, parent string) *string {
-	*row.ParentID = parent
+	*row.Reporter = parent
 	row.Labels[0] = parent
 	return &row.Title
 }

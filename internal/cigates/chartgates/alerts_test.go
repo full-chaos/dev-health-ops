@@ -207,6 +207,12 @@ func skipMetricNamePinned(g *guard) {
 	g.expect(metric == "dev_health_provider_artifact_skipped_total", "the real exporter writes the artifact-skipped series as %q, want dev_health_provider_artifact_skipped_total", metric)
 }
 
+func skipReadsMetricPinned(g *guard) {
+	metric, labels := scrapeArtifactReads(g)
+	g.expect(metric == readsMetric, "the real exporter writes the artifact-reads series as %q, want %s", metric, readsMetric)
+	g.expect(equal(labels, []string{"dataset", "provider"}), "the real reads series carries labels %v, want [dataset provider]", labels)
+}
+
 func skipAlertTargetsRealMetric(g *guard) {
 	metric, labels := scrapeArtifactSkips(g)
 	expr := str(skipAlertDoc(g)["expr"])
@@ -251,11 +257,37 @@ func skipAlertForOutlastsWindow(g *guard) {
 	g.expect(minutes(f[1], f[2]) > minutes(w[1], w[2]), "`for` (%s) must be strictly longer than the lookback window (%s) or a single isolated skip can satisfy `for` before its sample ages out of the window", str(a["for"]), w[0])
 }
 
-var thresholdZero = regexp.MustCompile(`\)\s*>\s*0\s*$`)
+var (
+	ratioThreshold = regexp.MustCompile(`\)\s*>\s*(0\.\d+)\s+and\b`)
+	readsVolume    = regexp.MustCompile(`dev_health_provider_artifact_reads_total\[\d+[hm]\]\s*\)\s*\)\s*>=\s*(\d+)\s*$`)
+	divByReads     = regexp.MustCompile(`/\s*sum by \([^)]*\)\s*\(\s*increase\(\s*dev_health_provider_artifact_reads_total\[`)
+	anyWindow      = regexp.MustCompile(`increase\([^\[]*\[(\d+[hm])\]\)`)
+)
 
-func skipAlertThresholdIsAnyNonzero(g *guard) {
+const readsMetric = "dev_health_provider_artifact_reads_total"
+
+func skipAlertIsRatioWithVolumeGuard(g *guard) {
 	expr := strings.TrimSpace(str(skipAlertDoc(g)["expr"]))
-	g.expect(thresholdZero.MatchString(expr), "the threshold must be the simple '> 0'; the `for > window` property does the 'not a single event' work: %q", expr)
+	names := metricNames(expr)
+	g.expect(names["dev_health_provider_artifact_skipped_total"] && names[readsMetric], "%s expr must divide the skip counter by the reads counter (%s) as whole names: %q", skipAlert, readsMetric, expr)
+	g.expect(divByReads.MatchString(expr), "%s expr is not a ratio: the skip counter must be divided by sum(increase(%s)): %q", skipAlert, readsMetric, expr)
+	if m := ratioThreshold.FindStringSubmatch(expr); m == nil {
+		g.failf("%s ratio threshold must be a fraction between 0 and 1 followed by the volume guard: %q", skipAlert, expr)
+	} else {
+		v, _ := strconv.ParseFloat(m[1], 64)
+		g.expect(v > 0 && v < 1, "%s ratio threshold %v is not a fraction in (0, 1)", skipAlert, v)
+	}
+	if m := readsVolume.FindStringSubmatch(expr); m == nil {
+		g.failf("%s needs a min-volume guard on the reads counter (>= N): %q", skipAlert, expr)
+	} else {
+		n, _ := strconv.Atoi(m[1])
+		g.expect(n >= 20, "%s min-volume guard %d is too small to stop a ratio on a few reads", skipAlert, n)
+	}
+	windows := map[string]bool{}
+	for _, w := range anyWindow.FindAllStringSubmatch(expr, -1) {
+		windows[w[1]] = true
+	}
+	g.expect(len(windows) == 1, "%s must read numerator and denominator over ONE window, got %v", skipAlert, windows)
 }
 
 func skipAlertAnnotationExplainsLocalization(g *guard) {
@@ -550,9 +582,10 @@ func TestAlertGuardsRealTree(t *testing.T) {
 		check{"alert-names-unique", alertNamesUnique},
 		check{"no-celery-alerts", noCeleryAlerts},
 		check{"skip-metric-name-pinned", skipMetricNamePinned},
+		check{"skip-reads-metric-pinned", skipReadsMetricPinned},
 		check{"skip-alert-targets-real-metric", skipAlertTargetsRealMetric},
 		check{"skip-alert-for-outlasts-window", skipAlertForOutlastsWindow},
-		check{"skip-alert-threshold-any-nonzero", skipAlertThresholdIsAnyNonzero},
+		check{"skip-alert-ratio-with-volume-guard", skipAlertIsRatioWithVolumeGuard},
 		check{"skip-alert-annotation-localization", skipAlertAnnotationExplainsLocalization},
 		check{"skip-alert-labels-bounded", skipAlertLabelsBounded},
 		check{"skip-alert-name-unique", skipAlertNameUniqueInFile},
@@ -590,7 +623,7 @@ func TestAlertGuardsPlantedDefects(t *testing.T) {
 	sweepSrc := []string{rulesRel, reconcilerLoop, outboxLoop, "contracts/jobs/v1/registry.json"}
 	dash := []string{dashboardRel}
 	const lagPanel = `"expr": "max by (job, instance) (worker_stream_lag)"`
-	const skipExpr = "sum by (provider, dataset) (\n            increase(dev_health_provider_artifact_skipped_total[25h])\n          ) > 0\n        for: 26h\n"
+	const skipExpr = "          ) > 0.1\n          and\n          sum by (provider, dataset) (\n            increase(dev_health_provider_artifact_reads_total[25h])\n          ) >= 50\n        for: 26h\n"
 	runPlanted(t, []planted{
 		{"alert-removed-from-the-go-workers-group", rules, mut(rulesRel, "- alert: GoWorkerStreamLagHigh", "- alert: GoWorkerStreamLagHighX"), workerAlertsCoverSignals, "alert set differs"},
 		{"alert-reads-another-metric", rules, mut(rulesRel, "max by (job, instance) (worker_stream_lag)", "max by (job, instance) (worker_stream_depth)"), workerAlertsCoverSignals, "as a whole name"},
@@ -600,8 +633,12 @@ func TestAlertGuardsPlantedDefects(t *testing.T) {
 		{"duplicate-alert-name", rules, mut(rulesRel, "- alert: GoWorkerStreamLagHigh", "- alert: GoWorkerStreamPendingTooOld"), alertNamesUnique, "must be unique"},
 		{"celery-group-returns", rules, appendText(rulesRel, "\n  - name: celery\n    rules:\n      - alert: CeleryWorkerDown\n        expr: up == 0\n"), noCeleryAlerts, "celery"},
 		{"skip-alert-reads-another-metric", withGo, mut(rulesRel, "increase(dev_health_provider_artifact_skipped_total[25h])", "increase(dev_health_provider_artifact_skips_total[25h])"), skipAlertTargetsRealMetric, "does not read the series the real exporter writes"},
+		{"skip-alert-denominator-reads-another-metric", rules, mut(rulesRel, "increase(dev_health_provider_artifact_reads_total[25h])\n            )\n          ) > 0.1", "increase(dev_health_provider_artifact_read_total[25h])\n            )\n          ) > 0.1"), skipAlertIsRatioWithVolumeGuard, "must be divided by"},
+		{"skip-alert-denominator-window-differs", rules, mut(rulesRel, "increase(dev_health_provider_artifact_reads_total[25h])\n            )\n          ) > 0.1", "increase(dev_health_provider_artifact_reads_total[1h])\n            )\n          ) > 0.1"), skipAlertIsRatioWithVolumeGuard, "ONE window"},
+		{"skip-alert-ratio-threshold-zeroed", rules, mut(rulesRel, skipExpr, strings.Replace(skipExpr, ") > 0.1", ") > 0", 1)), skipAlertIsRatioWithVolumeGuard, "fraction between 0 and 1"},
+		{"skip-alert-volume-guard-dropped", rules, mut(rulesRel, skipExpr, strings.Replace(skipExpr, ") >= 50", ") >= 2", 1)), skipAlertIsRatioWithVolumeGuard, "too small"},
+		{"skip-alert-ratio-flipped-to-bare-count", rules, mut(rulesRel, "            )\n            /\n            sum by", "            )\n            +\n            sum by"), skipAlertIsRatioWithVolumeGuard, "not a ratio"},
 		{"skip-alert-for-shortened", rules, mut(rulesRel, skipExpr, strings.Replace(skipExpr, "for: 26h", "for: 24h", 1)), skipAlertForOutlastsWindow, "strictly longer"},
-		{"skip-alert-threshold-raised", rules, mut(rulesRel, skipExpr, strings.Replace(skipExpr, ") > 0", ") > 5", 1)), skipAlertThresholdIsAnyNonzero, "simple '> 0'"},
 		{"skip-alert-annotation-loses-localization", rules, mutAll(rulesRel, "repository", "repo"), skipAlertAnnotationExplainsLocalization, "localization"},
 		{"skip-alert-grows-a-repository-dimension", rules, mut(rulesRel, skipExpr, strings.Replace(skipExpr, "(provider, dataset)", "(provider, dataset, repository)", 1)), skipAlertLabelsBounded, "repository"},
 		{"skip-alert-routed-to-nobody", rules, mut(rulesRel, "          team: platform\n        annotations:\n          summary: \"Provider {{ $labels.provider }}/{{ $labels.dataset }} is sustaining", "          team: nobody\n        annotations:\n          summary: \"Provider {{ $labels.provider }}/{{ $labels.dataset }} is sustaining"), skipAlertLabelsBounded, "team label"},

@@ -825,6 +825,7 @@ func (handler *Handler) observeGitHubTestsExpiredArtifacts(claim providersync.Cl
 			continue
 		}
 		for count := 0; count < observation.Count; count++ {
+			handler.ProviderMetrics.RecordArtifactRead(claim.Provider, claim.Dataset)
 			handler.ProviderMetrics.RecordArtifactSkipped(claim.Provider, claim.Dataset, observation.Cause)
 		}
 	}

@@ -267,6 +267,7 @@ type Metrics struct {
 	deepStop                       map[string]uint64
 	perRunTruncation               map[string]uint64
 	artifactSkipped                map[string]uint64
+	artifactReads                  map[string]uint64
 	openRunSkipped                 map[string]uint64
 	nonReportMembersSkipped        map[string]uint64
 	skippedArtifactCauseOverflow   map[string]uint64
@@ -338,6 +339,7 @@ func NewMetrics() *Metrics {
 		deepStop:                       map[string]uint64{},
 		perRunTruncation:               map[string]uint64{},
 		artifactSkipped:                map[string]uint64{},
+		artifactReads:                  map[string]uint64{},
 		openRunSkipped:                 map[string]uint64{},
 		nonReportMembersSkipped:        map[string]uint64{},
 		skippedArtifactCauseOverflow:   map[string]uint64{},
@@ -602,6 +604,22 @@ func (m *Metrics) RecordArtifactSkipped(provider, dataset, reason string) {
 	defer m.mu.Unlock()
 	m.artifactSkipped[metricProvider(provider)+":"+MetricDatasetLabel(dataset)+
 		":"+MetricArtifactSkipReasonLabel(reason)]++
+}
+
+// RecordArtifactRead counts ONE provider artifact read attempt, by bounded
+// provider and dataset. It is the denominator of dev_health_provider_artifact_skipped_total:
+// every place that can record a skip records a read first (a skip is a read
+// attempt that did not yield a report), so skipped <= reads per series and
+// the ProviderArtifactSkipsSustained ratio is well defined. The label set is
+// the closed {provider,dataset} one on purpose: no reason, no repository, no
+// run (CHAOS-4240).
+func (m *Metrics) RecordArtifactRead(provider, dataset string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.artifactReads[metricProvider(provider)+":"+MetricDatasetLabel(dataset)]++
 }
 
 // metricOpenRunSkipReasonVocabulary is the closed set of reasons one open run's
@@ -1984,6 +2002,13 @@ func (m *Metrics) WritePrometheus(writer io.Writer) error {
 		writer, "dev_health_provider_prepared_snapshot_discarded_total",
 		"Prepared route snapshots discarded as unusable, by bounded provider, dataset, and reason.",
 		"reason", m.snapshotDiscarded,
+	); err != nil {
+		return err
+	}
+	if err := writeProviderDatasetCounter(
+		writer, "dev_health_provider_artifact_reads_total",
+		"Provider artifact read attempts, healthy or skipped, by bounded provider and dataset. The denominator of dev_health_provider_artifact_skipped_total; counts looks, not distinct artifacts (CHAOS-4240).",
+		m.artifactReads,
 	); err != nil {
 		return err
 	}

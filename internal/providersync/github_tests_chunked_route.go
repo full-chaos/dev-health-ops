@@ -2879,6 +2879,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 						if artifact.Expired {
 							continue // unreachable: expired artifacts are split out before the cap (CHAOS-13980)
 						}
+						client.Metrics.RecordArtifactRead(claim.Provider, claim.Dataset)
 						archive, notFound, downloadErr, prefetchRequests, prefetchObserved, prefetched := runPrefetch.take(index)
 						if prefetched {
 							requests += prefetchRequests

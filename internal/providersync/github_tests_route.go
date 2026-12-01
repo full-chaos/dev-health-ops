@@ -615,6 +615,7 @@ func (handler GitHubTestsRouteHandler) Collect(
 			return CompleteRouteBatch{}, ErrPaginationCapExceeded
 		}
 		for _, artifact := range artifacts {
+			client.Metrics.RecordArtifactRead(claim.Provider, claim.Dataset)
 			// notFound is not distinguished here: this route has no totality
 			// accounting, and its own len(archive)==0 branch below already
 			// treats a routine 404/410 and a genuinely empty 2xx body

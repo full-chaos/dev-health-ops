@@ -1012,6 +1012,7 @@ func (handler GitLabTestsRouteHandler) CollectChunks(
 						summary = nil
 					}
 				}
+				client.Metrics.RecordArtifactRead(claim.Provider, claim.Dataset)
 				report, present, reportErr := fetchGitLabTestsReport(ctx, &counted, root, runID)
 				if errors.Is(reportErr, errGitLabTestsReportTooLarge) {
 					cursor = recordGitLabTestsSkippedItem(
@@ -1073,6 +1074,7 @@ func (handler GitLabTestsRouteHandler) CollectChunks(
 						runReport.lose(githubTestsPerRunCapCause)
 					}
 					for _, job := range artifactJobs {
+						client.Metrics.RecordArtifactRead(claim.Provider, claim.Dataset)
 						archive, found, downloadErr := downloadGitLabTestsArtifactFound(ctx, &counted, root, stringValue(job.ID))
 						if errors.Is(downloadErr, errGitLabTestsArtifactTooLarge) {
 							cursor = recordGitLabTestsSkippedItem(

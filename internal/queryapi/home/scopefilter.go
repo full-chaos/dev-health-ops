@@ -85,23 +85,16 @@ func repoFilterRequested(f Filters) bool {
 
 // filterEmptyReason is Response.FilterEmptyReason (CHAOS-9098): why the
 // repositories a request names matched nothing, by the one rule of
-// teamscope.ClassifyEmptyFilter. nil when the request names no repository, and
-// whenever something matched. An unresolved service or developer scope says so
-// with its own reason (CHAOS-13707); an unresolved repository scope keeps the
-// repository rule.
+// teamscope.ClassifyEmptyFilter, nil whenever something matched. A team scope
+// that names no repository says team_owns_no_repository when its teams own no
+// repository (teamscope.TeamOwnsNoRepository, CHAOS-13870); else nil. An
+// unresolved service or developer scope says so with its own reason
+// (CHAOS-13707); an unresolved repository scope keeps the repository rule.
 func filterEmptyReason(ctx context.Context, client QueryClient, f Filters, orgID string, asOf time.Time) (*teamscope.EmptyReason, error) {
 	if f.Scope.Unresolved() {
 		if reason := teamscope.ScopeNotFoundReason(f.Scope.Level); reason != nil {
 			return reason, nil
 		}
-	}
-	refs := teamscope.NamedRepoRefs(f.Scope.Level, f.Scope.IDs, f.What.Repos)
-	if len(refs) == 0 {
-		return nil, nil
-	}
-	resolved, err := resolveRepoIDs(ctx, client, refs, orgID)
-	if err != nil {
-		return nil, err
 	}
 	var teamIDs []string
 	if f.Scope.Level == "team" {
@@ -110,6 +103,14 @@ func filterEmptyReason(ctx context.Context, client QueryClient, f Filters, orgID
 				teamIDs = append(teamIDs, id)
 			}
 		}
+	}
+	refs := teamscope.NamedRepoRefs(f.Scope.Level, f.Scope.IDs, f.What.Repos)
+	if len(refs) == 0 {
+		return teamscope.TeamOwnsNoRepository(ctx, client, orgID, teamIDs, asOf)
+	}
+	resolved, err := resolveRepoIDs(ctx, client, refs, orgID)
+	if err != nil {
+		return nil, err
 	}
 	held := 0
 	if len(teamIDs) > 0 {

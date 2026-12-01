@@ -57,9 +57,7 @@ func TestGitLabDeploymentsRouteMirrorsPythonReleaseMRWindowSinglePageAndEvidence
 			{"id":502,"iid":8,"status":"success","environment":{"name":"production"},"created_at":"2026-07-22T10:00:00Z","deployable":{"started_at":"2026-07-22T09:58:00Z","finished_at":"2026-07-22T10:05:00Z","status":"success"},"sha":"main","ref":"v1.2.3"},
 			{"id":503,"iid":9,"status":"success","environment":{"name":"old"},"created_at":"2026-06-30T10:00:00Z","deployable":{"started_at":"2026-06-30T09:58:00Z","finished_at":"2026-06-30T10:05:00Z","status":"success"},"sha":"old","ref":"old"}
 		]`, headers: http.Header{"X-Next-Page": []string{"2"}}},
-		{body: `[{"iid":11,"state":"merged","merged_at":"2026-08-01T09:00:00Z"}]`},
 		{body: `[{"iid":44,"state":"opened","merged_at":""},{"iid":45,"state":"merged","merged_at":"2026-07-21T10:00:00Z"}]`},
-		{body: `[{"iid":99,"state":"merged","merged_at":"2026-06-30T09:00:00Z"}]`},
 	}}
 	claim := nativeTestClaim("gitlab", "deployments")
 	batch, err := (GitLabDeploymentsRouteHandler{}).Collect(
@@ -74,7 +72,7 @@ func TestGitLabDeploymentsRouteMirrorsPythonReleaseMRWindowSinglePageAndEvidence
 		t.Fatalf("effects=%+v", batch.Effects)
 	}
 	if batch.Watermark == nil || claim.BeforeAt == nil || !batch.Watermark.Equal(*claim.BeforeAt) ||
-		batch.Evidence.Requests != 6 || batch.Evidence.Pages != 5 ||
+		batch.Evidence.Requests != 4 || batch.Evidence.Pages != 3 ||
 		batch.Evidence.Records != 1 || batch.Evidence.CapReached {
 		t.Fatalf("batch=%+v", batch)
 	}
@@ -100,9 +98,7 @@ func TestGitLabDeploymentsRouteMirrorsPythonReleaseMRWindowSinglePageAndEvidence
 		"/api/v4/projects/123",
 		"/api/v4/projects/123/releases?page=1&per_page=100",
 		"/api/v4/projects/123/deployments?order_by=created_at&page=1&per_page=100&sort=desc",
-		"/api/v4/projects/123/repository/commits/future/merge_requests?page=1&per_page=100",
 		"/api/v4/projects/123/repository/commits/main/merge_requests?page=1&per_page=100",
-		"/api/v4/projects/123/repository/commits/old/merge_requests?page=1&per_page=100",
 	}
 	if len(doer.requests) != len(wantRequests) {
 		t.Fatalf("requests=%d want=%d", len(doer.requests), len(wantRequests))

@@ -136,7 +136,7 @@ func (handler GitLabDeploymentsRouteHandler) Collect(
 	pages := releasePages + deploymentPages
 	for _, deployment := range deployments {
 		sha := stringValue(deployment["sha"])
-		if sha == "" {
+		if sha == "" || !inWindow[stringValue(deployment["id"])] {
 			continue
 		}
 		mergeRequests, mergeRequestPages, mergeRequestErr := fetchGitLabDeploymentObjects(
@@ -153,10 +153,10 @@ func (handler GitLabDeploymentsRouteHandler) Collect(
 		if mergeRequestErr != nil {
 			// A failed lookup (rate limited, 5xx, transport, an answered 401) of a deployment this batch keeps stops
 			// the unit, so the window is read again (Python kept the deployment unattributed and acknowledged the
-			// window). Every listed deployment is still looked up, as Python does; a failed lookup of one outside the
-			// window, or another answered 4xx, leaves only that deployment unattributed; the effects sink carries a
-			// stored attribution forward over it.
-			if verdict, _ := classifyLookupFailure(mergeRequestErr, nil); verdict == lookupFails && inWindow[stringValue(deployment["id"])] {
+			// window). A deployment outside the window is not looked up (CHAOS-14661; Python looked up every listed
+			// one). Another answered 4xx leaves only that deployment unattributed; the effects sink carries a stored
+			// attribution forward over it.
+			if verdict, _ := classifyLookupFailure(mergeRequestErr, nil); verdict == lookupFails {
 				return CompleteRouteBatch{}, mergeRequestErr
 			}
 			slog.Warn("gitlab_deployments.merge_request_lookup_failed", logging.ProviderIDAttr("deployment_id", stringValue(deployment["id"])), "cause", mergeRequestErr.Error())

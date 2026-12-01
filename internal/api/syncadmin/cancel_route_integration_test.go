@@ -65,11 +65,25 @@ func startCancelVenue(t *testing.T) *cascadeVenue {
 	guard := testGuard(t)
 	mux := http.NewServeMux()
 	for _, route := range h.cancelRoutes(func(handler http.HandlerFunc) http.Handler { return guard.Wrap(policy.AdminOrg, handler) }) {
-		mux.Handle(route.Method+" "+route.Pattern, route.Handler)
+		mux.Handle(route.Method+" "+route.Pattern, cancelAccessRow(route.Handler))
 	}
 	v.server = httptest.NewServer(mux)
 	t.Cleanup(v.server.Close)
 	return v
+}
+
+// cancelAccessRowPattern is the endpoint-profile row the access check judges the unmounted cancel routes under: the
+// sync configuration trigger, the same class (AdminOrg, a user access token). The routes' own rows land when they
+// are mounted, and this stand-in goes with them.
+const cancelAccessRowPattern = "POST /api/v1/admin/sync-configs/{config_id}/trigger"
+
+// cancelAccessRow serves handler with the request's route row set to cancelAccessRowPattern (the access check reads
+// the mux pattern; the path values stay the cancel route's own).
+func cancelAccessRow(handler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Pattern = cancelAccessRowPattern
+		handler.ServeHTTP(w, r)
+	})
 }
 
 func runCancelPath(id string) string { return "/api/v1/admin/sync-runs/" + id + "/cancel" }

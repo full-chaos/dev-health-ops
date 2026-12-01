@@ -13,6 +13,14 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/pgmigrate"
 )
 
+// forwardOnlyRevisions are the revisions declared forward-only, such as the drop of a table: nothing reverts them, and a
+// downgrade that has to cross one is refused. A down file that refuses does not put its revision on the list: every
+// other revision must go down to its previous schema.
+func forwardOnlyRevisions(t *testing.T) map[string]bool {
+	t.Helper()
+	return pgmigrate.ForwardOnlyRevisions()
+}
+
 // tailRoundTrip is check (g) of the post-freeze rule (CHAOS-10751): for every Go-only revision above the baseline, the
 // schema after its down file equals the schema the upgrade to the previous revision builds, and up again returns to
 // the head. A revision that changes nothing in the recorded shape fails, because the comparison would measure nothing.
@@ -35,7 +43,17 @@ func tailRoundTrip(t *testing.T) {
 		}
 	}
 	head := d.at(t, len(chain))
+	only := forwardOnlyRevisions(t)
 	for k := len(chain) - 1; k >= first; k-- {
+		if only[chain[k].Revision] {
+			before := schemaShape(t, head)
+			code, _, stderr := goDowngrade(t, head, previousName(t, chain, k))
+			if code == cli.ExitOK || schemaShape(t, head) != before {
+				t.Fatalf("forward-only revision %s: downgrade exit %d stderr %s, want a refusal that leaves the schema alone", chain[k].Revision, code, stderr)
+			}
+			head = d.at(t, k) // the revisions below it are judged on a database that never ran it
+			continue
+		}
 		code, stdout, stderr := goDowngrade(t, head, previousName(t, chain, k))
 		if code != cli.ExitOK {
 			t.Fatalf("downgrade %s -> %s: exit %d stderr %s", chain[k].Revision, previousName(t, chain, k), code, stderr)

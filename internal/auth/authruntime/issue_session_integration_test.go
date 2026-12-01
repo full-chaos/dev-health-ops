@@ -5,9 +5,7 @@ package authruntime
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"net/http"
 	"path/filepath"
 	"testing"
@@ -20,31 +18,15 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/token"
 )
 
-// issuerCredential writes an internal_service_credentials row as the
-// service-credentials verbs do and returns its token, built at run time.
-func (e *routesEnv) issuerCredential(t *testing.T, ctx context.Context, service, scopes string, revoked, expired bool) (string, uuid.UUID) {
+// issuerCredential returns a svc_authsess_ token built at run time. The credential table is gone, so no row backs it:
+// the retired credential class is refused whatever the arguments describe.
+func (e *routesEnv) issuerCredential(t *testing.T, _ context.Context, _, _ string, _, _ bool) (string, uuid.UUID) {
 	t.Helper()
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
 		t.Fatal(err)
 	}
-	token := "svc_authsess_" + base64.RawURLEncoding.EncodeToString(random)
-	sum := sha256.Sum256([]byte(token))
-	id := uuid.New()
-	var revokedAt, expiresAt any
-	if revoked {
-		revokedAt = time.Now().Add(-time.Minute)
-	}
-	if expired {
-		expiresAt = time.Now().Add(-time.Minute)
-	}
-	if _, err := e.admin.Exec(ctx, `INSERT INTO internal_service_credentials
-		(id, service_name, token_hash, token_prefix, scopes, expires_at, revoked_at, created_at)
-		VALUES ($1, $2, $3, $4, $5::json, $6, $7, now())`,
-		id, service, hex.EncodeToString(sum[:]), token[:16], scopes, expiresAt, revokedAt); err != nil {
-		t.Fatalf("seed service credential: %v", err)
-	}
-	return token, id
+	return "svc_authsess_" + base64.RawURLEncoding.EncodeToString(random), uuid.New()
 }
 
 // issueWorkloadEnv is the real stack with an EdDSA signing key and the go-api

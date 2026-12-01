@@ -36,8 +36,9 @@ var retiredNames = map[string]*regexp.Regexp{
 const (
 	// history: migration history, retired evidence, ban lists and decision records; kept after the drop.
 	history = "history"
-	// untilDrop: the table still exists and these files name it; the drop migration removes the name from each.
-	untilDrop = "until the drop"
+	// posture: the retired-table posture rows, the grants-pass history and the cells that model a database still holding the
+	// table. The table is dropped (revision 0168); the follow-up that removes the posture rows removes these entries.
+	posture = "retired posture"
 )
 
 type allowance struct {
@@ -53,44 +54,39 @@ var allowed = map[string]allowance{
 	".github/docs-legacy/ops/workers.md":                                                         {[]string{nameVerbs}, history},
 	"cmd/dho/retired_verbs_test.go":                                                              {[]string{nameVerbs}, history},
 	"contracts/auth/v1/credential-classes.json":                                                  {[]string{nameTable, nameVerbs}, history},
-	"contracts/auth/v1/credential-classes.schema.json":                                           {[]string{nameTable}, untilDrop},
-	"docs-data/auth/credential-reference.json":                                                   {[]string{nameTable}, untilDrop},
+	"contracts/auth/v1/credential-classes.schema.json":                                           {[]string{nameTable}, history},
+	"docs-data/auth/credential-reference.json":                                                   {[]string{nameTable}, history},
 	"docs/go-migration-matrix.md":                                                                {[]string{nameVerbs}, history},
-	"docs/operate/runbooks/operator-commands.md":                                                 {[]string{nameTable, nameVerbs}, untilDrop},
+	"docs/operate/runbooks/operator-commands.md":                                                 {[]string{nameTable, nameVerbs}, history},
 	"docs/operate/security/acr-service-credential-migration.md":                                  {[]string{nameVerbs}, history},
 	"docs/reference/auth/acr-credential-authority.md":                                            {[]string{nameVerbs}, history},
 	"docs/reference/auth/billing-and-worker-boundaries.md":                                       {[]string{nameVerbs}, history},
-	"docs/reference/auth/configuration.md":                                                       {[]string{nameTable, nameVerbs}, untilDrop},
-	"docs/reference/auth/credential-classes.md":                                                  {[]string{nameTable, nameVerbs}, untilDrop},
-	"docs/reference/auth/credential-reference.md":                                                {[]string{nameTable}, untilDrop},
+	"docs/reference/auth/configuration.md":                                                       {[]string{nameTable, nameVerbs}, history},
+	"docs/reference/auth/credential-classes.md":                                                  {[]string{nameTable, nameVerbs}, history},
+	"docs/reference/auth/credential-reference.md":                                                {[]string{nameTable}, history},
 	"docs/reference/auth/endpoint-profiles.md":                                                   {[]string{nameVerbs}, history},
-	"docs/reference/cli/index.md":                                                                {[]string{nameTable, nameVerbs}, untilDrop},
-	"internal/apiservice/acr/credentials_integration_test.go":                                    {[]string{nameTable}, untilDrop},
-	"internal/apiservice/acr/workload_audit_integration_test.go":                                 {[]string{nameTable}, untilDrop},
-	"internal/apiservice/venue_seed_integration_test.go":                                         {[]string{nameTable}, untilDrop},
-	"internal/auth/authruntime/issue_session_integration_test.go":                                {[]string{nameTable, nameVerbs}, untilDrop},
-	"internal/auth/restorefence/inventory_completeness_test.go":                                  {[]string{nameTable}, untilDrop},
+	"docs/reference/cli/index.md":                                                                {[]string{nameTable, nameVerbs}, history},
+	"internal/auth/restorefence/inventory_completeness_test.go":                                  {[]string{nameTable}, history},
 	"internal/auth/restorefence/narrowed_scopes_test.go":                                         {[]string{nameTable}, history},
 	"internal/auth/restorefence/specs_test.go":                                                   {[]string{nameTable}, history},
-	"internal/auth/writerinventory/scan_test.go":                                                 {[]string{nameTable}, untilDrop},
 	"internal/cigates/webproxyproof/proof_test.go":                                               {[]string{nameTable}, history},
 	"internal/cli/testdata/golden/root_flags.json":                                               {[]string{nameVerbs}, history},
-	"internal/joboperator/postgres_integration_test.go":                                          {[]string{nameTable}, untilDrop},
 	"internal/pgmigrate/archive/baseline-0138/head.json":                                         {[]string{nameTable}, history},
 	"internal/pgmigrate/baseline/head.json":                                                      {[]string{nameTable}, history},
-	"internal/pgmigrate/internal_audit_principal_integration_test.go":                            {[]string{nameTable}, untilDrop},
-	"internal/pgmigrate/testdata/hand_ddl_ledger.tsv":                                            {[]string{nameTable}, untilDrop},
 	"internal/pushcli/testdata/golden/push.json":                                                 {[]string{nameVerbs}, history},
-	"internal/storage/postgres/api_authorization.go":                                             {[]string{nameTable, nameVerbs}, untilDrop},
-	"internal/storage/postgres/authschema/migrator_extras.go":                                    {[]string{nameTable}, untilDrop},
-	"internal/storage/postgres/authschema/migrator_extras_integration_test.go":                   {[]string{nameTable}, untilDrop},
-	"internal/storage/postgres/authschema/public_reads_integration_test.go":                      {[]string{nameTable}, untilDrop},
-	"internal/storage/postgres/authschema/publicreads.go":                                        {[]string{nameTable}, untilDrop},
-	"internal/storage/postgres/authschema/retired_credentials_grant_revoked_test.go":             {[]string{nameTable}, untilDrop},
-	"internal/storage/postgres/authschema/retired_credentials_grant_upgrade_integration_test.go": {[]string{nameTable}, untilDrop},
-	"internal/storage/postgres/coordinator_statement_privileges_integration_test.go":             {[]string{nameTable}, untilDrop},
-	"internal/storage/postgres/domain_authorization.go":                                          {[]string{nameTable}, untilDrop},
-	"internal/storage/postgres/retired_table_posture_test.go":                                    {[]string{nameTable}, untilDrop},
+	"internal/storage/postgres/api_authorization.go":                                             {[]string{nameTable, nameVerbs}, posture},
+	"internal/storage/postgres/authschema/migrator_extras.go":                                    {[]string{nameTable}, posture},
+	"internal/storage/postgres/authschema/migrator_extras_integration_test.go":                   {[]string{nameTable}, posture},
+	"internal/storage/postgres/authschema/public_reads_integration_test.go":                      {[]string{nameTable}, posture},
+	"internal/storage/postgres/authschema/publicreads.go":                                        {[]string{nameTable}, posture},
+	"internal/storage/postgres/authschema/retired_credentials_grant_revoked_test.go":             {[]string{nameTable}, posture},
+	"internal/storage/postgres/authschema/retired_credentials_grant_upgrade_integration_test.go": {[]string{nameTable}, posture},
+	"internal/storage/postgres/domain_authorization.go":                                          {[]string{nameTable}, posture},
+	"internal/storage/postgres/retired_table_posture_test.go":                                    {[]string{nameTable}, posture},
+	"docs/operate/maintain/backup-and-restore.md":                                                {[]string{nameTable}, history},
+	"internal/pgmigrate/service_credentials_drop_integration_test.go":                            {[]string{nameTable}, history},
+	"internal/pgmigrate/sql/0168_drop_internal_service_credentials.sql":                          {[]string{nameTable}, history},
+	"internal/pgmigrate/sql/down/0168_drop_internal_service_credentials.sql":                     {[]string{nameTable}, history},
 	"internal/cigates/retiredservicecred/census_test.go":                                         {[]string{nameTable, nameVerbs, nameCLI, nameStore}, history},
 	"internal/cigates/retiredservicecred/planted_test.go":                                        {[]string{nameTable, nameVerbs, nameCLI, nameStore}, history},
 }
@@ -220,7 +216,7 @@ func staleEntries(t *testing.T, root string, allow map[string]allowance) []strin
 			stale = append(stale, rel+": not a tracked file")
 			continue
 		}
-		if a.stage != history && a.stage != untilDrop {
+		if a.stage != history && a.stage != posture {
 			stale = append(stale, rel+": stage "+strconv.Quote(a.stage))
 		}
 		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))

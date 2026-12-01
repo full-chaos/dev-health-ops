@@ -25,11 +25,7 @@ func TestRevision0157ChecksRefuseBothActorsAndALongPrincipal(t *testing.T) {
 	d := newDownInstance(t)
 	conn := connect(t, d.at(t, len(chain)))
 	ctx := context.Background()
-	credential := uuid.New()
-	if _, err := conn.Exec(ctx, `INSERT INTO internal_service_credentials (id, service_name, token_hash, token_prefix, scopes, created_at)
-VALUES ($1, 'acr', 'hash-0157b', 'svc_acr_0157b', '["entitlements:read"]'::json, now())`, credential); err != nil {
-		t.Fatal(err)
-	}
+	credential := uuid.New() // the credential table is gone: the column keeps no foreign key
 	insert := func(credentialID *uuid.UUID, principal *string) error {
 		_, err := conn.Exec(ctx, `INSERT INTO internal_service_credential_audits (id, credential_id, principal_id, requested_org_id, action, outcome, created_at)
 VALUES ($1, $2, $3, 'org-0157', 'acr_entitlement_lookup', 'success', now())`, uuid.New(), credentialID, principal)

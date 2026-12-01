@@ -18,6 +18,17 @@ import (
 
 var downStatement = regexp.MustCompile(`(?im)^\s*(CREATE|DROP|ALTER|UPDATE|DELETE)\b`)
 
+// downRefusal is the down file of a forward-only revision: it only refuses, so it holds no schema statement.
+var downRefusal = regexp.MustCompile(`(?im)^\s*RAISE\s+EXCEPTION\b`)
+
+// dropServiceCredentialsRevision is the one place the tests name the revision that drops the retired service
+// credential table. A renumber at merge changes this line and the files themselves.
+const dropServiceCredentialsRevision = "0168"
+
+// forwardOnlyRevisions are the tail revisions declared forward-only: their down file must only refuse. Every other tail
+// revision must go down to its previous schema; a down file that only refuses does not make a revision forward-only.
+var forwardOnlyRevisions = map[string]bool{dropServiceCredentialsRevision: true}
+
 func nextRevision(revision string) string {
 	n, err := strconv.Atoi(revision)
 	if err != nil {
@@ -63,8 +74,10 @@ func tailProblems(baseline Baseline, chain []ChainFile, down []DownFile) []strin
 		switch {
 		case !ok:
 			problems = append(problems, "sql/"+file.Name+" has no sql/down/"+file.Name)
-		case !downStatement.MatchString(pair.SQL):
-			problems = append(problems, "sql/down/"+file.Name+" holds no statement")
+		case forwardOnlyRevisions[file.Revision] && (!downRefusal.MatchString(pair.SQL) || downStatement.MatchString(pair.SQL)):
+			problems = append(problems, "sql/down/"+file.Name+" is declared forward-only: it must only refuse (RAISE EXCEPTION, no schema statement)")
+		case !forwardOnlyRevisions[file.Revision] && !downStatement.MatchString(pair.SQL):
+			problems = append(problems, "sql/down/"+file.Name+" holds no statement: only a revision declared forward-only may refuse its downgrade")
 		default:
 			if found := statementsThatCannotShareATransaction(pair.SQL); len(found) > 0 {
 				problems = append(problems, "sql/down/"+file.Name+" holds statements that cannot run in one transaction: "+strings.Join(found, "; "))
@@ -122,6 +135,15 @@ func TestTheRealChainTailPassesTheGoOwnedChecks(t *testing.T) {
 	if problems := tailProblems(baseline, chain, down); len(problems) > 0 {
 		t.Errorf("the Go-only revisions above %s break the rules:\n%s", tailCut(baseline), strings.Join(problems, "\n"))
 	}
+	inTail := map[string]bool{}
+	for _, file := range ChainAbove(chain, tailCut(baseline)) {
+		inTail[file.Revision] = true
+	}
+	for revision := range forwardOnlyRevisions {
+		if !inTail[revision] {
+			t.Errorf("forward-only revision %s is not in the Go-only tail above %s", revision, tailCut(baseline))
+		}
+	}
 	archived := archivedChainFiles(t)
 	old := Baseline{Cutover: true, Heads: []string{cutoverRevision, "0138"}}
 	if problems := tailProblems(old, archived, archivedDownFiles(t)); len(problems) > 0 {
@@ -154,6 +176,42 @@ func TestTheTailChecksRefuseBadDownFilesAndStatements(t *testing.T) {
 			t.Errorf("problems %q", problems)
 		}
 	})
+}
+
+func TestTheTailChecksHoldAForwardOnlyRevisionToItsRefusal(t *testing.T) {
+	baseline, chain, down := loadTail(t)
+	at := -1
+	for i, file := range down {
+		if file.Revision == dropServiceCredentialsRevision {
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatalf("the live chain has no down file for forward-only revision %s", dropServiceCredentialsRevision)
+	}
+	down[at].SQL = "CREATE TABLE planted_restore (id uuid PRIMARY KEY);\n"
+	if problems := strings.Join(tailProblems(baseline, chain, down), "\n"); !strings.Contains(problems, "sql/down/"+down[at].Name+" is declared forward-only") {
+		t.Errorf("a forward-only revision whose down file holds a schema statement is accepted: problems %q", problems)
+	}
+}
+
+// Only a revision on the forward-only list may have a down file that refuses; any other tail revision must go down to
+// its previous schema, so a refusing down file there is a problem, not a forward-only revision.
+func TestTheTailChecksRefuseARefusingDownFileOffTheForwardOnlyList(t *testing.T) {
+	baseline, chain, down := loadTail(t)
+	at := -1
+	for i, file := range down {
+		if file.Revision == "0166" {
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatal("the live chain has no down file for 0166")
+	}
+	down[at].SQL = "DO $$\nBEGIN\n    RAISE EXCEPTION 'forward-only';\nEND\n$$;\n"
+	if problems := strings.Join(tailProblems(baseline, chain, down), "\n"); !strings.Contains(problems, "sql/down/"+down[at].Name+" holds no statement") {
+		t.Errorf("a refusing down file on 0166, a revision off the forward-only list, is accepted: problems %q", problems)
+	}
 }
 
 func plantedTail(t *testing.T, fixture string) (Baseline, []ChainFile, []DownFile) {

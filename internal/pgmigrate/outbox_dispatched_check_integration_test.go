@@ -171,7 +171,7 @@ func TestTheOutboxDispatchedCheckDownRestoresThePreviousCheck(t *testing.T) {
 	at := outboxCheckRevision(t, chain)
 	d := newDownInstance(t)
 	want := outboxCheckDef(t, connect(t, d.at(t, at)))
-	uri := d.at(t, len(chain))
+	uri := d.at(t, at+1) // through the redefinition only: a forward-only revision above it would refuse the downgrade
 	conn := connect(t, uri)
 	if got := outboxCheckDef(t, conn); got == want {
 		t.Fatalf("revision %s left the CHECK as it was: %s", chain[at].Revision, got)

@@ -338,9 +338,9 @@ func TestRuntimeLoginIsolationMatrix(t *testing.T) {
 			"queue":       firstExclusivePostureTable(t, domainPosture(), queuePosture()),
 		},
 		ownTable: map[string]string{
-			"domain":      domainPosture().RequiredTables[0].TableName,
-			"coordinator": coordinatorPosture().RequiredTables[0].TableName,
-			"queue":       queuePosture().RequiredTables[0].TableName,
+			"domain":      liveRequiredTable(domainPosture()),
+			"coordinator": liveRequiredTable(coordinatorPosture()),
+			"queue":       liveRequiredTable(queuePosture()),
 		},
 	}
 

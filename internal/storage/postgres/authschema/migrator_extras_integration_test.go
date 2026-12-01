@@ -279,6 +279,7 @@ func TestMigratorOlderSetRowsAreKeptWhileTheRuntimeHoldsAndRevokedWhenItDoesNot(
 			defer cancel()
 			env := newOwnerMoveEnv(t, ctx, false)
 			env.move(t, ctx, env.moveOptions(true))
+			createRetiredCredentialsTable(t, ctx, env)
 			migrator := Quote(mustValidatedIdentifier(env.migratorRole))
 			runtime := Quote(mustValidatedIdentifier(env.runtimeRole))
 			tables := []string{"internal_service_credentials", "email_verification_tokens", "password_reset_tokens"}

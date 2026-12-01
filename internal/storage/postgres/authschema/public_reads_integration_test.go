@@ -412,12 +412,12 @@ func TestPostureReportsAnOrdinaryRoleReachableOnlyThroughSetRole(t *testing.T) {
 }
 
 // The auth runtime reads no service credential table: the grants pass that refuses an absent manifest table
-// (RequirePublicTables) still runs, the posture holds, and the runtime role holds nothing on the table, here hidden
-// the way a dropped table is absent.
+// (RequirePublicTables) still runs, the posture holds, and the runtime role holds nothing on the table, which is
+// absent: revision 0168 dropped it.
 func TestPublicReadsRunWithTheRetiredCredentialsTableAbsent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	env := newPublicReadsFixture(t, ctx, "internal_service_credentials")
+	env := newPublicReadsFixture(t, ctx)
 
 	options := env.options(&bytes.Buffer{})
 	options.RequirePublicTables = true
@@ -434,7 +434,7 @@ func TestPublicReadsRunWithTheRetiredCredentialsTableAbsent(t *testing.T) {
 	}
 	var held int
 	if err := env.migration.QueryRow(ctx, `SELECT count(*) FROM information_schema.role_table_grants
-WHERE table_schema = 'public' AND table_name = 'internal_service_credentials_hidden' AND grantee = $1`, env.runtimeRole).Scan(&held); err != nil {
+WHERE table_schema = 'public' AND table_name = 'internal_service_credentials' AND grantee = $1`, env.runtimeRole).Scan(&held); err != nil {
 		t.Fatal(err)
 	}
 	if held != 0 {

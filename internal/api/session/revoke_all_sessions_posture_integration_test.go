@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,9 @@ func sessionsPostureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool,
 	statements := []string{fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '%s'`, role, password)}
 	posture := postgres.APIPosture(true)
 	for _, table := range posture.RequiredTables {
+		if slices.Contains(posture.RetiredTables, table.TableName) {
+			continue // dropped table: nothing to grant on
+		}
 		privileges := []string{"SELECT"}
 		if table.AllowInsert {
 			privileges = append(privileges, "INSERT")

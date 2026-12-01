@@ -49,7 +49,7 @@ func TestDownChainCoversEveryChainRevision(t *testing.T) {
 			if down[index].Name != file.Name {
 				t.Errorf("%s: down/%s does not pair with %s", where, down[index].Name, file.Name)
 			}
-			if strings.TrimSpace(down[index].SQL) == "" || !regexp.MustCompile(`(?im)^\s*(CREATE|DROP|ALTER|UPDATE|DELETE)\b`).MatchString(down[index].SQL) {
+			if strings.TrimSpace(down[index].SQL) == "" || !(downStatement.MatchString(down[index].SQL) || downRefusal.MatchString(down[index].SQL)) {
 				t.Errorf("%s: down/%s holds no statement", where, down[index].Name)
 			}
 		}

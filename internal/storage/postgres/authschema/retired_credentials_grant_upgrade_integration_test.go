@@ -13,6 +13,17 @@ import (
 
 var retiredCredentialsColumns = []string{"id", "service_name", "token_hash", "scopes", "expires_at", "revoked_at"}
 
+// createRetiredCredentialsTable puts back the table that revision 0168 drops, as the live release before the drop still
+// holds it: the cells below model that database's grants, which the grants pass at this tip must still take away.
+func createRetiredCredentialsTable(t *testing.T, ctx context.Context, env *ownerMoveEnv) {
+	t.Helper()
+	if _, err := env.admin.Exec(ctx, `CREATE TABLE public.internal_service_credentials (
+		id uuid PRIMARY KEY, service_name text NOT NULL, token_hash text NOT NULL, token_prefix text NOT NULL, scopes json NOT NULL,
+		created_by_user_id uuid, expires_at timestamptz, revoked_at timestamptz, last_used_at timestamptz, created_at timestamptz NOT NULL)`); err != nil {
+		t.Fatalf("recreate the retired credentials table: %v", err)
+	}
+}
+
 // The upgrade from the live release (ops 1c3a3f8c, where PublicReadColumns still listed public.internal_service_credentials):
 // after the owner move the migrator holds the old column privileges WITH GRANT OPTION and the anchor privilege, and has
 // granted the six SELECT columns to the runtime role (the old grants pass). The grants pass at this tip must take them
@@ -22,6 +33,7 @@ func TestTheLiveReleaseServiceCredentialsGrantLeavesWithTheAcknowledgedNarrowing
 	defer cancel()
 	env := newOwnerMoveEnv(t, ctx, false)
 	env.move(t, ctx, env.moveOptions(true))
+	createRetiredCredentialsTable(t, ctx, env)
 
 	migrator := Quote(mustValidatedIdentifier(env.migratorRole))
 	runtime := Quote(mustValidatedIdentifier(env.runtimeRole))

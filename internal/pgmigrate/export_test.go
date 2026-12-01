@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"regexp"
 	"strconv"
 	"testing"
@@ -21,6 +22,12 @@ func UseChainFS(t testing.TB, fsys fs.FS) {
 	chainFS.Store(&fsys)
 	t.Cleanup(func() { chainFS.Store(previous) })
 }
+
+// DropServiceCredentialsRevision is the revision that drops the retired service credential table.
+const DropServiceCredentialsRevision = dropServiceCredentialsRevision
+
+// ForwardOnlyRevisions is a copy of the declared forward-only revision list.
+func ForwardOnlyRevisions() map[string]bool { return maps.Clone(forwardOnlyRevisions) }
 
 // fixtureHead is the head the planted fixtures (testdata/postfreeze, the plants tests write) are numbered above:
 // their first revision is fixtureHead+1. PlantedChainFS moves them to sit above the live head, so a released revision

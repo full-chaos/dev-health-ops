@@ -5,8 +5,6 @@ package acr
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,9 +20,9 @@ import (
 // TestEntitlementRouteUnderTheAPIRolePosture runs the real routes over the
 // real alembic schema as the api login the real `migrate roles` and `migrate
 // river` commands provision and grant: those grants must be enough for the
-// audit insert. A live svc_acr_ credential row is refused with the uniform
-// 401, its audit row names no credential and its last_used_at stays NULL; the
-// workload token is served and audited with its principal.
+// audit insert. A svc_acr_ bearer is refused with the uniform 401 and its
+// audit row names no credential; the workload token is served and audited
+// with its principal.
 func TestEntitlementRouteUnderTheAPIRolePosture(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -86,16 +84,6 @@ func TestEntitlementRouteUnderTheAPIRolePosture(t *testing.T) {
 	defer probe.Close()
 
 	const token = "svc_acr_posture-probe-0123456789abcdef"
-	if _, err := admin.Exec(ctx, `INSERT INTO internal_service_credentials
-		(id, service_name, token_hash, token_prefix, scopes, created_at)
-		VALUES (gen_random_uuid(), 'acr', $1, $2, '["entitlements:read"]'::json, now())`,
-		storedTokenHash(token), token[:16]); err != nil {
-		t.Fatal(err)
-	}
-	var credentialID string
-	if err := admin.QueryRow(ctx, `SELECT id::text FROM internal_service_credentials`).Scan(&credentialID); err != nil {
-		t.Fatal(err)
-	}
 
 	handler := authServer(t, &fakeStore{}, PostgresCredentialStore{Pool: probe}, nil)
 	for _, tc := range []struct {
@@ -133,16 +121,4 @@ func TestEntitlementRouteUnderTheAPIRolePosture(t *testing.T) {
 			t.Fatalf("%q: audit rows = %d linked = %d principals = %d, want %d, 0, %d", tc.header, rows, linked, principals, tc.rows, wantPrincipals)
 		}
 	}
-	var stamped bool
-	if err := admin.QueryRow(ctx, `SELECT last_used_at IS NOT NULL FROM internal_service_credentials WHERE id = $1::uuid`,
-		credentialID).Scan(&stamped); err != nil || stamped {
-		t.Fatalf("last_used_at stamped = %v err = %v, want false: a refused svc_acr_ credential is never read", stamped, err)
-	}
-}
-
-// storedTokenHash is the token_hash a row of internal_service_credentials
-// holds: the hex SHA-256 of the token.
-func storedTokenHash(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -83,15 +84,11 @@ func TestAuditWritesPrincipalIDForWorkloadAccept(t *testing.T) {
 	}
 }
 
-// A live svc_acr_ credential row is refused before any read: its audit row
-// names neither a credential nor a principal.
+// A svc_acr_ bearer is refused before any read: its audit row names neither a
+// credential nor a principal.
 func TestAuditSvcAcrRefusalHasNoActor(t *testing.T) {
 	ctx, pool := auditPool(t)
 	const token = "svc_acr_audit-shape-probe-0123456789"
-	if _, err := pool.Exec(ctx, `INSERT INTO internal_service_credentials (id, service_name, token_hash, token_prefix, scopes, created_at)
-		VALUES (gen_random_uuid(), 'acr', $1, $2, '["entitlements:read"]'::json, now())`, storedTokenHash(token), token[:16]); err != nil {
-		t.Fatal(err)
-	}
 	handler := authServer(t, &fakeStore{}, PostgresCredentialStore{Pool: pool}, nil)
 	if rec := do(handler, entitlementPath+someOrg, "Bearer "+token); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
@@ -133,16 +130,7 @@ func TestAuditRefusedBeforeVerifyHasNullPrincipalID(t *testing.T) {
 
 func TestAuditCheckRefusesBothCredentialAndPrincipal(t *testing.T) {
 	ctx, pool := auditPool(t)
-	const token = "svc_acr_audit-check-probe-0123456789"
-	if _, err := pool.Exec(ctx, `INSERT INTO internal_service_credentials (id, service_name, token_hash, token_prefix, scopes, created_at)
-		VALUES (gen_random_uuid(), 'acr', $1, $2, '["entitlements:read"]'::json, now())`, storedTokenHash(token), token[:16]); err != nil {
-		t.Fatal(err)
-	}
-	var credentialID string
-	if err := pool.QueryRow(ctx, `SELECT id::text FROM internal_service_credentials`).Scan(&credentialID); err != nil {
-		t.Fatal(err)
-	}
-	err := PostgresCredentialStore{Pool: pool}.Audit(ctx, credentialID, wlSubject, someOrg, "success")
+	err := PostgresCredentialStore{Pool: pool}.Audit(ctx, uuid.NewString(), wlSubject, someOrg, "success")
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
 		t.Fatalf("err = %v, want a check violation", err)

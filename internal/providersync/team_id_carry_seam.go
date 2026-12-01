@@ -50,6 +50,10 @@ type TeamCatalogLossAwareSerializer interface {
 // ErrTeamCatalogTurnLost ends a run whose turn was lost while it lived; the job retries.
 var ErrTeamCatalogTurnLost = errors.New("team catalog turn lost while the run lived")
 
+// ErrTeamCatalogTurnNotAcquired ends a run that could not take its turn (the lease wait timed out or failed); the
+// cause stays in the chain.
+var ErrTeamCatalogTurnNotAcquired = errors.New("team catalog turn not acquired")
+
 func (carry CarryFirstTeamCatalogCollector) CollectTeamCatalog(
 	ctx context.Context,
 	ref TeamCatalogReference,
@@ -73,7 +77,7 @@ func (carry CarryFirstTeamCatalogCollector) CollectTeamCatalog(
 			release, err = carry.Serializer.Serialize(ctx, ref.OrgID, carry.Provider)
 		}
 		if err != nil {
-			return TeamCatalogResult{}, fmt.Errorf("team catalog turn (%s): %w", carry.Provider, err)
+			return TeamCatalogResult{}, fmt.Errorf("team catalog turn (%s): %w: %w", carry.Provider, ErrTeamCatalogTurnNotAcquired, err)
 		}
 		defer release()
 		if lost != nil {

@@ -157,6 +157,9 @@ func (conn *workItemSendFailingConn) Query(_ context.Context, query string, _ ..
 	case query == workItemCopiesReadSQL:
 		// The current-copy read: the item's one copy is the row the day read.
 		return &oneWorkItemCopyRow{}, nil
+	case strings.Contains(query, "WITH ? AS ids"):
+		// The team owner read: no team row.
+		return &emptyWorkItemRelatedRows{}, nil
 	case strings.Contains(query, "work_items FINAL"):
 		return &oneWorkItemScopedRow{}, nil
 	case strings.Contains(query, "FROM work_item_transitions"):

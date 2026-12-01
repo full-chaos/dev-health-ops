@@ -953,6 +953,10 @@ const nullableIntoPlainSites = `
 // CHAOS-9925: every digest below is re-pinned once. A site digest now covers the function, the SQL constants it names and the
 // same-package functions it reaches, no longer every SQL constant of its file. Digests are the siteKey output of the census
 // loader; select lists, scan targets and reasons are unchanged.
+// CHAOS-14020: ExecuteOrgTimeseries re-pinned by hand, digest copied from the hosted TestScanTypeCensus failure output (Go
+// run 46726434873, job 142927294484, census_integration_test.go:338), not computed. It now reaches pipelineRunCountSum:
+// a pipeline run count's ORG bucket is its sum, scanned into the same nillable numerator. The statement shape and the
+// scan targets (**time.Time, **float64, **float64) are unchanged: ExecuteOrgTimeseries 9216454ae633 -> c59a2452b58f.
 const unverifiedSites = `
 internal/queryapi/aggflame/clickhouse.go|fetchCycleBreakdown|*string,*float64,*uint64|b8b32f9d95ce|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadClusters|*string,*string,*uint64,*[]string,*string,*uint32|b58eaff2e339|not-describable
@@ -971,7 +975,7 @@ internal/queryapi/analytics/investmentquality.go|executeEvidenceQualityByGroup|*
 internal/queryapi/analytics/investmentquality.go|executeInvestmentQualityStats|*uint64,*uint64,*float64,*float64,*uint64,*uint64,*uint64,*uint64,*uint64,*uint64,*uint64|515006059140|statement-not-static
 internal/queryapi/analytics/sankeycoverage.go|runSankeyCoverageQuery|*float64,*float64,*float64,*float64,**float64,**float64,**float64,**float64,**float64|b0a1ad094d28|statement-not-static
 internal/queryapi/analytics/sankeygrouped.go|executeSankeyGrouped|[]any|db63dddaded8|variadic-destinations
-internal/queryapi/analytics/timeseries.go|ExecuteOrgTimeseries|**time.Time,**float64,**float64|9216454ae633|statement-not-static
+internal/queryapi/analytics/timeseries.go|ExecuteOrgTimeseries|**time.Time,**float64,**float64|c59a2452b58f|statement-not-static
 internal/queryapi/analytics/timeseries.go|ExecuteTimeseries|**time.Time,**string,**float64|0dbfd25dfe9b|statement-not-static
 internal/queryapi/capacityforecast/clickhouse.go|loadBacklog|*uint64,*uint64,*uint64,*time.Time|3b868291ef47|spliced-select-list
 internal/queryapi/capacityforecast/clickhouse.go|loadThroughput|*time.Time,*uint64|1286d0e1900a|not-describable

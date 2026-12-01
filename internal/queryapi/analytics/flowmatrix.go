@@ -152,6 +152,16 @@ func measureFromInput(m model.MeasureInput) (Measure, error) {
 		return MeasurePipelineQueueTime, nil
 	case model.MeasureInputPipelineRerunRate:
 		return MeasurePipelineRerunRate, nil
+	case model.MeasureInputPipelineCompletedRuns:
+		return MeasurePipelineCompletedRuns, nil
+	case model.MeasureInputPipelineCancelledRuns:
+		return MeasurePipelineCancelledRuns, nil
+	case model.MeasureInputPipelineSkippedRuns:
+		return MeasurePipelineSkippedRuns, nil
+	case model.MeasureInputPipelineUnfinishedRuns:
+		return MeasurePipelineUnfinishedRuns, nil
+	case model.MeasureInputPipelineUnfinishedStaleRuns:
+		return MeasurePipelineUnfinishedStaleRuns, nil
 	case model.MeasureInputTestPassRate:
 		return MeasureTestPassRate, nil
 	case model.MeasureInputTestFailureRate:

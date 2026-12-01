@@ -60,11 +60,16 @@ enum MeasureInput.FLAG_COVERAGE_RATIO other
 enum MeasureInput.FLAG_ERROR_RATE_DELTA other
 enum MeasureInput.FLAG_FRICTION_DELTA other
 enum MeasureInput.ISSUE_SIZE other
+enum MeasureInput.PIPELINE_CANCELLED_RUNS other
+enum MeasureInput.PIPELINE_COMPLETED_RUNS other
 enum MeasureInput.PIPELINE_DURATION_P95 other
 enum MeasureInput.PIPELINE_FAILURE_RATE other
 enum MeasureInput.PIPELINE_QUEUE_TIME other
 enum MeasureInput.PIPELINE_RERUN_RATE other
+enum MeasureInput.PIPELINE_SKIPPED_RUNS other
 enum MeasureInput.PIPELINE_SUCCESS_RATE other
+enum MeasureInput.PIPELINE_UNFINISHED_RUNS other
+enum MeasureInput.PIPELINE_UNFINISHED_STALE_RUNS other
 enum MeasureInput.PR_REWORK_RATIO other
 enum MeasureInput.TEST_FAILURE_RATE other
 enum MeasureInput.TEST_FLAKE_RATE other

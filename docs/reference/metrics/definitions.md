@@ -555,6 +555,24 @@ A report chart of `cancel_rate` or `rerun_rate` is the sum of the numerator over
 - No column stores the rerun count. The stored `rerun_rate` is reruns over `pipelines_count`, so the product is the count.
 - A bucket with no run has no point, never 0.
 
+## TestOps pipeline run counts
+
+The analytics timeseries and breakdown measures below are sums over the newest row of each repository-day of
+`testops_pipeline_metrics_daily` in the bucket. The ORG series is the same sum over every repository of
+the org, with no divide.
+
+| Measure | Sum |
+| --- | --- |
+| `PIPELINE_COMPLETED_RUNS` | `SUM(success_count) + SUM(failure_count)` |
+| `PIPELINE_CANCELLED_RUNS` | `SUM(cancelled_count)` |
+| `PIPELINE_SKIPPED_RUNS` | `SUM(skipped_count)` |
+| `PIPELINE_UNFINISHED_RUNS` | `SUM(unfinished_count)`: runs running or queued when the day was computed |
+| `PIPELINE_UNFINISHED_STALE_RUNS` | `SUM(unfinished_stale_count)`: the unfinished runs not re-read in 6 hours, so they may be finished |
+
+- The skipped, unfinished and stale counts are Nullable (ClickHouse migration 155). A bucket that holds one row stored
+  without the count (before the migration, not yet recomputed) is NULL for that count, never 0. A stored 0 stays 0.
+- A bucket with no row has no point.
+
 ## TestOps release confidence and quality drag: flake and recurrence
 
 The daily risk job (`testops_release_confidence`, `testops_quality_drag`) uses the day's test flake rate and failure

@@ -2591,28 +2591,38 @@ func (e ImproveOpportunityUnit) MarshalGQL(w io.Writer) {
 type MeasureInput string
 
 const (
-	MeasureInputCount                MeasureInput = "COUNT"
-	MeasureInputIssueSize            MeasureInput = "ISSUE_SIZE"
-	MeasureInputChurnLoc             MeasureInput = "CHURN_LOC"
-	MeasureInputPrReworkRatio        MeasureInput = "PR_REWORK_RATIO"
-	MeasureInputCycleTimeHours       MeasureInput = "CYCLE_TIME_HOURS"
-	MeasureInputThroughput           MeasureInput = "THROUGHPUT"
-	MeasureInputPipelineSuccessRate  MeasureInput = "PIPELINE_SUCCESS_RATE"
-	MeasureInputPipelineFailureRate  MeasureInput = "PIPELINE_FAILURE_RATE"
-	MeasureInputPipelineDurationP95  MeasureInput = "PIPELINE_DURATION_P95"
-	MeasureInputPipelineQueueTime    MeasureInput = "PIPELINE_QUEUE_TIME"
-	MeasureInputPipelineRerunRate    MeasureInput = "PIPELINE_RERUN_RATE"
-	MeasureInputTestPassRate         MeasureInput = "TEST_PASS_RATE"
-	MeasureInputTestFailureRate      MeasureInput = "TEST_FAILURE_RATE"
-	MeasureInputTestFlakeRate        MeasureInput = "TEST_FLAKE_RATE"
-	MeasureInputTestSuiteDurationP95 MeasureInput = "TEST_SUITE_DURATION_P95"
-	MeasureInputCoverageLinePct      MeasureInput = "COVERAGE_LINE_PCT"
-	MeasureInputCoverageBranchPct    MeasureInput = "COVERAGE_BRANCH_PCT"
-	MeasureInputCoverageDeltaPct     MeasureInput = "COVERAGE_DELTA_PCT"
-	MeasureInputFlagFrictionDelta    MeasureInput = "FLAG_FRICTION_DELTA"
-	MeasureInputFlagErrorRateDelta   MeasureInput = "FLAG_ERROR_RATE_DELTA"
-	MeasureInputFlagCoverageRatio    MeasureInput = "FLAG_COVERAGE_RATIO"
-	MeasureInputFlagActivationRate   MeasureInput = "FLAG_ACTIVATION_RATE"
+	MeasureInputCount               MeasureInput = "COUNT"
+	MeasureInputIssueSize           MeasureInput = "ISSUE_SIZE"
+	MeasureInputChurnLoc            MeasureInput = "CHURN_LOC"
+	MeasureInputPrReworkRatio       MeasureInput = "PR_REWORK_RATIO"
+	MeasureInputCycleTimeHours      MeasureInput = "CYCLE_TIME_HOURS"
+	MeasureInputThroughput          MeasureInput = "THROUGHPUT"
+	MeasureInputPipelineSuccessRate MeasureInput = "PIPELINE_SUCCESS_RATE"
+	MeasureInputPipelineFailureRate MeasureInput = "PIPELINE_FAILURE_RATE"
+	MeasureInputPipelineDurationP95 MeasureInput = "PIPELINE_DURATION_P95"
+	MeasureInputPipelineQueueTime   MeasureInput = "PIPELINE_QUEUE_TIME"
+	MeasureInputPipelineRerunRate   MeasureInput = "PIPELINE_RERUN_RATE"
+	// Completed pipeline runs (succeeded or failed): the sum over the newest daily row of each repository-day.
+	MeasureInputPipelineCompletedRuns MeasureInput = "PIPELINE_COMPLETED_RUNS"
+	// Cancelled pipeline runs: the sum over the newest daily row of each repository-day.
+	MeasureInputPipelineCancelledRuns MeasureInput = "PIPELINE_CANCELLED_RUNS"
+	// Skipped pipeline runs: the sum over the newest daily row of each repository-day. Null for a bucket that holds a row stored without the count; never 0 for a count not reported.
+	MeasureInputPipelineSkippedRuns MeasureInput = "PIPELINE_SKIPPED_RUNS"
+	// Pipeline runs that had not finished (running or queued) when the day was computed: the sum over the newest daily row of each repository-day. Null for a bucket that holds a row stored without the count.
+	MeasureInputPipelineUnfinishedRuns MeasureInput = "PIPELINE_UNFINISHED_RUNS"
+	// The unfinished pipeline runs that were not re-read in 6 hours before the day was computed, so they may be finished: part of PIPELINE_UNFINISHED_RUNS. Null for a bucket that holds a row stored without the count.
+	MeasureInputPipelineUnfinishedStaleRuns MeasureInput = "PIPELINE_UNFINISHED_STALE_RUNS"
+	MeasureInputTestPassRate                MeasureInput = "TEST_PASS_RATE"
+	MeasureInputTestFailureRate             MeasureInput = "TEST_FAILURE_RATE"
+	MeasureInputTestFlakeRate               MeasureInput = "TEST_FLAKE_RATE"
+	MeasureInputTestSuiteDurationP95        MeasureInput = "TEST_SUITE_DURATION_P95"
+	MeasureInputCoverageLinePct             MeasureInput = "COVERAGE_LINE_PCT"
+	MeasureInputCoverageBranchPct           MeasureInput = "COVERAGE_BRANCH_PCT"
+	MeasureInputCoverageDeltaPct            MeasureInput = "COVERAGE_DELTA_PCT"
+	MeasureInputFlagFrictionDelta           MeasureInput = "FLAG_FRICTION_DELTA"
+	MeasureInputFlagErrorRateDelta          MeasureInput = "FLAG_ERROR_RATE_DELTA"
+	MeasureInputFlagCoverageRatio           MeasureInput = "FLAG_COVERAGE_RATIO"
+	MeasureInputFlagActivationRate          MeasureInput = "FLAG_ACTIVATION_RATE"
 )
 
 var AllMeasureInput = []MeasureInput{
@@ -2627,6 +2637,11 @@ var AllMeasureInput = []MeasureInput{
 	MeasureInputPipelineDurationP95,
 	MeasureInputPipelineQueueTime,
 	MeasureInputPipelineRerunRate,
+	MeasureInputPipelineCompletedRuns,
+	MeasureInputPipelineCancelledRuns,
+	MeasureInputPipelineSkippedRuns,
+	MeasureInputPipelineUnfinishedRuns,
+	MeasureInputPipelineUnfinishedStaleRuns,
 	MeasureInputTestPassRate,
 	MeasureInputTestFailureRate,
 	MeasureInputTestFlakeRate,
@@ -2642,7 +2657,7 @@ var AllMeasureInput = []MeasureInput{
 
 func (e MeasureInput) IsValid() bool {
 	switch e {
-	case MeasureInputCount, MeasureInputIssueSize, MeasureInputChurnLoc, MeasureInputPrReworkRatio, MeasureInputCycleTimeHours, MeasureInputThroughput, MeasureInputPipelineSuccessRate, MeasureInputPipelineFailureRate, MeasureInputPipelineDurationP95, MeasureInputPipelineQueueTime, MeasureInputPipelineRerunRate, MeasureInputTestPassRate, MeasureInputTestFailureRate, MeasureInputTestFlakeRate, MeasureInputTestSuiteDurationP95, MeasureInputCoverageLinePct, MeasureInputCoverageBranchPct, MeasureInputCoverageDeltaPct, MeasureInputFlagFrictionDelta, MeasureInputFlagErrorRateDelta, MeasureInputFlagCoverageRatio, MeasureInputFlagActivationRate:
+	case MeasureInputCount, MeasureInputIssueSize, MeasureInputChurnLoc, MeasureInputPrReworkRatio, MeasureInputCycleTimeHours, MeasureInputThroughput, MeasureInputPipelineSuccessRate, MeasureInputPipelineFailureRate, MeasureInputPipelineDurationP95, MeasureInputPipelineQueueTime, MeasureInputPipelineRerunRate, MeasureInputPipelineCompletedRuns, MeasureInputPipelineCancelledRuns, MeasureInputPipelineSkippedRuns, MeasureInputPipelineUnfinishedRuns, MeasureInputPipelineUnfinishedStaleRuns, MeasureInputTestPassRate, MeasureInputTestFailureRate, MeasureInputTestFlakeRate, MeasureInputTestSuiteDurationP95, MeasureInputCoverageLinePct, MeasureInputCoverageBranchPct, MeasureInputCoverageDeltaPct, MeasureInputFlagFrictionDelta, MeasureInputFlagErrorRateDelta, MeasureInputFlagCoverageRatio, MeasureInputFlagActivationRate:
 		return true
 	}
 	return false
@@ -3258,7 +3273,7 @@ func (e TimeGranularity) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
-// Which series a TimeseriesResult is. DIMENSION is one series per value of the requested dimension (a team, a repository). ORG is the one org-level series of a measure that has one: a true org rate, the org's numerator summed over the org's denominator per bucket, never a mean of the dimension series (CHAOS-9736). The measures with an ORG series are PIPELINE_SUCCESS_RATE, PIPELINE_FAILURE_RATE, PIPELINE_RERUN_RATE, PIPELINE_DURATION_P95, PIPELINE_QUEUE_TIME, TEST_PASS_RATE, TEST_FAILURE_RATE, TEST_FLAKE_RATE, TEST_SUITE_DURATION_P95 and COVERAGE_LINE_PCT, on the non-investment path; every other measure carries DIMENSION series only. A P95 duration and the queue time are pooled over the raw runs (never a mean of the dimension series), and past the pooled row bound the answer is unavailable.
+// Which series a TimeseriesResult is. DIMENSION is one series per value of the requested dimension (a team, a repository). ORG is the one org-level series of a measure that has one: a true org rate, the org's numerator summed over the org's denominator per bucket, never a mean of the dimension series (CHAOS-9736); for a pipeline run count, the org's sum per bucket. The measures with an ORG series are PIPELINE_SUCCESS_RATE, PIPELINE_FAILURE_RATE, PIPELINE_RERUN_RATE, PIPELINE_DURATION_P95, PIPELINE_QUEUE_TIME, PIPELINE_COMPLETED_RUNS, PIPELINE_CANCELLED_RUNS, PIPELINE_SKIPPED_RUNS, PIPELINE_UNFINISHED_RUNS, PIPELINE_UNFINISHED_STALE_RUNS, TEST_PASS_RATE, TEST_FAILURE_RATE, TEST_FLAKE_RATE, TEST_SUITE_DURATION_P95 and COVERAGE_LINE_PCT, on the non-investment path; every other measure carries DIMENSION series only. A P95 duration and the queue time are pooled over the raw runs (never a mean of the dimension series), and past the pooled row bound the answer is unavailable.
 type TimeseriesScope string
 
 const (

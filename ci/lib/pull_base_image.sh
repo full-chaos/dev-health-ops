@@ -2,10 +2,10 @@
 # CHAOS-11096, CHAOS-11649: pre-pull the pinned Go build base image and the pinned runtime base image of
 # docker/go-worker.Dockerfile with bounded retries (ci/lib/retry.sh). Sourced by the kind proofs. Anonymous pulls only:
 # no login, no credentials.
-#   pull_pinned_base_image DOCKERFILE     ARG GO_BUILD_IMAGE (mirror.gcr.io, digest pin); sources mirror.gcr.io, then docker.io
+#   pull_pinned_base_image DOCKERFILE     ARG GO_BUILD_IMAGE (ghcr.io/full-chaos mirror, digest pin); sources the mirror, then docker.io
 #                                         with the SAME digest; exports PINNED_BASE_TAG (build with
 #                                         --build-arg GO_BUILD_IMAGE="${PINNED_BASE_TAG}" --pull=false)
-#   pull_pinned_runtime_image DOCKERFILE  ARG GO_RUNTIME_IMAGE (gcr.io, digest pin); source gcr.io only (mirror.gcr.io has no
+#   pull_pinned_runtime_image DOCKERFILE  ARG GO_RUNTIME_IMAGE (gcr.io, digest pin); source gcr.io only (the ghcr mirror has no
 #                                         distroless, Docker Hub neither); exports PINNED_RUNTIME_TAG (build with
 #                                         --build-arg GO_RUNTIME_IMAGE="${PINNED_RUNTIME_TAG}")
 # After success the tag names a run-unique local image. Overrides (tests): PULL_TRIES, PULL_TIMEOUT_SECS,
@@ -74,7 +74,7 @@ _pull_pinned_ref() {
   for src in "${sources[@]}"; do
     try_n=0
     rc=0
-    RETRY_QUIET=1 retry_named "pull-${src}" "${tries}" "${PULL_BACKOFF_SECS:-5 15}" -- _pull_attempt || rc=$?
+    RETRY_QUIET=1 retry_named "pull-${src%%/*}" "${tries}" "${PULL_BACKOFF_SECS:-5 15}" -- _pull_attempt || rc=$?
     if [ "${rc}" -eq 0 ]; then
       tag="${tag_prefix}:${GITHUB_RUN_ID:-local}-$$"
       rc=0
@@ -97,7 +97,7 @@ _pull_pinned_ref() {
 }
 
 pull_pinned_base_image() {
-  _pull_pinned_ref "$1" GO_BUILD_IMAGE mirror.gcr.io "mirror.gcr.io docker.io" dho-go-build-base PINNED_BASE_TAG
+  _pull_pinned_ref "$1" GO_BUILD_IMAGE ghcr.io/full-chaos "ghcr.io/full-chaos docker.io" dho-go-build-base PINNED_BASE_TAG
 }
 
 pull_pinned_runtime_image() {

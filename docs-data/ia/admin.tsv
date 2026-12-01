@@ -38,3 +38,4 @@ admin-provider-fail	admin-troubleshooting	/admin/troubleshooting/provider-connec
 admin-sync-fail	admin-troubleshooting	/admin/troubleshooting/sync-and-coverage/	Sync and coverage problems	troubleshooting	true	public	planned	false	
 admin-identity-fail	admin-troubleshooting	/admin/troubleshooting/identity-and-membership/	Identity and membership problems	troubleshooting	true	public	planned	false	
 admin-ask-dev	admin	/admin/ask-dev/	Turn on Ask Dev	task-guide	true	public	active	false	The flags, model settings, limits and refusals that decide whether users get Ask Dev.
+admin-ask-dev-bring-your-own-api-keys	admin	/admin/ask-dev/bring-your-own-api-keys/	Bring your own API keys	task-guide	true	public	active	false	Save your own model provider API key so Ask Dev and MCP investigations run on your account.

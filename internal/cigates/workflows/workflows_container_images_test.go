@@ -401,7 +401,7 @@ func TestGhcrLoginIsPresentAndNotForkGuarded(t *testing.T) {
 
 // ---- the image allowlist -------------------------------------------------------------------------------------------
 
-var allowedImageRegistries = []string{"ghcr.io/full-chaos/", "mirror.gcr.io/", "gcr.io/"}
+var allowedImageRegistries = []string{"ghcr.io/full-chaos/", "gcr.io/"}
 
 var imagePullingActions = []string{"docker/setup-buildx-action"}
 
@@ -495,7 +495,7 @@ func TestEveryPulledImageResolvesToAnApprovedRegistry(t *testing.T) {
 		t.Fatal(strings.Join(offenders, "\n"))
 	}
 	for image, want := range map[string]bool{
-		"ghcr.io/full-chaos/x:1": true, "GHCR.IO/full-chaos/x:1": true, "mirror.gcr.io/library/postgres:18": true,
+		"ghcr.io/full-chaos/x:1": true, "GHCR.IO/full-chaos/x:1": true, "mirror.gcr.io/library/postgres:18": false,
 		"postgres:16": false, "evil-ghcr.io/full-chaos/x": false, "ghcr.io/other/x": false,
 		"${{ format('{0}/{1}/postgres:18-alpine', 'ghcr.io', github.repository_owner) }}": false,
 		"ghcr.io/${{ github.repository_owner }}/x:1":                                      true,

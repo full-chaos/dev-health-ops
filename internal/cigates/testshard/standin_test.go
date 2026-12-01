@@ -34,8 +34,18 @@ if [ "$1" = "list" ] && [ -n "${FAKE_GO_LIST_CACHE:-}" ]; then
   esac
 fi
 if [ "$1" != "test" ]; then exec "%[1]s" "$@"; fi
+# Concurrent stand-in calls append to the same logs, and bash writes a line longer than its 4096-byte buffer in pieces: every
+# append of one call runs under one flock, so no line is torn and line k of each log is the same call. No flock = a loud failure.
+command -v flock >/dev/null || { printf 'stand-in go: flock is missing, the call logs cannot be written whole\n' >&2; exit 97; }
 case " $* " in *" -list "*)
-  printf '%%s\n' "$*" >> "${FAKE_GO_LIST_LOG}"
+  { flock 9 || exit 97; printf '%%s\n' "$*" >> "${FAKE_GO_LIST_LOG}"; } 9>>"${FAKE_GO_LIST_LOG}.lock"
+  # FAKE_GO_RACE_SPLIT_LISTS (CHAOS-13833): the -race listing of each race split package (ci/go_race_splits.tsv), derived from its
+  # race build's test files without compiling (raceListedTests): <dir>/<key with / as __>.list, served for a -race listing of it.
+  if [ -n "${FAKE_GO_RACE_SPLIT_LISTS:-}" ] && [[ " $* " == *" -race "* ]]; then
+    split_key="${@: -1}"
+    split_key="${split_key#github.com/full-chaos/dev-health-ops/}"
+    if [ -f "${FAKE_GO_RACE_SPLIT_LISTS}/${split_key//\//__}.list" ]; then cat "${FAKE_GO_RACE_SPLIT_LISTS}/${split_key//\//__}.list"; exit 0; fi
+  fi
   # FAKE_GO_LIST_REPLAY: the real go test -race -list output, replayed only for a call that carries BOTH -race and -list .*
   if [ -n "${FAKE_GO_LIST_REPLAY:-}" ] && [[ " $* " == *" -race "* ]] && [[ " $* " == *" -list .* "* ]]; then
     cat "${FAKE_GO_LIST_REPLAY}"
@@ -46,6 +56,8 @@ case " $* " in *" -list "*)
   [ -z "${FAKE_GO_LIST_EXTRA:-}" ] || printf '%%s\n' "${FAKE_GO_LIST_EXTRA}"
   exit 0 ;;
 esac
+{
+flock 9 || exit 97
 printf '%%s\n' "$*" >> "${FAKE_GO_LOG}"
 # FAKE_GO_ENV_LOG: the GOFLAGS value of each go test call, one line per call, in the order of FAKE_GO_LOG.
 [ -z "${FAKE_GO_ENV_LOG:-}" ] || printf 'GOFLAGS=%%s\n' "${GOFLAGS:-}" >> "${FAKE_GO_ENV_LOG}"
@@ -53,6 +65,7 @@ printf '%%s\n' "$*" >> "${FAKE_GO_LOG}"
 [ -z "${FAKE_GO_FRESH_LOG:-}" ] || printf '%%s\n' "${CHECK_GO_FRESH+set}${CHECK_GO_FRESH-unset}" >> "${FAKE_GO_FRESH_LOG}"
 # FAKE_GO_LEAK_LOG: the leg-only variables a go test call can see (one line per call; empty = none).
 [ -z "${FAKE_GO_LEAK_LOG:-}" ] || printf '%%s %%s\n' "${GO_TEST_LEG_JSON_DIR+GO_TEST_LEG_JSON_DIR}" "${DEV_HEALTH_GO_FRESH_SECURITY+DEV_HEALTH_GO_FRESH_SECURITY}" >> "${FAKE_GO_LEAK_LOG}"
+} 9>>"${FAKE_GO_LOG}.lock"
 # FAKE_GO_CHILD_CHECK_GO: the providersync slice call runs this check_go.sh once as a child (ci-leg test 350 350), as a test of
 # internal/cigates/testshard does, with the environment the go test call got.
 if [ -n "${FAKE_GO_CHILD_CHECK_GO:-}" ] && [[ " $* " == *" ./internal/providersync "* ]]; then
@@ -106,7 +119,7 @@ func TestMain(m *testing.M) {
 // providersyncListUnset and providersyncListArgs are the race leg's providersync listing call: the variables it unsets (GO_ENV_OFF)
 // and its go arguments.
 var (
-	providersyncListUnset = []string{"GO_PROVIDER_ROUTES", "DEV_HEALTH_ENV", "GOFLAGS", "GOEXPERIMENT", "CHECK_GO_FRESH", "GO_TEST_LEG_JSON_DIR", "DEV_HEALTH_GO_FRESH_SECURITY"}
+	providersyncListUnset = []string{"GO_PROVIDER_ROUTES", "DEV_HEALTH_ENV", "GOFLAGS", "GOEXPERIMENT", "CHECK_GO_FRESH", "GO_TEST_LEG_JSON_DIR", "GO_TEST_COVER_DIR", "DEV_HEALTH_GO_FRESH_SECURITY"}
 	providersyncListArgs  = []string{"test", "-mod=readonly", "-trimpath", "-race", "-list", ".*", "./internal/providersync"}
 )
 
@@ -227,11 +240,13 @@ func runCheckGoIn(t *testing.T, root string, extraEnv []string, fail bool, args 
 	if err := os.WriteFile(replay, providersyncRaceListing(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	splitLists := filepath.Join(dir, "race_split_lists")
+	writeRaceSplitLists(t, splitLists)
 	env := append(pinnedDeadlineEnv(),
 		reportOnlyEnv+"=",
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE_GO_LOG="+log, "FAKE_GO_LIST_LOG="+listLog, "TMPDIR="+filepath.Join(dir, "tmp"),
-		"GO_TEST_JSON_DIR="+filepath.Join(dir, "json"), "FAKE_GO_LIST_REPLAY="+replay, "FAKE_GO_LIST_CACHE="+goListCache, "FAKE_GO_LIST_CACHE_ROOT="+repoRoot(t))
+		"GO_TEST_JSON_DIR="+filepath.Join(dir, "json"), "FAKE_GO_LIST_REPLAY="+replay, "FAKE_GO_RACE_SPLIT_LISTS="+splitLists, "FAKE_GO_LIST_CACHE="+goListCache, "FAKE_GO_LIST_CACHE_ROOT="+repoRoot(t))
 	env = append(env, extraEnv...)
 	if fail {
 		env = append(env, "FAKE_GO_FAIL=1")
@@ -264,12 +279,5 @@ func runCheckGo(t *testing.T, extraEnv []string, fail bool, args ...string) legR
 // pinnedDeadlineEnv is the test environment without GITHUB_ACTIONS and the job-deadline variables: a hosted run inherits
 // GITHUB_ACTIONS=true, and the deadline refuses a guarded call without CHECK_GO_JOB_CAP_MIN. A test that wants either sets it in extraEnv.
 func pinnedDeadlineEnv() []string {
-	skip := map[string]bool{"GITHUB_ACTIONS": true, "CHECK_GO_JOB_CAP_MIN": true, "CHECK_GO_JOB_START": true, "CHECK_GO_NOW_EPOCH": true, "CHECK_GO_NOW_EPOCH_FILE": true}
-	var env []string
-	for _, kv := range os.Environ() {
-		if !skip[strings.SplitN(kv, "=", 2)[0]] {
-			env = append(env, kv)
-		}
-	}
-	return env
+	return jobBudgetFreeEnviron()
 }

@@ -23,8 +23,8 @@ func recordingGuardEnv(totalCap int, active map[dispatchBucket]int) (guardEnv, *
 			return nil
 		},
 		totalCap:    func() int { return totalCap },
-		activeCount: func(bucket dispatchBucket) (int, error) { return active[bucket], nil },
-		emit: func(bucket dispatchBucket, activeCount, reclaimedStale, cappedNew, cappedStale, headroom int) {
+		activeCount: func(bucket dispatchBucket) (int, int, int, error) { return active[bucket], 0, 0, nil },
+		emit: func(bucket dispatchBucket, activeCount, reclaimedStale, cappedNew, cappedStale, headroom, _ int, _ string, _ heldBackSignal) {
 			record.emitted = append(record.emitted, fmt.Sprintf("%v %d %d %d %d %d", bucket, activeCount, reclaimedStale, cappedNew, cappedStale, headroom))
 		},
 	}, record
@@ -78,7 +78,7 @@ func referenceGuardDecision(units []dispatchGuardUnit, env guardEnv, orgID strin
 		for _, unit := range units[totalCap:] {
 			capped = append(capped, unit.id)
 		}
-		return guardDecision{allowed: false, reason: fmt.Sprintf("sync run unit cap exceeded: %d/%d", len(units), totalCap), cappedUnitIDs: capped}, nil
+		return guardDecision{allowed: false, reason: fmt.Sprintf("sync run unit cap exceeded: %d/%d", len(units), totalCap), reasonCode: guardReasonCodeRunUnitCap, cappedUnitIDs: capped}, nil
 	}
 	authorizedUnitIDs := make(map[string]bool)
 	for _, bucketUnits := range candidatesByBucket {
@@ -89,7 +89,7 @@ func referenceGuardDecision(units []dispatchGuardUnit, env guardEnv, orgID strin
 	var cappedUnitIDs []string
 	slotHeadroom := make(map[dispatchBucket]int, len(allBuckets))
 	for _, bucket := range allBuckets {
-		activeCount, err := env.activeCount(bucket)
+		activeCount, _, _, err := env.activeCount(bucket)
 		if err != nil {
 			return guardDecision{}, err
 		}
@@ -132,10 +132,10 @@ func referenceGuardDecision(units []dispatchGuardUnit, env guardEnv, orgID strin
 		if reclaimedStale > allowedSlots {
 			reclaimedStale = allowedSlots
 		}
-		env.emit(bucket, activeCount, reclaimedStale, cappedNew, cappedStale, headroom)
+		env.emit(bucket, activeCount, reclaimedStale, cappedNew, cappedStale, headroom, 0, "", heldBackSignalNone)
 	}
 	if len(cappedUnitIDs) > 0 {
-		return guardDecision{allowed: true, reason: fmt.Sprintf("sync unit concurrency cap exceeded: %d capped", len(cappedUnitIDs)), cappedUnitIDs: cappedUnitIDs, concurrencyCapped: true, slotHeadroom: slotHeadroom, authorizedUnitIDs: authorizedUnitIDs}, nil
+		return guardDecision{allowed: true, reason: fmt.Sprintf("sync unit concurrency cap exceeded: %d capped", len(cappedUnitIDs)), reasonCode: guardReasonCodeUnitConcurrencyCap, cappedUnitIDs: cappedUnitIDs, concurrencyCapped: true, slotHeadroom: slotHeadroom, authorizedUnitIDs: authorizedUnitIDs}, nil
 	}
 	return guardDecision{allowed: true, slotHeadroom: slotHeadroom, authorizedUnitIDs: authorizedUnitIDs}, nil
 }

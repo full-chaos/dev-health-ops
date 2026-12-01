@@ -194,12 +194,11 @@ func clientBuildDetail(provider string, err error) string {
 
 // runCatalogTeams runs one provider's catalog into the ClickHouse the DSN names.
 func runCatalogTeams(ctx context.Context, env cli.Env, d deps, request catalogRequest) int {
-	boundary := secrets.NewBoundary(request.dsn)
-	pgBoundary := secrets.NewBoundary(request.pgDSN)
-	redact := func(err error) string { return pgBoundary.Redact(boundary.Redact(err)).Error() }
+	boundary := secrets.Join(secrets.NewBoundary(request.dsn), sinkResolvedCredentials(request.dsn), secrets.NewBoundary(request.pgDSN))
+	redact := func(err error) string { return secrets.Join(boundary, driverCredentials(err)).Redact(err).Error() }
 	// What the collector logs (the roster-preservation warnings carry the
 	// driver's error) is redacted with the same boundary.
-	defer redactProcessLogger(func(text string) string { return pgBoundary.RedactText(boundary.RedactText(text)) })()
+	defer redactProcessLogger(func(text string) string { return boundary.RedactText(text) })()
 	spec, ok := catalogProviderSpecs[request.provider]
 	if !ok {
 		return writeError(env.Stderr, cli.ExitUsage, "unsupported_provider", "provider "+request.provider+" has no team catalog verb")
@@ -211,16 +210,20 @@ func runCatalogTeams(ctx context.Context, env cli.Env, d deps, request catalogRe
 		return writeError(env.Stderr, cli.ExitFailure, "owner_required", "--owner is required for "+request.provider+" provider ("+spec.ownerNoun+").")
 	}
 	token := request.auth
-	if token == "" {
+	if isBlank(token) {
 		token, _ = env.Lookup(spec.tokenEnv)
 	}
-	if token == "" {
+	if isBlank(token) {
 		message := spec.tokenMissingMsg
 		if message == "" {
 			message = spec.label + " token required. Use --auth or set " + spec.tokenEnv + " env var."
 		}
 		return writeError(env.Stderr, cli.ExitFailure, "token_required", message)
 	}
+
+	// The provider token joins the print union and the process logger before the
+	// store open: its failure text can echo it.
+	boundary = secrets.Join(boundary, secrets.NewBoundaryWith("", credentialSpellings(token)...))
 
 	conn, err := d.openStore(ctx, request.dsn)
 	if err != nil {

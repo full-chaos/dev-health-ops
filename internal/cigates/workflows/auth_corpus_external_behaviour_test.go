@@ -58,7 +58,7 @@ case "$*" in
           esac
         fi ;;
     esac
-    printf '%s %s %s\n' "${AUTH_SESSION_SUCCESSOR_KEY:-}" "${AUTH_LOGIN_LOCKOUT_KEY:-}" "${AUTH_JWT_SECRET_KEY:+jwt}" >> "` + record + `.keys"
+    printf '%s %s\n' "${AUTH_SESSION_SUCCESSOR_KEY:-}" "${AUTH_LOGIN_LOCKOUT_KEY:-}" >> "` + record + `.keys"
     for arg in "$@"; do last="$arg"; done
     printf '%s bootstrap=%s subject=%s credential=%s token=%s\n' "$last" "${AUTH_WORKLOAD_BOOTSTRAP:-}" "${AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT:-}" "${AUTH_SESSION_ISSUE_CREDENTIAL:-}" "${AUTH_SESSION_ISSUE_TOKEN:+set}" >> "` + record + `.workload"
     printf '%s %s\n' "$last" "${AUTH_TOKEN_ISSUER_URL:-unset}" >> "` + record + `.upissuer"
@@ -101,12 +101,17 @@ key="${DEVHEALTH_AUTH_ORACLE_SIGNING_KEY_FILE-unset}"
 printf '%s %s %s %s\n' "$key" "${DEVHEALTH_AUTH_ORACLE_SIGNING_KEY_ID-unset}" "$(stat -c %a "$key" 2>/dev/null)" "$(stat -c %a "$(dirname "$key")" 2>/dev/null)" >> "$FAKE_RECORD.signing"
 if [ -f "$key" ]; then cat "$key" >> "$FAKE_RECORD.signingcontent"; fi
 if [ -n "$FAKE_GO_TEST_EXITS" ]; then exit 0; fi
+[ -n "${DEVHEALTH_AUTH_ORACLE_SEEDED_FILE:-}" ] || { echo "fake corpus test: DEVHEALTH_AUTH_ORACLE_SEEDED_FILE is empty" >&2; exit 1; }
+[ -n "${DEVHEALTH_AUTH_ORACLE_FLIPPED_FILE:-}" ] || { echo "fake corpus test: DEVHEALTH_AUTH_ORACLE_FLIPPED_FILE is empty" >&2; exit 1; }
 printf '%s\n' "$$" > "$FAKE_TEST_PID_FILE"
 printf 'SEEDED\n' >> "$FAKE_RECORD"
 : > "$DEVHEALTH_AUTH_ORACLE_SEEDED_FILE"
+# command -p sleep (the default PATH), not the PATH sleep: the retry cells put a no-op sleep first on PATH, which made
+# this bound a call count.
+tries="${FAKE_FLIP_TRIES:-300}"
 i=0
-while [ ! -e "$DEVHEALTH_AUTH_ORACLE_FLIPPED_FILE" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done
-[ -e "$DEVHEALTH_AUTH_ORACLE_FLIPPED_FILE" ] || exit 1
+while [ ! -e "$DEVHEALTH_AUTH_ORACLE_FLIPPED_FILE" ] && [ "$i" -lt "$tries" ]; do command -p sleep 0.1; i=$((i+1)); done
+[ -e "$DEVHEALTH_AUTH_ORACLE_FLIPPED_FILE" ] || { echo "fake corpus test: no flipped file after $tries tries of 0.1 s: $DEVHEALTH_AUTH_ORACLE_FLIPPED_FILE" >&2; exit 1; }
 printf 'FLIPPED %s\n' "$(cat "$DEVHEALTH_AUTH_ORACLE_FLIPPED_FILE")" >> "$FAKE_RECORD"
 BIN
         chmod 0755 "$out" ;;
@@ -115,11 +120,16 @@ esac
 exit 0
 `
 	chmodShim := `#!/bin/sh
-if [ "$1" = 0600 ]; then stat -c %a "$2" >> "` + record + `.premode"; fi
+if [ "$1" = 0600 ]; then
+  [ "${2:-}" != -- ] || shift
+  [ -n "${2:-}" ] || { echo "fake chmod: no path after mode 0600" >&2; exit 1; }
+  stat -c %a -- "$2" >> "` + record + `.premode" || { echo "fake chmod: cannot read the mode of $2" >&2; exit 1; }
+  exec /bin/chmod 0600 "$2"
+fi
 exec /bin/chmod "$@"
 `
 	for name, body := range map[string]string{"docker": docker, "go": goShim, "chmod": chmodShim} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -177,7 +187,7 @@ func TestAuthCorpusExternalCleansUpWhenTerminated(t *testing.T) {
 func setEnvFixture(t *testing.T, fake fakeDocker) (state string, env []string) {
 	t.Helper()
 	state = filepath.Join(t.TempDir(), "state.env")
-	if err := os.WriteFile(state, []byte("export JWT_SECRET_KEY=key\nexport AUTH_AUTO_CREATE_ORG_ON_REGISTER=old\n"), 0o600); err != nil {
+	if err := os.WriteFile(state, []byte("export LINK_TOKEN_SECRET=key\nexport AUTH_AUTO_CREATE_ORG_ON_REGISTER=old\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return state, fake.env("AUTH_CORPUS_PROJECT=authcorpus1a2b3c", "AUTH_CORPUS_STATE="+state)
@@ -195,14 +205,14 @@ func TestAuthCorpusSetEnvRecreatesGoAPIAndKeepsTheState(t *testing.T) {
 	}
 	raw, _ := os.ReadFile(state)
 	text := string(raw)
-	if !strings.Contains(text, "export JWT_SECRET_KEY=key") || strings.Contains(text, "=old") || !strings.Contains(text, "AUTH_AUTO_CREATE_ORG_ON_REGISTER=") {
+	if !strings.Contains(text, "export LINK_TOKEN_SECRET=key") || strings.Contains(text, "=old") || !strings.Contains(text, "AUTH_AUTO_CREATE_ORG_ON_REGISTER=") {
 		t.Errorf("state after the set:\n%s", text)
 	}
 	if out, code := runSetEnv(t, env, "AUTH_AUTO_CREATE_ORG_ON_REGISTER", ""); code != 0 {
 		t.Fatalf("unset: exit %d: %s", code, out)
 	}
 	raw, _ = os.ReadFile(state)
-	if strings.Contains(string(raw), "AUTH_AUTO_CREATE_ORG_ON_REGISTER") || !strings.Contains(string(raw), "JWT_SECRET_KEY") {
+	if strings.Contains(string(raw), "AUTH_AUTO_CREATE_ORG_ON_REGISTER") || !strings.Contains(string(raw), "LINK_TOKEN_SECRET") {
 		t.Errorf("state after the unset:\n%s", raw)
 	}
 }
@@ -342,7 +352,7 @@ if [[ " $* " == *" -X OPTIONS "* ]]; then
 fi
 printf '%s\n' "${FAKE_METRICS:-}"
 `
-	if err := os.WriteFile(filepath.Join(f.dir, "curl"), []byte(curl), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(f.dir, "curl"), []byte(curl), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -408,7 +418,7 @@ func TestAuthCorpusAcpLegForwardsOnlyWhatAuthServiceServes(t *testing.T) {
 	}{
 		"nothing served": {wantError: "required aggregate sessions is not served by auth-service", wantProbes: []string{
 			"probe sessions: not served (4 routes)", "probe local_login: not served (1 routes)", "probe credentials: not served (6 routes)",
-			"probe social: not served (1 routes)", "probe oidc: not served (2 routes)", "probe saml: not served (3 routes)"}},
+			"probe social: not served (1 routes)", "probe oidc: not served (5 routes)", "probe saml: not served (3 routes)"}},
 		"login without sessions": {served: "/api/v1/auth/login", wantError: "required aggregate sessions is not served by auth-service",
 			wantProbes: []string{"probe sessions: not served (4 routes)", "probe local_login: served (1 routes)"}},
 		"sessions only": {served: sessions, wantError: "required aggregate local_login is not served by auth-service"},
@@ -418,14 +428,19 @@ func TestAuthCorpusAcpLegForwardsOnlyWhatAuthServiceServes(t *testing.T) {
 			wantError: "aggregate social is not served by auth-service, which owns the users"},
 		"the owned set": {served: ownedServed, metrics: ownedMetrics, wantGoAPI: ownedFlags,
 			wantForwards: "leg acp forwards: sessions local_login credentials social\n"},
-		"the owned set and oidc": {served: ownedServed + ",/api/v1/auth/oidc/p-probe/authorize,/api/v1/auth/oidc/p-probe/callback",
+		"the owned set and oidc": {served: ownedServed + "," + oidcServed,
 			metrics: ownedMetrics + "\n" + forwarded("oidc"), wantGoAPI: "sessions=true local_login=true credentials=true social=true oidc=true saml=",
 			wantForwards: "leg acp forwards: sessions local_login credentials social oidc\n"},
 		"half an aggregate": {served: "/api/v1/auth/refresh", wantError: "auth-service serves 1 of the 4 routes of aggregate sessions",
 			wantProbes: []string{"probe sessions: partial (1 of 4 routes served)"}},
 		"half a non-session aggregate": {served: sessions + ",/api/v1/auth/oidc/p-probe/authorize",
-			wantError:  "auth-service serves 1 of the 2 routes of aggregate oidc",
-			wantProbes: []string{"probe sessions: served (4 routes)", "probe oidc: partial (1 of 2 routes served)"}},
+			wantError:  "auth-service serves 1 of the 5 routes of aggregate oidc",
+			wantProbes: []string{"probe sessions: served (4 routes)", "probe oidc: partial (1 of 5 routes served)"}},
+		// The OAuth pair rides the oidc aggregate (internal/apiservice authproxy.go oauthPairProxyRoutes): the OIDC routes
+		// alone, without the OAuth pair, are a partial mount.
+		"oidc without the OAuth pair": {served: ownedServed + ",/api/v1/auth/oidc/p-probe/authorize,/api/v1/auth/oidc/p-probe/callback",
+			wantError:  "auth-service serves 2 of the 5 routes of aggregate oidc",
+			wantProbes: []string{"probe oidc: partial (2 of 5 routes served)"}},
 		"half a non-session aggregate without sessions": {served: "/api/v1/auth/saml/p-probe/metadata",
 			wantError: "auth-service serves 1 of the 3 routes of aggregate saml"},
 		"served but not forwarded": {served: ownedServed, wantGoAPI: ownedFlags, wantError: "no forwarded request for aggregate sessions"},
@@ -579,17 +594,16 @@ func metric(aggregate string) string {
 	return `devhealth_api_auth_proxy_requests_total{aggregate="` + aggregate + `",outcome="forwarded"} 3`
 }
 
-// upKeys returns, per `compose up`, the successor key, the lockout key and "jwt" when the access-token secret was set
-// in the environment the script gave compose.
-func upKeys(t *testing.T, fake fakeDocker) [][3]string {
+// upKeys returns, per `compose up`, the successor key and the lockout key in the environment the script gave compose.
+func upKeys(t *testing.T, fake fakeDocker) [][2]string {
 	t.Helper()
 	raw, err := os.ReadFile(fake.record + ".keys")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out [][3]string
+	var out [][2]string
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		var row [3]string
+		var row [2]string
 		copy(row[:], strings.Fields(line))
 		out = append(out, row)
 	}
@@ -601,6 +615,11 @@ const requiredServed = "/api/v1/auth/refresh,/api/v1/auth/logout,/api/v1/auth/va
 // ownedServed is what auth-service serves with users owned and the session keys set: the required aggregates, social
 // and credentials (CHAOS-13356: every run of leg acp). ownedMetrics is go-api forwarding all four.
 const ownedServed = requiredServed + "," + credentialsRoutes
+
+// oidcServed is every path of the oidc aggregate (ci/auth_corpus_acp_routes.tsv): the 2 OIDC routes and the OAuth
+// pair, whose POST and GET authorize share one path.
+const oidcServed = "/api/v1/auth/oidc/p-probe/authorize,/api/v1/auth/oidc/p-probe/callback," +
+	"/api/v1/auth/oauth/p-probe/authorize,/api/v1/auth/oauth/p-probe/callback"
 
 var ownedMetrics = metric("sessions") + "\n" + metric("local_login") + "\n" + metric("credentials") + "\n" + metric("social")
 
@@ -618,10 +637,10 @@ func TestAuthCorpusAcpLegKeysStayOutOfArgumentsAndOutput(t *testing.T) {
 	}
 	calls := fake.calls(t)
 	for _, row := range rows {
-		if len(row[0]) != 43 || len(row[1]) != 43 || row[0] == row[1] || row[2] != "jwt" {
-			t.Fatalf("a compose up did not get two distinct 43-character keys and the access-token secret: %v", row)
+		if len(row[0]) != 43 || len(row[1]) != 43 || row[0] == row[1] {
+			t.Fatalf("a compose up did not get two distinct 43-character keys: %v", row)
 		}
-		for _, key := range row[:2] {
+		for _, key := range row {
 			if strings.Contains(out, key) || strings.Contains(calls, key) {
 				t.Fatalf("a session key reached a docker argument or the output:\n%s\n%s", calls, out)
 			}
@@ -636,7 +655,7 @@ func TestAuthCorpusAcpLegMasksTheKeysBeforeAnythingElse(t *testing.T) {
 		t.Fatalf("leg acp failed: %v\n%s", err, out)
 	}
 	row := upKeys(t, fake)[0]
-	for _, key := range row[:2] {
+	for _, key := range row {
 		if got := strings.Count(out, key); got != 1 || !strings.Contains(out, "::add-mask::"+key+"\n") {
 			t.Errorf("a key appears %d times in the output, want once as the mask command:\n%s", got, out)
 		}
@@ -652,7 +671,7 @@ func TestAuthCorpusAcpLegOmitsEveryKeyWhenAsked(t *testing.T) {
 		t.Fatalf("want a failure on the required aggregate sessions, got err=%v:\n%s", err, out)
 	}
 	for _, row := range upKeys(t, fake) {
-		if row != ([3]string{}) {
+		if row != ([2]string{}) {
 			t.Fatalf("a compose up got a key although they were omitted: %v", row)
 		}
 	}

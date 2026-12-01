@@ -23,21 +23,12 @@ type TableGrant struct {
 	// uses, and ALTER DELETE is the privilege it needs -- confirmed live
 	// against a real server, not assumed.
 	AllowDelete bool
-	// OptionalDelete lets a RequiredTables entry hold ALTER DELETE or not:
-	// CheckPosture accepts both, and GrantStatements does not render it. It
-	// is the one privilege a revoke takes away while the readiness check must
-	// pass before and after; it has no effect with AllowDelete set.
-	OptionalDelete bool
 }
 
 // Posture is one role's declared privilege manifest: the ClickHouse analog
 // of postgres.RolePosture.
 type Posture struct {
 	RequiredTables []TableGrant
-	// OptionalTables may be granted or not: CheckPosture accepts both, but a
-	// table that is granted must hold no privilege beyond the declared ones.
-	// GrantStatements renders none of them.
-	OptionalTables []TableGrant
 }
 
 // APIPosture is dho api's ClickHouse posture (CHAOS-6310): the dedicated
@@ -53,11 +44,9 @@ type Posture struct {
 // every real deployment; a venue oracle's own per-run database in tests).
 func APIPosture(database string) Posture {
 	return Posture{RequiredTables: []TableGrant{
-		// No delete runs on teams through this login. Prod's login still
-		// holds ALTER DELETE on it until the revoke, so the readiness check
-		// accepts it held or absent (OptionalDelete); GrantStatements and
-		// the users.d renders leave it out.
-		{Database: database, Table: "teams", AllowInsert: true, AllowSelect: true, OptionalDelete: true},
+		// No delete runs on teams through this login, so ALTER DELETE on it
+		// is an over-grant the readiness check refuses.
+		{Database: database, Table: "teams", AllowInsert: true, AllowSelect: true},
 		{Database: database, Table: "identities", AllowInsert: true, AllowSelect: true, AllowDelete: true},
 		// POST /teams/import (CHAOS-6311) runs import_teams' drift-projector
 		// write path: it reads a team's sync policy and its pending drift
@@ -112,18 +101,7 @@ func APIPosture(database string) Posture {
 		// (internal/repoinventory) on every call. Read-only. The prod users.d
 		// grant ships in the same deploy step as the image (CHAOS-12121).
 		{Database: database, Table: "repos", AllowSelect: true},
-	}, OptionalTables: retiredAPIGrants(database)}
-}
-
-// retiredAPIGrants are the grants of routes that are gone. Prod's users.d still
-// holds the telemetry insert grant that POST /api/v1/ingest/telemetry used
-// (retired in CHAOS-11813); go-api accepts it present or absent while the
-// users.d grant is dropped. TODO(CHAOS-12878): remove this list once the grant
-// is gone from prod, so that any grant on the table is refused again.
-func retiredAPIGrants(database string) []TableGrant {
-	return []TableGrant{
-		{Database: database, Table: "telemetry_signal_bucket", AllowInsert: true},
-	}
+	}}
 }
 
 // ErrPostureMismatch is CheckPosture's refusal: the connected login's
@@ -221,8 +199,7 @@ func GrantStatements(role string, posture Posture) []string {
 // privilege -- unlike querying system.grants directly, which 403s without
 // its own SELECT grant, confirmed live) and proves them EXACTLY equal to
 // posture: every declared table carries every declared privilege and no
-// other (an OptionalDelete table may also hold ALTER DELETE), and no table
-// outside the manifest carries any grant at all. A grant line this parser
+// other, and no table outside the manifest carries any grant at all. A grant line this parser
 // cannot recognize (a database-wide or global grant, a role grant) is treated as an unexpected over-grant rather than
 // silently ignored, so a manifest can never be satisfied by a privilege
 // posture broader than what it declares.
@@ -281,7 +258,6 @@ func CheckPosture(ctx context.Context, conn driver.Conn, posture Posture) error 
 	}
 
 	expected := map[string]map[string]bool{}
-	optionalDelete := map[string]bool{}
 	for _, table := range posture.RequiredTables {
 		key := table.Database + "." + table.Table
 		privileges := map[string]bool{}
@@ -295,38 +271,9 @@ func CheckPosture(ctx context.Context, conn driver.Conn, posture Posture) error 
 			privileges["ALTER DELETE"] = true
 		}
 		expected[key] = privileges
-		if table.OptionalDelete {
-			optionalDelete[key] = true
-		}
-	}
-
-	optional := map[string]map[string]bool{}
-	for _, table := range posture.OptionalTables {
-		key := table.Database + "." + table.Table
-		if _, required := expected[key]; required {
-			continue
-		}
-		privileges := map[string]bool{}
-		if table.AllowInsert {
-			privileges["INSERT"] = true
-		}
-		if table.AllowSelect {
-			privileges["SELECT"] = true
-		}
-		if table.AllowDelete {
-			privileges["ALTER DELETE"] = true
-		}
-		optional[key] = privileges
 	}
 
 	var problems []string
-	for key, allowedPrivileges := range optional {
-		for privilege := range held[key] {
-			if !allowedPrivileges[privilege] {
-				problems = append(problems, fmt.Sprintf("%s has unexpected %s", key, privilege))
-			}
-		}
-	}
 	for key, wantPrivileges := range expected {
 		gotPrivileges := held[key]
 		for privilege := range wantPrivileges {
@@ -335,15 +282,13 @@ func CheckPosture(ctx context.Context, conn driver.Conn, posture Posture) error 
 			}
 		}
 		for privilege := range gotPrivileges {
-			if !wantPrivileges[privilege] && (privilege != "ALTER DELETE" || !optionalDelete[key]) {
+			if !wantPrivileges[privilege] {
 				problems = append(problems, fmt.Sprintf("%s has unexpected %s", key, privilege))
 			}
 		}
 	}
 	for key := range held {
-		_, declared := expected[key]
-		_, allowed := optional[key]
-		if !declared && !allowed {
+		if _, declared := expected[key]; !declared {
 			problems = append(problems, fmt.Sprintf("%s has grants but is not in the declared manifest", key))
 		}
 	}

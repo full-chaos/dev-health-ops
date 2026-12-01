@@ -148,7 +148,6 @@ var allowed = map[string]allowance{
 	"internal/auth/workload/bootstrap_integration_test.go":                                                    {[]string{nameClassAuthsess}, history},
 	"internal/auth/workload/bootstrap_test.go":                                                                {[]string{nameSvcAuthsess, nameClassAuthsess}, history},
 	"internal/auth/workloadexchange/bootstrap_test.go":                                                        {[]string{nameSvcAuthsess}, history},
-	"internal/cigates/bigboy/compose_acr_venue_test.go":                                                       {[]string{nameSvcAcr}, history},
 	"internal/cigates/queuecreds/scan_test.go":                                                                {[]string{nameSvcWorker}, history},
 	"internal/cigates/scripts/auth_workload_session_issue_k3s_test.go":                                        {[]string{nameSvcAuthsess}, history},
 	"internal/cigates/workflows/auth_corpus_external_behaviour_test.go":                                       {[]string{nameSvcAuthsess, nameSessionIssueToken}, history},

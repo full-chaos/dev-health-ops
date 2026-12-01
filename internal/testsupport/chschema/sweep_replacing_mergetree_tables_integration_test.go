@@ -221,8 +221,18 @@ func sweepReplacingMergeTreeTables(t *testing.T) []replacingMergeTreeTable {
 // `project_team_ownership_groups_current` (version stored_at), keyed on
 // (org_id, row_key) -- CHAOS-6347. A reader reads it FINAL; is_deleted is a
 // plain column, so FINAL keeps a gone group's latest row.
+// 123 -> 124: 153_testops_run_report_completeness.sql adds
+// `testops_run_report_completeness` (version verdict_version), keyed on
+// (org_id, repo_id, run_id, run_attempt) -- CHAOS-13826. A reader reads it
+// FINAL (a complete verdict outranks a partial one, then the newer walk) and
+// takes the row of max(run_attempt) per run.
+// 124 -> 125: 167_team_repo_ownership_evidence.sql adds
+// `team_repo_ownership_evidence` (version seen_at), keyed on (org_id, provider,
+// repo_full_name, team_id, input, input_key) -- CHAOS-9349. A reader takes the
+// newest version of each key (argMax over (seen_at, is_deleted)), then
+// is_deleted = 0.
 func TestSweepReplacingMergeTreeTablesMatchesTheAuthoritativeCount(t *testing.T) {
-	const wantCount = 123
+	const wantCount = 125
 
 	tables := sweepReplacingMergeTreeTables(t)
 	if len(tables) != wantCount {

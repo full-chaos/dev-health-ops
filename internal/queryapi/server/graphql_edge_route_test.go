@@ -265,6 +265,10 @@ func TestGraphQLEdgeGETDocumentIsWhatThePythonEdgeDid(t *testing.T) {
 		{raw: "org_id=o&query=a+b&operationName=N&extensions=%7Bbad", want: `{"query": "a b", "operationName": "N"}`},
 		{raw: "query=first&query=last", want: `{"query": "last"}`},
 		{raw: "query=%ZZ%41", want: `{"query": "%ZZA"}`},
+		{raw: "query=a;b", want: `{"query": "a;b"}`},
+		{raw: "query=%E2%82A", want: `{"query": "\ufffdA"}`},
+		{raw: "query=%ED%A0%80", want: `{"query": "\ufffd\ufffd\ufffd"}`},
+		{raw: strings.Repeat("&", 10000) + "query=q", want: `{"query": "q"}`},
 		{raw: "query=q&variables=%7B%22b%22%3A1%2C%22a%22%3A1.0%7D", want: `{"query": "q", "variables": {"b": 1, "a": 1.0}}`},
 		{raw: "query=q&variables=5", want: `{"query": "q", "variables": 5}`},
 		{raw: "query=q&variables=null", want: `{"query": "q"}`},
@@ -688,7 +692,7 @@ func TestGraphQLEdgeAnswersAnOperationThatIsNotEnabledAsAGraphQLError(t *testing
 // TestGraphQLEdgeAnswersAStoreItCannotReadAsTheUnhandled500: a live check
 // that could not be read decided nothing, so /graphql answers the Python
 // app's unhandled 500 (content headers only), never the 401 that would tell
-// the client its credential is bad; /query keeps its bare 401.
+// the client its credential is bad; /query answers go-api's 503.
 func TestGraphQLEdgeAnswersAStoreItCannotReadAsTheUnhandled500(t *testing.T) {
 	for name, store := range map[string]*fakeEdgeStore{
 		"membership lookup fails": {
@@ -708,8 +712,8 @@ func TestGraphQLEdgeAnswersAStoreItCannotReadAsTheUnhandled500(t *testing.T) {
 		request.Header.Set("Authorization", "Bearer "+member)
 		queryRecorder := httptest.NewRecorder()
 		query(queryRecorder, request)
-		if queryRecorder.Code != http.StatusUnauthorized || len(*seen) != 0 {
-			t.Errorf("%s on /query: %d, want the unchanged 401", name, queryRecorder.Code)
+		if queryRecorder.Code != http.StatusServiceUnavailable || strings.TrimSpace(queryRecorder.Body.String()) != restUnavailable || len(*seen) != 0 {
+			t.Errorf("%s on /query: %d %q, want 503 %s", name, queryRecorder.Code, queryRecorder.Body.String(), restUnavailable)
 		}
 	}
 	// A user-state read that fails: the org-scope middleware reads the caller

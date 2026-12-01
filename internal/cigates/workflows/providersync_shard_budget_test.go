@@ -150,7 +150,7 @@ type integrationTimeoutRow struct {
 func integrationTimeoutRows() []integrationTimeoutRow {
 	shard := []integrationTimeoutJob{{"go.yml", "go-storage-integration-shard", "check_go.sh integration-shard"}}
 	return []integrationTimeoutRow{
-		{"packages", "check_go.sh", regexp.MustCompile(`-timeout="\$\{tmo\}" "\$@"`), shard},
+		{"packages", "check_go.sh", regexp.MustCompile(`-timeout="\$\{tmo\}" \$\{json_args\[@\]\+"\$\{json_args\[@\]\}"\} "\$@"`), shard},
 		{"daily", "check_go.sh", regexp.MustCompile(`DAILY_INTEGRATION_PACKAGE_KEY`), shard},
 		{"workerservice", "check_go.sh", regexp.MustCompile(`WORKERSERVICE_INTEGRATION_PACKAGE_KEY`), shard},
 		{"queryapiserver", "check_go.sh", regexp.MustCompile(`QAPISERVER_INTEGRATION_PACKAGE_KEY`), shard},
@@ -643,7 +643,7 @@ func TestFreezeProviderWorldsCallFollowsTheJobBudget(t *testing.T) {
 		}
 		log := filepath.Join(dir, "go.log")
 		fake := "#!/bin/sh\necho \"$*\" >> " + log + "\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fake), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(bin, "go"), []byte(fake), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(filepath.Join(root, "ci"), filepath.Join(dir, "ci")); err != nil {

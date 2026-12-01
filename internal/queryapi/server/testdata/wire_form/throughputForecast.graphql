@@ -5,6 +5,9 @@ query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
     teamId
     workScopeId
     backlogSize
+    backlogState
+    backlogAsOfDay
+    degradedReason
     historyWeeks
     p50Weeks
     p75Weeks
@@ -35,9 +38,15 @@ query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
       active
       __typename
     }
+    wipCongestionState
+    wipCongestionAsOfDay
+    wipCongestionGrainCount
     staleWip {
       p50AgeHours
       p90AgeHours
+      state
+      asOfDay
+      grainCount
       __typename
     }
     estimateCoverage {
@@ -45,6 +54,9 @@ query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
       estimatedCount
       unestimatedCount
       backlogSize
+      grainCount
+      state
+      asOfDay
       __typename
     }
     reviewBottleneck {
@@ -56,6 +68,7 @@ query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
       active
       __typename
     }
+    reviewBottleneckState
     incidentLoad {
       kind
       score
@@ -65,6 +78,7 @@ query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
       active
       __typename
     }
+    incidentLoadState
     __typename
   }
 }

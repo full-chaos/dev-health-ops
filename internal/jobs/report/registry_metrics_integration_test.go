@@ -239,6 +239,22 @@ func TestClickHouseQueryAdapterChartsEveryRegistryMetric(t *testing.T) {
 		"change_failure_rate": {10, 2, 1, 3, 1, 0, 0},
 		// 10 merged pull requests, 4 reviewed, 1 of those with changes requested.
 		"pr_rework_ratio": {10, 4, 1, 0},
+		// 3 succeeded and 1 failed pipeline runs.
+		"failure_rate": {3, 1},
+		"success_rate": {3, 1},
+		// 4 pipeline runs, 1 cancelled; 4 runs with rerun_rate 0.25 (pipelines_count, cancelled_count and
+		// rerun_rate are registry metrics of their own and keep their seeded values).
+		"cancel_rate": {4, 1},
+		"rerun_rate":  {4, 0.25},
+		// 3 passed and 1 failed test cases (both counts are registry metrics of
+		// their own and keep their seeded values).
+		"pass_rate": {3, 1},
+		// 2 flake cases of 10 distinct cases (flake_rate and retry_dependency_rate are registry metrics of their own and
+		// keep their seeded values; the seeded distinct_cases is shared by both rules).
+		"flake_rate":            {0, 2, 10},
+		"retry_dependency_rate": {0, 10},
+		// 1 recurrent failed name of 4 distinct failed names.
+		"failure_recurrence_score": {1, 4},
 	}
 	for _, name := range ruleMetrics {
 		rule, inputValues := chartRules[name], ruleInputValues[name]
@@ -306,10 +322,16 @@ func TestClickHouseQueryAdapterChartsEveryRegistryMetric(t *testing.T) {
 			computedAt string
 			rowValues  []string
 		}{{"2026-01-06 10:00:00", older}, {"2026-01-06 11:00:00", values[table]}} {
+			insertColumns, insertValues := strings.Join(columns[table], ", "), strings.Join(run.rowValues, ", ")
+			if table == "work_item_cycle_times" {
+				// The reader charts completed items only: a row without completed_at is a retraction.
+				insertColumns += ", completed_at"
+				insertValues += ", '2026-01-05 09:00:00'"
+			}
 			statement := fmt.Sprintf(
 				"INSERT INTO %s (org_id, %s, %s, %s) VALUES ('%s', '2026-01-05', %s, '%s')",
-				table, dayColumn, strings.Join(columns[table], ", "), version, org,
-				strings.Join(run.rowValues, ", "), run.computedAt)
+				table, dayColumn, insertColumns, version, org,
+				insertValues, run.computedAt)
 			if err := conn.Exec(ctx, statement); err != nil {
 				t.Fatalf("seed %s: %v", table, err)
 			}
@@ -366,8 +388,16 @@ func TestClickHouseQueryAdapterChartsEveryRegistryMetric(t *testing.T) {
 		return seeded[definition.SourceTable+"."+name]
 	}
 
+	// The pooled metrics chart the raw runs, not the stored daily value this test seeds: the cells of
+	// testops_pooled_registry_integration_test.go, cicd_pooled_registry_integration_test.go and
+	// delivery_pooled_registry_integration_test.go seed their raw rows.
+	pooledSkipped := 0
 	for _, shape := range []struct{ chartType, groupBy string }{{"scorecard", ""}, {"line", "day"}, {"line", "week"}, {"line", "month"}, {"line", ""}} {
 		for _, name := range names {
+			if _, pooled := pooledCharts[name]; pooled {
+				pooledSkipped++
+				continue
+			}
 			loader := reportLoaderFunc(func(context.Context, QueryInput) (ReportDefinition, error) {
 				return ReportDefinition{
 					Plan: Plan{PlanID: "plan-1", ReportType: "weekly_health", OrganizationID: org},
@@ -395,6 +425,9 @@ func TestClickHouseQueryAdapterChartsEveryRegistryMetric(t *testing.T) {
 				t.Errorf("%s as %s chart: y = %v, want %v", name, shape.chartType, got, expected)
 			}
 		}
+	}
+	if pooledSkipped != len(pooledCharts)*5 {
+		t.Errorf("skipped %d pooled charts, want every pooled metric in every chart shape (%d)", pooledSkipped, len(pooledCharts)*5)
 	}
 	compared := 0
 	// Differential: work_item_metrics_daily was read with FINAL before the

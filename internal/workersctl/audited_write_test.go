@@ -52,6 +52,7 @@ func directWriteVerbs() map[string]directWriteVerb {
 		"workgraph repair":                                   {argv: []string{"workgraph", "repair", "--request", id, "--resolution", "retry_safe", "--expected-attempt-count", "1", "--review-evidence", "checked the target has no rows"}, dryRun: true},
 		"metrics exec-repair":                                {argv: []string{"metrics", "execution-repair", "--execution", id, "--expected-state", "ambiguous", "--expected-attempt-count", "1", "--resolution", "retry_safe", "--review-evidence", "checked the target has no rows"}, dryRun: true},
 		"metrics daily-start":                                {argv: []string{"metrics", "daily-start", "--org", org, "--day", "2026-08-01"}},
+		"metrics testops-slot-recompute":                     {argv: []string{"metrics", "testops-slot-recompute", "--org", org, "--from", "2026-08-01", "--to", "2026-08-01", "--through", "2026-08-01", "--rerun-tag", "fix-1", "--apply"}},
 		"metrics daily-redrive":                              {argv: []string{"metrics", "daily-redrive", "--org", org, "--from", "2026-08-01", "--to", "2026-08-01", "--review-evidence", "testing"}},
 		"metrics daily-finalize":                             {argv: []string{"metrics", "daily-finalize", "--run", id, "--review-evidence", "testing"}},
 		"metrics finalize-redrive":                           {argv: []string{"metrics", "finalize-redrive", "--org", org, "--from", "2026-08-01", "--to", "2026-08-01", "--review-evidence", "testing"}, dryRun: true},
@@ -69,6 +70,7 @@ func directWriteVerbs() map[string]directWriteVerb {
 		"providersync carry-team-ids":                        {argv: []string{"providersync", "carry-team-ids", "--org-stdin"}, dryRun: true, stdin: org + "\n"},
 		"providersync compact-ownership-intervals":           {argv: []string{"providersync", "compact-ownership-intervals", "--org-stdin", "--apply", "--workers-paused"}, stdin: org + "\n"},
 		"providersync drain-removed-dependencies":            {argv: []string{"providersync", "drain-removed-dependencies", "--org-stdin", "--apply", "--workers-paused"}, stdin: org + "\n"},
+		"sync-runs cancel":                                   {argv: []string{"sync-runs", "cancel", "--org", org, "--run", id}, dryRun: true},
 		"metrics daily-marker-backfill":                      {argv: []string{"metrics", "daily-marker-backfill", "--org", org, "--from", "2026-08-01", "--to", "2026-08-01"}, dryRun: true},
 		"sync-dispatch-outbox close-backlog":                 {argv: []string{"sync-dispatch-outbox", "close-backlog"}, dryRun: true},
 	}

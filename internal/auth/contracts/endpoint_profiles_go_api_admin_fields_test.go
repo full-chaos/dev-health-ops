@@ -136,6 +136,9 @@ func adminFieldViolations(row map[string]any, scopes map[string]string, root str
 		adminOr := false
 		if known && scope == "platform" && tenancy == "org_scoped" {
 			adminOr, _ = registeredAdminOr(row, root)
+			if !adminOr {
+				adminOr, _ = registeredPlatformDeny(row, root)
+			}
 		}
 		if known && (scope == "platform") != (tenancy == "cross_org_superuser_only") && !adminOr {
 			bad("action %q has scope %q but the row's tenant_requirement is %q", action, scope, tenancy)
@@ -284,6 +287,16 @@ var adminOrPattern = regexp.MustCompile(`\b(WrapAdminOr|[bB]odyFirstAdminOr)\(`)
 
 // registeredAdminOr reports whether the row's registration mounts it admin-or; the error says the source anchor does
 // not resolve.
+// platformDenyPattern names the registration wrapper of a platform action on an org_scoped row that keeps its
+// handler's refusal text: Guard.WrapPlatformDeny. The mount has a policy.DenyTextRows entry, and the apiservice census
+// requires an executed cell for each such entry.
+var platformDenyPattern = regexp.MustCompile(`\bWrapPlatformDeny\(`)
+
+func registeredPlatformDeny(row map[string]any, root string) (bool, error) {
+	_, entry, err := registrationEntry(row, root)
+	return err == nil && platformDenyPattern.MatchString(entry), err
+}
+
 func registeredAdminOr(row map[string]any, root string) (bool, error) {
 	_, entry, err := registrationEntry(row, root)
 	return err == nil && adminOrPattern.MatchString(entry), err
@@ -361,8 +374,9 @@ func coveredRows(t *testing.T) []map[string]any {
 
 func TestEveryCoveredAdminRowCarriesTheFields(t *testing.T) {
 	rows := coveredRows(t)
-	// CHAOS-11813 retired the 6 legacy ingest rows (214 and 71 before).
-	if len(rows) < 208 {
+	// CHAOS-11813 retired the 6 legacy ingest rows (214 and 71 before); CHAOS-13881 the OAuth provider create row and the
+	// token half of the /oauth/{first}/{second} PATCH row.
+	if len(rows) < 206 {
 		t.Fatalf("only %d covered rows: a covered family lost its rows", len(rows))
 	}
 	nonAdmin := 0
@@ -371,7 +385,7 @@ func TestEveryCoveredAdminRowCarriesTheFields(t *testing.T) {
 			nonAdmin++
 		}
 	}
-	if nonAdmin < 65 {
+	if nonAdmin < 63 {
 		t.Fatalf("only %d covered rows outside the admin family", nonAdmin)
 	}
 	scopes := catalogScopes(t)

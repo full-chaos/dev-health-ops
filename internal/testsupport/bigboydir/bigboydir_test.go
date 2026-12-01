@@ -17,19 +17,15 @@ func TestDirPrefersEnv(t *testing.T) {
 	}
 }
 
-func TestDirDefaultsToInRepo(t *testing.T) {
-	root := t.TempDir()
-	d := filepath.Join(root, "ci", "bigboy")
-	if err := os.MkdirAll(d, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(d, marker), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+func TestDirSkipsWhenUnset(t *testing.T) {
 	t.Setenv(Env, "")
-	if got := Path(t, root, "x"); got != filepath.Join(d, "x") {
-		t.Fatalf("Path = %q", got)
+	if _, ok := Lookup(t.TempDir()); ok {
+		t.Fatal("an unset BIGBOY_DIR must report absent")
 	}
+	t.Run("inner", func(t *testing.T) {
+		Dir(t, t.TempDir())
+		t.Fatal("Dir returned with BIGBOY_DIR unset: it must skip")
+	})
 }
 
 func TestDirSkipsWhenAbsent(t *testing.T) {
@@ -55,31 +51,8 @@ func TestRelativeEnvIsReadFromTheRepoRoot(t *testing.T) {
 	}
 }
 
-func TestInRepoAndUnreadableTree(t *testing.T) {
+func TestUnreadableTree(t *testing.T) {
 	root := t.TempDir()
-	d := filepath.Join(root, "ci", "bigboy")
-	if err := os.MkdirAll(d, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(d, marker), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(Env, "")
-	if !InRepo(root) {
-		t.Fatal("unset BIGBOY_DIR must be the in-repo tree")
-	}
-	t.Setenv(Env, d)
-	if !InRepo(root) {
-		t.Fatal("BIGBOY_DIR naming ci/bigboy must be the in-repo tree")
-	}
-	other := t.TempDir()
-	if err := os.WriteFile(filepath.Join(other, marker), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(Env, other)
-	if InRepo(root) {
-		t.Fatal("another tree is not the in-repo tree")
-	}
 	// a marker path that is not a directory chain (ENOTDIR) is an error, not "absent"
 	file := filepath.Join(t.TempDir(), "f")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {

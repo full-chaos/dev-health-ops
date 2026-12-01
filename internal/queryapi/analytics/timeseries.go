@@ -94,12 +94,21 @@ func dedupFromMeasureSource(table string) (source string, alias string) {
 	if !ok {
 		return table, table
 	}
-	return fmt.Sprintf(`(
+	newest := fmt.Sprintf(`(
             SELECT *
             FROM %s
             ORDER BY computed_at DESC
             LIMIT 1 BY %s
-        ) AS %s`, table, joinColumns(key), table), table
+        ) AS %s`, table, joinColumns(key), table)
+	if !liverow.Registered(table) {
+		return newest, table
+	}
+	// A key whose newest row retires it (package liverow) holds no measurement: the day reads as absent, never as a
+	// sample of 0. The rule runs on the row LIMIT 1 BY kept; a filter before it would serve the older row.
+	return fmt.Sprintf(`(
+        SELECT * FROM %s
+        WHERE %s
+    ) AS %s`, newest, liverow.Predicate(table, ""), table), table
 }
 
 func joinColumns(cols []string) string {
@@ -121,6 +130,9 @@ func joinColumns(cols []string) string {
 // once a measure routes to a non-default table, regardless of anything
 // else about the request.
 func nonInvestmentSourceAndDateFilter(measure Measure) (source, alias, dateFilter string) {
+	if src, al, ok := pooledSource(measure); ok {
+		return src, al, "day >= {start_date:Date} AND day < {end_date:Date}"
+	}
 	if table := measureSourceTable(measure); table != "" {
 		src, al := dedupFromMeasureSource(table)
 		return src, al, "day >= {start_date:Date} AND day < {end_date:Date}"
@@ -214,8 +226,12 @@ func CompileTimeseries(req TimeseriesRequest, orgID string, timeoutSeconds int, 
 	if err != nil {
 		return compiledQuery{}, err
 	}
+	owner := newTestopsOwner(orgID, req.Measure, []Dimension{req.Dimension}, useInvestment, filters)
+	dimCol = owner.column(req.Dimension, dimCol)
+	dimOut := keyProjection(req.Dimension, useInvestment, dimCol)
+	dimGroup := groupRef("dimension_value", dimOut, dimCol)
 
-	fc, err := translateFilters(orgID, filters, useInvestment, defaultFilterColumns())
+	fc, err := translateFilters(orgID, filters, useInvestment, owner.filterColumns(req.Measure, useInvestment))
 	if err != nil {
 		return compiledQuery{}, err
 	}
@@ -244,6 +260,7 @@ func CompileTimeseries(req TimeseriesRequest, orgID string, timeoutSeconds int, 
 		// compilation -- investment.py:175-181).
 	} else {
 		source, alias, dateFilter = nonInvestmentSourceAndDateFilter(req.Measure)
+		extraClauses, contextBindings = owner.join, owner.bindings
 		measureExpr, err = dbExpression(req.Measure, false, false)
 		if err != nil {
 			return compiledQuery{}, err
@@ -273,10 +290,10 @@ FROM %s
 WHERE %s
   AND %s.org_id = {org_id:String}
 %s
-GROUP BY bucket, dimension_value
-ORDER BY bucket ASC, value DESC, dimension_value ASC
+GROUP BY bucket, %s
+ORDER BY bucket ASC, value DESC, %s ASC
 %s
-`, dateTruncUnit(req.Interval), dateCol, dimCol, measureExpr, source, extraClauses, dateFilter, alias, fc.sql, settingsMaxExecutionTime(timeoutSeconds))
+`, dateTruncUnit(req.Interval), dateCol, dimOut, measureExpr, source, extraClauses, dateFilter, alias, fc.sql, dimGroup, dimGroup, statementSettings(source, timeoutSeconds))
 
 	bindings := []clickhouse.Binding{
 		{Name: "org_id", Value: orgID},
@@ -296,6 +313,14 @@ ORDER BY bucket ASC, value DESC, dimension_value ASC
 // buckets appended in row-arrival order (the SQL's own `ORDER BY bucket
 // ASC` already sorts them; Python does not re-sort after grouping,
 // neither does this).
+//
+// The REPO series keyed "" is the unassigned group: the work items with no
+// repository, which work_item_completion_daily stores with a NULL repo_id
+// (workitemengine). It is ONE series whose buckets sum those rows; it is not
+// left out, because no other field of the answer would show that share. A
+// repository's key is its UUID text, never "", so the group cannot merge
+// with a repository. "" names the unassigned repository on the investment
+// path too (dbColumn).
 //
 // The value column is scanned into *float64, not float64 -- CHAOS-4657
 // (chris 2026-08-31 04:18, Option B), the SAME shape and SAME product
@@ -356,11 +381,19 @@ func ExecuteTimeseries(ctx context.Context, client QueryClient, q compiledQuery,
 		// no Scan method, so it is not an sql.Scanner and the native
 		// Date.ScanRow rejects it outright -- every non-empty result
 		// failed. Precedent: reviewedges.go:152.
-		var bucketDay time.Time
-		var dimValue string
+		var bucketValue *time.Time
+		var dimValueValue *string
 		var value *float64 // nullable scan destination -- see this func's doc comment (CHAOS-4657)
-		if scanErr := rows.Scan(&bucketDay, &dimValue, &value); scanErr != nil {
+		if scanErr := rows.Scan(&bucketValue, &dimValueValue, &value); scanErr != nil {
 			return nil, fmt.Errorf("scan: %w", scanErr)
+		}
+		var bucketDay time.Time
+		if bucketValue != nil {
+			bucketDay = *bucketValue
+		}
+		var dimValue string
+		if dimValueValue != nil {
+			dimValue = *dimValueValue
 		}
 		bucket := graphqldate.New(bucketDay)
 		if _, seen := buckets[dimValue]; !seen {
@@ -389,19 +422,33 @@ func ExecuteTimeseries(ctx context.Context, client QueryClient, q compiledQuery,
 // scope, not this value, tells the two apart.
 const orgSeriesDimensionValue = "org"
 
-// orgRateTerms returns the numerator and denominator SQL of the measures that serve an org-level series, and the
-// factor the ratio is scaled by (the dimension series serve a percent). ok is false for every other measure.
+// orgRateTerms returns the numerator and denominator SQL of the rate measures that serve an org-level series, and the
+// factor the ratio is scaled by (the dimension series serve a percent). ok is false for every other measure; the pooled
+// measures (orgPooledTerms) serve an org-level series of their own.
 //
 // The org rate is the org's summed numerator over its summed denominator, never a mean of the dimension series
 // (CHAOS-9736). TEST_FLAKE_RATE is the summed flake cases over the summed distinct case names (CHAOS-9737); a bucket
 // with any row lacking the counts is unavailable.
+//
+// TEST_PASS_RATE and TEST_FAILURE_RATE are the summed passed (failed) cases over the summed passed and failed cases;
+// PIPELINE_SUCCESS_RATE and PIPELINE_FAILURE_RATE are the summed successes (failures) over the summed completed runs
+// (succeeded or failed); PIPELINE_RERUN_RATE is the summed reruns over the summed runs (CHAOS-13775).
+// The same terms as the dimension series, so the ORG series and a team series differ only in the rows they cover.
 //
 // Coverage counts only the rows that carry both line counts: a row with a percent but no counts, or with no lines,
 // adds to neither side.
 func orgRateTerms(measure Measure) (numerator, denominator string, scale float64, ok bool) {
 	switch measure {
 	case MeasurePipelineSuccessRate:
-		return "SUM(success_count)", "SUM(pipelines_count)", 100, true
+		return pipelineSuccessTerms.numerator, pipelineSuccessTerms.denominator, 100, true
+	case MeasurePipelineFailureRate:
+		return pipelineFailureTerms.numerator, pipelineFailureTerms.denominator, 100, true
+	case MeasurePipelineRerunRate:
+		return pipelineRerunTerms.numerator, pipelineRerunTerms.denominator, 100, true
+	case MeasureTestPassRate:
+		return testPassTerms.numerator, testPassTerms.denominator, 100, true
+	case MeasureTestFailureRate:
+		return testFailureTerms.numerator, testFailureTerms.denominator, 100, true
 	case MeasureCoverageLinePct:
 		const counted = "lines_covered IS NOT NULL AND lines_total IS NOT NULL AND lines_total > 0"
 		return "sumIf(lines_covered, " + counted + ")", "sumIf(lines_total, " + counted + ")", 100, true
@@ -415,17 +462,23 @@ func orgRateTerms(measure Measure) (numerator, denominator string, scale float64
 }
 
 // CompileOrgTimeseries compiles the org-level series of a measure that has one: one row per bucket with the
-// org's numerator and denominator. ok is false when the measure has no org series or the request is on the
-// investment path. The request's own repository/team filters and date range apply; the dimension does not.
+// org's numerator and denominator (for a pooled measure, its value and its sample count). ok is false when the measure
+// has no org series or the request is on the investment path. The request's own repository/team filters and date range
+// apply; the dimension does not.
 func CompileOrgTimeseries(req TimeseriesRequest, orgID string, timeoutSeconds int, investmentPath bool, filters *model.FilterInput) (q compiledQuery, ok bool, err error) {
 	if investmentPath {
 		return compiledQuery{}, false, nil
 	}
 	numerator, denominator, _, has := orgRateTerms(req.Measure)
 	if !has {
-		return compiledQuery{}, false, nil
+		if numerator, denominator, has = orgPooledTerms(req.Measure); !has {
+			return compiledQuery{}, false, nil
+		}
+		if numerator, err = exactSums(numerator); err != nil {
+			return compiledQuery{}, false, err
+		}
 	}
-	fc, err := translateFilters(orgID, filters, false, defaultFilterColumns())
+	fc, err := translateFilters(orgID, filters, false, testopsOwner{}.filterColumns(req.Measure, false))
 	if err != nil {
 		return compiledQuery{}, false, err
 	}
@@ -442,7 +495,7 @@ WHERE %s
 GROUP BY bucket
 ORDER BY bucket ASC
 %s
-`, dateTruncUnit(req.Interval), firstDateFilterToken(dateFilter), numerator, denominator, source, dateFilter, alias, fc.sql, settingsMaxExecutionTime(timeoutSeconds))
+`, dateTruncUnit(req.Interval), firstDateFilterToken(dateFilter), numerator, denominator, source, dateFilter, alias, fc.sql, statementSettings(source, timeoutSeconds))
 	bindings := []clickhouse.Binding{
 		{Name: "org_id", Value: orgID},
 		{Name: "start_date", Value: dateBindingValue(req.StartDate.Time())},
@@ -459,14 +512,30 @@ func orgMeasureLabel(measure Measure) string {
 		return "coverage_line_pct"
 	case MeasureTestFlakeRate:
 		return "test_flake_rate"
+	case MeasurePipelineFailureRate:
+		return "pipeline_failure_rate"
+	case MeasurePipelineRerunRate:
+		return "pipeline_rerun_rate"
+	case MeasureTestPassRate:
+		return "test_pass_rate"
+	case MeasureTestFailureRate:
+		return "test_failure_rate"
+	case MeasurePipelineDurationP95:
+		return "pipeline_duration_p95"
+	case MeasurePipelineQueueTime:
+		return "pipeline_queue_time"
+	case MeasureTestSuiteDurationP95:
+		return "test_suite_duration_p95"
 	}
 	return "pipeline_success_rate"
 }
 
 // ExecuteOrgTimeseries runs the compiled org query into the one ORG result. A bucket with no denominator (no
-// stored count, or a sum of 0) has a nil value, never a 0: no measurement is not a rate of 0.
+// stored count, or a sum of 0) has a nil value, never a 0: no measurement is not a rate of 0. A pooled measure's
+// bucket is its value when it holds a sample, nil otherwise.
 func ExecuteOrgTimeseries(ctx context.Context, client QueryClient, q compiledQuery, dimensionName, measureName string, measure Measure) (model.TimeseriesResult, error) {
 	_, _, scale, _ := orgRateTerms(measure)
+	_, _, pooled := orgPooledTerms(measure)
 	rows, err := client.Query(ctx, q.sql, q.bindings)
 	if err != nil {
 		return model.TimeseriesResult{}, fmt.Errorf("query: %w", err)
@@ -475,13 +544,21 @@ func ExecuteOrgTimeseries(ctx context.Context, client QueryClient, q compiledQue
 
 	buckets := []model.TimeseriesBucket{}
 	for rows.Next() {
-		var bucketDay time.Time
+		var bucketValue *time.Time
 		var num, den *float64
-		if scanErr := rows.Scan(&bucketDay, &num, &den); scanErr != nil {
+		if scanErr := rows.Scan(&bucketValue, &num, &den); scanErr != nil {
 			return model.TimeseriesResult{}, fmt.Errorf("scan: %w", scanErr)
 		}
+		var bucketDay time.Time
+		if bucketValue != nil {
+			bucketDay = *bucketValue
+		}
 		var value *float64
-		if num != nil && den != nil && *den > 0 {
+		switch {
+		case pooled && num != nil && den != nil && *den > 0:
+			v := *num
+			value = &v
+		case !pooled && num != nil && den != nil && *den > 0:
 			v := *num / *den * scale
 			value = &v
 		}

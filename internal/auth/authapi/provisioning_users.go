@@ -44,6 +44,7 @@ const (
 	reasonAdminPasswordInvalid = "admin_password_invalid"
 	reasonLastPlatformAdmin    = "last_platform_admin"
 	reasonProviderIDInvalid    = "provider_id_invalid"
+	reasonReferenceBlocked     = "reference_blocked"
 )
 
 // usersAdminPatterns are the user-admin routes; they mount together, only when each has its row (UsersAdminRoutes).
@@ -71,7 +72,7 @@ var (
 	usersCreateMembers = []string{"actor_principal_id", "email", "password_hash", "username", "full_name", "auth_provider",
 		"auth_provider_id", "is_verified", "grant_platform_admin", "organization_id", "role", "request_metadata"}
 	usersUpdateMembers = []string{"actor_principal_id", "principal_id", "organization_id", "email", "is_verified", "is_superuser",
-		"username", "full_name", "avatar_url"}
+		"username", "full_name", "avatar_url", "is_active"}
 	usersPasswordMembers = []string{"actor_principal_id", "principal_id", "organization_id", "admin_password", "password_hash",
 		"request_metadata"}
 	usersDeleteMembers = []string{"actor_principal_id", "principal_id", "organization_id", "mode"}
@@ -101,6 +102,7 @@ type UsersAdmin interface {
 	VerifyAdminPassword(ctx context.Context, actor uuid.UUID, password string) (bool, error)
 	AdminSetPassword(ctx context.Context, req identity.AdminPasswordRequest) error
 	AdminSoftDeleteUser(ctx context.Context, req identity.AdminSoftDeleteRequest) (identity.AdminSoftDeleteResult, error)
+	AdminForceDeleteUser(ctx context.Context, req identity.AdminForceDeleteRequest) (identity.AdminForceDeleteResult, error)
 }
 
 // UsersAdminStores are the user-admin routes' stores, a part of ProvisioningDeps; with either nil, or without the
@@ -222,7 +224,8 @@ func (h provisioningHandlers) usersPrecheck(w http.ResponseWriter, r *http.Reque
 // usersAuthorize is the store's Authorize: the platform role write lock (exclusive when the write changes a
 // platform role, shared otherwise) before any row, then usersActorRule on the transaction with grantRequested, the
 // platform_admin grant the request asks for (go-api guards.go:106-109: a non-superuser is refused for a grant or a
-// superuser target, never for an unchanged false).
+// superuser target, never for an unchanged false). An is_active change runs no last platform_admin guard: legacy's
+// PATCH set is_active with none (users.py UserService.update, CHAOS-13684, product rule 1); the soft delete keeps it.
 func (h provisioningHandlers) usersAuthorize(actor uuid.UUID, orgID *uuid.UUID, roleChange, grantRequested bool, target *uuid.UUID) func(context.Context, audit.TxOps) error {
 	return func(ctx context.Context, tx audit.TxOps) error {
 		lock := h.PlatformRoles.LockWritesShared
@@ -283,6 +286,8 @@ func (h provisioningHandlers) answerUsersError(w http.ResponseWriter, r *http.Re
 		answer = refusal{http.StatusConflict, reasonStateChanged}
 	case errors.Is(err, platformrole.ErrPrincipalOff):
 		answer = refusal{http.StatusForbidden, reasonDeactivated}
+	case errors.Is(err, identity.ErrReferenceBlocked):
+		answer = refusal{http.StatusConflict, reasonReferenceBlocked}
 	}
 	h.rec.refuse(w, r, op, answer, failure(answer, err))
 }
@@ -367,7 +372,8 @@ func (h provisioningHandlers) usersUpdate(w http.ResponseWriter, r *http.Request
 	username, err7 := body.optionalAnyText("username", maxShortTextBytes)
 	fullName, err8 := body.optionalAnyText("full_name", maxShortTextBytes)
 	avatarURL, err9 := body.optionalAnyText("avatar_url", maxShortTextBytes)
-	if errors.Join(err1, err2, err3, err4, err5, err6, err7, err8, err9) != nil {
+	active, err10 := optionalBoolPointer(body, "is_active")
+	if errors.Join(err1, err2, err3, err4, err5, err6, err7, err8, err9, err10) != nil {
 		h.malformedUsers(w, r, opUsersUpdate)
 		return
 	}
@@ -390,7 +396,7 @@ func (h provisioningHandlers) usersUpdate(w http.ResponseWriter, r *http.Request
 	}
 	roleChange := superuser != nil && *superuser != held
 	decided := identity.DecideAdminUpdate(cur, identity.AdminUpdatePatch{Email: email, Verified: verified, Username: username,
-		FullName: fullName, AvatarURL: avatarURL})
+		FullName: fullName, AvatarURL: avatarURL, Active: active})
 	var superuserWrite func(context.Context, audit.TxOps) error
 	if roleChange {
 		grantIt := *superuser
@@ -406,7 +412,7 @@ func (h provisioningHandlers) usersUpdate(w http.ResponseWriter, r *http.Request
 	// Every PATCH, a no-op and a platform role change only included, is one AdminUpdateUser: one lock order, and
 	// public.users.updated_at moves as go-api's PATCH moves it (pm D6915).
 	err = h.UsersAdmin.AdminUpdateUser(ctx, identity.AdminUpdateRequest{Principal: target, Email: email, Verified: verified,
-		Username: username, FullName: fullName, AvatarURL: avatarURL, Actor: actor,
+		Username: username, FullName: fullName, AvatarURL: avatarURL, Active: active, Actor: actor,
 		RequestID: requestid.Audit(ctx), Caller: caller, Authorize: h.usersAuthorize(actor, orgID, roleChange, grantRequested, &target),
 		Superuser: superuserWrite}, cur)
 	if err != nil {
@@ -482,12 +488,16 @@ func (h provisioningHandlers) usersDelete(w http.ResponseWriter, r *http.Request
 	target, err2 := body.uuid("principal_id")
 	orgID, err3 := body.optionalUUID("organization_id")
 	mode, err4 := body.optionalText("mode", maxShortTextBytes)
-	if errors.Join(err1, err2, err3, err4) != nil || mode != nil && *mode != "soft" {
+	if errors.Join(err1, err2, err3, err4) != nil || mode != nil && *mode != "soft" && *mode != "force" {
 		h.malformedUsers(w, r, opUsersDelete)
 		return
 	}
 	ctx := r.Context()
 	if !h.usersPrecheck(w, r, opUsersDelete, actor, orgID, false, &target) {
+		return
+	}
+	if mode != nil && *mode == "force" {
+		h.usersForceDelete(w, r, caller, actor, orgID, target)
 		return
 	}
 	result, err := h.UsersAdmin.AdminSoftDeleteUser(ctx, identity.AdminSoftDeleteRequest{Principal: target, Actor: actor,
@@ -498,4 +508,27 @@ func (h provisioningHandlers) usersDelete(w http.ResponseWriter, r *http.Request
 	}
 	h.rec.record(ctx, opUsersDelete, "success", reasonAccepted, nil)
 	writeJSON(w, http.StatusOK, usersDeleteAnswer{PrincipalID: target.String(), WasActive: result.WasActive, AlreadyDone: result.AlreadyDone})
+}
+
+// usersForceDelete is the force mode of the delete route: the user is erased (identity.AdminForceDeleteUser) under the
+// same actor rule and last platform_admin guard as the soft delete, and its own platform_admin assignment is revoked in
+// the same commit. A platform_owner holder is refused by the principal's foreign key (reference_blocked): that row is
+// written by auth-migrate only.
+func (h provisioningHandlers) usersForceDelete(w http.ResponseWriter, r *http.Request, caller audit.Caller, actor uuid.UUID, orgID *uuid.UUID, target uuid.UUID) {
+	ctx := r.Context()
+	revoke := func(ctx context.Context, tx audit.TxOps) error {
+		err := h.PlatformRoles.RevokeOn(ctx, tx, platformrole.RevokeInput{Actor: actor, Principal: target, Role: platformrole.PlatformAdmin})
+		if errors.Is(err, platformrole.ErrNotHeld) {
+			return nil
+		}
+		return err
+	}
+	result, err := h.UsersAdmin.AdminForceDeleteUser(ctx, identity.AdminForceDeleteRequest{Principal: target, Actor: actor,
+		RequestID: requestid.Audit(ctx), Caller: caller, Authorize: h.usersDeleteAuthorize(actor, orgID, target), RevokeRoles: revoke})
+	if err != nil {
+		h.answerUsersError(w, r, opUsersDelete, err)
+		return
+	}
+	h.rec.record(ctx, opUsersDelete, "success", reasonAccepted, nil)
+	writeJSON(w, http.StatusOK, usersDeleteAnswer{PrincipalID: target.String(), WasActive: result.WasActive})
 }

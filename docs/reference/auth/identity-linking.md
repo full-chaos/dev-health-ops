@@ -10,7 +10,6 @@ source_of_truth:
   - internal/auth/identity/oidc/service.go
   - internal/auth/identity/saml/service.go
   - internal/api/session/social.go
-  - internal/api/sso/provision.go
 applicability: current
 lifecycle: active
 ---
@@ -22,9 +21,10 @@ is created, and which outcomes an administrator sees. Federated sign-in means
 a social provider (GitHub, GitLab, Google) or an organization's enterprise SSO
 provider (OIDC, OAuth or SAML).
 
-SSO sign-in is served by go-api today. auth-service also carries an SSO
-implementation that is mounted but not in use; a new path is planned. The
-behaviour below holds for the path in use unless a line says otherwise.
+SSO sign-in (OIDC, OAuth and SAML) is served by auth-service: go-api forwards
+the sign-in routes to it (`AUTH_PROXY_OIDC` for OIDC and OAuth, `AUTH_PROXY_SAML`
+for SAML) and has no sign-in of its own. Lines below that name go-api describe
+its earlier sign-in, which auth-service keeps byte for byte.
 
 ## How a sign-in finds its account
 
@@ -37,6 +37,9 @@ instance: the lowercase scheme and host of the `base_url`. A self-hosted user an
 a gitlab.com user with the same numeric id are two accounts, and a gitlab.com
 social sign-in never reaches a self-hosted account. The host is read from the
 provider configuration, never from the account.
+
+No route creates an organization's OAuth provider or changes its configuration.
+An OAuth provider that exists already signs in as this page describes.
 
 ## Sign-in outcomes
 
@@ -106,12 +109,15 @@ organization only. An SSO sign-in never issues a session outside the provider's
 organization.
 
 auth-service provisions the same way when `AUTH_SSO_JIT=true`, and it differs from
-go-api on two points:
+go-api on three points:
 
 - A sign-in grants `viewer`, `member` or `admin`. A default role of `owner`, or any
   other value, refuses the sign-in as `membership_required`, and nothing is written.
 - A sign-in never undoes a membership status. A removed, suspended or invited member
   of the provider's organization is refused as `membership_required`.
+- An email from the identity provider is the provider's claim, never proof of the
+  mailbox. A new account needs a domain in `allowed_domains`: an empty list refuses it,
+  answered as auto-provisioning off. A key the provider row already holds is not affected.
 
 For OAuth providers the provider must report the email as verified. For OIDC and
 SAML providers the identity provider's response is the source of the email.
@@ -131,11 +137,17 @@ SAML providers the identity provider's response is the source of the email.
 
 ## What an administrator sees
 
-**go-api (SSO and social sign-in in use).** A refusal answers with an HTTP
+**go-api (social sign-in; the SSO routes forward).** OIDC, OAuth and SAML sign-in go
+through auth-service. With the forward off, go-api answers each SSO sign-in route
+503 `config_missing`, in this order: `SSO_STATE_SECRET` not set (before any body
+check); sessions off (`AUTH_PROXY_SESSIONS`); else the body's 422, then the
+forward flag (`AUTH_PROXY_OIDC` or `AUTH_PROXY_SAML`).
+A refusal answers with an HTTP
 status and a message. `membership_required` and
-`oauth_domain_not_allowed` are also carried as response codes; an identity
-conflict is not (it is in the audit row and the log only). The message of an
-OIDC or SAML domain refusal names the email domain. Each SSO sign-in attempt
+`oauth_domain_not_allowed` are also carried as response codes. An OIDC
+identity conflict is not (it is in the audit row and the log only); a social
+sign-in refusal carries the closed `reason` set described below. The message of an
+OIDC domain refusal names the email domain. Each SSO sign-in attempt
 writes an `SSO_LOGIN` audit row, with status success or failure.
 
 **auth-service.** Social exchange, link and unlink outcomes are counted by
@@ -154,15 +166,14 @@ records it, with go-api's fixed text: the provider row's `last_error`,
 `sso_login` failure row, in one transaction, before the sign-in answers. These
 are: the OAuth token exchange or profile request failing (profile: in transport
 or with a non-2xx status); an OIDC discovery, token exchange, ID token or
-userinfo failure, and OIDC claims without an email; a SAML provider without a
+userinfo failure, and OIDC claims without an email; an auth-service SAML provider without a
 usable certificate, a signed assertion with no subject confirmation or no email;
 and, with stage `provisioning`, a new OIDC or SAML account with auto-provisioning
 off. The OIDC answers are `OIDC authentication failed` and, for
 auto-provisioning off, 400 `OIDC user provisioning failed`; the SAML answers are
 `SAML authentication failed` and `SAML user provisioning failed`. Checks only
 auth-service makes record nothing. When the record cannot be written, the
-sign-in answers 500. A completed OIDC, OAuth or SAML sign-in is recorded as go-api
-records it: the provider row's `last_login_at` and `updated_at` and an `sso_login`
+sign-in answers 500. A completed sign-in is recorded by its handler (auth-service for SAML): the provider row's `last_login_at` and `updated_at` and an `sso_login`
 success row on resource `session`, in one transaction, after the session is issued
 and before the tokens answer. When that record cannot be written, the sign-in
 answers 500 and the tokens are withheld. The reason codes are:
@@ -182,6 +193,18 @@ answers 500 and the tokens are withheld. The reason codes are:
 
 A `membership_required` refusal answers 403 with `{"detail": {"message": ..., "reason": "membership_required"}}` on
 auth-service and on go-api alike; a client reads `reason`.
+
+A social (GitHub, GitLab, Google) sign-in, link or unlink refusal answers `{"detail": {"message": ..., "reason": ...}}`
+on auth-service and on go-api alike, with the same bytes; `reason` is the same key the `membership_required` refusal
+uses. It is one of a closed set: `malformed`, `invalid_credentials`, `expired`, `principal_not_found`,
+`principal_deactivated`, `email_unverified`, `identity_conflict`, `signup_unavailable`, `dependency_unavailable` and
+`last_sign_in_method` (an unlink that would remove the account's last sign-in method). A client maps `reason`, never
+the message text. The value follows from the status and the message: the sign-in conflicts (an email held by another
+account, an identity linked elsewhere, a provider already linked) all answer `identity_conflict`, so it does not tell
+them apart. A 500 has no reason, and neither do these refusals: a 503 while the authentication service is
+unavailable, go-api's 409 `operation_moved` (its own `reason`), and the 409 `Organization conflict` of a compat
+sign-in. The outcome counter and the log name the full reason of the same refusal (for example `audience`
+for a provider token issued to another client); the answer carries its folded value (`invalid_credentials`).
 
 Provider text never reaches an auth-service response.
 

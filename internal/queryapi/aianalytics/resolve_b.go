@@ -188,15 +188,14 @@ func AttributedPrs(ctx context.Context, client QueryClient, orgID string, dr mod
 	var teamIDs []string
 	useIDs := false
 	if sc.teamID != "" {
-		ids, ok := teamRepoIDs(ctx, client, orgID, sc.teamID, "aiAttributedPrs")
-		if ok && len(ids) == 0 {
+		team := teamRepos{}
+		team.ids, team.ok = teamRepoIDs(ctx, client, orgID, sc.teamID, "aiAttributedPrs")
+		if !team.held() {
 			return empty, nil
 		}
-		if ok {
-			teamIDs, useIDs = ids, true
-		}
+		teamIDs, useIDs = team.ids, true
 	}
-	raw, err := loadAttributedPRs(ctx, client, orgID, dr.StartDate.Time(), dr.EndDate.Time(), sc.repoID, teamIDs, useIDs, pageSize+1, pageOffset)
+	raw, err := loadAttributedPRs(ctx, client, orgID, dr.StartDate.Time(), dr.EndDate.Time(), sc.repoID, teamIDs, useIDs, sc.workType, sc.buckets, pageSize+1, pageOffset)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +206,8 @@ func AttributedPrs(ctx context.Context, client QueryClient, orgID string, dr mod
 	}
 
 	distinct := distinctRepoIDs(len(page), func(i int) *string { return &page[i].RepoID })
-	catalogue := loadRepoCatalogue(ctx, client, orgID, distinct, "aiAttributedPrs")
+	catalogue := loadRepoCatalogue(ctx, client, orgID, distinct, "aiAttributedPrs").
+		withOwners(ctx, client, orgID, distinct, sc.teamID, "aiAttributedPrs")
 	if len(catalogue.teamByRepo) > 0 {
 		for i := range page {
 			page[i].TeamID = catalogue.teamByRepo[page[i].RepoID]
@@ -215,9 +215,6 @@ func AttributedPrs(ctx context.Context, client QueryClient, orgID string, dr mod
 	}
 	if sc.teamID != "" {
 		page = filterAttributed(page, func(r attributedPR) bool { return derefString(r.TeamID) == sc.teamID })
-	}
-	if sc.workType != "" {
-		page = filterAttributed(page, func(r attributedPR) bool { return derefString(r.WorkType) == sc.workType })
 	}
 
 	rows := make([]model.AiAttributedPr, 0, len(page))
@@ -302,13 +299,12 @@ func AttributionOverview(ctx context.Context, client QueryClient, orgID string, 
 	var teamIDs []string
 	useIDs := false
 	if sc.teamID != "" {
-		ids, ok := teamRepoIDs(ctx, client, orgID, sc.teamID, "aiAttributionOverview")
-		if ok && len(ids) == 0 {
+		team := teamRepos{}
+		team.ids, team.ok = teamRepoIDs(ctx, client, orgID, sc.teamID, "aiAttributionOverview")
+		if !team.held() {
 			return empty, nil
 		}
-		if ok {
-			teamIDs, useIDs = ids, true
-		}
+		teamIDs, useIDs = team.ids, true
 	}
 	start, end := dr.StartDate.Time(), dr.EndDate.Time()
 
@@ -343,7 +339,8 @@ func AttributionOverview(ctx context.Context, client QueryClient, orgID string, 
 		page = raw[:pageSize]
 	}
 	distinct := distinctRepoIDs(len(page), func(i int) *string { return page[i].RepoID })
-	catalogue := loadRepoCatalogue(ctx, client, orgID, distinct, "aiAttributionOverview")
+	catalogue := loadRepoCatalogue(ctx, client, orgID, distinct, "aiAttributionOverview").
+		withOwners(ctx, client, orgID, distinct, sc.teamID, "aiAttributionOverview")
 	teamMap := catalogue.teamByRepo
 	if len(teamMap) > 0 {
 		for i := range page {

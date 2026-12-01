@@ -146,9 +146,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: setup-go
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
+          cache: false
+      - name: Locate the Go module and build caches
+        id: go-cache-paths
+        run: |
+          {
+            echo "mod=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Restore the Go module and build caches (every event; saved only by main pushes and the merge queue)
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
       - name: Path filter outcomes (fixed closure)
         run: bash ci/check_go.sh auth paths-selftest
       - name: Gate scope covers every auth-looking package
@@ -159,6 +178,14 @@ jobs:
         run: bash ci/check_go.sh auth fuzz-registry
       - name: govulncheck (auth packages, pinned, strict)
         run: bash ci/check_go.sh auth vuln
+      - name: Save the Go module and build caches (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   # CHAOS-13520: auth-test, auth-race and auth-race-integration run as legs (check_go.sh auth test-leg|race-leg|race-integration-leg
   # LEG COUNT) of about ten minutes each (CHAOS-13622); the job id, and so auth-gate's needs, stays. COUNT in the run line is the
@@ -178,11 +205,50 @@ jobs:
         with:
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: setup-go
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
+          cache: false
+      - name: Locate the Go module and build caches
+        id: go-cache-paths
+        run: |
+          {
+            echo "mod=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Restore the Go module and build caches (every event; saved only by main pushes and the merge queue)
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
       - name: go test (auth packages, leg ${{ matrix.leg }} of 1)
+        env:
+          GO_TEST_LEG_JSON_DIR: ${{ runner.temp }}/go-test-leg-json
         run: bash ci/check_go.sh auth test-leg "${{ matrix.leg }}" 1
+      - name: Write the leg's JUnit part from its go test -json
+        continue-on-error: true
+        if: always()
+        # CHAOS-14494: the leg's raw events stay in this runner directory; the part is the leg's own go-junit-part-auth-test-<leg>
+        # artifact (excluded from the product sync's 25-artifact cap by its prefix); auth-junit merges the parts into one report.
+        env:
+          LEG_JSON_DIR: ${{ runner.temp }}/go-test-leg-json
+        run: bash ci/go_junit_part.sh go-junit-part "${LEG_JSON_DIR}"
+      - name: Upload the leg's JUnit part
+        continue-on-error: true
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-junit-part-auth-test-${{ matrix.leg }}
+          path: go-junit-part/
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
       - name: Dependency closure of the auth binaries (CHAOS-10131)
         if: matrix.leg == 1
         run: bash ci/check_go.sh auth closure
@@ -192,6 +258,14 @@ jobs:
       - name: Production middleware stack is mounted and driven (G-69)
         if: matrix.leg == 1
         run: bash ci/check_go.sh auth middleware
+      - name: Save the Go module and build caches (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   # CHAOS-12213: the race legs have their own job and their own 30 minute cap. In auth-test they shared one cap with the other
   # legs, and `job_go_test_timeout` gives each race-integration package the time left under that cap, so a slow job left a late
@@ -217,11 +291,78 @@ jobs:
         with:
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: setup-go
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
+          cache: false
+      - name: Locate the Go module and build caches
+        id: go-cache-paths
+        run: |
+          {
+            echo "mod=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Restore the Go module and build caches (every event; saved only by main pushes and the merge queue)
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
       - name: go test -race (auth packages, leg ${{ matrix.leg }} of 3)
+        env:
+          GO_TEST_LEG_JSON_DIR: ${{ runner.temp }}/go-test-leg-json
         run: bash ci/check_go.sh auth race-leg "${{ matrix.leg }}" 3
+      - name: Write the leg's JUnit part from its go test -json
+        continue-on-error: true
+        if: always()
+        # CHAOS-14494: the leg's raw events stay in this runner directory; the part is the leg's own go-junit-part-auth-race-<leg>
+        # artifact (excluded from the product sync's 25-artifact cap by its prefix); auth-junit merges the parts into one report.
+        env:
+          LEG_JSON_DIR: ${{ runner.temp }}/go-test-leg-json
+        run: bash ci/go_junit_part.sh go-junit-part "${LEG_JSON_DIR}"
+      - name: Upload the leg's JUnit part
+        continue-on-error: true
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-junit-part-auth-race-${{ matrix.leg }}
+          path: go-junit-part/
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Reduce the leg's go test -json to per-test timings
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true
+        # CHAOS-13716: as go-quality.yml (CHAOS-11684): one row per finished test, package<TAB>test<TAB>action<TAB>elapsed seconds, gzipped; no test
+        # output leaves the runner. Main and merge_group runs only. The leg's pass or fail is decided by the test step, never by this one.
+        run: |
+          mkdir -p go-test-timings
+          for f in "${RUNNER_TEMP}"/go-test-leg-json/*.json; do
+            [ -f "${f}" ] || continue
+            jq -R -r 'fromjson? | select(type == "object" and ((.Test // "") != "") and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | [.Package, .Test, .Action, (.Elapsed // 0)] | @tsv' "${f}"
+          done | gzip -9 > "go-test-timings/auth-race-${{ matrix.leg }}.tsv.gz"
+      - name: Upload the leg's per-test timings
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-test-timings-auth-race-${{ matrix.leg }}
+          path: go-test-timings/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Save the Go module and build caches (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   auth-race-integration:
     name: auth-race-integration (${{ matrix.leg }}/4)
@@ -229,22 +370,175 @@ jobs:
     if: needs.auth-changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # CHAOS-13779: pulls the mirrored test-dependency images from ghcr.io.
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
         leg: [1, 2, 3, 4]
     env:
       CHECK_GO_JOB_CAP_MIN: 30
+      # CHAOS-13779: the go.yml form. Every registry-less Docker Hub ref (the harness images and the testcontainers reaper)
+      # resolves at the ghcr mirror, for the pre-pull and for the tests alike.
+      TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: setup-go
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
+          cache: false
+      - name: Locate the Go module and build caches
+        id: go-cache-paths
+        run: |
+          {
+            echo "mod=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Restore the Go module and build caches (every event; saved only by main pushes and the merge queue)
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
+      # CHAOS-13779: without a login and a pre-pull, parallel test binaries pulled postgres from Docker Hub themselves and one
+      # container create got "No such image". The pre-pull warms every pinned image first, with a bounded retry, and a real
+      # missing image fails this step.
+      - name: Log in to GitHub Container Registry
+        id: ghcr_login
+        continue-on-error: true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Retry the GitHub Container Registry login
+        if: steps.ghcr_login.outcome == 'failure'
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/lib/ghcr_login.sh
+      - name: Pre-pull pinned test dependency images with bounded retry
+        run: bash ci/check_go.sh integration-prepull
       - name: go test -race on live PostgreSQL (session domain concurrency, CHAOS-10207; leg ${{ matrix.leg }} of 4)
+        env:
+          GO_TEST_LEG_JSON_DIR: ${{ runner.temp }}/go-test-leg-json
         run: bash ci/check_go.sh auth race-integration-leg "${{ matrix.leg }}" 4
+      - name: Write the leg's JUnit part from its go test -json
+        continue-on-error: true
+        if: always()
+        # CHAOS-14494: the leg's raw events stay in this runner directory; the part is the leg's own go-junit-part-auth-race-integration-<leg>
+        # artifact (excluded from the product sync's 25-artifact cap by its prefix); auth-junit merges the parts into one report.
+        env:
+          LEG_JSON_DIR: ${{ runner.temp }}/go-test-leg-json
+        run: bash ci/go_junit_part.sh go-junit-part "${LEG_JSON_DIR}"
+      - name: Upload the leg's JUnit part
+        continue-on-error: true
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-junit-part-auth-race-integration-${{ matrix.leg }}
+          path: go-junit-part/
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Reduce the leg's go test -json to per-test timings
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true
+        # CHAOS-13716: as go-quality.yml (CHAOS-11684): one row per finished test, package<TAB>test<TAB>action<TAB>elapsed seconds, gzipped; no test
+        # output leaves the runner. Main and merge_group runs only. The leg's pass or fail is decided by the test step, never by this one.
+        run: |
+          mkdir -p go-test-timings
+          for f in "${RUNNER_TEMP}"/go-test-leg-json/*.json; do
+            [ -f "${f}" ] || continue
+            jq -R -r 'fromjson? | select(type == "object" and ((.Test // "") != "") and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | [.Package, .Test, .Action, (.Elapsed // 0)] | @tsv' "${f}"
+          done | gzip -9 > "go-test-timings/auth-race-integration-${{ matrix.leg }}.tsv.gz"
+      - name: Upload the leg's per-test timings
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-test-timings-auth-race-integration-${{ matrix.leg }}
+          path: go-test-timings/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Save the Go module and build caches (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+      - name: Log out of GitHub Container Registry
+        if: always()
+        run: docker logout ghcr.io
+
+  # CHAOS-14494: fan-in of the auth leg JUnit parts, one go-test-junit-auth report for the run (the parts are excluded from the sync's
+  # artifact cap by their go-junit-part- prefix). Best effort and outside auth-gate: no step can change a verdict, nothing needs it.
+  # A run whose auth-changes is not relevant starts no leg and so makes no report.
+  auth-junit:
+    name: auth-junit
+    needs: [auth-changes, auth-test, auth-race, auth-race-integration]
+    if: always() && needs.auth-changes.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - name: Download the leg JUnit parts
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: go-junit-part-auth-*
+          path: junit-parts
+
+      - name: Merge the leg JUnit parts into one report
+        if: always()
+        continue-on-error: true
+        env:
+          JUNIT_MERGED_NAME: go-auth-junit
+        run: |
+          mkdir -p junit-merged
+          parts="$(find junit-parts -type f -name '*.xml' 2>/dev/null | LC_ALL=C sort)"
+          # CHAOS-14494: no part, no report: an empty <testsuites/> would read as "ran nothing, passed".
+          if [ -z "${parts}" ]; then echo "::error::no JUnit part was downloaded; no merged report is written"; exit 1; fi
+          merged="junit-merged/${JUNIT_MERGED_NAME}.xml"
+          # The parts are go-junit-report documents: one <testsuites> root each. Every <testsuite> (so every testcase, a failed
+          # one with its full output) is copied unchanged under one new root.
+          {
+            printf '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites>\n'
+            while IFS= read -r part; do
+              awk '/^<\?xml/ { next } /<testsuites[ >\/]/ { root = 1 } root { if ($0 ~ />[ \t]*$/) root = 0; next } /<\/testsuites>/ { next } { print }' "${part}"
+            done <<<"${parts}"
+            printf '</testsuites>\n'
+          } > "${merged}"
+          if ! python3 -I -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' "${merged}"; then
+            echo "::error::the merged JUnit report is not well-formed XML; it is not uploaded"
+            rm -f -- "${merged}"
+            exit 1
+          fi
+          echo "merged $(printf '%s\n' "${parts}" | wc -l | tr -d ' ') part(s), $(grep -c '<testcase' "${merged}" || true) testcase line(s)"
+
+      - name: Upload the merged auth JUnit report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-test-junit-auth
+          path: junit-merged/
+          retention-days: 14
+          if-no-files-found: warn
+          overwrite: true
 
   # One job per package (CHAOS-11417): checkout, setup-go and the compile are paid once per package, not once per target.
   # Each target keeps its own `auth fuzz TARGET` call, so its corpus, its proof marker and the one default fuzz budget
@@ -266,7 +560,7 @@ jobs:
           - package: internal/auth/signedtoken
             targets: FuzzValidSignedToken
           - package: internal/auth/httpapi
-            targets: FuzzParseLimit FuzzParseForwardedTrust
+            targets: FuzzParseLimit FuzzParseForwardedTrust FuzzParseQueryMatchesNetURLOnWellFormedInput
           - package: internal/auth/clientaddr
             targets: FuzzParseTrust
           - package: internal/auth/keystore
@@ -284,9 +578,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: setup-go
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
+          cache: false
+      - name: Locate the Go module and build caches
+        id: go-cache-paths
+        run: |
+          {
+            echo "mod=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Restore the Go module and build caches (every event; saved only by main pushes and the merge queue)
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
       - name: Fuzz ${{ matrix.package }} (each target its own corpus, its own proof marker)
         env:
           TARGETS: ${{ matrix.targets }}
@@ -301,6 +614,14 @@ jobs:
             echo "auth-fuzz: red target(s):${red}" >&2
             exit 1
           fi
+      - name: Save the Go module and build caches (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   # CHAOS-11596: the external auth corpus (ci/auth_corpus_external.sh, the same four legs venue-oracles.yml runs on main)
   # on a merge queue entry or (CHAOS-12993, merge queue off) a pull request that touches ci/auth_corpus_paths.txt. A red leg
@@ -320,9 +641,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: setup-go
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
+          cache: false
+      - name: Locate the Go module and build caches
+        id: go-cache-paths
+        run: |
+          {
+            echo "mod=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Restore the Go module and build caches (every event; saved only by main pushes and the merge queue)
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
       # CHAOS-13520: the six images the corpus runs are built here, from the gha cache auth-corpus-image-cache seeds on main
       # (read only: a pull request never writes the cache; the cache lines are in ci/auth_corpus.bake.hcl), and loaded;
       # ci/auth_corpus_external.sh then starts them with
@@ -330,6 +670,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
         with:
+          cache-binary: false
           # CHAOS-9064: the mirrored builder image, not Docker Hub's anonymous pull (ci/builder_images.tsv)
           driver-opts: image=ghcr.io/full-chaos/moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
       - name: Build the corpus images from the cache main seeds (read only)
@@ -373,6 +714,14 @@ jobs:
             echo "ERROR: leg acp failed, but not on the required aggregate sessions"
             exit 1
           }
+      - name: Save the Go module and build caches (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   # CHAOS-13520: seeds the gha build cache the auth-corpus-queue legs read. Only a push to main of this repository writes it
   # (mode=max, one scope per image); it runs no corpus and no job needs it.
@@ -459,7 +808,7 @@ jobs:
   # (no job needs it), continue-on-error, and the checkout is the target branch's tip, never the merge group.
   auth-cancel-stacked-queue-children:
     name: cancel-stacked-queue-children
-    needs: [auth-changes, auth-go-quality, auth-test, auth-race, auth-race-integration, auth-fuzz, auth-corpus-queue, auth-corpus-image-cache, auth-gate]
+    needs: [auth-changes, auth-go-quality, auth-test, auth-race, auth-race-integration, auth-junit, auth-fuzz, auth-corpus-queue, auth-corpus-image-cache, auth-gate]
     if: failure() && github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 5

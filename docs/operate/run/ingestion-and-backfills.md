@@ -52,6 +52,20 @@ planner widens the cap to exceed the overlap and records a warning naming both
 values. Treat that warning as a configuration defect to correct, not as a healthy
 steady state — the widened window is more expensive than the one requested.
 
+Test results and CI/CD runs are planned as one unit when both are enabled. The
+CI/CD dataset alone is not capped, so the cap applies to that unit's whole window
+whenever test results take part.
+
+GitHub lists workflow runs newest first, and one unit's run listing stops at its
+page budget (10,000 runs). A unit that reaches the budget before the old end of
+its window does not stamp its watermark, because runs at the old end were not
+read. The planner then halves the next window of that repository once for each
+such unit among its newest 24 units, down to one hour, so the following units
+fit the budget and the watermark moves again. It logs
+`sync.plan.testops_window_narrowed` with the window before and after. Only the
+run listing counts: the artifact listing always starts at least a day before the
+window, so a smaller window does not bring it under its budget.
+
 The work-item family of every provider (GitHub, GitLab, Jira, Linear) is capped
 the same way, and a work-items unit holds exactly the half-open window
 `[since, before)`. The GitLab `updated_before` bound is inclusive and the Jira
@@ -175,3 +189,21 @@ therefore expected to be expensive, and where it exceeds the provider budget it
 terminalizes visibly and names the remedy rather than silently under-reading. To
 rebuild deep history for a heavy family, use bounded backfills for the period
 instead of a full resynchronization.
+
+## GitLab work-item worker flags
+
+The GitLab work-item sync reads five worker environment flags. Each flag is on
+by default. Only `0`, `false`, `no` or `off` (trimmed, any case) turns a flag
+off. `1`, `true`, `yes` and `on` keep it on. An unset flag, or any other value,
+keeps the default and logs `providersync.env_flag_ignored` for the other values.
+
+| Flag | Effect when off |
+| --- | --- |
+| `GITLAB_FETCH_EPICS` | No issue is linked to its epic. |
+| `GITLAB_INCLUDE_MRS` | The merge request pass is skipped. |
+| `GITLAB_FETCH_NOTES` | Issue and merge request notes (comments) are not fetched. |
+| `GITLAB_FETCH_LINKS` | Issue-to-issue links are not fetched. |
+| `GITLAB_FETCH_MILESTONES` | Milestones are not fetched. |
+
+`GITLAB_FETCH_LINKS` gates issue-to-issue links only. The `closed_by` fetch
+(issue to merge request) is never gated by a flag.

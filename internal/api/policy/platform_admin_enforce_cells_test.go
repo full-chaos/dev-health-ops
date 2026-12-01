@@ -41,10 +41,15 @@ var platformAdminRoutes = map[string]platformAdminRoute{
 	"POST /api/v1/admin/impersonate":                                       {rule.ActionAdminImpersonate, true},
 	"POST /api/v1/admin/impersonate/stop":                                  {rule.ActionAdminImpersonate, false},
 	"POST /api/v1/admin/impersonate/handoff/consume":                       {rule.ActionAdminImpersonate, true},
+	"POST /api/v1/telemetry/report":                                        {rule.ActionAdminTelemetry, false},
 	"GET /api/v1/admin/service-accounts/{service_account_id}/keys":         {rule.ActionAdminUsers, false},
 	"POST /api/v1/admin/service-accounts/{service_account_id}/keys":        {rule.ActionAdminUsers, false},
 	"POST /api/v1/admin/service-accounts/{service_account_id}/keys/rotate": {rule.ActionAdminUsers, false},
 	"POST /api/v1/admin/service-accounts/keys/{credential_id}/revoke":      {rule.ActionAdminUsers, false},
+	"POST /api/v1/admin/service-accounts":                                  {rule.ActionAdminUsers, false},
+	"POST /api/v1/admin/service-accounts/{service_account_id}/disable":     {rule.ActionAdminUsers, false},
+	"POST /api/v1/admin/service-accounts/{service_account_id}/enable":      {rule.ActionAdminUsers, false},
+	"POST /api/v1/admin/service-accounts/{service_account_id}/owner":       {rule.ActionAdminUsers, false},
 }
 
 // adminOrUsersRoutes are the /admin/users rows: mounted WrapAdminOr(admin.users) (an org owner or admin passes too),
@@ -62,11 +67,7 @@ var adminOrUsersRoutes = map[string]platformAdminRoute{
 // platformAdminGapRoutes are the platform-admin rows whose profile row names no action yet, with the guard level they
 // are mounted at. With the admin cell on, the decision point does not judge them.
 var platformAdminGapRoutes = map[string]Authz{
-	"POST /api/v1/telemetry/report":                                    Authenticated,
-	"POST /api/v1/admin/service-accounts":                              Superuser,
-	"POST /api/v1/admin/service-accounts/{service_account_id}/disable": Superuser,
-	"POST /api/v1/admin/service-accounts/{service_account_id}/enable":  Superuser,
-	"POST /api/v1/admin/service-accounts/{service_account_id}/owner":   Superuser,
+	"POST /api/v1/telemetry/opt-in": Authenticated,
 }
 
 // productionGoAPIRows is the guard's action map as go-api builds it (apiservice/enforcer.go).
@@ -141,11 +142,6 @@ func platformAdminMux(guard *Guard) *http.ServeMux {
 		}
 	}
 	for pattern, level := range platformAdminGapRoutes {
-		if level == Superuser {
-			// The service account lifecycle rows: WrapPlatform(admin.users), as admin/serviceaccounts.go mounts them.
-			mux.Handle(pattern, guard.WrapPlatform(rule.ActionAdminUsers, echo))
-			continue
-		}
 		mux.Handle(pattern, guard.Wrap(level, echo))
 	}
 	return mux
@@ -292,9 +288,9 @@ func TestPlatformAdminRowsTakeThePDPVerdict(t *testing.T) {
 	}
 }
 
-// A live go-api impersonation row is refused on every platform-admin row before any decision point call (12735,
-// D6714: platform actions stay refused); the live-row exempt routes (stop, handoff consume) alone ask the decision
-// point, as the admin.
+// A live go-api impersonation row is refused on every platform-admin row (12735, D6714: platform actions stay
+// refused) after the row's role question only, whose allow is still the session refusal; the live-row exempt routes
+// (stop, handoff consume) alone are decided by the decision point, as the admin.
 func TestPlatformAdminRowsRefuseImpersonationExceptStop(t *testing.T) {
 	for pattern := range platformAdminRoutes {
 		t.Run(pattern, func(t *testing.T) {
@@ -308,8 +304,10 @@ func TestPlatformAdminRowsRefuseImpersonationExceptStop(t *testing.T) {
 				}
 				return
 			}
-			if got.status != http.StatusForbidden || got.body != impersonationRefusalBody || len(pdp.calls()) != 0 {
-				t.Fatalf("%d %q, %d PDP calls; want 403 %q and 0", got.status, got.body, len(pdp.calls()), impersonationRefusalBody)
+			calls := pdp.calls()
+			want := pdpSeen{Principal: shadowBearer, Action: platformAdminRoutes[pattern].action, Type: "platform", Key: "platform", Service: "dev-health-ops-api"}
+			if got.status != http.StatusForbidden || got.body != impersonationRefusalBody || len(calls) != liveRowRoleCalls(productionGoAPIRows(t)[pattern], false, "") || calls[0] != want {
+				t.Fatalf("%d %q, PDP saw %+v; want 403 %q and the one platform question %+v", got.status, got.body, calls, impersonationRefusalBody, want)
 			}
 			if !slices.Equal(rec.snapshot(), []string{"admin/impersonation_refused"}) {
 				t.Fatalf("counted %v, want [admin/impersonation_refused]", rec.snapshot())
@@ -340,7 +338,7 @@ func TestPlatformAdminRowsFailClosedWithoutAVerdict(t *testing.T) {
 		t.Run(pattern, func(t *testing.T) {
 			dead := newTestPDP(t, allowAll)
 			deadEnforcer := productionEnforcer(t, dead, "admin")
-			dead.srv.Close()
+			dead.kill()
 			got := serveCell(cellHandler(t, legacyStore(true, "admin"), userClaims(nil), deadEnforcer), pattern, cellBearer())
 			if got.status != http.StatusServiceUnavailable || got.header.Get("Retry-After") != enforceRetryAfter {
 				t.Fatalf("dead PDP: %d %q Retry-After %q, want 503 and %q", got.status, got.body, got.header.Get("Retry-After"), enforceRetryAfter)
@@ -409,24 +407,17 @@ func TestPlatformAdminRowsKeepTheLegacyAnswerForARoutedPlatformAdmin(t *testing.
 	}
 }
 
-// The platform-admin rows with no action yet (the telemetry report row) are not decided by a route question with the
-// admin cell on: a superuser is answered by main's checks with no question. The telemetry report row's guard is
-// Authenticated; its handler asks (see the telemetry package).
+// The stand-in rows with no action (POST /api/v1/telemetry/opt-in, the route of the former telemetry report stand-in, whose
+// handler asks admin.telemetry) are not decided by a route question with the admin cell on: a superuser is answered by
+// main's checks with no question. The telemetry report row has its own action, mounted WrapPlatformDeny: it is in
+// platformAdminRoutes here, and its cells on the real handler are in internal/apiservice.
 func TestPlatformAdminGapRowsKeepMainsAnswerAndAskTheWrapAction(t *testing.T) {
-	for pattern, level := range platformAdminGapRoutes {
+	for pattern := range platformAdminGapRoutes {
 		t.Run(pattern, func(t *testing.T) {
 			rec := recordEnforce(t)
 			pdp := newTestPDP(t, denyWith("platform_role_absent"))
 			got := serveCell(cellHandler(t, legacyStore(true, "member"), userClaims(nil), productionEnforcer(t, pdp, "admin", "members")), pattern, cellBearer())
-			if level == Superuser {
-				// A WrapPlatform gap row (the service account lifecycle rows): no route question, but the platform gate asks
-				// the decision point its own admin.users once, so a decision point that denies refuses a local superuser.
-				// The guard obeys a PDP deny (no fall-through). See
-				// TestServiceAccountKeyRowsAdminCellOnSuperuserWithoutMembershipIs200: the real evaluator allows superusers.
-				if got.status != http.StatusForbidden || len(pdp.calls()) != 1 || len(rec.snapshot()) != 0 {
-					t.Fatalf("superuser, PDP deny: %d %q, %d PDP calls, counted %v; want 403 after the one admin.users question", got.status, got.body, len(pdp.calls()), rec.snapshot())
-				}
-			} else if got.status != http.StatusOK || len(pdp.calls()) != 0 || len(rec.snapshot()) != 0 {
+			if got.status != http.StatusOK || len(pdp.calls()) != 0 || len(rec.snapshot()) != 0 {
 				t.Fatalf("superuser: %d %q, %d PDP calls, counted %v; want main's 200 with 0 calls", got.status, got.body, len(pdp.calls()), rec.snapshot())
 			}
 		})

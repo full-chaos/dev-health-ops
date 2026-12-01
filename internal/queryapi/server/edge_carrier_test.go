@@ -435,7 +435,8 @@ func TestEdgeCarrier_TwoAuthorizationHeadersAreAmbiguous(t *testing.T) {
 
 // TestEdgeCarrier_StoreUnavailableIsRefusedNotServed: a store failure
 // (ErrUnavailable) must never read as "no claim, proceed" -- it is refused,
-// same posture as every other store failure on this path.
+// same posture as every other store failure on this path, with go-api's 503
+// (nothing was decided about the credential), never a 401.
 func TestEdgeCarrier_StoreUnavailableIsRefused(t *testing.T) {
 	store := &fakeEdgeStore{errUserState: errors.Join(policy.ErrUnavailable, errors.New("connection reset"))}
 	auth := ecEdgeAuth(t, store)
@@ -443,8 +444,8 @@ func TestEdgeCarrier_StoreUnavailableIsRefused(t *testing.T) {
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d, want 401", rec.Code)
+	if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != restUnavailable {
+		t.Fatalf("got %d %q, want 503 %s", rec.Code, rec.Body.String(), restUnavailable)
 	}
 	if len(*seen) != 0 {
 		t.Fatalf("resolver ran %d times for a store failure, want 0", len(*seen))
@@ -472,8 +473,8 @@ func TestEdgeCarrier_ImpersonationLookupFailureFailsClosed(t *testing.T) {
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d, want 401 (an impersonation-lookup failure must refuse, never serve as the non-impersonated principal), body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != restUnavailable {
+		t.Fatalf("got %d, want 503 (an impersonation-lookup failure must refuse, never serve as the non-impersonated principal), body=%s", rec.Code, rec.Body.String())
 	}
 	if len(*seen) != 0 {
 		t.Fatalf("resolver ran %d times for a failed impersonation lookup, want 0", len(*seen))
@@ -511,14 +512,16 @@ func TestEdgeCarrier_PlatformWideOrgSkipsMembershipCheck(t *testing.T) {
 func TestEdgeCarrier_ClaimsMatchTheHeaderCarrierForTheSameIdentity(t *testing.T) {
 	verifier, _ := iaVerifier(t)
 	headerHandler, headerSeen := iaDispatch(t, verifier)
-	if code := iaPost(t, headerHandler, iaHeaders(ecOrg.String(), "admin", true, false)); code != http.StatusOK {
+	// A member: the header carrier refuses a superuser or an operator role (CHAOS-13950), the edge path does not.
+	if code := iaPost(t, headerHandler, iaHeaders(ecOrg.String(), "member", false, false)); code != http.StatusOK {
 		t.Fatalf("header carrier: %d", code)
 	}
 
 	store := &fakeEdgeStore{
-		states:  map[uuid.UUID]policy.UserState{ecUser: {IsActive: true, IsSuperuser: true, TokenVersion: 5}},
+		states:  map[uuid.UUID]policy.UserState{ecUser: {IsActive: true, TokenVersion: 5}},
 		found:   map[uuid.UUID]bool{ecUser: true},
 		members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
+		roles:   map[[2]uuid.UUID]string{{ecUser, ecOrg}: "member"},
 	}
 	auth := ecEdgeAuth(t, store)
 	edgeHandler, edgeSeen := iaDispatchWithEdge(t, nil, auth, store)

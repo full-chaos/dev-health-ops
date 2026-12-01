@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/testops"
 	"github.com/google/uuid"
 )
 
@@ -14,6 +15,17 @@ type pipelineBucket struct {
 	success   int
 	durations []float64
 	queues    []float64
+	// runDurations/runQueues hold one element per counted run (nil = no sample of that kind), parallel.
+	runDurations []*float64
+	runQueues    []*float64
+}
+
+// nonNilSamples is a non-nil sample array: a row with no sample stores an empty array.
+func nonNilSamples(samples []*float64) []*float64 {
+	if samples == nil {
+		return []*float64{}
+	}
+	return samples
 }
 
 func utcDayWindow(day time.Time) (time.Time, time.Time) {
@@ -99,12 +111,11 @@ var successStatuses = map[string]bool{"success": true, "succeeded": true, "passe
 
 // ComputeCICDMetricsDaily mirrors compute_cicd_metrics_daily (compute_cicd.py:42).
 //
-// day is the target UTC calendar day (time-of-day/location ignored, matching
-// Python's date). pipelineRuns is expected to already be filtered by
-// LoadPipelineRuns' finished_at window (see the package doc comment on the
-// DOUBLE WINDOW FILTER) -- this function re-applies the started_at filter
-// in-process, exactly as compute_cicd_metrics_daily does, regardless of
-// whether the caller pre-filtered by started_at too.
+// day is the target UTC calendar day (time-of-day/location ignored). A run
+// counts on the UTC day it finishes: pipelineRuns is expected to already be
+// filtered by LoadPipelineRuns' finished_at window (see the package doc) and
+// this function re-applies that filter in-process. started_at only feeds the
+// duration and queue samples.
 func ComputeCICDMetricsDaily(day time.Time, pipelineRuns []PipelineRunRow, computedAt time.Time) []CICDMetric {
 	start, end := utcDayWindow(day)
 	computedAtUTC := computedAt.UTC()
@@ -112,8 +123,15 @@ func ComputeCICDMetricsDaily(day time.Time, pipelineRuns []PipelineRunRow, compu
 	byRepo := map[string]*pipelineBucket{}
 	order := make([]string, 0)
 	for _, row := range pipelineRuns {
+		if row.FinishedAt == nil {
+			continue
+		}
+		finishedAt := row.FinishedAt.UTC()
+		if finishedAt.Before(start) || !finishedAt.Before(end) {
+			continue
+		}
 		startedAt := row.StartedAt.UTC()
-		if startedAt.Before(start) || !startedAt.Before(end) {
+		if testops.ExcludedFromPipelineCounts(row.Status) || testops.IsOpenRun(row.Status) {
 			continue
 		}
 		repoKey := row.RepoID.String()
@@ -130,19 +148,23 @@ func ComputeCICDMetricsDaily(day time.Time, pipelineRuns []PipelineRunRow, compu
 			bucket.success++
 		}
 
-		if row.FinishedAt != nil {
-			durationMin := row.FinishedAt.UTC().Sub(startedAt).Minutes()
-			if durationMin >= 0 {
-				bucket.durations = append(bucket.durations, durationMin)
-			}
+		var runDuration, runQueue *float64
+		durationMin := finishedAt.Sub(startedAt).Minutes()
+		if durationMin >= 0 {
+			bucket.durations = append(bucket.durations, durationMin)
+			runDuration = ptr(durationMin)
 		}
 
-		if row.QueuedAt != nil {
+		// A re-run's queued_at is the run's first creation and its started_at the latest attempt's start: no queue sample.
+		if row.RetryCount == 0 && row.QueuedAt != nil {
 			queueMin := startedAt.Sub(row.QueuedAt.UTC()).Minutes()
 			if queueMin >= 0 {
 				bucket.queues = append(bucket.queues, queueMin)
+				runQueue = ptr(queueMin)
 			}
 		}
+		bucket.runDurations = append(bucket.runDurations, runDuration)
+		bucket.runQueues = append(bucket.runQueues, runQueue)
 	}
 
 	// sorted(by_repo.items(), key=lambda kv: kv[0]) -- ascending by repo_id
@@ -178,6 +200,8 @@ func ComputeCICDMetricsDaily(day time.Time, pipelineRuns []PipelineRunRow, compu
 			P90DurationMinutes: p90Duration,
 			AvgQueueMinutes:    avgQueue,
 			ComputedAt:         computedAtUTC,
+			PooledRunMinutes:   nonNilSamples(bucket.runDurations),
+			PooledQueueMinutes: nonNilSamples(bucket.runQueues),
 		})
 	}
 	return records

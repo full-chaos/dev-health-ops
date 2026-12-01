@@ -48,6 +48,10 @@ func Resolve(
 	if input.HistoryWeeks <= 0 {
 		return nil, fmt.Errorf("throughputForecast: history_weeks must be positive")
 	}
+	// The team selection is a SET (CHAOS-14376): each id once, in the order of its first use, compared as the team_id
+	// predicate compares ids (exact strings). Every read, the one-team view gate and the label below take that set, so
+	// [t, t] is the one team t and [t, u, t] the team set [t, u].
+	input.TeamIds = distinctTeamIDs(input.TeamIds)
 
 	// Single-team scopes carry the team on the result so the UI can label the
 	// scope; multi-team and org-wide ones leave it null. Not a filter -- the
@@ -69,15 +73,16 @@ func Resolve(
 	// hypothetical backlog can be forecast against real throughput. Note the
 	// nil check is on the POINTER: an explicit 0 is a supplied backlog, not an
 	// absent one, and must not fall through to the derived value.
-	backlogSize := 0
+	backlog := backlogRead{state: model.ThroughputBacklogStateSupplied}
 	if input.BacklogSize != nil {
-		backlogSize = *input.BacklogSize
+		backlog.size = *input.BacklogSize
 	} else {
-		backlogSize, err = loadBacklog(ctx, client, orgID, input.TeamIds, input.WorkScopeID)
+		backlog, err = loadBacklog(ctx, client, orgID, input.TeamIds, input.WorkScopeID, input.HistoryWeeks, now)
 		if err != nil {
 			return nil, err
 		}
 	}
+	backlogSize := backlog.size
 	if backlogSize < 0 {
 		return nil, fmt.Errorf("throughputForecast: backlog_size must be non-negative")
 	}
@@ -91,7 +96,7 @@ func Resolve(
 	// the zero object (never null). This departs from the last Python resolver
 	// (forecast.py skipped the read at backlog 0), by chris's decision.
 	// Ordered before the no-history return because the empty payload carries it.
-	coverage, err := loadEstimateCoverage(ctx, client, orgID, input.TeamIds, input.WorkScopeID)
+	coverage, err := loadEstimateCoverage(ctx, client, orgID, input.TeamIds, input.WorkScopeID, input.HistoryWeeks, now)
 	if err != nil {
 		return nil, err
 	}
@@ -131,31 +136,35 @@ func Resolve(
 		// staleWip is deliberately NOT loaded on this path: Python passes only
 		// estimate_coverage into _result_to_output here, so the field is absent
 		// rather than merely empty.
-		return toModel(noHistoryForecastID, now, empty, nil, nil, coverage), nil
+		// No current WIP is read on this path either: the overlay is computed from zeros, so it is NO_ROWS.
+		// Nor is a review or incident read: those two are NO_ROWS as well.
+		return toModel(noHistoryForecastID, now, empty, backlog, newestDayRead{state: model.NewestDayStateNoRows},
+			nil, nil, newestDayRead{}, coverage,
+			overlayRead{state: model.NewestDayStateNoRows}, overlayRead{state: model.NewestDayStateNoRows}), nil
 	}
 
-	currentWIP, averageWIP, err := loadWorkItemOverlay(
+	currentWIP, averageWIP, current, err := loadWorkItemOverlay(
 		ctx, client, orgID, input.TeamIds, input.WorkScopeID, input.HistoryWeeks, now,
 	)
 	if err != nil {
 		return nil, err
 	}
-	staleP50, staleP90, err := loadStaleWIP(ctx, client, orgID, input.TeamIds, input.WorkScopeID)
+	staleP50, staleP90, stale, err := loadStaleWIP(ctx, client, orgID, input.TeamIds, input.WorkScopeID, input.HistoryWeeks, now)
 	if err != nil {
 		return nil, err
 	}
-	reviewLatencyHours, err := loadReviewOverlay(ctx, client, orgID, input.HistoryWeeks, now)
+	review, err := loadReviewOverlay(ctx, client, orgID, input.TeamIds, input.HistoryWeeks, now)
 	if err != nil {
 		return nil, err
 	}
-	incidentCount, err := loadIncidentOverlay(ctx, client, orgID, input.HistoryWeeks, now)
+	incident, err := loadIncidentOverlay(ctx, client, orgID, input.TeamIds, input.HistoryWeeks, now)
 	if err != nil {
 		return nil, err
 	}
 
 	result, err := forecastThroughputCapacity(
 		history, backlogSize, resultTeamID, input.WorkScopeID, input.HistoryWeeks,
-		currentWIP, averageWIP, reviewLatencyHours, incidentCount,
+		currentWIP, averageWIP, review.value, incident.value,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("throughputForecast: %w", err)
@@ -193,7 +202,21 @@ func Resolve(
 		"duration_ms", time.Since(started).Milliseconds(),
 	)
 
-	return toModel(uuid.NewString(), now, result, staleP50, staleP90, coverage), nil
+	return toModel(uuid.NewString(), now, result, backlog, current, staleP50, staleP90, stale, coverage, review, incident), nil
+}
+
+// distinctTeamIDs is a team selection as a set: each id once, in the order of its first use.
+func distinctTeamIDs(ids []string) []string {
+	var out []string
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, repeated := seen[id]; repeated {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
 }
 
 // scopeLabel renders the request's scope for a log line.
@@ -224,8 +247,12 @@ func toModel(
 	forecastID string,
 	computedAt time.Time,
 	result forecastResult,
+	backlog backlogRead,
+	current newestDayRead,
 	staleP50, staleP90 *float64,
+	stale newestDayRead,
 	coverage *estimateCoverage,
+	review, incident overlayRead,
 ) *model.ThroughputForecast {
 	windows := make([]model.ThroughputRollingWindow, 0, len(result.rollingWindows))
 	for _, window := range result.rollingWindows {
@@ -240,21 +267,39 @@ func toModel(
 	}
 
 	forecast := &model.ThroughputForecast{
-		ForecastID:          forecastID,
-		ComputedAt:          graphqldate.RFC3339UTC(computedAt),
-		TeamID:              result.teamID,
-		WorkScopeID:         result.workScopeID,
-		BacklogSize:         result.backlogSize,
-		HistoryWeeks:        result.historyWeeks,
-		P50Weeks:            result.p50Weeks,
-		P75Weeks:            result.p75Weeks,
-		P90Weeks:            result.p90Weeks,
-		RollingWindows:      windows,
-		PrimaryRisk:         overlayToModel(result.primaryRisk),
-		WipCongestion:       overlayToModel(result.wipCongestion),
-		ReviewBottleneck:    overlayToModel(result.reviewBottleneck),
-		IncidentLoad:        overlayToModel(result.incidentLoad),
-		InsufficientHistory: result.insufficientHistory,
+		ForecastID:              forecastID,
+		ComputedAt:              graphqldate.RFC3339UTC(computedAt),
+		TeamID:                  result.teamID,
+		WorkScopeID:             result.workScopeID,
+		BacklogSize:             result.backlogSize,
+		BacklogState:            backlog.state,
+		HistoryWeeks:            result.historyWeeks,
+		P50Weeks:                result.p50Weeks,
+		P75Weeks:                result.p75Weeks,
+		P90Weeks:                result.p90Weeks,
+		RollingWindows:          windows,
+		PrimaryRisk:             overlayToModel(result.primaryRisk),
+		WipCongestion:           overlayToModel(result.wipCongestion),
+		WipCongestionState:      current.state,
+		WipCongestionAsOfDay:    dateOrNil(current.asOfDay),
+		WipCongestionGrainCount: current.grains,
+		ReviewBottleneck:        overlayToModel(result.reviewBottleneck),
+		ReviewBottleneckState:   review.state,
+		IncidentLoad:            overlayToModel(result.incidentLoad),
+		IncidentLoadState:       incident.state,
+		InsufficientHistory:     result.insufficientHistory,
+	}
+
+	if backlog.asOfDay != nil {
+		day := graphqldate.New(*backlog.asOfDay)
+		forecast.BacklogAsOfDay = &day
+	}
+
+	// CHAOS-14142: the reason is the state itself when the read is not a healthy measurement, so a client that
+	// discloses a partial answer reads one nullable field. MEASURED and SUPPLIED carry none.
+	if backlog.state == model.ThroughputBacklogStateStale || backlog.state == model.ThroughputBacklogStateNoRows {
+		reason := string(backlog.state)
+		forecast.DegradedReason = &reason
 	}
 
 	// Absent when BOTH ages are null, exactly as _load_stale_wip returns None
@@ -263,6 +308,12 @@ func toModel(
 		forecast.StaleWip = &model.ThroughputStaleWip{
 			P50AgeHours: staleP50,
 			P90AgeHours: staleP90,
+			State:       stale.state,
+			GrainCount:  stale.grains,
+		}
+		// An age comes from at least one key, so the read always has an oldest newest day here.
+		if stale.asOfDay != nil {
+			forecast.StaleWip.AsOfDay = graphqldate.New(*stale.asOfDay)
 		}
 	}
 	if coverage != nil {
@@ -271,9 +322,21 @@ func toModel(
 			EstimatedCount:   coverage.estimatedCount,
 			UnestimatedCount: coverage.unestimatedCount,
 			BacklogSize:      coverage.backlogSize,
+			GrainCount:       coverage.grainCount,
+			State:            coverage.newest.state,
+			AsOfDay:          dateOrNil(coverage.newest.asOfDay),
 		}
 	}
 	return forecast
+}
+
+// dateOrNil is the served day of a read, or null when the read has none.
+func dateOrNil(moment *time.Time) *graphqldate.Date {
+	if moment == nil {
+		return nil
+	}
+	day := graphqldate.New(*moment)
+	return &day
 }
 
 func overlayToModel(overlay riskOverlay) *model.ThroughputRiskOverlay {

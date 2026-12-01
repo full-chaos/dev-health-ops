@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 // CHAOS-12268: with ACR_ACCESS_PROJECT_SCOPE=true, go-api's ClickHouse readiness requires APIPostureFor(db, true):
@@ -253,54 +251,5 @@ func TestGoAPIProjectScopeRefusesAMissingFileAndBadUsage(t *testing.T) {
 	dir := t.TempDir()
 	if code, _, stderr := run("go-api-project-scope", dir); code != 1 || !strings.Contains(stderr, "not a file") {
 		t.Errorf("a directory: exit %d, stderr %q", code, stderr)
-	}
-}
-
-// The checks read go-api's flag from its env file. That is the flag go-api runs with only while the compose file
-// gives go-api the flag through that file alone: this pins the env_file path the scripts read and that no
-// environment entry of go-api sets the flag.
-func TestTheComposeFileGivesGoAPITheProjectScopeFlagOnlyThroughItsEnvFile(t *testing.T) {
-	raw := readFile(t, filepath.Join(repoRootDir(t), "ci", "bigboy", "compose.bigboy.yml"))
-	var doc struct {
-		Services map[string]yaml.Node `yaml:"services"`
-	}
-	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-		t.Fatal(err)
-	}
-	node, ok := doc.Services["go-api"]
-	if !ok {
-		t.Fatal("compose.bigboy.yml has no go-api service")
-	}
-	var api struct {
-		EnvFile []struct {
-			Path   string `yaml:"path"`
-			Format string `yaml:"format"`
-		} `yaml:"env_file"`
-		Environment []string `yaml:"environment"`
-	}
-	if err := node.Decode(&api); err != nil {
-		t.Fatalf("go-api's env_file or environment changed shape: %v", err)
-	}
-	if len(api.EnvFile) != 1 || api.EnvFile[0].Path != "./.go-api-dev/go-api.env" {
-		t.Fatalf("go-api's env_file is %+v, want the one ./.go-api-dev/go-api.env the checks read", api.EnvFile)
-	}
-	// The reader follows Compose's default env-file format (quotes stripped). Another format (`format: raw` keeps
-	// the quotes, so go-api would refuse a quoted value the reader accepts) is a different contract (codex r3 P3).
-	if api.EnvFile[0].Format != "" {
-		t.Fatalf("go-api's env_file sets format %q: the checks' reader follows the default format only", api.EnvFile[0].Format)
-	}
-	if len(api.Environment) == 0 {
-		t.Fatal("go-api has no environment entries: the compose file was not read")
-	}
-	for _, e := range api.Environment {
-		if strings.HasPrefix(strings.TrimSpace(e), "ACR_ACCESS_PROJECT_SCOPE") {
-			t.Fatalf("go-api's environment sets %q: the checks read the flag from the env file only", e)
-		}
-	}
-	for _, script := range []string{"check-dho-api-ch-user.sh", "bigboy-grants-check.sh"} {
-		text := readFile(t, filepath.Join(repoRootDir(t), "ci", "bigboy", script))
-		if !strings.Contains(text, `"$R/.go-api-dev/go-api.env"`) || !strings.Contains(text, "bigboy go-api-project-scope") {
-			t.Errorf("%s does not read go-api's flag from $R/.go-api-dev/go-api.env through cigate", script)
-		}
 	}
 }

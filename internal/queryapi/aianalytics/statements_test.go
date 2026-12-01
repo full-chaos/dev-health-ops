@@ -2,12 +2,14 @@ package aianalytics
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 )
 
 func binding(bs []clickhouse.Binding, name string) (any, bool) {
@@ -47,9 +49,15 @@ func TestStatements_CarryTheOrgPredicateOnEveryTable(t *testing.T) {
 
 	want := map[string]map[string]int{
 		"FROM ai_impact_metrics_daily": {"org_id = {org_id:String}": 1},
-		"FROM teams\nWHERE org_id":     {"org_id = {org_id:String}": 1},
 		"FROM repos\nWHERE org_id":     {"org_id = {org_id:String}": 1},
-		"AS label_id":                  {"org_id = {org_id:String}": 1},
+		// The team scope is the teamscope ownership read: it filters the outer
+		// repos read, the joined repos read, the ownership rows and the
+		// repository guard on the org under teamscope's own binding name.
+		"FROM team_repo_ownership AS o FINAL": {
+			"o.org_id = {" + teamscope.BindingOrgID + ":String}":     1,
+			"WHERE org_id = {" + teamscope.BindingOrgID + ":String}": 3,
+		},
+		"AS label_id": {"org_id = {org_id:String}": 1},
 		"attr_map": {
 			"pr.org_id = {org_id:String}":             2,
 			"link.org_id = {org_id:String}":           1,
@@ -75,9 +83,21 @@ func TestStatements_CarryTheOrgPredicateOnEveryTable(t *testing.T) {
 			}
 		}
 	}
+	// The ownership reads of package teamscope carry the org under their own
+	// prefixed binding names.
+	orgBindings := []string{"org_id", teamscope.BindingOrgID, teamscope.OwnerSharesBindingOrgID}
 	for _, b := range client.bindings {
-		if v, ok := binding(b, "org_id"); !ok || v != "org-1" {
-			t.Errorf("a statement does not bind org_id=org-1: %v", b)
+		bound := false
+		for _, name := range orgBindings {
+			if v, ok := binding(b, name); ok {
+				if v != "org-1" {
+					t.Errorf("a statement binds %s=%v, want org-1: %v", name, v, b)
+				}
+				bound = true
+			}
+		}
+		if !bound {
+			t.Errorf("a statement does not bind the org: %v", b)
 		}
 	}
 	for marker := range want {
@@ -165,8 +185,9 @@ func TestDailyStatement_AppliesEveryScopePredicate(t *testing.T) {
 	}
 }
 
-// The reviewer read narrows by repository and by the stored team id, and the
-// label reads never look up a blank team id.
+// The reviewer read narrows by repository and by the repositories the team
+// owns, never by user_metrics_daily.team_id (a membership label, CHAOS-14101),
+// and the label reads never look up a blank team id.
 func TestReviewerAndLabelReads_AreNarrowed(t *testing.T) {
 	datasets, cases := loadOracle(t)
 	dr := model.AIDateRangeInput{StartDate: day("2026-08-01"), EndDate: day("2026-08-03")}
@@ -179,13 +200,16 @@ func TestReviewerAndLabelReads_AreNarrowed(t *testing.T) {
 	for i, st := range client.statements {
 		if strings.Contains(st, "user_metrics_daily") {
 			found = true
-			for _, p := range []string{"umd.repo_id = {repo_id:UUID}", "umd.team_id = {team_id:String}"} {
+			for _, p := range []string{"umd.repo_id = {repo_id:UUID}", "toString(umd.repo_id) IN {team_repo_ids:Array(String)}"} {
 				if !strings.Contains(st, p) {
 					t.Errorf("reviewer read lacks %q", p)
 				}
 			}
-			if v, _ := binding(client.bindings[i], "team_id"); v != team {
-				t.Errorf("team binding %v", v)
+			if strings.Contains(st, "team_id") {
+				t.Errorf("reviewer read filters team_id:\n%s", st)
+			}
+			if v, ok := binding(client.bindings[i], "team_repo_ids"); !ok || !reflect.DeepEqual(v, []string{repo}) {
+				t.Errorf("team_repo_ids binding %v, want [%s]", v, repo)
 			}
 		}
 	}

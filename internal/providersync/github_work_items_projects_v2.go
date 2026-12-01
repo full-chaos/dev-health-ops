@@ -248,6 +248,7 @@ func (fetcher GitHubProjectV2Fetcher) Fetch(
 	// Python's dict preserves first insertion position while later values win.
 	// Preserve that exact behavior across targets, including duplicate targets.
 	workItemIndex := map[string]int{}
+	statusTimeMissing := 0
 	for _, target := range targets {
 		targetResult, err := fetchGitHubProjectV2Target(ctx, &counted, target, &result.Evidence)
 		if err != nil {
@@ -270,6 +271,9 @@ func (fetcher GitHubProjectV2Fetcher) Fetch(
 			fmt.Sprintf("%s #%d", target.OrgLogin, target.ProjectNumber), normalizedAt,
 		).WithState(projectmembership.GitHubProjectV2State(targetResult.Closed)))
 		boardSubjects := make([]githubProjectV2SnapshotSubject, 0, len(items))
+		boardSlot := boardTieSlot(projectScopeID)
+		boardItems := make(map[string]githubProjectV2BoardItem, len(items))
+		boardItemOrder := make([]string, 0, len(items))
 		// boardIncomplete tracks whether this sync could positively identify
 		// EVERY board item that has a subject to name (codex round 1 finding,
 		// CHAOS-4193d). A DraftIssue genuinely has no subject -- omitting it is
@@ -310,9 +314,9 @@ func (fetcher GitHubProjectV2Fetcher) Fetch(
 			if labels := item.Content.Labels.PageInfo; labels != nil && labels.HasNextPage != nil && *labels.HasNextPage {
 				result.LabelsTruncated++
 				slog.Warn("providersync.github.projects_v2.item_labels_truncated",
-					"item", item.ID, "number", item.Content.Number, "read_labels", len(item.Content.Labels.Nodes))
+					"item", logging.ProviderText(item.ID), "number", item.Content.Number, "read_labels", len(item.Content.Labels.Nodes))
 			}
-			row, transitions, emitted, err := normalizeGitHubProjectV2Item(
+			row, emitted, err := normalizeGitHubProjectV2Item(
 				claim, item, projectScopeID, resolveIdentity, normalizedAt,
 			)
 			if err != nil {
@@ -321,13 +325,33 @@ func (fetcher GitHubProjectV2Fetcher) Fetch(
 			if !emitted {
 				continue
 			}
-			if index, exists := workItemIndex[row.WorkItemID]; exists {
-				result.Rows.WorkItems[index] = row
-			} else {
-				workItemIndex[row.WorkItemID] = len(result.Rows.WorkItems)
-				result.Rows.WorkItems = append(result.Rows.WorkItems, row)
+			event, hasEvent, timeMissing, err := githubProjectV2StatusEvent(claim, item, row.WorkItemID, normalizedAt)
+			if err != nil {
+				return finishGitHubProjectV2Fetch(result), err
 			}
-			result.Rows.StatusTransitions = append(result.Rows.StatusTransitions, transitions...)
+			if timeMissing {
+				statusTimeMissing++
+			}
+			event.BoardSlot = int(boardSlot)
+			if _, seen := boardItems[row.WorkItemID]; !seen {
+				boardItemOrder = append(boardItemOrder, row.WorkItemID)
+			}
+			boardItems[row.WorkItemID] = githubProjectV2BoardItem{row: row, event: event, hasEvent: hasEvent}
+		}
+		// ONE choice per work item of this board: the last board item that names it. Its row is the board's
+		// work_items row and its Status value is the board's one event for the item, so the row and the event always
+		// come from the same board item, and the board writes at most one event into its slot.
+		for _, workItemID := range boardItemOrder {
+			kept := boardItems[workItemID]
+			if kept.hasEvent {
+				result.Rows.StatusTransitions = append(result.Rows.StatusTransitions, kept.event)
+			}
+			if index, exists := workItemIndex[workItemID]; exists {
+				result.Rows.WorkItems[index] = kept.row
+			} else {
+				workItemIndex[workItemID] = len(result.Rows.WorkItems)
+				result.Rows.WorkItems = append(result.Rows.WorkItems, kept.row)
+			}
 		}
 		complete := targetResult.Complete && !boardIncomplete
 		result.Snapshots = append(result.Snapshots, githubProjectV2BoardSnapshot{
@@ -358,6 +382,7 @@ func (fetcher GitHubProjectV2Fetcher) Fetch(
 		}
 	}
 	reportGitHubProjectV2MembershipSkips(claim, result.MembershipSkips)
+	reportGitHubProjectV2StatusTimeMissing(ctx, claim, statusTimeMissing)
 	return finishGitHubProjectV2Fetch(result), nil
 }
 
@@ -462,8 +487,8 @@ const (
 	// (providerfoundation maximumProviderPages, 10,000 pages), not the nested
 	// 100-page bound below.
 	gitHubProjectV2ItemsMaxPages = 10_000
-	// gitHubProjectV2NestedMaxPages bounds ONE item's nested list (changes,
-	// fieldValues): the first page embedded in the items query counts, so 99
+	// gitHubProjectV2NestedMaxPages bounds ONE item's nested fieldValues
+	// list: the first page embedded in the items query counts, so 99
 	// continuation pages follow it (CHAOS-8777).
 	gitHubProjectV2NestedMaxPages = nativeMaxPages
 )
@@ -475,7 +500,7 @@ const (
 func gitHubProjectV2BoundExceeded(target GitHubProjectV2Target, itemID, field string, pages int) error {
 	slog.Error("providersync.github.projects_v2.list_bound_exceeded",
 		"org_login", target.OrgLogin, "project_number", target.ProjectNumber,
-		"item", itemID, "field", field, "pages", pages)
+		"item", logging.ProviderText(itemID), "field", field, "pages", pages)
 	owner := fmt.Sprintf("project %s#%d", target.OrgLogin, target.ProjectNumber)
 	if itemID != "" {
 		owner += " item " + itemID
@@ -541,69 +566,6 @@ func fetchGitHubProjectV2Target(
 		paginationComplete := connection.PageInfo != nil && connection.PageInfo.HasNextPage != nil
 		for index := range connection.Nodes {
 			item := connection.Nodes[index]
-			// codex adversarial review, CHAOS-4289 round 2: the outer `items`
-			// connection already refuses a null/omitted `nodes` (Items.Nodes ==
-			// nil above), because that shape is indistinguishable from "GitHub
-			// sent a malformed payload" rather than "genuinely zero". The nested
-			// per-item `changes` connection is the identical GraphQL shape and
-			// deserves the identical check -- without it, a null/omitted
-			// `changes.nodes` next to an explicit `hasNextPage:false` silently
-			// drops this item's status-transition history while the board
-			// still reports Complete.
-			if item.Changes.PageInfo == nil || item.Changes.PageInfo.HasNextPage == nil || item.Changes.Nodes == nil {
-				paginationComplete = false
-			} else if *item.Changes.PageInfo.HasNextPage {
-				cursor := strings.TrimSpace(item.Changes.PageInfo.EndCursor)
-				if cursor == "" || strings.TrimSpace(item.ID) == "" {
-					return gitHubProjectV2TargetFetchResult{}, providerfoundation.ErrPaginationInvalid
-				}
-				seenChanges := map[string]struct{}{}
-				// The first page is embedded in the items query and counts.
-				for changePages := 1; ; changePages++ {
-					if changePages >= gitHubProjectV2NestedMaxPages {
-						return gitHubProjectV2TargetFetchResult{}, gitHubProjectV2BoundExceeded(target, item.ID, "changes", changePages)
-					}
-					if _, repeated := seenChanges[cursor]; repeated {
-						return gitHubProjectV2TargetFetchResult{}, providerfoundation.ErrPaginationInvalid
-					}
-					seenChanges[cursor] = struct{}{}
-					var continuation gitHubProjectV2ChangesEnvelope
-					if err := fetchGitHubProjectV2GraphQL(ctx, client, gitHubProjectsV2ChangesQuery,
-						map[string]any{"itemId": item.ID, "after": cursor}, &continuation, evidence); err != nil {
-						return gitHubProjectV2TargetFetchResult{}, err
-					}
-					if continuation.Data.Node == nil {
-						return gitHubProjectV2TargetFetchResult{}, providerfoundation.ErrPaginationInvalid
-					}
-					more := continuation.Data.Node.Changes
-					// A null/omitted `nodes` appends nothing either way; check
-					// it before mutating item.Changes.Nodes purely so the
-					// degradation branch below reads as "this page told us
-					// nothing new", not as a side effect of the append.
-					//
-					// codex adversarial review, CHAOS-4289 round 3: a
-					// continuation page is the identical GraphQL shape as the
-					// initial item.Changes payload above, and needs the
-					// identical null/omitted `nodes` check -- without it, a
-					// continuation page reporting hasNextPage:false with
-					// `nodes` entirely omitted silently truncated this item's
-					// status-transition history while still looking complete.
-					degradedContinuation := more.PageInfo == nil || more.PageInfo.HasNextPage == nil || more.Nodes == nil
-					item.Changes.Nodes = append(item.Changes.Nodes, more.Nodes...)
-					if degradedContinuation {
-						paginationComplete = false
-						break
-					}
-					if !*more.PageInfo.HasNextPage {
-						break
-					}
-					next := strings.TrimSpace(more.PageInfo.EndCursor)
-					if next == "" || next == cursor {
-						return gitHubProjectV2TargetFetchResult{}, providerfoundation.ErrPaginationInvalid
-					}
-					cursor = next
-				}
-			}
 			if err := completeGitHubProjectV2FieldValues(ctx, client, target, &item, evidence); err != nil {
 				return gitHubProjectV2TargetFetchResult{}, err
 			}
@@ -644,7 +606,7 @@ func gitHubProjectV2RequirePageInfo(target GitHubProjectV2Target, itemID, field 
 	}
 	slog.Error("providersync.github.projects_v2.page_info_missing",
 		"org_login", target.OrgLogin, "project_number", target.ProjectNumber,
-		"item", itemID, "field", field)
+		"item", logging.ProviderText(itemID), "field", field)
 	return fmt.Errorf("%w: github projects v2 %s of project %s#%d item %s came back without pageInfo",
 		providerfoundation.ErrPaginationInvalid, field, target.OrgLogin, target.ProjectNumber, itemID)
 }
@@ -774,23 +736,6 @@ func (envelope *gitHubProjectV2ItemsEnvelope) graphQLErrors() []json.RawMessage 
 	return envelope.Errors
 }
 
-type gitHubProjectV2ChangesEnvelope struct {
-	Data struct {
-		Node *struct {
-			Changes gitHubProjectV2Connection[gitHubProjectV2ChangePayload] `json:"changes"`
-		} `json:"node"`
-	} `json:"data"`
-	Errors []json.RawMessage `json:"errors"`
-}
-
-func (envelope *gitHubProjectV2ChangesEnvelope) responseShapeInvalid() bool {
-	return len(envelope.Errors) == 0 && envelope.Data.Node == nil
-}
-
-func (envelope *gitHubProjectV2ChangesEnvelope) graphQLErrors() []json.RawMessage {
-	return envelope.Errors
-}
-
 type gitHubProjectV2FieldValuesEnvelope struct {
 	Data struct {
 		Node *struct {
@@ -821,7 +766,22 @@ type gitHubProjectV2ItemPayload struct {
 	UpdatedAt   *string                                                     `json:"updatedAt"`
 	Content     gitHubProjectV2ContentPayload                               `json:"content"`
 	FieldValues gitHubProjectV2Connection[gitHubProjectV2FieldValuePayload] `json:"fieldValues"`
-	Changes     gitHubProjectV2Connection[gitHubProjectV2ChangePayload]     `json:"changes"`
+}
+
+// githubProjectV2BoardItem is the board item a board keeps for one work item: its work_items row and its Status event.
+type githubProjectV2BoardItem struct {
+	row      githubWorkItemRow
+	event    githubWorkItemTransitionRow
+	hasEvent bool
+}
+
+func (payload *gitHubProjectV2ContentPayload) UnmarshalJSON(raw []byte) error {
+	type plain gitHubProjectV2ContentPayload
+	if err := json.Unmarshal(raw, (*plain)(payload)); err != nil {
+		return err
+	}
+	payload.BodyStated = jsonKeyPresent(raw, "body")
+	return nil
 }
 
 type gitHubProjectV2ContentPayload struct {
@@ -830,14 +790,24 @@ type gitHubProjectV2ContentPayload struct {
 	Number     int     `json:"number"`
 	Title      string  `json:"title"`
 	Body       *string `json:"body"`
+	BodyStated bool    `json:"-"`
 	URL        *string `json:"url"`
 	State      *string `json:"state"`
 	CreatedAt  *string `json:"createdAt"`
 	UpdatedAt  *string `json:"updatedAt"`
 	ClosedAt   *string `json:"closedAt"`
-	Repository struct {
+	// StateReason is asked on Issue only (COMPLETED, NOT_PLANNED, ...).
+	StateReason *string `json:"stateReason"`
+	Repository  struct {
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
+	// Parent is asked on Issue only: the sub-issue's parent issue.
+	Parent *struct {
+		Number     int `json:"number"`
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+		} `json:"repository"`
+	} `json:"parent"`
 	Labels    gitHubProjectV2Connection[githubWorkItemLabelPayload] `json:"labels"`
 	Assignees gitHubProjectV2Connection[githubWorkItemUserPayload]  `json:"assignees"`
 	Author    *githubWorkItemUserPayload                            `json:"author"`
@@ -849,25 +819,12 @@ type gitHubProjectV2FieldValuePayload struct {
 	Title    *string     `json:"title"`
 	ID       *string     `json:"id"`
 	Number   json.Number `json:"number"`
-	Field    struct {
+	// UpdatedAt is asked on the single-select value only: the time the board's
+	// Status value was set, the one board event GitHub serves.
+	UpdatedAt *string `json:"updatedAt"`
+	Field     struct {
 		Name string `json:"name"`
 	} `json:"field"`
-}
-
-type gitHubProjectV2ChangePayload struct {
-	Field struct {
-		Name string `json:"name"`
-	} `json:"field"`
-	PreviousValue *struct {
-		Name *string `json:"name"`
-	} `json:"previousValue"`
-	NewValue *struct {
-		Name *string `json:"name"`
-	} `json:"newValue"`
-	CreatedAt *string `json:"createdAt"`
-	Actor     *struct {
-		Login *string `json:"login"`
-	} `json:"actor"`
 }
 
 // githubProjectV2MembershipRow builds the board-membership row for one Projects
@@ -978,13 +935,13 @@ func normalizeGitHubProjectV2Item(
 	projectScopeID string,
 	resolveIdentity githubIdentityResolver,
 	normalizedAt time.Time,
-) (githubWorkItemRow, []githubWorkItemTransitionRow, bool, error) {
+) (githubWorkItemRow, bool, error) {
 	if claim.Validate() != nil || claim.Provider != "github" || !isWorkItemFamilyDataset(claim.Dataset) ||
 		strings.TrimSpace(projectScopeID) == "" || normalizedAt.IsZero() {
-		return githubWorkItemRow{}, nil, false, ErrInvalidConfiguration
+		return githubWorkItemRow{}, false, ErrInvalidConfiguration
 	}
 	if item.Content.Typename == "PullRequest" || (item.Content.Typename != "Issue" && item.Content.Typename != "DraftIssue") {
-		return githubWorkItemRow{}, []githubWorkItemTransitionRow{}, false, nil
+		return githubWorkItemRow{}, false, nil
 	}
 	statusRaw, sprintName, sprintID := "", "", ""
 	var storyPoints *float64
@@ -1016,39 +973,6 @@ func normalizeGitHubProjectV2Item(
 	workItemID := "ghproj:" + item.ID
 	if content.Typename == "Issue" && strings.TrimSpace(content.Repository.NameWithOwner) != "" && content.Number > 0 {
 		workItemID = "gh:" + content.Repository.NameWithOwner + "#" + strconv.Itoa(content.Number)
-	}
-	transitions := make([]githubWorkItemTransitionRow, 0, len(item.Changes.Nodes))
-	for _, change := range item.Changes.Nodes {
-		fieldName := normalizeWorkItemLabel(change.Field.Name)
-		if fieldName != "status" && fieldName != "phase" {
-			continue
-		}
-		occurredAt := parseGitHubWorkItemTime(change.CreatedAt)
-		if occurredAt == nil || change.NewValue == nil || change.NewValue.Name == nil || strings.TrimSpace(*change.NewValue.Name) == "" {
-			continue
-		}
-		fromRaw, toRaw := "", strings.TrimSpace(*change.NewValue.Name)
-		if change.PreviousValue != nil && change.PreviousValue.Name != nil {
-			fromRaw = strings.TrimSpace(*change.PreviousValue.Name)
-		}
-		var actor *string
-		if change.Actor != nil && change.Actor.Login != nil {
-			identity := resolveGitHubWorkItemIdentity(githubWorkItemUserPayload{Login: change.Actor.Login}, resolveIdentity)
-			if identity != "" && identity != "unknown" {
-				actor = &identity
-			}
-		}
-		transition := githubWorkItemTransitionRow{
-			WorkItemID: workItemID, Provider: "github", OccurredAt: occurredAt.UTC(),
-			FromStatusRaw: nullableString(fromRaw), ToStatusRaw: nullableString(toRaw),
-			FromStatus: githubProjectV2Status(fromRaw, nil, ""),
-			ToStatus:   githubProjectV2Status(toRaw, nil, ""), Actor: actor, OrgID: claim.OrgID,
-			LastSynced: normalizedAt.UTC(),
-		}
-		if err := transition.validate(claim); err != nil {
-			return githubWorkItemRow{}, nil, false, err
-		}
-		transitions = append(transitions, transition)
 	}
 	createdAt := parseGitHubWorkItemTime(content.CreatedAt)
 	if createdAt == nil {
@@ -1098,10 +1022,14 @@ func normalizeGitHubProjectV2Item(
 			return validateGitHubProjectV2Row(claim, row)
 		},
 		workItemID: workItemID, title: content.Title, typeName: "issue", status: status,
-		statusRaw: nullableString(statusRaw), description: content.Body,
-		projectID: stringPointer(projectScopeID), assignees: assignees, reporter: reporter,
+		statusRaw:   nullableString(statusRaw),
+		description: statedWorkItemDescription(content.Body, content.BodyStated),
+		projectID:   stringPointer(projectScopeID), assignees: assignees, reporter: reporter,
 		createdAt: createdAt.UTC(), updatedAt: updatedAt.UTC(), closedAt: closedAt,
 		labels: labels, storyPoints: storyPoints, url: content.URL,
+	}
+	if content.Parent != nil {
+		source.parent = githubParentRef(strings.TrimSpace(content.Parent.Repository.NameWithOwner), strconv.Itoa(content.Parent.Number), githubRepoNames{})
 	}
 	if statusRaw == "" {
 		source.statusRaw = nullableString(state)
@@ -1119,14 +1047,11 @@ func normalizeGitHubProjectV2Item(
 	if content.Typename == "Issue" {
 		source.typeName = githubIssueType(labels)
 	}
-	if source.description != nil && *source.description == "" {
-		source.description = nil
-	}
 	row, err := buildWorkItemRow(claim, source, normalizedAt)
 	if err != nil {
-		return githubWorkItemRow{}, nil, false, err
+		return githubWorkItemRow{}, false, err
 	}
-	return row, transitions, true, nil
+	return row, true, nil
 }
 
 func githubProjectV2Status(statusRaw string, labels []string, state string) string {
@@ -1138,13 +1063,13 @@ func githubProjectV2Status(statusRaw string, labels []string, state string) stri
 			return "todo"
 		case "in progress", "doing", "wip":
 			return "in_progress"
-		case "in review", "review", "code review", "qa":
+		case "in review", "needs review", "review", "code review", "qa":
 			return "in_review"
 		case "blocked", "on hold":
 			return "blocked"
 		case "done", "closed", "resolved":
 			return "done"
-		case "canceled", "cancelled", "won't do":
+		case "canceled", "cancelled", "won't do", "wontfix", "duplicate":
 			return "canceled"
 		}
 	}
@@ -1170,6 +1095,15 @@ func mergeGitHubProjectV2Rows(repository, projects githubWorkItemRows) githubWor
 	}
 	for _, row := range projects.WorkItems {
 		if position, exists := index[row.WorkItemID]; exists {
+			// The board query asks for no body: its row states no description
+			// and must not drop the one the repository row states.
+			if row.Description == nil {
+				row.Description = merged.WorkItems[position].Description
+			}
+			// A board row that states no usable parent must not blank the parent the REST row states.
+			if row.ParentID == nil {
+				row.ParentID = merged.WorkItems[position].ParentID
+			}
 			merged.WorkItems[position] = row
 		} else {
 			index[row.WorkItemID] = len(merged.WorkItems)
@@ -1188,11 +1122,14 @@ func mergeGitHubProjectV2Rows(repository, projects githubWorkItemRows) githubWor
 
 // assignees (10) keeps Python's leaf truncation. Labels are asked at GitHub's
 // page maximum (100) and a board item that still has more is counted and logged
-// (CHAOS-8777): a named limit, never silent. The outer items, the nested
-// changes and the nested fieldValues connections are fully paginated by the
-// fetcher, nested ones under the 100-page bound.
+// (CHAOS-8777): a named limit, never silent. The outer items and the nested
+// fieldValues connections are fully paginated by the fetcher, the nested one
+// under the 100-page bound. The query reads no board transitions: GitHub's
+// ProjectV2Item has no `changes` field, and Actor has no email or name (only
+// User does), so the author asks those on the User fragment and a Bot or
+// Mannequin author keeps its login (CHAOS-14195).
 const gitHubProjectV2FieldValueNodeFields = `__typename
-            ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2SingleSelectField { name } } }
+            ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt field { ... on ProjectV2SingleSelectField { name } } }
             ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } }
             ... on ProjectV2ItemFieldIterationValue { title id field { ... on ProjectV2FieldCommon { name } } }
             ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }`
@@ -1207,14 +1144,13 @@ query($login: String!, $number: Int!, $after: String, $first: Int!) {
           id createdAt updatedAt
           content {
             __typename
-            ... on Issue { id number title url state createdAt updatedAt closedAt repository { nameWithOwner } labels(first: 100) { nodes { name } pageInfo { hasNextPage } } assignees(first: 10) { nodes { login email name } } author { login email name } }
-            ... on PullRequest { id number title url state createdAt updatedAt closedAt mergedAt repository { nameWithOwner } labels(first: 100) { nodes { name } pageInfo { hasNextPage } } assignees(first: 10) { nodes { login email name } } author { login email name } }
+            ... on Issue { id number title url state stateReason createdAt updatedAt closedAt repository { nameWithOwner } parent { number repository { nameWithOwner } } labels(first: 100) { nodes { name } pageInfo { hasNextPage } } assignees(first: 10) { nodes { login email name } } author { login ... on User { email name } } }
+            ... on PullRequest { id number title url state createdAt updatedAt closedAt mergedAt repository { nameWithOwner } labels(first: 100) { nodes { name } pageInfo { hasNextPage } } assignees(first: 10) { nodes { login email name } } author { login ... on User { email name } } }
             ... on DraftIssue { id title createdAt updatedAt }
           }
           fieldValues(first: 100) { nodes {
             ` + gitHubProjectV2FieldValueNodeFields + `
           } pageInfo { hasNextPage endCursor } }
-          changes(first: 100, orderBy: {field: CREATED_AT, direction: ASC}) { nodes { field { ... on ProjectV2FieldCommon { name } } previousValue { ... on ProjectV2ItemFieldSingleSelectValue { name } } newValue { ... on ProjectV2ItemFieldSingleSelectValue { name } } createdAt actor { login } } pageInfo { hasNextPage endCursor } }
         }
         pageInfo { hasNextPage endCursor }
       }
@@ -1230,18 +1166,6 @@ query($itemId: ID!, $after: String) {
         nodes {
           ` + gitHubProjectV2FieldValueNodeFields + `
         }
-        pageInfo { hasNextPage endCursor }
-      }
-    }
-  }
-}`
-
-const gitHubProjectsV2ChangesQuery = `
-query($itemId: ID!, $after: String) {
-  node(id: $itemId) {
-    ... on ProjectV2Item {
-      changes(first: 100, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
-        nodes { field { ... on ProjectV2FieldCommon { name } } previousValue { ... on ProjectV2ItemFieldSingleSelectValue { name } } newValue { ... on ProjectV2ItemFieldSingleSelectValue { name } } createdAt actor { login } }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -1284,6 +1208,11 @@ func (fetcher GitHubProjectV2Fetcher) itemsByRepositoryIdentity(
 				renamed++
 			}
 			out[index].Content.Repository.NameWithOwner = mapped
+			if parent := out[index].Content.Parent; parent != nil && strings.EqualFold(strings.TrimSpace(parent.Repository.NameWithOwner), name) {
+				sameRepository := *parent
+				sameRepository.Repository.NameWithOwner = mapped
+				out[index].Content.Parent = &sameRepository
+			}
 		}
 	}
 	slog.Default().InfoContext(ctx, "github_projects_v2_items_identity",

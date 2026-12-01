@@ -73,7 +73,43 @@ end on the row's day; review latency is the 90th percentile of the hours from
 creation to first review of the pull requests merged in those 30 days. Each row
 also stores the pull requests merged in the window, how many of them had a first
 review, and that share (no share when nothing merged). The share is stored, not
-scored.
+scored. A compounding risk request whose repository filter (`repoIds`) holds
+more than 500 entries as sent (a repeated id counts each time) is refused with a
+`BAD_USER_INPUT` error, never answered for part of the list.
+
+On the team breakout, the rows and the trend point of the selected day cover
+the same repositories. With no repository filter, or a filter that keeps every
+repository with a row that day (with teams named: every repository of those
+teams with a row that day), a team that has a persisted team score is listed
+with that score. A team's persisted review latency also covers a repository the
+team owns that merged pull requests in the window but has no repository row
+that day, while the trend covers only repositories with a row. A filter that
+leaves out a repository with a row that day gives each team the mean of the
+scores of its selected repositories. An empty filter with no team named gives
+no rows and no trend; with teams named it means the same as no filter (the
+teams' own repositories).
+
+A team that owns a repository with a row that day but has no persisted team
+score for the day (not computed yet, or withdrawn) is listed with the mean of
+the scores of those repositories, the same rule as the filtered case. With no
+team named this applies to the active teams; with teams named, to those teams.
+It does not apply when the answer reads 500 persisted team scores, the most one
+answer reads: a team missing from them may still have a score. A mean of
+repository scores is a plain mean, while a persisted team score is computed
+again from the team's inputs weighted by ownership share, so the two can
+differ for the same repositories. A team that has a persisted score keeps it
+until the next daily run replaces it, also when newer repository rows of the
+day exist.
+
+Every team score of the breakout groups repositories by the team that owned
+each of them on the selected day, the ownership the daily run uses for the
+persisted team scores. With teams named, the rows and every day of the trend
+use the repositories those teams owned on the selected day. This is not the
+rule of the TestOps series of a team, which attributes every day of its window
+to the owners as of the request. The selected day itself is picked with the
+ownership of the request: with teams named and no persisted team score in the
+window, it is the newest day with a row of a repository those teams own at the
+request.
 
 Every definition publishes its unit, aggregation, display precision, null and
 zero semantics, supported scopes and dimensions, range limits, comparison
@@ -224,6 +260,327 @@ change_failure_rate`.** They hold the same deployment-status ratio under its
 old name, written before the rename or by an older release. They are kept as
 they are. They are planned for rename or removal.
 
+## TestOps P95 durations and queue time
+
+`PIPELINE_DURATION_P95`, `TEST_SUITE_DURATION_P95` and `PIPELINE_QUEUE_TIME` are pooled over samples. They are never
+a mean of the stored per-repository-day values of `testops_pipeline_metrics_daily` or `testops_test_metrics_daily`: a
+95th percentile of a pool cannot be made from the 95th percentiles of its parts.
+
+The samples of a repository-day are the ones the daily job stored with that day's newest row, so a tile, a report chart
+and the stored row use one sample set. A run that is synced after the daily job ran counts after the next run of the daily
+job for its day, together with the stored row. A day whose runs are all gone at that next run (deleted, or moved to
+another day) is retired: it has no point and no stored value, never 0. A day whose newest row was written before the samples were stored
+(ClickHouse migration 161) uses the raw runs of that day. A repository-day with more than 100,000 samples of one kind stores none: it uses its raw rows, so for that day only a
+row synced after the daily job ran counts at once and the chart can differ from the stored row until the next run.
+
+| Measure | Value of a group | Sample |
+| --- | --- | --- |
+| `PIPELINE_DURATION_P95` | 95th percentile, linear between closest ranks | a run of `ci_pipeline_runs`: `duration_seconds` when not negative, else `finished_at - started_at` when not negative |
+| `TEST_SUITE_DURATION_P95` | 95th percentile, linear between closest ranks | a suite of `test_suite_results`: `duration_seconds` when not negative |
+| `PIPELINE_QUEUE_TIME` | mean of the queue samples: their total seconds divided by the number of runs with a queue sample | a run that is not a re-run (`retry_count` 0): `queue_seconds` when not negative, else `started_at - queued_at` when not negative |
+
+The samples follow the daily job's own rules. A run belongs to the UTC day it started; a suite to the day it started,
+else finished. A re-run (`retry_count` above 0) has no queue sample: its stored queued time is the run's first creation
+and its start is the latest attempt's start, so the difference is not the wait of one attempt. A day whose only runs are
+re-runs has no queue time. Only the repository-days that the daily job computed are read, so every series covers the days of the
+stored rows. A group with no sample is null, never 0.
+
+- A team series pools the runs of the repositories the team owns at the request. A co-owned repository counts whole for
+  each owner team.
+- The organization series pools each run once, under the request's repository and team filters. It is never a mean of
+  the team series.
+- A week or month bucket and a breakdown over a window pool every run of the bucket or window.
+
+A day with stored samples reads one daily row. A day without them reads the raw tables, which have no day key, so that
+read scans the organization's run history. One statement reads at most `analytics.TestopsPooledMaxRowsToRead` rows
+(5,000,000). Past it the answer is unavailable: the GraphQL error carries
+code `UNAVAILABLE`, reason `testops_pooled_read_bound` and the measure, and the analytics answer is null. It is never a
+partial value or a 0.
+
+### AI report charts
+
+The AI report charts of the six TestOps duration and queue metrics read the same pooled definition, from the same shared
+source and expressions (`internal/queryapi/testopspooled`), so a report and a tile give one number for one window and
+scope. They are never a mean of the stored per-repository-day values.
+
+| Report metric | Value of a bucket | Sample |
+| --- | --- | --- |
+| `p95_duration_seconds` | 95th percentile | a run, as `PIPELINE_DURATION_P95` |
+| `median_duration_seconds` | median: linear between the two middle samples of an even count | a run, as `PIPELINE_DURATION_P95` |
+| `avg_queue_seconds` | mean of the queue samples | a run, as `PIPELINE_QUEUE_TIME` |
+| `p95_queue_seconds` | 95th percentile | a run with a queue sample, as `PIPELINE_QUEUE_TIME` |
+| `suite_duration_p95_seconds` | 95th percentile | a suite, as `TEST_SUITE_DURATION_P95` |
+| `suite_duration_p50_seconds` | median | a suite, as `TEST_SUITE_DURATION_P95` |
+
+`median_duration_seconds`, `p95_queue_seconds` and `suite_duration_p50_seconds` have no GraphQL measure: only the report
+reads them. For these six metrics, a report team group or team filter reads the owners of each repository when the chart runs, a co-owned
+repository whole for each owner. The chart range includes its last day. A bucket with no sample has no point, never 0.
+A pooled chart read past the row bound above fails the report chart as unavailable.
+
+The report charts of `success_count`, `failure_count`, `cancelled_count`, `success_rate`, `failure_rate`, `cancel_rate`
+and `rerun_rate` read the stored pipeline rows of each repository-day. For these seven metrics, a team is the owner of
+the repository when the report runs, for every day of the range. The stored `team_id` (the main owner at the end of the
+day) is not read:
+
+- A team filter keeps the repositories the filtered teams own. Two filtered teams that share a repository read it once.
+- A team group gives one bucket per owner team. A co-owned repository counts whole in each owner's bucket, so the buckets
+  can add up to more than the organization. A repository with no owner is in no team bucket.
+- A team that owns no repository has a count of 0 and no rate point.
+- A chart with no team filter and no team group is the organization, each repository once.
+- A bucket of `cancel_rate` or `rerun_rate` with no row has no point, never NaN. This holds for the organization too.
+- `success_rate` has no service dimension: a service group is one `unscoped` bucket.
+
+The report charts of `passed_count`, `failed_count`, `skipped_count`, `quarantined_count`, `total_cases`, `total_suites`,
+`pass_rate`, `flake_rate`, `retry_dependency_rate` and `failure_recurrence_score` read the stored test rows of each
+repository-day. For these ten metrics, a team is the owner of the repository when the report runs, for every day of the
+range. The stored `team_id` (the main owner at the end of the day) is not read:
+
+- A team filter keeps the repositories the filtered teams own. Two filtered teams that share a repository read it once.
+- A team group gives one bucket per owner team. A co-owned repository counts whole in each owner's bucket, so the buckets
+  can add up to more than the organization. A repository with no owner is in no team bucket.
+- A team that owns no repository has a count of 0 and no rate point.
+- A chart with no team filter and no team group is the organization, each repository once, as before.
+- A rate with no row in its bucket has no point, never NaN. This holds for the organization too: the three mean columns
+  are nullable.
+- A service group reads the stored service.
+
+The report charts of the 32 per-person metrics of `user_metrics_daily` (one row per person, repository and day: for
+example `commits_count`, `loc_added`, `prs_merged`, `reviews_given`, `pr_cycle_p90_hours`) take the team from the
+repository of each row. A team is the owner of that repository when the report runs, for every day of the range. The
+stored `team_id` (the person's first team membership, a label) is not read:
+
+- A team filter keeps the rows of the repositories the filtered teams own, whoever the person is a member of. Two
+  filtered teams that share a repository read it once.
+- A team group gives one bucket per owner team. A co-owned repository counts whole in each owner's bucket, so the buckets
+  can add up to more than the organization. A repository with no owner is in no team bucket, and `unassigned` is no
+  bucket.
+- A team that owns no repository: the four sum metrics (`commits_count`, `context_spread_count`, `large_commits_count`,
+  `delivery_units`) are 0; the other metrics are a mean of the stored values and have no point.
+- `work_items_completed` and `work_items_active` are on the person's row of no repository: work items belong to no
+  repository. Under a team filter or a team group they are not applicable, with that reason, never 0. The work items of a
+  team are in the work-item charts, by project ownership.
+- `delivery_units` of a team counts the merged pull requests of the team's repositories only; the chart notes that its
+  completed work items have no team value.
+- A chart with no team filter and no team group is the organization, as before. A mean with no row in its bucket has no
+  point, never NaN; this holds for the organization too.
+
+### Benchmarking flake and retry dependency rates
+
+The benchmarking point of `flake_rate` and `retry_dependency_rate` for a scope and a day is the sum of the numerators
+over the sum of the denominators of the repository-days in the scope. It is not the mean of the stored rates, so a
+repository-day weighs by its distinct cases. The denominator is the stored `distinct_cases`. The numerator of
+`flake_rate` is the stored `flake_cases`. The numerator of `retry_dependency_rate` is the stored rate times
+`distinct_cases`: a float, the same form as `rerun_rate` times `pipelines_count`, and not a stored count. A point whose
+denominator sums to 0 is no point, never 0.
+
+A repository-day is in neither sum when its rate is NULL (it measured no case), or its `distinct_cases` is NULL, or, for
+`flake_rate`, its `flake_cases` is NULL. A row stored before the counts existed has NULL counts, so it drops out of the
+point. A point made only of such rows has no value.
+
+### Benchmarking failure recurrence score
+
+The benchmarking point of `failure_recurrence_score` for a scope and a day is the sum of the stored
+`recurrent_failed_names` over the sum of the stored `distinct_failed_names` of the repository-days in the scope. It is not
+the mean of the stored scores, so a repository-day weighs by its distinct failed test names. A repository-day is in
+neither sum when one of its two counts is NULL (a row stored before the counts existed). A point whose denominator sums
+to 0 has no value: the score is not applicable (no failed test), never 0.
+
+### Benchmarking line coverage
+
+The benchmarking point of `line_coverage_pct` for a scope and a day is 100 times the sum of the stored `lines_covered`
+over the sum of the stored `lines_total` of the repository-days in the scope. It is not the mean of the stored
+percentages, so a repository-day weighs by its lines. A repository-day with a NULL count, or with `lines_total` of 0, is
+in neither sum, whatever its stored percentage. A point made only of such repository-days has no value, never 0.
+
+### Benchmarking branch coverage
+
+The benchmarking point of `branch_coverage_pct` is pooled the same way, over the stored `branches_covered` and
+`branches_total` of the repository-days in the scope. A repository-day with a NULL branch count, or with `branches_total`
+of 0, is in neither sum, whatever its stored percentage. A point made only of such repository-days has no value: it is
+not measured, never 0. A day written before the branch counts were stored has no counts until the day is recomputed, so
+it shows no point until then.
+
+### Query-api branch coverage
+
+The analytics measure `COVERAGE_BRANCH_PCT` and the branch baselines of `coverageBaselines` and `coverageScopeBaseline`
+are pooled the same way: 100 times the sum of the stored `branches_covered` over the sum of the stored `branches_total`
+of the repository-days in the group (or in the 30-day window), not the mean of the stored percentages. A repository-day
+with a NULL branch count, or with `branches_total` of 0, is in neither sum and is not a day with a value, whatever its
+stored percentage. A group or window made only of such repository-days has no value (a null baseline over 0 days), never
+0. The scope baseline is one pooled ratio over every counted repository-day of the window, not the mean of the day
+values. A day written before the branch counts were stored shows no branch value until it is recomputed. The line
+baselines pool the stored line counts the same way.
+
+### Benchmarking defect introduction rate
+
+The benchmarking point of `defect_intro_rate` for a scope and a day is the sum of the stored `new_bugs_count` over the
+sum of the stored `new_items_count` of the work item rows in the scope (one row per team, work scope and provider, the
+organization view). It is not the mean of the stored rates, so a row weighs by its new items. A row with no new item
+adds 0 to both sums. A point with no new item has no value, never 0.
+
+### AI report charts of CI/CD durations and queue time
+
+The AI report charts of three CI/CD metrics are taken over the samples of the window's pipeline runs that the CI/CD daily
+job stored with each repository-day's newest row (`cicd_metrics_daily`). A day whose newest row was written before the
+samples were stored uses its raw runs (`ci_pipeline_runs`) with the same rules. A run that is synced after the daily job
+ran counts after the next run of the daily job for its day. They are never a mean of the stored per-repository-day
+values. No GraphQL measure reads them. A repository-day with more than 100,000 samples of one kind stores none: it uses its raw rows, so for that day only a
+row synced after the daily job ran counts at once and the chart can differ from the stored row until the next run.
+
+| Report metric | Value of a bucket | Sample |
+| --- | --- | --- |
+| `avg_duration_minutes` | mean | a run: finished at minus started at, in minutes |
+| `p90_duration_minutes` | 90th percentile: linear between the closest ranks | a run, as above |
+| `avg_queue_minutes` | mean | a run with a queued time that is not a re-run (`retry_count` 0): started at minus queued at, in minutes |
+
+- A run counts on the UTC day it starts, and only when it also finishes on that day. A run that crosses midnight UTC
+  counts on no day, and a run that has not finished counts nowhere. This is the daily job's rule.
+- A re-run keeps its run id. The run counts once, with its latest attempt. A re-run (`retry_count` above 0) has no queue
+  sample: its queued time is the run's first creation, not the latest attempt's. A day whose only runs are re-runs has no
+  queue point.
+- A negative duration or queue time is no sample. The stored `duration_seconds` and `queue_seconds` are not read.
+- Every status counts, except a deleted run.
+- Only the repository-days that the daily job computed are read.
+- The chart range includes its last day. A bucket with no sample has no point, never 0. The read has the same row bound
+  as the TestOps pooled read.
+
+The report chart of `pipelines_count` sums the stored count of each repository-day the daily job wrote.
+
+For these four CI/CD metrics, a team is the owner of the repository when the report runs, for every day of the range:
+
+- A team filter keeps the repositories the filtered teams own. Two filtered teams that share a repository read it once.
+- A team group gives one bucket per owner team. A co-owned repository counts whole in each owner's bucket, so the buckets
+  can add up to more than the organization. A repository with no owner is in no team bucket.
+- A team that owns no repository has a pipelines count of 0 and no duration or queue point.
+- A chart with no team filter and no team group is the organization, each repository once.
+- These metrics have no service dimension: a service group is one `unscoped` bucket.
+
+### AI report charts of deploy time, pull request size and MTTR
+
+The AI report charts of six delivery metrics are taken over the samples that the daily job stored with each
+repository-day's newest row. A day whose newest row was written before the samples were stored uses its raw rows with the
+same rules. A row that is synced after the daily job ran counts after the next run of the daily job for its day. They are
+never a mean of the stored per-repository-day values. A repository-day with more than 100,000 samples of one kind stores none: it uses its raw rows, so for that day only a
+row synced after the daily job ran counts at once and the chart can differ from the stored row until the next run.
+
+| Report metric | Value of a bucket | Sample |
+| --- | --- | --- |
+| `deploy_time_p50_hours` | median | a deployment: finished at minus started at, in hours |
+| `pr_size_p50_loc` | median | a merged pull request: additions plus deletions |
+| `pr_size_p90_loc` | 90th percentile | a merged pull request, as above |
+| `mttr_hours` | mean | a bug work item: completed at minus started at, in hours; the operating review tile serves this pooled mean, or the pooled incident median when one exists, with the incident mappings that the daily job read when it ran |
+| `mttr_p50_hours` | median | an incident: resolved at minus started at, in hours |
+| `mttr_p90_hours` | 90th percentile | an incident, as above |
+
+- A percentile is linear between the closest ranks, as the daily job computes it.
+- A deployment counts on the UTC day it deployed. A cancelled deployment is not a deployment. A deployment without a
+  start or a finish time, or with a negative duration, is no sample.
+- A pull request counts on the UTC day it merged. A size of 0 is no sample.
+- Deployments and pull requests are read as the daily job reads them: a stored version that is not merged away yet is
+  a sample too.
+- A bug work item counts on the UTC day it completed, when it has a start time and a completion time. A negative
+  repair time is a sample, as the daily job's mean includes it.
+- An incident counts on the UTC day it started, only when it is also resolved on that day, once for each repository
+  that its service maps to. A deleted incident is no incident. A negative repair time is no sample. The service
+  mappings are the ones that were active and valid when the daily job ran for that day. A mapping that changes later
+  changes the chart and the stored row at the next run of the daily job. If that run finds no incident for the
+  repository-day, it writes no row, so the old row and its samples stay (ticket 14148).
+- Only the repository-days that the daily job computed are read.
+- These metrics have no team or service dimension. A team filter does not narrow the chart, and a team or service group
+  is one `unscoped` bucket.
+- The chart range includes its last day. A bucket with no sample has no point, never 0. The read has the same row bound
+  as the TestOps pooled read.
+
+## TestOps flake rate and retry dependency rate in report charts
+
+A report chart of `flake_rate` or `retry_dependency_rate` is the sum of the numerator over the sum of the denominator of
+the `testops_test_metrics_daily` rows in its bucket. It is never a mean of the stored per-repository-day rates: a day of
+1 test case would weigh the same as a day of 500.
+
+| Metric | Numerator | Denominator |
+| --- | --- | --- |
+| `flake_rate` | `SUM(flake_cases)` | `SUM(distinct_cases)` |
+| `retry_dependency_rate` | `SUM(retry_dependency_rate * distinct_cases)` | `SUM(distinct_cases)` |
+
+- No column stores the retry-dependent count. The stored rate is that count over `distinct_cases`, so the product is the
+  count. It is a float, not a stored integer.
+- A repository-day is in neither sum when its rate is NULL (it measured no case) or its `distinct_cases` is NULL. For
+  `flake_rate`, a NULL `flake_cases` has the same effect. A row stored before the counts existed has NULL counts and drops
+  out.
+- A bucket with no measured repository-day has no point, never 0 and never NaN.
+
+## TestOps failure recurrence score in report charts
+
+A report chart of `failure_recurrence_score` is the sum of the numerator over the sum of the denominator of the
+`testops_test_metrics_daily` rows in its bucket. It is never a mean of the stored per-repository-day scores: a day with
+1 failed test would weigh the same as a day with 50.
+
+| Metric | Numerator | Denominator |
+| --- | --- | --- |
+| `failure_recurrence_score` | `SUM(recurrent_failed_names)` | `SUM(distinct_failed_names)` |
+
+- `distinct_failed_names` is the number of distinct test names that failed on the repository-day. `recurrent_failed_names`
+  is the number of those names that also failed in the 29 days before it. `failed_count` counts failed executions,
+  retries included, so it is not the denominator.
+- A repository-day is in neither sum when one of its two counts is NULL. A row stored before the counts existed has NULL
+  counts and drops out. A bucket made only of such rows has no point.
+- A bucket whose `distinct_failed_names` sum to 0 has no point: the score is not applicable (no failed test in the
+  window). It is not missing data and it is not 0.
+- A bucket that has rows with counts and rows without them takes only the rows with counts, so its point covers only part
+  of its days. The chart has no mark for such a point.
+
+## TestOps cancel rate and rerun rate in report charts
+
+A report chart of `cancel_rate` or `rerun_rate` is the sum of the numerator over the sum of the denominator of the
+`testops_pipeline_metrics_daily` rows in its bucket. It is never a mean of the stored per-repository-day rates: a day of
+1 run would weigh the same as a day of 500.
+
+| Metric | Numerator | Denominator |
+| --- | --- | --- |
+| `cancel_rate` | `SUM(cancelled_count)` | `SUM(pipelines_count)` |
+| `rerun_rate` | `SUM(rerun_rate * pipelines_count)` | `SUM(pipelines_count)` |
+
+- The denominator is every run counted, the same as the stored rate. Cancelled, skipped and unfinished runs are in it.
+- No column stores the rerun count. The stored `rerun_rate` is reruns over `pipelines_count`, so the product is the count.
+- A bucket with no run has no point, never 0.
+
+## TestOps release confidence and quality drag: flake and recurrence
+
+The daily risk job (`testops_release_confidence`, `testops_quality_drag`) uses the day's test flake rate and failure
+recurrence. A repository-day can have no test row. That has two causes, and the job tells them apart:
+
+- **Not applicable.** The repository has no tests. Flake is a true 0: the score keeps its flake credit and quality drag
+  keeps flake hours of 0.
+- **Unknown.** The repository has CI runs that day and tests exist, but no test report was read for the day. Tests exist
+  when the repository kept a test suite on a day of the 29 days before the day, or when a run that started on the day has a
+  newest attempt that its report completeness row names partial (`complete = 0`).
+
+An unknown day leaves the flake and recurrence factors out, as a day that measured no case does. `flake_rate` and
+`failure_recurrence` are null in `factors_json`, the score gets no flake credit and no flake or recurrence penalty, and
+`flake_investigation_hours` is NULL, so `drag_hours` is the sum of the known parts. Release confidence of such a day is 0.1
+lower than the not-applicable reading.
+
+Residual: a repository whose last test report is older than 29 days reads as not applicable.
+
+The queue part of quality drag has the same unknown form. A pipeline group with runs but no queue sample (for example,
+a group whose only runs are re-runs) stores `avg_queue_seconds` as null in `factors_json` and `queue_wait_hours` as
+NULL, so `drag_hours` is the sum of the known parts and the served drag of the day is marked partial. A group with no
+runs keeps a queue wait of 0.
+
+## TestOps release confidence: coverage
+
+Release confidence weighs pipeline success 0.4, test pass rate 0.3, line coverage 0.2 and flake 0.1. Coverage is
+**unknown** when the day has no coverage snapshot, or the snapshot's line coverage is NULL or not a finite number. Unknown
+coverage is not 0:
+
+- The coverage factor is left out and the other weights are renormalized: the base score is the sum of the other three
+  terms divided by 0.8. A measured 0% keeps its weight and scores 0 for coverage.
+- `coverage_pct` is null in `factors_json`, and `coverage_delta_pct` is null when the delta is unknown (no earlier
+  snapshot in the 30 days before, or a percentage that is not known). An unknown delta adds no regression penalty.
+- The stored `coverage_factor` is 0 for such a day.
+
+The pipeline, test and flake factors keep their own rule: an absent pipeline or test rate and an unknown flake rate add 0.
+
 ## Pull request rework ratio
 
 The pull request rework ratio is, of the merged pull requests that have
@@ -315,6 +672,39 @@ full cycle time: it is a real input, not an outlier to remove.
   point's day, read only from the days with a merged pull request. A day with no
   merged pull request is left out, not read as 0 hours. A person with no such day
   has no value (NULL) and no point on the cycle map.
+
+## Hours in a status after a reopen
+
+`work_item_state_durations_daily` gives an item's last status span an end at its `completed_at` only when the item's status is terminal (`done` or `canceled`), or when its last known status change goes to a terminal status. A provider can reopen an item and keep its `completed_at`: that open item keeps accruing hours in its current status. When the reopen is not in the item's status changes, the span still ends at `completed_at`, and the item gets no hours in the terminal status after it.
+
+An item with no `completed_at` whose status or last recorded status change is terminal: its last span ends at that last status change. After the last recorded transition of an item whose status disagrees with it, no status time is counted: the time is unknown, so it counts neither in the terminal status nor in the item's current status. The hours of a day do not depend on when the day was computed.
+
+## Status history from GitHub and GitLab issues
+
+The state family rebuilds each item's status over time from its stored status
+transitions. For GitHub and GitLab issues, a status can come from a label (for
+example `done`, `wontfix` or `in progress`) or from the issue state (open or
+closed). The label wins over the state, as it does for the item's current status.
+
+- **GitHub issues.** A transition is stored for each close, reopen and status
+  label added. When a status label is removed (an `unlabeled` event) and the
+  item's status changes because of it, a transition is stored with the raw
+  value `unlabeled:<label>`.
+- **GitLab issues.** Transitions come from two event lists, read in time
+  order: the label events and the native state events (close and reopen). An
+  added status label stores a transition. A removed label stores one only when
+  the status mapping knows that label and the item's status changes; its raw
+  value is `unlabeled:<label>`. A close or reopen stores a transition with the
+  raw value `closed`, `reopened` or `opened` when the item's status changes.
+  State events are read only when work item history is enabled; without them
+  a removed label is read against the issue's current state.
+
+Each of these transitions has the time of the provider event. So an item that
+is open again ends its history in an open status, not in `done` or `canceled`.
+
+## Status of a GitHub issue on a Projects v2 board
+
+For a GitHub issue on a Projects v2 board, the item's status is the last event of its stored status changes, in the order `work_item_state_durations_daily` uses: the repository's status changes above, and the board's Status value at the time it was set. GitHub does not serve past board moves, so the board gives one event per Status value, with no prior status, and the status changes have board detail only from the first sync that sees a Status value. A Status value that is not one of the known names (a custom column) goes to `unknown`, with its name kept as the raw status; when the issue was already closed at the time the value was set, it goes to `done` instead, or to `canceled` for an issue closed as not planned. A board item with no Status value keeps the status of its issue state and labels.
 
 ## Blocked hours in `work_item_state_durations_daily`
 
@@ -509,11 +899,49 @@ A Linear or Jira work-items unit names every project it saw by an ensure row in 
 - `skipped`: the stored row already decides the newest value.
 - `read_error`: the stored rows could not be read. The whole batch was written and a Warn line `project_catalog_ensure_read_failed` was logged. The unit does not fail.
 
+## Weekly throughput in the WIP congestion ratio
+
+`wip_congestion_ratio` of `work_item_metrics_daily` is `wip_count_end_of_day` divided by the weekly throughput of the day (at least 1). The weekly throughput counts an item of the day (created, started or completed on the day, or in progress at its end) only when its status is terminal (`done` or `canceled`) and its `completed_at` is in the 7 days that end with the day. A provider can reopen an item and keep its `completed_at`: that open item is no throughput.
+
+## Completed work items
+
+`items_completed` (and the other completion columns of `work_item_metrics_daily` and `work_item_user_metrics_daily`: unassigned completions, story points, bug ratio, cycle and lead time) counts an item on a day only when its status is terminal (`done` or `canceled`) and its `completed_at` is on that day. `work_items_completed` of `work_item_completion_daily` (and its `delivery_units`, `churn_loc` and `cycle_p50_hours`, which come from the same items) follows the same rule. This is the rule of `work_item_cycle_times`. A provider can reopen an item and keep its `completed_at`: that open item completes on no day.
+
+`completed_count`, `cycle_p50_hours`, `cycle_p90_hours` and `lead_p50_hours` of `issue_type_metrics_daily` follow the same rule. An item is active on a day from its creation until it ends; it ends on its `completed_at` only when its status is `done` or `canceled`, so an open item whose `completed_at` is before the day is active.
+
+`mttr_hours` (the stored daily value, the AI report chart and the operating review tile) takes a bug work item as a repair on the UTC day of its `completed_at` only when its status is terminal (`done` or `canceled`). A reopened bug that kept its `completed_at` is no repair. A repository-day whose only bugs are reopened ones has no MTTR (no data, not 0).
+
+## Work items in progress at the end of a day
+
+`wip_count_end_of_day` (and `wip_unassigned_end_of_day`, the WIP age percentiles, `wip_congestion_ratio`, `predictability_score` and the person rows' WIP) counts an item at the end of a day when it started before the day ends and has not ended by then. Its end is the earlier of `completed_at` and `closed_at`, and it counts only when the status is terminal (`done` or `canceled`). A provider can reopen an item and keep its `completed_at` or `closed_at`: that open item stays in progress at the end of every later day.
+
+A finished item (`done` or `canceled`) with no `completed_at` and no `closed_at` is not in progress at the end of any day (`wip_count_end_of_day`, the person rows' WIP and the values made from them), the same as the done item that the loaders leave out. Limit: with no end stamp there is no day it finished, so the item leaves WIP on every recomputed day, also on days before it finished. A day that is not computed again keeps the rows it has.
+
+## Work items stored under more than one repository
+
+One work item (provider and id) can be stored under two repository ids. Example: a GitHub issue that the repository sync stores under its repository and that the Projects v2 board sync stores under no repository. Each stored row is a copy. The current copy is the copy with the newest `last_synced`; on a tie, the copy of the lower repository id.
+
+`work_item_cycle_times`, `work_item_metrics_daily`, `work_item_user_metrics_daily`, `work_item_state_durations_daily`, `work_item_blocked_durations_daily` and `estimate_coverage_metrics_daily` decide on the current copy. An item counts on a day only when its current copy belongs to that day: created before the day ends, and not done before the day starts. An older copy never makes the item count. So an item whose current copy is done with no completion time counts on no day, and an item completes once, on its current copy's completion day. The request-time read of the work items linked to a repository (Home and Quadrant under a repository filter) decides on the same current copy. The provider sync work item writer counts each row it stores with status `done` and no `completed_at` in `dev_health_work_item_done_without_completed_at_total{provider}`, so the first such item is seen. Work items from external ingest are not counted.
+
+The scope view (`row_view = 'scope'`) applies the same rule inside each work scope: the current copy of the item in that scope. An item with copies in two scopes still counts in each scope (the sum over scopes can be more than the organization total). So the older copy's scope can count a completion that the organization view and `work_item_cycle_times` do not count.
+
+When an item leaves a day this way, its blocked hours of that day stored by an earlier compute are set to 0. Blocked Work under a repository filter reads those per-item hours, so it follows the same rule. Days that are not computed again keep their stored rows.
+
+`work_item_measure_capability` decides on the current copy in the same way over its 90-day window: an item counts in the window only when its current copy belongs to the window.
+
+## Estimate coverage backlog
+
+`estimate_coverage_metrics_daily` (`backlog_size`, `estimated_count`, `unestimated_count`, `ratio`) counts an item in the backlog of a day when it was created before the day ends and has not ended by then. Its end is the earlier of `completed_at` and `closed_at`, and it counts only when the status is terminal (`done` or `canceled`). A provider can reopen an item and keep its `completed_at` or `closed_at`: that open item stays in the backlog of every later day.
+
 ## Work-item person rows: persons in more than one team
 
 `work_item_user_metrics_daily` keeps one row for each person, work scope and day: its key has no team. A person whose work items of one day belong to more than one team gets one row that sums all the person's items and takes its cycle percentiles over all of them. The team columns of that row name the team with the most of the person's items that day (the lowest team id on a tie).
 
 The counter `dev_health_work_item_user_rows_spanning_teams_total{provider}` counts, for each computed partition, the persons whose row is labelled this way. A rise says that people work across teams in that provider; it is not a fault. The Debug line `work_item_user_metrics_rows` carries the same count with the number of user rows of the partition.
+
+## Person rows: the team column of `user_metrics_daily`
+
+`user_metrics_daily.team_id` is a membership label, NOT team attribution; ownership-based team answers must not read it. The row the finalize step writes for a person holds the person's first team membership on the day, else `unassigned`: the git row is always written with `unassigned`, and the IC finalize step puts the membership team over it. Limit: a person who is a member of several teams gets only the FIRST of them, in the rank order of the attribution (primary first, then the more specific, then the lower priority number, the newer row, the team id); the other teams are not in the column. The rank applies after the teams whose newest row is inactive are left out: the next active membership is taken, else `unassigned`. This is the rule of a live row the finalize step writes; a retraction row (the row of zeros of the stale-key rule) carries the `team_id` stored on the row it retracts. The column is a label, never team attribution. A team answer takes its team from repository or project ownership (for a per-person table, through `repo_id` and the owner shares), never from this column. The AI analytics reviewer concentration (`aiReviewLoad`) and the cognitive load reader follow this rule: a team scope is the repositories the team owns (`teamscope.HeldRepoIDs`), and the census `TestNoAIAnalyticsOrCognitiveLoadReaderScopesUserMetricsDailyByTeamID` (`internal/queryapi/aianalytics`) fails on a read of `user_metrics_daily` in those packages that filters `team_id`. The recommendations review-concentration rule follows it too: its reviewer Gini reads the reviews given in the repositories the team owns at the window end (`teamownership.OwnedRepoIDs`, the same repositories as its review latency), by anyone, and a co-owned repository counts whole in each owner team. A team that owns no repository has no Gini (no read is made), so the rule does not fire for it. The census `TestNoRecommendationsReaderScopesUserMetricsDailyByTeamID` (`internal/jobs/metrics/remaining`) fails on a read of `user_metrics_daily` in that package that filters `team_id`.
 
 ## Refused manual sync triggers
 

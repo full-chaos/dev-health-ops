@@ -119,7 +119,13 @@ A GitHub PR closing Linear `ENG-2400` borrows that issue's `ENG` team.
 >    provider's work item sharing the same identity string. `manual_members`
 >    is the admin-EXCLUSIVE subset (confirmed by tracing every write site);
 >    provider auto-import carries it forward unchanged on every sync write
->    and never sets or clears it. The roster column
+>    and never sets or clears it: every writer that does not edit the roster
+>    reads it from `teams FINAL` inside its own insert statement, and an admin
+>    add or remove applies its change there too; a team the id carry moves to
+>    a new id takes the roster of its old id, read there when the old id
+>    changed after the carry read it. An admin delete ends the
+>    roster: a team re-created by sync after an admin delete starts with an
+>    empty manual roster. The roster column
 >    `teams.members` is gone (no Go reader or writer; the frozen Python code still names it; migration 118 drops the
 >    column): the provider layer below is `team_memberships` alone.
 > 2. **Provider layer (the fallback).** `team_memberships`, populated
@@ -250,18 +256,20 @@ flowchart TD
     COLLECT --> SEL{{"Select winner: is_primary = the highest-precedence candidate present"}}
     SEL --> NT{"0 · native_team candidate?"}
     NT -->|"yes"| Win["is_primary = matched source"]
-    NT -->|"no"| IP{"1 · issue_project candidate?"}
+    NT -->|"no"| IP{"1 · issue_project candidate?<br/>(a pull or merge request: an admin team's key<br/>ranks after linked_issue, a fallback only)"}
     IP -->|"yes"| Win
     IP -->|"no"| PO{"2 · project_ownership candidate?"}
     PO -->|"yes"| Win
-    PO -->|"no"| RO{"3 · repo_ownership candidate?"}
+    PO -->|"no"| RO{"3 · repo_ownership candidate?<br/>(a pull or merge request: its own repo;<br/>an issue: the owners of the repos of its linked pull requests,<br/>work_graph_issue_pr, the issue's best tier only)"}
     RO -->|"yes"| Win
     RO -->|"no"| AM["4 · assignee_membership: PROVENANCE ONLY<br/>recorded as is_primary = 0, never the primary team"]
     AM --> LK{"5 · linked_issue candidate?<br/>(real donor row resolving to a team)"}
-    LK -->|"yes"| Win
+    LK -->|"yes, the item is a pull or merge request"| Win
+    LK -->|"yes, the item is an issue: PROVENANCE ONLY,<br/>recorded as is_primary = 0"| AU
     LK -->|"no"| AU["6 · author_membership: PROVENANCE ONLY<br/>recorded as is_primary = 0, never the primary team"]
     AU --> MF{"7 · manual_fallback candidate?<br/>repo / project / member / issue_key_prefix"}
-    MF -->|"yes"| Win
+    MF -->|"yes, a repo / project / issue_key_prefix rule"| Win
+    MF -->|"yes, a member rule only: PROVENANCE ONLY,<br/>recorded as is_primary = 0"| UN
     MF -->|"no"| UN["is_primary = unassigned (8)"]
     Win --> P["Persist work_item_team_attributions:<br/>candidate rows that passed every gate; is_primary on the winner"]
     UN --> P
@@ -279,6 +287,117 @@ flowchart TD
 > it picks the primary; `TestMembershipTiersAreProvenanceOnly` and the frozen oracle snapshots
 > pin it. The Python mirror is retired for this table and is not changed.
 
+> **Team = ownership, for the two computed sources too.** A team is reached through ownership only
+> (data-and-storage, entity tree rule 2), so two more candidates are provenance only, recorded
+> with `is_primary = 0` and never the primary team:
+>
+> - a `linked_issue` (5) candidate of an **issue**. Another issue's team is not ownership. A
+>   pull or merge request (`type` `pr` on GitHub, `merge_request` on GitLab) keeps its linked issue's
+>   team: the tree edge pull request → issue → project reaches the owner of the issue's project.
+>   The donor of a `linked_issue` row must itself be an **issue**, for every provider, in the cascade, in
+>   the donor-change backstop and in the `team_repo_ownership` derivation donor walk: a donor whose `type` is `pr` (GitHub) or `merge_request` (GitLab), whose `type`
+>   is empty (a writer gap is never read as an issue), or that has no `work_items` row is refused. A pull
+>   request linked only to another pull request is not an edge of the tree and falls through to the next
+>   source. Each refusal is counted by reason (`pr_kind`, `empty_type`, `unknown`) in the
+>   `work_item_attribution.linked_issue_donor_refused` Info log (the derivation:
+>   `team_repo_ownership_derivation.donor_refused`), so a writer that leaves `type` empty shows up.
+> - a `manual_fallback` (7) candidate of a **`member`** rule (`manual_fallback:member=<id>`). The
+>   rule names a person (the item's assignee). A `repo`, `project` or `issue_key_prefix` rule still
+>   wins when no higher source matched.
+>
+> An item whose only signal is one of these stays `unassigned` (`is_primary = 1`, evidence unchanged),
+> with the candidate row beside it. The daily work-item tables copy the primary row, so they follow.
+> The same `order` loop in `Resolve` skips them; `TestALinkedIssueOverAnIssueEdgeIsProvenanceOnly`,
+> `TestAPullRequestKeepsItsLinkedIssueDonor`, `TestAMemberFallbackRuleIsProvenanceOnly` and
+> `TestAWorkItemTeamIsReachedThroughOwnershipOnlyInEveryDailyTable` (every daily table) pin it.
+
+> **An issue takes no `repo_ownership` from its own `repo_id`.** An issue's repositories are the
+> repositories of its linked pull requests (`work_graph_issue_pr`), never its own `work_items.repo_id`
+> (data-and-storage, entity tree). Only a pull or merge request (`type` `pr` on GitHub,
+> `merge_request` on GitLab) takes the `repo_ownership` (3) candidate from its own `repo_id`
+> (`repoByID` and the GitLab name-keyed `repoByNames`), and only a pull or merge request matches a
+> `repo` manual rule through its own repository.
+>
+> **An issue takes `repo_ownership` from the repositories of its linked pull requests.** The links are the
+> issue's rows in `work_graph_issue_pr` of its **best tier only** (native > explicit_text > heuristic,
+> `linktier.Rank`): a lower tier never counts when a higher one is present, even when the higher tier names no
+> owner, and a link of an unknown tier never counts. Each link counts once for the team the `repo_ownership`
+> tier gives a pull request of its repository (the first ranked active fact that is not a co-owner fact, on the
+> item's day). The team with the most links is the main owner (`is_primary = 1`); a tie goes to the candidate
+> ranking (`RankDerivationCandidates`), then the lowest team id. Every other team of those repositories' facts
+> is a co-owner (`is_primary = 2`, section 0.4d). A repository with no owner gives nothing, and an issue whose
+> best-tier repositories have no owner gets no row from them. The rank is 3: `native_team`, `issue_project` and
+> `project_ownership` still win (the repository owner is then a provenance row, `is_primary = 0`), and the
+> repository owner wins over `manual_fallback` and `unassigned`. Every tier may assign the team (a lower tier is a
+> link too, section 1.1, and the writers keep it only where no native link exists, section 2); the confidence
+> names the tier on the existing scale: a `native` link keeps the owner fact's confidence, `explicit_text` is one
+> step lower (high to medium, medium to low), `heuristic` is `low`. The source token stays `repo_ownership`; the
+> evidence names the link and its real tier: `repo_ownership=<repo id>;work_graph_issue_pr=<pr number>;tier=<tier>`. Both
+> writers (the daily `work_item_attribution` family and the backstop) read the links
+> (`LoadIssueLinkedPullRequests`), and a backstop run of a repository whose ownership changed re-derives the
+> issues linked to it. **A link change re-derives the issue:** each backstop run reads the stored rows (no
+> watermark, like a changed donor row) and re-derives an issue (not a pull / merge request) when a link its
+> newest rows name (`repo_ownership` evidence, any `is_primary`) is gone, has another tier or is below its best
+> tier now; when a best-tier link was written after its newest rows; or when its primary is `unassigned` or
+> `manual_fallback`, it has a best-tier link, and the cascade on the facts of its day (the re-derive's own) gives
+> another primary. The re-derive writes the cascade's full new row set (another owner, a project or fallback
+> source, or `unassigned`); nothing is deleted or zero-filled, and the newer set hides the old one from every
+> reader. With no ownership scope it is an item-only run; an item another writer already wrote today waits for
+> a later run (`alreadyCoveredToday`). After the re-derive the next run finds nothing (Info
+> `work_item_attribution.link_changed_issues`, `WorkItemAttributionOutcome.LinkChangedIssues`). Limits: a link the
+> evidence does not name can change the main owner only when two or more owner teams share the best tier, and
+> its removal alone is not seen; a native link carries its dependency row's time, so one written just before a
+> row is seen by the owner check, not by time; an issue whose link repository has an owner today but none on
+> its own day is re-checked each run and never written (Info `work_item_attribution.link_change_past_day_rechecks`);
+> a link removed at the provider stays in `work_graph_issue_pr` (`work_item_dependencies` keeps its rows), and a
+> dependency edge change is not a trigger. Pinned by `TestALinkChangeRederivesTheLinkedIssue` (github, gitlab,
+> jira and linear issues), `TestALinkChangeRunWithNoChangeWritesNothing`,
+> `TestALinkChangeOfAnIssueWithARowOfTodayWaitsForTheNextDay`, `TestARemovedCoOwnerLinkDropsTheCoOwnerRow`,
+> `TestALinkChangedIssueJoinsAScopedRun`, `TestAHigherTierLinkMovesTheIssue` and
+> `TestAnUnassignedIssueWithAnOwnedLinkTakesTheOwnerOnce`.
+> An issue of any provider, a Jira or Linear item included, with no other source above and no owned
+> best-tier repository ends `unassigned`. `TestAnIssueTakesTheOwnerOfItsLinkedPullRequestsRepository`,
+> `TestAPullRequestIgnoresLinkedPullRequestRepositories`, `TestBestTierLinkedPullRequests`,
+> `TestAnIssuesRepositoryOwnerConfidenceFollowsTheLinkTier`,
+> `TestAnIssueWithNoTeamTakesItsLinkedPullRequestRepoOwner` (every daily table) and
+> `TestABackstopRunOfAChangedRepoRederivesTheIssuesLinkedToIt` pin it.
+>
+> **A name-keyed grant reaches an issue too.** The GitHub team catalog writes every repository grant by name
+> (`repo_full_name`, `repo_id` NULL), and a linked pull request names its repository by id. `LoadRepos` resolves
+> such a GitHub grant to the id of the ONE `repos` row of the same organization whose name equals the grant's name
+> (case aside, the whole name; `ResolveGitHubRepoNameFacts`). A name that no `repos` row of the organization holds,
+> or that two rows hold, reaches no issue; a repository of another organization never counts. The pull request's
+> own `repo_ownership` is unchanged (it still matches the grant by name). `TestAnIssueTakesANameKeyedGrantOfItsLinkedPullRequestsRepository`
+> and `TestGitHubIssueTakesItsLinkedPullRequestsRepoOwnerInTheRealWorld` (the GitHub provider world, nothing seeded) pin it.
+>
+> **GitHub has no project-owner producer.** No GitHub producer writes `team_project_ownership` (section 0.4b).
+> A GitHub issue's project owner comes only from an admin team whose `project_keys` holds the issue's project id
+> (its repository's full name, or a Projects v2 board id `ghprojv2:{login}#{n}`): that is an `issue_project`
+> candidate, and a donor of a linked pull request's `linked_issue` row. Without such a key, a GitHub issue takes the
+> repository owner of its linked pull requests (above) or ends `unassigned`, and that repository owner is not a donor.
+>
+> **On a pull or merge request an admin key is a fallback.** A key equal to a repository's name also
+> matches that repository's pull requests (a GitHub pull request's project id is its repository's name too). On a pull
+> or merge request (`type` `pr` on GitHub, `merge_request` on GitLab) the `issue_project` candidate of an admin team (a
+> team with no provider, section 0.4e) is a manual mapping, so it ranks with the manual mappings: after `linked_issue`,
+> before `author_membership` and `manual_fallback`. A native owner (`project_ownership`, `repo_ownership`) and a linked
+> issue's donor team win over it, and its row stays `is_primary = 0`; with neither, the admin team is still the primary
+> by `issue_project`. The source token is unchanged. An `issue_project` candidate of a team of the item's provider, and
+> every issue, keep rank 1. `TestAnAdminKeyIsAFallbackOnAPullRequest` (github and gitlab) and the matrix cell
+> `pull_request_admin_key_never_outranks_its_repository_owner` (github, pass) pin it.
+>
+> **The membership ownership gate applies to a pull or merge request and to other repo-bearing items, and
+> does not apply to an issue**: an issue has no repository field of its own and the gate reads
+> no linked-pull-request repository. The assignee's membership row of an issue is kept as provenance
+> (`is_primary = 0`, never the primary) and its evidence names `ownership=ownership_gate_not_applied_issue`.
+> A pull or merge request keeps every row and evidence it had. An issue's repo ownership is no longer
+> a donor row either: a pull or merge request linked to an issue copies only the issue's other donor
+> rows (`native_team`, `issue_project`, `project_ownership`). `TestIssueTakesNoTeamFromItsOwnRepoField`,
+> `TestRepoScopedManualRuleNeverMatchesAnIssueThroughItsOwnRepo`,
+> `TestIssueMembershipRowNamesTheGateNotApplied`, `TestPRMembershipPassThroughWithoutOwnershipFactIsUnchanged`,
+> `TestPRMembershipWithOwnershipFactEvidenceUnchanged`, `TestPRLinkedToAnIssueWhoseOnlyDonorRowWasRepoOwnership` and
+> `TestAnIssuesLinkedPullRequestRepoOwnerIsNotADonor` (the repository owner an issue takes from its linked pull requests) pin it.
+
 **Invariants:** the **winner is the highest-precedence matching source** (every matching source that
 passes its own gate is still persisted as a candidate — precedence decides `is_primary`, not which
 sources are computed); `assignee_membership` (4) and `author_membership` (6) additionally require
@@ -287,11 +406,28 @@ explicit owner other than the resolved team drops the candidate entirely (falls 
 exactly like a non-member would, not merely loses precedence); a repo with **no** ownership row at
 all is `ownership_unknown` and the gate does not apply (2026-09-09: an absent ownership row is
 treated as missing data, not as "not owned" — two orgs with old fixture data and no ownership rows
-at all pass membership through unchanged); `linked_issue` (5) requires a real `work_item_dependencies`
+at all pass membership through unchanged); an inactive owner is no owner (an inactive team owns nothing,
+§0.4g rule 1), so a repo owned only by inactive teams is `ownership_unknown` too
+(`TestMembershipGateInactiveOnlyOwnerIsNoOwnershipFact`); `linked_issue` (5) requires a real `work_item_dependencies`
 donor row resolving to a `work_items`
 row whose **own team came from a first-class fact (sources 0–3; membership never wins)** — a donor resolved only by
 `author_membership` or `manual_fallback` is NOT a valid donor, so neither a person-shaped author
 signal nor a bare prefix can ever be laundered into rank-5 inheritance (both fall through to 6/7).
+**Which donor a pull or merge request copies (the link tier).** The link of record of a pull or merge request and an
+issue is the `work_graph_issue_pr` row of the pair, with its provenance tier: native over explicit_text over
+heuristic. For a pull or merge request the cascade (`SelectLinkedIssueEdges`, read by `BuildLinkedIssueIndexFromRows`
+and by `donorChangedDependents`) takes its donor in this order: (1) an edge whose (pull request, issue) pair has no
+`work_graph_issue_pr` row is no donor, even when it is the only edge; an `extkey:` edge is resolved to its issue first
+and takes the tier of that pair. (2) Only the edges of the best tier present stay: a pull request with a native link
+takes no donor of a lower tier, and a native donor that gives no usable team (no own row, an inactive team) leaves the
+pull request without a `linked_issue` row, so it goes on to `manual_fallback` (6) and then `unassigned` (7), never to
+a text donor. (3) Among the edges that stay, the lowest donor id, then the relationship, wins. The row's evidence ends
+with `;link_tier=<tier>`. A source that is not a pull or merge request (`ghpr:<repo>#<n>`, `gitlab:<path>!<n>`; a GitLab issue is `gitlab:<path>#<n>`) has no link of record: its edges keep the
+donor id order and the evidence names no tier. Pinned by `TestLinkedIssueDonorNativeBeforeExplicitText`,
+`TestUnusableNativeDonorGivesNoTextDonorRow`, `TestRecordedTextEdgeBeatsUnrecordedEdge`,
+`TestUnrecordedEdgeIsNeverADonor`, `TestExtkeyEdgeTakesThePairTier`, `TestLinkedIssueEvidenceNamesTheTier` and
+`TestDonorChangedDependentsFollowTheLinkTier`.
+
 **The donor's team is its own attribution ROW as of the linked item's day, copied, never resolved again
 (daily partition semantics):** a donor that the same run writes gives the row
 that run computes for it with the facts of the linked item's day (a daily partition's day; the backstop's
@@ -301,24 +437,24 @@ and source, never a resolution of it. A donor with no row of its own gives nothi
 through) until it is attributed; a later run then copies its row. **A later change of the donor's row
 re-derives the items that copy it:** each backstop run reads the stored rows and re-derives an
 item that inherits through an inheritable edge when one of its donors has a primary row newer than the
-item's, and the donor the item would copy now (the cascade's winner over the stored rows: the lowest target id
+item's, and the donor the item would copy now (the cascade's winner over the stored rows: the donors of the best link tier, then the lowest target id
 whose newest primary row is own-sourced and names an active team, with that row's team) differs from the one
-its newest primary row records (`donorChangedDependents`). An item whose own primary row has a team of its own
+its newest snapshot records: its primary `linked_issue` row, or for an issue the `linked_issue` provenance row (`is_primary = 0`) of the same snapshot (`donorChangedDependents`). An item whose own primary row has a team of its own
 (sources 0–3) outranks `linked_issue`, so its donors' changes trigger nothing. The
 re-derive is the backstop's own (the facts of the item's day, `computed_at` = the run); with no ownership scope
 it is an item-only run that publishes no scope marker, and an item another writer already wrote today waits
 for a later run (the backstop's `alreadyCoveredToday` rule). It needs no watermark: after the re-derive the
 item is newer than every donor row, so the next run finds nothing, and a donor recomputed with the same team
 triggers nothing (Info `work_item_attribution.donor_changed_dependents`, `WorkItemAttributionOutcome.DonorChangedDependents`;
-pinned by `TestADonorRowChangeRederivesOnlyTheItemsItChanges` and `TestADonorsChangedRowRederivesTheItemsThatCopyIt`,
+pinned by `TestADonorRowChangeRederivesOnlyTheItemsItChanges`, `TestADonorChangeReadsTheLinkedIssueRowOfTheItemsNewestSnapshot`, `TestAnIssuesLinkedRowFollowsItsDonorsChangedRow` and `TestADonorsChangedRowRederivesTheItemsThatCopyIt`,
 a donor of each of github, gitlab, jira and linear). The row's source must be one of sources 0–3 above. The row's evidence names the donor:
-`linked_issue=<donor_work_item_id>;dependency_type=<rel>;donor_provider=<p>;donor_source=<donor row source>` (the frozen
+`linked_issue=<donor_work_item_id>;dependency_type=<rel>;donor_provider=<p>;donor_source=<donor row source>[;link_tier=<tier>]` (the frozen
 Python oracles wrote `linked_issue=<item id>`, the item's own id; the oracle comparison declares that divergence,
 `pythonLinkedIssueEvidence`). Pinned by `TestALinkedItemCopiesItsDonorsRowOnly`, `TestALinkedItemIsRevisitedOnceItsDonorHasARow`,
 `TestAPullRequestCopiesItsDonorsStoredRow`, `TestALinkedItemCopiesTheTeamOfItsDonorsOwnRow` (real
 ClickHouse, a donor of each of github, gitlab, jira and linear) and
 `TestTheBackstopGivesALinkedItemItsDonorsRowOfTheLinkedItemsDay`;
-`author_membership` (6) is a PERSON signal, "at best a low-precedence fallback" and never wins at all — it is provenance only; `manual_fallback` (7) can only beat `unassigned`; a whole org at `unassigned` usually
+`author_membership` (6) is a PERSON signal, "at best a low-precedence fallback" and never wins at all — it is provenance only; `manual_fallback` (7) can only beat `unassigned`, and a `member` rule never wins at all (provenance only); a whole org at `unassigned` usually
 means the ClickHouse `teams` dimension is empty.
 
 > **Two more `author_membership`/membership rules (2026-09-12), on top of the repo-level ownership gate above.** Prod measurement 2026-09-12 (gh:ops-team, one member): 232 primary `author_membership` rows and 834 non-primary ones, all belonging to a team never attached to any repo or project.
@@ -392,13 +528,13 @@ means the ClickHouse `teams` dimension is empty.
 | # | `source` | Resolves from (ClickHouse) | Confidence | Beats | Never overrides | Evidence keys |
 |--:|---|---|---|---|---|---|
 | 0 | `native_team` | `WorkItem.native_team_key` → `teams` of the item's provider, else admin teams (section 0.4e) | high | all below | — (top) | `native_team_key` |
-| 1 | `issue_project` | native issue project key → `teams` of the item's provider that hold it, else admin teams (section 0.4e) | high | 2–8 | 0 | `project_id, owner_team` |
+| 1 | `issue_project` | native issue project key → `teams` of the item's provider that hold it, else admin teams (section 0.4e) | high | 2–8; on a pull or merge request an admin team's key beats only 6–8 (it ranks after `linked_issue`) | 0; on a pull or merge request an admin team's key also 2, 3, 5 | `project_id, owner_team` |
 | 2 | `project_ownership` | `team_project_ownership` | high | 3–8 | 0–1 | `project_id, provider` |
-| 3 | `repo_ownership` | `team_repo_ownership` | medium; high from a main-owner row (`is_primary = 1`, e.g. the inferred main owner) | 4–8 | 0–2 | `repo_full_name` |
+| 3 | `repo_ownership` (a pull / merge request: its own `repo_id`; an issue: the repositories of its linked pull requests in `work_graph_issue_pr`, its best tier only, never its own `repo_id`) | `team_repo_ownership` (an issue: through `work_graph_issue_pr`) | medium; high from a main-owner row (`is_primary = 1`, e.g. the inferred main owner); an issue: one step lower for an `explicit_text` link, `low` for a `heuristic` link | 4–8 | 0–2 | `repo_full_name`; an issue: `repo_ownership=<repo id>;work_graph_issue_pr=<pr number>;tier=<tier>` |
 | 4 | `assignee_membership` | two-layer: `identities`/`teams` (admin override, single-team) else `team_memberships` (provider fallback, single-team) | high (admin) / medium (provider) | none: provenance only, never `is_primary` | 0–3 | `canonical_id, identity` (evidence text: `assignee_membership=<id>`) |
-| 5 | `linked_issue` | `work_item_dependencies` donor → the team of the donor's own attribution row | medium | 6–8 | 0–3 | `linked_issue=<donor_work_item_id>;dependency_type=<rel>;donor_provider=<p>;donor_source=<donor row source>` |
+| 5 | `linked_issue` | `work_item_dependencies` donor → the team of the donor's own attribution row; the primary team of a pull or merge request only, provenance only (`is_primary = 0`) for an issue | medium | 6–8 (a pull or merge request) | 0–3 | `linked_issue=<donor_work_item_id>;dependency_type=<rel>;donor_provider=<p>;donor_source=<donor row source>` |
 | 6 | `author_membership` | PR/MR-only + two-layer (same as row 4), non-bot | high (admin) / medium (provider) | none: provenance only, never `is_primary` | 0–5 | `canonical_id, identity` (evidence text: `reporter=<id>`) |
-| 7 | `manual_fallback` | `manual_attribution_fallbacks` (repo/project/member/issue_key_prefix) | manual\|low | 8 only | 0–6 | `scope_type, scope_id, reason` |
+| 7 | `manual_fallback` | `manual_attribution_fallbacks` (repo/project/member/issue_key_prefix); a `member` rule is provenance only (`is_primary = 0`) | manual\|low | 8 only (not a `member` rule) | 0–6 | `scope_type, scope_id, reason` |
 | 8 | `unassigned` | — (nothing matched) | none | — (floor) | — | `reason` |
 
 > **Ranks 2 and 3 are provider-disjoint, not overlapping tiers.**
@@ -495,8 +631,11 @@ means the ClickHouse `teams` dimension is empty.
 > org with zero `team_repo_ownership` rows:** trigger `run_team_autoimport` for that org with GitHub
 > selected as a source (sync-config / the team auto-import job — see
 > `docs/operate/run/workers-and-jobs.md`) — `team_autoimport_github.populate()` is the only writer.
-> GitLab/Jira/Linear-only orgs have no `team_repo_ownership` writer by design (§0.2 above); their
-> repos resolve to a team only via `teams.repo_patterns` (manually configured, or fixtures).
+> GitLab/Jira/Linear-only orgs have no `team_repo_ownership` writer by design (§0.2 above).
+> **Go daily families (D7013b):** `team_wellbeing`, `ai_impact`, `team_cognitive_load`, `team_complexity`,
+> `compounding_risk_team` and the four TestOps families take a repository's team from `team_repo_ownership` only. A
+> repository with no owner row gets no team; none of them reads `teams.repo_patterns`. So a GitLab/Jira/Linear-only
+> org (teams with patterns only, no owner rows) gets no team in these families.
 
 > **TestOps daily rows use repository ownership, not patterns.** The native
 > `testops_pipeline`, `testops_test`, `testops_coverage`, and `testops_risk` families retain a
@@ -509,6 +648,25 @@ means the ClickHouse `teams` dimension is empty.
 > it applies that ranking, so the TestOps consumer has no provider-specific branch. Real-ClickHouse
 > integration tests seed an in-day multi-claim and require the primary owner on all six TestOps
 > output tables.
+> The stored team is written for these rows, but the analytics series, breakdown, sankey and team scope read
+> `team_repo_ownership` at the request instead (see "A TestOps rate and the counts beside it" in the owner-shares
+> section). The benchmarking job takes its team series the same way, from the owners at the run instant.
+> Its team correlation pairs (flake rate with cycle time, line coverage with defect rate) put that TestOps series
+> beside the work-item series of the stored work-item team, the primary team of the work-item rule above. This is a
+> named limit: a correlation pair exists only where the TestOps owner team and the work-item team are the same team
+> id; a co-owner team or a team that only has work items gets no pair row. Pinned by
+> `TestCorrelationPairNeedsTheSameTeamOnBothSides`.
+
+> **The AI analytics team scope uses repository ownership, not patterns.** The
+> query-api AI analytics reads (`internal/queryapi/aianalytics`: aiReviewLoad, aiRiskBreakdown,
+> aiAttributedPrs, aiAttributionOverview) resolve a team scope to the repositories the team owns,
+> through the one ownership rule of `internal/queryapi/teamscope` (`HeldRepoIDs`, as of the
+> request). The team of an attributed pull request or evidence row is its repository's owner from
+> `teamscope.OwnerShares`: the scoped team when it is an owner, else the owner with the largest
+> linked share, the lowest team id on a tie; an unowned repository has no team. `teams.repo_patterns`
+> is not read. A team that owns no repository answers empty on these reads, and they say nothing more: the analytics
+> answer, `testopsTestWindow` and `testopsJobFailures` carry the reason `team_owns_no_repository` (see "A team that owns no
+> repository" in the owner-shares section).
 
 > **`team_cognitive_load_daily` — an
 > append-only, ownership-scoped table.** The `resolveCognitiveLoad` GraphQL resolver's single-team
@@ -522,7 +680,7 @@ means the ClickHouse `teams` dimension is empty.
 > only, and its own `team_id` column falls back to membership resolution, which is not allowed as a team key. `team_cognitive_load_daily` (migration
 > `081_team_cognitive_load_daily.sql`) will be written by aggregating
 > `user_metrics_daily`/`team_metrics_daily` rows **by `repo_id`**, then mapping `repo_id → team`
-> through the same `team_repo_ownership` (merged over `teams.repo_patterns`) resolution wired into `providers/teams.py::load_team_repo_ownership_map` — never through either
+> through `team_repo_ownership` only (no `teams.repo_patterns` fallback, D7013b) — never through either
 > source table's own `team_id` column.
 >
 > | Column | Type | Notes |
@@ -573,10 +731,13 @@ means the ClickHouse `teams` dimension is empty.
 > note): (1) native `team_repo_ownership` wins where it resolves the repo, via the SAME
 > `coalesce(repo_id, name-joined id)` + `matched` sentinel join `load_team_repo_ownership_map`
 > uses; (2) ranked by `((is_primary = 1) DESC, specificity DESC, updated_at DESC)` so a non-primary
-> co-owner is never mistaken for the canonical owner; (3) falls back to the requesting team's
-> `teams.repo_patterns` glob strings ONLY when native ownership resolves nothing for the candidate
-> repo — the path GitLab/Jira/Linear auto-imports rely on entirely, since none of them write
-> `team_repo_ownership`. An unowned/nonexistent repo, or one owned by a different team, returns an
+> co-owner is never mistaken for the canonical owner; (3) no fallback: the Go resolver
+> (`internal/queryapi/cognitiveload`) reads no `teams.repo_patterns`, so a repo that no
+> `team_repo_ownership` row resolves is owned by no team (the owner-only rule the metric families
+> and the AI analytics team scope use); (4) the rows are those of the one ownership statement of the team scopes
+> (`teamscope.OwnershipFromWhere`): an inactive team owns nothing (§0.4g rule 1), a row with an empty
+> `team_id` is skipped, and the rows are tested at one instant per request with the first recorded owners applied
+> before the first record (§0.4j), not at the server's `now64(3)`. An unowned/nonexistent repo, or one owned by a different team, returns an
 > explicit empty result, never the wrong team's data. Once ownership is confirmed, both data
 > queries filter by the resolved `repo_id` ALONE: `user_metrics_daily` via its existing repo
 > predicate, and a new `_fetch_repo_scoped_team_metrics` for `team_metrics_daily` that sums the
@@ -655,12 +816,18 @@ ticket and fails when it turns green, until it is moved to `pass`; every provide
 `not_applicable` entry with its rule, and every check of an entity is a cell or an `omitted` entry with its
 rule. The rule the cells apply is written once in the test (`ownersAt`): the rows valid on the item's day
 (§0.4j), of active teams, with the first recorded owners applied backward before the first record; the shared ownership readers are judged against that rule at now and on every item day, and apply the
-first owners backward. No cell is known red: the catalog writers start a link at its evidence
+first owners backward. No cell is known red: `pull_request_admin_key_never_outranks_its_repository_owner` (github) is
+pass (an admin key is a fallback on a pull request, section 0.1), and the acceptance gate plants the
+admin key above a pull request's repository owner to keep it red on that defect. The catalog writers start a link at its evidence
 (section 0.4b), and each provider world runs its team catalog again after its sync, the
 next catalog run that moves each link to its evidence; GitLab ownership names the catalog project.
 The inferred repository owner starts at its earliest linked evidence: its cell is pass. The GitHub cell of a pull request's `linked_issue` row
 is pass: owners tied at the top rank with no main row (two `provider_access` grants) are all the
-donor's team on that day (`tiedOwnersAt`, §0.4d).
+donor's team on that day (`tiedOwnersAt`, §0.4d). The GitHub world holds no project ownership (no GitHub producer writes
+it); its donor is an admin team, written through the admin team writer (`KeyTeamIDsForWrite`, then
+`teamsidentity.Store.CreateOrUpdateTeam`), whose `project_keys` holds one repository's name: that repository's issues take
+the admin team by `issue_project`, and their linked pull requests copy it as a `linked_issue` row. A donor's team by
+`issue_project` with no ownership row of its project is a holder of the key that day (`projectKeyHolders`).
 A pull request's `linked_issue` row must name the team an issue it is actually linked to holds on its own on
 the pull request's day (a relation of record, or a link of record; an `extkey:` relation counts only through
 the one existing item of that key; the backstop follows the issue's later row changes). The acceptance gate (`TestCrossProviderAttributionMatrix/rediscovers_known_defects`) plants the
@@ -691,7 +858,7 @@ project's work items by `(provider, project_id)`; no reader has to join on `proj
 |---|---|---|---|---|
 | jira | native project id (`10001`) | the same id | the same id | one id |
 | linear | raw project UUID | the same UUID | the same UUID | one id |
-| github | Projects V2 board id (`ghprojv2:{login}#{n}`) | none: a team owns repositories (`team_repo_ownership`) | the same board id | one id |
+| github | Projects V2 board id (`ghprojv2:{login}#{n}`) | none: a team owns repositories (`team_repo_ownership`); an admin team's `project_keys` may name the board id or the repository name (`issue_project`) | the same board id | one id |
 | gitlab | `{org_id}:gitlab:{native id}` | the same id; the path is `project_key` | the same id; `work_items.project_key` is the project's minted `identity_path` (stable across a rename, so the metric work scope does not split) | one id for catalog, ownership and work items. A GitLab item written before the catalog id was adopted holds the path in `project_id`; the attribution reads map it, through its `repo_id` and `repos.provider_repo_id`, to the catalog id (`teamattribution.AnchorGitLabSubjectProjects`), and the old path is its project key. Name joins (repo ownership by full name, manual repo and project rules) accept both the current path and the identity path of the item's GitLab `repos` row, except an identity path another GitLab row now holds as its current path (a reused path belongs to the project at it; the old project's items answer only to their current path). The team issue-project key lookup follows the same set. A path is never an ownership join key: a stale item at a reused path joins nothing of the path's new owner |
 
 GitLab ownership rows written earlier hold the path as `project_id`. Until that sync, the attribution reads map such a row on the fly: a path-keyed GitLab ownership row is moved to the catalog id of the ONE project the `repos` rows name at that path (current or minted path; `teamattribution.LoadGitLabProjectNativesByPath`, `RemapLegacyGitLabProjectFacts`), so it lands on the same key as an item anchored to that id. A path two projects have used is not a grant for either: the row joins no item (the team still holds the ownership). The same rule applies to a repository-ownership row keyed by full name (it joins by the catalog id of the one project its path names); a path no `repos` row names stays as it is.
@@ -842,6 +1009,7 @@ project's items by id. Now:
   | `linear_team_memberships` | Linear catalog | every team's member list to its end (the run fails before any write when one does not end) | sole integration | is an answer (per team) | the writer of the kind |
   | `github_team_memberships` | GitHub catalog | one member read per team, to the provider's end-of-list signal | sole integration | is an answer (per team) | the writer of the kind |
   | `gitlab_team_memberships` | GitLab catalog | one member read per group, to the provider's end-of-list signal | sole integration | is an answer (per group) | the writer of the kind |
+  | `inferred_repo_ownership` | repo ownership derivation | no walk: the stored input rows of the org, read whole | sole writer of inferred rows | closes nothing: no input row of any kind is inputs not ready | recorded input evidence |
 
   **Proof of an absence, for every kind** (`providersync.AbsenceProof`, an argument of every kind snapshot,
   so no kind can be stated without it; a kind that states none closes no absent fact). A walk that reached
@@ -905,6 +1073,11 @@ project's items by id. Now:
     (`MembershipSnapshotWriter.Snapshot`) closes a candidate only on its own proof, fact by fact (the
     membership rules below: the direct lookup where the list is paged by offset, the list rule where it is
     paged by a cursor). The census allows this statement to the membership kinds only.
+  - **recorded input evidence** (`AbsenceByInputEvidence`; `inferred_repo_ownership`, the derived
+    `team_repo_ownership` rows). The kind is no provider snapshot: the derivation reads stored rows and is the
+    only writer of `source = 'inferred'` rows (a census fact, not a `ProveSoleScope` proof). A claim the run
+    does not derive closes only when every input row recorded as its evidence is in the run; see "A missing
+    input row holds the close" below.
   A walk that did NOT reach its proven end (an error, a cut, a bound) closes nothing, for every kind: that is
   the kind's `SnapshotProof`, as before.
 
@@ -1122,8 +1295,8 @@ The Atlassian Teams of a Jira site ARE the Jira teams. A team owns a Jira projec
   A member read finishes only on a stated page end: an answer with a missing or null `pageInfo` or
   `hasNextPage` is an error of the member read, which fails the collection, so nothing is written and
   nothing is closed on it (vendored patch 0008; `TestAMemberReadWithoutAProvenEndClosesNoMembership`).
-  Limit, not decided: a missing or null `edges` list on a STATED last page is still read as "no member";
-  no recorded real answer of an empty roster says whether the provider sends an empty list or null for it.
+  A missing or null `edges` list is an error of the member read too (vendored patch 0010): the recorded
+  answer for a team with no member (`team_users_not_found`) carries `"edges": []`, which is an empty roster.
 - **A row is closed only when every Jira project link the provider returned for its team was written.**
   One rule, per team, in one place (`teamLinkLedger` in `internal/atlassianteams/collect.go`): the
   `JiraProject` links the provider returned for the team are counted, and so are the ones behind an
@@ -1300,6 +1473,9 @@ controls: a link that is gone and an explicit empty list are closed).
 > owner, each with its own share (`team_repo_ownership.share`, the largest non-NULL share of the team's open rows,
 > divided by the sum over all owners; equal where any owner has no measure; no rounding, threshold or cap in the reader; the writer's co-owner floor above decides which rows exist).
 > `AuthoritativeOwnersByRepo` is the same read cut to the main owners. A caller picks its rule by the kind of measure:
+> - **A TestOps rate and the counts beside it** (the pipeline, test and coverage measures of the analytics series, breakdown and sankey, and the scoped TestOps tiles, including the release confidence, quality drag, pipeline stability and quadrant reads of `testopsRisk`) read the owners at the request, by the same ownership rule as every team scope (`teamscope.RepoCondition`), and take a co-owned repository IN FULL for each owner team, never at its share: a team's rate is the sum of the numerators over the sum of the denominators of its owned repositories, and the case and run counts shown beside a rate are sums over the same owned repositories, taken unscaled, so the count always describes the repositories the rate describes. The series of a team and its scoped tile are therefore one number. The organization series counts each repository once, never the sum of the team series. Every day of a window is attributed to the owners as of the request: a repository that changed owner reads under its owner today for the whole window.
+> - **A team that owns no repository** answers empty with a reason of its own, `filterEmptyReason` = `team_owns_no_repository`, on the analytics answer, `testopsTestWindow` and `testopsJobFailures`. The server sets it when the selected teams (a team scope, `scope.level` TEAM or `teamIds`) hold no repository of the organization as of the request, by the same ownership rule (`teamscope.RepoCondition`); several teams count together, so one owning team clears it. It is one value for the whole answer and a client never derives it. A team with one or more owned repositories and no rows in the window gets no reason: that stays the empty-window state. A request with no team scope gets none, and the organization series is read as before (under a team scope it reads that team filter, so it is empty too). A series is never zero-filled and a window rate stays null: the reason says why, it does not replace the missing value with 0. The statement behind it is sent only when the operation selects `filterEmptyReason`. The analytics reason is set only when every sub-request of the batch reads repository ownership (a TestOps measure off the investment path, or an investment-path read); a batch that holds a read of the stored team column, a sankey or a flow matrix gets no reason (a named limit, pinned by `TestResolveSelected_MixedBatchWithAStoredTeamColumnReadHasNoReason`). Asserted on real ClickHouse by `TestTeamOwnsNoRepositoryOnARealClickHouse`.
+> - **A TestOps P95 duration or the queue time** (PIPELINE_DURATION_P95, TEST_SUITE_DURATION_P95, PIPELINE_QUEUE_TIME of the analytics series, breakdown and sankey) is pooled over the raw runs (`ci_pipeline_runs`) or suites (`test_suite_results`) of the repository-days the daily writer computed, never a mean of the stored per-repository-day values: a P95 is one 95th percentile over every run of the team, repository or organization in the bucket, and the queue time is the mean of the queue samples (their total seconds divided by the number of runs with a queue sample). The owners are read at the request by the same rule as the rates, and a co-owned repository counts WHOLE for each owner team: all its runs are in each owner's pool, never a share. The organization series pools each run once, under the request's repository and team filters, never a mean of the team series. A pooled read is bounded (`analytics.TestopsPooledMaxRowsToRead`); past the bound the answer is unavailable (code `UNAVAILABLE`, reason `testops_pooled_read_bound`), never a partial value.
 > - **An additive measure** (a sum over repositories) takes each owner at its share. `team_cognitive_load_daily`
 >   does so: the pull-request interruption load, the review request load and the context-spread count are the sums
 >   of the repository values times the owner's share, and the after-hours and weekend ratios are recomputed from the
@@ -1358,7 +1534,7 @@ controls: a link that is gone and an explicit empty list are closed).
 >   property of the repository; the share scales exposure counts). A sole owner of every repository it owns (share 1)
 >   is unchanged, bit for bit. Resolved through `teamresolve.ResolveOwnerSharesThenPatterns`.
 > - **A table with one row per repository** (the four TestOps families, one row per organization, repository and
->   day) takes the main owner only; a full tie takes the first tied team by rank. A second team has no row to live in.
+>   day) stores the main owner only, as of the end of the day; a full tie stores the first tied team by rank. A second team has no row to live in, so the analytics series, breakdown and sankey do not group or filter by that stored team: they take the owners at the request (see "A TestOps rate and the counts beside it" above). The benchmarking job takes its team series from the owners at the run instant, like the analytics series. The AI report charts of the pipeline and test tables take the owners at the report run too, a co-owned repository whole for each owner: the duration and queue charts over the raw runs, the counts and rates over the stored rows (`repositoryOwnedTables` in `internal/jobs/report/pooled.go`). A named limit: the report charts of the coverage table still read the stored team.
 
 A project (a Jira space connected to several Atlassian teams, a Linear or GitLab project with several owning
 teams, any provider) can belong to more than one team. An item of such a project is the work of EACH active
@@ -1477,11 +1653,12 @@ project (section 0.1): a native team key gives one team.
     `TestTheCycleThroughputTeamPointsSplitAnItemByOwnerShareAndConserveTheOrgTotal`.
   - Churn x throughput at the team grain (`scope_type=service`, the one route that serves a team-keyed churn, read by
     the Landscape Teams tab; the org and team scopes force the repository grain): churn is additive, a
-    team's churn is the sum over its repositories of the repository's churn x the owner's share.
+    team's churn is the sum over its repositories of the repository's churn x the owner's share. Scope ids sent with `scope_type=service` on the quadrant are ignored: `service` selects the team grain, not a service.
     Throughput on that route stays the rollup's team. Asserted by
     `TestTheTeamChurnQuadrantSumsEachRepositoryTimesOwnerShareAndConservesTheOrgChurn`.
   - Known limit: owners whose team is inactive hold a share that no point shows, so the organization's units in a
     repository with an inactive owner are partly in no point.
+- **`user_metrics_daily.team_id` is a membership label, NOT team attribution; ownership-based team answers must not read it.** The row the finalize step writes for a person holds the person's first team membership on the day, else `unassigned`: the git row is always written with `unassigned`, and the IC finalize step puts the membership team over it. Limit: a person who is a member of several teams gets only the FIRST of them, in the rank order of the attribution (primary first, then the more specific, then the lower priority number, the newer row, the team id); the other teams are not in the column. The rank applies after the teams whose newest row is inactive are left out: the next active membership is taken, else `unassigned`. This is the rule of a live row the finalize step writes; a retraction row (the row of zeros of the stale-key rule) carries the `team_id` stored on the row it retracts. The column is a label, never team attribution. A team answer takes its team from repository or project ownership (for a per-person table, through `repo_id` and the owner shares), never from this column. The AI analytics reviewer concentration (`aiReviewLoad`) and the cognitive load reader follow this rule: a team scope is the repositories the team owns (`teamscope.HeldRepoIDs`), and the census `TestNoAIAnalyticsOrCognitiveLoadReaderScopesUserMetricsDailyByTeamID` (`internal/queryapi/aianalytics`) fails on a read of `user_metrics_daily` in those packages that filters `team_id`. The recommendations review-concentration rule follows it too: its reviewer Gini reads the reviews given in the repositories the team owns at the window end (`teamownership.OwnedRepoIDs`, the same repositories as its review latency), by anyone, and a co-owned repository counts whole in each owner team. A team that owns no repository has no Gini (no read is made), so the rule does not fire for it. The census `TestNoRecommendationsReaderScopesUserMetricsDailyByTeamID` (`internal/jobs/metrics/remaining`) fails on a read of `user_metrics_daily` in that package that filters `team_id`. The AI report charts of the 32 per-person metrics take the team from the owners of each row's repository at the report run, a co-owned repository whole for each owner (`repositoryOwnedTables` in `internal/jobs/report/pooled.go`); the two work-item metrics, whose rows hold no repository, are not applicable to a team.
 - **The person quadrant reads only that person's own rows.** At the person grain the quadrant resolves the
   person id to the person's identity strings and binds each read (`user_metrics_daily.identity_id`,
   `work_item_user_metrics_daily.user_identity`) to them. There is no membership-team lookup (`identities.team_ids`) and
@@ -1984,14 +2161,15 @@ item (`dropInactiveTeamCandidates`, section 0.2) and, with the same test of the 
 metric family:
 
 - `teamownership.AuthoritativeOwnersByRepo` skips an ownership row of an inactive team. A lower-ranked row of an active
-  team for the same repository then wins; a repository with no active owner goes to the caller's pattern fallback.
+  team for the same repository then wins; a repository with no active owner gets no team (no daily family falls back
+  to `teams.repo_patterns`, D7013b).
   Callers: testops, `ai_impact`, `team_cognitive_load`, `team_complexity`, `compounding_risk_team`, `team_wellbeing`.
-- `LoadWellbeingTeams` (`team_wellbeing` for the names and the pattern fallback, `ic_finalize`, and the pattern fallback of the three finalize families) and
-  `LoadAIImpactTeams` (`ai_impact`) drop the inactive teams after their read.
+- `LoadWellbeingTeams` (`team_wellbeing`, for the team names) and `LoadAIImpactTeams` (`ai_impact`, for the incident
+  attribution) read id and name only, and drop the inactive teams after their read.
 
-`team_wellbeing` (`team_metrics_daily`) takes the team of a repository from its authoritative owner, then from
-`repo_patterns` through `teamresolve.ResolveFromOwnershipMap`, as its siblings do; a repository with no owner is
-`unassigned`. It never resolves a team through `teams.members` (a declared difference from the Python reference). The
+`team_wellbeing` (`team_metrics_daily`) takes the team of a repository from its owner rows only
+(`teamownership.OwnerSharesByRepo`); a repository with no owner is `unassigned`. It does not fall back to
+`teams.repo_patterns` (D7013b), the same rule as the TestOps families. It never resolves a team through `teams.members` (a declared difference from the Python reference). The
 census `TestNoDailyFamilyResolvesATeamThroughTeamMembersExceptICFinalize` names `ic_finalize` as the one daily family
 that still does. A day computed before this change keeps its `unassigned` rows until it is computed again;
 a new compute of the day leaves each of them as a row of zeros under the stale-key rule.
@@ -2157,6 +2335,24 @@ of zeros keeps `retracted = 0` and stays a real row.
   NOT filter before it picks the newest row: the row of zeros is what says the key holds nothing now, and a filter
   that ran first would serve the older row. It then gives 0 or no value, as for a key with no row.
 
+**The pooled daily tables of one row per (repository, day).** `testops_pipeline_metrics_daily`,
+`incident_metrics_daily`, `deploy_metrics_daily` and `repo_metrics_daily` store, with each row, the pooled samples of
+the day (ClickHouse migration 161). A recompute of a day that finds no sample any more (deleted runs, an expired
+incident mapping, a cancelled deployment, a moved merge) produced no record, so the old row and its samples stayed the
+newest row of the key. Each table has `retracted UInt8 DEFAULT 0` (ClickHouse migration 164); the family writes a row
+with `retracted = 1` over such a key of its own partition's repositories, at the instant of its read, so a newer
+measured row stays live.
+
+- `testops_pipeline_metrics_daily` is in the registry (`teamkeytables.TestopsPipelineMetricsDaily`, team and service
+  carried). The other three are read with the rule (`liverow`), and their writers follow.
+- Only the partition that computes a repository retires its day: the end of a run of the whole organization does not
+  retire these keys of a repository that is in no partition (`runScopeOnlyTables` in the census).
+- Every pooled report and tile source takes one live gate over both of its arms (`testopspooled.LiveRepoDays`): a
+  retired day is neither read from its stored samples nor from its raw rows, whatever its `pooled_samples_stored`. A
+  same-second tie of a live row and a retraction row keeps the day: it is left out only when every row at its newest
+  stamp is a retraction (`liverow.NewestAnyLivePredicate`), so every read of the same rows gives the same answer.
+- Roll order: the migration first, then query-api and the report job, then the workers.
+
 The census `TestEveryReadOfARegisteredTableAppliesTheRule` (package `liverow`) reads the source and fails for a read
 of one of these tables that holds no predicate and is not listed there with its reason.
 
@@ -2176,13 +2372,27 @@ them is in their readers:
 
 | Table | Team id | Why no row of zeros | Reader rule |
 | --- | --- | --- | --- |
-| the six testops daily tables (`testops_pipeline_metrics_daily`, `testops_test_metrics_daily`, `testops_coverage_metrics_daily`, `testops_release_confidence`, `testops_quality_drag`, `testops_pipeline_stability`) | a VALUE of the (org, repository, day) key: the repository's authoritative active owner | a recompute writes the key again and replaces the team; there is no stale team key | a reader takes the newest row of the KEY first and only then its team. The benchmarking job groups by the table's key and takes the team by `argMax` (`benchmarking.FetchMetricSeriesByScope`; `TestEveryMetricGroupsByTheKeyOfItsTable`): grouping by `team_id` kept an older row under a superseded id as a series of its own |
-| the six benchmarking outputs (`testops_metric_baselines`, `testops_metric_anomalies`, `testops_maturity_bands`, `testops_metric_correlations`, `testops_period_comparisons`, `testops_benchmark_insights`) | `scope_key` of a row of `scope_type = 'team'` | append-only results, read by no reader; a row of zeros would be a result that was not computed | the job writes no team series of an inactive team (`teamactive`): an inactive team is not a target. Rows written before the fix stay; no reader shows them |
+| the five testops daily tables (`testops_test_metrics_daily`, `testops_coverage_metrics_daily`, `testops_release_confidence`, `testops_quality_drag`, `testops_pipeline_stability`) | a VALUE of the (org, repository, day) key: the repository's authoritative active owner | a recompute writes the key again and replaces the team; there is no stale team key | the analytics readers take the newest row of the KEY (org, repository, day) and read the owners of the repository at the request; no analytics reader reads the stored team. The benchmarking job takes the newest row of the KEY first (`benchmarking.FetchMetricSeriesByScope`; `TestEveryMetricGroupsByTheKeyOfItsTable`) and then reads the owners of the repository at the run instant, with the same join as the analytics team series: a co-owned repository counts in full for each owner team and a rate is not scaled. A stored output row keeps the owners of the moment it was computed, so a later ownership change moves it only when the job runs again |
+| the six benchmarking outputs (`testops_metric_baselines`, `testops_metric_anomalies`, `testops_maturity_bands`, `testops_metric_correlations`, `testops_period_comparisons`, `testops_benchmark_insights`) | `scope_key` of a row of `scope_type = 'team'` | append-only results, read by no reader; a row of zeros would be a result that was not computed. The one retraction the family writes is on a daily run of the whole organization with no repository: every key of the day gets a row with `retracted = 1` (migration `160_testops_benchmarking_retracted.sql`); a reader takes the newest row of a key and leaves the key out when it holds 1 | the job writes no team series of an inactive team (`teamactive`): an inactive team is not a target. Rows written before the fix stay; no reader shows them. A team row of `testops_metric_correlations` pairs the TestOps owner team at the run with the stored work-item team (a named limit): a correlation pair exists only where the TestOps owner team and the work-item team are the same team id; a co-owner team or a team that only has work items gets no pair row (`TestCorrelationPairNeedsTheSameTeamOnBothSides`). A reader of these rows names this limit in its own plan before it ships |
 | `capacity_forecasts` | a value of the forecast | one forecast per row, replaced by the next forecast of the same id | the forecast list with no team named lists the active teams and the forecasts with no team (`activeteams.ListablePredicate`); a named team is read as named |
 | `recommendations_daily` | in the key | a rule result (fired or not), not a count | the readers read only the team ids a request names (no rule) |
 
-Asserted on real ClickHouse by `TestTestopsTeamSeriesHoldNoSupersededTeam` and `TestForecastListHoldsNoSupersededTeam`.
+Asserted on real ClickHouse by `TestTestopsTeamSeriesHoldNoSupersededTeam` (the benchmarking reader: the inactive team is no target), `TestTestopsTeamSeriesTakeTheOwnersAtTheRun` (the benchmarking reader takes the owners at the run instant), by `TestTestopsTeamSeriesCoOwnedRepoShowsInFullInBothOwnerSeries`, `TestTestopsTeamSeriesAttributesAWholeWindowToTheOwnersToday` and `TestTestopsTeamSeriesFollowTheOwnershipRules` (the analytics team series, which read the owners at the request), by `TestTestopsPooledP95IsOnePercentileOverThePooledRuns`, `TestTestopsPooledQueueTimeIsTheMeanOfTheQueueSamples` and `TestTestopsPooledTeamReadsTheOwnersAtTheRequest` (the pooled P95 and queue series, a co-owned repository whole for each owner), and by `TestForecastListHoldsNoSupersededTeam`. A new query-api reader that groups or filters one of the three TestOps daily tables by the stored `team_id` fails `TestNoQueryAPIReaderGroupsOrFiltersTestopsDailyByTheStoredTeam`, a source census over the string literals of `internal/queryapi`.
 The acr readers of `capacity_forecasts` and `recommendations_daily` are the acr surface's own.
+The recommendations job evaluates three sets of teams: the teams with a live `work_item_metrics_daily` row of the last
+30 days, the teams that own a repository at the end of the evaluation window (`teamownership.OwnerCandidatesByRepo`,
+the same instant as the owned repositories the loader reads), and the teams that own a project at that instant
+(the project ownership read of the attribution cascade, `LoadProjects`). Co-owners are owners in both owner sets. A team
+in several sets is evaluated once. One activity snapshot (`teamactive.LoadInactive`), read after the work item and
+project sets, decides for the whole union: the repository owner read takes the snapshot as a bound set (the first
+record of its validity window leaves out the teams the snapshot names inactive, and it reads no `teams` row), and
+every team the snapshot names inactive is dropped. No set reads activity on its own, so a team retired at the start of
+the run and active at the snapshot is evaluated, also when its first ownership record is after the window end. So a team that owns repositories or projects but has no work items is evaluated, and
+a rule it fired before gets the `fired=false` row that clears it. When the project ownership read is past its row bound,
+the run keeps the other two sets, skips the project owners, and logs one WARN and adds 1 to
+`dev_health_recommendations_discovery_total` (outcome `project_owners_skipped_bound`).
+
+The benchmarking line coverage of a point is the covered lines over the total lines of the point's repositories, times 100 (a repository-day weighs by its lines), not the mean of the stored percentages. A repository-day with a NULL line count, or with no lines, is in neither sum, and a point with no such repository-day has no value. The branch coverage is pooled the same way over `branches_covered` and `branches_total`; a repository-day written before the counts existed is in neither sum and reads as not measured until its day is recomputed.
 
 Limits:
 
@@ -2326,11 +2536,14 @@ Only another ACTIVE team's tenure delays a start: an inactive team owns nothing 
 > `internal/ownershipwindow`: the instant a reader tests an ownership row at is clamped up to the
 > repository's first record, so the rows valid at the first record are the owners. It is rendered by the shared
 > readers (`OwnedRepoIDs`, `OwnersByRepo`, `OwnerSharesByRepo` and `AuthoritativeOwnersByRepo` of
-> `internal/teamownership`), by `internal/queryapi/teamscope` (`RepoCondition`, `OwnerShares`, `RepoShare`) and by the
+> `internal/teamownership`), by `internal/queryapi/teamscope` (`RepoCondition`, `OwnerShares`, `RepoShare`, and
+> `OwnershipFromWhere`, which the cognitive-load team + repository gate reads) and by the
 > work-item cascade `LoadRepos` (it keeps the rows of an inactive team, the cascade drops them), which is the
 > only ownership read of `work_item_attribution` (the backstop and the daily family, at the item's day), and by the
 > investment materialize donor set (`TeamRepoDonorSet.DonorsAt`; the one-shot `FetchTeamRepoDonors` keeps the
-> plain window and is tests-only). The
+> plain window and is tests-only). The recommendations repository owner read (`OwnerCandidatesByRepo`) renders the
+> same rule over the caller's activity snapshot (`WindowBoundInactive`: the inactive team ids are a bound
+> `Array(String)` parameter, not a read of `teams`). The
 > first record of a repository is the earliest `valid_from` of its rows of ACTIVE teams (an inactive team owns
 > nothing, section 0.4g rule 1, so it does not set it, in `teamscope` too); an instant at or after the first record
 > reads as before, and an instant in a gap between two records has no owner. Not yet applying it: the investment team
@@ -2354,6 +2567,18 @@ Only another ACTIVE team's tenure delays a start: an inactive team owns nothing 
   after the start of today) reaches it with the next day's partition, not with the backstop run of today. The
   two writers agree on the current day too; before this rule the backstop wrote the new owner at once and a
   later daily run of the same day wrote the old one again.
+- **An item another writer already wrote today:** the backstop writes no second row for it on the same UTC day
+  (`alreadyCoveredToday`). The run then publishes its markers just before the earliest of those rows
+  (`workItemAttributionMarkerAt`), not at its own time: when the change came after such a row, the next run sees
+  the change again and rederives the scope, so a deferred row older than the change is replaced the next day (one
+  more run of the scope; its markers then pass the change). A deferred row newer than the change already holds it,
+  and the markers pass the change at once. The daily family would not replace such a row: it rewrites only the
+  open items, and the items completed on its day, of a repository in `repos`; a done item, an item with no
+  repository and an item of a repository outside `repos` keep their row. Held by
+  `TestWorkItemAttributionScopedRunRetriesTheItemsItDeferredOnTheNextDay`,
+  `TestWorkItemAttributionOrgWideRunRetriesTheItemsItDeferredOnTheNextDay`,
+  `TestWorkItemAttributionScopedRunHoldsItsMarkerAtTheEarliestDeferredRow` and
+  `TestWorkItemAttributionScopedRunDefersAnItemWrittenAfterTheChangeOnce`.
 - **What a back-dated row does:** an ownership row written now with a `valid_from` in the past changes the
   items whose day is on or after that `valid_from`. This is the case the backstop exists for; the daily family
   does not compute old days again.
@@ -2516,7 +2741,7 @@ One path: `run_team_autoimport` → `team_autoimport_<provider>.populate()` → 
 > | Go reference-discovery River job → HTTP bridge → `run_team_autoimport_strict` | `internal/syncdispatchruntime/worker.go:83` (`referenceDiscoveryWorker`, registered unconditionally, unlike the gated team-autoimport kind above) → `internal/syncdispatchruntime/bridge.go:137` (`POST /api/internal/worker-sync/reference-discovery-populate`) → `src/dev_health_ops/api/internal/worker_sync.py:287` (removed with the Python api) (`reference_discovery_populate_reference`) → `workers/reference_discovery.py:226,217` (`run_reference_discovery_populate_for_sync_run` calling `run_team_autoimport_strict`) → `team_autoimport_<provider>.populate()` | **Yes** — `run_team_autoimport_strict` now threads `import_categories` from the canonical `SyncConfiguration.sync_options` the same way the post-sync path does (`workers/team_autoimport_categories.py`'s module docstring). Dispatch-blocking sprint/cycle discovery (Jira, Linear) stays unconditional regardless of category selection — dispatch itself only checks the `SyncRunReferenceDiscovery.status` column, never CH team/sprint rows directly, so gating the team/project/member WRITE is safe. Also used by backfill. | jira always; github/gitlab/linear only when their native collector degrades, same fallback as above |
 > | Linear Go-native route — `internal/providersync` | `LinearTeamCatalogCollector` behind the SAME claim-free `TeamCatalogCollector` seam as github/gitlab below (`TeamCatalogDiscoveryExecutor` for reference-discovery, `teamCatalogAutoimportBridge` for post-sync) → `LinearReferenceCatalogRouteHandler.CollectReferenceCatalog` (GraphQL walk: teams, members, projects, cycles/sprints) → `LinearReferenceCatalogClickHouseEffects`, `source='native'` | **Yes**, plus the drift-review engine (`team_drift_review.go`/`identity_drift_review.go`, shared by all three native routes): every observed team ALWAYS records a `team_provider_observations` row; `applyTeamSyncPolicyGuard` excludes a non-auto-apply-`sync_policy` team from the write and (policy 1 only — policy 2 stages nothing) diffs it against the persisted row, staging/superseding/resolving `team_drift_changes` rows; `applyTeamMembershipConflictGuard` excludes a membership conflicting with an active manual membership/fallback to a different team AND stages the conflict as an identity `team_drift_changes` row, resolving/superseding stale pending rows for members no longer observed. Sprints/cycles stay unconditional, same rule as the bridge row above. | linear, when its native collector is reached |
 > | GitHub Go-native route — `internal/providersync` | native (`TeamCatalogCollector`, both guards — sync_policy + membership-conflict, same shapes as Linear's, both now backed by the staged-review engine — plus `team_repo_ownership` via `provider_access`) | **Yes**, same staged-review behavior as Linear | github, when its native collector is reached |
-> | GitLab Go-native route — `internal/providersync` | `GitLabTeamCatalogCollector` (registered `Native["gitlab"]` + `case "gitlab":` in `ResolveClient`, same shape as Linear/GitHub) walks root/subgroups/per-group-projects/native-projects in `discover_gitlab`'s ONE unified walk → writes `teams`/`team_project_ownership`/`team_memberships` (`source='provider_access'`) + native `projects`, same tables Linear's native route uses. `applyGitLabTeamSyncPolicyGuard`/`gitlabMembershipConflictsWithManualState` mirror Linear's corrected any-other-team-differs guards, both backed by the staged-review engine. **Non-strict walk failure ≠ Linear's partial-prefix preservation**: Python's `_populate_async` has no inner per-stage catch (`team_discovery.py:225-278`), so a non-strict failure anywhere in the walk returns a clean `TeamCatalogResult{Skipped: true, SkipReason: "<stage>_fetch_failed"}` -- no writes, no partial rows -- reported as `TeamCatalogOutcomeSkipped`, never a silent zero-row "native" success. Strict re-raises unchanged. | **Yes** | gitlab, when its native collector is reached |
+> | GitLab Go-native route — `internal/providersync` | `GitLabTeamCatalogCollector` (registered `Native["gitlab"]` + `case "gitlab":` in `ResolveClient`, same shape as Linear/GitHub) walks root/subgroups/per-group-projects/native-projects in `discover_gitlab`'s ONE unified walk → writes `teams`/`team_project_ownership`/`team_memberships` (`source='provider_access'`) + native `projects`, same tables Linear's native route uses. `applyGitLabTeamSyncPolicyGuard`/`gitlabMembershipConflictsWithManualState` mirror Linear's corrected any-other-team-differs guards, both backed by the staged-review engine. **Non-strict walk failure ≠ Linear's partial-prefix preservation**: Python's `_populate_async` has no inner per-stage catch (`team_discovery.py:225-278`), so a non-strict failure anywhere in the walk returns a clean `TeamCatalogResult{Skipped: true, SkipReason: "<stage>_fetch_failed"}` -- no writes, no partial rows -- reported as `TeamCatalogOutcomeSkipped`, never a silent zero-row "native" success. Strict re-raises unchanged. A group's `/members` read is the one per-group arm: under non-strict, a classified rate limit on it ends the walk with that error before any write, so the worker snoozes the auto-import (outcome `rate_limit_deferred`, as for the GitHub roster); any other class skips only that group's memberships (`SkippedTeamMemberships`, `gitlab_team_catalog_member_fetch_failed`). The direct departure lookup of a member the list lacks (GitLab and GitHub) follows the same rule: under non-strict, a classified rate limit on it ends the run with that error before the membership write, so the worker snoozes; plain 403 and 5xx stay unproven and the member stays open. | **Yes** | gitlab, when its native collector is reached |
 >
 > **Drift-review parity:** the three rows above use the drift-aware projector, ported (`team_drift_review.go`, `identity_drift_review.go`), shared by all three native collectors via the same guard wrapper seam, canonical-JSON-encoding and change-id-hashing byte-parity with `clickhouse_team_drift_projector.py`/`clickhouse_identity_drift.py` proven by 4 live-python-oracle pairs (`team-catalog/drift/*`, `identity-drift/review/*`). Not yet ported: `resolve_missing_provider_changes` (no native call site ever passes it `True`, confirmed by reading every `team_autoimport_<provider>.py` call site — genuinely out of scope, not a gap).
 >
@@ -2639,7 +2864,10 @@ One path: `run_team_autoimport` → `team_autoimport_<provider>.populate()` → 
   `(source, target, relationship_type)` key, and
   `build_linked_issue_team_resolver`'s `latest_edge` collapse settles any
   conflict by `last_synced`, so a relationship retyped `relates_to` →
-  `blocked_by` still supersedes the stored inheritable row. Before this,
+  `blocked_by` still supersedes the stored inheritable row. On an equal
+  `last_synced` the inheritable row wins: one sync can write a native
+  `relates_to` and a text `Blocks` link for the same pair, and the native donor
+  stays. Before this,
   only the fresh edges were considered: because attribution rows are
   re-stamped on every run, a PR whose edge had aged out of the sync window
   was rebuilt as `unassigned`, superseding its own earlier correct
@@ -2880,6 +3108,36 @@ describes) is UNCHANGED and still Python — only the two wrapper functions that
 into `work_item_metrics_daily`/`work_item_team_attributions`/`work_item_state_durations_daily`
 records are gone.
 
+### 0.8 Readers fail closed on an identity they cannot resolve
+
+Two readers outside this repository pick a team from rows that can disagree. Both fail closed:
+when the rows name different answers, the reader gives none, and never picks a winner.
+
+- **A work item id under two repositories (the team vote).** `work_item_team_attributions` is
+  keyed by (`repo_id`, `work_item_id`), but an evidence ref in
+  `work_unit_investments.structural_evidence_json` carries the id only, and a jira or linear id
+  has no repository part. When the latest primary rows of one id sit under more than one
+  repository AND name more than one team, the id gives no vote. The same team under two
+  repositories still votes once. Several primary teams on one repository's item keep the vote's
+  tie-break (larger team id). Readers: dev-health-go `readers.ReadTeamThemeMix`, and acr's
+  owning-team evidence vote (`devhealthfacts`, the project roll-up's work units without a repo
+  link).
+- **An ownership row whose two columns name two projects.** `team_project_ownership` names a
+  project by `project_id` and by `project_key`. When the two resolve to different projects,
+  the row gives the team neither project. A clean row for the same team and project still
+  counts. Readers: dev-health-go `readers.ProjectOwnershipJoinSQL` and
+  `ProjectOwnershipCatalogJoinSQL` (from v0.50.0), so the project rollups, the work-item
+  authorization relation and acr's team project reach. acr's graph producer applies the same
+  rule to its team-project edges.
+
+**Open in this repository.** Several served readers here still join
+`work_item_team_attributions` on `work_item_id` alone, with no such guard:
+`internal/queryapi/analytics/flowmatrix.go`, `internal/queryapi/drilldown/issues.go`,
+`internal/queryapi/people/drilldownissues.go`, `internal/queryapi/quadrant/quadrant.go`,
+`internal/queryapi/aggflame/clickhouse.go`, `internal/queryapi/home/queries_signal_attribution.go`
+and `internal/queryapi/workgraph/teamattribution.go` (the work-unit team vote). Each is to be
+checked, then fixed with a red cell first.
+
 ---
 
 ## 1. Attribution cascade (decision flow)
@@ -2969,6 +3227,36 @@ log line, one WARN `team_repo_ownership_derivation.retraction_held` line per kin
 `open_rows_kept`), and `team_repo_ownership_retraction_held_total{kind,provider,reason}`. Pinned by
 `team_repo_ownership_retraction_guard_test.go` and `team_repo_ownership_retraction_guard_integration_test.go` (real
 ClickHouse, every ordered pair of jira, gitlab, github and linear).
+
+**A missing input row holds the close.** The kind guard proves that the run read the inputs of a provider; it cannot
+tell a changed row from a missing one, and a missing row (a sync gap, a partial write) derives nothing, as a row that
+no longer names the team does. So every run records, for every claim it derives, the keys of the input rows of every
+chain that gave the claim a link (`team_repo_ownership_evidence`, `team_repo_ownership_evidence.go`): the work item
+(`(repo_id, work_item_id)`), the `work_graph_issue_pr` row (`(repo_id, work_item_id, pr_number)`, no provenance), the
+dependency edge (`(source, target, relationship_type)`, the stored target, an `extkey:` text included) and the donor
+row of the CHOSEN donor only, and the project link (`(provider, project_id, team_id)`) or the Linear team (`id`) that
+names the team. A refused donor (not an issue) is never chosen, so it gives no evidence. An open row the run does not
+derive, a role close, and a floor void (open and earlier closed rows of a co-owner below the share floor) go through
+only when the kind guard holds AND every recorded key of the claim is in the run, with any value
+(`AbsenceByInputEvidence`). A missing key keeps the claim's rows (WARN `team_repo_ownership_derivation.retraction_held`,
+`kind` `input_evidence`, reasons `evidence_row_missing_work_item`, `_dependency`, `_issue_pr`, `_project_link`,
+`_linear_team`). A changed row is held: a donor whose type became a pull request, a pull request that lost its
+project, a closed project link and an inactive Linear team close the claim. A `work_graph_issue_pr` key is also held when
+the native-first rule removed it (a native link of its pull request or issue is in the run, or its issue side is a pull
+request). A key that the run holds and that no chain of the claim uses any more is retired; a key the run does not hold
+stays until the row comes back. Residuals:
+- a claim with no recorded key (written before the store) closes on the kind guard alone and is logged with its
+  own reason: INFO `team_repo_ownership_derivation.retracted_without_evidence` (`rows`, reason
+  `no_recorded_evidence`) and `retracted_without_evidence` in the run's stats. Such a claim that is never derived
+  again can still close on a missing input row, as before the store.
+- the project link key `(provider, project_id, team_id)` is coarser than the table's sort key (no `source`, no
+  `valid_from`): a new generation, a compaction or the Linear stale-row cleanup keeps the key, so it errs toward
+  holding the close, never toward a close on a missing row.
+- an `extkey:` target that becomes ambiguous (a second item takes the same key) gives no donor, but the recorded
+  edge and donor rows are still in the run: the claim closes (not held).
+- the team id carry moves a claim's keys to the new id on the worker paths only. The api's ClickHouse login has no
+  grant on `team_repo_ownership_evidence` (least privilege), so a claim an admin write carries has no recorded key
+  until the next derive records it: until then it closes on the kind guard alone (`no_recorded_evidence`).
 
 **Every owning team of a repo, each with its linked share; one main owner, or every team of a full tie.**
 The derivation counts each team's candidates on a repo per link tier. The tier of a `work_graph_issue_pr` candidate is that
@@ -3273,7 +3561,16 @@ exact rules rather than a looser first-donor walk:
 - multiple donors → the lexicographically smallest canonical target wins
   (stable, since ClickHouse rows are unordered);
 - per `(source,target)` the **latest** edge by `last_synced` wins, so a flip
-  from `relates_to` to `blocked_by` stops inheriting.
+  from `relates_to` to `blocked_by` stops inheriting. On an equal `last_synced`
+  an inheritance-safe type wins over any other type, then the lower type: a pull
+  request with a native `relates_to` to an issue and a text `Blocks` link to it, written by
+  one sync, keeps that issue as its donor. The cascade, the donor-change trigger, the
+  donor load, the reverse closure and the `team_repo_ownership` donor walk read the same
+  rule (`teamattribution.LatestDependencyEdgeWins`). The frozen Python
+  kept the lower type alone, so the blocking link won that tie.
+- the donor must be an **issue** (`teamattribution.LinkedIssueDonorRefusal`, §0.1): a `pr`,
+  `merge_request` or empty-`type` donor, or a target with no `work_items` row, is refused before the
+  tie-break, so it never shadows an issue donor.
 
 ---
 
@@ -3655,7 +3952,8 @@ durations, and co-occurrence bridges, but they are not the owning team source.
   `work_items`⇄`work_items` self-edge, captured per §2. (2) `work_graph_issue_pr` is a **separate**
   real table the work-graph build writes (`work_graph_edges`' fast-path sibling, migration
   `014_work_graph.sql`) feeding `work_unit_investments.structural_evidence_json`'s `prs` array
-  (§0.4) — it is not read by the team-attribution resolver at all. Both answer
+  (§0.4); the team-attribution resolver reads it for an issue's `repo_ownership` (§0.1, the issue's best
+  tier only), and the ownership derivation reads it (§1.1). Both answer
   "which table carries the cross-provider link," for different readers.
   For the entity tree, `work_graph_issue_pr` is the issue <> pull request link of record; its
   `provenance` tier ranks native > explicit_text > heuristic, and a consumer names the tier. The two
@@ -3963,13 +4261,13 @@ Same hard rule as items 1-2: team = project/repo **ownership**
 only. `repo_complexity_daily` carries no `team_id` column of its own (unlike
 `user_metrics_daily`/`team_metrics_daily`), so
 there is nothing to route around here — the resolution path
-(`team_repo_ownership` merged over `teams.repo_patterns`, §0.2/§1.1) is
+(`team_repo_ownership` only, no `teams.repo_patterns` fallback, D7013b) is
 reused purely for consistency with items 1-2, not to avoid a tainted column.
 
 ```mermaid
 flowchart LR
     RCD["repo_complexity_daily\n(per repo, per day)"] -->|"argMax(*, computed_at)\nreadback, org+day scoped"| FIN
-    TRO["team_repo_ownership\n⋈ teams.repo_patterns"] -->|"repo_id → team_id map"| FIN
+    TRO["team_repo_ownership"] -->|"repo_id → team_id map"| FIN
     FIN["run_daily_metrics_finalize\n(once per org/day)"] -->|"SUM loc/cc/high/very_high;\nrecompute cc_per_kloc from sums"| TCD["team_complexity_daily\n(per team, per day)"]
 ```
 

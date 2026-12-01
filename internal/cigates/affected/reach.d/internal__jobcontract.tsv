@@ -10,6 +10,7 @@ internal/jobcontract	registry.go	internal/api/integrationsadmin/discoveryvenue
 internal/jobcontract	registry.go	internal/api/integrationsadmin/integrationsvenue
 internal/jobcontract	registry.go	internal/api/integrationsadmin/syncvenue
 internal/jobcontract	registry.go	internal/api/session
+internal/jobcontract	registry.go	internal/api/sso
 internal/jobcontract	registry.go	internal/api/syncadmin
 internal/jobcontract	registry.go	internal/api/teamsidentity/adminstampvenue
 internal/jobcontract	registry.go	internal/api/webhookintake
@@ -41,6 +42,7 @@ internal/jobcontract	registry.go	internal/jobrescue
 internal/jobcontract	registry.go	internal/jobruntime
 internal/jobcontract	registry.go	internal/jobs/dimensionfold
 internal/jobcontract	registry.go	internal/jobs/metrics/daily
+internal/jobcontract	registry.go	internal/jobs/metrics/daily/domainrolecell
 internal/jobcontract	registry.go	internal/jobs/metrics/remaining
 internal/jobcontract	registry.go	internal/jobs/report
 internal/jobcontract	registry.go	internal/jobs/workgraph
@@ -52,6 +54,7 @@ internal/jobcontract	registry.go	internal/rivermigrate/rolese2e
 internal/jobcontract	registry.go	internal/scheduler/fixed
 internal/jobcontract	registry.go	internal/schedulerservice
 internal/jobcontract	registry.go	internal/storage/river
+internal/jobcontract	registry.go	internal/syncdispatchruntime
 internal/jobcontract	registry.go	internal/syncroute
 internal/jobcontract	registry.go	internal/workersctl
 internal/jobcontract	registry.go	internal/workerservice

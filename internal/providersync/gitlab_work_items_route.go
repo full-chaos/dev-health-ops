@@ -83,11 +83,11 @@ type GitLabWorkItemsResult struct {
 //
 // WIRED IS NOT EXECUTING, and this comment claims only the former. Planning
 // admits a canonical work-items unit only when the descriptor satisfies
-// RouteReady AND Plannable AND ExecutedProofSatisfied
-// (internal/scheduler/sync/planner.go:401-423); an attempted-but-unproven
-// executed-proof state returns `PlannedUnit{}, false` before BuildExecutor or
-// Execute is ever reached, which is precisely the condition that silently
-// vetoed github/work-items for two months under CHAOS-4060/CHAOS-4731. Whether
+// RouteReady AND Plannable AND ExecutedProofSatisfied. The canonical
+// work-items claim carries the one work-item family executed-proof waiver
+// (workItemFamilyExecutedProofWaiver, ruling D7011), so an
+// attempted-but-unproven ledger row no longer vetoes it the way it vetoed
+// github/work-items for two months under CHAOS-4060/CHAOS-4731. Whether
 // this route runs for a given org is a question about that gate and the org's
 // dataset selection, not about the wiring documented above.
 //
@@ -118,8 +118,8 @@ type GitLabWorkItemsRouteHandler struct {
 
 func gitLabWorkItemsFlag(value *bool) bool { return value == nil || *value }
 
-// gitLabFetchEpicsEnv is the worker environment flag Python's GitLab provider
-// reads to link issues to epics (providers/gitlab/provider.py:114).
+// gitLabFetchEpicsEnv is the worker environment flag that links issues to
+// epics; it is read with pythonEnvFlag's rule.
 const gitLabFetchEpicsEnv = "GITLAB_FETCH_EPICS"
 
 // gitLabFetchEpicsFromEnv reads GITLAB_FETCH_EPICS from the worker
@@ -127,6 +127,36 @@ const gitLabFetchEpicsEnv = "GITLAB_FETCH_EPICS"
 func gitLabFetchEpicsFromEnv() *bool {
 	raw, ok := os.LookupEnv(gitLabFetchEpicsEnv)
 	return pythonEnvFlag(gitLabFetchEpicsEnv, raw, ok)
+}
+
+// The worker environment flags for merge requests, notes, links, and
+// milestones, read with pythonEnvFlag's rule (unset or unknown keeps the
+// default, on).
+const (
+	gitLabIncludeMRsEnv      = "GITLAB_INCLUDE_MRS"
+	gitLabFetchNotesEnv      = "GITLAB_FETCH_NOTES"
+	gitLabFetchLinksEnv      = "GITLAB_FETCH_LINKS"
+	gitLabFetchMilestonesEnv = "GITLAB_FETCH_MILESTONES"
+)
+
+func gitLabIncludeMRsFromEnv() *bool {
+	raw, ok := os.LookupEnv(gitLabIncludeMRsEnv)
+	return pythonEnvFlag(gitLabIncludeMRsEnv, raw, ok)
+}
+
+func gitLabFetchNotesFromEnv() *bool {
+	raw, ok := os.LookupEnv(gitLabFetchNotesEnv)
+	return pythonEnvFlag(gitLabFetchNotesEnv, raw, ok)
+}
+
+func gitLabFetchLinksFromEnv() *bool {
+	raw, ok := os.LookupEnv(gitLabFetchLinksEnv)
+	return pythonEnvFlag(gitLabFetchLinksEnv, raw, ok)
+}
+
+func gitLabFetchMilestonesFromEnv() *bool {
+	raw, ok := os.LookupEnv(gitLabFetchMilestonesEnv)
+	return pythonEnvFlag(gitLabFetchMilestonesEnv, raw, ok)
 }
 
 // pythonEnvFlag is Python's env_flag (providers/utils.py) on a value the
@@ -330,9 +360,9 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 	pages += issuePages
 	issuePayloads = dropOutsideWorkItemWindow(ctx, counted.Metrics, claim, issuePayloads, gitLabWorkItemWindowView)
 	for _, raw := range issuePayloads {
-		var payload gitlabIssueWorkItemPayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return CompleteRouteBatch{}, providerfoundation.ErrNormalizationInvalid
+		payload, err := decodeGitLabIssueWorkItem(raw)
+		if err != nil {
+			return CompleteRouteBatch{}, providerfoundation.RouteFailure(gitlabIssuesRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		labelEvents := []gitlabLabelEventPayload(nil)
 		if fetchLabels {
@@ -346,8 +376,24 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 			}
 			pages += labelPages
 		}
+		stateEvents := []gitlabStateEventPayload(nil)
+		if fetchHistory {
+			var eventPages int
+			// Non-nil even when empty: nil tells the fold that state history was not read.
+			stateEvents = []gitlabStateEventPayload{}
+			var fetched []gitlabStateEventPayload
+			fetched, eventPages, err = collectGitLabStateEvents(
+				budgetAccount(ctx, "notes"), &counted, gitlabIssuesRoute+"/{iid}/resource_state_events", root+"/issues/"+strconv.Itoa(payload.IID)+"/resource_state_events",
+				perPage, nestedMaxPages,
+			)
+			if err != nil {
+				return CompleteRouteBatch{}, err
+			}
+			stateEvents = append(stateEvents, fetched...)
+			pages += eventPages
+		}
 		item, transitions, normalizeErr := normalizeGitLabIssueWorkItem(
-			claim, fullName, repoIdentity.Path, catalogProjectID, repoID, payload.withFetchEpics(fetchEpics), labelEvents, handler.StatusMapping,
+			claim, fullName, repoIdentity.Path, catalogProjectID, repoID, payload.withFetchEpics(fetchEpics), labelEvents, stateEvents, handler.StatusMapping,
 			handler.ResolveIdentity, normalizedAt,
 		)
 		if normalizeErr != nil {
@@ -356,16 +402,8 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 		rows.WorkItems = append(rows.WorkItems, item)
 		rows.StatusTransitions = append(rows.StatusTransitions, transitions...)
 		if fetchHistory {
-			events, eventPages, eventErr := collectGitLabStateEvents(
-				budgetAccount(ctx, "notes"), &counted, gitlabIssuesRoute+"/{iid}/resource_state_events", root+"/issues/"+strconv.Itoa(payload.IID)+"/resource_state_events",
-				perPage, nestedMaxPages,
-			)
-			if eventErr != nil {
-				return CompleteRouteBatch{}, eventErr
-			}
-			pages += eventPages
 			rows.ReopenEvents = append(rows.ReopenEvents,
-				normalizeGitLabIssueReopens(claim, item.WorkItemID, events, handler.ResolveIdentity, normalizedAt)...)
+				normalizeGitLabIssueReopens(claim, item.WorkItemID, stateEvents, handler.ResolveIdentity, normalizedAt)...)
 		}
 		if fetchLinks {
 			links, linkPages, linkErr := collectGitLabIssueLinks(
@@ -392,8 +430,12 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 			if unsupported > 0 {
 				issueLinksUnsupported += unsupported
 				slog.Warn("providersync.gitlab.issue_link_unsupported_shape",
-					"org_id", claim.OrgID, "unit_id", claim.ID, "issue", item.WorkItemID, "count", unsupported)
+					"org_id", claim.OrgID, "unit_id", claim.ID, "issue", logging.ProviderText(item.WorkItemID), "count", unsupported)
 			}
+		}
+		// Not gated by fetchLinks: GITLAB_FETCH_LINKS gates the issue-to-issue links only. The closed_by rows are
+		// the native-tier issue<->MR link (gitlab_closing_reference), and Python has no closed_by fetch.
+		{
 			closing, closingPages, closingErr := collectGitLabClosingMergeRequests(
 				budgetAccount(ctx, "issues"), &counted, gitlabIssuesRoute+"/{iid}/closed_by", root+"/issues/"+strconv.Itoa(payload.IID)+"/closed_by",
 				perPage, nestedMaxPages,
@@ -418,7 +460,7 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 				counted.Metrics.RecordGitLabClosingMRFetch(outcome)
 				errorClass, errorType := logging.ErrorClass(closingErr), logging.ErrorType(closingErr) // never the error text (CHAOS-7933)
 				slog.Warn("providersync.gitlab.closing_mr_fetch_failed",
-					"org_id", claim.OrgID, "unit_id", claim.ID, "issue", item.WorkItemID, "outcome", outcome,
+					"org_id", claim.OrgID, "unit_id", claim.ID, "issue", logging.ProviderText(item.WorkItemID), "outcome", outcome,
 					"error_class", errorClass, "error_type", errorType)
 			} else {
 				counted.Metrics.RecordGitLabClosingMRFetch("synced")
@@ -452,9 +494,9 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 		pages += mergeRequestPages
 		mergeRequests = dropOutsideWorkItemWindow(ctx, counted.Metrics, claim, mergeRequests, gitLabWorkItemWindowView)
 		for _, raw := range mergeRequests {
-			var payload gitlabMergeRequestWorkItemPayload
-			if err := json.Unmarshal(raw, &payload); err != nil {
-				return CompleteRouteBatch{}, providerfoundation.ErrNormalizationInvalid
+			payload, err := decodeGitLabMergeRequestWorkItem(raw)
+			if err != nil {
+				return CompleteRouteBatch{}, providerfoundation.RouteFailure(gitlabMergeRequestsRoute, providerfoundation.ReasonBodyDecode, err)
 			}
 			stateEvents := []gitlabStateEventPayload(nil)
 			if fetchHistory {
@@ -614,7 +656,7 @@ func collectGitLabNestedPayloads(
 	if errors.Is(err, errGitLabNestedEmptyWithNext) {
 		owner, field := gitLabNestedOwnerAndField(path)
 		slog.Error("providersync.gitlab.nested_list_empty_page_with_next",
-			"owner", owner, "field", field, "page", collected.Pages+1, "max_pages", maxPages)
+			"owner", logging.ProviderText(owner), "field", field, "page", collected.Pages+1, "max_pages", maxPages)
 		return nil, collected.Pages, fmt.Errorf(
 			"%w: gitlab %s of %s ended on an empty page that still advertised a next page",
 			ErrPaginationCapExceeded, field, owner,
@@ -628,7 +670,7 @@ func collectGitLabNestedPayloads(
 	}
 	owner, field := gitLabNestedOwnerAndField(path)
 	slog.Error("providersync.gitlab.nested_list_bound_exceeded",
-		"owner", owner, "field", field, "pages", maxPages, "max_pages", maxPages)
+		"owner", logging.ProviderText(owner), "field", field, "pages", maxPages, "max_pages", maxPages)
 	return nil, maxPages, fmt.Errorf(
 		"%w: gitlab %s of %s still had a next page after %d pages (max %d pages)",
 		ErrPaginationCapExceeded, field, owner, maxPages, maxPages,
@@ -663,9 +705,9 @@ func collectGitLabMilestones(
 	}
 	result := make([]gitlabIssueMilestonePayload, 0, len(items))
 	for _, raw := range items {
-		var payload gitlabIssueMilestonePayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return nil, pages, providerfoundation.ErrNormalizationInvalid
+		payload, err := decodeGitLabIssueMilestone(raw)
+		if err != nil {
+			return nil, pages, providerfoundation.RouteFailure(route, providerfoundation.ReasonBodyDecode, err)
 		}
 		result = append(result, payload)
 	}
@@ -682,9 +724,9 @@ func collectGitLabLabelEvents(
 	}
 	result := make([]gitlabLabelEventPayload, 0, len(items))
 	for _, raw := range items {
-		var payload gitlabLabelEventPayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return nil, pages, providerfoundation.ErrNormalizationInvalid
+		payload, err := decodeGitLabLabelEvent(raw)
+		if err != nil {
+			return nil, pages, providerfoundation.RouteFailure(route, providerfoundation.ReasonBodyDecode, err)
 		}
 		result = append(result, payload)
 	}
@@ -701,9 +743,9 @@ func collectGitLabStateEvents(
 	}
 	result := make([]gitlabStateEventPayload, 0, len(items))
 	for _, raw := range items {
-		var payload gitlabStateEventPayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return nil, pages, providerfoundation.ErrNormalizationInvalid
+		payload, err := decodeGitLabStateEvent(raw)
+		if err != nil {
+			return nil, pages, providerfoundation.RouteFailure(route, providerfoundation.ReasonBodyDecode, err)
 		}
 		result = append(result, payload)
 	}
@@ -720,9 +762,9 @@ func collectGitLabIssueLinks(
 	}
 	result := make([]gitlabIssueLinkPayload, 0, len(items))
 	for _, raw := range items {
-		var payload gitlabIssueLinkPayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return nil, pages, providerfoundation.ErrNormalizationInvalid
+		payload, err := decodeGitLabIssueLink(raw)
+		if err != nil {
+			return nil, pages, providerfoundation.RouteFailure(route, providerfoundation.ReasonBodyDecode, err)
 		}
 		result = append(result, payload)
 	}
@@ -739,9 +781,9 @@ func collectGitLabClosingMergeRequests(
 	}
 	result := make([]gitlabClosingMergeRequestPayload, 0, len(items))
 	for _, raw := range items {
-		var payload gitlabClosingMergeRequestPayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return nil, pages, providerfoundation.ErrNormalizationInvalid
+		payload, err := decodeGitLabClosingMergeRequest(raw)
+		if err != nil {
+			return nil, pages, providerfoundation.RouteFailure(route, providerfoundation.ReasonBodyDecode, err)
 		}
 		if _, ok := payload.reference(); !ok {
 			return nil, pages, providerfoundation.ErrNormalizationInvalid
@@ -761,12 +803,9 @@ func collectGitLabNotes(
 	}
 	result := make([]gitlabNotePayload, 0, len(items))
 	for _, raw := range items {
-		var payload gitlabNotePayload
-		// UseNumber: a note id above 2^53 must keep its exact text (CHAOS-8790).
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		if err := decoder.Decode(&payload); err != nil {
-			return nil, pages, providerfoundation.ErrNormalizationInvalid
+		payload, err := decodeGitLabNote(raw)
+		if err != nil {
+			return nil, pages, providerfoundation.RouteFailure(route, providerfoundation.ReasonBodyDecode, err)
 		}
 		result = append(result, payload)
 	}
@@ -843,7 +882,7 @@ func (handler GitLabWorkItemsRouteHandler) collectGitLabGroupEpics(
 	result, listed := "error", 0
 	defer func() {
 		slog.Default().InfoContext(ctx, "gitlab_work_items_epics",
-			"org_id", claim.OrgID, "unit_id", claim.ID, "group", groupPath, "outcome", result,
+			"org_id", claim.OrgID, "unit_id", claim.ID, "group", logging.ProviderText(groupPath), "outcome", result,
 			"epics_listed", listed, "epics_written", outcome.synced, "epics_skipped", outcome.skipped,
 			"incomplete", len(outcome.incomplete))
 	}()
@@ -868,7 +907,7 @@ func (handler GitLabWorkItemsRouteHandler) collectGitLabGroupEpics(
 			status = providerErr.StatusCode
 		}
 		slog.Default().WarnContext(ctx, "gitlab_work_items_epics_fetch_failed",
-			"org_id", claim.OrgID, "unit_id", claim.ID, "group", groupPath, "part", what, "status", status,
+			"org_id", claim.OrgID, "unit_id", claim.ID, "group", logging.ProviderText(groupPath), "part", what, "status", status,
 			"error_class", errorClass, "error_type", errorType)
 		return nil
 	}
@@ -893,9 +932,9 @@ func (handler GitLabWorkItemsRouteHandler) collectGitLabGroupEpics(
 	listed = len(payloads)
 	payloads = dropOutsideWorkItemWindow(ctx, client.Metrics, claim, payloads, gitLabWorkItemWindowView)
 	for _, raw := range payloads {
-		var payload gitlabEpicPayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return outcome, providerfoundation.ErrNormalizationInvalid
+		payload, err := decodeGitLabEpic(raw)
+		if err != nil {
+			return outcome, providerfoundation.RouteFailure(gitlabGroupEpicsRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		iidText, _, _ := pythonJSONScalar(payload.IID)
 		epicRoot := groupRoot + "/epics/" + url.PathEscape(iidText)
@@ -928,7 +967,7 @@ func (handler GitLabWorkItemsRouteHandler) collectGitLabGroupEpics(
 					reason = "empty_title"
 				}
 				slog.Default().WarnContext(ctx, "gitlab_work_items_epic_skipped",
-					"org_id", claim.OrgID, "unit_id", claim.ID, "group", groupPath, "iid", iidText, "reason", reason)
+					"org_id", claim.OrgID, "unit_id", claim.ID, "group", logging.ProviderText(groupPath), "iid", logging.ProviderText(iidText), "reason", reason)
 				continue
 			}
 			return outcome, normalizeErr
@@ -958,4 +997,79 @@ func (handler GitLabWorkItemsRouteHandler) collectGitLabGroupEpics(
 		result = "incomplete"
 	}
 	return outcome, nil
+}
+
+func decodeGitLabIssueWorkItem(raw json.RawMessage) (gitlabIssueWorkItemPayload, error) {
+	var payload gitlabIssueWorkItemPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+func decodeGitLabMergeRequestWorkItem(raw json.RawMessage) (gitlabMergeRequestWorkItemPayload, error) {
+	var payload gitlabMergeRequestWorkItemPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+func decodeGitLabIssueMilestone(raw json.RawMessage) (gitlabIssueMilestonePayload, error) {
+	var payload gitlabIssueMilestonePayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+func decodeGitLabLabelEvent(raw json.RawMessage) (gitlabLabelEventPayload, error) {
+	var payload gitlabLabelEventPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+func decodeGitLabStateEvent(raw json.RawMessage) (gitlabStateEventPayload, error) {
+	var payload gitlabStateEventPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+func decodeGitLabIssueLink(raw json.RawMessage) (gitlabIssueLinkPayload, error) {
+	var payload gitlabIssueLinkPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+func decodeGitLabClosingMergeRequest(raw json.RawMessage) (gitlabClosingMergeRequestPayload, error) {
+	var payload gitlabClosingMergeRequestPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+func decodeGitLabEpic(raw json.RawMessage) (gitlabEpicPayload, error) {
+	var payload gitlabEpicPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+// decodeGitLabNote keeps UseNumber: a note id above 2^53 must keep its exact text (CHAOS-8790).
+func decodeGitLabNote(raw json.RawMessage) (gitlabNotePayload, error) {
+	var payload gitlabNotePayload
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
 }

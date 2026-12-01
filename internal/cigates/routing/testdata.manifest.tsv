@@ -1,7 +1,7 @@
 # Every file under internal/cigates/routing/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
 # python-recorded set: 48c94bbfa4de7bd78c510d8f090cdac5e8718e8deec1a72faecd9ee0e9f31601 (17 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-0b919ee446cabf4008805719fc37da44863838098c7fb712b450604189cee282	hand-written	README.md
+af81a795431b8068736185d08e007034e859391c7fa430c4b3a9cb756e3a38cd	hand-written	README.md
 83b10abbf56495995b96791af642ae9c2db61ab0db0c194f18740f5f72784b5f	hand-written	parity/compose.bigboy.yml
 4ea368f52be87632c15f3f3ada01f1a063d43b53602b359003dd653990f7bed7	hand-written	parity/plane-split-router-labels/args
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa	python-recorded	parity/plane-split-router-labels/rc

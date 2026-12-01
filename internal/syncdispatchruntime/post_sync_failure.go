@@ -22,6 +22,7 @@ const (
 	stageArgs                postSyncStage = "args"
 	stageBegin               postSyncStage = "begin"
 	stageCommit              postSyncStage = "commit"
+	stageCommitCheck         postSyncStage = "commit_check"
 	stageReference           postSyncStage = "reference_read"
 	stagePlanRun             postSyncStage = "plan_run_read"
 	stagePlanUnits           postSyncStage = "plan_units_query"
@@ -39,6 +40,7 @@ const (
 	stageDora                postSyncStage = "dora"
 	stageTeamAutoimport      postSyncStage = "team_autoimport"
 	stageOwnershipDerivation postSyncStage = "ownership_derivation"
+	stageOutcomeRecord       postSyncStage = "outcome_record"
 	stageTouchedSetup        postSyncStage = "touched_setup"
 	stageTouchedWindow       postSyncStage = "touched_window"
 	stageTouchedPlan         postSyncStage = "touched_plan"
@@ -54,12 +56,12 @@ const (
 
 // postSyncStages is every stage constant; stepLabel reads only from it, so a free string never reaches a log line.
 var postSyncStages = map[postSyncStage]struct{}{
-	stageConstruct: {}, stageArgs: {}, stageBegin: {}, stageCommit: {}, stageReference: {}, stagePlanRun: {}, stagePlanUnits: {},
+	stageConstruct: {}, stageArgs: {}, stageBegin: {}, stageCommit: {}, stageCommitCheck: {}, stageReference: {}, stagePlanRun: {}, stagePlanUnits: {},
 	stagePlanUnitScan: {}, stagePlanUnitsRows: {}, stagePlanAutoImport: {}, stagePanic: {}, stageTouchedTake: {}, stageComplexity: {},
 	stageDaily: {}, stageTouchedStart: {}, stageWorkGraph: {}, stageInvestment: {}, stageMembership: {}, stageDora: {},
 	stageTeamAutoimport: {}, stageOwnershipDerivation: {}, stageTouchedSetup: {}, stageTouchedWindow: {}, stageTouchedPlan: {},
 	stageTouchedBegin: {}, stageDrainConstruct: {}, stageDrainInFlightBeg: {}, stageDrainStartBegin: {}, stageDrainStartLock: {},
-	stageDrainStartCommit: {}, stageDrainCheckBegin: {}, stageDrainCheckLock: {},
+	stageDrainStartCommit: {}, stageDrainCheckBegin: {}, stageDrainCheckLock: {}, stageOutcomeRecord: {},
 }
 
 // stepLabel is the log label of a stage: the stage itself when it is a declared one, "unknown" otherwise.

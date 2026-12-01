@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +70,7 @@ query LinearWorkItems($first: Int!, $after: String, $filter: IssueFilter) {
           createdAt
           fromState { name type }
           toState { name type }
+          relationChanges { identifier type }
           fromProjectId
           toProjectId
           actor { name email }
@@ -185,6 +188,7 @@ query LinearWorkItemsHistory($first: Int!, $after: String, $issueId: String!) {
         createdAt
         fromState { name type }
         toState { name type }
+        relationChanges { identifier type }
         fromProjectId
         toProjectId
         actor { name email }
@@ -204,34 +208,44 @@ query LinearWorkItemsInverseRelations($first: Int!, $after: String, $issueId: St
   }
 }`
 
+func (payload *linearWorkItemPayload) UnmarshalJSON(raw []byte) error {
+	type plain linearWorkItemPayload
+	if err := json.Unmarshal(raw, (*plain)(payload)); err != nil {
+		return err
+	}
+	payload.DescriptionStated = jsonKeyPresent(raw, "description")
+	return nil
+}
+
 type linearWorkItemPayload struct {
-	ID               string                   `json:"id"`
-	Identifier       string                   `json:"identifier"`
-	Title            string                   `json:"title"`
-	Description      *string                  `json:"description"`
-	Priority         *int                     `json:"priority"`
-	Estimate         *float64                 `json:"estimate"`
-	CreatedAt        string                   `json:"createdAt"`
-	UpdatedAt        string                   `json:"updatedAt"`
-	StartedAt        *string                  `json:"startedAt"`
-	CompletedAt      *string                  `json:"completedAt"`
-	CanceledAt       *string                  `json:"canceledAt"`
-	DueDate          *string                  `json:"dueDate"`
-	URL              *string                  `json:"url"`
-	ArchivedAt       *string                  `json:"archivedAt"`
-	State            *linearStatePayload      `json:"state"`
-	Assignee         *linearIdentityPayload   `json:"assignee"`
-	Creator          *linearIdentityPayload   `json:"creator"`
-	Labels           linearLabelsPayload      `json:"labels"`
-	Parent           *linearParentPayload     `json:"parent"`
-	Project          *linearProjectPayload    `json:"project"`
-	Cycle            *linearCyclePayload      `json:"cycle"`
-	Team             *linearTeamPayload       `json:"team"`
-	History          linearHistoryPayload     `json:"history"`
-	Comments         linearCommentsPayload    `json:"comments"`
-	Attachments      linearAttachmentsPayload `json:"attachments"`
-	Relations        linearRelationsPayload   `json:"relations"`
-	InverseRelations linearRelationsPayload   `json:"inverseRelations"`
+	ID                string                   `json:"id"`
+	Identifier        string                   `json:"identifier"`
+	Title             string                   `json:"title"`
+	Description       *string                  `json:"description"`
+	DescriptionStated bool                     `json:"-"`
+	Priority          *int                     `json:"priority"`
+	Estimate          *float64                 `json:"estimate"`
+	CreatedAt         string                   `json:"createdAt"`
+	UpdatedAt         string                   `json:"updatedAt"`
+	StartedAt         *string                  `json:"startedAt"`
+	CompletedAt       *string                  `json:"completedAt"`
+	CanceledAt        *string                  `json:"canceledAt"`
+	DueDate           *string                  `json:"dueDate"`
+	URL               *string                  `json:"url"`
+	ArchivedAt        *string                  `json:"archivedAt"`
+	State             *linearStatePayload      `json:"state"`
+	Assignee          *linearIdentityPayload   `json:"assignee"`
+	Creator           *linearIdentityPayload   `json:"creator"`
+	Labels            linearLabelsPayload      `json:"labels"`
+	Parent            *linearParentPayload     `json:"parent"`
+	Project           *linearProjectPayload    `json:"project"`
+	Cycle             *linearCyclePayload      `json:"cycle"`
+	Team              *linearTeamPayload       `json:"team"`
+	History           linearHistoryPayload     `json:"history"`
+	Comments          linearCommentsPayload    `json:"comments"`
+	Attachments       linearAttachmentsPayload `json:"attachments"`
+	Relations         linearRelationsPayload   `json:"relations"`
+	InverseRelations  linearRelationsPayload   `json:"inverseRelations"`
 }
 
 type linearStatePayload struct {
@@ -342,14 +356,20 @@ type linearRelationsPayload struct {
 	PageInfo linearPageInfoPayload   `json:"pageInfo"`
 }
 
+type linearRelationChangePayload struct {
+	Identifier string `json:"identifier"`
+	Type       string `json:"type"`
+}
+
 type linearHistoryEntry struct {
-	ID            string                 `json:"id"`
-	CreatedAt     string                 `json:"createdAt"`
-	FromState     *linearStatePayload    `json:"fromState"`
-	ToState       *linearStatePayload    `json:"toState"`
-	FromProjectID *string                `json:"fromProjectId"`
-	ToProjectID   *string                `json:"toProjectId"`
-	Actor         *linearIdentityPayload `json:"actor"`
+	ID              string                        `json:"id"`
+	CreatedAt       string                        `json:"createdAt"`
+	FromState       *linearStatePayload           `json:"fromState"`
+	ToState         *linearStatePayload           `json:"toState"`
+	RelationChanges []linearRelationChangePayload `json:"relationChanges"`
+	FromProjectID   *string                       `json:"fromProjectId"`
+	ToProjectID     *string                       `json:"toProjectId"`
+	Actor           *linearIdentityPayload        `json:"actor"`
 }
 
 // linearWorkItemRow is the complete normalized WorkItem field set plus the
@@ -394,6 +414,9 @@ type linearWorkItemRow struct {
 }
 
 type linearWorkItemTransitionRow struct {
+	// BoardSlot is the shared sink-read key of work_item_transitions (githubWorkItemTransitionRow.BoardSlot). Linear has
+	// no board events: it is always 0 here, and the Linear sink ranks every row by content.
+	BoardSlot     int       `json:"board_slot,omitempty"`
 	WorkItemID    string    `json:"work_item_id"`
 	Provider      string    `json:"provider"`
 	OccurredAt    time.Time `json:"occurred_at"`
@@ -443,11 +466,11 @@ type linearWorkItemRows struct {
 //
 // WIRED IS NOT EXECUTING, and this comment claims only the former. Planning
 // admits a canonical work-items unit only when the descriptor satisfies
-// RouteReady AND Plannable AND ExecutedProofSatisfied
-// (internal/scheduler/sync/planner.go:401-423); an attempted-but-unproven
-// executed-proof state returns `PlannedUnit{}, false` before BuildExecutor or
-// Execute is reached -- the condition that silently vetoed github/work-items
-// for two months under CHAOS-4060/CHAOS-4731.
+// RouteReady AND Plannable AND ExecutedProofSatisfied. The canonical
+// work-items claim carries the one work-item family executed-proof waiver
+// (workItemFamilyExecutedProofWaiver, ruling D7011), so an
+// attempted-but-unproven ledger row no longer vetoes it the way it vetoed
+// github/work-items for two months under CHAOS-4060/CHAOS-4731.
 //
 // SUPERSEDED: "It is intentionally not registered or activated here; the
 // SUPERSEDED: family planner and route gate remain separate work."
@@ -557,7 +580,7 @@ func linearNestedPageLimit() int { return linearNestedHardMaxPages }
 // wraps ErrPaginationCapExceeded so the unit fails permanently and loudly.
 func linearNestedBoundExceeded(owner, field string, pages, items int) error {
 	slog.Error("providersync.linear.nested_connection_bound_exceeded",
-		"owner", owner, "field", field, "pages", pages, "items", items,
+		"owner", logging.ProviderText(owner), "field", field, "pages", pages, "items", items,
 		"max_pages", linearNestedHardMaxPages)
 	return fmt.Errorf(
 		"%w: linear %s of %s still had a next page after %d pages (%d items, max %d pages)",
@@ -687,9 +710,11 @@ func collectLinearTeams(
 	teams := make([]linearTeamPayload, 0, len(page.Items))
 	seen := make(map[string]struct{}, len(page.Items))
 	for _, raw := range page.Items {
-		var team linearTeamPayload
-		if err := json.Unmarshal(raw, &team); err != nil ||
-			strings.TrimSpace(team.ID) == "" || strings.TrimSpace(team.Key) == "" {
+		team, err := decodeLinearTeamItem(raw)
+		if err != nil {
+			return nil, page.Pages, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, err)
+		}
+		if strings.TrimSpace(team.ID) == "" || strings.TrimSpace(team.Key) == "" {
 			return nil, page.Pages, providerfoundation.ErrNormalizationInvalid
 		}
 		if _, duplicate := seen[team.Key]; duplicate {
@@ -740,9 +765,9 @@ func collectLinearTeam(
 		return linearTeamPayload{}, page.Pages, ErrPaginationCapExceeded
 	}
 	for _, raw := range page.Items {
-		var team linearTeamPayload
-		if err := json.Unmarshal(raw, &team); err != nil {
-			return linearTeamPayload{}, page.Pages, providerfoundation.ErrNormalizationInvalid
+		team, err := decodeLinearTeamItem(raw)
+		if err != nil {
+			return linearTeamPayload{}, page.Pages, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		if team.Key == teamKey || team.Name == teamKey {
 			return team, page.Pages, nil
@@ -775,9 +800,9 @@ func collectLinearCycles(
 	}
 	cycles := make([]linearCyclePayload, 0, len(page.Items))
 	for _, raw := range page.Items {
-		var cycle linearCyclePayload
-		if err := json.Unmarshal(raw, &cycle); err != nil {
-			return nil, page.Pages, providerfoundation.ErrNormalizationInvalid
+		cycle, err := decodeLinearCycleItem(raw)
+		if err != nil {
+			return nil, page.Pages, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		cycles = append(cycles, cycle)
 	}
@@ -810,9 +835,9 @@ func collectLinearIssueLabels(
 	}
 	items := make([]linearLabelPayload, 0, len(page.Items)+embeddedItems)
 	for _, raw := range page.Items {
-		var item linearLabelPayload
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, embeddedPages + page.Pages, providerfoundation.ErrNormalizationInvalid
+		item, err := decodeLinearLabelItem(raw)
+		if err != nil {
+			return nil, embeddedPages + page.Pages, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		items = append(items, item)
 	}
@@ -844,9 +869,9 @@ func collectLinearIssueAttachments(
 	}
 	items := make([]linearAttachmentPayload, 0, len(page.Items)+embeddedItems)
 	for _, raw := range page.Items {
-		var item linearAttachmentPayload
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, embeddedPages + page.Pages, providerfoundation.ErrNormalizationInvalid
+		item, err := decodeLinearAttachmentItem(raw)
+		if err != nil {
+			return nil, embeddedPages + page.Pages, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		items = append(items, item)
 	}
@@ -879,9 +904,9 @@ func collectLinearIssueHistory(
 	}
 	items := make([]linearHistoryEntry, 0, len(page.Items)+embeddedItems)
 	for _, raw := range page.Items {
-		var item linearHistoryEntry
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, embeddedPages + page.Pages, providerfoundation.ErrNormalizationInvalid
+		item, err := decodeLinearHistoryItem(raw)
+		if err != nil {
+			return nil, embeddedPages + page.Pages, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		items = append(items, item)
 	}
@@ -914,9 +939,9 @@ func collectLinearIssueComments(
 	}
 	comments := make([]linearCommentPayload, 0, len(page.Items)+embeddedItems)
 	for _, raw := range page.Items {
-		var comment linearCommentPayload
-		if err := json.Unmarshal(raw, &comment); err != nil {
-			return nil, embeddedPages + page.Pages, providerfoundation.ErrNormalizationInvalid
+		comment, err := decodeLinearCommentItem(raw)
+		if err != nil {
+			return nil, embeddedPages + page.Pages, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		comments = append(comments, comment)
 	}
@@ -955,9 +980,9 @@ func collectLinearIssueRelations(
 	}
 	items := make([]linearRelationPayload, 0, len(page.Items)+embeddedItems)
 	for _, raw := range page.Items {
-		var item linearRelationPayload
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, embeddedPages + page.Pages, providerfoundation.ErrNormalizationInvalid
+		item, err := decodeLinearRelationItem(raw)
+		if err != nil {
+			return nil, embeddedPages + page.Pages, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		items = append(items, item)
 	}
@@ -1084,7 +1109,7 @@ func normalizeLinearDependencies(
 	for _, attachment := range payload.Attachments.Nodes {
 		source, rejected := linearAttachmentSource(attachment)
 		if rejected {
-			slog.Warn("providersync.linear.attachment_gitlab_reference_rejected", "org_id", claim.OrgID, "issue", workItemID)
+			slog.Warn("providersync.linear.attachment_gitlab_reference_rejected", "org_id", claim.OrgID, "issue", logging.ProviderText(workItemID))
 			continue
 		}
 		if source != "" {
@@ -1129,10 +1154,10 @@ func normalizeLinearReopens(
 		if entry.FromState == nil || entry.ToState == nil {
 			continue
 		}
-		fromType := strings.ToLower(entry.FromState.Type)
-		toType := strings.ToLower(entry.ToState.Type)
-		if (fromType != "completed" && fromType != "canceled" && fromType != "cancelled") ||
-			(toType != "backlog" && toType != "unstarted" && toType != "started") {
+		fromType := strings.ToLower(strings.TrimSpace(entry.FromState.Type))
+		toType := strings.ToLower(strings.TrimSpace(entry.ToState.Type))
+		if (fromType != "completed" && fromType != "canceled" && fromType != "cancelled" && fromType != "duplicate") ||
+			(toType != "triage" && toType != "backlog" && toType != "unstarted" && toType != "started") {
 			continue
 		}
 		occurred := parseLinearTime(entry.CreatedAt)
@@ -1376,9 +1401,9 @@ func (handler LinearWorkItemsRouteHandler) Collect(
 		}
 		pagesSeen += page.Pages
 		for _, raw := range page.Items {
-			var payload linearWorkItemPayload
-			if decoderErr := json.Unmarshal(raw, &payload); decoderErr != nil {
-				return CompleteRouteBatch{}, providerfoundation.ErrNormalizationInvalid
+			payload, decoderErr := decodeLinearIssueItem(raw)
+			if decoderErr != nil {
+				return CompleteRouteBatch{}, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, decoderErr)
 			}
 			if payload.ArchivedAt != nil {
 				continue
@@ -1637,10 +1662,7 @@ func normalizeLinearWorkItem(
 			projectName = &payload.Project.Name
 		}
 	}
-	var description *string
-	if payload.Description != nil && *payload.Description != "" {
-		description = payload.Description
-	}
+	description := statedWorkItemDescription(payload.Description, payload.DescriptionStated)
 	completedAt := parseLinearTimePtr(payload.CompletedAt)
 	var closedAt *time.Time
 	if completedAt != nil {
@@ -1696,8 +1718,16 @@ func normalizeLinearTransitions(
 	normalizedAt time.Time,
 ) []linearWorkItemTransitionRow {
 	transitions := make([]linearWorkItemTransitionRow, 0, len(history))
-	for _, entry := range history {
+	var previousTo *linearStatePayload
+	var previousAt time.Time
+	var lastRelation *linearHistoryEntry
+	history = linearHistoryAscending(history)
+	for index := range history {
+		entry := history[index]
 		if entry.FromState == nil && entry.ToState == nil {
+			if len(entry.RelationChanges) > 0 {
+				lastRelation = &history[index]
+			}
 			continue
 		}
 		if entry.ToState == nil || entry.ToState.Name == "" {
@@ -1708,29 +1738,95 @@ func normalizeLinearTransitions(
 			fallback := normalizedAt
 			occurredAt = &fallback
 		}
-		fromRaw, fromStatus := (*string)(nil), "unknown"
-		if entry.FromState != nil {
-			fromRaw = nullableLinearString(entry.FromState.Name)
-			fromStatus = linearStatus(entry.FromState.Type)
-		}
-		toRaw := nullableLinearString(entry.ToState.Name)
-		actor := (*string)(nil)
-		if entry.Actor != nil {
-			if identity := linearIdentity(*entry.Actor); identity != "unknown" {
-				actor = &identity
+		// Linear serves "mark as duplicate" as a stateless relation entry and no entry into Duplicate; the next
+		// entry leaves Duplicate. Write the move in, so the close is not lost.
+		if entry.FromState != nil && previousTo != nil && linearIsDuplicateState(entry.FromState) &&
+			!linearIsDuplicateState(previousTo) &&
+			linearStatus(previousTo.Type) != linearStatus(entry.FromState.Type) {
+			closedAt, actor := *occurredAt, (*linearIdentityPayload)(nil)
+			relationAt := (*time.Time)(nil)
+			if lastRelation != nil {
+				relationAt = parseLinearTime(lastRelation.CreatedAt)
+			}
+			if relationAt != nil {
+				closedAt, actor = *relationAt, lastRelation.Actor
+			} else if before := occurredAt.Add(-time.Millisecond); before.After(previousAt) {
+				// occurred_at is DateTime64(3): one millisecond before the exit, so the close sorts before the reopen.
+				// When no millisecond lies strictly between the entry into the previous state and the exit, the close
+				// takes the exit instant and the tie order decides (named limit).
+				closedAt = before
+			}
+			implied := linearTransitionRow(claim, workItemID, previousTo, entry.FromState, actor, closedAt, normalizedAt)
+			if implied.validate(claim) == nil {
+				transitions = append(transitions, implied)
 			}
 		}
-		row := linearWorkItemTransitionRow{
-			WorkItemID: workItemID, Provider: "linear", OccurredAt: occurredAt.UTC(),
-			FromStatusRaw: fromRaw, ToStatusRaw: toRaw, FromStatus: fromStatus,
-			ToStatus: linearStatus(entry.ToState.Type), Actor: actor,
-			OrgID: claim.OrgID, LastSynced: normalizedAt.UTC(),
-		}
+		lastRelation = nil
+		previousTo, previousAt = entry.ToState, *occurredAt
+		row := linearTransitionRow(claim, workItemID, entry.FromState, entry.ToState, entry.Actor, *occurredAt, normalizedAt)
 		if row.validate(claim) == nil {
 			transitions = append(transitions, row)
 		}
 	}
 	return transitions
+}
+
+// linearHistoryAscending returns a copy ordered by createdAt; ties and unparseable stamps (placed last) keep served order.
+func linearHistoryAscending(history []linearHistoryEntry) []linearHistoryEntry {
+	type stamped struct {
+		entry linearHistoryEntry
+		at    *time.Time
+	}
+	rows := make([]stamped, len(history))
+	for index, entry := range history {
+		rows[index] = stamped{entry: entry, at: parseLinearTime(entry.CreatedAt)}
+	}
+	sort.SliceStable(rows, func(left, right int) bool {
+		if rows[left].at == nil || rows[right].at == nil {
+			return rows[left].at != nil && rows[right].at == nil
+		}
+		if !rows[left].at.Equal(*rows[right].at) {
+			return rows[left].at.Before(*rows[right].at)
+		}
+		// at one instant a relation entry sorts before a state entry; state entries keep served order (named limit)
+		return rows[left].entry.FromState == nil && rows[left].entry.ToState == nil &&
+			(rows[right].entry.FromState != nil || rows[right].entry.ToState != nil)
+	})
+	ordered := make([]linearHistoryEntry, len(rows))
+	for index, row := range rows {
+		ordered[index] = row.entry
+	}
+	return ordered
+}
+
+func linearIsDuplicateState(state *linearStatePayload) bool {
+	return strings.ToLower(strings.TrimSpace(state.Type)) == "duplicate"
+}
+
+func linearTransitionRow(
+	claim Claim,
+	workItemID string,
+	from, to *linearStatePayload,
+	actorPayload *linearIdentityPayload,
+	occurredAt, normalizedAt time.Time,
+) linearWorkItemTransitionRow {
+	fromRaw, fromStatus := (*string)(nil), "unknown"
+	if from != nil {
+		fromRaw = nullableLinearString(from.Name)
+		fromStatus = linearStatus(from.Type)
+	}
+	actor := (*string)(nil)
+	if actorPayload != nil {
+		if identity := linearIdentity(*actorPayload); identity != "unknown" {
+			actor = &identity
+		}
+	}
+	return linearWorkItemTransitionRow{
+		WorkItemID: workItemID, Provider: "linear", OccurredAt: occurredAt.UTC(),
+		FromStatusRaw: fromRaw, ToStatusRaw: nullableLinearString(to.Name), FromStatus: fromStatus,
+		ToStatus: linearStatus(to.Type), Actor: actor,
+		OrgID: claim.OrgID, LastSynced: normalizedAt.UTC(),
+	}
 }
 
 // mergeLinearProjectCatalogNames coalesces catalog rows for the same
@@ -1981,7 +2077,7 @@ func linearIdentity(identity linearIdentityPayload) string {
 
 func linearStatus(stateType string) string {
 	switch strings.ToLower(strings.TrimSpace(stateType)) {
-	case "backlog":
+	case "triage", "backlog":
 		return "backlog"
 	case "unstarted":
 		return "todo"
@@ -1989,7 +2085,7 @@ func linearStatus(stateType string) string {
 		return "in_progress"
 	case "completed":
 		return "done"
-	case "canceled", "cancelled":
+	case "canceled", "cancelled", "duplicate":
 		return "canceled"
 	default:
 		return "unknown"
@@ -2094,4 +2190,68 @@ func (s linearIssueSource) ParentID() workItemRef {
 
 func (s linearIssueSource) EpicID() workItemRef {
 	return declaredWorkItemException(linearIssueSourceKind, workItemFieldEpicID)
+}
+
+func decodeLinearTeamItem(raw json.RawMessage) (linearTeamPayload, error) {
+	var item linearTeamPayload
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return item, providerfoundation.ErrNormalizationInvalid
+	}
+	return item, nil
+}
+
+func decodeLinearCycleItem(raw json.RawMessage) (linearCyclePayload, error) {
+	var item linearCyclePayload
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return item, providerfoundation.ErrNormalizationInvalid
+	}
+	return item, nil
+}
+
+func decodeLinearLabelItem(raw json.RawMessage) (linearLabelPayload, error) {
+	var item linearLabelPayload
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return item, providerfoundation.ErrNormalizationInvalid
+	}
+	return item, nil
+}
+
+func decodeLinearAttachmentItem(raw json.RawMessage) (linearAttachmentPayload, error) {
+	var item linearAttachmentPayload
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return item, providerfoundation.ErrNormalizationInvalid
+	}
+	return item, nil
+}
+
+func decodeLinearHistoryItem(raw json.RawMessage) (linearHistoryEntry, error) {
+	var item linearHistoryEntry
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return item, providerfoundation.ErrNormalizationInvalid
+	}
+	return item, nil
+}
+
+func decodeLinearRelationItem(raw json.RawMessage) (linearRelationPayload, error) {
+	var item linearRelationPayload
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return item, providerfoundation.ErrNormalizationInvalid
+	}
+	return item, nil
+}
+
+func decodeLinearCommentItem(raw json.RawMessage) (linearCommentPayload, error) {
+	var item linearCommentPayload
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return item, providerfoundation.ErrNormalizationInvalid
+	}
+	return item, nil
+}
+
+func decodeLinearIssueItem(raw json.RawMessage) (linearWorkItemPayload, error) {
+	var item linearWorkItemPayload
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return item, providerfoundation.ErrNormalizationInvalid
+	}
+	return item, nil
 }

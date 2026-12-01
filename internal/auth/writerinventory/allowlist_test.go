@@ -26,14 +26,6 @@ var Allowlist = []Entry{
 	{File: "internal/api/session/store.go", Func: "touchLastLogin", Table: "public.users", Verb: "UPDATE"},
 	{File: "internal/api/session/store.go", Func: "updateAttempt", Table: "public.login_attempts", Verb: "UPDATE"},
 	{File: "internal/api/session/verify.go", Func: "revokeAllForUser", Table: "public.refresh_tokens", Verb: "UPDATE"},
-	{File: "internal/api/sso/login.go", Func: "handlers.finishSSOLogin", Table: "public.sso_providers", Verb: "UPDATE"},
-	{File: "internal/api/sso/login.go", Func: "handlers.recordSSOFailure", Table: "public.sso_providers", Verb: "UPDATE"},
-	{File: "internal/api/sso/oauth.go", Func: "handlers.oauthProvisionUser", Table: "public.users", Verb: "UPDATE"},
-	{File: "internal/api/sso/providers.go", Func: "handlers.setStatus", Table: "public.sso_providers", Verb: "UPDATE"},
-	{File: "internal/api/sso/provision.go", Func: "handlers.createAccountAndMembership", Table: "public.memberships", Verb: "INSERT"},
-	{File: "internal/api/sso/provision.go", Func: "handlers.createAccountAndMembership", Table: "public.users", Verb: "INSERT"},
-	{File: "internal/api/sso/provision.go", Func: "handlers.membershipOrJoin", Table: "public.memberships", Verb: "INSERT"},
-	{File: "internal/api/sso/provision.go", Func: "handlers.provisionOrGetUser", Table: "public.users", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/invites.go", Func: "handlers.createInvite", Table: "public.org_invites", Verb: "INSERT"},
 	// CHAOS-13531 acp ruling Q2: a real org delete sets is_active false before the acr revoke, so acr refuses the
 	// organization's credentials at once.
@@ -106,12 +98,22 @@ var Allowlist = []Entry{
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminCreate", Table: "auth.principals", Verb: "INSERT"},
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminCreate", Table: "auth.users", Verb: "INSERT"},
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminCreate", Table: "public.users", Verb: "INSERT"},
+	// acp PLAN OK of PLAN-13380 S5 (11-16, CHAOS-13380): the admin force delete while auth-service owns users erases the
+	// user's own auth memberships, its auth.users row, its principal and its public.users row in one commit.
+	{File: "internal/auth/identity/adminerase.go", Func: "applyAdminErase", Table: "auth.memberships", Verb: "DELETE"},
+	{File: "internal/auth/identity/adminerase.go", Func: "applyAdminErase", Table: "auth.principals", Verb: "DELETE"},
+	{File: "internal/auth/identity/adminerase.go", Func: "applyAdminErase", Table: "auth.users", Verb: "DELETE"},
+	{File: "internal/auth/identity/adminerase.go", Func: "applyAdminErase", Table: "public.users", Verb: "DELETE"},
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminSoftDelete", Table: "auth.principals", Verb: "UPDATE"},
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminSoftDelete", Table: "auth.users", Verb: "UPDATE"},
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminSoftDelete", Table: "public.users", Verb: "UPDATE"},
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminUpdate", Table: "auth.principals", Verb: "UPDATE"},
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminUpdate", Table: "auth.users", Verb: "UPDATE"},
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminUpdate", Table: "public.users", Verb: "UPDATE"},
+	// pm D7015 (CHAOS-13684): an admin PATCH is_active deactivates with the soft delete's writes (applyAdminSoftDelete)
+	// and reactivates by clearing them (applyAdminReactivate).
+	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminReactivate", Table: "auth.principals", Verb: "UPDATE"},
+	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminReactivate", Table: "public.users", Verb: "UPDATE"},
 	// acp accept of PLAN-13376-delta-v4 (pm D6915): an admin PATCH with no field change bumps public.users.updated_at.
 	{File: "internal/auth/identity/adminusers.go", Func: "touchPublicUser", Table: "public.users", Verb: "UPDATE"},
 	{File: "internal/auth/identity/local.go", Func: "Store.ProvisionLocal", Table: "auth.principals", Verb: "INSERT"},
@@ -144,9 +146,9 @@ var Allowlist = []Entry{
 	{File: "internal/auth/copyproject/copyproject.go", Func: "InsertOrganizationSQL", Table: "auth.organizations", Verb: "INSERT"},
 	{File: "internal/auth/copyproject/copyproject.go", Func: "InsertPrincipalSQL", Table: "auth.principals", Verb: "INSERT"},
 	{File: "internal/auth/copyproject/copyproject.go", Func: "InsertUserSQL", Table: "auth.users", Verb: "INSERT"},
-	// acp ruling, CHAOS-12032 (D6515): go-api's provider failure record (recordSSOFailure) by the OAuth and SAML sign-ins: last_error, last_error_at and updated_at, never the status, one transaction with the audit row.
+	// acp ruling, CHAOS-12032 (D6515): go-api's provider failure record (recordSSOFailure) by the OAuth and OIDC sign-ins: last_error, last_error_at and updated_at, never the status, one transaction with the audit row.
 	{File: "internal/auth/identity/ssoaudit/ssoaudit.go", Func: "PGProviderFailure.Failed", Table: "public.sso_providers", Verb: "UPDATE"},
-	// D6534 (ticket 12118): go-api's success record (finishSSOLogin) by the OIDC, OAuth and SAML sign-ins: last_login_at and updated_at, one transaction with the audit row.
+	// D6534 (ticket 12118): go-api's success record (finishSSOLogin) by the OIDC and OAuth sign-ins: last_login_at and updated_at, one transaction with the audit row.
 	{File: "internal/auth/identity/ssoaudit/ssoaudit.go", Func: "PGSignIn.Succeeded", Table: "public.sso_providers", Verb: "UPDATE"},
 	// The users-owned projection (CHAOS-10630): written only inside the audit.Commit that writes the auth rows; the runtime role holds the matching column grants only while AUTH_USERS_OWNED is on.
 	{File: "internal/auth/identity/publicusers.go", Func: "insertPublicUser", Table: "public.users", Verb: "INSERT"},
@@ -290,10 +292,9 @@ var Allowlist = []Entry{
 	{File: "internal/auth/session/store.go", Func: "Store.rotate", Table: "auth.refresh_credentials", Verb: "INSERT"},
 	{File: "internal/auth/session/store.go", Func: "Store.rotate", Table: "auth.refresh_credentials", Verb: "UPDATE"},
 	{File: "internal/auth/session/store.go", Func: "Store.rotate", Table: "auth.sessions", Verb: "UPDATE"},
-	// live-e2e job-local seed; in no served binary (go list -deps census, f942ad6f3c9868d7f7a7555184d4852d4661ada9f0dd3ae265138737b2772f50); deleted when 13636 PR2 lands (P-8)
-	{File: "internal/cigates/livee2e/ssoseed/ssoseed.go", Func: "Insert", Table: "public.sso_providers", Verb: "INSERT"},
 	{File: "internal/maintenancecli/maintenance.go", Func: "CleanupExpiredTokens", Table: "public.refresh_tokens", Verb: "DELETE"},
-	{File: "internal/testsupport/authplane/authplane.go", Func: "Start", Table: "auth.principals", Verb: "INSERT"}, // test support: the venue auth plane's go-api workload principal, the issue route's audit actor
+	{File: "internal/testsupport/authplane/authplane.go", Func: "Start", Table: "auth.principals", Verb: "INSERT"},          // test support: the venue auth plane's go-api workload principal, the issue route's audit actor
+	{File: "internal/testsupport/authplane/authorize.go", Func: "StartAuthorize", Table: "auth.principals", Verb: "INSERT"}, // test support: the venue decision point's go-api caller workload, the authorize routes' audit actor
 	{File: "internal/testsupport/pgseed/pgseed.go", Func: "ImpersonationSession", Table: "public.impersonation_sessions", Verb: "INSERT"},
 	{File: "internal/testsupport/pgseed/pgseed.go", Func: "Membership", Table: "public.memberships", Verb: "INSERT"},
 	{File: "internal/testsupport/pgseed/pgseed.go", Func: "Org", Table: "public.organizations", Verb: "INSERT"},
@@ -322,7 +323,6 @@ var Allowlist = []Entry{
 	{File: "internal/api/githubapp/routes.go", Func: "handlers.insertInstallation", Table: "public.github_app_installations", Verb: "INSERT"},
 	{File: "internal/api/githubapp/routes.go", Func: "handlers.refusalWork", Table: "public.github_app_installations", Verb: "UPDATE"},
 	{File: "internal/api/githubapp/routes.go", Func: "handlers.upsertInstallation", Table: "public.github_app_installations", Verb: "UPDATE"},
-	{File: "internal/api/sso/saml.go", Func: "handlers.processSAMLResponse", Table: "public.saml_assertion_replays", Verb: "INSERT"},
 	{File: "internal/api/telemetry/report.go", Func: "handlers.recordHeartbeat", Table: "public.audit_logs", Verb: "INSERT"},
 	{File: "internal/api/webhookintake/pagerduty.go", Func: "markCandidateReadyFromVerifiedPing", Table: "public.pagerduty_webhook_bindings", Verb: "UPDATE"},
 	{File: "internal/apiservice/acr/credentials.go", Func: "PostgresCredentialStore.Audit", Table: "public.internal_service_credential_audits", Verb: "INSERT"},

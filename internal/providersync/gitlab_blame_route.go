@@ -49,8 +49,8 @@ type GitLabBlameRouteHandler struct {
 	writeLimits *gitLabBlameLimits
 }
 
-// gitLabBlameLimits bound the rows one unit hands to the write step: the write
-// contract (maxEffectRows / maxEffectPayloadBytes) with 10% payload headroom,
+// gitLabBlameLimits bound the rows one unit hands to the write step:
+// gitLabBlameMaxRows / gitLabBlameMaxPayloadBytes with 10% payload headroom,
 // the same as GitHub blame. Below them a run stops BEFORE a file that would
 // cross a bound; the unblamed paths stay out of the coverage and the next run
 // selects them (CHAOS-8829).
@@ -63,8 +63,15 @@ type gitLabBlameLimits struct {
 	rowsMaterialised *int
 }
 
+// gitLabBlameMaxRows and gitLabBlameMaxPayloadBytes keep the write contract's
+// values from before its raise (CHAOS-14723), so a blame run is sized as before.
+const (
+	gitLabBlameMaxRows         = 100_000
+	gitLabBlameMaxPayloadBytes = 64 << 20
+)
+
 func defaultGitLabBlameLimits() gitLabBlameLimits {
-	return gitLabBlameLimits{maxRows: maxEffectRows, maxPayloadBytes: maxEffectPayloadBytes / 10 * 9}
+	return gitLabBlameLimits{maxRows: gitLabBlameMaxRows, maxPayloadBytes: gitLabBlameMaxPayloadBytes / 10 * 9}
 }
 
 // GitLabBlameResult is the concrete result contract for this provider pair.
@@ -235,13 +242,16 @@ func collectGitLabBlame(
 	}
 	paths := make([]string, 0, len(tree.Items))
 	for _, raw := range tree.Items {
-		var object map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &object); err != nil || object == nil {
+		object, err := gitLabBlameDecodeTreeObject(raw)
+		if err != nil {
+			return CompleteRouteBatch{}, gitLabBlameTraversalError(providerfoundation.RouteFailure(gitlabTreeRoute, providerfoundation.ReasonBodyDecode, err))
+		}
+		if object == nil {
 			return CompleteRouteBatch{}, gitLabBlameTraversalError(providerfoundation.ErrNormalizationInvalid)
 		}
-		var item gitLabBlameTreePayload
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return CompleteRouteBatch{}, gitLabBlameTraversalError(providerfoundation.ErrNormalizationInvalid)
+		item, err := gitLabBlameDecodeTreeItem(raw)
+		if err != nil {
+			return CompleteRouteBatch{}, gitLabBlameTraversalError(providerfoundation.RouteFailure(gitlabTreeRoute, providerfoundation.ReasonBodyDecode, err))
 		}
 		if item.Type == "blob" && strings.TrimSpace(item.Path) != "" {
 			paths = append(paths, item.Path)
@@ -430,8 +440,11 @@ func gitLabBlameTreeRef(
 	if len(page.Items) == 0 {
 		return "", page.Pages, nil
 	}
-	var commit gitLabBlameCommitRefPayload
-	if err := json.Unmarshal(page.Items[0], &commit); err != nil || strings.TrimSpace(commit.ID) == "" {
+	commit, err := decodeGitLabBlameCommitRef(page.Items[0])
+	if err != nil {
+		return "", page.Pages, providerfoundation.RouteFailure(gitlabCommitsRoute, providerfoundation.ReasonBodyDecode, err)
+	}
+	if strings.TrimSpace(commit.ID) == "" {
 		return "", page.Pages, providerfoundation.ErrNormalizationInvalid
 	}
 	return commit.ID, page.Pages, nil
@@ -625,3 +638,27 @@ func gitLabBlameBatch(
 }
 
 var _ CompleteRouteHandler = GitLabBlameRouteHandler{}
+
+func decodeGitLabBlameCommitRef(raw json.RawMessage) (gitLabBlameCommitRefPayload, error) {
+	var commit gitLabBlameCommitRefPayload
+	if json.Unmarshal(raw, &commit) != nil {
+		return commit, providerfoundation.ErrNormalizationInvalid
+	}
+	return commit, nil
+}
+
+func gitLabBlameDecodeTreeObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		return nil, providerfoundation.ErrNormalizationInvalid
+	}
+	return object, nil
+}
+
+func gitLabBlameDecodeTreeItem(raw json.RawMessage) (gitLabBlameTreePayload, error) {
+	var item gitLabBlameTreePayload
+	if json.Unmarshal(raw, &item) != nil {
+		return item, providerfoundation.ErrNormalizationInvalid
+	}
+	return item, nil
+}

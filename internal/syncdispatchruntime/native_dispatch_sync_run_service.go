@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/full-chaos/dev-health-ops/internal/syncdispatchruntime/synclog"
 	"time"
 
@@ -52,10 +53,9 @@ var ErrDispatchSyncRunUnavailable = errors.New("native dispatch_sync_run is unav
 // service owns no lifecycle over, opening its own transaction(s) per call
 // rather than accepting an ambient one, matching Python's own multiple
 // separate `with get_postgres_session_sync() as session:` blocks inside
-// ONE dispatch_sync_run call (the main claim/route/enqueue pass, then a
-// second session just for _pending_unit_counts, then a third
-// _schedule_redispatch opens for itself) rather than one transaction end
-// to end.
+// ONE dispatch_sync_run call. Since CHAOS-14479 the pending-unit-counts
+// read and the re-arm run in the pass's own transaction (armPassWake); only
+// the finalize arm opens a second one.
 type NativeDispatchSyncRunService struct {
 	pool     *pgxpool.Pool
 	logger   *synclog.Logger
@@ -143,11 +143,11 @@ func (service *NativeDispatchSyncRunService) nowUTC() time.Time {
 // loop, the DISPATCHING status flip (all still the SAME first transaction
 // -- team-lead-confirmed against origin/main: the claim/enqueue/
 // status-flip is one Postgres transaction in Python too, closing the
-// producer kill window its own comment names), and the tail (a SECOND
-// transaction for pending-unit-counts, deciding between a countdown/
-// deferred redispatch and arming finalize; scheduleRedispatch and
-// armFinalizeSyncRunWakeup each open their own transaction beyond that,
-// matching Python's own separate sessions for _schedule_redispatch calls).
+// producer kill window its own comment names), and the tail (armPassWake,
+// in that SAME transaction after the commit snapshot: pending-unit-counts,
+// deciding between a countdown/deferred redispatch and arming finalize;
+// only armFinalizeSyncRunWakeup opens its own transaction, after the
+// commit -- CHAOS-14479).
 //
 // RULING REVERSAL (CHAOS-4175, team-lead, superseding an earlier ruling in
 // this same ticket): Dispatch does NOT resolve sync.provider_unit's route
@@ -225,17 +225,26 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 	// tally covers the whole pass -- flushed once, after whichever commit
 	// below actually succeeds.
 	ctx = withRollupBumpTally(ctx)
+	ctx = withPostCommitLogs(ctx)
+	fence := &transportFence{args: args, kind: outboxKindDispatchSyncRun, unavailable: ErrDispatchSyncRunUnavailable, logger: service.logger}
 
 	// The outbox-relay route-generation fence every native service already
 	// starts with (finalizeWorker/referenceDiscoveryWorker's own first
 	// step) -- Go-runtime plumbing with no Python equivalent to port, since
 	// Python never had competing route generations to fence against in the
 	// same process.
-	current, err := currentTransportReference(ctx, tx, args, outboxKindDispatchSyncRun)
+	reference, err := readTransportReference(ctx, tx, args, outboxKindDispatchSyncRun)
 	if err != nil {
 		return err
 	}
-	if !current {
+	if !reference.current {
+		// A wake (a hold-back, a unit end) that re-arms the run's outbox row while this delivery waits moves the row
+		// to 'pending': the relay's next delivery runs the pass, so this one is a no-op, but never a silent one.
+		service.logger.Info(ctx, synclog.MsgDispatchSyncRunDeliveryNotCurrent,
+			synclog.Run(synclog.ParseID(args.SyncRunID())),
+			synclog.Text(synclog.KeyReason, synclog.ParseLabel(reference.reason)),
+			synclog.Count(synclog.KeyDeliveryRouteGeneration, args.RouteGeneration()),
+			synclog.Count(synclog.KeyCurrentRouteGeneration, reference.routeGeneration))
 		return nil
 	}
 
@@ -246,7 +255,8 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 	if run == nil {
 		// Python: `if run is None: ... return {"status": "missing", ...}`.
 		service.logger.Warn(ctx, synclog.MsgDispatchSyncRunMissing, synclog.Run(synclog.ParseID(args.SyncRunID())))
-		return tx.Commit(ctx)
+		_, err := service.commitFenced(ctx, tx, fence)
+		return err
 	}
 
 	now := service.nowUTC()
@@ -277,7 +287,7 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 			return ErrDispatchSyncRunUnavailable
 		}
 		if !allowed {
-			return service.terminalizeFeatureDisabled(ctx, tx, run, reason, now)
+			return service.terminalizeFeatureDisabled(ctx, tx, fence, run, reason, now)
 		}
 	}
 
@@ -294,7 +304,8 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 			return err
 		}
 		service.logger.Info(ctx, synclog.MsgDispatchSyncRunBlockedOnReferenceDiscovery, synclog.Run(synclog.ParseID(run.id)))
-		return tx.Commit(ctx)
+		_, err := service.commitFenced(ctx, tx, fence)
+		return err
 	}
 
 	// --- CHAOS-4556: validate provider-family claims for every dispatch-
@@ -317,7 +328,9 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 		if err != nil {
 			return err
 		}
-		service.logger.Warn(ctx, synclog.MsgDispatchSyncRunInvalidClaimUnitsTerminalized, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyInvalidClaimUnits, terminalizedBeforeCap), synclog.Text(synclog.KeyErrorCategory, synclog.ParseLabel(invalidProviderFamilyClaimErrorCategory)), synclog.Text(synclog.KeyPhase, synclog.LabelPreCapacity))
+		logAfterCommit(ctx, func() {
+			service.logger.Warn(ctx, synclog.MsgDispatchSyncRunInvalidClaimUnitsTerminalized, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyInvalidClaimUnits, terminalizedBeforeCap), synclog.Text(synclog.KeyErrorCategory, synclog.ParseLabel(invalidProviderFamilyClaimErrorCategory)), synclog.Text(synclog.KeyPhase, synclog.LabelPreCapacity))
+		})
 	}
 
 	// --- DispatchGuard: authorize this pass ---
@@ -326,7 +339,7 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 		return err
 	}
 	if !decision.allowed {
-		return service.denyRun(ctx, tx, run, decision, now)
+		return service.denyRun(ctx, tx, fence, run, decision, now)
 	}
 	// Python has a SECOND `if not decision.allowed:` check immediately
 	// after this point (a "continuing_after_denial_for_active_units" log
@@ -342,7 +355,7 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 		for _, id := range decision.cappedUnitIDs {
 			cappedIDs[id] = true
 		}
-		service.logger.Info(ctx, synclog.MsgDispatchSyncRunConcurrencyCapped, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyCappedCount, len(cappedIDs)), synclog.Text(synclog.KeyReason, synclog.ParseLabel(decision.reason)))
+		logConcurrencyCapped(ctx, service.logger, run.id, len(cappedIDs), decision)
 	}
 
 	// --- BudgetGuard dry-run telemetry (side effect only; return discarded,
@@ -528,7 +541,9 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 	if persisted, err := persistBudgetEstimates(ctx, tx, routedUnits, budgetResult.estimatesByUnit); err != nil {
 		return err
 	} else if persisted > 0 {
-		service.logger.Debug(ctx, synclog.MsgDispatchSyncRunBudgetEstimatesPersisted, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyCount, persisted))
+		logAfterCommit(ctx, func() {
+			service.logger.Debug(ctx, synclog.MsgDispatchSyncRunBudgetEstimatesPersisted, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyCount, persisted))
+		})
 	}
 
 	if len(invalidClaimUnits) > 0 {
@@ -537,7 +552,9 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 		if err != nil {
 			return err
 		}
-		service.logger.Warn(ctx, synclog.MsgDispatchSyncRunInvalidClaimUnitsTerminalized, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyInvalidClaimUnits, terminalizedInvalid), synclog.Text(synclog.KeyErrorCategory, synclog.ParseLabel(invalidProviderFamilyClaimErrorCategory)), synclog.Text(synclog.KeyPhase, synclog.LabelPostClaim))
+		logAfterCommit(ctx, func() {
+			service.logger.Warn(ctx, synclog.MsgDispatchSyncRunInvalidClaimUnitsTerminalized, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyInvalidClaimUnits, terminalizedInvalid), synclog.Text(synclog.KeyErrorCategory, synclog.ParseLabel(invalidProviderFamilyClaimErrorCategory)), synclog.Text(synclog.KeyPhase, synclog.LabelPostClaim))
+		})
 	}
 
 	if len(unroutableUnits) > 0 {
@@ -546,7 +563,9 @@ func (service *NativeDispatchSyncRunService) Dispatch(ctx context.Context, args 
 		if err != nil {
 			return err
 		}
-		service.logger.Warn(ctx, synclog.MsgDispatchSyncRunUnroutableUnitsTerminalized, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyUnroutableUnits, terminalized), synclog.Text(synclog.KeyErrorCategory, synclog.ParseLabel(featureDisabledErrorCategory)))
+		logAfterCommit(ctx, func() {
+			service.logger.Warn(ctx, synclog.MsgDispatchSyncRunUnroutableUnitsTerminalized, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyUnroutableUnits, terminalized), synclog.Text(synclog.KeyErrorCategory, synclog.ParseLabel(featureDisabledErrorCategory)))
+		})
 	}
 
 	// Emitted before the commit branches so it is reported whether or not this
@@ -577,9 +596,24 @@ WHERE id = $1::uuid`,
 			return ErrDispatchSyncRunUnavailable
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return ErrDispatchSyncRunUnavailable
+	// CHAOS-14479: the pass arms its own wake inside its transaction, after the commit snapshot accepted the delivery
+	// and before COMMIT. A failed read or re-arm write then commits nothing and River retries an attempt that
+	// committed nothing; before, the re-arm ran after the commit and a failure ended a committed pass as a success with
+	// no wake (or, for the tail's read, as an error River retried).
+	var end passEnd
+	var counts pendingUnitCounts
+	if committed, err := service.commitFencedAfter(ctx, tx, fence, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		if end, counts, err = service.armPassWake(ctx, tx, run.id, now, riverQueued, nextDeferredAt, len(deferredOutsideSnapshot) > 0); err != nil {
+			return fmt.Errorf("%w: pass tail: %w", ErrDispatchSyncRunUnavailable, err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	} else if !committed {
+		return nil
 	}
+	flushPostCommitLogs(ctx)
 	// CHAOS-10013: every unit this pass terminalized (budget exhaustion, an
 	// invalid or unroutable claim) was counted against its bucket when the
 	// capacity decision was made, so a sibling the cap held back is due a pass
@@ -591,99 +625,36 @@ WHERE id = $1::uuid`,
 	slotsFreedInPass := pendingRollupBumps(ctx)
 	flushRollupBumpTally(ctx, service.metrics)
 	if slotsFreedInPass > 0 {
-		defer syncrunrollup.WakeDispatch(ctx, service.pool, run.id, service.nowUTC(), syncrunrollup.DispatchWakePathDispatchPass)
+		// CHAOS-14477: at this delivery's attempt, so a newer delivery made after this commit keeps its row.
+		defer syncrunrollup.WakeDispatchForDelivery(ctx, service.pool, run.id, service.nowUTC(), syncrunrollup.DispatchWakePathDispatchPass, args.Attempt())
+	}
+	// CHAOS-8880: this pass left free slots to older runs of a bucket; their next pass is due now, not at their
+	// back-off. After the commit, like the wake above, so the older pass sees this pass's claims.
+	if len(decision.heldBackRunIDs) > 0 {
+		defer wakeHeldBackRuns(ctx, service.pool, decision.heldBackRunIDs, service.nowUTC())
 	}
 
-	if riverQueued > 0 {
-		switch {
-		// CHAOS-4605: a unit left unclaimed because it became claimable
-		// after the guard's snapshot is due NOW -- it is not a deferral, it
-		// just missed this pass's capacity decision. Without an arm here the
-		// riverQueued > 0 path can commit with nothing scheduled (no
-		// nextDeferredAt, no capped ids) and strand it: the tail's
-		// computePendingUnitCounts re-arm only runs when riverQueued == 0.
-		//
-		// Arm the EARLIER of the default countdown and any budget deferral,
-		// so neither delays the other: scheduleRedispatch writes ONE wakeup
-		// and its second statement overwrites a pending row unconditionally,
-		// so picking the wrong one of the two would push the other back.
-		case len(deferredOutsideSnapshot) > 0:
-			armAt := service.nowUTC()
-			scheduleRedispatch(ctx, service.pool, service.logger, run.id,
-				dueNowRearmAt(nextDeferredAt, armAt), armAt)
-		case nextDeferredAt != nil:
-			scheduleRedispatch(ctx, service.pool, service.logger, run.id, nextDeferredAt, service.nowUTC())
-		case len(cappedIDs) > 0:
-			scheduleRedispatch(ctx, service.pool, service.logger, run.id, nil, service.nowUTC())
-		}
+	switch end {
+	case passEndQueued:
 		service.logger.Info(ctx, synclog.MsgDispatchSyncRunDispatched, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyQueuedUnits, riverQueued))
 		return nil
-	}
-
-	// --- Tail: river_queued == 0 -- nothing was claimable this pass.
-	// SECOND, separate transaction (Python's own second
-	// `with get_postgres_session_sync() as session:` block, opened only
-	// after the first one above already committed).
-	tailTx, err := service.pool.Begin(ctx)
-	if err != nil {
-		return ErrDispatchSyncRunUnavailable
-	}
-	counts, err := computePendingUnitCounts(ctx, tailTx, run.id, service.nowUTC())
-	if err != nil {
-		_ = tailTx.Rollback(ctx)
-		return err
-	}
-	if err := tailTx.Commit(ctx); err != nil {
-		return ErrDispatchSyncRunUnavailable
-	}
-
-	// a) Deferred work remains dispatchable now (a PLANNED unit, or a due
-	// RETRYING/stale-DISPATCHING one) -> countdown redispatch so it drains
-	// once slots free up. scheduleRedispatch's own exception-swallowing
-	// means the try/except Python wraps THIS call in can never actually
-	// fire (matching the dead-code precedent already found and NOT ported
-	// elsewhere in this function) -- nothing to replicate beyond the call
-	// itself.
-	if counts.dispatchable > 0 {
-		// CHAOS-4605 (codex round 2, P2): this armed the bare countdown and
-		// dropped counts.nextDeferredAt on the floor. Because
-		// scheduleRedispatch's second statement overwrites a pending row
-		// UNCONDITIONALLY, a run holding both dispatchable-but-capped work and
-		// an earlier budget deferral had that deferral pushed out by up to the
-		// countdown. Reachable on origin/main already (concurrency-capped units
-		// alone put a pass here), and made far more reachable by this ticket's
-		// allow-list, which is precisely what leaves a unit dispatchable rather
-		// than claiming it. Same rule, same helper, as the riverQueued > 0 arm.
-		armAt := service.nowUTC()
-		// CHAOS-8459: this pass claimed nothing, so the run is waiting on a
-		// cap or a long unit; the re-arm backs off with the idle time and a
-		// unit end wakes the pass at once (CHAOS-10013).
-		backoff, backoffAttrs := rearmBackoff(ctx, service.pool, service.logger, run.id, armAt)
-		scheduleRedispatch(ctx, service.pool, service.logger, run.id, dueNowRearmAtAfter(counts.nextDeferredAt, armAt, backoff), armAt, backoffAttrs...)
+	case passEndCountdown:
 		service.logger.Info(ctx, synclog.MsgDispatchSyncRunNoop, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyQueuedUnits, 0), synclog.Count(synclog.KeyPendingUnits, counts.dispatchable))
 		return nil
-	}
-	// b) Nothing dispatchable, but something is genuinely in flight
-	// (DISPATCHING not yet stale, or RUNNING) -- wait for it; no wakeup to
-	// arm, this pass's job here is done.
-	if counts.inFlight > 0 {
-		service.logger.Info(ctx, synclog.MsgDispatchSyncRunWaitingInflight, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyQueuedUnits, 0), synclog.Count(synclog.KeyInFlightUnits, counts.inFlight))
-		return nil
-	}
-	// c) Nothing dispatchable or in flight, but a RETRYING unit has a
-	// future available_at -- arm a redispatch for exactly that time rather
-	// than the default countdown, so a long backoff is honored instead of
-	// being polled early for nothing.
-	if counts.nextDeferredAt != nil {
-		scheduleRedispatch(ctx, service.pool, service.logger, run.id, counts.nextDeferredAt, service.nowUTC())
+	case passEndDeferred:
 		service.logger.Info(ctx, synclog.MsgDispatchSyncRunDeferred, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyQueuedUnits, 0), synclog.Instant(synclog.KeyNextDeferredAt, *counts.nextDeferredAt))
+		return nil
+	case passEndInFlight:
+		service.logger.Info(ctx, synclog.MsgDispatchSyncRunWaitingInflight, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyQueuedUnits, 0), synclog.Count(synclog.KeyInFlightUnits, counts.inFlight))
 		return nil
 	}
 	// d) No pending work of any kind (a zero-unit run, or every unit
 	// already terminal) -- arm finalize (idempotent; handles both the
 	// zero-unit and already-finalized cases the same way
 	// finalize_sync_run's own entry logic already does). A redispatch here
-	// would loop forever with nothing left to ever claim.
+	// would loop forever with nothing left to ever claim. Its own
+	// transaction after the commit: inside the pass it would add a wait on
+	// the finalize row while the pass holds its dispatch row.
 	service.logger.Info(ctx, synclog.MsgDispatchSyncRunNoopFinalize, synclog.Run(synclog.ParseID(run.id)), synclog.Count(synclog.KeyQueuedUnits, 0))
 	finalizeTx, err := service.pool.Begin(ctx)
 	if err != nil {
@@ -699,6 +670,90 @@ WHERE id = $1::uuid`,
 	return nil
 }
 
+// passEnd is how a committed pass left the run: which wake it armed inside its transaction, or that its queued or
+// in-flight units' ends wake it, or (passEndFinalize) that nothing is left and finalize is armed after the commit.
+type passEnd int
+
+const (
+	passEndQueued passEnd = iota
+	passEndCountdown
+	passEndDeferred
+	passEndInFlight
+	passEndFinalize
+)
+
+// dispatchTailLockTimeoutSQL bounds every lock wait of the pass's tail, which runs while the pass holds its dispatch
+// row, units and bucket locks. The re-arm takes ROW EXCLUSIVE on sync_dispatch_outbox, but the commit snapshot already
+// holds it (commitBarrierSQL), so a route mutation's SHARE ROW EXCLUSIVE barrier (syncroute/control.go
+// routeMutationLockSQL) cannot make the tail wait (CHAOS-14523). Transaction-local: the body and the commit snapshot
+// keep their own rules. A timeout rolls the pass back and River redelivers it.
+const dispatchTailLockTimeoutSQL = `SET LOCAL lock_timeout = '1000ms'`
+
+// armPassWake is the pass's tail (passTail): it reads the run's pending units on the pass transaction and re-arms
+// the run's dispatch row there. Any error is returned and the pass commits nothing.
+func (service *NativeDispatchSyncRunService) armPassWake(ctx context.Context, tx pgx.Tx, runID string, admittedAt time.Time, riverQueued int, passDeferredAt *time.Time, claimableAfterSnapshot bool) (passEnd, pendingUnitCounts, error) {
+	if _, err := tx.Exec(ctx, dispatchTailLockTimeoutSQL); err != nil {
+		return 0, pendingUnitCounts{}, err
+	}
+	counts, err := computePendingUnitCounts(ctx, tx, runID, service.nowUTC(), admittedAt)
+	if err != nil {
+		return 0, pendingUnitCounts{}, err
+	}
+	if riverQueued > 0 {
+		// The pass consumed the run's dispatch row, so it re-arms from the run's state after its writes, not only from
+		// this pass's deferrals: a retrying unit an earlier pass deferred keeps its wake, and work still due now
+		// (concurrency-capped units, a unit that became claimable after the guard's snapshot, CHAOS-4605) wants the
+		// countdown. scheduleRedispatch writes ONE wakeup and overwrites a pending row, so it takes the earlier of the two.
+		armAt := service.nowUTC()
+		if at, ok := queuedPassRearmAt(passDeferredAt, counts, claimableAfterSnapshot, armAt); ok {
+			if err := scheduleRedispatch(ctx, tx, service.logger, runID, at, armAt); err != nil {
+				return 0, pendingUnitCounts{}, err
+			}
+		}
+		return passEndQueued, counts, nil
+	}
+	// --- Tail: river_queued == 0 -- nothing was claimable this pass.
+	//
+	// a) Deferred work remains dispatchable now (a PLANNED unit, or a due
+	// RETRYING/stale-DISPATCHING one) -> countdown redispatch so it drains
+	// once slots free up.
+	if counts.dispatchable > 0 {
+		// CHAOS-4605 (codex round 2, P2): this armed the bare countdown and
+		// dropped counts.nextDeferredAt on the floor. Because
+		// scheduleRedispatch's second statement overwrites a pending row
+		// UNCONDITIONALLY, a run holding both dispatchable-but-capped work and
+		// an earlier budget deferral had that deferral pushed out by up to the
+		// countdown. Same rule, same helper, as the riverQueued > 0 arm.
+		armAt := service.nowUTC()
+		// CHAOS-8459: this pass claimed nothing, so the run is waiting on a
+		// cap or a long unit; the re-arm backs off with the idle time and a
+		// unit end wakes the pass at once (CHAOS-10013).
+		backoff, backoffAttrs := rearmBackoff(ctx, tx, service.logger, runID, armAt)
+		if err := scheduleRedispatch(ctx, tx, service.logger, runID, dueNowRearmAtAfter(counts.nextDeferredAt, armAt, backoff), armAt, backoffAttrs...); err != nil {
+			return 0, pendingUnitCounts{}, err
+		}
+		return passEndCountdown, counts, nil
+	}
+	// b) Nothing dispatchable, but a RETRYING unit has a future available_at
+	// -- arm a redispatch for exactly that time rather than the default
+	// countdown, so a long backoff is honored instead of being polled early for
+	// nothing. Also while units are in flight: this pass consumed the run's
+	// row, so without it the deferral would wait for the next unit end.
+	if counts.nextDeferredAt != nil {
+		if err := scheduleRedispatch(ctx, tx, service.logger, runID, counts.nextDeferredAt, service.nowUTC()); err != nil {
+			return 0, pendingUnitCounts{}, err
+		}
+		return passEndDeferred, counts, nil
+	}
+	// c) Nothing dispatchable or deferred, but something is genuinely in
+	// flight (DISPATCHING not yet stale, or RUNNING) -- wait for it; its end
+	// wakes the pass, no wakeup to arm.
+	if counts.inFlight > 0 {
+		return passEndInFlight, counts, nil
+	}
+	return passEndFinalize, counts, nil
+}
+
 // terminalizeFeatureDisabled ports the feature-gate denial branch verbatim:
 // terminalizeFeatureDisabledRun decides whether the run went fully
 // terminal (transition.RunTerminal), and Dispatch() must pick between the
@@ -707,7 +762,7 @@ WHERE id = $1::uuid`,
 // when some units are still genuinely in flight (a normal state at
 // dispatch time, unlike reference-discovery's own always-terminal case).
 func (service *NativeDispatchSyncRunService) terminalizeFeatureDisabled(
-	ctx context.Context, tx pgx.Tx, run *finalizeSyncRun, reason scheduledsync.FeatureDecisionReason, now time.Time,
+	ctx context.Context, tx pgx.Tx, fence *transportFence, run *finalizeSyncRun, reason scheduledsync.FeatureDecisionReason, now time.Time,
 ) error {
 	message := canonicalIncidentFeatureDisabledMessage(reason)
 	transition, err := terminalizeFeatureDisabledRun(ctx, tx, run, message, now)
@@ -725,10 +780,13 @@ func (service *NativeDispatchSyncRunService) terminalizeFeatureDisabled(
 			return err
 		}
 	}
-	service.logger.Warn(ctx, synclog.MsgDispatchSyncRunFeatureDisabled, synclog.Run(synclog.ParseID(run.id)), synclog.Org(synclog.ParseID(run.orgID)), synclog.Text(synclog.KeyErrorCategory, synclog.ParseLabel(featureDisabledErrorCategory)), synclog.Count(synclog.KeyRunningUnits, transition.RunningUnits))
-	if err := tx.Commit(ctx); err != nil {
+	logAfterCommit(ctx, func() {
+		service.logger.Warn(ctx, synclog.MsgDispatchSyncRunFeatureDisabled, synclog.Run(synclog.ParseID(run.id)), synclog.Org(synclog.ParseID(run.orgID)), synclog.Text(synclog.KeyErrorCategory, synclog.ParseLabel(featureDisabledErrorCategory)), synclog.Count(synclog.KeyRunningUnits, transition.RunningUnits))
+	})
+	if committed, err := service.commitFenced(ctx, tx, fence); err != nil || !committed {
 		return err
 	}
+	flushPostCommitLogs(ctx)
 	// CHAOS-4586 (codex round 10): terminalizeFeatureDisabledRun above
 	// already tallied a rollup bump onto Dispatch's own ctx (installed at
 	// this transaction's start); flush it now that the commit it belongs
@@ -736,6 +794,103 @@ func (service *NativeDispatchSyncRunService) terminalizeFeatureDisabled(
 	// this file.
 	flushRollupBumpTally(ctx, service.metrics)
 	return nil
+}
+
+// commitFenced commits the pass through fence. A commit-time refusal (the
+// delivery was superseded during the pass) is reported like a start refusal,
+// with the reason decideCommit took from the locked commit snapshot.
+func (service *NativeDispatchSyncRunService) commitFenced(ctx context.Context, tx pgx.Tx, fence *transportFence) (bool, error) {
+	return service.commitFencedAfter(ctx, tx, fence, nil)
+}
+
+// commitFencedAfter is commitFenced with a tail run inside the pass (transportFence.commitAfter).
+func (service *NativeDispatchSyncRunService) commitFencedAfter(ctx context.Context, tx pgx.Tx, fence *transportFence, tail passTail) (bool, error) {
+	outcome, err := fence.commitAfter(ctx, tx, tail)
+	if err != nil || outcome.committed {
+		return outcome.committed, err
+	}
+	service.logger.Info(ctx, synclog.MsgDispatchSyncRunDeliveryNotCurrent,
+		synclog.Run(synclog.ParseID(fence.args.SyncRunID())),
+		synclog.Text(synclog.KeyReason, synclog.ParseLabel(outcome.reason)),
+		synclog.Count(synclog.KeyDeliveryRouteGeneration, fence.args.RouteGeneration()),
+		synclog.Count(synclog.KeyCurrentRouteGeneration, outcome.routeGeneration))
+	return false, nil
+}
+
+// transportReference is currentTransportReference's decision with its first failing clause (empty when current)
+// and the route's generation (-1 when the route row is missing).
+type transportReference struct {
+	current         bool
+	reason          string
+	routeGeneration int64
+}
+
+// transportRow is the route and outbox row images one delivery is judged on; nil fields are missing rows.
+type transportRow struct {
+	routeTransport, outboxStatus, outboxTransport     *string
+	routeGeneration, outboxGeneration, outboxAttempts *int64
+	routePaused, outboxFound                          *bool
+}
+
+// readTransportRow reads the route and the outbox row in ONE statement, so a refusal's reason describes the
+// snapshot that refused it, never a later one.
+func readTransportRow(ctx context.Context, tx pgx.Tx, args Args, kind string) (transportRow, error) {
+	var row transportRow
+	err := tx.QueryRow(ctx, `
+SELECT route.transport, route.generation, route.paused,
+       outbox.found, outbox.status, outbox.dispatched_transport, outbox.dispatched_route_generation, outbox.attempts
+FROM (SELECT 1) AS one
+LEFT JOIN public.sync_dispatch_transport_routes AS route ON route.kind = $4
+LEFT JOIN LATERAL (
+    SELECT true AS found, status, dispatched_transport, dispatched_route_generation, attempts
+    FROM public.sync_dispatch_outbox
+    WHERE id = $1::uuid AND sync_run_id = $2::uuid AND org_id = $3 AND kind = $4
+) AS outbox ON true`,
+		args.OutboxID(), args.SyncRunID(), args.OrganizationID(), kind,
+	).Scan(&row.routeTransport, &row.routeGeneration, &row.routePaused, &row.outboxFound, &row.outboxStatus,
+		&row.outboxTransport, &row.outboxGeneration, &row.outboxAttempts)
+	if err != nil {
+		return transportRow{}, ErrFinalizeSyncRunUnavailable
+	}
+	return row, nil
+}
+
+func (row transportRow) currentRouteGeneration() int64 {
+	if row.routeGeneration == nil {
+		return -1
+	}
+	return *row.routeGeneration
+}
+
+// readTransportReference is the start guard: currentTransportReference read with the row images, its reason the
+// first failing clause in the guard's own order.
+func readTransportReference(ctx context.Context, tx pgx.Tx, args Args, kind string) (transportReference, error) {
+	row, err := readTransportRow(ctx, tx, args, kind)
+	if err != nil {
+		return transportReference{}, err
+	}
+	reference := transportReference{routeGeneration: row.currentRouteGeneration()}
+	switch {
+	case row.outboxFound == nil:
+		reference.reason = "outbox_row_missing"
+	case row.outboxStatus == nil || *row.outboxStatus != "dispatched":
+		reference.reason = "outbox_not_dispatched"
+	case row.outboxTransport == nil || *row.outboxTransport != "river":
+		reference.reason = "outbox_other_transport"
+	case row.routeTransport == nil:
+		reference.reason = "route_row_missing"
+	case *row.routeTransport != "river":
+		reference.reason = "route_other_transport"
+	case row.routePaused == nil || *row.routePaused:
+		reference.reason = "route_paused"
+	case row.outboxGeneration == nil || *row.outboxGeneration != reference.routeGeneration || args.RouteGeneration() != reference.routeGeneration:
+		reference.reason = "route_generation_mismatch"
+	case row.outboxAttempts == nil || *row.outboxAttempts != args.Attempt():
+		reference.reason = "delivery_attempt_mismatch"
+	default:
+		reference.current = true
+	}
+	return reference, nil
 }
 
 // denyRun ports the total-cap hard-deny branch verbatim: two different
@@ -750,7 +905,7 @@ func (service *NativeDispatchSyncRunService) terminalizeFeatureDisabled(
 // skips terminal runs) and pollutes coverage as a permanent requested-but-
 // uncovered window.
 func (service *NativeDispatchSyncRunService) denyRun(
-	ctx context.Context, tx pgx.Tx, run *finalizeSyncRun, decision guardDecision, now time.Time,
+	ctx context.Context, tx pgx.Tx, fence *transportFence, run *finalizeSyncRun, decision guardDecision, now time.Time,
 ) error {
 	errorText := decision.reason
 	if errorText == "" {
@@ -787,10 +942,13 @@ func (service *NativeDispatchSyncRunService) denyRun(
 			}
 			recordRollupBump(ctx, rollupPathDenied)
 		}
-		service.logger.Warn(ctx, synclog.MsgDispatchSyncRunDeniedWithActiveUnits, synclog.Run(synclog.ParseID(run.id)), synclog.Text(synclog.KeyReason, synclog.ParseLabel(decision.reason)), synclog.Count(synclog.KeyFailedPlannedUnits, failedPlanned), synclog.Count(synclog.KeyFailedStaleDispatchingUnits, failedStale))
-		if err := tx.Commit(ctx); err != nil {
+		logAfterCommit(ctx, func() {
+			service.logger.Warn(ctx, synclog.MsgDispatchSyncRunDeniedWithActiveUnits, synclog.Run(synclog.ParseID(run.id)), synclog.Text(synclog.KeyReason, synclog.ParseLabel(decision.reasonCode)), synclog.Count(synclog.KeyFailedPlannedUnits, failedPlanned), synclog.Count(synclog.KeyFailedStaleDispatchingUnits, failedStale))
+		})
+		if committed, err := service.commitFenced(ctx, tx, fence); err != nil || !committed {
 			return err
 		}
+		flushPostCommitLogs(ctx)
 		flushRollupBumpTally(ctx, service.metrics)
 		return nil
 	}
@@ -816,10 +974,13 @@ WHERE id = $1::uuid`,
 		map[string]any{}, &errorText); err != nil {
 		return err
 	}
-	service.logger.Warn(ctx, synclog.MsgDispatchSyncRunDenied, synclog.Run(synclog.ParseID(run.id)), synclog.Text(synclog.KeyReason, synclog.ParseLabel(decision.reason)), synclog.Count(synclog.KeyFailedPlannedUnits, failedPlanned))
-	if err := tx.Commit(ctx); err != nil {
+	logAfterCommit(ctx, func() {
+		service.logger.Warn(ctx, synclog.MsgDispatchSyncRunDenied, synclog.Run(synclog.ParseID(run.id)), synclog.Text(synclog.KeyReason, synclog.ParseLabel(decision.reasonCode)), synclog.Count(synclog.KeyFailedPlannedUnits, failedPlanned))
+	})
+	if committed, err := service.commitFenced(ctx, tx, fence); err != nil || !committed {
 		return err
 	}
+	flushPostCommitLogs(ctx)
 	flushRollupBumpTally(ctx, service.metrics)
 	return nil
 }

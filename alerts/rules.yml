@@ -482,6 +482,51 @@ groups:
             has been unavailable for five minutes.
 
   # ---------------------------------------------------------------------------
+  # Daily metrics blocked runs (CHAOS-13863)
+  # ---------------------------------------------------------------------------
+  # A daily metrics partition that ends for good is written failed_permanent, and the
+  # nightly blocked-run pass marks a run that can never finish. Both counters are
+  # cumulative, exported by the worker (internal/jobruntime/telemetry.go). The
+  # reconcile-failed rule exists because the pass is fail-open: marked and cleared
+  # sitting at zero cannot tell a healthy org from a pass that never ran.
+  - name: daily_metrics_blocked_runs
+    interval: 60s
+    rules:
+      - alert: DailyMetricsRunBlocked
+        expr: |
+          sum(increase(dev_health_daily_metrics_runs_blocked_marked_total[24h])) > 0
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "A daily metrics run can no longer finish"
+          description: |
+            {{ $value | printf "%.0f" }} daily metrics run(s) were marked blocked in the last day,
+            so their completion fence is never written. List them with
+            `dho workers metrics daily-blocked --org <org>`; the blocked reason names the action.
+            A partition reason (a partition ended failed_permanent and nothing is left to
+            advance; the run stays running): decide on a `daily-redrive` of the org-day.
+            finalize_failed (every partition succeeded, the finalize failed on its last attempt;
+            the run is failed): no redrive selects a failed run, so start a new run for the day
+            with `dho workers metrics daily-start --rerun-tag <tag>`. The old row clears from
+            daily-blocked at the next nightly reconcile once a later run of the day covers it
+            (full-org, or every repository of the failed run; a reopened later run still covers
+            while it recomputes).
+
+      - alert: DailyMetricsBlockedReconcileFailing
+        expr: |
+          sum(increase(dev_health_daily_metrics_runs_blocked_reconcile_failed_total[24h])) > 0
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "The blocked daily metrics run pass is failing"
+          description: |
+            The nightly blocked-run reconcile failed {{ $value | printf "%.0f" }} time(s) in the last
+            day. The pass is fail-open, so a stuck run is not marked while it fails. Check the
+            worker log line "daily blocked-run reconcile failed" and the domain database.
+
+  # ---------------------------------------------------------------------------
   # Provider artifact integrity (CHAOS-4184, follow-up to CHAOS-4177)
   # ---------------------------------------------------------------------------
   - name: provider_artifact_integrity
@@ -496,6 +541,16 @@ groups:
       # provider's artifacts, all day) still produces successful units, an
       # advancing coverage board, and reports_complete=true -- nothing else
       # in the pipeline notices, and the counter sits unwatched.
+      #
+      # Ratio, not recurrence (CHAOS-4240). The alert divides the skip counter by
+      # dev_health_provider_artifact_reads_total{provider,dataset}, the count of
+      # artifact read attempts (every skip is also a read, so the ratio is at
+      # most 1), and fires when more than 10% of a provider/dataset's reads were
+      # skipped over the window. The min-volume guard (>= 50 reads in the
+      # window) stops a quiet source from paging on one or two bad artifacts.
+      # Numerator and denominator use the same window and the same
+      # (provider, dataset) grouping; the reads counter has no reason,
+      # repository or run label either.
       #
       # Window vs `for`, and why `for` is LONGER than the window. Skips land
       # in bursts, once per sync run, not as a continuous stream. A single
@@ -636,9 +691,19 @@ groups:
       # still cannot.
       - alert: ProviderArtifactSkipsSustained
         expr: |
+          (
+            sum by (provider, dataset) (
+              increase(dev_health_provider_artifact_skipped_total[25h])
+            )
+            /
+            sum by (provider, dataset) (
+              increase(dev_health_provider_artifact_reads_total[25h])
+            )
+          ) > 0.1
+          and
           sum by (provider, dataset) (
-            increase(dev_health_provider_artifact_skipped_total[25h])
-          ) > 0
+            increase(dev_health_provider_artifact_reads_total[25h])
+          ) >= 50
         for: 26h
         labels:
           severity: warning
@@ -646,13 +711,12 @@ groups:
         annotations:
           summary: "Provider {{ $labels.provider }}/{{ $labels.dataset }} is sustaining artifact skips"
           description: |
-            dev_health_provider_artifact_skipped_total has stayed above zero
-            for {{ $labels.provider }}/{{ $labels.dataset }} for at least
-            26 hours -- a RECURRING partial failure, not an isolated bad
-            artifact (CHAOS-4184, follow-up to CHAOS-4177). This does not
-            measure how large a share of artifacts is failing, only that
-            skips keep recurring; check the raw counter and WARN log volume
-            to judge severity. It also aggregates across every organization
+            More than 10% of artifact reads for {{ $labels.provider }}/{{ $labels.dataset }}
+            were skipped (dev_health_provider_artifact_skipped_total over
+            dev_health_provider_artifact_reads_total, 25 h window, at least
+            50 reads) for at least 26 hours -- a SUSTAINED partial failure,
+            not an isolated bad artifact (CHAOS-4184, follow-up to CHAOS-4177;
+            the ratio is CHAOS-4240). It also aggregates across every organization
             sharing this provider/dataset (the metric carries no org label
             by design), so a sustained reading can be several different
             organizations' independent isolated skips rather than one
@@ -668,7 +732,7 @@ groups:
             available for that total condition even though this alert's own
             metric still cannot say which repository is affected. The
             metric's `reason` label
-            (unreadable_archive / artifact_unavailable / artifact_oversized /
+            (unreadable_archive / artifact_unavailable / artifact_oversized / artifact_expired /
             other, the last added CHAOS-4315) narrows the
             failure shape.
 
@@ -1115,6 +1179,41 @@ groups:
             workgraph_issue_pr_fallback_beside_native_issue_rows_total and
             workgraph_issue_pr_fallback_pull_request_issue_side_rows_total, and
             the pre-step issue_pr_fallback_invariant.
+
+  # ---------------------------------------------------------------------------
+  # Sync plan executed-proof gate. sync_plan_gate_total counts each planner
+  # decision per (provider, dataset, outcome). executed_proof_unsatisfied means
+  # the gate refused a pair that was attempted before and never persisted a
+  # row; the planner then plans nothing for it. The rule watches the canonical
+  # work-items claim only: it carries a waiver (ruling D7011), so a refusal
+  # there means the waiver is gone or broken and work-item data stops. Other
+  # pairs without proof yet (PagerDuty datasets today) count on the same
+  # series and do not hold this rule red. The pair is also in the WARN log
+  # line sync.plan.executed_proof_unsatisfied. Created in
+  # SigNoz by hand as a builder threshold rule (PromQL does not evaluate
+  # there): docs/operate/observe/dashboards-and-alerts.md.
+  # ---------------------------------------------------------------------------
+  - name: sync_plan_gate
+    interval: 1m
+    rules:
+      - alert: SyncPlanExecutedProofUnsatisfied
+        expr: |
+          sum by (provider) (increase(sync_plan_gate_total{dataset="work-items",outcome="executed_proof_unsatisfied"}[2h])) > 0
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Sync planner refuses {{ $labels.provider }}/work-items: attempted, never proven"
+          description: |
+            The executed-proof gate refused to plan {{ $labels.provider }}/work-items
+            about {{ $value | humanize }} times in the last two hours. The
+            work-items claim should carry the work-item family waiver, so no
+            new work-item sync is planned for this provider and its data
+            stops. Next: the WARN log line
+            sync.plan.executed_proof_unsatisfied (provider, dataset, org_id,
+            source_id), the pair's sync_executed_proof_ledger row, and
+            sync_plan_gate_total{outcome="planned"} for the same pair, and
+            workItemFamilyExecutedProofWaiver in execution_registry.go.
 
   # ---------------------------------------------------------------------------
   # Push credential projection (CHAOS-10897). The reconcile compares the push

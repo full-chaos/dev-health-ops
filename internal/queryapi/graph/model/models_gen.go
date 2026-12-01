@@ -269,6 +269,7 @@ type AIReviewLoadRow struct {
 	PostFirstReviewPushesPerPr *float64 `json:"postFirstReviewPushesPerPr,omitempty"`
 	PickupLatencyHours         *float64 `json:"pickupLatencyHours,omitempty"`
 	ReviewCommentsPerLoc       *float64 `json:"reviewCommentsPerLoc,omitempty"`
+	Day                        *string  `json:"day,omitempty"`
 }
 
 type AIReviewerConcentrationSummary struct {
@@ -399,6 +400,8 @@ type AnalyticsResult struct {
 	EvidenceQualityDistribution graphqljson.JSON       `json:"evidenceQualityDistribution,omitempty"`
 	EvidenceQualityStats        *EvidenceQualityStats  `json:"evidenceQualityStats,omitempty"`
 	EvidenceQualityByGroup      []EvidenceQualityGroup `json:"evidenceQualityByGroup,omitempty"`
+	// Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: the request's team scope selects teams that together own no repository (team_repo_ownership, as of now), so every series and breakdown of the team scope is empty. Null when the request has no team scope, when the selected teams own one or more repositories (also when the window has no rows), and when the batch holds a request that does not read repository ownership (a stored team column) or a sankey or flow matrix. Never a value of 0 and never a healthy answer. The ORG series is not changed by it.
+	FilterEmptyReason *string `json:"filterEmptyReason,omitempty"`
 }
 
 type BreakdownRequestInput struct {
@@ -489,11 +492,16 @@ type CapacityDistributionBin struct {
 }
 
 type CapacityForecast struct {
-	ForecastID          string            `json:"forecastId"`
-	ComputedAt          string            `json:"computedAt"`
-	TeamID              *string           `json:"teamId,omitempty"`
-	WorkScopeID         *string           `json:"workScopeId,omitempty"`
-	BacklogSize         int               `json:"backlogSize"`
+	ForecastID  string  `json:"forecastId"`
+	ComputedAt  string  `json:"computedAt"`
+	TeamID      *string `json:"teamId,omitempty"`
+	WorkScopeID *string `json:"workScopeId,omitempty"`
+	// The sum of the WIP on each work-item key's (provider, work scope, team) newest day. It is not bounded by historyDays: a key whose newest day is before the window start still adds its WIP, and backlogState says so.
+	BacklogSize int `json:"backlogSize"`
+	// How backlogSize was found against the window start (the forecast day minus historyDays days): MEASURED, STALE or NO_ROWS (see NewestDayState). Null on a stored forecast (capacityForecasts), which keeps no read state.
+	BacklogState *NewestDayState `json:"backlogState,omitempty"`
+	// The oldest of the newest work-item days that backlogSize is read from. Null when backlogState is NO_ROWS or null.
+	BacklogAsOfDay      *graphqldate.Date `json:"backlogAsOfDay,omitempty"`
 	TargetItems         *int              `json:"targetItems,omitempty"`
 	TargetDate          *graphqldate.Date `json:"targetDate,omitempty"`
 	P50Date             *graphqldate.Date `json:"p50Date,omitempty"`
@@ -612,12 +620,14 @@ type CognitiveLoadResult struct {
 }
 
 type CognitiveLoadSignal struct {
-	Day                   graphqldate.Date `json:"day"`
-	PrInterruptionLoad    float64          `json:"prInterruptionLoad"`
-	ContextSpreadCount    float64          `json:"contextSpreadCount"`
-	ReviewRequestLoad     float64          `json:"reviewRequestLoad"`
-	AfterHoursCommitRatio *float64         `json:"afterHoursCommitRatio,omitempty"`
-	WeekendCommitRatio    *float64         `json:"weekendCommitRatio,omitempty"`
+	Day                graphqldate.Date `json:"day"`
+	PrInterruptionLoad float64          `json:"prInterruptionLoad"`
+	ContextSpreadCount float64          `json:"contextSpreadCount"`
+	ReviewRequestLoad  float64          `json:"reviewRequestLoad"`
+	// How the three developer fields of this day (prInterruptionLoad, contextSpreadCount, reviewRequestLoad) were read: MEASURED (at least one developer row that day, so a 0 is a measured 0) or NO_ROWS (the day has team rows only, so the 0 values are not a measurement). STALE is not used for this field: the day is the day of the row. See NewestDayState.
+	DeveloperState        NewestDayState `json:"developerState"`
+	AfterHoursCommitRatio *float64       `json:"afterHoursCommitRatio,omitempty"`
+	WeekendCommitRatio    *float64       `json:"weekendCommitRatio,omitempty"`
 }
 
 type ComplexityPoint struct {
@@ -945,7 +955,7 @@ type HomeResult struct {
 	DataConfidence *HomeDataConfidence `json:"dataConfidence"`
 	// Coverage and ingestion quality for the selected repository scope; distinct from org-wide dataConfidence.
 	ScopeDataConfidence *HomeScopeDataConfidence `json:"scopeDataConfidence"`
-	// Why the repositories the request names (a repo-level scope's ids, or what.repos) matched nothing, one value for the whole answer (CHAOS-9098). repository_not_in_team: every named repository exists and none is held by the selected teams. repository_not_found: a named repository resolved to nothing and no named repository matched. Null when the request names no repository and whenever something matched: also when only part of the named repositories is in the team or resolves (the value covers the part that matched), and when the scope resolved and the window has no rows. Filters AND and never widen.
+	// Why the repositories the request names (a repo-level scope's ids, or what.repos) matched nothing, one value for the whole answer (CHAOS-9098). repository_not_in_team: every named repository exists and none is held by the selected teams. repository_not_found: a named repository resolved to nothing and no named repository matched. Null when the request names no repository and whenever something matched: also when only part of the named repositories is in the team or resolves (the value covers the part that matched), and when the scope resolved and the window has no rows. Filters AND and never widen. An unresolved service or developer scope (its ids name nothing) answers no rows and says service_not_found or developer_not_found (CHAOS-13707).
 	FilterEmptyReason *string `json:"filterEmptyReason,omitempty"`
 }
 
@@ -1151,6 +1161,8 @@ type OperatingReviewDelta struct {
 	Status     string   `json:"status"`
 	// False = the prior week holds no stored value for the metric (CHAOS-8115); see ``OperatingReviewMetric.hasData``. ``priorValue`` is then a 0 placeholder, ``absolute`` is 0, ``percent`` is null and ``status`` is empty: a client draws "No data" for the prior week and no change (CHAOS-8115, CHAOS-9111).
 	HasPriorData bool `json:"hasPriorData"`
+	// Why the prior week has no value although it may hold one (CHAOS-13977): READ_FAILED = a read of the prior week that the value depends on failed, so ``hasPriorData`` is false and ``priorValue`` is a 0 placeholder, not a missing week. Null = no read the prior value depends on failed. A cancelled request is not a failed read.
+	DegradedReason *string `json:"degradedReason,omitempty"`
 }
 
 type OperatingReviewInput struct {
@@ -1166,7 +1178,7 @@ type OperatingReviewMetric struct {
 	Value float64               `json:"value"`
 	Unit  string                `json:"unit"`
 	Delta *OperatingReviewDelta `json:"delta"`
-	// True = the week holds a stored value for the metric (CHAOS-8115). False = no row of the metric's daily table in the week, only NULL values, or a read that failed: ``value`` is then a 0 placeholder, not a measured zero, and a client draws "No data". True with ``value`` 0 is a stored zero.
+	// True = the week holds a stored value for the metric (CHAOS-8115). False = no row of the metric's daily table in the week, only NULL values, or a read that failed (then ``degradedReason`` is READ_FAILED): ``value`` is then a 0 placeholder, not a measured zero, and a client draws "No data". True with ``value`` 0 is a stored zero.
 	HasData bool `json:"hasData"`
 	// Whether the request's team selection narrows this metric (CHAOS-8516).
 	Scope OperatingReviewMetricScope `json:"scope"`
@@ -1174,6 +1186,8 @@ type OperatingReviewMetric struct {
 	RateState *string `json:"rateState,omitempty"`
 	// What the change failure rate of the week stands on (CHAOS-9630): the evidence basis, the deployments (D), the deployments with a final status (K), their coverage K / D and, when there is no rate, why. Null for every other metric. Served for change failure rate whatever its state.
 	ChangeFailureEvidence *ChangeFailureEvidence `json:"changeFailureEvidence,omitempty"`
+	// Why the week has no value although it may hold one (CHAOS-13977): READ_FAILED = a read of the week that the value depends on failed, so ``hasData`` is false and ``value`` is a 0 placeholder: the metric is unavailable, not a missing week and not a zero. A metric with two reads (mttr_hours, ai_opportunity_signals) is READ_FAILED when a read its value depends on failed, and never serves the value of the other read alone. Null = no read the value depends on failed. A cancelled request is not a failed read.
+	DegradedReason *string `json:"degradedReason,omitempty"`
 }
 
 type OperatingReviewSection struct {
@@ -1387,13 +1401,13 @@ type RepoCoverageBaseline struct {
 	RepoID string `json:"repoId"`
 	// The repository's full name in the org's catalogue. Null = the catalogue holds no name; never the id.
 	RepoName *string `json:"repoName,omitempty"`
-	// Mean line coverage, in percent (0 to 100), over the days of the 30 that hold a value. Null = fewer than 7 such days (``lineDays``): then there is no baseline. Never 0 for "none", never the current value.
+	// Line coverage, in percent (0 to 100), pooled over the counted days of the 30: covered lines over total lines. A counted day stores both line counts and more than 0 lines; a day with a percent but no line counts is in neither sum. Null = fewer than 7 counted days (``lineDays``): then there is no baseline. Never 0 for "none", never the current value.
 	LineBaselinePct *float64 `json:"lineBaselinePct,omitempty"`
-	// Days of the 30 that hold a line coverage value.
+	// Counted days of the 30: days that store both line counts and more than 0 lines.
 	LineDays int `json:"lineDays"`
-	// Mean branch coverage, in percent; the same rules as ``lineBaselinePct``.
+	// Pooled branch coverage, in percent (0 to 100): the branches covered over the branches total of the repository's stored branch counts, over the 30 days. A day with no stored branch counts, or with no branches, is in neither sum and is not a day with a value. Null = fewer than 7 such days (``branchDays``), or none. Never 0 for "none", never the current value.
 	BranchBaselinePct *float64 `json:"branchBaselinePct,omitempty"`
-	// Days of the 30 that hold a branch coverage value.
+	// Days of the 30 that store branch counts and more than 0 branches.
 	BranchDays int `json:"branchDays"`
 }
 
@@ -1529,13 +1543,13 @@ type SavedReportType struct {
 }
 
 type ScopeCoverageBaseline struct {
-	// Mean, in percent (0 to 100), of the scope's line coverage of each day that holds a value, over the 30 days. Null = fewer than 7 such days (``lineDays``): then there is no baseline. Never 0 for "none", never the current value.
+	// Line coverage of the scope, in percent (0 to 100): one ratio, covered lines over total lines of every counted repository day of the scope in the 30 days. A counted repository day stores both line counts and more than 0 lines; one with a percent but no line counts is in neither sum. Null = fewer than 7 days with a counted repository day (``lineDays``): then there is no baseline. Never 0 for "none", never the current value.
 	LineBaselinePct *float64 `json:"lineBaselinePct,omitempty"`
-	// Days of the 30 on which at least one repository of the scope holds a line coverage value.
+	// Days of the 30 on which at least one repository of the scope has a counted day.
 	LineDays int `json:"lineDays"`
-	// Mean branch coverage, in percent; the same rules as ``lineBaselinePct``.
+	// Pooled branch coverage, in percent (0 to 100): the branches covered over the branches total of the stored branch counts of every repository and day of the scope in the 30 days, not the mean of the day values. A repository-day with no stored branch counts, or with no branches, is in neither sum. Null = fewer than 7 days with a value (``branchDays``), or none. Never 0 for "none", never the current value.
 	BranchBaselinePct *float64 `json:"branchBaselinePct,omitempty"`
-	// Days of the 30 on which at least one repository of the scope holds a branch coverage value.
+	// Days of the 30 on which at least one repository of the scope has stored branch counts and more than 0 branches.
 	BranchDays int `json:"branchDays"`
 }
 
@@ -1698,6 +1712,20 @@ type TestOpsJobFailuresResult struct {
 	TotalCount int `json:"totalCount"`
 	// True = ``totalCount`` is above the number of ``groups`` served.
 	Truncated bool `json:"truncated"`
+	// Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ``teamIds`` selects teams that together own no repository (team_repo_ownership, as of now). Null when ``teamIds`` is not set, and when the selected teams own one or more repositories, also when the window has no rows.
+	FilterEmptyReason *string `json:"filterEmptyReason,omitempty"`
+}
+
+// Report completeness of the runs behind the window's case counts, summed over its measured repository days (a run with counted suites on two days counts on each). A run is partial when a counted attempt, or its newest attempt, has a completeness row that names a lost report; unmarked when such an attempt has no completeness row (for example a provider that writes none); else complete. A repository day stored before these counts is not measured: it adds nothing to the sums and is counted in unmeasuredDays, never read as complete.
+type TestOpsReportCompleteness struct {
+	// Count of runs with a counted test suite, summed over the measured repository days.
+	ReportRuns int `json:"reportRuns"`
+	// Count of runs, of reportRuns, read as partial: a report was lost, so some of their cases are not counted.
+	PartialRuns int `json:"partialRuns"`
+	// Count of runs, of reportRuns, with no completeness mark: not known to be complete.
+	UnmarkedRuns int `json:"unmarkedRuns"`
+	// Count of repository days of the window with no completeness record: missing, not zero and not healthy. Such a day adds nothing to the three run counts.
+	UnmeasuredDays int `json:"unmeasuredDays"`
 }
 
 type TestOpsRiskBreakdownItem struct {
@@ -1708,6 +1736,9 @@ type TestOpsRiskBreakdownItem struct {
 type TestOpsRiskInput struct {
 	StartDate graphqldate.Date `json:"startDate"`
 	EndDate   graphqldate.Date `json:"endDate"`
+	RepoIds   []string         `json:"repoIds,omitempty"`
+	// Team ids. Narrows to the repositories these teams OWN (team_repo_ownership, as of now); person membership is never read. With ``repoIds`` both apply.
+	TeamIds []string `json:"teamIds,omitempty"`
 }
 
 type TestOpsRiskQuadrantPoint struct {
@@ -1725,13 +1756,15 @@ type TestOpsRiskResult struct {
 	PipelineStability    *float64                   `json:"pipelineStability,omitempty"`
 	Timeseries           []TestOpsRiskTrendPoint    `json:"timeseries"`
 	QualityDragBreakdown []TestOpsRiskBreakdownItem `json:"qualityDragBreakdown"`
-	QuadrantData         []TestOpsRiskQuadrantPoint `json:"quadrantData"`
-	ConfidenceSpark      []TestOpsRiskSparkPoint    `json:"confidenceSpark"`
-	ConfidenceDelta      *float64                   `json:"confidenceDelta,omitempty"`
-	DragSpark            []TestOpsRiskSparkPoint    `json:"dragSpark"`
-	DragDelta            *float64                   `json:"dragDelta,omitempty"`
-	StabilitySpark       []TestOpsRiskSparkPoint    `json:"stabilitySpark"`
-	StabilityDelta       *float64                   `json:"stabilityDelta,omitempty"`
+	// True when any repository row of the latest quality-drag day has a failure-rework, flake-investigation, queue-wait or retry-overhead part that was not measured; qualityDragHours and the breakdown then sum only the known parts.
+	QualityDragPartial bool                       `json:"qualityDragPartial"`
+	QuadrantData       []TestOpsRiskQuadrantPoint `json:"quadrantData"`
+	ConfidenceSpark    []TestOpsRiskSparkPoint    `json:"confidenceSpark"`
+	ConfidenceDelta    *float64                   `json:"confidenceDelta,omitempty"`
+	DragSpark          []TestOpsRiskSparkPoint    `json:"dragSpark"`
+	DragDelta          *float64                   `json:"dragDelta,omitempty"`
+	StabilitySpark     []TestOpsRiskSparkPoint    `json:"stabilitySpark"`
+	StabilityDelta     *float64                   `json:"stabilityDelta,omitempty"`
 }
 
 type TestOpsRiskSparkPoint struct {
@@ -1744,31 +1777,103 @@ type TestOpsRiskTrendPoint struct {
 	RiskScore float64          `json:"riskScore"`
 }
 
+// The test cases of the window, summed over its repository days, by status.
+type TestOpsTestCaseCounts struct {
+	Passed int `json:"passed"`
+	// Failed and errored cases.
+	Failed      int `json:"failed"`
+	Skipped     int `json:"skipped"`
+	Quarantined int `json:"quarantined"`
+	// Every case of the window, including skipped and quarantined.
+	Total int `json:"total"`
+}
+
+// How much of CI reports tests. A run counts when it is completed (success, failure, error or timeout, every workflow); cancelled, skipped, queued and running runs are not in it.
+type TestOpsTestCoverage struct {
+	// Completed CI runs whose start day is in the window, in scope, from every workflow and provider.
+	CompletedRuns int `json:"completedRuns"`
+	// Of those, the runs with at least one stored test suite that holds at least one test case.
+	RunsWithTests int `json:"runsWithTests"`
+	// ``runsWithTests`` as a percent of ``completedRuns`` (0 to 100). Null = no completed run in scope (not 0).
+	SharePct *float64 `json:"sharePct,omitempty"`
+}
+
+type TestOpsTestWindowInput struct {
+	// First day of the window (UTC), included.
+	SinceDate graphqldate.Date `json:"sinceDate"`
+	// Last day of the window (UTC), included. At most 90 days after ``sinceDate``; a later day, or a day before ``sinceDate``, is an error, not a cut answer.
+	UntilDate graphqldate.Date `json:"untilDate"`
+	RepoIds   []string         `json:"repoIds,omitempty"`
+	// Team ids. Narrows to the repositories these teams OWN (team_repo_ownership, as of now); person membership is never read. With ``repoIds`` both apply.
+	TeamIds []string `json:"teamIds,omitempty"`
+}
+
+type TestOpsTestWindowResult struct {
+	SinceDate graphqldate.Date       `json:"sinceDate"`
+	UntilDate graphqldate.Date       `json:"untilDate"`
+	Coverage  *TestOpsTestCoverage   `json:"coverage"`
+	Cases     *TestOpsTestCaseCounts `json:"cases"`
+	// ``passed / (passed + failed)`` over the window, as a percent (0 to 100); skipped and quarantined cases are not in the denominator. Null = no passed or failed case.
+	PassRatePct *float64 `json:"passRatePct,omitempty"`
+	// ``failed / (passed + failed)`` over the window, as a percent (0 to 100). Null = no passed or failed case.
+	FailureRatePct *float64 `json:"failureRatePct,omitempty"`
+	// Summed flaky case names over summed distinct case names of the window, as a percent (0 to 100). Null = no distinct case, or a day stored without the counts (the whole window is then unavailable, not a smaller one).
+	FlakeRatePct *float64 `json:"flakeRatePct,omitempty"`
+	// Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ``teamIds`` selects teams that together own no repository (team_repo_ownership, as of now). Null when ``teamIds`` is not set, and when the selected teams own one or more repositories, also when the window has no rows.
+	FilterEmptyReason *string `json:"filterEmptyReason,omitempty"`
+	// Report completeness of the runs behind ``cases``: partial and unmarked runs, and the repository days not measured.
+	ReportCompleteness *TestOpsReportCompleteness `json:"reportCompleteness"`
+}
+
+// Estimate coverage of the scope, read from each coverage grain's (provider, work scope, team) own newest row: per grain, not one newest day for the scope, and not bounded by the window. Never null: with no coverage row it is the zero object.
 type ThroughputEstimateCoverage struct {
 	Ratio            *float64 `json:"ratio,omitempty"`
 	EstimatedCount   int      `json:"estimatedCount"`
 	UnestimatedCount int      `json:"unestimatedCount"`
 	BacklogSize      int      `json:"backlogSize"`
+	// The number of coverage grains (provider, work scope, team) the counts are read from. 0: the scope has no coverage row, and the zero counts and ratio 0 are not a measurement.
+	GrainCount int `json:"grainCount"`
+	// How the newest days of the grains stand against the window start (the forecast day minus historyWeeks weeks): MEASURED, STALE, or NO_ROWS when grainCount is 0 (see NewestDayState).
+	State NewestDayState `json:"state"`
+	// The oldest of the newest days of the grains the counts are read from. Null when state is NO_ROWS.
+	AsOfDay *graphqldate.Date `json:"asOfDay,omitempty"`
 }
 
 type ThroughputForecast struct {
-	ForecastID          string                      `json:"forecastId"`
-	ComputedAt          string                      `json:"computedAt"`
-	TeamID              *string                     `json:"teamId,omitempty"`
-	WorkScopeID         *string                     `json:"workScopeId,omitempty"`
-	BacklogSize         int                         `json:"backlogSize"`
-	HistoryWeeks        int                         `json:"historyWeeks"`
-	P50Weeks            *int                        `json:"p50Weeks,omitempty"`
-	P75Weeks            *int                        `json:"p75Weeks,omitempty"`
-	P90Weeks            *int                        `json:"p90Weeks,omitempty"`
-	RollingWindows      []ThroughputRollingWindow   `json:"rollingWindows"`
-	PrimaryRisk         *ThroughputRiskOverlay      `json:"primaryRisk"`
-	WipCongestion       *ThroughputRiskOverlay      `json:"wipCongestion"`
-	StaleWip            *ThroughputStaleWip         `json:"staleWip,omitempty"`
-	EstimateCoverage    *ThroughputEstimateCoverage `json:"estimateCoverage,omitempty"`
-	ReviewBottleneck    *ThroughputRiskOverlay      `json:"reviewBottleneck"`
-	IncidentLoad        *ThroughputRiskOverlay      `json:"incidentLoad"`
-	InsufficientHistory bool                        `json:"insufficientHistory"`
+	ForecastID  string  `json:"forecastId"`
+	ComputedAt  string  `json:"computedAt"`
+	TeamID      *string `json:"teamId,omitempty"`
+	WorkScopeID *string `json:"workScopeId,omitempty"`
+	BacklogSize int     `json:"backlogSize"`
+	// How backlogSize was found: MEASURED, STALE, NO_ROWS or SUPPLIED (see ThroughputBacklogState).
+	BacklogState ThroughputBacklogState `json:"backlogState"`
+	// The oldest of the newest work-item days that backlogSize is read from. Null when backlogState is NO_ROWS or SUPPLIED.
+	BacklogAsOfDay *graphqldate.Date `json:"backlogAsOfDay,omitempty"`
+	// Why the backlog read is not a healthy measurement: the backlogState value (STALE or NO_ROWS) when the read is stale or found no work-item row; null when backlogState is MEASURED or SUPPLIED.
+	DegradedReason *string                   `json:"degradedReason,omitempty"`
+	HistoryWeeks   int                       `json:"historyWeeks"`
+	P50Weeks       *int                      `json:"p50Weeks,omitempty"`
+	P75Weeks       *int                      `json:"p75Weeks,omitempty"`
+	P90Weeks       *int                      `json:"p90Weeks,omitempty"`
+	RollingWindows []ThroughputRollingWindow `json:"rollingWindows"`
+	PrimaryRisk    *ThroughputRiskOverlay    `json:"primaryRisk"`
+	// value: the current WIP (the sum of each work-item key's newest row INSIDE the window) over the window's average daily WIP. The current WIP is as of wipCongestionAsOfDay, not as of the forecast day.
+	WipCongestion *ThroughputRiskOverlay `json:"wipCongestion"`
+	// How the current WIP of wipCongestion was read: MEASURED (at least one measured key inside the window) or NO_ROWS (no measured key inside the window, or no throughput history, so the value 0 is not a measurement). Never STALE: the read is bounded to the window (see NewestDayState).
+	WipCongestionState NewestDayState `json:"wipCongestionState"`
+	// The oldest of the keys' newest days inside the window that the current WIP of wipCongestion is read from. Null when wipCongestionState is NO_ROWS.
+	WipCongestionAsOfDay *graphqldate.Date `json:"wipCongestionAsOfDay,omitempty"`
+	// The number of measured work-item keys (provider, work scope, team) the current WIP of wipCongestion sums.
+	WipCongestionGrainCount int                         `json:"wipCongestionGrainCount"`
+	StaleWip                *ThroughputStaleWip         `json:"staleWip,omitempty"`
+	EstimateCoverage        *ThroughputEstimateCoverage `json:"estimateCoverage,omitempty"`
+	ReviewBottleneck        *ThroughputRiskOverlay      `json:"reviewBottleneck"`
+	// How the review latency of reviewBottleneck was read: MEASURED (at least one repository-day in the window carries a first-review latency) or NO_ROWS (none does, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState).
+	ReviewBottleneckState NewestDayState         `json:"reviewBottleneckState"`
+	IncidentLoad          *ThroughputRiskOverlay `json:"incidentLoad"`
+	// How the incident rate of incidentLoad was read: MEASURED (at least one live repository-day in the window) or NO_ROWS (none, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState).
+	IncidentLoadState   NewestDayState `json:"incidentLoadState"`
+	InsufficientHistory bool           `json:"insufficientHistory"`
 }
 
 type ThroughputForecastInput struct {
@@ -1795,8 +1900,16 @@ type ThroughputRollingWindow struct {
 }
 
 type ThroughputStaleWip struct {
+	// The average wip_age_p50_hours over the keys below, each on its own newest day. Not bounded by the window: a key whose newest day is before the window start counts, and state says so.
 	P50AgeHours *float64 `json:"p50AgeHours,omitempty"`
+	// The average wip_age_p90_hours over the keys below, each on its own newest day. Not bounded by the window: a key whose newest day is before the window start counts, and state says so.
 	P90AgeHours *float64 `json:"p90AgeHours,omitempty"`
+	// How the newest days of the keys stand against the window start (the forecast day minus historyWeeks weeks): MEASURED or STALE (see NewestDayState). Never NO_ROWS: staleWip is null when no key has an age.
+	State NewestDayState `json:"state"`
+	// The oldest of the newest days of the keys the ages are read from.
+	AsOfDay graphqldate.Date `json:"asOfDay"`
+	// The number of work-item keys (provider, work scope, team) whose newest-day ages are averaged.
+	GrainCount int `json:"grainCount"`
 }
 
 type TimeseriesRequestInput struct {
@@ -2543,6 +2656,50 @@ func (e MeasureInput) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
+// How a value read from each key's newest day stands against the request window. A key is (provider, work scope, team), and each key gives its OWN newest day, not one day for the whole scope. MEASURED: the newest day of every key the value is read from is on or after the window start. STALE: the newest day of at least one key is before the window start; the value still holds that key's row, and the asOfDay field beside the state names the oldest of the newest days. NO_ROWS: no key was read, so a 0 is not a measured zero.
+type NewestDayState string
+
+const (
+	NewestDayStateMeasured NewestDayState = "MEASURED"
+	NewestDayStateStale    NewestDayState = "STALE"
+	NewestDayStateNoRows   NewestDayState = "NO_ROWS"
+)
+
+var AllNewestDayState = []NewestDayState{
+	NewestDayStateMeasured,
+	NewestDayStateStale,
+	NewestDayStateNoRows,
+}
+
+func (e NewestDayState) IsValid() bool {
+	switch e {
+	case NewestDayStateMeasured, NewestDayStateStale, NewestDayStateNoRows:
+		return true
+	}
+	return false
+}
+
+func (e NewestDayState) String() string {
+	return string(e)
+}
+
+func (e *NewestDayState) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = NewestDayState(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid NewestDayState", str)
+	}
+	return nil
+}
+
+func (e NewestDayState) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
 type OperatingReviewMetricScope string
 
 const (
@@ -3001,6 +3158,52 @@ func (e ThresholdDirection) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
+// How a throughputForecast backlogSize was found. MEASURED: the newest work-item day of every key (provider, work scope, team) of the scope is on or after the window start (the forecast day minus historyWeeks weeks). STALE: the newest day of at least one key is before the window start; backlogSize still holds the sum of the newest days, and backlogAsOfDay names the oldest of them. NO_ROWS: the scope has no work-item measurement, so backlogSize 0 is not a measured zero. SUPPLIED: the request gave backlogSize, and no backlog was read.
+type ThroughputBacklogState string
+
+const (
+	ThroughputBacklogStateMeasured ThroughputBacklogState = "MEASURED"
+	ThroughputBacklogStateStale    ThroughputBacklogState = "STALE"
+	ThroughputBacklogStateNoRows   ThroughputBacklogState = "NO_ROWS"
+	ThroughputBacklogStateSupplied ThroughputBacklogState = "SUPPLIED"
+)
+
+var AllThroughputBacklogState = []ThroughputBacklogState{
+	ThroughputBacklogStateMeasured,
+	ThroughputBacklogStateStale,
+	ThroughputBacklogStateNoRows,
+	ThroughputBacklogStateSupplied,
+}
+
+func (e ThroughputBacklogState) IsValid() bool {
+	switch e {
+	case ThroughputBacklogStateMeasured, ThroughputBacklogStateStale, ThroughputBacklogStateNoRows, ThroughputBacklogStateSupplied:
+		return true
+	}
+	return false
+}
+
+func (e ThroughputBacklogState) String() string {
+	return string(e)
+}
+
+func (e *ThroughputBacklogState) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ThroughputBacklogState(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ThroughputBacklogState", str)
+	}
+	return nil
+}
+
+func (e ThroughputBacklogState) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
 type TimeGranularity string
 
 const (
@@ -3042,7 +3245,7 @@ func (e TimeGranularity) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
-// Which series a TimeseriesResult is. DIMENSION is one series per value of the requested dimension (a team, a repository). ORG is the one org-level series of a measure that has one: a true org rate, the org's numerator summed over the org's denominator per bucket, never a mean of the dimension series (CHAOS-9736). Today the measures PIPELINE_SUCCESS_RATE, COVERAGE_LINE_PCT and TEST_FLAKE_RATE carry an ORG series, on the non-investment path; every other measure carries DIMENSION series only.
+// Which series a TimeseriesResult is. DIMENSION is one series per value of the requested dimension (a team, a repository). ORG is the one org-level series of a measure that has one: a true org rate, the org's numerator summed over the org's denominator per bucket, never a mean of the dimension series (CHAOS-9736). The measures with an ORG series are PIPELINE_SUCCESS_RATE, PIPELINE_FAILURE_RATE, PIPELINE_RERUN_RATE, PIPELINE_DURATION_P95, PIPELINE_QUEUE_TIME, TEST_PASS_RATE, TEST_FAILURE_RATE, TEST_FLAKE_RATE, TEST_SUITE_DURATION_P95 and COVERAGE_LINE_PCT, on the non-investment path; every other measure carries DIMENSION series only. A P95 duration and the queue time are pooled over the raw runs (never a mean of the dimension series), and past the pooled row bound the answer is unavailable.
 type TimeseriesScope string
 
 const (

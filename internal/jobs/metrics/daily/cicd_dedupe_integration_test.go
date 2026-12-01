@@ -8,6 +8,7 @@ import (
 	"time"
 
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -34,19 +35,15 @@ func TestCICDComputeFamilyDedupesUnmergedRunVersions(t *testing.T) {
     repo_id UUID, run_id String, status Nullable(String),
     queued_at Nullable(DateTime64(3, 'UTC')), started_at DateTime64(3, 'UTC'),
     finished_at Nullable(DateTime64(3, 'UTC')), last_synced DateTime64(3, 'UTC'),
-    org_id String
+    org_id String, retry_count UInt32 DEFAULT 0
 ) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, run_id)`,
-		`CREATE TABLE cicd_metrics_daily (
-    repo_id UUID, day Date, pipelines_count UInt32, success_rate Float64,
-    avg_duration_minutes Nullable(Float64), p90_duration_minutes Nullable(Float64),
-    avg_queue_minutes Nullable(Float64), computed_at DateTime, org_id String
-) ENGINE = MergeTree PARTITION BY toYYYYMM(day) ORDER BY (org_id, repo_id, day)`,
 		`SYSTEM STOP MERGES ci_pipeline_runs`,
 	} {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
 		}
 	}
+	chschema.CreateTables(ctx, t, conn, "cicd_metrics_daily")
 
 	const org = "00000000-0000-4000-8000-0000000000a0"
 	const repo = "00000000-0000-4000-8000-0000000000a1"
@@ -55,16 +52,16 @@ func TestCICDComputeFamilyDedupesUnmergedRunVersions(t *testing.T) {
 	// run-1: v1 failed, v2 success (same window). run-2: v1 finished in the
 	// window, v2 finished the next day (live version is outside the window).
 	for _, statement := range []string{
-		`INSERT INTO ci_pipeline_runs VALUES (toUUID('` + repo + `'), 'run-1', 'failed',
+		`INSERT INTO ci_pipeline_runs (repo_id, run_id, status, queued_at, started_at, finished_at, last_synced, org_id) VALUES (toUUID('` + repo + `'), 'run-1', 'failed',
  toDateTime64('2026-08-24 09:55:00', 3, 'UTC'), toDateTime64('2026-08-24 10:00:00', 3, 'UTC'),
  toDateTime64('2026-08-24 10:10:00', 3, 'UTC'), toDateTime64('2026-08-24 11:00:00', 3, 'UTC'), '` + org + `')`,
-		`INSERT INTO ci_pipeline_runs VALUES (toUUID('` + repo + `'), 'run-1', 'success',
+		`INSERT INTO ci_pipeline_runs (repo_id, run_id, status, queued_at, started_at, finished_at, last_synced, org_id) VALUES (toUUID('` + repo + `'), 'run-1', 'success',
  toDateTime64('2026-08-24 09:55:00', 3, 'UTC'), toDateTime64('2026-08-24 10:00:00', 3, 'UTC'),
  toDateTime64('2026-08-24 10:10:00', 3, 'UTC'), toDateTime64('2026-08-24 12:00:00', 3, 'UTC'), '` + org + `')`,
-		`INSERT INTO ci_pipeline_runs VALUES (toUUID('` + repo + `'), 'run-2', 'failed',
+		`INSERT INTO ci_pipeline_runs (repo_id, run_id, status, queued_at, started_at, finished_at, last_synced, org_id) VALUES (toUUID('` + repo + `'), 'run-2', 'failed',
  toDateTime64('2026-08-24 13:55:00', 3, 'UTC'), toDateTime64('2026-08-24 14:00:00', 3, 'UTC'),
  toDateTime64('2026-08-24 14:10:00', 3, 'UTC'), toDateTime64('2026-08-24 15:00:00', 3, 'UTC'), '` + org + `')`,
-		`INSERT INTO ci_pipeline_runs VALUES (toUUID('` + repo + `'), 'run-2', 'success',
+		`INSERT INTO ci_pipeline_runs (repo_id, run_id, status, queued_at, started_at, finished_at, last_synced, org_id) VALUES (toUUID('` + repo + `'), 'run-2', 'success',
  toDateTime64('2026-08-24 13:55:00', 3, 'UTC'), toDateTime64('2026-08-24 14:00:00', 3, 'UTC'),
  toDateTime64('2026-08-25 01:10:00', 3, 'UTC'), toDateTime64('2026-08-24 16:00:00', 3, 'UTC'), '` + org + `')`,
 	} {

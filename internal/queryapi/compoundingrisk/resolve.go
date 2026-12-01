@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
+	"github.com/vektah/gqlparser/v2/gqlerror"
 
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/activeteams"
@@ -20,6 +21,8 @@ const (
 	defaultTrendDays = 30
 	scopeRepo        = "repo"
 	scopeTeam        = "team"
+
+	unassignedTeamLabel = "Unassigned team"
 )
 
 func severityFrom(v string) model.CompoundingRiskSeverity {
@@ -169,8 +172,13 @@ func teamPoints(day time.Time, rows []storedRow, teamsOfRepo map[string][]string
 		}
 		out = append(out, p)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i].Score, out[j].Score
+	sortByScore(out)
+	return out
+}
+
+func sortByScore(points []model.CompoundingRiskPoint) {
+	sort.SliceStable(points, func(i, j int) bool {
+		a, b := points[i].Score, points[j].Score
 		if (a == nil) != (b == nil) {
 			return b == nil
 		}
@@ -179,7 +187,107 @@ func teamPoints(day time.Time, rows []storedRow, teamsOfRepo map[string][]string
 		}
 		return *a > *b
 	})
-	return out
+}
+
+// teamsOwningRepos maps each repository the candidate teams own at asOf to
+// those teams, sorted.
+func teamsOwningRepos(ctx context.Context, client QueryClient, orgID string, candidates []string, asOf time.Time) (map[string][]string, error) {
+	teamsOfRepo := map[string][]string{}
+	for _, t := range candidates {
+		owned, err := ownedRepos(ctx, client, orgID, t, asOf)
+		if err != nil {
+			return nil, err
+		}
+		for id := range owned {
+			teamsOfRepo[id] = append(teamsOfRepo[id], t)
+		}
+	}
+	for id := range teamsOfRepo {
+		sort.Strings(teamsOfRepo[id])
+	}
+	return teamsOfRepo, nil
+}
+
+// assignUnowned is the one rule for a repository no team owns on a breakout
+// that names no team: it is listed under the no-team value, so the rows cover
+// every repository the trend covers. Both team paths (derived from repository
+// rows, and stored team rows) use it.
+func assignUnowned(teamsOfRepo map[string][]string, repoRows []storedRow, labels map[string]string) {
+	for _, r := range repoRows {
+		if len(teamsOfRepo[r.scopeID]) == 0 {
+			teamsOfRepo[r.scopeID] = []string{activeteams.UnassignedID}
+		}
+	}
+	labels[activeteams.UnassignedID] = unassignedTeamLabel
+}
+
+// withUnassignedPoint adds the no-team point to a breakout built from stored
+// team rows: the writer stores no team row for a repository no team owns, so
+// the point is derived from the day's repository rows of the unowned
+// repositories by the same rule as the derived path. A stored no-team row is
+// kept as it is. Ownership is read at the selected day, the instant the
+// daily writer resolves it at, never at request time.
+func withUnassignedPoint(ctx context.Context, client QueryClient, orgID string, d time.Time, points []model.CompoundingRiskPoint, teams []string, labels map[string]string, repoIDs idList, now time.Time) ([]model.CompoundingRiskPoint, error) {
+	for _, p := range points {
+		if p.ScopeID == activeteams.UnassignedID {
+			return points, nil
+		}
+	}
+	repoRows, err := latestRowsLimit(ctx, client, orgID, d, scopeRepo, repoIDs, 0)
+	if err != nil {
+		return nil, err
+	}
+	teamsOfRepo, err := teamsOwningRepos(ctx, client, orgID, teams, d)
+	if err != nil {
+		return nil, err
+	}
+	var unowned []storedRow
+	for _, r := range repoRows {
+		if len(teamsOfRepo[r.scopeID]) == 0 {
+			unowned = append(unowned, r)
+		}
+	}
+	if len(unowned) == 0 {
+		return points, nil
+	}
+	assignUnowned(teamsOfRepo, unowned, labels)
+	points = append(points, teamPoints(d, unowned, teamsOfRepo, labels, nil, now)...)
+	sortByScore(points)
+	return points, nil
+}
+
+// withUnstoredTeamPoints adds to a breakout built from stored team rows the
+// candidate teams that own a selected repository row of the day and have no
+// live stored row, derived from those rows by the rule of the derived path.
+// Ownership is read at the selected day, as withUnassignedPoint reads it.
+func withUnstoredTeamPoints(ctx context.Context, client QueryClient, orgID string, d time.Time, points []model.CompoundingRiskPoint, candidates []string, labels map[string]string, rows []storedRow, now time.Time) ([]model.CompoundingRiskPoint, error) {
+	if len(rows) == 0 || len(candidates) == 0 {
+		return points, nil
+	}
+	served := map[string]bool{}
+	for _, p := range points {
+		served[p.ScopeID] = true
+	}
+	teamsOfRepo, err := teamsOwningRepos(ctx, client, orgID, candidates, d)
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, r := range rows {
+		for _, team := range teamsOfRepo[r.scopeID] {
+			if !served[team] {
+				served[team] = true
+				missing = append(missing, team)
+			}
+		}
+	}
+	// teamPoints reads an empty team filter as every team.
+	if len(missing) == 0 {
+		return points, nil
+	}
+	points = append(points, teamPoints(d, rows, teamsOfRepo, labels, missing, now)...)
+	sortByScore(points)
+	return points, nil
 }
 
 // listedTeamRows is the team rows a breakout with no team filter may list:
@@ -262,9 +370,9 @@ WHERE rp.org_id = {org_id:String}
 // teams own. With no team filter the repo scope is returned as given; with
 // one, the result is the sorted owned repository ids, further limited to
 // the repo filter (by id or full name) when that is non-empty.
-func repoScopeForTeams(ctx context.Context, client QueryClient, orgID string, repoIDs, teamIDs []string, asOf time.Time) (idList, error) {
+func repoScopeForTeams(ctx context.Context, client QueryClient, orgID string, repoIDs, teamIDs []string, asOf time.Time) (repoFilter, error) {
 	if len(teamIDs) == 0 {
-		return repoIDs, nil
+		return idList(repoIDs), nil
 	}
 	owned := map[string]bool{}
 	for _, t := range teamIDs {
@@ -279,7 +387,7 @@ func repoScopeForTeams(ctx context.Context, client QueryClient, orgID string, re
 			owned[id] = true
 		}
 	}
-	out := idList{}
+	out := resolvedIDs{}
 	for id := range owned {
 		out = append(out, id)
 	}
@@ -287,7 +395,10 @@ func repoScopeForTeams(ctx context.Context, client QueryClient, orgID string, re
 	return out, nil
 }
 
-// Resolve answers compoundingRisk for the org.
+// Resolve answers compoundingRisk for the org. Breakout TEAM with no team named
+// means every team: rows and trend then cover every repository (a repository no
+// team owns is listed as "Unassigned team"). With teams named, rows and trend
+// cover only the repositories those teams own.
 func Resolve(ctx context.Context, client QueryClient, orgID string, filter *model.CompoundingRiskFilterInput, now time.Time) (*model.CompoundingRiskResult, error) {
 	if client == nil {
 		return nil, errNoClient
@@ -299,6 +410,27 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 	if filter != nil {
 		breakout, trendDays = filter.Breakout, filter.TrendDays
 		repoIDs, teamIDs = filter.RepoIds, filter.TeamIds
+		// An empty teamIds means the same as an absent one: every team. Without
+		// this an empty list reaches idList.excludesEverything and skips the
+		// stored team rows. repoIds is not changed: an empty repoIds excludes
+		// everything.
+		if len(teamIDs) == 0 {
+			teamIDs = nil
+		}
+		// A caller repoIds list over maxRows entries is refused, never cut: an
+		// answer for part of the list would read as complete. A set the team
+		// scope resolves is not a request list and is bound whole. teamIds is
+		// not limited: every named team answers its row.
+		if len(repoIDs) > maxRows {
+			return nil, &gqlerror.Error{
+				Message: fmt.Sprintf("compoundingRisk: filter.repoIds holds %d entries; the limit is %d", len(repoIDs), maxRows),
+				Extensions: map[string]any{
+					"code":  "BAD_USER_INPUT",
+					"field": "filter.repoIds",
+					"cap":   maxRows,
+				},
+			}
+		}
 		if filter.Day != nil {
 			d := filter.Day.Time()
 			wantDay = &d
@@ -317,15 +449,14 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 		return &model.CompoundingRiskResult{OrgID: orgID, Breakout: breakout, Rows: []model.CompoundingRiskPoint{}, Trend: []model.CompoundingRiskTrendPoint{}, GeneratedAt: now}
 	}
 
-	var fallbackRepoIDs idList = repoIDs
-	var teamFilteredRepoIDs idList
+	var fallbackRepoIDs repoFilter = idList(repoIDs)
 	teamFilteredSet := false
 	narrow := func() error {
 		ids, err := repoScopeForTeams(ctx, client, orgID, repoIDs, teamIDs, now)
 		if err != nil {
 			return err
 		}
-		teamFilteredRepoIDs, teamFilteredSet = ids, true
+		teamFilteredSet = true
 		fallbackRepoIDs = ids
 		return nil
 	}
@@ -336,7 +467,7 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 	case wantDay != nil:
 		day = wantDay
 	case breakout == model.CompoundingRiskScopeTeam:
-		if day, err = latestDay(ctx, client, orgID, scopeTeam, teamIDs, startDay, endDay); err != nil {
+		if day, err = latestDay(ctx, client, orgID, scopeTeam, namedTeamIDs(teamIDs), startDay, endDay); err != nil {
 			return nil, err
 		}
 		if day == nil {
@@ -348,7 +479,7 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 			}
 		}
 	default:
-		if day, err = latestDay(ctx, client, orgID, scopeRepo, repoIDs, startDay, endDay); err != nil {
+		if day, err = latestDay(ctx, client, orgID, scopeRepo, idList(repoIDs), startDay, endDay); err != nil {
 			return nil, err
 		}
 	}
@@ -356,6 +487,26 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 		return empty(), nil
 	}
 	d := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+	// CHAOS-14473: on the TEAM breakout the rows group repositories by their
+	// owners on the selected day, as the writer of the stored team rows does,
+	// and the trend of named teams covers their repositories of that day. The
+	// day pick keeps the ownership of now.
+	rowsAsOf := now
+	if breakout == model.CompoundingRiskScopeTeam {
+		rowsAsOf = d
+	}
+	var rowScope repoFilter
+	rowScopeSet := false
+	namedRowScope := func() (repoFilter, error) {
+		if !rowScopeSet {
+			ids, err := repoScopeForTeams(ctx, client, orgID, repoIDs, teamIDs, rowsAsOf)
+			if err != nil {
+				return nil, err
+			}
+			rowScope, rowScopeSet = ids, true
+		}
+		return rowScope, nil
+	}
 
 	var points []model.CompoundingRiskPoint
 	if breakout == model.CompoundingRiskScopeRepo {
@@ -375,10 +526,16 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 			points = append(points, point(model.CompoundingRiskScopeRepo, d, r.scopeID, labelOr(labels, r.scopeID), r))
 		}
 	} else {
-		teamRows, err := latestRows(ctx, client, orgID, d, scopeTeam, teamIDs)
+		// A named list is bound whole; the row cap applies only to the read that names no team.
+		teamLimit := maxRows
+		if len(teamIDs) > teamLimit {
+			teamLimit = len(teamIDs)
+		}
+		teamRows, err := latestRowsLimit(ctx, client, orgID, d, scopeTeam, namedTeamIDs(teamIDs), teamLimit)
 		if err != nil {
 			return nil, err
 		}
+		storedReadCut := len(teamRows) >= teamLimit
 		if len(teamIDs) == 0 && len(teamRows) > 0 {
 			// Which stored rows are rows of a team is a decision, not a label:
 			// a failed read of the active teams fails the answer. (teamLabels
@@ -389,18 +546,77 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 			}
 			teamRows = listedTeamRows(teamRows, active)
 		}
+		// CHAOS-14462: on the TEAM breakout a stored team row covers every
+		// repository of its team, so it is served only when the filter keeps
+		// every repository row of the day in the team scope; otherwise the
+		// teams are derived from the selected repository rows.
+		var selectedRows []storedRow
+		if breakout == model.CompoundingRiskScopeTeam && len(teamRows) > 0 {
+			narrows := len(teamIDs) == 0 && repoIDs != nil && len(repoIDs) == 0
+			if !narrows {
+				var scope, selected repoFilter = idList(nil), idList(repoIDs)
+				if len(teamIDs) > 0 {
+					if selected, err = namedRowScope(); err != nil {
+						return nil, err
+					}
+					if scope, err = repoScopeForTeams(ctx, client, orgID, nil, teamIDs, rowsAsOf); err != nil {
+						return nil, err
+					}
+				}
+				dayRows, err := latestRowsLimit(ctx, client, orgID, d, scopeRepo, scope, 0)
+				if err != nil {
+					return nil, err
+				}
+				selectedRows = dayRows
+				if len(repoIDs) > 0 {
+					if selectedRows, err = latestRowsLimit(ctx, client, orgID, d, scopeRepo, selected, 0); err != nil {
+						return nil, err
+					}
+				}
+				narrows = len(selectedRows) < len(dayRows)
+			}
+			if narrows {
+				teamRows = nil
+			}
+		}
 		labels, order := teamLabels(ctx, client, orgID)
 		if len(teamRows) > 0 {
+			if len(teamIDs) == 0 {
+				labels[activeteams.UnassignedID] = unassignedTeamLabel
+			}
 			for _, r := range teamRows {
 				points = append(points, point(model.CompoundingRiskScopeTeam, d, r.scopeID, labelOr(labels, r.scopeID), r))
 			}
+			if len(teamIDs) == 0 {
+				if points, err = withUnassignedPoint(ctx, client, orgID, d, points, order, labels, repoIDs, now); err != nil {
+					return nil, err
+				}
+			}
+			// A read cut at its cap may leave out a team that has a live stored row.
+			// A named read reaches its limit only when every named team has its row.
+			if breakout == model.CompoundingRiskScopeTeam && !storedReadCut {
+				candidates := teamIDs
+				if len(candidates) == 0 {
+					candidates = order
+				}
+				if points, err = withUnstoredTeamPoints(ctx, client, orgID, d, points, candidates, labels, selectedRows, now); err != nil {
+					return nil, err
+				}
+			}
 		} else {
-			if len(teamIDs) > 0 && !teamFilteredSet {
+			// On TEAM the row scope is namedRowScope, read at the selected day.
+			if len(teamIDs) > 0 && !teamFilteredSet && breakout != model.CompoundingRiskScopeTeam {
 				if err = narrow(); err != nil {
 					return nil, err
 				}
 			}
-			repoRows, err := latestRows(ctx, client, orgID, d, scopeRepo, fallbackRepoIDs)
+			rowRepoIDs := fallbackRepoIDs
+			if breakout == model.CompoundingRiskScopeTeam && len(teamIDs) > 0 {
+				if rowRepoIDs, err = namedRowScope(); err != nil {
+					return nil, err
+				}
+			}
+			repoRows, err := latestRowsLimit(ctx, client, orgID, d, scopeRepo, rowRepoIDs, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -408,37 +624,28 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 			if len(candidates) == 0 {
 				candidates = order
 			}
-			teamsOfRepo := map[string][]string{}
-			for _, t := range candidates {
-				owned, err := ownedRepos(ctx, client, orgID, t, now)
-				if err != nil {
-					return nil, err
-				}
-				for id := range owned {
-					teamsOfRepo[id] = append(teamsOfRepo[id], t)
-				}
+			teamsOfRepo, err := teamsOwningRepos(ctx, client, orgID, candidates, rowsAsOf)
+			if err != nil {
+				return nil, err
 			}
-			for id := range teamsOfRepo {
-				sort.Strings(teamsOfRepo[id])
+			if len(teamIDs) == 0 {
+				assignUnowned(teamsOfRepo, repoRows, labels)
 			}
 			points = teamPoints(d, repoRows, teamsOfRepo, labels, teamIDs, now)
 		}
 	}
 
-	var trendIDs idList
+	var trendIDs repoFilter
 	if breakout == model.CompoundingRiskScopeTeam {
-		if len(teamIDs) > 0 && !teamFilteredSet {
-			if err = narrow(); err != nil {
+		if len(teamIDs) > 0 {
+			if trendIDs, err = namedRowScope(); err != nil {
 				return nil, err
 			}
-		}
-		if len(teamIDs) > 0 {
-			trendIDs = teamFilteredRepoIDs
 		} else {
 			trendIDs = fallbackRepoIDs
 		}
 	} else {
-		trendIDs = repoIDs
+		trendIDs = idList(repoIDs)
 	}
 	trendRows, err := repoTrend(ctx, client, orgID, d, trendDays, trendIDs)
 	if err != nil {

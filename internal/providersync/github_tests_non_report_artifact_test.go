@@ -6,6 +6,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/fakehttp"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -80,7 +81,7 @@ func (doer *githubTestsNonReportArtifactDoer) Do(request *http.Request) (*http.R
 		id := githubTestsArtifactIDFromPath(doer.t, path)
 		doer.downloadIDs = append(doer.downloadIDs, strconv.Itoa(id))
 		name := doer.names[id-1]
-		if selected, reason := githubTestsArtifactSelectionSeam(name); !selected {
+		if selected, reason := githubTestsArtifactSelectionSeam(name, nil); !selected {
 			// The selection seam must run BEFORE any download -- an excluded
 			// name reaching here at all is the regression this doer exists to
 			// catch, whichever of the two closed reasons excluded it.
@@ -205,12 +206,12 @@ func TestGitHubTestsDockerBuildArtifactExclusionBookkeeping(t *testing.T) {
 // parse cleanly and contribute zero report rows -- unlike ".dockerbuild",
 // excluding them is a bandwidth optimization, not a correctness fix, and
 // "digests-" is a plausible prefix a real report artifact could organically
-// collide with on some other repository. githubTestsNonReportArtifactPrefixes
-// holds only go-images- (CHAOS-13193) by default; this test pins that decision so a future
-// change re-adding a global prefix default (rather than routing it through
-// CHAOS-4591's config-driven predicate) fails loudly, not silently.
+// collide with on some other repository. No prefix applies without an
+// integration list (the built-in list is gone); this test pins that "digests-"
+// is not excluded by default, so a new global prefix default fails loudly and
+// waits for a per-config exclude.
 func TestGitHubTestsDigestArtifactsAreNotExcludedByDefault(t *testing.T) {
-	if selected, reason := githubTestsArtifactSelectionSeam("digests-api-3"); !selected {
+	if selected, reason := githubTestsArtifactSelectionSeam("digests-api-3", nil); !selected {
 		t.Fatalf(
 			"digests-api-3 was excluded (reason=%s), want it selected: the default prefix list "+
 				"must stay empty (codex round 1, P1) -- digests-* exclusion belongs to CHAOS-4591's "+
@@ -224,12 +225,12 @@ func TestGitHubTestsDigestArtifactsAreNotExcludedByDefault(t *testing.T) {
 // candidates; go-test-* artifacts carry the JUnit XML and must stay selected.
 func TestGitHubTestsGoImagesArtifactsExcludedGoTestSelected(t *testing.T) {
 	for _, name := range []string{"go-images-api", "go-images-worker-3", "GO-IMAGES-x"} {
-		if selected, _ := githubTestsArtifactSelectionSeam(name); selected {
+		if selected, _ := githubTestsArtifactSelectionSeam(name, githubTestsOwnCIPrefixes); selected {
 			t.Fatalf("%s was selected, want excluded: image tarballs are not report candidates", name)
 		}
 	}
 	for _, name := range []string{"go-test-providersync-1", "go-test-json-race", "go-images"} {
-		if selected, reason := githubTestsArtifactSelectionSeam(name); !selected {
+		if selected, reason := githubTestsArtifactSelectionSeam(name, nil); !selected {
 			t.Fatalf("%s was excluded (reason=%s), want selected", name, reason)
 		}
 	}
@@ -347,5 +348,52 @@ func TestGitHubTestsDockerBuildArtifactsDoNotConsumePerRunArtifactCap(t *testing
 	}
 	if walk.final.Watermark == nil {
 		t.Fatal("watermark withheld: dockerbuild-only cap pressure must not block coverage from advancing")
+	}
+}
+
+// Per-shard timing tables, merged-away JUnit parts and SBOM files are never report
+// candidates. A go.yml main run carries 31 selected artifacts (17 timings, 8 providersync
+// JUnit, 6 SBOM) against the cap of 25, so the per-run truncation cut real JUnit artifacts,
+// and their rows were lost. The JUnit and json artifacts must stay selected.
+func TestGitHubTestsShardTimingJUnitPartAndSBOMArtifactsExcluded(t *testing.T) {
+	for _, name := range []string{
+		"go-test-timings-integration-packages-17", "go-test-timings-test-1-of-10", "GO-TEST-TIMINGS-race-2-of-6",
+		"go-junit-part-packages-3", "go-junit-part-daily-1", "go-junit-part-race-2-of-16", "GO-JUNIT-PART-test-1-of-13",
+		"go-auth-service-sbom.spdx.json", "go-migrate-sbom.spdx.json", "X.SPDX.JSON",
+	} {
+		if selected, _ := githubTestsArtifactSelectionSeam(name, githubTestsOwnCIPrefixes); selected {
+			t.Fatalf("%s was selected, want excluded: not a test report candidate", name)
+		}
+	}
+	for _, name := range []string{
+		"go-test-providersync-1", "go-test-json-race-1-of-6", "go-test-junit-integration", "go-test-junit-quality",
+		"go-test-junit-test-1-of-10", "coverage-lcov-1-1", "playwright-results-default-1-1-1", "sbom.json",
+	} {
+		if selected, reason := githubTestsArtifactSelectionSeam(name, nil); !selected {
+			t.Fatalf("%s was excluded (reason=%s), want selected", name, reason)
+		}
+	}
+}
+
+// Cutting the exclusion sample (CHAOS-14385: 3 records) cuts only the sample: five excluded artifacts are all counted,
+// in the cursor and in the unit result, while the sample names the first three.
+func TestGitHubTestsExclusionCountIsExactWhenTheSampleIsCut(t *testing.T) {
+	doer := &githubTestsNonReportArtifactDoer{
+		t:     t,
+		names: []string{"a1.dockerbuild", "a2.dockerbuild", "a3.dockerbuild", "a4.dockerbuild", "a5.dockerbuild", "integration-junit"},
+	}
+	walk, err := walkGitHubTestsChunksResult(t, githubTestsClient(t, fakehttp.Client(doer)), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a1.dockerbuild (non_report_artifact_suffix)", "a2.dockerbuild (non_report_artifact_suffix)", "a3.dockerbuild (non_report_artifact_suffix)"}
+	if walk.cursor.ExcludedNonReportSuffix != 5 || walk.final.Result["excluded_non_report_suffix"] != 5 {
+		t.Errorf("excluded count cursor=%d result=%v, want 5 and 5", walk.cursor.ExcludedNonReportSuffix, walk.final.Result["excluded_non_report_suffix"])
+	}
+	if !slices.Equal(walk.cursor.ExcludedArtifactSample, want) {
+		t.Errorf("sample=%v, want the first 3: %v", walk.cursor.ExcludedArtifactSample, want)
+	}
+	if sample, ok := walk.final.Result["excluded_artifact_sample"].([]string); !ok || !slices.Equal(sample, want) {
+		t.Errorf("result sample=%v, want %v", walk.final.Result["excluded_artifact_sample"], want)
 	}
 }

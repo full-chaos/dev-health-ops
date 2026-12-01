@@ -3,6 +3,7 @@ package providersync
 import (
 	"encoding/json"
 	"errors"
+	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"log/slog"
 	"math/big"
 	"regexp"
@@ -76,23 +77,33 @@ type gitlabIssueMilestonePayload struct {
 }
 
 type gitlabIssueWorkItemPayload struct {
-	IID         int                          `json:"iid"`
-	Title       string                       `json:"title"`
-	Description *string                      `json:"description"`
-	State       string                       `json:"state"`
-	CreatedAt   *string                      `json:"created_at"`
-	UpdatedAt   *string                      `json:"updated_at"`
-	ClosedAt    *string                      `json:"closed_at"`
-	Labels      []string                     `json:"labels"`
-	Assignees   []gitlabWorkItemUserPayload  `json:"assignees"`
-	Author      *gitlabWorkItemUserPayload   `json:"author"`
-	WebURL      *string                      `json:"web_url"`
-	URL         *string                      `json:"url"`
-	Weight      *float64                     `json:"weight"`
-	Milestone   *gitlabIssueMilestonePayload `json:"milestone"`
-	DueDate     *string                      `json:"due_date"`
+	IID               int                          `json:"iid"`
+	Title             string                       `json:"title"`
+	Description       *string                      `json:"description"`
+	DescriptionStated bool                         `json:"-"`
+	State             string                       `json:"state"`
+	CreatedAt         *string                      `json:"created_at"`
+	UpdatedAt         *string                      `json:"updated_at"`
+	ClosedAt          *string                      `json:"closed_at"`
+	Labels            []string                     `json:"labels"`
+	Assignees         []gitlabWorkItemUserPayload  `json:"assignees"`
+	Author            *gitlabWorkItemUserPayload   `json:"author"`
+	WebURL            *string                      `json:"web_url"`
+	URL               *string                      `json:"url"`
+	Weight            *float64                     `json:"weight"`
+	Milestone         *gitlabIssueMilestonePayload `json:"milestone"`
+	DueDate           *string                      `json:"due_date"`
 	// Epic is the issue's epic (GitLab Premium/Ultimate); absent otherwise.
 	Epic *gitlabIssueEpicPayload `json:"epic"`
+}
+
+func (payload *gitlabIssueWorkItemPayload) UnmarshalJSON(raw []byte) error {
+	type plain gitlabIssueWorkItemPayload
+	if err := json.Unmarshal(raw, (*plain)(payload)); err != nil {
+		return err
+	}
+	payload.DescriptionStated = jsonKeyPresent(raw, "description")
+	return nil
 }
 
 // withFetchEpics is the issue payload a route reads under Python's
@@ -116,40 +127,60 @@ type gitlabIssueEpicPayload struct {
 // (Premium/Ultimate). The parent keys stay raw: Python formats whatever scalar
 // the API sent (gitlab_epic_to_work_item).
 type gitlabEpicPayload struct {
-	IID         json.RawMessage            `json:"iid"`
-	Title       string                     `json:"title"`
-	Description *string                    `json:"description"`
-	State       string                     `json:"state"`
-	CreatedAt   *string                    `json:"created_at"`
-	UpdatedAt   *string                    `json:"updated_at"`
-	ClosedAt    *string                    `json:"closed_at"`
-	StartDate   *string                    `json:"start_date"`
-	DueDate     *string                    `json:"due_date"`
-	Labels      []string                   `json:"labels"`
-	Author      *gitlabWorkItemUserPayload `json:"author"`
-	WebURL      *string                    `json:"web_url"`
-	URL         *string                    `json:"url"`
-	ParentID    json.RawMessage            `json:"parent_id"`
-	ParentIID   json.RawMessage            `json:"parent_iid"`
+	IID               json.RawMessage            `json:"iid"`
+	Title             string                     `json:"title"`
+	Description       *string                    `json:"description"`
+	DescriptionStated bool                       `json:"-"`
+	State             string                     `json:"state"`
+	CreatedAt         *string                    `json:"created_at"`
+	UpdatedAt         *string                    `json:"updated_at"`
+	ClosedAt          *string                    `json:"closed_at"`
+	StartDate         *string                    `json:"start_date"`
+	DueDate           *string                    `json:"due_date"`
+	Labels            []string                   `json:"labels"`
+	Author            *gitlabWorkItemUserPayload `json:"author"`
+	WebURL            *string                    `json:"web_url"`
+	URL               *string                    `json:"url"`
+	ParentID          json.RawMessage            `json:"parent_id"`
+	ParentIID         json.RawMessage            `json:"parent_iid"`
+}
+
+func (payload *gitlabEpicPayload) UnmarshalJSON(raw []byte) error {
+	type plain gitlabEpicPayload
+	if err := json.Unmarshal(raw, (*plain)(payload)); err != nil {
+		return err
+	}
+	payload.DescriptionStated = jsonKeyPresent(raw, "description")
+	return nil
 }
 
 type gitlabMergeRequestWorkItemPayload struct {
-	IID          int                          `json:"iid"`
-	Title        string                       `json:"title"`
-	Description  *string                      `json:"description"`
-	State        string                       `json:"state"`
-	CreatedAt    *string                      `json:"created_at"`
-	UpdatedAt    *string                      `json:"updated_at"`
-	ClosedAt     *string                      `json:"closed_at"`
-	MergedAt     *string                      `json:"merged_at"`
-	Labels       []string                     `json:"labels"`
-	Assignees    []gitlabWorkItemUserPayload  `json:"assignees"`
-	Author       *gitlabWorkItemUserPayload   `json:"author"`
-	WebURL       *string                      `json:"web_url"`
-	URL          *string                      `json:"url"`
-	Weight       *float64                     `json:"weight"`
-	Milestone    *gitlabIssueMilestonePayload `json:"milestone"`
-	SourceBranch string                       `json:"source_branch"`
+	IID               int                          `json:"iid"`
+	Title             string                       `json:"title"`
+	Description       *string                      `json:"description"`
+	DescriptionStated bool                         `json:"-"`
+	State             string                       `json:"state"`
+	CreatedAt         *string                      `json:"created_at"`
+	UpdatedAt         *string                      `json:"updated_at"`
+	ClosedAt          *string                      `json:"closed_at"`
+	MergedAt          *string                      `json:"merged_at"`
+	Labels            []string                     `json:"labels"`
+	Assignees         []gitlabWorkItemUserPayload  `json:"assignees"`
+	Author            *gitlabWorkItemUserPayload   `json:"author"`
+	WebURL            *string                      `json:"web_url"`
+	URL               *string                      `json:"url"`
+	Weight            *float64                     `json:"weight"`
+	Milestone         *gitlabIssueMilestonePayload `json:"milestone"`
+	SourceBranch      string                       `json:"source_branch"`
+}
+
+func (payload *gitlabMergeRequestWorkItemPayload) UnmarshalJSON(raw []byte) error {
+	type plain gitlabMergeRequestWorkItemPayload
+	if err := json.Unmarshal(raw, (*plain)(payload)); err != nil {
+		return err
+	}
+	payload.DescriptionStated = jsonKeyPresent(raw, "description")
+	return nil
 }
 
 type gitlabLabelEventPayload struct {
@@ -270,6 +301,7 @@ func normalizeGitLabIssueWorkItem(
 	repoID uuid.UUID,
 	payload gitlabIssueWorkItemPayload,
 	labelEvents []gitlabLabelEventPayload,
+	stateEvents []gitlabStateEventPayload,
 	statusMapping *StatusMapping,
 	resolveIdentity gitlabIdentityResolver,
 	normalizedAt time.Time,
@@ -311,10 +343,7 @@ func normalizeGitLabIssueWorkItem(
 	if urlValue == nil || *urlValue == "" {
 		urlValue = payload.URL
 	}
-	description := payload.Description
-	if description != nil && *description == "" {
-		description = nil
-	}
+	description := statedWorkItemDescription(payload.Description, payload.DescriptionStated)
 	var milestoneID, milestoneName *string
 	if payload.Milestone != nil {
 		if id := payload.Milestone.ID.String(); id != "" && id != "0" {
@@ -326,10 +355,12 @@ func normalizeGitLabIssueWorkItem(
 	// The id carries the path the repository identity was minted from, so a
 	// renamed project keeps it (CHAOS-3383); project_id stays the current path.
 	workItemID := "gitlab:" + identityPath + "#" + strconv.Itoa(payload.IID)
-	transitions := normalizeGitLabIssueLabelTransitions(
-		claim, workItemID, labelEvents, createdAt.UTC(), statusMapping, normalizedAt,
+	transitions, labelAdds := normalizeGitLabIssueTransitions(
+		claim, workItemID, labelEvents, stateEvents, payload.State, createdAt.UTC(), statusMapping, resolveIdentity, normalizedAt,
 	)
-	startedAt, completedAt := gitlabWorkItemLifecycle(transitions, closedAt)
+	// started_at/completed_at keep reading the label adds only: a reopened
+	// issue must not gain completed_at from an earlier state close.
+	startedAt, completedAt := gitlabWorkItemLifecycle(labelAdds, closedAt)
 	// Python's provider enriches every issue with the label priority right
 	// after gitlab_issue_to_work_item (providers/gitlab/provider.py:261).
 	priority, serviceClass := gitlabPriorityFromLabels(labels)
@@ -396,10 +427,7 @@ func normalizeGitLabEpicWorkItem(
 	if urlValue == nil || *urlValue == "" {
 		urlValue = payload.URL
 	}
-	description := payload.Description
-	if description != nil && *description == "" {
-		description = nil
-	}
+	description := statedWorkItemDescription(payload.Description, payload.DescriptionStated)
 	priority, serviceClass := gitlabPriorityFromLabels(labels)
 	parentKey := ""
 	if text, _, truthy := pythonJSONScalar(payload.ParentID); truthy {
@@ -484,55 +512,117 @@ func normalizeGitLabEpicStateEvents(
 	return transitions
 }
 
-func normalizeGitLabIssueLabelTransitions(
+// normalizeGitLabIssueTransitions folds an issue's resource label events and
+// resource state events by time. A label add keeps the single-label mapping. A
+// remove of a status-mapped label and a state event emit a row only when the
+// folded item status (labels first, then state, as the work item row) changes. The
+// second result holds the label-add rows alone. Nil stateEvents means state
+// history was not fetched: the fold then reads the issue's current state.
+func normalizeGitLabIssueTransitions(
 	claim Claim,
 	workItemID string,
-	events []gitlabLabelEventPayload,
+	labelEvents []gitlabLabelEventPayload,
+	stateEvents []gitlabStateEventPayload,
+	currentState string,
 	createdAt time.Time,
 	statusMapping *StatusMapping,
+	resolveIdentity gitlabIdentityResolver,
 	normalizedAt time.Time,
-) []gitlabWorkItemTransitionRow {
-	sorted := append([]gitlabLabelEventPayload(nil), events...)
-	sort.SliceStable(sorted, func(left, right int) bool {
-		return gitlabEventTime(sorted[left].CreatedAt).Before(gitlabEventTime(sorted[right].CreatedAt))
+) ([]gitlabWorkItemTransitionRow, []gitlabWorkItemTransitionRow) {
+	type issueEvent struct {
+		createdAt *string
+		label     *gitlabLabelEventPayload
+		state     *gitlabStateEventPayload
+	}
+	events := make([]issueEvent, 0, len(labelEvents)+len(stateEvents))
+	for index := range labelEvents {
+		events = append(events, issueEvent{createdAt: labelEvents[index].CreatedAt, label: &labelEvents[index]})
+	}
+	for index := range stateEvents {
+		events = append(events, issueEvent{createdAt: stateEvents[index].CreatedAt, state: &stateEvents[index]})
+	}
+	sort.SliceStable(events, func(left, right int) bool {
+		return gitlabEventTime(events[left].createdAt).Before(gitlabEventTime(events[right].createdAt))
 	})
-	transitions := make([]gitlabWorkItemTransitionRow, 0, len(sorted))
+	transitions := make([]gitlabWorkItemTransitionRow, 0, len(events))
+	labelAdds := make([]gitlabWorkItemTransitionRow, 0, len(labelEvents))
 	previous := "unknown"
-	for _, event := range sorted {
-		action := strings.ToLower(strings.TrimSpace(event.Action))
-		if action != "add" && action != "remove" {
-			continue
+	issueState := "opened"
+	if stateEvents == nil && strings.EqualFold(strings.TrimSpace(currentState), "closed") {
+		issueState = "closed"
+	}
+	statusLabels := []string{}
+	for _, event := range events {
+		toStatus, toRaw := "", ""
+		labelAdd := false
+		var actor *string
+		if event.label != nil {
+			action := strings.ToLower(strings.TrimSpace(event.label.Action))
+			labelName := event.label.Label.Name
+			if labelName == "" {
+				labelName = event.label.LabelName
+			}
+			if labelName == "" {
+				continue
+			}
+			mapped := statusMapping.NormalizeStatus("gitlab", "", []string{labelName}, "")
+			if mapped == "unknown" {
+				continue
+			}
+			switch action {
+			case "add":
+				statusLabels = append(statusLabels, labelName)
+				toStatus, toRaw, labelAdd = mapped, labelName, true
+			case "remove":
+				before := statusMapping.NormalizeStatus("gitlab", "", statusLabels, issueState)
+				statusLabels = removeWorkItemLabel(statusLabels, labelName, normKey)
+				toStatus, toRaw = statusMapping.NormalizeStatus("gitlab", "", statusLabels, issueState), "unlabeled:"+labelName
+				if toStatus == before {
+					continue
+				}
+			default:
+				continue
+			}
+		} else {
+			state := strings.ToLower(strings.TrimSpace(event.state.State))
+			before := statusMapping.NormalizeStatus("gitlab", "", statusLabels, issueState)
+			switch state {
+			case "closed":
+				issueState = "closed"
+			case "opened", "reopened":
+				issueState = "opened"
+			default:
+				continue
+			}
+			toStatus, toRaw = statusMapping.NormalizeStatus("gitlab", "", statusLabels, issueState), state
+			if toStatus == before {
+				continue
+			}
+			if event.state.User != nil {
+				identity := resolveGitLabWorkItemIdentity(*event.state.User, resolveIdentity)
+				if identity != "" && identity != "unknown" {
+					actor = &identity
+				}
+			}
 		}
-		labelName := event.Label.Name
-		if labelName == "" {
-			labelName = event.LabelName
-		}
-		if labelName == "" {
-			continue
-		}
-		labels := []string{}
-		if action == "add" {
-			labels = []string{labelName}
-		}
-		mapped := statusMapping.NormalizeStatus("gitlab", "", labels, "")
-		if mapped == "unknown" {
-			continue
-		}
-		occurred := parseGitLabWorkItemTime(event.CreatedAt)
+		occurred := parseGitLabWorkItemTime(event.createdAt)
 		if occurred == nil {
 			occurred = &createdAt
 		}
 		row := gitlabWorkItemTransitionRow{
 			WorkItemID: workItemID, Provider: "gitlab", OccurredAt: occurred.UTC(),
-			FromStatusRaw: nil, ToStatusRaw: stringPointer(labelName), FromStatus: previous,
-			ToStatus: mapped, OrgID: claim.OrgID, LastSynced: normalizedAt.UTC(),
+			FromStatusRaw: nil, ToStatusRaw: stringPointer(toRaw), FromStatus: previous,
+			ToStatus: toStatus, Actor: actor, OrgID: claim.OrgID, LastSynced: normalizedAt.UTC(),
 		}
 		if validateGitLabTransitionRow(row, claim) == nil {
 			transitions = append(transitions, row)
+			if labelAdd {
+				labelAdds = append(labelAdds, row)
+			}
 		}
-		previous = mapped
+		previous = toStatus
 	}
-	return transitions
+	return transitions, labelAdds
 }
 
 func normalizeGitLabMergeRequestWorkItem(
@@ -590,10 +680,7 @@ func normalizeGitLabMergeRequestWorkItem(
 	if urlValue == nil || *urlValue == "" {
 		urlValue = payload.URL
 	}
-	description := payload.Description
-	if description != nil && *description == "" {
-		description = nil
-	}
+	description := statedWorkItemDescription(payload.Description, payload.DescriptionStated)
 	var milestoneID, milestoneName *string
 	if payload.Milestone != nil {
 		if id := payload.Milestone.ID.String(); id != "" && id != "0" {
@@ -650,6 +737,7 @@ func normalizeGitLabMRAIAttributions(
 	pull := githubPullRequestWorkItemPayload{}
 	pull.Number = payload.IID
 	pull.Body = payload.Description
+	pull.BodyStated = payload.DescriptionStated
 	pull.CreatedAt = payload.CreatedAt
 	if parseGitLabWorkItemTime(pull.CreatedAt) == nil {
 		pull.CreatedAt = payload.UpdatedAt
@@ -1073,7 +1161,7 @@ func normalizeGitLabDependencies(
 		appendRow(source, target, relationship, raw, writerOf(source), nil)
 	}
 	for class, count := range rejectedReferences {
-		slog.Warn("providersync.gitlab.description_reference_rejected", "org_id", claim.OrgID, "issue", workItemID, "reason", class, "count", count)
+		slog.Warn("providersync.gitlab.description_reference_rejected", "org_id", claim.OrgID, "issue", logging.ProviderText(workItemID), "reason", class, "count", count)
 	}
 	seenExternal := map[string]struct{}{}
 	for _, match := range gitlabExternalKeyPattern.FindAllStringSubmatch(description, -1) {

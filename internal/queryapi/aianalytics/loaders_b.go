@@ -49,6 +49,9 @@ func aiPRFiles(bindings *[]clickhouse.Binding, repoID string, repoIDs []string, 
         AND cs.org_id = {org_id:String}`
 }
 
+// The newest row of a file is the one with the newest computed_at; on a tie the
+// newer day, then a hash of the value, so the read serves one row whatever the
+// scan order (the window spans days and one run writes one day).
 const hotspotOverlapTail = `hotspots AS (
     SELECT repo_id, file_path, risk_score
     FROM (
@@ -65,7 +68,7 @@ const hotspotOverlapTail = `hotspots AS (
             SELECT
                 hs.repo_id AS repo_id,
                 hs.file_path AS file_path,
-                argMax(hs.risk_score, hs.computed_at) AS risk_score
+                argMax(hs.risk_score, (hs.computed_at, hs.day, cityHash64(tuple(hs.risk_score)))) AS risk_score
             FROM file_hotspot_daily AS hs
             WHERE hs.day >= {start_day:Date}
               AND hs.day <= {end_day:Date}
@@ -93,6 +96,8 @@ LEFT JOIN hotspots AS h
 GROUP BY bucket
 ORDER BY bucket`
 
+// The newest snapshot of a file is ordered as hotspotOverlapTail orders a
+// hotspot row: computed_at, then as_of_day, then a hash of the counts.
 const complexityOverlapTail = `complex_files AS (
     SELECT
         fc.repo_id AS repo_id,
@@ -103,7 +108,8 @@ const complexityOverlapTail = `complex_files AS (
     GROUP BY fc.repo_id, fc.file_path
     HAVING argMax(
         fc.high_complexity_functions + fc.very_high_complexity_functions,
-        fc.computed_at
+        (fc.computed_at, fc.as_of_day,
+            cityHash64(tuple(fc.high_complexity_functions, fc.very_high_complexity_functions)))
     ) > 0
 )
 SELECT
@@ -176,9 +182,19 @@ type attributedPR struct {
 // item id alone, exactly as the reference does: an attribution record pinned
 // to one repository also attributes the pull requests of another repository
 // that the same work item links to.
+//
+// A pull request reaches the page once: the linked arm can give it once per
+// linked issue and the direct arm once per id form, so one row per
+// (repository, number) is kept before the page is cut (the linked arm first,
+// then kind and work type, for a fixed choice), and LIMIT/OFFSET count pull
+// requests. The candidates are filtered first (the AI kinds in each arm, the
+// requested work type and kinds), then one is picked, then the page is cut: a pick
+// before the filter could keep a candidate the filter then drops.
 const attributedPRsStatement = `SELECT
     repo_id_str, number, kind, work_type, title, merged_at
 FROM (
+    SELECT repo_id_str, repo_id, number, kind, work_type, title, merged_at
+    FROM (
     SELECT
         toString(pr.repo_id) AS repo_id_str,
         pr.repo_id AS repo_id,
@@ -186,9 +202,10 @@ FROM (
         attr.kind AS kind,
         coalesce(nullIf(wi.type, ''), 'pull_request') AS work_type,
         pr.title AS title,
-        pr.merged_at AS merged_at
-    FROM git_pull_requests AS pr
-    INNER JOIN work_graph_issue_pr AS link
+        pr.merged_at AS merged_at,
+        0 AS arm
+    FROM git_pull_requests AS pr FINAL
+    INNER JOIN work_graph_issue_pr AS link FINAL
         ON link.repo_id = pr.repo_id AND link.pr_number = pr.number
         AND link.org_id = {org_id:String}
     INNER JOIN ai_attribution_resolved AS attr
@@ -211,8 +228,9 @@ FROM (
         attr.kind AS kind,
         'pull_request' AS work_type,
         pr.title AS title,
-        pr.merged_at AS merged_at
-    FROM git_pull_requests AS pr
+        pr.merged_at AS merged_at,
+        1 AS arm
+    FROM git_pull_requests AS pr FINAL
     INNER JOIN ai_attribution_resolved AS attr
         ON attr.subject_type = 'pull_request'
         AND attr.repo_id = pr.repo_id
@@ -223,13 +241,17 @@ FROM (
         OR (pr.merged_at IS NOT NULL AND pr.merged_at >= {start:DateTime64(3, 'UTC')} AND pr.merged_at < {end:DateTime64(3, 'UTC')}))
       %[1]s
       AND pr.org_id = {org_id:String}
+    )
+    WHERE 1 = 1%[2]s
+    ORDER BY repo_id, number, arm, kind, work_type
+    LIMIT 1 BY repo_id, number
 )
 ORDER BY merged_at DESC NULLS LAST, repo_id, number DESC
 LIMIT {limit_n:UInt32} OFFSET {offset_n:UInt32}`
 
 // loadAttributedPRs reads one page of AI-attributed pull requests, first
 // occurrence of each (repository, number) kept.
-func loadAttributedPRs(ctx context.Context, client QueryClient, orgID string, startDay, endDay time.Time, repoID string, repoIDs []string, useIDs bool, limit, offset int) ([]attributedPR, error) {
+func loadAttributedPRs(ctx context.Context, client QueryClient, orgID string, startDay, endDay time.Time, repoID string, repoIDs []string, useIDs bool, workType string, kinds []string, limit, offset int) ([]attributedPR, error) {
 	start, end := dayBounds(startDay, endDay)
 	bindings := []clickhouse.Binding{
 		{Name: "start", Value: start},
@@ -237,10 +259,19 @@ func loadAttributedPRs(ctx context.Context, client QueryClient, orgID string, st
 		{Name: "org_id", Value: orgID},
 	}
 	sf := scopeFilter(&bindings, repoID, repoIDs, useIDs)
+	wf := ""
+	if workType != "" {
+		bindings = append(bindings, clickhouse.Binding{Name: "work_type", Value: workType})
+		wf = "\n      AND work_type = {work_type:String}"
+	}
+	if len(kinds) > 0 {
+		bindings = append(bindings, clickhouse.Binding{Name: "kinds", Value: kinds})
+		wf += "\n      AND kind IN {kinds:Array(String)}"
+	}
 	bindings = append(bindings,
 		clickhouse.Binding{Name: "limit_n", Value: uint32(limit)},
 		clickhouse.Binding{Name: "offset_n", Value: uint32(offset)})
-	rs, err := client.Query(ctx, fmt.Sprintf(attributedPRsStatement, sf), bindings)
+	rs, err := client.Query(ctx, fmt.Sprintf(attributedPRsStatement, sf, wf), bindings)
 	if err != nil {
 		return nil, fmt.Errorf("aianalytics: attributed pull requests query: %w", err)
 	}
@@ -388,21 +419,34 @@ LIMIT {limit_n:UInt32} OFFSET {offset_n:UInt32}`, bindings)
 	return out, nil
 }
 
-// repoTeamMap resolves each repository id to the team its full name
-// selects; a catalogue read that fails degrades to "no team", never an error.
-func repoTeamMap(ctx context.Context, client QueryClient, orgID string, repoIDs []string, operation string) map[string]*string {
-	return loadRepoCatalogue(ctx, client, orgID, repoIDs, operation).teamByRepo
-}
-
 // repoCatalogue is what the repository and team catalogues say about a page of
-// repositories: the team each one selects, plus the display names the
-// aiAttributedPrs rows (CHAOS-7773) and the aiOpportunities rows (CHAOS-8114)
-// carry. A name is present only when the catalogue holds a non-empty one: an id
-// is never offered as a name.
+// repositories: the display names the aiAttributedPrs rows (CHAOS-7773) and the
+// aiOpportunities rows (CHAOS-8114) carry, and, after withOwners, the team that
+// owns each one. A name is present only when the catalogue holds a non-empty
+// one: an id is never offered as a name.
 type repoCatalogue struct {
 	teamByRepo map[string]*string
 	repoNames  map[string]string
 	teamNames  map[string]string
+	// complete: both catalogue reads succeeded. Only then does a repository get
+	// a team; a failed read leaves every row with no team, as before.
+	complete bool
+}
+
+// withOwners sets the team of each repository of the page from its owner
+// (ownerTeams), preferring preferTeam. A failed owner read degrades to "no
+// team", never an error.
+func (c repoCatalogue) withOwners(ctx context.Context, client QueryClient, orgID string, repoIDs []string, preferTeam, operation string) repoCatalogue {
+	if !c.complete {
+		return c
+	}
+	owners, err := ownerTeams(ctx, client, orgID, repoIDs, preferTeam, time.Now().UTC())
+	if err != nil {
+		warnCatalogue(ctx, operation, err)
+		return c
+	}
+	c.teamByRepo = owners
+	return c
 }
 
 // repoName is the repository's catalogue full name, or nil.
@@ -434,8 +478,9 @@ func (c repoCatalogue) teamName(teamID *string) *string {
 
 // loadRepoCatalogue reads the team and repository catalogues once for a page.
 // Each read degrades on its own: a failed teams read leaves no team and no team
-// name, a failed repository read leaves no repository name and no team (a team
-// is selected by the repository full name); either way the rows still come back.
+// name, a failed repository read leaves no repository name and no team; either
+// way the rows still come back. The team of a repository is read only by the
+// pages that serve it (withOwners).
 // The team NAMES need the teams read only: a row that carries its own team id
 // (an aiOpportunities row) keeps its team name when the repository read fails.
 func loadRepoCatalogue(ctx context.Context, client QueryClient, orgID string, repoIDs []string, operation string) repoCatalogue {
@@ -466,18 +511,7 @@ func loadRepoCatalogue(ctx context.Context, client QueryClient, orgID string, re
 			out.teamNames[t.ID] = t.Name
 		}
 	}
-	if teamsErr != nil || namesErr != nil {
-		return out
-	}
-	// The reference reads a repository with no full name as its id.
-	fallback := make(map[string]string, len(raw))
-	for id, name := range raw {
-		if name == "" {
-			name = id
-		}
-		fallback[id] = name
-	}
-	out.teamByRepo = resolveTeams(teams, repoIDs, fallback)
+	out.complete = teamsErr == nil && namesErr == nil
 	return out
 }
 

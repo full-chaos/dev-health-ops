@@ -25,6 +25,10 @@ var workItemRowCensusAllowed = map[string]string{
 // set after a row exists, each with its reason.
 var workItemRowCensusFieldWrites = map[string]string{
 	"DueAtAbsent": "a marker set when an effect is decoded, not a provider field",
+	"Description": "the Projects v2 merge keeps the repository row's description, because the board query asks for no body",
+	"ParentID":    "the Projects v2 merge keeps the repository row's parent when the board row states none",
+	"Status":      "the Projects v2 merge sets a board item's status from the last event of its stored and batch history",
+	"StatusRaw":   "the Projects v2 merge sets a board item's raw status from the same last event",
 }
 
 type workItemRowCensusFinding struct {
@@ -219,10 +223,10 @@ func TestWorkItemRowBaseCensusCatchesABypass(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"plant.go:19 row literal with fields",
-		"plant.go:24 write of row field ParentID",
+		"plant.go:24 write of row field Reporter",
 		"plant.go:25 write of row field EpicID",
 		"plant.go:30 row literal with fields",
-		"plant.go:35 write of row field ParentID",
+		"plant.go:35 write of row field Reporter",
 		"plant.go:36 write of row field Labels",
 		"plant.go:37 address of row field Title",
 		"work_item_row_base.go:12 row literal with fields",

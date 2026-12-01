@@ -19,8 +19,8 @@
 //     ownership since the wellbeing change, but days computed before it still
 //     hold the author-membership / "unassigned" rows until recomputed).
 //     resolveOwnedRepoID
-//     confirms via team_repo_ownership (falling back to teams.repo_patterns
-//     only when native ownership resolves no row at all) that the
+//     confirms via team_repo_ownership (teams.repo_patterns is not read; a
+//     repo with no owner row is owned by no team) that the
 //     requested repo is CURRENTLY, CANONICALLY owned by the requested
 //     team. If not owned (or the repo does not exist), returns an
 //     explicit empty result rather than either the wrong team's data or a
@@ -59,15 +59,15 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/activeteams"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 	"github.com/full-chaos/dev-health-ops/internal/storage/clickhouse/liverow"
+	"github.com/full-chaos/dev-health-ops/internal/teamkeytables"
 )
 
 // QueryClient is the read-only ClickHouse query boundary this package
@@ -113,6 +113,12 @@ func nonEmpty(s *string) bool {
 // require_org_id's "authorized org always wins" behavior by construction,
 // same as reviewedges.Resolve).
 func Resolve(ctx context.Context, client QueryClient, orgID string, sinceDate, untilDate graphqldate.Date, teamID, repoID *string) (*model.CognitiveLoadResult, error) {
+	return resolve(ctx, client, orgID, sinceDate, untilDate, teamID, repoID, time.Now().UTC())
+}
+
+// resolve is Resolve with the instant the ownership rows of the team +
+// repository gate are tested at: one instant per request.
+func resolve(ctx context.Context, client QueryClient, orgID string, sinceDate, untilDate graphqldate.Date, teamID, repoID *string, asOf time.Time) (*model.CognitiveLoadResult, error) {
 	if client == nil {
 		return nil, errors.New("cognitiveload: clickhouse client is required")
 	}
@@ -133,6 +139,7 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, sinceDate, u
 				PrInterruptionLoad:    row.prInterruptionLoad,
 				ContextSpreadCount:    row.contextSpreadCount,
 				ReviewRequestLoad:     row.reviewRequestLoad,
+				DeveloperState:        teamRollupDeveloperState(row),
 				AfterHoursCommitRatio: row.afterHoursCommitRatio,
 				WeekendCommitRatio:    row.weekendCommitRatio,
 			})
@@ -151,7 +158,7 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, sinceDate, u
 	// be trusted for this case (CHAOS-4396 taint), so this resolves
 	// ownership FIRST and then filters both fetches by repoId alone.
 	if nonEmpty(teamID) && nonEmpty(repoID) {
-		ownedRepoID, found, err := resolveOwnedRepoID(ctx, client, orgID, *teamID, *repoID)
+		ownedRepoID, found, err := resolveOwnedRepoID(ctx, client, orgID, *teamID, *repoID, asOf)
 		if err != nil {
 			return nil, fmt.Errorf("cognitiveload: resolve owned repo: %w", err)
 		}
@@ -163,7 +170,7 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, sinceDate, u
 				TotalDays: 0,
 			}, nil
 		}
-		userRows, err := fetchUserMetrics(ctx, client, orgID, since, until, nil, &ownedRepoID)
+		userRows, err := fetchUserMetrics(ctx, client, orgID, since, until, &ownedRepoID)
 		if err != nil {
 			return nil, fmt.Errorf("cognitiveload: fetch user metrics: %w", err)
 		}
@@ -183,7 +190,7 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, sinceDate, u
 	// Path 3: org-wide -- teamID unset (repoID, when set without teamID,
 	// narrows user_metrics_daily only; team_metrics_daily is filtered by
 	// teamID alone, which is always nil/empty here).
-	userRows, err := fetchUserMetrics(ctx, client, orgID, since, until, teamID, repoID)
+	userRows, err := fetchUserMetrics(ctx, client, orgID, since, until, repoID)
 	if err != nil {
 		return nil, fmt.Errorf("cognitiveload: fetch user metrics: %w", err)
 	}
@@ -203,7 +210,10 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, sinceDate, u
 // mergeUserAndTeamRows outer-joins userRows/teamRows on day into signals,
 // porting resolve_cognitive_load's inline merge exactly: a day present in
 // only one side is still emitted, with zero/nil for the missing side's
-// fields.
+// fields. DeveloperState says which developer side that is: MEASURED when a
+// developer row exists that day (a 0 is a measured 0), NO_ROWS for a team-only
+// day (CHAOS-14628: its 0 values are not a measurement). The day is the day of
+// the row, so STALE is never set.
 func mergeUserAndTeamRows(userRows []userLoadRow, teamRows []teamRatioRow) []model.CognitiveLoadSignal {
 	userByDay := make(map[time.Time]userLoadRow, len(userRows))
 	for _, row := range userRows {
@@ -229,11 +239,12 @@ func mergeUserAndTeamRows(userRows []userLoadRow, teamRows []teamRatioRow) []mod
 
 	signals := make([]model.CognitiveLoadSignal, 0, len(days))
 	for _, d := range days {
-		sig := model.CognitiveLoadSignal{Day: graphqldate.New(d)}
+		sig := model.CognitiveLoadSignal{Day: graphqldate.New(d), DeveloperState: model.NewestDayStateNoRows}
 		if u, ok := userByDay[d]; ok {
 			sig.PrInterruptionLoad = u.prInterruptionLoad
 			sig.ContextSpreadCount = u.contextSpreadCount
 			sig.ReviewRequestLoad = u.reviewRequestLoad
+			sig.DeveloperState = model.NewestDayStateMeasured
 		}
 		if t, ok := teamByDay[d]; ok {
 			afterHours := t.afterHoursCommitRatio
@@ -253,12 +264,13 @@ func mergeUserAndTeamRows(userRows []userLoadRow, teamRows []teamRatioRow) []mod
 // fetchUserMetrics ports _fetch_user_metrics: SUM of latest-per-developer
 // cognitive load columns, grouped by day, deduped via
 // argMax(<col>, computed_at) per (day, repo_id, author_email) before the
-// outer SUM. team_id/repo_id filters are added only when non-empty,
-// exactly mirroring the Python function's conditional WHERE-clause
-// construction. repoId accepts either a repos.id UUID or a repos.repo
-// slug, resolved through an org-scoped subquery -- same shape
-// reviewedges.Resolve's own repo filter uses.
-func fetchUserMetrics(ctx context.Context, client QueryClient, orgID, sinceDate, untilDate string, teamID, repoID *string) ([]userLoadRow, error) {
+// outer SUM. The repo_id filter is added only when non-empty. repoId
+// accepts either a repos.id UUID or a repos.repo slug, resolved through an
+// org-scoped subquery -- same shape reviewedges.Resolve's own repo filter
+// uses. It takes no team: user_metrics_daily.team_id is a membership label,
+// never a team scope (CHAOS-14101); both team paths of resolve read by owned
+// repository instead.
+func fetchUserMetrics(ctx context.Context, client QueryClient, orgID, sinceDate, untilDate string, repoID *string) ([]userLoadRow, error) {
 	innerWhere := `
             WHERE org_id = {org_id:String}
               AND day >= {since_date:Date}
@@ -267,10 +279,6 @@ func fetchUserMetrics(ctx context.Context, client QueryClient, orgID, sinceDate,
 		{Name: "org_id", Value: orgID},
 		{Name: "since_date", Value: sinceDate},
 		{Name: "until_date", Value: untilDate},
-	}
-	if nonEmpty(teamID) {
-		innerWhere += "\n              AND team_id = {team_id:String}"
-		bindings = append(bindings, clickhouse.Binding{Name: "team_id", Value: *teamID})
 	}
 	if nonEmpty(repoID) {
 		innerWhere += `
@@ -405,6 +413,11 @@ func fetchRetractedUserDays(ctx context.Context, client QueryClient, innerWhere 
 // docstring: "_fetch_team_metrics does not (yet) accept a repo_id
 // filter"), so the team+repo-combined path's repoID narrows
 // fetchUserMetrics only, never this function.
+//
+// Each (day, team, repo) key is read as ONE whole version: the newest
+// computed_at, and on a tie the hash of the version
+// (teamkeytables.TeamMetricsDailyNewestOrder, the order the recommendations job
+// reads by). retractedTeamDaysQuery reads the same version.
 func fetchTeamMetrics(ctx context.Context, client QueryClient, orgID, sinceDate, untilDate string, teamID *string) ([]teamRatioRow, error) {
 	innerWhere := `
             WHERE org_id = {org_id:String}
@@ -445,9 +458,10 @@ func fetchTeamMetrics(ctx context.Context, client QueryClient, orgID, sinceDate,
                         day,
                         team_id,
                         repo_id,
-                        argMax(commits_count,             computed_at) AS commits_count,
-                        argMax(after_hours_commits_count, computed_at) AS after_hours_commits_count,
-                        argMax(weekend_commits_count,      computed_at) AS weekend_commits_count,
+                        argMax(` + teamkeytables.TeamMetricsDailyPick + `, ` + teamkeytables.TeamMetricsDailyNewestOrder + `) AS picked,
+                        picked.1 AS commits_count,
+                        picked.2 AS after_hours_commits_count,
+                        picked.3 AS weekend_commits_count,
                         countIf(repo_id != '') OVER (PARTITION BY day, team_id) AS real_repo_count
                     FROM team_metrics_daily
                     ` + innerWhere + `
@@ -535,14 +549,26 @@ func retractedTeamDaysQuery(innerWhere string) string {
                         day,
                         team_id,
                         repo_id,
-                        argMax(commits_count,             computed_at) AS commits_count,
-                        argMax(after_hours_commits_count, computed_at) AS after_hours_commits_count,
-                        argMax(weekend_commits_count,      computed_at) AS weekend_commits_count,
-                        ` + liverow.NewestPredicate("team_metrics_daily", "") + ` AS live,
+                        commits_count,
+                        after_hours_commits_count,
+                        weekend_commits_count,
+                        ` + liverow.Predicate("team_metrics_daily", "newest") + ` AS live,
                         countIf(repo_id != '') OVER (PARTITION BY day, team_id) AS real_repo_count
-                    FROM team_metrics_daily
-                    ` + innerWhere + `
-                    GROUP BY day, team_id, repo_id
+                    FROM (
+                        SELECT
+                            day,
+                            team_id,
+                            repo_id,
+                            argMax(` + teamkeytables.TeamMetricsDailyPick + `, ` + teamkeytables.TeamMetricsDailyNewestOrder + `) AS picked,
+                            picked.1 AS commits_count,
+                            picked.2 AS after_hours_commits_count,
+                            picked.3 AS weekend_commits_count,
+                            picked.4 AS after_hours_commit_ratio,
+                            picked.5 AS weekend_commit_ratio
+                        FROM team_metrics_daily
+                        ` + innerWhere + `
+                        GROUP BY day, team_id, repo_id
+                    ) AS newest
                 )
                 WHERE repo_id != '' OR real_repo_count = 0
             )
@@ -614,6 +640,8 @@ type fullDayRow struct {
 	reviewRequestLoad     float64
 	afterHoursCommitRatio *float64
 	weekendCommitRatio    *float64
+	// developerMeasured is true when developer rows fed the day's rollup row (CHAOS-14628).
+	developerMeasured bool
 }
 
 // fetchTeamCognitiveLoad ports _fetch_team_cognitive_load (CHAOS-4365 item
@@ -705,19 +733,74 @@ func fetchTeamCognitiveLoad(ctx context.Context, client QueryClient, orgID, team
 	if err != nil {
 		return nil, err
 	}
-	if len(retracted) == 0 {
-		return result, nil
-	}
-	kept := result[:0]
-	for _, row := range result {
-		if !retracted[row.day.UTC()] {
-			kept = append(kept, row)
+	kept := result
+	if len(retracted) > 0 {
+		kept = result[:0]
+		for _, row := range result {
+			if !retracted[row.day.UTC()] {
+				kept = append(kept, row)
+			}
+		}
+		if len(kept) == 0 {
+			return nil, nil
 		}
 	}
-	if len(kept) == 0 {
-		return nil, nil
+	authorDays, err := fetchDeveloperAuthorDays(ctx, client, bindings)
+	if err != nil {
+		return nil, err
+	}
+	for i := range kept {
+		kept[i].developerMeasured = authorDays[kept[i].day.UTC()]
 	}
 	return kept, nil
+}
+
+// developerAuthorDaysQuery returns the days of one team whose newest row of team_cognitive_load_daily rolled up at
+// least one author: sample_author_count counts the distinct authors of the developer rows of the day, and a commit-timing
+// row adds none (CHAOS-14628). It is a Go-only read: the pinned statement above does not read the count.
+var developerAuthorDaysQuery = `
+        SELECT day AS developer_author_day
+        FROM (
+            SELECT day, argMax(sample_author_count, computed_at) AS authors
+            FROM team_cognitive_load_daily
+            WHERE org_id = {org_id:String}
+              AND team_id = {team_id:String}
+              AND day >= {since_date:Date}
+              AND day <= {until_date:Date}
+            GROUP BY day
+            HAVING ` + liverow.NewestPredicate("team_cognitive_load_daily", "") + `
+        )
+        WHERE authors > 0
+        ORDER BY developer_author_day`
+
+func fetchDeveloperAuthorDays(ctx context.Context, client QueryClient, bindings []clickhouse.Binding) (map[time.Time]bool, error) {
+	rows, err := client.Query(ctx, developerAuthorDaysQuery, bindings)
+	if err != nil {
+		return nil, fmt.Errorf("developer author days query: %w", err)
+	}
+	defer rows.Close()
+	days := map[time.Time]bool{}
+	for rows.Next() {
+		var day time.Time
+		if scanErr := rows.Scan(&day); scanErr != nil {
+			return nil, fmt.Errorf("developer author days scan: %w", scanErr)
+		}
+		days[day.UTC()] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("developer author days rows: %w", err)
+	}
+	return days, nil
+}
+
+// teamRollupDeveloperState is the developer state of a day read from its rollup row: MEASURED when developer rows fed
+// the row (an author was counted) or any developer load is not 0 (a load came from a developer row whose author the
+// producer does not count, an empty email), NO_ROWS for a day of commit-timing rows only. STALE is not used.
+func teamRollupDeveloperState(row fullDayRow) model.NewestDayState {
+	if row.developerMeasured || row.prInterruptionLoad != 0 || row.contextSpreadCount != 0 || row.reviewRequestLoad != 0 {
+		return model.NewestDayStateMeasured
+	}
+	return model.NewestDayStateNoRows
 }
 
 // retractedLoadDaysQuery returns the days of one team whose newest row of
@@ -758,9 +841,9 @@ func fetchRetractedLoadDays(ctx context.Context, client QueryClient, bindings []
 // ---------------------------------------------------------------------------
 
 // repoCandidate is one row from the repos lookup: repoID resolves EITHER a
-// repos.id UUID or a repos.repo slug to a concrete repo, keeping both the
-// id (for ownership matching) and the repo slug (for the repo_patterns
-// fallback, which matches on the slug, never the UUID).
+// repos.id UUID or a repos.repo slug to a concrete repo. Only the id is
+// matched against ownership; the slug is scanned because the candidate query
+// text is pinned by the frozen golden.
 type repoCandidate struct {
 	id   string
 	repo string
@@ -778,23 +861,17 @@ type ownershipRow struct {
 	specificity    uint16
 }
 
-// patternTeam is one team's repo_patterns row, for the pattern-fallback
-// resolver -- team_name is not needed (only team_id is ever compared).
-type patternTeam struct {
-	id           string
-	repoPatterns []string
-}
-
-// resolveOwnedRepoID ports _resolve_owned_repo_id verbatim (see that
-// Python function's docstring for the full rationale -- native
-// team_repo_ownership wins where it resolves the repo, ranked by
-// ((is_primary = 1) DESC, specificity DESC, updated_at DESC, team_id ASC) same
-// as load_team_repo_ownership_map; teams.repo_patterns is consulted ONLY
-// for a candidate repo ownership resolves no row for at all, via the same
-// cross-team pattern resolver every other pattern-fallback reader uses).
-// Returns ("", false, nil) when repoID does not exist, or resolves to a
-// different team than teamID.
-func resolveOwnedRepoID(ctx context.Context, client QueryClient, orgID, teamID, repoID string) (string, bool, error) {
+// resolveOwnedRepoID resolves repoID to the repository the team owns:
+// native team_repo_ownership, ranked by ((is_primary = 1) DESC, specificity
+// DESC, updated_at DESC, team_id ASC) same as load_team_repo_ownership_map.
+// teams.repo_patterns is not read: a repository with no owner row is owned
+// by no team (the same rule the metric families and the AI analytics scope
+// use). The rows are those every team scope reads (teamscope.OwnershipFromWhere,
+// as of asOf): an inactive team owns nothing, a row with an empty team id is
+// skipped, and before a repository's first record its first recorded owners
+// apply (package ownershipwindow). Returns ("", false, nil) when repoID does
+// not exist, has no owner row, or resolves to a different team than teamID.
+func resolveOwnedRepoID(ctx context.Context, client QueryClient, orgID, teamID, repoID string, asOf time.Time) (string, bool, error) {
 	candidates, err := fetchRepoCandidates(ctx, client, orgID, repoID)
 	if err != nil {
 		return "", false, fmt.Errorf("candidates: %w", err)
@@ -807,7 +884,7 @@ func resolveOwnedRepoID(ctx context.Context, client QueryClient, orgID, teamID, 
 		candidateIDs[i] = c.id
 	}
 
-	ownershipRows, err := fetchOwnershipCandidates(ctx, client, orgID, candidateIDs)
+	ownershipRows, err := fetchOwnershipCandidates(ctx, client, orgID, candidateIDs, asOf)
 	if err != nil {
 		return "", false, fmt.Errorf("ownership: %w", err)
 	}
@@ -848,32 +925,8 @@ func resolveOwnedRepoID(ctx context.Context, client QueryClient, orgID, teamID, 
 		}
 	}
 
-	// A candidate resolved by NATIVE ownership to a DIFFERENT team is
-	// claimed and never re-checked against patterns; only a candidate with
-	// NO native ownership row at all gets a pattern-fallback chance.
-	var unresolved []repoCandidate
-	for _, c := range candidates {
-		if _, ok := canonicalOwner[c.id]; !ok {
-			unresolved = append(unresolved, c)
-		}
-	}
-	if len(unresolved) == 0 {
-		return "", false, nil
-	}
-
-	teamRows, err := fetchAllTeamsForPatternFallback(ctx, client, orgID)
-	if err != nil {
-		return "", false, fmt.Errorf("teams: %w", err)
-	}
-	if len(teamRows) == 0 {
-		return "", false, nil
-	}
-	resolver := newRepoPatternResolver(teamRows)
-	for _, c := range unresolved {
-		if resolvedTeamID, ok := resolver.resolve(c.repo); ok && resolvedTeamID == teamID {
-			return c.id, true, nil
-		}
-	}
+	// No owner row resolves the repo to this team: not owned. teams.repo_patterns
+	// is not read (one rule for every team scope reader: the owner row, else none).
 	return "", false, nil
 }
 
@@ -916,43 +969,27 @@ func fetchRepoCandidates(ctx context.Context, client QueryClient, orgID, repoID 
 }
 
 // fetchOwnershipCandidates ports the ownership_rows query inside
-// _resolve_owned_repo_id: LEFT JOINs team_repo_ownership against repos on
-// (org_id, provider, lower(repo)) so a native GitHub auto-import row
-// (repo_id NULL, only repo_full_name set) still resolves, via
-// coalesce(o.repo_id, r.id) -- matching load_team_repo_ownership_map's
-// exact join, including its "matched" sentinel (ClickHouse's zero-value
-// LEFT JOIN default, not NULL, would otherwise silently treat an
-// unmatched name as matched to the UUID zero-value). Only
-// resolved_repo_id/team_id are selected -- is_primary/specificity/
-// updated_at drive the ORDER BY by direct column reference instead of a
-// selected alias, so this port never has to scan values it never reads.
-func fetchOwnershipCandidates(ctx context.Context, client QueryClient, orgID string, candidateIDs []string) ([]ownershipRow, error) {
+// _resolve_owned_repo_id over the one ownership statement of the team scopes
+// (teamscope.OwnershipFromWhere: the repos name join with its matched
+// sentinel, FINAL, the validity window at asOf, active teams only, a
+// non-empty team id, the catalog guard), narrowed to the candidate
+// repositories. A co-owner row (is_primary = 2) is never the canonical
+// owner. Only resolved_repo_id/team_id and the two rank columns of the tie
+// rule are selected; is_primary/specificity/updated_at drive the ORDER BY
+// by direct column reference.
+func fetchOwnershipCandidates(ctx context.Context, client QueryClient, orgID string, candidateIDs []string, asOf time.Time) ([]ownershipRow, error) {
+	fromWhere, bindings := teamscope.OwnershipFromWhere(orgID, asOf)
 	query := `
         SELECT
             coalesce(toString(o.repo_id), toString(r.id)) AS resolved_repo_id,
             o.team_id AS team_id,
             toUInt8(o.is_primary = 1) AS main_owner,
             o.specificity AS specificity
-        FROM team_repo_ownership AS o FINAL
-        LEFT JOIN (
-            SELECT org_id, provider, id, repo, 1 AS matched
-            FROM repos FINAL
-            WHERE org_id = {org_id:String}
-        ) AS r
-            ON r.org_id = o.org_id
-               AND r.provider = o.provider
-               AND lower(r.repo) = lower(o.repo_full_name)
-        WHERE o.org_id = {org_id:String}
-          AND (o.repo_id IS NOT NULL OR r.matched = 1)
+` + fromWhere + `
           AND coalesce(toString(o.repo_id), toString(r.id)) IN {candidate_ids:Array(String)}
           AND o.is_primary != 2
-          AND o.valid_from <= now64(3)
-          AND (o.valid_to IS NULL OR o.valid_to > now64(3))
         ORDER BY resolved_repo_id, (o.is_primary = 1) DESC, o.specificity DESC, o.updated_at DESC, team_id ASC`
-	bindings := []clickhouse.Binding{
-		{Name: "org_id", Value: orgID},
-		{Name: "candidate_ids", Value: candidateIDs},
-	}
+	bindings = append(bindings, clickhouse.Binding{Name: "candidate_ids", Value: candidateIDs})
 
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
@@ -974,148 +1011,6 @@ func fetchOwnershipCandidates(ctx context.Context, client QueryClient, orgID str
 	return result, nil
 }
 
-// fetchAllTeamsForPatternFallback ports the all_team_rows query inside
-// _resolve_owned_repo_id: every team's id + repo_patterns in the org, so
-// the pattern resolver is built from EVERY team's patterns (not just the
-// requesting team's) -- a more specific pattern another team owns must
-// never be silently overridden by this team's own broader one.
-func fetchAllTeamsForPatternFallback(ctx context.Context, client QueryClient, orgID string) ([]patternTeam, error) {
-	query := `SELECT id, repo_patterns FROM teams FINAL WHERE org_id = {org_id:String}`
-	bindings := []clickhouse.Binding{{Name: "org_id", Value: orgID}}
-
-	rows, err := client.Query(ctx, query, bindings)
-	if err != nil {
-		return nil, fmt.Errorf("query: %w", err)
-	}
-	defer rows.Close()
-
-	var result []patternTeam
-	for rows.Next() {
-		var t patternTeam
-		if scanErr := rows.Scan(&t.id, &t.repoPatterns); scanErr != nil {
-			return nil, fmt.Errorf("scan: %w", scanErr)
-		}
-		result = append(result, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("rows: %w", err)
-	}
-	if len(result) == 0 {
-		return result, nil
-	}
-	// The SQL above is pinned to the Python reference and reads every team row,
-	// so the retired twin of a team (same repo_patterns) is in `result`. A
-	// retired id never acts as a team: keep only the ids of the shared
-	// active-team set, read through the shared rule.
-	active, err := fetchActiveTeamIDs(ctx, client, orgID)
-	if err != nil {
-		return nil, err
-	}
-	kept := result[:0]
-	for _, t := range result {
-		if _, ok := active[t.id]; ok {
-			kept = append(kept, t)
-		}
-	}
-	return kept, nil
-}
-
-// fetchActiveTeamIDs reads the ids of the active teams of the org through
-// the shared activeteams rule.
-func fetchActiveTeamIDs(ctx context.Context, client QueryClient, orgID string) (map[string]struct{}, error) {
-	rows, err := client.Query(ctx, activeteams.IDsSubquery, []clickhouse.Binding{{Name: "org_id", Value: orgID}})
-	if err != nil {
-		return nil, fmt.Errorf("active teams query: %w", err)
-	}
-	defer rows.Close()
-	ids := map[string]struct{}{}
-	for rows.Next() {
-		var id string
-		if scanErr := rows.Scan(&id); scanErr != nil {
-			return nil, fmt.Errorf("active teams scan: %w", scanErr)
-		}
-		ids[id] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("active teams rows: %w", err)
-	}
-	return ids, nil
-}
-
-// repoPatternResolver ports RepoPatternTeamResolver/build_repo_pattern_resolver
-// (src/dev_health_ops/providers/teams.py:94,248) -- deliberately a private
-// copy scoped to this package rather than a shared import: query-api is a
-// read-only service and does not import internal/jobs/... (the worker's
-// own copy lives in internal/jobs/metrics/daily/wellbeing_native_clickhouse.go
-// as repoPatternResolver/NewRepoPatternResolver, verified against this
-// same Python function already) -- same convention this package's
-// QueryClient doc comment already documents for why small per-package
-// helpers are not pulled through a shared library here.
-type repoPatternResolver struct {
-	exact    map[string]string // repo slug (lowercased) -> team_id
-	prefixes []repoPatternPrefix
-}
-
-type repoPatternPrefix struct {
-	prefix string
-	teamID string
-}
-
-// newRepoPatternResolver builds the resolver build_repo_pattern_resolver
-// builds: an exact-match map for patterns with no "*", and a prefix list
-// (pattern with trailing "*" and "/" stripped) for the rest, sorted
-// longest-prefix-first so the most specific pattern wins when several
-// match.
-func newRepoPatternResolver(teams []patternTeam) *repoPatternResolver {
-	exact := make(map[string]string)
-	var prefixes []repoPatternPrefix
-	for _, team := range teams {
-		teamID := strings.TrimSpace(team.id)
-		if teamID == "" || len(team.repoPatterns) == 0 {
-			continue
-		}
-		for _, raw := range team.repoPatterns {
-			pattern := strings.ToLower(strings.TrimSpace(raw))
-			if pattern == "" {
-				continue
-			}
-			if strings.Contains(pattern, "*") {
-				prefix := strings.TrimRight(strings.TrimRight(pattern, "*"), "/")
-				if prefix != "" {
-					prefixes = append(prefixes, repoPatternPrefix{prefix: prefix, teamID: teamID})
-				}
-				continue
-			}
-			exact[pattern] = teamID
-		}
-	}
-	sort.SliceStable(prefixes, func(i, j int) bool {
-		return len(prefixes[i].prefix) > len(prefixes[j].prefix)
-	})
-	return &repoPatternResolver{exact: exact, prefixes: prefixes}
-}
-
-// resolve ports RepoPatternTeamResolver.resolve: exact match first, then
-// the longest matching prefix.
-func (r *repoPatternResolver) resolve(repoName string) (string, bool) {
-	if r == nil || repoName == "" {
-		return "", false
-	}
-	key := strings.ToLower(strings.TrimSpace(repoName))
-	if key == "" {
-		return "", false
-	}
-	if teamID, ok := r.exact[key]; ok {
-		return teamID, true
-	}
-	for _, p := range r.prefixes {
-		if strings.HasPrefix(key, p.prefix) {
-			return p.teamID, true
-		}
-	}
-	return "", false
-}
-
 // fetchRepoScopedTeamMetrics ports _fetch_repo_scoped_team_metrics
 // (CHAOS-4406): one repo's after-hours/weekend commit-timing ratio, by
 // day, collapsed across every team_id label team_metrics_daily attached
@@ -1127,50 +1022,9 @@ func (r *repoPatternResolver) resolve(repoName string) (string, bool) {
 // exactly at that timestamp are summed -- excludes a stale earlier
 // recompute generation instead of double-counting it (same fix
 // metrics/job_daily.py's finalize producer uses, ported per Python's
-// docstring).
+// docstring). The rows summed are those of repoNewestVersions: one whole
+// version per (day, team, repo) key.
 func fetchRepoScopedTeamMetrics(ctx context.Context, client QueryClient, orgID, sinceDate, untilDate, repoID string) ([]teamRatioRow, error) {
-	query := `
-        SELECT
-            day,
-            if(total_commits > 0,
-               total_after_hours_commits / total_commits, 0.0
-            ) AS after_hours_commit_ratio,
-            if(total_commits > 0,
-               total_weekend_commits / total_commits, 0.0
-            ) AS weekend_commit_ratio
-        FROM (
-            SELECT
-                t.day AS day,
-                sum(t.commits_count)             AS total_commits,
-                sum(t.after_hours_commits_count) AS total_after_hours_commits,
-                sum(t.weekend_commits_count)      AS total_weekend_commits
-            FROM team_metrics_daily AS t
-            INNER JOIN (
-                SELECT day, max(computed_at) AS latest_computed_at
-                FROM team_metrics_daily
-                WHERE org_id = {org_id:String}
-                  AND day >= {since_date:Date}
-                  AND day <= {until_date:Date}
-                  AND repo_id IN (
-                      SELECT toString(id) FROM repos
-                      WHERE org_id = {org_id:String}
-                        AND (repo = {repo_id:String} OR toString(id) = {repo_id:String})
-                  )
-                GROUP BY day
-            ) AS latest_gen
-                ON t.day = latest_gen.day
-                   AND t.computed_at = latest_gen.latest_computed_at
-            WHERE t.org_id = {org_id:String}
-              AND t.day >= {since_date:Date}
-              AND t.day <= {until_date:Date}
-              AND t.repo_id IN (
-                  SELECT toString(id) FROM repos
-                  WHERE org_id = {org_id:String}
-                    AND (repo = {repo_id:String} OR toString(id) = {repo_id:String})
-              )
-            GROUP BY t.day
-        )
-        ORDER BY day`
 	bindings := []clickhouse.Binding{
 		{Name: "org_id", Value: orgID},
 		{Name: "since_date", Value: sinceDate},
@@ -1178,7 +1032,7 @@ func fetchRepoScopedTeamMetrics(ctx context.Context, client QueryClient, orgID, 
 		{Name: "repo_id", Value: repoID},
 	}
 
-	rows, err := client.Query(ctx, query, bindings)
+	rows, err := client.Query(ctx, repoScopedTeamMetricsQuery, bindings)
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
 	}
@@ -1196,81 +1050,71 @@ func fetchRepoScopedTeamMetrics(ctx context.Context, client QueryClient, orgID, 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("rows: %w", err)
 	}
-	if len(result) == 0 {
-		return result, nil
-	}
-	// The SQL above is pinned to the Python reference. It gives a day whose
-	// newest rows of the repository hold no commit a ratio of 0.0. Those rows
-	// are retraction rows (package liverow): a measured row holds a commit.
-	// Such a day has no measurement, so it is left out, as a day with no row.
-	retracted, err := fetchRetractedRepoDays(ctx, client, bindings)
-	if err != nil {
-		return nil, err
-	}
-	if len(retracted) == 0 {
-		return result, nil
-	}
-	kept := result[:0]
-	for _, row := range result {
-		if !retracted[row.day.UTC()] {
-			kept = append(kept, row)
-		}
-	}
-	if len(kept) == 0 {
-		return nil, nil
-	}
-	return kept, nil
+	return result, nil
 }
 
-// retractedRepoDaysQuery has the latest-generation join of the pinned
-// fetchRepoScopedTeamMetrics query and returns the days on which no row of
-// that generation is a measurement.
-var retractedRepoDaysQuery = `
-        SELECT t.day AS no_measured_row_day
-        FROM team_metrics_daily AS t
-        INNER JOIN (
-            SELECT day, max(computed_at) AS latest_computed_at
+// repoScopedTeamMetricsQuery sums the rows of repoNewestVersions by day. The
+// HAVING leaves out a day whose picked versions hold no measurement (package
+// liverow), as a day with no row; ratios and liveness come from one scan, so a
+// write between two reads cannot serve a retracted day as 0.0.
+var repoScopedTeamMetricsQuery = `
+        SELECT
+            day,
+            if(total_commits > 0,
+               total_after_hours_commits / total_commits, 0.0
+            ) AS after_hours_commit_ratio,
+            if(total_commits > 0,
+               total_weekend_commits / total_commits, 0.0
+            ) AS weekend_commit_ratio
+        FROM (
+            SELECT
+                t.day AS day,
+                sum(t.commits_count)             AS total_commits,
+                sum(t.after_hours_commits_count) AS total_after_hours_commits,
+                sum(t.weekend_commits_count)      AS total_weekend_commits
+            FROM (` + repoNewestVersions + `) AS t
+            GROUP BY t.day
+            HAVING max(` + liverow.Predicate("team_metrics_daily", "t") + `) = 1
+        )
+        ORDER BY day`
+
+// repoNewestVersions is the newest generation of the repository's rows of
+// each day (the latest computed_at of the day over every team id), read as
+// ONE whole version per (day, team, repo) key. Two versions of one key that
+// share computed_at are one key: the pick takes the version the team form and
+// the recommendations job read (teamkeytables.TeamMetricsDailyNewestOrder),
+// not their sum. Rows of different team ids stay separate rows.
+const repoNewestVersions = `
+            SELECT
+                team_metrics_daily.day AS day,
+                argMax(` + teamkeytables.TeamMetricsDailyPick + `, ` + teamkeytables.TeamMetricsDailyNewestOrder + `) AS picked,
+                picked.1 AS commits_count,
+                picked.2 AS after_hours_commits_count,
+                picked.3 AS weekend_commits_count,
+                picked.4 AS after_hours_commit_ratio,
+                picked.5 AS weekend_commit_ratio
             FROM team_metrics_daily
-            WHERE org_id = {org_id:String}
-              AND day >= {since_date:Date}
-              AND day <= {until_date:Date}
-              AND repo_id IN (
+            INNER JOIN (
+                SELECT day, max(computed_at) AS latest_computed_at
+                FROM team_metrics_daily
+                WHERE org_id = {org_id:String}
+                  AND day >= {since_date:Date}
+                  AND day <= {until_date:Date}
+                  AND repo_id IN (
+                      SELECT toString(id) FROM repos
+                      WHERE org_id = {org_id:String}
+                        AND (repo = {repo_id:String} OR toString(id) = {repo_id:String})
+                  )
+                GROUP BY day
+            ) AS latest_gen
+                ON team_metrics_daily.day = latest_gen.day
+                   AND team_metrics_daily.computed_at = latest_gen.latest_computed_at
+            WHERE team_metrics_daily.org_id = {org_id:String}
+              AND team_metrics_daily.day >= {since_date:Date}
+              AND team_metrics_daily.day <= {until_date:Date}
+              AND team_metrics_daily.repo_id IN (
                   SELECT toString(id) FROM repos
                   WHERE org_id = {org_id:String}
                     AND (repo = {repo_id:String} OR toString(id) = {repo_id:String})
               )
-            GROUP BY day
-        ) AS latest_gen
-            ON t.day = latest_gen.day
-               AND t.computed_at = latest_gen.latest_computed_at
-        WHERE t.org_id = {org_id:String}
-          AND t.day >= {since_date:Date}
-          AND t.day <= {until_date:Date}
-          AND t.repo_id IN (
-              SELECT toString(id) FROM repos
-              WHERE org_id = {org_id:String}
-                AND (repo = {repo_id:String} OR toString(id) = {repo_id:String})
-          )
-        GROUP BY t.day
-        HAVING max(` + liverow.Predicate("team_metrics_daily", "t") + `) = 0
-        ORDER BY no_measured_row_day`
-
-func fetchRetractedRepoDays(ctx context.Context, client QueryClient, bindings []clickhouse.Binding) (map[time.Time]bool, error) {
-	rows, err := client.Query(ctx, retractedRepoDaysQuery, bindings)
-	if err != nil {
-		return nil, fmt.Errorf("retracted repo days query: %w", err)
-	}
-	defer rows.Close()
-	days := map[time.Time]bool{}
-	for rows.Next() {
-		var day time.Time
-		if scanErr := rows.Scan(&day); scanErr != nil {
-			return nil, fmt.Errorf("retracted repo days scan: %w", scanErr)
-		}
-		days[day.UTC()] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("retracted repo days rows: %w", err)
-	}
-	return days, nil
-}
+            GROUP BY team_metrics_daily.day, team_metrics_daily.team_id, team_metrics_daily.repo_id`

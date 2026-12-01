@@ -9,6 +9,7 @@ import (
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
 )
 
@@ -120,17 +121,18 @@ func TestResolve_SingleTeamPath_ReadsTeamCognitiveLoadDailyDirectly(t *testing.T
 			{rows: [][]any{
 				{day("2026-08-20"), 4.0, 2.0, 1.0, 0.25, nil},
 			}},
-			{rows: nil}, // days whose newest row is a retraction row: none
+			{rows: nil},                          // days whose newest row is a retraction row: none
+			{rows: [][]any{{day("2026-08-20")}}}, // days whose newest row rolled up an author: the day
 		},
-		errs: []error{nil, nil},
+		errs: []error{nil, nil, nil},
 	}
 
 	result, err := Resolve(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), strPtr("team-a"), nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if client.calls != 2 {
-		t.Fatalf("calls = %d, want 2 (the single dedup read, no merge; and the read of its retraction days)", client.calls)
+	if client.calls != 3 {
+		t.Fatalf("calls = %d, want 3 (the single dedup read, no merge; the read of its retraction days; the read of its author days)", client.calls)
 	}
 	if !strings.Contains(client.statements[0], "team_cognitive_load_daily") {
 		t.Errorf("expected query against team_cognitive_load_daily, got: %s", client.statements[0])
@@ -148,8 +150,42 @@ func TestResolve_SingleTeamPath_ReadsTeamCognitiveLoadDailyDirectly(t *testing.T
 	if sig.WeekendCommitRatio != nil {
 		t.Errorf("WeekendCommitRatio = %v, want nil (genuinely unmeasured)", *sig.WeekendCommitRatio)
 	}
+	if sig.DeveloperState != model.NewestDayStateMeasured {
+		t.Errorf("DeveloperState = %q, want MEASURED (the rollup row counted an author)", sig.DeveloperState)
+	}
 	if result.TeamID == nil || *result.TeamID != "team-a" {
 		t.Errorf("TeamID = %v, want team-a", result.TeamID)
+	}
+}
+
+// TestResolve_SingleTeamPath_DeveloperStateFollowsTheRolledUpAuthors: a day of commit-timing rows only has no author
+// and no load, so its 0 loads are not a measurement (NO_ROWS); a day with an author and loads of 0 is a measured 0
+// (MEASURED); a day with a load and no counted author (a developer row with an empty email) is MEASURED too.
+func TestResolve_SingleTeamPath_DeveloperStateFollowsTheRolledUpAuthors(t *testing.T) {
+	client := &fakeClient{
+		responses: []*fakeRowScanner{
+			{rows: [][]any{
+				{day("2026-08-20"), 0.0, 0.0, 0.0, 0.5, 0.0},
+				{day("2026-08-21"), 0.0, 0.0, 0.0, 0.25, 0.125},
+				{day("2026-08-22"), 3.0, 1.0, 0.0, nil, nil},
+			}},
+			{rows: nil},
+			{rows: [][]any{{day("2026-08-20")}}},
+		},
+		errs: []error{nil, nil, nil},
+	}
+	result, err := Resolve(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), strPtr("team-a"), nil)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	want := []model.NewestDayState{model.NewestDayStateMeasured, model.NewestDayStateNoRows, model.NewestDayStateMeasured}
+	if len(result.Signals) != len(want) {
+		t.Fatalf("signals = %+v, want %d", result.Signals, len(want))
+	}
+	for i, state := range want {
+		if result.Signals[i].DeveloperState != state {
+			t.Errorf("signal %d DeveloperState = %q, want %s", i, result.Signals[i].DeveloperState, state)
+		}
 	}
 }
 
@@ -166,8 +202,9 @@ func TestResolve_SingleTeamPath_NullRatiosStayNull(t *testing.T) {
 			// The day is a measured day with no load: the read of the
 			// retraction days does not name it, so it stays.
 			{rows: nil},
+			{rows: nil},
 		},
-		errs: []error{nil, nil},
+		errs: []error{nil, nil, nil},
 	}
 	result, err := Resolve(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), strPtr("team-a"), nil)
 	if err != nil {
@@ -230,7 +267,10 @@ func TestResolve_OrgWide_MergesOnUnionOfDays(t *testing.T) {
 		t.Errorf("day1 AfterHoursCommitRatio = %v, want nil (no team row that day)", *first.AfterHoursCommitRatio)
 	}
 	if second.PrInterruptionLoad != 0.0 {
-		t.Errorf("day2 PrInterruptionLoad = %v, want 0.0 (no user row that day)", second.PrInterruptionLoad)
+		t.Errorf("day2 PrInterruptionLoad = %v, want 0.0 (no user row that day; Float! stays, DeveloperState says NO_ROWS)", second.PrInterruptionLoad)
+	}
+	if first.DeveloperState != model.NewestDayStateMeasured || second.DeveloperState != model.NewestDayStateNoRows {
+		t.Errorf("DeveloperState = %s then %s, want MEASURED then NO_ROWS", first.DeveloperState, second.DeveloperState)
 	}
 	if second.AfterHoursCommitRatio == nil || *second.AfterHoursCommitRatio != 0.5 {
 		t.Errorf("day2 AfterHoursCommitRatio = %v, want 0.5", second.AfterHoursCommitRatio)
@@ -276,8 +316,8 @@ func TestResolve_OrgWide_RepoIdOnlyFiltersUserMetrics(t *testing.T) {
 // (post-CHAOS-4462) behavior: both set resolves ownership FIRST via
 // team_repo_ownership, then filters both fetches by repo_id ALONE --
 // never team_id -- once ownership is confirmed. 5 queries: repo
-// candidates, ownership, user metrics, repo-scoped team metrics, and the
-// days of the repository that hold retraction rows only.
+// candidates, ownership, user metrics, the days of user retraction rows only,
+// and repo-scoped team metrics (liveness is in the same statement).
 func TestResolve_TeamAndRepoCombined_OwnershipResolves(t *testing.T) {
 	client := &fakeClient{
 		responses: []*fakeRowScanner{
@@ -286,16 +326,15 @@ func TestResolve_TeamAndRepoCombined_OwnershipResolves(t *testing.T) {
 			{rows: [][]any{{day("2026-08-20"), uint64(4), uint64(2), uint64(1)}}}, // user metrics
 			{rows: nil}, // days whose every user key is a retraction row: none
 			{rows: [][]any{{day("2026-08-20"), 0.25, 0.0}}}, // repo-scoped team metrics
-			{rows: nil}, // days of the repository with retraction rows only: none
 		},
-		errs: []error{nil, nil, nil, nil, nil, nil},
+		errs: []error{nil, nil, nil, nil, nil},
 	}
 	result, err := Resolve(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), strPtr("team-a"), strPtr("org/repo-a"))
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if client.calls != 6 {
-		t.Fatalf("calls = %d, want 6 (candidates, ownership, user metrics, retracted user days, repo-scoped team metrics, retracted repo days)", client.calls)
+	if client.calls != 5 {
+		t.Fatalf("calls = %d, want 5 (candidates, ownership, user metrics, retracted user days, repo-scoped team metrics)", client.calls)
 	}
 	if !strings.Contains(client.statements[0], "FROM repos FINAL") {
 		t.Errorf("expected first query to resolve repo candidates, got: %s", client.statements[0])
@@ -380,31 +419,34 @@ func TestResolve_TeamAndRepoCombined_OwnedByADifferentTeam_NeverPatternFallback_
 	}
 }
 
-// TestResolve_TeamAndRepoCombined_PatternFallbackResolves proves a repo
-// with NO native team_repo_ownership row at all still resolves via
-// teams.repo_patterns (the path GitLab/Jira/Linear auto-imports rely on
-// entirely, since none of them write team_repo_ownership).
-func TestResolve_TeamAndRepoCombined_PatternFallbackResolves(t *testing.T) {
+// TestResolve_TeamAndRepoCombined_UnownedPatternRepoIsOutOfScope proves a
+// repo with NO team_repo_ownership row is owned by no team, even when the
+// team's repo_patterns would match it: two queries (candidates, ownership),
+// no teams read, and an explicit empty result.
+func TestResolve_TeamAndRepoCombined_UnownedPatternRepoIsOutOfScope(t *testing.T) {
 	client := &fakeClient{
 		responses: []*fakeRowScanner{
 			{rows: [][]any{{"repo-uuid-1", "org/repo-a"}}},
-			{rows: nil}, // no native ownership row for this repo at all
-			{rows: [][]any{{"team-a", []string{"org/repo-a"}}}},
-			{rows: [][]any{{"team-a"}}}, // active-team set
-			{rows: nil},                 // user metrics
-			{rows: nil},                 // repo-scoped team metrics
+			{rows: nil}, // no ownership row for this repo
 		},
-		errs: []error{nil, nil, nil, nil, nil, nil},
+		errs: []error{nil, nil},
 	}
 	result, err := Resolve(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), strPtr("team-a"), strPtr("org/repo-a"))
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if client.calls != 6 {
-		t.Fatalf("calls = %d, want 6 (candidates, ownership, teams, active-team set, user metrics, repo-scoped team metrics)", client.calls)
+	if client.calls != 2 {
+		t.Fatalf("calls = %d, want 2 (candidates, ownership; teams.repo_patterns is never read)", client.calls)
 	}
-	if result.Signals == nil {
-		t.Fatal("expected a non-nil (possibly empty) signals slice")
+	for i, statement := range client.statements {
+		// The active-team rule of the shared ownership statement reads
+		// teams.is_active (FROM teams WHERE ...); no query reads the patterns.
+		if strings.Contains(statement, "repo_patterns") || strings.Contains(statement, "FROM teams FINAL") {
+			t.Fatalf("query %d reads teams: %s", i, statement)
+		}
+	}
+	if result.Signals == nil || len(result.Signals) != 0 || result.TotalDays != 0 {
+		t.Fatalf("expected an explicit non-nil empty result (no owner row), got %+v", result)
 	}
 }
 
@@ -428,60 +470,12 @@ func TestResolveOwnedRepoID_DedupesToFirstRowPerResolvedRepoAndRespectsOrder(t *
 		},
 		errs: []error{nil, nil},
 	}
-	id, found, err := resolveOwnedRepoID(context.Background(), client, "org-1", "team-a", "org/repo-a")
+	id, found, err := resolveOwnedRepoID(context.Background(), client, "org-1", "team-a", "org/repo-a", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("resolveOwnedRepoID: %v", err)
 	}
 	if !found || id != "r2" {
 		t.Fatalf("resolveOwnedRepoID = (%q, %v), want (\"r2\", true)", id, found)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// repoPatternResolver
-// ---------------------------------------------------------------------------
-
-func TestRepoPatternResolver_ExactMatchWinsOverPrefix(t *testing.T) {
-	resolver := newRepoPatternResolver([]patternTeam{
-		{id: "team-broad", repoPatterns: []string{"org/*"}},
-		{id: "team-exact", repoPatterns: []string{"org/repo-a"}},
-	})
-	teamID, ok := resolver.resolve("org/repo-a")
-	if !ok || teamID != "team-exact" {
-		t.Errorf("resolve(org/repo-a) = (%q, %v), want (team-exact, true)", teamID, ok)
-	}
-}
-
-func TestRepoPatternResolver_LongestPrefixWins(t *testing.T) {
-	resolver := newRepoPatternResolver([]patternTeam{
-		{id: "team-broad", repoPatterns: []string{"org/*"}},
-		{id: "team-narrow", repoPatterns: []string{"org/repo-*"}},
-	})
-	teamID, ok := resolver.resolve("org/repo-a")
-	if !ok || teamID != "team-narrow" {
-		t.Errorf("resolve(org/repo-a) = (%q, %v), want (team-narrow, true) -- longest prefix must win", teamID, ok)
-	}
-}
-
-func TestRepoPatternResolver_NoMatchReturnsFalse(t *testing.T) {
-	resolver := newRepoPatternResolver([]patternTeam{
-		{id: "team-a", repoPatterns: []string{"org/repo-a"}},
-	})
-	if _, ok := resolver.resolve("org/repo-z"); ok {
-		t.Error("expected no match for an unrelated repo")
-	}
-	if _, ok := resolver.resolve(""); ok {
-		t.Error("expected no match for an empty repo name")
-	}
-}
-
-func TestRepoPatternResolver_CaseInsensitive(t *testing.T) {
-	resolver := newRepoPatternResolver([]patternTeam{
-		{id: "team-a", repoPatterns: []string{"Org/Repo-A"}},
-	})
-	teamID, ok := resolver.resolve("org/repo-a")
-	if !ok || teamID != "team-a" {
-		t.Errorf("resolve should be case-insensitive, got (%q, %v)", teamID, ok)
 	}
 }
 
@@ -523,10 +517,10 @@ func TestMergeUserAndTeamRows_EmptyBothSidesIsNonNilEmptySlice(t *testing.T) {
 
 func TestFetchUserMetrics_TeamAndRepoFiltersOmittedWhenUnset(t *testing.T) {
 	client := &fakeClient{responses: []*fakeRowScanner{{rows: nil}}, errs: []error{nil}}
-	if _, err := fetchUserMetrics(context.Background(), client, "org-1", "2026-08-01", "2026-08-31", nil, nil); err != nil {
+	if _, err := fetchUserMetrics(context.Background(), client, "org-1", "2026-08-01", "2026-08-31", nil); err != nil {
 		t.Fatalf("fetchUserMetrics: %v", err)
 	}
-	if strings.Contains(client.statements[0], "team_id = {team_id:String}") {
+	if strings.Contains(client.statements[0], "team_id") {
 		t.Error("unexpected team_id filter clause")
 	}
 	if strings.Contains(client.statements[0], "repo_id IN (") {
@@ -534,13 +528,14 @@ func TestFetchUserMetrics_TeamAndRepoFiltersOmittedWhenUnset(t *testing.T) {
 	}
 }
 
-func TestFetchUserMetrics_TeamAndRepoFiltersBoundWhenSet(t *testing.T) {
+// user_metrics_daily.team_id is a membership label, never a team scope (CHAOS-14101): the read has no team filter.
+func TestFetchUserMetrics_RepoFilterBoundWhenSetAndNoTeamFilter(t *testing.T) {
 	client := &fakeClient{responses: []*fakeRowScanner{{rows: nil}}, errs: []error{nil}}
-	if _, err := fetchUserMetrics(context.Background(), client, "org-1", "2026-08-01", "2026-08-31", strPtr("team-a"), strPtr("repo-a")); err != nil {
+	if _, err := fetchUserMetrics(context.Background(), client, "org-1", "2026-08-01", "2026-08-31", strPtr("repo-a")); err != nil {
 		t.Fatalf("fetchUserMetrics: %v", err)
 	}
-	if !strings.Contains(client.statements[0], "team_id = {team_id:String}") {
-		t.Error("expected team_id filter clause")
+	if strings.Contains(client.statements[0], "team_id") {
+		t.Error("unexpected team_id filter clause")
 	}
 	if !strings.Contains(client.statements[0], "repo_id IN (") {
 		t.Error("expected repo_id filter clause")
@@ -549,8 +544,8 @@ func TestFetchUserMetrics_TeamAndRepoFiltersBoundWhenSet(t *testing.T) {
 	for _, b := range client.bindings[0] {
 		names[b.Name] = true
 	}
-	if !names["team_id"] || !names["repo_id"] {
-		t.Errorf("expected team_id and repo_id bindings, got %v", client.bindings[0])
+	if names["team_id"] || !names["repo_id"] {
+		t.Errorf("expected the repo_id binding and no team_id binding, got %v", client.bindings[0])
 	}
 }
 
@@ -559,7 +554,7 @@ func TestFetchUserMetrics_ScanErrorPropagates(t *testing.T) {
 		responses: []*fakeRowScanner{{rows: [][]any{{"not-a-time"}}}},
 		errs:      []error{nil},
 	}
-	_, err := fetchUserMetrics(context.Background(), client, "org-1", "2026-08-01", "2026-08-31", nil, nil)
+	_, err := fetchUserMetrics(context.Background(), client, "org-1", "2026-08-01", "2026-08-31", nil)
 	if err == nil {
 		t.Fatal("expected scan error to propagate")
 	}
@@ -584,7 +579,7 @@ func TestResolveOwnedRepoIDTakesEveryMainOwnerOfATie(t *testing.T) {
 			},
 			errs: []error{nil, nil},
 		}
-		id, found, err := resolveOwnedRepoID(context.Background(), client, "org-1", tc.team, "org/repo-a")
+		id, found, err := resolveOwnedRepoID(context.Background(), client, "org-1", tc.team, "org/repo-a", time.Now().UTC())
 		if err != nil {
 			t.Fatalf("%s: resolveOwnedRepoID: %v", tc.team, err)
 		}

@@ -266,8 +266,8 @@ func TestCompileBreakdown_NonInvestment_DefaultSourceAndLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompileBreakdown error = %v", err)
 	}
-	if !strings.Contains(q.sql, "team_id AS dimension_value") {
-		t.Errorf("expected team_id dimension column, got: %s", q.sql)
+	if !strings.Contains(q.sql, "ifNull(nullIf(team_id, ''), 'unassigned') AS dimension_value") {
+		t.Errorf("expected the unassigned-team dimension column, got: %s", q.sql)
 	}
 	if !strings.Contains(q.sql, "LIMIT {top_n:UInt32}") {
 		t.Errorf("expected top_n limit placeholder, got: %s", q.sql)
@@ -293,8 +293,12 @@ func TestCompileBreakdown_TestopsCoverageMeasure(t *testing.T) {
 	if !strings.Contains(q.sql, "testops_coverage_metrics_daily") {
 		t.Errorf("expected coverage source table, got: %s", q.sql)
 	}
-	if !strings.Contains(q.sql, exactAvg("line_coverage_pct")) {
-		t.Errorf("expected coverage measure expression, got: %s", q.sql)
+	weighted, err := exactSums(weightedRateSQL(coverageLineTerms))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(q.sql, weighted) || strings.Contains(q.sql, exactAvg("line_coverage_pct")) {
+		t.Errorf("expected the weighted coverage expression, got: %s", q.sql)
 	}
 }
 

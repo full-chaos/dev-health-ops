@@ -313,14 +313,13 @@ func apiPosture() RolePosture {
 			// integration_credentials' delete grant is declared once, above
 			// (CHAOS-6319's read-only entry, widened rather than duplicated
 			// here) -- the one-entry-per-table rule.
-			// SSO: encrypted_secrets presence is also read for
-			// credentials_deleted's count. The SSO activate and deactivate
-			// routes set a provider's status (UPDATE).
+			// SSO: sign-in reads providers; encrypted_secrets presence is also
+			// read for credentials_deleted's count, and the org purge deletes
+			// the org's rows. UPDATE stays declared, so the migration grants it
+			// as before, but it is retired (RetiredTableUpdates below): no
+			// go-api code updates the table; auth-service writes the providers
+			// (CHAOS-14131).
 			{"sso_providers", false, true, true},
-			// The SAML ACS replay guard (internal/api/sso/saml.go) consumes an
-			// assertion with one plain INSERT; a replayed pair is the primary
-			// key's 23505, so no conflict read or cleanup runs in go-api.
-			{"saml_assertion_replays", true, false, false},
 			// The admin IP-allowlist routes create, update and delete
 			// entries.
 			{"org_ip_allowlist", true, true, true},
@@ -347,6 +346,11 @@ func apiPosture() RolePosture {
 			{"billing_audit_log", "actor_id", "UPDATE"},
 		},
 		RetiredTables: []string{"internal_service_credentials"},
+		// Read by readiness and DiagnoseRolePosture only: they accept the
+		// table-wide UPDATE held or absent. The migration reads the
+		// RequiredTables flags, which still grant it, until a later change
+		// drops it.
+		RetiredTableUpdates: []string{"sso_providers"},
 	}
 }
 
@@ -406,16 +410,15 @@ func APIPostureFor(sessionsOwnedByAuth, platformRolesOwned bool) RolePosture {
 }
 
 // usersInsertColumnsWhileOwned and usersUpdateColumnsWhileOwned are the
-// public.users columns go-api's writers name, less is_superuser (least
-// privilege). TestAPIPostureUsersColumnsCoverTheDDL classifies every column of
+// public.users columns go-api's writers name, less is_superuser and the 2
+// SAML columns only go-api's removed SAML sign-in wrote (least privilege). TestAPIPostureUsersColumnsCoverTheDDL classifies every column of
 // the table and TestGoAPIUsersWritesStayWithinTheOwnedGrant every go-api users
 // statement, so a new column or a new write needs a decision here.
 var (
 	usersInsertColumnsWhileOwned = []string{"id", "email", "username", "password_hash", "full_name", "avatar_url", "auth_provider",
-		"auth_provider_id", "sso_provider_id", "is_active", "is_verified", "token_version", "last_login_at", "created_at", "updated_at",
-		"saml_nameid_format", "saml_sp_name_qualifier"}
+		"auth_provider_id", "sso_provider_id", "is_active", "is_verified", "token_version", "last_login_at", "created_at", "updated_at"}
 	usersUpdateColumnsWhileOwned = []string{"email", "username", "password_hash", "full_name", "avatar_url", "is_active", "is_verified",
-		"token_version", "last_login_at", "updated_at", "saml_nameid_format", "saml_sp_name_qualifier"}
+		"token_version", "last_login_at", "updated_at"}
 )
 
 // CheckAPIAuthorization is the dho api Service's readiness check: it binds

@@ -3,6 +3,7 @@ package rivermigrate
 import (
 	"bytes"
 	"context"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/refusedaddr"
 	"io"
 	"net"
 	"os"
@@ -20,19 +21,6 @@ import (
 func TestMain(m *testing.M) {
 	firstConnect = postgresstore.FirstConnect{Budget: time.Second, AttemptTimeout: time.Second}
 	os.Exit(m.Run())
-}
-
-func refusedAddress(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return address
 }
 
 // fakeClockFirstConnect is a 10 s budget on a clock only the pauses move:
@@ -76,7 +64,7 @@ func rolesLookup(uri string) func(string) (string, bool) {
 // line per retry, and fails closed at the bound with its unavailable message.
 func TestRiverWaitsForTheFirstConnectThenFailsClosed(t *testing.T) {
 	useFirstConnect(t, fakeClockFirstConnect(nil))
-	uri := "postgresql://migrator:sekret-pw@" + refusedAddress(t) + "/devhealth?sslmode=disable"
+	uri := "postgresql://migrator:sekret-pw@" + refusedaddr.Addr(t) + "/devhealth?sslmode=disable"
 	var stdout, stderr bytes.Buffer
 	code := execute(context.Background(), []string{"--apply-and-check"}, env(map[string]string{
 		"MIGRATION_DATABASE_URI":     uri,
@@ -101,7 +89,7 @@ func TestRiverWaitsForTheFirstConnectThenFailsClosed(t *testing.T) {
 // line per retry, and fails closed at the bound with the unavailable message.
 func TestProvisionRolesWaitsForTheFirstConnectThenFailsClosed(t *testing.T) {
 	useFirstConnect(t, fakeClockFirstConnect(nil))
-	uri := "postgresql://migrator:sekret-pw@" + refusedAddress(t) + "/devhealth?sslmode=disable"
+	uri := "postgresql://migrator:sekret-pw@" + refusedaddr.Addr(t) + "/devhealth?sslmode=disable"
 	var stdout, stderr bytes.Buffer
 	code := ExecuteRoles(context.Background(), "dho", nil, rolesLookup(uri), &stdout, &stderr)
 	out := stderr.String()
@@ -119,14 +107,10 @@ func TestProvisionRolesWaitsForTheFirstConnectThenFailsClosed(t *testing.T) {
 	}
 }
 
-// proxyTo listens on address and forwards every connection to target.
-func proxyTo(t *testing.T, address, target string) {
+// proxyTo opens the held socket as a listener and forwards every connection to target.
+func proxyTo(t *testing.T, held *refusedaddr.Held, target string) {
 	t.Helper()
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		t.Fatalf("listen again on %s: %v", address, err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
+	listener := held.Listen(t)
 	go func() {
 		for {
 			client, err := listener.Accept()
@@ -154,10 +138,11 @@ func proxyTo(t *testing.T, address, target string) {
 func TestProvisionRolesConnectsOnceTheEndpointOpens(t *testing.T) {
 	server := fakepg.StartEchoing(t)
 	target := net.JoinHostPort(server.Host, strconv.Itoa(server.Port))
-	address := refusedAddress(t)
+	held := refusedaddr.Hold(t)
+	address := held.Addr()
 	useFirstConnect(t, fakeClockFirstConnect(func(pause int) {
 		if pause == 2 {
-			proxyTo(t, address, target)
+			proxyTo(t, held, target)
 		}
 	}))
 	uri := "postgresql://migrator:sekret-pw@" + address + "/appdb?sslmode=disable"

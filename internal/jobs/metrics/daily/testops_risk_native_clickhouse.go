@@ -14,6 +14,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/finite"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/testops"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/testopspooled"
 )
 
 // -----------------------------------------------------------------------
@@ -120,7 +121,7 @@ func loadTestopsPipelineRuns(
 ) ([]testops.PipelineRunRow, error) {
 	rows, err := conn.Query(ctx, `
 SELECT status, queued_at, started_at, finished_at, duration_seconds, queue_seconds,
-       retry_count, team_id, service_id, org_id
+       retry_count, team_id, service_id, org_id, last_synced
 FROM ci_pipeline_runs FINAL
 WHERE started_at >= ? AND started_at < ? AND repo_id = ? AND org_id = ?`,
 		start.UTC(), end.UTC(), repoID, orgID)
@@ -135,7 +136,7 @@ WHERE started_at >= ? AND started_at < ? AND repo_id = ? AND org_id = ?`,
 		if err := rows.Scan(
 			&row.Status, &row.QueuedAt, &row.StartedAt, &row.FinishedAt,
 			&row.DurationSeconds, &row.QueueSeconds, &row.RetryCount,
-			&row.TeamID, &row.ServiceID, &row.OrgID,
+			&row.TeamID, &row.ServiceID, &row.OrgID, &row.LastSynced,
 		); err != nil {
 			return nil, fmt.Errorf("scan testops pipeline run: %w", err)
 		}
@@ -167,9 +168,9 @@ SELECT repo_id, run_id, suite_id, total_count, passed_count, failed_count, skipp
        error_count, quarantined_count, duration_seconds, started_at, finished_at,
        team_id, service_id, org_id
 FROM test_suite_results FINAL
-WHERE coalesce(started_at, finished_at) >= ? AND coalesce(started_at, finished_at) < ?
-  AND repo_id = ? AND org_id = ?`,
-		start.UTC(), end.UTC(), repoID, orgID)
+WHERE coalesce(started_at, finished_at) >= {start:DateTime64(3, 'UTC')} AND coalesce(started_at, finished_at) < {end:DateTime64(3, 'UTC')}
+  AND repo_id IN {repo_ids:Array(UUID)} AND org_id = {org_id:String}
+  AND `+testopspooled.SuiteRowsNewestAttempt("", testopsRuleScope), testopsSourceArgs(orgID, []uuid.UUID{repoID}, start, end)...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load testops suite results: %w", err)
 	}
@@ -197,18 +198,16 @@ SELECT c.repo_id, c.run_id, c.suite_id, c.case_name, c.status, c.retry_attempt
 FROM test_case_results AS c FINAL
 WHERE (c.repo_id, c.run_id) IN (
   SELECT repo_id, run_id FROM test_suite_results FINAL
-  WHERE coalesce(started_at, finished_at) >= ? AND coalesce(started_at, finished_at) < ?
-    AND repo_id = ? AND org_id = ?
+  WHERE coalesce(started_at, finished_at) >= {start:DateTime64(3, 'UTC')} AND coalesce(started_at, finished_at) < {end:DateTime64(3, 'UTC')}
+    AND repo_id IN {repo_ids:Array(UUID)} AND org_id = {org_id:String}
 )
 AND (c.repo_id, c.run_id, c.suite_id) IN (
   SELECT repo_id, run_id, suite_id FROM test_suite_results FINAL
-  WHERE coalesce(started_at, finished_at) < ?
-    AND repo_id = ? AND org_id = ?
+  WHERE coalesce(started_at, finished_at) < {end:DateTime64(3, 'UTC')}
+    AND repo_id IN {repo_ids:Array(UUID)} AND org_id = {org_id:String}
+    AND `+testopsCaseSuitesNotRetired+`
 )
-AND c.repo_id = ? AND c.org_id = ?`,
-		start.UTC(), end.UTC(), repoID, orgID,
-		end.UTC(), repoID, orgID,
-		repoID, orgID)
+AND c.repo_id IN {repo_ids:Array(UUID)} AND c.org_id = {org_id:String}`, testopsSourceArgs(orgID, []uuid.UUID{repoID}, start, end)...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load testops case results: %w", err)
 	}
@@ -247,18 +246,15 @@ SELECT DISTINCT c.case_name AS case_name
 FROM test_case_results AS c FINAL
 INNER JOIN test_suite_results AS s FINAL
   ON (s.repo_id = c.repo_id) AND (s.run_id = c.run_id) AND (s.suite_id = c.suite_id) AND (s.org_id = c.org_id)
-WHERE coalesce(s.started_at, s.finished_at) >= ? AND coalesce(s.started_at, s.finished_at) < ?
-  AND lower(trim(c.status)) IN (?, ?, ?, ?, ?, ?)
+WHERE coalesce(s.started_at, s.finished_at) >= {start:DateTime64(3, 'UTC')} AND coalesce(s.started_at, s.finished_at) < {end:DateTime64(3, 'UTC')}
+  AND lower(trim(c.status)) IN {failure_statuses:Array(String)}
   AND (s.repo_id, s.run_id) NOT IN (
     SELECT repo_id, run_id FROM test_suite_results FINAL
-    WHERE coalesce(started_at, finished_at) >= ? AND coalesce(started_at, finished_at) < ?
-      AND repo_id = ? AND org_id = ?
+    WHERE coalesce(started_at, finished_at) >= {end:DateTime64(3, 'UTC')} AND coalesce(started_at, finished_at) < {current_day_end:DateTime64(3, 'UTC')}
+      AND repo_id IN {repo_ids:Array(UUID)} AND org_id = {org_id:String}
   )
-  AND s.repo_id = ? AND s.org_id = ?`,
-		start.UTC(), end.UTC(),
-		"failure", "failed", "error", "errors", "timeout", "timed_out",
-		end.UTC(), currentDayEnd.UTC(), repoID, orgID,
-		repoID, orgID)
+  AND s.repo_id IN {repo_ids:Array(UUID)} AND s.org_id = {org_id:String}
+  AND `+testopspooled.SuiteRowsNotRetired("s", testopsRuleScope), testopsHistoryNameArgs(orgID, repoID, start, end, currentDayEnd)...)
 	if err != nil {
 		return nil, fmt.Errorf("load testops historical failed case names: %w", err)
 	}
@@ -292,8 +288,9 @@ SELECT c.repo_id, c.run_id, c.snapshot_id, c.lines_total, c.lines_covered,
 FROM coverage_snapshots AS c FINAL
 INNER JOIN ci_pipeline_runs AS p FINAL
   ON (p.repo_id = c.repo_id) AND (p.run_id = c.run_id) AND (p.org_id = c.org_id)
-WHERE p.started_at >= ? AND p.started_at < ? AND p.repo_id = ? AND p.org_id = ?`,
-		start.UTC(), end.UTC(), repoID, orgID)
+WHERE p.started_at >= {start:DateTime64(3, 'UTC')} AND p.started_at < {end:DateTime64(3, 'UTC')}
+  AND p.repo_id IN {repo_ids:Array(UUID)} AND p.org_id = {org_id:String}
+  AND `+testopspooled.CoverageRowsNewestAttempt("c", testopsRuleScope), testopsSourceArgs(orgID, []uuid.UUID{repoID}, start, end)...)
 	if err != nil {
 		return nil, fmt.Errorf("load testops coverage snapshots: %w", err)
 	}
@@ -372,6 +369,80 @@ func nullablePyRound(family, field string, value float64, ndigits int) *float64 
 	return &rounded
 }
 
+func ratioOrAbsent(numerator, denominator int) *float64 {
+	if denominator <= 0 {
+		return nil
+	}
+	value := float64(numerator) / float64(denominator)
+	return &value
+}
+
+func valueOrZero(value *float64) float64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func roundedRate(value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	rounded := pyRound(*value, 4)
+	return &rounded
+}
+
+func knownRate(value float64, unknown bool) *float64 {
+	if unknown {
+		return nil
+	}
+	rounded := pyRound(value, 4)
+	return &rounded
+}
+
+// knownCoverage is nil for a missing value and for a non-finite one; a non-finite value is one finite-boundary trip.
+func knownCoverage(field string, value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	finiteValue := finite.NullIfNonFinite("testops_release_confidence", field, *value)
+	if finiteValue == nil {
+		return nil
+	}
+	known := pythonparity.OrZero(*finiteValue)
+	return &known
+}
+
+func roundedCoverage(value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	rounded := pyRound(*value, 2)
+	return &rounded
+}
+
+func flakeHoursOrUnknown(hours float64, unknown bool) *float64 {
+	if unknown {
+		return nil
+	}
+	return nullablePyRound("testops_quality_drag", "flake_investigation_hours", hours, 4)
+}
+
+func queueHoursOrUnknown(hours float64, unknown bool) *float64 {
+	if unknown {
+		return nil
+	}
+	return nullablePyRound("testops_quality_drag", "queue_wait_hours", hours, 4)
+}
+
+func knownQueueSeconds(value float64, unknown bool) *float64 {
+	if unknown {
+		return nil
+	}
+	rounded := pyRound(value, 2)
+	return &rounded
+}
+
 // clampUnit ports Python's `_clamp(value, lo=0.0, hi=1.0) -> max(lo, min(hi,
 // value))` (compute_testops_risk.py:20-21) bit-for-bit, including its NaN
 // behavior, via pythonparity.Min2/Max2, which replicate CPython's
@@ -384,8 +455,6 @@ func nullablePyRound(family, field string, value float64, ndigits int) *float64 
 // here (min(1.0, nan) keeps its first arg 1.0 since `nan < 1.0` is false;
 // max(0.0, 1.0) then keeps 1.0 since `1.0 > 0.0` is true):
 // `max(0.0, min(1.0, float('nan'))) == 1.0`.
-// coverage_snapshots.line_coverage_pct is an unconstrained Nullable(Float64)
-// and reaches this function via coveragePct/100.0, making NaN a real input.
 func clampUnit(value float64) float64 {
 	return pythonparity.Max2(0.0, pythonparity.Min2(1.0, value))
 }
@@ -402,10 +471,19 @@ type factorsJSONField struct {
 	floatVal float64
 	intVal   int
 	isFloat  bool
+	isNull   bool
 }
 
 func ff(key string, value float64) factorsJSONField {
 	return factorsJSONField{key: key, floatVal: value, isFloat: true}
+}
+
+// ffRate is a rate factor that can be absent: a nil value is written as JSON null (missing, never 0 and never 1).
+func ffRate(key string, value *float64) factorsJSONField {
+	if value == nil {
+		return factorsJSONField{key: key, isNull: true}
+	}
+	return ff(key, *value)
 }
 
 func fi(key string, value int) factorsJSONField {
@@ -436,7 +514,9 @@ func factorsJSON(family string, fields []factorsJSONField) string {
 		b.WriteByte('"')
 		b.WriteString(field.key)
 		b.WriteString("\": ")
-		if field.isFloat {
+		if field.isNull {
+			b.WriteString("null")
+		} else if field.isFloat {
 			b.WriteString(finite.JSONLiteral(family, field.key, field.floatVal, pythonparity.FloatJSON))
 		} else {
 			b.WriteString(strconv.Itoa(field.intVal))
@@ -516,35 +596,54 @@ func computeReleaseConfidence(
 	if pipe == nil && test == nil && cov == nil {
 		return nil
 	}
-	var successRate, passRate, flakeRate, failureRecurrence float64
-	var coveragePct, coverageDelta float64
+	var flakeRate, failureRecurrence float64
+	// A test row that measured no case (DistinctCases == 0) leaves the flake and recurrence factors unknown:
+	// they add nothing to the score and are null in factors_json, never read as a healthy 0.
+	flakeUnknown := test != nil && test.DistinctCases == 0
+	// The pipeline success rate and the test pass rate are the repository's summed counts over their
+	// denominators (completed runs, success plus failure, for the pipeline: cancelled, skipped and running runs are
+	// out; skipped cases are not in the pass-rate denominator); a zero denominator is absent
+	// (missing, never 0 and never 100), and an absent factor adds 0 to the score.
+	var successRate, passRate *float64
 	if pipe != nil {
-		successRate = pipe.SuccessRate
+		successRate = ratioOrAbsent(pipe.SuccessCount, pipe.SuccessCount+pipe.FailureCount)
 	}
 	if test != nil {
-		passRate = test.PassRate
-		flakeRate = test.FlakeRate
-		failureRecurrence = test.FailureRecurrence
+		passRate = ratioOrAbsent(test.PassedCount, test.PassedCount+test.FailedCount)
+		if !flakeUnknown {
+			flakeRate = test.FlakeRate
+			failureRecurrence = test.FailureRecurrence
+		}
 	}
-	if cov != nil && cov.LineCoveragePct != nil {
-		coveragePct = pythonparity.OrZero(*cov.LineCoveragePct)
-	}
-	if cov != nil && cov.CoverageDeltaPct != nil {
-		coverageDelta = pythonparity.OrZero(*cov.CoverageDeltaPct)
+	// Coverage with no snapshot, a NULL or a non-finite percentage is unknown: the coverage factor is left out and the
+	// other weights are renormalized (a measured 0% keeps its weight). An unknown delta is no regression penalty.
+	var coveragePct, coverageDelta *float64
+	if cov != nil {
+		coveragePct = knownCoverage("coverage_pct", cov.LineCoveragePct)
+		coverageDelta = knownCoverage("coverage_delta_pct", cov.CoverageDeltaPct)
 	}
 
-	pipelineFactor := 0.4 * successRate
-	testFactor := 0.3 * passRate
-	covFactor := 0.2 * clampUnit(coveragePct/100.0)
+	pipelineFactor := 0.4 * valueOrZero(successRate)
+	testFactor := 0.3 * valueOrZero(passRate)
+	covFactor := 0.0
+	if coveragePct != nil {
+		covFactor = 0.2 * clampUnit(*coveragePct/100.0)
+	}
 	flakeFactor := 0.1 * (1.0 - flakeRate)
+	if flakeUnknown {
+		flakeFactor = 0
+	}
 	baseScore := pipelineFactor + testFactor + covFactor + flakeFactor
+	if coveragePct == nil {
+		baseScore = (pipelineFactor + testFactor + flakeFactor) / 0.8
+	}
 
 	flakePenalty := 0.0
 	if flakeRate > 0.05 {
 		flakePenalty = 0.1
 	}
 	regressionPenalty := 0.0
-	if coverageDelta < -2.0 {
+	if coverageDelta != nil && *coverageDelta < -2.0 {
 		regressionPenalty += 0.05
 	}
 	if failureRecurrence > 0.3 {
@@ -553,12 +652,12 @@ func computeReleaseConfidence(
 	score := clampUnit(baseScore - flakePenalty - regressionPenalty)
 
 	factors := factorsJSON("testops_release_confidence", []factorsJSONField{
-		ff("pipeline_success_rate", pyRound(successRate, 4)),
-		ff("test_pass_rate", pyRound(passRate, 4)),
-		ff("coverage_pct", pyRound(coveragePct, 2)),
-		ff("flake_rate", pyRound(flakeRate, 4)),
-		ff("failure_recurrence", pyRound(failureRecurrence, 4)),
-		ff("coverage_delta_pct", pyRound(coverageDelta, 2)),
+		ffRate("pipeline_success_rate", roundedRate(successRate)),
+		ffRate("test_pass_rate", roundedRate(passRate)),
+		ffRate("coverage_pct", roundedCoverage(coveragePct)),
+		ffRate("flake_rate", knownRate(flakeRate, flakeUnknown)),
+		ffRate("failure_recurrence", knownRate(failureRecurrence, flakeUnknown)),
+		ffRate("coverage_delta_pct", roundedCoverage(coverageDelta)),
 		ff("base_score", pyRound(baseScore, 4)),
 		ff("flake_penalty", pyRound(flakePenalty, 4)),
 		ff("regression_penalty", pyRound(regressionPenalty, 4)),
@@ -606,8 +705,11 @@ func computeQualityDrag(
 		}
 		rerunRate = pipe.RerunRate
 	}
+	// Pipelines with no queue sample (all re-runs) leave the queue part unknown; 0 pipelines wait a known 0 h.
+	queueUnknown := pipe != nil && pipe.PipelinesCount > 0 && pipe.AvgQueueSeconds == nil
 	var flakeRate float64
 	var totalCases int
+	flakeUnknown := test != nil && test.DistinctCases == 0
 	if test != nil {
 		flakeRate = test.FlakeRate
 		totalCases = test.TotalCases
@@ -617,15 +719,19 @@ func computeQualityDrag(
 	flakeInvestigationHours := flakeRate * float64(totalCases) * 0.25
 	queueWaitHours := float64(pipelinesCount) * avgQueue / 3600.0
 	retryOverheadHours := rerunRate * float64(pipelinesCount) * medianDur / 3600.0
+	// An unmeasured flake part is NULL and left out of the sum: drag_hours is the sum of the known parts.
 	dragHours := failureReworkHours + flakeInvestigationHours + queueWaitHours + retryOverheadHours
+	if flakeUnknown {
+		dragHours = failureReworkHours + queueWaitHours + retryOverheadHours
+	}
 
 	factors := factorsJSON("testops_quality_drag", []factorsJSONField{
 		fi("failure_count", failureCount),
 		ff("median_duration_seconds", pyRound(medianDur, 2)),
 		fi("pipelines_count", pipelinesCount),
-		ff("avg_queue_seconds", pyRound(avgQueue, 2)),
+		ffRate("avg_queue_seconds", knownQueueSeconds(avgQueue, queueUnknown)),
 		ff("rerun_rate", pyRound(rerunRate, 4)),
-		ff("flake_rate", pyRound(flakeRate, 4)),
+		ffRate("flake_rate", knownRate(flakeRate, flakeUnknown)),
 		fi("total_cases", totalCases),
 	})
 
@@ -633,8 +739,8 @@ func computeQualityDrag(
 		RepoID: repoID, Day: day,
 		DragHours:               nullablePyRound("testops_quality_drag", "drag_hours", dragHours, 4),
 		FailureReworkHours:      nullablePyRound("testops_quality_drag", "failure_rework_hours", failureReworkHours, 4),
-		FlakeInvestigationHours: nullablePyRound("testops_quality_drag", "flake_investigation_hours", flakeInvestigationHours, 4),
-		QueueWaitHours:          nullablePyRound("testops_quality_drag", "queue_wait_hours", queueWaitHours, 4),
+		FlakeInvestigationHours: flakeHoursOrUnknown(flakeInvestigationHours, flakeUnknown),
+		QueueWaitHours:          queueHoursOrUnknown(queueWaitHours, queueUnknown),
 		RetryOverheadHours:      nullablePyRound("testops_quality_drag", "retry_overhead_hours", retryOverheadHours, 4),
 		FactorsJSON:             factors,
 		ComputedAt:              computedAt,
@@ -655,7 +761,8 @@ func computeQualityDrag(
 // testops.ComputePipelineMetrics returned them (mirrors Python's stable
 // sort by `.day`, which is a no-op tie for same-day rows and so preserves
 // pipeline_metrics_buffer's own insertion order). Returns nil when
-// dayEntries is empty, matching `if n == 0: continue`.
+// dayEntries is empty, matching `if n == 0: continue`, and when no entry
+// has a completed run.
 func computePipelineStability(repoID uuid.UUID, day time.Time, dayEntries []testops.PipelineMetric, computedAt time.Time) *testopsPipelineStabilityRow {
 	n := len(dayEntries)
 	if n == 0 {
@@ -670,14 +777,24 @@ func computePipelineStability(repoID uuid.UUID, day time.Time, dayEntries []test
 	// the loop -- see weightedSuccessRate7d/successRateTrendFromRates
 	// (which also carry the CHAOS-4818 FMA guards this same code needed
 	// before extraction).
-	successRates := make([]float64, n)
-	for i, m := range dayEntries {
-		successRates[i] = m.SuccessRate
+	//
+	// A group with no completed run (succeeded or failed) has no success rate: it is left out, never a rate of 0, and
+	// the later groups move one place in the weights and the trend (the positions are the groups of one day, not
+	// days). With no completed run at all the day has no stability row; the failure loops below still walk every
+	// group, so their adjacency does not change.
+	successRates := make([]float64, 0, n)
+	for _, m := range dayEntries {
+		if m.SuccessCount+m.FailureCount > 0 {
+			successRates = append(successRates, m.SuccessRate)
+		}
+	}
+	if len(successRates) == 0 {
+		return nil
 	}
 	successRate7d := weightedSuccessRate7d(successRates)
 
 	successRateTrend := 0.0
-	if n >= 2 {
+	if len(successRates) >= 2 {
 		successRateTrend = successRateTrendFromRates(successRates)
 	}
 

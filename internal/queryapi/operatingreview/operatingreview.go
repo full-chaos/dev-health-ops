@@ -59,7 +59,7 @@
 //     swallow ships with the shape UNCHANGED (still a partial response, not
 //     a hard error -- switching that would be a user-visible product
 //     decision, not a porting one) but made LOUD, which Python is not:
-//     errSwallow emits an error-level log AND an otel counter
+//     errSwallow emits a WARN log AND an otel counter
 //     (devhealth_query_api_operating_review_fetch_swallowed_total, tagged
 //     by table key) on every swallowed failure. This is an OBSERVABILITY
 //     divergence, not a VALUE divergence -- unlike fetchAIGovernance's fix
@@ -70,10 +70,13 @@
 //     unexecutable query became a silent 0.0 with nothing to alert on.
 //     Porting the swallow without the telemetry would faithfully reproduce
 //     the mechanism that hid that defect; porting it WITH telemetry keeps
-//     response parity while ending the invisibility. No degradedReason
-//     field was added to OperatingReview -- the type has none today, and
-//     adding one is an API contract change outside this port's mandate
-//     (filed as a separate question, not decided here).
+//     response parity while ending the invisibility. The answer now says it
+//     too (CHAOS-13977, parent CHAOS-9705): a metric whose value depends on
+//     a read that failed carries degradedReason READ_FAILED, on the metric
+//     for the current week and on its delta for the prior week, with
+//     hasData / hasPriorData false and a 0 placeholder. A read stopped by a
+//     cancelled request is not a failed read and carries no reason. See
+//     readFailures and failedRead below.
 //
 //  4. ORDER BY totality (CHAOS-4505 brief item 2, reported to and confirmed
 //     by the orchestrator before this file was written): only one of the
@@ -131,7 +134,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"strings"
 	"time"
@@ -150,6 +152,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/investmentexplain"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/pooledmttr"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/rowview"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 	"github.com/full-chaos/dev-health-ops/internal/storage/clickhouse/liverow"
@@ -375,6 +378,18 @@ func knownCountGuard(ctx context.Context, field string, raw float64, knownCount 
 	return f(raw)
 }
 
+// closeRows closes a read's rows and returns their Close error through err when
+// the read has no error yet (CHAOS-13977): a read is complete only when its
+// stream ended without an error (rows.Err after the loop) AND its rows closed
+// without one. A read that served its rows and then failed to close is a failed
+// read, whose rows discardOnError drops, never a measured week. Every fetcher
+// below names err as a result for this.
+func closeRows(rows interface{ Close() error }, err *error) {
+	if closeErr := rows.Close(); closeErr != nil && *err == nil {
+		*err = fmt.Errorf("operatingreview: close rows: %w", closeErr)
+	}
+}
+
 // discardOnError drops a fetcher's PARTIAL result on a mid-stream failure --
 // codex review round 1 (PR #2008, P2), verified against source before this
 // fix: a fetchXxx function's loop can successfully Scan() one or more rows
@@ -429,7 +444,7 @@ type workItemsRow struct {
 // wip_age_p90_hours are Nullable(Float64) on work_item_metrics_daily;
 // each is tuple-wrapped so argMax cannot skip a newest row that carries
 // NULL in one of them.
-func fetchWorkItems(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) ([]workItemsRow, error) {
+func fetchWorkItems(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) (out []workItemsRow, err error) {
 	teamFilter, teamGroup, teamBinding := teamClauses(teams)
 	query := `
         SELECT
@@ -446,20 +461,47 @@ func fetchWorkItems(ctx context.Context, client QueryClient, orgID string, teams
             day,
             provider,
             work_scope_id,
-            argMax(items_started, computed_at) AS items_started,
-            argMax(items_completed, computed_at) AS items_completed,
-            argMax(wip_count_end_of_day, computed_at) AS wip_count_end_of_day,
-            (argMax(tuple(cycle_time_p50_hours), computed_at)).1 AS cycle_time_p50_hours,
-            (argMax(tuple(cycle_time_p90_hours), computed_at)).1 AS cycle_time_p90_hours,
-            (argMax(tuple(wip_age_p50_hours), computed_at)).1 AS wip_age_p50_hours,
-            (argMax(tuple(wip_age_p90_hours), computed_at)).1 AS wip_age_p90_hours
-          FROM work_item_metrics_daily
+            argMax(
+              tuple(
+                work_item_metrics_daily.items_started, work_item_metrics_daily.items_completed,
+                work_item_metrics_daily.items_started_unassigned,
+                work_item_metrics_daily.items_completed_unassigned,
+                work_item_metrics_daily.wip_count_end_of_day,
+                work_item_metrics_daily.wip_unassigned_end_of_day, work_item_metrics_daily.bug_completed_ratio,
+                work_item_metrics_daily.story_points_completed, work_item_metrics_daily.new_bugs_count,
+                work_item_metrics_daily.new_items_count, work_item_metrics_daily.defect_intro_rate,
+                work_item_metrics_daily.wip_congestion_ratio, work_item_metrics_daily.predictability_score,
+                work_item_metrics_daily.cycle_time_p50_hours, work_item_metrics_daily.cycle_time_p90_hours,
+                work_item_metrics_daily.lead_time_p50_hours, work_item_metrics_daily.lead_time_p90_hours,
+                work_item_metrics_daily.wip_age_p50_hours, work_item_metrics_daily.wip_age_p90_hours),
+              ` + rowview.WorkItemMetricsNewestOrder + `
+            ) AS picked,
+            picked.1 AS items_started,
+            picked.2 AS items_completed,
+            picked.3 AS items_started_unassigned,
+            picked.4 AS items_completed_unassigned,
+            picked.5 AS wip_count_end_of_day,
+            picked.6 AS wip_unassigned_end_of_day,
+            picked.7 AS bug_completed_ratio,
+            picked.8 AS story_points_completed,
+            picked.9 AS new_bugs_count,
+            picked.10 AS new_items_count,
+            picked.11 AS defect_intro_rate,
+            picked.12 AS wip_congestion_ratio,
+            picked.13 AS predictability_score,
+            picked.14 AS cycle_time_p50_hours,
+            picked.15 AS cycle_time_p90_hours,
+            picked.16 AS lead_time_p50_hours,
+            picked.17 AS lead_time_p90_hours,
+            picked.18 AS wip_age_p50_hours,
+            picked.19 AS wip_age_p90_hours
+          FROM ` + workItemSource("work_item_metrics_daily", teams) + `
           WHERE org_id = {org_id:String}
             ` + teamFilter + `
-            AND day >= {start:Date} AND day < {end:Date}
-            AND ` + rowview.OrgPredicate("work_item_metrics_daily", "") + `
-          GROUP BY day, provider, work_scope_id, row_view` + teamGroup + liveRowHaving("work_item_metrics_daily") + `
-        )
+            AND day >= {start:Date} AND day < {end:Date}` + workItemView("work_item_metrics_daily", teams) + `
+          GROUP BY day, provider, work_scope_id, row_view` + teamGroup + `
+        ) AS newest
+        WHERE ` + liverow.Predicate("work_item_metrics_daily", "newest") + `
         GROUP BY day
         ORDER BY day`
 
@@ -468,9 +510,8 @@ func fetchWorkItems(ctx context.Context, client QueryClient, orgID string, teams
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: work_items query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []workItemsRow
 	for rows.Next() {
 		var day time.Time
 		var itemsStarted, itemsCompleted uint64
@@ -500,7 +541,7 @@ type stateDurationRow struct {
 
 // fetchStateDurations ports the "state_durations" query verbatim
 // (metrics/operating_review.py:157-182).
-func fetchStateDurations(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) ([]stateDurationRow, error) {
+func fetchStateDurations(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) (out []stateDurationRow, err error) {
 	teamFilter, teamGroup, teamBinding := teamClauses(teams)
 	query := `
         SELECT
@@ -514,16 +555,22 @@ func fetchStateDurations(ctx context.Context, client QueryClient, orgID string, 
             provider,
             work_scope_id,
             status,
-            argMax(duration_hours, computed_at) AS duration_hours,
-            argMax(items_touched, computed_at) AS items_touched,
-            argMax(avg_wip, computed_at) AS avg_wip
-          FROM work_item_state_durations_daily
+            argMax(
+              tuple(
+                work_item_state_durations_daily.duration_hours, work_item_state_durations_daily.items_touched,
+                work_item_state_durations_daily.avg_wip),
+              ` + stateDurationsVersionOrder + `
+            ) AS picked,
+            picked.1 AS duration_hours,
+            picked.2 AS items_touched,
+            picked.3 AS avg_wip
+          FROM ` + workItemSource("work_item_state_durations_daily", teams) + `
           WHERE org_id = {org_id:String}
             ` + teamFilter + `
-            AND day >= {start:Date} AND day < {end:Date}
-            AND ` + rowview.OrgPredicate("work_item_state_durations_daily", "") + `
-          GROUP BY day, provider, work_scope_id, status, row_view` + teamGroup + liveRowHaving("work_item_state_durations_daily") + `
-        )
+            AND day >= {start:Date} AND day < {end:Date}` + workItemView("work_item_state_durations_daily", teams) + `
+          GROUP BY day, provider, work_scope_id, status, row_view` + teamGroup + `
+        ) AS newest
+        WHERE ` + liverow.Predicate("work_item_state_durations_daily", "newest") + `
         GROUP BY status`
 
 	bindings := periodBindings(orgID, start, end, teamBinding)
@@ -531,9 +578,8 @@ func fetchStateDurations(ctx context.Context, client QueryClient, orgID string, 
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: state_durations query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []stateDurationRow
 	for rows.Next() {
 		var status string
 		var itemsTouched uint64
@@ -601,7 +647,7 @@ type repoMetricsRow struct {
 // The inner read names the column `repo_metrics_daily.prs_merged` and uses its
 // own aliases, because a bare `prs_merged` there resolves to the aggregate
 // alias of the same name and ClickHouse refuses the nested aggregate.
-func fetchRepoMetrics(ctx context.Context, client QueryClient, orgID string, start, end time.Time) ([]repoMetricsRow, error) {
+func fetchRepoMetrics(ctx context.Context, client QueryClient, orgID string, start, end time.Time) (out []repoMetricsRow, err error) {
 	query := `
         SELECT
           sum(prs_merged) AS prs_merged,
@@ -616,28 +662,41 @@ func fetchRepoMetrics(ctx context.Context, client QueryClient, orgID string, sta
           SELECT
             day,
             repo_id,
-            argMax(prs_merged, computed_at) AS prs_merged,
-            (argMax(tuple(pr_first_review_p50_hours), computed_at)).1 AS pr_first_review_p50_hours,
-            argMax(single_owner_file_ratio_30d, computed_at) AS single_owner_file_ratio_30d,
-            argMax(code_ownership_gini, computed_at) AS code_ownership_gini,
-            argMax(bus_factor, computed_at) AS bus_factor,
-            (argMax(tuple(revert_rate), computed_at)).1 AS revert_rate_day,
-            argMax(repo_metrics_daily.prs_merged, computed_at) AS merged_prs,
-            (argMax(tuple(mttr_hours), computed_at)).1 AS mttr_hours
+            argMax(
+              tuple(
+                repo_metrics_daily.prs_merged, repo_metrics_daily.pr_first_review_p50_hours,
+                repo_metrics_daily.single_owner_file_ratio_30d, repo_metrics_daily.code_ownership_gini,
+                repo_metrics_daily.bus_factor, repo_metrics_daily.revert_rate, repo_metrics_daily.mttr_hours,
+                repo_metrics_daily.retracted),
+              (repo_metrics_daily.computed_at, cityHash64(tuple(
+                repo_metrics_daily.prs_merged, repo_metrics_daily.pr_first_review_p50_hours,
+                repo_metrics_daily.single_owner_file_ratio_30d, repo_metrics_daily.code_ownership_gini,
+                repo_metrics_daily.bus_factor, repo_metrics_daily.revert_rate, repo_metrics_daily.mttr_hours,
+                repo_metrics_daily.retracted)))
+            ) AS picked,
+            picked.1 AS prs_merged,
+            picked.2 AS pr_first_review_p50_hours,
+            picked.3 AS single_owner_file_ratio_30d,
+            picked.4 AS code_ownership_gini,
+            picked.5 AS bus_factor,
+            picked.6 AS revert_rate_day,
+            picked.1 AS merged_prs,
+            picked.7 AS mttr_hours,
+            picked.8 AS retracted
           FROM repo_metrics_daily
           WHERE org_id = {org_id:String}
             AND day >= {start:Date} AND day < {end:Date}
           GROUP BY day, repo_id
-        )`
+        ) AS newest
+        WHERE ` + liverow.Predicate("repo_metrics_daily", "newest")
 
 	bindings := periodBindings(orgID, start, end, nil)
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: repo_metrics query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []repoMetricsRow
 	for rows.Next() {
 		var prsMerged uint64
 		var prFirstReviewP50 *float64
@@ -674,7 +733,7 @@ type changeFailureAggRow struct {
 // the week and the number of stored rows behind them (CHAOS-8981). The rate
 // itself is changefailure.Evaluate over the sum, never an average of daily
 // rates.
-func fetchChangeFailureAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) ([]changeFailureAggRow, error) {
+func fetchChangeFailureAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) (out []changeFailureAggRow, err error) {
 	query := `
         SELECT ` + changefailure.ViewSumsSQL + `
         FROM ` + changefailure.LatestRowsSQL("start", "end", "")
@@ -684,9 +743,8 @@ func fetchChangeFailureAgg(ctx context.Context, client QueryClient, orgID string
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: change_failure query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []changeFailureAggRow
 	for rows.Next() {
 		var row changeFailureAggRow
 		if scanErr := rows.Scan(changefailure.ViewScanDest(&row.view)...); scanErr != nil {
@@ -717,7 +775,7 @@ type hotspotsAggRow struct {
 // this repo's OWN hotspots.go package (the ported `hotspots` GraphQL
 // operation, CHAOS-4369) -- this is operatingReview's own risk-summary
 // query over the same table, a different SELECT shape entirely.
-func fetchHotspotsAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) ([]hotspotsAggRow, error) {
+func fetchHotspotsAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) (out []hotspotsAggRow, err error) {
 	query := `
         SELECT avg(latest_risk_score) AS risk_score, count() AS hotspots_count
         FROM (
@@ -725,7 +783,8 @@ func fetchHotspotsAgg(ctx context.Context, client QueryClient, orgID string, sta
             day,
             repo_id,
             file_path,
-            argMax(risk_score, computed_at) AS latest_risk_score
+            argMax(file_hotspot_daily.risk_score,
+              (file_hotspot_daily.computed_at, cityHash64(tuple(file_hotspot_daily.risk_score)))) AS latest_risk_score
           FROM file_hotspot_daily
           WHERE org_id = {org_id:String}
             AND day >= {start:Date} AND day < {end:Date}
@@ -738,9 +797,8 @@ func fetchHotspotsAgg(ctx context.Context, client QueryClient, orgID string, sta
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: hotspots query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []hotspotsAggRow
 	for rows.Next() {
 		var riskScore float64
 		var hotspotsCount uint64
@@ -771,14 +829,15 @@ type complexityAggRow struct {
 // known_count guard: `count() AS complexity_known_count` added to the
 // outer SELECT (not present in the Python source -- see cyclomaticPerKloc's
 // doc comment).
-func fetchComplexityAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) ([]complexityAggRow, error) {
+func fetchComplexityAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) (out []complexityAggRow, err error) {
 	query := `
         SELECT avg(cyclomatic_per_kloc) AS cyclomatic_per_kloc, count() AS complexity_known_count
         FROM (
           SELECT
             day,
             repo_id,
-            argMax(cyclomatic_per_kloc, computed_at) AS cyclomatic_per_kloc
+            argMax(repo_complexity_daily.cyclomatic_per_kloc,
+              (repo_complexity_daily.computed_at, cityHash64(tuple(repo_complexity_daily.cyclomatic_per_kloc)))) AS cyclomatic_per_kloc
           FROM repo_complexity_daily
           WHERE org_id = {org_id:String}
             AND day >= {start:Date} AND day < {end:Date}
@@ -790,9 +849,8 @@ func fetchComplexityAgg(ctx context.Context, client QueryClient, orgID string, s
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: complexity query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []complexityAggRow
 	for rows.Next() {
 		var cyclomaticPerKloc float64
 		var knownCount uint64
@@ -816,7 +874,7 @@ type deploymentsAggRow struct {
 
 // fetchDeploymentsAgg ports the "deployments" query verbatim
 // (metrics/operating_review.py:246-264).
-func fetchDeploymentsAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) ([]deploymentsAggRow, error) {
+func fetchDeploymentsAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) (out []deploymentsAggRow, err error) {
 	query := `
         SELECT
           sum(deployments_count) AS deployments_count,
@@ -826,22 +884,31 @@ func fetchDeploymentsAgg(ctx context.Context, client QueryClient, orgID string, 
           SELECT
             day,
             repo_id,
-            argMax(deployments_count, computed_at) AS deployments_count,
-            argMax(failed_deployments_count, computed_at) AS failed_deployments_count
+            argMax(
+              tuple(
+                deploy_metrics_daily.deployments_count, deploy_metrics_daily.failed_deployments_count,
+                deploy_metrics_daily.retracted),
+              (deploy_metrics_daily.computed_at, cityHash64(tuple(
+                deploy_metrics_daily.deployments_count, deploy_metrics_daily.failed_deployments_count,
+                deploy_metrics_daily.retracted)))
+            ) AS picked,
+            picked.1 AS deployments_count,
+            picked.2 AS failed_deployments_count,
+            picked.3 AS retracted
           FROM deploy_metrics_daily
           WHERE org_id = {org_id:String}
             AND day >= {start:Date} AND day < {end:Date}
           GROUP BY day, repo_id
-        )`
+        ) AS newest
+        WHERE ` + liverow.Predicate("deploy_metrics_daily", "newest")
 
 	bindings := periodBindings(orgID, start, end, nil)
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: deployments query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []deploymentsAggRow
 	for rows.Next() {
 		var deploymentsCount, failedDeploymentsCount, knownCount uint64
 		if scanErr := rows.Scan(&deploymentsCount, &failedDeploymentsCount, &knownCount); scanErr != nil {
@@ -869,7 +936,7 @@ type incidentsAggRow struct {
 // mttr_p50_hours is Nullable(Float64) on incident_metrics_daily;
 // tuple-wrapped so argMax cannot skip the newest row when it carries
 // NULL.
-func fetchIncidentsAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) ([]incidentsAggRow, error) {
+func fetchIncidentsAgg(ctx context.Context, client QueryClient, orgID string, start, end time.Time) (out []incidentsAggRow, err error) {
 	query := `
         SELECT sum(incidents_count) AS incidents_count, avg(mttr_p50_hours) AS mttr_p50_hours,
           count() AS incidents_known_count
@@ -877,22 +944,31 @@ func fetchIncidentsAgg(ctx context.Context, client QueryClient, orgID string, st
           SELECT
             day,
             repo_id,
-            argMax(incidents_count, computed_at) AS incidents_count,
-            (argMax(tuple(mttr_p50_hours), computed_at)).1 AS mttr_p50_hours
+            argMax(
+              tuple(
+                incident_metrics_daily.incidents_count, incident_metrics_daily.mttr_p50_hours,
+                incident_metrics_daily.retracted),
+              (incident_metrics_daily.computed_at, cityHash64(tuple(
+                incident_metrics_daily.incidents_count, incident_metrics_daily.mttr_p50_hours,
+                incident_metrics_daily.retracted)))
+            ) AS picked,
+            picked.1 AS incidents_count,
+            picked.2 AS mttr_p50_hours,
+            picked.3 AS retracted
           FROM incident_metrics_daily
           WHERE org_id = {org_id:String}
             AND day >= {start:Date} AND day < {end:Date}
           GROUP BY day, repo_id
-        )`
+        ) AS newest
+        WHERE ` + liverow.Predicate("incident_metrics_daily", "newest")
 
 	bindings := periodBindings(orgID, start, end, nil)
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: incidents query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []incidentsAggRow
 	for rows.Next() {
 		var incidentsCount, knownCount uint64
 		var mttrP50 *float64
@@ -979,6 +1055,26 @@ func sizedInvestmentRequested(ctx context.Context) bool {
 	return sized
 }
 
+// impactNewestOrder orders the versions of one ai_impact_metrics_daily key: the newest computed_at, then a hash of
+// the version's values, so two versions that share a computed_at serve one of them whatever the scan order. The hash
+// covers the same columns in the same order as the AI analytics reads of the table, so the operating review and those
+// pages serve the same version of a tied key.
+const impactNewestOrder = `(ai_impact_metrics_daily.computed_at, cityHash64(tuple(
+    ai_impact_metrics_daily.prs_total, ai_impact_metrics_daily.prs_merged,
+    ai_impact_metrics_daily.ai_assisted_prs, ai_impact_metrics_daily.agent_created_prs,
+    ai_impact_metrics_daily.human_prs, ai_impact_metrics_daily.unknown_prs,
+    ai_impact_metrics_daily.ai_assisted_pr_ratio, ai_impact_metrics_daily.cycle_time_avg_hours,
+    ai_impact_metrics_daily.ai_cycle_time_delta_hours, ai_impact_metrics_daily.reviews_per_pr,
+    ai_impact_metrics_daily.ai_review_amplification, ai_impact_metrics_daily.changes_requested_per_pr,
+    ai_impact_metrics_daily.rework_prs, ai_impact_metrics_daily.rework_drag_rate,
+    ai_impact_metrics_daily.followup_commits_count, ai_impact_metrics_daily.revert_prs,
+    ai_impact_metrics_daily.revert_rate, ai_impact_metrics_daily.incidents_count,
+    ai_impact_metrics_daily.incident_drag_rate, ai_impact_metrics_daily.test_gap_prs,
+    ai_impact_metrics_daily.test_gap_rate, ai_impact_metrics_daily.leverage_prs_component,
+    ai_impact_metrics_daily.leverage_cycle_time_component, ai_impact_metrics_daily.leverage_review_component,
+    ai_impact_metrics_daily.leverage_rework_component, ai_impact_metrics_daily.leverage_test_component,
+    ai_impact_metrics_daily.leverage_incident_component)))`
+
 type aiImpactRow struct {
 	prsTotal              float64
 	aiAssistedPrs         float64
@@ -1008,7 +1104,7 @@ type aiImpactRow struct {
 // test_gap_rate and incident_drag_rate are Nullable(Float64) on
 // ai_impact_metrics_daily; each is tuple-wrapped so argMax cannot skip a
 // newest row that carries NULL in one of them.
-func fetchAIImpact(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) ([]aiImpactRow, error) {
+func fetchAIImpact(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) (out []aiImpactRow, err error) {
 	teamFilter, _, teamBinding := teamClauses(teams)
 	query := `
         SELECT
@@ -1030,16 +1126,25 @@ func fetchAIImpact(ctx context.Context, client QueryClient, orgID string, teams 
             team_id,
             work_type,
             attribution_bucket,
-            argMax(prs_total, computed_at) AS prs_total,
-            argMax(ai_assisted_prs, computed_at) AS ai_assisted_prs,
-            argMax(agent_created_prs, computed_at) AS agent_created_prs,
-            argMax(human_prs, computed_at) AS human_prs,
-            argMax(unknown_prs, computed_at) AS unknown_prs,
-            (argMax(tuple(ai_cycle_time_delta_hours), computed_at)).1 AS ai_cycle_time_delta_hours,
-            (argMax(tuple(ai_review_amplification), computed_at)).1 AS ai_review_amplification,
-            (argMax(tuple(rework_drag_rate), computed_at)).1 AS rework_drag_rate,
-            (argMax(tuple(test_gap_rate), computed_at)).1 AS test_gap_rate,
-            (argMax(tuple(incident_drag_rate), computed_at)).1 AS incident_drag_rate
+            argMax(
+              tuple(
+                ai_impact_metrics_daily.prs_total, ai_impact_metrics_daily.ai_assisted_prs,
+                ai_impact_metrics_daily.agent_created_prs, ai_impact_metrics_daily.human_prs,
+                ai_impact_metrics_daily.unknown_prs, ai_impact_metrics_daily.ai_cycle_time_delta_hours,
+                ai_impact_metrics_daily.ai_review_amplification, ai_impact_metrics_daily.rework_drag_rate,
+                ai_impact_metrics_daily.test_gap_rate, ai_impact_metrics_daily.incident_drag_rate),
+              ` + impactNewestOrder + `
+            ) AS picked,
+            picked.1 AS prs_total,
+            picked.2 AS ai_assisted_prs,
+            picked.3 AS agent_created_prs,
+            picked.4 AS human_prs,
+            picked.5 AS unknown_prs,
+            picked.6 AS ai_cycle_time_delta_hours,
+            picked.7 AS ai_review_amplification,
+            picked.8 AS rework_drag_rate,
+            picked.9 AS test_gap_rate,
+            picked.10 AS incident_drag_rate
           FROM ai_impact_metrics_daily
           WHERE org_id = {org_id:String}
             ` + teamFilter + `
@@ -1053,9 +1158,8 @@ func fetchAIImpact(ctx context.Context, client QueryClient, orgID string, teams 
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: ai_impact query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []aiImpactRow
 	for rows.Next() {
 		var bucket string
 		var prsTotal, aiAssistedPrs, agentCreatedPrs, humanPrs, unknownPrs float64
@@ -1156,32 +1260,55 @@ type aiGovernanceRawRow struct {
 // (the query never executes). Go returns the real ratio. A dual-run MATCH
 // on this query would mean the fix did not take effect -- see this
 // package's proof for the declared expected-divergence list.
-func fetchAIGovernance(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) ([]aiGovernanceRawRow, error) {
+func fetchAIGovernance(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) (out []aiGovernanceRawRow, err error) {
 	teamFilter, _, teamBinding := teamClauses(teams)
 	query := `
         SELECT
           day,
           team_id,
           repo_id,
-          argMax(ai_artifacts, computed_at) AS ai_artifacts,
-          argMax(declared_artifacts, computed_at) AS declared_artifacts,
-          argMax(human_reviewed_prs, computed_at) AS human_reviewed_prs,
-          argMax(security_scanned_prs, computed_at) AS security_scanned_prs,
-          argMax(in_policy_artifacts, computed_at) AS in_policy_artifacts
-        FROM ai_governance_coverage_daily
-        WHERE org_id = {org_id:String}
-          ` + teamFilter + `
-          AND day >= {start:Date} AND day < {end:Date}
-        GROUP BY day, team_id, repo_id` + liveRowHaving("ai_governance_coverage_daily")
+          ai_artifacts,
+          declared_artifacts,
+          human_reviewed_prs,
+          security_scanned_prs,
+          in_policy_artifacts
+        FROM (
+          SELECT
+            day,
+            team_id,
+            repo_id,
+            argMax(
+              tuple(
+                ai_governance_coverage_daily.ai_artifacts, ai_governance_coverage_daily.declared_artifacts,
+                ai_governance_coverage_daily.human_reviewed_prs,
+                ai_governance_coverage_daily.security_scanned_prs,
+                ai_governance_coverage_daily.in_policy_artifacts),
+              (ai_governance_coverage_daily.computed_at, cityHash64(tuple(
+                ai_governance_coverage_daily.ai_artifacts, ai_governance_coverage_daily.declared_artifacts,
+                ai_governance_coverage_daily.human_reviewed_prs,
+                ai_governance_coverage_daily.security_scanned_prs,
+                ai_governance_coverage_daily.in_policy_artifacts)))
+            ) AS picked,
+            picked.1 AS ai_artifacts,
+            picked.2 AS declared_artifacts,
+            picked.3 AS human_reviewed_prs,
+            picked.4 AS security_scanned_prs,
+            picked.5 AS in_policy_artifacts
+          FROM ai_governance_coverage_daily
+          WHERE org_id = {org_id:String}
+            ` + teamFilter + `
+            AND day >= {start:Date} AND day < {end:Date}
+          GROUP BY day, team_id, repo_id
+        ) AS newest
+        WHERE ` + liverow.Predicate("ai_governance_coverage_daily", "newest")
 
 	bindings := periodBindings(orgID, start, end, teamBinding)
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
 		return nil, fmt.Errorf("operatingreview: ai_governance query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, &err)
 
-	var out []aiGovernanceRawRow
 	for rows.Next() {
 		var day time.Time
 		var groupTeamID *string
@@ -1272,7 +1399,10 @@ type periodRows struct {
 	deployments    []deploymentsAggRow
 	changeFailure  []changeFailureAggRow
 	incidents      []incidentsAggRow
-	investment     []investmentRow
+	// mttrPooledP50 and mttrPooledMean are the week's MTTR pooled over the raw samples, the value the report charts
+	// (pooledmttr.MTTR); nil = no sample.
+	mttrPooledP50, mttrPooledMean *float64
+	investment                    []investmentRow
 	// investmentSizing is the sizing coverage of the week's units, read only when the investment section is read in
 	// ISSUE_SIZE (CHAOS-9873); nil otherwise.
 	investmentSizing *readers.SizingCoverage
@@ -1280,14 +1410,23 @@ type periodRows struct {
 	investmentSized bool
 	aiImpact        []aiImpactRow
 	aiGovernance    []aiGovernanceRawRow
+	// failed holds the table keys whose read failed in the week (CHAOS-13977); a
+	// read stopped by a cancelled request is not in it. nil = no read failed.
+	failed readFailures
 }
 
-// liveRowHaving keeps a key of a daily table only when its newest row is a
-// measurement (see package liverow). A retraction row is the newest row of a
-// key the compute no longer produces (a retired team id): it is not a sample
-// of an average, not a day of the period, and not a row that proves data.
-func liveRowHaving(table string) string {
-	return "\n          HAVING " + liverow.NewestPredicate(table, "")
+// readFailures is the set of table keys whose read failed in a week.
+type readFailures map[string]bool
+
+// degradedReadFailed is the degradedReason of a metric whose value depends on a
+// read that failed (CHAOS-13977).
+const degradedReadFailed = "READ_FAILED"
+
+// readFailed reports whether err is a failed read: an error that is not the
+// request's cancel. A cancelled request context, or an error that wraps
+// context.Canceled, is the caller going away, not the store failing.
+func readFailed(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled)
 }
 
 // teamClauses returns (teamFilter, teamGroup, teamBinding) mirroring
@@ -1309,6 +1448,41 @@ func teamClauses(teams teamSelection) (teamFilter, teamGroup string, binding *cl
 	// team exactly as the all-teams mode keeps them, so the reducers see the
 	// UNION of the teams' stored rows and never a pre-mixed row.
 	return "AND team_id IN {team_ids:Array(String)}", ", team_id", &clickhouse.Binding{Name: "team_ids", Value: []string(teams)}
+}
+
+// stateDurationsVersionOrder is the version order of each key in the state_durations read: computed_at, then the
+// hash of the picked values (CHAOS-14355). The work_items read takes rowview.WorkItemMetricsNewestOrder, the one order
+// of work_item_metrics_daily. The one-team source picks each view's version by the same order as the org form
+// (rowview.ServedTeamSource, CHAOS-14405), so on a computed_at tie both forms serve one version.
+const stateDurationsVersionOrder = rowview.StateDurationsNewestOrder
+
+// workItemSource is the FROM source of a read of a work item daily table. No team
+// and a team set read the table (a team set is CHAOS-10665's). Exactly one team
+// reads the served team view of that team (CHAOS-14379): one row per key, the
+// newest row of each view of the key, a live row first, then team, org, legacy
+// (rowview.ServedTeamSource); the argMax/GROUP BY of the read runs over that row.
+// Each call names its table as a literal, so a census reads the table.
+func workItemSource(table string, teams teamSelection) string {
+	if len(teams) != 1 {
+		return table
+	}
+	const where = "team_id = {team_id:String} AND day >= {start:Date} AND day < {end:Date}"
+	switch table {
+	case "work_item_metrics_daily":
+		return rowview.ServedTeamSource("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder) + " AS work_item_metrics_daily"
+	case "work_item_state_durations_daily":
+		return rowview.ServedTeamSource("work_item_state_durations_daily", where, stateDurationsVersionOrder) + " AS work_item_state_durations_daily"
+	}
+	panic("operatingreview: no team view of " + table)
+}
+
+// workItemView is the view predicate of a read of a work item daily table: the org
+// view, or none when workItemSource already picked the one team's view.
+func workItemView(table string, teams teamSelection) string {
+	if len(teams) == 1 {
+		return ""
+	}
+	return "\n            AND " + rowview.OrgPredicate(table, "")
 }
 
 // teamSelection is the teams a review is for: none (all teams), one, or several
@@ -1355,59 +1529,77 @@ func periodBindings(orgID string, start, end time.Time, teamBinding *clickhouse.
 // this port has ten call sites instead of one loop body, since each query
 // has a distinct Go return type -- same swallow-and-log behavior at every
 // one).
-func fetchPeriodRows(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start time.Time) periodRows {
+func fetchPeriodRows(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start time.Time, mappingAsOf time.Time) periodRows {
 	_, end := weekBounds(start)
+	var failed readFailures
+	swallow := func(table string, err error) {
+		errSwallow(ctx, table, err)
+		if readFailed(ctx, err) {
+			if failed == nil {
+				failed = readFailures{}
+			}
+			failed[table] = true
+		}
+	}
 
 	workItems, err := fetchWorkItems(ctx, client, orgID, teams, start, end)
-	errSwallow(ctx, "work_items", err)
+	swallow("work_items", err)
 	workItems = discardOnError(workItems, err)
 
 	stateDurations, err := fetchStateDurations(ctx, client, orgID, teams, start, end)
-	errSwallow(ctx, "state_durations", err)
+	swallow("state_durations", err)
 	stateDurations = discardOnError(stateDurations, err)
 
 	repoMetrics, err := fetchRepoMetrics(ctx, client, orgID, start, end)
-	errSwallow(ctx, "repo_metrics", err)
+	swallow("repo_metrics", err)
 	repoMetrics = discardOnError(repoMetrics, err)
 
 	hotspots, err := fetchHotspotsAgg(ctx, client, orgID, start, end)
-	errSwallow(ctx, "hotspots", err)
+	swallow("hotspots", err)
 	hotspots = discardOnError(hotspots, err)
 
 	complexity, err := fetchComplexityAgg(ctx, client, orgID, start, end)
-	errSwallow(ctx, "complexity", err)
+	swallow("complexity", err)
 	complexity = discardOnError(complexity, err)
 
 	deployments, err := fetchDeploymentsAgg(ctx, client, orgID, start, end)
-	errSwallow(ctx, "deployments", err)
+	swallow("deployments", err)
 	deployments = discardOnError(deployments, err)
 
 	incidents, err := fetchIncidentsAgg(ctx, client, orgID, start, end)
-	errSwallow(ctx, "incidents", err)
+	swallow("incidents", err)
 	incidents = discardOnError(incidents, err)
 
 	sized := sizedInvestmentRequested(ctx)
 	investment, investmentSizing, err := fetchInvestment(ctx, client, orgID, teams, start, end, sized)
-	errSwallow(ctx, "investment", err)
+	swallow("investment", err)
 	investment = discardOnError(investment, err)
 	if err != nil {
 		investmentSizing = nil
 	}
 
 	aiImpact, err := fetchAIImpact(ctx, client, orgID, teams, start, end)
-	errSwallow(ctx, "ai_impact", err)
+	swallow("ai_impact", err)
 	aiImpact = discardOnError(aiImpact, err)
 
 	aiGovernance, err := fetchAIGovernance(ctx, client, orgID, teams, start, end)
-	errSwallow(ctx, "ai_governance", err)
+	swallow("ai_governance", err)
 	aiGovernance = discardOnError(aiGovernance, err)
 
 	// Read last so the first ten reads keep their order (CHAOS-8981).
 	changeFailure, err := fetchChangeFailureAgg(ctx, client, orgID, start, end)
-	errSwallow(ctx, "change_failure", err)
+	swallow("change_failure", err)
 	changeFailure = discardOnError(changeFailure, err)
 
+	mttrPooledP50, mttrPooledMean, err := pooledmttr.MTTR(ctx, client, orgID, start, end, mappingAsOf)
+	swallow("mttr_pooled", err)
+	if err != nil {
+		mttrPooledP50, mttrPooledMean = nil, nil
+	}
+
 	return periodRows{
+		mttrPooledP50:    mttrPooledP50,
+		mttrPooledMean:   mttrPooledMean,
 		workItems:        workItems,
 		stateDurations:   stateDurations,
 		repoMetrics:      repoMetrics,
@@ -1421,6 +1613,7 @@ func fetchPeriodRows(ctx context.Context, client QueryClient, orgID string, team
 		investmentSized:  sized,
 		aiImpact:         aiImpact,
 		aiGovernance:     aiGovernance,
+		failed:           failed,
 	}
 }
 
@@ -1489,12 +1682,15 @@ func mustKnownCountGuardFiredCounter() metric.Int64Counter {
 // default to a nil/empty slice on error (fetchXxx returns the
 // accumulated `out` so far, which is nil on the first-row scan/query
 // failure), so there is nothing further to do here besides making the
-// failure OBSERVABLE on both channels.
+// failure OBSERVABLE on both channels. The log is WARN with the table key as
+// its own attribute (CHAOS-13977): a log.Printf reached the process's slog
+// handler at INFO. Whether the answer marks the failure is fetchPeriodRows'
+// call (readFailed); a cancel is logged and counted here as before.
 func errSwallow(ctx context.Context, table string, err error) {
 	if err == nil {
 		return
 	}
-	log.Printf("operatingreview: failed to fetch rows for %s: %v (cause: %s)", table, err, rootCause(err))
+	slog.WarnContext(ctx, "operatingreview: failed to fetch rows", "table", table, "error", err.Error(), "cause", rootCause(err))
 	fetchSwallowedCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("table", table)))
 }
 
@@ -1563,6 +1759,9 @@ type metricDelta struct {
 	// hasPriorData: the prior week holds a stored value for the metric
 	// (CHAOS-8115). False = priorValue is a 0 placeholder.
 	hasPriorData bool
+	// degradedReason: READ_FAILED when a prior-week read the prior value
+	// depends on failed (CHAOS-13977); nil otherwise.
+	degradedReason *string
 }
 
 type reviewMetric struct {
@@ -1585,6 +1784,9 @@ type reviewMetric struct {
 	// (changefailure.Outcome.Evidence, CHAOS-9630): basis, D, K, coverage and
 	// the unknown reason. nil for every other metric.
 	changeFailureEvidence *changefailure.Evidence
+	// degradedReason: READ_FAILED when a current-week read the value depends
+	// on failed (CHAOS-13977); nil otherwise.
+	degradedReason *string
 }
 
 // state attaches the week's change-failure state and its evidence to the
@@ -1622,6 +1824,36 @@ func metricScope(m reviewMetric) model.OperatingReviewMetricScope {
 func (m reviewMetric) dataIn(current, prior periodRows, has func(periodRows) bool) reviewMetric {
 	m.hasData = has(current)
 	m.delta.hasPriorData = has(prior)
+	return m.settleDelta()
+}
+
+// readFrom marks the metric unavailable in each week where a read its value
+// depends on failed (CHAOS-13977), by the metric's own failure rule (failedRead).
+// That week has no value: hasData (hasPriorData) is false, the value (priorValue) is the 0 placeholder, and degradedReason says
+// READ_FAILED. A metric computed from two reads never keeps the value of the one
+// read that worked: that is a smaller number, not the metric.
+func (m reviewMetric) readFrom(current, prior periodRows, failed func(periodRows) bool) reviewMetric {
+	if failed(current) {
+		m.hasData = false
+		m.value = 0
+		m.delta.value = 0
+		m.degradedReason = degradedReason()
+	}
+	if failed(prior) {
+		m.delta.hasPriorData = false
+		m.delta.priorValue = 0
+		m.delta.degradedReason = degradedReason()
+	}
+	return m.settleDelta()
+}
+
+func degradedReason() *string {
+	reason := degradedReadFailed
+	return &reason
+}
+
+// settleDelta clears the comparison when a week has no value (see dataIn).
+func (m reviewMetric) settleDelta() reviewMetric {
 	if !deltarule.Complete(m.hasData, m.delta.hasPriorData) {
 		// One contract with Home and /explain: a delta states a move between
 		// two measured values, so the absolute change is 0, the percent is null
@@ -1719,10 +1951,10 @@ func hasIncidentRows(p periodRows) bool {
 	return false
 }
 
-// hasMTTR follows the two sources the MTTR metric reads (firstNonZero).
-func hasMTTR(p periodRows) bool {
-	return anyPresent(pluck(p.incidents, func(r incidentsAggRow) *float64 { return r.mttrP50Hours })) ||
-		anyPresent(pluck(p.repoMetrics, func(r repoMetricsRow) *float64 { return r.mttrHours }))
+// hasPooledMTTR: the week's pooled MTTR holds a sample, of an incident or of a bug repair. A pooled zero is a
+// measured zero; an empty pool is no data.
+func hasPooledMTTR(p periodRows) bool {
+	return p.mttrPooledP50 != nil || p.mttrPooledMean != nil
 }
 
 // hasInvestmentRows: the week's investment distribution is stored. An area
@@ -1766,6 +1998,26 @@ func hasAIGovernanceRows(p periodRows) bool { return len(p.aiGovernance) > 0 }
 // tests against a threshold.
 func hasAIOpportunityInputs(p periodRows) bool {
 	return hasAIReviewAmplification(p) || hasAIReworkDrag(p) || hasAITestGap(p) || hasAIGovernanceRows(p)
+}
+
+// failedRead is the failure rule of a metric computed from the reads of the
+// given tables (CHAOS-13977): the week is unavailable when any of them failed.
+// TestHasData_AFailedReadIsNoDataForItsMetricsOnly pins each metric's tables.
+func failedRead(tables ...string) func(periodRows) bool {
+	return func(p periodRows) bool {
+		for _, table := range tables {
+			if p.failed[table] {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// pooledMTTR is the tile value: the pooled incident median, or the pooled bug repair mean when no incident sample
+// exists (NULL) or the median is 0, the precedence the stored values had (firstNonZero).
+func pooledMTTR(p periodRows) float64 {
+	return firstNonZero(floatOrZero(p.mttrPooledP50), floatOrZero(p.mttrPooledMean))
 }
 
 type reviewSection struct {
@@ -2126,13 +2378,15 @@ func toGraphQLSection(s reviewSection) model.OperatingReviewSection {
 			RateState: m.rateState,
 
 			ChangeFailureEvidence: changefailureevidence.Model(m.changeFailureEvidence),
+			DegradedReason:        m.degradedReason,
 			Delta: &model.OperatingReviewDelta{
-				Value:        m.delta.value,
-				PriorValue:   m.delta.priorValue,
-				Absolute:     m.delta.absolute,
-				Percent:      m.delta.percent,
-				Status:       m.delta.status,
-				HasPriorData: m.delta.hasPriorData,
+				Value:          m.delta.value,
+				PriorValue:     m.delta.priorValue,
+				Absolute:       m.delta.absolute,
+				Percent:        m.delta.percent,
+				Status:         m.delta.status,
+				HasPriorData:   m.delta.hasPriorData,
+				DegradedReason: m.delta.degradedReason,
 			},
 		})
 	}
@@ -2164,15 +2418,15 @@ func deliverySection(current, prior periodRows) reviewSection {
 		buildMetric("cycle_time_p50_hours", "Cycle time p50",
 			avgF(pluck(current.workItems, func(r workItemsRow) *float64 { return r.cycleTimeP50Hours })),
 			avgF(pluck(prior.workItems, func(r workItemsRow) *float64 { return r.cycleTimeP50Hours })),
-			"hours", lowerIsBetter).dataIn(current, prior, hasCycleTimeP50),
+			"hours", lowerIsBetter).dataIn(current, prior, hasCycleTimeP50).readFrom(current, prior, failedRead("work_items")),
 		buildMetric("throughput", "Throughput",
 			sumF(pluck(current.workItems, func(r workItemsRow) *float64 { return f(r.itemsCompleted) })),
 			sumF(pluck(prior.workItems, func(r workItemsRow) *float64 { return f(r.itemsCompleted) })),
-			"items completed", higherIsBetter).dataIn(current, prior, hasWorkItemRows),
+			"items completed", higherIsBetter).dataIn(current, prior, hasWorkItemRows).readFrom(current, prior, failedRead("work_items")),
 		buildMetric("wip_count", "WIP",
 			maxF(pluck(current.workItems, func(r workItemsRow) *float64 { return f(r.wipCountEndOfDay) })),
 			maxF(pluck(prior.workItems, func(r workItemsRow) *float64 { return f(r.wipCountEndOfDay) })),
-			"items", lowerIsBetter).dataIn(current, prior, hasWorkItemRows),
+			"items", lowerIsBetter).dataIn(current, prior, hasWorkItemRows).readFrom(current, prior, failedRead("work_items")),
 	})
 }
 
@@ -2189,15 +2443,15 @@ func bottleneckSection(current, prior periodRows) reviewSection {
 				pluck(prior.stateDurations, func(r stateDurationRow) *float64 { return f(r.durationHours) }),
 				pluck(prior.stateDurations, func(r stateDurationRow) *float64 { return f(r.itemsTouched) }),
 			),
-			"hours", lowerIsBetter).dataIn(current, prior, hasStateDurationRows),
+			"hours", lowerIsBetter).dataIn(current, prior, hasStateDurationRows).readFrom(current, prior, failedRead("state_durations")),
 		buildMetric("review_latency_hours", "Review latency",
 			avgF(pluck(current.repoMetrics, func(r repoMetricsRow) *float64 { return r.prFirstReviewP50Hours })),
 			avgF(pluck(prior.repoMetrics, func(r repoMetricsRow) *float64 { return r.prFirstReviewP50Hours })),
-			"hours", lowerIsBetter).dataIn(current, prior, hasReviewLatency).organisation(),
+			"hours", lowerIsBetter).dataIn(current, prior, hasReviewLatency).readFrom(current, prior, failedRead("repo_metrics")).organisation(),
 		buildMetric("wip_age_p90_hours", "WIP age p90",
 			avgF(pluck(current.workItems, func(r workItemsRow) *float64 { return r.wipAgeP90Hours })),
 			avgF(pluck(prior.workItems, func(r workItemsRow) *float64 { return r.wipAgeP90Hours })),
-			"hours", lowerIsBetter).dataIn(current, prior, hasWipAgeP90),
+			"hours", lowerIsBetter).dataIn(current, prior, hasWipAgeP90).readFrom(current, prior, failedRead("work_items")),
 	})
 }
 
@@ -2208,19 +2462,19 @@ func riskSection(current, prior periodRows) reviewSection {
 		buildMetric("hotspot_risk_score", "Hotspot risk",
 			avgF(pluck(current.hotspots, func(r hotspotsAggRow) *float64 { return r.riskScore })),
 			avgF(pluck(prior.hotspots, func(r hotspotsAggRow) *float64 { return r.riskScore })),
-			"score", lowerIsBetter).dataIn(current, prior, hasHotspotRisk).organisation(),
+			"score", lowerIsBetter).dataIn(current, prior, hasHotspotRisk).readFrom(current, prior, failedRead("hotspots")).organisation(),
 		buildMetric("ownership_concentration", "Ownership concentration",
 			avgF(pluck(current.repoMetrics, func(r repoMetricsRow) *float64 { return r.singleOwnerFileRatio30d })),
 			avgF(pluck(prior.repoMetrics, func(r repoMetricsRow) *float64 { return r.singleOwnerFileRatio30d })),
-			"ratio", lowerIsBetter).dataIn(current, prior, hasOwnershipConcentration).organisation(),
+			"ratio", lowerIsBetter).dataIn(current, prior, hasOwnershipConcentration).readFrom(current, prior, failedRead("repo_metrics")).organisation(),
 		buildMetric("complexity_per_kloc", "Complexity",
 			avgF(pluck(current.complexity, func(r complexityAggRow) *float64 { return r.cyclomaticPerKloc })),
 			avgF(pluck(prior.complexity, func(r complexityAggRow) *float64 { return r.cyclomaticPerKloc })),
-			"cyclomatic/KLOC", lowerIsBetter).dataIn(current, prior, hasComplexity).organisation(),
+			"cyclomatic/KLOC", lowerIsBetter).dataIn(current, prior, hasComplexity).readFrom(current, prior, failedRead("complexity")).organisation(),
 		buildMetric("bus_factor", "Bus factor",
 			minF(pluck(current.repoMetrics, func(r repoMetricsRow) *float64 { return f(r.busFactor) })),
 			minF(pluck(prior.repoMetrics, func(r repoMetricsRow) *float64 { return f(r.busFactor) })),
-			"people", higherIsBetter).dataIn(current, prior, hasRepoMetricRows).organisation(),
+			"people", higherIsBetter).dataIn(current, prior, hasRepoMetricRows).readFrom(current, prior, failedRead("repo_metrics")).organisation(),
 	})
 }
 
@@ -2231,28 +2485,21 @@ func reliabilitySection(current, prior periodRows) reviewSection {
 		buildMetric("deployments_count", "Deployments",
 			sumF(pluck(current.deployments, func(r deploymentsAggRow) *float64 { return f(r.deploymentsCount) })),
 			sumF(pluck(prior.deployments, func(r deploymentsAggRow) *float64 { return f(r.deploymentsCount) })),
-			"deployments", higherIsBetter).dataIn(current, prior, hasDeploymentRows).organisation(),
+			"deployments", higherIsBetter).dataIn(current, prior, hasDeploymentRows).readFrom(current, prior, failedRead("deployments")).organisation(),
 		buildMetric("change_failure_rate", "Change failure rate",
 			floatOrZero(changeFailureOutcome(current).Value), floatOrZero(changeFailureOutcome(prior).Value), "ratio", lowerIsBetter).
-			dataIn(current, prior, hasChangeFailureRate).organisation().state(changeFailureOutcome(current)),
+			dataIn(current, prior, hasChangeFailureRate).readFrom(current, prior, failedRead("change_failure")).organisation().state(changeFailureOutcome(current)),
 		buildMetric("deployment_failure_rate", "Deployment failure rate",
-			deploymentFailureRate(current), deploymentFailureRate(prior), "ratio", lowerIsBetter).dataIn(current, prior, hasDeploymentFailureRate).organisation(),
+			deploymentFailureRate(current), deploymentFailureRate(prior), "ratio", lowerIsBetter).dataIn(current, prior, hasDeploymentFailureRate).readFrom(current, prior, failedRead("deployments")).organisation(),
 		buildMetric("revert_rate", "Revert rate",
-			floatOrZero(revertRate(current)), floatOrZero(revertRate(prior)), "ratio", lowerIsBetter).dataIn(current, prior, hasRevertRate).organisation(),
+			floatOrZero(revertRate(current)), floatOrZero(revertRate(prior)), "ratio", lowerIsBetter).dataIn(current, prior, hasRevertRate).readFrom(current, prior, failedRead("repo_metrics")).organisation(),
 		buildMetric("incidents_count", "Incidents",
 			sumF(pluck(current.incidents, func(r incidentsAggRow) *float64 { return f(r.incidentsCount) })),
 			sumF(pluck(prior.incidents, func(r incidentsAggRow) *float64 { return f(r.incidentsCount) })),
-			"incidents", lowerIsBetter).dataIn(current, prior, hasIncidentRows).organisation(),
+			"incidents", lowerIsBetter).dataIn(current, prior, hasIncidentRows).readFrom(current, prior, failedRead("incidents")).organisation(),
 		buildMetric("mttr_hours", "MTTR",
-			firstNonZero(
-				avgF(pluck(current.incidents, func(r incidentsAggRow) *float64 { return r.mttrP50Hours })),
-				avgF(pluck(current.repoMetrics, func(r repoMetricsRow) *float64 { return r.mttrHours })),
-			),
-			firstNonZero(
-				avgF(pluck(prior.incidents, func(r incidentsAggRow) *float64 { return r.mttrP50Hours })),
-				avgF(pluck(prior.repoMetrics, func(r repoMetricsRow) *float64 { return r.mttrHours })),
-			),
-			"hours", lowerIsBetter).dataIn(current, prior, hasMTTR).organisation(),
+			pooledMTTR(current), pooledMTTR(prior),
+			"hours", lowerIsBetter).dataIn(current, prior, hasPooledMTTR).readFrom(current, prior, failedRead("mttr_pooled")).organisation(),
 	})
 }
 
@@ -2278,7 +2525,7 @@ func investmentSection(current, prior periodRows) reviewSection {
 		case "maintenance":
 			direction = lowerIsBetter
 		}
-		metrics = append(metrics, buildMetric(theme.key+"_work", theme.label, currentUnits[theme.key], priorUnits[theme.key], unit, direction).dataIn(current, prior, hasInvestmentRows))
+		metrics = append(metrics, buildMetric(theme.key+"_work", theme.label, currentUnits[theme.key], priorUnits[theme.key], unit, direction).dataIn(current, prior, hasInvestmentRows).readFrom(current, prior, failedRead("investment")))
 	}
 	section := buildSection("investment", "Investment", metrics)
 	section.sizing = investmentSizing(current)
@@ -2309,24 +2556,24 @@ func investmentSizing(current periodRows) *model.OperatingReviewSizing {
 func aiWorkflowSection(current, prior periodRows) reviewSection {
 	return buildSection("ai_workflow_intelligence", "AI Workflow Intelligence", []reviewMetric{
 		buildMetric("ai_adoption_ratio", "AI adoption mix",
-			aiAdoptionRatio(current.aiImpact), aiAdoptionRatio(prior.aiImpact), "ratio", neutral).dataIn(current, prior, hasAIPullRequests),
+			aiAdoptionRatio(current.aiImpact), aiAdoptionRatio(prior.aiImpact), "ratio", neutral).dataIn(current, prior, hasAIPullRequests).readFrom(current, prior, failedRead("ai_impact")),
 		buildMetric("ai_cycle_time_delta_hours", "AI delivery impact",
 			avgF(pluck(current.aiImpact, func(r aiImpactRow) *float64 { return r.aiCycleTimeDeltaHours })),
 			avgF(pluck(prior.aiImpact, func(r aiImpactRow) *float64 { return r.aiCycleTimeDeltaHours })),
-			"hours", lowerIsBetter).dataIn(current, prior, hasAICycleTimeDelta),
+			"hours", lowerIsBetter).dataIn(current, prior, hasAICycleTimeDelta).readFrom(current, prior, failedRead("ai_impact")),
 		buildMetric("ai_review_amplification", "AI review pressure",
 			avgF(pluck(current.aiImpact, func(r aiImpactRow) *float64 { return r.aiReviewAmplification })),
 			avgF(pluck(prior.aiImpact, func(r aiImpactRow) *float64 { return r.aiReviewAmplification })),
-			"ratio", lowerIsBetter).dataIn(current, prior, hasAIReviewAmplification),
+			"ratio", lowerIsBetter).dataIn(current, prior, hasAIReviewAmplification).readFrom(current, prior, failedRead("ai_impact")),
 		buildMetric("ai_risk_drag", "AI risk drag",
-			aiRiskDrag(current.aiImpact), aiRiskDrag(prior.aiImpact), "ratio", lowerIsBetter).dataIn(current, prior, hasAIRiskDrag),
+			aiRiskDrag(current.aiImpact), aiRiskDrag(prior.aiImpact), "ratio", lowerIsBetter).dataIn(current, prior, hasAIRiskDrag).readFrom(current, prior, failedRead("ai_impact")),
 		buildMetric("ai_governance_coverage", "AI governance coverage",
 			aiGovernanceCoverage(current.aiGovernance), aiGovernanceCoverage(prior.aiGovernance),
-			"ratio", higherIsBetter).dataIn(current, prior, hasAIGovernanceRows),
+			"ratio", higherIsBetter).dataIn(current, prior, hasAIGovernanceRows).readFrom(current, prior, failedRead("ai_governance")),
 		buildMetric("ai_opportunity_signals", "AI opportunity signals",
 			aiOpportunitySignals(current.aiImpact, current.aiGovernance),
 			aiOpportunitySignals(prior.aiImpact, prior.aiGovernance),
-			"signals", lowerIsBetter).dataIn(current, prior, hasAIOpportunityInputs),
+			"signals", lowerIsBetter).dataIn(current, prior, hasAIOpportunityInputs).readFrom(current, prior, failedRead("ai_impact", "ai_governance")),
 	})
 }
 
@@ -2386,8 +2633,11 @@ func resolveSelection(ctx context.Context, client QueryClient, orgID string, tea
 	}
 
 	weekStartT := weekStart.Time()
-	current := fetchPeriodRows(ctx, client, orgID, teams, weekStartT)
-	prior := fetchPeriodRows(ctx, client, orgID, teams, priorWeekStart(weekStartT))
+	// One request instant for the incident mappings of both weeks, as the report reads them (jobs/report/query.go): a
+	// historical week uses the mappings at request time.
+	requestedAt := time.Now().UTC()
+	current := fetchPeriodRows(ctx, client, orgID, teams, weekStartT, requestedAt)
+	prior := fetchPeriodRows(ctx, client, orgID, teams, priorWeekStart(weekStartT), requestedAt)
 
 	return computeReview(orgID, teamID, weekStartT, current, prior), nil
 }

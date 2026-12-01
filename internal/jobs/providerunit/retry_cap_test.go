@@ -15,7 +15,13 @@ import (
 )
 
 func providerClassError(class providerfoundation.ErrorClass) error {
-	return &providerfoundation.ProviderError{Class: class, StatusCode: 500}
+	// A transient answer carries no status: a 500 on a chunked unit is a gateway
+	// burst and defers (CHAOS-14696), a transport error keeps the ordinary retry.
+	status := 500
+	if class == providerfoundation.ErrorTransient {
+		status = 0
+	}
+	return &providerfoundation.ProviderError{Class: class, StatusCode: status}
 }
 
 // Every class of the closed vocabulary has a stated try cap; 0 = registry ceiling.
@@ -31,6 +37,7 @@ func TestRetryMaxAttemptsPerCauseClass(t *testing.T) {
 		{"cancelled", providerClassError(providerfoundation.ErrorCancelled), 0},
 		{"rate limited", providerClassError(providerfoundation.ErrorRateLimited), 0},
 		{"budget contended", providerfoundation.ErrBudgetContended, 0},
+		{"dropped sink write", committedSinkDropError(t), 0},
 		{"unknown error", errors.New("boom"), 2},
 		{"class outside the vocabulary", providerClassError(providerfoundation.ErrorClass("made_up")), 2},
 	}

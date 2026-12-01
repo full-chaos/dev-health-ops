@@ -25,6 +25,7 @@ import (
 	riverstore "github.com/full-chaos/dev-health-ops/internal/storage/river"
 	"github.com/full-chaos/dev-health-ops/internal/syncdispatchcontract"
 	"github.com/full-chaos/dev-health-ops/internal/syncdispatchruntime"
+	"github.com/full-chaos/dev-health-ops/internal/syncdispatchruntime/synclog"
 	"github.com/full-chaos/dev-health-ops/internal/syncreconciler"
 	"github.com/full-chaos/dev-health-ops/internal/syncroute"
 	"github.com/full-chaos/dev-health-ops/internal/syncrunrollup"
@@ -136,6 +137,13 @@ type postgresReconcilerDatabase struct {
 	queueProbe       postgres.LazyProbeCheck
 	coordinatorProbe postgres.LazyProbeCheck
 	riverSchemaProbe postgres.LazyProbeCheck
+	// postures are the cached domain posture checks handed out by DomainPostureCheck; Close seals the
+	// list (a later DomainPostureCheck answers ErrUnavailable) and stops them. A second Close waits for
+	// the first (closeOnce).
+	posturesMu     sync.Mutex
+	posturesClosed bool
+	postures       []*postgres.CachedPostureCheck
+	closeOnce      sync.Once
 }
 
 func openReconcilerDatabase(ctx context.Context, cfg config.Config) (reconcilerDatabase, error) {
@@ -182,10 +190,19 @@ func (database *postgresReconcilerDatabase) DomainPostureCheck(logger *slog.Logg
 	if database == nil || database.pools == nil || database.pools.Domain == nil {
 		return nil
 	}
-	return postgres.NewCachedPostureCheck(
+	database.posturesMu.Lock()
+	defer database.posturesMu.Unlock()
+	if database.posturesClosed {
+		return func(context.Context) error {
+			return fmt.Errorf("%w: domain posture check closed", postgres.ErrUnavailable)
+		}
+	}
+	check := postgres.NewCachedPostureCheck(
 		database.pools.ReadinessPool(), database.domainRole, database.riverSchema, postgres.DomainPosture(),
 		postgres.PostureCheckOptions{Logger: logger},
-	).Check
+	)
+	database.postures = append(database.postures, check)
+	return check.Check
 }
 
 // ReadinessPool is the one-connection probe pool every domain-role readiness
@@ -272,6 +289,15 @@ func (database *postgresReconcilerDatabase) PostureManifestLockstep(
 	return postgres.CheckPostureManifestLockstep(ctx, database.pools.ReadinessPool(), binaryDigest)
 }
 
+// RiverJobArgsIndex is the one-shot start check of River's GIN index on river_job.args (CHAOS-8453).
+func (database *postgresReconcilerDatabase) RiverJobArgsIndex(ctx context.Context) (joboutbox.RiverJobArgsIndexPosture, error) {
+	if database == nil || database.pools == nil || database.pools.QueueControl == nil {
+		return joboutbox.RiverJobArgsIndexPosture{}, errReconcilerDependencyUnavailable
+	}
+	posture, err := riverstore.CheckJobArgsIndex(ctx, database.pools.QueueControl, database.riverSchema)
+	return joboutbox.RiverJobArgsIndexPosture{Present: posture.Present, Valid: posture.Valid}, err
+}
+
 func (database *postgresReconcilerDatabase) QueuePool() *pgxpool.Pool {
 	if database == nil || database.pools == nil {
 		return nil
@@ -296,8 +322,28 @@ func (database *postgresReconcilerDatabase) CoordinatorPool() *pgxpool.Pool {
 	return database.pools.Coordinator
 }
 
+// Close stops the readiness checks (each running one ends and logs first), then closes the pools
+// they run on.
 func (database *postgresReconcilerDatabase) Close() {
-	if database != nil && database.pools != nil {
+	if database == nil {
+		return
+	}
+	database.closeOnce.Do(database.close)
+}
+
+func (database *postgresReconcilerDatabase) close() {
+	database.posturesMu.Lock()
+	database.posturesClosed = true
+	postures := database.postures
+	database.postures = nil
+	database.posturesMu.Unlock()
+	database.queueProbe.Close()
+	database.coordinatorProbe.Close()
+	database.riverSchemaProbe.Close()
+	for _, check := range postures {
+		check.Close()
+	}
+	if database.pools != nil {
 		database.pools.Close()
 	}
 }
@@ -408,6 +454,10 @@ var productionReconcilerDependencySources = reconcilerDependencySources{
 //   - LeaseRepair, the Observer, and the sync-dispatch reference read inside
 //     the publish closure: DOMAIN pool. Every table they touch is
 //     domain-granted, and widening them would defeat the split.
+//   - ChunkSidecarReclaim (CHAOS-14243): DOMAIN pool. It reads sync_run_units
+//     and deletes from sync_run_unit_effect_chunks and
+//     sync_run_unit_chunk_checkpoints, which domainPosture grants DELETE on
+//     and no other runtime role holds at all.
 //
 // pool_composition_test.go enforces this list against the source rather than
 // trusting it: a component added on a pool this comment does not name fails
@@ -434,6 +484,10 @@ func buildSyncMutationPipeline(
 		return nil, err
 	}
 	orphanedUnitRepair, err := syncreconciler.NewOrphanedUnitRepair(domainPool, queuePool, riverSchema)
+	if err != nil {
+		return nil, err
+	}
+	chunkReclaim, err := syncreconciler.NewChunkSidecarReclaim(domainPool)
 	if err != nil {
 		return nil, err
 	}
@@ -503,6 +557,7 @@ func buildSyncMutationPipeline(
 		sweep,
 		outboxClose,
 		orphanedUnitRepair,
+		chunkReclaim,
 		pipelineConfig,
 	)
 }
@@ -608,8 +663,22 @@ func buildReconcilerRelay(
 	// domain pool is reused from the reconciler's existing dependencies rather
 	// than opened again. Without the queue grants every pass returns
 	// joboutbox.ErrNotAuthorized rather than a silent zero.
+	//
+	// The stale-finalize stage (CHAOS-14090) splits the same way: its survey
+	// reads river_job and runs on the QUEUE pool through the strand repair;
+	// its redrive locks the run and inserts the outbox row on the DOMAIN pool
+	// through the daily store below. Neither half may move: the domain role
+	// has no River access, and the queue role holds no outbox INSERT and no
+	// runs UPDATE (queue readiness asserts both are absent).
 	strandRepair, err := joboutbox.NewStrandRepair(queuePool, domainPool, riverSchema)
 	if err != nil {
+		return nil, err
+	}
+	staleFinalize, err := newStaleFinalizeRedriver(domainPool, registry)
+	if err != nil {
+		return nil, err
+	}
+	if err := strandRepair.SetStaleFinalizeRedriver(staleFinalize); err != nil {
 		return nil, err
 	}
 	// The relay ticks once a second because a handoff must reach River
@@ -774,6 +843,14 @@ func configureReconcilerDependenciesWithActivationSourcesAndLogger(
 		return nil, err
 	}
 	components = append(components, saturation)
+	// CHAOS-14304: observe-only backfill wait gauge on the one reconciler replica. A failed setup never stops the reconciler (D6465).
+	if domainPool := dependencies.database.DomainPool(); domainPool != nil {
+		if waitGauge, gaugeErr := syncdispatchruntime.NewBackfillWaitSource(domainPool, synclog.New(logger)); gaugeErr != nil {
+			logger.Warn("backfill wait gauge not built", "error", gaugeErr)
+		} else if gaugeErr = registry.RegisterMetrics("sync_dispatch_backfill_wait", waitGauge); gaugeErr != nil {
+			logger.Warn("backfill wait gauge not registered", "error", gaugeErr)
+		}
+	}
 	return components, nil
 }
 
@@ -848,6 +925,11 @@ func buildReconcilerDependencies(
 	loopConfig.IsTransientDial = postgres.IsTransientDialError
 	loopConfig.MaskUnreachable = postgres.MaskUnreachable
 	loopConfig.StartupJitter = postgres.DialRetryJitter
+	if checker, ok := dependencies.database.(interface {
+		RiverJobArgsIndex(context.Context) (joboutbox.RiverJobArgsIndexPosture, error)
+	}); ok {
+		loopConfig.RiverJobArgsIndexCheck = checker.RiverJobArgsIndex
+	}
 	loop, err := sources.newLoop(relay, loopConfig)
 	if err != nil || loop == nil {
 		dependencies.loopErr = dependencyUnavailable("reconciler_relay_loop_construction_failed")
@@ -1051,7 +1133,7 @@ func (dependencies *reconcilerDependencies) logDependencyCheckFailure(ctx contex
 	if dependencies == nil || dependencies.logger == nil || err == nil {
 		return
 	}
-	dependencies.logger.ErrorContext(ctx, "reconciler readiness dependency check failed",
+	dependencies.logger.Log(ctx, health.DependencyRefusalLevel(ctx), "reconciler readiness dependency check failed",
 		"error_category", "dependency_unavailable",
 		"check", check,
 		"error", err.Error(),
@@ -1226,10 +1308,16 @@ func (component reconcilerDatabaseLifecycle) Start(context.Context) error {
 }
 
 func (component reconcilerDatabaseLifecycle) Shutdown(context.Context) error {
+	component.Release()
+	return nil
+}
+
+// Release closes the database (its readiness checks first); the runtime calls it when it never
+// started this component.
+func (component reconcilerDatabaseLifecycle) Release() {
 	if component.database != nil {
 		component.database.Close()
 	}
-	return nil
 }
 
 // buildUnreclaimableSweep wires the CHAOS-4005 safety net.

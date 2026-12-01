@@ -9,20 +9,103 @@ import (
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/newestrow"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/rowview"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 	"github.com/full-chaos/dev-health-ops/internal/storage/clickhouse/liverow"
 )
 
-// measuredWorkItemKey keeps a (day, provider, scope, team) key only when its
-// newest row is a measurement (package liverow). It is in the reads that make
+// measuredWorkItem keeps a (day, provider, scope, team) key only when its
+// picked newest row is a measurement (package liverow). It is in the reads that make
 // a list of days: a day that holds only retraction rows (the keys of a retired
 // team id a caller named) is a day with no data, not a day with a throughput
 // or a WIP of 0. The reads that take each key's newest day (backlog, current
-// WIP, stale WIP) do not carry it: a retraction row must stay the newest row
+// WIP, stale WIP) do not filter on it (the backlog read only counts its
+// measured keys): a retraction row must stay the newest row
 // of its key there, so that the key gives nothing and not its older backlog,
 // and it adds 0 to a sum and no value to a Nullable mean.
-var measuredWorkItemKey = liverow.NewestPredicate("work_item_metrics_daily", "")
+var measuredWorkItem = liverow.Predicate("work_item_metrics_daily", "newest")
+
+// measuredCurrentWorkItem is the same rule on the newest row of each key that the current WIP sums: a key whose newest
+// row is a retraction adds 0 there and is not a measured key of the current WIP (CHAOS-7508).
+var measuredCurrentWorkItem = liverow.Predicate("work_item_metrics_daily", "current_newest")
+
+// newestDayRead says how the newest days of the keys a value is read from stand against the window start
+// (CHAOS-7508): the state, the oldest of the newest days (nil for NO_ROWS) and the number of keys.
+type newestDayRead struct {
+	state   model.NewestDayState
+	asOfDay *time.Time
+	grains  int
+}
+
+// newNewestDayRead maps the counts a read returns: no key is NO_ROWS (the min of no day is the epoch and is never
+// served), a key whose newest day is before the window start makes the read STALE, else it is MEASURED.
+func newNewestDayRead(column string, grains, staleGrains uint64, oldestDay time.Time) (newestDayRead, error) {
+	count, err := countFromAggregate(column, grains)
+	if err != nil {
+		return newestDayRead{}, err
+	}
+	if grains == 0 {
+		return newestDayRead{state: model.NewestDayStateNoRows}, nil
+	}
+	read := newestDayRead{state: model.NewestDayStateMeasured, grains: count}
+	if staleGrains > 0 {
+		read.state = model.NewestDayStateStale
+	}
+	day := oldestDay.UTC()
+	read.asOfDay = &day
+	return read, nil
+}
+
+// The newest version of a key is the one with the newest computed_at, then the highest hash of the version's values, so
+// two versions that share a computed_at serve one of them whatever the scan order. Each table has ONE order key, the
+// same columns in the same order as the operating review reads of that table, so the pages serve the same version of a
+// tied key; the key of work_item_metrics_daily is rowview.WorkItemMetricsNewestOrder, shared by every served reader of
+// the table. workItemNewestColumns picks every liverow measure of the table from that one version.
+const workItemNewestColumns = `argMax(tuple(
+                    work_item_metrics_daily.items_started, work_item_metrics_daily.items_completed,
+                    work_item_metrics_daily.items_started_unassigned,
+                    work_item_metrics_daily.items_completed_unassigned,
+                    work_item_metrics_daily.wip_count_end_of_day,
+                    work_item_metrics_daily.wip_unassigned_end_of_day,
+                    work_item_metrics_daily.bug_completed_ratio,
+                    work_item_metrics_daily.story_points_completed, work_item_metrics_daily.new_bugs_count,
+                    work_item_metrics_daily.new_items_count, work_item_metrics_daily.defect_intro_rate,
+                    work_item_metrics_daily.wip_congestion_ratio, work_item_metrics_daily.predictability_score,
+                    work_item_metrics_daily.cycle_time_p50_hours, work_item_metrics_daily.cycle_time_p90_hours,
+                    work_item_metrics_daily.lead_time_p50_hours, work_item_metrics_daily.lead_time_p90_hours,
+                    work_item_metrics_daily.wip_age_p50_hours, work_item_metrics_daily.wip_age_p90_hours
+                ), ` + rowview.WorkItemMetricsNewestOrder + `) AS picked,
+                picked.1 AS items_started,
+                picked.2 AS items_completed,
+                picked.3 AS items_started_unassigned,
+                picked.4 AS items_completed_unassigned,
+                picked.5 AS wip_count_end_of_day,
+                picked.6 AS wip_unassigned_end_of_day,
+                picked.7 AS bug_completed_ratio,
+                picked.8 AS story_points_completed,
+                picked.9 AS new_bugs_count,
+                picked.10 AS new_items_count,
+                picked.11 AS defect_intro_rate,
+                picked.12 AS wip_congestion_ratio,
+                picked.13 AS predictability_score,
+                picked.14 AS cycle_time_p50_hours,
+                picked.15 AS cycle_time_p90_hours,
+                picked.16 AS lead_time_p50_hours,
+                picked.17 AS lead_time_p90_hours,
+                picked.18 AS wip_age_p50_hours,
+                picked.19 AS wip_age_p90_hours`
+
+const repoMetricsNewestOrder = `(repo_metrics_daily.computed_at, cityHash64(tuple(
+    repo_metrics_daily.prs_merged, repo_metrics_daily.pr_first_review_p50_hours,
+    repo_metrics_daily.single_owner_file_ratio_30d, repo_metrics_daily.code_ownership_gini,
+    repo_metrics_daily.bus_factor, repo_metrics_daily.revert_rate, repo_metrics_daily.mttr_hours,
+    repo_metrics_daily.retracted)))`
+
+const incidentNewestOrder = `(incident_metrics_daily.computed_at, cityHash64(tuple(
+    incident_metrics_daily.incidents_count, incident_metrics_daily.mttr_p50_hours,
+    incident_metrics_daily.retracted)))`
 
 // QueryClient is the read-only ClickHouse query boundary this package needs --
 // the same single-method shape featureflags.QueryClient, reviewedges.QueryClient
@@ -83,7 +166,30 @@ func scopeFilter(orgID string, teamIDs []string, workScopeID *string) ([]string,
 // no view column and keeps scopeFilter.
 func workItemScopeFilter(orgID string, teamIDs []string, workScopeID *string) ([]string, []clickhouse.Binding) {
 	conditions, bindings := scopeFilter(orgID, teamIDs, workScopeID)
+	if len(teamIDs) == 1 {
+		// One team reads the team view (CHAOS-14376): every view stays in the filter, workItemSource picks one per key.
+		return conditions, bindings
+	}
 	return append(conditions, rowview.OrgPredicate("work_item_metrics_daily", "")), bindings
+}
+
+// workItemSource is the FROM source of a read of work_item_metrics_daily. No team or a team set reads the table (the
+// org view is in the where of workItemScopeFilter). One team reads the team view of the organization (CHAOS-14376):
+// of the newest row of each view of a key, a live row first, then team, org, legacy (rowview.ServedTeamSource); a read
+// of each key's newest day takes the pick with no live-row rule after it (rowview.ServedTeamPick), so a retracted key
+// stays its key's newest row there, as in the org form (see measuredWorkItem). Each view of a key takes its version by
+// rowview.WorkItemMetricsNewestOrder, the order of the org form, so both forms serve one version of a computed_at tie
+// (CHAOS-14405).
+// The source is aliased as the table.
+func workItemSource(teamIDs []string, where string, newestDay bool) string {
+	switch {
+	case len(teamIDs) != 1:
+		return "work_item_metrics_daily"
+	case newestDay:
+		return rowview.ServedTeamPick("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder) + " AS work_item_metrics_daily"
+	default:
+		return rowview.ServedTeamSource("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder) + " AS work_item_metrics_daily"
+	}
 }
 
 // startDate ports `utc_today() - timedelta(weeks=history_weeks)`.
@@ -134,15 +240,15 @@ func loadThroughputHistory(
                 provider,
                 work_scope_id,
                 team_id,
-                argMax(items_completed, computed_at) AS items_completed
-            FROM work_item_metrics_daily
+                `+workItemNewestColumns+`
+            FROM %s
             WHERE %s
             GROUP BY day, provider, work_scope_id, team_id, row_view
-            HAVING %s
-        )
+        ) AS newest
+        WHERE %s
         GROUP BY day
         ORDER BY day
-    `, strings.Join(conditions, " AND "), measuredWorkItemKey)
+    `, workItemSource(teamIDs, strings.Join(conditions, " AND "), false), strings.Join(conditions, " AND "), measuredWorkItem)
 
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
@@ -177,10 +283,12 @@ func loadThroughputHistory(
 // those into ONE wip figure per day, and only then does the outer level average
 // across days and pick the latest day's value. Collapsing any level changes
 // what "average WIP" means -- a two-level form averages partitions, not days.
+//
+// It also says which day the current WIP is as of (CHAOS-7508): the oldest newest day of the measured keys it sums.
 func loadWorkItemOverlay(
 	ctx context.Context, client QueryClient, orgID string,
 	teamIDs []string, workScopeID *string, historyWeeks int, today time.Time,
-) (float64, float64, error) {
+) (float64, float64, newestDayRead, error) {
 	conditions, bindings := workItemScopeFilter(orgID, teamIDs, workScopeID)
 	conditions = append([]string{"day >= {start_date:Date}"}, conditions...)
 	bindings = append(bindings, clickhouse.Binding{
@@ -188,11 +296,12 @@ func loadWorkItemOverlay(
 	})
 
 	where := strings.Join(conditions, " AND ")
+	newestDaySource := workItemSource(teamIDs, where, true)
 	// current_wip is the sum of each team's OWN newest row in the window
 	// (CHAOS-8498); one maximum day over the team set dropped a team whose
 	// newest day was older. average_wip keeps the per-day sums.
 	query := fmt.Sprintf(`
-        SELECT average_wip, current_wip
+        SELECT average_wip, current_wip, current_keys, current_oldest_day
         FROM (
             SELECT avg(wip_count_end_of_day) AS average_wip
             FROM (
@@ -205,35 +314,40 @@ func loadWorkItemOverlay(
                         provider,
                         work_scope_id,
                         team_id,
-                        argMax(wip_count_end_of_day, computed_at) AS wip_count_end_of_day
-                    FROM work_item_metrics_daily
+                        `+workItemNewestColumns+`
+                    FROM %s
                     WHERE %s
                     GROUP BY day, provider, work_scope_id, team_id, row_view
-                    HAVING %s
-                )
+                ) AS newest
+                WHERE %s
                 GROUP BY day
             )
         ) AS average_part
         CROSS JOIN (
-            SELECT sum(wip_count_end_of_day) AS current_wip
+            SELECT
+                sum(wip_count_end_of_day) AS current_wip,
+                countIf(%s) AS current_keys,
+                minIf(day, %s) AS current_oldest_day
             FROM (
                 SELECT
                     day,
                     provider,
                     work_scope_id,
                     team_id,
-                    argMax(wip_count_end_of_day, computed_at) AS wip_count_end_of_day
-                FROM work_item_metrics_daily
+                    `+workItemNewestColumns+`
+                FROM %s
                 WHERE %s
                   AND %s
                 GROUP BY day, provider, work_scope_id, team_id, row_view
-            )
+            ) AS current_newest
         ) AS current_part
-    `, where, measuredWorkItemKey, where, newestrow.PerTeamPredicate("work_item_metrics_daily", where))
+    `, workItemSource(teamIDs, where, false), where, measuredWorkItem,
+		measuredCurrentWorkItem, measuredCurrentWorkItem,
+		newestDaySource, where, newestrow.PerTeamPredicate(newestDaySource, where))
 
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
-		return 0, 0, fmt.Errorf("throughputForecast: work item overlay query: %w", err)
+		return 0, 0, newestDayRead{}, fmt.Errorf("throughputForecast: work item overlay query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -242,21 +356,27 @@ func loadWorkItemOverlay(
 	// error. An aggregate with no GROUP BY returns exactly one row, so this
 	// branch is defensive on both sides.
 	var averageWIP float64
-	var currentWIP uint64
+	var currentWIP, currentKeys uint64
+	var currentOldestDay time.Time
 	if rows.Next() {
-		if scanErr := rows.Scan(&averageWIP, &currentWIP); scanErr != nil {
-			return 0, 0, fmt.Errorf("throughputForecast: work item overlay scan: %w", scanErr)
+		if scanErr := rows.Scan(&averageWIP, &currentWIP, &currentKeys, &currentOldestDay); scanErr != nil {
+			return 0, 0, newestDayRead{}, fmt.Errorf("throughputForecast: work item overlay scan: %w", scanErr)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, fmt.Errorf("throughputForecast: work item overlay rows: %w", err)
+		return 0, 0, newestDayRead{}, fmt.Errorf("throughputForecast: work item overlay rows: %w", err)
+	}
+	// The read is bounded to the window, so no key can be stale: the window start is passed as no bound at all.
+	current, err := newNewestDayRead("current_keys", currentKeys, 0, currentOldestDay)
+	if err != nil {
+		return 0, 0, newestDayRead{}, err
 	}
 
 	// avg() over an empty set is NaN in ClickHouse, and Python keeps it: `nan
 	// or 0.0` evaluates to nan, because nan is truthy. Kept here too -- the
 	// ratio guard downstream (`averageWIP > 0`) is false for NaN, so both sides
 	// reach the same 0.0 ratio by the same route.
-	return float64(currentWIP), averageWIP, nil
+	return float64(currentWIP), averageWIP, current, nil
 }
 
 // loadStaleWIP ports _load_stale_wip.
@@ -267,12 +387,17 @@ func loadWorkItemOverlay(
 // wip_age_p50_hours and wip_age_p90_hours are Nullable(Float64) on
 // work_item_metrics_daily; both are tuple-wrapped so argMax cannot skip
 // the latest day's row when either carries NULL.
+//
+// The read has no window bound (CHAOS-7508): it also says how the newest days of the keys it averages stand against
+// the window start and which is the oldest of them.
 func loadStaleWIP(
 	ctx context.Context, client QueryClient, orgID string,
-	teamIDs []string, workScopeID *string,
-) (*float64, *float64, error) {
+	teamIDs []string, workScopeID *string, historyWeeks int, today time.Time,
+) (*float64, *float64, newestDayRead, error) {
 	conditions, bindings := workItemScopeFilter(orgID, teamIDs, workScopeID)
 	where := strings.Join(conditions, " AND ")
+	source := workItemSource(teamIDs, where, true)
+	bindings = append(bindings, clickhouse.Binding{Name: "start_date", Value: startDate(today, historyWeeks)})
 
 	// The same predicate appears twice on purpose: the subquery finds the
 	// latest day WITHIN THIS SCOPE, and the outer filter selects that scope's
@@ -282,38 +407,47 @@ func loadStaleWIP(
 	query := fmt.Sprintf(`
         SELECT
             avg(wip_age_p50_hours) AS p50_age_hours,
-            avg(wip_age_p90_hours) AS p90_age_hours
+            avg(wip_age_p90_hours) AS p90_age_hours,
+            count() AS grains,
+            countIf(newest_day < {start_date:Date}) AS stale_grains,
+            min(newest_day) AS oldest_day
         FROM (
             SELECT
                 provider,
                 work_scope_id,
                 team_id,
-                (argMax(tuple(wip_age_p50_hours), computed_at)).1 AS wip_age_p50_hours,
-                (argMax(tuple(wip_age_p90_hours), computed_at)).1 AS wip_age_p90_hours
-            FROM work_item_metrics_daily
+                max(day) AS newest_day,
+                `+workItemNewestColumns+`
+            FROM %s
             WHERE %s
             AND %s
             GROUP BY provider, work_scope_id, team_id, row_view
         )
         WHERE wip_age_p50_hours IS NOT NULL OR wip_age_p90_hours IS NOT NULL
-    `, newestrow.PerTeamPredicate("work_item_metrics_daily", where), where)
+    `, source, newestrow.PerTeamPredicate(source, where), where)
 
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
-		return nil, nil, fmt.Errorf("throughputForecast: stale wip query: %w", err)
+		return nil, nil, newestDayRead{}, fmt.Errorf("throughputForecast: stale wip query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	var p50, p90 *float64
+	var grains, staleGrains uint64
+	var oldestDay time.Time
 	if rows.Next() {
-		if scanErr := rows.Scan(&p50, &p90); scanErr != nil {
-			return nil, nil, fmt.Errorf("throughputForecast: stale wip scan: %w", scanErr)
+		if scanErr := rows.Scan(&p50, &p90, &grains, &staleGrains, &oldestDay); scanErr != nil {
+			return nil, nil, newestDayRead{}, fmt.Errorf("throughputForecast: stale wip scan: %w", scanErr)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("throughputForecast: stale wip rows: %w", err)
+		return nil, nil, newestDayRead{}, fmt.Errorf("throughputForecast: stale wip rows: %w", err)
 	}
-	return p50, p90, nil
+	read, err := newNewestDayRead("stale wip grains", grains, staleGrains, oldestDay)
+	if err != nil {
+		return nil, nil, newestDayRead{}, err
+	}
+	return p50, p90, read, nil
 }
 
 // estimateCoverage is _load_estimate_coverage's result before it becomes a
@@ -323,6 +457,9 @@ type estimateCoverage struct {
 	estimatedCount   int
 	unestimatedCount int
 	backlogSize      int
+	grainCount       int
+	// newest is how the newest days of the grains stand against the window start (CHAOS-7508).
+	newest newestDayRead
 }
 
 // loadEstimateCoverage ports _load_estimate_coverage.
@@ -340,27 +477,39 @@ type estimateCoverage struct {
 // defect. Recorded here rather than silently carried: if the quirk is ever
 // worth fixing it must be fixed on BOTH sides, in its own change, with the
 // row-count difference measured first.
+//
+// The read has no window bound and each grain gives its own newest day (CHAOS-7508): it also says how those days
+// stand against the window start and which is the oldest of them.
 func loadEstimateCoverage(
 	ctx context.Context, client QueryClient, orgID string,
-	teamIDs []string, workScopeID *string,
+	teamIDs []string, workScopeID *string, historyWeeks int, today time.Time,
 ) (*estimateCoverage, error) {
 	conditions, bindings := scopeFilter(orgID, teamIDs, workScopeID)
 	where := strings.Join(conditions, " AND ")
+	bindings = append(bindings, clickhouse.Binding{Name: "start_date", Value: startDate(today, historyWeeks)})
 
 	query := fmt.Sprintf(`
         SELECT
             sum(estimated_count) AS estimated_count,
             sum(unestimated_count) AS unestimated_count,
             sum(backlog_size) AS backlog_size,
-            count() AS grains
+            count() AS grains,
+            countIf(newest_day < {start_date:Date}) AS stale_grains,
+            min(newest_day) AS oldest_day
         FROM (
             SELECT
                 provider,
                 work_scope_id,
                 team_id,
-                argMax(estimated_count, computed_at) AS estimated_count,
-                argMax(unestimated_count, computed_at) AS unestimated_count,
-                argMax(backlog_size, computed_at) AS backlog_size
+                max(day) AS newest_day,
+                argMax(
+                    tuple(estimate_coverage_metrics_daily.estimated_count, estimate_coverage_metrics_daily.unestimated_count, estimate_coverage_metrics_daily.backlog_size),
+                    (estimate_coverage_metrics_daily.computed_at, cityHash64(tuple(
+                        estimate_coverage_metrics_daily.estimated_count, estimate_coverage_metrics_daily.unestimated_count, estimate_coverage_metrics_daily.backlog_size)))
+                ) AS picked,
+                picked.1 AS estimated_count,
+                picked.2 AS unestimated_count,
+                picked.3 AS backlog_size
             FROM estimate_coverage_metrics_daily
             WHERE %s
             AND %s
@@ -374,10 +523,11 @@ func loadEstimateCoverage(
 	}
 	defer func() { _ = rows.Close() }()
 
-	var estimated, unestimated, backlog, grains uint64
+	var estimated, unestimated, backlog, grains, staleGrains uint64
+	var oldestDay time.Time
 	seen := false
 	if rows.Next() {
-		if scanErr := rows.Scan(&estimated, &unestimated, &backlog, &grains); scanErr != nil {
+		if scanErr := rows.Scan(&estimated, &unestimated, &backlog, &grains, &staleGrains, &oldestDay); scanErr != nil {
 			return nil, fmt.Errorf("throughputForecast: estimate coverage scan: %w", scanErr)
 		}
 		seen = true
@@ -393,7 +543,7 @@ func loadEstimateCoverage(
 	// ratio below.
 	if !seen || grains == 0 {
 		zero := 0.0
-		return &estimateCoverage{ratio: &zero}, nil
+		return &estimateCoverage{ratio: &zero, newest: newestDayRead{state: model.NewestDayStateNoRows}}, nil
 	}
 
 	estimatedCount, err := countFromAggregate("estimated_count", estimated)
@@ -405,6 +555,15 @@ func loadEstimateCoverage(
 		return nil, err
 	}
 	backlogSize, err := countFromAggregate("backlog_size", backlog)
+	if err != nil {
+		return nil, err
+	}
+
+	grainCount, err := countFromAggregate("grains", grains)
+	if err != nil {
+		return nil, err
+	}
+	newest, err := newNewestDayRead("grains", grains, staleGrains, oldestDay)
 	if err != nil {
 		return nil, err
 	}
@@ -423,104 +582,174 @@ func loadEstimateCoverage(
 		estimatedCount:   estimatedCount,
 		unestimatedCount: unestimatedCount,
 		backlogSize:      backlogSize,
+		grainCount:       grainCount,
+		newest:           newest,
 	}, nil
 }
 
 // loadReviewOverlay ports _load_review_overlay.
 //
-// Org-scoped only: it carries NO team or work-scope predicate, because
-// repo_metrics_daily has neither column. Review latency is therefore an
-// org-wide signal even on a single-team forecast -- Python's behaviour, and
-// visible in the output as a team-scoped forecast whose review overlay does not
-// change when the team does.
+// repo_metrics_daily has no team or work-scope column, so a team scope reads the repositories the teams own
+// (overlayTeamClause); no team reads the org. A work scope does not narrow it: no work scope maps to repositories.
 // pr_first_review_p50_hours is Nullable(Float64) on repo_metrics_daily;
 // tuple-wrapped so argMax cannot skip the newest row when it carries
 // NULL.
 func loadReviewOverlay(
-	ctx context.Context, client QueryClient, orgID string, historyWeeks int, today time.Time,
-) (float64, error) {
+	ctx context.Context, client QueryClient, orgID string, teamIDs []string, historyWeeks int, today time.Time,
+) (overlayRead, error) {
+	teamClause, teamBindings := overlayTeamClause(orgID, teamIDs, today)
 	query := `
-        SELECT avg(pr_first_review_p50_hours) AS review_latency_hours
+        SELECT avg(pr_first_review_p50_hours) AS review_latency_hours, count() AS measured_rows
         FROM (
             SELECT
                 repo_id,
                 day,
-                (argMax(tuple(pr_first_review_p50_hours), computed_at)).1 AS pr_first_review_p50_hours
+                argMax(
+                    tuple(repo_metrics_daily.pr_first_review_p50_hours, repo_metrics_daily.retracted),
+                    ` + repoMetricsNewestOrder + `
+                ) AS picked,
+                picked.1 AS pr_first_review_p50_hours,
+                picked.2 AS retracted
             FROM repo_metrics_daily
-            WHERE day >= {start_date:Date} AND org_id = {org_id:String}
+            WHERE day >= {start_date:Date} AND org_id = {org_id:String}` + teamClause + `
             GROUP BY repo_id, day
-        )
+        ) AS newest
         WHERE pr_first_review_p50_hours IS NOT NULL
+          AND ` + liverow.Predicate("repo_metrics_daily", "newest") + `
     `
-	bindings := []clickhouse.Binding{
+	bindings := append([]clickhouse.Binding{
 		{Name: "start_date", Value: startDate(today, historyWeeks)},
 		{Name: "org_id", Value: orgID},
-	}
+	}, teamBindings...)
 
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
-		return 0, fmt.Errorf("throughputForecast: review overlay query: %w", err)
+		return overlayRead{}, fmt.Errorf("throughputForecast: review overlay query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	var latency *float64
+	var measuredRows uint64
 	if rows.Next() {
-		if scanErr := rows.Scan(&latency); scanErr != nil {
-			return 0, fmt.Errorf("throughputForecast: review overlay scan: %w", scanErr)
+		if scanErr := rows.Scan(&latency, &measuredRows); scanErr != nil {
+			return overlayRead{}, fmt.Errorf("throughputForecast: review overlay scan: %w", scanErr)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("throughputForecast: review overlay rows: %w", err)
+		return overlayRead{}, fmt.Errorf("throughputForecast: review overlay rows: %w", err)
 	}
 	// `float(... or 0.0)`: a NULL average -- every row filtered out by the
 	// IS NOT NULL predicate -- reads as zero latency, which is INACTIVE rather
 	// than unknown. Python's behaviour; a port that surfaced "unknown" would
-	// change the overlay set.
+	// change the overlay set, so the value stays 0 and the state (CHAOS-14629) says there was no row.
 	if latency == nil {
-		return 0, nil
+		return overlayRead{state: model.NewestDayStateNoRows}, nil
 	}
-	return *latency, nil
+	return newOverlayRead(*latency, measuredRows), nil
 }
 
-// loadBacklog ports _load_backlog.
+// backlogRead is the backlog of a scope and how it was found (CHAOS-8167): the newest day of a key can be long before
+// the forecast window, and a sum read from it is not a current backlog.
+type backlogRead struct {
+	size  int
+	state model.ThroughputBacklogState
+	// asOfDay is the oldest newest day of the measured keys; nil for NO_ROWS and SUPPLIED.
+	asOfDay *time.Time
+}
+
+// overlayRead is an overlay's input value and how it was found (CHAOS-14629): a sum or an average over no row is 0,
+// the same answer as stored rows that measure 0.
+type overlayRead struct {
+	value float64
+	state model.NewestDayState
+}
+
+// newOverlayRead is NO_ROWS when the read counted no row, else MEASURED. Never STALE: neither read keeps a newest day.
+func newOverlayRead(value float64, measuredRows uint64) overlayRead {
+	if measuredRows == 0 {
+		return overlayRead{value: value, state: model.NewestDayStateNoRows}
+	}
+	return overlayRead{value: value, state: model.NewestDayStateMeasured}
+}
+
+// loadBacklog ports _load_backlog and says how fresh the sum is. A measured key whose newest day is before the window
+// start (the bound of the throughput history and current WIP reads) makes the read STALE; the sum keeps that key's
+// value. A key whose newest row is a retraction adds 0 and is not a measured key, so a scope of such keys only is
+// NO_ROWS, not a measured zero.
 func loadBacklog(
 	ctx context.Context, client QueryClient, orgID string,
-	teamIDs []string, workScopeID *string,
-) (int, error) {
+	teamIDs []string, workScopeID *string, historyWeeks int, today time.Time,
+) (backlogRead, error) {
 	conditions, bindings := workItemScopeFilter(orgID, teamIDs, workScopeID)
 	where := strings.Join(conditions, " AND ")
+	source := workItemSource(teamIDs, where, true)
+	bindings = append(bindings, clickhouse.Binding{Name: "start_date", Value: startDate(today, historyWeeks)})
 
 	query := fmt.Sprintf(`
-        SELECT sum(wip_count_end_of_day) AS backlog
+        SELECT
+            sum(wip_count_end_of_day) AS backlog,
+            countIf(measured) AS measured_keys,
+            countIf(measured AND newest_day < {start_date:Date}) AS stale_keys,
+            minIf(newest_day, measured) AS oldest_day
         FROM (
-            SELECT
-                team_id,
-                work_scope_id,
-                provider,
-                argMax(wip_count_end_of_day, computed_at) AS wip_count_end_of_day
-            FROM work_item_metrics_daily
-            WHERE %s
-            AND %s
-            GROUP BY team_id, work_scope_id, provider, row_view
+            SELECT newest_day, wip_count_end_of_day, %[1]s AS measured
+            FROM (
+                SELECT
+                    team_id,
+                    work_scope_id,
+                    provider,
+                    max(day) AS newest_day,
+                    `+workItemNewestColumns+`
+                FROM %[4]s
+                WHERE %[2]s
+                AND %[3]s
+                GROUP BY team_id, work_scope_id, provider, row_view
+            ) AS newest
         )
-    `, newestrow.PerTeamPredicate("work_item_metrics_daily", where), where)
+    `, measuredWorkItem, newestrow.PerTeamPredicate(source, where), where, source)
 
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
-		return 0, fmt.Errorf("throughputForecast: backlog query: %w", err)
+		return backlogRead{}, fmt.Errorf("throughputForecast: backlog query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	var backlog uint64
+	var backlog, measuredKeys, staleKeys uint64
+	var oldestDay time.Time
 	if rows.Next() {
-		if scanErr := rows.Scan(&backlog); scanErr != nil {
-			return 0, fmt.Errorf("throughputForecast: backlog scan: %w", scanErr)
+		if scanErr := rows.Scan(&backlog, &measuredKeys, &staleKeys, &oldestDay); scanErr != nil {
+			return backlogRead{}, fmt.Errorf("throughputForecast: backlog scan: %w", scanErr)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("throughputForecast: backlog rows: %w", err)
+		return backlogRead{}, fmt.Errorf("throughputForecast: backlog rows: %w", err)
 	}
-	return countFromAggregate("wip_count_end_of_day", backlog)
+	size, err := countFromAggregate("wip_count_end_of_day", backlog)
+	if err != nil {
+		return backlogRead{}, err
+	}
+	read := backlogRead{size: size, state: model.ThroughputBacklogStateNoRows}
+	if measuredKeys == 0 {
+		return read, nil
+	}
+	read.state = model.ThroughputBacklogStateMeasured
+	if staleKeys > 0 {
+		read.state = model.ThroughputBacklogStateStale
+	}
+	day := oldestDay.UTC()
+	read.asOfDay = &day
+	return read, nil
+}
+
+// overlayTeamClause is the team scope of the review and incident overlays: the repositories the teams own as of today
+// (teamscope.RepoCondition, team_repo_ownership). No team, or only blank team ids, is the org: an empty clause and no
+// binding, so the statement is the org statement byte for byte.
+func overlayTeamClause(orgID string, teamIDs []string, today time.Time) (string, []clickhouse.Binding) {
+	condition, bindings := teamscope.RepoCondition(orgID, "toString(repo_id)", teamIDs, today.UTC())
+	if condition == "" {
+		return "", nil
+	}
+	return "\n              AND " + condition, bindings
 }
 
 // loadIncidentOverlay ports _load_incident_overlay.
@@ -529,42 +758,52 @@ func loadBacklog(
 // the rate is computed once and identically on both sides -- and greatest(...,
 // 1) is what stops a same-day window from dividing by zero.
 //
-// Org-scoped only, like the review overlay: incident_metrics_daily has no team
+// A team scope reads the repositories the teams own, as the review overlay does: incident_metrics_daily has no team
 // column.
 func loadIncidentOverlay(
-	ctx context.Context, client QueryClient, orgID string, historyWeeks int, today time.Time,
-) (float64, error) {
+	ctx context.Context, client QueryClient, orgID string, teamIDs []string, historyWeeks int, today time.Time,
+) (overlayRead, error) {
+	teamClause, teamBindings := overlayTeamClause(orgID, teamIDs, today)
 	query := `
-        SELECT sum(incidents_count) / greatest(dateDiff('week', {start_date:Date}, today()), 1) AS incident_count
+        SELECT
+            sum(incidents_count) / greatest(dateDiff('week', {start_date:Date}, today()), 1) AS incident_count,
+            count() AS measured_rows
         FROM (
             SELECT
                 repo_id,
                 day,
-                argMax(incidents_count, computed_at) AS incidents_count
+                argMax(
+                    tuple(incident_metrics_daily.incidents_count, incident_metrics_daily.retracted),
+                    ` + incidentNewestOrder + `
+                ) AS picked,
+                picked.1 AS incidents_count,
+                picked.2 AS retracted
             FROM incident_metrics_daily
-            WHERE day >= {start_date:Date} AND org_id = {org_id:String}
+            WHERE day >= {start_date:Date} AND org_id = {org_id:String}` + teamClause + `
             GROUP BY repo_id, day
-        )
+        ) AS newest
+        WHERE ` + liverow.Predicate("incident_metrics_daily", "newest") + `
     `
-	bindings := []clickhouse.Binding{
+	bindings := append([]clickhouse.Binding{
 		{Name: "start_date", Value: startDate(today, historyWeeks)},
 		{Name: "org_id", Value: orgID},
-	}
+	}, teamBindings...)
 
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
-		return 0, fmt.Errorf("throughputForecast: incident overlay query: %w", err)
+		return overlayRead{}, fmt.Errorf("throughputForecast: incident overlay query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	var incidents float64
+	var measuredRows uint64
 	if rows.Next() {
-		if scanErr := rows.Scan(&incidents); scanErr != nil {
-			return 0, fmt.Errorf("throughputForecast: incident overlay scan: %w", scanErr)
+		if scanErr := rows.Scan(&incidents, &measuredRows); scanErr != nil {
+			return overlayRead{}, fmt.Errorf("throughputForecast: incident overlay scan: %w", scanErr)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("throughputForecast: incident overlay rows: %w", err)
+		return overlayRead{}, fmt.Errorf("throughputForecast: incident overlay rows: %w", err)
 	}
-	return incidents, nil
+	return newOverlayRead(incidents, measuredRows), nil
 }

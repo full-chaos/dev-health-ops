@@ -264,8 +264,11 @@ type Metrics struct {
 	budgetReleaseErrors            map[string]uint64
 	gatePenalizeErrors             map[string]uint64
 	inventoryPageCap               map[string]uint64
+	deepStop                       map[string]uint64
 	perRunTruncation               map[string]uint64
 	artifactSkipped                map[string]uint64
+	artifactReads                  map[string]uint64
+	openRunSkipped                 map[string]uint64
 	nonReportMembersSkipped        map[string]uint64
 	skippedArtifactCauseOverflow   map[string]uint64
 	snapshotDiscarded              map[string]uint64
@@ -281,16 +284,23 @@ type Metrics struct {
 	unitClaimed                    map[string]uint64
 	unitFailed                     map[string]uint64
 	treeWalkNearCeiling            map[string]uint64
+	cursorCutListDropped           map[string]uint64
+	reportRetractionLimited        map[string]uint64
 	cicdPartialSuccess             map[string]uint64
 	duplicateTestCase              map[string]uint64
 	duplicateTestSuite             map[string]uint64
+	nonFiniteTestTime              map[string]uint64
+	nonFiniteReleaseRefConfidence  map[string]uint64
 	duplicateNaturalKey            map[string]uint64
 	// syncRunRollupBumped intentionally does NOT live here -- see
 	// syncRunRollupBumpedMetrics's doc comment (codex round 1, P1,
 	// CHAOS-4586): it is a process-wide singleton, not a per-family field.
-	jiraSearchPages   map[string]uint64
-	chunkContinuation map[string]uint64
-	unitDeferred      map[string]uint64
+	jiraSearchPages                map[string]uint64
+	chunkContinuation              map[string]uint64
+	rateLimitEpisodeRestart        map[string]uint64
+	unitDeferred                   map[string]uint64
+	lookupUnavailable              map[string]uint64
+	gitlabTestsWindowStartFallback map[string]uint64
 	// jiraDevStatus counts CHAOS-4757's dev-status (GitHub-for-Jira panel)
 	// fetches, by outcome -- see RecordJiraDevStatus.
 	jiraDevStatus map[string]uint64
@@ -326,8 +336,11 @@ func NewMetrics() *Metrics {
 		budgetReleaseErrors:            map[string]uint64{},
 		gatePenalizeErrors:             map[string]uint64{},
 		inventoryPageCap:               map[string]uint64{},
+		deepStop:                       map[string]uint64{},
 		perRunTruncation:               map[string]uint64{},
 		artifactSkipped:                map[string]uint64{},
+		artifactReads:                  map[string]uint64{},
+		openRunSkipped:                 map[string]uint64{},
 		nonReportMembersSkipped:        map[string]uint64{},
 		skippedArtifactCauseOverflow:   map[string]uint64{},
 		snapshotDiscarded:              map[string]uint64{},
@@ -343,13 +356,20 @@ func NewMetrics() *Metrics {
 		unitClaimed:                    map[string]uint64{},
 		unitFailed:                     map[string]uint64{},
 		treeWalkNearCeiling:            map[string]uint64{},
+		cursorCutListDropped:           map[string]uint64{},
+		reportRetractionLimited:        map[string]uint64{},
 		cicdPartialSuccess:             map[string]uint64{},
 		duplicateTestCase:              map[string]uint64{},
 		duplicateTestSuite:             map[string]uint64{},
+		nonFiniteTestTime:              map[string]uint64{},
+		nonFiniteReleaseRefConfidence:  map[string]uint64{},
 		duplicateNaturalKey:            map[string]uint64{},
 		jiraSearchPages:                map[string]uint64{},
 		chunkContinuation:              map[string]uint64{},
+		rateLimitEpisodeRestart:        map[string]uint64{},
+		gitlabTestsWindowStartFallback: map[string]uint64{},
 		unitDeferred:                   map[string]uint64{},
+		lookupUnavailable:              map[string]uint64{},
 		jiraDevStatus:                  map[string]uint64{},
 		gitlabClosingMR:                map[string]uint64{},
 		workItemDerivedLeftToDaily:     map[string]uint64{},
@@ -455,6 +475,21 @@ func (m *Metrics) RecordInventoryPageCap(provider, dataset string) {
 	m.inventoryPageCap[metricProvider(provider)+":"+MetricDatasetLabel(dataset)]++
 }
 
+// RecordDeepListingStop counts ONE deep listing (the GitHub tests/cicd late re-run relist: listing "runs" or "reports")
+// that stopped at its page budget before its oldest runs (CHAOS-14520). This series is the only signal that it happened;
+// it says nothing about the watermark, which finalization decides. An unknown listing collapses to "other".
+func (m *Metrics) RecordDeepListingStop(provider, dataset, listing string) {
+	if m == nil {
+		return
+	}
+	if listing != "runs" && listing != "reports" {
+		listing = "other"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deepStop[metricProvider(provider)+":"+MetricDatasetLabel(dataset)+":"+listing]++
+}
+
 // metricPerRunComponentVocabulary is the closed set of per-run truncation
 // components, mirroring providersync's incomplete vocabulary. An unknown
 // component collapses to "other" so a route cannot open an unbounded label
@@ -478,6 +513,9 @@ func MetricPerRunComponentLabel(value string) string {
 // metric without reading route code (CHAOS-4142).
 var metricPerRunCauseVocabulary = map[string]struct{}{
 	"per_run_cap": {}, "per_run_page_budget": {},
+	// aggregate_of_parts and aggregate_mismatch (CHAOS-13794): a report artifact dropped as the aggregate of its parts (advances),
+	// and an aggregate whose outcomes disagree with its parts (kept, withholds).
+	"aggregate_of_parts": {}, "aggregate_mismatch": {},
 }
 
 // MetricPerRunCauseLabel bounds the per-run cause label.
@@ -520,6 +558,13 @@ var metricArtifactSkipReasonVocabulary = map[string]struct{}{
 	// download exceeded the route's size cap, skipped and counted like the
 	// two reasons above instead of failing the unit closed.
 	"artifact_oversized": {},
+	// artifact_expired (CHAOS-13980): a report artifact GitHub lists as expired.
+	"artifact_expired": {},
+	// report_too_large: a gitlab test_report body over the route's size cap,
+	// skipped and counted instead of failing the unit closed.
+	"report_too_large": {},
+	// report_member_dropped (CHAOS-14030): a gitlab job-artifact member over the compression-ratio guard or past the entry cap.
+	"report_member_dropped": {},
 }
 
 // MetricArtifactSkipReasonLabel bounds the artifact skip reason label.
@@ -561,6 +606,52 @@ func (m *Metrics) RecordArtifactSkipped(provider, dataset, reason string) {
 		":"+MetricArtifactSkipReasonLabel(reason)]++
 }
 
+// RecordArtifactRead counts ONE provider artifact read attempt, by bounded
+// provider and dataset. It is the denominator of dev_health_provider_artifact_skipped_total:
+// every place that can record a skip records a read first (a skip is a read
+// attempt that did not yield a report), so skipped <= reads per series and
+// the ProviderArtifactSkipsSustained ratio is well defined. The label set is
+// the closed {provider,dataset} one on purpose: no reason, no repository, no
+// run (CHAOS-4240).
+func (m *Metrics) RecordArtifactRead(provider, dataset string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.artifactReads[metricProvider(provider)+":"+MetricDatasetLabel(dataset)]++
+}
+
+// metricOpenRunSkipReasonVocabulary is the closed set of reasons one open run's
+// re-read by id failed and the run was skipped for the unit; an unknown reason
+// collapses to "other".
+var metricOpenRunSkipReasonVocabulary = map[string]struct{}{
+	"gone": {}, "unprocessable": {}, "conflict": {}, "client_error": {},
+	"invalid_payload": {}, "transient": {}, "jobs_not_found": {},
+}
+
+// MetricOpenRunSkipReasonLabel bounds the open-run skip reason label.
+func MetricOpenRunSkipReasonLabel(value string) string {
+	lowered := strings.ToLower(strings.TrimSpace(value))
+	if _, known := metricOpenRunSkipReasonVocabulary[lowered]; !known {
+		return "other"
+	}
+	return lowered
+}
+
+// RecordOpenRunSkipped counts ONE stored open run whose re-read by id failed
+// with a per-run error: the run is skipped for the unit and read again on a
+// later unit. The run id is in the WARN line, never a label.
+func (m *Metrics) RecordOpenRunSkipped(provider, dataset, reason string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.openRunSkipped[metricProvider(provider)+":"+MetricDatasetLabel(dataset)+
+		":"+MetricOpenRunSkipReasonLabel(reason)]++
+}
+
 // RecordNonReportMembersSkipped counts archive members that are not test
 // reports (CHAOS-13193), by bounded provider, dataset and extension class
 // ("json" or "other"). Observability only: it is not an incomplete cause.
@@ -586,7 +677,12 @@ func (m *Metrics) RecordNonReportMembersSkipped(provider, dataset, class string,
 // label.
 var metricSkippedArtifactCauseOverflowVocabulary = map[string]struct{}{
 	"artifact_oversized": {}, "artifact_unavailable": {}, "unreadable_archive": {},
-	"malformed": {}, "unreadable": {},
+	"artifact_expired": {},
+	"malformed":        {}, "unreadable": {}, "unsafe_doctype": {},
+	// CHAOS-14030: report members the archive parse skips at the ratio guard and the entry cap.
+	"compression_ratio": {}, "archive_entry_cap": {},
+	// CHAOS-13794: the markers of a run's report artifacts skipped whole.
+	"per_run_cap": {}, "aggregate_of_parts": {}, "aggregate_mismatch": {},
 }
 
 // MetricSkippedArtifactCauseOverflowLabel bounds the
@@ -630,15 +726,20 @@ func (m *Metrics) RecordSkippedArtifactCauseOverflow(provider, dataset, cause st
 // rather than opening the label.
 var metricCicdPartialSuccessReasonVocabulary = map[string]struct{}{
 	"artifact_oversized":   {},
+	"artifact_expired":     {},
 	"artifact_unavailable": {},
 	"unreadable_archive":   {},
 	// malformed/unreadable (CHAOS-4592): report-parse-time causes that now
 	// advance the watermark alongside the three whole-artifact causes above --
 	// see githubTestsWatermarkAdvancingPairs.
-	"malformed":   {},
-	"unreadable":  {},
-	"per_run_cap": {},
-	"mixed":       {},
+	"malformed":          {},
+	"unreadable":         {},
+	"unsafe_doctype":     {},
+	"compression_ratio":  {},
+	"archive_entry_cap":  {},
+	"per_run_cap":        {},
+	"aggregate_of_parts": {},
+	"mixed":              {},
 }
 
 // MetricCicdPartialSuccessReasonLabel bounds the RecordCicdPartialSuccess
@@ -725,6 +826,30 @@ func (m *Metrics) RecordDuplicateTestSuite(provider, dataset string, count int) 
 	m.duplicateTestSuite[metricProvider(provider)+":"+MetricDatasetLabel(dataset)] += uint64(count)
 }
 
+// RecordNonFiniteTestTime counts cicd/tests suite or case times (NaN, an infinity, or a value past float64 range) the
+// route stored as NULL instead of failing the unit (CHAOS-13888). Counted for GitHub (JUnit time) and GitLab (native
+// test_report). repo is deliberately NOT a label, like RecordDuplicateTestCase; the caller's log line names it.
+func (m *Metrics) RecordNonFiniteTestTime(provider, dataset string, count int) {
+	if m == nil || count <= 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nonFiniteTestTime[metricProvider(provider)+":"+MetricDatasetLabel(dataset)] += uint64(count)
+}
+
+// RecordNonFiniteReleaseRefConfidence counts deployments rows whose explicit release_ref_confidence was NaN, an infinity
+// or past float64 range; the route stores its unreadable-value rule instead of failing the unit (CHAOS-13897). repo is
+// deliberately NOT a label; the caller's log line names it.
+func (m *Metrics) RecordNonFiniteReleaseRefConfidence(provider, dataset string, count int) {
+	if m == nil || count <= 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nonFiniteReleaseRefConfidence[metricProvider(provider)+":"+MetricDatasetLabel(dataset)] += uint64(count)
+}
+
 // metricDuplicateNaturalKeyTableVocabulary is the closed set of cicd/tests
 // ClickHouse destinations a recordGitHubTestsKey rejection can name (CHAOS-4557).
 // Bounded because it becomes a Prometheus label; an unrecognized table
@@ -733,6 +858,7 @@ func (m *Metrics) RecordDuplicateTestSuite(provider, dataset string, count int) 
 var metricDuplicateNaturalKeyTableVocabulary = map[string]struct{}{
 	"ci_pipeline_runs": {}, "ci_job_runs": {}, "ci_acceptance_checks": {},
 	"test_suite_results": {}, "test_case_results": {}, "coverage_snapshots": {},
+	"testops_run_report_completeness": {},
 }
 
 // MetricDuplicateNaturalKeyTableLabel bounds a duplicate_natural_key
@@ -819,10 +945,11 @@ func (m *Metrics) RecordPreparedSnapshotDiscarded(provider, dataset, reason stri
 }
 
 // metricResumePhaseVocabulary is the closed set of paginated phases whose
-// resume cursor carries a positional index. An unknown phase collapses to
-// "other" so a route cannot open an unbounded label dimension (CHAOS-4177).
+// resume cursor can find its listing moved: github runs/artifacts, gitlab
+// pipelines/reports (CHAOS-14374). An unknown phase collapses to "other" so a
+// route cannot open an unbounded label dimension (CHAOS-4177).
 var metricResumePhaseVocabulary = map[string]struct{}{
-	"runs": {}, "artifacts": {},
+	"runs": {}, "artifacts": {}, "pipelines": {}, "reports": {},
 }
 
 // MetricResumePhaseLabel bounds the resume phase label.
@@ -971,13 +1098,38 @@ func (m *Metrics) RecordChunkContinuation(provider, dataset string) {
 	m.chunkContinuation[metricProvider(provider)+":"+MetricDatasetLabel(dataset)]++
 }
 
+// RecordRateLimitEpisodeRestart counts one rate-limit episode restarted because
+// the unit's chunk checkpoint moved since its last rate-limit deferral
+// (CHAOS-14252), by bounded provider and dataset.
+func (m *Metrics) RecordRateLimitEpisodeRestart(provider, dataset string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rateLimitEpisodeRestart[metricProvider(provider)+":"+MetricDatasetLabel(dataset)]++
+}
+
+// RecordGitLabTestsWindowStartFallback counts one GitLab tests/cicd walk whose
+// window start fell back to our clock because the project read carried no
+// usable Date header (CHAOS-14383), by bounded dataset.
+func (m *Metrics) RecordGitLabTestsWindowStartFallback(dataset string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gitlabTestsWindowStartFallback[metricProvider("gitlab")+":"+MetricDatasetLabel(dataset)]++
+}
+
 // metricUnitDeferralReasonVocabulary is the closed set of reasons a provider
-// unit attempt ended in an attempt-neutral deferral (a River snooze). The three
+// unit attempt ended in an attempt-neutral deferral (a River snooze). The five
 // producers are internal/jobs/providerunit/providerunit.go's chunk-continuation,
-// rate-limit and budget-contention branches. Anything else collapses to
-// "other" so a caller cannot open an unbounded label dimension (CHAOS-7434).
+// progress-refund, rate-limit, gateway-burst and budget-contention branches. Anything else
+// collapses to "other" so a caller cannot open an unbounded label dimension
+// (CHAOS-7434).
 var metricUnitDeferralReasonVocabulary = map[string]struct{}{
-	"budget_contention": {}, "rate_limited": {}, "chunk_continuation": {},
+	"budget_contention": {}, "rate_limited": {}, "chunk_continuation": {}, "progress_refund": {}, "gateway_burst": {},
 }
 
 // MetricUnitDeferralReasonLabel bounds the deferral reason label.
@@ -987,6 +1139,32 @@ func MetricUnitDeferralReasonLabel(value string) string {
 		return "other"
 	}
 	return lowered
+}
+
+var metricLookupUnavailableReasonVocabulary = map[string]struct{}{
+	"forbidden": {}, "bad_request": {}, "other_4xx": {},
+}
+
+// MetricLookupUnavailableReasonLabel bounds the reason label by allowlist.
+func MetricLookupUnavailableReasonLabel(value string) string {
+	lowered := strings.ToLower(strings.TrimSpace(value))
+	if _, known := metricLookupUnavailableReasonVocabulary[lowered]; !known {
+		return "other_4xx"
+	}
+	return lowered
+}
+
+// RecordLookupUnavailable counts one core lookup whose 4xx answer was served as
+// an empty source without being a documented absence: a permission 403
+// (forbidden), a 400 or 422 (bad_request), or another 4xx (other_4xx).
+func (m *Metrics) RecordLookupUnavailable(provider, dataset, reason string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lookupUnavailable[metricProvider(provider)+":"+MetricDatasetLabel(dataset)+
+		":"+MetricLookupUnavailableReasonLabel(reason)]++
 }
 
 // RecordUnitDeferred counts one provider-unit attempt that ended in an
@@ -1113,6 +1291,43 @@ func (m *Metrics) RecordTreeWalkNearCeiling(limit string) {
 	m.treeWalkNearCeiling[limit]++
 }
 
+// RecordCursorCutListDropped counts ONE chunk cursor emission that dropped a cut list to stay under the cursor byte budget
+// (CHAOS-14315), by the dropped list: "active" or "carried". The cut lists only dedup reads of a peeled range, so a drop
+// costs a repeated read, never a failed chunk.
+func (m *Metrics) RecordCursorCutListDropped(list string) {
+	if m == nil {
+		return
+	}
+	if list != "active" && list != "carried" {
+		list = "other"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cursorCutListDropped[list]++
+}
+
+// RecordReportRetractionLimited counts ONE run whose dropped reports' retraction rows did not all fit the run's batch
+// (CHAOS-14259, CHAOS-14555), by the fallback taken: "legacy_case_rows_skipped" writes the case rows without those at the pre-slot
+// keys (an old reader after a rollback still sees a stale pre-slot copy of a case); "suite_rows_only" writes the suite rows
+// without the case rows (an old reader after a rollback still sees the slot's stale cases); "one_row_per_slot" retires each
+// dropped report's slot with minimal rows in chunks of their own (an old reader after a rollback still counts the slot's other
+// stale suites and cases); "legacy_ids_capped" retires it with one minimal row listing the first suite's legacy ids only (the
+// new readers still count a pre-slot copy of its other suites). All retire the slots in the same walk. An unknown reason
+// collapses to "other".
+func (m *Metrics) RecordReportRetractionLimited(provider, reason string) {
+	if m == nil {
+		return
+	}
+	switch reason {
+	case "legacy_case_rows_skipped", "suite_rows_only", "one_row_per_slot", "legacy_ids_capped":
+	default:
+		reason = "other"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reportRetractionLimited[metricProvider(provider)+":"+reason]++
+}
+
 // RecordAllArtifactsUnreadable counts ONE provider unit that failed because
 // every cicd/tests artifact it observed was unreadable (CHAOS-4185). The
 // condition terminalizes on its first attempt (deterministicTerminalCategory
@@ -1136,6 +1351,9 @@ func (m *Metrics) RecordAllArtifactsUnreadable(provider, dataset string) {
 var metricSyncRunRollupBumpedOutcomeVocabulary = map[string]bool{
 	"success": true,
 	"failed":  true,
+	// A terminal unit write whose COMMIT only a read-back confirmed: the bump
+	// happened, its counts were not re-read (providersync).
+	"ambiguous_commit": true,
 }
 
 // metricSyncRunRollupBumpedPathVocabulary is the closed set of path labels:
@@ -1548,9 +1766,10 @@ func (m *Metrics) RecordTeamAttributionMembershipLayer(layer string) {
 // the repo having an ownership row that excludes the resolved team;
 // "ownership_unknown" is the repo having no ownership row at all (R74:
 // gate skipped, membership passes through, still counted so the pass-
-// through stays visible).
+// through stays visible); "ownership_gate_not_applied_issue" is an issue,
+// which has no repository field of its own: the gate is not applied.
 var metricTeamAttributionOwnershipCheckedVocabulary = map[string]struct{}{
-	"owned": {}, "repo_not_owned": {}, "ownership_unknown": {},
+	"owned": {}, "repo_not_owned": {}, "ownership_unknown": {}, "ownership_gate_not_applied_issue": {},
 }
 
 // MetricTeamAttributionOwnershipCheckedLabel bounds the ownership-checked
@@ -1765,6 +1984,13 @@ func (m *Metrics) WritePrometheus(writer io.Writer) error {
 	); err != nil {
 		return err
 	}
+	if err := writeProviderDatasetReasonCounter(
+		writer, "dev_health_provider_deep_stop_total",
+		"Deep listings (the late re-run relist of the runs or the reports) that stopped at their page budget, by bounded provider, dataset, and listing (CHAOS-14520).",
+		"listing", m.deepStop,
+	); err != nil {
+		return err
+	}
 	if err := writeProviderDatasetComponentCounter(
 		writer, "dev_health_provider_per_run_truncation_total",
 		"Workflow runs committed with only the first cap-worth of their items, by bounded provider, dataset, and component.",
@@ -1779,10 +2005,24 @@ func (m *Metrics) WritePrometheus(writer io.Writer) error {
 	); err != nil {
 		return err
 	}
+	if err := writeProviderDatasetCounter(
+		writer, "dev_health_provider_artifact_reads_total",
+		"Provider artifact read attempts, healthy or skipped, by bounded provider and dataset. The denominator of dev_health_provider_artifact_skipped_total; counts looks, not distinct artifacts (CHAOS-4240).",
+		m.artifactReads,
+	); err != nil {
+		return err
+	}
 	if err := writeProviderDatasetReasonCounter(
 		writer, "dev_health_provider_artifact_skipped_total",
-		"Provider artifacts skipped as unreadable while the rest of the inventory continued, by bounded provider, dataset, and reason.",
+		"Provider artifact skips while the rest of the inventory continued, by bounded provider, dataset, and reason. Counts skipped looks, not distinct artifacts; artifact_unavailable counts per failed look.",
 		"reason", m.artifactSkipped,
+	); err != nil {
+		return err
+	}
+	if err := writeProviderDatasetReasonCounter(
+		writer, "dev_health_provider_open_run_skipped_total",
+		"Stored open runs whose re-read by id failed with a per-run error and were skipped for the unit, by bounded provider, dataset, and reason.",
+		"reason", m.openRunSkipped,
 	); err != nil {
 		return err
 	}
@@ -1811,6 +2051,20 @@ func (m *Metrics) WritePrometheus(writer io.Writer) error {
 		writer, "dev_health_cicd_duplicate_test_suite_total",
 		"Sibling suite-object natural-key collisions disambiguated with an ordinal suffix instead of failing the unit, by bounded provider and dataset. Not labeled by repo -- see RecordDuplicateTestSuite's doc comment; find the repo in the structured log line the caller emits alongside this counter.",
 		m.duplicateTestSuite,
+	); err != nil {
+		return err
+	}
+	if err := writeProviderDatasetCounter(
+		writer, "dev_health_cicd_nonfinite_test_time_total",
+		"Suite or case times (NaN, infinity, or past float64 range) stored as NULL instead of failing the unit, by bounded provider and dataset. Not labeled by repo -- find the repo in the structured log line the caller emits alongside this counter.",
+		m.nonFiniteTestTime,
+	); err != nil {
+		return err
+	}
+	if err := writeProviderDatasetCounter(
+		writer, "dev_health_cicd_nonfinite_release_ref_confidence_total",
+		"Deployments release_ref_confidence values (NaN, infinity, or past float64 range) stored under the unreadable-value rule instead of failing the unit, by bounded provider and dataset. Not labeled by repo -- find the repo in the structured log line the caller emits alongside this counter.",
+		m.nonFiniteReleaseRefConfidence,
 	); err != nil {
 		return err
 	}
@@ -1870,6 +2124,27 @@ func (m *Metrics) WritePrometheus(writer io.Writer) error {
 	); err != nil {
 		return err
 	}
+	if err := writeProviderDatasetCounter(
+		writer, "dev_health_provider_rate_limit_episode_restart_total",
+		"Rate-limit deferral episodes restarted because the unit's chunk checkpoint moved since its last rate-limit deferral, by bounded provider and dataset (CHAOS-14252).",
+		m.rateLimitEpisodeRestart,
+	); err != nil {
+		return err
+	}
+	if err := writeProviderDatasetCounter(
+		writer, "dev_health_provider_gitlab_tests_window_start_fallback_total",
+		"GitLab tests/cicd walks whose window start used our clock because the project read had no usable Date header, by bounded provider and dataset (CHAOS-14415).",
+		m.gitlabTestsWindowStartFallback,
+	); err != nil {
+		return err
+	}
+	if err := writeProviderDatasetReasonCounter(
+		writer, "dev_health_provider_lookup_unavailable_total",
+		"Core lookups whose 4xx answer was served as an empty source without being a documented absence, by bounded provider, dataset, and reason (CHAOS-14552).",
+		"reason", m.lookupUnavailable,
+	); err != nil {
+		return err
+	}
 	if err := writeProviderDatasetReasonCounter(
 		writer, "dev_health_provider_unit_deferred_total",
 		"Provider-unit attempts that ended in an attempt-neutral deferral (River snooze), by bounded provider, dataset, and reason (CHAOS-7434).",
@@ -1888,6 +2163,20 @@ func (m *Metrics) WritePrometheus(writer io.Writer) error {
 		writer, "dev_health_github_tree_walk_near_ceiling_total",
 		"GitHub tree walks that passed half of a ceiling, by the ceiling (CHAOS-8829).",
 		"limit", m.treeWalkNearCeiling,
+	); err != nil {
+		return err
+	}
+	if err := writeLabeledCounter(
+		writer, "dev_health_github_tests_cursor_cut_list_dropped_total",
+		"Chunk cursor emissions that dropped a cut list to fit the cursor byte budget, by the dropped list (CHAOS-14315).",
+		"list", m.cursorCutListDropped,
+	); err != nil {
+		return err
+	}
+	if err := writeProviderLabeledCounter(
+		writer, "dev_health_provider_report_retraction_limited_total",
+		"Runs whose dropped reports' retraction rows did not all fit the run's batch, by bounded provider and fallback: legacy case rows skipped, suite rows only, minimal rows per slot, or legacy ids capped (CHAOS-14259, CHAOS-14555).",
+		"reason", m.reportRetractionLimited,
 	); err != nil {
 		return err
 	}

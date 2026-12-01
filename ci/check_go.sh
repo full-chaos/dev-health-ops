@@ -156,7 +156,7 @@ INTEGRATION_CONTAINER_HARNESS="${ROOT}/internal/testsupport/containers/harness.g
 # able to change which suite a verb runs.
 # CHAOS-11745: GO_TEST_LEG_JSON_DIR and DEV_HEALTH_GO_FRESH_SECURITY belong to the leg: a test that starts check_go.sh as a child
 # must not empty the leg's -json file (its receipt reads it) or run in the leg's merge_group mode.
-GO_ENV_OFF=(env -u GO_PROVIDER_ROUTES -u DEV_HEALTH_ENV -u GOFLAGS -u GOEXPERIMENT -u CHECK_GO_FRESH -u GO_TEST_LEG_JSON_DIR -u DEV_HEALTH_GO_FRESH_SECURITY)
+GO_ENV_OFF=(env -u GO_PROVIDER_ROUTES -u DEV_HEALTH_ENV -u GOFLAGS -u GOEXPERIMENT -u CHECK_GO_FRESH -u GO_TEST_LEG_JSON_DIR -u GO_TEST_COVER_DIR -u DEV_HEALTH_GO_FRESH_SECURITY)
 
 # INTEGRATION_TEST_ENV (CHAOS-6634): environment for the MULTI-PACKAGE
 # `go test -tags=integration pkgA pkgB ...` invocations below (integration and
@@ -184,53 +184,237 @@ fi
 # starts, with the reaper on or off. After the call (pass, fail, INT, TERM) the
 # containers of that session are removed by id (ci/reap-testcontainers-session.sh:
 # label filter only, never a prune). A caller-set TESTCONTAINERS_SESSION_ID wins.
-# The go test runs in its own session (setsid), so its pid is its process-group id and the trap
-# stops the whole group (TERM, then KILL after 10 s) before the reap, but only when the pgid is that pid and not
-# this shell's own group; otherwise it stops the recorded pid only. A SIGKILL of this script skips the trap; the
-# reaper (when on) or a host sweep by session id covers that case.
+# The go test runs in its own session (setsid -w: under monitor mode setsid forks, and -w keeps the wait on the go test), so its
+# pid is its session and process-group id and the trap stops the whole group (TERM, the reap, then KILL after 5 s if the go test is still there)
+# but only when the session id is that pid and the pgid is not this shell's own group; otherwise it stops the recorded pid only
+# (TERM, the reap, KILL of that pid after 5 s). pgrep that is missing or fails counts as "members remain". A SIGKILL of
+# this script skips the trap; the reaper (when on) or a host sweep by session id covers that case.
 TC_TRAP_PID="" TC_TRAP_SID="" TC_TRAP_PGID=""
 tc_trap() {
-  local i
-  # A TERM before the setup loop recorded the group: resolve it now (the same private-group guard applies below).
+  local i pg_rc=0 sid_of="" killer=""
+  # A TERM before the setup loop recorded the group: resolve it now (the same private-session guard applies below).
   if [ -z "${TC_TRAP_PGID}" ]; then
-    TC_TRAP_PGID="$(ps -o pgid= -p "${TC_TRAP_PID}" 2>/dev/null | tr -d ' ' || true)"
+    sid_of="$(ps -o sid= -p "${TC_TRAP_PID}" 2>/dev/null | tr -d ' ' || true)"
+    if [ -n "${sid_of}" ] && [ "${sid_of}" = "${TC_TRAP_PID}" ]; then TC_TRAP_PGID="${sid_of}"; fi
   fi
   # Group kill only for a private group: pgid == the recorded go test pid and != this shell's own group.
   if [ -n "${TC_TRAP_PGID}" ] && [ "${TC_TRAP_PGID}" = "${TC_TRAP_PID}" ] \
-    && [ "${TC_TRAP_PGID}" != "$(ps -o pgid= -p "$$" | tr -d ' ')" ]; then
+    && [ "${TC_TRAP_PGID}" != "$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ' || true)" ]; then
     kill -TERM -- "-${TC_TRAP_PGID}" 2>/dev/null || true
-    for i in $(seq 1 100); do
-      pgrep -g "${TC_TRAP_PGID}" >/dev/null 2>&1 || break
+    bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
+    ( sleep 5; kill -KILL -- "-${TC_TRAP_PGID}" ) >/dev/null 2>&1 &
+    killer=$!
+    wait "${TC_TRAP_PID}" 2>/dev/null || true
+    kill "${killer}" 2>/dev/null || true
+    for i in $(seq 1 30); do
+      pg_rc=0
+      pgrep -g "${TC_TRAP_PGID}" >/dev/null 2>&1 || pg_rc=$?
+      [ "${pg_rc}" -ne 1 ] || break
       sleep 0.1
     done
-    if pgrep -g "${TC_TRAP_PGID}" >/dev/null 2>&1; then
+    if [ "${pg_rc}" -ne 1 ]; then
       kill -KILL -- "-${TC_TRAP_PGID}" 2>/dev/null || true
+      bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
     fi
   else
     echo "check_go.sh: no private process group for the go test; stopping pid ${TC_TRAP_PID} only" >&2
     kill -TERM "${TC_TRAP_PID}" 2>/dev/null || true
+    bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
+    ( sleep 5; kill -KILL "${TC_TRAP_PID}" ) >/dev/null 2>&1 &
+    killer=$!
+    wait "${TC_TRAP_PID}" 2>/dev/null || true
+    kill "${killer}" 2>/dev/null || true
   fi
-  wait "${TC_TRAP_PID}" 2>/dev/null || true
-  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${TC_TRAP_SID}" || true
   exit 143
 }
 
+# INTEGRATION_LEG_JQ renders the go test -json stream of one integration go test call as the plain package-list log:
+# a package that passes or skips prints only its last line (the `ok <pkg> <N>s` / `? <pkg>` summary, the bytes plain go test
+# prints), a failed package prints all its output (the -v form: more lines than plain go test, never fewer), build output
+# and a line that is not a JSON event print at once, and every package still open at the end of the stream (a hang, a
+# kill) prints all it has. Output is kept per package until that package ends, as plain go test does.
+# shellcheck disable=SC2016
+INTEGRATION_LEG_JQ='
+foreach ((inputs | ((fromjson? | select(type == "object" and ((.Action | type) == "string"))) // {Action: "raw", Output: (. + "\n")})), null) as $e (
+  {bufs: {}, out: ""};
+    if $e == null then
+      {bufs: {}, out: ([.bufs[][]] | join(""))}
+    elif $e.Action == "raw" or $e.Action == "build-output" then
+      .out = (($e.Output // "") | tostring)
+    elif $e.Action == "output" then
+      .bufs[(($e.Package // "") | tostring)] += [(($e.Output // "") | tostring)]
+      | .out = ""
+    elif ($e.Action | IN("pass", "fail", "skip")) and (($e.Test // "") == "") then
+      (($e.Package // "") | tostring) as $p
+      | ((.bufs[$p] // []) | join("")) as $all
+      | .out = (if $e.Action == "fail" then $all
+                else ($all | rtrimstr("\n") | split("\n") | last // "" | if . == "" then "" else . + "\n" end) end)
+      | .bufs |= del(.[$p])
+    else
+      .out = ""
+    end;
+    .out)'
+
+# integration_leg_json_file: when GO_INTEGRATION_LEG_JSON_DIR is set (the packages shards in CI only; a name of its own, so a
+# test leg's GO_TEST_LEG_JSON_DIR never reaches a stand-in shard run of the cigates), INTEGRATION_LEG_JSON is the file the
+# next integration go test call writes its -json events to, emptied first: <dir>/integration-packages-g<N>.json, N counting
+# the calls of this script. Empty when the variable is unset (a local run): the call runs plain go test, as before.
+INTEGRATION_LEG_SEQ=0 INTEGRATION_LEG_JSON=""
+integration_leg_json_file() {
+  local dir="${GO_INTEGRATION_LEG_JSON_DIR:-}"
+  INTEGRATION_LEG_JSON=""
+  [ -n "${dir}" ] || return 0
+  INTEGRATION_LEG_SEQ=$((INTEGRATION_LEG_SEQ + 1))
+  mkdir -p -- "${dir}" && : >"${dir}/integration-packages-g${INTEGRATION_LEG_SEQ}.json" || return 1
+  INTEGRATION_LEG_JSON="${dir}/integration-packages-g${INTEGRATION_LEG_SEQ}.json"
+}
+
 run_integration_go_test() {
-  local module_dir="$1" sid pid rc=0 i own_pgid tmo
-  local -a private_group=()
+  local module_dir="$1" sid pid rc=0 i own_pgid tmo json="" render_pid="" render_rc=0 render_wait render_tick arg skip_next=0 want_pkgs=0 got_pkgs
+  local fifo="" done_flag="" read_pid="" read_rc=0 jq_rc=0 p
+  local -a private_group=() json_args=()
   shift
   tmo="$(job_go_test_timeout 32)" || return 2
   sid="${TESTCONTAINERS_SESSION_ID:-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}"
   [[ "${sid}" =~ ^[A-Za-z0-9._-]{8,64}$ ]] \
     || die "TESTCONTAINERS_SESSION_ID must match ^[A-Za-z0-9._-]{8,64}\$"
   if command -v setsid >/dev/null 2>&1; then
-    private_group=(setsid)
+    private_group=(setsid -w)
+  fi
+  # With a json file, go test writes -json to that file (never a pipe: a child that keeps stdout open cannot stall a
+  # reader, the CHAOS-11794 class) and a renderer (a read loop of the file until go test exits, through
+  # INTEGRATION_LEG_JQ) prints the plain log on stdout. The status stays go test's own (wait below); a broken renderer
+  # only warns and prints the raw file. The workflow reduces the file to package/test/action/elapsed; the raw events never leave the runner.
+  integration_leg_json_file || die "run_integration_go_test: cannot create the go test -json file under GO_INTEGRATION_LEG_JSON_DIR"
+  json="${INTEGRATION_LEG_JSON}"
+  if [ -n "${json}" ]; then
+    command -v jq >/dev/null 2>&1 || die "run_integration_go_test: GO_INTEGRATION_LEG_JSON_DIR needs jq to render go test -json"
+    json_args=(-json)
+    # The fifo exists before go test starts, so a failure here stops the call with no go test left running.
+    fifo="${json%.json}.fifo"
+    done_flag="${json%.json}.done"
+    rm -f -- "${fifo}" "${done_flag}"
+    [ ! -e "${done_flag}" ] || die "run_integration_go_test: cannot clear the renderer end flag ${done_flag}"
+    if ! mkfifo -- "${fifo}"; then
+      die "run_integration_go_test: cannot make the renderer fifo ${fifo}"
+    fi
   fi
   (
     cd "${ROOT}/${module_dir}"
+    unset GO_INTEGRATION_LEG_JSON_DIR
+    if [ -n "${json}" ]; then exec >>"${json}"; fi
     exec ${private_group[@]+"${private_group[@]}"} "${GO_ENV_OFF[@]}" GOWORK=off TESTCONTAINERS_SESSION_ID="${sid}" ${INTEGRATION_TEST_ENV[@]+"${INTEGRATION_TEST_ENV[@]}"} \
-      go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" "$@"
+      go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" ${json_args[@]+"${json_args[@]}"} "$@"
   ) &
+  pid=$!
+  # The renderer is two background processes joined by a fifo, so each pid is known ($!) and can be stopped by that pid.
+  # The reader is a loop of this script, not tail -f --pid: uutils tail (the ubuntu-26.04 coreutils) ends on a dead pid
+  # with no last read, so the lines go test wrote just before it exited were lost. Each cat continues at the offset of
+  # fd 3. The end flag (written after go test is reaped) or this shell's own end, seen BEFORE a cat starts, makes that
+  # cat the last one: it reads to the true end of the file.
+  if [ -n "${json}" ]; then
+    jq -nR --unbuffered -rj "${INTEGRATION_LEG_JQ}" <"${fifo}" &
+    render_pid=$!
+    (
+      exec 3<"${json}"
+      while :; do
+        last=0
+        if [ -e "${done_flag}" ] || ! kill -0 "$$" 2>/dev/null; then last=1; fi
+        cat <&3 || exit 2
+        [ "${last}" -eq 0 ] || exit 0
+        sleep 0.2
+      done
+    ) >"${fifo}" &
+    read_pid=$!
+  fi
+  TC_TRAP_PID="${pid}"
+  TC_TRAP_SID="${sid}"
+  TC_TRAP_PGID=""
+  trap tc_trap INT TERM
+  if [ "${#private_group[@]}" -gt 0 ]; then
+    own_pgid="$(ps -o pgid= -p "$" 2>/dev/null | tr -d ' ' || true)"
+    for i in $(seq 1 50); do
+      kill -0 "${pid}" 2>/dev/null || { TC_TRAP_PGID=""; break; }
+      TC_TRAP_PGID="$(ps -o sid= -p "${pid}" 2>/dev/null | tr -d ' ' || true)"
+      [ "${TC_TRAP_PGID}" = "${pid}" ] && [ "${TC_TRAP_PGID}" != "${own_pgid}" ] && break
+      TC_TRAP_PGID=""
+      sleep 0.1
+    done
+  fi
+  wait "${pid}" || rc=$?
+  trap - INT TERM
+  if [ -n "${render_pid}" ]; then
+    : >"${done_flag}" || echo "run_integration_go_test: cannot write the renderer end flag ${done_flag}; the bound below stops the renderer" >&2
+    # The reader ends within 0.2 s of the flag; jq then ends at the end of the file. Bounded all the same: past the
+    # bound the call goes on without the rest of the rendered log (the -json file is complete: go test has exited).
+    render_wait="${DEV_HEALTH_GO_RENDER_WAIT_SECS:-120}"
+    case "${render_wait}" in ""|*[!0-9]*) render_wait=120 ;; esac
+    render_wait=$((10#${render_wait}))
+    for ((render_tick = 0; render_tick < render_wait * 5; render_tick++)); do
+      kill -0 "${render_pid}" 2>/dev/null || kill -0 "${read_pid}" 2>/dev/null || break
+      sleep 0.2
+    done
+    if kill -0 "${render_pid}" 2>/dev/null || kill -0 "${read_pid}" 2>/dev/null; then
+      # Past the bound: stop the renderer's own two pids (TERM, KILL after 5 s), reap them, then print the raw events, so no
+      # renderer outlives this call or writes into the next call's log.
+      echo "run_integration_go_test: the go test -json renderer still runs ${render_wait}s after go test ended; stopping it (pids ${read_pid} ${render_pid}); the raw events follow in the log, the status stays go test's" >&2
+      kill -TERM "${read_pid}" "${render_pid}" 2>/dev/null || true
+      for ((render_tick = 0; render_tick < 25; render_tick++)); do
+        kill -0 "${render_pid}" 2>/dev/null || kill -0 "${read_pid}" 2>/dev/null || break
+        sleep 0.2
+      done
+      for p in "${read_pid}" "${render_pid}"; do
+        if kill -0 "${p}" 2>/dev/null; then kill -KILL "${p}" 2>/dev/null || true; fi
+      done
+      wait "${read_pid}" 2>/dev/null || true
+      wait "${render_pid}" 2>/dev/null || true
+      cat -- "${json}" || true
+    else
+      wait "${read_pid}" || read_rc=$?
+      wait "${render_pid}" || jq_rc=$?
+      render_rc=$((jq_rc != 0 ? jq_rc : read_rc))
+      if [ "${render_rc}" -ne 0 ]; then
+        echo "run_integration_go_test: the go test -json renderer failed (rc ${render_rc}); the raw events follow in the log, the status stays go test's" >&2
+        cat -- "${json}" || true
+      fi
+    fi
+    rm -f -- "${fifo}" "${done_flag}"
+    # End signal: the packages with a final pass/fail/skip event in the file against the packages of the call. A call that
+    # go test passed with fewer final results than packages is a truncated stream: it fails (70), never a green partial.
+    for arg in "$@"; do
+      if [ "${skip_next}" -eq 1 ]; then skip_next=0; continue; fi
+      case "${arg}" in -run) skip_next=1 ;; -*) ;; *) want_pkgs=$((want_pkgs + 1)) ;; esac
+    done
+    got_pkgs="$(jq -R -r 'fromjson? | select(type == "object" and ((.Action | type) == "string") and (.Action | IN("pass", "fail", "skip")) and ((.Test // "") == "")) | (.Package // "")' "${json}" | LC_ALL=C sort -u | grep -c . || true)"
+    echo "run_integration_go_test: ${got_pkgs} of ${want_pkgs} package(s) have a final result in the go test -json file" >&2
+    if [ "${got_pkgs}" -lt "${want_pkgs}" ] && [ "${rc}" -eq 0 ]; then
+      echo "run_integration_go_test: go test passed but its -json stream ends before every package's result (truncated); the call fails" >&2
+      rc=70
+    fi
+  fi
+  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" || rc=$?
+  return "${rc}"
+}
+
+# tc_session_id (CHAOS-11460): the testcontainers session id of one call (a caller-set TESTCONTAINERS_SESSION_ID wins).
+tc_session_id() {
+  local sid="${TESTCONTAINERS_SESSION_ID:-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}"
+  [[ "${sid}" =~ ^[A-Za-z0-9._-]{8,64}$ ]] \
+    || die "TESTCONTAINERS_SESSION_ID must match ^[A-Za-z0-9._-]{8,64}\$"
+  printf '%s\n' "${sid}"
+}
+
+# run_tc_session CMD... (CHAOS-11460): the same session id, private group, trap and reap-by-id as run_integration_go_test, for the
+# single-package `go test -tags=integration` calls that keep their own output handling. It adds NO INTEGRATION_TEST_ENV: the Ryuk
+# setting of each caller stays as it was. CMD's status is the status of the call (a failed reap fails a passing call).
+run_tc_session() {
+  local sid pid rc=0 i own_pgid reap_rc
+  local -a private_group=()
+  sid="$(tc_session_id)" || return 2
+  if command -v setsid >/dev/null 2>&1; then
+    private_group=(setsid)
+  fi
+  TESTCONTAINERS_SESSION_ID="${sid}" ${private_group[@]+"${private_group[@]}"} "$@" &
   pid=$!
   TC_TRAP_PID="${pid}"
   TC_TRAP_SID="${sid}"
@@ -248,7 +432,9 @@ run_integration_go_test() {
   fi
   wait "${pid}" || rc=$?
   trap - INT TERM
-  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" || rc=$?
+  reap_rc=0
+  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" >&2 || reap_rc=$?
+  [ "${rc}" -ne 0 ] || rc="${reap_rc}"
   return "${rc}"
 }
 
@@ -260,6 +446,33 @@ run_integration_go_test() {
 # then KILL after 10 s. Leftover group members are reaped after go test exits. ps prints pid, pgid, ppid, etimes and
 # args only, never env. DEV_HEALTH_GO_STEP_BOUND_SECS overrides the bound for tests.
 PROVIDERSYNC_STEP_BOUND_SECS=1380
+
+# run_shard_json NAME CMD...  (CHAOS-13766): CMD is the one go test call of a daily, workerservice, queryapiserver or remaining
+# integration shard. With GO_INTEGRATION_LEG_JSON_DIR set (CI) it runs CMD with -json after the `test` word, keeps the events in
+# ${GO_INTEGRATION_LEG_JSON_DIR}/NAME.json and prints the plain log from them (a line that is not a JSON event is printed raw); the
+# raw events (they carry test output) stay on the runner and the workflow converts them to a JUnit part. pipefail keeps go test's
+# exit code. Unset (a local run): CMD as it is.
+run_shard_json() {
+  local name="$1" dir="${GO_INTEGRATION_LEG_JSON_DIR:-}" i
+  shift
+  if [ -z "${dir}" ]; then
+    "$@"
+    return
+  fi
+  command -v jq >/dev/null 2>&1 || die "run_shard_json: GO_INTEGRATION_LEG_JSON_DIR needs jq to render go test -json"
+  if ! { mkdir -p -- "${dir}" && : >"${dir}/${name}.json"; }; then die "run_shard_json: cannot create ${dir}/${name}.json"; fi
+  local -a cmd=("$@")
+  for ((i = 0; i < ${#cmd[@]}; i++)); do
+    if [ "${cmd[i]}" = test ]; then cmd=("${cmd[@]:0:i+1}" -json "${cmd[@]:i+1}"); break; fi
+  done
+  (
+    set -o pipefail
+    "${cmd[@]}" \
+      | tee "${dir}/${name}.json" \
+      | jq -R -rj '. as $l | (try fromjson catch null) as $e | if ($e | type) == "object" then (if $e.Action == "output" then $e.Output else empty end) else $l + "\n" end'
+  )
+}
+
 
 group_ps_table() {
   ps -eo pid,pgid,ppid,etimes,args 2>/dev/null | awk -v g="$1" 'NR == 1 || $2 == g' | cut -c1-300
@@ -288,7 +501,7 @@ providersync_bound_watchdog() {
 run_providersync_bounded() {
   local test_regex="$1" json_file="$2"
   local bound="${DEV_HEALTH_GO_STEP_BOUND_SECS:-${PROVIDERSYNC_STEP_BOUND_SECS}}"
-  local pid pgid own_pgid i rc=0 wd marker pidfile tmo remaining
+  local pid pgid own_pgid i rc=0 wd marker pidfile tmo remaining sid reap_rc
   case "${bound}" in ''|*[!0-9]*) die "DEV_HEALTH_GO_STEP_BOUND_SECS must be a whole number of seconds" ;; esac
   if ! command -v setsid >/dev/null 2>&1; then
     echo "check_go.sh: the bounded providersync step needs setsid (util-linux) on PATH; it is missing, so the step does not start. Install a setsid on PATH (Linux: util-linux) or run this shard on Linux." >&2
@@ -297,6 +510,7 @@ run_providersync_bounded() {
   tmo="$(job_go_test_timeout 22)" || return 2
   remaining="$(job_budget_remaining)" || return 2
   if [ "${remaining}" != none ] && [ "${remaining}" -lt "${bound}" ]; then bound="${remaining}"; fi
+  sid="$(tc_session_id)" || return 2
   marker="$(mktemp)"
   pidfile="$(mktemp)"
   (
@@ -304,7 +518,7 @@ run_providersync_bounded() {
     # shellcheck disable=SC2016
     exec setsid bash -c 'echo $$ >"$3"; set -o pipefail; out=$1; filter=$2; shift 3; "$@" | tee "${out}" | jq --unbuffered -rj "${filter}"' _ \
       "${json_file}" 'select(.Action == "output") | .Output' "${pidfile}" \
-      "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -json -run "${test_regex}" ./internal/providersync
+      "${GO_ENV_OFF[@]}" GOWORK=off TESTCONTAINERS_SESSION_ID="${sid}" go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -json -run "${test_regex}" ./internal/providersync
   ) &
   pid=$!
   own_pgid="$(ps -o pgid= -p "$$" | tr -d ' ')"
@@ -320,12 +534,16 @@ run_providersync_bounded() {
       kill -KILL "${pid}" 2>/dev/null || true
       wait "${pid}" 2>/dev/null || true
       rm -f "${marker}" "${pidfile}"
+      bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" || true
       return 2
       ;;
   esac
   providersync_bound_watchdog "${pid}" "${pgid}" "${bound}" "${marker}" &
   wd=$!
+  TC_TRAP_PID="${pid}" TC_TRAP_SID="${sid}" TC_TRAP_PGID="${pgid}"
+  trap tc_trap INT TERM
   wait "${pid}" || rc=$?
+  trap - INT TERM
   wait "${wd}" 2>/dev/null || true
   if pgrep -g "${pgid}" >/dev/null 2>&1; then
     echo "check_go.sh: processes left in the go test process group ${pgid}; stopping them" >&2
@@ -339,13 +557,16 @@ run_providersync_bounded() {
   fi
   [ ! -s "${marker}" ] || rc=124
   rm -f "${marker}" "${pidfile}"
+  reap_rc=0
+  bash "${SCRIPT_DIR}/reap-testcontainers-session.sh" "${sid}" || reap_rc=$?
+  [ "${rc}" -ne 0 ] || rc="${reap_rc}"
   return "${rc}"
 }
 
 usage() {
   # Backticks in the literal help text document commands; they are not substitutions.
   # shellcheck disable=SC2016
-  printf '%s\n' 'Usage: ci/check_go.sh [auth [STAGE]|fmt|vet|test|race|venue-oracles [SHARD COUNT]|venue-oracle-skips JSON_LOG LEDGER NAME...|venue-oracle-plan COUNT|ci-leg LEG [SHARD COUNT]|ci-leg-warm test|race SHARD COUNT|test-shard-plan SHARD COUNT|test-shard-split-list SHARD COUNT|race-shard-plan SHARD COUNT|race-excluded-shard-plan SHARD COUNT|race-excluded-receipts JSON...|test-shard-wall-guard SHARD COUNT WALL LOGFILE|test-shard-unweighted-guard SHARD COUNT LOGFILE|security-fresh-receipt RAN JSON...|security-fresh-split PKG...|build|contract|ratchets|race-weights-rows|multi-replica-workers|job-timeout MINUTES|job-start|census-ops|integration-vet|integration-coverage|race-excluded-ran|integration-shard-plan|integration-prepull|integration-shard|integration|fast|ci|all]
+  printf '%s\n' 'Usage: ci/check_go.sh [auth [STAGE]|fmt|vet|test|race|venue-oracles [SHARD COUNT]|venue-oracle-skips JSON_LOG LEDGER NAME...|venue-oracle-plan COUNT|ci-leg LEG [SHARD COUNT]|ci-leg-warm all build|race|test-shard-plan SHARD COUNT|test-shard-split-list SHARD COUNT|race-shard-plan SHARD COUNT|race-excluded-shard-plan SHARD COUNT|race-excluded-receipts JSON...|test-shard-wall-guard SHARD COUNT WALL LOGFILE|test-shard-unweighted-guard SHARD COUNT LOGFILE|security-fresh-receipt RAN JSON...|security-fresh-split PKG...|build|contract|ratchets|race-weights-rows|multi-replica-workers|job-timeout MINUTES|job-start|census-ops|integration-vet|integration-coverage|race-excluded-ran|integration-shard-plan|integration-prepull|integration-shard|integration|fast|ci|all]
 
   auth   (CHAOS-4887) The Auth Control Plane gates over the auth packages ALONE: gofmt, vet, test,
          -race, the production-middleware stack test (G-69, must log its marker), one fuzz run per
@@ -421,10 +642,11 @@ usage() {
          slices, ci/go_race_weights.d). The
          legs run exactly the steps of `ci` (pinned by a tooling test); each
          stage prints UTC start/done stamps.
-  ci-leg-warm test|race SHARD COUNT
-         Compile the packages of that leg slice with the leg own flags and
-         run no test (go test -run ^$), to fill the leg Go build cache on a
-         main push whose test and race legs the merge queue already ran.
+  ci-leg-warm all build|race
+         Compile every package of every leg of the family with the flags of
+         the legs (race: -race, over the race shard plans) and run no test
+         code (go test -exec true; build also runs the two vet passes of
+         the static leg), to fill the go-quality Go cache family on a push to main.
   test-shard-plan SHARD COUNT
          Print the packages (module, import path, weights key) of the SHARD-th of
          COUNT weight-balanced slices of the unit tests (ci/go_test_weights.tsv,
@@ -596,6 +818,13 @@ case "${CHECK_GO_FRESH:-}" in
   *) die "CHECK_GO_FRESH must be 1 or unset, got '${CHECK_GO_FRESH}'" ;;
 esac
 
+# CHAOS-13838: the test and race legs' go test calls (go_test_leg, go_test_json_run_t, the providersync race slice) run with this
+# one GOFLAGS value, set after the GO_ENV_OFF scrub. Their test binaries inherit it, so a test that runs go itself (packages.Load,
+# go list/build/vet) uses the -trimpath key the go-quality-cache warm job filled; without it each such test rebuilt its whole
+# dependency set in every leg. No other go call gets it.
+LEG_TEST_GOFLAGS=-trimpath
+if [ "${CHECK_GO_FRESH:-}" = 1 ]; then LEG_TEST_GOFLAGS="-count=1 -trimpath"; fi
+
 cleanup_go_build_output() {
   if [ -z "${DEV_HEALTH_GO_BUILD_OUTPUT}" ]; then
     return 0
@@ -711,7 +940,7 @@ check_vet() {
 check_authhistory_vet() {
   local file pkgs=()
   while IFS= read -r -d '' file; do
-    head -n 20 "${ROOT}/${file}" | grep -Eq '^//go:build .*authhistory' || continue
+    grep -Eq '^//go:build .*authhistory' <<<"$(head -n 20 "${ROOT}/${file}")" || continue
     pkgs+=("./$(dirname "${file}")")
   done < <(git -C "${ROOT}" ls-files --cached --others --exclude-standard -z -- '*.go')
   [ "${#pkgs[@]}" -gt 0 ] || die "authhistory vet: no file carries the authhistory build tag"
@@ -795,6 +1024,18 @@ leg_json_file() {
   printf '%s\n' "${dir}/$1-$2-of-$3.json"
 }
 
+# go_test_cover_args ARG...: CHAOS-13767: the -coverprofile flag of one go test call of a non-race test leg, or nothing. The workflow sets
+# GO_TEST_COVER_DIR on main pushes of the test legs only; each call writes its own file (the split parts run in parallel), which the
+# go-quality-coverage job merges. Unset dir, or a -race call: no flag (the call is as before). Never fails the call.
+go_test_cover_args() {
+  local a f
+  [ -n "${GO_TEST_COVER_DIR:-}" ] || return 0
+  for a in "$@"; do [ "${a}" != -race ] || return 0; done
+  mkdir -p -- "${GO_TEST_COVER_DIR}" 2>/dev/null || return 0
+  f="$(mktemp "${GO_TEST_COVER_DIR}/cover-XXXXXX.out" 2>/dev/null)" || return 0
+  printf -- '-coverprofile=%s\n' "${f}"
+}
+
 # go_test_leg LOG LEGJSON ARG...: `go test -json ARG...` of one stage of a test or race leg (run it from the module directory).
 # The plain log, on stdout and in LOG, is every Output field of the event stream verbatim, whole lines per package (GO_TEST_LEG_JQ; the -v form: more
 # lines than plain go test, never fewer). A line that is not a JSON event passes through raw. The raw stream is kept in a stage
@@ -831,12 +1072,13 @@ foreach ((inputs | ((fromjson? | select(type == "object" and ((.Action | type) =
     .out)'
 go_test_leg() {
   local log="$1" legjson="$2" rc raw problem=0
-  local -a ps fb
+  local -a ps fb cov
   shift 2
+  mapfile -t cov < <(go_test_cover_args "$@")
   command -v jq >/dev/null 2>&1 || die "the test and race legs need jq to read go test -json"
   raw="$(mktemp "${TMPDIR:-/tmp}/dev-health-leg-raw.XXXXXX")" || die "go_test_leg: no temp file for the raw go test -json stream"
   set +e
-  "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath ${MERGE_GROUP_FRESH:+-count=1} -json "$@" 2>&1 \
+  "${GO_ENV_OFF[@]}" GOFLAGS="${LEG_TEST_GOFLAGS}" GOWORK=off go test -mod=readonly -trimpath ${MERGE_GROUP_FRESH:+-count=1} ${cov[@]+"${cov[@]}"} -json "$@" 2>&1 \
     | tee "${raw}" \
     | { jq -nR --unbuffered -rj "${GO_TEST_LEG_JQ}"; jqrc=$?; [ "${jqrc}" -eq 0 ] || cat >/dev/null; exit "${jqrc}"; } \
     | tee -a "${log}"
@@ -910,8 +1152,10 @@ go_test_json_run() {
 go_test_json_run_t() {
   local timeout="$1" json="$2" log="$3"
   shift 3
+  local -a cov
+  mapfile -t cov < <(go_test_cover_args "$@")
   command -v jq >/dev/null 2>&1 || die "the race-excluded receipts need jq to read go test -json events"
-  "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -json -count=1 -timeout "${timeout}" "$@" \
+  "${GO_ENV_OFF[@]}" GOFLAGS="${LEG_TEST_GOFLAGS}" GOWORK=off go test -mod=readonly -trimpath -json -count=1 -timeout "${timeout}" ${cov[@]+"${cov[@]}"} "$@" \
     | tee -a "${json}" \
     | jq -nR --unbuffered -rj "${GO_TEST_LEG_JQ}" \
     | tee -a "${log}"
@@ -1054,7 +1298,7 @@ check_test() {
         go_test_json_run "${json}" /dev/null ${rest_rows}
       fi
     ) || { rm -f -- "${json}"; return 1; }
-    if printf '%s\n' "${all}" | grep -qx -- "${SERIAL_HEAVY_TEST_PACKAGE}"; then
+    if grep -qx -- "${SERIAL_HEAVY_TEST_PACKAGE}" <<<"${all}"; then
       ran_heavy=1
       printf 'go test (alone): %s\n' "${SERIAL_HEAVY_TEST_PACKAGE}"
       (
@@ -1081,10 +1325,17 @@ GO_TEST_WEIGHTS="${GO_TEST_WEIGHTS:-${ROOT}/ci/go_test_weights.tsv}"
 GO_TEST_PINS="${GO_TEST_PINS:-${ROOT}/ci/go_test_pins.tsv}"
 # ci/go_test_splits.tsv (CHAOS-13520): package<TAB>parts; such a package runs as PARTS parts of its test names, placed like packages.
 GO_TEST_SPLITS="${GO_TEST_SPLITS:-${ROOT}/ci/go_test_splits.tsv}"
+# ci/go_test_split_weights.tsv (CHAOS-13668): package<TAB>TestName<TAB>seconds, the measured tests of the split packages. A test
+# leg cuts a split package's names by them (ci/go_race_shard.awk cut()), and the plan derives each part's weight from them.
+GO_TEST_SPLIT_WEIGHTS="${GO_TEST_SPLIT_WEIGHTS:-${ROOT}/ci/go_test_split_weights.tsv}"
+# ci/go_test_apart.tsv (CHAOS-14334): split packages whose parts the test plan keeps off the shards of each other's parts
+# (ci/go_race_shard.awk tapart=).
+GO_TEST_APART="${GO_TEST_APART:-${ROOT}/ci/go_test_apart.tsv}"
 # CHAOS-13664: the test-leg split is chain-aware (ci/go_race_shard.awk chain=1). check_test_shard runs the split-package jobs one
 # after another beside one go test of the shard's other packages, then the serial package alone, so a leg's wall is about
 # max(chain, rest / 2) + serial (+6..+34 s over the 50 legs of 5 main runs); the split places the chain and the serial package
-# first, then the rest by that wall. A split part may have its own "<key>#<part>" row in ci/go_test_weights.tsv.
+# first, then the rest by that wall. A split part weighs what ci/go_test_split_weights.tsv gives it (CHAOS-13668); a hand
+# "<key>#<part>" row in ci/go_test_weights.tsv is refused.
 # CHAOS-13622: legs of about ten minutes (CHAOS-13520 had five). A test shard warns past GO_TEST_SHARD_WALL_WARN_SECONDS of go test
 # wall and fails past GO_TEST_SHARD_WALL_FAIL_SECONDS, so a slow runner warns and a shard plan that no longer fits fails.
 GO_TEST_SHARD_WALL_WARN_SECONDS="${GO_TEST_SHARD_WALL_WARN_SECONDS:-600}"
@@ -1099,6 +1350,8 @@ check_test_shard_args() {
   [ -f "${GO_TEST_WEIGHTS}" ] || die "test shards need ${GO_TEST_WEIGHTS}"
   [ -f "${GO_TEST_PINS}" ] || die "test shards need ${GO_TEST_PINS}"
   [ -f "${GO_TEST_SPLITS}" ] || die "test shards need ${GO_TEST_SPLITS}"
+  [ -f "${GO_TEST_SPLIT_WEIGHTS}" ] || die "test shards need ${GO_TEST_SPLIT_WEIGHTS}"
+  [ -f "${GO_TEST_APART}" ] || die "test shards need ${GO_TEST_APART}"
 }
 
 # check_test_shard_plan SHARD COUNT: one "module<TAB>package<TAB>key" line per package of the shard, key = import path relative
@@ -1113,7 +1366,7 @@ check_test_shard_plan() {
     listing="$(test_leg_listed "go-list-all|${module_dir}" module_go "${module_dir}" list -mod=readonly -f '{{.ImportPath}}' ./... \
       | quality_filter "${module_dir}" "${modpath}" \
       | awk -v mod="${modpath}" -v shard="${shard}" -v count="${count}" -v weights="${GO_TEST_WEIGHTS}" -v pin="${GO_TEST_PINS}" \
-          -v splits="${GO_TEST_SPLITS}" \
+          -v splits="${GO_TEST_SPLITS}" -v tests="${GO_TEST_SPLIT_WEIGHTS}" -v tapart="$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_TEST_APART}"; fi)" \
           -v serial="${SERIAL_HEAVY_TEST_PACKAGE#"${modpath}/"}" -v chain=1 -v defw=1 -f "${ROOT}/ci/go_race_shard.awk")" \
       || die "test shard ${shard}/${count}: the package list or its split (ci/go_race_shard.awk) failed in ${module_dir}"
     while IFS=$'\t' read -r pkg spart sparts; do
@@ -1348,21 +1601,33 @@ test_legs_all() {
   [ "${rc}" -eq 0 ] || exit "${rc}"
 }
 
-# test_split_part_names MODULE PKG PART PARTS [GO FLAG...] (CHAOS-13520): the test names of part PART of PARTS of the split package
-# PKG: every name `go test -list` reports for the package (the leg's own build: -mod=readonly -trimpath plus the GO FLAGs) that go test can run
-# (Test*, Example*, Fuzz*), sorted (C locale), name i (1-based) in part ((i - 1) mod PARTS) + 1. A new test joins a part with
-# no table edit. Fails when the list fails, reports no name, or has fewer names than parts.
-test_split_part_names() {
-  local module_dir="$1" pkg="$2" part="$3" parts="$4" listing names count
-  shift 4
+# test_split_listed_names MODULE PKG PARTS [GO FLAG...] (CHAOS-13520): every name `go test -list` reports for the split package PKG
+# (the leg's own build: -mod=readonly -trimpath plus the GO FLAGs) that go test can run (Test*, Example*, Fuzz*), sorted (C locale).
+# Fails when the list fails, reports no name, or has fewer names than PARTS.
+test_split_listed_names() {
+  local module_dir="$1" pkg="$2" parts="$3" listing names count
+  shift 3
   listing="$(test_leg_listed "go-test-list|${module_dir}|${pkg}|${MERGE_GROUP_FRESH:+fresh}|$*" \
     module_go "${module_dir}" test -mod=readonly -trimpath ${MERGE_GROUP_FRESH:+-count=1} "$@" -list '.*' "${pkg}")" \
     || die "go test -list failed for split package ${pkg}"
   names="$(printf '%s\n' "${listing}" | grep -E '^(Test|Example|Fuzz)[^[:space:]]*$' | LC_ALL=C sort -u || true)"
   [ -n "${names}" ] || die "go test -list reported no test of split package ${pkg}"
   count="$(printf '%s\n' "${names}" | wc -l)"
-  [ "${count}" -ge "${parts}" ] || die "split package ${pkg} has ${count} test name(s), fewer than its ${parts} parts (ci/go_test_splits.tsv)"
-  printf '%s\n' "${names}" | awk -v p="${part}" -v np="${parts}" '(NR - 1) % np == p - 1'
+  [ "${count}" -ge "${parts}" ] || die "split package ${pkg} has ${count} test name(s), fewer than its ${parts} parts"
+  printf '%s\n' "${names}"
+}
+
+# test_split_cut_names TESTS MODULE PKG KEY PART PARTS [GO FLAG...] (CHAOS-13668; CHAOS-13693): the names of part PART of PARTS of
+# the split package PKG (weights key KEY), listed under the GO FLAGs and cut by the rows of TESTS (ci/go_race_shard.awk names mode):
+# a measured name by its row, any other name by its own hash, so adding a test moves no other test. Fails when a row of KEY names a
+# test `go test -list` no longer reports, or KEY has fewer rows than parts. Callers: the go-quality test legs
+# (ci/go_test_split_weights.tsv, no flag) and the auth race / race-integration legs (their own tables and flags, auth_leg_units).
+test_split_cut_names() {
+  local tests="$1" module_dir="$2" pkg="$3" key="$4" part="$5" parts="$6" names
+  shift 6
+  names="$(test_split_listed_names "${module_dir}" "${pkg}" "${parts}" "$@")" || exit 2
+  printf '%s\n' "${names}" | LC_ALL=C awk -v cutkey="${key}" -v cutparts="${parts}" -v cutpart="${part}" -v tests="${tests}" \
+    -f "${ROOT}/ci/go_race_shard.awk" || die "split package ${key}: its parts cannot be cut by ${tests#"${ROOT}/"}"
 }
 
 # test_shard_split_names PLAN MODULE: one "package<TAB>key<TAB>name" line per test name of the split-package parts of PLAN (the
@@ -1375,10 +1640,10 @@ test_shard_split_names() {
   security_fresh_load
   while IFS=$'\t' read -r pkg key part parts; do
     [ -n "${pkg}" ] || continue
-    if printf '%s\n' "${SECURITY_FRESH_SET}" | grep -Fqx -- "${pkg}"; then
+    if grep -Fqx -- "${pkg}" <<<"${SECURITY_FRESH_SET}"; then
       die "split package ${key} is a fresh security package (${SECURITY_FRESH_FILE#"${ROOT}/"}); it cannot be split"
     fi
-    names="$(test_split_part_names "${module_dir}" "${pkg}" "${part}" "${parts}")" || exit 2
+    names="$(test_split_cut_names "${GO_TEST_SPLIT_WEIGHTS}" "${module_dir}" "${pkg}" "${key}" "${part}" "${parts}")" || exit 2
     while IFS= read -r name; do
       [ -n "${name}" ] || continue
       printf '%s\t%s\t%s\n' "${pkg}" "${key}" "${name}"
@@ -1400,6 +1665,56 @@ check_test_shard_split_list() {
   done
 }
 
+# go_run_name_chunks (CHAOS-14526): the test names on stdin (one per line; a repeat is dropped, the order kept) as lines "a|b|...",
+# each the body of one -run "^(...)$" of at most 60000 bytes: Linux refuses one argument over 128 KiB (MAX_ARG_STRLEN), and a
+# split part with thousands of names passed it ("Argument list too long", rc 126). A part that fits keeps one line, its names in
+# input order: one go test call, as before. No prefix or wildcard: each chunk names its tests exactly, so no other test runs.
+go_run_name_chunks() {
+  local regex_max=60000 name chunk="" chunk_len=0 names=0
+  local -A seen=()
+  while IFS= read -r name; do
+    [ -n "${name}" ] || continue
+    [ -z "${seen[${name}]+set}" ] || continue
+    seen["${name}"]=1
+    go_run_name_ok "${name}" || die "-run chunks: '${name}' is not a Test, Example or Fuzz name"
+    byte_len "${name}"
+    [ $((BYTE_LEN + 4)) -le "${regex_max}" ] || die "-run chunks: ${name} alone exceeds the ${regex_max}-byte -run budget"
+    if [ -n "${chunk}" ] && [ $((chunk_len + 1 + BYTE_LEN + 4)) -gt "${regex_max}" ]; then
+      printf '%s\n' "${chunk}"
+      chunk=""
+    fi
+    if [ -n "${chunk}" ]; then
+      chunk+="|${name}"
+      chunk_len=$((chunk_len + 1 + BYTE_LEN))
+    else
+      chunk="${name}"
+      chunk_len="${BYTE_LEN}"
+    fi
+    names=$((names + 1))
+  done
+  [ "${names}" -gt 0 ] || die "-run chunks: no test name"
+  printf '%s\n' "${chunk}"
+}
+
+# go_test_run_chunks PKG CHUNKS RUNNER ARG... (CHAOS-14526): RUNNER ARG... -run "^(<chunk>)$" PKG once per line of CHUNKS
+# (go_run_name_chunks), one after another; the runners append to their files, so the log and -json files hold every chunk. Every
+# chunk runs, also after one failed, so one run shows all failures; the rc is the first nonzero rc of a chunk, else 0.
+go_test_run_chunks() {
+  local pkg="$1" chunks="$2" chunk rc=0 crc
+  local -a list
+  shift 2
+  mapfile -t list <<<"${chunks}"
+  for chunk in "${list[@]}"; do
+    [ -n "${chunk}" ] || continue
+    set +e
+    (set -e; "$@" -run "^(${chunk})\$" "${pkg}")
+    crc=$?
+    set -e
+    [ "${crc}" -eq 0 ] || [ "${rc}" -ne 0 ] || rc="${crc}"
+  done
+  return "${rc}"
+}
+
 # test_split_job_start MODULE PKG SPLIT_LINES CENSUS_KEYS (CHAOS-13520): starts, in the background, one go test of the names of
 # PKG in SPLIT_LINES (test_shard_split_names) through -run, into its own log, -json and leg-events files. The split jobs of a
 # shard run one at a time beside the shard's other packages: each starts once the one before it has ended (a go test per part
@@ -1407,27 +1722,29 @@ check_test_shard_split_list() {
 # (go_test_json_run_t), so the shard reads the receipts of its rows from that run. Appends to SPLIT_JOB_PIDS, SPLIT_JOB_LABELS
 # and SPLIT_JOB_FILES of check_test_shard; test_split_jobs_finish waits for them.
 test_split_job_start() {
-  local module_dir="$1" pkg="$2" lines="$3" census_keys="$4" key regex n slog sjson slegjson serr prev=""
+  local module_dir="$1" pkg="$2" lines="$3" census_keys="$4" key chunks n slog sjson slegjson serr prev=""
   [ "${#SPLIT_JOB_PIDS[@]}" -eq 0 ] || prev="${SPLIT_JOB_PIDS[-1]}"
   key="$(printf '%s\n' "${lines}" | awk -F'\t' -v p="${pkg}" '$1 == p && key == "" { key = $2 } END { print key }')"
-  regex="$(printf '%s\n' "${lines}" | awk -F'\t' -v p="${pkg}" '$1 == p { printf "%s%s", (n++ ? "|" : ""), $3 }')"
+  chunks="$(printf '%s\n' "${lines}" | awk -F'\t' -v p="${pkg}" '$1 == p { print $3 }' | go_run_name_chunks)" || exit 2
   n="$(printf '%s\n' "${lines}" | awk -F'\t' -v p="${pkg}" '$1 == p' | wc -l)"
   slog="$(mktemp "${TMPDIR:-/tmp}/dev-health-split-log.XXXXXX")"
   sjson="$(mktemp "${TMPDIR:-/tmp}/dev-health-split-json.XXXXXX")"
   slegjson="$(mktemp "${TMPDIR:-/tmp}/dev-health-split-legjson.XXXXXX")"
   serr="$(mktemp "${TMPDIR:-/tmp}/dev-health-split-err.XXXXXX")"
   printf 'go test%s (split): %s: %d test name(s) of its parts here\n' "${MERGE_GROUP_FRESH:+ -count=1}" "${key}" "${n}"
-  if [ "${module_dir}" = "." ] && printf '%s\n' "${census_keys}" | grep -Fqx -- "${key}"; then
+  [ "$(printf '%s\n' "${chunks}" | grep -c .)" -le 1 ] \
+    || printf 'go test%s (split): %s: %d -run chunks of at most 60000 bytes, one go test each\n' "${MERGE_GROUP_FRESH:+ -count=1}" "${key}" "$(printf '%s\n' "${chunks}" | grep -c .)"
+  if [ "${module_dir}" = "." ] && grep -Fqx -- "${key}" <<<"${census_keys}"; then
     (
       [ -z "${prev}" ] || while kill -0 "${prev}" 2>/dev/null; do sleep 1; done
       cd "${ROOT}/${module_dir}"
-      go_test_json_run_t "$(cigates_go_test_timeout "${pkg}")" "${sjson}" "${slog}" -run "^(${regex})\$" "${pkg}"
+      go_test_run_chunks "${pkg}" "${chunks}" go_test_json_run_t "$(cigates_go_test_timeout "${pkg}")" "${sjson}" "${slog}"
     ) >/dev/null 2>"${serr}" &
   else
     (
       [ -z "${prev}" ] || while kill -0 "${prev}" 2>/dev/null; do sleep 1; done
       cd "${ROOT}/${module_dir}"
-      go_test_leg "${slog}" "${slegjson}" -timeout "$(cigates_go_test_timeout "${pkg}")" -run "^(${regex})\$" "${pkg}"
+      go_test_run_chunks "${pkg}" "${chunks}" go_test_leg "${slog}" "${slegjson}" -timeout "$(cigates_go_test_timeout "${pkg}")"
     ) >/dev/null 2>"${serr}" &
   fi
   SPLIT_JOB_PIDS+=("$!")
@@ -1602,6 +1919,46 @@ race_weights_rows() {
 # CHAOS-10289: packages that run alone (ci/go_race_solo.tsv): left out of the weight-balanced split, run in their own
 # `go test -race` invocation after the shard's other packages, so no heavy co-tenant can starve them.
 GO_RACE_SOLO="${GO_RACE_SOLO:-${ROOT}/ci/go_race_solo.tsv}"
+# CHAOS-13833: race-leg test-name parts. ci/go_race_splits.tsv (package<TAB>parts) cuts a package into parts by
+# ci/go_race_split_weights.tsv (package<TAB>TestName<TAB>seconds: the largest hosted race time of each top-level test), with the
+# cutter of the test legs; a listed test with no row goes to the last part (never dropped). A part runs alone after the leg's
+# other packages and before its solo packages, and a top-level test of 45 s or more with no row fails the leg (30 s up to 45 s warns
+# and prints the row to add; DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS, CHAOS-14277) (ci/go_race_unweighted_slow.awk).
+GO_RACE_SPLITS="${GO_RACE_SPLITS:-${ROOT}/ci/go_race_splits.tsv}"
+GO_RACE_SPLIT_WEIGHTS="${GO_RACE_SPLIT_WEIGHTS:-${ROOT}/ci/go_race_split_weights.tsv}"
+# CHAOS-13958: the race plan weighs a leg's race parts and solo packages as serial time after its parallel batch (ci/go_race_shard.awk
+# rserial=1). 0 = the old sum weighting; only the planner's red/green cell (internal/cigates/testshard) sets it.
+GO_RACE_SERIAL_WEIGHTING="${GO_RACE_SERIAL_WEIGHTING-1}"
+# CHAOS-13958: race_leg_weight_cap COUNT: the most row weight (packages plus parts) the race plan puts on one leg, from the constants
+# of the CHAOS-12462 budget guard (internal/cigates/testshard/race_leg_budget_test.go: a leg's predicted wall = 40 s setup + 0.50 s
+# per weight x (its weight + one providersync slice of 250 x 5 / COUNT), at most 1350 s = 75 % of the 1800 s job). The guard keeps
+# its own copy of the constants: if they drift apart, the guard goes red. GO_RACE_LEG_WEIGHT_CAP overrides it (a non-negative decimal;
+# 0 turns it off). Like the guard, the cap counts the ROOT module only: race_shard_packages passes it for module "." and 0 for a nested
+# module, so a nested module's packages are neither counted nor warned about.
+race_leg_weight_cap() {
+  if [ -n "${GO_RACE_LEG_WEIGHT_CAP+set}" ]; then printf '%s\n' "${GO_RACE_LEG_WEIGHT_CAP}"; return; fi
+  awk -v count="$1" 'BEGIN { printf "%.2f\n", (1350 - 40) / 0.50 - 250 * 5 / count }'
+}
+# CHAOS-13958: the batch overlap the race plan places by (ci/go_race_shard.awk rk): 3.5, the measured overlap of a many-package
+# batch (3.2-3.8x in Go quality 44091722883, 44105231987, 44118503347). GO_RACE_BATCH_OVERLAP overrides it (a positive decimal).
+GO_RACE_BATCH_OVERLAP="${GO_RACE_BATCH_OVERLAP-3.5}"
+# CHAOS-13958: the heavy packages and the serial parts the race plan keeps apart (ci/go_race_shard.awk apart=), root module
+# only (its rows name root-module packages, as the leg weight cap counts the root module only). GO_RACE_APART names another
+# file (the planner's red/green cell passes one with no rows).
+GO_RACE_APART="${GO_RACE_APART-${ROOT}/ci/go_race_apart.tsv}"
+case "${GO_RACE_SERIAL_WEIGHTING}" in 0|1) ;; *) printf 'ERROR: GO_RACE_SERIAL_WEIGHTING must be 0 or 1, got %s\n' "${GO_RACE_SERIAL_WEIGHTING}" >&2; exit 2 ;; esac
+if ! [[ "${GO_RACE_BATCH_OVERLAP}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="${GO_RACE_BATCH_OVERLAP}" 'BEGIN { exit !(v + 0 > 0) }'; then
+  printf 'ERROR: GO_RACE_BATCH_OVERLAP must be a positive decimal, got %s\n' "${GO_RACE_BATCH_OVERLAP}" >&2
+  exit 2
+fi
+if [ -z "${GO_RACE_APART}" ]; then
+  printf 'ERROR: GO_RACE_APART must name a readable file, got an empty value\n' >&2
+  exit 2
+fi
+if [ -n "${GO_RACE_LEG_WEIGHT_CAP+set}" ] && ! [[ "${GO_RACE_LEG_WEIGHT_CAP}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+  printf 'ERROR: GO_RACE_LEG_WEIGHT_CAP must be a non-negative decimal (0 = off), got %s\n' "${GO_RACE_LEG_WEIGHT_CAP}" >&2
+  exit 2
+fi
 # check_providersync_race_shard SHARD COUNT (CHAOS-8166): internal/providersync is one test binary of ~1,460 sequential tests that took
 # 509 s under -race on an idle host (565 s in CI, 94% of the 600 s go test timeout), so its race run is split BY TEST NAME across the
 # race legs: every leg runs the SHARD-th of COUNT weight-balanced test slices, weights ci/go_providersync_race_weights.tsv, ci/go_providersync_race_shard.awk.
@@ -1646,11 +2003,11 @@ check_providersync_race_shard() {
   (
     set -o pipefail
     cd "${ROOT}"
-    "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -race ${MERGE_GROUP_FRESH:+-count=1} -json -timeout "${DEV_HEALTH_GO_RACE_TEST_TIMEOUT:-10m}" -run "${regex}" ./internal/providersync \
+    "${GO_ENV_OFF[@]}" GOFLAGS="${LEG_TEST_GOFLAGS}" GOWORK=off go test -mod=readonly -trimpath -race ${MERGE_GROUP_FRESH:+-count=1} -json -timeout "${DEV_HEALTH_GO_RACE_TEST_TIMEOUT:-10m}" -run "${regex}" ./internal/providersync \
       | tee "${json}" \
       | jq -rj 'select(.Action == "output") | .Output'
   ) || run_rc=$?
-  awk -v weights="${weights}" -v thresh="${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -v label="${weights#"${ROOT}/"}" \
+  awk -v weights="${weights}" -v thresh="${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -v failthresh="${DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS:-45}" -v summary="${GITHUB_STEP_SUMMARY:-}" -v label="${weights#"${ROOT}/"}" \
     -f "${GO_RACE_UNWEIGHTED_SLOW_AWK:-${ROOT}/ci/go_race_unweighted_slow.awk}" "${json}" || guard_rc=$?
   [ "${run_rc}" -ge "${guard_rc}" ] || run_rc="${guard_rc}"
   return "${run_rc}"
@@ -1680,42 +2037,64 @@ race_excluded_filter() {
     !($0 in skip)'
 }
 
+# race_split_part_names MODULE PKG KEY PART PARTS (CHAOS-13833): the top-level test names of part PART of PARTS of the race split
+# package PKG (weights key KEY): the -race listing, cut by ci/go_race_split_weights.tsv; a name with no row goes to part PARTS.
+race_split_part_names() {
+  local module_dir="$1" pkg="$2" key="$3" part="$4" parts="$5" names
+  names="$(test_split_listed_names "${module_dir}" "${pkg}" "${parts}" -race)" || exit 2
+  printf '%s\n' "${names}" | LC_ALL=C awk -v cutkey="${key}" -v cutparts="${parts}" -v cutpart="${part}" -v restpart="${parts}" \
+    -v tests="${GO_RACE_SPLIT_WEIGHTS}" -f "${ROOT}/ci/go_race_shard.awk" \
+    || die "race split package ${key}: its parts cannot be cut by ${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"}"
+}
+
 # race_shard_packages SHARD COUNT MODULE_DIR MODPATH [solo]: the import paths of the race slice (or, with solo, of its solo
 # packages) of one module, after the go-quality selection. internal/providersync is never listed: it runs as test-name slices.
 race_shard_packages() {
   local shard="$1" count="$2" module_dir="$3" modpath="$4" part="${5:-}"
+  # A missing or unreadable apart file would read as no rows (awk getline): the plan refuses it instead.
+  { [ -f "${GO_RACE_APART}" ] && [ -r "${GO_RACE_APART}" ]; } || die "race plan: GO_RACE_APART must name a readable file, got ${GO_RACE_APART}"
   (cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly ./...) \
     | { if [ "${module_dir}" = "." ]; then grep -vx "${modpath}/internal/providersync"; else cat; fi; } \
     | quality_filter "${module_dir}" "${modpath}" \
     | race_excluded_filter "${module_dir}" "${modpath}" \
-    | awk -v mod="${modpath}" -v shard="${shard}" -v count="${count}" -v weights=<(race_weights_rows) -v solo="${GO_RACE_SOLO}" -v part="${part}" -f "${ROOT}/ci/go_race_shard.awk"
+    | awk -v mod="${modpath}" -v shard="${shard}" -v count="${count}" -v weights=<(race_weights_rows) -v solo="${GO_RACE_SOLO}" -v part="${part}" \
+        -v splits="${GO_RACE_SPLITS}" -v tests="${GO_RACE_SPLIT_WEIGHTS}" -v rserial="${GO_RACE_SERIAL_WEIGHTING}" -v rk="${GO_RACE_BATCH_OVERLAP}" -v apart="$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_RACE_APART}"; fi)" -v rcap="$(if [ "${module_dir}" = "." ]; then race_leg_weight_cap "${count}"; else printf '0\n'; fi)" -f "${ROOT}/ci/go_race_shard.awk"
 }
 
-# check_race_shard_plan SHARD COUNT: one "module<TAB>package<TAB>key" line per package the SHARD-th race leg runs.
+# check_race_shard_plan SHARD COUNT: one "module<TAB>package<TAB>key" line per package the SHARD-th race leg runs, and one
+# "module<TAB>package<TAB>key<TAB>part<TAB>parts" line per part of a race split package (CHAOS-13833).
 check_race_shard_plan() {
-  local shard="${1:-}" count="${2:-}" module_dir modpath pkg key
+  local shard="${1:-}" count="${2:-}" module_dir modpath pkg key spart sparts plan_pkgs plan_solo
   check_race_shard_args "${shard}" "${count}"
   load_quality_selection
   for module_dir in "${MODULE_DIRS[@]}"; do
     modpath="$(cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -m)" || die "go list -m failed in ${module_dir}"
+    # The plan is captured first, so a refused table row (ci/go_race_shard.awk) fails the verb instead of planning nothing.
+    plan_pkgs="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}")" \
+      || die "race plan failed for ${module_dir} (race shard ${shard}/${count}): see the go_race_shard.awk or go list error above"
+    plan_solo="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}" solo)" \
+      || die "race solo plan failed for ${module_dir} (race shard ${shard}/${count}): see the go_race_shard.awk or go list error above"
     {
       if [ "${module_dir}" = "." ] && quality_selected . internal/providersync; then printf '%s\n' "${modpath}/internal/providersync"; fi
-      race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}"
-      race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}" solo
-    } | while IFS= read -r pkg; do
+      printf '%s\n' "${plan_pkgs}" "${plan_solo}"
+    } | while IFS=$'\t' read -r pkg spart sparts; do
       [ -n "${pkg}" ] || continue
       key="${pkg#"${modpath}/"}"
       [ "${pkg}" != "${modpath}" ] || key="."
-      printf '%s\t%s\t%s\n' "${module_dir}" "${pkg}" "${key}"
+      if [ -n "${spart}" ]; then
+        printf '%s\t%s\t%s\t%s\t%s\n' "${module_dir}" "${pkg}" "${key}" "${spart}" "${sparts}"
+      else
+        printf '%s\t%s\t%s\n' "${module_dir}" "${pkg}" "${key}"
+      fi
     done
   done
 }
 
 check_race_shard() {
-  local shard="${1:-}" count="${2:-}" module_dir modpath pkg selected=0 missing racelog legjson ps_json=""
+  local shard="${1:-}" count="${2:-}" module_dir modpath pkg selected=0 missing racelog legjson ps_json="" spart sparts key names chunks partjson plan_pkgs plan_solo
   check_race_shard_args "${shard}" "${count}"
   load_quality_selection
-  local -a pkgs solo_pkgs pkgs_sec pkgs_all
+  local -a pkgs solo_pkgs pkgs_sec pkgs_all split_items
   racelog="$(mktemp "${TMPDIR:-/tmp}/dev-health-race-shard.XXXXXX")"
   legjson="$(leg_json_file race "${shard}" "${count}")" || exit 2
   # The cache receipt reads the stages' -json events: a leg that keeps no timings keeps them in a temp file.
@@ -1735,14 +2114,22 @@ check_race_shard() {
       [ -z "${missing}" ] \
         || die "race package(s) with NO row in ci/go_race_weights.d (add each one: its measured go test -race seconds, 1 if it has no test): $(printf '%s' "${missing}" | tr '\n' ' ')"
     fi
+    # The plan is captured first (not read from a process substitution, which drops its exit status): a refused table row
+    # (ci/go_race_shard.awk) fails the leg before any go test runs instead of planning nothing and passing.
+    plan_pkgs="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}")" \
+      || die "race plan failed for ${module_dir} (race shard ${shard}/${count}): see the go_race_shard.awk or go list error above"
+    plan_solo="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}" solo)" \
+      || die "race solo plan failed for ${module_dir} (race shard ${shard}/${count}): see the go_race_shard.awk or go list error above"
     pkgs=()
-    while IFS= read -r pkg; do
-      [ -n "${pkg}" ] && pkgs+=("${pkg}")
-    done < <(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}")
+    split_items=()
+    while IFS=$'\t' read -r pkg spart sparts; do
+      [ -n "${pkg}" ] || continue
+      if [ -n "${spart}" ]; then split_items+=("${pkg}"$'\t'"${spart}"$'\t'"${sparts}"); else pkgs+=("${pkg}"); fi
+    done <<<"${plan_pkgs}"
     solo_pkgs=()
     while IFS= read -r pkg; do
       [ -n "${pkg}" ] && solo_pkgs+=("${pkg}")
-    done < <(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}" solo)
+    done <<<"${plan_solo}"
     pkgs_sec=()
     if security_fresh_active && [ "${module_dir}" = "." ] && [ "${#pkgs[@]}" -gt 0 ]; then
       pkgs_all=("${pkgs[@]}")
@@ -1776,6 +2163,30 @@ check_race_shard() {
         go_test_leg "${racelog}" "${legjson}" -race -timeout "${DEV_HEALTH_GO_RACE_TEST_TIMEOUT:-10m}" "${pkgs_sec[@]}"
       ) || { rm -f -- "${racelog}"; return 1; }
     fi
+    # CHAOS-13833: each part of a race split package runs alone (after the shard's packages, before its solo packages, which stay
+    # last) by its own top-level test names (anchored -run); a top-level test of 30 s or more with no row in
+    # ci/go_race_split_weights.tsv fails the leg, as the providersync slice does.
+    for pkg in "${split_items[@]}"; do
+      IFS=$'\t' read -r pkg spart sparts <<<"${pkg}"
+      key="${pkg#"${modpath}/"}"
+      names="$(race_split_part_names "${module_dir}" "${pkg}" "${key}" "${spart}" "${sparts}")" || { rm -f -- "${racelog}"; exit 2; }
+      [ -n "${names}" ] || die "race split package ${key}: part ${spart}/${sparts} selects no test"
+      chunks="$(printf '%s\n' "${names}" | go_run_name_chunks)" || { rm -f -- "${racelog}"; exit 2; }
+      selected=$((selected + 1))
+      printf 'go test -race%s (shard %s/%s): %s: part %s/%s of %s, alone: %d test name(s)\n' "${MERGE_GROUP_FRESH:+ -count=1}" "${shard}" "${count}" \
+        "${module_dir}" "${spart}" "${sparts}" "${key}" "$(printf '%s\n' "${names}" | grep -c .)"
+      partjson="$(mktemp "${TMPDIR:-/tmp}/dev-health-race-part-json.XXXXXX")" || die "no temp file for the race part's go test -json"
+      (
+        cd "${ROOT}/${module_dir}"
+        go_test_run_chunks "${pkg}" "${chunks}" go_test_leg "${racelog}" "${partjson}" -race -timeout "${DEV_HEALTH_GO_RACE_TEST_TIMEOUT:-10m}"
+      ) || { cat -- "${partjson}" >>"${legjson}"; rm -f -- "${racelog}" "${partjson}"; return 1; }
+      awk -v weights=<(awk -F'\t' -v k="${key}" '!/^#/ && $1 == k { print $2 "\t" $3 }' "${GO_RACE_SPLIT_WEIGHTS}") \
+        -v thresh="${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -v failthresh="${DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS:-45}" -v summary="${GITHUB_STEP_SUMMARY:-}" -v rowprefix="${key}"$'\t' -v rowunit=s -v label="${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"} (${key})" \
+        -f "${GO_RACE_UNWEIGHTED_SLOW_AWK:-${ROOT}/ci/go_race_unweighted_slow.awk}" "${partjson}" \
+        || { cat -- "${partjson}" >>"${legjson}"; rm -f -- "${racelog}" "${partjson}"; return 1; }
+      cat -- "${partjson}" >>"${legjson}" || die "cannot append the race part's go test -json to ${legjson}"
+      rm -f -- "${partjson}"
+    done
     # CHAOS-10289: the solo packages run last and alone: the shard's packages and its providersync slice have finished, so
     # nothing else of this leg runs beside them.
     if [ "${#solo_pkgs[@]}" -gt 0 ]; then
@@ -1883,9 +2294,9 @@ check_race_weights_rows() {
     || die "ci/go_race_solo.tsv names package(s) with no file in ci/go_race_weights.d (a solo row needs its measured weight): ${solo_bad}"
   [ -z "$(printf '%s\n' "${solo_rows}" | sed '/^$/d' | LC_ALL=C sort | uniq -d)" ] \
     || die "ci/go_race_solo.tsv lists a package twice"
-  printf '%s\n' "${solo_rows}" | sed '/^$/d' | LC_ALL=C sort -c 2>/dev/null \
+  LC_ALL=C sort -c 2>/dev/null <<<"$(sed '/^$/d' <<<"${solo_rows}")" \
     || die "ci/go_race_solo.tsv is not sorted (LC_ALL=C)"
-  ! printf '%s\n' "${solo_rows}" | grep -qx 'internal/providersync' \
+  ! grep -qx 'internal/providersync' <<<"${solo_rows}" \
     || die "ci/go_race_solo.tsv lists internal/providersync, which runs as test-name slices in every race leg and cannot be solo"
   shopt -u dotglob
   printf 'race-weights-rows: %d row(s) match the package list, %d solo\n' "$(printf '%s\n' "${rows}" | wc -l)" "$(printf '%s\n' "${solo_rows}" | sed '/^$/d' | wc -l)"
@@ -1951,35 +2362,40 @@ check_ci_leg() {
   printf 'ci-leg %s: OK\n' "${leg}"
 }
 
-# check_ci_leg_warm test|race SHARD COUNT (CHAOS-11408): compile, run nothing. A main push that the merge queue already
-# tested skips its test and race legs, and this fills the leg's Go build cache on a key miss so the pull requests that restore
-# it still hit. The flags are the ones of the real leg (-mod=readonly -trimpath, -race for a race leg) plus -run '^$', so the
-# compiled objects are the ones the real leg would cache.
-check_ci_leg_warm() {
-  local leg="${1:-}" shard="${2:-}" count="${3:-}" module_dir plan pkg
+# check_ci_leg_warm_all build|race (CHAOS-13718): fills one go-quality Go cache family (go-quality.yml job go-quality-cache) with
+# the compile actions of every leg of the family and runs no test code (-exec true: each test binary is linked, never run).
+# The flags are the real legs' (-mod=readonly -trimpath; -race for race), so the actions are the ones those legs look up.
+#   build  every package of every module (the union of the test shard plans) and the static leg's two vet passes
+#   race   -race over every package of the race shard plans (the module's packages but ci/race_excluded_packages.tsv), and
+#          (CHAOS-13833) the build family's actions too: a race leg restores only this family, and its tests that run go
+#          themselves build without -race (with the legs' -trimpath), so without them those builds found nothing to reuse
+check_ci_leg_warm_all() {
+  local family="${1:-}" module_dir modpath pkg listing
   local -a pkgs
-  case "${leg}" in
-    test) plan="$(check_test_shard_plan "${shard}" "${count}")" || die "test shard plan failed" ;;
-    race) plan="$(check_race_shard_plan "${shard}" "${count}")" || die "race shard plan failed" ;;
-    *) die "ci-leg-warm LEG must be test or race (got '${leg}')" ;;
+  case "${family}" in
+    build | race) ;;
+    *) die "ci-leg-warm all FAMILY must be build or race (got '${family}')" ;;
   esac
   for module_dir in "${MODULE_DIRS[@]}"; do
+    printf 'ci-leg-warm all %s: %s\n' "${family}" "${module_dir}"
+    (cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -exec true ./...) \
+      || die "ci-leg-warm all ${family}: go test -exec true failed in ${module_dir}"
+    (cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go vet -mod=readonly -trimpath ./...) \
+      || die "ci-leg-warm all ${family}: go vet failed in ${module_dir}"
+    (cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go vet -mod=readonly -trimpath -tags=integration ./...) \
+      || die "ci-leg-warm all ${family}: go vet -tags=integration failed in ${module_dir}"
+    [ "${family}" = race ] || continue
+    modpath="$(cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -m)" || die "go list -m failed in ${module_dir}"
+    listing="$(cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly ./...)" || die "go list failed in ${module_dir}"
     pkgs=()
     while IFS= read -r pkg; do
       [ -n "${pkg}" ] && pkgs+=("${pkg}")
-    done < <(printf '%s\n' "${plan}" | awk -F'\t' -v m="${module_dir}" '$1 == m { print $2 }')
+    done < <(printf '%s\n' "${listing}" | race_excluded_filter "${module_dir}" "${modpath}")
     [ "${#pkgs[@]}" -gt 0 ] || continue
-    printf 'go test -run ^$ (%s %s/%s): %s: %d package(s)\n' "${leg}" "${shard}" "${count}" "${module_dir}" "${#pkgs[@]}"
-    (
-      cd "${ROOT}/${module_dir}"
-      if [ "${leg}" = race ]; then
-        "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -race -run '^$' "${pkgs[@]}"
-      else
-        "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -run '^$' "${pkgs[@]}"
-      fi
-    )
+    (cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -race -exec true "${pkgs[@]}") \
+      || die "ci-leg-warm all race: go test -race -exec true failed in ${module_dir}"
   done
-  printf 'ci-leg-warm %s: OK\n' "${leg}"
+  printf 'ci-leg-warm all %s: OK\n' "${family}"
 }
 
 # check_venue_oracles (CHAOS-6314) runs every venue oracle test in the repo,
@@ -2151,13 +2567,28 @@ vo_awk() {
   [ "${rc}" -le 1 ] || die "venue-oracles --changed: awk failed (rc ${rc}) reading the change set or a selection file"
   return "${rc}"
 }
+# vo_paths FILE: the change set as lines. A file with a NUL is NUL-delimited (git diff -z): a NUL becomes the line break and
+# a newline INSIDE a name becomes \001, so one record stays one line and a newline-leading name still selects its package.
+# A file with no NUL is newline-separated and is printed as it is.
+vo_paths() {
+  if [ "$(tr -d -c '\0' < "$1" | wc -c)" -gt 0 ]; then
+    tr '\n\0' '\001\n' < "$1"
+  else
+    cat -- "$1"
+  fi
+}
+# venue_oracle_changed_dirs FILE: the package directory of every changed path (a path under .../testdata belongs to the
+# package above it), sorted and unique.
+venue_oracle_changed_dirs() {
+  vo_paths "$1" | awk 'NF { d = $0; sub(/\/[^\/]*$/, "", d); sub(/\/testdata(\/.*)?$/, "", d); print d }' | LC_ALL=C sort -u
+}
 venue_oracle_changed_selects() {
   local escaped pkg name path
   escaped="$(printf '%s' "$1" | sed 's/[][\\.*^$/]/\\&/g')"
   # grep -q stops at its first match: it reads a process substitution, never a pipe whose writer would die of SIGPIPE and
   # fail the whole pipeline under pipefail on a large change set (the match was lost and the run read as "nothing to run").
   local own=1
-  if vo_grep -qE "^${escaped}/([^/]+|testdata/.+)$" < <(tr '\0' '\n' < "${VENUE_CHANGED_FILE}"); then
+  if vo_grep -qE "^${escaped}/([^/]+|testdata/.+)$" < <(vo_paths "${VENUE_CHANGED_FILE}"); then
     own=0
   fi
   # The dependency closure of the package's test binary (VENUE_CLOSURE_DIR, CHAOS-9935): a file directly in, or under
@@ -2182,7 +2613,7 @@ venue_oracle_changed_selects() {
     # "~dir" lines: a changed file anywhere under a directory a linked package embeds files from.
     if vo_awk 'FNR == NR { if (substr($0, 1, 1) == "~") prefix[substr($0, 2) "/"] = 1; next }
             { for (p in prefix) if (index($0, p) == 1) { found = 1; exit } }
-            END { exit !found }' "${closure_file}" <(tr '\0' '\n' < "${VENUE_CHANGED_FILE}"); then
+            END { exit !found }' "${closure_file}" <(vo_paths "${VENUE_CHANGED_FILE}"); then
       return 0
     fi
   fi
@@ -2191,7 +2622,7 @@ venue_oracle_changed_selects() {
   while IFS=$'\t' read -r pkg name path; do
     { [ "${pkg}" = "$1" ] && [ "${name}" = "$2" ]; } || continue
     escaped="$(printf '%s' "${path}" | sed 's/[][\\.*^$/]/\\&/g')"
-    if vo_grep -qE "^${escaped}(/.*)?$" < <(tr '\0' '\n' < "${VENUE_CHANGED_FILE}"); then
+    if vo_grep -qE "^${escaped}(/.*)?$" < <(vo_paths "${VENUE_CHANGED_FILE}"); then
       return 0
     fi
   done <<< "${VENUE_TRIGGER_ROWS:-}"
@@ -2295,7 +2726,7 @@ check_venue_oracles() {
     fi
     # The package directory of every changed path (a path under .../testdata belongs to the package
     # above it), for the closure rule of venue_oracle_changed_selects.
-    VENUE_CHANGED_DIRS="$(tr '\0' '\n' < "${changed}" | awk 'NF { d = $0; sub(/\/[^\/]*$/, "", d); sub(/\/testdata(\/.*)?$/, "", d); print d }' | LC_ALL=C sort -u)"
+    VENUE_CHANGED_DIRS="$(venue_oracle_changed_dirs "${changed}")"
     VENUE_TRIGGER_ROWS="$(venue_oracle_trigger_rows)" \
       || die "venue-oracles --changed: ci/venue_oracle_triggers.d/ could not be read (see above)"
   fi
@@ -2408,7 +2839,8 @@ check_venue_oracles() {
         fi
         ;;
       local)
-        file="$(grep -lE "^func ${name}[(\[]" "${ROOT}/${dir}"/*_test.go | head -n1)"
+        file="$(grep -lE "^func ${name}[(\[]" "${ROOT}/${dir}"/*_test.go)"
+        file="${file%%$'\n'*}"
         printf 'venue-oracles: %s in %s is marked local-only and is not run here\n' "${name}" "${file#"${ROOT}"/}" >&2
         local_only+=("${name}")
         ;;
@@ -2454,7 +2886,7 @@ check_venue_oracles() {
     go_test_status=0
     (
       cd "${ROOT}"
-      "${GO_ENV_OFF[@]}" \
+      run_tc_session "${GO_ENV_OFF[@]}" \
         GOWORK=off \
         DEV_HEALTH_VENUE_ORACLES=1 \
         DEV_HEALTH_LIVE_PYTHON_ORACLE_PROOF_DIR="${pkg_proof_dir}" \
@@ -3528,12 +3960,14 @@ plan_integration_split_units() {
 }
 
 # plan_integration_place_split_unit WEIGHT KEY #PART: puts one part of a split-by-test package on the lightest open shard
-# (lowest number on a tie), the rule a whole package follows, and every name of that part with it. Reads closed_shards of
-# plan_integration_shards.
+# (lowest number on a tie), the rule a whole package follows, and every name of that part with it. A shard that already
+# holds a part of the same package is skipped (CHAOS-14453): two parts of one package run in one go test and add up, so the
+# shard's wall follows their sum. Reads closed_shards of plan_integration_shards.
 plan_integration_place_split_unit() {
   local weight="$1" key="$2" part="${3#\#}" shard selected_shard=0 selected_total=0 name
   for ((shard = 1; shard <= INTEGRATION_SHARD_COUNT; shard++)); do
     case "${closed_shards}" in *" ${shard} "*) continue ;; esac
+    case "${INTEGRATION_SPLIT_SHARDS[${key}]- }" in *" ${shard} "*) continue ;; esac
     if [ "${selected_shard}" -eq 0 ] || [ "${INTEGRATION_SHARD_TOTALS[${shard}]}" -lt "${selected_total}" ]; then
       selected_shard="${shard}"
       selected_total="${INTEGRATION_SHARD_TOTALS[${shard}]}"
@@ -4170,7 +4604,7 @@ check_daily_test_shard() {
   tmo="$(job_go_test_timeout 22)" || return 2
   (
     cd "${ROOT}"
-    "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${DAILY_INTEGRATION_PACKAGE_KEY}"
+    run_shard_json "daily-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${DAILY_INTEGRATION_PACKAGE_KEY}"
   )
 }
 
@@ -4375,7 +4809,7 @@ check_workerservice_test_shard() {
   tmo="$(job_go_test_timeout 22)" || return 2
   (
     cd "${ROOT}"
-    "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}"
+    run_shard_json "workerservice-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}"
   )
 }
 
@@ -4580,7 +5014,7 @@ check_queryapiserver_test_shard() {
   tmo="$(job_go_test_timeout 22)" || return 2
   (
     cd "${ROOT}"
-    "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${QAPISERVER_INTEGRATION_PACKAGE_KEY}"
+    run_shard_json "queryapiserver-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${QAPISERVER_INTEGRATION_PACKAGE_KEY}"
   )
 }
 
@@ -4785,7 +5219,7 @@ check_remaining_test_shard() {
   tmo="$(job_go_test_timeout 22)" || return 2
   (
     cd "${ROOT}"
-    "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${REMAINING_INTEGRATION_PACKAGE_KEY}"
+    run_shard_json "remaining-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${REMAINING_INTEGRATION_PACKAGE_KEY}"
   )
 }
 
@@ -5359,7 +5793,7 @@ check_multi_replica_workers() {
   result=0
   (
     cd "${ROOT}"
-    "${GO_ENV_OFF[@]}" \
+    run_tc_session "${GO_ENV_OFF[@]}" \
       GOWORK=off \
       DEV_HEALTH_MULTI_REPLICA_PROOF="${proof_file}" \
       go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" \
@@ -5437,6 +5871,7 @@ AUTH_FUZZ_TARGETS=(
   "./internal/auth/signedtoken FuzzValidSignedToken"
   "./internal/auth/httpapi FuzzParseLimit"
   "./internal/auth/httpapi FuzzParseForwardedTrust"
+  "./internal/auth/httpapi FuzzParseQueryMatchesNetURLOnWellFormedInput"
   "./internal/auth/clientaddr FuzzParseTrust"
   "./internal/auth/keystore FuzzParseEd25519Key"
   "./internal/auth/keystore FuzzParseKeySetManifest"
@@ -5503,7 +5938,7 @@ check_auth_history() {
   out="$(auth_go test -mod=readonly -trimpath -count=1 -v -tags authhistory -run '^TestEveryEndpointProfileInventoryDeclaresAVerifiableSourceCommit$' ./internal/auth/contracts 2>&1)" \
     || { printf '%s\n' "${out}" >&2; die "auth history: an inventory source_commit does not verify"; }
   printf '%s\n' "${out}"
-  printf '%s\n' "${out}" | grep -q 'AUTH_SOURCE_COMMIT_VERIFIED ' \
+  grep -q 'AUTH_SOURCE_COMMIT_VERIFIED ' <<<"${out}" \
     || die "auth history: no inventory was verified (the proof marker never printed)"
 }
 
@@ -5559,7 +5994,7 @@ check_auth_race_integration() {
     [ -n "${want}" ] || die "auth race-integration: no TestRace* test found in ${pkg}"
     output="$(mktemp)"
     printf 'auth go test -race -tags=integration %s\n' "${pkg}"
-    if ! auth_go test -mod=readonly -trimpath -count=1 -race -tags=integration -v -timeout="${tmo}" "${pkg}" >"${output}" 2>&1; then
+    if ! (cd "${ROOT}" && run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -count=1 -race -tags=integration -v -timeout="${tmo}" "${pkg}") >"${output}" 2>&1; then
       cat "${output}" >&2
       rm -f "${output}"
       die "auth race-integration: ${pkg} failed"
@@ -5577,12 +6012,26 @@ check_auth_race_integration() {
 # stays). auth_leg_plan KIND LEG COUNT prints the leg's whole packages ("<import path>") and the parts of split packages
 # ("<import path><TAB><part><TAB><parts>"), by ci/go_race_shard.awk over the KIND's package list:
 #   test              AUTH_PACKAGES, ci/go_test_weights.tsv, no split
-#   race              AUTH_PACKAGES, ci/go_race_weights.d, splits ci/auth_race_splits.tsv
-#   race-integration  AUTH_RACE_PACKAGES, ci/auth_race_integration_weights.tsv, splits ci/auth_race_integration_splits.tsv
-# A part runs the names test_split_part_names gives it under the leg's own flags. A leg that plans nothing fails.
+#   race              AUTH_PACKAGES, ci/go_race_weights.d, splits ci/auth_race_splits.tsv, tests ci/auth_race_split_weights.tsv
+#   race-integration  AUTH_RACE_PACKAGES, ci/auth_race_integration_weights.tsv, splits ci/auth_race_integration_splits.tsv,
+#                     tests ci/auth_race_integration_split_weights.tsv
+# A part runs the names test_split_cut_names gives it under the leg's own flags, cut by the kind's tests table (CHAOS-13693: a
+# measured name by its row, any other by its own hash). A part still weighs ceil(W / parts) in the plan (chain=0): the plan reads
+# the tests table only to refuse a malformed row or a row of a package the kind does not split. A missing table, or a leg that
+# plans nothing, fails.
 AUTH_RACE_SPLITS="${AUTH_RACE_SPLITS:-${ROOT}/ci/auth_race_splits.tsv}"
+AUTH_RACE_SPLIT_WEIGHTS="${AUTH_RACE_SPLIT_WEIGHTS:-${ROOT}/ci/auth_race_split_weights.tsv}"
 AUTH_RACE_INTEGRATION_WEIGHTS="${AUTH_RACE_INTEGRATION_WEIGHTS:-${ROOT}/ci/auth_race_integration_weights.tsv}"
 AUTH_RACE_INTEGRATION_SPLITS="${AUTH_RACE_INTEGRATION_SPLITS:-${ROOT}/ci/auth_race_integration_splits.tsv}"
+AUTH_RACE_INTEGRATION_SPLIT_WEIGHTS="${AUTH_RACE_INTEGRATION_SPLIT_WEIGHTS:-${ROOT}/ci/auth_race_integration_split_weights.tsv}"
+
+# auth_leg_split_weights KIND: the tests table of the KIND's split packages (empty for test: it splits nothing).
+auth_leg_split_weights() {
+  case "$1" in
+    race) printf '%s' "${AUTH_RACE_SPLIT_WEIGHTS}" ;;
+    race-integration) printf '%s' "${AUTH_RACE_INTEGRATION_SPLIT_WEIGHTS}" ;;
+  esac
+}
 
 auth_leg_args() {
   local leg="${1:-}" count="${2:-}"
@@ -5592,8 +6041,9 @@ auth_leg_args() {
 }
 
 auth_leg_plan() {
-  local kind="$1" leg="$2" count="$3" modpath pkgs weights splits="" out tmp=""
+  local kind="$1" leg="$2" count="$3" modpath pkgs weights splits="" tests out tmp=""
   auth_leg_args "${leg}" "${count}"
+  tests="$(auth_leg_split_weights "${kind}")"
   modpath="$(test_leg_listed "go-list-m|." auth_go list -m)" || die "go list -m failed"
   case "${kind}" in
     test)
@@ -5614,9 +6064,10 @@ auth_leg_plan() {
       ;;
     *) die "auth leg KIND must be test, race or race-integration, got '${kind}'" ;;
   esac
-  { [ -f "${weights}" ] && { [ -z "${splits}" ] || [ -f "${splits}" ]; }; } || { [ -z "${tmp}" ] || rm -f -- "${tmp}"; die "auth ${kind} legs need ${weights}${splits:+ and ${splits}}"; }
+  { [ -f "${weights}" ] && { [ -z "${splits}" ] || [ -f "${splits}" ]; } && { [ -z "${tests}" ] || [ -f "${tests}" ]; }; } \
+    || { [ -z "${tmp}" ] || rm -f -- "${tmp}"; die "auth ${kind} legs need ${weights}${splits:+ and ${splits}}${tests:+ and ${tests}}"; }
   out="$(printf '%s\n' "${pkgs}" | awk -v mod="${modpath}" -v shard="${leg}" -v count="${count}" -v weights="${weights}" \
-    -v splits="${splits}" -v defw=1 -f "${ROOT}/ci/go_race_shard.awk")" || { [ -z "${tmp}" ] || rm -f -- "${tmp}"; die "auth ${kind} leg ${leg}/${count}: the split (ci/go_race_shard.awk) failed"; }
+    -v splits="${splits}" -v tests="${tests}" -v defw=1 -f "${ROOT}/ci/go_race_shard.awk")" || { [ -z "${tmp}" ] || rm -f -- "${tmp}"; die "auth ${kind} leg ${leg}/${count}: the split (ci/go_race_shard.awk) failed"; }
   [ -z "${tmp}" ] || rm -f -- "${tmp}"
   [ -n "${out}" ] || die "auth ${kind} leg ${leg}/${count} plans no package: more legs than packages and parts"
   printf '%s\n' "${out}"
@@ -5643,9 +6094,10 @@ auth_leg_flags() {
 # (empty regex; for race-integration one line per package, so each gets its marker check) and per split package the names of
 # its parts in the leg. AUTH_LEG_LIST=1 prints "AUTH-LEG-RUN <kind> <key> <name|*>" receipts instead (the guard reads them).
 auth_leg_units() {
-  local kind="$1" leg="$2" count="$3" plan modpath pkg part parts names regex whole=""
+  local kind="$1" leg="$2" count="$3" plan modpath pkg part parts names regex tests whole=""
   local -a flags=()
   plan="$(auth_leg_plan "${kind}" "${leg}" "${count}")" || exit 2
+  tests="$(auth_leg_split_weights "${kind}")"
   mapfile -t flags < <(auth_leg_flags "${kind}" | grep -v -- '-timeout=\|^-v$')
   modpath="$(test_leg_listed "go-list-m|." auth_go list -m)" || die "go list -m failed"
   while IFS=$'\t' read -r pkg part parts; do
@@ -5654,19 +6106,37 @@ auth_leg_units() {
       if [ "${kind}" = race-integration ]; then printf '%s\t\n' "${pkg}"; else whole+="${pkg} "; fi
       continue
     fi
-    names="$(test_split_part_names . "${pkg}" "${part}" "${parts}" "${flags[@]}")" || exit 2
+    names="$(test_split_cut_names "${tests}" . "${pkg}" "${pkg#"${modpath}/"}" "${part}" "${parts}" "${flags[@]}")" || exit 2
     regex="$(printf '%s\n' "${names}" | paste -sd'|' -)"
     printf '%s\t^(%s)$\n' "${pkg}" "${regex}"
   done <<<"$(printf '%s\n' "${plan}" | LC_ALL=C sort -t$'\t' -k1,1 -k2,2n)"
   [ -z "${whole}" ] || printf '%s\t\n' "${whole% }"
 }
 
+# auth_leg_go_test JSON_FILE GO_TEST_ARG...: one go test call of an auth leg. JSON_FILE is /dev/null (GO_TEST_LEG_JSON_DIR unset: a local
+# run, a stand-in test): the call is plain go test, as before. Otherwise it runs go test -json, appends the events to JSON_FILE (the leg's
+# raw file, runner-only; the workflow converts it to a JUnit part) and prints the plain log rebuilt by GO_TEST_LEG_JQ on stdout, so the
+# AUTH_RACE_MARKER grep of the race-integration leg reads the same lines. pipefail keeps go test's exit code.
+auth_leg_go_test() {
+  local json="$1"
+  shift
+  if [ "${json}" = /dev/null ]; then
+    auth_go test "$@"
+    return
+  fi
+  command -v jq >/dev/null 2>&1 || die "the auth leg's JUnit part needs jq to read go test -json events"
+  auth_go test -json "$@" \
+    | tee -a "${json}" \
+    | jq -nR --unbuffered -rj "${GO_TEST_LEG_JQ}"
+}
+
 # check_auth_leg KIND LEG COUNT: runs the leg. A race-integration go test passes only when every TestRace* test it selected logged
 # AUTH_RACE_MARKER (the check of check_auth_race_integration, narrowed to the names of the leg's part).
 check_auth_leg() {
-  local kind="$1" leg="$2" count="$3" units pkg regex output want got listed total=0 p
+  local kind="$1" leg="$2" count="$3" units pkg regex output want got listed total=0 p json=/dev/null
   local -a flags=() pkgs=() runarg=()
   units="$(auth_leg_units "${kind}" "${leg}" "${count}")" || exit 2
+  [ "${AUTH_LEG_LIST:-}" = "1" ] || json="$(leg_json_file "auth-${kind}" "${leg}" "${count}")" || die "auth ${kind}: cannot create the leg's go test -json file under GO_TEST_LEG_JSON_DIR"
   mapfile -t flags < <(auth_leg_flags "${kind}") || exit 2
   [ "${#flags[@]}" -gt 0 ] || die "auth ${kind}: no go test flags"
   while IFS=$'\t' read -r pkg regex; do
@@ -5684,7 +6154,7 @@ check_auth_leg() {
     [ -z "${regex}" ] || runarg=(-run "${regex}")
     printf 'auth go test %s (leg %s/%s): %s%s\n' "${kind}" "${leg}" "${count}" "${pkg}" "${regex:+ -run ${regex}}"
     if [ "${kind}" != race-integration ]; then
-      auth_go test -mod=readonly -trimpath "${flags[@]}" "${runarg[@]}" "${pkgs[@]}"
+      auth_leg_go_test "${json}" -mod=readonly -trimpath "${flags[@]}" "${runarg[@]}" "${pkgs[@]}"
       continue
     fi
     want="$(cd "${ROOT}" && grep -hoE '^func TestRace[A-Za-z0-9_]+' "${pkg#"$(auth_go list -m)/"}"/*_test.go | sed 's/^func //' | LC_ALL=C sort -u || true)"
@@ -5695,7 +6165,7 @@ check_auth_leg() {
       [ -n "${want}" ] || die "auth race-integration: no TestRace* test found in ${pkg}"
     fi
     output="$(mktemp)"
-    if ! auth_go test -mod=readonly -trimpath "${flags[@]}" "${runarg[@]}" "${pkg}" >"${output}" 2>&1; then
+    if ! auth_leg_go_test "${json}" -mod=readonly -trimpath "${flags[@]}" "${runarg[@]}" "${pkg}" >"${output}" 2>&1; then
       cat "${output}" >&2
       rm -f "${output}"
       die "auth race-integration: ${pkg} failed"
@@ -5875,6 +6345,10 @@ auth_path_relevant() {
     cmd/auth-service/*|cmd/auth-migrate/*|internal/auth/*|internal/audit/*|internal/storage/postgres/authschema/*|contracts/auth/*|go.mod|go.sum|ci/check_go.sh|cmd/cigate/*|internal/cigates/*|ci/auth_gate_scope_exempt.txt|ci/auth_closure_allow.tsv|ci/auth-vuln-exceptions.tsv|ci/auth_queue_relevance.sh|ci/auth_corpus_queue_relevance.sh|ci/auth_corpus_paths.txt|.github/workflows/go-auth-service.yml)
       return 0
       ;;
+    # CHAOS-13693: the auth leg split and weight tables decide which names an auth leg runs; a table-only change runs the legs.
+    ci/auth_race_splits.tsv|ci/auth_race_split_weights.tsv|ci/auth_race_integration_weights.tsv|ci/auth_race_integration_splits.tsv|ci/auth_race_integration_split_weights.tsv)
+      return 0
+      ;;
   esac
   # A Go-package area path with an auth* or audit* directory segment: a package
   # that is new, deleted or moved is not in the head-tree candidate list.
@@ -5897,7 +6371,7 @@ auth_path_relevant() {
 check_auth_paths_selftest() {
   local closure inside outside file
   closure="$(printf 'internal/auth/authruntime\ninternal/platform/secrets\n')"
-  inside=(internal/authnew/a.go internal/some/auth_helper/x.go internal/audit/audit.go internal/auth/contracts/deleted_package/x.go cmd/auth-service/main.go internal/auth/authruntime/runtime.go internal/platform/secrets/secrets.go internal/auth/authruntime/testdata/fixture.txt internal/platform/secrets/testdata/nested/golden.json contracts/auth/v1/README.md go.mod ci/check_go.sh ci/auth_queue_relevance.sh ci/auth_corpus_queue_relevance.sh ci/auth_corpus_paths.txt)
+  inside=(internal/authnew/a.go internal/some/auth_helper/x.go internal/audit/audit.go internal/auth/contracts/deleted_package/x.go cmd/auth-service/main.go internal/auth/authruntime/runtime.go internal/platform/secrets/secrets.go internal/auth/authruntime/testdata/fixture.txt internal/platform/secrets/testdata/nested/golden.json contracts/auth/v1/README.md go.mod ci/check_go.sh ci/auth_queue_relevance.sh ci/auth_corpus_queue_relevance.sh ci/auth_corpus_paths.txt ci/auth_race_splits.tsv ci/auth_race_split_weights.tsv ci/auth_race_integration_weights.tsv ci/auth_race_integration_splits.tsv ci/auth_race_integration_split_weights.tsv)
   outside=(internal/providersync/sync.go docs/index.md web/README.md internal/platform/other/x.go internal/platform/secretsx/y.go src/dev_health_ops/cli.py)
   for file in "${inside[@]}"; do
     auth_path_relevant "${file}" "${closure}" || die "auth path filter: ${file} must select the auth gates and does not"
@@ -6116,9 +6590,8 @@ case "${1:-all}" in
     check_ci_leg "$@"
     ;;
   ci-leg-warm)
-    [ "$#" -eq 4 ] || die "ci-leg-warm accepts test|race SHARD COUNT"
-    shift
-    check_ci_leg_warm "$@"
+    { [ "$#" -eq 3 ] && [ "$2" = all ]; } || die "ci-leg-warm accepts all build|race"
+    check_ci_leg_warm_all "$3"
     ;;
   build)
     check_build

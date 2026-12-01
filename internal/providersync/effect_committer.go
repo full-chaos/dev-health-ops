@@ -174,13 +174,18 @@ func (committer EffectCommitter) commitPrepared(
 		default:
 			return result, ErrEffectLedgerConflict
 		}
+		// The chunk mark commits it (commitDeferredEmptyEffects); counted here as the write it replaces.
+		if committer.defersEmptyEffect(*effect, batch) {
+			result.Written++
+			continue
+		}
 		if err := committer.Ledger.BeginEffect(
 			ctx, claim, effect.Index, effect.ContentDigest, committer.now(),
 		); err != nil {
 			return result, err
 		}
 		if err := committer.Sink.WriteEffect(ctx, claim, batch); err != nil {
-			return result, err
+			return result, sinkConnectionDropped(ctx, *effect, batch, err)
 		}
 		if err := committer.commitEffect(ctx, claim, *effect, batch); err != nil {
 			return result, err
@@ -237,6 +242,12 @@ func effectBatchLess(left, right EffectBatch) bool {
 		return leftPriority < rightPriority
 	}
 	return left.Destination < right.Destination
+}
+
+// effectSplitsLast names the destinations whose rows splitCompleteRouteBatch puts in the last sub-chunks of an emission: a run's
+// report-completeness verdict must not commit before the last of the run's report rows.
+func effectSplitsLast(destination string) bool {
+	return destination == testOpsRunReportCompletenessDestination
 }
 
 func effectCommitPriority(destination string) int {

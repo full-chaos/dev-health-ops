@@ -451,6 +451,41 @@ and retry it with a bounded backfill (`POST
 `sync_watermarks`, see [ingestion-and-backfills](../../operate/run/ingestion-and-backfills.md))
 scoped to the affected repo and the marker's run window.
 
+Two in-archive member skips are recorded the same way: `compression_ratio`
+(a report member over the compression-ratio guard) and `archive_entry_cap`
+(report members past the per-archive entry cap). Both are non-blocking
+`report_member` causes that advance the watermark, so the run reads
+`reports_complete=false` instead of complete.
+
+**Skip counts are counts of skipped looks, not of distinct artifacts.** The sample holds one marker per (run, artifact,
+cause); a second member of the same artifact with the same cause, or a second read of the same artifact, adds to the count
+but not to the sample. A walk that reads a run again inside one unit (a re-anchored page, or the inclusive boundary second
+of a peeled range) does not count a deterministic skip again while its marker is still in the sample: `artifact_expired`,
+`artifact_oversized`, `unreadable_archive` and the member causes (`malformed`, `unreadable`, `unsafe_doctype`,
+`compression_ratio`, `archive_entry_cap`). The run's completeness row still carries the loss. These cases still count
+again, by design:
+
+- `artifact_unavailable` is counted per failed look: a later look can read the artifact, so a replay is new information.
+- A replay after the sample is full cannot be told apart from a new artifact and counts again (an over-count, never an
+  under-count).
+- A forward unit looks at a run in its own window and in the next one, and the route counts each attempt, so
+  `dev_health_provider_artifact_skipped_total` reads higher than the number of distinct artifacts. Only its rise above
+  zero is meaningful (the `ProviderArtifactSkipsSustained` alert reads only that).
+- Run-level observations (`per_run_cap`, `per_run_page_budget`, `aggregate_of_parts`, `aggregate_mismatch`) count each
+  read of the run, and `reports_skipped` sums them with the rest.
+
+None of these change the watermark, `reports_complete`, the run's verdict or the partial-success reason.
+
+The GitLab route shares that archive parse but fails on any other member skip, so it takes these two out and records them
+as its own chunked truncation component `report_member_dropped` (coverage_complete is false; the component advances the
+watermark). The same string is a `dev_health_provider_artifact_skipped_total{reason}` label value. The GitLab direct route
+does not record them.
+
+`dev_health_provider_artifact_reads_total{provider,dataset}` counts every artifact read attempt, healthy or skipped,
+at the same places that can record a skip: the GitHub chunked and direct tests routes (one per listed artifact, plus one per
+committed expired artifact in providerunit), and the GitLab chunked tests route (one per test_report fetch and one per job
+artifact). It is the denominator of the `ProviderArtifactSkipsSustained` ratio. The GitLab direct route records neither series.
+
 `dev_health_cicd_partial_success_total{reason}` counts, at
 unit-completion time, every cicd/tests unit that advanced its watermark while
 still carrying incomplete evidence — the UNIT-level view of "success, but with
@@ -504,6 +539,107 @@ signal for the terminal condition itself.
 The general rule this expresses: degrade quietly where the data still worth
 having outweighs what was lost, and fail loudly where it does not. A condition
 that cannot improve by being retried should never be reported as success.
+
+### How the GitHub run listing stays complete and fresh
+
+The GitHub tests and CI unit lists workflow runs by their `created` time. Three
+properties of that listing shape the walk:
+
+- GitHub returns at most 1,000 results for one `created` search: the listing
+  simply ends, with no next link, long before the route's own page budget.
+  The runs phase and the artifacts phase therefore peel the range. A listing
+  that consumed 1,000 runs may hide older ones, so the next range ends at the
+  oldest `created` time seen (to the second, inclusive; runs that share that
+  second are listed again and kept once). More than 1,000 runs in one second
+  cannot be walked past: the unit records `run_inventory_saturated` or
+  `artifact_inventory_saturated`, withholds its watermark and ends. The page
+  budget per phase (100 pages) still bounds a unit; a window over about 10,000
+  runs records `page_budget_exhausted` and withholds its watermark.
+- A run is kept when it was created inside the window, whatever the start of
+  its latest attempt: a rerun that starts after the window end and a run
+  queued across it are not dropped. A run created before the window, within
+  the refresh lookback (6 hours), is refreshed only when it changed since the
+  window start or is still open.
+- GitHub has no updated-time filter on that listing, so an open run (stored
+  `running` or `queued`) older than the lookback is re-read by id in a third
+  phase, `open`: the oldest stored open rows of the repository first, up to 100
+  a unit, or 300 while more than 1,000 such rows wait. A run GitHub no longer
+  has keeps its stored row with the status `deleted`; every reader that counts
+  pipeline rows leaves `deleted` out (one exported helper). The phase reads the
+  rate-limit headers of the unit's own responses and stops, with the marker
+  `open_phase_rate_floor`, when fewer than the larger of 500 and a fifth of the
+  limit remain, or when no header was seen. On every answer the client
+  retries (a 5xx, a 429, or a 403 it classes as a rate limit by its headers
+  or its body) it also reads that answer's own rate headers with the same
+  parser (the `X-RateLimit-*` names and their `RateLimit-*` aliases), not an
+  earlier reading. To that parser an empty or malformed header value counts
+  as absent: a 5xx with empty rate headers keeps the usual path, and a 429
+  with empty ones stops the requests (headroom unknown). The answer stops the phase's requests when it shows fewer
+  remaining than the floor (strictly under, as the check before each run), or
+  when it does not carry a usable remaining count and limit. A 5xx with
+  neither a remaining count nor a limit is the exception: it keeps the usual
+  path (retried, then a transient skip of the run, or an unknown branch
+  policy). A 403 the client does not class as a rate limit (a permission
+  denial) never stops it. After such a stop the client sends no further
+  request of the phase, and a refused request ends the phase with the same
+  marker (the low reading, or -1 when the headroom is unknown).
+  When the stopping answer ends its request on its own error (a 5xx or a rate
+  limit on the last attempt), that error takes its usual
+  path first (a skip of the run, or a unit failure). The phase then stops
+  before the next run: at the check before that run when the last usable
+  reading is under the floor, or else when that run's first request is
+  refused (marker -1). A success answer under the floor still lets the next
+  request of that run go; the check before the next run stops the phase.
+  A re-read that fails with an error of that run alone (410, 422, 409, another
+  4xx, a payload that does not decode, a 404 on its jobs pages, or a transient
+  error) skips the run: nothing is written for it, the walk moves past it, and
+  the next unit reads it again. A skip uses no cap slot; the skips of a unit
+  stop at the cap (marker `open_runs_skip_limit`). Each skip is one WARN line
+  with the run id and the reason, and one step of
+  `dev_health_provider_open_run_skipped_total{provider,dataset,reason}`; the
+  unit result carries `open_runs_skipped`. Three transient skips in a row with
+  no run re-read between them, a rate limit, an auth error or a cancel still
+  fail the unit.
+  The 6-hour lookback and the 100 / 300 re-read caps are fixed defaults, not
+  configurable.
+
+- A run that was final at its last read and is rerun later, after it left the
+  lookback and the open set, is found by a daily deep range of the runs phase.
+  The incremental unit whose window holds a UTC midnight (since < midnight <=
+  before) lists once more the runs created from 7 days before its window to
+  one second before the runs range. It keeps a run only when the run last
+  changed at or after the window start minus the window width (at least one
+  day) and at least the lookback after its creation; the kept run is written
+  like a listed run; a run with no creation time is not read there. The deep
+  range has its own budget of 1,000 pages (a page is charged when the walk
+  enters it; a resume inside a page re-fetches it for free). A deep range
+  stopped by that budget, by the walk record bound (its records do not count
+  toward the bound of the later phases) or by a saturated second records
+  `late_rerun_runs` (`page_budget_exhausted` or `listing_saturated`): the unit
+  reads `reports_complete=false`, and the watermark still advances, because
+  the window itself was walked. Backfill and full resync units list no deep
+  range.
+
+- The artifacts phase (test reports) lists runs created from the UTC date of
+  the window start minus the larger of one day and the window width. A run
+  re-run after it left that floor is listed by no claim that holds the re-run.
+  So the incremental unit whose window holds a UTC midnight also lists a
+  deeper artifacts range: from the same date minus 7 days to one second before
+  the floor. It reads a run of that range when the run is completed, started
+  by the window end, and changed since the window start minus the larger of
+  one day and the window width; a run with no creation time or no last-change
+  time is not read there. Each midnight has one owning unit, so this costs one
+  extra listing a day per repository, and a late re-run's reports land up to
+  one day plus a window width after it changed. The deeper range has its own
+  budget of 1,000 pages, charged like the runs phase's deep range. When it
+  runs out, or a second cannot be peeled past, the unit records
+  `late_rerun_reports` (`page_budget_exhausted` or `listing_saturated`):
+  `reports_complete` stays false and the watermark still advances.
+
+One case stays unseen: a run rerun more than 7 days after its creation (GitHub
+allows a rerun for 30 days) is not re-read, because no listing key reaches it.
+A rerun inside the 7 days lands at the next midnight unit, up to one day plus
+one window width after it ends.
 
 ### What a re-anchor cannot see
 
@@ -1491,6 +1627,47 @@ topology](#queue-topology)):**
   react; the GraphQL `CachedDataLoader` entries
   (`api/graphql/loaders/base.py`, `make_cache_key` + `mget`, 300 s TTL) are
   not epoch-aware and stay TTL-only — a follow-up, not part of this change.
+
+### The post_sync fan-out: outbox states and its durable outcome
+
+Finalize writes the run's once-only ledger row in `sync_run_post_dispatches`
+(kind `post_sync`) and arms the `post_sync` row of `sync_dispatch_outbox` as
+`pending`, in one transaction. The kernel claims that row and moves it to
+`dispatched` when it inserts the River `post_sync` job. Nothing closes a
+`post_sync` row after that: `dispatched` is its last state, for a fan-out that
+did its work and for one that never ran.
+
+The River job row does not last either. River's job cleaner deletes a finished
+job row once its state's retention has passed: by default 24 hours for a
+`completed` row and 7 days for a `discarded` one (`RIVER_COMPLETED_JOB_RETENTION`,
+`RIVER_DISCARDED_JOB_RETENTION`; see
+[Workers and jobs](../../operate/run/workers-and-jobs.md)).
+
+So the durable record of a fan-out is the ledger row. The fan-out
+(`NativePostSyncService.Fanout`, `internal/syncdispatchruntime/native_post_sync.go`)
+stamps two columns on it inside its own transaction, after every stage and just
+before the commit-time check:
+
+| Column | Value |
+| --- | --- |
+| `post_sync_outcome` | The fan-out outcome token: `published` (a daily run was started) or `no_repositories` (no plan, or a plan with no daily work). |
+| `post_sync_committed_at` | When the first committed fan-out wrote the outcome: the clock time of its last write, right before its commit. |
+
+The stamp commits with the work or rolls back with it, and the first committed
+outcome is kept: a later delivery of the same run changes nothing. So, after the
+River job row is gone:
+
+| Ledger row | Meaning |
+| --- | --- |
+| `published` | The fan-out committed and started daily work (its products are keyed `post-sync:<run id>`). |
+| `no_repositories` | The fan-out committed with no daily work: a no-op plan, or work other than daily metrics. |
+| both NULL | No committed fan-out is on record: it never ran, never committed, or ran before the columns existed (no row is backfilled). |
+
+The domain role, which runs the fan-out, holds UPDATE on these two columns
+only; every other ledger column stays insert-once. A delivery that is not
+current writes nothing. A run with no ledger row is not an error: the fan-out
+commits and logs one `post_sync_fanout.outcome_ledger_absent` warning with the
+run id.
 
 ## Deployment couplings
 

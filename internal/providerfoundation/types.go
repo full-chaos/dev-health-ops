@@ -415,6 +415,10 @@ type ProviderError struct {
 	// cause is set only by ResponseFailure, from a sentinel or a sanitised
 	// logging.TransportFailure / DecodeFailure error, so Error() may print it.
 	cause error
+
+	// cancelBesideFailure marks a transport failure of reason canceled whose
+	// cause also held a leaf that is not a cancellation; CallCancelled reads it.
+	cancelBesideFailure bool
 }
 
 // AfterResponse reports a failure raised after an HTTP response arrived, for
@@ -468,6 +472,14 @@ func (e *ProviderError) ResponseBodySnippet() string {
 	}
 	return body
 }
+
+// AuthStepError wraps a ProviderError raised while the client prepared the
+// credential for a request. The request itself was never sent.
+type AuthStepError struct{ Err error }
+
+func (e *AuthStepError) Error() string { return e.Err.Error() }
+
+func (e *AuthStepError) Unwrap() error { return e.Err }
 
 func (e *ProviderError) Retryable() bool {
 	return e.Class == ErrorTransient || e.Class == ErrorRateLimited

@@ -111,22 +111,53 @@ type handlers struct {
 // never carries the request path or the provider's own words.
 const providerNotFoundDetail = "The provider reported that the requested project, group or team was not found"
 
-// providerFailure answers a failed provider call: a provider "not found" is a
-// client error naming that, anything else stays a 500.
-func (h handlers) providerFailure(w http.ResponseWriter, r *http.Request, what string, err error) {
+// providerCredentialRefusedDetail is the fixed 422 text for a provider that
+// refused the stored credential (401, or a 403 that is not a rate limit: a
+// revoked token, or a token without the scope the call needs). Like
+// providerNotFoundDetail it never carries the provider's own words.
+const providerCredentialRefusedDetail = "The provider refused the stored credential: it is invalid, expired, or lacks the access this request needs. Check the token scopes or the app permissions"
+
+// providerFailure answers a failed provider call: a provider "not found" or a
+// refused credential (422) is a client error naming that, anything else stays a 500.
+// Not a 401/403: those name the caller's own session or role on this API.
+func (h handlers) providerFailure(w http.ResponseWriter, r *http.Request, provider, what string, err error) {
 	var providerErr *providerfoundation.ProviderError
-	if errors.As(err, &providerErr) && providerErr.Class == providerfoundation.ErrorNotFound {
-		h.logger.WarnContext(r.Context(), "provider reported not found", slog.String("step", what))
-		policy.WriteDetail(w, http.StatusNotFound, providerNotFoundDetail, nil)
-		return
+	if errors.As(err, &providerErr) {
+		switch providerErr.Class {
+		case providerfoundation.ErrorNotFound:
+			h.logger.WarnContext(r.Context(), "provider reported not found", slog.String("step", what), slog.String("provider", loggedProvider(provider)))
+			policy.WriteDetail(w, http.StatusNotFound, providerNotFoundDetail, nil)
+			return
+		case providerfoundation.ErrorAuthentication:
+			h.logger.WarnContext(r.Context(), "provider refused the credential", slog.String("step", what),
+				slog.String("provider", loggedProvider(provider)), slog.Int("provider_status", providerErr.StatusCode))
+			policy.WriteDetail(w, http.StatusUnprocessableEntity, providerCredentialRefusedDetail, nil)
+			return
+		}
 	}
 	h.internal(w, r, what, err)
 }
 
+// loggedProvider maps the route's provider value to a closed log value, so a
+// request cannot write its own text into the log line.
+func loggedProvider(provider string) string {
+	switch provider {
+	case "github":
+		return "github"
+	case "gitlab":
+		return "gitlab"
+	case "jira":
+		return "jira"
+	case "linear":
+		return "linear"
+	}
+	return "other"
+}
+
 func (h handlers) internal(w http.ResponseWriter, r *http.Request, what string, err error) {
-	h.logger.ErrorContext(r.Context(), "api route failed", slog.String("path", r.Pattern),
+	h.logger.Log(r.Context(), routeFailureLevel(err), "api route failed", slog.String("path", r.Pattern),
 		slog.String("step", what), slog.String("error", err.Error()))
-	policy.WriteInternal(w)
+	writeInternalUnlessRefused(w, err)
 }
 
 // orgIDOf is get_admin_org_id's own resolution: the CURRENT authenticated
@@ -153,7 +184,7 @@ type bodyKey struct{}
 func (h handlers) decodeFirst(guard *policy.Guard, next http.Handler) http.Handler {
 	guarded := guard.Wrap(policy.AdminOrg, next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, outcome, failure, err := pybody.Read(r)
+		body, outcome, failures, err := pybody.ReadChecked(r)
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
@@ -165,7 +196,7 @@ func (h handlers) decodeFirst(guard *policy.Guard, next http.Handler) http.Handl
 		}
 		switch outcome {
 		case pybody.DecodeFailed:
-			policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail([]pybody.Error{*failure}), nil)
+			policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(failures), nil)
 			return
 		case pybody.ParseFailed:
 			policy.WriteDetail(w, http.StatusBadRequest, "There was an error parsing the body", nil)
@@ -376,7 +407,7 @@ func discoverInvalidProviderDetail(provider string) *pyjson.Object {
 // and Fernet decryptor internal/apiservice already builds for
 // webhookintake), then calls the live provider API.
 func (h handlers) discoverTeams(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
+	query := httpapi.Query(r)
 	if !query.Has("provider") {
 		policy.WriteJSON(w, http.StatusUnprocessableEntity, discoverMissingProviderDetail(), nil)
 		return
@@ -500,7 +531,7 @@ func (h handlers) discoverTeams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.providerFailure(w, r, "discover teams", err)
+		h.providerFailure(w, r, provider, "discover teams", err)
 		return
 	}
 	policy.WriteModel(w, http.StatusOK, teamDiscoverResponseJSON(provider, teams, truncated, warnings), nil)
@@ -592,7 +623,10 @@ func (h handlers) updateTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	write := TeamWrite{Origin: existing.origin.Provider, TeamID: teamID, Name: existing.Name, Description: existing.Description}
+	// Only the fields of the body are written: the others are kept as
+	// stored when the write is made, not as read here.
+	write := TeamWrite{Origin: existing.origin.Provider, TeamID: teamID, Name: existing.Name, Description: existing.Description,
+		KeepName: !hasName, KeepDescription: !hasDescription, Update: true}
 	if hasName {
 		write.Name = name
 	}
@@ -601,13 +635,9 @@ func (h handlers) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasRepoPatterns {
 		write.RepoPatterns = &repoPatterns
-	} else {
-		write.RepoPatterns = ptrSlice(existing.RepoPatterns)
 	}
 	if hasProjectKeys {
 		write.ProjectKeys = &projectKeys
-	} else {
-		write.ProjectKeys = ptrSlice(existing.ProjectKeys)
 	}
 	updated, err := h.store.CreateOrUpdateTeam(r.Context(), orgIDOf(r.Context()), write)
 	if err != nil {
@@ -765,12 +795,10 @@ func (h handlers) createOrUpdateIdentity(w http.ResponseWriter, r *http.Request)
 	if hasEmail {
 		write.Email = &email
 	}
-	stored, err := h.store.CreateOrUpdateIdentity(ctx, orgID, write)
-	if err != nil {
-		h.internal(w, r, "create or update identity", err)
-		return
-	}
-	newFacets := storedFacets(stored)
+	// The rosters are reconciled BEFORE the identity is written: a roster
+	// edit refused with 409 leaves the identity as it was, so the same
+	// request sent again finds the same old facets and teams to remove.
+	newFacets := storedFacets(resolveIdentity(orgID, old, write, time.Now().UTC()))
 	staleFacets := map[string]bool{}
 	for facet := range oldFacets {
 		if !newFacets[facet] {
@@ -808,5 +836,10 @@ func (h handlers) createOrUpdateIdentity(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	stored, err := h.store.CreateOrUpdateIdentity(ctx, orgID, write)
+	if err != nil {
+		h.internal(w, r, "create or update identity", err)
+		return
+	}
 	policy.WriteModel(w, http.StatusOK, identityWrittenJSON(stored), nil)
 }

@@ -747,6 +747,24 @@ dho admin org entitlements revoke --org-id <uuid> --feature-key reports
 
 Read and change the LLM settings of an organization (`get`, `set`, `delete`). Run `dho admin llm-settings <verb> --help` for the flags.
 
+### `admin sync-configs artifact-excludes`
+
+Set, clear and show the CI artifact name prefixes that the GitHub tests sync skips (`ci_artifact_exclude_prefixes`). The list applies to every sync config of this integration: it is stored once, in the integration's config, which every sync unit of the integration reads, and every sync configuration of the integration shows it in `sync_options` (GET, list and the PATCH answer). A write replaces the whole list (the last writer wins); `--clear` or an empty list removes it for every sync config of the integration. The verbs and `PATCH /api/v1/admin/sync-configs/{config_id}` validate and write with the same code (`internal/artifactexclude`); `PATCH /api/v1/admin/integrations/{integration_id}` keeps the list when its new config does not carry the key. A skipped artifact is never downloaded and takes no per-run artifact slot. The verbs read the database from `MIGRATION_DATABASE_URI`, else `POSTGRES_URI`.
+
+```bash
+dho admin sync-configs artifact-excludes set --config-id <uuid> --prefix ci-images- --prefix ci-timings- --reason "ci artifacts that hold no report"
+dho admin sync-configs artifact-excludes set --config-id <uuid> --prefix ci-images- --reason "check first" --dry-run
+dho admin sync-configs artifact-excludes set --config-id <uuid> --clear --reason "the CI no longer uploads them"
+dho admin sync-configs artifact-excludes show --config-id <uuid>
+```
+
+| Subcommand | Description |
+|------------|-------------|
+| `set` | Replace the integration's list with the `--prefix` list (repeat the flag) or remove it (`--clear`); `--reason` is required and printed with the result. One JSON line: `action`, `config_id_prefix`, `org_id_prefix`, `integration_id_prefix` (8 characters each), `prefix_count`, `sync_options_changed`, `integration_config_changed`, `dry_run`, `reason`. `--dry-run` validates and reports, then rolls back |
+| `show` | One JSON line: the id prefixes, `integration_config_prefixes` (the list, or null) and `sync_options_prefixes` (a copy left in the configuration's own options by an earlier write, normally null) |
+
+Rules for the list (the API answers 422 with the field and the entry index; the verb prints `invalid_value`): a GitHub configuration only, 1 to 16 entries, each 1 to 100 characters from `A-Z a-z 0-9 . _ -`, no entry repeated (case-insensitive). A name matches an entry when it starts with it, case-insensitively. Unlike the PATCH, the verb does not refresh the GitHub work-item options from its environment: it changes only the list.
+
 ---
 
 ## Backfill Commands
@@ -852,7 +870,7 @@ verbs, and also the verbs that write outside the operator service:
 `partition-recompute`, `execution-repair`, `metrics remaining start`,
 `trigger-backstop` and `redrive`, `workgraph trigger` and `repair`,
 `investment trigger`, `external-recompute replay`, every `providersync retire-*`
-verb and `sync-dispatch-outbox close-backlog`. Each one writes its
+verb, `sync-dispatch-outbox close-backlog` and `sync-runs cancel`. Each one writes its
 `worker_operator_audits` row before it writes anything else, and completes it
 `succeeded` or `failed`. If the row cannot be written, the command stops with
 `audit_unavailable` and changes nothing. `--dry-run` writes nothing, so it
@@ -931,7 +949,8 @@ its own tag. Without the option the generation, the command and its output are
 unchanged.
 
 - The tag is 1 to 32 characters of `A-Z a-z 0-9 . _ -`. Anything else, and an empty
-  `--rerun-tag ""`, is `invalid_request` (exit 2) before the backend is opened.
+  `--rerun-tag ""`, is `invalid_request` (exit 2). The check runs before the audited write
+  starts, so no audit row is written and no run is stored.
 - Every other guard stays: the 31-day window, `--org-stdin` and the audited write. The
   coverage check of a call without `--repo-id`: a call WITHOUT `--rerun-tag` on a day that
   the nightly schedule or a post-sync run covered still answers `already_covered`; a call
@@ -954,6 +973,21 @@ unchanged.
   endpoint, so the signal is a log line per day (`rerun started`, `rerun already started,
   nothing new`, `rerun refused` with a `reason`), the stored run (its generation is
   derived from the tag).
+- A daily run whose dispatch could not materialize it (repository discovery failed on
+  every attempt, or the materialize refused) ends `failed`, and no command moves a
+  `failed` run back. Compute that day again with a rerun tag: it starts a new run, the
+  failed run stays `failed`, and the day marker certifies the new run when it succeeds.
+- A daily run whose finalize failed on its last attempt (every partition succeeded) also
+  ends `failed`, with the blocked reason `finalize_failed` (`metrics daily-blocked`), and
+  no command moves it back. Compute that day again with a rerun tag. The failed run stays
+  `failed`; its blocked marker clears at the next nightly reconcile once a later run of
+  the same day covers it: the later run succeeded and computes the whole organization, or
+  its succeeded partitions hold every repository of the failed run. Recompute window: a
+  later run that an operator reopened (a `finalize-redrive` or `partition-recompute` of a
+  succeeded run) still covers while it recomputes. Its `pending` and `running` partitions
+  count, a `failed_permanent` one does not, and if the reopened run ends `finalize_failed`
+  the next reconcile marks both runs again. An older success, a narrower `--repo-id` run, a
+  run that never succeeded and a `no_repositories` run do not cover.
 - The audit row holds the principal, the action, the organization, `--reason` and
   `--correlation-id`, and no tag. Pass the tag in `--correlation-id` as well
   (for example `--correlation-id chaos-NNNN-fix-1`), so the audit row names the rerun.
@@ -1023,11 +1057,11 @@ output, and claim expiration alone is not evidence retry is safe —
 actual review, and this bulk path must not quietly bypass that by
 auto-authorizing every ambiguous row with a generic hardcoded string. State
 what you actually checked — e.g. the redriven families' zero-row counters,
-or a fresh ClickHouse readback confirming no output landed yet. This matters
-most for families whose readers do not `argMax`/dedup by `computed_at` (e.g.
-`file_hotspots`/`file_metrics_daily`, which `SUM`s raw rows) — a needless
-retry there silently inflates scores rather than landing a harmless
-duplicate.
+or a fresh ClickHouse readback confirming no output landed yet. A redrive or
+retry of a family such as `file_hotspots` (tables `file_metrics_daily` and
+`file_hotspot_daily`, ReplacingMergeTree on the row key) stores new values that
+replace the earlier ones for that key: the newest row (by `computed_at`) wins and
+nothing is added to the old values. Readers dedup before they sum.
 
 Scoped to one organization and an inclusive UTC calendar-day range, in two
 steps that MUST run in this order (codex review, round 1: publishing a
@@ -1081,6 +1115,38 @@ SELECT dedupe_key, status, created_at FROM worker_job_outbox
 WHERE dedupe_key LIKE 'metrics.daily_partition:redrive:%'
 ORDER BY created_at DESC;
 ```
+
+#### `metrics testops-slot-recompute`
+
+The daily recurrence of a day X reads the 29 days before it. A later sync that retires
+a test report slot of a run on day D writes retraction rows, and the post-sync run
+computes only D. The days D+1 .. D+29 that were computed before keep the recurrence
+that counted the retired slot. This verb computes those days again.
+
+```bash
+kubectl exec -i <worker-pod> -- dho workers metrics testops-slot-recompute \
+  --org-stdin --from 2026-08-01 --to 2026-08-07 [--repo-id <uuid> ...] [--through 2026-09-05] \
+  --rerun-tag <tag> [--max-repo-days 200] [--apply --reason <code> --correlation-id <id>] < org-id-source
+```
+
+- The verb selects every repository-day of a run whose test suite key has a retraction
+  row as its newest version, with the retraction's day in `--from` .. `--to` (at most
+  31 days), and every day of such a run up to `--through`. No provider is named: every
+  provider that writes retraction rows is selected. It expands each day D to D .. D+29,
+  up to `--through`. D is in the set, so a lost post-sync run of D is repaired too. A
+  preview defaults `--through` to today (UTC); `--apply` needs it given, so a repeated
+  apply plans the same days.
+- Without `--apply` it only previews: it prints the days, the repository count of each
+  day and the first 8 characters of each repository id, and writes nothing.
+- `--apply` starts one tagged daily run per day for its repositories, through the
+  `metrics daily-start --rerun-tag` path, so a second call with the same plan and tag
+  starts nothing. It needs `--reason` and `--correlation-id`.
+- The plan is read and checked before the audited write: more repository-days than
+  `--max-repo-days` (default 200, at most 10,000) stops with `repo_day_cap`, and a day
+  of more repositories than one daily run admits (1,000) stops with `day_repo_cap`.
+  A stop prints its counts and writes nothing, not even an audit row.
+- Run it from a `go-scheduler` or `go-reconciler` pod: like every `dho workers` verb it
+  needs the coordinator DSN, and it reads ClickHouse through `CLICKHOUSE_URI`.
 
 #### `metrics daily-finalize`
 
@@ -2321,9 +2387,10 @@ dho migrate status --check
 # Print, read-only, what the upgrade will do to this database
 dho migrate postgres preflight
 
-# Build the failure-streak or open-units index without blocking writes (before the upgrade that carries it)
+# Build the failure-streak, open-units or finalize-outbox index without blocking writes (before the upgrade that carries it)
 dho migrate postgres build-index failure-streak
 dho migrate postgres build-index open-units
+dho migrate postgres build-index finalize-outbox
 
 # Show migration history
 dho migrate postgres history
@@ -2340,9 +2407,11 @@ dho migrate postgres heads
 
 `dho migrate postgres preflight` is read-only and exits 0 when the database is at the head, 10 when the upgrade applies cleanly (1 with `--strict`), 1 when the upgrade needs manual work, and 3 when the measurement did not happen.
 
-`dho migrate postgres build-index failure-streak` builds `ix_sync_run_units_failure_streak` with `CREATE INDEX CONCURRENTLY`, outside the upgrade transaction, so a large `sync_run_units` keeps taking writes. Each attempt runs under `--lock-timeout` (default 5s, up to `--attempts`, default 20, `--retry-delay` apart); an invalid leftover index is dropped and rebuilt. It exits 0 only when the index is present and valid. One run acts at a time: a run that finds another run holding the build lock exits 0 when the index is already valid, else non-zero (`build_index_lock_held`) with no DDL. The build lock is a session lock, so `MIGRATION_DATABASE_URI` and the `POSTGRES_URI` fallback must reach PostgreSQL directly or through a session-mode pooler; under a transaction-mode pooler the run exits non-zero (`build_index_session_changed`) with no further DDL. After such a refusal the build lock stays on the pooled backend until the pooler recycles that server connection (PgBouncer `server_lifetime`, default 3600 s; transaction mode runs no reset query); until then other runs exit non-zero (`build_index_lock_held`), or 0 when the index is already valid. The upgrade revision that carries the index (0159) then finds it and does nothing. The chart runs it as a pre-upgrade hook Job when `migrations.hook.streakIndex.enabled=true`.
+`dho migrate postgres build-index failure-streak` builds `ix_sync_run_units_failure_streak` with `CREATE INDEX CONCURRENTLY`, outside the upgrade transaction, so a large `sync_run_units` keeps taking writes. Each attempt runs under `--lock-timeout` (default 5s, up to `--attempts`, default 20, `--retry-delay` apart); an invalid leftover index is dropped and rebuilt. It exits 0 only when the index is present and valid. One run acts at a time: a run that finds another run holding the build lock exits 0 when the index is already valid, else non-zero (`build_index_lock_held`) with no DDL. The build lock is a session lock, so `MIGRATION_DATABASE_URI` and the `POSTGRES_URI` fallback must reach PostgreSQL directly or through a session-mode pooler; under a transaction-mode pooler the run exits non-zero (`build_index_session_changed`) with no further DDL. After such a refusal the build lock stays on the pooled backend until the pooler recycles that server connection (PgBouncer `server_lifetime`, default 3600 s; transaction mode runs no reset query); until then other runs exit non-zero (`build_index_lock_held`), or 0 when the index is already valid. The upgrade revision that carries the index (0159) then finds it and does nothing. The chart runs it as a pre-upgrade hook Job (never pre-install: a fresh install has no table yet) when `migrations.hook.streakIndex.enabled=true`.
 
 `dho migrate postgres build-index open-units` does the same for `ix_sync_run_units_open_run` (open units only; the materializer's dispatch and finalize candidate reads use it); the upgrade revision that carries it (0161) then finds it and does nothing. The chart runs it as a pre-upgrade hook Job when `migrations.hook.openUnitsIndex.enabled=true`.
+
+`dho migrate postgres build-index finalize-outbox` does the same for `ix_worker_job_outbox_finalize_domain_id` on `worker_job_outbox` (the `metrics.daily_finalize` rows only; the reconciler's stale-finalize survey reads it); the upgrade revision that carries it (0167) then finds it and does nothing. The chart runs it as a pre-upgrade hook Job when `migrations.hook.finalizeOutboxIndex.enabled=true`.
 
 **Flat aliases:** `dho migrate current`, `heads`, `history`, `status` and `downgrade` target PostgreSQL. `dho migrate upgrade` is not an alias: it runs the full set described above.
 

@@ -63,12 +63,6 @@ services:
       SSL_CERT_FILE: /etc/rehearsal/tls/issuer.pem
       AUTH_PROXY_SESSIONS: "true"
     volumes:
-      - type: volume
-        source: envelope_keys
-        target: /run/envelope/public
-        read_only: true
-        volume:
-          subpath: public
       - ${REHEARSAL_DIR:?}/tls/issuer.pem:/etc/rehearsal/tls/issuer.pem:ro
 volumes:
   rehearsal_keys:

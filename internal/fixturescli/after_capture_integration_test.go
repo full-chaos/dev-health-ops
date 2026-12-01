@@ -28,7 +28,9 @@ package fixturescli
 //     change"; any table that is NOT in the list and changes still fails.
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -87,6 +89,11 @@ type viewFilledTable struct {
 	// SourceWhere, when set, is the filter of the view: only the Source
 	// rows it keeps reach the table, so only they enter the rule.
 	SourceWhere string
+	// TableRule, when set, is the read of the table's value over the key in
+	// place of the aggregate of Column: the merge of an AggregatingMergeTree
+	// state. Such a table holds aggregate states, so no world freezes it; a
+	// provider world holds it to its rule on the producers' database instead.
+	TableRule string
 }
 
 // viewFilledAfterTheCapture names every table a migration added, after the
@@ -114,6 +121,27 @@ var viewFilledAfterTheCapture = map[string]viewFilledTable{
 		SourceRule:  "max(last_synced)",
 		SourceWhere: "NOT (provider = 'github' AND startsWith(project_id, 'ghprojv2:'))",
 	},
+	// The kept groups of a pull request: per key, the newest version that
+	// states each group's lead (merged_at; first_review_at with its counts).
+	"git_pull_request_kept": {
+		View: "git_pull_request_kept_mv", Source: "git_pull_requests",
+		Migration: "166_stored_version_kept_groups.sql",
+		Key:       []string{"org_id", "repo_id", "number"},
+		Column:    "merged",
+		SourceRule: "tuple(argMaxIf(tuple(merged_at), last_synced, merged_at IS NOT NULL), " +
+			"argMaxIf(tuple(first_review_at, changes_requested_count, reviews_count), last_synced, first_review_at IS NOT NULL))",
+		TableRule: "tuple(argMaxIfMerge(`merged`), argMaxIfMerge(`review`))",
+	},
+	// The kept group of a deployment: per key, the newest version that states
+	// merged_at, with its pull request number and tier.
+	"deployment_kept": {
+		View: "deployment_kept_mv", Source: "deployments",
+		Migration:  "166_stored_version_kept_groups.sql",
+		Key:        []string{"org_id", "repo_id", "deployment_id"},
+		Column:     "merged",
+		SourceRule: "argMaxIf(tuple(merged_at, pull_request_number, CAST(pull_request_tier, 'String')), last_synced, merged_at IS NOT NULL)",
+		TableRule:  "argMaxIfMerge(`merged`)",
+	},
 }
 
 // emptyColumnsAfterTheCapture names the String columns (DEFAULT ”) a migration
@@ -131,11 +159,15 @@ var emptyColumnsAfterTheCapture = map[string]map[string]string{
 		"target_ref_name": "127_projects_target_provenance.sql",
 	},
 	// The rule that matched a deployment's pull request link (CHAOS-9610): a
-	// captured deployment has no tier.
-	"deployments": {"pull_request_tier": "126_deployments_pull_request_tier.sql"},
+	// captured deployment has no tier. The commit sha a deployment deployed
+	// (CHAOS-9606): a captured deployment predates it.
+	"deployments": {"pull_request_tier": "126_deployments_pull_request_tier.sql", "commit_sha": "172_deployments_commit_sha.sql"},
 	// The provider's own stable id of a repository, and the path its id was
 	// minted from (CHAOS-3383): a captured repository row has neither.
 	"repos": {"provider_repo_id": "134_repos_provider_repo_id.sql", "identity_path": "138_repos_identity_path.sql"},
+	// The report slot of a GitHub test-report row (CHAOS-13873): a captured row predates it.
+	"test_suite_results": {"report_slot": "151_testops_report_slot_attempt.sql"},
+	"coverage_snapshots": {"report_slot": "151_testops_report_slot_attempt.sql"},
 	// The provider's own id and name of a team (CHAOS-9432): the frozen worlds'
 	// team rows were written before them and carry none.
 	"teams": {
@@ -163,6 +195,72 @@ var defaultedColumnsAfterTheCapture = map[string]map[string]defaultedColumn{
 		"target_kind":   {Migration: "127_projects_target_provenance.sql", Want: linearDateOr("project", "")},
 		"target_source": {Migration: "127_projects_target_provenance.sql", Want: linearDateOr("linear.project.targetDate", "")},
 	},
+}
+
+// zeroColumnsAfterTheCapture names the unsigned integer columns (DEFAULT 0) a migration added after the capture: table ->
+// column -> migration. A captured row has no value for them, so the load must leave them 0.
+var zeroColumnsAfterTheCapture = map[string]map[string]string{
+	// The run attempt of a GitHub test-report row (CHAOS-13873): a captured row predates it. The retraction flag of a dropped
+	// report's zero-measure row (CHAOS-14259): a captured row is a live row.
+	"test_suite_results": {"run_attempt": "151_testops_report_slot_attempt.sql", "retracted": "171_test_suite_results_retracted.sql"},
+	"test_case_results":  {"retracted": "171_test_suite_results_retracted.sql"},
+	"coverage_snapshots": {"run_attempt": "151_testops_report_slot_attempt.sql"},
+	// The rank of a transition among its item's transitions at one instant (CHAOS-14190): a captured row is the only
+	// transition of its instant as the Python sink wrote it, so it reads 0.
+	"work_item_transitions": {"tie_ordinal": "170_work_item_transitions_tie_ordinal.sql"},
+}
+
+// derivedColumnsAfterTheCapture names the Array(String) columns a migration
+// added after the capture whose DEFAULT is an expression of another column of
+// the same row: table -> column -> the migration and the value a captured row
+// reads. A captured row has no value for them, so the load must leave the DEFAULT.
+var derivedColumnsAfterTheCapture = map[string]map[string]derivedColumn{
+	// The unit's issue and pull request references (CHAOS-10726): the readers'
+	// JSONExtract of its evidence.
+	"work_unit_investments": {
+		"issue_refs": {Migration: "149_work_unit_investment_refs.sql", Want: evidenceRefs("issues")},
+		"pr_refs":    {Migration: "149_work_unit_investment_refs.sql", Want: evidenceRefs("prs")},
+	},
+	// The pre-slot keys a GitHub test-report row replaces (CHAOS-13925): DEFAULT [], so a captured row reads [].
+	"test_suite_results": {"legacy_suite_ids": {Migration: "152_testops_report_legacy_ids.sql", Want: noLegacyIDs}},
+	"coverage_snapshots": {"legacy_snapshot_ids": {Migration: "152_testops_report_legacy_ids.sql", Want: noLegacyIDs}},
+}
+
+// noLegacyIDs is the DEFAULT [] of a row that lists no pre-slot key.
+func noLegacyIDs(func(column string) any) []string { return []string{} }
+
+type derivedColumn struct {
+	Migration string
+	Want      func(value func(column string) any) []string
+}
+
+// evidenceRefs is JSONExtract(structural_evidence_json, key, 'Array(String)'):
+// [] for evidence that is not a JSON object holding key as an array of strings.
+func evidenceRefs(key string) func(value func(column string) any) []string {
+	return func(value func(column string) any) []string {
+		text, _ := value("structural_evidence_json").(string)
+		var evidence map[string]json.RawMessage
+		var refs []string
+		if json.Unmarshal([]byte(text), &evidence) != nil || json.Unmarshal(evidence[key], &refs) != nil || refs == nil {
+			return []string{}
+		}
+		return refs
+	}
+}
+
+// loadedStrings is a dumped Array(String) value as strings; ok is false for anything else.
+func loadedStrings(value any) ([]string, bool) {
+	items, ok := value.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, len(items))
+	for index, item := range items {
+		if out[index], ok = item.(string); !ok {
+			return nil, false
+		}
+	}
+	return out, true
 }
 
 type defaultedColumn struct {
@@ -199,6 +297,14 @@ func withoutColumnsAfterTheCapture(table FrozenTable) (FrozenTable, []string) {
 	for name, column := range defaultedColumnsAfterTheCapture[table.Name] {
 		added[name], empty[name] = column.Migration, column.Want
 	}
+	derived := map[string]func(value func(column string) any) []string{}
+	for name, column := range derivedColumnsAfterTheCapture[table.Name] {
+		added[name], derived[name] = column.Migration, column.Want
+	}
+	zero := map[string]bool{}
+	for name, migration := range zeroColumnsAfterTheCapture[table.Name] {
+		added[name], zero[name] = migration, true
+	}
 	if len(added) == 0 {
 		return table, nil
 	}
@@ -221,6 +327,53 @@ func withoutColumnsAfterTheCapture(table FrozenTable) (FrozenTable, []string) {
 			continue
 		}
 		drop[position] = true
+		if want, isDerived := derived[name]; isDerived {
+			if columnType := table.Columns[position].Type; columnType != "Array(String)" {
+				problems = append(problems, fmt.Sprintf("%s.%s (added by %s) is %s, not a derived Array(String)", table.Name, name, added[name], columnType))
+				continue
+			}
+			differing := 0
+			for _, row := range table.Rows {
+				value := func(column string) any {
+					for index, candidate := range table.Columns {
+						if candidate.Name == column && index < len(row) {
+							return row[index]
+						}
+					}
+					return nil
+				}
+				var loaded []string
+				isStrings := false
+				if position < len(row) {
+					loaded, isStrings = loadedStrings(row[position])
+				}
+				if !isStrings || !slices.Equal(loaded, want(value)) {
+					differing++
+				}
+			}
+			if differing > 0 {
+				problems = append(problems, fmt.Sprintf("%s.%s (added by %s, after the capture): %d of %d loaded rows differ from the DEFAULT of their own row; a captured row has no value, so the load must leave the DEFAULT",
+					table.Name, name, added[name], differing, len(table.Rows)))
+			}
+			continue
+		}
+		if zero[name] {
+			if columnType := table.Columns[position].Type; !strings.HasPrefix(columnType, "UInt") {
+				problems = append(problems, fmt.Sprintf("%s.%s (added by %s) is %s, not a defaulted unsigned integer", table.Name, name, added[name], columnType))
+				continue
+			}
+			valued := 0
+			for _, row := range table.Rows {
+				if position >= len(row) || row[position] == nil || fmt.Sprint(row[position]) != "0" {
+					valued++
+				}
+			}
+			if valued > 0 {
+				problems = append(problems, fmt.Sprintf("%s.%s (added by %s, after the capture): %d of %d loaded rows hold a value; a captured row has none, so the load must leave it 0",
+					table.Name, name, added[name], valued, len(table.Rows)))
+			}
+			continue
+		}
 		if want, isEmpty := empty[name]; isEmpty {
 			columnType := table.Columns[position].Type
 			if columnType != "String" && columnType != "LowCardinality(String)" {
@@ -394,13 +547,16 @@ func viewFilledTableProblems(t *testing.T, dsn, name string, rule viewFilledTabl
 // each as the aggregate over the key.
 func viewFilledQueries(name string, rule viewFilledTable) (want, got string) {
 	keys := "`" + strings.Join(rule.Key, "`, `") + "`"
-	aggregate := rule.SourceRule[:strings.Index(rule.SourceRule, "(")]
+	read := rule.TableRule
+	if read == "" {
+		read = rule.SourceRule[:strings.Index(rule.SourceRule, "(")] + "(`" + rule.Column + "`)"
+	}
 	where := ""
 	if rule.SourceWhere != "" {
 		where = " WHERE " + rule.SourceWhere
 	}
 	want = fmt.Sprintf("SELECT %s, toString(%s) FROM `%s`%s GROUP BY %s ORDER BY %s FORMAT TSV", keys, rule.SourceRule, rule.Source, where, keys, keys)
-	got = fmt.Sprintf("SELECT %s, toString(%s(`%s`)) FROM `%s` GROUP BY %s ORDER BY %s FORMAT TSV", keys, aggregate, rule.Column, name, keys, keys)
+	got = fmt.Sprintf("SELECT %s, toString(%s) FROM `%s` GROUP BY %s ORDER BY %s FORMAT TSV", keys, read, name, keys, keys)
 	return want, got
 }
 
@@ -475,6 +631,42 @@ func TestAfterCaptureRulesReportEveryDefectByName(t *testing.T) {
 	if _, problems := withoutColumnsAfterTheCapture(notNullable); len(problems) != 1 || !strings.Contains(problems[0], "not Nullable") {
 		t.Fatalf("a named column that is not nullable: %q", problems)
 	}
+	// ---- a derived Array(String) column added after the capture ----
+	refsColumns := []FrozenColumn{
+		{Name: "work_unit_id", Type: "String"},
+		{Name: "structural_evidence_json", Type: "String"},
+		{Name: "effort_basis", Type: "LowCardinality(String)"},
+		{Name: "evidence_quote_count", Type: "Nullable(UInt32)"},
+		{Name: "issue_refs", Type: "Array(String)"},
+		{Name: "pr_refs", Type: "Array(String)"},
+	}
+	refsClean := FrozenTable{Name: "work_unit_investments", Columns: refsColumns, Rows: [][]any{
+		{"u1", `{"issues":["i-1","i-2"],"prs":["p-1"]}`, "", nil, []any{"i-1", "i-2"}, []any{"p-1"}},
+		{"u2", ``, "", nil, []any{}, []any{}},
+		{"u3", `{"issues":[]}`, "", nil, []any{}, []any{}},
+	}}
+	if out, problems := withoutColumnsAfterTheCapture(refsClean); len(problems) != 0 || len(out.Columns) != 2 ||
+		out.Columns[0].Name != "work_unit_id" || out.Columns[1].Name != "structural_evidence_json" || len(out.Rows[0]) != 2 {
+		t.Fatalf("every row holds the DEFAULT of its evidence: %+v %v", out, problems)
+	}
+	// PLANT 5: a load that writes references its evidence does not hold.
+	refsWritten := FrozenTable{Name: "work_unit_investments", Columns: refsColumns, Rows: [][]any{
+		{"u1", `{"issues":["i-1","i-2"],"prs":["p-1"]}`, "", nil, []any{"i-1"}, []any{"p-1"}},
+		{"u2", ``, "", nil, []any{}, []any{}},
+	}}
+	if _, problems := withoutColumnsAfterTheCapture(refsWritten); len(problems) != 1 ||
+		!strings.HasPrefix(problems[0], "work_unit_investments.issue_refs (added by 149_work_unit_investment_refs.sql, after the capture): 1 of 2 loaded rows differ") {
+		t.Fatalf("a reference the evidence does not hold: %q", problems)
+	}
+	// The column is not an Array(String).
+	refsWrongType := FrozenTable{Name: "work_unit_investments", Columns: []FrozenColumn{
+		{Name: "structural_evidence_json", Type: "String"}, {Name: "effort_basis", Type: "String"}, {Name: "evidence_quote_count", Type: "Nullable(UInt32)"},
+		{Name: "issue_refs", Type: "String"}, {Name: "pr_refs", Type: "Array(String)"},
+	}, Rows: [][]any{{`{}`, "", nil, "", []any{}}}}
+	if _, problems := withoutColumnsAfterTheCapture(refsWrongType); len(problems) != 1 || !strings.Contains(problems[0], "not a derived Array(String)") {
+		t.Fatalf("a derived column that is not an Array(String): %q", problems)
+	}
+
 	// A table with no added column is returned as it is.
 	other := FrozenTable{Name: "git_commits", Columns: columns, Rows: [][]any{{"a", "value", "x", "o"}}}
 	if out, problems := withoutColumnsAfterTheCapture(other); len(problems) != 0 || len(out.Columns) != 4 {
@@ -644,6 +836,10 @@ func TestViewFilledRulesReadTheSourceRowsTheirViewKeeps(t *testing.T) {
 	}
 	if !strings.Contains(got, "toString(max(`relations_read_at`)) FROM `work_item_relations_read`") || strings.Contains(got, "WHERE") {
 		t.Fatalf("the table read = %q", got)
+	}
+	_, kept := viewFilledQueries("git_pull_request_kept", viewFilledAfterTheCapture["git_pull_request_kept"])
+	if !strings.Contains(kept, "toString(tuple(argMaxIfMerge(`merged`), argMaxIfMerge(`review`))) FROM `git_pull_request_kept`") {
+		t.Fatalf("the kept table read = %q, want the merge of its states", kept)
 	}
 	firstSeen, _ := viewFilledQueries("work_item_dependency_first_seen", viewFilledAfterTheCapture["work_item_dependency_first_seen"])
 	if strings.Contains(firstSeen, "WHERE") {

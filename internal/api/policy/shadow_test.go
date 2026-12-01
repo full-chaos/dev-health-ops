@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 
 	authv1 "github.com/full-chaos/dev-health-ops/contracts/auth/v1"
 	"github.com/full-chaos/dev-health-ops/internal/auth/policycatalog"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/refusedaddr"
 )
 
 // shadowBearer matches the PDP's principal_reference pattern, so the pep client sends it.
@@ -79,12 +81,21 @@ type testPDP struct {
 	obligations map[string]any
 	mu          sync.Mutex
 	seen        []pdpSeen
+	dead        atomic.Bool
+	deadHits    atomic.Int32
 }
 
 func newTestPDP(t *testing.T, verdict func(action string) (bool, string)) *testPDP {
 	t.Helper()
 	p := &testPDP{verdict: verdict}
 	p.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p.dead.Load() {
+			p.deadHits.Add(1)
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
 		var body struct {
 			PrincipalReference string `json:"principal_reference"`
 			Action             string `json:"action"`
@@ -125,6 +136,10 @@ func newTestPDP(t *testing.T, verdict func(action string) (bool, string)) *testP
 	t.Cleanup(p.srv.Close)
 	return p
 }
+
+// kill makes the PDP refuse every connection without releasing its address: the listener stays bound until t.Cleanup,
+// so no later test's PDP can rebind the URL.
+func (p *testPDP) kill() { p.dead.Store(true) }
 
 func (p *testPDP) client(t *testing.T) *pep.Client {
 	t.Helper()
@@ -230,9 +245,7 @@ func shadowRequest(h http.Handler, method, path string) response {
 }
 
 func TestShadowPDPDownRequestStillServed(t *testing.T) {
-	dead := httptest.NewServer(http.NotFoundHandler())
-	url := dead.URL
-	dead.Close()
+	url := "http://" + refusedaddr.Addr(t)
 	client, err := pep.New(pep.Config{BaseURL: url, AllowPlainHTTP: true, HTTPClient: &http.Client{}, ClientService: "dev-health-ops-api", Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -366,8 +379,6 @@ func TestShadowSkipsAreCountedAndAskNothing(t *testing.T) {
 	}{
 		{"high-risk row with the second switch off", func() *accessStore { return personaStore(personaAdmin) }, userClaims(nil), "POST", "/api/v1/admin/teams",
 			func(c *ShadowConfig) { c.HighRisk = false }, nil, []string{"skipped"}},
-		{"caller with no organization on an org row", func() *accessStore { return personaStore(personaSuperuser) },
-			userClaims(func(c *AccessTokenClaims) { c.OrgID = nil }), "GET", "/api/v1/billing/invoices", nil, nil, []string{"skipped"}},
 		{"route with no action row", func() *accessStore { return personaStore(personaAdmin) }, userClaims(nil), "GET", "/api/v1/admin/other", nil, nil, nil},
 	}
 	for _, tc := range cases {
@@ -384,6 +395,22 @@ func TestShadowSkipsAreCountedAndAskNothing(t *testing.T) {
 				t.Fatalf("%d PDP calls, want 0", n)
 			}
 		})
+	}
+}
+
+// CHAOS-13675: a token with no organization on an organization row is asked what the enforcer asks it (decideOrgless):
+// the one platform action the legacy guard admits it by, with no organization, never the row's organization action.
+func TestShadowAsksAnOrglessTokenThePlatformActionOnAnOrgRow(t *testing.T) {
+	rec := recordShadow(t)
+	pdp := newTestPDP(t, allowAll)
+	sh, _ := newShadowFor(t, pdp.client(t), nil)
+	shadowRequest(shadowHandler(t, personaStore(personaSuperuser), userClaims(func(c *AccessTokenClaims) { c.OrgID = nil }), sh, nil), "GET", "/api/v1/billing/invoices")
+	sh.wg.Wait()
+	if _, results := rec.snapshot(); !slices.Equal(results, []string{"match"}) {
+		t.Fatalf("results %v, want [match]", results)
+	}
+	if calls := pdp.calls(); len(calls) != 1 || calls[0].Action != ActionAdminOrgs || calls[0].Type != "platform" || calls[0].HasOrg {
+		t.Fatalf("PDP saw %+v, want one platform question admin.orgs with no organization", calls)
 	}
 }
 
@@ -487,7 +514,7 @@ func TestShadowADelegatedBearerIsAsked(t *testing.T) {
 
 // The result set is closed and the counter's description names exactly it.
 func TestShadowResultSetIsClosed(t *testing.T) {
-	want := []string{"match", "mismatch", "error", "dropped", "skipped", "impersonation_refused"}
+	want := []string{"match", "mismatch", "error", "dropped", "skipped", "impersonation_refused", "decided_no_question"}
 	if !slices.Equal(shadowResults, want) {
 		t.Errorf("shadow results %v, want %v", shadowResults, want)
 	}

@@ -2,13 +2,18 @@ package remaining
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/rowview"
 	"github.com/full-chaos/dev-health-ops/internal/storage/clickhouse/liverow"
+	"github.com/full-chaos/dev-health-ops/internal/teamactive"
+	"github.com/full-chaos/dev-health-ops/internal/teamattribution"
+	"github.com/full-chaos/dev-health-ops/internal/teamownership"
 )
 
 // recommendationsDetachedWriteTimeout bounds the post-cancellation write.
@@ -40,14 +45,24 @@ var discoverTeamIDsSQL = `
       AND ` + rowview.OrgPredicate("work_item_metrics_daily", "") + `
       AND ` + liverow.Predicate("work_item_metrics_daily", "")
 
-// DiscoverTeamIDs returns the teams with recent activity for an org.
+// DiscoverTeamIDs returns the teams to evaluate for an org: the teams with
+// recent work item rows, plus the teams that own a project at asOf
+// (teamattribution LoadProjects, co-owners included), plus the teams that own a
+// repository at asOf (the window end; teamownership.OwnerCandidatesByRepo,
+// co-owners included). A team in several sets is listed once. ONE activity
+// snapshot (teamactive.LoadInactive), read after the work item and project
+// sets, decides for the whole union: the repository owner read is bound to it
+// (it reads no teams row), and every team the snapshot names inactive is
+// dropped. Without the owner teams, a quiet owner team is never evaluated, so
+// its old fired rules never get the fired=false rows that clear them.
 //
 // The org predicate is appended only for a real org, matching the reference:
 // "default" is the single-tenant sentinel and is not a value present in
 // org_id, so filtering on it would return no teams and silently evaluate
-// nothing at all.
+// nothing at all. The owner teams are read only for a real org for the same
+// reason.
 func (executor *RecommendationsExecutor) DiscoverTeamIDs(
-	ctx context.Context, orgID string,
+	ctx context.Context, orgID string, asOf time.Time,
 ) ([]string, error) {
 	if executor == nil || executor.conn == nil {
 		return nil, ErrRecommendationsUnavailable
@@ -66,18 +81,70 @@ func (executor *RecommendationsExecutor) DiscoverTeamIDs(
 	}
 	defer func() { _ = rows.Close() }()
 
+	seen := map[string]bool{}
 	var teamIDs []string
+	add := func(teamID string) {
+		if teamID != "" && !seen[teamID] {
+			seen[teamID] = true
+			teamIDs = append(teamIDs, teamID)
+		}
+	}
 	for rows.Next() {
 		var teamID string
 		if err := rows.Scan(&teamID); err != nil {
 			return nil, fmt.Errorf("scan recommendation team id: %w", err)
 		}
-		if teamID != "" {
-			teamIDs = append(teamIDs, teamID)
-		}
+		add(teamID)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate recommendation team ids: %w", err)
+	}
+
+	if orgID != "" && orgID != "default" {
+		loadProjects := executor.loadProjectOwners
+		if loadProjects == nil {
+			loadProjects = teamattribution.ClickHouseFactSource{Conn: executor.conn}.LoadProjects
+		}
+		projects, err := loadProjects(ctx, orgID, asOf)
+		var bound *providerfoundation.EffectBoundError
+		switch {
+		case errors.As(err, &bound):
+			// The project owners are an addition to the other two sets: past the
+			// read's row bound the run keeps them and skips only the project owners.
+			executor.warnf("recommendations.discovery.project_owners_skipped_bound",
+				"org_id", orgID, "limit", bound.Limit, "rows", bound.Rows)
+			recordRecommendationsDiscoveryOutcome(ctx, recommendationsDiscoveryProjectOwnersSkippedBound)
+			projects = nil
+		case err != nil:
+			return nil, fmt.Errorf("discover recommendation project owner teams: %w", err)
+		}
+		for _, project := range projects {
+			add(project.TeamID)
+		}
+		// ONE activity snapshot for the whole union, read after the work item and
+		// project sets so the latest instant wins. The repository owner read is
+		// bound to it, so no set reads activity on its own. A failed read fails
+		// discovery: an empty set read from an error would evaluate a retired team.
+		inactive, err := teamactive.LoadInactive(ctx, executor.conn, orgID)
+		if err != nil {
+			return nil, fmt.Errorf("discover recommendation teams: %w", err)
+		}
+		owners, err := teamownership.OwnerCandidatesByRepo(ctx, executor.conn, orgID, asOf, inactive)
+		if err != nil {
+			return nil, fmt.Errorf("discover recommendation repository owner teams: %w", err)
+		}
+		for _, ownerTeams := range owners {
+			for _, teamID := range ownerTeams {
+				add(teamID)
+			}
+		}
+		kept := teamIDs[:0]
+		for _, teamID := range teamIDs {
+			if !inactive.Has(teamID) {
+				kept = append(kept, teamID)
+			}
+		}
+		teamIDs = kept
 	}
 
 	// A DELIBERATE, OBSERVABLE DIVERGENCE FROM THE ORACLE. Ruled, and listed as
@@ -160,7 +227,7 @@ func (executor *RecommendationsExecutor) ComputeOrg(
 	// defensive-looking normalisation.
 	teamIDs := []string{teamID}
 	if teamID == "" {
-		discovered, err := executor.DiscoverTeamIDs(ctx, orgID)
+		discovered, err := executor.DiscoverTeamIDs(ctx, orgID, recommendationsWindowEnd(now))
 		if err != nil {
 			return OrgOutcome{}, err
 		}

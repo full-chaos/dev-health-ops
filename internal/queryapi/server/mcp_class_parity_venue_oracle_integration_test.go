@@ -54,6 +54,7 @@ var mcpParityGeneratedTables = []string{
 	"compounding_risk_daily",
 	"estimate_coverage_metrics_daily",
 	"incident_metrics_daily",
+	"repo_complexity_daily",
 	"repo_metrics_daily",
 	"team_cognitive_load_daily",
 	"team_metrics_daily",
@@ -65,6 +66,10 @@ var mcpParityGeneratedTables = []string{
 	"work_item_completion_daily",
 	"work_item_metrics_daily",
 }
+
+// mcpParityTopUpTables are generated tables the frozen world fills with rows that hold only zeros: they are seeded
+// even when not empty, so the root that reads them is measured on a non-zero answer.
+var mcpParityTopUpTables = map[string]bool{"repo_complexity_daily": true}
 
 // mcpPolicyRefusalStatuses are the statuses of the MCP listener's own policy gates (a size or cost cap, an
 // allowlist, an identity rule): a shape the class refuses by policy while the document route serves it is not a
@@ -305,7 +310,7 @@ func mcpParitySeedGeneratedTables(ctx context.Context, t *testing.T, conn driver
 		if err := conn.QueryRow(ctx, "SELECT count() FROM `"+table+"`").Scan(&existing); err != nil {
 			t.Fatalf("count %s: %v", table, err)
 		}
-		if existing > 0 {
+		if existing > 0 && !mcpParityTopUpTables[table] {
 			continue
 		}
 		columns, err := mcpParityColumns(ctx, conn, table)
@@ -378,6 +383,22 @@ var mcpParityOverrides = map[string]map[string]string{
 	// row_view is the view of a row: the empty string is a legacy row, which every reader keeps (CHAOS-8863). A
 	// generated string would be a view no reader asks for and the capacity reads would find no rows.
 	"work_item_metrics_daily": {"row_view": "CAST('' AS LowCardinality(String))"},
+	// team_repo_ownership is read at the request by the TestOps TEAM series, the scoped tiles and every team scope: an
+	// ownership row counts when valid_from <= now < valid_to. A generated valid_to is a past instant (an expired row)
+	// and a generated valid_from a recent one, so every owner would be expired and the TestOps TEAM series would be
+	// empty. The rows are written as the sync derivation writes an open claim (CHAOS-13804): the teams of the world
+	// own the repository from the start of the window, no end.
+	"team_repo_ownership": {
+		"valid_from": "CAST(now() - toIntervalDay(60) AS DateTime64(3, 'UTC'))",
+		"valid_to":   "CAST(NULL AS Nullable(DateTime64(3, 'UTC')))",
+	},
+	// retracted is the marker that retires a day (CHAOS-14008, CHAOS-14148): a generated 1 would retire every generated row, so
+	// the table reads as empty. Every generated row is a measurement, as every row the daily writers compute (they never name
+	// the column; only their marker row stores 1, with no measure).
+	"testops_coverage_metrics_daily": {"retracted": "toUInt8(0)"},
+	"testops_pipeline_metrics_daily": {"retracted": "toUInt8(0)"},
+	"incident_metrics_daily":         {"retracted": "toUInt8(0)"},
+	"repo_metrics_daily":             {"retracted": "toUInt8(0)"},
 	"compounding_risk_daily": {
 		"scope":    "CAST(if(entity = 0, 'repo', 'team') AS Enum8('repo' = 1, 'team' = 2))",
 		"scope_id": "if(entity = 0, '%REPO%', arrayElement(%TEAMS%, entity + 1))",
@@ -455,7 +476,7 @@ func mcpParityStartPlane(t *testing.T, ctx context.Context, venue *venueoracle.V
 	}
 	t.Cleanup(plane.Close)
 	_, loopback, _ := net.ParseCIDR("127.0.0.1/32")
-	public, internal := Listeners("127.0.0.1:0", "127.0.0.1:0", plane, nil, []*net.IPNet{loopback})
+	public, internal := Listeners("127.0.0.1:0", "127.0.0.1:0", plane, []*net.IPNet{loopback})
 	mcp := MCPListener("127.0.0.1:0", plane, []*net.IPNet{loopback})
 	for _, listener := range []*Listener{public, internal, mcp} {
 		if listener == nil {
@@ -617,7 +638,7 @@ func mcpParityHasErrors(body string) bool {
 }
 
 // mcpParityHoldsData reports whether the answer carries at least one scalar other than a null, an empty string, a
-// zero-length list or __typename: two empty answers agree without either route having read anything.
+// zero number, false, a zero-length list or __typename: two empty answers agree without either route having read anything.
 func mcpParityHoldsData(value any) bool {
 	switch v := value.(type) {
 	case nil:
@@ -639,11 +660,41 @@ func mcpParityHoldsData(value any) bool {
 	case string:
 		return v != ""
 	case json.Number:
-		return true
-	case float64, bool:
-		return true
+		number, err := v.Float64()
+		return err != nil || number != 0
+	case float64:
+		return v != 0
+	case bool:
+		return v
 	}
 	return true
+}
+
+func TestMCPParityHoldsDataCountsOnlyNonZeroScalars(t *testing.T) {
+	cases := []struct {
+		name  string
+		value any
+		want  bool
+	}{
+		{"zero json number", json.Number("0"), false},
+		{"zero float json number", json.Number("0.0"), false},
+		{"non-zero json number", json.Number("3"), true},
+		{"zero float64", float64(0), false},
+		{"non-zero float64", float64(2.5), true},
+		{"false", false, false},
+		{"true", true, true},
+		{"empty string", "", false},
+		{"non-empty string", "x", true},
+		{"zero KPIs and empty list", map[string]any{"__typename": "Kpi", "count": json.Number("0"), "ok": false, "items": []any{}}, false},
+		{"zero KPIs and one non-zero", map[string]any{"count": json.Number("0"), "items": []any{map[string]any{"n": json.Number("1")}}}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mcpParityHoldsData(tc.value); got != tc.want {
+				t.Fatalf("mcpParityHoldsData(%#v) = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
 }
 
 // mcpParityRegisteredDocuments is every document registrydump lists, current and legacy texts both: the edge oracle's

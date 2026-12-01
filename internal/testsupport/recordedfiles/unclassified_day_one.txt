@@ -394,7 +394,6 @@ internal/jobs/operational/testdata/billing_email/subscription_changed__ascii.jso
 internal/jobs/operational/testdata/billing_email/trial_expired__ascii.json
 internal/jobs/operational/testdata/billing_email/trial_expiring__ascii.json
 internal/jobs/operational/testdata/billing_email/trial_started__ascii.json
-internal/jobs/report/testdata/weekly_health.golden.md
 internal/providerfoundation/testdata/normalized_envelope_parity.json
 internal/providerfoundation/testdata/provider_parity.json
 internal/providersync/testdata/earlier_binary/prepared_route_snapshot.go.txt
@@ -438,7 +437,6 @@ internal/providersync/testdata/investment_configs/raises_rule_not_mapping.yaml
 internal/providersync/testdata/investment_configs/raises_rules_null.yaml
 internal/providersync/testdata/investment_configs/raises_sexagesimal_label.yaml
 internal/providersync/testdata/investment_configs/yes_priorities.yaml
-internal/providersync/testdata/oracle_frozen/README.md
 internal/providersync/testdata/prepared_snapshots/github_deployments_ledger.json
 internal/providersync/testdata/prepared_snapshots/github_deployments_payload.json
 internal/providersync/testdata/status_mapping_configs/case_folding.yaml
@@ -607,16 +605,11 @@ internal/queryapi/server/testdata/wire_capture/acr_repository_scopes_captured.gr
 internal/queryapi/server/testdata/wire_capture/aiattributionoverview_captured.graphql
 internal/queryapi/server/testdata/wire_capture/aicomparison_captured.graphql
 internal/queryapi/server/testdata/wire_capture/aigovernancesummary_captured.graphql
-internal/queryapi/server/testdata/wire_capture/aireviewload_captured.graphql
 internal/queryapi/server/testdata/wire_capture/airiskbreakdown_captured.graphql
 internal/queryapi/server/testdata/wire_capture/busfactor_captured.graphql
 internal/queryapi/server/testdata/wire_capture/catalog_values_captured.graphql
 internal/queryapi/server/testdata/wire_capture/clone_saved_report_captured.graphql
 internal/queryapi/server/testdata/wire_capture/create_saved_report_captured.graphql
-internal/queryapi/server/testdata/wire_capture/data_health_connectors_captured.graphql
-internal/queryapi/server/testdata/wire_capture/data_health_identity_captured.graphql
-internal/queryapi/server/testdata/wire_capture/data_health_mapping_coverage_captured.graphql
-internal/queryapi/server/testdata/wire_capture/data_health_metric_lineage_captured.graphql
 internal/queryapi/server/testdata/wire_capture/delete_saved_report_captured.graphql
 internal/queryapi/server/testdata/wire_capture/experiments_captured.graphql
 internal/queryapi/server/testdata/wire_capture/featureflagevents_captured.graphql
@@ -631,13 +624,9 @@ internal/queryapi/server/testdata/wire_capture/saved_report_captured.graphql
 internal/queryapi/server/testdata/wire_capture/saved_reports_captured.graphql
 internal/queryapi/server/testdata/wire_capture/securityalerts_captured.graphql
 internal/queryapi/server/testdata/wire_capture/securityoverview_captured.graphql
-internal/queryapi/server/testdata/wire_capture/testopsrisk_captured.graphql
-internal/queryapi/server/testdata/wire_capture/testopstest_captured.graphql
 internal/queryapi/server/testdata/wire_capture/trigger_report_captured.graphql
 internal/queryapi/server/testdata/wire_capture/update_saved_report_captured.graphql
 internal/queryapi/server/testdata/wire_capture/workunitteamattributions_captured.graphql
-internal/queryapi/server/testdata/wire_form/capacityForecasts.graphql
-internal/queryapi/server/testdata/wire_form/throughputForecast.graphql
 internal/queryapi/server/testdata/work_unit_explain/malformed_end_date.json
 internal/queryapi/server/testdata/work_unit_explain/malformed_start_date.json
 internal/queryapi/server/testdata/work_unit_explain/non_numeric_range_days.json

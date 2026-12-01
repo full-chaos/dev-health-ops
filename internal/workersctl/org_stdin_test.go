@@ -23,10 +23,13 @@ func orgStdinVerbs() map[string][]string {
 		"metrics daily-start": {"metrics", "daily-start", "--day", "2026-08-01"},
 		"metrics partition-recompute": {"metrics", "partition-recompute", "--from", "2026-08-01", "--to", "2026-08-01",
 			"--family", "repo_user_commit", "--review-evidence", "testing"},
+		"metrics testops-slot-recompute": {"metrics", "testops-slot-recompute", "--from", "2026-08-01", "--to", "2026-08-01",
+			"--through", "2026-08-01", "--rerun-tag", "fix-1", "--apply"},
 		"providersync retire-jira-project-as-team": {"providersync", "retire-jira-project-as-team"},
 		"providersync carry-team-ids":              {"providersync", "carry-team-ids"},
 		"providersync compact-ownership-intervals": {"providersync", "compact-ownership-intervals", "--apply", "--workers-paused"},
 		"providersync drain-removed-dependencies":  {"providersync", "drain-removed-dependencies", "--apply", "--workers-paused"},
+		"sync-runs cancel":                         {"sync-runs", "cancel", "--run", "0b1f3b0a-6d0c-4f5e-9a55-1c2d3e4f5a6b"},
 	}
 }
 
@@ -241,6 +244,52 @@ func TestExecuteRefusesBadOrgStdinBeforeBuildingARuntime(t *testing.T) {
 		code := executeWithStdin(context.Background(), args, empty, strings.NewReader(orgStdinTestOrg+"\n"), &stdout, &stderr)
 		if code != 1 || !strings.Contains(stderr.String(), "configuration_error") || strings.Contains(stderr.String(), orgStdinTestOrg) {
 			t.Fatalf("%s: valid id: code=%d stderr=%q, want to pass validation and stop at configuration", verb, code, stderr.String())
+		}
+	}
+}
+
+// Go's flag.Bool takes 1, t, T, True and TRUE as true. Every spelling must
+// reach the stdin preflight before any runtime exists, and a spelling that
+// means false must leave stdin alone.
+func TestOrgStdinPreflightReadsEveryGoBooleanSpelling(t *testing.T) {
+	empty := func(string) (string, bool) { return "", false }
+	run := func(base []string, stdin io.Reader, extra ...string) (int, string) {
+		args := append(append(append([]string{}, base...), auditFlags()...), extra...)
+		var stdout, stderr bytes.Buffer
+		code := executeWithStdin(context.Background(), args, empty, stdin, &stdout, &stderr)
+		return code, stderr.String()
+	}
+	for verb, base := range orgStdinVerbs() {
+		for _, spelling := range []string{"true", "TRUE", "True", "T", "t", "1"} {
+			for _, prefix := range []string{"--", "-"} {
+				flag := prefix + "org-stdin=" + spelling
+				t.Run(verb+"/"+flag, func(t *testing.T) {
+					code, stderr := run(base, strings.NewReader(""), flag)
+					if code != 2 || !strings.Contains(stderr, "org_stdin_empty") {
+						t.Fatalf("code=%d stderr=%q, want the stdin preflight refusal", code, stderr)
+					}
+				})
+			}
+		}
+		for _, spelling := range []string{"false", "FALSE", "False", "F", "f", "0"} {
+			flag := "--org-stdin=" + spelling
+			t.Run(verb+"/"+flag, func(t *testing.T) {
+				reader := &countingReader{}
+				_, stderr := run(base, reader, flag)
+				if reader.reads != 0 || strings.Contains(stderr, "org_stdin_") {
+					t.Fatalf("reads=%d stderr=%q, want stdin untouched", reader.reads, stderr)
+				}
+			})
+		}
+		for _, orgFlag := range [][]string{{"--org="}, {"-org="}, {"--org", orgStdinTestOrg}, {"--org=" + orgStdinTestOrg}} {
+			for _, stdinFlag := range []string{"--org-stdin", "--org-stdin=1", "--org-stdin=T"} {
+				t.Run(verb+"/"+stdinFlag+"/"+strings.Join(orgFlag, " "), func(t *testing.T) {
+					code, stderr := run(base, strings.NewReader(orgStdinTestOrg+"\n"), append([]string{stdinFlag}, orgFlag...)...)
+					if code != 2 || stderr != invalidRequestJSON {
+						t.Fatalf("code=%d stderr=%q, want invalid_request", code, stderr)
+					}
+				})
+			}
 		}
 	}
 }

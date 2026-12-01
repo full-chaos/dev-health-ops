@@ -6,8 +6,10 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/changefailure"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/prrework"
+	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/testops"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/rowview"
 	"github.com/full-chaos/dev-health-ops/internal/storage/clickhouse/liverow"
+	"github.com/full-chaos/dev-health-ops/internal/teamkeytables"
 )
 
 // CHAOS-4246: the weekly-report engine charts daily metric rollups that are
@@ -51,15 +53,55 @@ type chartRule struct {
 // repo_metrics_daily.pr_rework_ratio is DEPRECATED: it divides by all merged
 // pull requests and holds 0 where nothing was reviewed, so it is never
 // charted. A bucket with no reviewed pull request has no point.
+//
+// The pipeline failure rate is the bucket's failures over its completed runs
+// (succeeded or failed), from the counts of the metric's own table. The stored
+// failure_rate column holds 0 on a day with no completed run, so it is never
+// charted. A bucket with no completed run has no point.
+//
+// The pipeline success rate is the same rule over successes, from the counts of
+// testops_pipeline_metrics_daily, as Pipelines, Home and Risk read them. The
+// CI/CD column cicd_metrics_daily.success_rate divided by every run (cancelled,
+// skipped and running included) and held 0 on a day with no run counted; it is
+// no longer charted.
+//
+// The pipeline cancel and rerun rates are the bucket's cancelled runs (or reruns) over all its runs, the stored
+// denominator, from the counts of testops_pipeline_metrics_daily. A mean of the stored per-repository-day rates weighs
+// a day of 1 run like a day of 500, and holds 0 (NaN in a bucket with no row) where no run was counted. A bucket with
+// no run has no point.
+//
+// The test pass rate is the bucket's passed cases over its passed and failed
+// cases, from the counts of testops_test_metrics_daily, as the TestOps Tests
+// page reads them. The stored pass_rate column divides by every case (skipped
+// ones too) and holds 0 on a day where every case was skipped, so it is never
+// charted. A bucket with no passed or failed case has no point.
+//
+// The test flake rate and retry dependency rate are the bucket's flake (retry-dependent) cases over its distinct cases,
+// from the counts of testops_test_metrics_daily. A mean of the stored repository-day rates weighs a day of 1 case like a
+// day of 500. A repository-day with a NULL rate or NULL counts is in neither sum, and a bucket made only of such days
+// has no point.
+//
+// The failure recurrence score is the bucket's recurrent failed names over its distinct failed names, from the two
+// counts of testops_test_metrics_daily. A repository-day without the counts (stored before they existed) is in neither
+// sum. A bucket whose distinct failed names sum to 0 has no point: no failed test, so the score does not apply.
 var chartRules = map[string]chartRule{
-	"change_failure_rate": {table: changefailure.Table, expression: changefailure.WindowRateSQL, inputs: changefailure.CountColumns},
-	"pr_rework_ratio":     {table: prrework.Table, expression: prrework.WindowRateSQL, inputs: prrework.CountColumns},
+	"change_failure_rate":      {table: changefailure.Table, expression: changefailure.WindowRateSQL, inputs: changefailure.CountColumns},
+	"pr_rework_ratio":          {table: prrework.Table, expression: prrework.WindowRateSQL, inputs: prrework.CountColumns},
+	"failure_rate":             {table: "testops_pipeline_metrics_daily", expression: testops.PipelineFailureRateWindowSQL, inputs: testops.PipelineRateCountColumns},
+	"success_rate":             {table: "testops_pipeline_metrics_daily", expression: testops.PipelineSuccessRateWindowSQL, inputs: testops.PipelineRateCountColumns},
+	"cancel_rate":              {table: "testops_pipeline_metrics_daily", expression: testops.PipelineCancelRateWindowSQL, inputs: testops.PipelineCancelRateCountColumns},
+	"rerun_rate":               {table: "testops_pipeline_metrics_daily", expression: testops.PipelineRerunRateWindowSQL, inputs: testops.PipelineRerunRateCountColumns},
+	"pass_rate":                {table: "testops_test_metrics_daily", expression: testops.TestPassRateWindowSQL, inputs: testops.TestRateCountColumns},
+	"flake_rate":               {table: "testops_test_metrics_daily", expression: testops.TestFlakeRateWindowSQL, inputs: testops.TestFlakeRateCountColumns},
+	"retry_dependency_rate":    {table: "testops_test_metrics_daily", expression: testops.TestRetryDependencyRateWindowSQL, inputs: testops.TestRetryDependencyRateCountColumns},
+	"failure_recurrence_score": {table: "testops_test_metrics_daily", expression: testops.TestFailureRecurrenceWindowSQL, inputs: testops.TestFailureRecurrenceCountColumns},
 }
 
 // withChartRule returns the definition a chart of the metric is built from:
 // the registry definition, on the rule's table when the metric has a rule.
 func withChartRule(definition metricDefinition) metricDefinition {
-	if rule, ok := chartRules[definition.CanonicalName]; ok && definition.SourceTable == "repo_metrics_daily" {
+	if rule, ok := chartRules[definition.CanonicalName]; ok &&
+		(definition.SourceTable == "repo_metrics_daily" || definition.SourceTable == rule.table) {
 		definition.SourceTable = rule.table
 		definition.rule = rule.expression
 	}
@@ -84,10 +126,11 @@ func dedupFromSource(table string) string {
 	if !ok {
 		return table
 	}
-	newest := fmt.Sprintf(
-		"(SELECT * FROM %s ORDER BY %s DESC LIMIT 1 BY %s) AS %s",
-		table, read.Version, strings.Join(read.Key, ", "), table,
-	)
+	newest := newestVersions(table, read)
+	if table == "work_item_cycle_times" {
+		// A reopened item's newest row is a retraction: no completed_at, no hours. It is not a completion.
+		return fmt.Sprintf("(SELECT * FROM %s WHERE completed_at IS NOT NULL) AS %s", newest, table)
+	}
 	if !liverow.Registered(table) {
 		return newest
 	}
@@ -98,4 +141,34 @@ func dedupFromSource(table string) string {
 		conditions += " AND " + rowview.OrgPredicate(table, "")
 	}
 	return fmt.Sprintf("(SELECT * FROM %s WHERE %s) AS %s", newest, conditions, table)
+}
+
+// teamDedupFromSource is dedupFromSource for a chart of ONE team of a table that
+// holds team rows (CHAOS-14353): of the newest version of each declared key,
+// rowview.TeamPick keeps one row per key without row_view (a live row first,
+// then team, org, legacy), and the live-row rule then leaves out a key whose
+// views are all retracted. A co-owner team reads the items of its team rows.
+func teamDedupFromSource(table string) string {
+	newest := newestVersions(table, tableReads[table])
+	return fmt.Sprintf("(SELECT * FROM %s AS %s WHERE %s) AS %s",
+		rowview.TeamPick(table, newest), table, liverow.Predicate(table, ""), table)
+}
+
+// newestVersions is the newest version of each declared key of the table, aliased
+// as the table (CHAOS-14407). Two versions that share the version column give one
+// of them whatever the scan order: work_item_metrics_daily orders by its one
+// version order, the order its served readers pick by, so a report and a page
+// chart the same version of a tied key; team_metrics_daily orders by the order the page and the
+// recommendations job pick by (teamkeytables); every other table breaks the tie by the
+// hash of the whole row.
+func newestVersions(table string, read tableRead) string {
+	order := read.Version + " DESC, cityHash64(tuple(*)) DESC"
+	if table == "work_item_metrics_daily" {
+		order = rowview.WorkItemMetricsNewestOrder + " DESC"
+	}
+	if table == "team_metrics_daily" {
+		order = teamkeytables.TeamMetricsDailyNewestOrder + " DESC"
+	}
+	return fmt.Sprintf("(SELECT * FROM %s ORDER BY %s LIMIT 1 BY %s) AS %s",
+		table, order, strings.Join(read.Key, ", "), table)
 }

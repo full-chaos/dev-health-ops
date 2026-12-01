@@ -373,9 +373,53 @@ worker_outbox_reconciler_terminal_deliveries_recovered_total
 
 An increase paired with a deployment is expected recovery. Repeated increases
 without a deployment indicate a worker group is still starting without the
-complete checked-in handler registry. Do not rewrite queue rows manually. Cancel the
-sync run only when the user intends to abandon the remaining work; cancellation
-is not a substitute for repairing a recoverable transport delivery.
+complete checked-in handler registry. Do not rewrite queue rows manually.
+
+### Cancel one unfinished sync run
+
+Cancel a sync run only when the user intends to abandon the remaining work.
+Cancellation is not a substitute for repairing a recoverable transport delivery.
+
+Run the verb from a `go-scheduler` or `go-reconciler` pod. Like every
+`dho workers` verb, it needs the coordinator DSN, and `go-ops` has none. Preview
+the run first, then cancel it:
+
+```bash
+dho workers sync-runs cancel --org <org-id> --run <sync-run-id> --dry-run
+dho workers sync-runs cancel --org <org-id> --run <sync-run-id> \
+  --reason <code> --correlation-id <id>
+```
+
+The verb runs the same terminal path the dispatcher uses for a run it cannot
+continue:
+
+- Every unfinished unit fails with `error_category` `cancelled`, and the run
+  closes as `failed`.
+- The run's reference discovery, dispatch outbox, backfill job and job run are
+  closed in the same transaction.
+- The verb cancels no River job: a queued provider-unit job of a cancelled unit
+  completes on its next attempt without work and writes no domain row. The
+  output counts these jobs under `provider_unit_deliveries`.
+- Each such job logs one Info line `sync_provider_unit_finished` with `result`
+  `unit_closed` and `closed_by` `cancelled`, and counts as `success` in
+  `worker_job_attempts_total` for kind `sync.provider_unit`. A worker image
+  older than this behavior still retries the job (attempts 1-4) and River
+  discards it on attempt 5.
+- A unit that the canonical-incident feature gate failed (`error_category`
+  `feature_disabled`) is closed the same way once its run is closed: a queued
+  provider-unit job of that unit completes on its next attempt without work, and
+  the Info line carries `closed_by` `feature_disabled`. While the run is still
+  open, the job keeps the retry. Re-enabling the feature does not reopen the
+  unit: the next scheduled occurrence plans a new run with new units.
+
+The verb refuses a run in which a worker holds a live lease on a unit
+(`sync_run_running_unit`). Add `--allow-running` to cancel the run anyway; that
+worker then loses its lease and stops. Another organization's run reads as
+`sync_run_not_found`. If the run finishes on its own while the verb runs, the
+verb leaves the run as it finished and reports `already_terminal`. A second call
+on the same run reports `already_terminal`, changes no sync row, and writes its
+own audit row. To sync the window again, submit a new backfill with a new
+idempotency key or with none.
 
 ## Schedules
 
@@ -413,6 +457,15 @@ there, and the run after it reads the rest. Job History
 therefore shows fewer scheduled runs for a slow configuration, each covering
 the time since the previous one. A skipped tick adds no row to Job History.
 
+The scheduler resumes; it does not backfill. After a scheduler
+stop, the first missed cron instant starts late and the next run stands for the
+newest due instant. The instants between them, and an instant a skipped tick
+held back, get no occurrence and no run: a later run covers their time. Running every
+such instant would grow a backlog whenever runs take longer than the cron
+interval. Each lost instant is counted and named instead: the skip line names
+the instant it held back (`skipped_instant`), and the next occurrence the
+scheduler starts names the instants it passed over.
+
 An open run stops holding its schedule back when it is past a bound. Both
 bounds count from the creation of the run's occurrence row (the scheduler's
 clock at the tick that started the run) to the database clock. They do not
@@ -430,7 +483,8 @@ the old run.
 
 | Signal | Meaning | Action |
 | --- | --- | --- |
-| `sync_scheduler_skipped_open_run_total` and the WARN line `sync scheduler tick skipped: an earlier scheduled run of this configuration is still open` (`reason=skipped_open_run`, `config_id`, `open_sync_run_id`, `open_seconds`) | A tick started nothing because a scheduled run is open and inside its bound. | None when the run is making progress. Sustained growth for one configuration means its runs take longer than its cron interval: look at the units that hold the run open. |
+| `sync_scheduler_skipped_open_run_total` and the WARN line `sync scheduler tick skipped: an earlier scheduled run of this configuration is still open` (`reason=skipped_open_run`, `config_id`, `open_sync_run_id`, `open_seconds`, `skipped_instant`) | A tick started nothing because a scheduled run is open and inside its bound. | None when the run is making progress. Sustained growth for one configuration means its runs take longer than its cron interval: look at the units that hold the run open. |
+| `sync_scheduler_unminted_instants_total` and the WARN line `sync scheduler minted an occurrence past cron instants that no window minted` (`reason=unminted_instants`, `config_id`, `scheduled_for`, `unminted_count`, `unminted_count_capped`, `unminted_instants`) | An occurrence started past cron instants that no occurrence stands for: a skipped tick, or a scheduler stop. One line per started occurrence. `unminted_instants` names every instant when there are at most 3, otherwise the first and the last; the count stops at 1,024 (`unminted_count_capped=true`). | None for one line after a long run or a scheduler restart: the run covers the time from the unit watermarks. Steady growth for one configuration means its runs take longer than its cron interval, as for the skip counter. |
 | `sync_scheduler_open_run_past_bound_no_progress_total` and the ERROR line `sync scheduler started a run beside an open run that is past its bound` (`reason=no_progress`) | A run started although an older run of the configuration is open and showed no progress for 2 hours. | Find why the named run does not end: waiting units with no admission, or a run with every unit ended that was never finalized. |
 | `sync_scheduler_open_run_past_bound_age_cap_total` and the same ERROR line with `reason=age_cap` | A run started although an older run of the configuration is open for more than 48 hours. | The same. The line repeats at each start until the old run ends. |
 
@@ -507,6 +561,25 @@ Repair that row to an evaluable five-field cron, then rerun the migration. New
 GraphQL create and update writes evaluate the cron before persistence and keep
 `next_run_at` current; the producer independently re-evaluates it as a runtime
 backstop for legacy, corrupt, or direct-database rows.
+
+A report's due time is measured from its last finished run. When a run is still
+open as the cron passes an instant, no occurrence is made for that instant: the
+sweep resumes at the next instant after the run ends and does not backfill. This
+is the same rule as for scheduled syncs. The scheduler records each such skip.
+When it mints an occurrence it counts the cron instants that passed after the
+previous occurrence was created and before the new one. It adds the count to
+`report_scheduler_unminted_instants_total` and writes one WARN line,
+`report scheduler minted an occurrence past cron instants that no run stood for`
+(`reason=unminted_instants`, `report_id`, `scheduled_for`, `unminted_count`,
+`unminted_count_capped`, `unminted_instants`). `unminted_instants` names every
+instant when there are at most 3, otherwise the first and the last. The count
+stops at 1,024 (`unminted_count_capped=true`). A count that fails writes
+`reason=unminted_count_failed` and never stops the occurrence. The window starts
+when the previous occurrence was created, so a pause or a cron edit before that
+moment is not counted; the data holds no stamp for either. A pause or an edit
+while that run is in flight is counted, so the count can be too high. One line after a long
+run is normal. Steady growth for one report means its runs take longer than its
+cron interval.
 
 The fixed scheduler stores each producer's latest degraded verdict in the same
 PostgreSQL occurrence row as the committed evaluation. The

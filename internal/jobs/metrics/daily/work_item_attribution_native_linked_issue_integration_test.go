@@ -25,8 +25,8 @@ import (
 // ONLY attribution path is a linked donor issue resolved to unassigned
 // instead of inheriting the donor's team.
 //
-// Fixture: item "A" has no native/project/repo/member attribution of its own
-// (its own repo is unowned). It has a `relates_to` dependency edge to item
+// Fixture: item "A", a pull request, has no native/project/repo/member
+// attribution of its own (its own repo is unowned). It has a `relates_to` dependency edge to item
 // "D", which lives in a DIFFERENT repo owned by "team-linked" -- D is
 // deliberately OUTSIDE the partition's own repo scope, so the only way A can
 // see D at all is through the donor-loading path this fix adds (proving the
@@ -37,8 +37,9 @@ import (
 // candidates) or written unassigned. After the fix: A resolves exactly one
 // candidate, source=linked_issue, team_id=team-linked, is_primary=1.
 //
-// CHAOS-9460: A copies D's own attribution row (D was attributed before, to
-// team-linked by repo_ownership), never a resolution of D on A's day; a donor
+// CHAOS-9460: A copies D's own attribution row (D, an issue, was attributed
+// before, to team-linked by project_ownership: an issue's repo_ownership row is
+// not a donor row), never a resolution of D on A's day; a donor
 // with no row gives nothing (TestALinkedItemCopiesTheTeamOfItsDonorsOwnRow).
 func TestWorkItemAttributionExecutorPreservesLinkedIssueFallback(t *testing.T) {
 	ctx := context.Background()
@@ -51,7 +52,7 @@ func TestWorkItemAttributionExecutorPreservesLinkedIssueFallback(t *testing.T) {
 	seededAt := targetDay.Add(time.Hour)
 
 	seedWorkItemAttributionLinkedItem(t, ctx, conn, orgID, "A", repoA, seededAt)
-	seedWorkItemAttributionLinkedItem(t, ctx, conn, orgID, "D", repoD, seededAt)
+	seedWorkItemAttributionDonorItem(t, ctx, conn, orgID, "D", "github", repoD, seededAt)
 	// valid_from MUST be <= targetDay (the executor's asOf), not seededAt
 	// (targetDay+1h) -- LoadRepos' bitemporal predicate is
 	// `valid_from <= asOf AND (valid_to IS NULL OR valid_to > asOf)`, so an
@@ -60,7 +61,7 @@ func TestWorkItemAttributionExecutorPreservesLinkedIssueFallback(t *testing.T) {
 	// matter what the fix does.
 	seedWorkItemAttributionLinkedRepoOwnership(t, ctx, conn, orgID, repoD, "team-linked", targetDay)
 	seedWorkItemAttributionLinkedDependency(t, ctx, conn, orgID, "A", "D", "relates_to", seededAt)
-	seedWorkItemAttributionStoredRow(t, ctx, conn, orgID, repoD, "D", "github", "team-linked", "repo_ownership", targetDay.Add(-time.Hour))
+	seedWorkItemAttributionStoredRow(t, ctx, conn, orgID, repoD, "D", "github", "team-linked", "project_ownership", targetDay.Add(-time.Hour))
 
 	executor, err := NewWorkItemAttributionExecutor(conn)
 	if err != nil {
@@ -137,11 +138,11 @@ func seedWorkItemAttributionLinkedItem(
 ) {
 	t.Helper()
 	batch, err := conn.PrepareBatch(ctx,
-		`INSERT INTO work_items (repo_id, work_item_id, provider, created_at, org_id, last_synced)`)
+		`INSERT INTO work_items (repo_id, work_item_id, provider, type, created_at, org_id, last_synced)`)
 	if err != nil {
 		t.Fatalf("prepare work_items batch: %v", err)
 	}
-	if err := batch.Append(repoID, workItemID, "github", createdAt, orgID, createdAt); err != nil {
+	if err := batch.Append(repoID, workItemID, "github", "pr", createdAt, orgID, createdAt); err != nil {
 		t.Fatalf("append work_items row: %v", err)
 	}
 	if err := batch.Send(); err != nil {

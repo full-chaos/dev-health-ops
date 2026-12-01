@@ -7,6 +7,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/fakehttp"
 	"io"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -36,7 +37,7 @@ func (doer *githubTestsRouteDoer) Do(request *http.Request) (*http.Response, err
 	case "/repos/acme/api":
 		body = gitHubRepositoryFixture
 	case "/repos/acme/api/actions/runs":
-		if doer.artifactOnly && request.URL.Query().Get("branch") == "" {
+		if doer.artifactOnly && !githubTestsIsArtifactRunListing(request.URL.Query()) {
 			body = `{"workflow_runs":[]}`
 			break
 		}
@@ -49,7 +50,7 @@ func (doer *githubTestsRouteDoer) Do(request *http.Request) (*http.Response, err
 			break
 		}
 		body = `{"workflow_runs":[{"id":9001,"name":"CI","status":"completed","conclusion":"success","created_at":"2026-07-22T10:00:00Z","run_started_at":"2026-07-22T10:01:00Z","updated_at":"2026-07-22T10:05:00Z","run_attempt":1,"event":"pull_request","head_sha":"abc","head_branch":"` + branch + `","html_url":"https://github.com/acme/api/actions/runs/9001","pull_requests":[]}]}`
-		if doer.capRuns && request.URL.Query().Get("branch") == "" {
+		if doer.capRuns && !githubTestsIsArtifactRunListing(request.URL.Query()) {
 			header.Set("Link", `<https://api.github.com/repos/acme/api/actions/runs?page=2>; rel="next"`)
 		}
 	case "/repos/acme/api/actions/runs/9001/jobs":
@@ -103,7 +104,7 @@ func (doer *githubTestsHighVolumeDoer) Do(request *http.Request) (*http.Response
 	case path == "/repos/acme/api":
 		return githubTestsHTTPResponse(request, header, gitHubRepositoryFixture), nil
 	case path == "/repos/acme/api/actions/runs":
-		if request.URL.Query().Get("branch") != "" {
+		if githubTestsIsArtifactRunListing(request.URL.Query()) {
 			return githubTestsHTTPResponse(request, header, `{"workflow_runs":[]}`), nil
 		}
 		doer.runListRequests++
@@ -168,14 +169,14 @@ func TestGitHubTestsRouteEmitsSixCompleteEffectsAndStripsRedirectAuth(t *testing
 	if err := batch.validate(descriptor); err != nil {
 		t.Fatal(err)
 	}
-	if len(batch.Effects) != 6 {
+	if len(batch.Effects) != 7 {
 		t.Fatalf("effects=%d", len(batch.Effects))
 	}
 	counts := map[string]int{}
 	for _, effect := range batch.Effects {
 		counts[effect.Destination] = len(effect.Rows)
 	}
-	for destination, want := range map[string]int{"ci_pipeline_runs": 1, "ci_job_runs": 1, "ci_acceptance_checks": 1, "test_suite_results": 1, "test_case_results": 2, "coverage_snapshots": 1} {
+	for destination, want := range map[string]int{"ci_pipeline_runs": 1, "ci_job_runs": 1, "ci_acceptance_checks": 1, "test_suite_results": 1, "test_case_results": 2, "coverage_snapshots": 1, "testops_run_report_completeness": 0} {
 		if counts[destination] != want {
 			t.Fatalf("%s rows=%d want=%d", destination, counts[destination], want)
 		}
@@ -183,7 +184,9 @@ func TestGitHubTestsRouteEmitsSixCompleteEffectsAndStripsRedirectAuth(t *testing
 	if batch.Watermark == nil || !batch.Watermark.Equal(*claim.BeforeAt) {
 		t.Fatalf("watermark=%v", batch.Watermark)
 	}
-	if len(doer.requests) != 7 || doer.requests[6] != "blob.example/report.zip" {
+	// The claim holds a UTC midnight, so the runs listing and the artifacts listing are each followed by their deep range (two
+	// more listings).
+	if len(doer.requests) != 9 || doer.requests[8] != "blob.example/report.zip" {
 		t.Fatalf("requests=%v", doer.requests)
 	}
 	// cicd and tests delegate to ONE complete-row unit, so this same batch must
@@ -204,24 +207,35 @@ func TestGitHubTestsRouteEmitsSixCompleteEffectsAndStripsRedirectAuth(t *testing
 	}
 }
 
-func TestGitHubTestsRouteExcludesFeatureBranchArtifactsLikePythonProducer(t *testing.T) {
+// githubTestsIsArtifactRunListing tells the report phase's run listing from the
+// pipeline phase's. Both list runs of every branch; the report phase's created
+// filter starts at a date ("2026-07-01..<timestamp>"), the pipeline phase's at a
+// timestamp.
+func githubTestsIsArtifactRunListing(query url.Values) bool {
+	start, _, found := strings.Cut(query.Get("created"), "..")
+	return found && !strings.Contains(start, "T")
+}
+
+func TestGitHubTestsRouteCollectsFeatureBranchArtifacts(t *testing.T) {
 	doer := &githubTestsRouteDoer{t: t, headBranch: "feature", archive: githubTestsZip(t, map[string]string{"junit.xml": githubTestsJUnitFixture})}
 	claim := nativeTestClaim("github", "tests")
 	batch, err := (GitHubTestsRouteHandler{}).Collect(context.Background(), claim, providerfoundation.Credential{}, githubTestsClient(t, fakehttp.Client(doer)), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
+	counts := map[string]int{}
 	for _, effect := range batch.Effects {
-		if effect.Destination == "test_suite_results" || effect.Destination == "test_case_results" || effect.Destination == "coverage_snapshots" {
-			if len(effect.Rows) != 0 {
-				t.Fatalf("feature-branch report reached %s: %+v", effect.Destination, effect.Rows)
-			}
-		}
+		counts[effect.Destination] = len(effect.Rows)
 	}
+	if counts["test_suite_results"] != 1 || counts["test_case_results"] != 2 {
+		t.Fatalf("the feature-branch run's report did not reach the tables: %v", counts)
+	}
+	fetched := false
 	for _, request := range doer.requests {
-		if strings.Contains(request, "/artifacts") {
-			t.Fatalf("feature-branch artifact inventory was fetched: %v", doer.requests)
-		}
+		fetched = fetched || strings.HasSuffix(request, "/actions/runs/9001/artifacts")
+	}
+	if !fetched {
+		t.Fatalf("the feature-branch run's artifact inventory was not fetched: %v", doer.requests)
 	}
 }
 
@@ -262,8 +276,10 @@ func TestGitHubTestsRouteDefaultCollectsMoreThanTwoPagesOfInWindowRuns(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doer.runListRequests != 3 {
-		t.Fatalf("workflow run pages=%d want 3", doer.runListRequests)
+	// 3 pages of the runs range and 3 of its deep range: the claim holds a UTC midnight, and the fake answers every
+	// runs listing with the same pages.
+	if doer.runListRequests != 6 {
+		t.Fatalf("workflow run pages=%d want 6", doer.runListRequests)
 	}
 	for _, effect := range batch.Effects {
 		if effect.Destination == "ci_pipeline_runs" && len(effect.Rows) == 201 {
@@ -290,7 +306,7 @@ func TestGitHubTestsRoutePreservesValidReportsAndRecordsSkippedMember(t *testing
 	doer := &githubTestsRouteDoer{t: t, archive: githubTestsZip(t, map[string]string{
 		"reports/good.xml":  githubTestsJUnitFixture,
 		"reports/good.info": githubTestsLCOVFixture,
-		"reports/bad.xml":   `<!DOCTYPE x [<!ENTITY x "boom">]><testsuite>&x;</testsuite>`,
+		"reports/bad.xml":   `<testsuite><testcase></testsuite>`,
 	})}
 	claim := nativeTestClaim("github", "tests")
 	batch, err := (GitHubTestsRouteHandler{}).Collect(

@@ -12,6 +12,35 @@ var githubTestsOracleGoOnlyFields = map[string]string{
 	"last_synced": "ClickHouse sinks stamp persistence time after Python's active report-ingestion boundary; Go stabilizes it in the effect row for crash recovery",
 }
 
+// githubTestsOracleCaseGoOnlyFields adds the retraction flag of a case row (CHAOS-14259).
+var githubTestsOracleCaseGoOnlyFields = map[string]string{
+	"last_synced": githubTestsOracleGoOnlyFields["last_synced"],
+	"retracted":   "CHAOS-14259: Go-only column, Python writer frozen: a row neutralising a dropped report's stored case",
+}
+
+// githubTestsOracleSlotGoOnlyFields adds the report slot columns of the suite and coverage rows (CHAOS-13873).
+var githubTestsOracleSlotGoOnlyFields = map[string]string{
+	"last_synced": githubTestsOracleGoOnlyFields["last_synced"],
+	"report_slot": "CHAOS-13873: the report slot (artifact name) of a suite/coverage row; the Python producer has no attempt model",
+	"run_attempt": "CHAOS-13873: the run attempt that made the artifact; the Python producer has no attempt model",
+}
+
+// githubTestsOracleSuiteGoOnlyFields and githubTestsOracleCoverageGoOnlyFields add the pre-slot keys a slotted row lists (CHAOS-13925).
+var githubTestsOracleSuiteGoOnlyFields = map[string]string{
+	"last_synced":      githubTestsOracleSlotGoOnlyFields["last_synced"],
+	"report_slot":      githubTestsOracleSlotGoOnlyFields["report_slot"],
+	"run_attempt":      githubTestsOracleSlotGoOnlyFields["run_attempt"],
+	"legacy_suite_ids": "CHAOS-13925: Go-only columns, Python writer frozen: the pre-slot suite keys a slotted row replaces",
+	"retracted":        "CHAOS-14259: Go-only column, Python writer frozen: a zero-measure row retiring a dropped report's slot",
+}
+
+var githubTestsOracleCoverageGoOnlyFields = map[string]string{
+	"last_synced":         githubTestsOracleSlotGoOnlyFields["last_synced"],
+	"report_slot":         githubTestsOracleSlotGoOnlyFields["report_slot"],
+	"run_attempt":         githubTestsOracleSlotGoOnlyFields["run_attempt"],
+	"legacy_snapshot_ids": "CHAOS-13925: Go-only columns, Python writer frozen: the pre-slot snapshot keys a slotted row replaces",
+}
+
 // CHAOS-4190: parseJUnitRows/parseGitHubCoverageRow now scope SuiteID/
 // CaseID/SnapshotID to the artifact the report came from, so two distinct
 // artifacts of the same run never hash to the same natural key and get
@@ -149,7 +178,7 @@ func githubTestsOracleReportRows(t *testing.T, input map[string]any) githubTests
 	members[path] = body
 	malformed, _ := input["malformed_report"].(bool)
 	if malformed {
-		members["reports/malformed.xml"] = `<!DOCTYPE x [<!ENTITY x "boom">]><testsuite>&x;</testsuite>`
+		members["reports/malformed.xml"] = `<testsuite><testcase></testsuite>`
 	}
 	started, finished, normalizedAt := githubTestsOracleTimes(t, input)
 	rows, err := parseGitHubTestsArtifact(
@@ -193,7 +222,7 @@ func TestGenericOracleMatchesFrozenPythonForGitHubTestsSuiteRow(t *testing.T) {
 				t.Fatalf("suites=%+v", rows.Suites)
 			}
 			return rows.Suites[0]
-		}, githubTestsOracleGoOnlyFields)
+		}, githubTestsOracleSuiteGoOnlyFields)
 }
 
 func TestGenericOracleMatchesFrozenPythonForGitHubTestsCaseRow(t *testing.T) {
@@ -206,7 +235,7 @@ func TestGenericOracleMatchesFrozenPythonForGitHubTestsCaseRow(t *testing.T) {
 				t.Fatalf("cases=%+v", rows.Cases)
 			}
 			return rows.Cases[1]
-		}, githubTestsOracleGoOnlyFields)
+		}, githubTestsOracleCaseGoOnlyFields)
 }
 
 func TestGenericOracleMatchesFrozenPythonForGitHubTestsCoverageRow(t *testing.T) {
@@ -232,5 +261,5 @@ func TestGenericOracleMatchesFrozenPythonForGitHubTestsCoverageRow(t *testing.T)
 				t.Fatalf("coverage=%+v", rows.Coverage)
 			}
 			return rows.Coverage[0]
-		}, githubTestsOracleGoOnlyFields)
+		}, githubTestsOracleCoverageGoOnlyFields)
 }

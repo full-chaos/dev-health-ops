@@ -51,7 +51,7 @@ envelope (Bearer token) during the migration; both at once is a 401. The
 headers are trusted only on `/query`, `/query/proof` (the same dispatch
 handler, differing only in reachability and the shadow-inclusive switch) and
 `/buildinfo`, which no Ingress reaches, and only while the Ingress strips those four names on every host;
-REST routes never read them (`_records/6144/invariant.md`). CHAOS-6780: the headers are honoured only for a request that arrived on the INTERNAL listener, `QUERY_API_INTERNAL_ADDR` (a second `http.Server` over the same handlers, on a port no Ingress routes to; unset = no internal listener = honoured nowhere). The public listener (`QUERY_API_ADDR`) deletes the four headers in its outermost middleware before any handler runs, and says so: a log line (path class and header names, never a value; at most one per second) and `devhealth_query_api_internal_headers_dropped_total{path_class}`; `/query` keeps working there through the envelope bearer. A handler reached without either listener middleware refuses the headers (`headers_off_internal_listener`). GraphQL eligibility is
+REST routes never read them (`_records/6144/invariant.md`). CHAOS-6780: the headers are honoured only for a request that arrived on the INTERNAL listener, `QUERY_API_INTERNAL_ADDR` (a second `http.Server` over the same handlers, on a port no Ingress routes to; unset = no internal listener = honoured nowhere). The public listener (`QUERY_API_ADDR`) deletes the four headers in its outermost middleware before any handler runs, and says so: a log line (path class and header names, never a value; at most one per second) and `devhealth_query_api_internal_headers_dropped_total{path_class}`; `/query` keeps working there through the envelope bearer. A handler reached without either listener middleware refuses the headers (`headers_off_internal_listener`). The internal listener refuses a claim of superuser, impersonation or an operator role (admin/owner/operator) with 403 `elevated_claim`, by the MCP listener's one rule (`carrierElevatedClaims`, `carrier_claims.go`), and counts it in `devhealth_query_api_internal_elevated_claims_total{claim}`. Both listeners record the carrier's claims on the request span as bounded attributes: `dev_health.internal.role` (viewer, member, admin, owner, operator, `none` or `other`), `dev_health.internal.superuser` and `dev_health.internal.impersonation` (`true`/`false`); never the org. GraphQL eligibility is
 registered-documents-only (`query_route.go`'s
 `registeredFeatureFlagsDocument` / `registeredReviewEdgesDocument` /
 `registeredCognitiveLoadDocument` / `registeredComplexityTimeseriesDocument` /
@@ -143,8 +143,11 @@ picks between on `teamId`/`repoId`:
 2. **Team+repo combined** (both set, CHAOS-4406/CHAOS-4462): neither
    `user_metrics_daily` nor `team_metrics_daily`'s own `team_id` column can
    be trusted (CHAOS-4396 taint). `resolveOwnedRepoID` confirms via
-   `team_repo_ownership` (falling back to `teams.repo_patterns` only when
-   native ownership resolves no row at all for the candidate repo) that the
+   `team_repo_ownership` (no `teams.repo_patterns` fallback: a repo with no
+   owner row is owned by no team; the rows are those of
+   `teamscope.OwnershipFromWhere`, the one ownership statement of the team
+   scopes: active teams only, a non-empty team id, one bound instant per
+   request with the first recorded owners applied before the first record) that the
    requested repo is CURRENTLY, CANONICALLY owned by the requested team —
    if not owned (or the repo does not exist), returns an explicit empty
    result rather than either the wrong team's data or a confusing error;
@@ -166,14 +169,10 @@ tracked as follow-up **CHAOS-4462**. The CHAOS-4352 rebase lane then
 rebased the feature branch onto `origin/main` (which carries 8519cd2a8),
 so the Python resolver at the feature tip was identical to
 `origin/main`'s 3-path version, and this PR ported the third path to
-close CHAOS-4462. `resolveOwnedRepoID`'s pattern-fallback resolver
-(`repoPatternResolver`) is a small package-private port of
-`RepoPatternTeamResolver`/`build_repo_pattern_resolver`
-(`providers/teams.py`) — not a shared import, matching this package's
-existing convention (see `QueryClient`'s doc comment) of small per-package
-helpers over a shared library; a separate, independently-verified copy of
-the same logic already exists worker-side
-(`internal/jobs/metrics/daily/wellbeing_native_clickhouse.go`).
+close CHAOS-4462. The port's `teams.repo_patterns` fallback and its
+package-private pattern resolver were later removed: `resolveOwnedRepoID`
+takes the owner from `team_repo_ownership` only, the rule the metric
+families and the AI analytics team scope use.
 
 Like `reviewEdges` (unlike `featureFlags`), `resolve_cognitive_load` has
 no missing-table degraded path — no `degradedReason` field on

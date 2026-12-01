@@ -23,18 +23,8 @@ x-settings-encryption-key:
   token: &settings-encryption-key
     SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-local-dev-settings-encryption-key}
 
-# The access-token key. go-api signs and verifies the user's access token
-# with it (JWT_SECRET_KEY), and query-api verifies the same token with the
-# same value (GO_API_EDGE_JWT_SECRET, set from this variable on that
-# service). One local-only placeholder default, same convention as above.
-x-jwt-secret-key:
-  token: &jwt-secret-key
-    # At least 32 characters: the Go api refuses a shorter access-token key at
-    # startup (edgetoken), and both planes read this one value.
-    JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-dev-jwt-secret-key-0123456789abcdef}
-
 # The two state keys go-api signs login and install state with. Each is its own
-# key, never JWT_SECRET_KEY (config refuses equal keys), and unset means 503
+# key (config refuses equal keys), and unset means 503
 # config_missing on those routes. Local-only placeholders, 32+ characters.
 x-state-secret-keys:
   keys: &state-secret-keys
@@ -216,14 +206,8 @@ volumes:
     driver: local
   clickhouse_data:
     driver: local
-  # Envelope signing key set, written once by envelope-keys-init. The private
-  # key lives under private/ and is mounted read-only into go-api only; the
-  # JWKS lives under public/ and is the only part query-api mounts. `down`
-  # keeps it; `down -v` deletes it and the next `up` generates a new pair.
-  envelope_keys:
-    driver: local
   # The Auth Control Plane's platform token signing key, written once by
-  # auth-keys-init. Separate from envelope_keys on purpose.
+  # auth-keys-init.
   auth_signing_keys:
     driver: local
   # The workload bootstrap credential file (profile `auth`), written once by
@@ -1178,11 +1162,10 @@ services:
       DEV_HEALTH_CH_API_PASSWORD: ${API_CLICKHOUSE_PASSWORD:-dho_api_ch}
       DEV_HEALTH_CH_API_DB: ${CLICKHOUSE_DB:-default}
       VALKEY_URI: redis://valkey:6379/1
-      # The access-token key, and the key that decrypts the stored provider
-      # credentials (the same value the workers read: without it the
-      # credential, SSO and PagerDuty routes cannot read a stored secret).
+      # The key that decrypts the stored provider credentials (the same value
+      # the workers read: without it the credential, SSO and PagerDuty routes
+      # cannot read a stored secret).
       <<:
-        - *jwt-secret-key
         - *state-secret-keys
         - *settings-encryption-key
       # Signs and accepts invite, verification and reset links; unset, those routes answer 503 config_missing. Local-only placeholder.
@@ -1215,14 +1198,6 @@ services:
       # default.
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://signoz-otel-collector:4317}
-      # The envelope signing key, as a read-only file from the envelope_keys
-      # volume (written by envelope-keys-init). A path, never the key value: it
-      # stays off `docker compose config` and `inspect`. The key id, issuer and
-      # audience must equal what query-api verifies against (same defaults).
-      GO_API_ENVELOPE_PRIVATE_KEY_FILE: /run/envelope/private/envelope-private-key.pem
-      GO_API_ENVELOPE_KEY_ID: ${GO_API_ENVELOPE_KEY_ID:-go-api-envelope-2026-08}
-      GO_API_ENVELOPE_ISSUER: ${GO_API_ENVELOPE_ISSUER:-dev-health-ops-edge}
-      GO_API_ENVELOPE_AUDIENCE: ${GO_API_ENVELOPE_AUDIENCE:-query-api}
       # The workload bootstrap credential, as a read-only file (written by
       # auth-workload-bootstrap). go-api reads it for the session issue call
       # (AUTH_SESSION_ISSUE_CREDENTIAL below) and whenever
@@ -1259,14 +1234,6 @@ services:
       AUTH_ACCESS_TOKEN_ISSUER: ${AUTH_TOKEN_ISSUER_URL:-https://auth.dev-health.internal:8443}
       SSL_CERT_DIR: /run/auth-issuer-ca
     volumes:
-      # Only the private/ subpath: go-api never sees anything else, and
-      # nothing but go-api mounts this one.
-      - type: volume
-        source: envelope_keys
-        target: /run/envelope/private
-        read_only: true
-        volume:
-          subpath: private
       - type: volume
         source: workload_bootstrap
         target: /run/workload
@@ -1298,8 +1265,6 @@ services:
       # No direct dependency on the `migrate` service (a long-running Go
       # service must not gate on it); go-river-provision waits for it, so the
       # api login's grants see every semantic table.
-      envelope-keys-init:
-        condition: service_completed_successfully
       go-river-provision:
         condition: service_completed_successfully
       go-river-migrate:
@@ -1325,45 +1290,6 @@ services:
     ports:
       - "8010:8010"
 
-  # One-shot: writes the envelope signing key (0400) and its JWKS (0444) into
-  # the envelope_keys volume on the first `up`, as go-api's uid. `dho mint
-  # envelope-keys` refuses to replace an existing key; with --skip-existing a
-  # later `up` finds the complete set, changes nothing and exits 0 (a partial
-  # or mismatching set exits non-zero and is left as it is). It prints no key
-  # material. A refusal (exit 3: partial-by-hand, mismatching, symlinked or
-  # too-open files) or failure (exit 1) is not retried (`restart: "no"`): the
-  # container stays exited, dependents do not start, `up` reports "service
-  # envelope-keys-init didn't complete successfully", and `docker compose logs
-  # envelope-keys-init` shows the one-line reason naming the file. A crash
-  # during the first write is repaired by the next `up`. Rotation is not automatic. The volume's mount point exists in the
-  # operator image owned by 65532 (docker/go-worker.Dockerfile), which is what
-  # makes a fresh named volume writable by that uid; an older pinned image
-  # without the directory leaves the volume root-owned and this service fails
-  # loudly with a permission error.
-  envelope-keys-init:
-    image: ${DEV_HEALTH_GO_DHO_IMAGE:-ghcr.io/full-chaos/dev-health-go-dho:local}
-    build:
-      context: .
-      dockerfile: docker/go-worker.Dockerfile
-      target: dho
-      args:
-        COMMIT: ${COMMIT:-unknown}
-        BUILD_TIME: ${BUILD_TIME:-1970-01-01T00:00:00Z}
-    restart: "no"
-    read_only: true
-    user: "65532:65532"
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp]
-    command:
-      - mint
-      - envelope-keys
-      - --dir=/var/lib/dev-health/envelope-keys
-      - --key-id=${GO_API_ENVELOPE_KEY_ID:-go-api-envelope-2026-08}
-      - --skip-existing
-    volumes:
-      - envelope_keys:/var/lib/dev-health/envelope-keys
-
   # ---------------------------------------------------------------------------
   # Auth Control Plane (CHAOS-4886, Wave 1 of CHAOS-3274).
   #
@@ -1384,9 +1310,8 @@ services:
   # One-shot: writes the platform token signing key (Ed25519, PKCS#8 PEM, mode
   # 0400, uid 65532) and its JWKS into the auth_signing_keys volume on the first
   # `up`; a later `up` finds the complete set and changes nothing. It uses the
-  # same `dho mint envelope-keys` writer as go-api, but its OWN volume, key id
-  # and mount: platform token keys stay separate from the ACR Web-assertion and
-  # go-api envelope keys (CHAOS-3274). It prints no key material.
+  # `dho mint envelope-keys` writer (the verb and file names stay; the envelope
+  # class is retired), with its own key id and mount. It prints no key material.
   auth-keys-init:
     image: ${DEV_HEALTH_GO_DHO_IMAGE:-ghcr.io/full-chaos/dev-health-go-dho:local}
     build:
@@ -1806,14 +1731,11 @@ services:
       # CHAOS-13107: auth-service owns the sessions and mints the EdDSA access
       # token, as in production: signed with AUTH_SIGNING_KEY_FILE, iss
       # AUTH_TOKEN_ISSUER_URL (served by auth-issuer), aud dev-health-api (the
-      # audience go-api and query-api verify). The session routes need the two
-      # session keys together: go-api's JWT key (one value, the HS256 key of
-      # the compatibility token) and the session successor key (32 bytes,
-      # unpadded base64url). Both are local defaults, like every key of this
-      # file; production reads them from its secret store.
+      # audience go-api and query-api verify). The session routes need the
+      # session successor key (32 bytes, unpadded base64url): a local default,
+      # like every key of this file; production reads it from its secret store.
       AUTH_ACCESS_TOKEN_CLASS: eddsa
       AUTH_JWT_AUDIENCE: dev-health-api
-      AUTH_JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-dev-jwt-secret-key-0123456789abcdef}
       AUTH_SESSION_SUCCESSOR_KEY: ${AUTH_SESSION_SUCCESSOR_KEY:-local-dev-session-successor-key-0123456789w}
       # The session routes are rate limited, so they need the shared store.
       # Local valkey has no ACL users, so the URI carries none (the production
@@ -1984,11 +1906,8 @@ services:
 
   # The Go query plane (`dho query-api`): /graphql and the /api/v1 read
   # routes the router sends to it (contracts/ingress/v1/planes.json). A client
-  # reaches it with its own access token (GO_API_EDGE_JWT_SECRET); the signed
-  # envelope (verified against the JWKS only, the private key is never mounted
-  # here) is the credential of the operator verbs (`dho mint envelope`), not
-  # of a client. No host port is published: reaching it from outside the
-  # compose network is the router's job.
+  # reaches it with its own access token. No host port is published: reaching
+  # it from outside the compose network is the router's job.
   query-api:
     image: ${DEV_HEALTH_GO_DHO_IMAGE:-ghcr.io/full-chaos/dev-health-go-dho:local}
     build:
@@ -2018,12 +1937,6 @@ services:
       # percent-encoded by whoever sets it; the local defaults need nothing.
       GO_API_REGISTRY_POSTGRES_URI: postgresql://${QUERY_API_DATABASE_ROLE:-devhealth_query_api}:${QUERY_API_DATABASE_PASSWORD:-devhealth_query_api}@postgres:5432/${POSTGRES_DB:-postgres}
       QUERY_API_DATABASE_ROLE: ${QUERY_API_DATABASE_ROLE:-devhealth_query_api}
-      GO_API_ENVELOPE_JWKS_PATH: /run/envelope/public/envelope-jwks.json
-      GO_API_ENVELOPE_ISSUER: ${GO_API_ENVELOPE_ISSUER:-dev-health-ops-edge}
-      GO_API_ENVELOPE_AUDIENCE: ${GO_API_ENVELOPE_AUDIENCE:-query-api}
-      # /query (the end-user edge path) is not mounted without this key; the
-      # same placeholder and variable the api and go-api services read.
-      GO_API_EDGE_JWT_SECRET: ${JWT_SECRET_KEY:-local-dev-jwt-secret-key-0123456789abcdef}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       # One switch per REST route (an in-memory flag read once at start; unset,
       # the route is not mounted and its path answers 404). The router sends
@@ -2076,13 +1989,6 @@ services:
       - default
       - planes
     volumes:
-      # Only the public/ subpath: the JWKS and nothing else.
-      - type: volume
-        source: envelope_keys
-        target: /run/envelope/public
-        read_only: true
-        volume:
-          subpath: public
       # Only the ca/ subpath of the issuer TLS pair: the certificate.
       - type: volume
         source: auth_issuer_tls
@@ -2091,9 +1997,9 @@ services:
         volume:
           subpath: ca
     # Same exec-form probe as go-api (see there): /readyz on --http-addr=:8080.
-    # query-api's /readyz checks ClickHouse, the registry Postgres pool, that
-    # the JWKS file is readable and valid, and that the registry login holds
-    # exactly the query-api privilege manifest (granted by go-river-migrate).
+    # query-api's /readyz checks ClickHouse, the registry Postgres pool, and that
+    # the registry login holds exactly the query-api privilege manifest (granted
+    # by go-river-migrate).
     healthcheck:
       test: ["CMD", "/usr/local/bin/dho", "reconciler", "healthcheck"]
       interval: 15s
@@ -2101,8 +2007,6 @@ services:
       retries: 3
       start_period: 20s
     depends_on:
-      envelope-keys-init:
-        condition: service_completed_successfully
       go-river-provision:
         condition: service_completed_successfully
       go-river-migrate:

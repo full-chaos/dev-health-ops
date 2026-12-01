@@ -37,7 +37,7 @@ func (doer *githubTestsShrinkingRunsDoer) Do(request *http.Request) (*http.Respo
 	case path == "/repos/acme/api":
 		return githubTestsHTTPResponse(request, header, gitHubRepositoryFixture), nil
 	case path == "/repos/acme/api/actions/runs":
-		if request.URL.Query().Get("branch") != "" {
+		if githubTestsIsArtifactRunListing(request.URL.Query()) {
 			doer.artifactPhaseURL = request.URL.String()
 		}
 		if doer.items == 0 {
@@ -57,6 +57,12 @@ func (doer *githubTestsShrinkingRunsDoer) Do(request *http.Request) (*http.Respo
 func githubTestsRunsResumeCursor(index int) string {
 	return `{"phase":"runs","next_url":"https://api.github.com/repos/acme/api/actions/runs?per_page=100",` +
 		`"index":` + strconv.Itoa(index) + `,"run_pages":1,"artifact_pages":0,"repo":"acme/api"}`
+}
+
+// githubTestsRunsResumeCursorAnchored is githubTestsRunsResumeCursor written by a binary that records the resume anchor:
+// the id of the run before index (githubTestsWorkflowRunsFixture(1, n) serves ids 1..n in order).
+func githubTestsRunsResumeCursorAnchored(index int) string {
+	return strings.TrimSuffix(githubTestsRunsResumeCursor(index), "}") + `,"ra":"` + strconv.Itoa(index) + `"}`
 }
 
 func githubTestsResumeCollect(
@@ -197,13 +203,14 @@ func TestGitHubTestsResumeReanchorIsCounted(t *testing.T) {
 }
 
 // A page that did NOT move must not be reported as a re-anchor, or the signal
-// becomes noise and the deploy check above means nothing.
+// becomes noise and the deploy check above means nothing. The cursor carries
+// its anchor (CHAOS-14316): one without it cannot show the page did not move.
 func TestGitHubTestsResumeWithinPageIsNotCountedAsReanchor(t *testing.T) {
 	doer := &githubTestsShrinkingRunsDoer{t: t, items: 5}
 	client := githubTestsClient(t, fakehttp.Client(doer))
 	client.Metrics = providerfoundation.NewMetrics()
 
-	if _, _, err := githubTestsResumeCollect(t, client, githubTestsRunsResumeCursor(2)); err != nil {
+	if _, _, err := githubTestsResumeCollect(t, client, githubTestsRunsResumeCursorAnchored(2)); err != nil {
 		t.Fatalf("collect: %v", err)
 	}
 

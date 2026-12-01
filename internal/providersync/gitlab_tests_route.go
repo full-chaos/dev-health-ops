@@ -27,6 +27,16 @@ const (
 
 var ErrGitLabTestsIncomplete = errors.New("gitlab tests inventory incomplete")
 
+// errGitLabTestsReportTooLarge and errGitLabTestsArtifactTooLarge mark a test
+// report over nativeMaxObjectBytes and an artifact over gitLabTestsMaxDownload.
+// The chunked route (the production path) skips the one item, counts it and goes
+// on; the non-chunked Collect keeps returning them as before (it has no caller
+// outside tests: see execution_registry.go and complete_route.go).
+var (
+	errGitLabTestsReportTooLarge   = errors.New("gitlab test report over the size cap")
+	errGitLabTestsArtifactTooLarge = errors.New("gitlab test artifact over the size cap")
+)
+
 type gitLabTestsPipelinePayload struct {
 	ID           any            `json:"id"`
 	Name         any            `json:"name"`
@@ -88,12 +98,22 @@ type GitLabTestsRouteHandler struct {
 type gitLabTestsCountingDoer struct {
 	delegate providerfoundation.HTTPDoer
 	attempts *int
+	// date, when set, receives GitLab's clock: the Date header of the first 2xx response that carries a valid one (the
+	// chunked route reads it right after the project read, so it is the project read's Date).
+	date *time.Time
 }
 
 func (doer gitLabTestsCountingDoer) Do(request *http.Request) (*http.Response, error) {
 	attempts := doer.attempts
 	*attempts = *attempts + 1
-	return doer.delegate.Do(request)
+	response, err := doer.delegate.Do(request)
+	if err == nil && doer.date != nil && doer.date.IsZero() && response != nil &&
+		response.StatusCode >= 200 && response.StatusCode < 300 {
+		if at, parseErr := http.ParseTime(response.Header.Get("Date")); parseErr == nil {
+			*doer.date = at.UTC()
+		}
+	}
+	return response, err
 }
 
 func (handler GitLabTestsRouteHandler) Collect(
@@ -165,7 +185,7 @@ func (handler GitLabTestsRouteHandler) Collect(
 	for _, raw := range adapterPage.Items {
 		payload, err := decodeGitLabTestsPipeline(raw)
 		if err != nil {
-			return CompleteRouteBatch{}, err
+			return CompleteRouteBatch{}, providerfoundation.RouteFailure(gitlabPipelinesRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		if stringValue(payload.ID) == "" {
 			return CompleteRouteBatch{}, providerfoundation.ErrNormalizationInvalid
@@ -174,7 +194,7 @@ func (handler GitLabTestsRouteHandler) Collect(
 		if startedAt == nil {
 			continue
 		}
-		if ciPipelineRunOutsideWindow(*startedAt, claim) {
+		if gitLabPipelineOutsideWindow(*startedAt, claim) {
 			continue
 		}
 		pipeline, ok := normalizeGitLabTestsPipeline(claim, repoID, payload, normalizedAt)
@@ -209,7 +229,7 @@ func (handler GitLabTestsRouteHandler) Collect(
 		for _, jobRaw := range jobPage.Items {
 			job, err := decodeGitLabTestsJob(jobRaw)
 			if err != nil {
-				return CompleteRouteBatch{}, err
+				return CompleteRouteBatch{}, providerfoundation.RouteFailure(gitlabPipelineJobsRoute, providerfoundation.ReasonBodyDecode, err)
 			}
 			row, ok := normalizeGitLabTestsJob(claim, repoID, pipeline.RunID, job, normalizedAt)
 			if !ok {
@@ -239,7 +259,7 @@ func (handler GitLabTestsRouteHandler) Collect(
 		return CompleteRouteBatch{}, ErrPaginationCapExceeded
 	}
 	reportPipelines, err := selectGitLabTestsReportPipelines(
-		reportPage.Items, project.DefaultBranch, maxPipelines, claim.BeforeAt,
+		reportPage.Items, maxPipelines, claim.BeforeAt,
 	)
 	if err != nil {
 		return CompleteRouteBatch{}, err
@@ -251,14 +271,53 @@ func (handler GitLabTestsRouteHandler) Collect(
 		runID := stringValue(payload.ID)
 		started := gitLabTestsPipelineStartedAt(payload)
 		finished := parseGitLabTestsTime(payload.FinishedAt)
+		jobPage, jobErr := providerfoundation.CollectGitLabPageParamPages(ctx, &counted, providerfoundation.GitLabPageOptions{
+			Path: root + "/pipelines/" + url.PathEscape(runID) + "/jobs", Route: gitlabPipelineJobsRoute,
+			Query: url.Values{"include_retried": {"true"}}, PerPage: nativePerPage, MaxPages: maxPages,
+		})
+		runJobs := gitLabTestsRunJobs{}
+		if jobErr != nil {
+			if fatal := gitLabTestsOptionalError(ctx, jobErr); fatal != nil {
+				return CompleteRouteBatch{}, fatal
+			}
+		} else {
+			pages += jobPage.Pages
+			// DELIBERATE DIVERGENCE from the chunked route's per-run disposition
+			// (CHAOS-4142): see the same note in the pipelines phase above.
+			if jobPage.PageBudgetExhausted {
+				return CompleteRouteBatch{}, ErrPaginationCapExceeded
+			}
+			if runJobs, err = newGitLabTestsRunJobs(jobPage.Items); err != nil {
+				return CompleteRouteBatch{}, err
+			}
+		}
+		var summary map[string][]string
+		if runJobs.anyRetried {
+			var summaryErr error
+			if summary, summaryErr = fetchGitLabTestsReportSummary(ctx, &counted, root, runID); summaryErr != nil {
+				if fatal := gitLabTestsSummaryFallback(ctx, summaryErr); fatal != nil {
+					return CompleteRouteBatch{}, fatal
+				}
+				summary = nil
+			}
+		}
 		report, present, err := fetchGitLabTestsReport(ctx, &counted, root, runID)
 		if err != nil {
 			return CompleteRouteBatch{}, err
 		}
 		if present {
-			reportSuites, reportCases, err := normalizeGitLabNativeTestReport(claim, repoID, runID, report, started, finished, normalizedAt)
+			reportSuites, reportCases, nonFinite, err := normalizeGitLabNativeTestReportAttempts(claim, repoID, runID, report, started, finished, normalizedAt,
+				func(suiteName string) int64 { return runJobs.suiteAttempt(suiteName, summary) })
 			if err != nil {
 				return CompleteRouteBatch{}, err
+			}
+			if nonFinite > 0 {
+				client.Metrics.RecordNonFiniteTestTime(claim.Provider, claim.Dataset, nonFinite)
+				slog.Info(
+					"non-finite test time stored as NULL",
+					"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
+					"repository", fullName, logging.ProviderIDAttr("run", runID), "count", nonFinite,
+				)
 			}
 			if duplicates := countDuplicateTestCases(reportCases); duplicates > 0 {
 				client.Metrics.RecordDuplicateTestCase(claim.Provider, claim.Dataset, duplicates)
@@ -279,26 +338,8 @@ func (handler GitLabTestsRouteHandler) Collect(
 			suites = append(suites, reportSuites...)
 			cases = append(cases, reportCases...)
 		}
-		jobPage, err := providerfoundation.CollectGitLabPageParamPages(ctx, &counted, providerfoundation.GitLabPageOptions{
-			Path: root + "/pipelines/" + url.PathEscape(runID) + "/jobs", Route: gitlabPipelineJobsRoute, PerPage: nativePerPage, MaxPages: 1, SinglePage: true,
-		})
-		if err != nil {
-			if fatal := gitLabTestsOptionalError(ctx, err); fatal != nil {
-				return CompleteRouteBatch{}, fatal
-			}
+		if jobErr != nil {
 			continue
-		}
-		pages += jobPage.Pages
-		// DELIBERATE DIVERGENCE from the chunked route's per-run disposition
-		// (CHAOS-4142). This non-chunked Collect is production-dead for
-		// cicd/tests: execution_registry.go:476 marks {github,gitlab} x
-		// {cicd,tests} Chunked unconditionally, and chunked_executor.go routes
-		// any ChunkedCompleteRouteHandler to CollectChunks, so nothing reaches
-		// this cap. It survives as the oracle/comparison implementation. If a
-		// fixture ever crosses this cap, mirror recordGitLabTestsPerRunTruncation
-		// here rather than treating the refusal as intended behavior.
-		if jobPage.PageBudgetExhausted {
-			return CompleteRouteBatch{}, ErrPaginationCapExceeded
 		}
 		artifactJobs, err := selectGitLabTestsArtifactJobs(jobPage.Items, gitLabTestsMaxArtifacts)
 		if err != nil {
@@ -313,7 +354,7 @@ func (handler GitLabTestsRouteHandler) Collect(
 			if len(archive) == 0 {
 				continue
 			}
-			rows, err := parseGitHubTestsArtifact(archive, jobID, repoID, runID, claim.OrgID, started, finished, normalizedAt)
+			rows, err := parseGitLabTestsJobArtifact(archive, job, runJobs, repoID, runID, claim.OrgID, started, finished, normalizedAt)
 			if err != nil || rows.Skipped != 0 {
 				return CompleteRouteBatch{}, fmt.Errorf("%w: reports skipped=%d: %v", ErrGitLabTestsIncomplete, rows.Skipped, err)
 			}
@@ -346,6 +387,15 @@ func (handler GitLabTestsRouteHandler) Collect(
 	}, nil
 }
 
+// gitLabPipelineOutsideWindow decides whether a listed pipeline is left out of the pipelines phase. The listing is by
+// updated_at between SinceAt and BeforeAt, so the listing IS the window: a pipeline that started before SinceAt and
+// was last updated inside it must be written (its row is keyed by repository and run, so a later window rewrites the
+// same key). A start after BeforeAt stays outside; a lower bound on the start would drop every pipeline that crosses
+// the window edge, because the window of its start no longer lists it once it has moved on.
+func gitLabPipelineOutsideWindow(startedAt time.Time, claim Claim) bool {
+	return claim.BeforeAt != nil && startedAt.After(claim.BeforeAt.UTC())
+}
+
 func gitLabTestsPipelineStartedAt(payload gitLabTestsPipelinePayload) *time.Time {
 	started := parseGitLabTestsTime(payload.StartedAt)
 	if started == nil {
@@ -376,9 +426,13 @@ func gitLabTestsActualRouteFamily(dataset string) string {
 	}
 }
 
+// selectGitLabTestsReportPipelines selects the pipelines whose test report is
+// fetched: pipelines of EVERY ref (default branch, feature branches and
+// merge-request refs alike; chris decided pull-request runs count in the pass
+// rate). The window is the listing's updated_after/updated_before; the only
+// check here is the inclusive upper bound.
 func selectGitLabTestsReportPipelines(
 	rawItems []json.RawMessage,
-	defaultBranch string,
 	maxPipelines int,
 	before *time.Time,
 ) ([]gitLabTestsPipelinePayload, error) {
@@ -393,17 +447,13 @@ func selectGitLabTestsReportPipelines(
 		}
 		payload, err := decodeGitLabTestsPipeline(raw)
 		if err != nil {
-			return nil, err
-		}
-		ref := stringValue(payload.Ref)
-		if defaultBranch != "" && ref != "" && ref != defaultBranch {
-			continue
+			return nil, providerfoundation.RouteFailure(gitlabPipelinesRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		if stringValue(payload.ID) == "" {
 			return nil, providerfoundation.ErrNormalizationInvalid
 		}
-		// Python applies the cap after the default-branch filter but before its
-		// inclusive upper-window check. Preserve that ordering exactly.
+		// Python applies the cap before its inclusive upper-window check.
+		// Preserve that ordering exactly.
 		accepted++
 		started := parseGitLabTestsTime(payload.StartedAt)
 		if started == nil {
@@ -428,9 +478,9 @@ func selectGitLabTestsArtifactJobs(rawItems []json.RawMessage, maxArtifacts int)
 		}
 		job, err := decodeGitLabTestsJob(raw)
 		if err != nil {
-			return nil, err
+			return nil, providerfoundation.RouteFailure(gitlabPipelineJobsRoute, providerfoundation.ReasonBodyDecode, err)
 		}
-		if !gitLabTestsJobHasArtifacts(job) {
+		if !gitLabTestsJobHasArtifacts(job) || gitLabTestsJobRetried(job) {
 			continue
 		}
 		if stringValue(job.ID) == "" {
@@ -439,6 +489,22 @@ func selectGitLabTestsArtifactJobs(rawItems []json.RawMessage, maxArtifacts int)
 		selected = append(selected, job)
 	}
 	return selected, nil
+}
+
+// gitLabTestsQualifyingArtifactJobs counts the jobs that qualify for selectGitLabTestsArtifactJobs: the selection keeps the first
+// maxArtifacts of them and reads none of the others.
+func gitLabTestsQualifyingArtifactJobs(rawItems []json.RawMessage) (int, error) {
+	qualifying := 0
+	for _, raw := range rawItems {
+		job, err := decodeGitLabTestsJob(raw)
+		if err != nil {
+			return 0, providerfoundation.RouteFailure(gitlabPipelineJobsRoute, providerfoundation.ReasonBodyDecode, err)
+		}
+		if gitLabTestsJobHasArtifacts(job) && !gitLabTestsJobRetried(job) {
+			qualifying++
+		}
+	}
+	return qualifying, nil
 }
 
 func decodeGitLabTestsPipeline(raw json.RawMessage) (gitLabTestsPipelinePayload, error) {
@@ -525,8 +591,10 @@ func mapGitLabTestsPipelineStatus(value string) string {
 	switch value {
 	case "failed":
 		return "failure"
-	case "canceled", "cancelled", "skipped":
+	case "canceled", "cancelled":
 		return "cancelled"
+	case "skipped":
+		return "skipped"
 	case "manual", "scheduled", "pending", "created", "waiting_for_resource", "preparing":
 		return "queued"
 	default:
@@ -692,7 +760,8 @@ func fetchGitLabTestsReport(ctx context.Context, client *providerfoundation.HTTP
 		return result, false, err
 	}
 	if len(raw) > nativeMaxObjectBytes {
-		return result, false, providerfoundation.ResponseInvalid(response, providerfoundation.ReasonBodyTooLarge)
+		return result, false, fmt.Errorf("%w: %w", errGitLabTestsReportTooLarge,
+			providerfoundation.ResponseInvalid(response, providerfoundation.ReasonBodyTooLarge))
 	}
 	if err := providerfoundation.DecodeResponseJSON(response, raw, &result, providerfoundation.DecodeUseNumber); err != nil {
 		return result, false, err
@@ -700,10 +769,17 @@ func fetchGitLabTestsReport(ctx context.Context, client *providerfoundation.HTTP
 	return result, len(result.Suites) > 0, nil
 }
 
-func normalizeGitLabNativeTestReport(claim Claim, repoID, runID string, report gitLabTestsReportPayload, started, finished *time.Time, at time.Time) ([]testSuiteResultRow, []testCaseResultRow, error) {
+func normalizeGitLabNativeTestReport(claim Claim, repoID, runID string, report gitLabTestsReportPayload, started, finished *time.Time, at time.Time) ([]testSuiteResultRow, []testCaseResultRow, int, error) {
+	return normalizeGitLabNativeTestReportAttempts(claim, repoID, runID, report, started, finished, at, nil)
+}
+
+// normalizeGitLabNativeTestReportAttempts is the report normalization with the attempt of each suite (CHAOS-13875); a nil
+// attemptOf is attempt 1 everywhere. Attempt 1 keeps the suite and case ids rows always had.
+func normalizeGitLabNativeTestReportAttempts(claim Claim, repoID, runID string, report gitLabTestsReportPayload, started, finished *time.Time, at time.Time, attemptOf func(suiteName string) int64) ([]testSuiteResultRow, []testCaseResultRow, int, error) {
 	if claim.Provider != "gitlab" || (claim.Dataset != "cicd" && claim.Dataset != "tests") || repoID == "" || runID == "" || at.IsZero() {
-		return nil, nil, ErrInvalidConfiguration
+		return nil, nil, 0, ErrInvalidConfiguration
 	}
+	nonFinite := 0
 	at = at.UTC().Truncate(time.Millisecond)
 	suites := make([]testSuiteResultRow, 0, len(report.Suites))
 	cases := make([]testCaseResultRow, 0)
@@ -727,9 +803,24 @@ func normalizeGitLabNativeTestReport(claim Claim, repoID, runID string, report g
 			suiteID = hashTestIdentifier(suiteID, strconv.Itoa(occurrence))
 		}
 		suiteOccurrence[name]++
+		attempt := int64(1)
+		if attemptOf != nil {
+			attempt = max(attemptOf(name), 1)
+		}
+		legacySuiteID := suiteID
+		suiteID = gitLabTestsAttemptKey(suiteID, attempt)
+		suiteDuration, suiteNonFinite := parseOptionalFloat(stringValue(rawSuite.TotalTime))
+		if suiteNonFinite {
+			nonFinite++
+		}
 		row := testSuiteResultRow{OrgID: claim.OrgID, RepoID: repoID, RunID: runID, SuiteID: suiteID,
+			ReportSlot: name, RunAttempt: attempt,
 			SuiteName: name, Framework: testsOptionalString("gitlab_ci"), TotalCount: int64(len(rawSuite.Cases)),
-			DurationSeconds: optionalGitLabTestsFloat(rawSuite.TotalTime), StartedAt: cloneTime(started), FinishedAt: cloneTime(finished), LastSynced: at}
+			DurationSeconds: suiteDuration, StartedAt: cloneTime(started), FinishedAt: cloneTime(finished), LastSynced: at}
+		// A retry's row names the pre-slot key it replaces (CHAOS-13925); attempt 1 keeps that key, so it replaces it in place.
+		if attempt >= 2 {
+			row.LegacySuiteIDs = []string{legacySuiteID}
+		}
 		// caseOccurrence disambiguates within-suite duplicate case names,
 		// the GitLab-native twin of parseJUnitRows' identical fix
 		// (CHAOS-4392): two cases sharing a name in the same suite otherwise
@@ -773,14 +864,18 @@ func normalizeGitLabNativeTestReport(claim Claim, repoID, runID string, report g
 				// hashTestIdentifier's unescaped "::" join.
 				caseID = hashTestIdentifier(caseID, strconv.Itoa(occurrence))
 			}
+			caseDuration, caseNonFinite := parseOptionalFloat(stringValue(rawCase.ExecutionTime))
+			if caseNonFinite {
+				nonFinite++
+			}
 			cases = append(cases, testCaseResultRow{OrgID: claim.OrgID, RepoID: repoID, RunID: runID, SuiteID: suiteID,
 				CaseID: caseID, CaseName: caseName, ClassName: testsOptionalString(stringValue(rawCase.ClassName)),
-				Status: status, DurationSeconds: optionalGitLabTestsFloat(rawCase.ExecutionTime), StackTrace: testsOptionalString(stack),
+				Status: status, DurationSeconds: caseDuration, StackTrace: testsOptionalString(stack),
 				IsQuarantined: status == "quarantined", LastSynced: at})
 		}
 		suites = append(suites, row)
 	}
-	return suites, cases, nil
+	return suites, cases, nonFinite, nil
 }
 
 func mapGitLabNativeCaseStatus(value string) string {
@@ -796,18 +891,6 @@ func mapGitLabNativeCaseStatus(value string) string {
 	default:
 		return "error"
 	}
-}
-
-func optionalGitLabTestsFloat(value any) *float64 {
-	text := stringValue(value)
-	if text == "" {
-		return nil
-	}
-	parsed, err := strconv.ParseFloat(text, 64)
-	if err != nil {
-		return nil
-	}
-	return &parsed
 }
 
 func gitLabTestsJobHasArtifacts(job gitLabTestsJobPayload) bool {
@@ -835,48 +918,56 @@ func gitLabTestsJSONTruthy(value any) bool {
 }
 
 func downloadGitLabTestsArtifact(ctx context.Context, client *providerfoundation.HTTPClient, root, jobID string) ([]byte, error) {
+	body, _, err := downloadGitLabTestsArtifactFound(ctx, client, root, jobID)
+	return body, err
+}
+
+// downloadGitLabTestsArtifactFound is downloadGitLabTestsArtifact that also says whether the artifact was there: found is false
+// when the provider answered 404 or 410 (deleted or expired since the listing).
+func downloadGitLabTestsArtifactFound(ctx context.Context, client *providerfoundation.HTTPClient, root, jobID string) ([]byte, bool, error) {
 	response, err := client.DoRoute(ctx, http.MethodGet, gitlabJobArtifactsRoute, root+"/jobs/"+url.PathEscape(jobID)+"/artifacts", nil)
 	if err != nil {
 		var providerErr *providerfoundation.ProviderError
 		if errors.As(err, &providerErr) && (providerErr.StatusCode == http.StatusNotFound || providerErr.StatusCode == http.StatusGone) {
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		location := response.Header.Get("Location")
 		_ = response.Body.Close()
 		if location == "" {
-			return nil, providerfoundation.ResponseFailure(response, "redirect", ErrGitLabTestsIncomplete)
+			return nil, false, providerfoundation.ResponseFailure(response, "redirect", ErrGitLabTestsIncomplete)
 		}
 		response, err = client.DoUnauthenticatedRoute(ctx, http.MethodGet, gitlabJobArtifactsRoute, location)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
-		return nil, nil
+		return nil, false, nil
 	}
 	if response.StatusCode >= 400 {
 		message, readErr := providerfoundation.ReadResponseBodyTransport(response, 1<<20-1)
 		if readErr != nil {
-			return nil, readErr
+			return nil, false, readErr
 		}
 		if classified := providerfoundation.ClassifyHTTPForRequest("gitlab", responsePath(response), response.StatusCode, response.Header, string(message)); classified != nil {
 			classified.Route = gitlabJobArtifactsRoute
-			return nil, classified
+			return nil, false, classified
 		}
-		return nil, &providerfoundation.ProviderError{Class: providerfoundation.ErrorPermanent, StatusCode: response.StatusCode, Route: gitlabJobArtifactsRoute}
+		return nil, false, &providerfoundation.ProviderError{Class: providerfoundation.ErrorPermanent, StatusCode: response.StatusCode, Route: gitlabJobArtifactsRoute}
 	}
 	body, over, err := providerfoundation.ReadResponseBodyWithin(response, gitLabTestsMaxDownload, logging.TransportFailure)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if over > 0 {
-		return nil, providerfoundation.ResponseFailure(response, providerfoundation.ReasonBodyTooLarge, ErrGitLabTestsIncomplete)
+		return nil, false, fmt.Errorf("%w: %w", errGitLabTestsArtifactTooLarge,
+			providerfoundation.ResponseFailure(response, providerfoundation.ReasonBodyTooLarge, ErrGitLabTestsIncomplete))
 	}
-	return body, nil
+	return body, true, nil
 }
 
 func gitLabTestsOptionalError(ctx context.Context, err error) error {

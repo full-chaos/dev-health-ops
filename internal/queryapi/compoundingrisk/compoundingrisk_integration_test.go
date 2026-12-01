@@ -49,9 +49,17 @@ const (
 
 func startStore(t *testing.T) (context.Context, stdclickhouse.Conn, QueryClient) {
 	t.Helper()
+	ctx, conn, client, _ := startStoreURI(t, containers.StartClickHouse)
+	return ctx, conn, client
+}
+
+// startStoreURI is startStore on the server start gives, and also returns the
+// server URI, for a cell that opens a client with other options.
+func startStoreURI(t *testing.T, start func(context.Context) (*containers.Instance, error)) (context.Context, stdclickhouse.Conn, QueryClient, string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	t.Cleanup(cancel)
-	inst, err := containers.StartClickHouse(ctx)
+	inst, err := start(ctx)
 	if err != nil {
 		t.Fatalf("start ClickHouse: %v", err)
 	}
@@ -75,7 +83,7 @@ func startStore(t *testing.T) (context.Context, stdclickhouse.Conn, QueryClient)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	return ctx, conn, client
+	return ctx, conn, client, inst.URI
 }
 
 func exec(t *testing.T, ctx context.Context, conn stdclickhouse.Conn, q string, a ...any) {
@@ -246,7 +254,8 @@ func TestRealClickHouse_TeamBreakout(t *testing.T) {
 	// t9 holds a stored row and no team row: it is not a team (an id that only
 	// survives in stored rows), so a breakout with no team named does not
 	// list it. The breakout that names it, below, still gets its row.
-	if fmt.Sprint(ids(all.Rows)) != "[t1]" || all.Rows[0].ScopeLabel != "Platform" || all.Rows[0].Scope != model.CompoundingRiskScopeTeam {
+	// rA has a repository row and no owner, so the no-team row is listed beside t1.
+	if fmt.Sprint(ids(all.Rows)) != "[t1 unassigned]" || all.Rows[0].ScopeLabel != "Platform" || all.Rows[0].Scope != model.CompoundingRiskScopeTeam {
 		t.Fatalf("stored rows %#v", all.Rows)
 	}
 	one, _ := Resolve(ctx, client, "org-1", teamIn("t9"), now)
@@ -314,14 +323,18 @@ func TestRealClickHouse_SameIDsInTwoOrgs(t *testing.T) {
 			t.Errorf("%s repo rows %#v", c.org, got.Rows)
 		}
 	}
+	// org-1 owns no repository (ownership of the shared repo id is org-2's), so
+	// its repository row is listed under the no-team value beside the team row.
+	// org-2's t2 owns the repository and has no stored row: it is derived beside t1.
 	for _, c := range []struct {
 		org, label, score string
-	}{{"org-1", "Platform", "0.3"}, {"org-2", "Second", "0.9"}} {
+		rows              int
+	}{{"org-1", "Platform", "0.3", 2}, {"org-2", "Second", "0.9", 2}} {
 		got, err := Resolve(ctx, client, c.org, &model.CompoundingRiskFilterInput{Breakout: model.CompoundingRiskScopeTeam, TrendDays: 30}, now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got.Rows) != 1 || got.Rows[0].ScopeLabel != c.label || fmt.Sprint(*got.Rows[0].Score) != c.score {
+		if len(got.Rows) != c.rows || got.Rows[0].ScopeLabel != c.label || fmt.Sprint(*got.Rows[0].Score) != c.score {
 			t.Errorf("%s team rows %#v", c.org, got.Rows)
 		}
 	}
@@ -423,7 +436,18 @@ func TestRealClickHouse_TrendOverOwnedRepositoriesForASuppliedTeam(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got.Rows) != 1 || got.Rows[0].ScopeID != "t1" || *got.Rows[0].Score != 0.5 {
+		// rB is unowned: with no team named the no-team row is listed beside t1.
+		want := 1
+		if len(teamIDs) == 0 {
+			want = 2
+		}
+		var t1 *float64
+		for _, r := range got.Rows {
+			if r.ScopeID == "t1" {
+				t1 = r.Score
+			}
+		}
+		if len(got.Rows) != want || t1 == nil || *t1 != 0.5 {
 			t.Fatalf("stored team row %#v", got.Rows)
 		}
 		out := map[string]float64{}
@@ -440,6 +464,38 @@ func TestRealClickHouse_TrendOverOwnedRepositoriesForASuppliedTeam(t *testing.T)
 	all := trendOf(nil)
 	if len(all) != 2 || !within(all[day(now, 1).Format("2006-01-02")], 0.5) || !within(all[day(now, 2).Format("2006-01-02")], 0.5) {
 		t.Errorf("trend without a team filter is over every repository: %v", all)
+	}
+}
+
+// A team's repositories come from team_repo_ownership only, never from
+// teams.repo_patterns (a manual mapping, D7013b): a team that has only patterns
+// answers no row, and an ownership row is what makes it answer.
+func TestRealClickHouse_PatternsOnlyTeamAnswersNoRow(t *testing.T) {
+	ctx, conn, client := startStore(t)
+	now := time.Now().UTC()
+	repo(t, ctx, conn, "org-1", rA, "acme/web")
+	exec(t, ctx, conn, `INSERT INTO teams (id, name, org_id, repo_patterns, updated_at) VALUES ('p1', 'Patterns', 'org-1', ['acme/*', 'acme/web'], now64(6))`)
+	put(t, ctx, conn, risk{org: "org-1", scope: "repo", id: rA, day: day(now, 1), score: "0.5", sev: "elevated"})
+	teamRows := func(teamIDs []string) []model.CompoundingRiskPoint {
+		t.Helper()
+		got, err := Resolve(ctx, client, "org-1", &model.CompoundingRiskFilterInput{Breakout: model.CompoundingRiskScopeTeam, TeamIds: teamIDs, TrendDays: 30}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Rows
+	}
+	if rows := teamRows([]string{"p1"}); len(rows) != 0 {
+		t.Fatalf("a team with only repo_patterns answered %#v, want no row", rows)
+	}
+	for _, r := range teamRows(nil) {
+		if r.ScopeID == "p1" {
+			t.Fatalf("the team breakout with no team named answered a row for the patterns-only team: %#v", r)
+		}
+	}
+	own(t, ctx, conn, "org-1", "p1", rA, "acme/web")
+	rows := teamRows([]string{"p1"})
+	if len(rows) != 1 || rows[0].ScopeID != "p1" || rows[0].Score == nil || *rows[0].Score != 0.5 {
+		t.Fatalf("with an ownership row the team answered %#v, want one row for p1 with score 0.5", rows)
 	}
 }
 
@@ -535,5 +591,48 @@ func TestRealClickHouse_RepoBreakoutIgnoresSupersededRepoName(t *testing.T) {
 	}
 	if len(stale.Rows) != 0 {
 		t.Fatalf("a superseded name selected the repository: %#v", stale.Rows)
+	}
+}
+
+// Under breakout REPO the trend follows filter.repoIds: a granted repository A
+// and an ungranted repository B hold different scores on the same days, and
+// the trend of a filter naming only A carries nothing of B.
+func TestRealClickHouse_RepoBreakoutTrendFollowsRepoIDs(t *testing.T) {
+	ctx, conn, client := startStore(t)
+	now := time.Now().UTC()
+	repo(t, ctx, conn, "org-1", rA, "acme/web")
+	repo(t, ctx, conn, "org-1", rB, "acme/api")
+	for back, scores := range map[int][2]string{1: {"0.2", "0.8"}, 2: {"0.4", "0.6"}} {
+		put(t, ctx, conn, risk{org: "org-1", scope: "repo", id: rA, day: day(now, back), score: scores[0], sev: "low"})
+		put(t, ctx, conn, risk{org: "org-1", scope: "repo", id: rB, day: day(now, back), score: scores[1], sev: "high"})
+	}
+	pinned := gqlDate(day(now, 1))
+	trendOf := func(repoIDs []string) map[string]float64 {
+		got, err := Resolve(ctx, client, "org-1", &model.CompoundingRiskFilterInput{Breakout: model.CompoundingRiskScopeRepo, RepoIds: repoIDs, TrendDays: 30, Day: &pinned}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]float64{}
+		for _, p := range got.Trend {
+			out[p.Day.String()] = *p.Score
+		}
+		return out
+	}
+	within := func(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+	d1, d2 := day(now, 1).Format("2006-01-02"), day(now, 2).Format("2006-01-02")
+	granted := trendOf([]string{rA})
+	if len(granted) != 2 || !within(granted[d1], 0.2) || !within(granted[d2], 0.4) {
+		t.Errorf("trend for repoIds=[A] must carry only A: %v", granted)
+	}
+	byName := trendOf([]string{"acme/web"})
+	if len(byName) != 2 || !within(byName[d1], 0.2) || !within(byName[d2], 0.4) {
+		t.Errorf("trend for repoIds=[acme/web] must carry only A: %v", byName)
+	}
+	if none := trendOf([]string{}); len(none) != 0 {
+		t.Errorf("an empty repoIds filter excludes everything from the trend: %v", none)
+	}
+	all := trendOf(nil)
+	if len(all) != 2 || !within(all[d1], 0.5) || !within(all[d2], 0.5) {
+		t.Errorf("trend without a repo filter is over every repository: %v", all)
 	}
 }

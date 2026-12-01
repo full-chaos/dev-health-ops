@@ -23,11 +23,11 @@ func TestComputeReleaseConfidenceFactorsJSONFamilyIsExactlyPinned(t *testing.T) 
 	day := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	nan := math.NaN()
 
-	pipe := &testops.PipelineMetric{RepoID: repoID, OrgID: "org", SuccessRate: nan}
-	test := &testops.TestMetric{RepoID: repoID, OrgID: "org"}
+	pipe := &testops.PipelineMetric{RepoID: repoID, OrgID: "org"}
+	test := &testops.TestMetric{RepoID: repoID, OrgID: "org", DistinctCases: 1, FlakeRate: nan}
 
 	const family = "testops_release_confidence"
-	const field = "pipeline_success_rate"
+	const field = "flake_rate"
 	before := finite.Count(family, field, finite.ReasonNaN)
 
 	row := computeReleaseConfidence(repoID, day, pipe, test, nil, day)
@@ -50,7 +50,7 @@ func TestComputeQualityDragFactorsJSONFamilyIsExactlyPinned(t *testing.T) {
 	nan := math.NaN()
 
 	pipe := &testops.PipelineMetric{RepoID: repoID, OrgID: "org", MedianDurationSeconds: &nan}
-	test := &testops.TestMetric{RepoID: repoID, OrgID: "org"}
+	test := &testops.TestMetric{RepoID: repoID, DistinctCases: 1, OrgID: "org"}
 
 	const family = "testops_quality_drag"
 	const field = "median_duration_seconds"
@@ -89,7 +89,7 @@ func TestComputeQualityDragNumericFieldTagsAreExactlyPinned(t *testing.T) {
 		FailureCount:          1,
 		PipelinesCount:        1,
 	}
-	test := &testops.TestMetric{RepoID: repoID, OrgID: "org", FlakeRate: nan, TotalCases: 1}
+	test := &testops.TestMetric{RepoID: repoID, OrgID: "org", DistinctCases: 1, FlakeRate: nan, TotalCases: 1}
 
 	const family = "testops_quality_drag"
 	tags := []string{
@@ -139,7 +139,7 @@ func TestComputeQualityDragNonFiniteFlakeRateNullsOnlyFlakeInvestigationHours(t 
 	nan := math.NaN()
 
 	pipe := &testops.PipelineMetric{RepoID: repoID, OrgID: "org"}
-	test := &testops.TestMetric{RepoID: repoID, OrgID: "org", FlakeRate: nan, TotalCases: 100}
+	test := &testops.TestMetric{RepoID: repoID, OrgID: "org", DistinctCases: 1, FlakeRate: nan, TotalCases: 100}
 
 	row := computeQualityDrag(repoID, day, pipe, test, day)
 	if row == nil {

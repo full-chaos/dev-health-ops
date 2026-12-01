@@ -2,7 +2,11 @@ package providersync
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"log/slog"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,16 +25,18 @@ import (
 // column.
 //
 // Every column list below is the Python sink's own column list, in the Python
-// sink's own order, including its omissions. A provider row never supplies a
-// value for work_items priority_raw/service_class/due_at, and
-// `work_item_transitions` never writes provider. The work_items write appends
+// sink's own order, including its omissions, with one exception: the
+// work_item_transitions write names provider, which the Python sink left at
+// its default. A provider row never supplies a value for work_items
+// priority_raw/service_class/due_at. The work_items write appends
 // those three columns and description (the stored-version contract in
 // stored_version.go): priority_raw/service_class carry the value the key
 // already holds; due_at is written as the row states it for gitlab, jira and
 // linear rows (a row with no date clears it) and carries the held value for a
 // github row, which has no due date; description is written, cut to
-// workItemDescriptionMaxRunes, when the provider row has one and carries the
-// held value when it has none, so a sync never clears one another writer set.
+// workItemDescriptionMaxRunes, when the provider row has one, written empty
+// when the provider row states it empty (cleared at the provider), and carries
+// the held value when the row states nothing.
 
 // workItemReadbackVerdict folds a readback row count into a comparator answer.
 //
@@ -321,19 +327,20 @@ func workItemStoredRowsEqual(expected, actual workItemStoredRow) EffectInspectio
 // -----------------------------------------------------------------------------
 
 // GitHubWorkItemTransitionsClickHouseAdapter mirrors write_work_item_transitions
-// (metrics/sinks/clickhouse/work_graph.py:744). Note the absent `provider`
-// column: the Python sink builds no provider value for this table, so the stored
-// row carries the column default.
+// (metrics/sinks/clickhouse/work_graph.py:744), plus the `provider` column the
+// Python sink left at its default. The readback does not compare provider: a
+// row stored before provider was written holds an empty provider at the same key.
 type GitHubWorkItemTransitionsClickHouseAdapter struct{ Conn driver.Conn }
 
-const gitHubWorkItemTransitionsInsert = `INSERT INTO work_item_transitions (repo_id, work_item_id, occurred_at, from_status, to_status, from_status_raw, to_status_raw, actor, last_synced, org_id, source_id)`
+const gitHubWorkItemTransitionsInsert = `INSERT INTO work_item_transitions (repo_id, work_item_id, occurred_at, provider, from_status, to_status, from_status_raw, to_status_raw, actor, last_synced, org_id, source_id, tie_ordinal)`
 
-const gitHubWorkItemTransitionsSelect = `SELECT repo_id, work_item_id, occurred_at, from_status, to_status, from_status_raw, to_status_raw, actor, last_synced, org_id, source_id FROM work_item_transitions FINAL WHERE org_id = ? AND repo_id = ? AND work_item_id = ? AND occurred_at = toDateTime64(?, 3, 'UTC')`
+const gitHubWorkItemTransitionsSelect = `SELECT repo_id, work_item_id, occurred_at, from_status, to_status, from_status_raw, to_status_raw, actor, last_synced, org_id, source_id, tie_ordinal FROM work_item_transitions FINAL WHERE org_id = ? AND repo_id = ? AND work_item_id = ? AND occurred_at = toDateTime64(?, 3, 'UTC') AND tie_ordinal = ?`
 
 type workItemTransitionStoredRow struct {
 	RepoID        uuid.UUID
 	WorkItemID    string
 	OccurredAt    time.Time
+	Provider      string
 	FromStatus    string
 	ToStatus      string
 	FromStatusRaw string
@@ -342,6 +349,29 @@ type workItemTransitionStoredRow struct {
 	LastSynced    time.Time
 	OrgID         string
 	SourceID      *uuid.UUID
+	TieOrdinal    uint32
+	// BoardSlot is not stored on its own: it is the tie_ordinal of a Projects v2 board Status event (see
+	// githubWorkItemTransitionRow.BoardSlot), 0 for every other transition.
+	BoardSlot uint32
+}
+
+// workItemTransitionProviderAccepted reports whether a transition row names a
+// provider that has a work-items capability (capabilities.go), spelled as the
+// registry spells it: the providers whose work-item routes write work_items.
+// Any other value is refused with an ERROR line, never written.
+func workItemTransitionProviderAccepted(ctx context.Context, row githubWorkItemTransitionRow) bool {
+	if _, ok := Capability(row.Provider, "work-items"); ok && row.Provider == strings.ToLower(strings.TrimSpace(row.Provider)) {
+		return true
+	}
+	logWorkItemTransitionProviderRefused(ctx, row.OrgID, row.Provider, row.WorkItemID)
+	return false
+}
+
+// logWorkItemTransitionProviderRefused is the ERROR line of every transition
+// sink that refuses a row for its provider.
+func logWorkItemTransitionProviderRefused(ctx context.Context, orgID, provider, workItemID string) {
+	slog.ErrorContext(ctx, "provider_sync.work_item_transition_provider_refused",
+		"org_id", orgID, "provider", provider, "work_item_id", workItemID)
 }
 
 func projectWorkItemTransition(row githubWorkItemTransitionRow) workItemTransitionStoredRow {
@@ -349,13 +379,14 @@ func projectWorkItemTransition(row githubWorkItemTransitionRow) workItemTransiti
 		// The semantic transition row carries no repo_id, so Python's
 		// `if repo_id_val: ... else uuid.UUID(int=0)` always takes the else
 		// branch for this unit.
-		RepoID: uuid.Nil, WorkItemID: row.WorkItemID,
+		RepoID: uuid.Nil, WorkItemID: row.WorkItemID, Provider: row.Provider,
 		OccurredAt: clickHouseMillis(row.OccurredAt), FromStatus: row.FromStatus,
 		ToStatus:      row.ToStatus,
 		FromStatusRaw: derefString(row.FromStatusRaw),
 		ToStatusRaw:   derefString(row.ToStatusRaw),
 		Actor:         derefString(row.Actor),
 		LastSynced:    clickHouseMillis(row.LastSynced), OrgID: row.OrgID, SourceID: nil,
+		BoardSlot: uint32(row.BoardSlot),
 	}
 }
 
@@ -374,12 +405,12 @@ func (adapter GitHubWorkItemTransitionsClickHouseAdapter) WriteGitHubWorkItemEff
 		return err
 	}
 	for _, row := range rows {
-		if row.OrgID != identity.OrgID {
+		if row.OrgID != identity.OrgID || !workItemTransitionProviderAccepted(ctx, row) {
 			return ErrInvalidConfiguration
 		}
 	}
-	rows = dedupeBySortingKey(rows, workItemTransitionSortingKey)
-	if len(rows) == 0 {
+	stored := rankTransitionTies(projectRows(rows, projectWorkItemTransition))
+	if len(stored) == 0 {
 		return nil
 	}
 	batch, err := adapter.Conn.PrepareBatch(ctx, gitHubWorkItemTransitionsInsert)
@@ -387,8 +418,8 @@ func (adapter GitHubWorkItemTransitionsClickHouseAdapter) WriteGitHubWorkItemEff
 		return err
 	}
 	defer batch.Abort()
-	for _, row := range rows {
-		if err := batch.Append(projectWorkItemTransition(row).values()...); err != nil {
+	for _, row := range stored {
+		if err := batch.Append(row.values()...); err != nil {
 			return err
 		}
 	}
@@ -410,20 +441,19 @@ func (adapter GitHubWorkItemTransitionsClickHouseAdapter) InspectGitHubWorkItemE
 		return EffectConflict, err
 	}
 	for _, row := range rows {
-		if row.OrgID != identity.OrgID {
+		if row.OrgID != identity.OrgID || !workItemTransitionProviderAccepted(ctx, row) {
 			return EffectConflict, ErrInvalidConfiguration
 		}
 	}
-	rows = dedupeBySortingKey(rows, workItemTransitionSortingKey)
-	if len(rows) == 0 {
+	stored := rankTransitionTies(projectRows(rows, projectWorkItemTransition))
+	if len(stored) == 0 {
 		return emptyEffectInspection(), nil
 	}
-	return foldWorkItemInspections(rows, func(row githubWorkItemTransitionRow) (EffectInspection, error) {
-		expected := projectWorkItemTransition(row)
+	return foldWorkItemInspections(stored, func(expected workItemTransitionStoredRow) (EffectInspection, error) {
 		result, err := adapter.Conn.Query(
 			ctx, gitHubWorkItemTransitionsSelect,
 			expected.OrgID, expected.RepoID, expected.WorkItemID,
-			clickHouseMillisParam(expected.OccurredAt),
+			clickHouseMillisParam(expected.OccurredAt), expected.TieOrdinal,
 		)
 		if err != nil {
 			return EffectConflict, err
@@ -436,7 +466,7 @@ func (adapter GitHubWorkItemTransitionsClickHouseAdapter) InspectGitHubWorkItemE
 				&actual.RepoID, &actual.WorkItemID, &actual.OccurredAt,
 				&actual.FromStatus, &actual.ToStatus, &actual.FromStatusRaw,
 				&actual.ToStatusRaw, &actual.Actor, &actual.LastSynced,
-				&actual.OrgID, &actual.SourceID,
+				&actual.OrgID, &actual.SourceID, &actual.TieOrdinal,
 			); err != nil {
 				return EffectConflict, err
 			}
@@ -1162,9 +1192,9 @@ func (row workItemStoredRow) values() []any {
 
 func (row workItemTransitionStoredRow) values() []any {
 	return []any{
-		row.RepoID, row.WorkItemID, row.OccurredAt, row.FromStatus, row.ToStatus,
-		row.FromStatusRaw, row.ToStatusRaw, row.Actor, row.LastSynced, row.OrgID,
-		row.SourceID,
+		row.RepoID, row.WorkItemID, row.OccurredAt, row.Provider, row.FromStatus,
+		row.ToStatus, row.FromStatusRaw, row.ToStatusRaw, row.Actor, row.LastSynced,
+		row.OrgID, row.SourceID, row.TieOrdinal,
 	}
 }
 
@@ -1263,11 +1293,75 @@ func workItemSortingKey(row githubWorkItemRow) string {
 	return strings.Join([]string{row.OrgID, repoID.String(), row.WorkItemID}, workItemKeySeparator)
 }
 
-func workItemTransitionSortingKey(row githubWorkItemTransitionRow) string {
-	// repo_id is always the nil UUID for this unit; see projectWorkItemTransition.
+func projectRows[T any](rows []T, project func(T) workItemTransitionStoredRow) []workItemTransitionStoredRow {
+	stored := make([]workItemTransitionStoredRow, 0, len(rows))
+	for _, row := range rows {
+		stored = append(stored, project(row))
+	}
+	return stored
+}
+
+// rankTransitionTies keeps one copy of each transition (the last, as the engine does) and gives each transition of
+// one item at one instant its tie_ordinal, in two disjoint spaces:
+//   - a Projects v2 board Status event takes its board's slot, 2^31 + a 31-bit hash of the board (boardTieSlot). A
+//     board emits at most one Status event per item, and every run emits the board's event in the board's own slot,
+//     so a run that brings only some of the events of an instant never moves one into another event's slot;
+//   - every other transition (the provider's own timeline, emitted complete for an item in every run that emits it)
+//     is ranked 0..n-1 among the timeline events of the instant by its own content, not by the order the batch holds
+//     them. The only one of an instant is 0, so a re-sync replaces it whatever its statuses now say.
+func rankTransitionTies(rows []workItemTransitionStoredRow) []workItemTransitionStoredRow {
+	rows = dedupeBySortingKey(rows, func(row workItemTransitionStoredRow) string {
+		return transitionInstantKey(row) + workItemKeySeparator + strconv.FormatUint(uint64(row.BoardSlot), 10) +
+			workItemKeySeparator + transitionTieOrder(row)
+	})
+	ties := make(map[string][]int, len(rows))
+	instants := make([]string, 0, len(rows))
+	for index, row := range rows {
+		if row.BoardSlot != 0 {
+			rows[index].TieOrdinal = row.BoardSlot
+			continue
+		}
+		instant := transitionInstantKey(row)
+		if _, seen := ties[instant]; !seen {
+			instants = append(instants, instant)
+		}
+		ties[instant] = append(ties[instant], index)
+	}
+	for _, instant := range instants {
+		members := ties[instant]
+		sort.SliceStable(members, func(left, right int) bool {
+			return transitionTieOrder(rows[members[left]]) < transitionTieOrder(rows[members[right]])
+		})
+		for rank, index := range members {
+			rows[index].TieOrdinal = uint32(rank)
+		}
+	}
+	return rows
+}
+
+// boardTieSlot is the tie_ordinal of every Status event of one Projects v2 board: 2^31 + the first 31 bits of
+// sha256(projectScopeID). It depends on the board alone, so adding, removing or reordering boards moves no other
+// board's slot. Two boards collide at 2^-31 per pair.
+func boardTieSlot(projectScopeID string) uint32 {
+	sum := sha256.Sum256([]byte(projectScopeID))
+	return 1<<31 | binary.BigEndian.Uint32(sum[:4])&0x7fffffff
+}
+
+func transitionInstantKey(row workItemTransitionStoredRow) string {
 	return strings.Join([]string{
-		row.OrgID, uuid.Nil.String(), row.WorkItemID,
-		clickHouseMillis(row.OccurredAt).Format(time.RFC3339Nano),
+		row.OrgID, row.RepoID.String(), row.WorkItemID, row.OccurredAt.UTC().Format(time.RFC3339Nano),
+	}, workItemKeySeparator)
+}
+
+// transitionSortingKey is the work_item_transitions sorting key of a row: (org_id, repo_id, work_item_id,
+// occurred_at, tie_ordinal).
+func transitionSortingKey(row workItemTransitionStoredRow) string {
+	return transitionInstantKey(row) + workItemKeySeparator + strconv.FormatUint(uint64(row.TieOrdinal), 10)
+}
+
+func transitionTieOrder(row workItemTransitionStoredRow) string {
+	return strings.Join([]string{
+		row.ToStatusRaw, row.FromStatusRaw, row.Actor, row.ToStatus, row.FromStatus,
 	}, workItemKeySeparator)
 }
 

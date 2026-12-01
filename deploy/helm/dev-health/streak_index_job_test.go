@@ -30,15 +30,15 @@ func TestStreakIndexJobIsOffByDefaultAndOrderedBeforeTheMigrateJob(t *testing.T)
 		t.Fatal("no streak index Job with the flag on")
 	}
 	annotations := job["metadata"].(map[string]any)["annotations"].(map[string]any)
-	if annotations["helm.sh/hook"] != "pre-install,pre-upgrade" || annotations["helm.sh/hook-weight"] != "-2" {
-		t.Fatalf("hook annotations = %v, want pre-install,pre-upgrade at weight -2", annotations)
+	if annotations["helm.sh/hook"] != "pre-upgrade" || annotations["helm.sh/hook-weight"] != "-2" {
+		t.Fatalf("hook annotations = %v, want pre-upgrade at weight -2", annotations)
 	}
 	spec := job["spec"].(map[string]any)
-	if spec["backoffLimit"] != 0 || spec["activeDeadlineSeconds"] != 2400 {
-		t.Fatalf("backoffLimit/activeDeadlineSeconds = %v/%v, want 0/2400", spec["backoffLimit"], spec["activeDeadlineSeconds"])
+	if spec["backoffLimit"] != 0 || spec["activeDeadlineSeconds"] != 1700 {
+		t.Fatalf("backoffLimit/activeDeadlineSeconds = %v/%v, want 0/1700", spec["backoffLimit"], spec["activeDeadlineSeconds"])
 	}
 	c := container(t, job, "streak-index")
-	want := []string{"migrate", "postgres", "build-index", "--lock-timeout=5s", "--deadline=1800s", "--attempts=3", "--retry-delay=15s", "failure-streak"}
+	want := []string{"migrate", "postgres", "build-index", "--lock-timeout=5s", "--deadline=1270s", "--attempts=3", "--retry-delay=15s", "failure-streak"}
 	if args := stringsOf(c["args"]); !reflect.DeepEqual(args, want) {
 		t.Fatalf("args = %v, want %v", args, want)
 	}
@@ -155,13 +155,15 @@ func TestAllIndexHooksAndMigrateJobFitTheHelmTimeout(t *testing.T) {
 
 	const helmTimeoutSeconds, rolloutMarginSeconds = 5400, 500
 	// open-units-index adds the 70 s first-connect wait (CHAOS-12666) to the 360 s startup and cleanup.
-	startupAndCleanup := map[string]int{"t-dev-health-streak-index": 360, "t-dev-health-open-units-index": 430}
-	jobs, _, refusal := renderJobs(t, "web.enabled=false", "migrations.hook.streakIndex.enabled=true", "migrations.hook.openUnitsIndex.enabled=true")
+	startupAndCleanup := map[string]int{"t-dev-health-streak-index": 360, "t-dev-health-open-units-index": 430, "t-dev-health-finalize-outbox-index": 430}
+	jobs, _, refusal := renderJobs(t, "web.enabled=false", "migrations.hook.streakIndex.enabled=true", "migrations.hook.openUnitsIndex.enabled=true",
+		"migrations.hook.finalizeOutboxIndex.enabled=true")
 	if refusal != "" {
 		t.Fatalf("render refused: %s", refusal)
 	}
 	total := jobs["t-dev-health-migrate"]["spec"].(map[string]any)["activeDeadlineSeconds"].(int) + rolloutMarginSeconds
-	for name, containerName := range map[string]string{"t-dev-health-streak-index": "streak-index", "t-dev-health-open-units-index": "open-units-index"} {
+	for name, containerName := range map[string]string{"t-dev-health-streak-index": "streak-index", "t-dev-health-open-units-index": "open-units-index",
+		"t-dev-health-finalize-outbox-index": "finalize-outbox-index"} {
 		job, ok := jobs[name]
 		if !ok {
 			t.Fatalf("no %s Job with the flag on", name)
@@ -193,5 +195,37 @@ func TestOpenUnitsIndexJobRefusesAWindowThatDoesNotFitItsDeadline(t *testing.T) 
 	_, _, refusal := renderJobs(t, "web.enabled=false", "migrations.hook.openUnitsIndex.enabled=true", "migrations.hook.openUnitsIndex.deadlineSeconds=300")
 	if !strings.Contains(refusal, "openUnitsIndex.deadlineSeconds") {
 		t.Fatalf("refusal = %.300s", refusal)
+	}
+}
+
+func TestStreakIndexJobHonoursACustomActiveDeadlineSeconds(t *testing.T) {
+	t.Parallel()
+
+	jobs, _, refusal := renderJobs(t, "web.enabled=false", "migrations.hook.streakIndex.enabled=true", "migrations.hook.streakIndex.activeDeadlineSeconds=3000")
+	if refusal != "" {
+		t.Fatalf("render refused: %s", refusal)
+	}
+	job, ok := jobs["t-dev-health-streak-index"]
+	if !ok {
+		t.Fatal("no streak index Job with the flag on")
+	}
+	if got := job["spec"].(map[string]any)["activeDeadlineSeconds"]; got != 3000 {
+		t.Fatalf("activeDeadlineSeconds = %v, want 3000", got)
+	}
+}
+
+func TestStreakIndexJobWithoutBundledPostgresHasNoWaitInitContainer(t *testing.T) {
+	t.Parallel()
+
+	jobs, _, refusal := renderJobs(t, "web.enabled=false", "migrations.hook.localBundledPostgres=false", "migrations.hook.streakIndex.enabled=true")
+	if refusal != "" {
+		t.Fatalf("render refused: %s", refusal)
+	}
+	job, ok := jobs["t-dev-health-streak-index"]
+	if !ok {
+		t.Fatal("no streak index Job with the flag on")
+	}
+	if inits, has := job["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["initContainers"]; has {
+		t.Fatalf("initContainers = %v, want none", inits)
 	}
 }

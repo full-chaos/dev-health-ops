@@ -1,6 +1,7 @@
 package providersync
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/artifactexclude"
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 )
@@ -203,21 +205,19 @@ type githubTestsArtifactPayload struct {
 	Expired     bool            `json:"expired"`
 	Name        string          `json:"name"`
 	SizeInBytes json.RawMessage `json:"size_in_bytes"`
+	CreatedAt   *string         `json:"created_at"`
 }
 
-// declaredOversize is the artifact_oversized error for an artifact whose listed
-// size is above maxBytes, so it is skipped without a download. A missing, zero,
-// negative or non-integer size is unknown and is downloaded under the cap.
-func (artifact githubTestsArtifactPayload) declaredOversize(maxBytes int64) error {
+// listedSize is the artifact's listed size_in_bytes, or -1 when it is
+// missing, zero, negative or not an integer. A size above the cap no longer
+// skips the artifact before its download: the download reads its report
+// members by range, or refuses it without reading the body.
+func (artifact githubTestsArtifactPayload) listedSize() int64 {
 	size, err := strconv.ParseInt(string(artifact.SizeInBytes), 10, 64)
-	if err != nil || size <= maxBytes {
-		return nil
+	if err != nil || size <= 0 {
+		return -1
 	}
-	failure := providerfoundation.ResponseFailure(nil, providerfoundation.ReasonBodyTooLarge, &githubTestsArtifactOversizedError{
-		SizeBytes: size, CapBytes: maxBytes,
-	})
-	failure.Route = githubArtifactZipRoute
-	return failure
+	return size
 }
 
 // githubTestsNonReportArtifactSuffixes/Prefixes name GitHub/CI-generated
@@ -248,7 +248,7 @@ func (artifact githubTestsArtifactPayload) declaredOversize(maxBytes int64) erro
 // ExcludedArtifactSample) purely for operator visibility and CHAOS-4591
 // (per-sync-config selectable artifact ingestion).
 //
-// githubTestsNonReportArtifactPrefixes holds ONLY go-images- by default (CHAOS-13193)
+// No prefix applies by default and "digests-" is not one
 // (codex review round 1, P1): "digests-*" artifacts (this repo's own
 // docker-images.yml uploads one empty touch-file per build target) ARE real,
 // valid, tiny zips that parse cleanly and contribute zero report rows --
@@ -261,11 +261,8 @@ func (artifact githubTestsArtifactPayload) declaredOversize(maxBytes int64) erro
 // data. The mechanism stays (this is a prefix list, not a special case) so
 // CHAOS-4591 can populate it per org/repo as an explicit, informed opt-in
 // rather than a global default nobody chose.
-var githubTestsNonReportArtifactSuffixes = []string{".dockerbuild"}
-
-// "go-images-" are the docker-images tarballs ops CI uploads (>100 MiB); never
-// reports (CHAOS-13193). go-test-* artifacts carry the JUnit XML and stay selected.
-var githubTestsNonReportArtifactPrefixes = []string{"go-images-"}
+// ".spdx.json" are SBOM files: never reports, and 6 of them sit in every go.yml run.
+var githubTestsNonReportArtifactSuffixes = []string{".dockerbuild", ".spdx.json"}
 
 const (
 	githubTestsExclusionReasonSuffix = "non_report_artifact_suffix"
@@ -279,26 +276,27 @@ const (
 // non-report noise crowds out real report artifacts exactly the way it did
 // before this fix.
 //
-// This is a fixed closed-list implementation today. CHAOS-4591 (per-sync-
-// config selectable artifact ingestion) is expected to replace the body of
-// this one function with a config-driven predicate (an org/repo-scoped
-// include/exclude list) without moving either call site or changing the
-// (selected, reason) contract -- `reason` is already the closed vocabulary
-// an admin view would show next to each excluded artifact.
-func githubTestsArtifactSelectionSeam(name string) (selected bool, reason string) {
+// The suffix list is fixed; the only prefixes are the integration's own list
+// (configPrefixes, githubTestsConfigExcludePrefixes, CHAOS-14559): with no list,
+// no prefix excludes an artifact. The (selected, reason) contract holds:
+// `reason` is the closed vocabulary an admin view would show next to each
+// excluded artifact, never the prefix that matched.
+func githubTestsArtifactSelectionSeam(name string, configPrefixes []string) (selected bool, reason string) {
 	lower := strings.ToLower(name)
 	for _, suffix := range githubTestsNonReportArtifactSuffixes {
 		if strings.HasSuffix(lower, suffix) {
 			return false, githubTestsExclusionReasonSuffix
 		}
 	}
-	for _, prefix := range githubTestsNonReportArtifactPrefixes {
-		if strings.HasPrefix(lower, prefix) {
-			return false, githubTestsExclusionReasonPrefix
-		}
+	if artifactexclude.Matches(lower, configPrefixes) {
+		return false, githubTestsExclusionReasonPrefix
 	}
 	return true, ""
 }
+
+// githubTestsPrefixExclusionSourceName is the value of the per-chunk log line's source attribute: the integration's list is the
+// only source of a prefix exclusion. A string, not a list: SigNoz groups a string attribute and does not index an array.
+const githubTestsPrefixExclusionSourceName = "config"
 
 type githubTestsRequiredPayload struct {
 	Contexts []any `json:"contexts"`
@@ -321,6 +319,29 @@ type GitHubTestsRouteHandler struct {
 	// keeps the package default -- see the zero-means-default pattern the
 	// three fields above already use.
 	MaxArtifactBytes int64
+	// OpenRuns reads the stored open pipeline rows the open phase re-reads by
+	// id. Nil leaves the open phase out (the oracle and unit fixtures without a
+	// store).
+	OpenRuns GitHubOpenRunsReader
+	// CoalesceRuns marks each runs-phase run emission coalescable, so the
+	// executor may commit several runs in one chunk group, and fences the open
+	// phase with a barrier. False (the default, and the production wiring in
+	// git_family_route.go) keeps one chunk group per run: coalescing ships dark.
+	CoalesceRuns bool
+	// RefreshLookback is how far before the window the runs phase lists; zero
+	// keeps githubTestsRefreshLookbackDefault.
+	RefreshLookback time.Duration
+	// LateRerunLookback and LateRerunMaxPages bound the deep range of the
+	// claim that holds a UTC midnight; zero or less keeps
+	// githubTestsLateRerunLookbackDefault and githubTestsLateRerunMaxPages.
+	LateRerunLookback time.Duration
+	LateRerunMaxPages int
+	// MaxWalkRecords lowers the walk record bound of the claim's mode (githubTestsMaxWalkRecords, or
+	// githubTestsBackfillMaxWalkRecords for a backfill claim of dataset cicd) when positive; zero keeps it.
+	MaxWalkRecords int
+	// retractionRoom lowers the room a run's suite batch leaves for retraction rows (githubTestsRunReportEffects); the zero
+	// value keeps the effect contract.
+	retractionRoom githubTestsRetractionRoom
 }
 
 func (handler GitHubTestsRouteHandler) Collect(
@@ -364,65 +385,106 @@ func (handler GitHubTestsRouteHandler) Collect(
 	if maxRuns < 1 || maxRuns > githubTestsMaxRuns || maxArtifacts < 1 || maxArtifacts > githubTestsMaxArtifacts || jobPages < 1 || jobPages > nativeMaxPages {
 		return CompleteRouteBatch{}, ErrInvalidConfiguration
 	}
-	runQuery := url.Values{"per_page": {"100"}}
-	if claim.SinceAt != nil || claim.BeforeAt != nil {
-		start, end := "*", "*"
-		if claim.SinceAt != nil {
-			start = claim.SinceAt.UTC().Format(time.RFC3339)
-		}
-		if claim.BeforeAt != nil {
-			end = claim.BeforeAt.UTC().Format(time.RFC3339)
-		}
-		runQuery.Set("created", start+".."+end)
-	}
 	runPages := (maxRuns + nativePerPage - 1) / nativePerPage
-	runsPage, err := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
-		Path: root + "/actions/runs", Route: githubRunsRoute, Query: runQuery, DataKey: "workflow_runs", MaxPages: runPages,
-	})
+	runsInterval := githubTestsRunsInterval(claim, false, handler.refreshLookback(), handler.lateRerunLookback())
+	lateInterval := githubTestsRunsInterval(claim, true, handler.refreshLookback(), handler.lateRerunLookback())
+	// A claim with a deep range admits each listed run under the ceiling of the response that supplied it, as the chunked
+	// route does; a claim without one keeps main's admission.
+	var runsAdmit func(*time.Time, string) bool
+	if githubTestsHoldsMidnight(claim) {
+		runsAdmit = runsInterval.admitsUnder
+	}
+	runItems, runListPages, runsOver, err := collectGitHubTestsRunsPeeledBy(ctx, client, root, runPages, func(hi string) url.Values {
+		return githubTestsRunsQuery(claim, handler.refreshLookback(), hi)
+	}, runsInterval.peel, runsAdmit, true)
 	if err != nil {
 		return CompleteRouteBatch{}, err
 	}
-	if runsPage.PageBudgetExhausted || len(runsPage.Items) > maxRuns {
+	if runsOver || len(runItems) > maxRuns {
 		return CompleteRouteBatch{}, ErrPaginationCapExceeded
 	}
-	// The active Python report producer performs a second, server-side run
-	// selection scoped to the repository default branch. Pipeline/job rows are
-	// intentionally broader; report artifacts from feature and PR branches are
-	// outside the sync_tests report boundary.
-	artifactRunQuery := url.Values{"per_page": {"100"}}
-	if repo.DefaultBranch != "" {
-		artifactRunQuery.Set("branch", repo.DefaultBranch)
+	lateMaxPages := handler.lateRerunMaxPages()
+	if lateMaxPages < 1 || lateMaxPages > githubTestsLateRerunMaxPages {
+		return CompleteRouteBatch{}, ErrInvalidConfiguration
 	}
-	if claim.SinceAt != nil {
-		artifactRunQuery.Set("created", ">="+claim.SinceAt.UTC().Format(time.DateOnly))
+	// The deep range of the claim that holds a UTC midnight, as in the chunked
+	// route. A stop (budget or a saturated second; this collector does not tell
+	// them apart) is recorded as the late_rerun_runs page-budget observation.
+	var lateItems []json.RawMessage
+	lateListPages, lateOver := 0, false
+	if githubTestsHoldsMidnight(claim) {
+		lateItems, lateListPages, lateOver, err = collectGitHubTestsRunsPeeledBy(ctx, client, root, lateMaxPages, func(hi string) url.Values {
+			return githubTestsLateRerunRunsQuery(claim, handler.refreshLookback(), handler.lateRerunLookback(), hi)
+		}, lateInterval.peel, lateInterval.admitsUnder, true)
+		if err != nil {
+			return CompleteRouteBatch{}, err
+		}
 	}
-	artifactRunsPage, err := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
-		Path: root + "/actions/runs", Route: githubRunsRoute, Query: artifactRunQuery, DataKey: "workflow_runs", MaxPages: runPages,
-	})
+	regularInterval, deepInterval := githubTestsArtifactInterval(claim, false, 0), githubTestsCreatedInterval{deep: true}
+	artifactRunItems, artifactListPages, artifactsOver, err := collectGitHubTestsRunsPeeledBy(ctx, client, root, runPages, func(hi string) url.Values {
+		return githubTestsArtifactRunQueryAt(claim, hi)
+	}, regularInterval.peel, nil, false)
 	if err != nil {
 		return CompleteRouteBatch{}, err
 	}
-	if artifactRunsPage.PageBudgetExhausted || len(artifactRunsPage.Items) > maxRuns {
+	if artifactsOver || len(artifactRunItems) > maxRuns {
 		return CompleteRouteBatch{}, ErrPaginationCapExceeded
 	}
-	pipelines := make([]githubTestsPipelineRow, 0, len(runsPage.Items))
+	artifactRuns := make([]githubTestsListedRun, 0, len(artifactRunItems))
+	for _, raw := range artifactRunItems {
+		artifactRuns = append(artifactRuns, githubTestsListedRun{raw: raw})
+	}
+	var relistPages int
+	relistStopped := false
+	if githubTestsHoldsMidnight(claim) {
+		deepInterval = githubTestsArtifactInterval(claim, true, handler.lateRerunLookback())
+		relistItems, pages, over, err := collectGitHubTestsRunsPeeledBy(ctx, client, root, lateMaxPages, func(hi string) url.Values {
+			return githubTestsRelistQueryAt(claim, handler.lateRerunLookback(), hi)
+		}, deepInterval.peel, nil, false)
+		if err != nil {
+			return CompleteRouteBatch{}, err
+		}
+		relistPages, relistStopped = pages, over
+		for _, raw := range relistItems {
+			artifactRuns = append(artifactRuns, githubTestsListedRun{raw: raw, relist: true})
+		}
+	}
+	pipelines := make([]githubTestsPipelineRow, 0, len(runItems))
 	jobs := make([]githubTestsJobRow, 0)
 	acceptance := make([]githubTestsAcceptanceRow, 0)
 	suites := make([]testSuiteResultRow, 0)
 	cases := make([]testCaseResultRow, 0)
 	coverage := make([]coverageSnapshotRow, 0)
 	incomplete := make([]GitHubTestsIncomplete, 0)
-	requests, pages := 1+runsPage.Pages+artifactRunsPage.Pages, runsPage.Pages+artifactRunsPage.Pages
+	if lateOver {
+		incomplete = mergeGitHubTestsIncomplete(incomplete, GitHubTestsIncomplete{
+			Component: githubTestsLateRerunRunsComponent, Cause: githubTestsPageBudgetCause, Count: 1,
+		})
+	}
+	// Durable markers for expired report artifacts (CHAOS-13980). This route carries them in the result, like the chunked route,
+	// so the shared watermark policy sees the same evidence for the same loss.
+	var (
+		skippedArtifacts     []GitHubTestsSkippedArtifact
+		skippedOverflow      int
+		skippedCauseOverflow map[string]bool
+		skippedCauseCount    map[string]int
+	)
+	if relistStopped {
+		incomplete = append(incomplete, GitHubTestsIncomplete{Component: githubTestsLateRerunReportsComponent, Cause: githubTestsPageBudgetCause, Count: 1})
+	}
+	requests, pages := 1+runListPages+lateListPages+artifactListPages+relistPages, runListPages+lateListPages+artifactListPages+relistPages
 	policyCache := map[string]githubTestsPolicy{}
-	for _, raw := range runsPage.Items {
-		var run gitHubWorkflowRunPayload
-		decoder := json.NewDecoder(strings.NewReader(string(raw)))
-		decoder.UseNumber()
-		if decoder.Decode(&run) != nil {
-			return CompleteRouteBatch{}, providerfoundation.ErrNormalizationInvalid
+	for index, raw := range append(append([]json.RawMessage{}, runItems...), lateItems...) {
+		run, err := decodeGitHubWorkflowRun(raw)
+		if err != nil {
+			return CompleteRouteBatch{}, providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		pipeline, include := normalizeGitHubTestsPipeline(claim, repoID, run, normalizedAt)
-		if !include || ciPipelineRunOutsideWindow(pipeline.StartedAt, claim) {
+		keep := include && runsInterval.admits(pipeline.QueuedAt) && githubTestsRunWanted(run, pipeline, claim)
+		if index >= len(runItems) {
+			keep = include && lateInterval.admits(pipeline.QueuedAt) && githubTestsLateRerunWanted(run, claim, handler.refreshLookback())
+		}
+		if !keep {
 			continue
 		}
 		pipelines = append(pipelines, pipeline)
@@ -447,11 +509,9 @@ func (handler GitHubTestsRouteHandler) Collect(
 		}
 		runJobs := make([]githubTestsJobRow, 0, len(jobPage.Items))
 		for _, jobRaw := range jobPage.Items {
-			var job githubTestsJobPayload
-			decoder := json.NewDecoder(strings.NewReader(string(jobRaw)))
-			decoder.UseNumber()
-			if decoder.Decode(&job) != nil {
-				return CompleteRouteBatch{}, providerfoundation.ErrNormalizationInvalid
+			job, err := decodeGitHubTestsJob(jobRaw)
+			if err != nil {
+				return CompleteRouteBatch{}, providerfoundation.RouteFailure(githubRunJobsRoute, providerfoundation.ReasonBodyDecode, err)
 			}
 			row, ok := normalizeGitHubTestsJob(claim, repoID, pipeline.RunID, pipeline.RetryCount, job, normalizedAt)
 			if ok {
@@ -478,19 +538,21 @@ func (handler GitHubTestsRouteHandler) Collect(
 			testsOptionalString(stringValue(run.HTMLURL)), normalizedAt,
 		)...)
 	}
-	for _, raw := range artifactRunsPage.Items {
-		var run gitHubWorkflowRunPayload
-		decoder := json.NewDecoder(strings.NewReader(string(raw)))
-		decoder.UseNumber()
-		if decoder.Decode(&run) != nil {
-			return CompleteRouteBatch{}, providerfoundation.ErrNormalizationInvalid
+	for _, listed := range artifactRuns {
+		run, err := decodeGitHubWorkflowRun(listed.raw)
+		if err != nil {
+			return CompleteRouteBatch{}, providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		pipeline, include := normalizeGitHubTestsPipeline(claim, repoID, run, normalizedAt)
-		if !include || githubTestsReportRunOutsideWindow(pipeline, claim) {
+		interval := regularInterval
+		if listed.relist {
+			interval = deepInterval
+		}
+		if !include || !githubTestsRunReadable(run) || githubTestsArtifactRunOutside(pipeline, claim, listed.relist) || !interval.admits(pipeline.QueuedAt) {
 			continue
 		}
 		artPage, pageErr := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
-			Path: root + "/actions/runs/" + url.PathEscape(pipeline.RunID) + "/artifacts", Route: githubRunArtifactsRoute, Query: url.Values{"per_page": {"100"}}, DataKey: "artifacts", MaxPages: 1,
+			Path: root + "/actions/runs/" + url.PathEscape(pipeline.RunID) + "/artifacts", Route: githubRunArtifactsRoute, Query: url.Values{"per_page": {strconv.Itoa(githubTestsArtifactsPerPage)}}, DataKey: "artifacts", MaxPages: 1,
 		})
 		if pageErr != nil {
 			return CompleteRouteBatch{}, pageErr
@@ -507,33 +569,59 @@ func (handler GitHubTestsRouteHandler) Collect(
 		// here rather than treating the refusal as intended behavior.
 		artifacts := make([]githubTestsArtifactPayload, 0, len(artPage.Items))
 		for _, artifactRaw := range artPage.Items {
-			var artifact githubTestsArtifactPayload
-			decoder := json.NewDecoder(strings.NewReader(string(artifactRaw)))
-			decoder.UseNumber()
-			if decoder.Decode(&artifact) != nil || artifact.ID == "" {
+			artifact, err := decodeGitHubTestsArtifact(artifactRaw)
+			if err != nil {
+				return CompleteRouteBatch{}, providerfoundation.RouteFailure(githubRunArtifactsRoute, providerfoundation.ReasonBodyDecode, err)
+			}
+			if artifact.ID == "" {
 				return CompleteRouteBatch{}, providerfoundation.ErrNormalizationInvalid
 			}
-			if selected, _ := githubTestsArtifactSelectionSeam(artifact.Name); !selected {
+			if selected, _ := githubTestsArtifactSelectionSeam(artifact.Name, githubTestsConfigExcludePrefixes(claim)); !selected {
 				continue
 			}
 			artifacts = append(artifacts, artifact)
 		}
-		if artPage.PageBudgetExhausted || len(artifacts) > maxArtifacts {
+		artifacts, superseded := githubTestsKeepNewestArtifactPerName(artifacts)
+		supersededIDs := githubTestsSupersededIDs(superseded)
+		// CHAOS-13980: same disposition as the chunked route -- expired artifacts are split out after newest-per-name and before the
+		// cap, every expired artifact that passed the selection seam is recorded once per (run, artifact) with the same durable marker
+		// (contents unknown: fail closed).
+		artifacts, expiredItems := githubTestsSplitExpiredArtifacts(artifacts)
+		for _, artifact := range expiredItems {
+			if githubTestsSkippedMarkerRecorded(skippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsArtifactExpiredCause) {
+				continue
+			}
+			incomplete = recordGitHubTestsSkippedArtifact(
+				incomplete, client, claim, claim.SourceName, pipeline.RunID,
+				githubTestsArtifactExpiredCause,
+			)
+			skippedArtifacts, skippedOverflow, skippedCauseOverflow, skippedCauseCount = appendGitHubTestsSkippedArtifact(
+				skippedArtifacts, skippedOverflow, skippedCauseOverflow, skippedCauseCount,
+				GitHubTestsSkippedArtifact{
+					RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+					Cause: githubTestsArtifactExpiredCause,
+				},
+			)
+		}
+		if artPage.PageBudgetExhausted {
+			return CompleteRouteBatch{}, ErrPaginationCapExceeded
+		}
+		artifacts, _, artifactsCapped, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifacts, maxArtifacts)
+		requests += admitRequests
+		if admitErr != nil {
+			return CompleteRouteBatch{}, admitErr
+		}
+		if artifactsCapped {
 			return CompleteRouteBatch{}, ErrPaginationCapExceeded
 		}
 		for _, artifact := range artifacts {
-			if artifact.Expired {
-				continue
-			}
+			client.Metrics.RecordArtifactRead(claim.Provider, claim.Dataset)
 			// notFound is not distinguished here: this route has no totality
 			// accounting, and its own len(archive)==0 branch below already
 			// treats a routine 404/410 and a genuinely empty 2xx body
 			// identically (CHAOS-4185 codex round 3 only changed the
 			// CHUNKED route's accounting, not this oracle's disposition).
-			archive, used, downloadErr := []byte(nil), 0, artifact.declaredOversize(maxArtifactBytes)
-			if downloadErr == nil {
-				archive, used, _, downloadErr = downloadGitHubTestsArtifact(ctx, client, root, string(artifact.ID), maxArtifactBytes)
-			}
+			archive, used, _, downloadErr := downloadGitHubTestsListedArtifact(ctx, client, root, string(artifact.ID), maxArtifactBytes, artifact.listedSize())
 			requests += used
 			if downloadErr != nil {
 				// Same disposition as an unreadable container below: an
@@ -551,7 +639,9 @@ func (handler GitHubTestsRouteHandler) Collect(
 			if len(archive) == 0 {
 				continue
 			}
-			rows, parseErr := parseGitHubTestsArtifact(archive, string(artifact.ID), repoID, pipeline.RunID, claim.OrgID, pipeline.StartedAtPtr(), pipeline.FinishedAt, normalizedAt)
+			rows, parseErr := parseGitHubTestsReportArtifactInSpan(ctx, archive, func() (githubTestsReportRows, error) {
+				return parseGitHubTestsReportArtifact(archive, string(artifact.ID), githubTestsReportSlotFor(run, artifact), supersededIDs[githubTestsArtifactSlotName(artifact)], repoID, pipeline.RunID, claim.OrgID, pipeline.StartedAtPtr(), pipeline.FinishedAt, normalizedAt)
+			})
 			if parseErr != nil {
 				// Same disposition as the chunked route: an archive that will
 				// not open is skipped and the walk continues (CHAOS-4177).
@@ -571,6 +661,15 @@ func (handler GitHubTestsRouteHandler) Collect(
 			for _, observation := range reportIncomplete {
 				incomplete = mergeGitHubTestsIncomplete(incomplete, observation)
 			}
+			// The two size-guard skips carry their durable markers here as on the chunked route, so the watermark advances for
+			// them (CHAOS-14030). malformed/unreadable markers stay dropped: the divergence noted below predates this.
+			for _, marker := range rows.SkippedArtifacts {
+				if githubTestsIsMemberGuardCause(marker.Cause) {
+					skippedArtifacts, skippedOverflow, skippedCauseOverflow, skippedCauseCount = appendGitHubTestsSkippedArtifact(
+						skippedArtifacts, skippedOverflow, skippedCauseOverflow, skippedCauseCount, marker,
+					)
+				}
+			}
 			recordGitHubTestsNonReportMembers(client, claim, rows)
 			client.Metrics.RecordDuplicateTestCase(claim.Provider, claim.Dataset, rows.DuplicateCases)
 			if rows.DuplicateCases > 0 {
@@ -578,6 +677,14 @@ func (handler GitHubTestsRouteHandler) Collect(
 					"within-suite duplicate test-case names disambiguated with an ordinal suffix",
 					"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
 					"repository", repo.FullName, logging.ProviderIDAttr("run", pipeline.RunID), "count", rows.DuplicateCases,
+				)
+			}
+			client.Metrics.RecordNonFiniteTestTime(claim.Provider, claim.Dataset, rows.NonFiniteTimes)
+			if rows.NonFiniteTimes > 0 {
+				slog.Info(
+					"non-finite test time stored as NULL",
+					"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
+					"repository", repo.FullName, logging.ProviderIDAttr("run", pipeline.RunID), "count", rows.NonFiniteTimes,
 				)
 			}
 			client.Metrics.RecordDuplicateTestSuite(claim.Provider, claim.Dataset, rows.DuplicateSuites)
@@ -609,7 +716,7 @@ func (handler GitHubTestsRouteHandler) Collect(
 	// divergence (CHAOS-4315 already diverges the two routes on the
 	// oversized disposition itself; production dispatch always executes
 	// CollectChunks, never this route, per execution_registry.go).
-	if githubTestsBlocksWatermark(incomplete, nil, 0, nil, nil) {
+	if githubTestsBlocksWatermark(incomplete, skippedArtifacts, skippedOverflow, skippedCauseOverflow, skippedCauseCount) {
 		watermark = nil
 	}
 	// One summary line per unit, same as the chunked production route
@@ -619,14 +726,33 @@ func (handler GitHubTestsRouteHandler) Collect(
 	// counters -- it has no persisted, resumable cursor to hang them off
 	// (same divergence as skippedArtifacts above; see the oversized-artifact
 	// doc comment).
-	githubTestsLogArtifactSkipSummary(claim, repo.FullName, incomplete, nil, nil, 0, 0, nil, 0)
-	return CompleteRouteBatch{Effects: effects, Watermark: watermark, Result: map[string]any{
+	githubTestsLogArtifactSkipSummary(claim, repo.FullName, incomplete, skippedArtifacts, skippedCauseOverflow, 0, 0, nil, 0)
+	result := map[string]any{
 		"pipeline_runs_synced": len(pipelines), "job_runs_synced": len(jobs), "acceptance_checks_synced": len(acceptance),
 		"test_suites_synced": len(suites), "test_cases_synced": len(cases), "coverage_snapshots_synced": len(coverage), "repo": repo.FullName,
-		"reports_complete": len(incomplete) == 0,
-		"reports_skipped":  githubTestsIncompleteCount(incomplete),
-		"incomplete":       incomplete,
-	}, Evidence: FetchEvidence{Provider: claim.Provider, Dataset: claim.Dataset, Requests: requests, Pages: pages, Records: len(pipelines) + len(jobs) + len(acceptance) + len(suites) + len(cases) + len(coverage)}}, nil
+		GitHubTestsResultKeyReportsComplete: len(incomplete) == 0,
+		"reports_skipped":                   githubTestsIncompleteCount(incomplete),
+		"incomplete":                        incomplete,
+	}
+	// The four skip-marker fields are added only when this route recorded skip evidence, so a clean completion serializes exactly
+	// as it did before CHAOS-13980.
+	addGitHubTestsNonChunkedSkipFields(result, skippedArtifacts, skippedOverflow, skippedCauseOverflow, skippedCauseCount)
+	return CompleteRouteBatch{Effects: effects, Watermark: watermark, Result: result, Evidence: FetchEvidence{Provider: claim.Provider, Dataset: claim.Dataset, Requests: requests, Pages: pages, Records: len(pipelines) + len(jobs) + len(acceptance) + len(suites) + len(cases) + len(coverage)}}, nil
+}
+
+// addGitHubTestsNonChunkedSkipFields adds the four skip-marker fields to the non-chunked result when ANY skip evidence exists (a
+// marker, an overflow count, a per-cause overflow flag or a per-cause count), all four together; with none, the result is left
+// exactly as it was before CHAOS-13980.
+func addGitHubTestsNonChunkedSkipFields(
+	result map[string]any, skipped []GitHubTestsSkippedArtifact, overflow int, causeOverflow map[string]bool, causeCount map[string]int,
+) {
+	if len(skipped) == 0 && overflow == 0 && len(causeOverflow) == 0 && len(causeCount) == 0 {
+		return
+	}
+	result["skipped_artifacts"] = skipped
+	result["skipped_artifacts_overflow"] = overflow
+	result["skipped_artifact_cause_overflow"] = causeOverflow
+	result["skipped_artifact_cause_count"] = causeCount
 }
 
 func mergeGitHubTestsIncomplete(
@@ -652,13 +778,43 @@ func githubTestsIncompleteCount(incomplete []GitHubTestsIncomplete) int {
 
 func (row githubTestsPipelineRow) StartedAtPtr() *time.Time { value := row.StartedAt; return &value }
 
+// githubTestsListedRun is one run of the artifacts listings, with the range it was listed in.
+type githubTestsListedRun struct {
+	raw    json.RawMessage
+	relist bool
+}
+
+// githubTestsArtifactRunQuery selects the runs whose report artifacts are
+// fetched: runs of ANY branch (default branch and pull-request branches alike;
+// the run conclusion does not matter either). The listing runs up to BeforeAt,
+// the same upper bound the pipeline/job pass has. Without it the listing walked
+// on to the present, so a catch-up window counted every later run against the
+// 10,000-run listing cap. Its start is githubTestsArtifactRunsCreatedFrom: a run
+// created before the window that is still changing inside it must be listed.
+func githubTestsArtifactRunQuery(claim Claim) url.Values {
+	query := url.Values{"per_page": {"100"}}
+	switch {
+	case claim.SinceAt != nil && claim.BeforeAt != nil:
+		query.Set("created", githubTestsArtifactRunsCreatedFrom(claim)+".."+claim.BeforeAt.UTC().Format(time.RFC3339))
+	case claim.SinceAt != nil:
+		query.Set("created", ">="+githubTestsArtifactRunsCreatedFrom(claim))
+	case claim.BeforeAt != nil:
+		query.Set("created", "*.."+claim.BeforeAt.UTC().Format(time.RFC3339))
+	}
+	return query
+}
+
 // githubTestsReportRunOutsideWindow decides whether a run's report artifacts
 // (test suites/cases, coverage) belong to this claim's window. It is shared by
 // the chunked route and this non-chunked comparison implementation so the two
 // cannot grade each other apart.
 //
-// The upper bound is unchanged: a run that started after the claim's upper
-// bound is out of scope.
+// The upper bound: a run that started after the claim's upper bound is out of
+// scope, except in a backfill chunk that knows the planner's tiling
+// (BackfillNext). The run_started_at of a run is its LATEST attempt, so a run
+// queued across before or re-run days later starts after before, while the
+// listing keeps it by created_at. In such a chunk the ownership rule below
+// decides alone: the run is read by the one chunk that owns it.
 //
 // The lower bound is on the run's own last-updated time, not its start time --
 // a re-run, a retried job, or a suite that lands late all bump that value, so
@@ -668,29 +824,93 @@ func (row githubTestsPipelineRow) StartedAtPtr() *time.Time { value := row.Start
 //
 // "Well before" is one full window width earlier than the window's own start,
 // so a run is offered this window AND the one before it -- two consecutive
-// looks -- before its report artifacts stop being re-fetched. The provider
+// looks -- before its report artifacts stop being re-fetched. A claim reads
+// only the runs its listing reaches: runs created from its floor
+// (githubTestsArtifactRunsCreatedFrom). A run re-run after it left every floor
+// is read by the daily late re-run re-list instead
+// (github_tests_late_rerun_reports.go), whose rule floors the width at one day,
+// so such a run can take one more look. The provider
 // documents no bound on how long a run's artifacts can take to become
 // listable after the run itself stops changing, so the margin is sized off
 // the claim's own cadence (the only figure this route actually knows) rather
 // than a fixed duration picked from a small sample.
 //
-// Both bounds fail open: a claim missing either edge (a backfill, or a still
-// -open forward claim) filters nothing on that edge, and a run with no
+// A backfill unit takes one look. Its chunks run in unit-id order, not time
+// order, so the next chunk's look is no later look; it only read the previous
+// chunk's reports again. It reads a run whose last-updated time is at or after
+// since and either before its before, or later but created before the next
+// chunk's listing floor (the next chunk cannot list that run), or later and
+// the chunk is the backfill's last. The next chunk is the real one the claim
+// carries (BackfillNext, CHAOS-14222); a claim without it guesses a next chunk
+// of its own width. So each run is read by one chunk: the one its last-updated
+// time falls in, or the last chunk that lists it. The last chunk's set stays
+// bounded by its listing: runs created from its floor to its before.
+//
+// The claim edges fail open: a claim missing either edge (an open-start or a
+// still-open claim) filters nothing on that edge, and a run with no
 // last-updated time is never excluded -- a run we cannot date is a run we
 // must not silently drop.
 func githubTestsReportRunOutsideWindow(pipeline githubTestsPipelineRow, claim Claim) bool {
-	if claim.BeforeAt != nil && pipeline.StartedAt.After(claim.BeforeAt.UTC()) {
-		return true
-	}
+	startedAfter := claim.BeforeAt != nil && pipeline.StartedAt.After(claim.BeforeAt.UTC())
 	if claim.SinceAt == nil || claim.BeforeAt == nil || pipeline.FinishedAt == nil {
-		return false
+		return startedAfter
 	}
 	since := claim.SinceAt.UTC()
 	width := claim.BeforeAt.UTC().Sub(since)
 	if width <= 0 {
-		return false
+		return startedAfter
 	}
-	return pipeline.FinishedAt.UTC().Before(since.Add(-width))
+	finished := pipeline.FinishedAt.UTC()
+	if claim.Mode == "backfill" {
+		if startedAfter && claim.BackfillNext == nil {
+			return true
+		}
+		return finished.Before(since) || !githubTestsBackfillReadsLaterRun(pipeline, claim, finished)
+	}
+	return startedAfter || finished.Before(since.Add(-width))
+}
+
+func githubTestsBackfillReadsLaterRun(pipeline githubTestsPipelineRow, claim Claim, finished time.Time) bool {
+	before := claim.BeforeAt.UTC()
+	if finished.Before(before) || pipeline.QueuedAt == nil {
+		return true
+	}
+	next := claim
+	nextBefore := before.Add(before.Sub(claim.SinceAt.UTC()))
+	if claim.BackfillNext != nil {
+		if claim.BackfillNext.BeforeAt == nil {
+			return true
+		}
+		nextBefore = claim.BackfillNext.BeforeAt.UTC()
+	}
+	next.SinceAt, next.BeforeAt = &before, &nextBefore
+	nextFloor, err := time.Parse(time.DateOnly, githubTestsArtifactRunsCreatedFrom(next))
+	if err != nil {
+		return true
+	}
+	return pipeline.QueuedAt.UTC().Before(nextFloor)
+}
+
+// githubTestsRunReadable: a run's report artifacts are read only once the run
+// is completed. A run read mid-flight lists a partial artifact set whose ids
+// differ from the finished run's, so the same cases land under two keys.
+func githubTestsRunReadable(run gitHubWorkflowRunPayload) bool {
+	return stringValue(run.Status) == "completed"
+}
+
+// githubTestsArtifactRunsCreatedFrom is the date a run listing starts from:
+// the since date minus the claim's width, at least one day. It is never
+// stricter than githubTestsReportRunOutsideWindow, which keeps a run that
+// finished at or after since minus width, so a run created before the window
+// and completed inside it is still listed. An incremental claim that holds a
+// UTC midnight also lists the deep range below this floor
+// (githubTestsRelistQueryAt).
+func githubTestsArtifactRunsCreatedFrom(claim Claim) string {
+	width := 24 * time.Hour
+	if claim.BeforeAt != nil {
+		width = max(width, claim.BeforeAt.UTC().Sub(claim.SinceAt.UTC()))
+	}
+	return claim.SinceAt.UTC().Add(-width).Format(time.DateOnly)
 }
 
 func normalizeGitHubTestsPipeline(claim Claim, repoID string, run gitHubWorkflowRunPayload, at time.Time) (githubTestsPipelineRow, bool) {
@@ -917,51 +1137,71 @@ func downloadGitHubTestsArtifact(
 	ctx context.Context, client *providerfoundation.HTTPClient, root, artifactID string,
 	maxBytes int64,
 ) (archive []byte, used int, notFound bool, err error) {
-	response, err := client.DoRoute(ctx, http.MethodGet, githubArtifactZipRoute, root+"/actions/artifacts/"+url.PathEscape(artifactID)+"/zip", nil)
-	if err != nil {
-		var providerErr *providerfoundation.ProviderError
-		if errors.As(err, &providerErr) && (providerErr.StatusCode == http.StatusNotFound || providerErr.StatusCode == http.StatusGone) {
-			return nil, 1, true, nil
-		}
-		return nil, 1, false, err
+	return downloadGitHubTestsListedArtifact(ctx, client, root, artifactID, maxBytes, -1)
+}
+
+// downloadGitHubTestsListedArtifact is downloadGitHubTestsArtifact with the
+// artifact's listed size (-1 when unknown): a listed size above the cap
+// refuses a response without a Content-Length before any body byte is read.
+func downloadGitHubTestsListedArtifact(
+	ctx context.Context, client *providerfoundation.HTTPClient, root, artifactID string,
+	maxBytes, listedSize int64,
+) (archive []byte, used int, notFound bool, err error) {
+	ctx, span := startGitHubTestsDownloadSpan(ctx)
+	rangeRead := false
+	defer func() {
+		endGitHubTestsDownloadSpan(ctx, span, len(archive), listedSize, used, notFound, rangeRead, err)
+	}()
+	ctx, wire := providerfoundation.WithWireCount(ctx)
+	defer func() { used = wire.Requests() }()
+	path := root + "/actions/artifacts/" + url.PathEscape(artifactID) + "/zip"
+	var fetch githubTestsArtifactFetch = func(ctx context.Context) (*http.Response, error) {
+		return client.DoRoute(ctx, http.MethodGet, githubArtifactZipRoute, path, nil)
 	}
-	requests := 1
+	var refresh func(context.Context) (githubTestsArtifactFetch, error)
+	response, err := fetch(ctx)
+	if err != nil {
+		if githubTestsGoneError(err) {
+			return nil, 0, true, nil
+		}
+		return nil, 0, false, err
+	}
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		location := response.Header.Get("Location")
 		response.Body.Close()
 		if location == "" {
-			return nil, requests, false, providerfoundation.ResponseFailure(response, "redirect", fmt.Errorf(
+			return nil, 0, false, providerfoundation.ResponseFailure(response, "redirect", fmt.Errorf(
 				"%w: redirect status=%d carried no Location header",
 				ErrGitHubTestsArtifactUnavailable, response.StatusCode,
 			))
 		}
-		response, err = client.DoUnauthenticatedRoute(ctx, http.MethodGet, githubArtifactZipRoute, location)
-		requests++
+		api := fetch
+		fetch = githubTestsArtifactBlobFetch(client, location)
+		refresh = func(ctx context.Context) (githubTestsArtifactFetch, error) {
+			return githubTestsArtifactRelocate(ctx, client, api)
+		}
+		response, err = fetch(ctx)
 		if err != nil {
-			return nil, requests, false, err
+			return nil, 0, false, err
 		}
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
-		return nil, requests, true, nil
+		return nil, 0, true, nil
 	}
 	if response.StatusCode >= 400 {
-		message, readErr := providerfoundation.ReadResponseBodyTransport(response, 1<<20-1)
-		if readErr != nil {
-			return nil, requests, false, readErr
-		}
-		// Classified like the GitLab artifact route: a rate limit of the
-		// artifact store defers the unit with its dimension; every other
-		// failure keeps the class ClassifyHTTPForRequest gives it.
-		if classified := providerfoundation.ClassifyHTTPForRequest("github", responsePath(response), response.StatusCode, response.Header, string(message)); classified != nil {
-			classified.Route = githubArtifactZipRoute
-			return nil, requests, false, classified
-		}
-		return nil, requests, false, &providerfoundation.ProviderError{Class: providerfoundation.ErrorPermanent, StatusCode: response.StatusCode, Route: githubArtifactZipRoute}
+		return nil, 0, false, githubTestsArtifactStatusFailure(response)
 	}
-	body, over, readErr := providerfoundation.ReadResponseBodyWithin(response, maxBytes, logging.TransportFailure)
+	var body []byte
+	var over int64
+	var readErr error
+	if response.ContentLength < 0 && listedSize > maxBytes {
+		over = listedSize
+	} else {
+		body, over, readErr = providerfoundation.ReadResponseBodyWithin(response, maxBytes, logging.TransportFailure)
+	}
 	if readErr != nil {
-		return nil, requests, false, providerfoundation.ResponseFailure(response, providerfoundation.ReasonBodyRead, fmt.Errorf(
+		return nil, 0, false, providerfoundation.ResponseFailure(response, providerfoundation.ReasonBodyRead, fmt.Errorf(
 			"%w: artifact download read failed: %w", ErrGitHubTestsIncomplete, errors.Unwrap(readErr),
 		))
 	}
@@ -972,11 +1212,70 @@ func downloadGitHubTestsArtifact(
 		// the message) so the chunked route's durable marker
 		// (GitHubTestsSkippedArtifact, CHAOS-4315) gets real ints, not a
 		// re-parse of formatted text.
-		return nil, requests, false, providerfoundation.ResponseFailure(response, providerfoundation.ReasonBodyTooLarge, &githubTestsArtifactOversizedError{
+		oversized := providerfoundation.ResponseFailure(response, providerfoundation.ReasonBodyTooLarge, &githubTestsArtifactOversizedError{
 			SizeBytes: over, CapBytes: maxBytes,
 		})
+		if !strings.EqualFold(strings.TrimSpace(response.Header.Get("Accept-Ranges")), "bytes") {
+			logGitHubTestsRangeOutcome(artifactID, over, maxBytes, "range_not_advertised", wire)
+			return nil, 0, false, oversized
+		}
+		response.Body.Close()
+		size := int64(-1)
+		if response.ContentLength > maxBytes {
+			size = response.ContentLength
+		}
+		archive, gone, rangeErr := readGitHubTestsArtifactReports(ctx, fetch, refresh, size, maxBytes)
+		var unusable *githubTestsRangeUnusableError
+		if errors.As(rangeErr, &unusable) {
+			logGitHubTestsRangeOutcome(artifactID, over, maxBytes, unusable.reason, wire)
+			return nil, 0, false, oversized
+		}
+		if rangeErr == nil && !gone {
+			logGitHubTestsRangeOutcome(artifactID, over, maxBytes, "range_read", wire)
+			rangeRead = true
+		}
+		return archive, 0, gone, rangeErr
 	}
-	return body, requests, false, nil
+	return body, 0, false, nil
+}
+
+// logGitHubTestsRangeOutcome records what became of one over-cap artifact:
+// read by range, or kept as artifact_oversized and why.
+func logGitHubTestsRangeOutcome(artifactID string, size, capBytes int64, outcome string, wire *providerfoundation.WireCount) {
+	slog.Info(
+		"github tests over-cap artifact",
+		"artifact", artifactID, "outcome", outcome, "size_bytes", size, "cap_bytes", capBytes, "requests", wire.Requests(),
+	)
 }
 
 var _ CompleteRouteHandler = GitHubTestsRouteHandler{}
+
+func decodeGitHubWorkflowRun(raw json.RawMessage) (gitHubWorkflowRunPayload, error) {
+	var run gitHubWorkflowRunPayload
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&run) != nil {
+		return run, providerfoundation.ErrNormalizationInvalid
+	}
+	return run, nil
+}
+
+func decodeGitHubTestsJob(raw json.RawMessage) (githubTestsJobPayload, error) {
+	var job githubTestsJobPayload
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&job) != nil {
+		return job, providerfoundation.ErrNormalizationInvalid
+	}
+	return job, nil
+}
+
+func decodeGitHubTestsArtifact(raw json.RawMessage) (githubTestsArtifactPayload, error) {
+	var artifact githubTestsArtifactPayload
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&artifact) != nil {
+		return artifact, providerfoundation.ErrNormalizationInvalid
+	}
+	return artifact, nil
+}

@@ -82,6 +82,7 @@
       "guards": [
         {"file": "internal/queryapi/hotspots/hotspots_golden_test.go", "test": "TestHotspotsMatchesTheFrozenGolden"},
         {"file": "internal/queryapi/hotspots/hotspots_test.go", "test": "TestQuotePython_MatchesPythonQuoteDefaultSafeSet"},
+        {"file": "internal/queryapi/graph/hotspots_scope_args_test.go", "test": "TestHotspots_PassesTheScopeArgumentsToTheRead"},
         {"file": "tests/api/graphql/test_go_served_resolver_python_deletion_structural_guard.py", "test": "test_deleted_modules_do_not_exist"}
       ]
     },
@@ -446,15 +447,6 @@
       ]
     },
     {
-      "operation": "testOpsTest",
-      "two_plane_ops_sha": "84828635426669a9e45901edb04923449c6f930e",
-      "guards": [
-        {"file": "internal/queryapi/analytics/timeseries_test.go", "test": "TestCompileTimeseries_TestopsMeasureOverridesSource"},
-        {"file": "internal/queryapi/analytics/breakdown_test.go", "test": "TestExecuteBreakdown_AllNullGroupYieldsNilValue_NotZero"},
-        {"file": "tests/api/graphql/test_go_served_resolver_python_deletion_structural_guard.py", "test": "test_deleted_modules_do_not_exist"}
-      ]
-    },
-    {
       "operation": "testOpsCoverage",
       "two_plane_ops_sha": "e1b1e86aeddf02ad15dedd202a08c2f1a67534e9",
       "guards": [
@@ -567,6 +559,14 @@
       "born_in_go": true,
       "guards": [
         {"file": "internal/goapiproof/testopsjobfailures_corpus_test.go", "test": "TestTestopsJobFailuresRequestIsAWindowTheOperationServes"}
+      ]
+    },
+    {
+      "operation": "testopsTestWindow",
+      "unproven_reason": "Go-only from its first day (CHAOS-13773), no Python resolver ever existed; it is not proven at the edge until a build that serves it is deployed",
+      "born_in_go": true,
+      "guards": [
+        {"file": "internal/goapiproof/testopstestwindow_corpus_test.go", "test": "TestTestopsTestWindowRequestIsAWindowTheOperationServes"}
       ]
     }
   ]

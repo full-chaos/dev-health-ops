@@ -63,6 +63,17 @@ type ChunkRouteEmission struct {
 	CursorBefore string
 	CursorAfter  string
 	Final        bool
+	// Coalescable lets the streaming executor hold this non-final emission and
+	// commit it in ONE chunk group with the next contiguous coalescable
+	// emissions (each CursorBefore equal to the previous CursorAfter), while
+	// the merged rows still fit one sub-chunk of the chunk policy. A route sets
+	// it only where a restart from CursorBefore re-reads the held emissions.
+	Coalescable bool
+	// Barrier asks the executor to make its held coalesced group durable
+	// before the route reads anything those rows feed (no batch, no cursors;
+	// nothing is held = no-op). A route emits it only after it emitted
+	// coalescable emissions.
+	Barrier bool
 }
 
 // ChunkedCompleteRouteHandler is the opt-in streaming contract for routes
@@ -81,6 +92,25 @@ type ChunkedCompleteRouteHandler interface {
 		string,
 		func(ChunkRouteEmission) error,
 	) error
+}
+
+// ChunkCommitObserver is told of each chunk the streaming executor confirmed
+// committed, once: by the attempt that committed it, by the recovery that
+// drained it, or by the checkpoint read back after a commit mark whose
+// acknowledgement was lost. Telemetry that must follow a durable commit
+// belongs here, not after the route's emission returns. A failed mark whose
+// read back fails too leaves the commit unknown: ObserveUnconfirmedChunk.
+type ChunkCommitObserver interface {
+	ObserveCommittedChunk(Claim, PreparedProviderChunk, *providerfoundation.Metrics)
+	ObserveUnconfirmedChunk(Claim, PreparedProviderChunk)
+}
+
+// ChunkFinalWatermarkRule derives the watermark of a durable final chunk (its CursorAfter and Result) with the running
+// binary's rule. The streaming executor publishes the stored watermark clamped by it, so a final chunk an older binary
+// prepared cannot publish a watermark the current rule withholds or lowers (CHAOS-14422; publishedFinalWatermark). The
+// rule must give the watermark the route emits for the same chunk.
+type ChunkFinalWatermarkRule interface {
+	FinalWatermark(Claim, PreparedProviderChunk) (*time.Time, error)
 }
 
 // RecoveringCompleteRouteHandler lets a route rebuild an in-flight provider
@@ -168,6 +198,12 @@ type CompleteRouteExecutionResult struct {
 	// loop committed nothing before the page budget refused them. Zero for
 	// non-chunked routes, which have no checkpoint.
 	CommittedRows int64
+	// AttemptStartOrdinal is the chunk checkpoint next_ordinal this attempt read
+	// before it committed anything (0 with no checkpoint yet), reported on the
+	// failure path too; AttemptStartRead says it was read. The provider unit's
+	// progress refund compares the durable checkpoint to it (CHAOS-14574).
+	AttemptStartOrdinal int
+	AttemptStartRead    bool
 	// RequestUsage is this execution's provider HTTP spend, on every exit.
 	RequestUsage RequestUsageTotals
 	// RequestLedger is the requests this execution made, per route family and
@@ -322,6 +358,32 @@ func (executor CompleteRouteExecutor) executeRoute(
 				"unit", session.Claim.ID, "generation", session.Claim.GenerationKey(),
 				"schema_version", recoveredEffects.SchemaVersion,
 			)
+			// A work-items row can hash differently on the retry than it did
+			// when the v1 ledger was written (a description stated empty
+			// hashed as null before), and the v1 manifest check would then
+			// wedge the unit. With nothing committed the ledger is discarded
+			// and the unit runs as a first attempt, as a superseded snapshot
+			// is.
+			// Only an all-pending ledger qualifies: a writing effect may have a
+			// row already in the sink, and the reset would skip its readback.
+			if isWorkItemFamilyDataset(session.Claim.Dataset) &&
+				allEffectsPending(*recoveredEffects) &&
+				isSafePreparedManifestReplanState(session.Claim, *recoveredEffects) {
+				replanner, ok := committer.Ledger.(EffectLedgerReplanner)
+				if !ok {
+					return ErrInvalidConfiguration
+				}
+				replannedAt := executor.now()
+				if err := replanner.ResetPreparedEffectsForReplan(
+					workContext, session.Claim, *recoveredEffects, replannedAt,
+				); err != nil {
+					return err
+				}
+				recoveredEffects = nil
+				normalizedAt = replannedAt
+				legacyLedger = false
+				recovery = "legacy_ledger_replanned"
+			}
 		}
 		if recoveredEffects != nil && descriptor.PreparedManifestRecovery && !legacyLedger {
 			if executor.EffectsFactory != nil {
@@ -776,4 +838,13 @@ func (line routeCompletedLog) attrs() []slog.Attr {
 		attrs = append(attrs, slog.Int64(count.Name, count.Value))
 	}
 	return attrs
+}
+
+func allEffectsPending(state EffectLedgerState) bool {
+	for _, effect := range state.Effects {
+		if effect.Status != GenerationBlockPending {
+			return false
+		}
+	}
+	return true
 }

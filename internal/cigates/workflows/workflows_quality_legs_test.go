@@ -149,9 +149,9 @@ func qualityLegViolations(t *testing.T, root string) []string {
 	if !ran {
 		add("no go-quality-leg step runs `ci-leg ${{ matrix.args }}`")
 	}
-	const poolTimeout = "${{ (matrix.pool && vars.CI_RACE_RUNNER != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops') && 45 || (github.event_name == 'merge_group' && 45 || 45) }}"
-	if tm, ok := leg["timeout-minutes"].(int); !(ok && tm <= 30) && leg["timeout-minutes"] != poolTimeout {
-		add("go-quality-leg timeout-minutes must be <= 30 (or the pool expression), got %v", leg["timeout-minutes"])
+	// CHAOS-13036: 30m per package under the race detector, 45 job minutes; never more.
+	if tm, ok := leg["timeout-minutes"].(int); !ok || tm > 45 {
+		add("go-quality-leg timeout-minutes must be an integer <= 45, got %v", leg["timeout-minutes"])
 	}
 
 	fan := asMap(jobs["go-quality"])
@@ -216,7 +216,7 @@ func qualityLegViolations(t *testing.T, root string) []string {
 		}
 	}
 	if !strings.Contains(goEnvOff, "-u GOFLAGS") {
-		add("the GOFLAGS scrub (-u GOFLAGS in GO_ENV_OFF) must stay: -trimpath is an explicit flag, not an inherited one")
+		add("the GOFLAGS scrub (-u GOFLAGS in GO_ENV_OFF) must stay: a caller's GOFLAGS must not reach a go call (the legs set their one value, LEG_TEST_GOFLAGS, after it)")
 	}
 	return out
 }
@@ -236,10 +236,10 @@ func TestGoQualityLegsPlantedDefects(t *testing.T) {
 	}{
 		{"a leg drops the ratchets stage", []mutation{{cg, "      ci_leg_stage ratchets check_ratchets\n", ""}}, []string{"differ from `check_go.sh ci`", "check_ratchets"}},
 		{"a stage runs in two legs", []mutation{{cg, "      ci_leg_stage \"test ${2:-}/${3:-}\" check_test_shard \"${2:-}\" \"${3:-}\"\n", "      ci_leg_stage \"test ${2:-}/${3:-}\" check_test_shard \"${2:-}\" \"${3:-}\"\n      ci_leg_stage vet2 check_vet\n"}}, []string{"runs in two legs", "check_vet"}},
-		{"a race entry goes missing from the matrix", []mutation{{legs, `"args": "race 2 6"`, `"args": "race 7 6"`}}, []string{"not 1..N of N"}},
+		{"a race entry goes missing from the matrix", []mutation{{legs, `"args": "race 2 16"`, `"args": "race 17 16"`}}, []string{"not 1..N of N"}},
 		{"fail-fast comes back on", []mutation{{wf, "fail-fast: false", "fail-fast: true"}}, []string{"fail-fast must be false"}},
 		{"the fan-in can skip", []mutation{{wf, "\n    if: always()\n", "\n    if: success()\n"}}, []string{"fan-in must be always()"}},
-		{"the pool timeout grows past 45", []mutation{{wf, "&& 45 || (github.event_name == 'merge_group'", "&& 90 || (github.event_name == 'merge_group'"}}, []string{"timeout-minutes must be <= 30"}},
+		{"the timeout grows past 45", []mutation{{wf, "    timeout-minutes: 45\n", "    timeout-minutes: 90\n"}}, []string{"timeout-minutes must be an integer <= 45"}},
 		{"the fan-in stops judging the legs unconditional", []mutation{{wf, "go-quality-leg|unconditional|", "go-quality-leg|path-filtered|"}}, []string{"unconditional"}},
 		{"the fan-in stops judging the plan job unconditional", []mutation{{wf, "go-quality-plan|unconditional|", "go-quality-plan|path-filtered|"}}, []string{"judge the plan job"}},
 		{"the fan-in stops needing the plan job", []mutation{{wf, "needs: [go-quality-plan, go-quality-leg]", "needs: [go-quality-leg]"}}, []string{"must need exactly go-quality-plan and go-quality-leg"}},

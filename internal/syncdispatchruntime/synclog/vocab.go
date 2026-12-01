@@ -28,6 +28,8 @@ var (
 	MsgDispatchSyncRunBudgetSurplusWithdrawalLostRace    = Msg{"dispatch_sync_run.budget_surplus_withdrawal_lost_race"}
 	MsgDispatchSyncRunBudgetSurplusWithdrawn             = Msg{"dispatch_sync_run.budget_surplus_withdrawn"}
 	MsgDispatchSyncRunClaimDeferredOutsideGuardSnapshot  = Msg{"dispatch_sync_run.claim_deferred_outside_guard_snapshot"}
+	MsgBackfillWaitGaugeTruncated                        = Msg{"backfill_wait_gauge.truncated"}
+	MsgBackfillWaitGaugeReadFailed                       = Msg{"backfill_wait_gauge.read_failed"}
 	MsgSyncDispatchAdmissionCaps                         = Msg{"sync_dispatch_admission_caps"}
 	MsgTeamsInsertCarriesProviderIdentity                = Msg{"teams_insert.carries_provider_identity"}
 	MsgSyncTriggerRefusedUnselectedSource                = Msg{"sync_trigger.refused_unselected_source"}
@@ -36,6 +38,7 @@ var (
 	MsgDispatchSyncRunBudgetEstimateUnitFailed           = Msg{"dispatch_sync_run.budget_estimate_unit_failed"}
 	MsgDispatchSyncRunLockBusyRequeued                   = Msg{"dispatch_sync_run.lock_busy_requeued"}
 	MsgDispatchSyncRunMissing                            = Msg{"dispatch_sync_run.missing"}
+	MsgDispatchSyncRunDeliveryNotCurrent                 = Msg{"dispatch_sync_run.delivery_not_current"}
 	MsgDispatchSyncRunBlockedOnReferenceDiscovery        = Msg{"dispatch_sync_run.blocked_on_reference_discovery"}
 	MsgDispatchSyncRunInvalidClaimUnitsTerminalized      = Msg{"dispatch_sync_run.invalid_claim_units_terminalized"}
 	MsgDispatchSyncRunConcurrencyCapped                  = Msg{"dispatch_sync_run.concurrency_capped"}
@@ -59,9 +62,15 @@ var (
 	MsgPostSyncFanout                                    = Msg{"post_sync_fanout"}
 	MsgPostSyncFanoutFailed                              = Msg{"post_sync_fanout.failed"}
 	MsgPostSyncFanoutChainDefect                         = Msg{"post_sync_fanout.chain_defect"}
+	MsgPostSyncDeliveryNotCurrent                        = Msg{"post_sync_fanout.delivery_not_current"}
+	MsgPostSyncOutcomeLedgerAbsent                       = Msg{"post_sync_fanout.outcome_ledger_absent"}
 	MsgPostSyncTouchedDays                               = Msg{"post_sync_fanout.touched_days"}
 	MsgPostSyncTouchedDaysFailed                         = Msg{"post_sync_fanout.touched_days_failed"}
 	MsgPostSyncTouchedWindowOverBound                    = Msg{"post_sync_fanout.touched_window_keys_over_bound"}
+	MsgPostSyncTestopsWindowDays                         = Msg{"post_sync_fanout.testops_window_days"}
+	MsgPostSyncTestopsWindowCut                          = Msg{"post_sync_fanout.testops_window_cut"}
+	MsgPostSyncTestopsWindowOverBound                    = Msg{"post_sync_fanout.testops_window_keys_over_bound"}
+	MsgTouchedDaysDrainTestopsWindowDeferred             = Msg{"touched_days_drain.testops_window_keys_deferred"}
 	MsgTouchedDaysDrainPass                              = Msg{"touched_days_drain.pass"}
 	MsgTouchedDaysDrainFailed                            = Msg{"touched_days_drain.failed"}
 	MsgTouchedDaysDrainSplit                             = Msg{"touched_days_drain.day_split"}
@@ -73,6 +82,7 @@ var (
 	MsgDispatchSyncRunRedispatchBackoffReadFailed        = Msg{"dispatch_sync_run.redispatch_backoff_read_failed"}
 	MsgDispatchSyncRunWokenByUnitCompletion              = Msg{"dispatch_sync_run.woken_by_unit_completion"}
 	MsgDispatchSyncRunUnitCompletionWakeFailed           = Msg{"dispatch_sync_run.unit_completion_wake_failed"}
+	MsgSyncDispatchCommitSnapshotBusy                    = Msg{"sync_dispatch_fence.commit_snapshot_busy"}
 	MsgTeamRepoOwnershipDerivation                       = Msg{"team_repo_ownership_derivation"}
 	// The provider egress guard (internal/egressguard): a refused dial, and an allow-list setting that is not a CIDR list.
 	MsgEgressRefused          = Msg{"egressguard: provider egress refused"}
@@ -81,6 +91,7 @@ var (
 
 // Keys.
 var (
+	KeyBackfillWaitGroupLimit       = Key{"group_limit"}
 	KeyEgressClass                  = Key{"class"}
 	KeyEgressEntries                = Key{"entries"}
 	KeyStrict                       = Key{"strict"}
@@ -123,6 +134,9 @@ var (
 	KeyGuardCappedNew               = Key{"guard.capped_new"}
 	KeyGuardCappedStale             = Key{"guard.capped_stale"}
 	KeyGuardSlotHeadroom            = Key{"guard.slot_headroom"}
+	KeyGuardHeldBack                = Key{"guard.held_back"}
+	KeyGuardOldestHeldRun           = Key{"guard.oldest_held_run"}
+	KeyGuardOldestHeldSignal        = Key{"guard.oldest_held_signal"}
 	KeyLockWaitBudget               = Key{"lock_wait_budget"}
 	KeyInvalidClaimUnits            = Key{"invalid_claim_units"}
 	KeyCappedCount                  = Key{"capped_count"}
@@ -158,6 +172,11 @@ var (
 	KeyTouchedDaysOverLimit         = Key{"touched_days_over_limit"}
 	KeyTouchedDaysOverLimitNewest   = Key{"touched_days_over_limit_newest"}
 	KeyTouchedDaysOverLimitOldest   = Key{"touched_days_over_limit_oldest"}
+	KeyTestopsWindowKeysRecorded    = Key{"testops_window_keys_recorded"}
+	KeyTestopsWindowKeysBound       = Key{"testops_window_keys_bound"}
+	KeyTestopsWindowRepoDaysTaken   = Key{"testops_window_repo_days_taken"}
+	KeyTestopsWindowRepoDaysCap     = Key{"testops_window_repo_days_cap"}
+	KeyTestopsWindowKeysDeferred    = Key{"testops_window_keys_deferred"}
 	KeyDrainPass                    = Key{"drain_pass"}
 	KeyDrainDaysStarted             = Key{"drain_days_started"}
 	KeyDrainDaysPendingLeft         = Key{"drain_days_pending_left"}
@@ -177,6 +196,8 @@ var (
 	KeyErrorCode                    = Key{"error_code"}
 	KeyCount                        = Key{"count"}
 	KeyPath                         = Key{"path"}
+	KeyOutboxKind                   = Key{"outbox_kind"}
+	KeyTries                        = Key{"tries"}
 	KeyCountdown                    = Key{"countdown"}
 	KeyKeptEarlierWakeup            = Key{"kept_earlier_wakeup"}
 	KeyIdleSeconds                  = Key{"idle_seconds"}
@@ -220,4 +241,19 @@ var (
 	LabelReclaimedUnitsWhoseDeliveriesAreAlreadyTerminalNothingWasDel = Label{"reclaimed units whose deliveries are already terminal; nothing was delivered"}
 	LabelFailed                                                       = Label{"failed"}
 	LabelInvalid                                                      = Label{"invalid"}
+)
+
+// Held-back signals (CHAOS-14403): why the older run a bucket decision held slots for was live. The six liveness
+// signals in the order the guard picks the first true one, then none (nothing held back), rechecked_none (no signal
+// was true on the recheck: state moved between the two reads) and read_failed (the recheck failed).
+var (
+	LabelHeldBackNone            = Label{"none"}
+	LabelHeldBackRecentRun       = Label{"recent_run"}
+	LabelHeldBackFinalizePending = Label{"finalize_pending"}
+	LabelHeldBackUnitHeartbeat   = Label{"unit_heartbeat"}
+	LabelHeldBackUnitLease       = Label{"unit_lease"}
+	LabelHeldBackUnitDispatching = Label{"unit_dispatching"}
+	LabelHeldBackWakeArmed       = Label{"wake_armed"}
+	LabelHeldBackRecheckedNone   = Label{"rechecked_none"}
+	LabelHeldBackReadFailed      = Label{"read_failed"}
 )

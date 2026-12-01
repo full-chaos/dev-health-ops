@@ -1,6 +1,7 @@
 package social
 
 import (
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/refusedaddr"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +12,7 @@ import (
 // policy.WriteInternal); only the provider refusing the token is a 401.
 func TestProviderFailuresAnswerLikeGoAPI(t *testing.T) {
 	const internal = `{"detail":"Internal Server Error"}`
-	const refused = `{"detail":{"message":"Invalid or expired provider token"}}`
+	const refused = `{"detail":{"message":"Invalid or expired provider token","reason":"invalid_credentials"}}`
 	cases := []struct {
 		name   string
 		status int // 0: the provider is not reachable
@@ -32,6 +33,7 @@ func TestProviderFailuresAnswerLikeGoAPI(t *testing.T) {
 			url := server.URL
 			if c.status == 0 {
 				server.Close()
+				url = "http://" + refusedaddr.Addr(t)
 			} else {
 				defer server.Close()
 			}

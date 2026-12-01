@@ -54,7 +54,12 @@
   },
   {
     "operation": "aiReviewLoad",
-    "digest": "4a160089d82bb30f486e81dcc4fb0ef20b97efac29166f0d04e8b03cf06a1697"
+    "digest": "3c0b56d86d8d3fe263849885ef5a652aba7948e2fc5fb1bba22b6f9bc95eca41"
+  },
+  {
+    "operation": "aiReviewLoad",
+    "digest": "4a160089d82bb30f486e81dcc4fb0ef20b97efac29166f0d04e8b03cf06a1697",
+    "legacy": true
   },
   {
     "operation": "aiRiskBreakdown",
@@ -79,7 +84,7 @@
   },
   {
     "operation": "capacityForecast",
-    "digest": "d95197012e32056fcece1f8975d953e7465bb112354cf4201e87b39375f933ef"
+    "digest": "61534928326d9e7c1ad83451056cec1d73b66e89a5eca9c6170d60ecf8bbdeb6"
   },
   {
     "operation": "capacityForecast",
@@ -92,8 +97,18 @@
     "legacy": true
   },
   {
+    "operation": "capacityForecast",
+    "digest": "d95197012e32056fcece1f8975d953e7465bb112354cf4201e87b39375f933ef",
+    "legacy": true
+  },
+  {
     "operation": "capacityForecasts",
-    "digest": "43890adbbf75ac3ad71c29f728a82e35d035c3f2c701f0ced116559fa28b6c20"
+    "digest": "976b1a117d82f699eef98bcee1a1fc5cec44086026706fd501eddc4f2ba6fd77"
+  },
+  {
+    "operation": "capacityForecasts",
+    "digest": "43890adbbf75ac3ad71c29f728a82e35d035c3f2c701f0ced116559fa28b6c20",
+    "legacy": true
   },
   {
     "operation": "catalogValues",
@@ -106,7 +121,12 @@
   },
   {
     "operation": "cognitiveLoad",
-    "digest": "dcdfb2692addf52ed6117162963c698b628af37d01d08e4a8724f90388d8427d"
+    "digest": "d16e00aeeae95af56d88173fb817892002471985a4f11ae5f760e57fab79ed9c"
+  },
+  {
+    "operation": "cognitiveLoad",
+    "digest": "dcdfb2692addf52ed6117162963c698b628af37d01d08e4a8724f90388d8427d",
+    "legacy": true
   },
   {
     "operation": "complexityTimeseries",
@@ -123,7 +143,12 @@
   },
   {
     "operation": "connectorsDataHealth",
-    "digest": "0e43d67d571539081b2006ae8b2148dd4ea31c959be22be1db9e927083060baa"
+    "digest": "d2a289f6419d0f6f9826ca978ce37d6f90e629934d2f49782d4a1ce2c874a136"
+  },
+  {
+    "operation": "connectorsDataHealth",
+    "digest": "0e43d67d571539081b2006ae8b2148dd4ea31c959be22be1db9e927083060baa",
+    "legacy": true
   },
   {
     "operation": "coverageBaselines",
@@ -145,11 +170,16 @@
   },
   {
     "operation": "dataHealthIdentity",
-    "digest": "3a6f9e0676663b447d633872098e14e387f07b95b90b88d6255263d3a339362d"
+    "digest": "04a822b0357f0a0195867c8eb5343d9bf878d26b674d8bbd849ef9c6d1d6c2b5"
   },
   {
     "operation": "dataHealthIdentity",
     "digest": "a31987266aad8c1e9eb7cb1b572cc45aecc417f566773e9b5ba6e1bf10ec1a94",
+    "legacy": true
+  },
+  {
+    "operation": "dataHealthIdentity",
+    "digest": "3a6f9e0676663b447d633872098e14e387f07b95b90b88d6255263d3a339362d",
     "legacy": true
   },
   {
@@ -283,18 +313,8 @@
     "digest": "edfb61859b399c52a1b1c155c496c5452226da916e63ec0c88992d24738ad1fb"
   },
   {
-    "operation": "investmentBreakdownRepository",
-    "digest": "d896c57f2425e5eb54262cbb01fdd7d0bf6c17249b8c0d4c140d4d33b492a3e6",
-    "legacy": true
-  },
-  {
     "operation": "investmentBreakdownTeam",
     "digest": "be9f839cc9628f6a3d9599975673177224a17600942ddb5817101e0a68e7afe2"
-  },
-  {
-    "operation": "investmentBreakdownTeam",
-    "digest": "41128827a7bb7324a6fe3b4f771830ab39b236b237ab182406c30c5151aaf722",
-    "legacy": true
   },
   {
     "operation": "investmentEvidenceQuality",
@@ -311,15 +331,25 @@
   },
   {
     "operation": "mappingCoverageHealth",
-    "digest": "f87ebae2df502280d389cfd3bf6452e2e1ef8ed6965280f5ba809350ac6a0d01"
+    "digest": "08ddf1a9d01ae058ddb7ab25052aadccfe2bf9bc3424bdb0bdb4da9f77207dcc"
+  },
+  {
+    "operation": "mappingCoverageHealth",
+    "digest": "f87ebae2df502280d389cfd3bf6452e2e1ef8ed6965280f5ba809350ac6a0d01",
+    "legacy": true
   },
   {
     "operation": "metricLineage",
-    "digest": "4d93b59c335d6b8e5709f60bf4186030aa1b6b454c438e73c9177c675ccd705d"
+    "digest": "717b35c73431903150f79b061642065b33191d8a9472bf76b17f3d4e325b4f95"
+  },
+  {
+    "operation": "metricLineage",
+    "digest": "4d93b59c335d6b8e5709f60bf4186030aa1b6b454c438e73c9177c675ccd705d",
+    "legacy": true
   },
   {
     "operation": "operatingReview",
-    "digest": "986a912f2997f08d2f83197e2ce866ca2b14be1a99522ca2c2a1f4ce2f2020e4"
+    "digest": "7b310f7a497f6d659d88b838920b3511170645b449727f65466612f771c2ada7"
   },
   {
     "operation": "operatingReview",
@@ -344,6 +374,11 @@
   {
     "operation": "operatingReview",
     "digest": "0ba2df77565f6c9c91564108fb182f72928b6d3a3a6f850659c7d8216eecabd6",
+    "legacy": true
+  },
+  {
+    "operation": "operatingReview",
+    "digest": "986a912f2997f08d2f83197e2ce866ca2b14be1a99522ca2c2a1f4ce2f2020e4",
     "legacy": true
   },
   {
@@ -404,13 +439,8 @@
     "digest": "3d30092f9b8c3d6c820d6a18c8632e835e87d3b4129149982cbfbca448004a31"
   },
   {
-    "operation": "teamWorkItemBreakdown",
-    "digest": "875c9197af4bf566516a679569a59ed30a2763117d6d5c61ba9a362c94be2fd8",
-    "legacy": true
-  },
-  {
     "operation": "testOpsCoverage",
-    "digest": "0b94aef78a67da6a837174b6915d38e7a38c0ae7a84b5070cca46812a1ab5b09"
+    "digest": "a741913fdc25474415a1fe4e459bf657d7ca2dbc00e71f32d3bbfc43264cc93d"
   },
   {
     "operation": "testOpsCoverage",
@@ -418,8 +448,13 @@
     "legacy": true
   },
   {
+    "operation": "testOpsCoverage",
+    "digest": "0b94aef78a67da6a837174b6915d38e7a38c0ae7a84b5070cca46812a1ab5b09",
+    "legacy": true
+  },
+  {
     "operation": "testOpsPipeline",
-    "digest": "e164c9da32dbdd7768614d1ba0747e303ba05135709189035465e429501ced38"
+    "digest": "fa5806f2b3e2d5c8db0669e7ec76315b42dada3a3562a004d80a8c91b41c9dc5"
   },
   {
     "operation": "testOpsPipeline",
@@ -427,16 +462,22 @@
     "legacy": true
   },
   {
-    "operation": "testOpsTest",
-    "digest": "20eeea67bfc1cfa0f809188878476a0fe40565bc583009151e1f7c8cf2f3be5c"
+    "operation": "testOpsPipeline",
+    "digest": "e164c9da32dbdd7768614d1ba0747e303ba05135709189035465e429501ced38",
+    "legacy": true
   },
   {
     "operation": "testopsJobFailures",
-    "digest": "3966554a57e957978b5777cbb8b51bf6e0f41feb2181b89f7ad138e1c81c67c9"
+    "digest": "6fdbbd6e192c9762821da038c9944099973d1b4f7f19cd36c18c935800e1c5ab"
+  },
+  {
+    "operation": "testopsJobFailures",
+    "digest": "3966554a57e957978b5777cbb8b51bf6e0f41feb2181b89f7ad138e1c81c67c9",
+    "legacy": true
   },
   {
     "operation": "testopsRisk",
-    "digest": "72c3e61ea17ba9550d5ab96ae298879f4559e08de8c0d6742c394b9a7b93d13e"
+    "digest": "a4821707fd5bb38f6a4250b093963768a1f72ec8b41983f1bfec66493415a1a9"
   },
   {
     "operation": "testopsRisk",
@@ -444,8 +485,47 @@
     "legacy": true
   },
   {
+    "operation": "testopsRisk",
+    "digest": "72c3e61ea17ba9550d5ab96ae298879f4559e08de8c0d6742c394b9a7b93d13e",
+    "legacy": true
+  },
+  {
+    "operation": "testopsTestWindow",
+    "digest": "2f4f9cac166ce3fac54b9eb4eca7aa6f1b279a2ff5b240d9a0310c360dad9f2d"
+  },
+  {
+    "operation": "testopsTestWindow",
+    "digest": "80397810a4c9c1aa724b0a1828ec6cfa2235fd9ad4b320124149dd68a623faa0",
+    "legacy": true
+  },
+  {
+    "operation": "testopsTestWindow",
+    "digest": "614e1da8cdd06f40b68d5c57011462c5b3a8c2dbffa465ed95bc98d782389354",
+    "legacy": true
+  },
+  {
     "operation": "throughputForecast",
-    "digest": "fc08dea094ec832290b4f528141eacb5bbc463beea45794cf205fe43952379f9"
+    "digest": "ebb9f0f86922d5aab9e9ae182cbd633b495f8037d46a69f0f7ed7c7ea7324dd0"
+  },
+  {
+    "operation": "throughputForecast",
+    "digest": "fc08dea094ec832290b4f528141eacb5bbc463beea45794cf205fe43952379f9",
+    "legacy": true
+  },
+  {
+    "operation": "throughputForecast",
+    "digest": "933efa3840bb7afb600135bc4470d6523842a908f0ffb949a35439e15a76e09d",
+    "legacy": true
+  },
+  {
+    "operation": "throughputForecast",
+    "digest": "a265a9550e4cdab2bc77395257777ec366ac554b19c617af094de47c7a9e2b03",
+    "legacy": true
+  },
+  {
+    "operation": "throughputForecast",
+    "digest": "9ace3bd179910a7c79ec8dade33c8f93c7244fc45fe455d4f844a5838eb6a18f",
+    "legacy": true
   },
   {
     "operation": "triggerReport",

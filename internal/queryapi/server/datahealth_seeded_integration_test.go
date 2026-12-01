@@ -15,6 +15,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/chmigrate"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/datahealth"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 )
@@ -32,15 +33,6 @@ CREATE TABLE git_commits (
     committer_when DateTime64(3, 'UTC'), parents UInt32, last_synced DateTime64(3, 'UTC'),
     org_id String DEFAULT 'default'
 ) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (repo_id, hash);
-
-CREATE TABLE deployments (
-    repo_id UUID, deployment_id String, status Nullable(String), environment Nullable(String),
-    started_at Nullable(DateTime64(3, 'UTC')), finished_at Nullable(DateTime64(3, 'UTC')),
-    deployed_at Nullable(DateTime64(3, 'UTC')), merged_at Nullable(DateTime64(3, 'UTC')),
-    pull_request_number Nullable(UInt32), release_ref String DEFAULT '',
-    release_ref_confidence Float64 DEFAULT 0.0, last_synced DateTime64(3, 'UTC'),
-    org_id String DEFAULT 'default'
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (repo_id, deployment_id);
 
 CREATE TABLE work_items (
     repo_id UUID, work_item_id String, provider String, title String, description Nullable(String),
@@ -65,8 +57,6 @@ CREATE TABLE identities (
     is_active UInt8 DEFAULT 1, updated_at DateTime64(6)
 ) ENGINE = ReplacingMergeTree(updated_at) ORDER BY (org_id, canonical_id);
 
-CREATE TABLE repo_metrics_daily (org_id String, day Date, computed_at DateTime('UTC')) ENGINE = MergeTree ORDER BY (org_id, day);
-CREATE TABLE work_unit_investments (org_id String, work_unit_id String, computed_at DateTime64(3, 'UTC')) ENGINE = MergeTree ORDER BY (org_id, work_unit_id);
 `
 
 func TestDataHealthReadersSeededRealStores(t *testing.T) {
@@ -120,6 +110,7 @@ func TestDataHealthReadersSeededRealStores(t *testing.T) {
 			t.Fatalf("clickhouse ddl %q: %v", stmt, err)
 		}
 	}
+	chschema.CreateTables(ctx, t, conn, "deployments", "work_unit_investments", "repo_metrics_daily")
 	pool, err := pgxpool.New(ctx, pgInst.URI)
 	if err != nil {
 		t.Fatal(err)

@@ -104,7 +104,7 @@ Manifest applies with:
 - `imagePullSecrets: ghcr-pull`
 - Environment from `dev-health-query-api-envelope` Secret by `secretKeyRef` (never flags/argv).
 - Registry PostgreSQL DSN: **currently direct `:5432` form** (see section below).
-- `GO_API_QUERY_API_URL`: the Service DNS name (e.g., `http://dev-health-query-api:8000`).
+- `GO_API_QUERY_API_URL`: the Service DNS name (e.g., `http://dev-health-query-api:8090`).
 
 ## Step 5: Wire the API side
 
@@ -112,7 +112,7 @@ On the prod API pod, add environment variables:
 
 ```bash
 kubectl patch deployment dev-health-ops -p '{"spec":{"template":{"spec":{"containers":[{"name":"api","env":[
-  {"name":"GO_API_QUERY_API_URL","value":"http://dev-health-query-api:8000"},
+  {"name":"GO_API_QUERY_API_URL","value":"http://dev-health-query-api:8090"},
   {"name":"PLANE_HEADER_ENABLED","value":"true"}
 ]}}]}}'
 ```
@@ -168,13 +168,13 @@ Real proof run after the metrics drain completes. Tools image carries the `dho` 
 ```bash
 # From tools Pod. The proof credential is a platform admin's user access
 # token in a 0600 file (-proof-access-token-file, or
-# GO_API_PROVE_PROOF_ACCESS_TOKEN_FILE), read on each use. JWT_SECRET_KEY and
-# POSTGRES_URI reach the Pod via secretKeyRef, and the edge access token for
+# GO_API_PROVE_PROOF_ACCESS_TOKEN_FILE), read on each use. POSTGRES_URI
+# reaches the Pod via secretKeyRef, and the edge access token for
 # the proof service principal is minted in process (internal/mintcli/edgetoken).
 dho goapi prove \
   -proof-access-token-file=/run/proof/access-token \
-  -registry-url=http://dev-health-query-api:8000/registry \
-  -buildinfo-url=http://dev-health-query-api:8000/buildinfo \
+  -registry-url=http://dev-health-query-api:8090/registry \
+  -buildinfo-url=http://dev-health-query-api:8090/buildinfo \
   -edge-url=http://dev-health-ops.default.svc.cluster.local:8000/graphql \
   -documents=/app/go-api/documents.json \
   -artifact-dir=/tmp/proof/artifacts \
@@ -189,7 +189,7 @@ The REST routes are proven the same way from the same Pod:
 
 ```bash
 dho goapi rest-prove \
-  -query-api-url=http://dev-health-query-api:8000 \
+  -query-api-url=http://dev-health-query-api:8090 \
   -python-api-url=http://dev-health-ops.default.svc.cluster.local:8000 \
   -candidate-access-token-file=/run/proof/access-token \
   -baseline-bearer-exec='["mint-edge-token","-org","c6a38355-dad6-42e4-8cc9-4c712450827d"]' \
@@ -231,7 +231,7 @@ public route: it carries real traffic and has no proof-org allowlist, so a proof
 first run, on the query-api Deployment: enable the internal listener (`queryApi.internal.enabled`, or the umbrella chart's
 `queryApiInternal`), set `GO_API_PROOF_WRITE_ROUTE_ENABLED=true`, and put the Fixture Org on the allowlist with
 `dho goapi routing proof-org add -org <fixture org id> -recorded-by <operator> -review-evidence "<why>"` (with `POSTGRES_URI` in the environment, never on the command line). The route refuses every org not
-on that list, every document that is not a registered mutation, and everything when the allowlist cannot be read.
+on that list, every document that is not a registered mutation, and, when the allowlist cannot be read, every request with `503` and `{"detail":{"message":"Database temporarily unavailable"}}` instead of the `403` of an org that is not on the list: nothing is written, and a retry after the database recovers is safe.
 
 The internal port is reachable only from the pods the network policy admits, and the tools pod that runs `prove-write` is not
 one of them by default (the internal listener trusts unsigned `X-DH-Internal-*` identity headers, so the policy is its
@@ -254,8 +254,8 @@ Only an MCP class operation (`mcp:<root>`) is enabled, with no proof run in fron
 
 ```bash
 GO_API_ROUTING_ACCESS_TOKEN_FILE=<path of a 0600 platform-admin token file> dho goapi routing enable \
-  -registry-url  http://dev-health-query-api:8000/registry \
-  -buildinfo-url http://dev-health-query-api:8000/buildinfo \
+  -registry-url  http://dev-health-query-api:8090/registry \
+  -buildinfo-url http://dev-health-query-api:8090/buildinfo \
   -operations mcp:<root1>,mcp:<root2> \
   -mode canary \
   -recorded-by <operator> \
@@ -317,7 +317,7 @@ Userlist exposure and pooler convergence are future work. For now, direct `:5432
 ## Known limitations
 
 - **`/query/proof` cannot mount on prod**. `GO_API_PROOF_ROUTE_ENABLED` gates on a non-production `DEV_HEALTH_ENV`; prod never sets it. Real proof runs use `-proof-url=""` (empty).
-- **Tools Pod image** (`dev-health-go-api-tools`) lacks the `go-worker` image's sync-dispatch contracts. Use only the tools image, not go-worker, for one-off `go-api-prove` and corrective `go-api-routing` runs. Its baked-in `mint-envelope` helper mints the envelope locally and needs `GO_API_ENVELOPE_PRIVATE_KEY` mounted into the Pod's environment via `secretKeyRef` (same Secret/key the api Deployment reads) — see [Go API tools image](go-api-tools-image.md) for the `kubectl run` form and what is (and is not) on the image. Its `mint-edge-token` helper mints the edge access token the same way and needs `JWT_SECRET_KEY` (from the `dev-health-hs256` Secret, not `dev-health-ops`) and `POSTGRES_URI` by `secretKeyRef`, plus a `viewer` membership in the org for the proof service principal (the row itself comes from alembic `0133`; the membership SQL is under Step 7).
+- **Tools Pod image** (`dev-health-go-api-tools`) lacks the `go-worker` image's sync-dispatch contracts. Use only the tools image, not go-worker, for one-off `go-api-prove` and corrective `go-api-routing` runs. See [Go API tools image](go-api-tools-image.md) for the `kubectl run` form and what is (and is not) on the image. Its `mint-edge-token` helper mints the edge access token and needs `POSTGRES_URI` by `secretKeyRef` and the key file `EDGE_TOKEN_SIGNING_KEY_FILE` names, plus a `viewer` membership in the org for the proof service principal (the row itself comes from alembic `0133`; the membership SQL is under Step 7).
 - **Shadow set never lands on prod**. The 3 operations that `disable -mode python` skipped are disabled by design (enabling would surface unproven operations to traffic before baseline is established).
 
 ## See also

@@ -84,6 +84,7 @@ func buildGitLabEpicOracleRow(t *testing.T, input map[string]any) gitlabWorkItem
 	if err != nil {
 		t.Fatal(err)
 	}
+	row.Description = frozenOracleDescription(row.Description)
 	return row
 }
 
@@ -121,7 +122,7 @@ func TestGitLabEpicTransitionMatchesFrozenPythonProvider(t *testing.T) {
 				t.Fatal(err)
 			}
 			return transitions[input["transition_index"].(int)]
-		}, gitlabWorkItemsFetchGoOnlyFields)
+		}, withTransitionBoardSlotGoOnly(gitlabWorkItemsFetchGoOnlyFields))
 }
 
 var gitlabEpicOracleGoOnlyFields = map[string]string{

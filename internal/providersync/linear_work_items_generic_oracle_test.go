@@ -27,7 +27,7 @@ func TestLinearStatusTransitionMatchesFrozenPythonProductionRow(t *testing.T) {
 		"linear/work-items/status-transition",
 		linearWorkItemOracleCases(),
 		buildLinearStatusTransitionOracleRow,
-		linearWorkItemWriteStampGoOnly,
+		withTransitionBoardSlotGoOnly(linearWorkItemWriteStampGoOnly),
 	)
 }
 
@@ -149,6 +149,7 @@ func buildLinearWorkItemOracleRow(t *testing.T, input map[string]any) linearWork
 	if err != nil {
 		t.Fatal(err)
 	}
+	item.Description = frozenOracleDescription(item.Description)
 	return item
 }
 

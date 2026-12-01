@@ -9,6 +9,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/httpguard"
 	"io"
 	"log/slog"
+	"math"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -367,14 +368,23 @@ func routeTemplate(ctx context.Context) string {
 	return template
 }
 
-func (c *HTTPClient) Do(ctx context.Context, method, path string, body io.Reader) (response *http.Response, err error) {
+// Do sends one provider request with every retry it needs. Under a recording parent the call is one
+// dev_health.provider.request span (request_span.go); the span reads the result and changes none of it.
+func (c *HTTPClient) Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	probe := c.startRequestSpan(ctx, method, requestTargetAPI)
+	response, err := c.doRequest(ctx, probe, method, path, body)
+	probe.end(ctx, err)
+	return response, err
+}
+
+func (c *HTTPClient) doRequest(ctx context.Context, probe *requestProbe, method, path string, body io.Reader) (response *http.Response, err error) {
 	if c == nil || c.BaseURL == nil {
 		return nil, ErrCredentialInvalid
 	}
-	if err := c.Lease.Assert(ctx); err != nil {
+	if err := c.assertLeaseMeasured(ctx, probe); err != nil {
 		return nil, err
 	}
-	if err := c.awaitGate(ctx); err != nil {
+	if err := c.awaitGate(ctx, probe); err != nil {
 		return nil, err
 	}
 	var requestBody []byte
@@ -387,7 +397,7 @@ func (c *HTTPClient) Do(ctx context.Context, method, path string, body io.Reader
 	}
 	var reservation Reservation
 	if c.Budget != nil {
-		reservation, err = c.Budget.Acquire(ctx, c.BudgetKey)
+		reservation, err = c.acquireMeasured(ctx, probe)
 		if err != nil {
 			if c.Metrics != nil {
 				c.Metrics.RecordBudgetDenied(c.Provider)
@@ -401,7 +411,7 @@ func (c *HTTPClient) Do(ctx context.Context, method, path string, body io.Reader
 			return nil, ErrBudgetUnavailable
 		}
 		defer func() {
-			releaseErr := c.releaseReservation(ctx, reservation)
+			releaseErr := c.releaseMeasured(ctx, probe, reservation)
 			if releaseErr == nil {
 				return
 			}
@@ -423,14 +433,14 @@ func (c *HTTPClient) Do(ctx context.Context, method, path string, body io.Reader
 	}
 	var last *ProviderError
 	for attempt := 1; attempt <= c.Retry.MaxAttempts; attempt++ {
-		if err := c.Lease.Assert(ctx); err != nil {
+		if err := c.assertLeaseMeasured(ctx, probe); err != nil {
 			return nil, err
 		}
 		// The first attempt passed the gate above. A retry is a wire attempt too:
 		// a sibling may have armed or extended the shared gate while this request
 		// waited to retry.
 		if attempt > 1 {
-			if err := c.awaitGate(ctx); err != nil {
+			if err := c.awaitGate(ctx, probe); err != nil {
 				return nil, err
 			}
 		}
@@ -438,17 +448,21 @@ func (c *HTTPClient) Do(ctx context.Context, method, path string, body io.Reader
 		// Each followed redirect hop counts as one more wire request: through the context for a guard behind a route's
 		// decorator, and through the per-call guard for a decorator that drops the context (a hop is counted once).
 		recorder := c.newHopRecorder(ctx, target.Path)
-		request, err := http.NewRequestWithContext(withHopRecorder(context.WithValue(ctx, originKey{}, &originState{target: target, left: callLeft}), recorder), method, target.String(), bytes.NewReader(requestBody))
+		request, err := http.NewRequestWithContext(withWireTrace(withHopRecorder(context.WithValue(ctx, originKey{}, &originState{target: target, left: callLeft}), recorder)), method, target.String(), bytes.NewReader(requestBody))
 		if err != nil {
 			return nil, ErrCredentialInvalid
 		}
 		if err := c.Auth(request); err != nil {
-			return nil, c.authFailure(ctx, err, attempt)
+			return nil, markAuthStep(c.authFailure(ctx, err, attempt))
 		}
+		request = probe.watch(request)
+		setByteRange(ctx, request)
 		var requestErr error
-		guarded, leftOrigin := originGuardedDoer(c.Doer, target, recorder.record)
+		guarded, leftOrigin := originGuardedDoer(c.Doer, target, probe.hop(recorder.record))
 		c.recordWireRequest(ctx, target.Path)
+		probe.sent(attempt)
 		response, requestErr = guarded.Do(request)
+		probe.responded(response)
 		if callLeft.Load() || leftOrigin.Load() || (requestErr == nil && responseLeftOrigin(response, target) && !strippedOfCredentials(response.Request)) {
 			// A redirect took the authenticated request off the credential's
 			// origin. The header may already have been sent by the Doer, so
@@ -516,6 +530,17 @@ func (c *HTTPClient) Do(ctx context.Context, method, path string, body io.Reader
 		if !classification.Retryable() || attempt == c.Retry.MaxAttempts {
 			return nil, classification
 		}
+		// Only a rate limit ends early: it is the provider scheduling the retry, and
+		// the unit defers it without using an attempt. Any other class keeps the
+		// slept-out wait and its context error, so no caller's fallback changes.
+		if (classification.Class == ErrorRateLimited || gatewayClassKeptOnDeadline(ctx, classification)) && deadlineWithin(ctx, retryDelay) {
+			if classification.RetryAfter <= 0 {
+				classification.RetryAfter = retryDelay
+			}
+			// The wait does not fit: end as a deadline error, as the slept-out wait
+			// did, that still carries the class and RetryAfter for errors.As.
+			return nil, errors.Join(context.DeadlineExceeded, classification)
+		}
 		if err := c.wait(ctx, retryDelay); err != nil {
 			return nil, err
 		}
@@ -541,8 +566,16 @@ func (c *HTTPClient) DoUnauthenticatedRoute(ctx context.Context, method, templat
 // downloads redirect to a short-lived pre-signed object URL, and forwarding
 // the provider token to that different host would disclose a credential.
 // The request still honors the live lease, backoff gate, and shared budget.
-func (c *HTTPClient) DoUnauthenticated(
+func (c *HTTPClient) DoUnauthenticated(ctx context.Context, method string, absoluteURL string) (*http.Response, error) {
+	probe := c.startRequestSpan(ctx, method, requestTargetRedirect)
+	response, err := c.doUnauthenticated(ctx, probe, method, absoluteURL)
+	probe.end(ctx, err)
+	return response, err
+}
+
+func (c *HTTPClient) doUnauthenticated(
 	ctx context.Context,
+	probe *requestProbe,
 	method string,
 	absoluteURL string,
 ) (response *http.Response, err error) {
@@ -554,15 +587,15 @@ func (c *HTTPClient) DoUnauthenticated(
 		(target.Scheme != "http" && target.Scheme != "https") {
 		return nil, ErrCredentialInvalid
 	}
-	if err := c.Lease.Assert(ctx); err != nil {
+	if err := c.assertLeaseMeasured(ctx, probe); err != nil {
 		return nil, err
 	}
-	if err := c.awaitGate(ctx); err != nil {
+	if err := c.awaitGate(ctx, probe); err != nil {
 		return nil, err
 	}
 	var reservation Reservation
 	if c.Budget != nil {
-		reservation, err = c.Budget.Acquire(ctx, c.BudgetKey)
+		reservation, err = c.acquireMeasured(ctx, probe)
 		if err != nil {
 			if c.Metrics != nil {
 				c.Metrics.RecordBudgetDenied(c.Provider)
@@ -576,7 +609,7 @@ func (c *HTTPClient) DoUnauthenticated(
 			return nil, ErrBudgetUnavailable
 		}
 		defer func() {
-			releaseErr := c.releaseReservation(ctx, reservation)
+			releaseErr := c.releaseMeasured(ctx, probe, reservation)
 			if releaseErr == nil {
 				return
 			}
@@ -593,13 +626,17 @@ func (c *HTTPClient) DoUnauthenticated(
 		}()
 	}
 	recorder := c.newHopRecorder(ctx, target.Path)
-	request, requestErr := http.NewRequestWithContext(withHopRecorder(ctx, recorder), method, target.String(), nil)
+	request, requestErr := http.NewRequestWithContext(withWireTrace(withHopRecorder(ctx, recorder)), method, target.String(), nil)
 	if requestErr != nil {
 		return nil, ErrCredentialInvalid
 	}
+	request = probe.watch(request)
+	setByteRange(ctx, request)
 	c.recordWireRequest(ctx, target.Path)
-	counting := hopCountingDoer(c.Doer, recorder.record)
+	probe.sent(1)
+	counting := hopCountingDoer(c.Doer, probe.hop(recorder.record))
 	response, err = counting.Do(request)
+	probe.responded(response)
 	if err != nil {
 		failure := c.transportFailure(ctx, err, 1)
 		c.observe(failure.Class)
@@ -748,14 +785,17 @@ func retryJitter(entropy io.Reader, limit time.Duration) time.Duration {
 // instead of ending the try and restarting from zero. It sleeps only while the
 // total stays within GateWaitMax and the context outlasts the wait; otherwise
 // the try ends with ErrorRateLimited carrying the wait that remains, which the
-// provider-unit handler turns into a persisted deferral.
-func (c *HTTPClient) awaitGate(ctx context.Context) error {
+// provider-unit handler turns into a persisted deferral. The probe times the gate reads and sleeps as gate wait and
+// each lease assert as lease time.
+func (c *HTTPClient) awaitGate(ctx context.Context, probe *requestProbe) error {
 	if c.Gate == nil {
 		return nil
 	}
 	var slept time.Duration
 	for {
+		start := probe.clock()
 		wait, err := c.Gate.Wait(ctx)
+		probe.addGateWait(start)
 		if err != nil {
 			return err
 		}
@@ -773,14 +813,54 @@ func (c *HTTPClient) awaitGate(ctx context.Context) error {
 			slog.InfoContext(ctx, "provider_gate_wait_deferred", "provider", c.Provider, "wait_ms", wait.Milliseconds(), "slept_ms", slept.Milliseconds(), "reason", "deadline")
 			return &ProviderError{Class: ErrorRateLimited, RetryAfter: wait}
 		}
-		if err := c.wait(ctx, wait); err != nil {
+		start = probe.clock()
+		err = c.wait(ctx, wait)
+		probe.addGateWait(start)
+		if err != nil {
 			return err
 		}
 		slept += wait
-		if err := c.Lease.Assert(ctx); err != nil {
+		if err := c.assertLeaseMeasured(ctx, probe); err != nil {
 			return err
 		}
 	}
+}
+
+type gatewayDeadlineClassKey struct{}
+
+// WithGatewayDeadlineClass marks ctx so that a 500/502/503/504 answer whose retry
+// wait does not fit the time left ends the try at once with the class kept beside
+// the deadline error, as a rate limit does. Only the provider unit handler sets it,
+// for a chunked unit, so it can defer the burst and keep the chunk checkpoint
+// (CHAOS-14696); every other caller keeps the slept-out wait and its plain
+// deadline error.
+func WithGatewayDeadlineClass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, gatewayDeadlineClassKey{}, true)
+}
+
+func gatewayClassKeptOnDeadline(ctx context.Context, classification *ProviderError) bool {
+	if classification.Class != ErrorTransient {
+		return false
+	}
+	if marked, _ := ctx.Value(gatewayDeadlineClassKey{}).(bool); !marked {
+		return false
+	}
+	switch classification.StatusCode {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// deadlineWithin reports whether the context deadline falls inside the wait: the
+// same comparison awaitGate makes.
+func deadlineWithin(ctx context.Context, wait time.Duration) bool {
+	return deadlineWithinAt(ctx, time.Now(), wait)
+}
+
+func deadlineWithinAt(ctx context.Context, now time.Time, wait time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return ok && deadline.Sub(now) <= wait
 }
 
 func (c *HTTPClient) wait(ctx context.Context, wait time.Duration) error {
@@ -805,6 +885,18 @@ func (c *HTTPClient) releaseReservation(ctx context.Context, reservation Reserva
 		return ErrBudgetUnavailable
 	}
 	return nil
+}
+
+// markAuthStep tags a ProviderError raised by the auth step (a credential or
+// token-refresh exchange) so a caller can tell it from the answer to the request
+// it was meant to sign, which was never sent.
+func markAuthStep(err error) error {
+	var providerErr *ProviderError
+	var already *AuthStepError
+	if err == nil || !errors.As(err, &providerErr) || errors.As(err, &already) {
+		return err
+	}
+	return &AuthStepError{Err: err}
 }
 
 // authFailure records an auth-step ProviderError (for example a rate-limited
@@ -862,7 +954,7 @@ func ClassifyHTTPWithMessage(provider string, status int, headers http.Header, m
 	if isRateLimitedForbidden(provider, status, headers, message) {
 		return &ProviderError{
 			Class: ErrorRateLimited, StatusCode: status,
-			RetryAfter: rateLimitRetryAfter(headers, retryAfter, now),
+			RetryAfter: rateLimitRetryAfter(provider, headers, retryAfter, now),
 		}
 	}
 	switch status {
@@ -877,8 +969,11 @@ func ClassifyHTTPWithMessage(provider string, status int, headers http.Header, m
 	case http.StatusTooManyRequests:
 		return &ProviderError{
 			Class: ErrorRateLimited, StatusCode: status,
-			RetryAfter: rateLimitRetryAfter(headers, retryAfter, now),
+			RetryAfter: rateLimitRetryAfter(provider, headers, retryAfter, now),
 		}
+	}
+	if status > 0 && status < 100 {
+		return &ProviderError{Class: ErrorPermanent, StatusCode: status}
 	}
 	if status >= 500 && status <= 599 {
 		return &ProviderError{Class: ErrorTransient, StatusCode: status, RetryAfter: retryAfter}
@@ -943,21 +1038,57 @@ func ParseRateLimitReset(raw string, now time.Time) time.Duration {
 	if err != nil {
 		return 0
 	}
-	delay := time.Duration((seconds - float64(now.UnixNano())/float64(time.Second)) * float64(time.Second))
-	if delay < 0 {
+	// Out-of-range float to int64 conversions are implementation-defined (amd64 gives a
+	// negative value, arm64 saturates), so the range is checked before converting.
+	nanoseconds := (seconds - float64(now.UnixNano())/float64(time.Second)) * float64(time.Second)
+	if !(nanoseconds > 0 && nanoseconds < 9223372036854775808.0) {
 		return 0
 	}
-	return delay
+	return time.Duration(nanoseconds)
+}
+
+// maxLaunchDarklyReset bounds a plausible LaunchDarkly reset; a later one is ignored.
+const maxLaunchDarklyReset = 24 * time.Hour
+
+// parseRateLimitResetMillis reads LaunchDarkly's X-Ratelimit-Reset, an epoch in
+// milliseconds, in int64 arithmetic: a value that is not an integer, is in the past,
+// or is more than maxLaunchDarklyReset ahead is ignored.
+func parseRateLimitResetMillis(raw string, now time.Time) time.Duration {
+	reset, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || reset < 0 || reset > math.MaxInt64/2 {
+		return 0
+	}
+	ahead := reset - now.UnixMilli()
+	if ahead <= 0 || ahead > maxLaunchDarklyReset.Milliseconds() {
+		return 0
+	}
+	return time.Duration(ahead) * time.Millisecond
 }
 
 // rateLimitRetryAfter prefers an explicit Retry-After and falls back to the
 // provider's reset header, mirroring Python's resolution order.
-func rateLimitRetryAfter(headers http.Header, retryAfter time.Duration, now time.Time) time.Duration {
+func rateLimitRetryAfter(provider string, headers http.Header, retryAfter time.Duration, now time.Time) time.Duration {
 	if retryAfter > 0 {
 		return retryAfter
 	}
+	if provider == "launchdarkly" {
+		// The access-token limit has its own reset header; with both present the later one ends the wait.
+		general := parseRateLimitResetMillis(headerValue(headers, "x-ratelimit-reset"), now)
+		authToken := parseRateLimitResetMillis(headerValue(headers, "x-ratelimit-auth-token-reset"), now)
+		if authToken > general {
+			general = authToken
+		}
+		if general > 0 {
+			return general
+		}
+	}
 	for _, header := range []string{"x-ratelimit-reset", "ratelimit-reset"} {
-		if delay := ParseRateLimitReset(headerValue(headers, header), now); delay > 0 {
+		raw := headerValue(headers, header)
+		delay := ParseRateLimitReset(raw, now)
+		if provider == "launchdarkly" && header == "x-ratelimit-reset" {
+			continue
+		}
+		if delay > 0 {
 			return delay
 		}
 	}
@@ -966,10 +1097,16 @@ func rateLimitRetryAfter(headers http.Header, retryAfter time.Duration, now time
 
 func ParseRetryAfter(raw string, now time.Time) time.Duration {
 	if seconds, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil {
-		if seconds < 0 {
+		if seconds < 0 || math.IsNaN(seconds) {
 			return 0
 		}
-		return time.Duration(seconds * float64(time.Second))
+		// A float past the int64 range converts to an implementation-defined value (arm64 saturates, amd64 gives the
+		// most negative one), so the range is checked first and every caller caps the saturated delay itself.
+		nanoseconds := seconds * float64(time.Second)
+		if nanoseconds >= 9223372036854775808.0 {
+			return time.Duration(math.MaxInt64)
+		}
+		return time.Duration(nanoseconds)
 	}
 	if date, err := http.ParseTime(raw); err == nil && date.After(now) {
 		return date.Sub(now)
@@ -1002,6 +1139,24 @@ func CollectPages[T any](ctx context.Context, maxPages int, fetch PageFunc[T]) (
 		cursor = next
 	}
 	return nil, errors.New("provider pagination budget exhausted")
+}
+
+type byteRangeKey struct{}
+
+// WithByteRange makes the requests sent with ctx carry the Range header spec,
+// for example "bytes=0-1023" or "bytes=-1024". The caller checks that the
+// answer is a 206 for the asked range: a server may ignore the header.
+func WithByteRange(ctx context.Context, spec string) context.Context {
+	return context.WithValue(ctx, byteRangeKey{}, spec)
+}
+
+func setByteRange(ctx context.Context, request *http.Request) {
+	if ctx == nil {
+		return
+	}
+	if spec, _ := ctx.Value(byteRangeKey{}).(string); spec != "" {
+		request.Header.Set("Range", spec)
+	}
 }
 
 type budgetDimensionKey struct{}

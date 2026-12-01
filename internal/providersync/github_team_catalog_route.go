@@ -155,7 +155,7 @@ func (collector GitHubTeamCatalogRouteHandler) Collect(
 	resolver := identityalias.LoadDefault()
 
 	teamPages, err := providerfoundation.CollectGitHubLinkPages(ctx, collector.Client, providerfoundation.GitHubPageOptions{
-		Path: "/orgs/" + url.PathEscape(org) + "/teams", Route: "/orgs/{org}/teams", Query: perPageQuery(perPage),
+		Path: "/orgs/" + url.PathEscape(org) + "/teams", Route: githubOrgTeamsRoute, Query: perPageQuery(perPage),
 		MaxPages: maxPages,
 	})
 	evidence.Pages += teamPages.Pages
@@ -175,9 +175,9 @@ func (collector GitHubTeamCatalogRouteHandler) Collect(
 	emailCache := make(map[string]*string)
 
 	for _, raw := range teamPages.Items {
-		var payload githubTeamPayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return githubTeamCatalogRows{}, evidence, providerfoundation.ErrNormalizationInvalid
+		payload, err := decodeGitHubTeam(raw)
+		if err != nil {
+			return githubTeamCatalogRows{}, evidence, providerfoundation.RouteFailure(githubOrgTeamsRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		slug := strings.TrimSpace(payload.Slug)
 		if slug == "" {
@@ -191,7 +191,7 @@ func (collector GitHubTeamCatalogRouteHandler) Collect(
 		var repoPatterns []string
 		if wantTeams {
 			repoPages, err := providerfoundation.CollectGitHubLinkPages(ctx, collector.Client, providerfoundation.GitHubPageOptions{
-				Path: "/orgs/" + url.PathEscape(org) + "/teams/" + url.PathEscape(slug) + "/repos", Route: "/orgs/{org}/teams/{slug}/repos",
+				Path: "/orgs/" + url.PathEscape(org) + "/teams/" + url.PathEscape(slug) + "/repos", Route: githubOrgTeamReposRoute,
 				Query: perPageQuery(perPage), MaxPages: maxPages,
 			})
 			evidence.Pages += repoPages.Pages
@@ -203,9 +203,9 @@ func (collector GitHubTeamCatalogRouteHandler) Collect(
 			}
 			repoPatterns = make([]string, 0, len(repoPages.Items))
 			for _, repoRaw := range repoPages.Items {
-				var repoPayload githubTeamRepoPayload
-				if err := json.Unmarshal(repoRaw, &repoPayload); err != nil {
-					return githubTeamCatalogRows{}, evidence, providerfoundation.ErrNormalizationInvalid
+				repoPayload, err := decodeGitHubTeamRepo(repoRaw)
+				if err != nil {
+					return githubTeamCatalogRows{}, evidence, providerfoundation.RouteFailure(githubOrgTeamReposRoute, providerfoundation.ReasonBodyDecode, err)
 				}
 				name := strings.TrimSpace(repoPayload.Name)
 				if name == "" {
@@ -264,6 +264,10 @@ func (collector GitHubTeamCatalogRouteHandler) Collect(
 				}
 			} else if collector.Strict {
 				return githubTeamCatalogRows{}, evidence, memberErr
+			} else if isClassifiedRateLimit(memberErr) {
+				// A rate limit says nothing about this team's roster: end the run before any catalog write so the
+				// caller can snooze and read the catalog again (CHAOS-14602). Every other class keeps the skip.
+				return githubTeamCatalogRows{}, evidence, memberErr
 			} else {
 				evidence.SkippedTeamMemberships++
 				// A skipped roster is visible at Info level only through the
@@ -289,8 +293,13 @@ func (collector GitHubTeamCatalogRouteHandler) Collect(
 		}
 	}
 	if wantMembers {
+		// A strict run keeps every lookup: only the non-strict run stops on a rate limit, so only it records one.
+		var limit *membershipRateLimit
+		if !collector.Strict {
+			limit = &membershipRateLimit{}
+		}
 		rows.MembershipAbsence = &MembershipLookupBudget{
-			Inner: githubMembershipAbsence{client: collector.Client, org: org}, Left: membershipLookupBudget,
+			Inner: githubMembershipAbsence{client: collector.Client, org: org, limit: limit}, Left: membershipLookupBudget, Limit: limit,
 		}
 	}
 	evidence.Complete = true
@@ -310,7 +319,7 @@ func (collector GitHubTeamCatalogRouteHandler) collectTeamMemberships(
 	emailCache map[string]*string,
 ) ([]githubMembershipRow, bool, bool, error) {
 	pages, err := providerfoundation.CollectGitHubLinkPages(ctx, collector.Client, providerfoundation.GitHubPageOptions{
-		Path: "/orgs/" + url.PathEscape(org) + "/teams/" + url.PathEscape(slug) + "/members", Route: "/orgs/{org}/teams/{slug}/members",
+		Path: "/orgs/" + url.PathEscape(org) + "/teams/" + url.PathEscape(slug) + "/members", Route: githubOrgTeamMembersRoute,
 		Query: perPageQuery(perPage), MaxPages: maxPages,
 	})
 	if err != nil {
@@ -322,9 +331,9 @@ func (collector GitHubTeamCatalogRouteHandler) collectTeamMemberships(
 	memberships := make([]githubMembershipRow, 0, len(pages.Items))
 	unusable := 0
 	for _, memberRaw := range pages.Items {
-		var memberPayload githubTeamMemberPayload
-		if err := json.Unmarshal(memberRaw, &memberPayload); err != nil {
-			return nil, false, false, providerfoundation.ErrNormalizationInvalid
+		memberPayload, err := decodeGitHubTeamMember(memberRaw)
+		if err != nil {
+			return nil, false, false, providerfoundation.RouteFailure(githubOrgTeamMembersRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		login := strings.TrimSpace(memberPayload.Login)
 		if login == "" {
@@ -402,6 +411,12 @@ func perPageQuery(perPage int) url.Values {
 	return values
 }
 
+// isClassifiedRateLimit reports a provider answer the shared client classified as rate_limited.
+func isClassifiedRateLimit(err error) bool {
+	var providerErr *providerfoundation.ProviderError
+	return errors.As(err, &providerErr) && providerErr.Class == providerfoundation.ErrorRateLimited
+}
+
 // memberReadFailureCause is the fixed word for why a team's member read failed:
 // no error text, which may carry a login, an address or a URL.
 func memberReadFailureCause(err error) string {
@@ -413,4 +428,28 @@ func memberReadFailureCause(err error) string {
 	default:
 		return "read_failed"
 	}
+}
+
+func decodeGitHubTeam(raw json.RawMessage) (githubTeamPayload, error) {
+	var payload githubTeamPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+func decodeGitHubTeamRepo(raw json.RawMessage) (githubTeamRepoPayload, error) {
+	var payload githubTeamRepoPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
+}
+
+func decodeGitHubTeamMember(raw json.RawMessage) (githubTeamMemberPayload, error) {
+	var payload githubTeamMemberPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return payload, providerfoundation.ErrNormalizationInvalid
+	}
+	return payload, nil
 }

@@ -29,18 +29,8 @@
 # immutable sha tag and can never clobber `latest` with older content.
 name: Build arc-runner image
 
+# Manual only (pm, D6994): the ARC pool this image served is retired; the workflow stays for a deliberate rebuild.
 on:
-  push:
-    branches: [main]
-    paths:
-      - docker/arc-runner/Dockerfile
-      - .github/workflows/arc-runner-image.yml
-      - go.mod
-  pull_request:
-    paths:
-      - docker/arc-runner/Dockerfile
-      - .github/workflows/arc-runner-image.yml
-      - go.mod
   workflow_dispatch:
     inputs:
       push_image:
@@ -73,7 +63,7 @@ jobs:
     # registered to cross-build on an x64 host -- added below, since this
     # job previously only ever ran natively on (would-be) arm64 hardware and
     # never needed it.
-    runs-on: ${{ (vars.SELF_HOSTED_RUNNERS == 'enabled' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","oci-arc-runners"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     outputs:
       sha: ${{ github.sha }}
     steps:
@@ -88,12 +78,14 @@ jobs:
         # on the native-arm64 self-hosted leg.
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
+          cache-image: false
           # CHAOS-9064: the mirrored binfmt image (ci/builder_images.tsv)
           image: ghcr.io/full-chaos/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
         with:
+          cache-binary: false
           # CHAOS-9064: the mirrored builder image, not Docker Hub's anonymous pull
           # (ci/builder_images.tsv; held by internal/cigates/workflows/workflows_builder_images_test.go)
           driver-opts: image=ghcr.io/full-chaos/moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
@@ -173,7 +165,8 @@ jobs:
           push: ${{ steps.publish.outputs.should_publish == 'true' }}
           load: true
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # A pull request only reads the gha cache (workflows/pr_cache_writes_test.go).
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
 
       # In-image CGO check (team-lead, after CF's second pickup failed with
       # `-race requires cgo; CGO_ENABLED=1`). Go itself is not part of this
@@ -257,8 +250,7 @@ jobs:
           docker run --rm --platform linux/arm64 \
             ghcr.io/full-chaos/arc-runner:check \
             sh -c 'command -v gcc'
-          # CHAOS-5166: on the x64+QEMU fallback leg (SELF_HOSTED_RUNNERS
-          # disabled, or a fork PR), this job's own setup-go step installs
+          # CHAOS-5166: on the hosted x64+QEMU runner, this job's own setup-go step installs
           # the HOST's (amd64) Go toolchain -- the mounted GOROOT above is
           # that amd64 binary, not an arm64 one. Since the container's
           # rootfs is arm64 but the mounted `go` binary is a native amd64

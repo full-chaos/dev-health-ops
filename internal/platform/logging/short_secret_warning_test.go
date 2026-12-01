@@ -142,3 +142,28 @@ func TestTwoDistinctUndeclaredFieldsWarnSeparately(t *testing.T) {
 		t.Errorf("want 2 warnings for two undeclared names, got %d: %s", got, out.String())
 	}
 }
+
+func TestKnownNonSecretCredentialFieldLogsNothingAndRegistersNothing(t *testing.T) {
+	secrets.ResetRegistered()
+	t.Cleanup(secrets.ResetRegistered)
+	var out bytes.Buffer
+	restore := InstallDefault(NewJSON(&out, slog.LevelDebug))
+	t.Cleanup(restore)
+	secrets.RegisterCredentialJSON([]byte(`{"project_key":"abc"}`))
+	if out.Len() != 0 {
+		t.Errorf("want no log line, got: %s", out.String())
+	}
+	if got := secrets.RedactRegistered("seen abc password=abc"); got != "seen abc password=abc" {
+		t.Errorf("the project_key value was registered: %q", got)
+	}
+}
+
+func TestLookAlikeOfAKnownNonSecretFieldStillWarnsByLengthOnly(t *testing.T) {
+	record, line := shortFieldRecord(t, "my_project_key")
+	if record["field"] != "undeclared_name" || record["field_length"] != float64(len("my_project_key")) {
+		t.Errorf("not reported as undeclared with its length: %s", line)
+	}
+	if strings.Contains(line, "project") {
+		t.Errorf("a name fragment reached the log: %s", line)
+	}
+}

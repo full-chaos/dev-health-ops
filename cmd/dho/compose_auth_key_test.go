@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ type composeKeyService struct {
 
 type composeKeyFile struct {
 	Services map[string]composeKeyService `yaml:"services"`
+	Volumes  map[string]yaml.Node         `yaml:"volumes"`
 }
 
 // keyVolume returns the named volume of the most specific mount over the
@@ -61,9 +63,26 @@ func keyVolume(service composeKeyService, env string) (string, error) {
 	return bestSource, nil
 }
 
-// authKeyVolumeFindings: auth-service's signing key comes from a named volume
-// of its own, never the volume go-api's envelope key comes from (the access
-// issuer has its own key and kid in every stack).
+// volumeSource is the named source of a volume entry, "" for a bind or tmpfs.
+func volumeSource(node yaml.Node) (string, error) {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return strings.Split(node.Value, ":")[0], nil
+	case yaml.MappingNode:
+		var mount struct {
+			Source string `yaml:"source"`
+		}
+		if err := node.Decode(&mount); err != nil {
+			return "", err
+		}
+		return mount.Source, nil
+	}
+	return "", fmt.Errorf("volume entry of kind %d", node.Kind)
+}
+
+// authKeyVolumeFindings: auth-service's signing key comes from a named volume,
+// and the stack has no envelope key: no envelope_keys volume and no
+// GO_API_ENVELOPE_* env on any service (the envelope class is retired).
 func authKeyVolumeFindings(text []byte) ([]string, error) {
 	var file composeKeyFile
 	if err := yaml.Unmarshal(text, &file); err != nil {
@@ -81,21 +100,31 @@ func authKeyVolumeFindings(text []byte) ([]string, error) {
 	if authVolume == "" {
 		findings = append(findings, "auth-service: AUTH_SIGNING_KEY_FILE is not on a named volume")
 	}
+	if _, ok := file.Volumes["envelope_keys"]; ok {
+		findings = append(findings, "compose declares the envelope_keys volume")
+	}
 	for name, service := range file.Services {
-		envelope, err := keyVolume(service, "GO_API_ENVELOPE_PRIVATE_KEY_FILE")
-		if err != nil {
-			return nil, err
+		for env := range service.Environment {
+			if strings.HasPrefix(env, "GO_API_ENVELOPE_") {
+				findings = append(findings, fmt.Sprintf("%s sets %s", name, env))
+			}
 		}
-		if envelope != "" && envelope == authVolume {
-			findings = append(findings, fmt.Sprintf("auth-service signs from volume %s, which holds %s's envelope key", authVolume, name))
+		for _, node := range service.Volumes {
+			source, err := volumeSource(node)
+			if err != nil {
+				return nil, err
+			}
+			if source == "envelope_keys" {
+				findings = append(findings, fmt.Sprintf("%s mounts the envelope_keys volume", name))
+			}
 		}
 	}
+	sort.Strings(findings)
 	return findings, nil
 }
 
-func TestAuthServiceSigningKeyIsNotTheEnvelopeKey(t *testing.T) {
-	text := readCompose(t, "compose.yml")
-	findings, err := authKeyVolumeFindings(text)
+func TestComposeHasNoEnvelopeKeyAndAuthServiceSignsFromANamedVolume(t *testing.T) {
+	findings, err := authKeyVolumeFindings(readCompose(t, "compose.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,18 +132,18 @@ func TestAuthServiceSigningKeyIsNotTheEnvelopeKey(t *testing.T) {
 		t.Error(finding)
 	}
 	var file composeKeyFile
-	if err := yaml.Unmarshal(text, &file); err != nil {
+	if err := yaml.Unmarshal(readCompose(t, "compose.yml"), &file); err != nil {
 		t.Fatal(err)
 	}
-	authVolume, _ := keyVolume(file.Services["auth-service"], "AUTH_SIGNING_KEY_FILE")
-	envelopeVolume, _ := keyVolume(file.Services["go-api"], "GO_API_ENVELOPE_PRIVATE_KEY_FILE")
-	if authVolume == "" || envelopeVolume == "" {
-		t.Fatalf("the guard resolved auth %q and envelope %q: it compared nothing", authVolume, envelopeVolume)
+	if authVolume, _ := keyVolume(file.Services["auth-service"], "AUTH_SIGNING_KEY_FILE"); authVolume == "" {
+		t.Fatal("the guard resolved no auth-service signing volume: it compared nothing")
 	}
 }
 
-func TestTheSigningKeyGuardRefusesAPlantedEnvelopeMount(t *testing.T) {
+func TestTheEnvelopeGuardRefusesAPlantedEnvelopeVolumeAndEnv(t *testing.T) {
 	planted := []byte(`
+volumes:
+  envelope_keys: {}
 services:
   go-api:
     environment:
@@ -127,25 +156,25 @@ services:
     environment:
       AUTH_SIGNING_KEY_FILE: /run/auth/signing/envelope-private-key.pem
     volumes:
-      - envelope_keys:/run/auth/signing:ro
+      - auth_signing_keys:/run/auth/signing:ro
 `)
 	findings, err := authKeyVolumeFindings(planted)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) != 1 || !strings.Contains(findings[0], "envelope_keys") {
-		t.Fatalf("findings %v, want one naming envelope_keys", findings)
+	want := []string{
+		"compose declares the envelope_keys volume",
+		"go-api mounts the envelope_keys volume",
+		"go-api sets GO_API_ENVELOPE_PRIVATE_KEY_FILE",
+	}
+	if strings.Join(findings, "|") != strings.Join(want, "|") {
+		t.Fatalf("findings %v, want %v", findings, want)
 	}
 }
 
-func TestTheSigningKeyGuardSeesANestedEnvelopeMount(t *testing.T) {
+func TestTheEnvelopeGuardSeesAShortFormEnvelopeMount(t *testing.T) {
 	planted := []byte(`
 services:
-  go-api:
-    environment:
-      GO_API_ENVELOPE_PRIVATE_KEY_FILE: /run/envelope/private/envelope-private-key.pem
-    volumes:
-      - envelope_keys:/run/envelope/private:ro
   auth-service:
     environment:
       AUTH_SIGNING_KEY_FILE: /run/auth/signing/keys/envelope-private-key.pem
@@ -158,6 +187,6 @@ services:
 		t.Fatal(err)
 	}
 	if len(findings) != 1 || !strings.Contains(findings[0], "envelope_keys") {
-		t.Fatalf("findings %v, want one naming the nested envelope_keys mount", findings)
+		t.Fatalf("findings %v, want one naming the envelope_keys mount", findings)
 	}
 }

@@ -87,6 +87,12 @@ type githubWorkItemTransitionRow struct {
 	OrgID         string    `json:"org_id"`
 	// LastSynced: see githubWorkItemRow.LastSynced.
 	LastSynced time.Time `json:"last_synced"`
+	// BoardSlot is set on a Projects v2 board Status event only: its board's tie_ordinal slot (boardTieSlot of the
+	// board's projectScopeID, in [2^31, 2^32)). A provider timeline event leaves it 0 and is ranked by content. It
+	// rides in the effect row (a prepared-route sink-read key), so a replay writes the board event into its own slot.
+	BoardSlot int `json:"board_slot,omitempty"`
+	// storedTieOrdinals are the tie_ordinals of a row read back from work_item_transitions; never written.
+	storedTieOrdinals []uint32
 }
 
 type githubWorkItemDependencyRow struct {
@@ -200,18 +206,22 @@ type githubWorkItemLabelPayload struct {
 }
 
 type githubIssueWorkItemPayload struct {
-	Number    int                          `json:"number"`
-	Title     string                       `json:"title"`
-	Body      *string                      `json:"body"`
-	State     *string                      `json:"state"`
-	CreatedAt *string                      `json:"created_at"`
-	UpdatedAt *string                      `json:"updated_at"`
-	ClosedAt  *string                      `json:"closed_at"`
-	Labels    []githubWorkItemLabelPayload `json:"labels"`
-	Assignees []githubWorkItemUserPayload  `json:"assignees"`
-	User      *githubWorkItemUserPayload   `json:"user"`
-	HTMLURL   *string                      `json:"html_url"`
-	URL       *string                      `json:"url"`
+	Number int     `json:"number"`
+	Title  string  `json:"title"`
+	Body   *string `json:"body"`
+	// BodyStated marks a payload that carries the body key, null or not.
+	BodyStated bool                         `json:"-"`
+	State      *string                      `json:"state"`
+	CreatedAt  *string                      `json:"created_at"`
+	UpdatedAt  *string                      `json:"updated_at"`
+	ClosedAt   *string                      `json:"closed_at"`
+	Labels     []githubWorkItemLabelPayload `json:"labels"`
+	Assignees  []githubWorkItemUserPayload  `json:"assignees"`
+	User       *githubWorkItemUserPayload   `json:"user"`
+	HTMLURL    *string                      `json:"html_url"`
+	URL        *string                      `json:"url"`
+	// ParentIssueURL is the REST API URL of the sub-issue's parent issue.
+	ParentIssueURL *string `json:"parent_issue_url"`
 }
 
 type githubPullRequestWorkItemPayload struct {
@@ -222,6 +232,34 @@ type githubPullRequestWorkItemPayload struct {
 	Head     struct {
 		Ref string `json:"ref"`
 	} `json:"head"`
+}
+
+func (payload *githubIssueWorkItemPayload) UnmarshalJSON(raw []byte) error {
+	type plain githubIssueWorkItemPayload
+	if err := json.Unmarshal(raw, (*plain)(payload)); err != nil {
+		return err
+	}
+	payload.BodyStated = jsonKeyPresent(raw, "body")
+	return nil
+}
+
+func (payload *githubPullRequestWorkItemPayload) UnmarshalJSON(raw []byte) error {
+	if err := payload.githubIssueWorkItemPayload.UnmarshalJSON(raw); err != nil {
+		return err
+	}
+	var rest struct {
+		Merged   bool    `json:"merged"`
+		Draft    bool    `json:"draft"`
+		MergedAt *string `json:"merged_at"`
+		Head     struct {
+			Ref string `json:"ref"`
+		} `json:"head"`
+	}
+	if err := json.Unmarshal(raw, &rest); err != nil {
+		return err
+	}
+	payload.Merged, payload.Draft, payload.MergedAt, payload.Head = rest.Merged, rest.Draft, rest.MergedAt, rest.Head
+	return nil
 }
 
 type githubWorkItemEventPayload struct {
@@ -245,6 +283,59 @@ type githubMilestonePayload struct {
 	State     *string `json:"state"`
 	CreatedAt *string `json:"created_at"`
 	DueOn     *string `json:"due_on"`
+}
+
+func decodeGitHubIssueWorkItem(raw json.RawMessage) (githubIssueWorkItemPayload, error) {
+	var issue githubIssueWorkItemPayload
+	if json.Unmarshal(raw, &issue) != nil {
+		return issue, providerfoundation.ErrNormalizationInvalid
+	}
+	return issue, nil
+}
+
+func decodeGitHubPullRequestWorkItem(raw json.RawMessage) (githubPullRequestWorkItemPayload, error) {
+	var pull githubPullRequestWorkItemPayload
+	if json.Unmarshal(raw, &pull) != nil {
+		return pull, providerfoundation.ErrNormalizationInvalid
+	}
+	return pull, nil
+}
+
+func decodeGitHubMilestone(raw json.RawMessage) (githubMilestonePayload, error) {
+	var milestone githubMilestonePayload
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&milestone) != nil {
+		return milestone, providerfoundation.ErrNormalizationInvalid
+	}
+	return milestone, nil
+}
+
+func decodeGitHubWorkItemEvent(raw json.RawMessage) (githubWorkItemEventPayload, error) {
+	var event githubWorkItemEventPayload
+	if json.Unmarshal(raw, &event) != nil {
+		return event, providerfoundation.ErrNormalizationInvalid
+	}
+	return event, nil
+}
+
+func decodeGitHubWorkItemComment(raw json.RawMessage) (githubWorkItemCommentPayload, error) {
+	var comment githubWorkItemCommentPayload
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&comment) != nil {
+		return comment, providerfoundation.ErrNormalizationInvalid
+	}
+	return comment, nil
+}
+
+// decodeGitHubWorkItemLinkbackComment keeps json.Unmarshal (no UseNumber, trailing data refused) for the linkback scan.
+func decodeGitHubWorkItemLinkbackComment(raw json.RawMessage) (githubWorkItemCommentPayload, error) {
+	var comment githubWorkItemCommentPayload
+	if json.Unmarshal(raw, &comment) != nil {
+		return comment, providerfoundation.ErrNormalizationInvalid
+	}
+	return comment, nil
 }
 
 type githubIdentityResolver func(githubWorkItemUserPayload) string
@@ -296,8 +387,11 @@ func githubIssueWorkItemSource(
 		repoID == uuid.Nil || normalizedAt.IsZero() {
 		return githubWorkItemSource{}, ErrInvalidConfiguration
 	}
-	var issue githubIssueWorkItemPayload
-	if json.Unmarshal(raw, &issue) != nil || issue.Number < 1 || strings.TrimSpace(issue.Title) == "" {
+	issue, err := decodeGitHubIssueWorkItem(raw)
+	if err != nil {
+		return githubWorkItemSource{}, providerfoundation.RouteFailure(githubIssuesRoute, providerfoundation.ReasonBodyDecode, err)
+	}
+	if issue.Number < 1 || strings.TrimSpace(issue.Title) == "" {
 		return githubWorkItemSource{}, providerfoundation.ErrNormalizationInvalid
 	}
 	createdAt := parseGitHubWorkItemTime(issue.CreatedAt)
@@ -341,10 +435,7 @@ func githubIssueWorkItemSource(
 	if url == nil || *url == "" {
 		url = issue.URL
 	}
-	description := issue.Body
-	if description != nil && *description == "" {
-		description = nil
-	}
+	description := statedWorkItemDescription(issue.Body, issue.BodyStated)
 	projectID := names.Current
 	priority, serviceClass := githubPriorityFromLabels(labels)
 	var completedAt *time.Time
@@ -354,6 +445,7 @@ func githubIssueWorkItemSource(
 	}
 	return githubWorkItemSource{
 		kind: githubIssueSourceKind, validate: githubWorkItemRow.validate,
+		parent:     githubParentIssueURLRef(issue.ParentIssueURL, names),
 		workItemID: "gh:" + names.Identity + "#" + strconv.Itoa(issue.Number),
 		title:      issue.Title, typeName: itemType, status: status,
 		statusRaw: nullableString(state), description: description, repoID: &repoID,
@@ -374,11 +466,9 @@ func normalizeGitHubSprint(
 		normalizedAt.IsZero() {
 		return githubSprintRow{}, ErrInvalidConfiguration
 	}
-	var milestone githubMilestonePayload
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if decoder.Decode(&milestone) != nil {
-		return githubSprintRow{}, providerfoundation.ErrNormalizationInvalid
+	milestone, err := decodeGitHubMilestone(raw)
+	if err != nil {
+		return githubSprintRow{}, providerfoundation.RouteFailure(githubMilestonesRoute, providerfoundation.ReasonBodyDecode, err)
 	}
 	id := stringValue(milestone.ID)
 	if id == "" || id == "0" {
@@ -450,21 +540,21 @@ func normalizeGitHubIssueBundle(
 		return githubWorkItemRows{}, err
 	}
 	interactions, err := normalizeGitHubWorkItemComments(
-		claim, item.WorkItemID, comments, resolveIdentity, normalizedAt,
+		claim, item.WorkItemID, comments, githubIssueCommentRoute, resolveIdentity, normalizedAt,
 	)
 	if err != nil {
 		return githubWorkItemRows{}, err
 	}
-	var issue githubIssueWorkItemPayload
-	if json.Unmarshal(raw, &issue) != nil {
-		return githubWorkItemRows{}, providerfoundation.ErrNormalizationInvalid
+	issue, err := decodeGitHubIssueWorkItem(raw)
+	if err != nil {
+		return githubWorkItemRows{}, providerfoundation.RouteFailure(githubIssuesRoute, providerfoundation.ReasonBodyDecode, err)
 	}
 	body := ""
 	if issue.Body != nil {
 		body = *issue.Body
 	}
 	dependencies, err := extractGitHubWorkItemDependencies(
-		claim, item.WorkItemID, names.Identity, body, "", comments, normalizedAt,
+		claim, item.WorkItemID, names.Identity, body, "", comments, githubIssueCommentRoute, normalizedAt,
 	)
 	if err != nil {
 		return githubWorkItemRows{}, err
@@ -492,8 +582,11 @@ func normalizeGitHubPullRequestBundle(
 		repoID == uuid.Nil || normalizedAt.IsZero() {
 		return githubWorkItemRows{}, ErrInvalidConfiguration
 	}
-	var pull githubPullRequestWorkItemPayload
-	if json.Unmarshal(raw, &pull) != nil || pull.Number < 1 || strings.TrimSpace(pull.Title) == "" {
+	pull, err := decodeGitHubPullRequestWorkItem(raw)
+	if err != nil {
+		return githubWorkItemRows{}, providerfoundation.RouteFailure(githubPullRoute, providerfoundation.ReasonBodyDecode, err)
+	}
+	if pull.Number < 1 || strings.TrimSpace(pull.Title) == "" {
 		return githubWorkItemRows{}, providerfoundation.ErrNormalizationInvalid
 	}
 	createdAt := parseGitHubWorkItemTime(pull.CreatedAt)
@@ -544,10 +637,7 @@ func normalizeGitHubPullRequestBundle(
 			reporter = &identity
 		}
 	}
-	description := pull.Body
-	if description != nil && *description == "" {
-		description = nil
-	}
+	description := statedWorkItemDescription(pull.Body, pull.BodyStated)
 	urlValue := pull.HTMLURL
 	if urlValue == nil || *urlValue == "" {
 		urlValue = pull.URL
@@ -584,7 +674,7 @@ func normalizeGitHubPullRequestBundle(
 		return githubWorkItemRows{}, err
 	}
 	interactions, err := normalizeGitHubWorkItemComments(
-		claim, item.WorkItemID, comments, resolveIdentity, normalizedAt,
+		claim, item.WorkItemID, comments, graphQLRoute, resolveIdentity, normalizedAt,
 	)
 	if err != nil {
 		return githubWorkItemRows{}, err
@@ -594,7 +684,7 @@ func normalizeGitHubPullRequestBundle(
 		body = *pull.Body
 	}
 	dependencies, err := extractGitHubWorkItemDependencies(
-		claim, item.WorkItemID, names.Identity, body, pull.Head.Ref, comments, normalizedAt,
+		claim, item.WorkItemID, names.Identity, body, pull.Head.Ref, comments, graphQLRoute, normalizedAt,
 	)
 	if err != nil {
 		return githubWorkItemRows{}, err
@@ -632,11 +722,16 @@ func normalizeGitHubWorkItemEvents(
 		payload githubWorkItemEventPayload
 		index   int
 	}
+	// An issue's events come from the REST events list, a pull request's from its GraphQL timeline.
+	eventsRoute := githubIssueEventsRoute
+	if pullRequest {
+		eventsRoute = graphQLRoute
+	}
 	events := make([]eventWithIndex, 0, len(rawEvents))
 	for index, raw := range rawEvents {
-		var event githubWorkItemEventPayload
-		if json.Unmarshal(raw, &event) != nil {
-			return nil, nil, providerfoundation.ErrNormalizationInvalid
+		event, err := decodeGitHubWorkItemEvent(raw)
+		if err != nil {
+			return nil, nil, providerfoundation.RouteFailure(eventsRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		events = append(events, eventWithIndex{payload: event, index: index})
 	}
@@ -659,6 +754,8 @@ func normalizeGitHubWorkItemEvents(
 		previous = "in_progress"
 	}
 	mergedInHistory := false
+	issueState := "open"
+	statusLabels := []string{}
 	transitions := make([]githubWorkItemTransitionRow, 0, len(events))
 	reopens := make([]githubWorkItemReopenRow, 0)
 	for _, wrapped := range events {
@@ -686,13 +783,28 @@ func normalizeGitHubWorkItemEvents(
 			switch eventType {
 			case "closed":
 				toStatus, toRaw = "done", "closed"
+				issueState = "closed"
 			case "reopened":
 				toStatus, toRaw = "todo", "reopened"
+				issueState = "open"
 			case "labeled":
 				if event.Label != nil {
 					mapped := githubIssueStatus("", []string{event.Label.Name})
 					if mapped != "unknown" {
 						toStatus, toRaw = mapped, event.Label.Name
+						statusLabels = append(statusLabels, event.Label.Name)
+					}
+				}
+			case "unlabeled":
+				// The item status reads labels before state, so removing a status
+				// label can reopen the item without a closed/reopened event. The
+				// row is stored when that folded status changes, whatever the last
+				// stored row says.
+				if event.Label != nil && githubIssueStatus("", []string{event.Label.Name}) != "unknown" {
+					before := githubIssueStatus(issueState, statusLabels)
+					statusLabels = removeWorkItemLabel(statusLabels, event.Label.Name, normalizeWorkItemLabel)
+					if after := githubIssueStatus(issueState, statusLabels); after != before {
+						toStatus, toRaw = after, "unlabeled:"+event.Label.Name
 					}
 				}
 			}
@@ -738,16 +850,15 @@ func normalizeGitHubWorkItemComments(
 	claim Claim,
 	workItemID string,
 	rawComments []json.RawMessage,
+	commentsRoute string,
 	resolveIdentity githubIdentityResolver,
 	normalizedAt time.Time,
 ) ([]githubWorkItemInteractionRow, error) {
 	rows := make([]githubWorkItemInteractionRow, 0, len(rawComments))
 	for _, raw := range rawComments {
-		var comment githubWorkItemCommentPayload
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		if decoder.Decode(&comment) != nil {
-			return nil, providerfoundation.ErrNormalizationInvalid
+		comment, err := decodeGitHubWorkItemComment(raw)
+		if err != nil {
+			return nil, providerfoundation.RouteFailure(commentsRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		id := interactionIDFrom(comment.ID)
 		if id == "" {
@@ -801,6 +912,14 @@ type githubClosingIssueReferenceNode struct {
 	} `json:"repository"`
 }
 
+func decodeGitHubClosingIssueReference(raw json.RawMessage) (githubClosingIssueReferenceNode, error) {
+	var node githubClosingIssueReferenceNode
+	if json.Unmarshal(raw, &node) != nil {
+		return node, providerfoundation.ErrNormalizationInvalid
+	}
+	return node, nil
+}
+
 // extractGitHubClosingIssueReferences emits the PRIMARY provider-attached
 // PR-issue link mechanism for GitHub (CHAOS-4757): GitHub's own
 // closingIssuesReferences on the PR node (populated by closing keywords in
@@ -820,9 +939,9 @@ func extractGitHubClosingIssueReferences(
 	rows := make([]githubWorkItemDependencyRow, 0, len(rawRefs))
 	seen := make(map[string]struct{}, len(rawRefs))
 	for _, raw := range rawRefs {
-		var node githubClosingIssueReferenceNode
-		if json.Unmarshal(raw, &node) != nil {
-			return nil, providerfoundation.ErrNormalizationInvalid
+		node, err := decodeGitHubClosingIssueReference(raw)
+		if err != nil {
+			return nil, providerfoundation.RouteFailure(graphQLRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		repoFullName := strings.TrimSpace(node.Repository.NameWithOwner)
 		if node.Number < 1 || repoFullName == "" {
@@ -864,6 +983,7 @@ func extractGitHubWorkItemDependencies(
 	body string,
 	branch string,
 	rawComments []json.RawMessage,
+	commentsRoute string,
 	normalizedAt time.Time,
 ) ([]githubWorkItemDependencyRow, error) {
 	rows := make([]githubWorkItemDependencyRow, 0)
@@ -936,9 +1056,9 @@ func extractGitHubWorkItemDependencies(
 	best := map[string]commentRelationship{}
 	rank := map[string]int{"blocked_by": 3, "blocks": 2, "relates_to": 1}
 	for _, raw := range rawComments {
-		var comment githubWorkItemCommentPayload
-		if json.Unmarshal(raw, &comment) != nil {
-			return nil, providerfoundation.ErrNormalizationInvalid
+		comment, err := decodeGitHubWorkItemLinkbackComment(raw)
+		if err != nil {
+			return nil, providerfoundation.RouteFailure(commentsRoute, providerfoundation.ReasonBodyDecode, err)
 		}
 		login := ""
 		if comment.User != nil && comment.User.Login != nil {
@@ -1295,7 +1415,7 @@ func githubIssueType(labels []string) string {
 	for _, wanted := range []string{"incident", "bug", "chore"} {
 		for _, label := range labels {
 			normalized := normalizeWorkItemLabel(label)
-			if (wanted == "bug" && (normalized == "bug" || normalized == "type: bug")) ||
+			if (wanted == "bug" && (normalized == "bug" || normalized == "type: bug" || normalized == "type:bug")) ||
 				(wanted == "incident" && normalized == "incident") ||
 				(wanted == "chore" && (normalized == "chore" || normalized == "maintenance")) {
 				return wanted
@@ -1323,6 +1443,16 @@ func githubPriorityFromLabels(labels []string) (*string, *string) {
 
 func normalizeWorkItemLabel(value string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(value))), " ")
+}
+
+func removeWorkItemLabel(labels []string, name string, key func(string) string) []string {
+	kept := labels[:0]
+	for _, label := range labels {
+		if key(label) != key(name) {
+			kept = append(kept, label)
+		}
+	}
+	return kept
 }
 
 // parseGitHubWorkItemTime preserves the provider dataclass's full timestamp
@@ -1426,11 +1556,13 @@ const (
 )
 
 // githubWorkItemSource is how a GitHub issue, pull request or Projects v2 item
-// fills the shared work-item row. GitHub collects no hierarchy yet; the three
-// kinds state their declared exceptions (workItemHierarchyExceptions).
+// fills the shared work-item row. An issue and a board item read the sub-issue
+// parent; a pull request has none and states its declared exception, like the
+// epic of all three kinds (workItemHierarchyExceptions).
 type githubWorkItemSource struct {
 	kind     string
 	validate func(row githubWorkItemRow, claim Claim) error
+	parent   workItemRef
 
 	workItemID, title, typeName, status              string
 	statusRaw, description, projectID, reporter, url *string
@@ -1474,7 +1606,37 @@ func (s githubWorkItemSource) PriorityRaw() *string    { return s.priorityRaw }
 func (s githubWorkItemSource) ServiceClass() *string   { return s.serviceClass }
 func (s githubWorkItemSource) DueAt() *time.Time       { return nil }
 func (s githubWorkItemSource) ParentID() workItemRef {
-	return declaredWorkItemException(s.kind, workItemFieldParentID)
+	if s.kind == githubPullRequestSourceKind {
+		return declaredWorkItemException(s.kind, workItemFieldParentID)
+	}
+	return s.parent
+}
+
+// githubParentIssueURLRef reads the REST parent_issue_url
+// (https://api.github.com/repos/{owner}/{repo}/issues/{n}) into the parent key
+// "{owner}/{repo}#{n}". A parent in the issue's own repository is keyed by the
+// repository's minted identity, as the issue's own id is (CHAOS-9879); a parent
+// in another repository keeps the name GitHub states.
+func githubParentIssueURLRef(raw *string, names githubRepoNames) workItemRef {
+	if raw == nil {
+		return workItemRefAbsent()
+	}
+	parts := strings.Split(strings.Trim(strings.TrimSpace(*raw), "/"), "/")
+	if len(parts) < 5 || parts[len(parts)-2] != "issues" || parts[len(parts)-5] != "repos" {
+		return workItemRefKey("")
+	}
+	return githubParentRef(parts[len(parts)-4]+"/"+parts[len(parts)-3], parts[len(parts)-1], names)
+}
+
+func githubParentRef(repository, number string, names githubRepoNames) workItemRef {
+	parsed, err := strconv.Atoi(number)
+	if err != nil || parsed < 1 || strings.Count(repository, "/") != 1 || strings.HasPrefix(repository, "/") || strings.HasSuffix(repository, "/") {
+		return workItemRefKey("")
+	}
+	if strings.EqualFold(repository, names.Current) {
+		repository = names.Identity
+	}
+	return workItemRefKey(repository + "#" + strconv.Itoa(parsed))
 }
 func (s githubWorkItemSource) EpicID() workItemRef {
 	return declaredWorkItemException(s.kind, workItemFieldEpicID)

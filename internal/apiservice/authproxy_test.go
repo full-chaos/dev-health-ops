@@ -58,6 +58,11 @@ var (
 		"POST /api/v1/auth/saml/{provider_id}/initiate":  AuthSAML,
 		"POST /api/v1/auth/saml/{provider_id}/acs":       AuthSAML,
 	}
+	wantOAuthPairProxyRoutes = map[string]AuthAggregate{
+		"POST /api/v1/auth/oauth/{provider_id}/authorize": AuthOIDC,
+		"GET /api/v1/auth/oauth/{provider_id}/authorize":  AuthOIDC,
+		"POST /api/v1/auth/oauth/{provider_id}/callback":  AuthOIDC,
+	}
 )
 
 func lookupFrom(env map[string]string) func(string) (string, bool) {
@@ -177,6 +182,18 @@ func TestAuthProxyRouteMapIsTheD1Map(t *testing.T) {
 			t.Errorf("route %s -> %q, want %q", key, routeProxyRoutes[key], aggregate)
 		}
 	}
+	if len(oauthPairProxyRoutes) != len(wantOAuthPairProxyRoutes) {
+		t.Fatalf("OAuth pair map size %d, want %d", len(oauthPairProxyRoutes), len(wantOAuthPairProxyRoutes))
+	}
+	for key, aggregate := range wantOAuthPairProxyRoutes {
+		if oauthPairProxyRoutes[key] != aggregate {
+			t.Errorf("OAuth pair route %s -> %q, want %q", key, oauthPairProxyRoutes[key], aggregate)
+		}
+		method, _, _ := strings.Cut(key, " ")
+		if wrapped, ok := oauthPairAggregate(method, oauthPairPattern); !ok || wrapped != aggregate {
+			t.Errorf("%s: the mounted pair %s %s carries no %s wrapper", key, method, oauthPairPattern, aggregate)
+		}
+	}
 	mounted := map[string]bool{}
 	for _, route := range proxyFixtureRoutes(t, AuthProxyConfig{}) {
 		mounted[route.Method+" "+route.Pattern] = true
@@ -184,6 +201,13 @@ func TestAuthProxyRouteMapIsTheD1Map(t *testing.T) {
 	for key := range wantSessionProxyRoutes {
 		if !mounted[key] {
 			t.Errorf("%s is mapped but not mounted", key)
+		}
+	}
+	for key := range wantOAuthPairProxyRoutes {
+		// The OAuth pair mounts one dispatcher pattern for its three routes.
+		method, _, _ := strings.Cut(key, " ")
+		if !mounted[method+" "+oauthPairPattern] {
+			t.Errorf("%s is mapped but the pair %s %s is not mounted", key, method, oauthPairPattern)
 		}
 	}
 	for key := range wantRouteProxyRoutes {
@@ -333,6 +357,9 @@ var proxyCalls = []proxyCall{
 	{http.MethodPost, "/api/v1/auth/social-login", `{"provider": "github", "access_token": "gho_x"}`, false, AuthSocial},
 	{http.MethodPost, "/api/v1/auth/oidc/p-1/authorize", `{}`, false, AuthOIDC},
 	{http.MethodPost, "/api/v1/auth/oidc/p-1/callback", `{"code": "c", "state": "s"}`, false, AuthOIDC},
+	{http.MethodPost, "/api/v1/auth/oauth/p-1/authorize", `{}`, false, AuthOIDC},
+	{http.MethodPost, "/api/v1/auth/oauth/p-1/callback", `{"code": "c", "state": "s"}`, false, AuthOIDC},
+	{http.MethodGet, "/api/v1/auth/oauth/github/authorize?org_id=3a6f0c52-9b0e-4d7a-8f3b-2c1d5e6f7a8b", "", false, AuthOIDC},
 	{http.MethodGet, "/api/v1/auth/saml/p-1/metadata", "", false, AuthSAML},
 	{http.MethodPost, "/api/v1/auth/saml/p-1/initiate", `{"relay_state": "/x"}`, false, AuthSAML},
 	{http.MethodPost, "/api/v1/auth/saml/p-1/acs", `{"SAMLResponse": "PHNhbWw+", "RelayState": "r"}`, false, AuthSAML},
@@ -464,8 +491,8 @@ func TestAuthProxyLeavesUnmappedAuthRoutesInGoAPI(t *testing.T) {
 		{method: http.MethodGet, target: "/api/v1/auth/onboarding/state", bearer: true},
 		{method: http.MethodGet, target: "/api/v1/auth/sso/providers", bearer: true},
 		{method: http.MethodPost, target: "/api/v1/auth/oauth/providers", body: `{}`, bearer: true},
-		{method: http.MethodPost, target: "/api/v1/auth/oauth/p-1/authorize", body: `{}`},
-		{method: http.MethodGet, target: "/api/v1/auth/oauth/github/authorize"},
+		{method: http.MethodPut, target: "/api/v1/auth/oauth/p-1/authorize", body: `{}`},
+		{method: http.MethodPost, target: "/api/v1/auth/oauth/p-1/other", body: `{}`},
 	} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, call.request(t))
@@ -601,6 +628,31 @@ func TestAuthProxyKeepsGoAPIRateLimitsInFront(t *testing.T) {
 				t.Fatalf("upstream saw %d requests, want %d (the limited one stays in go-api)", got, testCase.limit)
 			}
 		})
+	}
+}
+
+// auth-service's refresh refusal reaches the client with its Retry-After, and go-api's own refresh refusal (the
+// per-credential budget in front of the forward) carries one too (CHAOS-8441).
+func TestAuthProxyRefreshRefusalsCarryRetryAfter(t *testing.T) {
+	stub := newStubUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "900")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"detail":{"message":"Rate limit exceeded. Please try again later."}}`)
+	})
+	handler := proxyFixture(t, mustProxyConfig(t, allOn(stub.URL)))
+	for i := 1; i <= 11; i++ {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, proxyCalls[0].request(t))
+		if recorder.Code != http.StatusTooManyRequests || recorder.Header().Get("Retry-After") != "900" {
+			t.Fatalf("refresh %d = %d Retry-After %q, want 429 with 900", i, recorder.Code, recorder.Header().Get("Retry-After"))
+		}
+		if got := recorder.Header().Values("Retry-After"); len(got) != 1 {
+			t.Fatalf("refresh %d carries %d Retry-After values, want 1", i, len(got))
+		}
+	}
+	if got := len(stub.requests()); got != 10 {
+		t.Fatalf("upstream saw %d refreshes, want 10 (the 11th is go-api's own refusal)", got)
 	}
 }
 
@@ -853,12 +905,23 @@ func TestConfigureLogsTheAuthProxyRouting(t *testing.T) {
 			host: "auth-service.internal:8095",
 			on:   map[string]bool{string(AuthSessions): true, string(AuthSAML): true},
 		},
+		"sessions, service account keys explicit false": {
+			env:  map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", AuthProxyFlagEnv(AuthSessions): "true", EnvAuthProxyServiceAccountKeys: "false"},
+			host: "auth-service.internal:8095",
+			on:   map[string]bool{string(AuthSessions): true},
+		},
+		"sessions and service account keys": {
+			env:  map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", AuthProxyFlagEnv(AuthSessions): "true", EnvAuthProxyServiceAccountKeys: "true"},
+			host: "auth-service.internal:8095",
+			on:   map[string]bool{string(AuthSessions): true, "service_account_keys": true},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, aggregate := range AuthAggregates {
 				t.Setenv(AuthProxyFlagEnv(aggregate), testCase.env[AuthProxyFlagEnv(aggregate)])
 			}
 			t.Setenv(EnvAuthProxyURL, testCase.env[EnvAuthProxyURL])
+			t.Setenv(EnvAuthProxyServiceAccountKeys, testCase.env[EnvAuthProxyServiceAccountKeys])
 			for k, v := range workloadEnv(t, nil) {
 				t.Setenv(k, v)
 			}
@@ -891,6 +954,9 @@ func TestConfigureLogsTheAuthProxyRouting(t *testing.T) {
 				if got := record[string(aggregate)]; got != testCase.on[string(aggregate)] {
 					t.Errorf("routing line %s=%v, want %v", aggregate, got, testCase.on[string(aggregate)])
 				}
+			}
+			if got := record["service_account_keys"]; got != testCase.on["service_account_keys"] {
+				t.Errorf("routing line service_account_keys=%v, want %v", got, testCase.on["service_account_keys"])
 			}
 		})
 	}
@@ -1002,7 +1068,7 @@ func TestAuthCorpusAcpRoutesAreTheProxyMap(t *testing.T) {
 		listed[key] = AuthAggregate(fields[0])
 	}
 	want := map[string]AuthAggregate{}
-	for _, routes := range []map[string]AuthAggregate{sessionProxyRoutes, routeProxyRoutes} {
+	for _, routes := range []map[string]AuthAggregate{sessionProxyRoutes, routeProxyRoutes, oauthPairProxyRoutes} {
 		for key, aggregate := range routes {
 			want[key] = aggregate
 		}

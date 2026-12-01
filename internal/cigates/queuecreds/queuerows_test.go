@@ -190,6 +190,9 @@ var queueRowReadTable = map[string]queueRowRead{
 	"internal/joboutbox/strand_repair.go#repairStrandedWorkGraphSQL": {
 		"args, args#>>domain,id, args->>organization_id, dedupe_key",
 		roleInternal, "", "", "same as the partition shape"},
+	"internal/joboutbox/stale_finalize_repair.go#staleFinalizeLevelsSQLTemplate": {
+		"args#>>domain,id",
+		roleInternal, "", "", "the stale-finalize survey: join and filter on the domain link; only run ids and counts leave the survey"},
 	"internal/joboutbox/repository.go#rowColumns": {
 		"args, dedupe_key",
 		roleDecoded, "internal/joboutbox/inserter.go", "jobcontract.Decode(", "the relay claim row goes through Decode before any River insert"},
@@ -209,6 +212,10 @@ var queueRowReadTable = map[string]queueRowRead{
 		"args#>>domain,id", roleInternal, "", "", "join against the request row"},
 	"internal/joboutbox/undelivered_repair.go#undeliveredMarkDeadSQL": {
 		"args#>>domain,id", roleInternal, "", "", "join against the request row"},
+	"internal/jobs/metrics/daily/postgres.go#MaterializeScheduledFanout": {
+		"dedupe_key", roleInternal, "", "", "EXISTS on a key built from the run id; only the boolean is read, never logged"},
+	"internal/jobs/metrics/daily/dispatch_fail.go#FailDispatchPermanently": {
+		"dedupe_key", roleInternal, "", "", "EXISTS on a key built from the run id; only the boolean is read, never logged"},
 	"internal/jobs/metrics/daily/redrive.go#ReconcileOrphanedFinalizeRedriveRuns": {
 		"dedupe_key", roleInternal, "", "", "join key for the abandonment check; never logged"},
 	"internal/jobs/metrics/remaining/redrive.go#deadHandoffReasonSQL": {
@@ -230,6 +237,12 @@ var queueRowReadTable = map[string]queueRowRead{
 		"dedupe_key", roleInternal, "", "", "equality with a key built from the unit id"},
 	"internal/syncreconciler/unreclaimable_sweep.go#terminalizeTerminalDeliverySQL": {
 		"dedupe_key", roleInternal, "", "", "equality with a key built from the unit id"},
+	"internal/syncdispatchruntime/operator_cancel.go#cancelledUnitDeliveries": {
+		"dedupe_key", roleInternal, "", "", "equality filter against keys built from the cancel's own unit ids (operator_cancel.go:209, :237); only two counts are read (:235) and returned"},
+	"internal/syncreconciler/terminal_delivery_repair.go#rearmExhaustedPostSyncSQL": {
+		"args->>sync_run_id", roleInternal, "", "", "equality join to the outbox row's sync_run_id; the UPDATE returns nothing and nothing is logged"},
+	"internal/syncreconciler/terminal_delivery_repair.go#countExhaustedPostSyncOutsideWindowSQL": {
+		"args->>sync_run_id", roleInternal, "", "", "equality join to the outbox row's sync_run_id; only count(*) is read"},
 	"internal/storage/river/telemetry.go#queueTelemetrySQL": {
 		"args->>contract_version, args->contract_version",
 		roleInternal, "", "", "only a digits-only contract version reaches the metric label"},
@@ -247,6 +260,8 @@ var queueRowReadTable = map[string]queueRowRead{
 		"dedupe_key", roleElsewhere, "", "", "write-proof test support: a DELETE that filters on the key, with no RETURNING and no output, run by tests only"},
 	"internal/testsupport/pgseed/pgseed.go#WorkerJobOutbox": {
 		"args, dedupe_key", roleElsewhere, "", "", "test seeding helper"},
+	"internal/deploy/renderdiff/usage.go#kitUsage": {
+		"args", roleElsewhere, "", "", "kit usage text, not SQL: the prod kit's render-diff docstring, printed byte-for-byte by usage()"},
 }
 
 // Every SQL literal that reads a field of a queue row's JSON arguments or its

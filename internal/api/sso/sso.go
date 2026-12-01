@@ -4,31 +4,29 @@
 // Every route but activate/deactivate and the eight OIDC/SAML/OAuth routes
 // below is gated by @require_feature("sso_saml", required_tier="enterprise").
 // None of those route functions takes a `session` or `org_id` keyword
-// argument, so the per-org check (_check_org_feature_async) never runs and
-// only the process license decides: has_feature("sso_saml") on the process
-// LicenseManager. D2749 (team-lead): CHAOS-6663 gave the Go api a REAL
-// process license (licensing.ProcessTier) -- community by default, and a
-// real, higher tier when LICENSE_KEY/LICENSE_PUBLIC_KEY are both set and
-// valid -- superseding this comment's earlier "runs without a process
-// license" framing. The claim that actually matters is unchanged: sso_saml
-// is not a community-tier feature, so absent a license whose tier grants
-// it, each gated route still answers exactly what the Python api answers
-// there: its authentication, then its query and body validation, then the
-// 402 -- not because no license exists, but because sso_saml is
-// structurally unported for every route except the eight below. Only the
-// provider CRUD routes (create/read/update/delete/list) are behind that
-// gate and are not ported.
+// argument, so in Python only the process license decided (has_feature on
+// the LicenseManager; the per-org _check_org_feature_async never ran). The
+// Go api's process license (CHAOS-6663, licensing.ProcessTier) is community
+// unless LICENSE_KEY/LICENSE_PUBLIC_KEY are set and valid, and sso_saml is
+// not a community feature. While auth-service owns the providers
+// (Deps.Providers), the five provider CRUD routes also take the caller
+// org's enterprise entitlement (providerGate, gate.go): product rule C1,
+// "Enterprise SSO != Enterprise self hosted" (R459). Otherwise they keep
+// the process-only gate and the fail-loud stub (gated), as do the sign-in
+// shims (authentication, validation, then the 402, as Python answered). The
+// OAuth provider create and patch routes are retired: no service writes an
+// oauth_* row, so go-api mounts neither (not-found); existing rows sign in.
 //
 // Activate and deactivate are not gated: they are ported in full.
 //
-// initiateOIDCAuth/oidcCallback (CHAOS-6658), samlMetadata/
-// initiateSAMLAuth/samlACSCallback (CHAOS-6659) and initiateOAuthAuth/
+// initiateOIDCAuth/oidcCallback (CHAOS-6658) and initiateOAuthAuth/
 // oauthCallback/initiateOAuthByType (CHAOS-6986) are ported in full, each
 // with a REAL entitlement gate (requireEntitlement, gate.go): D2725 ruled
 // that Python's dead per-org fallback above is a delta to fix, not a
-// parity target, for these eight routes specifically. See oidc.go's,
-// saml.go's and oauth.go's own doc comments for what each PR changed and
-// why.
+// parity target, for these five routes specifically. See oidc.go's and
+// oauth.go's own doc comments for what each PR changed and why. The three
+// SAML routes are forward-only: Inner sends them to auth-service, and
+// without the forward a configured sign-in answers 503 naming AUTH_PROXY_SAML.
 package sso
 
 import (
@@ -39,6 +37,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/authprovision"
 	"github.com/full-chaos/dev-health-ops/internal/api/credentials"
 	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
@@ -87,8 +86,8 @@ type Deps struct {
 	// credentials.Routes already uses for admin-configured URLs) for the
 	// social OAuth calls.
 	HTTPClient *http.Client
-	// Inner, when set, replaces the innermost handler of the five sign-in
-	// routes (OIDC authorize/callback, SAML metadata/initiate/acs); the guard
+	// Inner, when set, replaces the innermost handler of the sign-in routes
+	// (OIDC authorize/callback, the OAuth pair, SAML metadata/initiate/acs); the guard
 	// and its body checks in front stay. It gets the full route pattern; nil
 	// serves local.
 	Inner func(pattern string, local http.Handler) http.Handler
@@ -98,6 +97,11 @@ type Deps struct {
 	Issuer sessionissue.Issuer
 	// PlatformRoles is how the sign-in reads take is_superuser (AUTH_PLATFORM_ROLES_OWNED).
 	PlatformRoles policy.PlatformRoleRead
+	// Providers is the client of auth-service's SSO provider routes while it owns the providers: the five provider CRUD
+	// routes and activate/deactivate call it. nil keeps the stub and the direct UPDATE.
+	Providers authprovision.SSOProviders
+	// OrgEntitled reports whether the organization holds sso_saml; nil is licensing.OrgHasFeature over Pool.
+	OrgEntitled func(ctx context.Context, orgID string) (bool, error)
 
 	// oidcClient makes the OIDC calls; newHandlers sets it (HTTPClient when the caller set one).
 	oidcClient *http.Client
@@ -105,7 +109,7 @@ type Deps struct {
 
 type handlers struct{ Deps }
 
-// Routes mounts the seventeen SSO routes. It returns nothing unless the
+// Routes mounts the fifteen SSO routes. It returns nothing unless the
 // protected-route runtime is configured.
 func Routes(deps Deps) []httpapi.Route {
 	if deps.Pool == nil || deps.Guard == nil {
@@ -118,34 +122,34 @@ func Routes(deps Deps) []httpapi.Route {
 	route := func(method, path string, handler http.Handler) httpapi.Route {
 		return httpapi.Route{Method: method, Pattern: prefix + path, Handler: handler}
 	}
-	// initiateOIDCAuth and oidcCallback need StateSecret (the AEAD opaque
-	// state token, state.go) and Signer (the login token pair) to run
-	// for real; a caller that wires neither -- an existing Deps literal
-	// from before this PR, or a deliberately license-shimmed deployment
-	// -- gets the same process-tier-only shim the other 15 routes still
-	// answer, rather than a route that mints a state no callback could
-	// ever decrypt.
+	// With AUTH_PROXY_OIDC off (Inner does not forward), the two OIDC routes answer in this order, and the OAuth pair
+	// (oauthPair) the same: no SSO_STATE_SECRET -> 503 config_missing naming SSO_STATE_SECRET, before any body check
+	// (orStateMissing); a state secret but no session issuer (AUTH_PROXY_SESSIONS off) -> 503 naming
+	// AUTH_PROXY_SESSIONS (refuseSessionsOff, below); else the body's 422, then 503 naming AUTH_PROXY_OIDC
+	// (refuseOIDCNotForwarded). go-api has no own OIDC or OAuth sign-in (CHAOS-14131); none of these answers reads or
+	// writes a provider row. TestOIDCAndOAuthForwardOffPrecedence pins the order.
+	//
 	oidcAuthorize := h.orStateMissing(h.gated(body(oidcAuthRequest)))
 	oidcCallbackHandler := h.orStateMissing(h.gated(body(oidcCallbackRequest)))
 	if h.signIn() {
-		oidcAuthorize = http.HandlerFunc(h.initiateOIDCAuth)
-		oidcCallbackHandler = http.HandlerFunc(h.oidcCallback)
+		oidcAuthorize = h.refuseOIDCNotForwarded(body(oidcAuthRequest))
+		oidcCallbackHandler = h.refuseOIDCNotForwarded(body(oidcCallbackRequest))
 	}
-	// D2744: the three SAML routes now DO need StateSecret -- a provider
-	// with allow_idp_initiated=false mints/verifies an AEAD RelayState the
-	// same way OIDC's/OAuth's state works (samlstate.go). An earlier
-	// version of this comment said StateSecret was irrelevant here; that
-	// was true only before D2744's fix. Without it, a provider with
-	// allow_idp_initiated=false would 500 on every initiate/callback
-	// instead of running for real, so both are required to mount the real
-	// handlers, matching OIDC's/OAuth's own gate shape.
+	// The three SAML routes have no local sign-in in go-api: auth-service
+	// serves them, and Inner forwards them while AUTH_PROXY_SAML is on (the
+	// forward replaces the handler below). With sign-in configured
+	// (StateSecret and Issuer) and no forward, each route still checks its
+	// body (422) and then answers 503 config_missing naming AUTH_PROXY_SAML;
+	// it reads no provider row. Without StateSecret the routes keep the same
+	// process-tier-only shim as before, and with sessions off they answer
+	// refuseSessionsOff, as the OIDC routes do.
 	samlMetadataHandler := h.orStateMissing(h.gated(noInput))
 	samlInitiate := h.orStateMissing(h.gated(body(samlAuthRequest)))
 	samlACS := h.orStateMissing(h.gated(body(samlCallbackRequest)))
 	if h.signIn() {
-		samlMetadataHandler = http.HandlerFunc(h.samlMetadata)
-		samlInitiate = http.HandlerFunc(h.initiateSAMLAuth)
-		samlACS = http.HandlerFunc(h.samlACSCallback)
+		samlMetadataHandler = h.refuseSAMLNotForwarded(noInput)
+		samlInitiate = h.refuseSAMLNotForwarded(body(samlAuthRequest))
+		samlACS = h.refuseSAMLNotForwarded(body(samlCallbackRequest))
 	}
 	if h.sessionsOff() {
 		samlMetadataHandler, samlInitiate, samlACS = http.HandlerFunc(h.refuseSessionsOff), http.HandlerFunc(h.refuseSessionsOff), http.HandlerFunc(h.refuseSessionsOff)
@@ -157,32 +161,49 @@ func Routes(deps Deps) []httpapi.Route {
 		}
 		return deps.Inner(prefix+path, local)
 	}
+	// A provider route is wrapped with its own 422 and org-aware 402 as the guard's late checks when auth-service owns the providers: with
+	// the sso namespace enforced, a refused caller gets the 422 or the 402 first, as the legacy route answers it (sso.go gated; the
+	// role check is the handler's own, router.py create :262, patch :333, delete :383).
+	providerWrap := func(validate validator, serve http.HandlerFunc) http.Handler {
+		if h.Providers != nil {
+			return g.WrapLate(policy.Authenticated, h.providerGate(validate), serve)
+		}
+		return g.Wrap(policy.Authenticated, h.gated(validate))
+	}
+	providerBodyFirst := func(validate validator, serve http.HandlerFunc) http.Handler {
+		if h.Providers != nil {
+			return g.BodyFirstLate(policy.Authenticated, h.providerGate(validate), serve)
+		}
+		return g.BodyFirst(policy.Authenticated, h.gated(validate))
+	}
+	// activate and deactivate call auth-service; without its client they answer the named 503
+	// (statusRoute): go-api writes no provider row (CHAOS-14131).
+	activate := h.statusRoute("active")
+	deactivate := h.statusRoute("inactive")
 	routes := []httpapi.Route{
-		route(http.MethodGet, "/sso/providers", g.Wrap(policy.Authenticated, h.gated(listQuery))),
-		route(http.MethodPost, "/sso/providers", g.BodyFirst(policy.Authenticated, h.gated(body(ssoProviderCreate)))),
-		route(http.MethodGet, "/sso/providers/{provider_id}", g.Wrap(policy.Authenticated, h.gated(noInput))),
-		route(http.MethodPatch, "/sso/providers/{provider_id}", g.BodyFirst(policy.Authenticated, h.gated(body(ssoProviderUpdate)))),
-		route(http.MethodDelete, "/sso/providers/{provider_id}", g.Wrap(policy.Authenticated, h.gated(noInput))),
-		route(http.MethodPost, "/sso/providers/{provider_id}/activate", g.Wrap(policy.Authenticated, h.setStatus("active"))),
-		route(http.MethodPost, "/sso/providers/{provider_id}/deactivate", g.Wrap(policy.Authenticated, h.setStatus("inactive"))),
+		route(http.MethodGet, "/sso/providers", providerWrap(listQuery, h.listProviders)),
+		route(http.MethodPost, "/sso/providers", providerBodyFirst(body(ssoProviderCreate), h.createProvider)),
+		route(http.MethodGet, "/sso/providers/{provider_id}", providerWrap(noInput, h.getProvider)),
+		route(http.MethodPatch, "/sso/providers/{provider_id}", providerBodyFirst(body(ssoProviderUpdate), h.updateProvider)),
+		route(http.MethodDelete, "/sso/providers/{provider_id}", providerWrap(noInput, h.deleteProvider)),
+		route(http.MethodPost, "/sso/providers/{provider_id}/activate", g.Wrap(policy.Authenticated, activate)),
+		route(http.MethodPost, "/sso/providers/{provider_id}/deactivate", g.Wrap(policy.Authenticated, deactivate)),
 		route(http.MethodGet, "/saml/{provider_id}/metadata", g.Wrap(policy.Public, inner("/saml/{provider_id}/metadata", samlMetadataHandler))),
 		route(http.MethodPost, "/saml/{provider_id}/initiate", g.BodyFirst(policy.Public, inner("/saml/{provider_id}/initiate", samlInitiate))),
 		route(http.MethodPost, "/saml/{provider_id}/acs", g.BodyFirst(policy.Public, inner("/saml/{provider_id}/acs", samlACS))),
 		route(http.MethodPost, "/oidc/{provider_id}/authorize", g.BodyFirst(policy.Public, inner("/oidc/{provider_id}/authorize", oidcAuthorize))),
 		route(http.MethodPost, "/oidc/{provider_id}/callback", g.BodyFirst(policy.Public, inner("/oidc/{provider_id}/callback", oidcCallbackHandler))),
-		route(http.MethodPost, "/oauth/providers", g.BodyFirst(policy.Authenticated, h.gated(body(oauthProviderCreate)))),
-		// PATCH /oauth/providers/{provider_id}, POST /oauth/{provider_id}/authorize,
-		// POST /oauth/{provider_id}/callback and GET /oauth/{provider_type}/authorize
-		// overlap (/oauth/providers/authorize matches three of them), which
-		// net/http refuses to register; one pattern dispatches them as
-		// Starlette does (oauthPair).
+		// POST /oauth/{provider_id}/authorize, POST /oauth/{provider_id}/callback
+		// and GET /oauth/{provider_type}/authorize overlap, which net/http
+		// refuses to register; one pattern dispatches them as Starlette does
+		// (oauthPair).
 	}
 	pair := h.oauthPair()
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
 		http.MethodDelete, http.MethodOptions} {
 		// Every route it dispatches declares a response_model.
 		routes = append(routes, httpapi.Route{Method: method, Pattern: prefix + "/oauth/{first}/{second}", Handler: pair,
-			ResponseModelFor: func(*http.Request) bool { return true }})
+			ResponseModelFor: func(*http.Request) bool { return true }, MethodFallback: true})
 	}
 	return routes
 }
@@ -202,16 +223,31 @@ func (h handlers) orStateMissing(next http.Handler) http.Handler {
 // community feature, so the check still refuses by default. Were a real,
 // higher-tier license (LICENSE_KEY/LICENSE_PUBLIC_KEY set and valid) to
 // grant sso_saml, this route would still have to be ported first -- it
-// isn't, for every route except the eight this package's own doc comment
+// isn't, for every route except the five this package's own doc comment
 // names -- so it fails loudly instead of silently letting an unported
 // route through on a license upgrade alone.
 func (h handlers) gated(validate validator) http.Handler {
+	return h.gatedTo(validate, http.HandlerFunc(h.unportedStub))
+}
+
+// gatedTo is gated with serve in place of the stub: the 422 and the 402 first, then serve.
+func (h handlers) gatedTo(validate validator, serve http.Handler) http.Handler {
+	check := h.gate(validate)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if check(w, r) {
+			serve.ServeHTTP(w, r)
+		}
+	})
+}
+
+// gate is the 422 and the 402 of a gated route: true when the request may go on, false when the answer is written.
+func (h handlers) gate(validate validator) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
 		var errs pybody.Errors
 		validate(r, &errs)
 		if len(errs) > 0 {
 			policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
-			return
+			return false
 		}
 		if !licensing.ProcessHasFeature(ssoFeature) {
 			// has_feature logs the denial as a license audit event (a log
@@ -219,12 +255,17 @@ func (h handlers) gated(validate validator) http.Handler {
 			h.Logger.WarnContext(r.Context(), "License audit: feature_access_denied",
 				"feature", ssoFeature, "current_tier", licensing.ProcessTier(), "path", r.Pattern)
 			policy.WriteDetail(w, http.StatusPaymentRequired, licensing.FeatureNotLicensedDetail(ssoFeature, &ssoRequiredTier), nil)
-			return
+			return false
 		}
-		h.Logger.ErrorContext(r.Context(), "api sso: the process tier grants sso_saml, but the licensed SSO flows are not served by the Go api",
-			"path", r.Pattern)
-		policy.WriteInternal(w)
-	})
+		return true
+	}
+}
+
+// unportedStub is what a gated route answers once the process tier grants sso_saml: it is not served by the Go api.
+func (h handlers) unportedStub(w http.ResponseWriter, r *http.Request) {
+	h.Logger.ErrorContext(r.Context(), "api sso: the process tier grants sso_saml, but the licensed SSO flows are not served by the Go api",
+		"path", r.Pattern)
+	policy.WriteInternal(w)
 }
 
 // pairRoute is one Python route under /oauth/{first}/{second}, in the order
@@ -241,26 +282,27 @@ type pairRoute struct {
 // (FastAPI routes do not add HEAD); else 404.
 func (h handlers) oauthPair() http.Handler {
 	g := h.Guard
-	// CHAOS-6986: like OIDC (initiateOIDCAuth/oidcCallback) and SAML
-	// (samlMetadata/initiateSAMLAuth/samlACSCallback), the three real OAuth
-	// handlers need StateSecret (the AEAD opaque state token, oauthstate.go)
-	// and Signer (the login token pair, login.go's finishSSOLogin) to run
-	// for real; without either, these three stay the same process-tier-only
-	// shim the other two /oauth routes (providers PATCH) still answer.
+	// The three OAuth sign-in routes answer with AUTH_PROXY_OIDC off in the OIDC routes' order (Routes): no
+	// SSO_STATE_SECRET -> 503 naming it; sessions off -> 503 naming AUTH_PROXY_SESSIONS; else 422, then 503 naming
+	// AUTH_PROXY_OIDC.
 	oauthAuthorize := h.orStateMissing(h.gated(body(oauthAuthRequest)))
 	oauthCallbackHandler := h.orStateMissing(h.gated(body(oauthCallbackRequest)))
 	oauthByType := h.orStateMissing(h.gated(byTypeQuery))
 	if h.signIn() {
-		oauthAuthorize = http.HandlerFunc(h.initiateOAuthAuth)
-		oauthCallbackHandler = http.HandlerFunc(h.oauthCallback)
-		oauthByType = http.HandlerFunc(h.initiateOAuthByType)
+		oauthAuthorize = h.refuseOIDCNotForwarded(body(oauthAuthRequest))
+		oauthCallbackHandler = h.refuseOIDCNotForwarded(body(oauthCallbackRequest))
+		oauthByType = h.refuseOIDCNotForwarded(byTypeQuery)
 	}
 	if h.sessionsOff() {
 		oauthAuthorize, oauthCallbackHandler, oauthByType = http.HandlerFunc(h.refuseSessionsOff), http.HandlerFunc(h.refuseSessionsOff), http.HandlerFunc(h.refuseSessionsOff)
 	}
+	if h.Inner != nil {
+		// auth-service serves the three OAuth routes; the two authorize routes share its pattern.
+		oauthAuthorize = h.Inner("/api/v1/auth/oauth/{provider_id}/authorize", oauthAuthorize)
+		oauthCallbackHandler = h.Inner("/api/v1/auth/oauth/{provider_id}/callback", oauthCallbackHandler)
+		oauthByType = h.Inner("/api/v1/auth/oauth/{provider_id}/authorize", oauthByType)
+	}
 	routes := []pairRoute{
-		{http.MethodPatch, func(first, _ string) bool { return first == "providers" },
-			g.BodyFirst(policy.Authenticated, h.gated(body(oauthProviderUpdate)))},
 		{http.MethodPost, func(_, second string) bool { return second == "authorize" },
 			g.BodyFirst(policy.Public, oauthAuthorize)},
 		{http.MethodPost, func(_, second string) bool { return second == "callback" },
@@ -306,6 +348,53 @@ func (h handlers) refuseSessionsOff(w http.ResponseWriter, r *http.Request) {
 	policy.WriteConfigMissing(w, "AUTH_PROXY_SESSIONS")
 }
 
+// refuseSAMLNotForwarded answers a SAML route's 422, then 503 config_missing naming AUTH_PROXY_SAML.
+func (h handlers) refuseSAMLNotForwarded(validate validator) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var errs pybody.Errors
+		validate(r, &errs)
+		if len(errs) > 0 {
+			policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
+			return
+		}
+		h.Logger.ErrorContext(r.Context(), "sso route refused: AUTH_PROXY_SAML is not on", "path", r.Pattern)
+		policy.WriteConfigMissing(w, "AUTH_PROXY_SAML")
+	})
+}
+
+// refuseOIDCNotForwarded is an OIDC or OAuth sign-in route while AUTH_PROXY_OIDC is off and go-api's sign-in is configured
+// (state secret and session issuer; otherwise those config_missing answers come first, see Routes): its 422, else 503
+// config_missing naming AUTH_PROXY_OIDC. go-api has no own OIDC or OAuth sign-in; auth-service serves both (CHAOS-14131).
+func (h handlers) refuseOIDCNotForwarded(validate validator) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var errs pybody.Errors
+		validate(r, &errs)
+		if len(errs) > 0 {
+			policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
+			return
+		}
+		h.Logger.ErrorContext(r.Context(), "sso route refused: AUTH_PROXY_OIDC is not on", "path", r.Pattern)
+		policy.WriteConfigMissing(w, "AUTH_PROXY_OIDC")
+	})
+}
+
+// statusRoute is activate or deactivate: auth-service's status write while it owns the providers. Without its client the
+// caller and id checks answer as before, then the named 503: go-api writes no provider row.
+func (h handlers) statusRoute(status string) http.Handler {
+	if h.Providers != nil {
+		return h.setStatusViaProviders(status)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := h.providerScope(w, r, true); !ok {
+			return
+		}
+		if _, ok := h.providerID(w, r); !ok {
+			return
+		}
+		h.providerFault(w, r, "set status", authprovision.ErrUnavailable)
+	})
+}
+
 func newHandlers(deps Deps) handlers {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
@@ -316,30 +405,11 @@ func newHandlers(deps Deps) handlers {
 	if deps.Write == nil {
 		deps.Write = httpapi.WriteError
 	}
-	deps.oidcClient = deps.HTTPClient
-	if deps.HTTPClient == nil {
-		deps.HTTPClient = defaultSocialClient()
-		deps.oidcClient = defaultOIDCClient()
+	if deps.OrgEntitled == nil {
+		pool := deps.Pool
+		deps.OrgEntitled = func(ctx context.Context, orgID string) (bool, error) {
+			return licensing.OrgHasFeature(ctx, pool, orgID, ssoFeature)
+		}
 	}
 	return handlers{deps}
-}
-
-// userReadSQL is the sign-in read of a users row by id: columns, then
-// is_superuser (by the platform roles switch) and token_version.
-func (h handlers) userReadSQL(columns string) (string, error) {
-	superuser, err := h.PlatformRoles.Superuser("is_superuser", "users.id")
-	if err != nil {
-		return "", err
-	}
-	return `SELECT ` + columns + superuser + `, token_version
-FROM users WHERE id = $1::uuid`, nil
-}
-
-// signInUser reads a sign-in's users row by id into dest (userReadSQL).
-func (h handlers) signInUser(ctx context.Context, columns string, userID any, dest ...any) error {
-	query, err := h.userReadSQL(columns)
-	if err != nil {
-		return err
-	}
-	return h.Pool.QueryRow(ctx, query, userID).Scan(dest...)
 }

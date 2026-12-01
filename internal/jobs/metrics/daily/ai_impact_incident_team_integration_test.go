@@ -10,6 +10,7 @@ import (
 	"time"
 
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -49,10 +50,6 @@ ORDER BY (org_id, id, source_revision, source_conflict_key)`,
     observed_at DateTime64(3, 'UTC'), computed_at DateTime64(3, 'UTC') DEFAULT now64()
 ) ENGINE = ReplacingMergeTree(computed_at)
 ORDER BY (org_id, ifNull(repo_id, toUUID('00000000-0000-0000-0000-000000000000')), deployment_id, incident_id)`,
-		`CREATE TABLE deployments (
-    repo_id UUID, deployment_id String, pull_request_number Nullable(UInt32), pull_request_tier LowCardinality(String) DEFAULT '',
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, deployment_id)`,
 		`CREATE TABLE work_item_team_attributions (
     org_id String, repo_id UUID, work_item_id String, provider String, team_id Nullable(String),
     source String, is_primary UInt8, confidence String, evidence String,
@@ -97,6 +94,7 @@ func TestAIImpactIncidentsCountOnceForOneTeamAgainstRealClickHouse(t *testing.T)
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)
 		}
 	}
+	chschema.CreateTables(ctx, t, conn, "deployments")
 
 	const (
 		orgID  = "00000000-0000-4000-8000-0000000000c0"

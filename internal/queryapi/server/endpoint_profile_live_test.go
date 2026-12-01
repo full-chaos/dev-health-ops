@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -650,9 +651,19 @@ func driveInternal(t *testing.T, row liveRow) *liveObs {
 		}
 
 		// Impersonation: the edge carrier reads the session; the internal
-		// headers state it themselves and never read one.
+		// headers never read one, and a header claim of impersonation (or of
+		// an operator role) is refused 403 before the handler (CHAOS-13950).
 		sessionDown := func(s *accessStore) { asSuperuser(s); s.errSession = fmt.Errorf("session store timeout") }
 		if listener == "internal" {
+			stack = liveStack(t, sessionDown)
+			a = stack.live(with(func(c *liveReq) {
+				c.headers = map[string]string{
+					internalidentity.HeaderOrgID: ecOrg.String(), internalidentity.HeaderRole: "member",
+					internalidentity.HeaderSuperuser: "false", internalidentity.HeaderImpersonationActive: "false",
+				}
+			}))
+			o.wantStatus("internal headers, the session store down", a, http.StatusOK)
+			o.wantOrg("internal headers, the session store down", stack, authctx.Claims{OrgID: ecOrg.String()})
 			stack = liveStack(t, sessionDown)
 			a = stack.live(with(func(c *liveReq) {
 				c.headers = map[string]string{
@@ -660,10 +671,9 @@ func driveInternal(t *testing.T, row liveRow) *liveObs {
 					internalidentity.HeaderSuperuser: "false", internalidentity.HeaderImpersonationActive: "true",
 				}
 			}))
-			o.wantStatus("internal headers claiming impersonation", a, http.StatusOK)
-			o.wantOrg("internal headers claiming impersonation", stack, authctx.Claims{OrgID: ecOrg.String(), ImpersonationActive: true})
+			o.wantStatus("internal headers claiming impersonation", a, http.StatusForbidden)
 		}
-		edgeSession(t, o, q, false, http.StatusUnauthorized)
+		edgeSession(t, o, q, false, http.StatusServiceUnavailable)
 		if row.route == "/query/proof-write" {
 			proofWriteCells(t, o)
 		}
@@ -672,7 +682,7 @@ func driveInternal(t *testing.T, row liveRow) *liveObs {
 			stack = liveStack(t, noStateRead)
 			o.wantStatus("internal headers, every store read failing", stack.live(with(func(c *liveReq) {
 				c.headers = map[string]string{
-					internalidentity.HeaderOrgID: ecOrg.String(), internalidentity.HeaderRole: "admin",
+					internalidentity.HeaderOrgID: ecOrg.String(), internalidentity.HeaderRole: "member",
 					internalidentity.HeaderSuperuser: "false", internalidentity.HeaderImpersonationActive: "false",
 				}
 			})), http.StatusOK)
@@ -695,25 +705,38 @@ func driveInternal(t *testing.T, row liveRow) *liveObs {
 func proofWriteCells(t *testing.T, o *liveObs) {
 	t.Helper()
 	const mutation = "mutation LiveProofWrite { probe }"
-	for _, allowed := range []bool{true, false} {
+	for _, cell := range []struct {
+		name    string
+		allowed bool
+		readErr error
+		want    int
+		wantRan int
+	}{
+		{"allowed", true, nil, http.StatusOK, 1},
+		{"not on the list", false, nil, http.StatusForbidden, 0},
+		{"allowlist read fails", true, errors.New("allowlist read failed"), http.StatusServiceUnavailable, 0},
+	} {
 		verifier, _ := iaVerifier(t)
 		ran := 0
 		mux := routeswitch.NewMux(routeswitch.StaticSwitch{"m": true})
 		mux.Register("m", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ran++ }))
 		handler := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(mutation): "m"}, verifier, nil, nil, digest.KindMutation,
-			func(_ context.Context, org string) bool { return allowed && org == ecOrg.String() })
+			func(_ context.Context, org string) (bool, error) {
+				return cell.allowed && org == ecOrg.String(), cell.readErr
+			})
 		request := httptest.NewRequest(http.MethodPost, "/query/proof-write", strings.NewReader(documentBody(mutation)))
 		request.Header.Set("Content-Type", "application/json")
-		iaHeaders(ecOrg.String(), "admin", false, false)(request)
+		iaHeaders(ecOrg.String(), "member", false, false)(request)
 		recorder := httptest.NewRecorder()
 		handler(recorder, request)
 		o.see(recorder.Code)
-		want, wantRan := http.StatusForbidden, 0
-		if allowed {
-			want, wantRan = http.StatusOK, 1
+		if recorder.Code != cell.want || ran != cell.wantRan {
+			o.fail("proof-write, %s: status %d, ran %d, want %d, %d", cell.name, recorder.Code, ran, cell.want, cell.wantRan)
 		}
-		if recorder.Code != want || ran != wantRan {
-			o.fail("proof-write with the organization allowed=%v: status %d, ran %d, want %d, %d", allowed, recorder.Code, ran, want, wantRan)
+		if cell.want == http.StatusServiceUnavailable {
+			if problem := unavailableProblem(faultAnswer{recorder.Code, recorder.Body.String(), recorder.Header()}); problem != "" {
+				o.fail("proof-write, %s: %s", cell.name, problem)
+			}
 		}
 	}
 	o.textHas("resource_resolver", "go_api_proof_orgs")
@@ -736,10 +759,8 @@ func driveBuildInfo(t *testing.T, row liveRow) *liveObs {
 		identity := liveBuildIdentity(t)
 		if listener == "internal" {
 			for name, headers := range map[string][4]string{
-				"another organization":  {liveOtherOrg.String(), "viewer", "false", "false"},
-				"no organization":       {"", "viewer", "false", "false"},
-				"impersonation active":  {ecOrg.String(), "admin", "false", "true"},
-				"another org and super": {liveOtherOrg.String(), "viewer", "true", "false"},
+				"another organization": {liveOtherOrg.String(), "viewer", "false", "false"},
+				"no organization":      {"", "viewer", "false", "false"},
 			} {
 				for _, store := range []func(*accessStore){nil, noStateRead} {
 					h := q
@@ -754,8 +775,33 @@ func driveBuildInfo(t *testing.T, row liveRow) *liveObs {
 				}
 			}
 		}
+		if listener == "internal" {
+			// CHAOS-13950: an elevated header claim is refused 403 before any read.
+			for name, headers := range map[string][4]string{
+				"impersonation active":  {ecOrg.String(), "admin", "false", "true"},
+				"another org and super": {liveOtherOrg.String(), "viewer", "true", "false"},
+				"an operator role":      {ecOrg.String(), "owner", "false", "false"},
+			} {
+				h := q
+				h.headers = map[string]string{internalidentity.HeaderOrgID: headers[0], internalidentity.HeaderRole: headers[1],
+					internalidentity.HeaderSuperuser: headers[2], internalidentity.HeaderImpersonationActive: headers[3]}
+				got := liveStack(t, noStateRead).live(h)
+				o.see(got.status)
+				if got.status != http.StatusForbidden || got.body == identity {
+					o.fail("internal headers, %s: status %d body %q, want 403 and no build identity", name, got.status, trim(got.body))
+				}
+			}
+		}
 		buildInfoUserTokenCells(t, o, listener, q, identity)
 		stackStateCellsAs(t, o, listener+": platform admin, ", q, asSuperuser)
+		down := liveStack(t, func(s *accessStore) { asSuperuser(s); s.errUserState = fmt.Errorf("down: %w", policy.ErrUnavailable) })
+		q.bearer = down.user
+		got := down.live(q)
+		o.wantStatus(listener+": platform admin, users store unavailable", got, http.StatusServiceUnavailable)
+		if strings.TrimSpace(got.body) != restUnavailable {
+			o.fail("%s: platform admin, users store unavailable: body %q, want %q", listener, trim(got.body), restUnavailable)
+		}
+		q.bearer = ""
 	}
 	o.textHas("resource_resolver", "none:")
 	o.impersonationPolicy(false)
@@ -1148,7 +1194,7 @@ func TestLiveImpersonationCellsOnTheEdgeCarrier(t *testing.T) {
 		header  bool
 		failure int
 	}{
-		"query":   {liveReq{listener: "internal", method: http.MethodPost, path: "/query", body: document}, false, http.StatusUnauthorized},
+		"query":   {liveReq{listener: "internal", method: http.MethodPost, path: "/query", body: document}, false, http.StatusServiceUnavailable},
 		"graphql": {liveReq{listener: "query", method: http.MethodPost, path: "/graphql", body: document}, true, http.StatusServiceUnavailable},
 	}
 	cells := []string{

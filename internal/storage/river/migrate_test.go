@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/refusedaddr"
 )
 
 func TestPinnedMigrationBundleIsExactPrefix(t *testing.T) {
@@ -55,27 +57,6 @@ func TestPinnedMigratorRequiresTwoConnectionsForLockAndCommitSeparatedMigrations
 	}
 }
 
-// closedPortAddr opens a listener on 127.0.0.1:0, records its address, then
-// closes it -- dialing that address afterward is refused deterministically
-// everywhere, unlike a permanently-unbound port such as 127.0.0.1:1 (which
-// some hosted CI runners answer with a hanging "i/o timeout" instead of a
-// refusal -- CHAOS-5478). CheckSchema's own query genuinely needs a real,
-// live-but-failing connection here, not a mock: rivermigrate's driver is
-// constructed straight from *pgxpool.Pool, with no interface seam to fake a
-// "failing querier" through.
-func closedPortAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
-}
-
 // TestCheckSchemaDistinguishesConnectionFailureFromVersionMismatch proves
 // CheckSchema reports a pool/connection error (ExistingVersions failing to
 // even run its query) as its own distinct sentinel, never collapsed into
@@ -88,7 +69,7 @@ func closedPortAddr(t *testing.T) string {
 func TestCheckSchemaDistinguishesConnectionFailureFromVersionMismatch(t *testing.T) {
 	t.Parallel()
 
-	poolConfig, err := pgxpool.ParseConfig("postgres://queue@" + closedPortAddr(t) + "/app?sslmode=disable")
+	poolConfig, err := pgxpool.ParseConfig("postgres://queue@" + refusedaddr.Addr(t) + "/app?sslmode=disable")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,6 +483,7 @@ func TestRuntimeGrantStatementsMatchProvisionedLeastPrivilegePolicy(t *testing.T
 		"DO $$ BEGIN IF to_regclass('public.sync_run_units') IS NOT NULL THEN GRANT SELECT, INSERT, UPDATE ON TABLE public.sync_run_units TO \"domain_runtime\"; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.sync_run_reference_discoveries') IS NOT NULL THEN GRANT SELECT, INSERT, UPDATE ON TABLE public.sync_run_reference_discoveries TO \"domain_runtime\"; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.sync_run_post_dispatches') IS NOT NULL THEN GRANT SELECT, INSERT ON TABLE public.sync_run_post_dispatches TO \"domain_runtime\"; END IF; END $$",
+		"DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.sync_run_post_dispatches') AND attname = 'post_sync_committed_at' AND NOT attisdropped) THEN GRANT UPDATE (post_sync_outcome, post_sync_committed_at) ON TABLE public.sync_run_post_dispatches TO \"domain_runtime\"; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.sync_compute_checkpoints') IS NOT NULL THEN GRANT SELECT, INSERT ON TABLE public.sync_compute_checkpoints TO \"domain_runtime\"; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.job_runs') IS NOT NULL THEN GRANT SELECT, UPDATE ON TABLE public.job_runs TO \"domain_runtime\"; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.sync_run_unit_chunk_checkpoints') IS NOT NULL THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sync_run_unit_chunk_checkpoints TO \"domain_runtime\"; END IF; END $$",

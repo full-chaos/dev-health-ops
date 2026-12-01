@@ -51,7 +51,7 @@ Each profile row (`contracts/auth/v1/endpoint-profile.schema.json`) has an `acti
 
 ## go-api
 
-252 rows: 156 map to one of 17 catalog actions, 61 have no action with a stated gap, and 33 (the public rows) have no action field. 2 public rows carry `action: null`.
+252 rows: 165 map to one of 21 catalog actions, 52 have no action with a stated gap, and 33 (the public rows) have no action field. 2 public rows carry `action: null`.
 
 ### Routes with an action
 
@@ -185,7 +185,15 @@ Each profile row (`contracts/auth/v1/endpoint-profile.schema.json`) has an `acti
 | `license.read` | `GET /api/v1/billing/entitlements/{org_id}` | Authenticated | `org_scoped` |
 | `license.read` | `GET /api/v1/licensing/entitlements/{org_id}` | Authenticated | `org_scoped` |
 | `org.read` | `GET /api/v1/orgs/me` | Authenticated | `org_scoped` |
+| `org.write` | `PATCH /api/v1/orgs/me` | Authenticated | `org_scoped` |
 | `acr.credential.revoke` | `POST /api/v1/acr/credentials/{credential_id}/revoke` | Authenticated | `org_scoped` |
+| `settings.read` | `GET /api/v1/auth/sso/providers` | Authenticated | `org_scoped` |
+| `settings.read` | `GET /api/v1/auth/sso/providers/{provider_id}` | Authenticated | `org_scoped` |
+| `sso.write` | `POST /api/v1/auth/sso/providers` | Authenticated | `org_scoped` |
+| `sso.write` | `PATCH /api/v1/auth/sso/providers/{provider_id}` | Authenticated | `org_scoped` |
+| `sso.write` | `DELETE /api/v1/auth/sso/providers/{provider_id}` | Authenticated | `org_scoped` |
+| `sso.write` | `POST /api/v1/auth/sso/providers/{provider_id}/activate` | Authenticated | `org_scoped` |
+| `sso.write` | `POST /api/v1/auth/sso/providers/{provider_id}/deactivate` | Authenticated | `org_scoped` |
 | `admin.users` | `POST /api/v1/admin/service-accounts/keys/{credential_id}/revoke` | Superuser | `cross_org_superuser_only` |
 | `admin.users` | `GET /api/v1/admin/service-accounts/{service_account_id}/keys` | Superuser | `cross_org_superuser_only` |
 | `admin.users` | `POST /api/v1/admin/service-accounts/{service_account_id}/keys` | Superuser | `cross_org_superuser_only` |
@@ -213,27 +221,28 @@ Each profile row (`contracts/auth/v1/endpoint-profile.schema.json`) has an `acti
 | `admin.flags` | `PATCH /api/v1/admin/orgs/{org_id}/feature-overrides/{override_id}` | Superuser | `cross_org_superuser_only` |
 | `admin.audit` | `GET /api/v1/admin/platform/audit-logs` | Superuser | `cross_org_superuser_only` |
 | `admin.stats` | `GET /api/v1/admin/platform/stats` | Superuser | `cross_org_superuser_only` |
+| `admin.telemetry` | `POST /api/v1/telemetry/report` | Superuser | `org_scoped` |
 
 Source: `contracts/auth/v1/endpoint-profiles.go-api.json`. "Route level today" is the `policy.*` validator named in the row.
 
-These 21 catalog actions have no go-api route that maps to them: `analytics.read`, `analytics.export`, `metrics.read`, `metrics.compute`, `work_items.read`, `work_items.sync`, `git.read`, `git.sync`, `teams.read`, `settings.read`, `reports.write`, `members.read`, `members.update`, `org.write`, `org.delete`, `acr.context.read`, `acr.evidence.read`, `acr.credential.issue`, `authz.decide`, `admin.telemetry`, `credentials.project`. Of these, query-api rows map to `analytics.read`, `metrics.read`, `work_items.read`, `git.read` (see below).
+These 18 catalog actions have no go-api route that maps to them: `analytics.read`, `analytics.export`, `metrics.read`, `metrics.compute`, `work_items.read`, `work_items.sync`, `git.read`, `git.sync`, `teams.read`, `reports.write`, `members.read`, `members.update`, `org.delete`, `acr.context.read`, `acr.evidence.read`, `acr.credential.issue`, `authz.decide`, `credentials.project`. Of these, query-api rows map to `analytics.read`, `metrics.read`, `work_items.read`, `git.read` (see below).
 
 ### Routes with no action
 
-61 protected rows carry `action: null` and a gap (56 on the api listener, 4 on the internal listener, 1 on the billing-edge listener). The gap text falls into these groups:
+52 protected rows carry `action: null` and a gap (47 on the api listener, 4 on the internal listener, 1 on the billing-edge listener). The gap text falls into these groups:
 
 | Reason | Rows |
 | --- | --- |
-| no catalog action covers the route's resource | 37 |
-| a check exists but is not proven equal to one catalog action | 9 |
-| other (see the row) | 15 |
+| no catalog action covers the route's resource | 30 |
+| a check exists but is not proven equal to one catalog action | 8 |
+| other (see the row) | 14 |
 
 The first group names a resource that the catalog has no action for. The resources, taken from the gap text, with the number of rows for each:
 
 | Resource | Rows |
 | --- | --- |
 | the session and onboarding routes | 10 |
-| SSO provider management; no settings action is mapped because the handler check is not proven to equal one | 9 |
+| SSO provider management; no settings action is mapped because the handler check is not proven to equal one | 2 |
 | audit log | 4 |
 | the internal service entitlement and configuration reads | 4 |
 | user | 4 |
@@ -309,7 +318,7 @@ The 48 auth-service rows have no `action` field. See the route table in [authent
 
 ## GraphQL field map
 
-`contracts/auth/v1/graphql-field-actions.json` lists every served root field: 51 fields (46 `Query`, 5 `Mutation`). The served schema (`contracts/graphql/v1/schema.graphql`) has a `Query` and a `Mutation` type and no `Subscription` type. The guard test `internal/queryapi/graph/field_action_map_test.go` fails when a served field has no row or has more than one, when a row names a field that is not served, when the map's `catalog_version` differs from the catalog's, when an action is empty, `unknown`, not in the catalog or not the field action table's, when a platform action sits on a field whose resolver is not `none`, when an action row still carries an `action:` gap, or when a statement fails its source proof.
+`contracts/auth/v1/graphql-field-actions.json` lists every served root field: 52 fields (47 `Query`, 5 `Mutation`). The served schema (`contracts/graphql/v1/schema.graphql`) has a `Query` and a `Mutation` type and no `Subscription` type. The guard test `internal/queryapi/graph/field_action_map_test.go` fails when a served field has no row or has more than one, when a row names a field that is not served, when the map's `catalog_version` differs from the catalog's, when an action is empty, `unknown`, not in the catalog or not the field action table's, when a platform action sits on a field whose resolver is not `none`, when an action row still carries an `action:` gap, or when a statement fails its source proof.
 
 Every field names a catalog action, the same one `internal/queryapi/graph/field_actions.go` holds. query-api enforces none of them today. Each action allows exactly what today's guard allows (parity):
 
@@ -319,7 +328,7 @@ Every field names a catalog action, the same one `internal/queryapi/graph/field_
 | `analytics.read` (28) | `Query.catalog`, `Query.analytics`, `Query.productTelemetryDashboard`, `Query.home`, `Query.featureFlags`, `Query.featureFlagEvents`, `Query.securityAlerts`, `Query.securityOverview`, `Query.savedReports`, `Query.savedReport`, `Query.reportRuns`, `Query.capacityForecast`, `Query.capacityForecasts`, `Query.throughputForecast`, `Query.operatingReview`, `Query.sourceHealth`, `Query.recommendations`, `Query.experiments`, `Query.aiImpactSummary`, `Query.aiComparison`, `Query.aiReviewLoad`, `Query.aiRiskBreakdown`, `Query.aiOpportunities`, `Query.improveOpportunities`, `Query.aiGovernanceSummary`, `Query.aiWorkflowDrilldown`, `Query.aiAttributedPrs`, `Query.aiAttributionOverview` |
 | `git.read` (5) | `Query.workGraphEdges`, `Query.pr`, `Query.workGraphFlow`, `Query.workGraphArtifacts`, `Query.reviewEdges` |
 | `integrations.read` (1) | `Query.dataHealth` |
-| `metrics.read` (9) | `Query.busFactor`, `Query.compoundingRisk`, `Query.testopsRisk`, `Query.testopsJobFailures`, `Query.coverageBaselines`, `Query.coverageScopeBaseline`, `Query.complexityTimeseries`, `Query.hotspots`, `Query.cognitiveLoad` |
+| `metrics.read` (10) | `Query.busFactor`, `Query.compoundingRisk`, `Query.testopsRisk`, `Query.testopsJobFailures`, `Query.testopsTestWindow`, `Query.coverageBaselines`, `Query.coverageScopeBaseline`, `Query.complexityTimeseries`, `Query.hotspots`, `Query.cognitiveLoad` |
 | `reports.write` (5) | `Mutation.createSavedReport`, `Mutation.updateSavedReport`, `Mutation.deleteSavedReport`, `Mutation.cloneSavedReport`, `Mutation.triggerReport` |
 | `work_items.read` (2) | `Query.workItemTeamAttributions`, `Query.workUnitTeamAttributions` |
 
@@ -327,7 +336,7 @@ Every field names a catalog action, the same one `internal/queryapi/graph/field_
 
 | Source of the organization | Fields |
 | --- | --- |
-| The `orgId` argument, checked by `OperationOrgGuard` against the credential's organization (44 fields) | `catalog`, `analytics`, `productTelemetryDashboard`, `home`, `workGraphEdges`, `pr`, `workGraphFlow`, `workGraphArtifacts`, `featureFlags`, `featureFlagEvents`, `workItemTeamAttributions`, `workUnitTeamAttributions`, `securityAlerts`, `securityOverview`, `savedReports`, `savedReport`, `reportRuns`, `capacityForecast`, `capacityForecasts`, `throughputForecast`, `operatingReview`, `sourceHealth`, `busFactor`, `compoundingRisk`, `testopsRisk`, `testopsJobFailures`, `coverageBaselines`, `coverageScopeBaseline`, `recommendations`, `experiments`, `aiImpactSummary`, `aiComparison`, `aiReviewLoad`, `aiRiskBreakdown`, `aiOpportunities`, `aiGovernanceSummary`, `aiWorkflowDrilldown`, `aiAttributedPrs`, `aiAttributionOverview` and the mutations `createSavedReport`, `updateSavedReport`, `deleteSavedReport`, `cloneSavedReport`, `triggerReport` |
+| The `orgId` argument, checked by `OperationOrgGuard` against the credential's organization (45 fields) | `catalog`, `analytics`, `productTelemetryDashboard`, `home`, `workGraphEdges`, `pr`, `workGraphFlow`, `workGraphArtifacts`, `featureFlags`, `featureFlagEvents`, `workItemTeamAttributions`, `workUnitTeamAttributions`, `securityAlerts`, `securityOverview`, `savedReports`, `savedReport`, `reportRuns`, `capacityForecast`, `capacityForecasts`, `throughputForecast`, `operatingReview`, `sourceHealth`, `busFactor`, `compoundingRisk`, `testopsRisk`, `testopsJobFailures`, `testopsTestWindow`, `coverageBaselines`, `coverageScopeBaseline`, `recommendations`, `experiments`, `aiImpactSummary`, `aiComparison`, `aiReviewLoad`, `aiRiskBreakdown`, `aiOpportunities`, `aiGovernanceSummary`, `aiWorkflowDrilldown`, `aiAttributedPrs`, `aiAttributionOverview` and the mutations `createSavedReport`, `updateSavedReport`, `deleteSavedReport`, `cloneSavedReport`, `triggerReport` |
 | The credential's organization (`claims.OrgID`); the field takes no `orgId` (6 fields) | `dataHealth`, `complexityTimeseries`, `hotspots`, `cognitiveLoad`, `reviewEdges`, `improveOpportunities` |
 | None; a platform field | `productTelemetryPlatformDashboard` |
 

@@ -417,7 +417,7 @@ var operationSpecs = map[string]OperationSpec{
 			aiPagedInstanceVariant("TEAM_VALID", "a team id whose repo patterns select a repository with resolved attribution records", "teamId", aiAttributionOverviewParity(), "data.aiAttributionOverview.rows", "data.aiAttributionOverview.rows", "teamId"),
 		),
 	},
-	// The four batch-driven analytics documents (testOpsPipeline, testOpsTest,
+	// The three batch-driven analytics documents (testOpsPipeline,
 	// testOpsCoverage, featureFlagTimeseries) each carry the batches the web
 	// pages send them: one request per measure the web asks for (so each
 	// measure and dimension branch is compared on its own), one for the whole
@@ -430,12 +430,6 @@ var operationSpecs = map[string]OperationSpec{
 		Variables:    analyticsBatchVariables(analyticsBatch{Series: pipelineSeries, Breakdowns: pipelineBreakdowns}),
 		Parity:       analyticsBatchParity(analyticsBatch{Series: pipelineSeries, Breakdowns: pipelineBreakdowns}),
 		Variants:     append(analyticsBatchVariants(pipelineSeries, pipelineBreakdowns), analyticsPageBatchVariants("testOpsPipeline")...),
-	},
-	"testOpsTest": {
-		ResponseRoot: "analytics",
-		Variables:    analyticsBatchVariables(analyticsBatch{Series: testSeries, Breakdowns: testBreakdowns}),
-		Parity:       analyticsBatchParity(analyticsBatch{Series: testSeries, Breakdowns: testBreakdowns}),
-		Variants:     append(analyticsBatchVariants(testSeries, testBreakdowns), analyticsPageBatchVariants("testOpsTest")...),
 	},
 	"testOpsCoverage": {
 		ResponseRoot: "analytics",
@@ -617,6 +611,9 @@ var operationSpecs = map[string]OperationSpec{
 			return map[string]any{"orgId": orgID}
 		},
 	},
+	// CHAOS-14644: the current dataHealth documents declare no team variable, and the frozen venue oracles measure each
+	// operation on its OLDEST legacy text, which does; the variables below are the legacy texts' and stay, so the frozen
+	// request bodies stay byte for byte. A current document ignores the undeclared variable.
 	// The four documents that select `dataHealth`. All send the team as a
 	// document variable except the lineage document, which fixes team ALL and
 	// sends the metric. The identity read is the only one the team changes
@@ -1235,6 +1232,18 @@ var operationSpecs = map[string]OperationSpec{
 		Variables: func(orgID string, w Window) map[string]any {
 			return map[string]any{"orgId": orgID, "input": map[string]any{
 				"sinceDate": testopsJobFailuresSince(w.UntilDate), "untilDate": w.UntilDate, "limit": 20,
+			}}
+		},
+	},
+	// testopsTestWindow (CHAOS-13773) is Go-only from its first day, like
+	// testopsJobFailures. Its percents are two integer counts of the same answer
+	// divided once in Go, so it declares no Tier-B leaf. The request is the web's
+	// 30-day window; the operation refuses a range of more than 90 days.
+	"testopsTestWindow": {
+		ResponseRoot: "testopsTestWindow",
+		Variables: func(orgID string, w Window) map[string]any {
+			return map[string]any{"orgId": orgID, "input": map[string]any{
+				"sinceDate": testopsJobFailuresSince(w.UntilDate), "untilDate": w.UntilDate,
 			}}
 		},
 	},
@@ -2149,7 +2158,7 @@ func aiOpportunityInstanceVariant(name, kind, scopeField string) Variant {
 func aiOpportunitiesParity() Options {
 	return Options{
 		FloatTierB: map[string]string{
-			"data.aiOpportunities.recommendations.score": "the flaky-test score derives from sum(flake_rate * total_cases) / sum(total_cases), a floating-point aggregate ClickHouse merges in thread-completion order, so the last bits differ run to run on both planes (CHAOS-5451)",
+			"data.aiOpportunities.recommendations.score": "the flaky-test score derives from sum(flake_rate * total_cases) over the cases of the days with a flake rate, a floating-point aggregate ClickHouse merges in thread-completion order, so the last bits differ run to run on both planes (CHAOS-5451)",
 		},
 		OrderInsensitiveLists: []OrderInsensitiveList{{
 			Path:      "data.aiOpportunities.recommendations",
@@ -2754,7 +2763,7 @@ func analyticsEmptyAggregateDefect(path, leaf, unit string) BaselineDefect {
 }
 
 // analyticsPageBatch is one request batch a web page sends. The test-operations
-// pages send the same batch to all three test-operations documents (the
+// pages send the same batch to both test-operations documents (the
 // coverage page only to the coverage document), so a document also answers the
 // batches of the other pages.
 type analyticsPageBatch struct {
@@ -2780,7 +2789,6 @@ var analyticsPageBatches = []analyticsPageBatch{
 // request.
 var analyticsOwnPageBatch = map[string]string{
 	"testOpsPipeline": "PAGE_PIPELINES",
-	"testOpsTest":     "PAGE_TESTS",
 	"testOpsCoverage": "PAGE_COVERAGE",
 }
 

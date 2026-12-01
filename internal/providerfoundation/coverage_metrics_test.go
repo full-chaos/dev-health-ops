@@ -129,6 +129,31 @@ func TestPerRunTruncationCounterRendersPerProviderDatasetAndComponent(t *testing
 	absent.RecordPerRunTruncation("github", "cicd", "run_jobs", "per_run_cap")
 }
 
+func TestArtifactReadCounterAggregatesByProviderDatasetOnly(t *testing.T) {
+	t.Parallel()
+	metrics := NewMetrics()
+	metrics.RecordArtifactRead("GitHub", "cicd")
+	metrics.RecordArtifactRead("github", "cicd")
+	metrics.RecordArtifactRead("mystery", "org-4711/repo")
+
+	var output bytes.Buffer
+	if err := metrics.WritePrometheus(&output); err != nil {
+		t.Fatal(err)
+	}
+	rendered := output.String()
+	for _, want := range []string{
+		`dev_health_provider_artifact_reads_total{provider="github",dataset="cicd"} 2`,
+		`dev_health_provider_artifact_reads_total{provider="other",dataset="other"} 1`,
+		"# TYPE dev_health_provider_artifact_reads_total counter",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in:\n%s", want, rendered)
+		}
+	}
+	var absent *Metrics
+	absent.RecordArtifactRead("github", "cicd")
+}
+
 func TestMetricPerRunComponentLabelIsAllowlisted(t *testing.T) {
 	t.Parallel()
 	for input, want := range map[string]string{
@@ -293,4 +318,94 @@ func TestPreviousReleaseSnapshotIsAKnownUnitFailureReason(t *testing.T) {
 	if got := MetricUnitFailureReasonLabel("previous_release_snapshot"); got != "previous_release_snapshot" {
 		t.Fatalf("MetricUnitFailureReasonLabel = %q, want the reason itself", got)
 	}
+}
+
+func TestNonFiniteTestTimeCounterAggregatesByProviderDatasetOnly(t *testing.T) {
+	metrics := NewMetrics()
+	metrics.RecordNonFiniteTestTime("gitlab", "tests", 2)
+	metrics.RecordNonFiniteTestTime("gitlab", "tests", 1)
+	metrics.RecordNonFiniteTestTime("mystery-provider", "mystery-dataset", 1)
+	metrics.RecordNonFiniteTestTime("github", "cicd", 0)
+
+	var output bytes.Buffer
+	if err := metrics.WritePrometheus(&output); err != nil {
+		t.Fatal(err)
+	}
+	rendered := output.String()
+	for _, want := range []string{
+		`dev_health_cicd_nonfinite_test_time_total{provider="gitlab",dataset="tests"} 3`,
+		`dev_health_cicd_nonfinite_test_time_total{provider="other",dataset="other"} 1`,
+		"# TYPE dev_health_cicd_nonfinite_test_time_total counter",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in:\n%s", want, rendered)
+		}
+	}
+	if strings.Contains(rendered, `dev_health_cicd_nonfinite_test_time_total{provider="github",dataset="cicd"}`) {
+		t.Fatalf("a zero-count call must not mint a series: %s", rendered)
+	}
+}
+
+func TestNonFiniteReleaseRefConfidenceCounterAggregatesByProviderDatasetOnly(t *testing.T) {
+	metrics := NewMetrics()
+	metrics.RecordNonFiniteReleaseRefConfidence("gitlab", "deployments", 2)
+	metrics.RecordNonFiniteReleaseRefConfidence("gitlab", "deployments", 1)
+	metrics.RecordNonFiniteReleaseRefConfidence("mystery-provider", "mystery-dataset", 1)
+	metrics.RecordNonFiniteReleaseRefConfidence("github", "deployments", 0)
+	var nilMetrics *Metrics
+	nilMetrics.RecordNonFiniteReleaseRefConfidence("github", "deployments", 1)
+
+	var output bytes.Buffer
+	if err := metrics.WritePrometheus(&output); err != nil {
+		t.Fatal(err)
+	}
+	rendered := output.String()
+	for _, want := range []string{
+		`dev_health_cicd_nonfinite_release_ref_confidence_total{provider="gitlab",dataset="deployments"} 3`,
+		`dev_health_cicd_nonfinite_release_ref_confidence_total{provider="other",dataset="other"} 1`,
+		"# TYPE dev_health_cicd_nonfinite_release_ref_confidence_total counter",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in:\n%s", want, rendered)
+		}
+	}
+	if strings.Contains(rendered, `dev_health_cicd_nonfinite_release_ref_confidence_total{provider="github"`) {
+		t.Fatalf("a zero-count call must not mint a series: %s", rendered)
+	}
+}
+
+// One open run skipped for the unit is counted by bounded provider, dataset and reason; an unknown reason collapses
+// to "other" and no run id can reach a label.
+func TestOpenRunSkippedCounterRendersBoundedReasons(t *testing.T) {
+	t.Parallel()
+	metrics := NewMetrics()
+	metrics.RecordOpenRunSkipped("GitHub", "tests", "gone")
+	metrics.RecordOpenRunSkipped("github", "tests", "gone")
+	metrics.RecordOpenRunSkipped("github", "cicd", "transient")
+	metrics.RecordOpenRunSkipped("github", "tests", "run-123456789")
+	var output bytes.Buffer
+	if err := metrics.WritePrometheus(&output); err != nil {
+		t.Fatal(err)
+	}
+	rendered := output.String()
+	for _, want := range []string{
+		"# TYPE dev_health_provider_open_run_skipped_total counter",
+		`dev_health_provider_open_run_skipped_total{provider="github",dataset="tests",reason="gone"} 2`,
+		`dev_health_provider_open_run_skipped_total{provider="github",dataset="cicd",reason="transient"} 1`,
+		`dev_health_provider_open_run_skipped_total{provider="github",dataset="tests",reason="other"} 1`,
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in:\n%s", want, rendered)
+		}
+	}
+	if strings.Contains(rendered, "123456789") {
+		t.Fatal("a run id reached a label")
+	}
+	for _, reason := range []string{"gone", "unprocessable", "conflict", "client_error", "invalid_payload", "transient", "jobs_not_found"} {
+		if got := MetricOpenRunSkipReasonLabel(reason); got != reason {
+			t.Fatalf("MetricOpenRunSkipReasonLabel(%q) = %q", reason, got)
+		}
+	}
+	var absent *Metrics
+	absent.RecordOpenRunSkipped("github", "tests", "gone")
 }

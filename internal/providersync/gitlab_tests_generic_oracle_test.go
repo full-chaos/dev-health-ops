@@ -7,6 +7,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/fakehttp"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,35 @@ import (
 
 var gitLabTestsGoOnlyFields = map[string]string{
 	"last_synced": "stamped by the Go complete-route effect boundary",
+}
+
+// gitLabTestsCaseGoOnlyFields adds the retraction flag of a case row (CHAOS-14259); GitLab writes none.
+var gitLabTestsCaseGoOnlyFields = map[string]string{
+	"last_synced": gitLabTestsGoOnlyFields["last_synced"],
+	"retracted":   "CHAOS-14259: Go-only column, Python writer frozen: GitLab writes no case retraction row",
+}
+
+// gitLabTestsSlotGoOnlyFields adds the GitHub-only report slot columns of the suite and coverage rows (CHAOS-13873).
+var gitLabTestsSlotGoOnlyFields = map[string]string{
+	"last_synced": gitLabTestsGoOnlyFields["last_synced"],
+	"report_slot": "CHAOS-13873: GitHub-only report slot; GitLab rows keep the empty default",
+	"run_attempt": "CHAOS-13873: GitHub-only run attempt; GitLab rows keep the 0 default",
+}
+
+// gitLabTestsSuiteGoOnlyFields and gitLabTestsCoverageGoOnlyFields add the pre-slot keys a retry row lists (CHAOS-13925).
+var gitLabTestsSuiteGoOnlyFields = map[string]string{
+	"last_synced":      gitLabTestsSlotGoOnlyFields["last_synced"],
+	"report_slot":      gitLabTestsSlotGoOnlyFields["report_slot"],
+	"run_attempt":      gitLabTestsSlotGoOnlyFields["run_attempt"],
+	"legacy_suite_ids": "CHAOS-13925: Go-only columns, Python writer frozen: the pre-slot suite key a GitLab retry row replaces",
+	"retracted":        "CHAOS-14259: Go-only column, Python writer frozen: a zero-measure row retiring a dropped report's slot (GitLab writes none)",
+}
+
+var gitLabTestsCoverageGoOnlyFields = map[string]string{
+	"last_synced":         gitLabTestsSlotGoOnlyFields["last_synced"],
+	"report_slot":         gitLabTestsSlotGoOnlyFields["report_slot"],
+	"run_attempt":         gitLabTestsSlotGoOnlyFields["run_attempt"],
+	"legacy_snapshot_ids": "CHAOS-13925: Go-only columns, Python writer frozen: the pre-slot snapshot keys a GitLab retry row replaces",
 }
 
 // CHAOS-4190: parseLCOVRow now scopes coverage SnapshotID to the artifact
@@ -90,7 +120,7 @@ func gitLabTestsGoRows(t *testing.T, input map[string]any) (githubTestsPipelineR
 	}
 	started, _ := time.Parse(time.RFC3339, input["started_at"].(string))
 	finished, _ := time.Parse(time.RFC3339, input["finished_at"].(string))
-	suites, cases, err := normalizeGitLabNativeTestReport(claim, pipeline.RepoID, pipeline.RunID, report, &started, &finished, at)
+	suites, cases, _, err := normalizeGitLabNativeTestReport(claim, pipeline.RepoID, pipeline.RunID, report, &started, &finished, at)
 	if err != nil || len(suites) != 1 || len(cases) != 1 {
 		t.Fatalf("native rows suites=%+v cases=%+v err=%v", suites, cases, err)
 	}
@@ -118,15 +148,15 @@ func TestGenericOracleMatchesFrozenPythonGitLabTestsRows(t *testing.T) {
 	compareRowsAgainstPythonOracle(t, "gitlab/tests/suite", []oracleCase{testCase}, func(t *testing.T, input map[string]any) testSuiteResultRow {
 		_, _, _, a, _, _ := gitLabTestsGoRows(t, input)
 		return a
-	}, gitLabTestsGoOnlyFields)
+	}, gitLabTestsSuiteGoOnlyFields)
 	compareRowsAgainstPythonOracle(t, "gitlab/tests/case", []oracleCase{testCase}, func(t *testing.T, input map[string]any) testCaseResultRow {
 		_, _, _, _, a, _ := gitLabTestsGoRows(t, input)
 		return a
-	}, gitLabTestsGoOnlyFields)
+	}, gitLabTestsCaseGoOnlyFields)
 	compareRowsAgainstPythonOracle(t, "gitlab/tests/coverage", []oracleCase{testCase}, func(t *testing.T, input map[string]any) coverageSnapshotRow {
 		_, _, _, _, _, a := gitLabTestsGoRows(t, input)
 		return a
-	}, gitLabTestsGoOnlyFields)
+	}, gitLabTestsCoverageGoOnlyFields)
 }
 
 type gitLabTestsSelectionObservation struct {
@@ -191,9 +221,19 @@ func TestGenericOracleMatchesFrozenPythonGitLabTestsSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pipelines, err := selectGitLabTestsReportPipelines(
-			decodeRaw("raw_pipelines"), input["default_branch"].(string), input["max_pipelines"].(int), &before,
-		)
+		// The frozen Python oracle only selects default-branch pipelines. The Go selector now takes every
+		// ref (chris decided pull-request runs count), so the oracle comparison feeds it the default
+		// branch alone: the golden stays untouched and the divergence is pinned by
+		// TestGitLabTestsReportPhaseFetchesPipelinesOfEveryRef.
+		defaultOnly := slices.DeleteFunc(decodeRaw("raw_pipelines"), func(raw json.RawMessage) bool {
+			pipeline, decodeErr := decodeGitLabTestsPipeline(raw)
+			if decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			ref := stringValue(pipeline.Ref)
+			return ref != "" && ref != input["default_branch"].(string)
+		})
+		pipelines, err := selectGitLabTestsReportPipelines(defaultOnly, input["max_pipelines"].(int), &before)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +274,7 @@ func TestGenericOracleMatchesFrozenPythonGitLabTestsSelection(t *testing.T) {
 		}
 
 		adapterBody := []byte(`[{"id":"at-before","ref":"main","created_at":"2026-07-22T10:59:00Z","started_at":"2026-07-22T11:00:00Z"}]`)
-		reportBody, err := json.Marshal(input["raw_pipelines"])
+		reportBody, err := json.Marshal(defaultOnly)
 		if err != nil {
 			t.Fatal(err)
 		}

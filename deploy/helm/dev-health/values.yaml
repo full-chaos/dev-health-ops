@@ -61,6 +61,13 @@ goApi:
   #    nothing (docs/reference/auth/configuration.md).
   #    authProxy:
   #      impersonation: true
+  # -- CHAOS-14689: the third goApi.authProxy key. serviceAccountKeys=true renders AUTH_PROXY_SERVICE_ACCOUNT_KEYS=true:
+  #    go-api sends the admin service account key routes (list, issue, rotate, revoke) and lifecycle routes to
+  #    auth-service with its workload token. Needs authService.phase 2 or higher (AUTH_PROXY_URL) and auth-service's
+  #    AUTH_MEMBERSHIP_ROUTES on (authService.extraEnv, value "true"): the render refuses the switch without them.
+  #    Absent or false renders nothing (docs/reference/auth/configuration.md).
+  #    authProxy:
+  #      serviceAccountKeys: true
   # -- The api listener (requests). The Service targets this port.
   port: 8000
   # -- The operator listener: /healthz, /readyz and /metrics. Probes use it.
@@ -315,7 +322,7 @@ authService:
   # -- AUTH_SOCIAL_LINK_ROUTES: mounts the bearer-only social link and unlink
   #    routes. Needs phase >= 2 (the session secrets).
   socialLinkRoutes: false
-  # -- OIDC and SAML sign-in through auth-service (AUTH_PROXY_OIDC / AUTH_PROXY_SAML on go-api).
+  # -- OIDC and SAML sign-in through auth-service. go-api SAML is forward-only; off answers 503.
   #    A switch on needs phase >= 2 and a complete set of settings: secretName and every key name its protocol reads
   #    (oidc: stateKey, appBaseURL, encryptionKey, encryptionSalt; saml: the same without stateKey). The render fails and
   #    names the key otherwise. auth-service gets AUTH_SSO_STATE_KEY, APP_BASE_URL, SETTINGS_ENCRYPTION_KEY and
@@ -464,8 +471,6 @@ authService:
   #    Secret). Both keys render together or not at all; phase >= 2 fails the
   #    render while the successor key is unset.
   sessionKeys:
-    # -- AUTH_JWT_SECRET_KEY is not set here: it is always the Secret and key
-    #    go-api reads as JWT_SECRET_KEY (hs256Secret), so the two cannot differ.
     # -- AUTH_SESSION_SUCCESSOR_KEY: 32 bytes, base64url without padding.
     successor:
       secretName: ""
@@ -489,6 +494,10 @@ authService:
     jwks:
       secretName: ""
       secretKey: web-jwks.json
+  # -- CHAOS-13945: the named principal reference kind of POST /v1/authorize. query-api's workload principal (prn_),
+  #    the only caller that may name a principal by its id (the X-DH-Internal-* header carrier); it must also be in
+  #    AUTH_AUTHORIZE_CALLER_SUBJECTS. Renders AUTH_AUTHORIZE_NAMED_PRINCIPAL_CALLER. Empty renders nothing (the kind is off).
+  namedPrincipalCaller: ""
   # -- CHAOS-12662: the rate limits of the policy decision point routes (/v1/authorize, /v1/authorize:batch and /v1/authorize:repositories), per pod.
   #    callerPerSecond/callerBurst: the token bucket of ONE caller workload on ONE route; the effective per-caller limit
   #    is that times authService.replicas. A batch costs its decision count (at most 100), so callerBurst and routeBurst
@@ -1373,7 +1382,7 @@ web:
     AUTH_SECRET: ""
     NODE_ENV: "production"
   # -- CHAOS-10446: where web's AUTH_SECRET (the Auth.js session secret) comes
-  #    from: one Secret key, never the shared Secret and never JWT_SECRET_KEY.
+  #    from: one Secret key, never the shared Secret.
   #    REQUIRED when web.enabled unless web.env.AUTH_SECRET is set, or
   #    web.localDevelopment.enabled is set with web.env.NODE_ENV not production;
   #    the render fails otherwise.
@@ -1629,18 +1638,20 @@ migrations:
     #    SHARE lock on sync_run_units). OFF = no such Job in the render; turn it
     #    on for the roll that carries revision 0159 on a database with a large
     #    sync_run_units. The Job fails, and so does the release before the
-    #    migrate Job, unless the index ends present and valid. With
-    #    localBundledPostgres the Job runs on pre-upgrade only. Pass a helm --timeout above activeDeadlineSeconds.
+    #    migrate Job, unless the index ends present and valid. The Job runs on
+    #    pre-upgrade only (a fresh install has no table when pre-install hooks run; the revision builds the index on the empty table). Pass a helm --timeout above activeDeadlineSeconds.
     streakIndex:
       enabled: false
-      activeDeadlineSeconds: 2400
+      # -- 1700 since revision 0167's finalize-outbox hook Job joined the budget: ix_sync_run_units_failure_streak is
+      #    present and valid on prod (catalog read 2026-11-23), so this Job finds it and ends at once.
+      activeDeadlineSeconds: 1700
       # -- lock_timeout of the table-lock probe before each attempt, in seconds (1 to 60). The waits for older
       #    transactions are not under it: they run up to deadlineSeconds.
       lockTimeoutSeconds: 5
       # -- window of the whole build in seconds: CREATE/DROP INDEX CONCURRENTLY wait for older transactions up to it.
       #    deadlineSeconds + 360 must not exceed activeDeadlineSeconds; the migrate Job (up to 1800 s) runs after
       #    this hook inside the same helm --timeout.
-      deadlineSeconds: 1800
+      deadlineSeconds: 1270
       attempts: 3
       retryDelaySeconds: 15
     # -- Build ix_sync_run_units_open_run CONCURRENTLY in a
@@ -1650,13 +1661,36 @@ migrations:
     #    SHARE lock on sync_run_units). OFF = no such Job in the render; turn it
     #    on for the roll that carries revision 0161 on a database with a large
     #    sync_run_units. The Job fails, and so does the release before the
-    #    migrate Job, unless the index ends present and valid. With
-    #    localBundledPostgres the Job runs on pre-upgrade only. Pass a helm --timeout above activeDeadlineSeconds.
+    #    migrate Job, unless the index ends present and valid. The Job runs on
+    #    pre-upgrade only (a fresh install has no table when pre-install hooks run; the revision builds the index on the empty table). Pass a helm --timeout above activeDeadlineSeconds.
     openUnitsIndex:
       enabled: false
       # -- The index is small (about 2 MiB at 830k units), so the Job is short. The hook budget is
-      #    streakIndex 2400 + openUnitsIndex 700 + the migrate Job 1800 + a 500 s rollout margin = 5400 s, the
-      #    helm --timeout of 90m; a larger value here needs a smaller streakIndex or a larger helm --timeout.
+      #    streakIndex 1700 + openUnitsIndex 700 + finalizeOutboxIndex 700 + the migrate Job 1800 + a 500 s rollout
+      #    margin = 5400 s, the helm --timeout of 90m; a larger value here needs a smaller streakIndex or a larger
+      #    helm --timeout.
+      activeDeadlineSeconds: 700
+      # -- lock_timeout of the table-lock probe before each attempt, in seconds (1 to 60). The waits for older
+      #    transactions are not under it: they run up to deadlineSeconds.
+      lockTimeoutSeconds: 5
+      # -- window of the whole build in seconds; deadlineSeconds + 430 (the 70 s first-connect wait, startup and
+      #    cleanup) must not exceed activeDeadlineSeconds.
+      deadlineSeconds: 240
+      attempts: 3
+      retryDelaySeconds: 15
+    # -- Build ix_worker_job_outbox_finalize_domain_id CONCURRENTLY in a
+    #    weight -2 pre-hook Job (`dho migrate postgres build-index
+    #    finalize-outbox`), BEFORE the migrate Job runs revision 0167 (which
+    #    then finds the index and does nothing; its plain build would hold a
+    #    SHARE lock on worker_job_outbox and stop every outbox write). OFF = no
+    #    such Job in the render; turn it on for the roll that carries revision
+    #    0167 on a database with a large worker_job_outbox. The Job fails, and
+    #    so does the release before the migrate Job, unless the index ends
+    #    present and valid. The Job runs on pre-upgrade only (a fresh
+    #    install has no table when pre-install hooks run; the revision builds the index on the empty table). Pass a helm --timeout above activeDeadlineSeconds.
+    finalizeOutboxIndex:
+      enabled: false
+      # -- The index holds only the metrics.daily_finalize rows (about 49k of 482k outbox rows), so the Job is short.
       activeDeadlineSeconds: 700
       # -- lock_timeout of the table-lock probe before each attempt, in seconds (1 to 60). The waits for older
       #    transactions are not under it: they run up to deadlineSeconds.
@@ -1859,13 +1893,6 @@ config:
 # =============================================================================
 # Secrets
 # =============================================================================
-# -- CHAOS-10446: the Secret holding JWT_SECRET_KEY (the HS256 access-token key), apart
-#    from the shared Secret the Go worker groups envFrom, so no worker or web pod can
-#    mint a user token. Empty with secrets.create: the chart creates <release>-hs256.
-#    Required when secrets.create is false.
-hs256Secret:
-  externalSecretName: ""
-
 secrets:
   # -- Create a Kubernetes Secret from these values. Set to false to use an
   #    existing secret (externalSecretName).
@@ -1917,8 +1944,6 @@ secrets:
     #    leg grants (API_DATABASE_ROLE, default devhealth_api). Required when
     #    goApi.enabled.
     API_DATABASE_URI: ""
-    # -- Rendered into the hs256 Secret (hs256Secret), never the shared one.
-    JWT_SECRET_KEY: ""
     SETTINGS_ENCRYPTION_KEY: ""
     ADMIN_API_KEY: ""
     GITHUB_TOKEN: ""

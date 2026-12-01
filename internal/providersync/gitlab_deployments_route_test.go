@@ -119,7 +119,7 @@ func TestGitLabDeploymentsRouteMirrorsPythonCoreFailureAsEmptySuccess(t *testing
 	doer := &gitLabDeploymentsDoer{t: t, responses: []gitLabDeploymentsResponse{
 		{body: gitLabRepositoryFixture},
 		{body: `[]`},
-		{status: http.StatusServiceUnavailable, body: `{"message":"temporary"}`},
+		{status: http.StatusNotFound, body: `{"message":"404 Not Found"}`},
 	}}
 	claim := nativeTestClaim("gitlab", "deployments")
 	batch, err := (GitLabDeploymentsRouteHandler{}).Collect(
@@ -178,9 +178,11 @@ func TestGitLabDeploymentsRouteMirrorsPythonBestEffortReleaseAndMRErrors(t *test
 	t.Parallel()
 	doer := &gitLabDeploymentsDoer{t: t, responses: []gitLabDeploymentsResponse{
 		{body: gitLabRepositoryFixture},
-		{status: http.StatusServiceUnavailable, body: `{"message":"temporary"}`},
+		{status: http.StatusNotFound, body: `{"message":"404 Not Found"}`},
 		{body: `[{"id":501,"iid":7,"status":"success","environment":{"name":"production"},"created_at":"2026-07-22T10:00:00Z","sha":"abc"}]`},
-		{status: http.StatusServiceUnavailable, body: `{"message":"temporary"}`},
+		// An answered 4xx on the MR lookup stays best effort; a failed lookup (5xx, rate limit) stops the unit
+		// (CHAOS-14578, TestDeploymentsLookupFailureHoldsTheWatermark).
+		{status: http.StatusNotFound, body: `{"message":"404 Not Found"}`},
 	}}
 	claim := nativeTestClaim("gitlab", "deployments")
 	batch, err := (GitLabDeploymentsRouteHandler{}).Collect(

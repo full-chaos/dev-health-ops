@@ -226,8 +226,8 @@ func TestChunkedExecutorResumesPreparedChunksWithoutRecollection(t *testing.T) {
 	if !checkpoint.InventoryComplete || checkpoint.NextOrdinal != checkpoint.TotalChunks {
 		t.Fatalf("checkpoint after resume=%+v", checkpoint)
 	}
-	if len(sink.destinations) != 12 {
-		t.Fatalf("sink writes=%d want 12", len(sink.destinations))
+	if len(sink.destinations) != 14 {
+		t.Fatalf("sink writes=%d want 14", len(sink.destinations))
 	}
 }
 
@@ -353,7 +353,7 @@ func chunkedTestBatch(t *testing.T, claim Claim) CompleteRouteBatch {
 	t.Helper()
 	destinations := []string{
 		"ci_pipeline_runs", "ci_job_runs", "ci_acceptance_checks",
-		"test_suite_results", "test_case_results", "coverage_snapshots",
+		"test_suite_results", "test_case_results", "coverage_snapshots", "testops_run_report_completeness",
 	}
 	effects := make([]EffectBatch, 0, len(destinations))
 	for _, destination := range destinations {
@@ -430,7 +430,7 @@ func (store *chunkMemoryStore) LoadChunkCheckpoint(
 }
 
 func (store *chunkMemoryStore) PrepareChunk(
-	_ context.Context, claim Claim, input PreparedProviderChunk, now time.Time,
+	_ context.Context, claim Claim, input PreparedProviderChunk, now, _ time.Time,
 ) (PreparedProviderChunk, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
@@ -480,7 +480,7 @@ func (store *chunkMemoryStore) PrepareChunk(
 // snapshots and restores its own state so a mid-group failure cannot leave a
 // partially prepared emission, exactly as the single transaction cannot.
 func (store *chunkMemoryStore) PrepareChunkGroup(
-	ctx context.Context, claim Claim, chunks []PreparedProviderChunk, now time.Time,
+	ctx context.Context, claim Claim, chunks []PreparedProviderChunk, now, leaseNow time.Time,
 ) ([]PreparedProviderChunk, error) {
 	if len(chunks) == 0 {
 		return nil, ErrInvalidConfiguration
@@ -495,7 +495,7 @@ func (store *chunkMemoryStore) PrepareChunkGroup(
 
 	prepared := make([]PreparedProviderChunk, 0, len(chunks))
 	for _, chunk := range chunks {
-		out, err := store.PrepareChunk(ctx, claim, chunk, now)
+		out, err := store.PrepareChunk(ctx, claim, chunk, now, leaseNow)
 		if err != nil {
 			store.mu.Lock()
 			store.checkpoint, store.chunks = snapshotCheckpoint, snapshotChunks

@@ -55,6 +55,9 @@ func resolveRepoIDs(ctx context.Context, client QueryClient, repoRefs []string, 
 // asOf is the response's own instant, so every metric in one response
 // resolves the same team membership.
 func repoScopeFilter(ctx context.Context, client QueryClient, f Filters, orgID, repoColumn string, asOf time.Time) (string, []dhclickhouse.Binding, error) {
+	if f.Scope.unresolved || f.Scope.developerNamed() {
+		return unresolvedScopeFilter, nil, nil
+	}
 	repoRefs := teamscope.NamedRepoRefs(f.Scope.Level, f.Scope.IDs, f.What.Repos)
 
 	explicitIDs, err := resolveRepoIDs(ctx, client, repoRefs, orgID)
@@ -83,8 +86,15 @@ func repoFilterRequested(f Filters) bool {
 // filterEmptyReason is Response.FilterEmptyReason (CHAOS-9098): why the
 // repositories a request names matched nothing, by the one rule of
 // teamscope.ClassifyEmptyFilter. nil when the request names no repository, and
-// whenever something matched.
+// whenever something matched. An unresolved service or developer scope says so
+// with its own reason (CHAOS-13707); an unresolved repository scope keeps the
+// repository rule.
 func filterEmptyReason(ctx context.Context, client QueryClient, f Filters, orgID string, asOf time.Time) (*teamscope.EmptyReason, error) {
+	if f.Scope.Unresolved() {
+		if reason := teamscope.ScopeNotFoundReason(f.Scope.Level); reason != nil {
+			return reason, nil
+		}
+	}
 	refs := teamscope.NamedRepoRefs(f.Scope.Level, f.Scope.IDs, f.What.Repos)
 	if len(refs) == 0 {
 		return nil, nil
@@ -122,13 +132,18 @@ func repoFilterApplied(f Filters, metricScope string) *bool {
 	// A work-item metric is narrowed through the items linked to the
 	// repositories' pull requests (CHAOS-9094), a repository metric through
 	// its repo_id.
-	applied := metricScope == "repo" || metricScope == "team"
+	applied := (metricScope == "repo" || metricScope == "team") && !f.Scope.developerNamed()
 	return &applied
 }
 
 // scopeFilterForMetric ports scope_filter_for_metric (api/services/
 // filtering.py:129-147).
 func scopeFilterForMetric(ctx context.Context, client QueryClient, metricScope string, f Filters, orgID, teamColumn, repoColumn string, asOf time.Time) (string, []dhclickhouse.Binding, error) {
+	if f.Scope.unresolved || f.Scope.developerNamed() {
+		// No metric of Home has a developer dimension here: a developer scope, known or not, answers no data, never the
+		// organization's numbers under a person's name.
+		return unresolvedScopeFilter, nil, nil
+	}
 	if metricScope == "team" && f.Scope.Level == "team" {
 		return scopeClauseMulti(f.Scope.IDs, teamColumn), scopeBindingsMulti(f.Scope.IDs), nil
 	}
@@ -136,6 +151,13 @@ func scopeFilterForMetric(ctx context.Context, client QueryClient, metricScope s
 		return repoScopeFilter(ctx, client, f, orgID, repoColumn, asOf)
 	}
 	return "", nil, nil
+}
+
+// oneTeamScope reports that a team-keyed metric is read for exactly one team: that team's view of the stored rows
+// (CHAOS-14379). No team and a team set read the org view (a team set is CHAOS-10665's). The ids are a set by then
+// (ResolveScope), so [t, t] is the one team t.
+func oneTeamScope(metricScope string, f Filters) bool {
+	return !f.Scope.unresolved && metricScope == "team" && f.Scope.Level == "team" && len(f.Scope.IDs) == 1
 }
 
 // scopeShareForMetric is the weight of a summed repository metric under a team scope: the share of each repository the

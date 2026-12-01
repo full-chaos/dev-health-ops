@@ -167,7 +167,7 @@ func TestPreparedChunkSurvivesTheStoreRoundTripAtTheCrossings(t *testing.T) {
 		claim := nativeTestClaim("github", "cicd")
 		store := NewInProcessChunkLedger(claim)
 		chunk := chunkEndingAt(t, target)
-		prepared, err := store.PrepareChunk(ctx, claim, chunk, now)
+		prepared, err := store.PrepareChunk(ctx, claim, chunk, now, now)
 		if err != nil {
 			t.Fatalf("length %d: prepare: %v", target, err)
 		}
@@ -205,7 +205,7 @@ func (handler paddedEmissionHandler) CollectChunks(
 ) error {
 	destinations := []string{
 		"ci_pipeline_runs", "ci_job_runs", "ci_acceptance_checks",
-		"test_suite_results", "test_case_results", "coverage_snapshots",
+		"test_suite_results", "test_case_results", "coverage_snapshots", "testops_run_report_completeness",
 	}
 	effects := make([]EffectBatch, 0, len(destinations))
 	for index, destination := range destinations {

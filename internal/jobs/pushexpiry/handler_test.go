@@ -84,6 +84,14 @@ func token(expires time.Time) Token {
 		Scopes: []byte(`["ingest:write","ingest:read"]`), ExpiresAt: expires}
 }
 
+func pinClock(handler *Handler) {
+	pinned, err := time.Parse(time.RFC3339, due)
+	if err != nil {
+		panic(err)
+	}
+	handler.now = func() time.Time { return pinned }
+}
+
 func newHandler(t *testing.T, store Store, on bool) (*Handler, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
@@ -125,6 +133,7 @@ func TestSweepSendsEveryExpiredTokenOnceAcrossPages(t *testing.T) {
 		store.tokens = append(store.tokens, token(shared))
 	}
 	handler, _ := newHandler(t, store, true)
+	pinClock(handler)
 	if err := handler.Work(context.Background(), execution(due)); err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +157,7 @@ func TestSweepStopsAtTheRunCap(t *testing.T) {
 		store.tokens = append(store.tokens, token(time.Date(2026, 11, 1, 0, 0, i, 0, time.UTC)))
 	}
 	handler, _ := newHandler(t, store, true)
+	pinClock(handler)
 	if err := handler.Work(context.Background(), execution(due)); err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +173,7 @@ func TestSweepCountsAFailedTokenAndGoesOn(t *testing.T) {
 	}
 	store.failIDs[store.tokens[0].ID] = true
 	handler, logs := newHandler(t, store, true)
+	pinClock(handler)
 	err := handler.Work(context.Background(), execution(due))
 	if err == nil || isPermanent(err) {
 		t.Fatalf("want a retryable error, got %v", err)

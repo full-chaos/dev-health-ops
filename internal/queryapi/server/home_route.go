@@ -27,6 +27,7 @@ import (
 	dhclickhouse "github.com/full-chaos/dev-health-go/clickhouse"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
+	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/home"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/routeswitch"
@@ -63,7 +64,8 @@ type homeRESTResponse struct {
 	LimitingFactor        home.LimitingFactor          `json:"limiting_factor"`
 	DataConfidence        home.DataConfidence          `json:"data_confidence"`
 	// FilterEmptyReason (CHAOS-9098, Go-only, last): why the repositories the
-	// request names matched nothing (repository_not_in_team, repository_not_found);
+	// request names matched nothing (repository_not_in_team, repository_not_found), or service_not_found /
+	// developer_not_found for an unresolved service or developer scope (CHAOS-13707);
 	// null when it names none and whenever something matched.
 	FilterEmptyReason *string `json:"filter_empty_reason"`
 }
@@ -222,7 +224,7 @@ func newHomeGetHandler(client home.QueryClient, pgPool home.PGQueryClient) http.
 			return
 		}
 
-		query := r.URL.Query()
+		query := httpapi.Query(r)
 		scopeType := lastQueryValue(query, "scope_type")
 		if scopeType == "" {
 			scopeType = "org"

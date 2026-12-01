@@ -6,10 +6,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sort"
 	"time"
 
@@ -192,8 +192,19 @@ const (
 	// A database error the chunk store flattened into the checkpoint conflict
 	// (providersync.ChunkStoreError): transient, so the retry policy stays.
 	causeClassCheckpointStoreError = "checkpoint_store_error"
+	// A unit write the database refused for a transient reason (deadlock,
+	// serialization failure, lost connection; providersync.ErrStoreTransient)
+	// after its bounded in-place retry. Not capped: the registry ceiling holds.
+	causeClassStoreTransient = "store_transient"
+	// A chunk effect write whose ClickHouse connection dropped on an INSERT
+	// call while the work context was live (providersync.SinkConnectionDroppedError;
+	// a dropped read inside the write stays unclassified): the effect
+	// recovery makes the retry safe. Not capped: the registry ceiling holds.
+	causeClassSinkConnectionDropped = "sink_connection_dropped"
 	// "provider_" + providerfoundation.ErrorClass for the rest.
 	causeClassProviderPrefix = "provider_"
+	// The one class a progress refund applies to (CHAOS-14574).
+	causeClassProviderTransient = causeClassProviderPrefix + string(providerfoundation.ErrorTransient)
 )
 
 var providerErrorClasses = map[providerfoundation.ErrorClass]struct{}{
@@ -226,6 +237,17 @@ func causeClass(err error, timedOut bool) string {
 	var storeErr *providersync.ChunkStoreError
 	if errors.As(err, &storeErr) {
 		return causeClassCheckpointStoreError
+	}
+	if errors.Is(err, providersync.ErrStoreTransient) {
+		return causeClassStoreTransient
+	}
+	var sinkDropErr *providersync.SinkConnectionDroppedError
+	if errors.As(err, &sinkDropErr) {
+		return causeClassSinkConnectionDropped
+	}
+	var bodyRead chunkBodyReadError
+	if errors.As(err, &bodyRead) {
+		return causeClassProviderTransient
 	}
 	var providerErr *providerfoundation.ProviderError
 	if errors.As(err, &providerErr) && !providerErr.AfterResponse() {
@@ -402,6 +424,11 @@ func safeCause(
 			cause += fmt.Sprintf(" provider_status=%d", providerErr.StatusCode)
 		}
 	}
+	var storeTransient *providersync.StoreTransientError
+	if errors.As(err, &storeTransient) {
+		cause += fmt.Sprintf(" store_write=%s store_step=%s sqlstate=%s",
+			storeTransient.Write, storeTransient.Step, storeTransient.SQLState)
+	}
 	return cause
 }
 
@@ -414,7 +441,11 @@ const (
 	retryCauseClaimFailed      = "claim_failed"
 	retryCauseReleaseFailed    = "release_for_retry_failed"
 	retryCauseFailWriteFailed  = "terminal_write_failed"
-	retryCauseExecution        = "execution_failed"
+	// The completion or failure write was refused transiently after its
+	// in-place retry; the unit is released so it does not hold its slot.
+	retryCauseCompleteWriteTransient = "complete_write_transient"
+	retryCauseFailWriteTransient     = "terminal_write_transient"
+	retryCauseExecution              = "execution_failed"
 	// The DEFERRAL persistence paths (codex r2, P2). These are the arms where
 	// the work itself did not fail -- a chunk continuation, a provider rate
 	// limit, a shared-budget collision -- and only the write that RECORDS the
@@ -491,7 +522,7 @@ const RateLimitCategory = "rate_limit"
 // ChunkContinuationRepository. Production's PostgresRepository implements it.
 type RateLimitDeferralRepository interface {
 	RateLimitEpisode(context.Context, providersync.Claim) (providersync.RateLimitEpisode, error)
-	DeferForRateLimit(context.Context, providersync.Claim, time.Time, time.Time, providersync.RateLimitObservation) error
+	DeferForRateLimit(context.Context, providersync.Claim, time.Time, time.Time, providersync.RateLimitObservation, providersync.RateLimitEpisodeStep) error
 }
 
 // ChunkContinuationRepository is optional so legacy repository test doubles
@@ -499,6 +530,12 @@ type RateLimitDeferralRepository interface {
 // PostgresRepository implements it for the opt-in chunk route.
 type ChunkContinuationRepository interface {
 	DeferChunkContinuation(context.Context, providersync.Claim, time.Time, time.Time) error
+}
+
+// ChunkProgressRefundRepository is optional for the same reason. Production's
+// PostgresRepository implements it with the chunk continuation's statement.
+type ChunkProgressRefundRepository interface {
+	RefundChunkProgress(context.Context, providersync.Claim, int, time.Time, time.Time) (bool, error)
 }
 
 type Handler struct {
@@ -771,6 +808,29 @@ func (handler *Handler) observeCicdPartialSuccess(
 	)
 }
 
+// observeGitHubTestsExpiredArtifacts counts the expired report artifacts a github cicd/tests unit committed
+// (dev_health_provider_artifact_skipped_total{reason="artifact_expired"}, CHAOS-13980). Call it only after Repository.Complete
+// returned nil: the route does not count them itself, because it runs once per attempt and a failed attempt that is recollected
+// would charge the same artifact again. The count is the committed report_member/artifact_expired observation.
+func (handler *Handler) observeGitHubTestsExpiredArtifacts(claim providersync.Claim, payload map[string]any) {
+	if handler == nil || claim.Provider != "github" || (claim.Dataset != "cicd" && claim.Dataset != "tests") {
+		return
+	}
+	incomplete, ok := providersync.DecodeGitHubTestsIncomplete(payload["incomplete"])
+	if !ok {
+		return
+	}
+	for _, observation := range incomplete {
+		if observation.Component != "report_member" || observation.Cause != "artifact_expired" {
+			continue
+		}
+		for count := 0; count < observation.Count; count++ {
+			handler.ProviderMetrics.RecordArtifactRead(claim.Provider, claim.Dataset)
+			handler.ProviderMetrics.RecordArtifactSkipped(claim.Provider, claim.Dataset, observation.Cause)
+		}
+	}
+}
+
 // logLifecycle records the safe, authoritative identity of one provider-unit
 // attempt. River arguments deliberately carry only the unit ID, so provider,
 // dataset, mode, and run identity become available only after Claim. Keep this
@@ -832,6 +892,36 @@ func (handler *Handler) logLifecycleWith(
 // unit that needs hundreds of attempts is otherwise visible only as River
 // snoozes, and nothing told the bounds apart. Counts, milliseconds and a closed
 // reason vocabulary only: no cursor, row or payload content.
+// logRateLimitEpisodeRestart is the one line of an episode restart: the unit,
+// the counters it had, and the checkpoint marks that proved progress.
+func logRateLimitEpisodeRestart(
+	ctx context.Context,
+	execution *jobruntime.Execution[jobruntime.ProviderUnitArgs],
+	claim providersync.Claim,
+	episode providersync.RateLimitEpisode,
+) {
+	if execution == nil || episode.Mark == nil || episode.Checkpoint == nil {
+		return
+	}
+	logger := execution.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.InfoContext(ctx, "sync_provider_unit_rate_limit_episode_restarted",
+		"provider", claim.Provider,
+		"dataset", claim.Dataset,
+		"job_id", execution.JobID,
+		"attempt", execution.Attempt,
+		"sync_run_id", claim.SyncRunID,
+		"sync_unit_id", claim.ID,
+		"prior_deferrals", episode.Deferrals,
+		"old_prepared_chunks", episode.Mark.PreparedChunks,
+		"old_next_ordinal", episode.Mark.NextOrdinal,
+		"new_prepared_chunks", episode.Checkpoint.PreparedChunks,
+		"new_next_ordinal", episode.Checkpoint.NextOrdinal,
+	)
+}
+
 func (handler *Handler) logChunkAttempt(
 	ctx context.Context,
 	execution *jobruntime.Execution[jobruntime.ProviderUnitArgs],
@@ -947,8 +1037,7 @@ func (handler *Handler) reconcileRouteFault(
 			context.WithoutCancel(ctx), claim, RouteReconciliationCategory,
 			startedAt, handler.now(),
 		); failErr != nil {
-			return jobruntime.Retryable(jobruntime.WithSafeCauseText(failErr,
-				safeCause(retryCauseFailWriteFailed, claim, execution, failErr)))
+			return handler.failWriteFailed(ctx, execution, claim, failErr)
 		}
 		handler.observeLeaseRecovery(claim, jobruntime.SyncLeaseResultFailed)
 		handler.logLifecycle(ctx, execution, claim, "sync_provider_unit_finished", "failed", configurationErr)
@@ -970,6 +1059,54 @@ func (handler *Handler) reconcileRouteFault(
 	handler.observeLeaseRecovery(claim, jobruntime.SyncLeaseResultRetrying)
 	handler.logLifecycle(ctx, execution, claim, "sync_provider_unit_finished", "retrying", configurationErr)
 	return jobruntime.Retryable(jobruntime.WithSafeCause(routeReconciliationError(configurationErr)))
+}
+
+// failWriteFailed answers a refused durable Fail. A transient refusal releases
+// the unit (releaseAfterStoreTransient); any other refusal stays retryable
+// with the unit untouched, so a later attempt can record the outcome.
+func (handler *Handler) failWriteFailed(
+	ctx context.Context,
+	execution *jobruntime.Execution[jobruntime.ProviderUnitArgs],
+	claim providersync.Claim,
+	failErr error,
+) error {
+	if errors.Is(failErr, providersync.ErrStoreTransient) {
+		return handler.releaseAfterStoreTransient(ctx, execution, claim, failErr, retryCauseFailWriteTransient)
+	}
+	return jobruntime.Retryable(jobruntime.WithSafeCauseText(failErr,
+		safeCause(retryCauseFailWriteFailed, claim, execution, failErr)))
+}
+
+// releaseAfterStoreTransient ends an attempt whose Complete or Fail write the
+// database refused transiently after the repository's in-place retry. A unit
+// left running holds its bucket slot until its lease expires, so a non-final
+// attempt releases it for the same job's next attempt. The final attempt does
+// not: River discards the job after it, and a released unit with no consumer
+// would be stranded dispatching; lease repair recovers the running unit.
+func (handler *Handler) releaseAfterStoreTransient(
+	ctx context.Context,
+	execution *jobruntime.Execution[jobruntime.ProviderUnitArgs],
+	claim providersync.Claim,
+	writeErr error,
+	cause string,
+) error {
+	if execution.Attempt < execution.Definition.MaxAttempts {
+		if releaseErr := handler.Repository.ReleaseForRetry(
+			context.WithoutCancel(ctx), claim, handler.now(),
+		); releaseErr != nil {
+			// The refused write stays the cause (class store_transient, registry
+			// ceiling); the failed release is only logged next to it.
+			releaseCause := safeCause(retryCauseReleaseFailed, claim, execution, releaseErr)
+			slog.WarnContext(ctx, "provider unit release after a transient write failed",
+				"provider", claim.Provider, "dataset", claim.Dataset,
+				"write_cause", cause, "release_cause", releaseCause)
+		} else {
+			handler.observeLeaseRecovery(claim, jobruntime.SyncLeaseResultRetrying)
+		}
+	}
+	handler.logLifecycle(ctx, execution, claim, "sync_provider_unit_finished", "retrying", writeErr)
+	return jobruntime.Retryable(jobruntime.WithSafeCauseText(writeErr,
+		safeCause(cause, claim, execution, writeErr)))
 }
 
 func routeReconciliationError(configurationErr error) error {
@@ -998,6 +1135,10 @@ func validateProviderFamilyExecutionClaim(claim providersync.Claim) error {
 	return nil
 }
 
+// lifecycleResultUnitClosed is the sync_provider_unit_finished result of a job whose unit an
+// operator cancel or the feature gate closed for good: the job completes without work.
+const lifecycleResultUnitClosed = "unit_closed"
+
 func (handler *Handler) Work(
 	ctx context.Context,
 	execution *jobruntime.Execution[jobruntime.ProviderUnitArgs],
@@ -1020,6 +1161,16 @@ func (handler *Handler) Work(
 		LeaseDuration:        handler.LeaseDuration,
 		AllowExpiredRecovery: true,
 	})
+	var closed *providersync.UnitClosedError
+	if errors.As(err, &closed) {
+		// The job's work went with the unit's terminal failure: complete it now, not after four
+		// retries and a River discard.
+		handler.logLifecycleWith(ctx, execution, providersync.Claim{Unit: providersync.Unit{
+			ID: execution.Args.Payload.UnitID, SyncRunID: closed.SyncRunID,
+			Provider: closed.Provider, Dataset: closed.Dataset, Mode: closed.Mode,
+		}}, "sync_provider_unit_finished", lifecycleResultUnitClosed, nil, "closed_by", closed.Category)
+		return nil
+	}
 	if err != nil {
 		// claim carries nothing yet (Claim failed), so the cause is built from
 		// the classification alone. Both arms get one: a unit that is never
@@ -1056,6 +1207,9 @@ func (handler *Handler) Work(
 	var result providersync.CompleteRouteExecutionResult
 	workCtx, cancelWork := workContext(ctx, execution.Deadline)
 	defer cancelWork()
+	if descriptor.Chunked {
+		workCtx = providerfoundation.WithGatewayDeadlineClass(workCtx)
+	}
 	executor, err := handler.BuildExecutor(session)
 	if err == nil {
 		result, err = executor.Execute(workCtx, session, descriptor)
@@ -1080,16 +1234,26 @@ func (handler *Handler) Work(
 				context.WithoutCancel(ctx), session.Claim, payload,
 				result.Watermark, startedAt, handler.now(),
 			); completeErr != nil {
+				if errors.Is(completeErr, providersync.ErrStoreTransient) {
+					return handler.releaseAfterStoreTransient(
+						ctx, execution, session.Claim, completeErr, retryCauseCompleteWriteTransient,
+					)
+				}
 				err = completeErr
 			} else {
 				handler.observeBudgetComparison(ctx, session.Claim, budgetRows, result.RequestLedger.Dropped, earlierWork)
 				handler.observeCicdPartialSuccess(session.Claim, result.Watermark, payload)
+				handler.observeGitHubTestsExpiredArtifacts(session.Claim, payload)
 				handler.logLifecycle(ctx, execution, session.Claim, "sync_provider_unit_finished", "succeeded", nil)
 				return nil
 			}
 		}
 	}
 	completedAt := handler.now()
+	// A body cut mid-read on a chunked walk retries as provider_transient; it still ends: a refund needs checkpoint progress, the transient cap counts the rest.
+	if descriptor.Chunked && chunkedBodyReadFailure(err) {
+		err = chunkBodyReadError{err: err}
+	}
 	// The job time limit ended this attempt: the work context's own deadline,
 	// set before the lease deadline, or the job's, which the work context
 	// inherits. An error that merely wraps DeadlineExceeded is not enough: a
@@ -1134,18 +1298,31 @@ func (handler *Handler) Work(
 				return jobruntime.Retryable(jobruntime.WithSafeCauseText(episodeErr,
 					safeCause(retryCauseRateLimitEpisodeFailed, session.Claim, execution, episodeErr)))
 			}
-			plan, granted := planRateLimitDeferral(retryAfter, episode, session.Claim.ID, completedAt)
+			// A chunked walk whose checkpoint moved since the last deferral is
+			// making progress under a tight budget: its episode starts again, so
+			// the 10-deferral / 2 h cap only ends a walk that stopped moving.
+			step := providersync.RateLimitEpisodeStep{Mark: episode.Checkpoint}
+			planned := episode
+			if episode.Progressed() {
+				step.Restart = true
+				planned = providersync.RateLimitEpisode{}
+			}
+			plan, granted := planRateLimitDeferral(retryAfter, planned, session.Claim.ID, completedAt)
 			if granted {
 				if deferErr := deferrer.DeferForRateLimit(
-					context.WithoutCancel(ctx), session.Claim, plan.notBefore, completedAt, rateLimitObservation(err),
+					context.WithoutCancel(ctx), session.Claim, plan.notBefore, completedAt, rateLimitObservation(err), step,
 				); deferErr != nil {
 					return jobruntime.Retryable(jobruntime.WithSafeCauseText(deferErr,
 						safeCause(retryCauseRateLimitDeferFailed, session.Claim, execution, deferErr)))
 				}
+				if step.Restart {
+					handler.ProviderMetrics.RecordRateLimitEpisodeRestart(session.Claim.Provider, session.Claim.Dataset)
+					logRateLimitEpisodeRestart(ctx, execution, session.Claim, episode)
+				}
 				handler.ProviderMetrics.RecordUnitDeferred(session.Claim.Provider, session.Claim.Dataset, deferralReasonRateLimited)
 				handler.observeLeaseRecovery(session.Claim, jobruntime.SyncLeaseResultRetrying)
 				handler.logLifecycleWith(ctx, execution, session.Claim, "sync_provider_unit_finished", "rate_limited", err,
-					"deferral_reason", deferralReasonRateLimited, "deferrals", episode.Deferrals+1,
+					"deferral_reason", deferralReasonRateLimited, "deferrals", planned.Deferrals+1,
 					"delay_ms", plan.countdown.Milliseconds())
 				return jobruntime.RateLimited(err, plan.countdown)
 			}
@@ -1156,14 +1333,54 @@ func (handler *Handler) Work(
 				context.WithoutCancel(ctx), session.Claim, RateLimitCategory,
 				causeClass(err, false), nil, startedAt, completedAt,
 			); failErr != nil {
-				return jobruntime.Retryable(jobruntime.WithSafeCauseText(failErr,
-					safeCause(retryCauseFailWriteFailed, session.Claim, execution, failErr)))
+				return handler.failWriteFailed(ctx, execution, session.Claim, failErr)
 			}
 			logTerminalFailure(execution, session.Claim, RateLimitCategory, causeClass(err, false), nil)
 			handler.observeLeaseRecovery(session.Claim, jobruntime.SyncLeaseResultFailed)
 			handler.logLifecycle(ctx, execution, session.Claim, "sync_provider_unit_finished", "failed", err)
 			return jobruntime.Permanent(jobruntime.WithSafeCauseText(err,
 				safeCause(RateLimitCategory, session.Claim, execution, err)))
+		}
+	}
+	// A provider 5xx / gateway burst on a chunked walk is the provider being
+	// down, not the unit failing: defer it attempt-neutral so the unit keeps its
+	// chunk checkpoint, instead of spending five attempts in about 75 s and
+	// losing the checkpoint on the terminal failure (CHAOS-14696). A spent
+	// episode falls through to the ordinary arms below.
+	if gatewayBurstError(err) && descriptorIsChunked(session.Claim) {
+		if deferrer, supported := handler.Repository.(RateLimitDeferralRepository); supported {
+			episode, episodeErr := deferrer.RateLimitEpisode(context.WithoutCancel(ctx), session.Claim)
+			if episodeErr != nil {
+				return jobruntime.Retryable(jobruntime.WithSafeCauseText(episodeErr,
+					safeCause(retryCauseRateLimitEpisodeFailed, session.Claim, execution, episodeErr)))
+			}
+			step := providersync.RateLimitEpisodeStep{Mark: episode.Checkpoint}
+			planned := episode
+			if episode.Progressed() {
+				step.Restart = true
+				planned = providersync.RateLimitEpisode{}
+			}
+			if plan, granted := planGatewayBurstDeferral(planned, session.Claim.ID, completedAt); granted {
+				// No RateLimitObservation: a gateway burst must not feed the
+				// dispatch cooldown gate that a provider rate limit feeds.
+				if deferErr := deferrer.DeferForRateLimit(
+					context.WithoutCancel(ctx), session.Claim, plan.notBefore, completedAt,
+					providersync.RateLimitObservation{}, step,
+				); deferErr != nil {
+					return jobruntime.Retryable(jobruntime.WithSafeCauseText(deferErr,
+						safeCause(retryCauseRateLimitDeferFailed, session.Claim, execution, deferErr)))
+				}
+				if step.Restart {
+					handler.ProviderMetrics.RecordRateLimitEpisodeRestart(session.Claim.Provider, session.Claim.Dataset)
+					logRateLimitEpisodeRestart(ctx, execution, session.Claim, episode)
+				}
+				handler.ProviderMetrics.RecordUnitDeferred(session.Claim.Provider, session.Claim.Dataset, deferralReasonGatewayBurst)
+				handler.observeLeaseRecovery(session.Claim, jobruntime.SyncLeaseResultRetrying)
+				handler.logLifecycleWith(ctx, execution, session.Claim, "sync_provider_unit_finished", "deferred", err,
+					"deferral_reason", deferralReasonGatewayBurst, "deferrals", planned.Deferrals+1,
+					"delay_ms", plan.countdown.Milliseconds())
+				return jobruntime.RateLimited(err, plan.countdown)
+			}
 		}
 	}
 	// A healthy shared request bucket can be full when sibling provider units
@@ -1201,8 +1418,7 @@ func (handler *Handler) Work(
 		// never armed, leaving the run nonterminal. Stay retryable so a later
 		// attempt can record it, exactly as the route-reconciliation path does.
 		if failErr := handler.failTerminal(ctx, session.Claim, category, class, err, startedAt, completedAt); failErr != nil {
-			return jobruntime.Retryable(jobruntime.WithSafeCauseText(failErr,
-				safeCause(retryCauseFailWriteFailed, session.Claim, execution, failErr)))
+			return handler.failWriteFailed(ctx, execution, session.Claim, failErr)
 		}
 		// Only AFTER the durable transition, for the same reason
 		// observeLeaseRecovery is: a lost CAS leaves the unit retryable, and a
@@ -1220,6 +1436,9 @@ func (handler *Handler) Work(
 		// are each a compile-time literal at the top of this file.
 		return jobruntime.Permanent(jobruntime.WithSafeCauseText(err,
 			safeCause(category, session.Claim, execution, err)))
+	}
+	if delay, refunded := handler.refundProgressFailure(ctx, execution, session.Claim, result, err, completedAt); refunded {
+		return jobruntime.RetryableAfter(err, delay)
 	}
 	maxAttempts := execution.Definition.MaxAttempts
 	if limit := retryMaxAttempts(err); limit > 0 && limit < maxAttempts {
@@ -1246,6 +1465,10 @@ func (handler *Handler) Work(
 				return jobruntime.Permanent(jobruntime.WithSafeCauseText(err,
 					safeCause(exhaustedFailureCategory(session.Claim), session.Claim, execution, err)))
 			}
+		} else if errors.Is(failErr, providersync.ErrStoreTransient) {
+			return handler.releaseAfterStoreTransient(
+				ctx, execution, session.Claim, failErr, retryCauseFailWriteTransient,
+			)
 		}
 		return jobruntime.Retryable(jobruntime.WithSafeCauseText(err,
 			safeCause(exhaustedFailureCategory(session.Claim), session.Claim, execution, err)))
@@ -1264,6 +1487,53 @@ func (handler *Handler) Work(
 	// "dev-health job failed [retryable]" string.
 	return jobruntime.Retryable(jobruntime.WithSafeCauseText(err,
 		safeCause(retryCauseExecution, session.Claim, execution, err)))
+}
+
+// refundProgressFailure refunds an ordinary provider_transient failure of a
+// chunked attempt that moved the durable checkpoint (CHAOS-14574): sparse 5xx
+// answers over a long walk must not exhaust a unit that keeps committing
+// chunks. The refund is the chunk continuation's own write (attempts -1, an
+// attempt-neutral snooze) after the delay the ordinary retry of this attempt
+// would wait. The statement itself checks that the checkpoint moved past this
+// attempt's start and that the run is younger than 24 h; with no row written
+// the failure counts as before.
+func (handler *Handler) refundProgressFailure(
+	ctx context.Context,
+	execution *jobruntime.Execution[jobruntime.ProviderUnitArgs],
+	claim providersync.Claim,
+	result providersync.CompleteRouteExecutionResult,
+	err error,
+	completedAt time.Time,
+) (time.Duration, bool) {
+	if !result.AttemptStartRead || causeClass(err, false) != causeClassProviderTransient {
+		return 0, false
+	}
+	refunder, supported := handler.Repository.(ChunkProgressRefundRepository)
+	if !supported {
+		return 0, false
+	}
+	delay := progressRefundDelay(execution)
+	refunded, refundErr := refunder.RefundChunkProgress(
+		context.WithoutCancel(ctx), claim, result.AttemptStartOrdinal, completedAt.Add(delay), completedAt,
+	)
+	if refundErr != nil || !refunded {
+		return 0, false
+	}
+	handler.ProviderMetrics.RecordUnitDeferred(claim.Provider, claim.Dataset, deferralReasonProgressRefund)
+	handler.observeLeaseRecovery(claim, jobruntime.SyncLeaseResultRetrying)
+	handler.logLifecycleWith(ctx, execution, claim, "sync_provider_unit_finished", "continued", nil,
+		"deferral_reason", deferralReasonProgressRefund, "cause_class", causeClassProviderTransient,
+		"start_ordinal", result.AttemptStartOrdinal, "delay_ms", delay.Milliseconds())
+	return delay, true
+}
+
+// progressRefundDelay is the River retry delay of this attempt, at least 1 s.
+func progressRefundDelay(execution *jobruntime.Execution[jobruntime.ProviderUnitArgs]) time.Duration {
+	delay := jobruntime.RetryBackoff(execution.Definition, execution.JobID, execution.Attempt)
+	if delay < time.Second {
+		delay = time.Second
+	}
+	return delay
 }
 
 // rateLimitObservation is the budget dimension and the provider's delay of the
@@ -1296,6 +1566,8 @@ const (
 	deferralReasonBudgetContention  = "budget_contention"
 	deferralReasonRateLimited       = "rate_limited"
 	deferralReasonChunkContinuation = "chunk_continuation"
+	deferralReasonProgressRefund    = "progress_refund"
+	deferralReasonGatewayBurst      = "gateway_burst"
 )
 
 // budgetContentionMaxBackoff caps the contention delay's growth (CHAOS-7434).
@@ -1331,25 +1603,7 @@ func providerBudgetContentionDelay(unitID string, prior int) time.Duration {
 // claimed unit already carries (result.provider_budget_contention_deferrals,
 // written by DeferForBudgetContention). A missing or malformed value is 0.
 func budgetContentionDeferrals(claim providersync.Claim) int {
-	switch value := claim.Result["provider_budget_contention_deferrals"].(type) {
-	case float64:
-		if value >= 0 && value < 1e9 {
-			return int(value)
-		}
-	case int:
-		if value >= 0 {
-			return value
-		}
-	case int64:
-		if value >= 0 && value < 1e9 {
-			return int(value)
-		}
-	case json.Number:
-		if parsed, err := value.Int64(); err == nil && parsed >= 0 && parsed < 1e9 {
-			return int(parsed)
-		}
-	}
-	return 0
+	return providersync.BudgetContentionDeferrals(claim)
 }
 
 func cloneResult(input map[string]any) map[string]any {
@@ -1393,3 +1647,23 @@ func (authoritativeClaim) Finish(context.Context, jobruntime.Completion) error {
 
 var _ jobruntime.Handler[jobruntime.ProviderUnitArgs] = (*Handler)(nil)
 var _ jobruntime.Idempotency = AuthoritativeIdempotency{}
+
+// gatewayBurstError reports a provider 5xx answer of the classes that mean the
+// provider is not serving. A transport error (no status) is not one: the same
+// transient class also carries store and credential failures.
+func gatewayBurstError(err error) bool {
+	var providerErr *providerfoundation.ProviderError
+	if !errors.As(err, &providerErr) || providerErr.Class != providerfoundation.ErrorTransient || providerErr.AfterResponse() {
+		return false
+	}
+	switch providerErr.StatusCode {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+func descriptorIsChunked(claim providersync.Claim) bool {
+	descriptor, ok := providersync.Descriptor(claim.Provider, claim.Dataset)
+	return ok && descriptor.Chunked
+}

@@ -302,6 +302,21 @@ func declaredCredentialField(field string) (string, bool) {
 	return "", false
 }
 
+// knownNonSecretCredentialFields are credential keys whose names hold a secret part
+// but whose values are plain identifiers (the LaunchDarkly project key). A key is
+// skipped only on an exact, case-sensitive match of the whole name: any other
+// spelling or longer name is still registered as a secret.
+var knownNonSecretCredentialFields = []string{"project_key"}
+
+func isKnownNonSecretCredentialField(field string) bool {
+	for _, known := range knownNonSecretCredentialFields {
+		if field == known {
+			return true
+		}
+	}
+	return false
+}
+
 // warnedField is the field's identity for the once-only warning: every spelling of
 // a declared field is one field. An undeclared name keeps its own text (the text
 // stays in memory, never in a log line).
@@ -314,8 +329,7 @@ func warnedField(field string) string {
 
 // warnAttrs names the setting, and the credential field when there is one. The
 // field travels as its own attribute: its key is not a protected word and a
-// declared name survives the redactor. A name the platform does not declare is
-// reported by length only.
+// declared name survives the redactor. Any other name is reported by length only.
 func warnAttrs(name, field string) []any {
 	if field == "" {
 		return []any{"setting", name}
@@ -492,7 +506,7 @@ func registerCredentialFields(fields map[string]any) {
 	for name, value := range fields {
 		switch typed := value.(type) {
 		case string:
-			if isSecretField(name) {
+			if isSecretField(name) && !isKnownNonSecretCredentialField(name) {
 				registerField("integration credential", name, typed)
 			}
 		case map[string]any:

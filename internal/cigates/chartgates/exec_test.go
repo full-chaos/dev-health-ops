@@ -81,6 +81,28 @@ func scrapeArtifactSkips(g *guard) (metric string, labels []string) {
 	return "", nil
 }
 
+// scrapeArtifactReads records one artifact read on the real exporter and returns the metric name and label keys.
+func scrapeArtifactReads(g *guard) (metric string, labels []string) {
+	m := providerfoundation.NewMetrics()
+	m.RecordArtifactRead("github", "commits")
+	var out bytes.Buffer
+	if err := m.WritePrometheus(&out); err != nil {
+		g.failf("providerfoundation WritePrometheus failed: %v", err)
+		return "", nil
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, "dev_health_provider_artifact_reads") && strings.Contains(line, "{") {
+			name, rest, _ := strings.Cut(line, "{")
+			for _, m := range sampleLabels.FindAllStringSubmatch(rest, -1) {
+				labels = append(labels, m[1])
+			}
+			sort.Strings(labels)
+			return name, labels
+		}
+	}
+	return "", nil
+}
+
 // registryFlagNames is every long flag and alias the real option registry accepts.
 func registryFlagNames() map[string]bool {
 	out := map[string]bool{}

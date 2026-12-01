@@ -18,8 +18,8 @@ import (
 // Python api: the router of this package holds host port 8000 and sends each
 // request to go-api or query-api. These tests read compose.yml and hold the
 // parts of that shape a routing test of the file alone cannot see: which
-// service has the port, what the router mounts, what a plane publishes, who
-// mounts the envelope key, what each plane waits for, and how go-api gets its
+// service has the port, what the router mounts, what a plane publishes,
+// what each plane waits for, and how go-api gets its
 // own ClickHouse login.
 //
 // composeStackFindings is the check. TestComposeStackRunsTheRouterAndNoPythonAPI
@@ -42,8 +42,6 @@ const composeFilePath = "compose.yml"
 const (
 	routerService      = "router"
 	planesNetwork      = "planes"
-	keysInitService    = "envelope-keys-init"
-	keysVolume         = "envelope_keys"
 	routerConfigTarget = "/etc/nginx/nginx.conf"
 )
 
@@ -70,11 +68,6 @@ var proofRouteSwitches = map[string]bool{
 	"GO_API_PROOF_ROUTE_ENABLED":       true,
 	"GO_API_PROOF_WRITE_ROUTE_ENABLED": true,
 }
-
-var (
-	probeHostFlag     = regexp.MustCompile(`--host[ =](\S+)`)
-	probeLoopbackHost = regexp.MustCompile(`^"?(localhost|0\.0\.0\.0|::1|127(\.[0-9]+)*)"?$`)
-)
 
 var routeSwitchName = regexp.MustCompile(`^GO_API_[A-Z0-9_]+_ENABLED$`)
 
@@ -285,7 +278,6 @@ func composeStackFindings(text []byte) ([]string, error) {
 	}
 
 	// Host port 8000 is the router's, and a plane publishes no plane listener.
-	var keyMounters, privateMounters []string
 	planeMembers := []string{}
 	for _, name := range names {
 		service := stack.Services[name]
@@ -299,19 +291,6 @@ func composeStackFindings(text []byte) ([]string, error) {
 			}
 			if listener, isPlane := planeListener[name]; isPlane && containerPort == listener {
 				found("plane port: %s publishes its plane listener (%s) on host port %s; only the router reaches a plane", name, listener, hostPort)
-			}
-		}
-		mounts, err := service.mounts()
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-		for _, mount := range mounts {
-			if mount.source != keysVolume {
-				continue
-			}
-			keyMounters = append(keyMounters, name)
-			if mount.subpath == "private" {
-				privateMounters = append(privateMounters, name)
 			}
 		}
 		networks, err := service.networkAddresses()
@@ -406,7 +385,7 @@ func composeStackFindings(text []byte) ([]string, error) {
 		if service.Healthcheck == nil || !equalStrings(service.Healthcheck.Test, planeHealthcheck) {
 			found("plane health: %s has no `dho reconciler healthcheck` probe, so the router cannot wait for it", plane)
 		}
-		for _, before := range []string{keysInitService, "go-river-provision", "go-river-migrate"} {
+		for _, before := range []string{"go-river-provision", "go-river-migrate"} {
 			if service.DependsOn[before].Condition != "service_completed_successfully" {
 				found("plane order: %s waits for %s with %q, want service_completed_successfully", plane, before, service.DependsOn[before].Condition)
 			}
@@ -433,37 +412,6 @@ func composeStackFindings(text []byte) ([]string, error) {
 	// grants only to a login that exists.
 	if got := stack.Services["go-river-migrate"].DependsOn["go-river-provision"].Condition; got != "service_completed_successfully" {
 		found("plane grants: go-river-migrate waits for go-river-provision with %q, want service_completed_successfully", got)
-	}
-
-	// The envelope key: written by the init service, private half to go-api
-	// only, both halves read-only.
-	if init, ok := stack.Services[keysInitService]; !ok {
-		found("envelope key: there is no %s service", keysInitService)
-	} else if init.Restart != "no" {
-		found("envelope key: %s has restart %q, want \"no\": a refusal must not loop", keysInitService, init.Restart)
-	}
-	sort.Strings(keyMounters)
-	wantMounters := []string{keysInitService, goAPIHost, queryAPIHost}
-	sort.Strings(wantMounters)
-	if !equalStrings(keyMounters, wantMounters) {
-		found("envelope key: the key volume is mounted by %v, want exactly %v", keyMounters, wantMounters)
-	}
-	if !equalStrings(privateMounters, []string{goAPIHost}) {
-		found("envelope key: the private half is mounted by %v, want go-api alone", privateMounters)
-	}
-	for plane, half := range map[string]string{goAPIHost: "private", queryAPIHost: "public"} {
-		mounts, _ := stack.Services[plane].mounts()
-		for _, mount := range mounts {
-			if mount.source != keysVolume {
-				continue
-			}
-			if mount.subpath != half {
-				found("envelope key: %s mounts the %q part of the key volume, want %q only", plane, mount.subpath, half)
-			}
-			if !mount.readOnly {
-				found("envelope key: %s mounts the %s half read-write", plane, half)
-			}
-		}
 	}
 
 	// go-api trusts the forwarded headers of the router's one address.
@@ -514,30 +462,12 @@ func composeStackFindings(text []byte) ([]string, error) {
 	if !systemLogsMounted {
 		found("system logs: clickhouse does not mount the system logs file at %s, so the system log tables have no ttl", systemLogsFileTarget)
 	}
-	probe := ""
-	if clickHouse.Healthcheck != nil && len(clickHouse.Healthcheck.Test) == 2 && clickHouse.Healthcheck.Test[0] == "CMD-SHELL" {
-		probe = clickHouse.Healthcheck.Test[1]
+	var probeTest []string
+	if clickHouse.Healthcheck != nil {
+		probeTest = clickHouse.Healthcheck.Test
 	}
-	if !strings.Contains(probe, "clickhouse-client") || !strings.Contains(probe, "SELECT 1") {
-		found("clickhouse health: the probe is %q, want a CMD-SHELL clickhouse-client `SELECT 1` on the native port: clients dial 9000, and an HTTP /ping probe passes before 9000 listens", probe)
-	}
-	if strings.Contains(probe, "8123") {
-		found("clickhouse health: the probe uses the HTTP port 8123, want the native port")
-	}
-	if !strings.Contains(probe, "h=$$(hostname -i") {
-		found("clickhouse health: the probe does not take its host from hostname -i: the first-boot temporary server listens on 127.0.0.1 only and would pass a loopback probe")
-	}
-	if match := probeHostFlag.FindStringSubmatch(probe); match == nil {
-		found("clickhouse health: the probe has no --host: the client would dial loopback")
-	} else if probeLoopbackHost.MatchString(match[1]) {
-		found("clickhouse health: the probe host %s is loopback: the first-boot temporary server listens on 127.0.0.1 only and would pass it", match[1])
-	} else if match[1] != `"$$h"` {
-		found("clickhouse health: the probe host is %s, want \"$$h\" (the container's own address from hostname -i)", match[1])
-	}
-	for _, token := range strings.Fields(probe) {
-		if token == "-u" || token == "-p" || strings.HasPrefix(token, "--user") || strings.HasPrefix(token, "--password") || strings.Contains(strings.ToUpper(token), "PASSWORD") {
-			found("clickhouse health: the probe carries a credential (%q): it would show in the process list; clickhouse-client reads CLICKHOUSE_USER and CLICKHOUSE_PASSWORD from the environment", token)
-		}
+	for _, finding := range clickHouseProbeFindings(probeTest) {
+		found("%s", finding)
 	}
 	if stack.Services["migrate"].DependsOn[clickHouseService].Condition != "service_healthy" {
 		found("migrate order: migrate waits for clickhouse with %q, want service_healthy: it dials the native port at once", stack.Services["migrate"].DependsOn[clickHouseService].Condition)
@@ -639,8 +569,8 @@ func TestComposeStackCheckSeesEachDefect(t *testing.T) {
 		},
 		{
 			name: "the query plane published on a host port",
-			old:  "    volumes:\n      # Only the public/ subpath: the JWKS and nothing else.\n",
-			new:  "    ports:\n      - \"8090:8090\"\n    volumes:\n      # Only the public/ subpath: the JWKS and nothing else.\n",
+			old:  "    networks:\n      - default\n      - planes\n    volumes:\n",
+			new:  "    networks:\n      - default\n      - planes\n    ports:\n      - \"8090:8090\"\n    volumes:\n",
 			want: "plane port: query-api publishes its plane listener",
 		},
 		{
@@ -666,18 +596,6 @@ func TestComposeStackCheckSeesEachDefect(t *testing.T) {
 			old:  routerMount,
 			new:  "      - ./" + RouterConfigPath + ":" + routerConfigTarget + "\n",
 			want: "router config: the generated file is mounted read-write",
-		},
-		{
-			name: "no read-only flag on the private key mount",
-			old:  "        target: /run/envelope/private\n        read_only: true\n",
-			new:  "        target: /run/envelope/private\n",
-			want: "envelope key: go-api mounts the private half read-write",
-		},
-		{
-			name: "the private key mounted into query-api",
-			old:  "        target: /run/envelope/public\n        read_only: true\n        volume:\n          subpath: public\n",
-			new:  "        target: /run/envelope/public\n        read_only: true\n        volume:\n          subpath: private\n",
-			want: "envelope key: the private half is mounted by [go-api query-api]",
 		},
 		{
 			name: "another nginx build",
@@ -909,8 +827,8 @@ func TestComposeStackCheckSeesEachDefect(t *testing.T) {
 		},
 		{
 			name: "the query-api role named by neither service",
-			old:  "      QUERY_API_DATABASE_ROLE: ${QUERY_API_DATABASE_ROLE:-devhealth_query_api}\n      GO_API_ENVELOPE_JWKS_PATH:",
-			new:  "      GO_API_ENVELOPE_JWKS_PATH:",
+			old:  "      QUERY_API_DATABASE_ROLE: ${QUERY_API_DATABASE_ROLE:-devhealth_query_api}\n      CORS_ALLOWED_ORIGINS:",
+			new:  "      CORS_ALLOWED_ORIGINS:",
 			old2: "      QUERY_API_DATABASE_ROLE: ${QUERY_API_DATABASE_ROLE:-devhealth_query_api}\n    depends_on:\n      go-river-provision:\n",
 			new2: "    depends_on:\n      go-river-provision:\n",
 			want: "plane grants: go-river-migrate has QUERY_API_DATABASE_ROLE \"\" and query-api logs in as \"\"",
@@ -922,12 +840,6 @@ func TestComposeStackCheckSeesEachDefect(t *testing.T) {
 			old2: "      DEV_HEALTH_CH_API_PASSWORD: ${API_CLICKHOUSE_PASSWORD:-dho_api_ch}\n",
 			new2: "",
 			want: "api login: clickhouse reads the password from DHO_API_CH_PASSWORD = \"\" and go-api logs in with \"\"",
-		},
-		{
-			name: "a plane that does not wait for the key",
-			old:  "    depends_on:\n      envelope-keys-init:\n        condition: service_completed_successfully\n      go-river-provision:\n        condition: service_completed_successfully\n      go-river-migrate:\n        condition: service_completed_successfully\n      postgres:\n        condition: service_healthy\n      clickhouse:\n",
-			new:  "    depends_on:\n      go-river-provision:\n        condition: service_completed_successfully\n      go-river-migrate:\n        condition: service_completed_successfully\n      postgres:\n        condition: service_healthy\n      clickhouse:\n",
-			want: "plane order: query-api waits for envelope-keys-init with \"\"",
 		},
 	} {
 		t.Run(plant.name, func(t *testing.T) {

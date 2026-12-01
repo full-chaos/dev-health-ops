@@ -32,7 +32,11 @@ type githubTestsCorruptArtifactDoer struct {
 	// recordSkipped, a different disposition from an unreadable container, and
 	// it must still fail the batch closed.
 	oversizedReports bool
-	archiveRequests  int
+	// extraMembers are added to every healthy archive (CHAOS-14030).
+	extraMembers map[string]string
+	// archive, when set, is served for every healthy artifact instead of the generated one.
+	archive         []byte
+	archiveRequests int
 }
 
 const githubTestsBlobErrorDocument = `{"message":"Not Found","documentation_url":"https://docs.github.com/rest"}`
@@ -63,14 +67,20 @@ func (doer *githubTestsCorruptArtifactDoer) Do(request *http.Request) (*http.Res
 				Request:    request,
 			}, nil
 		}
-		members := map[string]string{"junit.xml": githubTestsMultiSuiteJUnit(1)}
+		members := map[string]string{"junit.xml": githubTestsNamedMultiSuiteJUnit("a"+strconv.Itoa(id)+"-", 1)}
 		if doer.oversizedReports {
 			members = make(map[string]string, githubTestsMaxReportsPerRun+1)
 			for i := 0; i <= githubTestsMaxReportsPerRun; i++ {
 				members["report-"+strconv.Itoa(i)+".xml"] = githubTestsMultiSuiteJUnit(1)
 			}
 		}
+		for name, body := range doer.extraMembers {
+			members[name] = body
+		}
 		archive := githubTestsZip(doer.t, members)
+		if doer.archive != nil {
+			archive = doer.archive
+		}
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": {"application/zip"}},

@@ -174,8 +174,9 @@ func fetchLastIngestedAt(ctx context.Context, client QueryClient, orgID string) 
         SELECT maxOrNull(computed_at) AS last_ingested_at
         FROM repo_metrics_daily FINAL
         WHERE org_id = {org_id:String}
+          AND %s
         %s
-    `, settingsMaxExecutionTime())
+    `, liverow.Predicate("repo_metrics_daily", ""), settingsMaxExecutionTime())
 	rows, err := client.Query(ctx, query, []dhclickhouse.Binding{{Name: "org_id", Value: orgID}})
 	if err != nil {
 		return nil, fmt.Errorf("people: fetch_last_ingested_at query: %w", err)
@@ -255,8 +256,9 @@ func fetchCoverage(ctx context.Context, client QueryClient, startDay, endDay tim
         FROM repo_metrics_daily FINAL
         WHERE day >= {start_day:Date} AND day < {end_day:Date}
           AND org_id = {org_id:String}
+          AND %s
         %s
-    `, settingsMaxExecutionTime()), []dhclickhouse.Binding{
+    `, liverow.Predicate("repo_metrics_daily", ""), settingsMaxExecutionTime()), []dhclickhouse.Binding{
 		{Name: "start_day", Value: formatDay(startDay)},
 		{Name: "end_day", Value: formatDay(endDay)},
 		{Name: "org_id", Value: orgID},
@@ -271,6 +273,7 @@ func fetchCoverage(ctx context.Context, client QueryClient, startDay, endDay tim
             toFloat64(count(*)) AS total
         FROM work_item_cycle_times FINAL
         WHERE day >= {start_day:Date} AND day < {end_day:Date}
+          AND completed_at IS NOT NULL
           AND org_id = {org_id:String}
         %s
     `, settingsMaxExecutionTime()), []dhclickhouse.Binding{
@@ -288,6 +291,7 @@ func fetchCoverage(ctx context.Context, client QueryClient, startDay, endDay tim
             toFloat64(count(*)) AS total
         FROM work_item_cycle_times FINAL
         WHERE day >= {start_day:Date} AND day < {end_day:Date}
+          AND completed_at IS NOT NULL
           AND org_id = {org_id:String}
         %s
     `, settingsMaxExecutionTime()), []dhclickhouse.Binding{
@@ -427,6 +431,7 @@ func fetchPersonWorkMix(ctx context.Context, client QueryClient, identities []st
             toFloat64(count()) AS value
         FROM work_item_cycle_times FINAL
         WHERE day >= {start_day:Date} AND day < {end_day:Date}
+          AND completed_at IS NOT NULL
           AND assignee IN {identities:Array(String)}
           AND org_id = {org_id:String}
         GROUP BY key, name
@@ -465,9 +470,13 @@ func fetchPersonWorkMix(ctx context.Context, client QueryClient, identities []st
 // scalar avg() with NO GROUP BY -- the same "always exactly one row,
 // possibly NULL over zero matching rows" shape personMetricValueQuery's
 // own doc comment documents (a person idle in this window, or whose
-// items never carry lead_time_hours, is unexceptional) -- so both
-// branches are wrapped `coalesce(toFloat64(...), 0)`, not just
-// toFloat64.
+// items never carry lead_time_hours, is unexceptional). An average over
+// no rows is unknown, not 0 hours (CHAOS-14625): HAVING count() > 0
+// leaves a stage whose window holds no stored input out of the answer.
+// The coalesce stays only to keep the column Float64 for the scan; a
+// branch that passes HAVING always has an average.
+// Waiting reads a subset of Active's rows, so an item with a cycle time
+// and no lead time leaves Active served and Waiting omitted.
 func fetchPersonFlowBreakdown(ctx context.Context, client QueryClient, identities []string, startDay, endDay time.Time, orgID string) ([]FlowStageItem, error) {
 	query := fmt.Sprintf(`
         SELECT
@@ -479,6 +488,7 @@ func fetchPersonFlowBreakdown(ctx context.Context, client QueryClient, identitie
           AND assignee IN {identities:Array(String)}
           AND org_id = {org_id:String}
           AND cycle_time_hours IS NOT NULL
+        HAVING count() > 0
 
         UNION ALL
 
@@ -492,6 +502,7 @@ func fetchPersonFlowBreakdown(ctx context.Context, client QueryClient, identitie
           AND org_id = {org_id:String}
           AND lead_time_hours IS NOT NULL
           AND cycle_time_hours IS NOT NULL
+        HAVING count() > 0
         %s
     `, settingsMaxExecutionTime())
 	rows, err := client.Query(ctx, query, []dhclickhouse.Binding{

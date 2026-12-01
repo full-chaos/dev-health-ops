@@ -80,7 +80,7 @@ var errNotADict = errors.New("stored credential value is not a dict")
 // GitLab is listed by this plane; a GitHub credential is refused with 501.
 func (h handlers) repos(w http.ResponseWriter, r *http.Request) {
 	var problems pybody.Errors
-	query := r.URL.Query()
+	query := pybody.Query(r)
 	owner := pybody.LastQueryValue(query, "owner")
 	search := pybody.LastQueryValue(query, "search")
 	maxRepos, _ := problems.QueryInt("max_repos", pybody.LastQueryValue(query, "max_repos"), 100, nil, nil)
@@ -283,8 +283,9 @@ func (h handlers) listGitHubRepos(w http.ResponseWriter, r *http.Request, creden
 		return
 	}
 	// {**decrypted, "base_url": decrypted.get("base_url") or config.get("base_url")}
+	// An App credential signs with a key its row config does not own: only its stored base or the default API takes it.
 	base, _ := stored.Get("base_url")
-	if !pyjson.Truthy(base) {
+	if gc := githubFromMapping(stored); !pyjson.Truthy(base) && (gc == nil || !gc.app) {
 		var err error
 		if base, err = credential.configGet("base_url"); err != nil {
 			fail(err)

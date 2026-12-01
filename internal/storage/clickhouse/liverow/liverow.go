@@ -59,6 +59,13 @@ func NewestValue(column, prefix string) string {
 	return "argMax(" + prefix + column + ", " + prefix + "computed_at)"
 }
 
+// ownWriterRetracted are the tables that hold the rule in their own writers through a Retracted column (DEFAULT 0, 1 on
+// the row that retires a key) and are not in the registry: cicd_metrics_daily (migration 159), whose (repository, day) the
+// cicd family retires when a recompute counts no run on it any more. A computed row stores 0.
+var ownWriterRetracted = map[string]string{
+	"cicd_metrics_daily": "retracted",
+}
+
 // noRuleForReaders are the registry tables in which a MEASURED row can hold 0
 // or NULL in every measure, so a measured row and a retraction row are equal
 // and no reader can drop one and keep the other. A reader of such a table
@@ -79,6 +86,9 @@ func Tables() []string {
 	for table := range ownWriterMarkers {
 		tables = append(tables, table)
 	}
+	for table := range ownWriterRetracted {
+		tables = append(tables, table)
+	}
 	sort.Strings(tables)
 	return tables
 }
@@ -89,6 +99,9 @@ func Registered(table string) bool {
 		return false
 	}
 	if _, own := ownWriterMarkers[table]; own {
+		return true
+	}
+	if _, own := ownWriterRetracted[table]; own {
 		return true
 	}
 	_, ok := teamkeytables.ByTable(table)
@@ -116,6 +129,9 @@ func Predicate(table, qualifier string) string {
 		}
 		return "(" + strings.Join(parts, " OR ") + ")"
 	}
+	if column, own := ownWriterRetracted[table]; own {
+		return "(" + prefix + column + " = 0)"
+	}
 	return mustTable(table).LiveRow(prefix)
 }
 
@@ -133,7 +149,32 @@ func NewestPredicate(table, qualifier string) string {
 		}
 		return "(" + strings.Join(parts, " OR ") + ")"
 	}
+	if column, own := ownWriterRetracted[table]; own {
+		return "(argMax(" + prefix + column + ", " + prefix + "computed_at) = 0)"
+	}
 	return "(" + mustTable(table).LiveHaving(prefix) + ")"
+}
+
+// NewestAnyLivePredicate is the rule for a reader that must give ONE answer for a key whose newest computed_at holds more
+// than one row (a live row and a retraction row written in the same second): the key is a measurement when ANY row at its
+// newest computed_at is a measurement, and is left out only when EVERY row there is a retraction. NewestPredicate picks one
+// of the tied rows (argMax), and the pick can differ between two queries over the same data. It belongs in the HAVING of a
+// GROUP BY of the key, like NewestPredicate; qualifier is as for Predicate.
+//
+// Only a table with a Retracted column has this rule; it panics for any other table, as Predicate does for a table with no
+// rule. The tuple max takes the newest computed_at first and then the largest 1 - retracted of the rows at that stamp.
+func NewestAnyLivePredicate(table, qualifier string) string {
+	prefix := qualifierPrefix(table, qualifier)
+	column, own := ownWriterRetracted[table]
+	if !own {
+		if declared, registered := teamkeytables.ByTable(table); registered {
+			column = declared.Retracted
+		}
+	}
+	if column == "" {
+		panic("liverow: no retraction column for table " + table)
+	}
+	return "(tupleElement(max((" + prefix + "computed_at, 1 - " + prefix + column + ")), 2) = 1)"
 }
 
 // Columns returns the columns of table that the rule reads, in the order of
@@ -146,6 +187,9 @@ func NewestPredicate(table, qualifier string) string {
 func Columns(table string) []string {
 	if columns, own := ownWriterMarkers[table]; own {
 		return append([]string(nil), columns...)
+	}
+	if column, own := ownWriterRetracted[table]; own {
+		return []string{column}
 	}
 	declared := mustTable(table)
 	if declared.Retracted != "" {

@@ -135,10 +135,6 @@ on:
       - 'docker/go-worker.Dockerfile'
       - 'tests/compatibility/river/**'
       - 'ci/check_go.sh'
-      - 'ci/bigboy/compose.bigboy.*.yml'
-      - 'ci/bigboy/compose.bigboy.yml'
-      - 'ci/bigboy/images.env'
-      - 'ci/bigboy/**'
       - 'docker/init-extra-dbs.sh'
       # CHAOS-6584: the venue-oracles registry and what validates it. The
       # venue-oracles job decides relevance from this list, so a registry-only
@@ -367,29 +363,10 @@ env:
   GOPROXY: https://proxy.golang.org|direct
 
 jobs:
-  # Runner contract v1.6 (signed 2026-09-03, chris via CF team-lead,
-  # /Users/chris/projects/full-chaos/dev-health/.remember/lanes/
-  # lane-4904-acr-runners/contract-v1.6-signed.md -- supersedes v1.5.1's
-  # fallback-poller pattern for routed jobs) originally gave this job TWO
-  # legs sharing one `name:` (a hosted `ubuntu-26.04-arm` leg plus this
-  # self-hosted one), same shape as go-container-reproducibility below.
-  #
-  # HOSTED LEG DROPPED (chris 2026-09-04 16:59): the enterprise's
-  # GitHub-hosted runner label list is exactly ubuntu-latest/ubuntu-22.04/
-  # ubuntu-24.04 (+ windows/macos) -- ubuntu-26.04-arm was never a real
-  # hosted label there. There is no non-arm64 substitute either: this job's
-  # entire purpose is proving CHAOS-4818's FMA bit-pattern behavior on REAL
-  # arm64 hardware (see "Confirm this runner is actually arm64" below,
-  # which fails loud rather than silently validate the wrong
-  # architecture), so an x64 fallback would prove nothing and is worse than
-  # not running. This job (id kept as `go-arm64-numeric-parity`, dropping
-  # the old `-self-hosted` suffix so it is the sole, direct producer of the
-  # `go-arm64-numeric-parity` check) now runs ONLY when the ARC pool is
-  # routable: `vars.SELF_HOSTED_RUNNERS == 'enabled'` and not a fork PR
-  # (fork PRs never get a self-hosted runner in a public repo). When
-  # SELF_HOSTED_RUNNERS is 'disabled', or on a fork PR, this check simply
-  # does not run -- it is not one of the ruleset-required contexts, so
-  # that is a coverage gap, not a merge blocker.
+  # CHAOS-4818's FMA bit-pattern goldens on REAL arm64 hardware (see "Confirm this runner is actually arm64" below,
+  # which fails loud rather than validate the wrong architecture). It ran on the ARC pool, the only arm64 runner the
+  # enterprise had; with the pool retired (D6994) it runs on GitHub's hosted ubuntu-24.04-arm runner. Not one of the
+  # ruleset-required contexts.
   #
   # Sizing kept at this job's pre-poller baseline (timeout-minutes: 10,
   # unchanged since 97792e2b2/CHAOS-4818's original single-job version).
@@ -399,25 +376,9 @@ jobs:
   go-arm64-numeric-parity:
     name: go-arm64-numeric-parity
     if: >-
-      (!(github.event_name == 'pull_request' && github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'ci:full'))) &&
-      (vars.SELF_HOSTED_RUNNERS == 'enabled' &&
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.ref == '') ||
-      github.event_name == 'release' ||
-      github.event_name == 'schedule'))
-    runs-on: [self-hosted, oci-arc-runners]
+      (!(github.event_name == 'pull_request' && github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'ci:full')))
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
-    env:
-      # CHAOS-4906 pool module cache (09-03): same warm, persistent
-      # GOMODCACHE/GOCACHE this pool's other setup-go-using self-hosted
-      # jobs restate explicitly (see go-storage-integration-shard-
-      # self-hosted's identical comment) -- helm rev 6, hostPath at
-      # /var/lib/oci-arc-runners/go-cache on bigboy. NEVER run `go clean
-      # -cache`/`go clean -modcache` against this path -- shared,
-      # cross-job, cross-repo; cleanup ownership is the pool's.
-      GOMODCACHE: /mnt/go-cache/mod
-      GOCACHE: /mnt/go-cache/build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -426,13 +387,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
-          # `false`: actions/setup-go's own cache defaults to `true`,
-          # which would restore/save a GitHub Actions cache TARBALL into
-          # the pool's persistent, concurrently-shared hostPath above --
-          # a real corruption risk against other jobs/legs reading and
-          # writing it simultaneously on this single-node pool. Same
-          # reasoning as go-storage-integration-shard-self-hosted's
-          # identical setting.
           cache: false
 
       - name: Confirm this runner is actually arm64
@@ -440,7 +394,7 @@ jobs:
           set -euo pipefail
           arch="$(go env GOARCH)"
           if [ "${arch}" != "arm64" ]; then
-            echo "expected GOARCH=arm64 on oci-arc-runners, got '${arch}'" >&2
+            echo "expected GOARCH=arm64 on ubuntu-24.04-arm, got '${arch}'" >&2
             exit 1
           fi
 
@@ -541,10 +495,29 @@ jobs:
           echo "::notice title=INTEGRATION SHARDS SKIPPED: DOCS-ONLY CHANGE::ci/codeql_docs_only.sh (from the base commit) classified this change docs-only"
 
       - name: Set up Go
+        id: setup-go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
+          cache: false
+      - name: Locate the Go module and build caches
+        id: go-cache-paths
+        run: |
+          {
+            echo "mod=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Restore the Go module and build caches (every event; saved only by main pushes and the merge queue)
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
 
       # CHAOS-9947: a pull request runs only the integration shards whose test
       # binaries a change can reach (CHAOS-13075: a ready pull request, or any pull request with a ci:integration or
@@ -626,87 +599,15 @@ jobs:
       - name: Name why no integration shard runs
         id: skip
         run: echo "reason=${INTEGRATION_SKIP_REASON:-}" >> "${GITHUB_OUTPUT}"
+      - name: Save the Go module and build caches (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
-  # Runner contract v1.6 (signed 2026-09-03, chris via CF team-lead,
-  # /Users/chris/projects/full-chaos/dev-health/.remember/lanes/
-  # lane-4904-acr-runners/contract-v1.6-signed.md -- supersedes v1.5.1's
-  # fallback-poller pattern for routed jobs). go-container-reproducibility
-  # further down needs a working Docker daemon for its real container
-  # builds. Byte-identical precondition job to docker-images.yml's own
-  # dind-smoke-test (#2180), which has not proven this pool's dind
-  # capability in production either (that PR is still open) -- this
-  # proves it independently for go.yml's own use, per the contract's
-  # "docker-socket/testcontainers jobs only after the pool's dind is
-  # proven for that job" clause.
-  #
-  # go-storage-integration-shard was ALSO routed through this pool in an
-  # earlier version of this PR; reverted (chris ruling 09-03, via CF): 5
-  # of its 6 shard legs timed out at the pool's 25m inner cap under real
-  # co-tenancy (5-8 concurrent pods across ops+acr, plus two bigboy-native
-  # suites and a codex round sharing the same 16-core box), measured
-  # against the SAME shards' consistent ~12min wall on hosted runners
-  # (6 green runs, 11m27s-12m44s, never close to 20min) -- a genuine 2x+
-  # contention penalty, not a cache-cold or timeout-sizing problem
-  # (GOMODCACHE/GOCACHE were confirmed warm throughout, zero `go:
-  # downloading` lines in any failed shard's log). The pool has no
-  # additional cores to give this suite (chris: maxRunners stays 8,
-  # hosted-60 is the intended overflow for contention-sensitive suites).
-  # go-container-reproducibility and this dind-smoke-test precondition
-  # stay on the pool -- both passed clean on the same warm-cache run
-  # (16m44s, well under its own 25m cap) and are not matrix/concurrency-
-  # sensitive the way six simultaneous shard legs are.
-  dind-smoke-test:
-    if: (!(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full'))) && (vars.SELF_HOSTED_RUNNERS == 'enabled' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.event.inputs.ref == '') || github.event_name == 'release' || github.event_name == 'schedule'))
-    runs-on: [self-hosted, oci-arc-runners]
-    # CHAOS-4906 (09-04): job-level `concurrency:` serialization was tried
-    # here and on go-container-reproducibility-self-hosted, then REVERTED
-    # the same day -- GitHub's concurrency semantics allow at most ONE
-    # running AND ONE pending job per group; a THIRD event's job then
-    # cancels the still-pending second one, `cancel-in-progress: false`
-    # notwithstanding (that setting only protects a job already RUNNING).
-    # Measured: with #2197/#2199/#2192 pushing minutes apart, #2197's
-    # go-container-reproducibility was cancelled at 2m40s -- a required
-    # check turned red by a job-level group meant to help it. No
-    # replacement serialization mechanism here; see the 57m/51m sizing
-    # below (CHAOS-5067) for how contention is handled instead (accept
-    # variance, size the cap to survive it, not queue jobs against each
-    # other).
-    timeout-minutes: 5
-    steps:
-      - name: Confirm a Docker daemon is reachable
-        run: |
-          set -euo pipefail
-          if ! docker info > docker-info.txt 2>&1; then
-            echo "FATAL: docker info failed on this oci-arc-runners pod, no reachable Docker daemon -- see docker-info.txt in the job log for the actual error." >&2
-            cat docker-info.txt >&2
-            exit 1
-          fi
-          echo "docker info succeeded:"
-          cat docker-info.txt
-
-      - name: Confirm the daemon can actually build and run a container
-        run: |
-          set -euo pipefail
-          workdir="$(mktemp -d)"
-          trap 'rm -rf -- "${workdir}"' EXIT
-          printf 'FROM busybox\nCMD ["echo", "dind-smoke-test-ok"]\n' > "${workdir}/Dockerfile"
-          if ! docker build -t dind-smoke-test:local "${workdir}"; then
-            echo "FATAL: docker build failed on this oci-arc-runners pod, the daemon answers docker info but cannot build an image." >&2
-            exit 1
-          fi
-          output="$(docker run --rm dind-smoke-test:local)"
-          docker rmi dind-smoke-test:local > /dev/null 2>&1 || true
-          if [ "${output}" != "dind-smoke-test-ok" ]; then
-            echo "FATAL: built the smoke-test image but docker run produced ${output@Q}, expected dind-smoke-test-ok." >&2
-            exit 1
-          fi
-          echo "docker build + run succeeded: ${output}"
-
-  # Hosted-only (chris ruling 09-03, via CF, after a measured pool
-  # contention penalty -- see the comment above dind-smoke-test above):
-  # this job briefly had a self-hosted twin gated on SELF_HOSTED_RUNNERS,
-  # same shape as go-container-reproducibility below. Reverted; the pool
-  # stays for go-container-reproducibility only.
   go-storage-integration-shard:
     name: go-storage-integration-shard-${{ matrix.target }}-${{ matrix.shard }}
     needs: go-storage-integration-plan
@@ -736,10 +637,29 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Go
+        id: setup-go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
+          cache: false
+      - name: Locate the Go module and build caches
+        id: go-cache-paths
+        run: |
+          {
+            echo "mod=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Restore the Go module and build caches (every event; saved only by main pushes and the merge queue)
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
 
       # Authenticated Docker Hub pulls. Anonymous pulls are rate limited per IP,
       # and a hosted runner shares that IP with everyone else on it -- which is
@@ -771,13 +691,34 @@ jobs:
         run: bash ci/check_go.sh integration-prepull
 
       - name: Run isolated storage integration shard ${{ matrix.target }} ${{ matrix.shard }}
+        env:
+          # Every integration shard (CHAOS-13766; the providersync shards write their own go-test-json/) runs each go test group
+          # with -json into this runner directory and prints the plain log from it; the raw events (they carry test output)
+          # never leave the runner: the JUnit step below and the timings reduction read them.
+          GO_INTEGRATION_LEG_JSON_DIR: ${{ matrix.target != 'providersync' && format('{0}/go-integration-leg-json', runner.temp) || '' }}
         run: bash ci/check_go.sh integration-shard "${{ matrix.target }}" "${{ matrix.shard }}"
 
-      - name: Write JUnit XML next to the per-test json
+      - name: Write JUnit XML parts of the shard's go test -json
         continue-on-error: true
-        if: always() && matrix.target == 'providersync'
-        # CHAOS-13193: the product tests sync reads .xml and .info members only; the .json stays for the shard weights.
-        run: bash ci/go_test_json_to_junit.sh go-test-json
+        if: always()
+        # CHAOS-13193: the product tests sync reads .xml and .info members only. CHAOS-13766: every shard converts its own events
+        # (providersync: go-test-json/, the others: the runner-only leg directory) into one go-junit-part-<target>-<shard>
+        # artifact (excluded from the sync's 25-artifact cap); go-storage-integration merges the parts into one report. The XML
+        # leaves go-test-json/, so the providersync json artifact below is not a second report of the same tests.
+        env:
+          LEG_JSON_DIR: ${{ runner.temp }}/go-integration-leg-json
+        run: bash ci/go_junit_part.sh go-junit-part go-test-json "${LEG_JSON_DIR}"
+
+      - name: Upload the shard's JUnit part
+        continue-on-error: true
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-junit-part-${{ matrix.target }}-${{ matrix.shard }}
+          path: go-junit-part/
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
 
       - name: Upload per-test timing json
         continue-on-error: true
@@ -788,6 +729,38 @@ jobs:
           path: go-test-json/
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Reduce the packages shard go test -json to per-test timings
+        if: always() && matrix.target == 'packages'
+        continue-on-error: true
+        # One row per finished test and per package (empty test: the package's final pass/fail/skip), package<TAB>test<TAB>
+        # action<TAB>elapsed seconds, gzipped. No test output leaves the runner. A line that is not a JSON event is skipped.
+        # The shard's pass or fail is decided by the step above, never by this one.
+        run: |
+          mkdir -p go-test-timings
+          for f in "${RUNNER_TEMP}"/go-integration-leg-json/*.json; do
+            [ -f "${f}" ] || continue
+            jq -R -r 'fromjson? | select(type == "object" and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | [.Package, (.Test // ""), .Action, (.Elapsed // 0)] | @tsv' "${f}"
+          done | gzip -9 > "go-test-timings/integration-packages-${{ matrix.shard }}.tsv.gz"
+
+      - name: Upload the packages shard per-test timings
+        if: always() && matrix.target == 'packages'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-test-timings-integration-packages-${{ matrix.shard }}
+          path: go-test-timings/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Save the Go module and build caches (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
       - name: Log out of GitHub Container Registry
         if: always()
@@ -834,11 +807,32 @@ jobs:
           echo "rows=$(grep -c '^ROW' "${rows}" || true)" >> "${GITHUB_OUTPUT}"
 
       - name: Set up Go
+        id: setup-go
         if: steps.select.outputs.rows != '0'
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
+          cache: false
+      - name: Locate the Go module and build caches
+        id: go-cache-paths
+        if: steps.select.outputs.rows != '0'
+        run: |
+          {
+            echo "mod=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Restore the Go module and build caches (every event; saved only by main pushes and the merge queue)
+        id: go-cache
+        if: steps.select.outputs.rows != '0'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-paths.outputs.mod }}
+            ${{ steps.go-cache-paths.outputs.build }}
+          key: go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            go-shared-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
 
       - name: Log in to GitHub Container Registry
         if: steps.select.outputs.rows != '0'
@@ -998,6 +992,47 @@ jobs:
           rm -f -- "${timed_file}"
           exit 0
 
+      # CHAOS-13766: fan-in of the shard JUnit parts. Best effort and after the verdict above: none of these steps can change the
+      # job's result. The merged report is the ONE go-test-junit-integration artifact of the run (the parts are excluded from
+      # the sync's artifact cap by their go-junit-part- prefix); every testcase is kept, failed ones with their full output.
+      - name: Download the shard JUnit parts
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: go-junit-part-*
+          path: junit-parts
+
+      - name: Merge the shard JUnit parts into one report
+        if: always()
+        continue-on-error: true
+        env:
+          JUNIT_MERGED_NAME: go-integration-junit
+        run: |
+          mkdir -p junit-merged
+          # The parts are go-junit-report documents: one <testsuites> root each. Every <testsuite> (so every testcase, a failed
+          # one with its full output) is copied unchanged under one new root.
+          {
+            printf '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites>\n'
+            while IFS= read -r part; do
+              awk '/^<\?xml/ { next } /<testsuites[ >\/]/ { root = 1 } root { if ($0 ~ />[ \t]*$/) root = 0; next } /<\/testsuites>/ { next } { print }' "${part}"
+            done < <(find junit-parts -type f -name '*.xml' | LC_ALL=C sort)
+            printf '</testsuites>\n'
+          } > "junit-merged/${JUNIT_MERGED_NAME}.xml"
+          if [ -z "$(find junit-parts -type f -name '*.xml' 2>/dev/null)" ]; then echo "::warning::no JUnit part was downloaded; the merged report is empty"; fi
+          echo "merged $(find junit-parts -type f -name '*.xml' | wc -l) part(s), $(grep -c '<testcase' "junit-merged/${JUNIT_MERGED_NAME}.xml" || true) testcase line(s)"
+
+      - name: Upload the merged integration JUnit report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-test-junit-integration
+          path: junit-merged/
+          retention-days: 14
+          if-no-files-found: warn
+          overwrite: true
+
   # Merge queue only. GitHub rebuilds the entries stacked on a red entry but leaves their old runs running; this job
   # cancels those stale runs (strict gh-readonly-queue branch chain from this entry's head_sha, POST .../cancel only).
   # It is the only job with actions: write and is not a required context. The one script it runs comes from the
@@ -1027,7 +1062,6 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
         run: bash ci/cancel_stacked_queue_runs.sh
-
 
   # CHAOS-11415: the six Go image targets are built ONCE per platform here and every other consumer in this
   # workflow loads that build instead of compiling its own copy. Each consumer compares the id of the image it
@@ -1061,6 +1095,7 @@ jobs:
         if: matrix.platform == 'linux/arm64'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
+          cache-image: false
           # CHAOS-9064: the mirrored binfmt image (ci/builder_images.tsv)
           image: ghcr.io/full-chaos/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
@@ -1111,6 +1146,7 @@ jobs:
         if: matrix.platform == 'linux/arm64'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
+          cache-image: false
           # CHAOS-9064: the mirrored binfmt image (ci/builder_images.tsv)
           image: ghcr.io/full-chaos/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
@@ -1159,6 +1195,27 @@ jobs:
         run: |
           docker load --input "${RUNNER_TEMP}/go-images/images.tar"
           bash ci/check_go_containers.sh verify-images
+
+      # The scans below run with cache: false and skip-setup-trivy, so neither trivy-action nor its setup-trivy writes an
+      # Actions cache on a pull request: trivy is installed once here, and the Trivy DB is restored on every event and saved
+      # only by a push to main or a merge_group run (the key family is the one trivy-action used).
+      - name: Install Trivy once for the scans below
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.70.0
+          cache: false
+
+      - name: Pick the Trivy DB cache key
+        id: trivy-date
+        run: echo "date=$(date +'%Y-%m-%d')" >> "${GITHUB_OUTPUT}"
+
+      - name: Restore the Trivy DB (every event; saved only by main pushes and the merge queue)
+        id: trivy-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.cache/trivy
+          key: cache-trivy-${{ steps.trivy-date.outputs.date }}
+          restore-keys: cache-trivy-
 
       # CHAOS-5012: the syft installer that anchore/sbom-action runs
       # internally (curl + checksum verify against a GitHub release) flakes
@@ -1209,6 +1266,8 @@ jobs:
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          cache: false
+          skip-setup-trivy: true
           image-ref: dev-health-go-operator:ci
           scan-type: image
           scanners: vuln
@@ -1235,6 +1294,8 @@ jobs:
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          cache: false
+          skip-setup-trivy: true
           image-ref: dev-health-go-contractcheck:ci
           scan-type: image
           scanners: vuln
@@ -1261,6 +1322,8 @@ jobs:
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          cache: false
+          skip-setup-trivy: true
           image-ref: dev-health-go-migrate:ci
           scan-type: image
           scanners: vuln
@@ -1287,6 +1350,8 @@ jobs:
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          cache: false
+          skip-setup-trivy: true
           image-ref: dev-health-go-dho:ci
           scan-type: image
           scanners: vuln
@@ -1313,6 +1378,8 @@ jobs:
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          cache: false
+          skip-setup-trivy: true
           image-ref: dev-health-go-auth-service:ci
           scan-type: image
           scanners: vuln
@@ -1339,6 +1406,8 @@ jobs:
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          cache: false
+          skip-setup-trivy: true
           image-ref: dev-health-go-auth-migrate:ci
           scan-type: image
           scanners: vuln
@@ -1348,24 +1417,20 @@ jobs:
           exit-code: '1'
           version: v0.70.0
 
-  # Runner contract v1.6: exactly one of this job and its self-hosted twin
-  # below runs per workflow run -- no aggregator wrapper needed here (a
-  # single job, unlike the shard matrix above), since both share the same
-  # `name:` directly and branch protection resolves the required check on
-  # that name regardless of which leg actually ran.
+      - name: Save the Trivy DB (main pushes and the merge queue only)
+        if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.trivy-cache.outcome == 'success' && steps.trivy-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.cache/trivy
+          key: cache-trivy-${{ steps.trivy-date.outputs.date }}
+
   go-container-reproducibility:
     name: go-container-reproducibility
     # Heavy (merge queue, main push, ci:full PR); a docs-only change skips it. go-queue-gate judges the pair as one.
     needs: go-storage-integration-plan
     if: >-
       (!(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full'))) &&
-      needs.go-storage-integration-plan.outputs.docs_only != 'true' &&
-      (!(vars.SELF_HOSTED_RUNNERS == 'enabled' &&
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.ref == '') ||
-      github.event_name == 'release' ||
-      github.event_name == 'schedule')))
+      needs.go-storage-integration-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -1373,77 +1438,6 @@ jobs:
 
       - name: Verify reproducible Go images
         run: bash ci/check_go_containers.sh reproducible
-
-  go-container-reproducibility-self-hosted:
-    name: go-container-reproducibility
-    needs: [dind-smoke-test, go-storage-integration-plan]
-    if: >-
-      (!(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full'))) &&
-      needs.go-storage-integration-plan.outputs.docs_only != 'true' &&
-      (vars.SELF_HOSTED_RUNNERS == 'enabled' &&
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.ref == '') ||
-      github.event_name == 'release' ||
-      github.event_name == 'schedule'))
-    runs-on: [self-hosted, oci-arc-runners]
-    # CHAOS-4906 (09-04): a job-level `concurrency:` group was added here
-    # the same day to serialize pool access (two concurrent
-    # reproducibility runs turned an 18m03s isolated run into two runs
-    # both timing out at the then 20m inner cap: run 33822145677 succeeded
-    # alone at 18m03s, run 33822592791 failed at 20m16s while it overlapped
-    # that same run) -- then REVERTED a few hours later, same day: GitHub's
-    # concurrency semantics allow at most ONE running AND ONE pending job
-    # per group; a THIRD event's job then cancels the still-pending SECOND
-    # one, `cancel-in-progress: false` notwithstanding (that setting only
-    # protects a job already RUNNING, not one waiting behind it). Measured:
-    # with #2197/#2199/#2192 pushing minutes apart, #2197's
-    # go-container-reproducibility -- a REQUIRED check -- was cancelled at
-    # 2m40s by this exact mechanism, turning it red. No replacement
-    # serialization here; the 36m/30m sizing below is the actual answer to
-    # contention -- accept the variance, size the cap to survive it.
-    # 36m (measured 18m03s wall under load, run 33822145677, isolated from
-    # any overlapping pool consumer -- contract v1.6's own sizing clause:
-    # timeout-minutes = max measured wall under load x2). Serialization
-    # above means the NEXT run in the queue no longer has to survive
-    # contention from a concurrent sibling, but the cap still has to
-    # survive ordinary variance in a single, uncontended run.
-    #
-    # CHAOS-5067 (09-04): the 36m/30m pair above proved too tight under
-    # REAL host contention (load1 100-124 on the oci-arc-runners pool,
-    # concurrent codex rounds + other jobs) -- four runs died at ~30m2xs
-    # with exit 124 / "Canceled: context canceled" against the 30m inner
-    # cap, and a successful rerun still took 28m44s, both past the
-    # 18m03s isolated baseline the 36m/30m pair was sized from. New max
-    # measured wall under load = 28m44s (supersedes 18m03s). Same
-    # contract formula, same rounding (double the exact wall, floor to
-    # whole minutes -- 18m03s x2 = 36m06s -> 36m; 28m44s x2 = 57m28s ->
-    # 57m): outer becomes 57m. Inner keeps the same 6m buffer the
-    # original pair used (36m - 30m = 6m), fixed headroom for
-    # checkout/binary-startup variance rather than a percentage of the
-    # run: 57m - 6m = 51m.
-    timeout-minutes: 57
-    env:
-      # CHAOS-4906 pool module cache (09-03): this job has no `setup-go`
-      # step of its own (ci/check_go_containers.sh shells out to `go`
-      # directly), so it already inherits GOMODCACHE/GOCACHE from the pod
-      # env (helm rev 6, oci-arc-runners `runner` container -- hostPath at
-      # /var/lib/oci-arc-runners/go-cache on bigboy). Restated here for a
-      # reader of this file, not because it changes behaviour. NEVER run
-      # `go clean -cache`/`go clean -modcache` against this path -- shared,
-      # cross-job, cross-repo; cleanup ownership is the pool's.
-      GOMODCACHE: /mnt/go-cache/mod
-      GOCACHE: /mnt/go-cache/build
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Verify reproducible Go images
-        # timeout 51m: inner test timeout strictly shorter than the 57m
-        # outer cap (CHAOS-5067, 09-04 -- resized from a 28m44s measured
-        # wall under real contention, see the job-level comment above),
-        # per the contract -- fails loud on a genuine hang instead of an
-        # ambiguous job-level cancellation.
-        run: timeout 51m bash ci/check_go_containers.sh reproducible
 
   # CHAOS-4886: the executed proof that the dormant Auth Control Plane starts
   # from images built from this tree through the Compose `auth` profile, that
@@ -1574,15 +1568,28 @@ jobs:
           path: dev-health-web
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
+          cache: false
           package_json_file: dev-health-web/package.json
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
+          cache: ''
+          package-manager-cache: false
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: dev-health-web/pnpm-lock.yaml
+      - name: Locate the pnpm store
+        id: pnpm-store
+        working-directory: dev-health-web
+        run: echo "path=$(pnpm store path --silent)" >> "${GITHUB_OUTPUT}"
+      - name: Restore the pnpm store (every event; saved only by main pushes and the merge queue)
+        id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('dev-health-web/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install web dependencies
         working-directory: dev-health-web
@@ -1623,6 +1630,13 @@ jobs:
         run: |
           [ "$(docker inspect --format '{{.State.Running}}' postgres)" = true ]
           [ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' postgres)" = "$(cat "${RUNNER_TEMP}/decoy.id")" ]
+
+      - name: Save the pnpm store (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.pnpm-cache.outcome == 'success' && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
 
       - name: Log out of GitHub Container Registry
         if: always()
@@ -1715,15 +1729,28 @@ jobs:
           # nothing saved it first and left the heavy jobs an empty entry.
           cache: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
+          cache: false
           package_json_file: dev-health-web-main/package.json
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
+          cache: ''
+          package-manager-cache: false
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: dev-health-web-main/pnpm-lock.yaml
+      - name: Locate the pnpm store
+        id: pnpm-store
+        working-directory: dev-health-web-main
+        run: echo "path=$(pnpm store path --silent)" >> "${GITHUB_OUTPUT}"
+      - name: Restore the pnpm store (every event; saved only by main pushes and the merge queue)
+        id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('dev-health-web-main/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install web dependencies
         working-directory: dev-health-web-main
@@ -1735,6 +1762,12 @@ jobs:
       - name: Run graphql-wire-parity check against this repo's HEAD
         working-directory: dev-health-web-main
         run: pnpm graphql:wire-parity:check --ops-root "${{ github.workspace }}"
+      - name: Save the pnpm store (main pushes and the merge queue only)
+        if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.pnpm-cache.outcome == 'success' && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
 
   # REQUIRED status check (ruleset): the merge queue's verdict on this workflow's heavy jobs. It reports on every
   # pull request (this workflow has no pull_request path filter) and on every merge_group entry. A heavy job's skip is
@@ -1751,7 +1784,6 @@ jobs:
       - go-container-smoke
       - go-container-security
       - go-container-reproducibility
-      - go-container-reproducibility-self-hosted
       - go-auth-compose-proof
       - go-auth-web-proxy-proof
       - graphql-wire-parity
@@ -1774,9 +1806,7 @@ jobs:
           GATE_TIMEOUT_NOTE_1: go-storage-integration|${{ needs.go-storage-integration.outputs.timed_out }}
           GATED_JOB_2: go-container-smoke|queue-heavy|${{ needs.go-container-smoke.result }}
           GATED_JOB_3: go-container-security|queue-heavy|${{ needs.go-container-security.result }}
-          # The hosted and self-hosted twins: exactly one is routed per event, so the pair is one result (the
-          # self-hosted twin's when the hosted one skipped).
-          GATED_JOB_4: go-container-reproducibility|queue-heavy|${{ needs.go-container-reproducibility.result == 'skipped' && needs.go-container-reproducibility-self-hosted.result || needs.go-container-reproducibility.result }}
+          GATED_JOB_4: go-container-reproducibility|queue-heavy|${{ needs.go-container-reproducibility.result }}
           GATED_JOB_5: go-auth-compose-proof|queue-heavy|${{ needs.go-auth-compose-proof.result }}
           GATED_JOB_6: go-auth-web-proxy-proof|queue-heavy|${{ needs.go-auth-web-proxy-proof.result }}
           GATED_JOB_7: graphql-wire-parity|queue-heavy|${{ needs.graphql-wire-parity.result }}

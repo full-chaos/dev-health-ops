@@ -20,6 +20,7 @@ const (
 	githubStatusesRoute     = githubRepoRoute + "/deployments/{id}/statuses"
 	githubReleasesRoute     = githubRepoRoute + "/releases"
 	githubRunsRoute         = githubRepoRoute + "/actions/runs"
+	githubRunRoute          = githubRepoRoute + "/actions/runs/{run}"
 	githubRunJobsRoute      = githubRepoRoute + "/actions/runs/{run}/jobs"
 	githubRunArtifactsRoute = githubRepoRoute + "/actions/runs/{run}/artifacts"
 
@@ -29,6 +30,14 @@ const (
 	githubDependabotRoute   = githubRepoRoute + "/dependabot/alerts"
 	githubCodeScanningRoute = githubRepoRoute + "/code-scanning/alerts"
 	githubAdvisoriesRoute   = githubRepoRoute + "/security-advisories"
+
+	githubOrgTeamsRoute       = "/orgs/{org}/teams"
+	githubOrgTeamReposRoute   = "/orgs/{org}/teams/{slug}/repos"
+	githubOrgTeamMembersRoute = "/orgs/{org}/teams/{slug}/members"
+
+	gitlabGroupSubgroupsRoute = "/groups/{group}/subgroups"
+	gitlabGroupProjectsRoute  = "/groups/{group}/projects"
+	gitlabGroupMembersRoute   = "/groups/{group}/members"
 
 	graphQLRoute = "/graphql"
 
@@ -55,4 +64,16 @@ const (
 	gitlabDependenciesRoute  = gitlabProjectRoute + "/dependencies"
 	gitlabMilestonesRoute    = gitlabProjectRoute + "/milestones"
 	gitlabVersionRoute       = "/version"
+
+	jiraSearchJQLRoute     = "/rest/api/3/search/jql"
+	jiraServiceDeskRoute   = "/rest/servicedeskapi/servicedesk"
+	jiraIssueCommentRoute  = "/rest/api/3/issue/{issue}/comment"
+	jiraIssueWorklogRoute  = "/rest/api/3/issue/{issue}/worklog"
+	jiraChangelogBulkRoute = "/rest/api/3/changelog/bulkfetch"
+	jiraBoardSprintRoute   = "/rest/agile/1.0/board/{board}/sprint"
+
+	launchDarklyFlagsRoute = "/api/v2/flags/{project}"
+	// The audit log walk sends this literal route from providerfoundation.
+	launchDarklyAuditRoute    = "/api/v2/auditlog"
+	launchDarklyCodeRefsRoute = "/api/v2/code-refs/repositories"
 )

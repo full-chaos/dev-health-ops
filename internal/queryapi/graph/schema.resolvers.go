@@ -6,6 +6,7 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/security"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/testopsjobfailures"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/testopsrisk"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/testopswindow"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/throughputforecast"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/workgraph"
 	"github.com/vektah/gqlparser/v2/gqlerror"
@@ -196,8 +198,9 @@ func (r *queryResolver) Analytics(ctx context.Context, orgID string, batch model
 
 	result, err := analytics.ResolveSelected(spanCtx, r.ClickHouse, orgID, batch, analyticsSelection(ctx))
 	if err != nil {
-		finish("error")
-		return nil, fmt.Errorf("analytics: %w", err)
+		clientErr, unavailable := analyticsError(ctx, err)
+		finish("error", attribute.Bool("unavailable", unavailable))
+		return nil, clientErr
 	}
 	finish("ok")
 	return result, nil
@@ -289,6 +292,10 @@ func (r *queryResolver) Home(ctx context.Context, orgID string, filters *model.F
 	now := time.Now().UTC()
 	homeFilters := homeFiltersFromGraphQL(filters, window)
 	homeFilters.TileMeasure = homeTileMeasure(ctx)
+	homeFilters, err = home.ResolveScope(ctx, r.ClickHouse, authorizedOrgID, homeFilters)
+	if err != nil {
+		return nil, fmt.Errorf("home: %w", err)
+	}
 	resp, err := home.BuildResponse(ctx, r.ClickHouse, pgClient, authorizedOrgID, homeFilters, now)
 	if err != nil {
 		return nil, fmt.Errorf("home: %w", err)
@@ -1013,7 +1020,7 @@ func (r *queryResolver) OperatingReview(ctx context.Context, orgID string, input
 // role, read from the verified envelope; a request without them is refused
 // before any read. The org read is the authorized org; the field takes no orgId
 // argument.
-func (r *queryResolver) DataHealth(ctx context.Context, team string) (*model.DataHealth, error) {
+func (r *queryResolver) DataHealth(ctx context.Context, team *string) (*model.DataHealth, error) {
 	spanCtx, finish := startDataHealthSpan(ctx, "dataHealth")
 
 	claims, ok := authctx.FromContext(ctx)
@@ -1043,7 +1050,26 @@ func (r *queryResolver) DataHealth(ctx context.Context, team string) (*model.Dat
 	}
 
 	reader := &datahealth.Reader{ClickHouse: r.ClickHouse, Postgres: r.Postgres}
-	result, err := reader.Resolve(spanCtx, claims.OrgID, team)
+	resolvedTeam, legacyKind, err := reader.ResolveTeam(spanCtx, claims.OrgID, team)
+	if errors.Is(err, datahealth.ErrUnknownTeam) {
+		finish("denied", attribute.String("denial_reason", "unknown_team"))
+		return nil, &gqlerror.Error{
+			Message: "dataHealth: team is not a team of this organization",
+			Path:    graphql.GetPath(ctx),
+			Extensions: map[string]interface{}{
+				"code":  "BAD_USER_INPUT",
+				"field": "team",
+			},
+		}
+	}
+	if err != nil {
+		finish("error")
+		return nil, fmt.Errorf("dataHealth: %w", err)
+	}
+	if legacyKind != "" {
+		countLegacyPseudoTeam(spanCtx, legacyKind)
+	}
+	result, err := reader.Resolve(spanCtx, claims.OrgID, resolvedTeam)
 	if err != nil {
 		finish("error")
 		return nil, fmt.Errorf("dataHealth: %w", err)
@@ -1123,9 +1149,24 @@ func (r *queryResolver) TestopsJobFailures(ctx context.Context, orgID string, in
 		return nil, err
 	}
 	result, err := testopsjobfailures.Resolve(ctx, r.ClickHouse, orgID, input.SinceDate, input.UntilDate,
-		testopsjobfailures.Scope{RepoIDs: input.RepoIds, TeamIDs: input.TeamIds}, input.Limit)
+		testopsjobfailures.Scope{RepoIDs: input.RepoIds, TeamIDs: input.TeamIds, FilterEmptyReason: homeFieldSelected(ctx, "filterEmptyReason")}, input.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("testopsJobFailures: %w", err)
+	}
+	return result, nil
+}
+
+// TestopsTestWindow is the resolver for the testopsTestWindow field
+// (CHAOS-13773, Go-only). The org is the authorized one: a mismatched orgId is
+// refused before any read (requireOwnOrg), as for testopsJobFailures.
+func (r *queryResolver) TestopsTestWindow(ctx context.Context, orgID string, input model.TestOpsTestWindowInput) (*model.TestOpsTestWindowResult, error) {
+	if err := requireOwnOrg(ctx, orgID); err != nil {
+		return nil, err
+	}
+	result, err := testopswindow.Resolve(ctx, r.ClickHouse, orgID, input.SinceDate, input.UntilDate,
+		testopswindow.Scope{RepoIDs: input.RepoIds, TeamIDs: input.TeamIds, FilterEmptyReason: homeFieldSelected(ctx, "filterEmptyReason")})
+	if err != nil {
+		return nil, fmt.Errorf("testopsTestWindow: %w", err)
 	}
 	return result, nil
 }
@@ -1179,7 +1220,7 @@ func (r *queryResolver) ComplexityTimeseries(ctx context.Context, input model.Co
 		}
 	}
 
-	result, err := complexitytimeseries.Resolve(spanCtx, r.ClickHouse, claims.OrgID, input.SinceUtc, input.UntilUtc, input.Granularity, input.Scope, input.RepoIds, input.Limit)
+	result, err := complexitytimeseries.ResolveScoped(spanCtx, r.ClickHouse, claims.OrgID, input.SinceUtc, input.UntilUtc, input.Granularity, input.Scope, complexitytimeseries.Scope{RepoIDs: input.RepoIds, TeamIDs: input.TeamIds}, input.Limit)
 	if err != nil {
 		finish("error")
 		return nil, fmt.Errorf("complexityTimeseries: %w", err)
@@ -1209,7 +1250,7 @@ func (r *queryResolver) Hotspots(ctx context.Context, input model.HotspotsInput)
 		}
 	}
 
-	result, err := hotspots.Resolve(spanCtx, r.ClickHouse, claims.OrgID, input.SinceUtc, input.UntilUtc, input.RepoIds, input.Limit)
+	result, err := hotspots.ResolveScoped(spanCtx, r.ClickHouse, claims.OrgID, input.SinceUtc, input.UntilUtc, hotspots.Scope{RepoIDs: input.RepoIds, TeamIDs: input.TeamIds}, input.Limit)
 	if err != nil {
 		finish("error")
 		return nil, fmt.Errorf("hotspots: %w", err)

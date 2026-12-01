@@ -43,14 +43,13 @@ var (
 	// family, generation, scope_digest) identity "succeeded" the moment
 	// ComputePartition returned, so a bare retry was answered "skipped"
 	// without recomputing anything. CHAOS-3092 (PR-A) deleted that bridge
-	// and its ledger, but the classification is UNCHANGED and still correct
-	// for the native path: the native executors are deterministic over the
-	// same partition scope and day, so re-running the identical identity
-	// recomputes the identical zero-row output. Marking it Retryable would
-	// only burn the job's attempt budget re-checking unchanged output before
-	// failing anyway. Permanent fails loud and immediately instead; real
-	// recomputation needs a new run/partition identity, which is a separate,
-	// larger change than this ticket's scope.
+	// and its ledger. The source can move between attempts (a sync can land
+	// rows at any time), so a retry is not certain to write the same nothing.
+	// The cause this error exists for -- a family that reads the rows the
+	// check counts and writes none -- does repeat on every attempt, because
+	// the check reads the source before the families compute and with each
+	// family's own predicate (SourceDataChecker). Permanent fails loud and at
+	// once for it; recomputation needs a new run/partition identity.
 	ErrZeroRowsWithSourceData = errors.New("daily metrics family produced zero rows despite source data")
 	// ErrDayAlreadyCovered means a deferred-discovery `metrics daily-start`
 	// request (no --repo-id) found an ALREADY-succeeded run for the same
@@ -147,6 +146,45 @@ func retryClaim(err error) error {
 		return jobruntime.RetryableAfter(err, active.RetryAfter)
 	}
 	return jobruntime.Retryable(err)
+}
+
+// permanentWithCause marks a permanent failure so the River error row names
+// why and the adapter writes one WARN "job failed" line with cause. cause must be
+// built from fixed labels only: no identifier, day or driver text.
+func permanentWithCause(err error, why jobruntime.Reason, cause string) error {
+	return jobruntime.WithReason(jobruntime.Permanent(jobruntime.WithSafeCauseText(err, cause)), why)
+}
+
+// scopeMismatchCondition names the first failed check of the run-scope guard
+// the three handlers share.
+func scopeMismatchCondition(idMatches bool, idMismatch, status string, executionOrganization *string, runOrganization string) string {
+	switch {
+	case !idMatches:
+		return idMismatch
+	case status != "running":
+		return "run_not_running"
+	case executionOrganization == nil:
+		return "organization_missing"
+	case runOrganization != *executionOrganization:
+		return "organization_mismatch"
+	}
+	return "unknown"
+}
+
+// zeroRowSourceFamilies is the closed set of names ZeroRowFamilies
+// returns; any other name is logged as "other".
+var zeroRowSourceFamilies = map[string]struct{}{"cicd": {}, "deploy": {}, "incident": {}, "testops_risk": {}}
+
+func zeroRowsCause(families []string) string {
+	names := make([]string, 0, len(families))
+	for _, family := range families {
+		if _, ok := zeroRowSourceFamilies[family]; !ok {
+			family = "other"
+		}
+		names = append(names, family)
+	}
+	slices.Sort(names)
+	return "step=source_check zero_rows_with_source_data families=" + strings.Join(slices.Compact(names), ",")
 }
 
 // RepositoryID is a ClickHouse repos.id -- the identity space
@@ -248,7 +286,7 @@ type Store interface {
 	LoadRun(context.Context, string) (Run, error)
 	ClaimDispatch(context.Context, string) (*Run, error)
 	DispatchablePartitions(context.Context, string) ([]Partition, error)
-	MaterializeScheduledFanout(context.Context, Run, []RepositoryID) (bool, error)
+	MaterializeScheduledFanout(context.Context, Run, []RepositoryID, Publisher) (bool, error)
 	ClaimPartition(context.Context, string) (*PartitionClaim, error)
 	RenewPartition(context.Context, PartitionClaim) error
 	CompletePartition(context.Context, PartitionClaim, Publisher) error
@@ -479,12 +517,12 @@ func (handler *Dispatcher) Work(ctx context.Context, execution *jobruntime.Execu
 	}
 	runID := execution.Args.Payload.RunID
 	if execution.Envelope.Domain.ID != runID {
-		return jobruntime.Permanent(ErrInvalidState)
+		return permanentWithCause(ErrInvalidState, jobruntime.ReasonInvalidState, "step=dispatch_domain_mismatch")
 	}
 	run, err := handler.store.ClaimDispatch(ctx, runID)
 	if err != nil {
 		if errors.Is(err, ErrInvalidState) {
-			return jobruntime.Permanent(err)
+			return permanentWithCause(err, jobruntime.ReasonInvalidState, "step=dispatch_claim")
 		}
 		return jobruntime.Retryable(err)
 	}
@@ -492,7 +530,8 @@ func (handler *Dispatcher) Work(ctx context.Context, execution *jobruntime.Execu
 		return nil
 	}
 	if run.ID != runID || run.Status != "running" || execution.OrganizationID == nil || run.OrganizationID != *execution.OrganizationID {
-		return jobruntime.Permanent(ErrInvalidState)
+		condition := scopeMismatchCondition(run.ID == runID, "run_id_mismatch", run.Status, execution.OrganizationID, run.OrganizationID)
+		return permanentWithCause(ErrInvalidState, jobruntime.ReasonInvalidState, "step=dispatch_scope condition="+condition)
 	}
 	// codex review round 3 (P2). This used to run LAST, after the publish loop,
 	// on the reasoning that a visibility mechanism must never affect what the job
@@ -519,13 +558,23 @@ func (handler *Dispatcher) Work(ctx context.Context, execution *jobruntime.Execu
 	// drain of the organization.
 	defer handler.drainTouchedDaysAfterDispatch(ctx, *run)
 	if run.RepositoryDiscoveryRequired {
+		// A run that no attempt materializes keeps no partition and no
+		// finalize handoff: on the last attempt, and on a permanent refusal,
+		// the run is ended failed (failUnmaterializedRun, dispatch_fail.go).
 		repositoryIDs, err := handler.discoverer.RepositoryIDs(ctx, run.OrganizationID)
 		if err != nil {
+			if lastDispatchAttempt(execution) {
+				handler.failUnmaterializedRun(ctx, execution, *run, "dispatch_discovery")
+			}
 			return jobruntime.Retryable(err)
 		}
-		if _, err := handler.store.MaterializeScheduledFanout(ctx, *run, repositoryIDs); err != nil {
+		if _, err := handler.store.MaterializeScheduledFanout(ctx, *run, repositoryIDs, handler.publisher); err != nil {
 			if errors.Is(err, ErrInvalidState) {
-				return jobruntime.Permanent(err)
+				handler.failUnmaterializedRun(ctx, execution, *run, "dispatch_materialize")
+				return permanentWithCause(err, jobruntime.ReasonInvalidState, "step=dispatch_materialize")
+			}
+			if lastDispatchAttempt(execution) {
+				handler.failUnmaterializedRun(ctx, execution, *run, "dispatch_materialize")
 			}
 			return jobruntime.Retryable(err)
 		}
@@ -542,7 +591,7 @@ func (handler *Dispatcher) Work(ctx context.Context, execution *jobruntime.Execu
 	}
 	for _, partition := range partitions {
 		if partition.ID == "" || partition.RunID != runID {
-			return jobruntime.Permanent(ErrInvalidState)
+			return permanentWithCause(ErrInvalidState, jobruntime.ReasonInvalidState, "step=dispatch_partition_scope")
 		}
 		if err := handler.publisher.PublishPartition(ctx, *run, partition); err != nil {
 			return jobruntime.Retryable(err)
@@ -831,6 +880,9 @@ func (handler *PartitionHandler) computeNativeFamilies(ctx context.Context, run 
 	blocked := make(map[string]struct{}, len(handler.nativeFamilyNames))
 	computed := make([]string, 0, len(handler.nativeFamilyNames))
 	for _, name := range handler.nativeFamilyNames {
+		if !familyInRunScope(run, name) {
+			continue
+		}
 		executor := handler.nativeFamilies[name]
 		if executor == nil {
 			// CHAOS-3092 (PR-A, r1 finding): a name in nativeFamilyNames
@@ -1060,6 +1112,9 @@ func (handler *PartitionHandler) computePostBridgeNativeFamilies(ctx context.Con
 	}
 	var incomplete []string
 	for _, name := range handler.postBridgeFamilyNames {
+		if !familyInRunScope(run, name) {
+			continue
+		}
 		executor := handler.postBridgeFamilies[name]
 		if executor == nil {
 			// A nil post_bridge executor means NO writer produces this family's
@@ -1161,7 +1216,7 @@ func (handler *PartitionHandler) Work(ctx context.Context, execution *jobruntime
 	}
 	partitionID := execution.Args.Payload.PartitionID
 	if execution.Envelope.Domain.ID != partitionID {
-		return jobruntime.Permanent(ErrInvalidState)
+		return permanentWithCause(ErrInvalidState, jobruntime.ReasonInvalidState, "step=partition_domain_mismatch")
 	}
 	claim, err := handler.store.ClaimPartition(ctx, partitionID)
 	if err != nil {
@@ -1172,15 +1227,36 @@ func (handler *PartitionHandler) Work(ctx context.Context, execution *jobruntime
 	}
 	run, err := handler.store.LoadRun(ctx, claim.Partition.RunID)
 	if err != nil {
-		_ = handler.store.ReleasePartition(ctx, *claim)
 		if errors.Is(err, ErrInvalidState) {
-			return jobruntime.Permanent(err)
+			failPartitionTerminally(ctx, execution, handler.store, *claim, jobruntime.ReasonInvalidState.String())
+			return permanentWithCause(err, jobruntime.ReasonInvalidState, "step=partition_load_run")
 		}
+		releaseOrExhaust(ctx, execution, handler.store, *claim)
 		return jobruntime.Retryable(err)
 	}
 	if claim.Partition.ID != partitionID || run.Status != "running" || execution.OrganizationID == nil || run.OrganizationID != *execution.OrganizationID {
-		_ = handler.store.ReleasePartition(ctx, *claim)
-		return jobruntime.Permanent(ErrInvalidState)
+		if run.Status == "running" {
+			failPartitionTerminally(ctx, execution, handler.store, *claim, jobruntime.ReasonInvalidState.String())
+		} else {
+			// The run already ended: nothing blocks on this partition and the
+			// blocked-run marker only reads running runs.
+			releasePartition(handler.store, ctx, *claim)
+		}
+		condition := scopeMismatchCondition(claim.Partition.ID == partitionID, "partition_id_mismatch", run.Status, execution.OrganizationID, run.OrganizationID)
+		return permanentWithCause(ErrInvalidState, jobruntime.ReasonInvalidState, "step=partition_scope condition="+condition)
+	}
+	// The source half of the zero-row check runs BEFORE the families read
+	// their source: rows that land later cannot flag a family that never saw
+	// them. The incident family reads mapping validity at the same instant.
+	asOf := handler.nativeFamiliesNow()
+	ctx = withSourceAsOf(ctx, asOf)
+	var sourceSnapshot SourceSnapshot
+	if handler.sourceChecker != nil {
+		snapshot, checkErr := handler.sourceChecker.SourceSnapshot(ctx, partitionID, asOf)
+		if checkErr != nil {
+			return sourceCheckFailure(ctx, execution, handler.store, *claim, checkErr)
+		}
+		sourceSnapshot = snapshot
 	}
 	if err := runWithLeaseRenewal(
 		ctx,
@@ -1269,6 +1345,10 @@ func (handler *PartitionHandler) Work(ctx context.Context, execution *jobruntime
 			// when the write itself is what failed. Sibling idiom: mirrors
 			// the pre_bridge branch's `if releasePartitionWithReason(...)
 			// { observeCompatRetry(...) }` shape exactly.
+			if terminalAttempt(execution) {
+				failPartitionTerminally(ctx, execution, handler.store, *claim, jobruntime.ReasonPostBridgeFamilyIncomplete.String())
+				return jobruntime.WithReason(jobruntime.Retryable(err), jobruntime.ReasonPostBridgeFamilyIncomplete)
+			}
 			if releasePartitionWithReason(handler.store, ctx, *claim, jobruntime.ReasonPostBridgeFamilyIncomplete.String(), handler.nativeFamilyLogger, run) {
 				handler.observeCompatRetry(jobruntime.DailyMetricsCompatRetryDecisionReleasedPostBridgeFamilyIncomplete)
 				return jobruntime.WithReason(jobruntime.Retryable(err), jobruntime.ReasonPostBridgeFamilyIncomplete)
@@ -1302,6 +1382,10 @@ func (handler *PartitionHandler) Work(ctx context.Context, execution *jobruntime
 			// write is confirmed to have landed, and a failed write wraps
 			// the returned error with an explicit note rather than looking
 			// identical to a successful release.
+			if terminalAttempt(execution) {
+				failPartitionTerminally(ctx, execution, handler.store, *claim, jobruntime.ReasonPreBridgeFamilyIncomplete.String())
+				return jobruntime.WithReason(jobruntime.Retryable(err), jobruntime.ReasonPreBridgeFamilyIncomplete)
+			}
 			if releasePartitionWithReason(handler.store, ctx, *claim, jobruntime.ReasonPreBridgeFamilyIncomplete.String(), handler.nativeFamilyLogger, run) {
 				handler.observeCompatRetry(jobruntime.DailyMetricsCompatRetryDecisionReleasedPreBridgeFamilyIncomplete)
 				return jobruntime.WithReason(jobruntime.Retryable(err), jobruntime.ReasonPreBridgeFamilyIncomplete)
@@ -1311,26 +1395,24 @@ func (handler *PartitionHandler) Work(ctx context.Context, execution *jobruntime
 				jobruntime.ReasonPreBridgeFamilyIncomplete,
 			)
 		}
-		releasePartition(handler.store, ctx, *claim)
+		releaseOrExhaust(ctx, execution, handler.store, *claim)
 		return jobruntime.Retryable(err)
 	}
 	if handler.sourceChecker != nil {
-		families, checkErr := handler.sourceChecker.ZeroRowFamiliesWithSourceData(ctx, partitionID)
+		families, checkErr := handler.sourceChecker.ZeroRowFamilies(ctx, sourceSnapshot)
 		if checkErr != nil {
-			releasePartition(handler.store, ctx, *claim)
-			if errors.Is(checkErr, ErrInvalidState) {
-				return jobruntime.Permanent(checkErr)
-			}
-			return jobruntime.Retryable(checkErr)
+			return sourceCheckFailure(ctx, execution, handler.store, *claim, checkErr)
 		}
+		// A family the run did not compute has no output of this run to judge.
+		families = familiesInRunScope(run, families)
 		if len(families) > 0 {
 			if handler.zeroRowsObserver != nil {
 				for _, family := range families {
 					_ = handler.zeroRowsObserver.ObserveDailyMetricsFamilyZeroRowsWithSource(family)
 				}
 			}
-			releasePartition(handler.store, ctx, *claim)
-			return jobruntime.Permanent(ErrZeroRowsWithSourceData)
+			failPartitionTerminally(ctx, execution, handler.store, *claim, jobruntime.ReasonZeroRowsWithSourceData.String())
+			return permanentWithCause(ErrZeroRowsWithSourceData, jobruntime.ReasonZeroRowsWithSourceData, zeroRowsCause(families))
 		}
 	}
 	if err := handler.store.CompletePartition(ctx, *claim, handler.publisher); err != nil {
@@ -1339,10 +1421,37 @@ func (handler *PartitionHandler) Work(ctx context.Context, execution *jobruntime
 		// partition immediately re-claimable instead of parking the retry for the
 		// rest of the lease; if the lease was already lost the release is a
 		// no-op, and the store records that rather than dropping it.
-		releasePartition(handler.store, ctx, *claim)
+		releaseOrExhaust(ctx, execution, handler.store, *claim)
 		return jobruntime.Retryable(err)
 	}
 	return nil
+}
+
+func sourceCheckFailure(
+	ctx context.Context, execution *jobruntime.Execution[jobruntime.DailyMetricsPartitionArgs],
+	store Store, claim PartitionClaim, checkErr error,
+) error {
+	if errors.Is(checkErr, ErrInvalidState) {
+		failPartitionTerminally(ctx, execution, store, claim, jobruntime.ReasonInvalidState.String())
+		return permanentWithCause(checkErr, jobruntime.ReasonInvalidState, "step=partition_source_check")
+	}
+	releaseOrExhaust(ctx, execution, store, claim)
+	return jobruntime.Retryable(checkErr)
+}
+
+type sourceAsOfContextKey struct{}
+
+func withSourceAsOf(ctx context.Context, asOf time.Time) context.Context {
+	return context.WithValue(ctx, sourceAsOfContextKey{}, asOf)
+}
+
+// sourceAsOf is the instant the partition's source check read at, or fallback
+// outside a partition's Work.
+func sourceAsOf(ctx context.Context, fallback time.Time) time.Time {
+	if asOf, ok := ctx.Value(sourceAsOfContextKey{}).(time.Time); ok {
+		return asOf
+	}
+	return fallback
 }
 
 type FinalizeHandler struct {
@@ -1509,6 +1618,35 @@ func (handler *FinalizeHandler) retractStaleKeys(ctx context.Context, run Run) e
 	return nil
 }
 
+// zeroPartitionRun reports whether the run has no partition. Only a run of the
+// whole organization whose discovery found no repository may reach its finalize
+// with none; for any other run it is ErrInvalidState.
+func (handler *FinalizeHandler) zeroPartitionRun(ctx context.Context, run Run) (bool, error) {
+	total, _, err := handler.store.PartitionCompletionCounts(ctx, run.ID)
+	if err != nil {
+		return false, fmt.Errorf("%w: count the partitions of the run: %w", ErrNativeFinalizeFamilyFailed, err)
+	}
+	if total > 0 {
+		return false, nil
+	}
+	stored, err := handler.store.LoadRun(ctx, run.ID)
+	if err != nil {
+		return false, fmt.Errorf("%w: load the scope of the run: %w", ErrNativeFinalizeFamilyFailed, err)
+	}
+	if !stored.FullOrg {
+		return false, fmt.Errorf("%w: %w", ErrInvalidState, errZeroPartitionRunNotFullOrg)
+	}
+	return true, nil
+}
+
+// emptyRunSkip is the ErrEmptyRunFamilySkipped of one family, with its reason.
+type emptyRunSkip struct{ reason string }
+
+func (skip *emptyRunSkip) Error() string {
+	return ErrEmptyRunFamilySkipped.Error() + ": " + skip.reason
+}
+func (skip *emptyRunSkip) Unwrap() error { return ErrEmptyRunFamilySkipped }
+
 func NewFinalizeHandler(store Store) (*FinalizeHandler, error) {
 	if store == nil {
 		return nil, ErrUnavailable
@@ -1540,6 +1678,21 @@ func NewFinalizeHandler(store Store) (*FinalizeHandler, error) {
 // bridge left to fall open to, that is now ErrFinalizeFamilyIncomplete, not a
 // silent no-op.
 var pythonRecognisedFinalizeFamilies = []string{"ic_finalize", TeamCognitiveLoadFamilyName, TeamComplexityFamilyName, BenchmarkingFamilyName, CompoundingRiskTeamFamilyName, WorkItemMeasureCapabilityFamilyName}
+
+// ErrEmptyRunFamilySkipped is what a finalize family returns, with no row
+// written, when it keeps its rows of the day on a run of the whole
+// organization with no partition. The handler counts it as skipped_empty_run
+// and runs the next family. Its message after the colon is the reason.
+var ErrEmptyRunFamilySkipped = errors.New("daily: finalize family kept its rows on a run with no repositories")
+
+// ZeroPartitionFamilySkippedLogMessage is the line of a finalize family that
+// kept its rows on a run with no partition.
+const ZeroPartitionFamilySkippedLogMessage = "daily finalize: family skipped on a run with no repositories"
+
+// errZeroPartitionRunNotFullOrg: a run of some repositories gets its partitions
+// in the transaction that creates it, so a finalize of such a run with no
+// partition is a defect of the caller.
+var errZeroPartitionRunNotFullOrg = errors.New("daily finalize: a run of some repositories has no partition")
 
 // ErrUnknownFinalizeFamily is returned when SetNativeFinalizeFamilies is
 // asked to register a name outside pythonRecognisedFinalizeFamilies.
@@ -1741,7 +1894,7 @@ func (handler *FinalizeHandler) observeFinalizeFamily(
 // partial_write (rows already landed, a redrive may duplicate if the writer is
 // not idempotent) versus refused (nothing landed, including a missing
 // executor -- there was never anything to write with).
-func (handler *FinalizeHandler) computeNativeFinalizeFamilies(ctx context.Context, run Run) error {
+func (handler *FinalizeHandler) computeNativeFinalizeFamilies(ctx context.Context, run Run, noPartitions bool) error {
 	if handler == nil {
 		return nil
 	}
@@ -1766,10 +1919,19 @@ func (handler *FinalizeHandler) computeNativeFinalizeFamilies(ctx context.Contex
 		}
 		started := handler.finalizeNow()
 		rowsWritten, err := executor.ComputeFinalizeFamily(ctx, run)
+		var skipped *emptyRunSkip
 		switch {
 		case err == nil:
 			handler.observeFinalizeFamily(
 				run, name, jobruntime.DailyMetricsNativeFamilyOutcomeComputed, rowsWritten, started,
+			)
+		case noPartitions && rowsWritten == 0 && errors.As(err, &skipped):
+			slog.Default().InfoContext(ctx, ZeroPartitionFamilySkippedLogMessage,
+				"run_id", run.ID, "organization_id", run.OrganizationID,
+				"target_day", run.TargetDay.Format("2006-01-02"), "family", name, "reason", skipped.reason,
+			)
+			handler.observeFinalizeFamily(
+				run, name, jobruntime.DailyMetricsNativeFamilyOutcomeSkippedEmptyRun, 0, started,
 			)
 		case rowsWritten > 0:
 			handler.observeFinalizeFamily(
@@ -1792,7 +1954,7 @@ func (handler *FinalizeHandler) Work(ctx context.Context, execution *jobruntime.
 	}
 	runID := execution.Args.Payload.RunID
 	if execution.Envelope.Domain.ID != runID {
-		return jobruntime.Permanent(ErrInvalidState)
+		return permanentWithCause(ErrInvalidState, jobruntime.ReasonInvalidState, "step=finalize_domain_mismatch")
 	}
 	claim, err := handler.store.ClaimFinalize(ctx, runID)
 	if err != nil {
@@ -1815,7 +1977,8 @@ func (handler *FinalizeHandler) Work(ctx context.Context, execution *jobruntime.
 				"target_day", claim.Run.TargetDay.Format("2006-01-02"),
 			)
 		}
-		return jobruntime.Permanent(ErrInvalidState)
+		condition := scopeMismatchCondition(claim.Run.ID == runID, "run_id_mismatch", claim.Run.Status, execution.OrganizationID, claim.Run.OrganizationID)
+		return permanentWithCause(ErrInvalidState, jobruntime.ReasonInvalidState, "step=finalize_scope condition="+condition)
 	}
 	if err := runWithLeaseRenewal(
 		ctx,
@@ -1838,10 +2001,19 @@ func (handler *FinalizeHandler) Work(ctx context.Context, execution *jobruntime.
 			// share are superseded first, once for the run: every partition
 			// is done (ClaimFinalize), and the finalize families read those
 			// tables.
+			noPartitions, err := handler.zeroPartitionRun(workCtx, claim.Run)
+			if err != nil {
+				return err
+			}
+			// A run of the testops window lane owns no finalize measure: the retraction recomputes the work-item tables and
+			// the finalize families read the whole organization-day.
+			if IsTestopsWindowGeneration(claim.Run.Generation) {
+				return nil
+			}
 			if err := handler.retractStaleKeys(workCtx, claim.Run); err != nil {
 				return err
 			}
-			return handler.computeNativeFinalizeFamilies(workCtx, claim.Run)
+			return handler.computeNativeFinalizeFamilies(workCtx, claim.Run, noPartitions)
 		},
 	); err != nil {
 		// LOG THE UNDERLYING ERROR BEFORE RETURNING (CHAOS-4290, #2243's
@@ -1864,6 +2036,24 @@ func (handler *FinalizeHandler) Work(ctx context.Context, execution *jobruntime.
 		finalizeLogger := execution.Logger
 		if finalizeLogger == nil {
 			finalizeLogger = slog.Default()
+		}
+		if errors.Is(err, errZeroPartitionRunNotFullOrg) {
+			finalizeLogger.Error("daily finalize refused: a run of some repositories has no partition",
+				"error", err,
+				"run_id", runID,
+				"organization_id", claim.Run.OrganizationID,
+				"target_day", claim.Run.TargetDay.Format("2006-01-02"),
+				"step", "finalize_zero_partitions_not_full_org",
+			)
+			if releaseErr := releaseFinalize(handler.store, ctx, *claim); releaseErr != nil {
+				finalizeLogger.Error("daily finalize release failed",
+					"error", releaseErr,
+					"run_id", runID,
+					"organization_id", claim.Run.OrganizationID,
+					"target_day", claim.Run.TargetDay.Format("2006-01-02"),
+				)
+			}
+			return permanentWithCause(err, jobruntime.ReasonInvalidState, "step=finalize_zero_partitions_not_full_org")
 		}
 		{
 			finalizeLogger.Error("daily finalize failed",
@@ -1942,6 +2132,21 @@ func (handler *FinalizeHandler) Work(ctx context.Context, execution *jobruntime.
 			"organization_id", claim.Run.OrganizationID,
 			"target_day", claim.Run.TargetDay.Format("2006-01-02"),
 		)
+		// The last attempt has no retry to release for: end the run as the
+		// failed-compute arm above does, or it stays 'running' with no job.
+		if terminalAttempt(execution) {
+			if failErr := failFinalizePermanently(handler.store, ctx, *claim); failErr != nil {
+				logger.Error("daily finalize terminal write failed",
+					"error", failErr,
+					"run_id", runID,
+					"organization_id", claim.Run.OrganizationID,
+					"target_day", claim.Run.TargetDay.Format("2006-01-02"),
+				)
+			} else {
+				handler.drainTouchedDaysAfterEnd(ctx, claim.Run)
+			}
+			return jobruntime.Retryable(err)
+		}
 		if releaseErr := releaseFinalize(handler.store, ctx, *claim); releaseErr != nil {
 			logger.Error("daily finalize release failed",
 				"error", releaseErr,
@@ -1958,7 +2163,9 @@ func (handler *FinalizeHandler) Work(ctx context.Context, execution *jobruntime.
 	handler.drainTouchedDaysAfterEnd(ctx, claim.Run)
 	// The completion is written and the drain has started: the activity
 	// projection is refreshed last, so it can neither fail nor delay either.
-	handler.refreshOrgActivity(ctx, claim.Run)
+	if !IsTestopsWindowGeneration(claim.Run.Generation) {
+		handler.refreshOrgActivity(ctx, claim.Run)
+	}
 	return nil
 }
 
@@ -2046,6 +2253,68 @@ func releasePartition(store Store, ctx context.Context, claim PartitionClaim) {
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	_ = store.ReleasePartition(releaseCtx, claim)
+}
+
+// terminalAttempt reports whether River will not run this job again: the same
+// attempt pair the adapter acts on (finalize's own final-attempt arm). An unset
+// MaxAttempts is never the last attempt.
+func terminalAttempt[Args jobruntime.ContractArgs](execution *jobruntime.Execution[Args]) bool {
+	return execution.Definition.MaxAttempts > 0 && execution.Attempt >= execution.Definition.MaxAttempts
+}
+
+// releaseOrExhaust ends a claimed partition after a retryable error. Before the
+// last attempt the row is released 'failed' for the retry to claim. On the last
+// attempt there is no retry: only a live River job of the partition ever claims
+// a 'failed' row (the dispatch key is per run, the partition key is permanent),
+// so the row is written failed_permanent, where the blocked-run marker sees it.
+func releaseOrExhaust(
+	ctx context.Context, execution *jobruntime.Execution[jobruntime.DailyMetricsPartitionArgs],
+	store Store, claim PartitionClaim,
+) {
+	if terminalAttempt(execution) {
+		failPartitionTerminally(ctx, execution, store, claim, reasonAttemptsExhausted)
+		return
+	}
+	releasePartition(store, ctx, claim)
+}
+
+// reasonAttemptsExhausted and reasonTerminalUnclassified are the partition
+// failure reasons that are not a jobruntime.Reason: a retryable error that spent
+// its last attempt, and a terminal exit that named no reason.
+const (
+	reasonAttemptsExhausted    = "attempts_exhausted"
+	reasonTerminalUnclassified = "terminal_unclassified"
+)
+
+// failPartitionTerminally writes a claimed partition failed_permanent with a
+// bounded reason ("" becomes terminal_unclassified, never an unbounded or empty
+// value). If the write finds the lease gone, another holder owns the row: the
+// attempt neither releases it nor retries the write, it logs one WARN.
+func failPartitionTerminally(
+	ctx context.Context, execution *jobruntime.Execution[jobruntime.DailyMetricsPartitionArgs],
+	store Store, claim PartitionClaim, reason string,
+) {
+	if reason == "" {
+		reason = reasonTerminalUnclassified
+	}
+	terminalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := store.FailPartitionPermanently(terminalCtx, claim, reason)
+	if err == nil {
+		return
+	}
+	logger := execution.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Warn("daily partition terminal write did not land",
+		"error", err,
+		"partition_id", claim.Partition.ID,
+		"run_id", claim.Partition.RunID,
+		"reason", reason,
+		"attempt", execution.Attempt,
+		"max_attempts", execution.Definition.MaxAttempts,
+	)
 }
 
 // releasePartitionWithReason mirrors releasePartition's own-context

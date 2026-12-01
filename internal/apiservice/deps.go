@@ -240,6 +240,12 @@ type Deps struct {
 	// routes and verbs that write public.users refuse; the admin users routes
 	// send their writes to auth-service through UsersAdmin.
 	UsersOwned bool
+	// SSOProvidersOwned is AUTH_SSO_PROVIDERS_OWNED: auth-service owns the SSO providers, so the provider routes call it
+	// through SSOProviders. SSOProviders is nil when it is off.
+	SSOProvidersOwned bool
+	SSOProviders      authprovision.SSOProviders
+	// SSOOrgEntitled replaces the provider routes' org entitlement read (sso.Deps.OrgEntitled) in tests; nil in production.
+	SSOOrgEntitled func(ctx context.Context, orgID string) (bool, error)
 	// UsersAdmin is the client of auth-service's user-admin routes while users
 	// are owned, built from the shared workload token; nil otherwise.
 	UsersAdmin authprovision.UsersAdmin
@@ -298,17 +304,30 @@ type ProbeConfig struct {
 // the same reason internal/auth/authstore.Postgres.Open does not: a
 // configured-but-unreachable database must not block process startup --
 // readiness is re-answered live by the registered check, not by Start.
-type pgxpoolComponent struct{ pool *pgxpool.Pool }
+type pgxpoolComponent struct {
+	pool *pgxpool.Pool
+	// posture runs on pool, so Shutdown stops it (its running execution ends and logs) first.
+	posture *postgres.CachedPostureCheck
+}
 
 func (p *pgxpoolComponent) Name() string { return "api-postgres" }
 
 func (p *pgxpoolComponent) Start(context.Context) error { return nil }
 
 func (p *pgxpoolComponent) Shutdown(context.Context) error {
+	p.Release()
+	return nil
+}
+
+// Release stops the posture check, then closes the pool; the runtime calls it when it never
+// started this component.
+func (p *pgxpoolComponent) Release() {
+	if p.posture != nil {
+		p.posture.Close()
+	}
 	if p.pool != nil {
 		p.pool.Close()
 	}
-	return nil
 }
 
 // valkeyComponent closes the client on shutdown.
@@ -396,7 +415,8 @@ func buildDeps(
 			return Deps{}, nil, dependencyFailure(ctx, nil, "api_postgres", "api_schema_behind", err)
 		}
 		deps.Pool = pool
-		components = append(components, &pgxpoolComponent{pool: pool})
+		poolComponent := &pgxpoolComponent{pool: pool}
+		components = append(components, poolComponent)
 		// CHAOS-6765: the whole-catalog posture query takes 1.4-1.9 s on the
 		// production catalog against the registry's 2 s per-check bound, so a
 		// per-probe check flapped readiness. The cached check runs it
@@ -411,6 +431,7 @@ func buildDeps(
 			pool, cfg.APIDatabaseRole, cfg.RiverDatabaseSchema, apiPosture,
 			postgres.PostureCheckOptions{Logger: logger},
 		)
+		poolComponent.posture = postureCheck
 		if err := registry.RegisterRequired(apiDatabaseCheck, postureCheck.Check); err != nil {
 			return Deps{}, nil, dependencyFailure(ctx, logger, "api_postgres", "api_postgres_check_register_failed", err)
 		}

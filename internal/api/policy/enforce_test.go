@@ -37,7 +37,7 @@ func recordEnforce(t *testing.T) *enforceRecorder {
 	t.Helper()
 	rec := &enforceRecorder{}
 	previous := enforceDecisionAdd
-	enforceDecisionAdd = func(_ context.Context, namespace, outcome string) {
+	enforceDecisionAdd = func(_ context.Context, namespace, outcome, _ string) {
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
 		rec.hits = append(rec.hits, namespace+"/"+outcome)
@@ -168,6 +168,32 @@ func TestACellThatIsOffAsksNothingAndKeepsTheLegacyAnswer(t *testing.T) {
 	}
 }
 
+// CHAOS-13596 F-5: after the fallback returns are gone, the operator rollback still holds. A namespace that was ON and is
+// switched OFF serves the legacy answer, asks nothing and counts nothing, for every persona and for a non-UUID served
+// organization too; with it ON the same request is decided (the decision point is asked).
+func TestANamespaceSwitchedBackOffServesTheLegacyAnswer(t *testing.T) {
+	for _, cell := range enforceCells {
+		for _, persona := range []persona{personaAdmin, personaMember, personaSuperuser} {
+			base := enforceRequest(enforceHandler(t, personaStore(persona), userClaims(nil), nil), cell.method, cell.path)
+			on := newTestPDP(t, allowAll)
+			enforceRequest(enforceHandler(t, personaStore(persona), userClaims(nil), newEnforcerFor(t, on.client(t), onFor(cell.namespace))), cell.method, cell.path)
+			if len(on.calls()) == 0 {
+				t.Fatalf("%s/%s: the cell ON asked nothing", cell.namespace, persona.role)
+			}
+			rec := recordEnforce(t)
+			off := newTestPDP(t, allowAll)
+			got := enforceRequest(enforceHandler(t, personaStore(persona), userClaims(nil), newEnforcerFor(t, off.client(t), authzenforce.Switch{})), cell.method, cell.path)
+			if got.status != base.status || got.body != base.body {
+				t.Fatalf("%s/%s switched off: %d %q, want the legacy %d %q", cell.namespace, persona.role, got.status, got.body, base.status, base.body)
+			}
+			if n := len(off.calls()); n != 0 || len(rec.snapshot()) != 0 || len(rec.unjudgedSnapshot()) != 0 {
+				t.Fatalf("%s/%s switched off: %d PDP calls, outcomes %v, unjudged %v, want none", cell.namespace, persona.role, n,
+					rec.snapshot(), rec.unjudgedSnapshot())
+			}
+		}
+	}
+}
+
 func TestEnforcementDeniesOnAnyPDPFailure(t *testing.T) {
 	deciders := map[string]funcDecider{
 		"local deny": {func(context.Context, pep.Request) pep.Decision { return pep.Decision{} }},
@@ -232,11 +258,12 @@ func TestAnEnforcerWithNoDecisionPointKeepsTheLegacyAnswerOffItsNamespaces(t *te
 func TestADeadPDPIsA503NotALegacyAllow(t *testing.T) {
 	pdp := newTestPDP(t, allowAll)
 	client := pdp.client(t)
-	pdp.srv.Close()
+	pdp.kill()
 	got := enforceRequest(enforceHandler(t, personaStore(personaSuperuser), userClaims(nil), newEnforcerFor(t, client, onFor("teams"))), "GET", "/api/v1/admin/teams")
 	if got.status != http.StatusServiceUnavailable {
 		t.Fatalf("dead PDP: %d %q, want 503", got.status, got.body)
 	}
+	t.Run("an allow PDP binding the dead address changes nothing", deadPDPAddressStaysDead)
 }
 
 func fixtureBearerHandler(t *testing.T, enf *Enforcer) http.Handler {
@@ -263,16 +290,30 @@ func impersonating(next http.Handler) http.Handler {
 
 const impersonationRefusalBody = `{"detail":"Not allowed in an impersonation session"}`
 
-// An enforced write row, or a platform wrap, refuses a caller with a live go-api impersonation row before any decision
-// point call: the bearer is the actor's own, so the decision point would judge the actor in the actor's organization,
-// not the delegation. Its reads of other rows keep the legacy answer (impersonation_read_parity_test.go).
-func TestAnImpersonatingAdminOnAnEnforcedRowIsRefusedBeforeThePDP(t *testing.T) {
+// liveRowRoleCalls is the number of decision point requests decideLiveRow makes for a caller with a live row on row: the
+// role question on a platform row (a batch of two on an admin-or row with a token organization), none on an organization row.
+func liveRowRoleCalls(row ShadowRow, adminOr bool, org string) int {
+	switch {
+	case row.ResourceType != policycatalog.ScopePlatform:
+		return 0
+	case adminOr && org != "":
+		return 2
+	}
+	return 1
+}
+
+// An enforced write row, or a platform wrap, refuses a caller with a live go-api impersonation row: the bearer is the
+// actor's own, so the decision point would judge the actor in the actor's organization, not the delegation. An
+// organization row is refused unasked; a platform row asks only the role question first (decideLiveRow), and an allow
+// is still the session refusal. Its reads of other rows keep the legacy answer (impersonation_read_parity_test.go).
+func TestAnImpersonatingAdminOnAnEnforcedRowIsRefusedAfterTheRoleQuestionOnly(t *testing.T) {
 	for _, cell := range []struct {
 		namespace, method, path string
 		who                     persona
+		wantCalls               int
 	}{
-		{"teams", http.MethodPost, "/api/v1/admin/teams", personaAdmin},
-		{"admin", http.MethodGet, "/api/v1/admin/orgs", personaSuperuser},
+		{"teams", http.MethodPost, "/api/v1/admin/teams", personaAdmin, 0},
+		{"admin", http.MethodGet, "/api/v1/admin/orgs", personaSuperuser, 1},
 	} {
 		t.Run(cell.namespace, func(t *testing.T) {
 			rec := recordEnforce(t)
@@ -282,8 +323,8 @@ func TestAnImpersonatingAdminOnAnEnforcedRowIsRefusedBeforeThePDP(t *testing.T) 
 			if got.status != http.StatusForbidden || got.body != impersonationRefusalBody {
 				t.Errorf("impersonating caller on an enforced row: %d %q, want 403 %q", got.status, got.body, impersonationRefusalBody)
 			}
-			if n := len(pdp.calls()); n != 0 {
-				t.Errorf("%d PDP calls, want 0", n)
+			if n := len(pdp.calls()); n != cell.wantCalls {
+				t.Errorf("%d PDP calls, want %d", n, cell.wantCalls)
 			}
 			if d, u := rec.snapshot(), rec.unjudgedSnapshot(); !slices.Equal(d, []string{cell.namespace + "/impersonation_refused"}) || len(u) != 0 {
 				t.Errorf("decisions %v unjudged %v, want [%s/impersonation_refused] and none", d, u, cell.namespace)
@@ -358,7 +399,7 @@ func TestTheStopRouteOfAnImpersonatingAdminIsDecidedByThePDP(t *testing.T) {
 			pdp.obligations = cell.obligations
 			client := pdp.client(t)
 			if cell.dead {
-				pdp.srv.Close()
+				pdp.kill()
 			}
 			got := enforceRequest(stopRouteHandler(t, client), http.MethodPost, stopImpersonationRoute)
 			if got.status != cell.status || (cell.body != "" && got.body != cell.body) {
@@ -404,7 +445,8 @@ var stopPatternVariants = []string{
 	"DELETE /api/v1/admin/impersonate/stop",
 }
 
-// An enforced row whose template is not exactly the stop route's refuses an impersonating caller unasked.
+// An enforced row whose template is not exactly the stop route's refuses an impersonating caller after the row's role
+// question only (the row is a platform row; the allow is still the session refusal).
 func TestTheStopExemptionIsTheExactTemplateOnly(t *testing.T) {
 	rows := maps.Clone(shadowTestRows)
 	rows[stopImpersonationPattern] = stopRouteRow(t)
@@ -420,7 +462,7 @@ func TestTheStopExemptionIsTheExactTemplateOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := enf.decide(context.Background(), enforceObservation{pattern: pattern, bearer: shadowBearer, userAccessToken: true, impersonating: true})
-			want, wantCalls, wantCounted := enforceImpersonationRefused, 0, "admin/impersonation_refused"
+			want, wantCalls, wantCounted := enforceImpersonationRefused, liveRowRoleCalls(rows[pattern], false, ""), "admin/impersonation_refused"
 			if pattern == stopImpersonationPattern {
 				want, wantCalls, wantCounted = enforceAllow, 1, "admin/allow"
 			}
@@ -432,7 +474,7 @@ func TestTheStopExemptionIsTheExactTemplateOnly(t *testing.T) {
 }
 
 // Through the mux: a request whose path or method is not the stop route's either reaches another enforced row and is
-// refused unasked, or reaches no handler at all. Only the exact stop request is served.
+// refused after that row's role question only, or reaches no handler at all. Only the exact stop request is served.
 func TestTheStopExemptionThroughTheMux(t *testing.T) {
 	const subtree = "POST /api/v1/admin/impersonate/"
 	rows := maps.Clone(shadowTestRows)
@@ -467,8 +509,12 @@ func TestTheStopExemptionThroughTheMux(t *testing.T) {
 			mux.Handle(subtree, guard.WrapPlatform(ActionAdminImpersonate, echo))
 			got := enforceRequest(impersonating(mux), cell.method, cell.path)
 			t.Logf("%s %s -> %d", cell.method, cell.path, got.status)
-			if n := len(pdp.calls()); n != 0 || strings.Contains(got.body, "user=") {
-				t.Errorf("%d PDP calls, served %q; want 0 and not served", n, got.body)
+			wantCalls := 0
+			if cell.refused {
+				wantCalls = liveRowRoleCalls(rows[subtree], false, "")
+			}
+			if n := len(pdp.calls()); n != wantCalls || strings.Contains(got.body, "user=") {
+				t.Errorf("%d PDP calls, served %q; want %d and not served", n, got.body, wantCalls)
 			}
 			if cell.refused {
 				if got.status != http.StatusForbidden || got.body != impersonationRefusalBody || !slices.Equal(rec.snapshot(), []string{"admin/impersonation_refused"}) {
@@ -505,7 +551,8 @@ func profilePath(route string) string {
 
 // With enforcement and the shadow both on, as go-api installs them on one guard, every non-stop go-api profile row
 // that is not a read refuses an impersonating caller with the 403 and counts it once in each: the enforcement outcome
-// and the shadow result impersonation_refused, with no decision point call.
+// and the shadow result impersonation_refused. The shadow asks nothing; the Enforcer asks a platform row's role
+// question only (decideLiveRow), an organization row nothing.
 func TestAnEnforcedImpersonationRefusalIsAlsoAShadowResultOnEveryProfileRow(t *testing.T) {
 	rows, err := ParseShadowRows(authv1.GoAPIEndpointProfiles, "dev-health-ops-api")
 	if err != nil {
@@ -540,8 +587,8 @@ func TestAnEnforcedImpersonationRefusalIsAlsoAShadowResultOnEveryProfileRow(t *t
 			if !slices.Equal(erec.snapshot(), []string{row.Namespace + "/impersonation_refused"}) || !slices.Equal(results, []string{"impersonation_refused"}) {
 				t.Errorf("enforcement %v shadow %v, want [%s/impersonation_refused] and [impersonation_refused]", erec.snapshot(), results, row.Namespace)
 			}
-			if n := len(pdp.calls()); n != 0 {
-				t.Errorf("%d PDP calls, want 0", n)
+			if n, want := len(pdp.calls()), liveRowRoleCalls(row, false, ""); n != want {
+				t.Errorf("%d PDP calls, want %d", n, want)
 			}
 		})
 	}
@@ -627,8 +674,9 @@ func collectSum(t *testing.T, reader *sdkmetric.ManualReader, name, label string
 }
 
 // A delegated session's bearer with an organization gives the unjudged counter no reason: it is judged. Its closed
-// reason set is hs256, no_org, served_org, org_required, delegated_orgless (a delegated bearer with NO organization,
-// CHAOS-10872 S1) and impersonation (a live-row read; the live-row platform wrap is refused, not unjudged).
+// reason set is org_required, delegated_orgless (a delegated bearer with NO organization, CHAOS-10872 S1) and
+// impersonation (a live-row read; the live-row platform wrap is refused, not unjudged). hs256, no_org and served_org left
+// it with the fallback returns (CHAOS-13596).
 func TestTheUnjudgedCounterHasNoDelegatedReason(t *testing.T) {
 	recordEnforce(t)
 	reader := sdkmetric.NewManualReader()
@@ -645,7 +693,7 @@ func TestTheUnjudgedCounterHasNoDelegatedReason(t *testing.T) {
 	if !slices.Equal(reasons, []string{"impersonation", "org_required"}) {
 		t.Errorf("unjudged reasons %v, want [impersonation org_required] (no delegated point)", reasons)
 	}
-	if want := "by route row and reason: hs256, no_org, served_org, org_required, delegated_orgless, impersonation"; !strings.HasSuffix(description, want) {
+	if want := "by route row and reason: org_required, delegated_orgless, impersonation"; !strings.HasSuffix(description, want) {
 		t.Errorf("unjudged description %q, want it to end %q", description, want)
 	}
 }
@@ -659,7 +707,7 @@ func TestTheEnforcementOutcomeSetIsClosed(t *testing.T) {
 	t.Cleanup(func() { enforceDecisionAdd = previous })
 	allow, deny, dead := newTestPDP(t, allowAll), newTestPDP(t, denyWith("role_lacks_action")), newTestPDP(t, allowAll)
 	deadClient := dead.client(t)
-	dead.srv.Close()
+	dead.kill()
 	for _, h := range []http.Handler{
 		enforceHandler(t, personaStore(personaAdmin), userClaims(nil), newEnforcerFor(t, allow.client(t), onFor("teams"))),
 		enforceHandler(t, personaStore(personaAdmin), userClaims(nil), newEnforcerFor(t, deny.client(t), onFor("teams"))),
@@ -676,7 +724,7 @@ func TestTheEnforcementOutcomeSetIsClosed(t *testing.T) {
 	if outcomes = slices.Compact(outcomes); !slices.Equal(outcomes, want) {
 		t.Errorf("outcomes %v, want %v", outcomes, want)
 	}
-	if suffix := "outcome: allow, deny, error_deny, impersonation_refused"; !strings.HasSuffix(description, suffix) {
+	if suffix := "outcome: allow, deny, error_deny, impersonation_refused. An error_deny outcome also carries a cause: no_user_token, unconfigured, no_verdict, obligation, no_org_token, admin_or_no_verdict, impersonation_lookup"; !strings.HasSuffix(description, suffix) {
 		t.Errorf("decision description %q, want it to end %q", description, suffix)
 	}
 }
@@ -736,8 +784,9 @@ func TestAnUnjudgedRequestLogsOneDebugLineThatQuotesNoToken(t *testing.T) {
 func TestEnforcementCounterLabelSetsAreClosed(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("enforce-test")
-	newEnforceDecisionAdder(meter)(context.Background(), "teams", "allow")
-	newEnforceUnjudgedAdder(meter)(context.Background(), "GET /api/v1/admin/teams", "hs256")
+	newEnforceDecisionAdder(meter)(context.Background(), "teams", "allow", "")
+	newEnforceDecisionAdder(meter)(context.Background(), "teams", "error_deny", "no_verdict")
+	newEnforceUnjudgedAdder(meter)(context.Background(), "GET /api/v1/admin/teams", "impersonation")
 	var collected metricdata.ResourceMetrics
 	if err := reader.Collect(context.Background(), &collected); err != nil {
 		t.Fatal(err)
@@ -755,19 +804,23 @@ func TestEnforcementCounterLabelSetsAreClosed(t *testing.T) {
 					names = append(names, string(kv.Key))
 				}
 				sort.Strings(names)
+				outcome, _ := point.Attributes.Value("outcome")
+				keys[m.Name+"/"+outcome.AsString()] = names
 				keys[m.Name] = names
 			}
 		}
 	}
-	if got := keys["dev_health_authz_enforcement_decisions_total"]; !slices.Equal(got, []string{"namespace", "outcome", "service"}) {
+	if got := keys["dev_health_authz_enforcement_decisions_total/allow"]; !slices.Equal(got, []string{"namespace", "outcome", "service"}) {
 		t.Fatalf("decision counter labels %v", got)
+	}
+	if got := keys["dev_health_authz_enforcement_decisions_total/error_deny"]; !slices.Equal(got, []string{"cause", "namespace", "outcome", "service"}) {
+		t.Fatalf("error_deny labels %v, want cause beside the other three", got)
 	}
 	if got := keys["dev_health_authz_enforcement_unjudged_total"]; !slices.Equal(got, []string{"reason", "route"}) {
 		t.Fatalf("unjudged counter labels %v", got)
 	}
-	reasons := []string{enforceUnjudgedHS256, enforceUnjudgedNoOrg}
-	if !slices.Equal(reasons, []string{"hs256", "no_org"}) {
-		t.Fatalf("reasons %v, want hs256 and no_org", reasons)
+	if !slices.Equal(enforceUnjudgedReasons, []string{"org_required", "delegated_orgless", "impersonation"}) {
+		t.Fatalf("reasons %v, want org_required, delegated_orgless and impersonation", enforceUnjudgedReasons)
 	}
 }
 
@@ -811,7 +864,7 @@ func answerOf(verdict enforceVerdict) (int, string, http.Header) {
 	switch verdict {
 	case enforceDeny, enforceUnavailable, enforceNoDecisionPoint:
 		w := httptest.NewRecorder()
-		writeEnforceRefusal(w, Admin, verdict)
+		writeEnforceRefusal(w, nil, Admin, verdict, DenyText{})
 		return w.Code, w.Body.String(), w.Header()
 	case enforceAllow:
 		return http.StatusOK, "", http.Header{}
@@ -1078,7 +1131,39 @@ func TestRollbackCannotReactivateRevokedAccess(t *testing.T) {
 
 // The decision point judges user principals only. A route whose profile row names an action is enforceable, so its
 // row may accept the two user access-token classes and nothing else: a row that gains a service-account, workload or
-// push class must keep its namespace off until the decision point judges that kind.
+// push class must keep its namespace off until the decision point judges that kind. The one other class a mapped row
+// may carry is org_context_header, and only next to a user-token class: it names the X-Org-Id request header the
+// telemetry rows read, travels with the user token, is no credential, and the decision point never reads it (the
+// platform question carries no organization). A row with that class and no user-token class fails.
+func mappedRowClassProblems(classes []string) []string {
+	userToken := func(class string) bool { return class == "ops_access_token_hs256" || class == "user_access_token" }
+	hasUserToken := slices.ContainsFunc(classes, userToken)
+	var problems []string
+	for _, class := range classes {
+		if !userToken(class) && !(class == "org_context_header" && hasUserToken) {
+			problems = append(problems, class)
+		}
+	}
+	return problems
+}
+
+// The planted rows: org_context_header alone, or next to a class that is not a user token, is refused.
+func TestAMappedRowWithOrgContextHeaderAndNoUserTokenClassFails(t *testing.T) {
+	if got := mappedRowClassProblems([]string{"org_context_header"}); len(got) != 1 {
+		t.Errorf("org_context_header alone: problems %v, want one", got)
+	}
+	if got := mappedRowClassProblems([]string{"org_context_header", "refresh_credential"}); len(got) != 2 {
+		t.Errorf("org_context_header with a non-user class: problems %v, want two", got)
+	}
+	if got := mappedRowClassProblems([]string{"org_context_header", "user_access_token"}); len(got) != 0 {
+		t.Errorf("org_context_header with a user token: problems %v, want none", got)
+	}
+	if got := mappedRowClassProblems([]string{"refresh_credential", "user_access_token"}); len(got) != 1 {
+		t.Errorf("a non-user class: problems %v, want one", got)
+	}
+}
+
+// Every row that names an action carries only the classes mappedRowClassProblems accepts.
 func TestEveryMappedRowAcceptsOnlyUserTokenClasses(t *testing.T) {
 	var document struct {
 		Rows []struct {
@@ -1095,10 +1180,8 @@ func TestEveryMappedRowAcceptsOnlyUserTokenClasses(t *testing.T) {
 			continue
 		}
 		mapped++
-		for _, class := range row.Classes {
-			if class != "ops_access_token_hs256" && class != "user_access_token" {
-				t.Errorf("%s %s (%s) accepts %s: keep the %s namespace off, or teach the decision point that principal kind", row.Method, row.Route, row.Action, class, strings.SplitN(row.Action, ".", 2)[0])
-			}
+		for _, class := range mappedRowClassProblems(row.Classes) {
+			t.Errorf("%s %s (%s) accepts %s: keep the %s namespace off, or teach the decision point that principal kind", row.Method, row.Route, row.Action, class, strings.SplitN(row.Action, ".", 2)[0])
 		}
 	}
 	if mapped == 0 {
@@ -1108,8 +1191,9 @@ func TestEveryMappedRowAcceptsOnlyUserTokenClasses(t *testing.T) {
 
 // CHAOS-10872 S3: a present bearer that is not a user access token (an HS256 token, a workload token, a push token: whatever the
 // routed verifier refuses, and an authenticator with no access check at all) is refused at authentication, before the enforcer is
-// asked anything: 401, no decision point question, no decision outcome and no unjudged count. So the unjudged reason hs256 cannot be
-// produced by a bearer that reaches the guard on an enforced row.
+// asked anything: 401, no decision point question, no decision outcome and no unjudged count. So no bearer that reaches the guard on
+// an enforced row is a non-user token; the enforcer's own refusal of one (TestANonUserTokenThatReachesTheEnforcerIsRefused) is a
+// guard only.
 func TestANonUserTokenIsRefusedAtAuthenticationBeforeTheEnforcerDecides(t *testing.T) {
 	const refusal = `{"detail":{"message":"Invalid or expired token"}}`
 	for _, tc := range []struct {

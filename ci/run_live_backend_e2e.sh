@@ -132,6 +132,7 @@ SETTINGS_ENCRYPTION_KEY="${SETTINGS_ENCRYPTION_KEY:-dev-key-not-for-prod}"
 WORKER_HTTP_PORT="${LIVE_E2E_WORKER_PORT:-18085}"
 RECONCILER_HTTP_PORT="${LIVE_E2E_RECONCILER_PORT:-18086}"
 QUERY_API_PORT="${LIVE_E2E_QUERY_API_PORT:-18090}"
+QUERY_API_OPERATOR_PORT="${LIVE_E2E_QUERY_API_OPERATOR_PORT:-18091}"
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/live-backend-e2e.XXXXXX")"
 # CHAOS-5362: BIN_DIR for the Go binaries build_go_binaries builds.
@@ -399,9 +400,6 @@ echo "==> starting dho api at ${BASE_URL}"
   export VALKEY_URI="redis://${VALKEY_HOST}:${VALKEY_PORT}/1"
   export AUTH_ACCESS_TOKEN_ISSUER="${E2E_ISSUER_URL}"
   export SSL_CERT_FILE="${E2E_ISSUER_CA_FILE}"
-  # dho api refuses to start without JWT_SECRET_KEY until its HS256 verifier is removed: a random value per run that no minter reads.
-  JWT_SECRET_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" # go-api startup only
-  export JWT_SECRET_KEY # go-api startup only
   # Without a link secret the link routes answer 503 config_missing: a random value per run.
   LINK_TOKEN_SECRET="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
   export LINK_TOKEN_SECRET

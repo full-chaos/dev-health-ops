@@ -75,6 +75,9 @@ type Scope struct {
 	TeamIDs []string
 	// AsOf is the instant the ownership is read at; zero means now (UTC).
 	AsOf time.Time
+	// FilterEmptyReason: the operation selects filterEmptyReason; its one ownership statement is sent only then,
+	// and only with a team scope (CHAOS-13868).
+	FilterEmptyReason bool
 }
 
 func clampLimit(limit int) int {
@@ -195,11 +198,13 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, since, until
 	scopeFilter := ""
 	if len(scope.RepoIDs) > 0 {
 		scopeFilter = `
-                  AND repo_id IN (
-                      SELECT id FROM repos
-                      WHERE org_id = {org_id:String}
-                        AND (repo IN {repo_ids:Array(String)} OR toString(id) IN {repo_ids:Array(String)})
-                  )`
+                  AND (toString(repo_id) IN {repo_ids:Array(String)}
+                      OR repo_id IN (
+                          SELECT id FROM repos FINAL
+                          WHERE org_id = {org_id:String}
+                            AND repo != ''
+                            AND repo IN {repo_ids:Array(String)}
+                      ))`
 		bindings = append(bindings, clickhouse.Binding{Name: "repo_ids", Value: scope.RepoIDs})
 	}
 	asOf := scope.AsOf
@@ -263,7 +268,15 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, since, until
 		attrs = append(attrs, "organization_id", logSafe(parsedOrg.String()))
 	}
 	slog.DebugContext(ctx, "testopsjobfailures: resolved", attrs...)
-	return &model.TestOpsJobFailuresResult{Groups: out, TotalCount: total, Truncated: total > len(out)}, nil
+	result := &model.TestOpsJobFailuresResult{Groups: out, TotalCount: total, Truncated: total > len(out)}
+	if scope.FilterEmptyReason {
+		reason, err := teamscope.TeamOwnsNoRepository(ctx, client, orgID, scope.TeamIDs, asOf)
+		if err != nil {
+			return nil, err
+		}
+		result.FilterEmptyReason = teamscope.EmptyReasonText(reason)
+	}
+	return result, nil
 }
 
 // logSafe removes line breaks from a value that is logged.

@@ -167,6 +167,58 @@ const (
 // actually fire; timeseries/breakdown's force_investment is always a
 // concrete bool and therefore NEVER auto-routes, so their WORK_TYPE gap
 // is reachable through an unset OR explicit-false useInvestment alike.
+// groupKeyNotNull is the health-path condition that keeps a NULL key out of a sankey node set. work_item_completion_daily
+// stores a work item with no repository as a NULL repo_id: such a node had a value and no edge (the edges never kept a
+// NULL key), and its share stays visible as the sankey's repoCoverage. The timeseries and the breakdown keep that share
+// as their unassigned group keyed "". The investment path's keys are never NULL (dbColumn names its unassigned
+// buckets), so it adds nothing there.
+func groupKeyNotNull(dimCol string, useInvestment bool) string {
+	if useInvestment {
+		return ""
+	}
+	return "\n  AND " + dimCol + " IS NOT NULL"
+}
+
+// healthTeamColumn is the stored team column of the health path. work_item_completion_daily stores a work item with
+// no owning team as an empty team_id (not Nullable).
+const healthTeamColumn = "team_id"
+
+// unassignedTeamKey is the one expression that names a team with no key: the empty string and NULL are the unassigned
+// team, the token the investment path and the sankey coverage use.
+func unassignedTeamKey(col string) string {
+	return "ifNull(nullIf(" + col + ", ''), 'unassigned')"
+}
+
+// keyProjection is the SELECT expression of a group key. The health TEAM key names the empty team "unassigned" here
+// and nowhere else: GROUP BY, ORDER BY, LIMIT and every filter keep the stored column (groupRef), so the groups kept at
+// a cut, their order and the rows a scope selects are those of the stored key.
+func keyProjection(dim Dimension, useInvestment bool, col string) string {
+	if !useInvestment && dim == DimensionTeam && col == healthTeamColumn {
+		return unassignedTeamKey(col)
+	}
+	return col
+}
+
+// groupRef is what GROUP BY and ORDER BY name for a key: the output alias, or the stored column when the projection
+// renames it.
+func groupRef(alias, projection, col string) string {
+	if projection != col {
+		return col
+	}
+	return alias
+}
+
+// storedTeamIDs maps a health-path team id of the request back to the stored key: "unassigned" selects the rows with
+// the empty team_id.
+func storedTeamIDs(ids []string) []string {
+	for _, id := range ids {
+		if id == "unassigned" {
+			return append(append([]string(nil), ids...), "")
+		}
+	}
+	return ids
+}
+
 func dbColumn(dim Dimension, useInvestment bool) (string, error) {
 	if dim == DimensionAuthor {
 		return "", newValidationError("dimension", string(dim),
@@ -177,7 +229,7 @@ func dbColumn(dim Dimension, useInvestment bool) (string, error) {
 	if useInvestment {
 		switch dim {
 		case DimensionTeam:
-			return "ifNull(nullIf(ut.team_label, ''), 'unassigned')", nil
+			return unassignedTeamKey("ut.team_label"), nil
 		case DimensionRepo:
 			// Unassigned repo emits '' (NOT the bare 'unassigned'): the web
 			// adapter renders an empty repo label as a distinct "Unassigned
@@ -195,7 +247,7 @@ func dbColumn(dim Dimension, useInvestment bool) (string, error) {
 	} else {
 		switch dim {
 		case DimensionTeam:
-			return "team_id", nil
+			return healthTeamColumn, nil
 		case DimensionRepo:
 			return "repo_id", nil
 		case DimensionWorkType:
@@ -260,6 +312,13 @@ const cycleTimeHoursOverRowsWithACompletion = "AVG(if(work_items_completed > 0, 
 //     anyone -- this comment is the only signal. Do not remove a
 //     NULLIF from this file without re-running the CHAOS-4534
 //     enumeration.
+//
+// The rate measures of the TestOps daily tables (pipeline success, failure and rerun; test pass, failure and flake;
+// line coverage) are one rule: the rate of a group is the sum of its numerators over the sum of its denominators,
+// never the AVG of the stored per-repository-day rates, which gives a repository of 10 runs the weight of one of
+// 10,000 (CHAOS-13775). Each has a NULLIF, so a group with nothing to divide by is NULL, never 0 (category 3 above).
+// The P95 durations and the queue time are pooled over the raw samples of the group (orgpooled.go), never a mean of
+// the stored per-repository-day values. Branch coverage and coverage delta have no stored denominator and stay AVG.
 func dbExpression(measure Measure, useInvestment, useRepoAllocation bool) (string, error) {
 	if useInvestment {
 		throughputExpr := "SUM(subcategory_kv.2)"
@@ -309,27 +368,27 @@ func dbExpression(measure Measure, useInvestment, useRepoAllocation bool) (strin
 	case MeasureThroughput:
 		return "SUM(work_items_completed)", nil
 	case MeasurePipelineSuccessRate:
-		return "AVG(success_rate) * 100", nil
+		return weightedRateSQL(pipelineSuccessTerms), nil
 	case MeasurePipelineFailureRate:
-		return "AVG(failure_rate) * 100", nil
+		return weightedRateSQL(pipelineFailureTerms), nil
 	case MeasurePipelineDurationP95:
-		return "AVG(p95_duration_seconds)", nil // AT RISK: p95_duration_seconds is Nullable(Float64) (category 2)
+		return pooledP95, nil // NULL for a group with no sample (orgpooled.go)
 	case MeasurePipelineQueueTime:
-		return "AVG(avg_queue_seconds)", nil // AT RISK: avg_queue_seconds is Nullable(Float64) (category 2)
+		return pooledQueueMean, nil // NULL for a group with no sample (orgpooled.go)
 	case MeasurePipelineRerunRate:
-		return "AVG(rerun_rate) * 100", nil
+		return weightedRateSQL(pipelineRerunTerms), nil
 	case MeasureTestPassRate:
-		return "AVG(pass_rate) * 100", nil
+		return weightedRateSQL(testPassTerms), nil
 	case MeasureTestFailureRate:
-		return "AVG(failure_rate) * 100", nil
+		return weightedRateSQL(testFailureTerms), nil
 	case MeasureTestFlakeRate:
-		return "AVG(flake_rate) * 100", nil
+		return weightedRateSQL(testFlakeTerms), nil
 	case MeasureTestSuiteDurationP95:
-		return "AVG(suite_duration_p95_seconds)", nil // AT RISK: Nullable(Float64) (category 2)
+		return pooledP95, nil // NULL for a group with no sample (orgpooled.go)
 	case MeasureCoverageLinePct:
-		return "AVG(line_coverage_pct)", nil // AT RISK: Nullable(Float64) (category 2)
+		return weightedRateSQL(coverageLineTerms), nil
 	case MeasureCoverageBranchPct:
-		return "AVG(branch_coverage_pct)", nil // AT RISK: Nullable(Float64) (category 2)
+		return weightedRateSQL(coverageBranchTerms), nil
 	case MeasureCoverageDeltaPct:
 		return "AVG(coverage_delta_pct)", nil // AT RISK: Nullable(Float64) (category 2)
 	case MeasureFlagFrictionDelta:
@@ -371,3 +430,54 @@ func measureSourceTable(measure Measure) string {
 // name), kept as a named function so a caller reads the same shape as the
 // Python source rather than using the enum's string value directly.
 func dateTruncUnit(interval BucketInterval) string { return string(interval) }
+
+// rateTerms is a rate as its numerator and denominator over the stored rows of a group (SUM aggregates, so exactSums
+// takes them in Decimal128 like every other measure).
+type rateTerms struct{ numerator, denominator string }
+
+// weightedRateSQL is the percent the terms give: NULL when the denominator is 0.
+func weightedRateSQL(t rateTerms) string {
+	return t.numerator + " / NULLIF(" + t.denominator + ", 0) * 100"
+}
+
+// The pipeline success and failure rates divide by the completed runs (succeeded or failed), so the two add up to 100;
+// cancelled, skipped and unfinished runs are in neither, and a group with no completed run is NULL. The rerun rate
+// stays over every run: the stored rerun rate is reruns / pipelines_count, so rerun_rate times pipelines_count is the
+// rerun count and no column is added.
+var (
+	pipelineSuccessTerms = rateTerms{"SUM(success_count)", "SUM(success_count) + SUM(failure_count)"}
+	pipelineFailureTerms = rateTerms{"SUM(failure_count)", "SUM(success_count) + SUM(failure_count)"}
+	pipelineRerunTerms   = rateTerms{"SUM(rerun_rate * pipelines_count)", "SUM(pipelines_count)"}
+)
+
+// The test pass and failure rates divide by the cases that passed or failed (failed_count holds failed and errored
+// cases); skipped and quarantined cases are in neither side, so the two rates add up to 100.
+var (
+	testPassTerms    = rateTerms{"SUM(passed_count)", "SUM(passed_count) + SUM(failed_count)"}
+	testFailureTerms = rateTerms{"SUM(failed_count)", "SUM(passed_count) + SUM(failed_count)"}
+)
+
+// A row stored without the flake counts (written before migration 129 and not yet recomputed) makes its whole group
+// NULL, so a rate never covers a subset of the group's rows.
+var testFlakeTerms = rateTerms{
+	"if(countIf(flake_cases IS NULL OR distinct_cases IS NULL) > 0, NULL, SUM(flake_cases))",
+	"SUM(distinct_cases)",
+}
+
+// Coverage counts only the rows that carry both line counts: a row with a percent but no counts, or with no lines,
+// adds to neither side.
+var coverageLineTerms = rateTerms{
+	"SUM(if(" + coverageCounted + ", lines_covered, 0))",
+	"SUM(if(" + coverageCounted + ", lines_total, 0))",
+}
+
+const coverageCounted = "lines_covered IS NOT NULL AND lines_total IS NOT NULL AND lines_total > 0"
+
+// Branch coverage is the same rule over the stored branch counts: a row stored before the counts existed reads NULL and
+// adds to neither side, so a group made only of such rows has no value.
+var coverageBranchTerms = rateTerms{
+	"SUM(if(" + coverageBranchCounted + ", branches_covered, 0))",
+	"SUM(if(" + coverageBranchCounted + ", branches_total, 0))",
+}
+
+const coverageBranchCounted = "branches_covered IS NOT NULL AND branches_total IS NOT NULL AND branches_total > 0"

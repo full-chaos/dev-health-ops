@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,7 +21,8 @@ const (
 	enforceOutcomeAllow     = "allow"
 	enforceOutcomeDeny      = "deny"
 	enforceOutcomeErrorDeny = "error_deny"
-	// enforceOutcomeImpersonationRefused: a caller with a live go-api impersonation row, refused before any call.
+	// enforceOutcomeImpersonationRefused: a caller with a live go-api impersonation row, refused with the session's 403
+	// after its question did not deny (decideLiveRow), or unasked: a holder of the session context on an organization row.
 	enforceOutcomeImpersonationRefused = "impersonation_refused"
 
 	enforceDefaultTimeout = 2 * time.Second
@@ -65,13 +67,18 @@ var enforceOutcomes = []string{enforceOutcomeAllow, enforceOutcomeDeny, enforceO
 // obligation go-api does not carry out (see obligationsCarriedOut) is such a failure. A caller with a live go-api
 // impersonation row presents the admin's own bearer, which the decision point would judge as the admin, not as the
 // delegation: its read of a route that is not a platform wrap keeps the legacy answer (served as the target
-// organization, product rule 1) and any other request is refused, as the legacy platform wrap refuses it, both before
-// any call, except on the stop route. A delegated session's own bearer is decided
+// organization, product rule 1), unasked, and any other request is refused, as the legacy platform wrap refuses it,
+// except on the stop route. On a platform row the role question is asked first, as the legacy wrap asks it before the
+// session (decideLiveRow): a deny is the legacy deny, an allow or no verdict the session refusal. On an organization row
+// a caller with no admin.impersonate (its row found by the guard's read only) is asked the question it is asked with no
+// row, with the same result; a holder of the session context is refused unasked. A delegated session's own bearer is decided
 // like any other. A token with no organization on an organization row is asked the one platform action the legacy
 // guard admits it by, admin.orgs; on an AdminOrg row it is refused as the legacy guard refuses it, with no question
-// (decideOrgless). The one exception is a caller the decision point cannot judge (a legacy HS256 token, a served
-// organization that is no UUID, a delegated session's bearer with no organization, an impersonation read): that request
-// keeps the legacy answer, which is the same answer the route gives with its cell off.
+// (decideOrgless). A request whose served organization is no UUID is judged on the token organization like any other;
+// its handler still refuses the value. Two callers keep the legacy answer, the named residual (CHAOS-10872 D6989): an
+// impersonation read and a delegated session's bearer with no organization; the answer is the one the route gives with its
+// cell off. A request with no user access token cannot reach an enforced row (authentication refuses it first); if one
+// does, it is refused first, before any other branch, logged as an error and counted error_deny.
 // Operator runbook: docs/operate/runbooks/auth-pdp-outage-and-rollback.md
 type Enforcer struct {
 	decider pep.Decider
@@ -152,6 +159,9 @@ type enforceObservation struct {
 	userAccessToken bool
 	// impersonating: a live go-api impersonation row is in force for the caller's own bearer.
 	impersonating bool
+	// rowOnly: the live row was found by the guard's own read (Guard.enforceVerdict), not by the session context: the
+	// caller holds no admin.impersonate, so the legacy guard judges it as a plain caller of its token organization.
+	rowOnly bool
 	// read: the request method writes nothing (readMethod, the legacy RefuseImpersonation's rule).
 	read bool
 	// platformWrap: the route is a platform wrap, whose legacy guard refuses a live row itself (Guard.wrap, Superuser).
@@ -160,15 +170,62 @@ type enforceObservation struct {
 	served servedOrg
 	// adminOr: the route is mounted WrapAdminOr: an organization admin of the token's organization passes too.
 	adminOr bool
-	// orgRequired: the route level is AdminOrg, which refuses a caller with no organization whoever it is.
-	orgRequired bool
-	// delegated: the bearer is a delegated session's (the token names an actor).
-	delegated bool
-	// orglessAction is the platform action the route's legacy guard admits a caller with no organization by (the wrap's
-	// gate action, else admin.orgs; gate.orglessAction).
-	orglessAction string
+	// orgless decides a token with no organization on an organization row (orglessInputs.question).
+	orgless orglessInputs
 	// platform, when set, keeps the request's platform answers for HoldsPlatform.
 	platform *platformDecisions
+}
+
+// orglessInputs are what decides a token with no organization on an organization row. The Enforcer and the shadow
+// both read them through question, so the shadow asks what the Enforcer asks.
+type orglessInputs struct {
+	// delegated: the bearer is a delegated session's (the token names an actor).
+	delegated bool
+	// orgRequired: the route level is AdminOrg, which refuses a caller with no organization whoever it is.
+	orgRequired bool
+	// action is the platform action the route's legacy guard admits a caller with no organization by (the wrap's gate
+	// action, else admin.orgs; gate.orglessAction). Empty: the caller set none (not go-api), and nothing is decided.
+	action string
+}
+
+type orglessQuestion int
+
+const (
+	// orglessKeepsLegacy: a delegated session's bearer keeps the legacy answer, unasked (F1).
+	orglessKeepsLegacy orglessQuestion = iota
+	// orglessRefusedUnasked: an AdminOrg row refuses it, as the legacy guard does, unasked.
+	orglessRefusedUnasked
+	// orglessAsksPlatform: the decision point is asked the platform action, with no organization.
+	orglessAsksPlatform
+)
+
+func orglessInputsOf(level Authz, gt gate, user *User) orglessInputs {
+	return orglessInputs{delegated: user.ImpersonatedBy != nil, orgRequired: level == AdminOrg, action: gt.orglessAction()}
+}
+
+func (in orglessInputs) question() orglessQuestion {
+	switch {
+	case in.delegated:
+		return orglessKeepsLegacy
+	case in.orgRequired:
+		return orglessRefusedUnasked
+	}
+	return orglessAsksPlatform
+}
+
+// rowRequest is the question about a row for a caller whose token organization is org: the Enforcer and the shadow ask
+// this one request, whatever organization the request serves.
+func rowRequest(bearer string, row ShadowRow, org string) pep.Request {
+	request := pep.Request{PrincipalReference: bearer, Action: row.Action, ResourceType: row.ResourceType, ResourceKey: shadowPlatformKey}
+	if row.ResourceType == policycatalog.ScopeOrganization {
+		request.ResourceKey, request.OrganizationID = org, org
+	}
+	return request
+}
+
+// platformRequest is the platform question about action, with no organization.
+func platformRequest(bearer, action string) pep.Request {
+	return pep.Request{PrincipalReference: bearer, Action: action, ResourceType: policycatalog.ScopePlatform, ResourceKey: shadowPlatformKey}
 }
 
 // adminOrOrgAction is the organization action that stands for the legacy Admin level on an admin-or row: only the
@@ -226,8 +283,14 @@ func (e *Enforcer) decideOnce(ctx context.Context, o enforceObservation) enforce
 	if !ok || !e.sw.On(row.Namespace) {
 		return enforceNotCovered
 	}
+	if o.bearer == "" || !o.userAccessToken {
+		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny, enforceCauseNoUserToken)
+		e.logger.ErrorContext(ctx, "api enforcement: a request with no user access token reached an enforced row, refused",
+			slog.String("route", o.pattern), slog.String("namespace", row.Namespace))
+		return enforceDeny
+	}
 	if e.unconfigured {
-		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny)
+		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny, enforceCauseUnconfigured)
 		return enforceNoDecisionPoint
 	}
 	if o.impersonating && !liveRowExempt(o.pattern) {
@@ -237,10 +300,7 @@ func (e *Enforcer) decideOnce(ctx context.Context, o enforceObservation) enforce
 				slog.String("route", o.pattern), slog.String("namespace", row.Namespace))
 			return enforceLegacy
 		}
-		countEnforce(ctx, row.Namespace, enforceOutcomeImpersonationRefused)
-		e.logger.WarnContext(ctx, "api enforcement: impersonation caller refused on an enforced row",
-			slog.String("route", o.pattern), slog.String("namespace", row.Namespace))
-		return enforceImpersonationRefused
+		return e.decideLiveRow(ctx, o, row)
 	}
 	// A request that serves another organization than the token's is judged as the legacy guard judges it: the decision
 	// point answers for the TOKEN organization, the route level's check, and the org scope and the handler keep admitting
@@ -251,28 +311,19 @@ func (e *Enforcer) decideOnce(ctx context.Context, o enforceObservation) enforce
 		return e.decideOrgless(ctx, o, row)
 	}
 	org := strings.ToLower(o.orgID)
-	if reason := unjudgedReason(o, org); reason != "" {
-		countEnforceUnjudged(ctx, o.pattern, reason)
-		e.logger.DebugContext(ctx, "api enforcement: caller not judged, the legacy answer stands",
-			slog.String("route", o.pattern), slog.String("namespace", row.Namespace), slog.String("reason", reason))
-		return enforceLegacy
-	}
 	if o.adminOr && row.ResourceType == policycatalog.ScopePlatform {
 		return e.decideAdminOr(ctx, o, row, org)
 	}
-	request := pep.Request{PrincipalReference: o.bearer, Action: row.Action, ResourceType: row.ResourceType, ResourceKey: shadowPlatformKey}
-	if row.ResourceType == policycatalog.ScopeOrganization {
-		request.ResourceKey, request.OrganizationID = org, org
-	}
+	request := rowRequest(o.bearer, row, org)
 	decision, failed := e.ask(ctx, request)
 	if failed || decision.Local() {
-		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny)
+		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny, enforceCauseNoVerdict)
 		e.logger.WarnContext(ctx, "api enforcement: no verdict, the route is refused",
 			slog.String("namespace", row.Namespace), slog.String("reason", string(decision.Reason())))
 		return enforceUnavailable
 	}
 	if decision.Allowed() && !obligationsCarriedOut(decision.Obligations(), request, e.noRepositoryDimension[o.pattern], o.read) {
-		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny)
+		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny, enforceCauseObligation)
 		e.logger.WarnContext(ctx, "api enforcement: the allow carries an obligation go-api does not carry out, no verdict, the route is refused",
 			slog.String("namespace", row.Namespace))
 		return enforceUnavailable
@@ -281,14 +332,90 @@ func (e *Enforcer) decideOnce(ctx context.Context, o enforceObservation) enforce
 		o.platform.seed(row.Action, decision.Allowed())
 	}
 	if decision.Allowed() {
-		countEnforce(ctx, row.Namespace, enforceOutcomeAllow)
+		countEnforce(ctx, row.Namespace, enforceOutcomeAllow, "")
 		return enforceAllow
 	}
-	countEnforce(ctx, row.Namespace, enforceOutcomeDeny)
+	countEnforce(ctx, row.Namespace, enforceOutcomeDeny, "")
 	if row.ResourceType == policycatalog.ScopePlatform && org == "" {
 		return enforceDenyNoOrg
 	}
 	return enforceDeny
+}
+
+// decideLiveRow decides a caller with a live go-api impersonation row on a row it may not use in one. On a platform row the
+// role question comes first, as the legacy platform wrap asks it before the session (Guard.wrap): a caller the decision
+// point denies the row gets the legacy deny (product rule 1). On an organization row a caller whose row only the guard's
+// own read found (rowOnly) is asked the question it is asked with no row, as the legacy guard judges it by its role
+// alone: a deny is that refusal. An allow, no verdict, or a holder of the session context on an organization row is the
+// session refusal, so the row never reaches a handler (D6833).
+func (e *Enforcer) decideLiveRow(ctx context.Context, o enforceObservation, row ShadowRow) enforceVerdict {
+	if held, judged := e.liveRowHolds(ctx, o, row); judged && !held {
+		countEnforce(ctx, row.Namespace, enforceOutcomeDeny, "")
+		if o.orgID == "" {
+			return enforceDenyNoOrg
+		}
+		return enforceDeny
+	}
+	countEnforce(ctx, row.Namespace, enforceOutcomeImpersonationRefused, "")
+	e.logger.WarnContext(ctx, "api enforcement: impersonation caller refused on an enforced row",
+		slog.String("route", o.pattern), slog.String("namespace", row.Namespace))
+	return enforceImpersonationRefused
+}
+
+// liveRowHolds asks a platform row's role question for decideLiveRow: the row's platform action, and on an admin-or row
+// adminOrOrgAction in the token's organization too. On an organization row it asks liveRowOrgHolds for a rowOnly caller.
+// judged is false for a holder on an organization row and for no verdict.
+func (e *Enforcer) liveRowHolds(ctx context.Context, o enforceObservation, row ShadowRow) (held, judged bool) {
+	if row.ResourceType != policycatalog.ScopePlatform {
+		if !o.rowOnly {
+			return false, false
+		}
+		return e.liveRowOrgHolds(ctx, o, row)
+	}
+	if o.adminOr {
+		requests := adminOrRequests(o.bearer, row.Action, strings.ToLower(o.orgID))
+		decisions, failed := e.askBatch(ctx, requests)
+		allowed, _, verdict := adminOrAnswer(requests, decisions, e.noRepositoryDimension[o.pattern], o.read)
+		return allowed, !failed && verdict
+	}
+	var err error
+	if o.platform != nil {
+		held, err = o.platform.holds(ctx, row.Action)
+	} else {
+		held, err = e.askPlatform(ctx, o.bearer, row.Action)
+	}
+	return held, err == nil
+}
+
+// liveRowOrgHolds asks an organization row the question decideOnce asks with no live row: with a token organization the
+// row's action in it (rowRequest); with none, decideOrgless's question: the org-less platform action, or nothing on an
+// AdminOrg row, which the legacy guard refuses whoever asks (a deny). judged is false for no verdict, an allow whose
+// obligations go-api does not carry out, and a delegated session's bearer.
+func (e *Enforcer) liveRowOrgHolds(ctx context.Context, o enforceObservation, row ShadowRow) (held, judged bool) {
+	if o.orgID == "" {
+		switch o.orgless.question() {
+		case orglessRefusedUnasked:
+			return false, true
+		case orglessKeepsLegacy:
+			return false, false
+		}
+		var err error
+		if o.platform != nil {
+			held, err = o.platform.holds(ctx, o.orgless.action)
+		} else {
+			held, err = e.askPlatform(ctx, o.bearer, o.orgless.action)
+		}
+		return held, err == nil
+	}
+	request := rowRequest(o.bearer, row, strings.ToLower(o.orgID))
+	decision, failed := e.ask(ctx, request)
+	if failed || decision.Local() {
+		return false, false
+	}
+	if decision.Allowed() && !obligationsCarriedOut(decision.Obligations(), request, e.noRepositoryDimension[o.pattern], o.read) {
+		return false, false
+	}
+	return decision.Allowed(), true
 }
 
 // decideOrgless decides an organization row for a token with no organization (CHAOS-10872 S1, product rule 1). The
@@ -298,13 +425,13 @@ func (e *Enforcer) decideOnce(ctx context.Context, o enforceObservation) enforce
 // verdict could change its answer, so it is no deny either. A delegated session's bearer keeps the legacy answer: the
 // decision point refuses a delegated session every platform action, so judging it would narrow impersonation (F1).
 func (e *Enforcer) decideOrgless(ctx context.Context, o enforceObservation, row ShadowRow) enforceVerdict {
-	switch {
-	case o.delegated:
+	switch o.orgless.question() {
+	case orglessKeepsLegacy:
 		countEnforceUnjudged(ctx, o.pattern, enforceUnjudgedDelegatedOrgless)
 		e.logger.DebugContext(ctx, "api enforcement: a delegated session's bearer with no organization keeps the legacy answer",
 			slog.String("route", o.pattern), slog.String("namespace", row.Namespace), slog.String("reason", enforceUnjudgedDelegatedOrgless))
 		return enforceLegacy
-	case o.orgRequired:
+	case orglessRefusedUnasked:
 		countEnforceUnjudged(ctx, o.pattern, enforceUnjudgedOrgRequired)
 		e.logger.DebugContext(ctx, "api enforcement: a token with no organization on an AdminOrg row is refused as the legacy guard refuses it",
 			slog.String("route", o.pattern), slog.String("namespace", row.Namespace), slog.String("reason", enforceUnjudgedOrgRequired))
@@ -313,21 +440,21 @@ func (e *Enforcer) decideOrgless(ctx context.Context, o enforceObservation, row 
 	var held bool
 	var err error
 	if o.platform != nil {
-		held, err = o.platform.holds(ctx, o.orglessAction)
+		held, err = o.platform.holds(ctx, o.orgless.action)
 	} else {
-		held, err = e.askPlatform(ctx, o.bearer, o.orglessAction)
+		held, err = e.askPlatform(ctx, o.bearer, o.orgless.action)
 	}
 	if err != nil {
-		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny)
+		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny, enforceCauseNoOrgToken)
 		e.logger.WarnContext(ctx, "api enforcement: no verdict for a token with no organization, the route is refused",
 			slog.String("route", o.pattern), slog.String("namespace", row.Namespace))
 		return enforceUnavailable
 	}
 	if held {
-		countEnforce(ctx, row.Namespace, enforceOutcomeAllow)
+		countEnforce(ctx, row.Namespace, enforceOutcomeAllow, "")
 		return enforceAllow
 	}
-	countEnforce(ctx, row.Namespace, enforceOutcomeDeny)
+	countEnforce(ctx, row.Namespace, enforceOutcomeDeny, "")
 	return enforceDenyNoOrg
 }
 
@@ -339,7 +466,7 @@ func (e *Enforcer) decideAdminOr(ctx context.Context, o enforceObservation, row 
 	decisions, failed := e.askBatch(ctx, requests)
 	allowed, decision, verdict := adminOrAnswer(requests, decisions, e.noRepositoryDimension[o.pattern], o.read)
 	if failed || !verdict {
-		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny)
+		countEnforce(ctx, row.Namespace, enforceOutcomeErrorDeny, enforceCauseAdminOrNoVerdict)
 		e.logger.WarnContext(ctx, "api enforcement: no verdict for an admin-or row, the route is refused",
 			slog.String("route", o.pattern), slog.String("reason", string(decision.Reason())))
 		return enforceUnavailable
@@ -349,20 +476,20 @@ func (e *Enforcer) decideAdminOr(ctx context.Context, o enforceObservation, row 
 	}
 	switch {
 	case allowed:
-		countEnforce(ctx, row.Namespace, enforceOutcomeAllow)
+		countEnforce(ctx, row.Namespace, enforceOutcomeAllow, "")
 		return enforceAllow
 	case org == "":
-		countEnforce(ctx, row.Namespace, enforceOutcomeDeny)
+		countEnforce(ctx, row.Namespace, enforceOutcomeDeny, "")
 		return enforceDenyNoOrg
 	}
-	countEnforce(ctx, row.Namespace, enforceOutcomeDeny)
+	countEnforce(ctx, row.Namespace, enforceOutcomeDeny, "")
 	return enforceDeny
 }
 
 // adminOrRequests is the one batch an admin-or row asks: the row's platform action, and adminOrOrgAction in the
 // token's organization when there is one. The Enforcer and the shadow both ask it.
 func adminOrRequests(bearer, action, org string) []pep.Request {
-	requests := []pep.Request{{PrincipalReference: bearer, Action: action, ResourceType: policycatalog.ScopePlatform, ResourceKey: shadowPlatformKey}}
+	requests := []pep.Request{platformRequest(bearer, action)}
 	if org != "" {
 		requests = append(requests, pep.Request{PrincipalReference: bearer, Action: adminOrOrgAction,
 			ResourceType: policycatalog.ScopeOrganization, ResourceKey: org, OrganizationID: org})
@@ -413,19 +540,6 @@ func (e *Enforcer) askBatch(ctx context.Context, requests []pep.Request) (decisi
 	return e.decider.DecideBatch(ctx, requests), false
 }
 
-// unjudgedReason says why the decision point cannot judge a request, or "" when it can. A token that is not a user
-// access token comes first: nothing else can be said of it. A served organization that parses as no UUID is no_org:
-// its handler refuses it.
-func unjudgedReason(o enforceObservation, org string) string {
-	switch {
-	case o.bearer == "" || !o.userAccessToken:
-		return enforceUnjudgedHS256
-	case o.served.against(org) == servedOrgUnparsed:
-		return enforceUnjudgedNoOrg
-	}
-	return ""
-}
-
 // obligationsCarriedOut reports whether go-api carries out every obligation of an allow for request. A tenant scope
 // is carried out when it is the request's organization; a repository allowlist or the organization repository
 // scope only on a route with no repository dimension; a minimum assurance of aal1 on a read only (every session
@@ -461,6 +575,7 @@ func (g *Guard) enforceVerdict(r *http.Request, user *User, bearer string, level
 	}
 	ctx := r.Context()
 	impersonating := ImpersonationFrom(ctx) != nil
+	rowOnly := false
 	// The session context is set for a holder of admin.impersonate only. On an enforced write or platform row the live
 	// row decides for any caller, as the guard's own refusals do (Guard.sessionRow): a caller whose admin.impersonate
 	// was revoked while its row is live is refused too. A read of any other row reads no row (the read limit).
@@ -468,7 +583,7 @@ func (g *Guard) enforceVerdict(r *http.Request, user *User, bearer string, level
 		(platformRoute || !readMethod(r.Method)) {
 		session, err := g.sessionRow(r, user.ID)
 		if err != nil {
-			countEnforce(ctx, namespace, enforceOutcomeErrorDeny)
+			countEnforce(ctx, namespace, enforceOutcomeErrorDeny, enforceCauseImpersonationLookup)
 			g.logger.ErrorContext(ctx, "api enforcement: impersonation row lookup failed; refusing the request",
 				slog.String("route", r.Pattern), slog.String("namespace", namespace), slog.Bool("unavailable", isUnavailable(err)),
 				slog.String("missing_grant", MissingGrant(err)), slog.Any("error", err))
@@ -476,21 +591,72 @@ func (g *Guard) enforceVerdict(r *http.Request, user *User, bearer string, level
 			return enforceSessionRowUnavailable
 		}
 		impersonating = session != nil
+		rowOnly = impersonating
 	}
 	verdict := g.pdp.enforcer.decide(ctx, enforceObservation{pattern: r.Pattern, bearer: bearer, orgID: user.OrgID,
-		userAccessToken: user.accessToken, impersonating: impersonating, read: readMethod(r.Method), platformWrap: platformRoute,
-		served: servedOrgOf(r, g.pdp.enforcer.rows[r.Pattern]), adminOr: gt.kind == gateAdminOr, orgRequired: level == AdminOrg,
-		delegated: user.ImpersonatedBy != nil, orglessAction: gt.orglessAction(), platform: platform})
+		userAccessToken: user.accessToken, impersonating: impersonating, rowOnly: rowOnly, read: readMethod(r.Method), platformWrap: platformRoute,
+		served: servedOrgOf(r, g.pdp.enforcer.rows[r.Pattern]), adminOr: gt.kind == gateAdminOr,
+		orgless: orglessInputsOf(level, gt, user), platform: platform})
 	// The refusal returns before the legacy checks that observe the shadow, so the shadow is told here: it counts
-	// impersonation_refused without a decision point call.
+	// impersonation_refused without a decision point call of its own. A live-row deny is not told, as no enforced deny is.
 	if verdict == enforceImpersonationRefused {
-		g.observeShadowAs(r, user, bearer, false, true, gt)
+		g.observeShadowAs(r, user, bearer, false, true, gt, level)
 	}
 	return verdict
 }
 
+// EnforcedOrglessRefusal is the answer the Enforcer gives, unasked, a token with no organization on an AdminOrg row:
+// its status and body bytes. The shadow venue judge holds a slot the shadow logged decided_no_question to it.
+func EnforcedOrglessRefusal() (int, []byte) {
+	w := &bufferedAnswer{header: http.Header{}}
+	writeEnforceRefusal(w, nil, AdminOrg, enforceDenyNoOrg, DenyText{})
+	return w.status, w.body.Bytes()
+}
+
+type bufferedAnswer struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (b *bufferedAnswer) Header() http.Header { return b.header }
+func (b *bufferedAnswer) WriteHeader(status int) {
+	if b.status == 0 {
+		b.status = status
+	}
+}
+func (b *bufferedAnswer) Write(p []byte) (int, error) {
+	if b.status == 0 {
+		b.status = http.StatusOK
+	}
+	return b.body.Write(p)
+}
+
+// decisionPointRefusal is true for a verdict that comes from the decision point's answer or its absence: the refusals a
+// route's late checks run before. An impersonation refusal and a session row fault are the guard's own and come first.
+func decisionPointRefusal(verdict enforceVerdict) bool {
+	switch verdict {
+	case enforceDeny, enforceUnavailable, enforceNoDecisionPoint, enforceDenyNoOrg:
+		return true
+	}
+	return false
+}
+
+// actionSSOWrite is the catalog 20 action of the SSO provider writes.
+const actionSSOWrite = "sso.write"
+
+// refusalLevel is the level whose legacy refusal text a denied caller gets. The SSO provider writes are Authenticated routes
+// whose handler refuses a caller that is not an owner or admin with "Admin access required"; the enforced row keeps that text
+// (an action only owner and admin hold), so the answer for a denied caller does not change with the cell.
+func (e *Enforcer) refusalLevel(pattern string, level Authz) Authz {
+	if e != nil && level == Authenticated && e.rows[pattern].Action == actionSSOWrite {
+		return Admin
+	}
+	return level
+}
+
 // writeEnforceRefusal answers a request the decision point refused or could not judge, or that no decision point can.
-func writeEnforceRefusal(w http.ResponseWriter, level Authz, verdict enforceVerdict) {
+func writeEnforceRefusal(w http.ResponseWriter, r *http.Request, level Authz, verdict enforceVerdict, deny DenyText) {
 	switch verdict {
 	case enforceUnavailable:
 		WriteDetail(w, http.StatusServiceUnavailable, enforceUnavailableDetail, http.Header{"Retry-After": []string{enforceRetryAfter}})
@@ -501,7 +667,8 @@ func writeEnforceRefusal(w http.ResponseWriter, level Authz, verdict enforceVerd
 		WriteDetail(w, http.StatusServiceUnavailable, detail, nil)
 		return
 	case enforceImpersonationRefused:
-		WriteDetail(w, http.StatusForbidden, msgImpersonationDenied, nil)
+		deny.refused(r)
+		WriteDetail(w, http.StatusForbidden, deny.impersonated(), nil)
 		return
 	case enforceSessionRowUnavailable:
 		WriteAuthFailure(w, "", ErrUnavailable)
@@ -510,7 +677,10 @@ func writeEnforceRefusal(w http.ResponseWriter, level Authz, verdict enforceVerd
 		WriteDetail(w, http.StatusForbidden, msgOrgContextRequired, nil)
 		return
 	}
-	WriteDetail(w, http.StatusForbidden, enforceDenyDetail(level), nil)
+	if verdict == enforceDeny {
+		deny.refused(r)
+	}
+	WriteDetail(w, http.StatusForbidden, deny.denied(enforceDenyDetail(level)), nil)
 }
 
 // enforceDenyDetail is the refusal a denied caller gets: the body the legacy guard gives at the same level, so a

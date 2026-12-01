@@ -641,20 +641,29 @@ func TestPostureDeltaReadsARetiredTablesListAsNoGrant(t *testing.T) {
 	}
 }
 
-// A row's OptionalDelete is not a grant (GrantStatements renders none for it), so the users.d render and the bigboy
-// grants comparison leave it out too.
-func TestOptionalDeleteIsNotRendered(t *testing.T) {
-	manifest := "package clickhouse\n\nfunc APIPosture(database string) Posture {\n\treturn Posture{RequiredTables: []TableGrant{\n" +
-		"\t\t{Database: database, Table: \"teams\", AllowInsert: true, AllowSelect: true, OptionalDelete: true},\n" +
-		"\t\t{Database: database, Table: \"only_optional\", OptionalDelete: true},\n" +
-		"\t\t{Database: database, Table: \"identities\", AllowInsert: true, AllowSelect: true, AllowDelete: true},\n\t}}\n}\n"
-	got := bigboyrender.GrantsFromManifest(manifest)
-	want := []string{"GRANT SELECT, INSERT ON default.teams", "GRANT SELECT, INSERT, ALTER DELETE ON default.identities"}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("render %q, want %q", got, want)
+// RetiredTableUpdates grants nothing (the row keeps its UPDATE flag, granted as before): a literal list of names that
+// are rows declaring UPDATE leaves the delta as it was; any other form, a name that is not a row, or a row without
+// UPDATE fails the step (CHAOS-14131).
+func TestPostureDeltaReadsARetiredTableUpdatesListAsNoGrant(t *testing.T) {
+	withRetired := func(list string) string {
+		return strings.Replace(postureV2, "return []RequiredTable{\n", "return Posture{\n\t\tRetiredTableUpdates: "+list+",\n\t\tRequiredTables: []RequiredTable{\n", 1)
 	}
-	actual := "SELECT\tteams\nINSERT\tteams\nSELECT\tidentities\nINSERT\tidentities\nALTER DELETE\tidentities\n"
-	if code, out, _ := run("grants-compare", actual, manifest); code != 0 || !strings.HasSuffix(out, "GRANTS_CHECK_OK\n") {
-		t.Fatalf("grants-compare: exit %d %q", code, out)
+	_, _, plain := posture(t, "api", "api_authorization.go", postureV1, postureV2)
+	const withUpdate = "beta" // postureV2: {"beta", true, true, false}
+	code, stdout, lines := posture(t, "api", "api_authorization.go", postureV1, withRetired(`[]string{"`+withUpdate+`"}`))
+	if code != 0 || strings.Contains(stdout, "unparsable") || strings.Join(lines, "\n") != strings.Join(plain, "\n") || len(plain) == 0 {
+		t.Errorf("a retired UPDATE: exit %d, stdout %q, lines %v; want the plain delta %v", code, stdout, lines, plain)
+	}
+	for name, list := range map[string]string{
+		"not a row":          `[]string{"no_such_table"}`,
+		"identifier":         `retired`,
+		"call":               `retiredUpdates()`,
+		"not quoted":         `[]string{` + withUpdate + `}`,
+		"row without UPDATE": `[]string{"alpha"}`,
+	} {
+		code, stdout, lines := posture(t, "api", "api_authorization.go", postureV1, withRetired(list))
+		if code == 0 || !strings.Contains(stdout, "unparsable") || len(lines) != 0 {
+			t.Errorf("%s: exit %d, stdout %q, lines %v", name, code, stdout, lines)
+		}
 	}
 }

@@ -211,6 +211,10 @@
             }
           }
         },
+        "namedPrincipalCaller": {
+          "description": "CHAOS-13945: query-api's workload principal (prn_), the only caller that may present a named principal reference to POST /v1/authorize; set, renders AUTH_AUTHORIZE_NAMED_PRINCIPAL_CALLER. It must also be in AUTH_AUTHORIZE_CALLER_SUBJECTS. Empty renders nothing.",
+          "type": "string"
+        },
         "ssoJit": {
           "description": "Render AUTH_SSO_JIT=true on auth-service. true needs authService.phase 4 with usersOwnedStage=owned.",
           "type": "boolean"
@@ -231,7 +235,7 @@
             "goApi": {
               "type": "array",
               "uniqueItems": true,
-              "items": { "type": "string", "enum": ["acr", "admin", "analytics", "authz", "billing", "credentials", "git", "integrations", "license", "members", "metrics", "org", "reports", "settings", "teams", "work_items"] }
+              "items": { "type": "string", "enum": ["acr", "admin", "analytics", "authz", "billing", "credentials", "git", "integrations", "license", "members", "metrics", "org", "reports", "settings", "sso", "teams", "work_items"] }
             },
             "queryApiPdpMode": { "type": "string", "enum": ["", "off", "shadow", "enforce"] },
             "queryApi": {
@@ -293,6 +297,19 @@
               },
               "required": ["enabled"],
               "description": "The weight -2 pre-hook Job that builds ix_sync_run_units_open_run CONCURRENTLY before revision 0161."
+            },
+            "finalizeOutboxIndex": {
+              "type": "object",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "activeDeadlineSeconds": { "type": "integer", "minimum": 60 },
+                "lockTimeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 60 },
+                "deadlineSeconds": { "type": "integer", "minimum": 60 },
+                "attempts": { "type": "integer", "minimum": 1 },
+                "retryDelaySeconds": { "type": "integer", "minimum": 0 }
+              },
+              "required": ["enabled"],
+              "description": "The weight -2 pre-hook Job that builds ix_worker_job_outbox_finalize_domain_id CONCURRENTLY before revision 0167."
             },
             "classDecisionLiveSchemaDigest": {
               "type": "string",

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,137 @@ const (
 )
 
 var ErrGitHubTestsReportInvalid = errors.New("github tests report invalid")
+
+// ErrGitHubTestsUnsafeDoctype narrows ErrGitHubTestsReportInvalid to a report
+// member that declares an entity or a DOCTYPE internal subset (CHAOS-13985).
+// A plain external DOCTYPE (SYSTEM or PUBLIC id, no "[") is accepted:
+// encoding/xml returns it as a Directive token and never fetches the DTD.
+var ErrGitHubTestsUnsafeDoctype = errors.New("github tests report unsafe doctype")
+
+// githubTestsUTF8BOM is stripped before any XML report is inspected or decoded.
+var githubTestsUTF8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// githubTestsDirectiveUnsafe reports whether the text of one XML directive (the
+// bytes between "<!" and ">", as encoding/xml returns them) is an ENTITY
+// declaration or carries an internal subset: a "[" outside quotes, which covers
+// an empty subset "[]" too. Every other directive is tolerated, exactly as the
+// decoder ignores it.
+func githubTestsDirectiveUnsafe(text []byte) bool {
+	if len(text) >= 6 && strings.EqualFold(string(text[:6]), "ENTITY") &&
+		(len(text) == 6 || text[6] == ' ' || text[6] == '\t' || text[6] == '\r' || text[6] == '\n') {
+		return true
+	}
+	var quote byte
+	for _, char := range text {
+		if quote != 0 {
+			if char == quote {
+				quote = 0
+			}
+			continue
+		}
+		if char == '"' || char == '\'' {
+			quote = char
+		} else if char == '[' {
+			return true
+		}
+	}
+	return false
+}
+
+// githubTestsInspectXMLReport is the ONE pre-pass every XML report member goes
+// through before row decoding (CHAOS-13985). Contract: refuse ONLY what is
+// unsafe (an ENTITY directive or a DOCTYPE internal subset, cause
+// unsafe_doctype) and what would silently lose report data (a second root
+// element, any element after the root, or markup that does not tokenize, cause
+// malformed). Every other form is tolerated exactly as the row decoder reads it:
+// text before the root, duplicate or misplaced XML declarations, odd DOCTYPE
+// names, comments in a DOCTYPE, a lowercase doctype, processing instructions
+// anywhere and any text after the root.
+//
+// It strips a UTF-8 BOM and walks the member with encoding/xml raw tokens, which
+// never fetch a DTD and never expand an entity. Comments, CDATA, processing
+// instructions and character data are never scanned for markers.
+//
+// root is "coverage", "junit" (testsuite or testsuites), "other" (any other root
+// element) or "" (no root element: LCOV and plain text). textOnly marks a member
+// known to be LCOV text (an .info file that does not start with '<').
+func githubTestsInspectXMLReport(body []byte, textOnly bool) (clean []byte, root string, err error) {
+	clean = bytes.TrimPrefix(body, githubTestsUTF8BOM)
+	lead := bytes.TrimLeft(clean, " \t\r\n")
+	if textOnly || len(lead) == 0 {
+		return clean, "", nil
+	}
+	if len(lead) >= 3 {
+		if prefix := strings.ToLower(string(lead[:3])); prefix == "tn:" || prefix == "sf:" {
+			return clean, "", nil
+		}
+	}
+	invalid := func(detail string) error {
+		return fmt.Errorf("%w: xml: %s", ErrGitHubTestsReportInvalid, detail)
+	}
+	decoder := xml.NewDecoder(bytes.NewReader(clean))
+	depth := 0
+	rootSeen, rootClosed := false, false
+	for {
+		token, tokenErr := decoder.RawToken()
+		if tokenErr != nil {
+			if tokenErr == io.EOF {
+				if rootSeen && !rootClosed {
+					return clean, root, invalid("unexpected end of document")
+				}
+				return clean, root, nil
+			}
+			return clean, root, fmt.Errorf("%w: %w", ErrGitHubTestsReportInvalid, tokenErr)
+		}
+		switch value := token.(type) {
+		case xml.Directive:
+			if githubTestsDirectiveUnsafe(value) {
+				return clean, root, fmt.Errorf("%w: %w", ErrGitHubTestsReportInvalid, ErrGitHubTestsUnsafeDoctype)
+			}
+		case xml.StartElement:
+			if rootClosed {
+				return clean, root, invalid("element after the root element")
+			}
+			if !rootSeen {
+				rootSeen = true
+				switch value.Name.Local {
+				case "coverage":
+					root = "coverage"
+				case "testsuite", "testsuites":
+					root = "junit"
+				default:
+					root = "other"
+				}
+			}
+			depth++
+		case xml.EndElement:
+			depth--
+			if depth < 0 {
+				return clean, root, invalid("unbalanced end element")
+			}
+			if depth == 0 {
+				rootClosed = true
+			}
+		}
+	}
+}
+
+// githubTestsIsLCOVName reports an .info member whose first non-space byte is not
+// '<': plain LCOV text that must never be tokenized as XML.
+func githubTestsIsLCOVName(name string, body []byte) bool {
+	if !strings.HasSuffix(strings.ToLower(name), ".info") {
+		return false
+	}
+	lead := bytes.TrimLeft(bytes.TrimPrefix(body, githubTestsUTF8BOM), " \t\r\n")
+	return len(lead) == 0 || lead[0] != '<'
+}
+
+// githubTestsXMLLooksLikeReport is a cheap guess used ONLY for a member the
+// pre-pass already refused before its root element: does it mention a report
+// root at all. It never decides a document is valid.
+func githubTestsXMLLooksLikeReport(body []byte) bool {
+	return bytes.Contains(body, []byte("<testsuite")) || bytes.Contains(body, []byte("<coverage"))
+}
 
 // ErrGitHubTestsArchiveUnreadable narrows ErrGitHubTestsReportInvalid to the
 // one case that is a property of the DOWNLOADED BYTES rather than of the
@@ -62,6 +194,14 @@ type testSuiteResultRow struct {
 	ServiceID        *string    `json:"service_id"`
 	OrgID            string     `json:"org_id"`
 	LastSynced       time.Time  `json:"last_synced"`
+	// ReportSlot and RunAttempt name the report a suite row came from (CHAOS-13873 GitHub, CHAOS-13875 GitLab); empty and 0 for rows written before migration 151.
+	ReportSlot string `json:"report_slot,omitempty"`
+	RunAttempt int64  `json:"run_attempt,omitempty"`
+	// LegacySuiteIDs are the keys the pre-slot writer gives this suite (CHAOS-13925): one per artifact it replaces.
+	LegacySuiteIDs []string `json:"legacy_suite_ids,omitempty"`
+	// Retracted marks a zero-measure row that retires its report slot (CHAOS-14259, githubTestsRetractionRows); a live row omits it,
+	// so its JSON and effect digest are unchanged.
+	Retracted bool `json:"retracted,omitempty"`
 }
 
 type testCaseResultRow struct {
@@ -80,6 +220,9 @@ type testCaseResultRow struct {
 	IsQuarantined   bool      `json:"is_quarantined"`
 	OrgID           string    `json:"org_id"`
 	LastSynced      time.Time `json:"last_synced"`
+	// Retracted marks a row with no name or status that neutralises a dropped report's stored case (CHAOS-14259,
+	// githubTestsCaseRetractionRows); a live row omits it, so its JSON and effect digest are unchanged.
+	Retracted bool `json:"retracted,omitempty"`
 }
 
 type coverageSnapshotRow struct {
@@ -102,6 +245,10 @@ type coverageSnapshotRow struct {
 	ServiceID         *string   `json:"service_id"`
 	OrgID             string    `json:"org_id"`
 	LastSynced        time.Time `json:"last_synced"`
+	ReportSlot        string    `json:"report_slot,omitempty"`
+	RunAttempt        int64     `json:"run_attempt,omitempty"`
+	// LegacySnapshotIDs are the keys the pre-slot writer gives this snapshot (CHAOS-13925): one per artifact it replaces.
+	LegacySnapshotIDs []string `json:"legacy_snapshot_ids,omitempty"`
 }
 
 type githubTestsReportRows struct {
@@ -109,11 +256,18 @@ type githubTestsReportRows struct {
 	Cases    []testCaseResultRow
 	Coverage []coverageSnapshotRow
 	Skipped  int
+	// GuardDropped counts members the shared archive parse dropped at a size guard (compression_ratio, archive_entry_cap) that the
+	// caller took out of Skipped, issues and SkippedArtifacts because its route has no vocabulary for them (GitLab, CHAOS-14030).
+	GuardDropped int
+	// GuardCauses are the distinct causes of the GuardDropped members, sorted.
+	GuardCauses []string
 	// ReportsParsed is the number of members read as reports. NonReportJSON and
 	// NonReportOther count members that are not .xml/.info (CHAOS-13193): they
 	// are observability only -- never an incomplete cause, so reports_complete
 	// and the watermark do not see them.
-	ReportsParsed  int
+	ReportsParsed int
+	// ReportsRead is the number of members parsed whole as a report; a report with no test or no line counts.
+	ReportsRead    int
 	NonReportJSON  int
 	NonReportOther int
 	// SkippedArtifacts carries a durable GitHubTestsSkippedArtifact marker for
@@ -141,7 +295,10 @@ type githubTestsReportRows struct {
 	// occurrence counter's own scope, so it is set once after all members are
 	// parsed rather than accumulated per member like DuplicateCases.
 	DuplicateSuites int
-	issues          []githubTestsReportIssue
+	// NonFiniteTimes counts suite and case times (NaN, an infinity or past float64 range) stored as NULL
+	// (CHAOS-13888); the telemetry input for dev_health_cicd_nonfinite_test_time_total.
+	NonFiniteTimes int
+	issues         []githubTestsReportIssue
 }
 
 // GitHubTestsIncomplete is the bounded, provider-specific evidence retained
@@ -204,7 +361,7 @@ type GitHubTestsSkippedArtifact struct {
 // so 20 records alone encoded to ~4.1KB, already exceeding the ENTIRE
 // cursor's 4KiB budget before Repo/NextURL/Incomplete/ExcludedArtifactSample/
 // everything else is added: a heavy-skip-volume unit's checkpoint write
-// could fail outright. 8 here, alongside githubTestsMaxArtifactNameBytes's
+// could fail outright. 5 here (8 until CHAOS-13985 added unsafe_doctype, then 6 until CHAOS-14030 added compression_ratio and archive_entry_cap; each time one fewer per-artifact sample record is kept and the bytes go to the new cause, per-cause counts stay exact), alongside githubTestsMaxArtifactNameBytes's
 // 24, keeps a full worst-case cursor (every field at a realistic maximum) at
 // ~3.3KB -- verified, not assumed, by
 // TestGitHubTestsChunkCursorWorstCaseStaysWithinBudget, which encodes
@@ -214,7 +371,7 @@ type GitHubTestsSkippedArtifact struct {
 // Occurrences beyond this cap are still fully reflected in the closed
 // GitHubTestsIncomplete Count and the RecordArtifactSkipped metric; only the
 // per-artifact SAMPLE used to locate a specific artifact is bounded.
-const githubTestsMaxSkippedArtifactRecords = 8
+const githubTestsMaxSkippedArtifactRecords = 5
 
 // githubTestsMaxExcludedArtifactSampleRecords bounds
 // githubTestsChunkCursor.ExcludedArtifactSample, kept well under
@@ -222,8 +379,11 @@ const githubTestsMaxSkippedArtifactRecords = 8
 // (CHAOS-4588/CHAOS-4591): exclusion volume can be much higher than skip
 // volume on a docker-build-heavy repository, and the sample only needs to be
 // large enough to identify the PATTERN, not every occurrence -- the total
-// count already lives on ExcludedNonReportSuffix/Prefix.
-const githubTestsMaxExcludedArtifactSampleRecords = 5
+// count already lives on ExcludedNonReportSuffix/Prefix. 4 since CHAOS-14316: its fifth record paid for the resume anchor
+// (AnchorID) of an artifacts-phase cursor. 3 since CHAOS-14385: its fourth record pays for the re-seek state (ReseekPages,
+// RecordCredit) and the deep range's record count (LateRecords) an artifacts-phase cursor carries. The summary log's
+// skipped-artifact sample (githubTestsSkippedArtifactLogSample) uses the same cap.
+const githubTestsMaxExcludedArtifactSampleRecords = 3
 
 const (
 	// githubTestsReportMemberComponent is the original vocabulary: one member
@@ -237,6 +397,19 @@ const (
 	githubTestsRunInventoryComponent      = "run_inventory"
 	githubTestsArtifactInventoryComponent = "artifact_inventory"
 	githubTestsPageBudgetCause            = "page_budget_exhausted"
+	// githubTestsRunInventorySaturatedComponent and its artifacts twin record a
+	// range whose listing could not be walked past GitHub's cap of 1,000
+	// results per created search: more than 1,000 runs share one second, so
+	// the next range makes no progress. The old end of the window stays
+	// unobserved, so the unit withholds its watermark (not an advancing pair).
+	githubTestsRunInventorySaturatedComponent      = "run_inventory_saturated"
+	githubTestsArtifactInventorySaturatedComponent = "artifact_inventory_saturated"
+	githubTestsListingSaturatedCause               = "listing_saturated"
+	// githubTestsLateRerunRunsComponent records that the deep range of the
+	// runs phase (the daily late re-run relist) stopped at its page budget or a
+	// saturated second: cicd pipeline rows of older re-runs keep their stored
+	// attempt. It advances the watermark (the window itself was walked).
+	githubTestsLateRerunRunsComponent = "late_rerun_runs"
 	// The per-run components record that ONE workflow run held more items than
 	// its cap allows, so that run was committed with only the first cap-worth
 	// (CHAOS-4142). Count is the number of RUNS truncated in that category,
@@ -251,6 +424,12 @@ const (
 	// provider handed back more items than the cap allows, so the boundary was
 	// seen and the remainder is known to be beyond it.
 	githubTestsPerRunCapCause = "per_run_cap"
+	// githubTestsAggregateOfPartsCause marks a report artifact dropped because its cases equal those of other artifacts of the run
+	// (CHAOS-13794): the parts carry the same rows, so nothing is lost and the watermark advances. githubTestsAggregateMismatchCause
+	// marks an aggregate whose cases match its parts but whose outcomes differ: every artifact is kept and the run is not advanced
+	// past, so the disagreement stays visible instead of one side being dropped.
+	githubTestsAggregateOfPartsCause  = "aggregate_of_parts"
+	githubTestsAggregateMismatchCause = "aggregate_mismatch"
 	// githubTestsPerRunPageBudgetCause is the nested paginator running out of
 	// page allowance INSIDE one run. It and the item cap above mean opposite
 	// things about what was seen: a page-budget stop leaves an UNKNOWN
@@ -292,6 +471,15 @@ const (
 	// cause could not tell which failure actually happened (CHAOS-4315,
 	// reversing the prior UNIT-level-failure disposition for this bound).
 	githubTestsArtifactOversizedCause = "artifact_oversized"
+	// githubTestsArtifactExpiredCause records that ONE report artifact was
+	// listed by GitHub as expired: its bytes are gone for good, so the report
+	// it held can never be read. It names a DIFFERENT fact than the causes
+	// above (no download was attempted; the provider already said the bytes
+	// were deleted), and it ADVANCES the watermark -- the loss is permanent
+	// provider data, so withholding would pin since_at forever (CHAOS-4315).
+	// CHAOS-13980: the skip used to be silent and the unit read
+	// reports_complete=true.
+	githubTestsArtifactExpiredCause = "artifact_expired"
 	// githubTestsMalformedCause records that ONE report member inside an
 	// otherwise-opened archive could not be parsed as its detected report kind
 	// (JUnit XML or LCOV) -- readZipReport succeeded, parseJUnitRows or
@@ -303,7 +491,34 @@ const (
 	// itself failed). It ADVANCES the watermark as of CHAOS-4592 -- see
 	// githubTestsWatermarkAdvancingPairs for why.
 	githubTestsUnreadableCause = "unreadable"
+	// githubTestsUnsafeDoctypeCause records a report member refused for an
+	// entity declaration or a DOCTYPE internal subset (CHAOS-13985). Like
+	// malformed it is deterministic, so it ADVANCES the watermark.
+	githubTestsUnsafeDoctypeCause = "unsafe_doctype"
+	// githubTestsCompressionRatioCause records a report member the archive
+	// parse refused to inflate because its uncompressed size exceeds
+	// githubTestsMaxCompressionRatio times its compressed size (CHAOS-14030).
+	// The member was dropped with no marker, so the run read complete. Unlike
+	// archive_bounds it is non-blocking and carries a durable marker: the
+	// archive's bytes are the same on every walk, so it ADVANCES the watermark
+	// like malformed.
+	githubTestsCompressionRatioCause = "compression_ratio"
+	// githubTestsArchiveEntryCapCause records report-candidate members (.xml or
+	// .info) past githubTestsMaxArchiveEntries that the archive parse never
+	// looked at (CHAOS-14030). One marker and one count per cut report member;
+	// cut members that are not report candidates record nothing. Deterministic,
+	// so it ADVANCES the watermark.
+	githubTestsArchiveEntryCapCause = "archive_entry_cap"
 )
+
+// githubTestsParseRefusalCause names the report_member cause of a report parse
+// error: unsafe_doctype for the XML directive guard, malformed otherwise.
+func githubTestsParseRefusalCause(err error) string {
+	if errors.Is(err, ErrGitHubTestsUnsafeDoctype) {
+		return githubTestsUnsafeDoctypeCause
+	}
+	return githubTestsMalformedCause
+}
 
 // githubTestsLegacyReportOverflowSentinel is a reserved
 // SkippedArtifactCauseOverflow key -- never a real report_member cause, so it
@@ -417,13 +632,23 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 var githubTestsWatermarkAdvancingPairs = map[string]map[string]struct{}{
 	githubTestsRunJobsComponent:      {githubTestsPerRunCapCause: {}},
 	githubTestsRunArtifactsComponent: {githubTestsPerRunCapCause: {}},
-	githubTestsRunReportsComponent:   {githubTestsPerRunCapCause: {}},
+	githubTestsRunReportsComponent:   {githubTestsPerRunCapCause: {}, githubTestsAggregateOfPartsCause: {}},
+	// The deep range is a second look at runs older than the window; a stop
+	// there leaves no part of the window unread.
+	githubTestsLateRerunRunsComponent: {githubTestsPageBudgetCause: {}, githubTestsListingSaturatedCause: {}},
+	// The late re-run re-list stops before its oldest runs: the regular range was walked whole, so the gap is the deep range's
+	// oldest part only. Holding the watermark would hold a busy repository for ever; reports_complete stays false.
+	githubTestsLateRerunReportsComponent: {githubTestsPageBudgetCause: {}, githubTestsListingSaturatedCause: {}},
 	githubTestsReportMemberComponent: {
 		githubTestsArtifactOversizedCause:   {},
+		githubTestsArtifactExpiredCause:     {},
 		githubTestsArtifactUnavailableCause: {},
 		githubTestsUnreadableArchiveCause:   {},
 		githubTestsMalformedCause:           {},
 		githubTestsUnreadableCause:          {},
+		githubTestsUnsafeDoctypeCause:       {},
+		githubTestsCompressionRatioCause:    {},
+		githubTestsArchiveEntryCapCause:     {},
 	},
 }
 
@@ -762,8 +987,9 @@ func validatePerRunPageBudget(setting string, budget, perPage, itemCap int) erro
 // coverage readers have no meaning for.
 var githubTestsIncompleteVocabulary = map[string]map[string]struct{}{
 	githubTestsReportMemberComponent: {
-		"malformed": {}, "unreadable": {}, githubTestsUnreadableArchiveCause: {},
+		"malformed": {}, "unreadable": {}, githubTestsUnsafeDoctypeCause: {}, githubTestsUnreadableArchiveCause: {},
 		githubTestsArtifactUnavailableCause: {}, githubTestsArtifactOversizedCause: {},
+		githubTestsArtifactExpiredCause: {}, githubTestsCompressionRatioCause: {}, githubTestsArchiveEntryCapCause: {},
 	},
 	githubTestsRunInventoryComponent:      {githubTestsPageBudgetCause: {}},
 	githubTestsArtifactInventoryComponent: {githubTestsPageBudgetCause: {}},
@@ -775,11 +1001,28 @@ var githubTestsIncompleteVocabulary = map[string]map[string]struct{}{
 	},
 	// run_reports aggregates rows already parsed out of downloaded archives.
 	// Nothing paginates there, so it has no page-budget cause.
-	githubTestsRunReportsComponent: {githubTestsPerRunCapCause: {}},
+	githubTestsRunReportsComponent: {
+		githubTestsPerRunCapCause: {}, githubTestsAggregateOfPartsCause: {}, githubTestsAggregateMismatchCause: {},
+	},
+}
+
+// githubTestsDerivedIncompleteVocabulary holds the pairs a unit result derives
+// from compact cursor flags at completion. They are kept out of
+// githubTestsIncompleteVocabulary, whose every pair a cursor can carry in long
+// form (the worst-case cursor budget cell adds them all): the cursor stores a
+// flag, the result the long observation.
+var githubTestsDerivedIncompleteVocabulary = map[string]map[string]struct{}{
+	githubTestsRunInventorySaturatedComponent:      {githubTestsListingSaturatedCause: {}},
+	githubTestsArtifactInventorySaturatedComponent: {githubTestsListingSaturatedCause: {}},
+	githubTestsLateRerunRunsComponent:              {githubTestsPageBudgetCause: {}, githubTestsListingSaturatedCause: {}},
+	githubTestsLateRerunReportsComponent:           {githubTestsPageBudgetCause: {}, githubTestsListingSaturatedCause: {}},
 }
 
 func githubTestsIncompleteInVocabulary(observation GitHubTestsIncomplete) bool {
 	causes, known := githubTestsIncompleteVocabulary[observation.Component]
+	if !known {
+		causes, known = githubTestsDerivedIncompleteVocabulary[observation.Component]
+	}
 	if !known {
 		return false
 	}
@@ -830,6 +1073,139 @@ type lcovFileMetrics struct {
 	functionsCovered   *int64
 	lineNumbers        map[int64]struct{}
 	coveredLineNumbers map[int64]struct{}
+	hitLineNumbers     map[int64]struct{}
+	branchRecords      map[string]int64
+	functionDecls      map[string]lcovFunctionDecl
+	functionHits       map[string][]int64
+}
+
+// lcovFunctionDecl is one FN record: name is the text after the first comma, alt the same text without a leading numeric end
+// line (the "FN:start,end,name" form); an FNDA record names a function by one of the two.
+type lcovFunctionDecl struct{ name, alt string }
+
+// coverageCountEvidence is what a report holds about one counted measure (branches or functions) of one file. The total and the
+// covered count are known apart; a record holds a hit count (hits true) or only names the item.
+type coverageCountEvidence struct {
+	summaryTotal, summaryCovered      *int64
+	detail, detailHits, detailCovered int64
+}
+
+// resolve gives the total and the covered count a report really holds, else nil. The total is the summary, else the number of
+// detail records. The covered count is the summary, else 0 for a known zero total, else the detail hits when every counted item
+// holds a hit record and the detail count equals the total; a total without such evidence leaves it NULL, never 0.
+func (evidence coverageCountEvidence) resolve() (total, covered *int64) {
+	total = evidence.summaryTotal
+	if total == nil && evidence.detail > 0 {
+		value := evidence.detail
+		total = &value
+	}
+	switch {
+	case evidence.summaryCovered != nil:
+		covered = evidence.summaryCovered
+	case total != nil && *total == 0:
+		zero := int64(0)
+		covered = &zero
+	case total != nil && evidence.detail > 0 && evidence.detailHits == evidence.detail && *total == evidence.detail:
+		value := evidence.detailCovered
+		covered = &value
+	}
+	return total, covered
+}
+
+// lcovCountAggregate sums the per-file resolved counts of one measure. The total is unknown as soon as one file has a covered
+// count and no total, the covered count as soon as one file has a total and no covered count. A file whose covered count exceeds
+// its own total (bad evidence) leaves the covered count of the report unknown; branch and function evidence never refuses a report.
+type lcovCountAggregate struct {
+	total, covered               int64
+	hasTotal, hasCovered         bool
+	totalUnknown, coveredUnknown bool
+}
+
+func (aggregate *lcovCountAggregate) add(total, covered *int64) {
+	if total != nil {
+		aggregate.hasTotal = true
+		aggregate.total += *total
+		if covered == nil {
+			aggregate.coveredUnknown = true
+		}
+	}
+	if covered != nil {
+		aggregate.hasCovered = true
+		aggregate.covered += *covered
+		if total == nil {
+			aggregate.totalUnknown = true
+		}
+	}
+	if total != nil && covered != nil && *covered > *total {
+		aggregate.coveredUnknown = true
+	}
+}
+
+func (aggregate lcovCountAggregate) totalValue() *int64 {
+	return presentIf(aggregate.hasTotal && !aggregate.totalUnknown, aggregate.total)
+}
+
+func (aggregate lcovCountAggregate) coveredValue() *int64 {
+	return presentIf(aggregate.hasCovered && !aggregate.coveredUnknown, aggregate.covered)
+}
+
+func (file lcovFileMetrics) branchEvidence() coverageCountEvidence {
+	evidence := coverageCountEvidence{summaryTotal: file.branchesTotal, summaryCovered: file.branchesCovered, detail: int64(len(file.branchRecords))}
+	for _, hits := range file.branchRecords {
+		if hits >= 0 {
+			evidence.detailHits++
+		}
+		if hits > 0 {
+			evidence.detailCovered++
+		}
+	}
+	return evidence
+}
+
+// functionEvidence groups the FN declarations of a file by the name their FNDA records use. A group has hit evidence when it holds
+// exactly as many FNDA records as declarations; its covered count is then the number of positive records. Two functions of one
+// name keep their own declaration, so a name is never counted once for two functions.
+func (file lcovFileMetrics) functionEvidence() coverageCountEvidence {
+	evidence := coverageCountEvidence{summaryTotal: file.functionsTotal, summaryCovered: file.functionsCovered, detail: int64(len(file.functionDecls))}
+	declarations := map[string]int64{}
+	for _, decl := range file.functionDecls {
+		key := decl.name
+		if _, ok := file.functionHits[key]; !ok {
+			if _, altOK := file.functionHits[decl.alt]; altOK {
+				key = decl.alt
+			}
+		}
+		declarations[key]++
+	}
+	for key, count := range declarations {
+		records := file.functionHits[key]
+		if int64(len(records)) != count {
+			continue
+		}
+		evidence.detailHits += count
+		for _, hits := range records {
+			if hits > 0 {
+				evidence.detailCovered++
+			}
+		}
+	}
+	return evidence
+}
+
+// lcovFunctionDeclOf reads the value of an FN record ("line,name" or "start,end,name").
+func lcovFunctionDeclOf(value string) (lcovFunctionDecl, bool) {
+	_, name, found := strings.Cut(value, ",")
+	name = strings.TrimSpace(name)
+	if !found || name == "" {
+		return lcovFunctionDecl{}, false
+	}
+	decl := lcovFunctionDecl{name: name, alt: name}
+	if head, rest, again := strings.Cut(name, ","); again {
+		if _, err := strconv.ParseUint(strings.TrimSpace(head), 10, 64); err == nil && strings.TrimSpace(rest) != "" {
+			decl.alt = strings.TrimSpace(rest)
+		}
+	}
+	return decl, true
 }
 
 type junitDocument struct {
@@ -886,6 +1262,43 @@ func parseGitHubTestsArtifact(
 	startedAt, finishedAt *time.Time,
 	normalizedAt time.Time,
 ) (githubTestsReportRows, error) {
+	return parseGitHubTestsArchive(archive, artifactID, artifactID, nil, repoID, runID, orgID, startedAt, finishedAt, normalizedAt)
+}
+
+// parseGitHubTestsReportArtifact parses one artifact of a GitHub run under its report slot (CHAOS-13873): the natural keys hash the
+// slot (the artifact name) and the run attempt that made it instead of the artifact id, so the same report read again in the same
+// attempt keeps its keys and a re-run attempt writes its own rows next to the earlier attempt's. The skip markers keep the artifact id.
+// Every suite and coverage row also lists the keys the pre-slot writer gives it under the artifact id and under each id in
+// superseded, the older artifacts of the same name the listing passed over (CHAOS-13925).
+func parseGitHubTestsReportArtifact(
+	archive []byte,
+	artifactID string, slot githubTestsReportSlot, superseded []string,
+	repoID, runID, orgID string,
+	startedAt, finishedAt *time.Time,
+	normalizedAt time.Time,
+) (githubTestsReportRows, error) {
+	legacyScopes := append([]string{artifactID}, superseded...)
+	rows, err := parseGitHubTestsArchive(archive, artifactID, slot.scope(), legacyScopes, repoID, runID, orgID, startedAt, finishedAt, normalizedAt)
+	if err != nil {
+		return rows, err
+	}
+	for index := range rows.Suites {
+		rows.Suites[index].ReportSlot, rows.Suites[index].RunAttempt = slot.Name, slot.Attempt
+	}
+	for index := range rows.Coverage {
+		rows.Coverage[index].ReportSlot, rows.Coverage[index].RunAttempt = slot.Name, slot.Attempt
+	}
+	return rows, nil
+}
+
+// parseGitHubTestsArchive is the parse behind both: markerID goes on the skip markers, scopeID into every natural key, and each of
+// legacyScopes into one entry of a row's legacy keys.
+func parseGitHubTestsArchive(
+	archive []byte,
+	markerID, scopeID string, legacyScopes []string, repoID, runID, orgID string,
+	startedAt, finishedAt *time.Time,
+	normalizedAt time.Time,
+) (githubTestsReportRows, error) {
 	if len(archive) == 0 || len(archive) > githubTestsMaxArchiveBytes || repoID == "" || runID == "" || orgID == "" || normalizedAt.IsZero() {
 		return githubTestsReportRows{}, ErrGitHubTestsReportInvalid
 	}
@@ -907,17 +1320,26 @@ func parseGitHubTestsArtifact(
 	suiteOccurrence := map[string]int{}
 	members := reader.File
 	if len(members) > githubTestsMaxArchiveEntries {
+		for _, cut := range members[githubTestsMaxArchiveEntries:] {
+			if !isSafeGitHubTestsArchiveMemberName(cut.Name) || cut.FileInfo().IsDir() {
+				continue
+			}
+			lowerCut := strings.ToLower(cut.Name)
+			if !strings.HasSuffix(lowerCut, ".xml") && !strings.HasSuffix(lowerCut, ".info") {
+				continue
+			}
+			result.recordSkipped(githubTestsArchiveEntryCapCause, false)
+			result.SkippedArtifacts = append(result.SkippedArtifacts, GitHubTestsSkippedArtifact{
+				RunID: runID, ArtifactID: markerID, Cause: githubTestsArchiveEntryCapCause,
+			})
+		}
 		members = members[:githubTestsMaxArchiveEntries]
 	}
 	for _, member := range members {
-		if !isSafeGitHubTestsArchiveMemberName(member.Name) || member.FileInfo().IsDir() {
-			result.NonReportOther++
-			continue
-		}
 		name := member.Name
 		lower := strings.ToLower(name)
-		if !strings.HasSuffix(lower, ".xml") && !strings.HasSuffix(lower, ".info") {
-			if strings.HasSuffix(lower, ".json") {
+		if !githubTestsReportCandidateMember(member) {
+			if isSafeGitHubTestsArchiveMemberName(name) && !member.FileInfo().IsDir() && strings.HasSuffix(lower, ".json") {
 				result.NonReportJSON++
 			} else {
 				result.NonReportOther++
@@ -937,46 +1359,92 @@ func parseGitHubTestsArtifact(
 			compressed = 1
 		}
 		if member.UncompressedSize64 > compressed*githubTestsMaxCompressionRatio {
+			result.recordSkipped(githubTestsCompressionRatioCause, false)
+			result.SkippedArtifacts = append(result.SkippedArtifacts, GitHubTestsSkippedArtifact{
+				RunID: runID, ArtifactID: markerID, Cause: githubTestsCompressionRatioCause,
+			})
 			continue
 		}
 		body, err := readZipReport(member)
 		if err != nil {
 			result.recordSkipped(githubTestsUnreadableCause, false)
 			result.SkippedArtifacts = append(result.SkippedArtifacts, GitHubTestsSkippedArtifact{
-				RunID: runID, ArtifactID: artifactID, Cause: githubTestsUnreadableCause,
+				RunID: runID, ArtifactID: markerID, Cause: githubTestsUnreadableCause,
 			})
 			continue
 		}
 		expanded += uint64(len(body))
-		kind := classifyGitHubTestReport(lower, body)
+		_, root, inspectErr := githubTestsInspectXMLReport(body, githubTestsIsLCOVName(lower, body))
+		kind := ""
+		switch {
+		case inspectErr != nil:
+			// A refusal or a broken document is a lost report when it is one:
+			// the root is a report root, or the member mentions a report root
+			// or is an lcov-named file.
+			if root == "coverage" || root == "junit" || githubTestsXMLLooksLikeReport(body) || strings.HasSuffix(lower, ".info") {
+				kind = "refused"
+			}
+		case root == "coverage":
+			kind = "coverage"
+		case root == "junit":
+			kind = "junit"
+		default:
+			kind = classifyGitHubTestReport(lower, body)
+		}
 		if kind == "" {
 			continue
 		}
 		processed++
 		result.ReportsParsed++
 		switch kind {
+		case "refused":
+			cause := githubTestsParseRefusalCause(inspectErr)
+			result.recordSkipped(cause, false)
+			result.SkippedArtifacts = append(result.SkippedArtifacts, GitHubTestsSkippedArtifact{
+				RunID: runID, ArtifactID: markerID, Cause: cause,
+			})
 		case "junit":
-			suites, cases, err := parseJUnitRows(body, artifactID, repoID, runID, orgID, startedAt, finishedAt, normalizedAt, suiteOccurrence)
+			suites, cases, nonFinite, err := parseJUnitRows(body, scopeID, repoID, runID, orgID, startedAt, finishedAt, normalizedAt, suiteOccurrence)
 			if err != nil {
-				result.recordSkipped(githubTestsMalformedCause, false)
+				cause := githubTestsParseRefusalCause(err)
+				result.recordSkipped(cause, false)
 				result.SkippedArtifacts = append(result.SkippedArtifacts, GitHubTestsSkippedArtifact{
-					RunID: runID, ArtifactID: artifactID, Cause: githubTestsMalformedCause,
+					RunID: runID, ArtifactID: markerID, Cause: cause,
 				})
 				continue
 			}
+			result.ReportsRead++
 			result.Suites = append(result.Suites, suites...)
 			result.Cases = append(result.Cases, cases...)
 			result.DuplicateCases += countDuplicateTestCases(cases)
+			result.NonFiniteTimes += nonFinite
 		case "coverage":
-			coverage, err := parseGitHubCoverageRow(body, name, artifactID, repoID, runID, orgID, normalizedAt)
+			coverage, err := parseGitHubCoverageRow(body, name, scopeID, repoID, runID, orgID, normalizedAt)
 			if err != nil {
-				result.recordSkipped(githubTestsMalformedCause, false)
+				cause := githubTestsParseRefusalCause(err)
+				result.recordSkipped(cause, false)
 				result.SkippedArtifacts = append(result.SkippedArtifacts, GitHubTestsSkippedArtifact{
-					RunID: runID, ArtifactID: artifactID, Cause: githubTestsMalformedCause,
+					RunID: runID, ArtifactID: markerID, Cause: cause,
 				})
 				continue
 			}
+			result.ReportsRead++
+			for _, legacyScope := range legacyScopes {
+				coverage.LegacySnapshotIDs = append(coverage.LegacySnapshotIDs, githubTestsSnapshotID(runID, legacyScope, *coverage.ReportFormat, name))
+			}
 			result.Coverage = append(result.Coverage, coverage)
+		}
+	}
+	// The ordinal of a suite among the artifact's suites of its name, as parseJUnitRows counts it in suiteOccurrence: every suite
+	// it counts becomes a row, in order.
+	if len(legacyScopes) > 0 {
+		occurrence := map[string]int{}
+		for index := range result.Suites {
+			name := result.Suites[index].SuiteName
+			for _, legacyScope := range legacyScopes {
+				result.Suites[index].LegacySuiteIDs = append(result.Suites[index].LegacySuiteIDs, githubTestsSuiteID(runID, legacyScope, name, occurrence[name]))
+			}
+			occurrence[name]++
 		}
 	}
 	// Computed once over every suite this artifact produced, across all
@@ -985,6 +1453,14 @@ func parseGitHubTestsArtifact(
 	// correctly accumulated per member above.
 	result.DuplicateSuites = countDuplicateTestSuites(result.Suites)
 	return result, nil
+}
+
+// githubTestsReportCandidateMember is the parser's member rule: a safe file
+// name ending in .xml or .info, the only members it reads as reports.
+func githubTestsReportCandidateMember(member *zip.File) bool {
+	lower := strings.ToLower(member.Name)
+	return isSafeGitHubTestsArchiveMemberName(member.Name) && !member.FileInfo().IsDir() &&
+		(strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".info"))
 }
 
 func isSafeGitHubTestsArchiveMemberName(name string) bool {
@@ -1015,24 +1491,60 @@ type coberturaDocument struct {
 type coberturaClass struct {
 	Filename string          `xml:"filename,attr"`
 	Lines    []coberturaLine `xml:"lines>line"`
+	Methods  []coberturaLine `xml:"methods>method>lines>line"`
 }
 type coberturaLine struct {
+	Number            string `xml:"number,attr"`
 	Hits              string `xml:"hits,attr"`
 	ConditionCoverage string `xml:"condition-coverage,attr"`
+	Branch            string `xml:"branch,attr"`
+}
+
+// coberturaLineEntry is one <line> element read once; merge combines two entries of the same line number order-free.
+type coberturaLineEntry struct {
+	hasHits, hasPair, branch     bool
+	hits, pairTotal, pairCovered int64
+}
+
+func coberturaEntryOf(line coberturaLine) coberturaLineEntry {
+	entry := coberturaLineEntry{branch: line.Branch == "true"}
+	if hits := parseOptionalInt64(line.Hits); hits != nil {
+		entry.hasHits, entry.hits = true, *hits
+	}
+	if total, covered, ok := coberturaConditionPair(line.ConditionCoverage); ok {
+		entry.hasPair, entry.pairTotal, entry.pairCovered = true, total, covered
+	}
+	return entry
+}
+
+func (entry *coberturaLineEntry) merge(other coberturaLineEntry) {
+	if other.hasHits && (!entry.hasHits || other.hits > entry.hits) {
+		entry.hasHits, entry.hits = true, other.hits
+	}
+	if other.hasPair && (!entry.hasPair || other.pairTotal > entry.pairTotal || (other.pairTotal == entry.pairTotal && other.pairCovered > entry.pairCovered)) {
+		entry.hasPair, entry.pairTotal, entry.pairCovered = true, other.pairTotal, other.pairCovered
+	}
+	entry.branch = entry.branch || other.branch
 }
 
 func parseGitHubCoverageRow(body []byte, reportPath, artifactID, repoID, runID, orgID string, normalizedAt time.Time) (coverageSnapshotRow, error) {
-	trimmed := strings.TrimSpace(string(body))
-	if strings.HasPrefix(strings.ToLower(trimmed), "<coverage") {
+	// The XML root element decides Cobertura, not a byte prefix: the report may
+	// open with a BOM, an XML declaration, comments and a DOCTYPE (CHAOS-13985).
+	if _, root, err := githubTestsInspectXMLReport(body, githubTestsIsLCOVName(reportPath, body)); err != nil {
+		return coverageSnapshotRow{}, err
+	} else if root == "coverage" {
 		return parseCoberturaRow(body, reportPath, artifactID, repoID, runID, orgID, normalizedAt)
 	}
 	return parseLCOVRow(body, reportPath, artifactID, repoID, runID, orgID, normalizedAt)
 }
 
 func parseCoberturaRow(body []byte, reportPath, artifactID, repoID, runID, orgID string, normalizedAt time.Time) (coverageSnapshotRow, error) {
-	upper := bytes.ToUpper(body)
-	if len(body) > githubTestsMaxReportBytes || bytes.Contains(upper, []byte("<!DOCTYPE")) || bytes.Contains(upper, []byte("<!ENTITY")) {
+	if len(body) > githubTestsMaxReportBytes {
 		return coverageSnapshotRow{}, ErrGitHubTestsReportInvalid
+	}
+	body, _, inspectErr := githubTestsInspectXMLReport(body, false)
+	if inspectErr != nil {
+		return coverageSnapshotRow{}, inspectErr
 	}
 	var document coberturaDocument
 	if err := xml.Unmarshal(body, &document); err != nil {
@@ -1041,29 +1553,86 @@ func parseCoberturaRow(body []byte, reportPath, artifactID, repoID, runID, orgID
 	type metrics struct {
 		path                                                     string
 		linesTotal, linesCovered, branchesTotal, branchesCovered int64
+		linesWithHits                                            int64
+		branchPairs, branchMissing, branchOver                   int64
 	}
-	files := make([]metrics, 0, len(document.Classes))
-	positions := map[string]int{}
-	for _, class := range document.Classes {
-		if class.Filename == "" {
-			continue
+	// One file holds each line number once, whatever its source (class lines, method lines, a repeated filename): hits are the
+	// maximum over its entries, so the element order never decides. A class with an empty filename is a file of its own.
+	type fileLines struct {
+		numbered map[int64]*coberturaLineEntry
+		plain    []coberturaLineEntry
+	}
+	var fileOrder []string
+	byName := map[string]*fileLines{}
+	var emptyNames []*fileLines
+	addEntry := func(file *fileLines, line coberturaLine, fromMethod bool) {
+		entry := coberturaEntryOf(line)
+		number, err := strconv.ParseInt(strings.TrimSpace(line.Number), 10, 64)
+		if err != nil {
+			if !fromMethod {
+				file.plain = append(file.plain, entry)
+			}
+			return
 		}
-		current := metrics{path: class.Filename}
-		current.linesTotal = int64(len(class.Lines))
+		if held, ok := file.numbered[number]; ok {
+			held.merge(entry)
+			return
+		}
+		file.numbered[number] = &entry
+	}
+	for _, class := range document.Classes {
+		var file *fileLines
+		if class.Filename == "" {
+			file = &fileLines{numbered: map[int64]*coberturaLineEntry{}}
+			emptyNames = append(emptyNames, file)
+		} else if held, ok := byName[class.Filename]; ok {
+			file = held
+		} else {
+			file = &fileLines{numbered: map[int64]*coberturaLineEntry{}}
+			byName[class.Filename] = file
+			fileOrder = append(fileOrder, class.Filename)
+		}
 		for _, line := range class.Lines {
-			if hits := parseOptionalInt64(line.Hits); hits != nil && *hits > 0 {
+			addEntry(file, line, false)
+		}
+		for _, line := range class.Methods {
+			addEntry(file, line, true)
+		}
+	}
+	files := make([]metrics, 0, len(fileOrder)+len(emptyNames))
+	build := func(path string, file *fileLines) {
+		current := metrics{path: path}
+		entries := append([]coberturaLineEntry{}, file.plain...)
+		for _, entry := range file.numbered {
+			entries = append(entries, *entry)
+		}
+		current.linesTotal = int64(len(entries))
+		for _, entry := range entries {
+			if entry.hasHits {
+				current.linesWithHits++
+			}
+			if entry.hasHits && entry.hits > 0 {
 				current.linesCovered++
 			}
-			total, covered := coberturaConditionCounts(line.ConditionCoverage)
-			current.branchesTotal += total
-			current.branchesCovered += covered
+			switch {
+			case entry.hasPair:
+				current.branchPairs++
+				current.branchesTotal += entry.pairTotal
+				current.branchesCovered += entry.pairCovered
+				if entry.pairCovered > entry.pairTotal {
+					current.branchOver++
+				}
+			case entry.branch:
+				current.branchMissing++
+			}
 		}
-		if index, ok := positions[current.path]; ok {
-			files[index] = current
-		} else {
-			positions[current.path] = len(files)
-			files = append(files, current)
-		}
+		files = append(files, current)
+	}
+	for _, name := range fileOrder {
+		build(name, byName[name])
+	}
+	for _, file := range emptyNames {
+		build("", file)
 	}
 	linesTotal := parseOptionalInt64(document.LinesValid)
 	linesCovered := parseOptionalInt64(document.LinesCovered)
@@ -1077,31 +1646,53 @@ func parseCoberturaRow(body []byte, reportPath, artifactID, repoID, runID, orgID
 		linesTotal = nilIfZero(value)
 	}
 	if linesCovered == nil {
-		var value int64
+		// Covered lines are known from a known zero total or from hit records on every counted line; a total with no such
+		// records (a rate alone, or fewer detail lines than the total) leaves them unknown (NULL), never 0.
+		var detailLines, detailHits, value int64
 		for _, file := range files {
+			detailLines += file.linesTotal
+			detailHits += file.linesWithHits
 			value += file.linesCovered
 		}
-		linesCovered = nilIfZero(value)
-	}
-	if branchesTotal == nil {
-		var value int64
-		for _, file := range files {
-			value += file.branchesTotal
+		switch {
+		case linesTotal != nil && *linesTotal == 0:
+			zero := int64(0)
+			linesCovered = &zero
+		case detailLines > 0 && detailHits == detailLines && (linesTotal == nil || *linesTotal == detailLines):
+			linesCovered = &value
 		}
-		branchesTotal = nilIfZero(value)
 	}
-	if branchesCovered == nil {
-		var value int64
+	{
+		var detailTotal, detailCovered, pairs, missing, over int64
 		for _, file := range files {
-			value += file.branchesCovered
+			detailTotal += file.branchesTotal
+			detailCovered += file.branchesCovered
+			pairs += file.branchPairs
+			missing += file.branchMissing
+			over += file.branchOver
 		}
-		branchesCovered = nilIfZero(value)
+		evidence := coverageCountEvidence{summaryTotal: branchesTotal, summaryCovered: branchesCovered}
+		// Every condition-coverage pair holds its own covered count, so the pairs are hit evidence for every counted branch, but a
+		// branch line without a pair makes the detail partial: it then gives neither a total nor a covered count.
+		if missing == 0 && pairs > 0 {
+			evidence.detail, evidence.detailHits, evidence.detailCovered = detailTotal, detailTotal, detailCovered
+			if branchesTotal == nil {
+				evidence.summaryTotal = &detailTotal
+			}
+		}
+		summaryCoveredMissing := branchesCovered == nil
+		branchesTotal, branchesCovered = evidence.resolve()
+		// A pair whose covered count is above its own total is bad evidence: it is checked before the zero-total rule and before
+		// the sum, and leaves the covered count unknown (total kept) unless the report states a covered summary.
+		if over > 0 && summaryCoveredMissing {
+			branchesCovered = nil
+		}
 	}
 	if linesCovered != nil && linesTotal != nil && *linesCovered > *linesTotal {
 		return coverageSnapshotRow{}, ErrGitHubTestsReportInvalid
 	}
 	if branchesCovered != nil && branchesTotal != nil && *branchesCovered > *branchesTotal {
-		return coverageSnapshotRow{}, ErrGitHubTestsReportInvalid
+		branchesCovered = nil
 	}
 	serviceCounts := map[string]int{}
 	serviceOrder := []string{}
@@ -1123,28 +1714,34 @@ func parseCoberturaRow(body []byte, reportPath, artifactID, repoID, runID, orgID
 		}
 	}
 	format := "cobertura"
-	row := coverageSnapshotRow{RepoID: repoID, RunID: runID, SnapshotID: hashTestIdentifier(runID, artifactID, format, reportPath), ReportFormat: &format, LinesTotal: linesTotal, LinesCovered: linesCovered, BranchesTotal: branchesTotal, BranchesCovered: branchesCovered, ServiceID: serviceID, OrgID: orgID, LastSynced: normalizedAt}
+	row := coverageSnapshotRow{RepoID: repoID, RunID: runID, SnapshotID: githubTestsSnapshotID(runID, artifactID, format, reportPath), ReportFormat: &format, LinesTotal: linesTotal, LinesCovered: linesCovered, BranchesTotal: branchesTotal, BranchesCovered: branchesCovered, ServiceID: serviceID, OrgID: orgID, LastSynced: normalizedAt}
 	row.LineCoveragePct = coveragePercent(row.LinesCovered, row.LinesTotal)
 	row.BranchCoveragePct = coveragePercent(row.BranchesCovered, row.BranchesTotal)
 	return row, nil
 }
 
 func coberturaConditionCounts(value string) (int64, int64) {
+	total, covered, _ := coberturaConditionPair(value)
+	return total, covered
+}
+
+// coberturaConditionPair reads a condition-coverage value "50% (1/2)"; ok is false when the value holds no such pair.
+func coberturaConditionPair(value string) (int64, int64, bool) {
 	start := strings.Index(value, "(")
 	slash := strings.Index(value, "/")
 	if start < 0 || slash < start {
-		return 0, 0
+		return 0, 0, false
 	}
 	end := strings.Index(value[slash:], ")")
 	if end < 0 {
-		return 0, 0
+		return 0, 0, false
 	}
 	covered := parseOptionalInt64(value[start+1 : slash])
 	total := parseOptionalInt64(value[slash+1 : slash+end])
 	if covered == nil || total == nil {
-		return 0, 0
+		return 0, 0, false
 	}
-	return *total, *covered
+	return *total, *covered, true
 }
 
 func readZipReport(member *zip.File) ([]byte, error) {
@@ -1186,20 +1783,25 @@ func parseJUnitRows(
 	fallbackStarted, fallbackFinished *time.Time,
 	normalizedAt time.Time,
 	suiteOccurrence map[string]int,
-) ([]testSuiteResultRow, []testCaseResultRow, error) {
-	if len(body) > githubTestsMaxReportBytes || bytes.Contains(bytes.ToUpper(body), []byte("<!DOCTYPE")) || bytes.Contains(bytes.ToUpper(body), []byte("<!ENTITY")) {
-		return nil, nil, ErrGitHubTestsReportInvalid
+) ([]testSuiteResultRow, []testCaseResultRow, int, error) {
+	nonFinite := 0
+	if len(body) > githubTestsMaxReportBytes {
+		return nil, nil, 0, ErrGitHubTestsReportInvalid
+	}
+	body, _, inspectErr := githubTestsInspectXMLReport(body, false)
+	if inspectErr != nil {
+		return nil, nil, 0, inspectErr
 	}
 	var document junitDocument
 	if err := xml.Unmarshal(body, &document); err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	suites := document.Suites
 	if document.XMLName.Local == "testsuite" {
 		suites = []junitSuite{{Cases: document.Cases}}
 		var root junitSuite
 		if err := xml.Unmarshal(body, &root); err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		suites = []junitSuite{root}
 	}
@@ -1224,9 +1826,8 @@ func parseJUnitRows(
 			name = "unnamed"
 		}
 		framework := inferJUnitFramework(suite)
-		suiteID := hashTestIdentifier(runID, artifactID, name, "")
-		// suiteObjectOccurrence disambiguates two SIBLING suite OBJECTS that
-		// hash to the identical suiteID above because they share a
+		// The ordinal suiteOccurrence[name] disambiguates two SIBLING suite
+		// OBJECTS that would hash to the identical suiteID because they share a
 		// (run, artifact, name) triple (CHAOS-4508, prod sync_run
 		// a7b60282-4af1-58ad-a094-8dc8baab7a1f, run_id=33248832747): an
 		// ordinary shape when one artifact bundles multiple report files or
@@ -1240,16 +1841,17 @@ func parseJUnitRows(
 		// separator, matching caseOccurrence's own fix below -- so the first
 		// (and every non-colliding) suite keeps the exact suiteID it always
 		// has: existing rows for single-suite artifacts are unaffected.
-		if suiteObjectOccurrence := suiteOccurrence[name]; suiteObjectOccurrence > 0 {
-			suiteID = hashTestIdentifier(suiteID, strconv.Itoa(suiteObjectOccurrence))
-		}
+		suiteID := githubTestsSuiteID(runID, artifactID, name, suiteOccurrence[name])
 		suiteOccurrence[name]++
 		started := parseGitHubTestsTime(suite.Timestamp)
 		hasSuiteTimestamp := started != nil
 		if started == nil {
 			started = cloneTime(fallbackStarted)
 		}
-		duration := parseOptionalFloat(suite.Time)
+		duration, durationNonFinite := parseOptionalFloat(suite.Time)
+		if durationNonFinite {
+			nonFinite++
+		}
 		finished := cloneTime(fallbackFinished)
 		if hasSuiteTimestamp && started != nil && duration != nil {
 			value := started.Add(time.Duration(*duration * float64(time.Second))).UTC().Truncate(time.Millisecond)
@@ -1282,7 +1884,10 @@ func parseJUnitRows(
 			}
 			occurrence := caseOccurrence[name]
 			caseOccurrence[name] = occurrence + 1
-			caseRow := newJUnitCaseRow(testCase, row, normalizedAt, occurrence)
+			caseRow, caseNonFinite := newJUnitCaseRow(testCase, row, normalizedAt, occurrence)
+			if caseNonFinite {
+				nonFinite++
+			}
 			switch caseRow.Status {
 			case "passed":
 				row.PassedCount++
@@ -1299,7 +1904,7 @@ func parseJUnitRows(
 		}
 		resultSuites = append(resultSuites, row)
 	}
-	return resultSuites, resultCases, nil
+	return resultSuites, resultCases, nonFinite, nil
 }
 
 // newJUnitCaseRow builds one test_case_results row. occurrence is 0 for the
@@ -1308,7 +1913,7 @@ func parseJUnitRows(
 // folded into the natural-key hash ONLY when non-zero, so the common
 // non-colliding case keeps the exact case_id it always has and no existing
 // row's identity shifts.
-func newJUnitCaseRow(item junitCase, suite testSuiteResultRow, normalizedAt time.Time, occurrence int) testCaseResultRow {
+func newJUnitCaseRow(item junitCase, suite testSuiteResultRow, normalizedAt time.Time, occurrence int) (testCaseResultRow, bool) {
 	name := item.Name
 	if name == "" {
 		name = "unnamed"
@@ -1361,14 +1966,15 @@ func newJUnitCaseRow(item junitCase, suite testSuiteResultRow, normalizedAt time
 		// into this very call.
 		caseID = hashTestIdentifier(caseID, strconv.Itoa(occurrence))
 	}
+	duration, nonFinite := parseOptionalFloat(item.Time)
 	return testCaseResultRow{
 		RepoID: suite.RepoID, RunID: suite.RunID, SuiteID: suite.SuiteID,
 		CaseID: caseID, CaseName: name,
 		ClassName: testsOptionalString(item.ClassName), Status: status,
-		DurationSeconds: parseOptionalFloat(item.Time), FailureMessage: message,
+		DurationSeconds: duration, FailureMessage: message,
 		FailureType: failureType, StackTrace: trace, IsQuarantined: status == "quarantined",
 		OrgID: suite.OrgID, LastSynced: normalizedAt,
-	}
+	}, nonFinite
 }
 
 func parseLCOVRow(body []byte, reportPath, artifactID, repoID, runID, orgID string, normalizedAt time.Time) (coverageSnapshotRow, error) {
@@ -1376,6 +1982,10 @@ func parseLCOVRow(body []byte, reportPath, artifactID, repoID, runID, orgID stri
 	var linesTotal, linesCovered, branchesTotal, branchesCovered, functionsTotal, functionsCovered *int64
 	lineNumbers := map[int64]struct{}{}
 	coveredLineNumbers := map[int64]struct{}{}
+	hitLineNumbers := map[int64]struct{}{}
+	branchRecords := map[string]int64{}
+	functionDecls := map[string]lcovFunctionDecl{}
+	functionHits := map[string][]int64{}
 	files := make([]lcovFileMetrics, 0)
 	flush := func() {
 		if currentPath == nil {
@@ -1385,7 +1995,8 @@ func parseLCOVRow(body []byte, reportPath, artifactID, repoID, runID, orgID stri
 			path: *currentPath, linesTotal: linesTotal, linesCovered: linesCovered,
 			branchesTotal: branchesTotal, branchesCovered: branchesCovered,
 			functionsTotal: functionsTotal, functionsCovered: functionsCovered,
-			lineNumbers: lineNumbers, coveredLineNumbers: coveredLineNumbers,
+			lineNumbers: lineNumbers, coveredLineNumbers: coveredLineNumbers, hitLineNumbers: hitLineNumbers,
+			branchRecords: branchRecords, functionDecls: functionDecls, functionHits: functionHits,
 		})
 		currentPath = nil
 		linesTotal, linesCovered = nil, nil
@@ -1393,6 +2004,10 @@ func parseLCOVRow(body []byte, reportPath, artifactID, repoID, runID, orgID stri
 		functionsTotal, functionsCovered = nil, nil
 		lineNumbers = map[int64]struct{}{}
 		coveredLineNumbers = map[int64]struct{}{}
+		hitLineNumbers = map[int64]struct{}{}
+		branchRecords = map[string]int64{}
+		functionDecls = map[string]lcovFunctionDecl{}
+		functionHits = map[string][]int64{}
 	}
 	for _, raw := range strings.Split(string(body), "\n") {
 		line := strings.TrimSpace(raw)
@@ -1418,9 +2033,38 @@ func parseLCOVRow(body []byte, reportPath, artifactID, repoID, runID, orgID stri
 			lineNumbers[lineNumber] = struct{}{}
 			if len(parts) > 1 {
 				hits, hitErr := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+				if hitErr == nil {
+					hitLineNumbers[lineNumber] = struct{}{}
+				}
 				if hitErr == nil && hits > 0 {
 					coveredLineNumbers[lineNumber] = struct{}{}
 				}
+			}
+		case "BRDA":
+			// BRDA:line,block,branch,taken: taken "-" is a block that never ran, a measured 0. A record whose taken field is
+			// neither holds no hit count (-1).
+			parts := strings.Split(value, ",")
+			if len(parts) != 4 {
+				continue
+			}
+			hits := int64(-1)
+			if taken := strings.TrimSpace(parts[3]); taken == "-" {
+				hits = 0
+			} else if parsed, err := strconv.ParseInt(taken, 10, 64); err == nil && parsed >= 0 {
+				hits = parsed
+			}
+			branchRecords[strings.TrimSpace(parts[0])+","+strings.TrimSpace(parts[1])+","+strings.TrimSpace(parts[2])] = hits
+		case "FN":
+			if decl, ok := lcovFunctionDeclOf(value); ok {
+				functionDecls[strings.TrimSpace(value)] = decl
+			}
+		case "FNDA":
+			hitsText, name, ok := strings.Cut(value, ",")
+			if !ok {
+				continue
+			}
+			if hits, err := strconv.ParseInt(strings.TrimSpace(hitsText), 10, 64); err == nil && hits >= 0 {
+				functionHits[strings.TrimSpace(name)] = append(functionHits[strings.TrimSpace(name)], hits)
 			}
 		case "LF":
 			linesTotal = parseOptionalInt64(value)
@@ -1441,11 +2085,24 @@ func parseLCOVRow(body []byte, reportPath, artifactID, repoID, runID, orgID stri
 		return coverageSnapshotRow{}, ErrGitHubTestsReportInvalid
 	}
 	var aggregateLinesTotal, aggregateLinesCovered int64
-	var aggregateBranchesTotal, aggregateBranchesCovered int64
-	var aggregateFunctionsTotal, aggregateFunctionsCovered int64
+	var aggregateBranches, aggregateFunctions lcovCountAggregate
 	serviceCounts := map[string]int{}
 	serviceOrder := make([]string, 0)
+	// The total and the covered count are known apart: the total from LF or DA records, the covered count from LH, from DA hit
+	// records that cover every counted line, or from a known zero total. A file with a total and no such evidence leaves the
+	// covered count unknown (NULL), never 0.
+	var hasLineTotal, hasLineHits, hitsUnknown bool
 	for _, file := range files {
+		totalKnown := file.linesTotal != nil || len(file.lineNumbers) > 0
+		fileTotal := int64(len(file.lineNumbers))
+		if file.linesTotal != nil {
+			fileTotal = *file.linesTotal
+		}
+		hitsKnown := file.linesCovered != nil || fileTotal == 0 ||
+			(len(file.lineNumbers) > 0 && len(file.hitLineNumbers) == len(file.lineNumbers) && fileTotal == int64(len(file.lineNumbers)))
+		hasLineTotal = hasLineTotal || totalKnown
+		hasLineHits = hasLineHits || file.linesCovered != nil || (totalKnown && hitsKnown)
+		hitsUnknown = hitsUnknown || (totalKnown && !hitsKnown)
 		aggregateLinesTotal += int64(len(file.lineNumbers))
 		if file.linesTotal != nil {
 			aggregateLinesTotal += *file.linesTotal - int64(len(file.lineNumbers))
@@ -1454,10 +2111,8 @@ func parseLCOVRow(body []byte, reportPath, artifactID, repoID, runID, orgID stri
 		if file.linesCovered != nil {
 			aggregateLinesCovered += *file.linesCovered - int64(len(file.coveredLineNumbers))
 		}
-		aggregateBranchesTotal += optionalInt64Value(file.branchesTotal)
-		aggregateBranchesCovered += optionalInt64Value(file.branchesCovered)
-		aggregateFunctionsTotal += optionalInt64Value(file.functionsTotal)
-		aggregateFunctionsCovered += optionalInt64Value(file.functionsCovered)
+		aggregateBranches.add(file.branchEvidence().resolve())
+		aggregateFunctions.add(file.functionEvidence().resolve())
 		if service := testServiceID(file.path); service != nil {
 			if _, seen := serviceCounts[*service]; !seen {
 				serviceOrder = append(serviceOrder, *service)
@@ -1465,7 +2120,7 @@ func parseLCOVRow(body []byte, reportPath, artifactID, repoID, runID, orgID stri
 			serviceCounts[*service]++
 		}
 	}
-	if aggregateLinesCovered > aggregateLinesTotal || aggregateBranchesCovered > aggregateBranchesTotal {
+	if aggregateLinesCovered > aggregateLinesTotal {
 		return coverageSnapshotRow{}, ErrGitHubTestsReportInvalid
 	}
 	var serviceID *string
@@ -1479,10 +2134,10 @@ func parseLCOVRow(body []byte, reportPath, artifactID, repoID, runID, orgID stri
 	}
 	format := "lcov"
 	row := coverageSnapshotRow{
-		RepoID: repoID, RunID: runID, SnapshotID: hashTestIdentifier(runID, artifactID, format, reportPath),
-		ReportFormat: &format, LinesTotal: nilIfZero(aggregateLinesTotal), LinesCovered: nilIfZero(aggregateLinesCovered),
-		BranchesTotal: nilIfZero(aggregateBranchesTotal), BranchesCovered: nilIfZero(aggregateBranchesCovered),
-		FunctionsTotal: nilIfZero(aggregateFunctionsTotal), FunctionsCovered: nilIfZero(aggregateFunctionsCovered),
+		RepoID: repoID, RunID: runID, SnapshotID: githubTestsSnapshotID(runID, artifactID, format, reportPath),
+		ReportFormat: &format, LinesTotal: presentIf(hasLineTotal, aggregateLinesTotal), LinesCovered: presentIf(hasLineHits && !hitsUnknown, aggregateLinesCovered),
+		BranchesTotal: aggregateBranches.totalValue(), BranchesCovered: aggregateBranches.coveredValue(),
+		FunctionsTotal: aggregateFunctions.totalValue(), FunctionsCovered: aggregateFunctions.coveredValue(),
 		ServiceID: serviceID, OrgID: orgID, LastSynced: normalizedAt,
 	}
 	row.LineCoveragePct = coveragePercent(row.LinesCovered, row.LinesTotal)
@@ -1554,6 +2209,21 @@ func testServiceID(path string) *string {
 	return nil
 }
 
+// githubTestsSuiteID is a JUnit suite's key: the run, the scope (the artifact id before CHAOS-13873, the report slot after), the
+// suite name, and, folded in only when it is not 0, the suite's ordinal among the artifact's suites of that name (CHAOS-4508).
+func githubTestsSuiteID(runID, scopeID, name string, occurrence int) string {
+	suiteID := hashTestIdentifier(runID, scopeID, name, "")
+	if occurrence > 0 {
+		suiteID = hashTestIdentifier(suiteID, strconv.Itoa(occurrence))
+	}
+	return suiteID
+}
+
+// githubTestsSnapshotID is a coverage snapshot's key: the run, the scope as for githubTestsSuiteID, the format and the report path.
+func githubTestsSnapshotID(runID, scopeID, format, reportPath string) string {
+	return hashTestIdentifier(runID, scopeID, format, reportPath)
+}
+
 func hashTestIdentifier(parts ...string) string {
 	digest := sha256.Sum256([]byte(strings.Join(parts, "::")))
 	return hex.EncodeToString(digest[:])
@@ -1600,15 +2270,20 @@ func countDuplicateTestSuites(suites []testSuiteResultRow) int {
 	return duplicates
 }
 
-func parseOptionalFloat(value string) *float64 {
+// parseOptionalFloat returns nil for an empty or unreadable value. nonFinite is true when the text names NaN, an infinity or
+// a value past float64 range: those are stored as NULL too, and the caller counts them (CHAOS-13888).
+func parseOptionalFloat(value string) (parsed *float64, nonFinite bool) {
 	if value == "" {
-		return nil
+		return nil, false
 	}
-	parsed, err := strconv.ParseFloat(value, 64)
-	if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
-		return nil
+	number, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return nil, errors.Is(err, strconv.ErrRange)
 	}
-	return &parsed
+	if math.IsNaN(number) || math.IsInf(number, 0) {
+		return nil, true
+	}
+	return &number, false
 }
 
 func parseGitHubTestsTime(value string) *time.Time {
@@ -1650,6 +2325,14 @@ func nilIfZero(value int64) *int64 {
 	return &value
 }
 
+// presentIf stores a count that the report really holds, zero included; no line data at all is missing, never 0.
+func presentIf(present bool, value int64) *int64 {
+	if !present {
+		return nil
+	}
+	return &value
+}
+
 func coveragePercent(covered, total *int64) *float64 {
 	if covered == nil || total == nil || *total == 0 {
 		return nil
@@ -1675,4 +2358,108 @@ func recordGitHubTestsNonReportMembers(client *providerfoundation.HTTPClient, cl
 		"reports_parsed", rows.ReportsParsed, "skipped_json", rows.NonReportJSON, "skipped_other", rows.NonReportOther,
 		"suites", len(rows.Suites),
 	)
+}
+
+// githubTestsSplitExpiredArtifacts separates artifacts GitHub lists as expired from the readable ones. Callers pass the selected,
+// newest-per-name set and apply the per-run cap to the readable ones only, so an expired artifact never takes a cap slot, and an
+// older attempt's expired copy (already superseded by a newer one of its name) is never seen here.
+func githubTestsSplitExpiredArtifacts(items []githubTestsArtifactPayload) (live, expired []githubTestsArtifactPayload) {
+	live = make([]githubTestsArtifactPayload, 0, len(items))
+	for _, item := range items {
+		if item.Expired {
+			expired = append(expired, item)
+			continue
+		}
+		live = append(live, item)
+	}
+	return live, expired
+}
+
+// githubTestsSkippedMarkerRecorded reports whether the bounded marker sample already holds this (run, artifact, cause). A
+// deterministic skip (expired, oversized, unreadable_archive, a member skip) is recorded once per unit: a run listed again (the
+// inclusive boundary of the next search range, or a re-anchored page) must not count its artifact twice. This is the only dedup
+// evidence the cursor holds; once the sample is full a revisit of an artifact whose marker was dropped cannot be told apart and
+// counts again (the count then errs toward loss, never away from it). artifact_unavailable is counted per failed look.
+func githubTestsSkippedMarkerRecorded(records []GitHubTestsSkippedArtifact, runID, artifactID, cause string) bool {
+	runID, artifactID = githubTestsTruncateArtifactID(runID), githubTestsTruncateArtifactID(artifactID)
+	for _, record := range records {
+		if record.RunID == runID && record.ArtifactID == artifactID && githubTestsSkippedArtifactCause(record) == cause {
+			return true
+		}
+	}
+	return false
+}
+
+// githubTestsIsMemberGuardCause reports whether cause is one of the two size-guard skips of the shared archive parse
+// (CHAOS-14030). The GitHub routes record them as report_member observations; GitLab's has no such vocabulary.
+func githubTestsIsMemberGuardCause(cause string) bool {
+	return cause == githubTestsCompressionRatioCause || cause == githubTestsArchiveEntryCapCause
+}
+
+// withoutMemberGuardSkips returns rows with the guard skips removed from Skipped, the issues and the markers, and counted in
+// GuardDropped. Every other skip is left as the parse recorded it.
+func (rows githubTestsReportRows) withoutMemberGuardSkips() githubTestsReportRows {
+	issues := make([]githubTestsReportIssue, 0, len(rows.issues))
+	for _, issue := range rows.issues {
+		if githubTestsIsMemberGuardCause(issue.evidence.Cause) {
+			rows.Skipped -= issue.evidence.Count
+			rows.GuardDropped += issue.evidence.Count
+			if !slices.Contains(rows.GuardCauses, issue.evidence.Cause) {
+				rows.GuardCauses = append(rows.GuardCauses, issue.evidence.Cause)
+				slices.Sort(rows.GuardCauses)
+			}
+			continue
+		}
+		issues = append(issues, issue)
+	}
+	rows.issues = issues
+	markers := make([]GitHubTestsSkippedArtifact, 0, len(rows.SkippedArtifacts))
+	for _, marker := range rows.SkippedArtifacts {
+		if !githubTestsIsMemberGuardCause(marker.Cause) {
+			markers = append(markers, marker)
+		}
+	}
+	rows.SkippedArtifacts = markers
+	return rows
+}
+
+// githubTestsReplayDedupMemberCauses are the member skips of the shared archive parse. The parse is deterministic for the same
+// bytes, so a (run, artifact, cause) marker already in the sample means the walk read this artifact before.
+var githubTestsReplayDedupMemberCauses = []string{
+	githubTestsCompressionRatioCause, githubTestsArchiveEntryCapCause,
+	githubTestsMalformedCause, githubTestsUnreadableCause, githubTestsUnsafeDoctypeCause,
+}
+
+// withoutReplayedMemberSkips takes out the member skips of causes whose marker for (runID, artifactID) is already in
+// recorded: a re-anchored or peeled walk read the same artifact again (CHAOS-14030, CHAOS-14223). Blocking skips are left as
+// they are.
+func (rows githubTestsReportRows) withoutReplayedMemberSkips(recorded []GitHubTestsSkippedArtifact, runID, artifactID string) (githubTestsReportRows, []string) {
+	replayed := map[string]bool{}
+	for _, cause := range githubTestsReplayDedupMemberCauses {
+		if githubTestsSkippedMarkerRecorded(recorded, runID, artifactID, cause) {
+			replayed[cause] = true
+		}
+	}
+	if len(replayed) == 0 {
+		return rows, nil
+	}
+	var dropped []string
+	issues := make([]githubTestsReportIssue, 0, len(rows.issues))
+	for _, issue := range rows.issues {
+		if !issue.blocking && replayed[issue.evidence.Cause] {
+			rows.Skipped -= issue.evidence.Count
+			dropped = append(dropped, issue.evidence.Cause)
+			continue
+		}
+		issues = append(issues, issue)
+	}
+	rows.issues = issues
+	markers := make([]GitHubTestsSkippedArtifact, 0, len(rows.SkippedArtifacts))
+	for _, marker := range rows.SkippedArtifacts {
+		if !replayed[marker.Cause] {
+			markers = append(markers, marker)
+		}
+	}
+	rows.SkippedArtifacts = markers
+	return rows, dropped
 }

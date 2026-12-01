@@ -14,6 +14,7 @@ import (
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 )
 
 type oracleBCase struct {
@@ -69,7 +70,9 @@ func floatCell(v any) any {
 func (f *fixtureClientB) Query(ctx context.Context, st string, b []clickhouse.Binding) (clickhouse.RowScanner, error) {
 	c := f.c
 	switch {
-	case strings.Contains(st, "repo_patterns") && c.Fail == "teams":
+	// The fixture states the recorded team assignment as ownership (fixtureClient.ownership), so a
+	// recorded failure of the team catalogue is a failure of that ownership read too.
+	case (strings.Contains(st, teamsCatalogueRead) || strings.Contains(st, teamscope.Marker)) && c.Fail == "teams":
 		f.fixtureClient.statements = append(f.fixtureClient.statements, st)
 		f.fixtureClient.bindings = append(f.fixtureClient.bindings, b)
 		return nil, errors.New("boom")
@@ -116,8 +119,19 @@ func (f *fixtureClientB) Query(ctx context.Context, st string, b []clickhouse.Bi
 		return &scriptedRows{rows: rows}, nil
 	case strings.Contains(st, "repo_id_str, number, kind, work_type"):
 		f.record(st, b)
+		// The work type is a predicate of the statement (on the candidates, before the page): the script keeps the
+		// rows the bound work_type selects.
+		workType := ""
+		for _, bd := range b {
+			if bd.Name == "work_type" {
+				workType = bd.Value.(string)
+			}
+		}
 		var rows [][]any
 		for _, m := range c.Prs {
+			if workType != "" && m["work_type"].(string) != workType {
+				continue
+			}
 			var title, merged any
 			if v, ok := m["title"]; ok && v != nil {
 				title = v.(string)

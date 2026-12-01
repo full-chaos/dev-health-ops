@@ -188,17 +188,13 @@ func newNilPartitionRigWithEngines(
 	t *testing.T, ctx context.Context, engines dailyWorkItemEngines, observer jobruntime.Observer, logger *slog.Logger,
 ) (*nilPartitionRig, []dailyFamilyRefusal) {
 	t.Helper()
-	postgres, err := containers.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	postgres := pgschema.Start(ctx, t)
 	t.Cleanup(func() { _ = postgres.Close(context.Background()) })
 	pool, err := pgxpool.New(ctx, postgres.URI)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	pgschema.Apply(ctx, t, pool)
 	conn := openNilPartitionClickHouse(t, ctx)
 
 	store, err := daily.NewPostgresStore(pool)

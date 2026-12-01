@@ -97,6 +97,9 @@ func (handler GitLabDeploymentsRouteHandler) Collect(
 		return CompleteRouteBatch{}, controlErr
 	}
 	if releaseErr != nil {
+		if serveErr := serveLookupFailure(ctx, client, claim, "releases", releaseErr); serveErr != nil {
+			return CompleteRouteBatch{}, serveErr
+		}
 		// Python logs and discards only this release-ref enrichment input.
 		releases = nil
 		releasePages = 0
@@ -114,6 +117,9 @@ func (handler GitLabDeploymentsRouteHandler) Collect(
 		return CompleteRouteBatch{}, controlErr
 	}
 	if deploymentsErr != nil {
+		if serveErr := serveLookupFailure(ctx, client, claim, "deployments", deploymentsErr); serveErr != nil {
+			return CompleteRouteBatch{}, serveErr
+		}
 		// D16: the Python producer catches an error spanning the deployments
 		// collection and returns the successful empty list. It must not retain
 		// release-derived partial state or manufacture partial deployment rows.
@@ -126,6 +132,7 @@ func (handler GitLabDeploymentsRouteHandler) Collect(
 	}
 	mergeRequestsByDeploymentID := make(map[string][]map[string]any, len(deployments))
 	mergeRequestLookupFailed := make(map[string]bool, len(deployments))
+	inWindow := gitLabDeploymentsInWindow(claim, deployments)
 	pages := releasePages + deploymentPages
 	for _, deployment := range deployments {
 		sha := stringValue(deployment["sha"])
@@ -144,9 +151,14 @@ func (handler GitLabDeploymentsRouteHandler) Collect(
 			return CompleteRouteBatch{}, controlErr
 		}
 		if mergeRequestErr != nil {
-			// Python permits a failed MR lookup for one deployed SHA to leave
-			// only that deployment unattributed in this batch; the effects
-			// sink carries a stored attribution forward over it.
+			// A failed lookup (rate limited, 5xx, transport, an answered 401) of a deployment this batch keeps stops
+			// the unit, so the window is read again (Python kept the deployment unattributed and acknowledged the
+			// window). Every listed deployment is still looked up, as Python does; a failed lookup of one outside the
+			// window, or another answered 4xx, leaves only that deployment unattributed; the effects sink carries a
+			// stored attribution forward over it.
+			if verdict, _ := classifyLookupFailure(mergeRequestErr, nil); verdict == lookupFails && inWindow[stringValue(deployment["id"])] {
+				return CompleteRouteBatch{}, mergeRequestErr
+			}
 			slog.Warn("gitlab_deployments.merge_request_lookup_failed", logging.ProviderIDAttr("deployment_id", stringValue(deployment["id"])), "cause", mergeRequestErr.Error())
 			mergeRequestLookupFailed[stringValue(deployment["id"])] = true
 			continue
@@ -156,8 +168,9 @@ func (handler GitLabDeploymentsRouteHandler) Collect(
 	}
 
 	rows := make([]deploymentRow, 0, len(deployments))
+	nonFiniteConfidence := 0
 	for _, deployment := range deployments {
-		row, include, normalizeErr := normalizeGitLabDeployment(
+		row, include, nonFinite, normalizeErr := normalizeGitLabDeployment(
 			claim, repoID, deployment, releases, normalizedAt,
 		)
 		if normalizeErr != nil {
@@ -180,10 +193,34 @@ func (handler GitLabDeploymentsRouteHandler) Collect(
 		)
 		row.PullRequestLookupFailed = mergeRequestLookupFailed[row.DeploymentID]
 		rows = append(rows, row)
+		if nonFinite {
+			nonFiniteConfidence++
+		}
 	}
+	recordNonFiniteReleaseRefConfidence(client, claim, fullName, nonFiniteConfidence)
 	return gitLabDeploymentsBatch(
 		claim, fullName, parsedProjectID, normalizedAt, rows, requests, pages,
 	)
+}
+
+// gitLabDeploymentsInWindow is the set of deployment ids the batch keeps: the row loop's window rules on created_at
+// (newest first; it stops at the first deployment before since), read without normalizing a row.
+func gitLabDeploymentsInWindow(claim Claim, deployments []map[string]any) map[string]bool {
+	kept := make(map[string]bool, len(deployments))
+	for _, deployment := range deployments {
+		createdAt, id := parseGitLabDeploymentTime(deployment["created_at"]), stringValue(deployment["id"])
+		if createdAt == nil || id == "" {
+			continue
+		}
+		if claim.SinceAt != nil && createdAt.Before(claim.SinceAt.UTC()) {
+			break
+		}
+		if claim.BeforeAt != nil && createdAt.After(claim.BeforeAt.UTC()) {
+			continue
+		}
+		kept[id] = true
+	}
+	return kept
 }
 
 func gitLabDeploymentControlError(ctx context.Context, err error) error {
@@ -275,20 +312,20 @@ func normalizeGitLabDeployment(
 	payload map[string]any,
 	releases []map[string]any,
 	normalizedAt time.Time,
-) (deploymentRow, bool, error) {
+) (deploymentRow, bool, bool, error) {
 	createdAt := parseGitLabDeploymentTime(payload["created_at"])
 	if createdAt == nil {
-		return deploymentRow{}, false, nil
+		return deploymentRow{}, false, false, nil
 	}
 	deploymentID := stringValue(payload["id"])
 	if deploymentID == "" {
-		return deploymentRow{}, false, providerfoundation.ErrNormalizationInvalid
+		return deploymentRow{}, false, false, providerfoundation.ErrNormalizationInvalid
 	}
 	var environment any
 	if rawEnvironment, ok := payload["environment"].(map[string]any); ok {
 		environment = rawEnvironment["name"]
 	}
-	releaseRef, confidence := gitLabDeploymentReleaseRef(payload, deploymentID, releases)
+	releaseRef, confidence, nonFinite := gitLabDeploymentReleaseRef(payload, deploymentID, releases)
 	startedAt, finishedAt := gitLabDeploymentLifecycle(deploymentID, payload)
 	row := deploymentRow{
 		RepoID:               repoID,
@@ -304,9 +341,9 @@ func normalizeGitLabDeployment(
 		LastSynced:           normalizedAt,
 	}
 	if err := row.validate(claim); err != nil {
-		return deploymentRow{}, false, err
+		return deploymentRow{}, false, false, err
 	}
-	return row, true, nil
+	return row, true, nonFinite, nil
 }
 
 // gitLabDeploymentLifecycle reads started_at/finished_at from the
@@ -350,9 +387,10 @@ func gitLabDeploymentReleaseRef(
 	payload map[string]any,
 	deploymentID string,
 	releases []map[string]any,
-) (string, float64) {
+) (string, float64, bool) {
 	if explicit := gitLabDeploymentExplicitReleaseRef(payload); explicit != "" {
-		return explicit, gitLabDeploymentExplicitConfidence(payload)
+		confidence, nonFinite := gitLabDeploymentExplicitConfidence(payload)
+		return explicit, confidence, nonFinite
 	}
 	candidates := map[string]struct{}{}
 	for _, key := range []string{"ref", "tag", "tag_name"} {
@@ -363,16 +401,16 @@ func gitLabDeploymentReleaseRef(
 	for _, release := range releases {
 		if tag := strings.TrimSpace(stringValue(release["tag_name"])); tag != "" {
 			if _, ok := candidates[tag]; ok {
-				return tag, 1
+				return tag, 1, false
 			}
 		}
 	}
 	for _, candidate := range []any{payload["iid"], deploymentID, payload["id"]} {
 		if value := strings.TrimSpace(stringValue(candidate)); value != "" {
-			return value, 0.3
+			return value, 0.3, false
 		}
 	}
-	return "", 0.3
+	return "", 0.3, false
 }
 
 func gitLabDeploymentExplicitReleaseRef(payload map[string]any) string {
@@ -390,7 +428,7 @@ func gitLabDeploymentExplicitReleaseRef(payload map[string]any) string {
 	return ""
 }
 
-func gitLabDeploymentExplicitConfidence(payload map[string]any) float64 {
+func gitLabDeploymentExplicitConfidence(payload map[string]any) (float64, bool) {
 	value, ok := payload["release_ref_confidence"]
 	if !ok {
 		if nested, nestedOK := payload["payload"].(map[string]any); nestedOK {
@@ -398,19 +436,9 @@ func gitLabDeploymentExplicitConfidence(payload map[string]any) float64 {
 		}
 	}
 	if !ok {
-		return 1
+		return 1, false
 	}
-	confidence, err := strconv.ParseFloat(strings.TrimSpace(stringValue(value)), 64)
-	if err != nil {
-		return 1
-	}
-	if confidence < 0 {
-		return 0
-	}
-	if confidence > 1 {
-		return 1
-	}
-	return confidence
+	return parseReleaseRefConfidence(strings.TrimSpace(stringValue(value)))
 }
 
 func resolveGitLabDeploymentMergeRequest(

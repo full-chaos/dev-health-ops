@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,9 +34,10 @@ var classifiedOpenSites = map[string]struct {
 	"metricscli/validateflags.go":                 {1, "verb `dho metrics validate-flags`: through secrets.Boundary (verbs_integration_test.go)"},
 	"auth/usersbackfill/repoidentity_command.go":  {1, "verb `dho auth repo-identities-sync`: through secrets.Boundary (verbs_integration_test.go)"},
 	"operationalbackfill/command.go":              {1, "verb `dho backfill operational`: through secrets.Boundary (verbs_integration_test.go)"},
-	"synccli/synccli.go":                          {1, "verb `dho sync teams` (Atlassian): redact() on every returned text and the process logger wrapped for the run (synccli TestSyncTeamsLogsNeitherClickHouseLoginNorPassword)"},
-	"synccli/inline.go":                           {1, "verbs `dho sync <target>`: the store open is redacted through secrets.Boundary and runTarget redacts every other error (synccli credential_redaction_test.go)"},
+	"synccli/synccli.go":                          {1, "verb `dho sync teams` (Atlassian): the store open (shared with the catalog providers) returns the raw cause (Config.RawCause); the Atlassian redact() and the catalog redact() both join the driver-resolved login and password and the process logger wrapped for the run (synccli TestSyncTeamsLogsNeitherClickHouseLoginNorPassword)"},
+	"synccli/inline.go":                           {1, "verbs `dho sync <target>`: the store open returns the raw cause (Config.RawCause) and runTarget redacts the original text once with the sink, the database and the driver-resolved login and password (synccli credential_redaction_test.go)"},
 	"workersctl/main.go":                          {4, "verb `dho workers ...` (providersync cleanup, run marker, compact-ownership-intervals, drain-removed-dependencies): prints a constant message or a fixed error code, never the error text"},
+	"workersctl/testops_slot_recompute.go":        {1, "verb `dho workers metrics testops-slot-recompute`: prints a fixed error code (operator_backend_unavailable, operator_request_failed), never the error text"},
 	"apiservice/admin/orgdeletion_clickhouse.go":  {1, "org deletion preflight: the API route and the go-api start line log a fixed reason (the route also the error with the DSN and its password removed, redactClickHouse) through the service's redacting logger; verb `dho admin orgs delete` prints a constant refusal and logs the redacted error through logging.NewJSON (verbs_integration_test.go)"},
 	"apiservice/deps.go":                          {1, "daemon (api): the error is logged at startup; the open redacts its own error (storage/clickhouse factory)"},
 	"queryapi/server/investment_explain_route.go": {1, "daemon (query-api): logged at runtime; the open redacts its own error"},
@@ -58,6 +60,8 @@ func TestEveryClickHouseOpenSiteIsClassified(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := map[string]int{}
+	rawCause := map[string]int{}
+	factoryExempted := 0
 	files := 0
 	for _, top := range []string{"internal", "cmd"} {
 		root := filepath.Join(module, top)
@@ -69,15 +73,36 @@ func TestEveryClickHouseOpenSiteIsClassified(t *testing.T) {
 				return nil
 			}
 			relative, _ := filepath.Rel(root, path)
-			if top == "internal" && strings.HasPrefix(filepath.ToSlash(relative), "storage/clickhouse/") ||
-				top == "internal" && strings.HasPrefix(filepath.ToSlash(relative), "testsupport/") {
-				return nil
-			}
+			// The open sites are the places outside the storage package and the test
+			// support; Config.RawCause is counted in every non-test file, and in the
+			// storage package's factory.go outside OpenWith, whose failure branch
+			// is the one place that reads it.
+			skipOpens := top == "internal" && (strings.HasPrefix(filepath.ToSlash(relative), "storage/clickhouse/") ||
+				strings.HasPrefix(filepath.ToSlash(relative), "testsupport/"))
+			isFactory := top == "internal" && filepath.ToSlash(relative) == "storage/clickhouse/factory.go"
 			parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 			if err != nil {
 				return err
 			}
 			files++
+			var exemptFrom, exemptTo token.Pos
+			if isFactory {
+				for _, decl := range parsed.Decls {
+					if function, ok := decl.(*ast.FuncDecl); ok && function.Recv == nil && function.Name.Name == "OpenWith" {
+						exemptFrom, exemptTo = function.Pos(), function.End()
+					}
+				}
+				if exemptTo == 0 {
+					t.Fatal("storage/clickhouse/factory.go has no OpenWith: the RawCause exemption has nothing to cover")
+				}
+			}
+			countRawCause := func(node ast.Node) {
+				if node.Pos() >= exemptFrom && node.Pos() < exemptTo {
+					factoryExempted++
+					return
+				}
+				rawCause[filepath.ToSlash(top+"/"+filepath.ToSlash(relative))]++
+			}
 			aliases := map[string]bool{}
 			for _, spec := range parsed.Imports {
 				if value, _ := strconv.Unquote(spec.Path.Value); value == clickhousePackage {
@@ -88,12 +113,19 @@ func TestEveryClickHouseOpenSiteIsClassified(t *testing.T) {
 					aliases[name] = true
 				}
 			}
-			if len(aliases) == 0 {
-				return nil
-			}
 			ast.Inspect(parsed, func(node ast.Node) bool {
+				switch typed := node.(type) {
+				case *ast.KeyValueExpr:
+					if key, ok := typed.Key.(*ast.Ident); ok && key.Name == "RawCause" {
+						countRawCause(typed)
+					}
+				case *ast.SelectorExpr:
+					if typed.Sel.Name == "RawCause" {
+						countRawCause(typed)
+					}
+				}
 				call, ok := node.(*ast.CallExpr)
-				if !ok {
+				if !ok || skipOpens || len(aliases) == 0 {
 					return true
 				}
 				selector, ok := call.Fun.(*ast.SelectorExpr)
@@ -117,6 +149,14 @@ func TestEveryClickHouseOpenSiteIsClassified(t *testing.T) {
 	}
 	if files < 500 {
 		t.Fatalf("the scan read %d files: it measured nothing", files)
+	}
+	// Config.RawCause hands the driver's unredacted cause to the caller: only the
+	// two dho sync openers may ask for it, and each redacts the original text once.
+	if want := map[string]int{"internal/synccli/inline.go": 1, "internal/synccli/synccli.go": 1}; !reflect.DeepEqual(rawCause, want) {
+		t.Errorf("Config.RawCause is set or read in %v, want exactly %v", rawCause, want)
+	}
+	if factoryExempted != 1 {
+		t.Errorf("OpenWith reads Config.RawCause %d times, want exactly 1 (the failure branch)", factoryExempted)
 	}
 	var keys []string
 	for key := range found {

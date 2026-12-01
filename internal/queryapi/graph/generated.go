@@ -279,6 +279,7 @@ type ComplexityRoot struct {
 	AIReviewLoadRow struct {
 		Bucket                     func(childComplexity int) int
 		ChangesRequestedPerPr      func(childComplexity int) int
+		Day                        func(childComplexity int) int
 		PickupLatencyHours         func(childComplexity int) int
 		PostFirstReviewPushesCount func(childComplexity int) int
 		PostFirstReviewPushesPerPr func(childComplexity int) int
@@ -390,6 +391,7 @@ type ComplexityRoot struct {
 		EvidenceQualityByGroup      func(childComplexity int) int
 		EvidenceQualityDistribution func(childComplexity int) int
 		EvidenceQualityStats        func(childComplexity int) int
+		FilterEmptyReason           func(childComplexity int) int
 		FlowMatrix                  func(childComplexity int) int
 		Sankey                      func(childComplexity int) int
 		Timeseries                  func(childComplexity int) int
@@ -436,7 +438,9 @@ type ComplexityRoot struct {
 	}
 
 	CapacityForecast struct {
+		BacklogAsOfDay         func(childComplexity int) int
 		BacklogSize            func(childComplexity int) int
+		BacklogState           func(childComplexity int) int
 		CompletionDistribution func(childComplexity int) int
 		ComputedAt             func(childComplexity int) int
 		ForecastID             func(childComplexity int) int
@@ -521,6 +525,7 @@ type ComplexityRoot struct {
 		AfterHoursCommitRatio func(childComplexity int) int
 		ContextSpreadCount    func(childComplexity int) int
 		Day                   func(childComplexity int) int
+		DeveloperState        func(childComplexity int) int
 		PrInterruptionLoad    func(childComplexity int) int
 		ReviewRequestLoad     func(childComplexity int) int
 		WeekendCommitRatio    func(childComplexity int) int
@@ -939,16 +944,18 @@ type ComplexityRoot struct {
 	}
 
 	OperatingReviewDelta struct {
-		Absolute     func(childComplexity int) int
-		HasPriorData func(childComplexity int) int
-		Percent      func(childComplexity int) int
-		PriorValue   func(childComplexity int) int
-		Status       func(childComplexity int) int
-		Value        func(childComplexity int) int
+		Absolute       func(childComplexity int) int
+		DegradedReason func(childComplexity int) int
+		HasPriorData   func(childComplexity int) int
+		Percent        func(childComplexity int) int
+		PriorValue     func(childComplexity int) int
+		Status         func(childComplexity int) int
+		Value          func(childComplexity int) int
 	}
 
 	OperatingReviewMetric struct {
 		ChangeFailureEvidence func(childComplexity int) int
+		DegradedReason        func(childComplexity int) int
 		Delta                 func(childComplexity int) int
 		HasData               func(childComplexity int) int
 		Key                   func(childComplexity int) int
@@ -1147,7 +1154,7 @@ type ComplexityRoot struct {
 		CompoundingRisk                   func(childComplexity int, orgID string, filter *model.CompoundingRiskFilterInput) int
 		CoverageBaselines                 func(childComplexity int, orgID string, endDate graphqldate.Date, repoIds []string, teamIds []string) int
 		CoverageScopeBaseline             func(childComplexity int, orgID string, endDate graphqldate.Date, repoIds []string, teamIds []string) int
-		DataHealth                        func(childComplexity int, team string) int
+		DataHealth                        func(childComplexity int, team *string) int
 		Experiments                       func(childComplexity int, orgID string, filters *model.FilterInput) int
 		FeatureFlagEvents                 func(childComplexity int, orgID string, flagKey *string, environment *string, limit int) int
 		FeatureFlags                      func(childComplexity int, orgID string, provider *string, project *string, includeArchived *bool, limit int) int
@@ -1168,6 +1175,7 @@ type ComplexityRoot struct {
 		SourceHealth                      func(childComplexity int, orgID string) int
 		TestopsJobFailures                func(childComplexity int, orgID string, input model.TestOpsJobFailuresInput) int
 		TestopsRisk                       func(childComplexity int, orgID string, input model.TestOpsRiskInput) int
+		TestopsTestWindow                 func(childComplexity int, orgID string, input model.TestOpsTestWindowInput) int
 		ThroughputForecast                func(childComplexity int, orgID string, input model.ThroughputForecastInput) int
 		WorkGraphArtifacts                func(childComplexity int, orgID string, filters *model.WorkGraphEdgeFilterInput) int
 		WorkGraphEdges                    func(childComplexity int, orgID string, filters *model.WorkGraphEdgeFilterInput) int
@@ -1450,9 +1458,17 @@ type ComplexityRoot struct {
 	}
 
 	TestOpsJobFailuresResult struct {
-		Groups     func(childComplexity int) int
-		TotalCount func(childComplexity int) int
-		Truncated  func(childComplexity int) int
+		FilterEmptyReason func(childComplexity int) int
+		Groups            func(childComplexity int) int
+		TotalCount        func(childComplexity int) int
+		Truncated         func(childComplexity int) int
+	}
+
+	TestOpsReportCompleteness struct {
+		PartialRuns    func(childComplexity int) int
+		ReportRuns     func(childComplexity int) int
+		UnmarkedRuns   func(childComplexity int) int
+		UnmeasuredDays func(childComplexity int) int
 	}
 
 	TestOpsRiskBreakdownItem struct {
@@ -1477,6 +1493,7 @@ type ComplexityRoot struct {
 		QuadrantData         func(childComplexity int) int
 		QualityDragBreakdown func(childComplexity int) int
 		QualityDragHours     func(childComplexity int) int
+		QualityDragPartial   func(childComplexity int) int
 		ReleaseConfidence    func(childComplexity int) int
 		StabilityDelta       func(childComplexity int) int
 		StabilitySpark       func(childComplexity int) int
@@ -1493,31 +1510,68 @@ type ComplexityRoot struct {
 		RiskScore func(childComplexity int) int
 	}
 
+	TestOpsTestCaseCounts struct {
+		Failed      func(childComplexity int) int
+		Passed      func(childComplexity int) int
+		Quarantined func(childComplexity int) int
+		Skipped     func(childComplexity int) int
+		Total       func(childComplexity int) int
+	}
+
+	TestOpsTestCoverage struct {
+		CompletedRuns func(childComplexity int) int
+		RunsWithTests func(childComplexity int) int
+		SharePct      func(childComplexity int) int
+	}
+
+	TestOpsTestWindowResult struct {
+		Cases              func(childComplexity int) int
+		Coverage           func(childComplexity int) int
+		FailureRatePct     func(childComplexity int) int
+		FilterEmptyReason  func(childComplexity int) int
+		FlakeRatePct       func(childComplexity int) int
+		PassRatePct        func(childComplexity int) int
+		ReportCompleteness func(childComplexity int) int
+		SinceDate          func(childComplexity int) int
+		UntilDate          func(childComplexity int) int
+	}
+
 	ThroughputEstimateCoverage struct {
+		AsOfDay          func(childComplexity int) int
 		BacklogSize      func(childComplexity int) int
 		EstimatedCount   func(childComplexity int) int
+		GrainCount       func(childComplexity int) int
 		Ratio            func(childComplexity int) int
+		State            func(childComplexity int) int
 		UnestimatedCount func(childComplexity int) int
 	}
 
 	ThroughputForecast struct {
-		BacklogSize         func(childComplexity int) int
-		ComputedAt          func(childComplexity int) int
-		EstimateCoverage    func(childComplexity int) int
-		ForecastID          func(childComplexity int) int
-		HistoryWeeks        func(childComplexity int) int
-		IncidentLoad        func(childComplexity int) int
-		InsufficientHistory func(childComplexity int) int
-		P50Weeks            func(childComplexity int) int
-		P75Weeks            func(childComplexity int) int
-		P90Weeks            func(childComplexity int) int
-		PrimaryRisk         func(childComplexity int) int
-		ReviewBottleneck    func(childComplexity int) int
-		RollingWindows      func(childComplexity int) int
-		StaleWip            func(childComplexity int) int
-		TeamID              func(childComplexity int) int
-		WipCongestion       func(childComplexity int) int
-		WorkScopeID         func(childComplexity int) int
+		BacklogAsOfDay          func(childComplexity int) int
+		BacklogSize             func(childComplexity int) int
+		BacklogState            func(childComplexity int) int
+		ComputedAt              func(childComplexity int) int
+		DegradedReason          func(childComplexity int) int
+		EstimateCoverage        func(childComplexity int) int
+		ForecastID              func(childComplexity int) int
+		HistoryWeeks            func(childComplexity int) int
+		IncidentLoad            func(childComplexity int) int
+		IncidentLoadState       func(childComplexity int) int
+		InsufficientHistory     func(childComplexity int) int
+		P50Weeks                func(childComplexity int) int
+		P75Weeks                func(childComplexity int) int
+		P90Weeks                func(childComplexity int) int
+		PrimaryRisk             func(childComplexity int) int
+		ReviewBottleneck        func(childComplexity int) int
+		ReviewBottleneckState   func(childComplexity int) int
+		RollingWindows          func(childComplexity int) int
+		StaleWip                func(childComplexity int) int
+		TeamID                  func(childComplexity int) int
+		WipCongestion           func(childComplexity int) int
+		WipCongestionAsOfDay    func(childComplexity int) int
+		WipCongestionGrainCount func(childComplexity int) int
+		WipCongestionState      func(childComplexity int) int
+		WorkScopeID             func(childComplexity int) int
 	}
 
 	ThroughputRiskOverlay struct {
@@ -1537,8 +1591,11 @@ type ComplexityRoot struct {
 	}
 
 	ThroughputStaleWip struct {
+		AsOfDay     func(childComplexity int) int
+		GrainCount  func(childComplexity int) int
 		P50AgeHours func(childComplexity int) int
 		P90AgeHours func(childComplexity int) int
+		State       func(childComplexity int) int
 	}
 
 	TimeseriesBucket struct {
@@ -1686,12 +1743,13 @@ type QueryResolver interface {
 	CapacityForecasts(ctx context.Context, orgID string, filters *model.CapacityForecastFilterInput) (*model.CapacityForecastConnection, error)
 	ThroughputForecast(ctx context.Context, orgID string, input model.ThroughputForecastInput) (*model.ThroughputForecast, error)
 	OperatingReview(ctx context.Context, orgID string, input model.OperatingReviewInput) (*model.OperatingReview, error)
-	DataHealth(ctx context.Context, team string) (*model.DataHealth, error)
+	DataHealth(ctx context.Context, team *string) (*model.DataHealth, error)
 	SourceHealth(ctx context.Context, orgID string) ([]model.SourceHealth, error)
 	BusFactor(ctx context.Context, orgID string, scope *model.BusFactorScopeInput) (*model.BusFactor, error)
 	CompoundingRisk(ctx context.Context, orgID string, filter *model.CompoundingRiskFilterInput) (*model.CompoundingRiskResult, error)
 	TestopsRisk(ctx context.Context, orgID string, input model.TestOpsRiskInput) (*model.TestOpsRiskResult, error)
 	TestopsJobFailures(ctx context.Context, orgID string, input model.TestOpsJobFailuresInput) (*model.TestOpsJobFailuresResult, error)
+	TestopsTestWindow(ctx context.Context, orgID string, input model.TestOpsTestWindowInput) (*model.TestOpsTestWindowResult, error)
 	CoverageBaselines(ctx context.Context, orgID string, endDate graphqldate.Date, repoIds []string, teamIds []string) ([]model.RepoCoverageBaseline, error)
 	CoverageScopeBaseline(ctx context.Context, orgID string, endDate graphqldate.Date, repoIds []string, teamIds []string) (*model.ScopeCoverageBaseline, error)
 	ComplexityTimeseries(ctx context.Context, input model.ComplexityTimeseriesInput) (*model.ComplexityTimeseriesResult, error)
@@ -2907,6 +2965,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.AIReviewLoadRow.ChangesRequestedPerPr(childComplexity), true
 
+	case "AIReviewLoadRow.day":
+		if e.complexity.AIReviewLoadRow.Day == nil {
+			break
+		}
+
+		return e.complexity.AIReviewLoadRow.Day(childComplexity), true
+
 	case "AIReviewLoadRow.pickupLatencyHours":
 		if e.complexity.AIReviewLoadRow.PickupLatencyHours == nil {
 			break
@@ -3453,6 +3518,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.AnalyticsResult.EvidenceQualityStats(childComplexity), true
 
+	case "AnalyticsResult.filterEmptyReason":
+		if e.complexity.AnalyticsResult.FilterEmptyReason == nil {
+			break
+		}
+
+		return e.complexity.AnalyticsResult.FilterEmptyReason(childComplexity), true
+
 	case "AnalyticsResult.flowMatrix":
 		if e.complexity.AnalyticsResult.FlowMatrix == nil {
 			break
@@ -3628,12 +3700,26 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.CapacityDistributionBin.Value(childComplexity), true
 
+	case "CapacityForecast.backlogAsOfDay":
+		if e.complexity.CapacityForecast.BacklogAsOfDay == nil {
+			break
+		}
+
+		return e.complexity.CapacityForecast.BacklogAsOfDay(childComplexity), true
+
 	case "CapacityForecast.backlogSize":
 		if e.complexity.CapacityForecast.BacklogSize == nil {
 			break
 		}
 
 		return e.complexity.CapacityForecast.BacklogSize(childComplexity), true
+
+	case "CapacityForecast.backlogState":
+		if e.complexity.CapacityForecast.BacklogState == nil {
+			break
+		}
+
+		return e.complexity.CapacityForecast.BacklogState(childComplexity), true
 
 	case "CapacityForecast.completionDistribution":
 		if e.complexity.CapacityForecast.CompletionDistribution == nil {
@@ -4012,6 +4098,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.CognitiveLoadSignal.Day(childComplexity), true
+
+	case "CognitiveLoadSignal.developerState":
+		if e.complexity.CognitiveLoadSignal.DeveloperState == nil {
+			break
+		}
+
+		return e.complexity.CognitiveLoadSignal.DeveloperState(childComplexity), true
 
 	case "CognitiveLoadSignal.prInterruptionLoad":
 		if e.complexity.CognitiveLoadSignal.PrInterruptionLoad == nil {
@@ -5926,6 +6019,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.OperatingReviewDelta.Absolute(childComplexity), true
 
+	case "OperatingReviewDelta.degradedReason":
+		if e.complexity.OperatingReviewDelta.DegradedReason == nil {
+			break
+		}
+
+		return e.complexity.OperatingReviewDelta.DegradedReason(childComplexity), true
+
 	case "OperatingReviewDelta.hasPriorData":
 		if e.complexity.OperatingReviewDelta.HasPriorData == nil {
 			break
@@ -5967,6 +6067,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.OperatingReviewMetric.ChangeFailureEvidence(childComplexity), true
+
+	case "OperatingReviewMetric.degradedReason":
+		if e.complexity.OperatingReviewMetric.DegradedReason == nil {
+			break
+		}
+
+		return e.complexity.OperatingReviewMetric.DegradedReason(childComplexity), true
 
 	case "OperatingReviewMetric.delta":
 		if e.complexity.OperatingReviewMetric.Delta == nil {
@@ -7060,7 +7167,7 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 			return 0, false
 		}
 
-		return e.complexity.Query.DataHealth(childComplexity, args["team"].(string)), true
+		return e.complexity.Query.DataHealth(childComplexity, args["team"].(*string)), true
 
 	case "Query.experiments":
 		if e.complexity.Query.Experiments == nil {
@@ -7301,6 +7408,18 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.TestopsRisk(childComplexity, args["orgId"].(string), args["input"].(model.TestOpsRiskInput)), true
+
+	case "Query.testopsTestWindow":
+		if e.complexity.Query.TestopsTestWindow == nil {
+			break
+		}
+
+		args, err := ec.field_Query_testopsTestWindow_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.TestopsTestWindow(childComplexity, args["orgId"].(string), args["input"].(model.TestOpsTestWindowInput)), true
 
 	case "Query.throughputForecast":
 		if e.complexity.Query.ThroughputForecast == nil {
@@ -8571,6 +8690,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.TestOpsJobFailureGroup.WorkflowName(childComplexity), true
 
+	case "TestOpsJobFailuresResult.filterEmptyReason":
+		if e.complexity.TestOpsJobFailuresResult.FilterEmptyReason == nil {
+			break
+		}
+
+		return e.complexity.TestOpsJobFailuresResult.FilterEmptyReason(childComplexity), true
+
 	case "TestOpsJobFailuresResult.groups":
 		if e.complexity.TestOpsJobFailuresResult.Groups == nil {
 			break
@@ -8591,6 +8717,34 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.TestOpsJobFailuresResult.Truncated(childComplexity), true
+
+	case "TestOpsReportCompleteness.partialRuns":
+		if e.complexity.TestOpsReportCompleteness.PartialRuns == nil {
+			break
+		}
+
+		return e.complexity.TestOpsReportCompleteness.PartialRuns(childComplexity), true
+
+	case "TestOpsReportCompleteness.reportRuns":
+		if e.complexity.TestOpsReportCompleteness.ReportRuns == nil {
+			break
+		}
+
+		return e.complexity.TestOpsReportCompleteness.ReportRuns(childComplexity), true
+
+	case "TestOpsReportCompleteness.unmarkedRuns":
+		if e.complexity.TestOpsReportCompleteness.UnmarkedRuns == nil {
+			break
+		}
+
+		return e.complexity.TestOpsReportCompleteness.UnmarkedRuns(childComplexity), true
+
+	case "TestOpsReportCompleteness.unmeasuredDays":
+		if e.complexity.TestOpsReportCompleteness.UnmeasuredDays == nil {
+			break
+		}
+
+		return e.complexity.TestOpsReportCompleteness.UnmeasuredDays(childComplexity), true
 
 	case "TestOpsRiskBreakdownItem.category":
 		if e.complexity.TestOpsRiskBreakdownItem.Category == nil {
@@ -8697,6 +8851,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.TestOpsRiskResult.QualityDragHours(childComplexity), true
 
+	case "TestOpsRiskResult.qualityDragPartial":
+		if e.complexity.TestOpsRiskResult.QualityDragPartial == nil {
+			break
+		}
+
+		return e.complexity.TestOpsRiskResult.QualityDragPartial(childComplexity), true
+
 	case "TestOpsRiskResult.releaseConfidence":
 		if e.complexity.TestOpsRiskResult.ReleaseConfidence == nil {
 			break
@@ -8753,6 +8914,132 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.TestOpsRiskTrendPoint.RiskScore(childComplexity), true
 
+	case "TestOpsTestCaseCounts.failed":
+		if e.complexity.TestOpsTestCaseCounts.Failed == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestCaseCounts.Failed(childComplexity), true
+
+	case "TestOpsTestCaseCounts.passed":
+		if e.complexity.TestOpsTestCaseCounts.Passed == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestCaseCounts.Passed(childComplexity), true
+
+	case "TestOpsTestCaseCounts.quarantined":
+		if e.complexity.TestOpsTestCaseCounts.Quarantined == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestCaseCounts.Quarantined(childComplexity), true
+
+	case "TestOpsTestCaseCounts.skipped":
+		if e.complexity.TestOpsTestCaseCounts.Skipped == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestCaseCounts.Skipped(childComplexity), true
+
+	case "TestOpsTestCaseCounts.total":
+		if e.complexity.TestOpsTestCaseCounts.Total == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestCaseCounts.Total(childComplexity), true
+
+	case "TestOpsTestCoverage.completedRuns":
+		if e.complexity.TestOpsTestCoverage.CompletedRuns == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestCoverage.CompletedRuns(childComplexity), true
+
+	case "TestOpsTestCoverage.runsWithTests":
+		if e.complexity.TestOpsTestCoverage.RunsWithTests == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestCoverage.RunsWithTests(childComplexity), true
+
+	case "TestOpsTestCoverage.sharePct":
+		if e.complexity.TestOpsTestCoverage.SharePct == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestCoverage.SharePct(childComplexity), true
+
+	case "TestOpsTestWindowResult.cases":
+		if e.complexity.TestOpsTestWindowResult.Cases == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestWindowResult.Cases(childComplexity), true
+
+	case "TestOpsTestWindowResult.coverage":
+		if e.complexity.TestOpsTestWindowResult.Coverage == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestWindowResult.Coverage(childComplexity), true
+
+	case "TestOpsTestWindowResult.failureRatePct":
+		if e.complexity.TestOpsTestWindowResult.FailureRatePct == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestWindowResult.FailureRatePct(childComplexity), true
+
+	case "TestOpsTestWindowResult.filterEmptyReason":
+		if e.complexity.TestOpsTestWindowResult.FilterEmptyReason == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestWindowResult.FilterEmptyReason(childComplexity), true
+
+	case "TestOpsTestWindowResult.flakeRatePct":
+		if e.complexity.TestOpsTestWindowResult.FlakeRatePct == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestWindowResult.FlakeRatePct(childComplexity), true
+
+	case "TestOpsTestWindowResult.passRatePct":
+		if e.complexity.TestOpsTestWindowResult.PassRatePct == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestWindowResult.PassRatePct(childComplexity), true
+
+	case "TestOpsTestWindowResult.reportCompleteness":
+		if e.complexity.TestOpsTestWindowResult.ReportCompleteness == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestWindowResult.ReportCompleteness(childComplexity), true
+
+	case "TestOpsTestWindowResult.sinceDate":
+		if e.complexity.TestOpsTestWindowResult.SinceDate == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestWindowResult.SinceDate(childComplexity), true
+
+	case "TestOpsTestWindowResult.untilDate":
+		if e.complexity.TestOpsTestWindowResult.UntilDate == nil {
+			break
+		}
+
+		return e.complexity.TestOpsTestWindowResult.UntilDate(childComplexity), true
+
+	case "ThroughputEstimateCoverage.asOfDay":
+		if e.complexity.ThroughputEstimateCoverage.AsOfDay == nil {
+			break
+		}
+
+		return e.complexity.ThroughputEstimateCoverage.AsOfDay(childComplexity), true
+
 	case "ThroughputEstimateCoverage.backlogSize":
 		if e.complexity.ThroughputEstimateCoverage.BacklogSize == nil {
 			break
@@ -8767,12 +9054,26 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.ThroughputEstimateCoverage.EstimatedCount(childComplexity), true
 
+	case "ThroughputEstimateCoverage.grainCount":
+		if e.complexity.ThroughputEstimateCoverage.GrainCount == nil {
+			break
+		}
+
+		return e.complexity.ThroughputEstimateCoverage.GrainCount(childComplexity), true
+
 	case "ThroughputEstimateCoverage.ratio":
 		if e.complexity.ThroughputEstimateCoverage.Ratio == nil {
 			break
 		}
 
 		return e.complexity.ThroughputEstimateCoverage.Ratio(childComplexity), true
+
+	case "ThroughputEstimateCoverage.state":
+		if e.complexity.ThroughputEstimateCoverage.State == nil {
+			break
+		}
+
+		return e.complexity.ThroughputEstimateCoverage.State(childComplexity), true
 
 	case "ThroughputEstimateCoverage.unestimatedCount":
 		if e.complexity.ThroughputEstimateCoverage.UnestimatedCount == nil {
@@ -8781,6 +9082,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.ThroughputEstimateCoverage.UnestimatedCount(childComplexity), true
 
+	case "ThroughputForecast.backlogAsOfDay":
+		if e.complexity.ThroughputForecast.BacklogAsOfDay == nil {
+			break
+		}
+
+		return e.complexity.ThroughputForecast.BacklogAsOfDay(childComplexity), true
+
 	case "ThroughputForecast.backlogSize":
 		if e.complexity.ThroughputForecast.BacklogSize == nil {
 			break
@@ -8788,12 +9096,26 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.ThroughputForecast.BacklogSize(childComplexity), true
 
+	case "ThroughputForecast.backlogState":
+		if e.complexity.ThroughputForecast.BacklogState == nil {
+			break
+		}
+
+		return e.complexity.ThroughputForecast.BacklogState(childComplexity), true
+
 	case "ThroughputForecast.computedAt":
 		if e.complexity.ThroughputForecast.ComputedAt == nil {
 			break
 		}
 
 		return e.complexity.ThroughputForecast.ComputedAt(childComplexity), true
+
+	case "ThroughputForecast.degradedReason":
+		if e.complexity.ThroughputForecast.DegradedReason == nil {
+			break
+		}
+
+		return e.complexity.ThroughputForecast.DegradedReason(childComplexity), true
 
 	case "ThroughputForecast.estimateCoverage":
 		if e.complexity.ThroughputForecast.EstimateCoverage == nil {
@@ -8822,6 +9144,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.ThroughputForecast.IncidentLoad(childComplexity), true
+
+	case "ThroughputForecast.incidentLoadState":
+		if e.complexity.ThroughputForecast.IncidentLoadState == nil {
+			break
+		}
+
+		return e.complexity.ThroughputForecast.IncidentLoadState(childComplexity), true
 
 	case "ThroughputForecast.insufficientHistory":
 		if e.complexity.ThroughputForecast.InsufficientHistory == nil {
@@ -8865,6 +9194,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.ThroughputForecast.ReviewBottleneck(childComplexity), true
 
+	case "ThroughputForecast.reviewBottleneckState":
+		if e.complexity.ThroughputForecast.ReviewBottleneckState == nil {
+			break
+		}
+
+		return e.complexity.ThroughputForecast.ReviewBottleneckState(childComplexity), true
+
 	case "ThroughputForecast.rollingWindows":
 		if e.complexity.ThroughputForecast.RollingWindows == nil {
 			break
@@ -8892,6 +9228,27 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.ThroughputForecast.WipCongestion(childComplexity), true
+
+	case "ThroughputForecast.wipCongestionAsOfDay":
+		if e.complexity.ThroughputForecast.WipCongestionAsOfDay == nil {
+			break
+		}
+
+		return e.complexity.ThroughputForecast.WipCongestionAsOfDay(childComplexity), true
+
+	case "ThroughputForecast.wipCongestionGrainCount":
+		if e.complexity.ThroughputForecast.WipCongestionGrainCount == nil {
+			break
+		}
+
+		return e.complexity.ThroughputForecast.WipCongestionGrainCount(childComplexity), true
+
+	case "ThroughputForecast.wipCongestionState":
+		if e.complexity.ThroughputForecast.WipCongestionState == nil {
+			break
+		}
+
+		return e.complexity.ThroughputForecast.WipCongestionState(childComplexity), true
 
 	case "ThroughputForecast.workScopeId":
 		if e.complexity.ThroughputForecast.WorkScopeID == nil {
@@ -8970,6 +9327,20 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.ThroughputRollingWindow.WindowWeeks(childComplexity), true
 
+	case "ThroughputStaleWip.asOfDay":
+		if e.complexity.ThroughputStaleWip.AsOfDay == nil {
+			break
+		}
+
+		return e.complexity.ThroughputStaleWip.AsOfDay(childComplexity), true
+
+	case "ThroughputStaleWip.grainCount":
+		if e.complexity.ThroughputStaleWip.GrainCount == nil {
+			break
+		}
+
+		return e.complexity.ThroughputStaleWip.GrainCount(childComplexity), true
+
 	case "ThroughputStaleWip.p50AgeHours":
 		if e.complexity.ThroughputStaleWip.P50AgeHours == nil {
 			break
@@ -8983,6 +9354,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.ThroughputStaleWip.P90AgeHours(childComplexity), true
+
+	case "ThroughputStaleWip.state":
+		if e.complexity.ThroughputStaleWip.State == nil {
+			break
+		}
+
+		return e.complexity.ThroughputStaleWip.State(childComplexity), true
 
 	case "TimeseriesBucket.date":
 		if e.complexity.TimeseriesBucket.Date == nil {
@@ -9524,6 +9902,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputSecurityPaginationInput,
 		ec.unmarshalInputTestOpsJobFailuresInput,
 		ec.unmarshalInputTestOpsRiskInput,
+		ec.unmarshalInputTestOpsTestWindowInput,
 		ec.unmarshalInputThroughputForecastInput,
 		ec.unmarshalInputTimeseriesRequestInput,
 		ec.unmarshalInputUpdateSavedReportInput,
@@ -9925,6 +10304,7 @@ type AIReviewLoadRow {
   postFirstReviewPushesPerPr: Float
   pickupLatencyHours: Float
   reviewCommentsPerLoc: Float
+  day: String
 }
 
 type AIReviewerConcentrationSummary {
@@ -10069,6 +10449,8 @@ type AnalyticsResult {
   evidenceQualityDistribution: JSON
   evidenceQualityStats: EvidenceQualityStats
   evidenceQualityByGroup: [EvidenceQualityGroup!]
+  "Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: the request's team scope selects teams that together own no repository (team_repo_ownership, as of now), so every series and breakdown of the team scope is empty. Null when the request has no team scope, when the selected teams own one or more repositories (also when the window has no rows), and when the batch holds a request that does not read repository ownership (a stored team column) or a sankey or flow matrix. Never a value of 0 and never a healthy answer. The ORG series is not changed by it."
+  filterEmptyReason: String
 }
 
 """
@@ -10136,7 +10518,12 @@ type CapacityForecast {
   computedAt: String!
   teamId: String
   workScopeId: String
+  "The sum of the WIP on each work-item key's (provider, work scope, team) newest day. It is not bounded by historyDays: a key whose newest day is before the window start still adds its WIP, and backlogState says so."
   backlogSize: Int!
+  "How backlogSize was found against the window start (the forecast day minus historyDays days): MEASURED, STALE or NO_ROWS (see NewestDayState). Null on a stored forecast (capacityForecasts), which keeps no read state."
+  backlogState: NewestDayState
+  "The oldest of the newest work-item days that backlogSize is read from. Null when backlogState is NO_ROWS or null."
+  backlogAsOfDay: Date
   targetItems: Int
   targetDate: Date
   p50Date: Date
@@ -10311,6 +10698,10 @@ type CognitiveLoadSignal {
   prInterruptionLoad: Float!
   contextSpreadCount: Float!
   reviewRequestLoad: Float!
+  """
+  How the three developer fields of this day (prInterruptionLoad, contextSpreadCount, reviewRequestLoad) were read: MEASURED (at least one developer row that day, so a 0 is a measured 0) or NO_ROWS (the day has team rows only, so the 0 values are not a measurement). STALE is not used for this field: the day is the day of the row. See NewestDayState.
+  """
+  developerState: NewestDayState!
   afterHoursCommitRatio: Float
   weekendCommitRatio: Float
 }
@@ -10786,7 +11177,7 @@ type HomeResult {
   dataConfidence: HomeDataConfidence!
   """Coverage and ingestion quality for the selected repository scope; distinct from org-wide dataConfidence."""
   scopeDataConfidence: HomeScopeDataConfidence!
-  "Why the repositories the request names (a repo-level scope's ids, or what.repos) matched nothing, one value for the whole answer (CHAOS-9098). repository_not_in_team: every named repository exists and none is held by the selected teams. repository_not_found: a named repository resolved to nothing and no named repository matched. Null when the request names no repository and whenever something matched: also when only part of the named repositories is in the team or resolves (the value covers the part that matched), and when the scope resolved and the window has no rows. Filters AND and never widen."
+  "Why the repositories the request names (a repo-level scope's ids, or what.repos) matched nothing, one value for the whole answer (CHAOS-9098). repository_not_in_team: every named repository exists and none is held by the selected teams. repository_not_found: a named repository resolved to nothing and no named repository matched. Null when the request names no repository and whenever something matched: also when only part of the named repositories is in the team or resolves (the value covers the part that matched), and when the scope resolved and the window has no rows. Filters AND and never widen. An unresolved service or developer scope (its ids name nothing) answers no rows and says service_not_found or developer_not_found (CHAOS-13707)."
   filterEmptyReason: String
 }
 
@@ -11038,6 +11429,15 @@ type Mutation {
   triggerReport(orgId: String!, reportId: String!): ReportRunType
 }
 
+"""
+How a value read from each key's newest day stands against the request window. A key is (provider, work scope, team), and each key gives its OWN newest day, not one day for the whole scope. MEASURED: the newest day of every key the value is read from is on or after the window start. STALE: the newest day of at least one key is before the window start; the value still holds that key's row, and the asOfDay field beside the state names the oldest of the newest days. NO_ROWS: no key was read, so a 0 is not a measured zero.
+"""
+enum NewestDayState {
+  MEASURED
+  STALE
+  NO_ROWS
+}
+
 type OperatingReview {
   orgId: String!
   teamId: String
@@ -11058,6 +11458,10 @@ type OperatingReviewDelta {
   False = the prior week holds no stored value for the metric (CHAOS-8115); see ` + "`" + `` + "`" + `OperatingReviewMetric.hasData` + "`" + `` + "`" + `. ` + "`" + `` + "`" + `priorValue` + "`" + `` + "`" + ` is then a 0 placeholder, ` + "`" + `` + "`" + `absolute` + "`" + `` + "`" + ` is 0, ` + "`" + `` + "`" + `percent` + "`" + `` + "`" + ` is null and ` + "`" + `` + "`" + `status` + "`" + `` + "`" + ` is empty: a client draws "No data" for the prior week and no change (CHAOS-8115, CHAOS-9111).
   """
   hasPriorData: Boolean!
+  """
+  Why the prior week has no value although it may hold one (CHAOS-13977): READ_FAILED = a read of the prior week that the value depends on failed, so ` + "`" + `` + "`" + `hasPriorData` + "`" + `` + "`" + ` is false and ` + "`" + `` + "`" + `priorValue` + "`" + `` + "`" + ` is a 0 placeholder, not a missing week. Null = no read the prior value depends on failed. A cancelled request is not a failed read.
+  """
+  degradedReason: String
 }
 
 input OperatingReviewInput {
@@ -11076,7 +11480,7 @@ type OperatingReviewMetric {
   unit: String!
   delta: OperatingReviewDelta!
   """
-  True = the week holds a stored value for the metric (CHAOS-8115). False = no row of the metric's daily table in the week, only NULL values, or a read that failed: ` + "`" + `` + "`" + `value` + "`" + `` + "`" + ` is then a 0 placeholder, not a measured zero, and a client draws "No data". True with ` + "`" + `` + "`" + `value` + "`" + `` + "`" + ` 0 is a stored zero.
+  True = the week holds a stored value for the metric (CHAOS-8115). False = no row of the metric's daily table in the week, only NULL values, or a read that failed (then ` + "`" + `` + "`" + `degradedReason` + "`" + `` + "`" + ` is READ_FAILED): ` + "`" + `` + "`" + `value` + "`" + `` + "`" + ` is then a 0 placeholder, not a measured zero, and a client draws "No data". True with ` + "`" + `` + "`" + `value` + "`" + `` + "`" + ` 0 is a stored zero.
   """
   hasData: Boolean!
   """
@@ -11091,6 +11495,10 @@ type OperatingReviewMetric {
   What the change failure rate of the week stands on (CHAOS-9630): the evidence basis, the deployments (D), the deployments with a final status (K), their coverage K / D and, when there is no rate, why. Null for every other metric. Served for change failure rate whatever its state.
   """
   changeFailureEvidence: ChangeFailureEvidence
+  """
+  Why the week has no value although it may hold one (CHAOS-13977): READ_FAILED = a read of the week that the value depends on failed, so ` + "`" + `` + "`" + `hasData` + "`" + `` + "`" + ` is false and ` + "`" + `` + "`" + `value` + "`" + `` + "`" + ` is a 0 placeholder: the metric is unavailable, not a missing week and not a zero. A metric with two reads (mttr_hours, ai_opportunity_signals) is READ_FAILED when a read its value depends on failed, and never serves the value of the other read alone. Null = no read the value depends on failed. A cancelled request is not a failed read.
+  """
+  degradedReason: String
 }
 
 enum OperatingReviewMetricScope {
@@ -11359,7 +11767,7 @@ type Query {
   operatingReview(orgId: String!, input: OperatingReviewInput!): OperatingReview!
 
   """Operator data-health and trust surface"""
-  dataHealth(team: ID!): DataHealth!
+  dataHealth(team: ID): DataHealth!
 
   """
   Source health of the caller's organization (CHAOS-8906): per sync configuration that is active or carries a failure newer than its last successful sync, provider (a platform provider, else ` + "`" + `` + "`" + `other` + "`" + `` + "`" + `), scope, last successful sync time, and the last failure as a time and a stage code. Served to every member of the organization; no error text.
@@ -11383,6 +11791,11 @@ type Query {
   CI job names that failed in a window, by workflow and job name (CHAOS-8513). Computed at read time from the stored job runs of every CI provider.
   """
   testopsJobFailures(orgId: String!, input: TestOpsJobFailuresInput!): TestOpsJobFailuresResult!
+
+  """
+  Test data coverage and window rates of the TestOps Tests tab (CHAOS-13773): the share of completed CI runs that report tests, and the pass, failure and flake rates over the window. Computed at read time; the rates are weighted over the window (summed counts, never a mean of rates). Missing is not zero: a value with nothing to divide by is null.
+  """
+  testopsTestWindow(orgId: String!, input: TestOpsTestWindowInput!): TestOpsTestWindowResult!
 
   """
   Each repository's coverage baseline (CHAOS-8111): its own mean coverage over the 30 days before ` + "`" + `` + "`" + `endDate` + "`" + `` + "`" + ` (` + "`" + `` + "`" + `endDate` + "`" + `` + "`" + ` itself is not included). Not a set target. One row per repository with a stored coverage row in those 30 days, in ` + "`" + `` + "`" + `repoId` + "`" + `` + "`" + ` order.
@@ -11497,14 +11910,14 @@ type RepoCoverageBaseline {
   """The repository's full name in the org's catalogue. Null = the catalogue holds no name; never the id."""
   repoName: String
   """
-  Mean line coverage, in percent (0 to 100), over the days of the 30 that hold a value. Null = fewer than 7 such days (` + "`" + `` + "`" + `lineDays` + "`" + `` + "`" + `): then there is no baseline. Never 0 for "none", never the current value.
+  Line coverage, in percent (0 to 100), pooled over the counted days of the 30: covered lines over total lines. A counted day stores both line counts and more than 0 lines; a day with a percent but no line counts is in neither sum. Null = fewer than 7 counted days (` + "`" + `` + "`" + `lineDays` + "`" + `` + "`" + `): then there is no baseline. Never 0 for "none", never the current value.
   """
   lineBaselinePct: Float
-  """Days of the 30 that hold a line coverage value."""
+  """Counted days of the 30: days that store both line counts and more than 0 lines."""
   lineDays: Int!
-  """Mean branch coverage, in percent; the same rules as ` + "`" + `` + "`" + `lineBaselinePct` + "`" + `` + "`" + `."""
+  """Pooled branch coverage, in percent (0 to 100): the branches covered over the branches total of the repository's stored branch counts, over the 30 days. A day with no stored branch counts, or with no branches, is in neither sum and is not a day with a value. Null = fewer than 7 such days (` + "`" + `` + "`" + `branchDays` + "`" + `` + "`" + `), or none. Never 0 for "none", never the current value."""
   branchBaselinePct: Float
-  """Days of the 30 that hold a branch coverage value."""
+  """Days of the 30 that store branch counts and more than 0 branches."""
   branchDays: Int!
 }
 
@@ -11665,14 +12078,14 @@ type SavedReportType {
 
 type ScopeCoverageBaseline {
   """
-  Mean, in percent (0 to 100), of the scope's line coverage of each day that holds a value, over the 30 days. Null = fewer than 7 such days (` + "`" + `` + "`" + `lineDays` + "`" + `` + "`" + `): then there is no baseline. Never 0 for "none", never the current value.
+  Line coverage of the scope, in percent (0 to 100): one ratio, covered lines over total lines of every counted repository day of the scope in the 30 days. A counted repository day stores both line counts and more than 0 lines; one with a percent but no line counts is in neither sum. Null = fewer than 7 days with a counted repository day (` + "`" + `` + "`" + `lineDays` + "`" + `` + "`" + `): then there is no baseline. Never 0 for "none", never the current value.
   """
   lineBaselinePct: Float
-  """Days of the 30 on which at least one repository of the scope holds a line coverage value."""
+  """Days of the 30 on which at least one repository of the scope has a counted day."""
   lineDays: Int!
-  """Mean branch coverage, in percent; the same rules as ` + "`" + `` + "`" + `lineBaselinePct` + "`" + `` + "`" + `."""
+  """Pooled branch coverage, in percent (0 to 100): the branches covered over the branches total of the stored branch counts of every repository and day of the scope in the 30 days, not the mean of the day values. A repository-day with no stored branch counts, or with no branches, is in neither sum. Null = fewer than 7 days with a value (` + "`" + `` + "`" + `branchDays` + "`" + `` + "`" + `), or none. Never 0 for "none", never the current value."""
   branchBaselinePct: Float
-  """Days of the 30 on which at least one repository of the scope holds a branch coverage value."""
+  """Days of the 30 on which at least one repository of the scope has stored branch counts and more than 0 branches."""
   branchDays: Int!
 }
 
@@ -11860,6 +12273,82 @@ type TestOpsJobFailuresResult {
   totalCount: Int!
   """True = ` + "`" + `` + "`" + `totalCount` + "`" + `` + "`" + ` is above the number of ` + "`" + `` + "`" + `groups` + "`" + `` + "`" + ` served."""
   truncated: Boolean!
+  "Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ` + "`" + `` + "`" + `teamIds` + "`" + `` + "`" + ` selects teams that together own no repository (team_repo_ownership, as of now). Null when ` + "`" + `` + "`" + `teamIds` + "`" + `` + "`" + ` is not set, and when the selected teams own one or more repositories, also when the window has no rows."
+  filterEmptyReason: String
+}
+
+input TestOpsTestWindowInput {
+  """First day of the window (UTC), included."""
+  sinceDate: Date!
+  """Last day of the window (UTC), included. At most 90 days after ` + "`" + `` + "`" + `sinceDate` + "`" + `` + "`" + `; a later day, or a day before ` + "`" + `` + "`" + `sinceDate` + "`" + `` + "`" + `, is an error, not a cut answer."""
+  untilDate: Date!
+  repoIds: [String!] = null
+  """
+  Team ids. Narrows to the repositories these teams OWN (team_repo_ownership, as of now); person membership is never read. With ` + "`" + `` + "`" + `repoIds` + "`" + `` + "`" + ` both apply.
+  """
+  teamIds: [String!] = null
+}
+
+"""
+How much of CI reports tests. A run counts when it is completed (success, failure, error or timeout, every workflow); cancelled, skipped, queued and running runs are not in it.
+"""
+type TestOpsTestCoverage {
+  """Completed CI runs whose start day is in the window, in scope, from every workflow and provider."""
+  completedRuns: Int!
+  """Of those, the runs with at least one stored test suite that holds at least one test case."""
+  runsWithTests: Int!
+  """` + "`" + `` + "`" + `runsWithTests` + "`" + `` + "`" + ` as a percent of ` + "`" + `` + "`" + `completedRuns` + "`" + `` + "`" + ` (0 to 100). Null = no completed run in scope (not 0)."""
+  sharePct: Float
+}
+
+"""The test cases of the window, summed over its repository days, by status."""
+type TestOpsTestCaseCounts {
+  passed: Int!
+  """Failed and errored cases."""
+  failed: Int!
+  skipped: Int!
+  quarantined: Int!
+  """Every case of the window, including skipped and quarantined."""
+  total: Int!
+}
+
+"""
+Report completeness of the runs behind the window's case counts, summed over its measured repository days (a run with counted suites on two days counts on each). A run is partial when a counted attempt, or its newest attempt, has a completeness row that names a lost report; unmarked when such an attempt has no completeness row (for example a provider that writes none); else complete. A repository day stored before these counts is not measured: it adds nothing to the sums and is counted in unmeasuredDays, never read as complete.
+"""
+type TestOpsReportCompleteness {
+  """Count of runs with a counted test suite, summed over the measured repository days."""
+  reportRuns: Int!
+  """Count of runs, of reportRuns, read as partial: a report was lost, so some of their cases are not counted."""
+  partialRuns: Int!
+  """Count of runs, of reportRuns, with no completeness mark: not known to be complete."""
+  unmarkedRuns: Int!
+  """
+  Count of repository days of the window with no completeness record: missing, not zero and not healthy. Such a day adds nothing to the three run counts.
+  """
+  unmeasuredDays: Int!
+}
+
+type TestOpsTestWindowResult {
+  sinceDate: Date!
+  untilDate: Date!
+  coverage: TestOpsTestCoverage!
+  cases: TestOpsTestCaseCounts!
+  """
+  ` + "`" + `` + "`" + `passed / (passed + failed)` + "`" + `` + "`" + ` over the window, as a percent (0 to 100); skipped and quarantined cases are not in the denominator. Null = no passed or failed case.
+  """
+  passRatePct: Float
+  """` + "`" + `` + "`" + `failed / (passed + failed)` + "`" + `` + "`" + ` over the window, as a percent (0 to 100). Null = no passed or failed case."""
+  failureRatePct: Float
+  """
+  Summed flaky case names over summed distinct case names of the window, as a percent (0 to 100). Null = no distinct case, or a day stored without the counts (the whole window is then unavailable, not a smaller one).
+  """
+  flakeRatePct: Float
+  "Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ` + "`" + `` + "`" + `teamIds` + "`" + `` + "`" + ` selects teams that together own no repository (team_repo_ownership, as of now). Null when ` + "`" + `` + "`" + `teamIds` + "`" + `` + "`" + ` is not set, and when the selected teams own one or more repositories, also when the window has no rows."
+  filterEmptyReason: String
+  """
+  Report completeness of the runs behind ` + "`" + `` + "`" + `cases` + "`" + `` + "`" + `: partial and unmarked runs, and the repository days not measured.
+  """
+  reportCompleteness: TestOpsReportCompleteness!
 }
 
 type TestOpsRiskBreakdownItem {
@@ -11870,6 +12359,11 @@ type TestOpsRiskBreakdownItem {
 input TestOpsRiskInput {
   startDate: Date!
   endDate: Date!
+  repoIds: [String!] = null
+  """
+  Team ids. Narrows to the repositories these teams OWN (team_repo_ownership, as of now); person membership is never read. With ` + "`" + `` + "`" + `repoIds` + "`" + `` + "`" + ` both apply.
+  """
+  teamIds: [String!] = null
 }
 
 type TestOpsRiskQuadrantPoint {
@@ -11889,6 +12383,10 @@ type TestOpsRiskResult {
   pipelineStability: Float
   timeseries: [TestOpsRiskTrendPoint!]!
   qualityDragBreakdown: [TestOpsRiskBreakdownItem!]!
+  """
+  True when any repository row of the latest quality-drag day has a failure-rework, flake-investigation, queue-wait or retry-overhead part that was not measured; qualityDragHours and the breakdown then sum only the known parts.
+  """
+  qualityDragPartial: Boolean!
   quadrantData: [TestOpsRiskQuadrantPoint!]!
   confidenceSpark: [TestOpsRiskSparkPoint!]!
   confidenceDelta: Float
@@ -11913,11 +12411,30 @@ enum ThresholdDirection {
   BELOW
 }
 
+"""
+How a throughputForecast backlogSize was found. MEASURED: the newest work-item day of every key (provider, work scope, team) of the scope is on or after the window start (the forecast day minus historyWeeks weeks). STALE: the newest day of at least one key is before the window start; backlogSize still holds the sum of the newest days, and backlogAsOfDay names the oldest of them. NO_ROWS: the scope has no work-item measurement, so backlogSize 0 is not a measured zero. SUPPLIED: the request gave backlogSize, and no backlog was read.
+"""
+enum ThroughputBacklogState {
+  MEASURED
+  STALE
+  NO_ROWS
+  SUPPLIED
+}
+
+"""
+Estimate coverage of the scope, read from each coverage grain's (provider, work scope, team) own newest row: per grain, not one newest day for the scope, and not bounded by the window. Never null: with no coverage row it is the zero object.
+"""
 type ThroughputEstimateCoverage {
   ratio: Float
   estimatedCount: Int!
   unestimatedCount: Int!
   backlogSize: Int!
+  "The number of coverage grains (provider, work scope, team) the counts are read from. 0: the scope has no coverage row, and the zero counts and ratio 0 are not a measurement."
+  grainCount: Int!
+  "How the newest days of the grains stand against the window start (the forecast day minus historyWeeks weeks): MEASURED, STALE, or NO_ROWS when grainCount is 0 (see NewestDayState)."
+  state: NewestDayState!
+  "The oldest of the newest days of the grains the counts are read from. Null when state is NO_ROWS."
+  asOfDay: Date
 }
 
 type ThroughputForecast {
@@ -11926,17 +12443,34 @@ type ThroughputForecast {
   teamId: String
   workScopeId: String
   backlogSize: Int!
+  "How backlogSize was found: MEASURED, STALE, NO_ROWS or SUPPLIED (see ThroughputBacklogState)."
+  backlogState: ThroughputBacklogState!
+  "The oldest of the newest work-item days that backlogSize is read from. Null when backlogState is NO_ROWS or SUPPLIED."
+  backlogAsOfDay: Date
+  "Why the backlog read is not a healthy measurement: the backlogState value (STALE or NO_ROWS) when the read is stale or found no work-item row; null when backlogState is MEASURED or SUPPLIED."
+  degradedReason: String
   historyWeeks: Int!
   p50Weeks: Int
   p75Weeks: Int
   p90Weeks: Int
   rollingWindows: [ThroughputRollingWindow!]!
   primaryRisk: ThroughputRiskOverlay!
+  "value: the current WIP (the sum of each work-item key's newest row INSIDE the window) over the window's average daily WIP. The current WIP is as of wipCongestionAsOfDay, not as of the forecast day."
   wipCongestion: ThroughputRiskOverlay!
+  "How the current WIP of wipCongestion was read: MEASURED (at least one measured key inside the window) or NO_ROWS (no measured key inside the window, or no throughput history, so the value 0 is not a measurement). Never STALE: the read is bounded to the window (see NewestDayState)."
+  wipCongestionState: NewestDayState!
+  "The oldest of the keys' newest days inside the window that the current WIP of wipCongestion is read from. Null when wipCongestionState is NO_ROWS."
+  wipCongestionAsOfDay: Date
+  "The number of measured work-item keys (provider, work scope, team) the current WIP of wipCongestion sums."
+  wipCongestionGrainCount: Int!
   staleWip: ThroughputStaleWip
   estimateCoverage: ThroughputEstimateCoverage
   reviewBottleneck: ThroughputRiskOverlay!
+  "How the review latency of reviewBottleneck was read: MEASURED (at least one repository-day in the window carries a first-review latency) or NO_ROWS (none does, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState)."
+  reviewBottleneckState: NewestDayState!
   incidentLoad: ThroughputRiskOverlay!
+  "How the incident rate of incidentLoad was read: MEASURED (at least one live repository-day in the window) or NO_ROWS (none, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState)."
+  incidentLoadState: NewestDayState!
   insufficientHistory: Boolean!
 }
 
@@ -11964,8 +12498,16 @@ type ThroughputRollingWindow {
 }
 
 type ThroughputStaleWip {
+  "The average wip_age_p50_hours over the keys below, each on its own newest day. Not bounded by the window: a key whose newest day is before the window start counts, and state says so."
   p50AgeHours: Float
+  "The average wip_age_p90_hours over the keys below, each on its own newest day. Not bounded by the window: a key whose newest day is before the window start counts, and state says so."
   p90AgeHours: Float
+  "How the newest days of the keys stand against the window start (the forecast day minus historyWeeks weeks): MEASURED or STALE (see NewestDayState). Never NO_ROWS: staleWip is null when no key has an age."
+  state: NewestDayState!
+  "The oldest of the newest days of the keys the ages are read from."
+  asOfDay: Date!
+  "The number of work-item keys (provider, work scope, team) whose newest-day ages are averaged."
+  grainCount: Int!
 }
 
 enum TimeGranularity {
@@ -11986,7 +12528,7 @@ input TimeseriesRequestInput {
 }
 
 """
-Which series a TimeseriesResult is. DIMENSION is one series per value of the requested dimension (a team, a repository). ORG is the one org-level series of a measure that has one: a true org rate, the org's numerator summed over the org's denominator per bucket, never a mean of the dimension series (CHAOS-9736). Today the measures PIPELINE_SUCCESS_RATE, COVERAGE_LINE_PCT and TEST_FLAKE_RATE carry an ORG series, on the non-investment path; every other measure carries DIMENSION series only.
+Which series a TimeseriesResult is. DIMENSION is one series per value of the requested dimension (a team, a repository). ORG is the one org-level series of a measure that has one: a true org rate, the org's numerator summed over the org's denominator per bucket, never a mean of the dimension series (CHAOS-9736). The measures with an ORG series are PIPELINE_SUCCESS_RATE, PIPELINE_FAILURE_RATE, PIPELINE_RERUN_RATE, PIPELINE_DURATION_P95, PIPELINE_QUEUE_TIME, TEST_PASS_RATE, TEST_FAILURE_RATE, TEST_FLAKE_RATE, TEST_SUITE_DURATION_P95 and COVERAGE_LINE_PCT, on the non-investment path; every other measure carries DIMENSION series only. A P95 duration and the queue time are pooled over the raw runs (never a mean of the dimension series), and past the pooled row bound the answer is unavailable.
 """
 enum TimeseriesScope {
   DIMENSION
@@ -14010,18 +14552,18 @@ func (ec *executionContext) field_Query_dataHealth_args(ctx context.Context, raw
 func (ec *executionContext) field_Query_dataHealth_argsTeam(
 	ctx context.Context,
 	rawArgs map[string]any,
-) (string, error) {
+) (*string, error) {
 	if _, ok := rawArgs["team"]; !ok {
-		var zeroVal string
+		var zeroVal *string
 		return zeroVal, nil
 	}
 
 	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("team"))
 	if tmp, ok := rawArgs["team"]; ok {
-		return ec.unmarshalNID2string(ctx, tmp)
+		return ec.unmarshalOID2ᚖstring(ctx, tmp)
 	}
 
-	var zeroVal string
+	var zeroVal *string
 	return zeroVal, nil
 }
 
@@ -15203,6 +15745,57 @@ func (ec *executionContext) field_Query_testopsRisk_argsInput(
 	}
 
 	var zeroVal model.TestOpsRiskInput
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_testopsTestWindow_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Query_testopsTestWindow_argsOrgID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["orgId"] = arg0
+	arg1, err := ec.field_Query_testopsTestWindow_argsInput(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg1
+	return args, nil
+}
+func (ec *executionContext) field_Query_testopsTestWindow_argsOrgID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	if _, ok := rawArgs["orgId"]; !ok {
+		var zeroVal string
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("orgId"))
+	if tmp, ok := rawArgs["orgId"]; ok {
+		return ec.unmarshalNString2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_testopsTestWindow_argsInput(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (model.TestOpsTestWindowInput, error) {
+	if _, ok := rawArgs["input"]; !ok {
+		var zeroVal model.TestOpsTestWindowInput
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("input"))
+	if tmp, ok := rawArgs["input"]; ok {
+		return ec.unmarshalNTestOpsTestWindowInput2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsTestWindowInput(ctx, tmp)
+	}
+
+	var zeroVal model.TestOpsTestWindowInput
 	return zeroVal, nil
 }
 
@@ -22932,6 +23525,8 @@ func (ec *executionContext) fieldContext_AIReviewLoadResult_byBucket(_ context.C
 				return ec.fieldContext_AIReviewLoadRow_pickupLatencyHours(ctx, field)
 			case "reviewCommentsPerLoc":
 				return ec.fieldContext_AIReviewLoadRow_reviewCommentsPerLoc(ctx, field)
+			case "day":
+				return ec.fieldContext_AIReviewLoadRow_day(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type AIReviewLoadRow", field.Name)
 		},
@@ -22998,6 +23593,8 @@ func (ec *executionContext) fieldContext_AIReviewLoadResult_daily(_ context.Cont
 				return ec.fieldContext_AIReviewLoadRow_pickupLatencyHours(ctx, field)
 			case "reviewCommentsPerLoc":
 				return ec.fieldContext_AIReviewLoadRow_reviewCommentsPerLoc(ctx, field)
+			case "day":
+				return ec.fieldContext_AIReviewLoadRow_day(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type AIReviewLoadRow", field.Name)
 		},
@@ -23570,6 +24167,47 @@ func (ec *executionContext) fieldContext_AIReviewLoadRow_reviewCommentsPerLoc(_ 
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _AIReviewLoadRow_day(ctx context.Context, field graphql.CollectedField, obj *model.AIReviewLoadRow) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_AIReviewLoadRow_day(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Day, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_AIReviewLoadRow_day(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AIReviewLoadRow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -26902,6 +27540,47 @@ func (ec *executionContext) fieldContext_AnalyticsResult_evidenceQualityByGroup(
 	return fc, nil
 }
 
+func (ec *executionContext) _AnalyticsResult_filterEmptyReason(ctx context.Context, field graphql.CollectedField, obj *model.AnalyticsResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_AnalyticsResult_filterEmptyReason(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.FilterEmptyReason, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_AnalyticsResult_filterEmptyReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AnalyticsResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _BreakdownItem_key(ctx context.Context, field graphql.CollectedField, obj *model.BreakdownItem) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_BreakdownItem_key(ctx, field)
 	if err != nil {
@@ -28111,6 +28790,88 @@ func (ec *executionContext) fieldContext_CapacityForecast_backlogSize(_ context.
 	return fc, nil
 }
 
+func (ec *executionContext) _CapacityForecast_backlogState(ctx context.Context, field graphql.CollectedField, obj *model.CapacityForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CapacityForecast_backlogState(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.BacklogState, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*model.NewestDayState)
+	fc.Result = res
+	return ec.marshalONewestDayState2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CapacityForecast_backlogState(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CapacityForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type NewestDayState does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CapacityForecast_backlogAsOfDay(ctx context.Context, field graphql.CollectedField, obj *model.CapacityForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CapacityForecast_backlogAsOfDay(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.BacklogAsOfDay, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*graphqldate.Date)
+	fc.Result = res
+	return ec.marshalODate2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CapacityForecast_backlogAsOfDay(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CapacityForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Date does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _CapacityForecast_targetItems(ctx context.Context, field graphql.CollectedField, obj *model.CapacityForecast) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_CapacityForecast_targetItems(ctx, field)
 	if err != nil {
@@ -29032,6 +29793,10 @@ func (ec *executionContext) fieldContext_CapacityForecastEdge_node(_ context.Con
 				return ec.fieldContext_CapacityForecast_workScopeId(ctx, field)
 			case "backlogSize":
 				return ec.fieldContext_CapacityForecast_backlogSize(ctx, field)
+			case "backlogState":
+				return ec.fieldContext_CapacityForecast_backlogState(ctx, field)
+			case "backlogAsOfDay":
+				return ec.fieldContext_CapacityForecast_backlogAsOfDay(ctx, field)
 			case "targetItems":
 				return ec.fieldContext_CapacityForecast_targetItems(ctx, field)
 			case "targetDate":
@@ -30193,6 +30958,8 @@ func (ec *executionContext) fieldContext_CognitiveLoadResult_signals(_ context.C
 				return ec.fieldContext_CognitiveLoadSignal_contextSpreadCount(ctx, field)
 			case "reviewRequestLoad":
 				return ec.fieldContext_CognitiveLoadSignal_reviewRequestLoad(ctx, field)
+			case "developerState":
+				return ec.fieldContext_CognitiveLoadSignal_developerState(ctx, field)
 			case "afterHoursCommitRatio":
 				return ec.fieldContext_CognitiveLoadSignal_afterHoursCommitRatio(ctx, field)
 			case "weekendCommitRatio":
@@ -30419,6 +31186,50 @@ func (ec *executionContext) fieldContext_CognitiveLoadSignal_reviewRequestLoad(_
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CognitiveLoadSignal_developerState(ctx context.Context, field graphql.CollectedField, obj *model.CognitiveLoadSignal) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CognitiveLoadSignal_developerState(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.DeveloperState, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.NewestDayState)
+	fc.Result = res
+	return ec.marshalNNewestDayState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CognitiveLoadSignal_developerState(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CognitiveLoadSignal",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type NewestDayState does not have child fields")
 		},
 	}
 	return fc, nil
@@ -43004,6 +43815,47 @@ func (ec *executionContext) fieldContext_OperatingReviewDelta_hasPriorData(_ con
 	return fc, nil
 }
 
+func (ec *executionContext) _OperatingReviewDelta_degradedReason(ctx context.Context, field graphql.CollectedField, obj *model.OperatingReviewDelta) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_OperatingReviewDelta_degradedReason(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.DegradedReason, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_OperatingReviewDelta_degradedReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OperatingReviewDelta",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _OperatingReviewMetric_key(ctx context.Context, field graphql.CollectedField, obj *model.OperatingReviewMetric) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_OperatingReviewMetric_key(ctx, field)
 	if err != nil {
@@ -43231,6 +44083,8 @@ func (ec *executionContext) fieldContext_OperatingReviewMetric_delta(_ context.C
 				return ec.fieldContext_OperatingReviewDelta_status(ctx, field)
 			case "hasPriorData":
 				return ec.fieldContext_OperatingReviewDelta_hasPriorData(ctx, field)
+			case "degradedReason":
+				return ec.fieldContext_OperatingReviewDelta_degradedReason(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type OperatingReviewDelta", field.Name)
 		},
@@ -43420,6 +44274,47 @@ func (ec *executionContext) fieldContext_OperatingReviewMetric_changeFailureEvid
 	return fc, nil
 }
 
+func (ec *executionContext) _OperatingReviewMetric_degradedReason(ctx context.Context, field graphql.CollectedField, obj *model.OperatingReviewMetric) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_OperatingReviewMetric_degradedReason(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.DegradedReason, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_OperatingReviewMetric_degradedReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OperatingReviewMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _OperatingReviewSection_key(ctx context.Context, field graphql.CollectedField, obj *model.OperatingReviewSection) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_OperatingReviewSection_key(ctx, field)
 	if err != nil {
@@ -43565,6 +44460,8 @@ func (ec *executionContext) fieldContext_OperatingReviewSection_metrics(_ contex
 				return ec.fieldContext_OperatingReviewMetric_rateState(ctx, field)
 			case "changeFailureEvidence":
 				return ec.fieldContext_OperatingReviewMetric_changeFailureEvidence(ctx, field)
+			case "degradedReason":
+				return ec.fieldContext_OperatingReviewMetric_degradedReason(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type OperatingReviewMetric", field.Name)
 		},
@@ -48682,6 +49579,8 @@ func (ec *executionContext) fieldContext_Query_analytics(ctx context.Context, fi
 				return ec.fieldContext_AnalyticsResult_evidenceQualityStats(ctx, field)
 			case "evidenceQualityByGroup":
 				return ec.fieldContext_AnalyticsResult_evidenceQualityByGroup(ctx, field)
+			case "filterEmptyReason":
+				return ec.fieldContext_AnalyticsResult_filterEmptyReason(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type AnalyticsResult", field.Name)
 		},
@@ -49892,6 +50791,10 @@ func (ec *executionContext) fieldContext_Query_capacityForecast(ctx context.Cont
 				return ec.fieldContext_CapacityForecast_workScopeId(ctx, field)
 			case "backlogSize":
 				return ec.fieldContext_CapacityForecast_backlogSize(ctx, field)
+			case "backlogState":
+				return ec.fieldContext_CapacityForecast_backlogState(ctx, field)
+			case "backlogAsOfDay":
+				return ec.fieldContext_CapacityForecast_backlogAsOfDay(ctx, field)
 			case "targetItems":
 				return ec.fieldContext_CapacityForecast_targetItems(ctx, field)
 			case "targetDate":
@@ -50053,6 +50956,12 @@ func (ec *executionContext) fieldContext_Query_throughputForecast(ctx context.Co
 				return ec.fieldContext_ThroughputForecast_workScopeId(ctx, field)
 			case "backlogSize":
 				return ec.fieldContext_ThroughputForecast_backlogSize(ctx, field)
+			case "backlogState":
+				return ec.fieldContext_ThroughputForecast_backlogState(ctx, field)
+			case "backlogAsOfDay":
+				return ec.fieldContext_ThroughputForecast_backlogAsOfDay(ctx, field)
+			case "degradedReason":
+				return ec.fieldContext_ThroughputForecast_degradedReason(ctx, field)
 			case "historyWeeks":
 				return ec.fieldContext_ThroughputForecast_historyWeeks(ctx, field)
 			case "p50Weeks":
@@ -50067,14 +50976,24 @@ func (ec *executionContext) fieldContext_Query_throughputForecast(ctx context.Co
 				return ec.fieldContext_ThroughputForecast_primaryRisk(ctx, field)
 			case "wipCongestion":
 				return ec.fieldContext_ThroughputForecast_wipCongestion(ctx, field)
+			case "wipCongestionState":
+				return ec.fieldContext_ThroughputForecast_wipCongestionState(ctx, field)
+			case "wipCongestionAsOfDay":
+				return ec.fieldContext_ThroughputForecast_wipCongestionAsOfDay(ctx, field)
+			case "wipCongestionGrainCount":
+				return ec.fieldContext_ThroughputForecast_wipCongestionGrainCount(ctx, field)
 			case "staleWip":
 				return ec.fieldContext_ThroughputForecast_staleWip(ctx, field)
 			case "estimateCoverage":
 				return ec.fieldContext_ThroughputForecast_estimateCoverage(ctx, field)
 			case "reviewBottleneck":
 				return ec.fieldContext_ThroughputForecast_reviewBottleneck(ctx, field)
+			case "reviewBottleneckState":
+				return ec.fieldContext_ThroughputForecast_reviewBottleneckState(ctx, field)
 			case "incidentLoad":
 				return ec.fieldContext_ThroughputForecast_incidentLoad(ctx, field)
+			case "incidentLoadState":
+				return ec.fieldContext_ThroughputForecast_incidentLoadState(ctx, field)
 			case "insufficientHistory":
 				return ec.fieldContext_ThroughputForecast_insufficientHistory(ctx, field)
 			}
@@ -50180,7 +51099,7 @@ func (ec *executionContext) _Query_dataHealth(ctx context.Context, field graphql
 	}()
 	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
 		ctx = rctx // use context from middleware stack in children
-		return ec.resolvers.Query().DataHealth(rctx, fc.Args["team"].(string))
+		return ec.resolvers.Query().DataHealth(rctx, fc.Args["team"].(*string))
 	})
 	if err != nil {
 		ec.Error(ctx, err)
@@ -50483,6 +51402,8 @@ func (ec *executionContext) fieldContext_Query_testopsRisk(ctx context.Context, 
 				return ec.fieldContext_TestOpsRiskResult_timeseries(ctx, field)
 			case "qualityDragBreakdown":
 				return ec.fieldContext_TestOpsRiskResult_qualityDragBreakdown(ctx, field)
+			case "qualityDragPartial":
+				return ec.fieldContext_TestOpsRiskResult_qualityDragPartial(ctx, field)
 			case "quadrantData":
 				return ec.fieldContext_TestOpsRiskResult_quadrantData(ctx, field)
 			case "confidenceSpark":
@@ -50560,6 +51481,8 @@ func (ec *executionContext) fieldContext_Query_testopsJobFailures(ctx context.Co
 				return ec.fieldContext_TestOpsJobFailuresResult_totalCount(ctx, field)
 			case "truncated":
 				return ec.fieldContext_TestOpsJobFailuresResult_truncated(ctx, field)
+			case "filterEmptyReason":
+				return ec.fieldContext_TestOpsJobFailuresResult_filterEmptyReason(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type TestOpsJobFailuresResult", field.Name)
 		},
@@ -50572,6 +51495,81 @@ func (ec *executionContext) fieldContext_Query_testopsJobFailures(ctx context.Co
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_testopsJobFailures_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_testopsTestWindow(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_testopsTestWindow(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().TestopsTestWindow(rctx, fc.Args["orgId"].(string), fc.Args["input"].(model.TestOpsTestWindowInput))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.TestOpsTestWindowResult)
+	fc.Result = res
+	return ec.marshalNTestOpsTestWindowResult2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsTestWindowResult(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_testopsTestWindow(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "sinceDate":
+				return ec.fieldContext_TestOpsTestWindowResult_sinceDate(ctx, field)
+			case "untilDate":
+				return ec.fieldContext_TestOpsTestWindowResult_untilDate(ctx, field)
+			case "coverage":
+				return ec.fieldContext_TestOpsTestWindowResult_coverage(ctx, field)
+			case "cases":
+				return ec.fieldContext_TestOpsTestWindowResult_cases(ctx, field)
+			case "passRatePct":
+				return ec.fieldContext_TestOpsTestWindowResult_passRatePct(ctx, field)
+			case "failureRatePct":
+				return ec.fieldContext_TestOpsTestWindowResult_failureRatePct(ctx, field)
+			case "flakeRatePct":
+				return ec.fieldContext_TestOpsTestWindowResult_flakeRatePct(ctx, field)
+			case "filterEmptyReason":
+				return ec.fieldContext_TestOpsTestWindowResult_filterEmptyReason(ctx, field)
+			case "reportCompleteness":
+				return ec.fieldContext_TestOpsTestWindowResult_reportCompleteness(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TestOpsTestWindowResult", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_testopsTestWindow_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -59712,6 +60710,223 @@ func (ec *executionContext) fieldContext_TestOpsJobFailuresResult_truncated(_ co
 	return fc, nil
 }
 
+func (ec *executionContext) _TestOpsJobFailuresResult_filterEmptyReason(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsJobFailuresResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsJobFailuresResult_filterEmptyReason(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.FilterEmptyReason, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsJobFailuresResult_filterEmptyReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsJobFailuresResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsReportCompleteness_reportRuns(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsReportCompleteness) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsReportCompleteness_reportRuns(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ReportRuns, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsReportCompleteness_reportRuns(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsReportCompleteness",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsReportCompleteness_partialRuns(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsReportCompleteness) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsReportCompleteness_partialRuns(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.PartialRuns, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsReportCompleteness_partialRuns(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsReportCompleteness",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsReportCompleteness_unmarkedRuns(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsReportCompleteness) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsReportCompleteness_unmarkedRuns(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.UnmarkedRuns, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsReportCompleteness_unmarkedRuns(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsReportCompleteness",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsReportCompleteness_unmeasuredDays(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsReportCompleteness) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsReportCompleteness_unmeasuredDays(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.UnmeasuredDays, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsReportCompleteness_unmeasuredDays(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsReportCompleteness",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _TestOpsRiskBreakdownItem_category(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsRiskBreakdownItem) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_TestOpsRiskBreakdownItem_category(ctx, field)
 	if err != nil {
@@ -60234,6 +61449,50 @@ func (ec *executionContext) fieldContext_TestOpsRiskResult_qualityDragBreakdown(
 	return fc, nil
 }
 
+func (ec *executionContext) _TestOpsRiskResult_qualityDragPartial(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsRiskResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsRiskResult_qualityDragPartial(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.QualityDragPartial, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsRiskResult_qualityDragPartial(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsRiskResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _TestOpsRiskResult_quadrantData(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsRiskResult) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_TestOpsRiskResult_quadrantData(ctx, field)
 	if err != nil {
@@ -60737,6 +61996,769 @@ func (ec *executionContext) fieldContext_TestOpsRiskTrendPoint_riskScore(_ conte
 	return fc, nil
 }
 
+func (ec *executionContext) _TestOpsTestCaseCounts_passed(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestCaseCounts) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestCaseCounts_passed(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Passed, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestCaseCounts_passed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestCaseCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestCaseCounts_failed(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestCaseCounts) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestCaseCounts_failed(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Failed, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestCaseCounts_failed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestCaseCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestCaseCounts_skipped(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestCaseCounts) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestCaseCounts_skipped(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Skipped, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestCaseCounts_skipped(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestCaseCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestCaseCounts_quarantined(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestCaseCounts) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestCaseCounts_quarantined(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Quarantined, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestCaseCounts_quarantined(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestCaseCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestCaseCounts_total(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestCaseCounts) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestCaseCounts_total(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Total, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestCaseCounts_total(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestCaseCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestCoverage_completedRuns(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestCoverage) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestCoverage_completedRuns(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.CompletedRuns, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestCoverage_completedRuns(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestCoverage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestCoverage_runsWithTests(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestCoverage) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestCoverage_runsWithTests(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.RunsWithTests, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestCoverage_runsWithTests(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestCoverage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestCoverage_sharePct(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestCoverage) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestCoverage_sharePct(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.SharePct, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestCoverage_sharePct(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestCoverage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestWindowResult_sinceDate(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestWindowResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestWindowResult_sinceDate(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.SinceDate, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(graphqldate.Date)
+	fc.Result = res
+	return ec.marshalNDate2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestWindowResult_sinceDate(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestWindowResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Date does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestWindowResult_untilDate(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestWindowResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestWindowResult_untilDate(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.UntilDate, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(graphqldate.Date)
+	fc.Result = res
+	return ec.marshalNDate2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestWindowResult_untilDate(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestWindowResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Date does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestWindowResult_coverage(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestWindowResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestWindowResult_coverage(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Coverage, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.TestOpsTestCoverage)
+	fc.Result = res
+	return ec.marshalNTestOpsTestCoverage2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsTestCoverage(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestWindowResult_coverage(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestWindowResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "completedRuns":
+				return ec.fieldContext_TestOpsTestCoverage_completedRuns(ctx, field)
+			case "runsWithTests":
+				return ec.fieldContext_TestOpsTestCoverage_runsWithTests(ctx, field)
+			case "sharePct":
+				return ec.fieldContext_TestOpsTestCoverage_sharePct(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TestOpsTestCoverage", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestWindowResult_cases(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestWindowResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestWindowResult_cases(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Cases, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.TestOpsTestCaseCounts)
+	fc.Result = res
+	return ec.marshalNTestOpsTestCaseCounts2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsTestCaseCounts(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestWindowResult_cases(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestWindowResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "passed":
+				return ec.fieldContext_TestOpsTestCaseCounts_passed(ctx, field)
+			case "failed":
+				return ec.fieldContext_TestOpsTestCaseCounts_failed(ctx, field)
+			case "skipped":
+				return ec.fieldContext_TestOpsTestCaseCounts_skipped(ctx, field)
+			case "quarantined":
+				return ec.fieldContext_TestOpsTestCaseCounts_quarantined(ctx, field)
+			case "total":
+				return ec.fieldContext_TestOpsTestCaseCounts_total(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TestOpsTestCaseCounts", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestWindowResult_passRatePct(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestWindowResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestWindowResult_passRatePct(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.PassRatePct, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestWindowResult_passRatePct(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestWindowResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestWindowResult_failureRatePct(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestWindowResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestWindowResult_failureRatePct(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.FailureRatePct, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestWindowResult_failureRatePct(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestWindowResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestWindowResult_flakeRatePct(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestWindowResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestWindowResult_flakeRatePct(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.FlakeRatePct, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestWindowResult_flakeRatePct(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestWindowResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestWindowResult_filterEmptyReason(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestWindowResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestWindowResult_filterEmptyReason(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.FilterEmptyReason, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestWindowResult_filterEmptyReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestWindowResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsTestWindowResult_reportCompleteness(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsTestWindowResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsTestWindowResult_reportCompleteness(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ReportCompleteness, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.TestOpsReportCompleteness)
+	fc.Result = res
+	return ec.marshalNTestOpsReportCompleteness2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsReportCompleteness(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsTestWindowResult_reportCompleteness(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsTestWindowResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "reportRuns":
+				return ec.fieldContext_TestOpsReportCompleteness_reportRuns(ctx, field)
+			case "partialRuns":
+				return ec.fieldContext_TestOpsReportCompleteness_partialRuns(ctx, field)
+			case "unmarkedRuns":
+				return ec.fieldContext_TestOpsReportCompleteness_unmarkedRuns(ctx, field)
+			case "unmeasuredDays":
+				return ec.fieldContext_TestOpsReportCompleteness_unmeasuredDays(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TestOpsReportCompleteness", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ThroughputEstimateCoverage_ratio(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputEstimateCoverage) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_ThroughputEstimateCoverage_ratio(ctx, field)
 	if err != nil {
@@ -60905,6 +62927,135 @@ func (ec *executionContext) fieldContext_ThroughputEstimateCoverage_backlogSize(
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputEstimateCoverage_grainCount(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputEstimateCoverage) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputEstimateCoverage_grainCount(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.GrainCount, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputEstimateCoverage_grainCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputEstimateCoverage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputEstimateCoverage_state(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputEstimateCoverage) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputEstimateCoverage_state(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.State, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.NewestDayState)
+	fc.Result = res
+	return ec.marshalNNewestDayState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputEstimateCoverage_state(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputEstimateCoverage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type NewestDayState does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputEstimateCoverage_asOfDay(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputEstimateCoverage) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputEstimateCoverage_asOfDay(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.AsOfDay, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*graphqldate.Date)
+	fc.Result = res
+	return ec.marshalODate2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputEstimateCoverage_asOfDay(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputEstimateCoverage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Date does not have child fields")
 		},
 	}
 	return fc, nil
@@ -61119,6 +63270,132 @@ func (ec *executionContext) fieldContext_ThroughputForecast_backlogSize(_ contex
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputForecast_backlogState(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputForecast_backlogState(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.BacklogState, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.ThroughputBacklogState)
+	fc.Result = res
+	return ec.marshalNThroughputBacklogState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐThroughputBacklogState(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputForecast_backlogState(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ThroughputBacklogState does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputForecast_backlogAsOfDay(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputForecast_backlogAsOfDay(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.BacklogAsOfDay, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*graphqldate.Date)
+	fc.Result = res
+	return ec.marshalODate2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputForecast_backlogAsOfDay(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Date does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputForecast_degradedReason(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputForecast_degradedReason(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.DegradedReason, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputForecast_degradedReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -61461,6 +63738,135 @@ func (ec *executionContext) fieldContext_ThroughputForecast_wipCongestion(_ cont
 	return fc, nil
 }
 
+func (ec *executionContext) _ThroughputForecast_wipCongestionState(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputForecast_wipCongestionState(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.WipCongestionState, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.NewestDayState)
+	fc.Result = res
+	return ec.marshalNNewestDayState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputForecast_wipCongestionState(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type NewestDayState does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputForecast_wipCongestionAsOfDay(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputForecast_wipCongestionAsOfDay(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.WipCongestionAsOfDay, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*graphqldate.Date)
+	fc.Result = res
+	return ec.marshalODate2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputForecast_wipCongestionAsOfDay(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Date does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputForecast_wipCongestionGrainCount(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputForecast_wipCongestionGrainCount(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.WipCongestionGrainCount, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputForecast_wipCongestionGrainCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ThroughputForecast_staleWip(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_ThroughputForecast_staleWip(ctx, field)
 	if err != nil {
@@ -61501,6 +63907,12 @@ func (ec *executionContext) fieldContext_ThroughputForecast_staleWip(_ context.C
 				return ec.fieldContext_ThroughputStaleWip_p50AgeHours(ctx, field)
 			case "p90AgeHours":
 				return ec.fieldContext_ThroughputStaleWip_p90AgeHours(ctx, field)
+			case "state":
+				return ec.fieldContext_ThroughputStaleWip_state(ctx, field)
+			case "asOfDay":
+				return ec.fieldContext_ThroughputStaleWip_asOfDay(ctx, field)
+			case "grainCount":
+				return ec.fieldContext_ThroughputStaleWip_grainCount(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ThroughputStaleWip", field.Name)
 		},
@@ -61552,6 +63964,12 @@ func (ec *executionContext) fieldContext_ThroughputForecast_estimateCoverage(_ c
 				return ec.fieldContext_ThroughputEstimateCoverage_unestimatedCount(ctx, field)
 			case "backlogSize":
 				return ec.fieldContext_ThroughputEstimateCoverage_backlogSize(ctx, field)
+			case "grainCount":
+				return ec.fieldContext_ThroughputEstimateCoverage_grainCount(ctx, field)
+			case "state":
+				return ec.fieldContext_ThroughputEstimateCoverage_state(ctx, field)
+			case "asOfDay":
+				return ec.fieldContext_ThroughputEstimateCoverage_asOfDay(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ThroughputEstimateCoverage", field.Name)
 		},
@@ -61617,6 +64035,50 @@ func (ec *executionContext) fieldContext_ThroughputForecast_reviewBottleneck(_ c
 	return fc, nil
 }
 
+func (ec *executionContext) _ThroughputForecast_reviewBottleneckState(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputForecast_reviewBottleneckState(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ReviewBottleneckState, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.NewestDayState)
+	fc.Result = res
+	return ec.marshalNNewestDayState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputForecast_reviewBottleneckState(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type NewestDayState does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ThroughputForecast_incidentLoad(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_ThroughputForecast_incidentLoad(ctx, field)
 	if err != nil {
@@ -61670,6 +64132,50 @@ func (ec *executionContext) fieldContext_ThroughputForecast_incidentLoad(_ conte
 				return ec.fieldContext_ThroughputRiskOverlay_active(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ThroughputRiskOverlay", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputForecast_incidentLoadState(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputForecast_incidentLoadState(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.IncidentLoadState, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.NewestDayState)
+	fc.Result = res
+	return ec.marshalNNewestDayState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputForecast_incidentLoadState(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type NewestDayState does not have child fields")
 		},
 	}
 	return fc, nil
@@ -62236,6 +64742,138 @@ func (ec *executionContext) fieldContext_ThroughputStaleWip_p90AgeHours(_ contex
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputStaleWip_state(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputStaleWip) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputStaleWip_state(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.State, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.NewestDayState)
+	fc.Result = res
+	return ec.marshalNNewestDayState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputStaleWip_state(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputStaleWip",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type NewestDayState does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputStaleWip_asOfDay(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputStaleWip) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputStaleWip_asOfDay(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.AsOfDay, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(graphqldate.Date)
+	fc.Result = res
+	return ec.marshalNDate2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputStaleWip_asOfDay(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputStaleWip",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Date does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThroughputStaleWip_grainCount(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputStaleWip) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputStaleWip_grainCount(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.GrainCount, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputStaleWip_grainCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputStaleWip",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
 		},
 	}
 	return fc, nil
@@ -68826,7 +71464,7 @@ func (ec *executionContext) unmarshalInputTestOpsRiskInput(ctx context.Context, 
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"startDate", "endDate"}
+	fieldsInOrder := [...]string{"startDate", "endDate", "repoIds", "teamIds"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -68847,6 +71485,68 @@ func (ec *executionContext) unmarshalInputTestOpsRiskInput(ctx context.Context, 
 				return it, err
 			}
 			it.EndDate = data
+		case "repoIds":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("repoIds"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RepoIds = data
+		case "teamIds":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("teamIds"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TeamIds = data
+		}
+	}
+
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputTestOpsTestWindowInput(ctx context.Context, obj any) (model.TestOpsTestWindowInput, error) {
+	var it model.TestOpsTestWindowInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"sinceDate", "untilDate", "repoIds", "teamIds"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "sinceDate":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("sinceDate"))
+			data, err := ec.unmarshalNDate2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.SinceDate = data
+		case "untilDate":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("untilDate"))
+			data, err := ec.unmarshalNDate2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.UntilDate = data
+		case "repoIds":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("repoIds"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RepoIds = data
+		case "teamIds":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("teamIds"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TeamIds = data
 		}
 	}
 
@@ -70659,6 +73359,8 @@ func (ec *executionContext) _AIReviewLoadRow(ctx context.Context, sel ast.Select
 			out.Values[i] = ec._AIReviewLoadRow_pickupLatencyHours(ctx, field, obj)
 		case "reviewCommentsPerLoc":
 			out.Values[i] = ec._AIReviewLoadRow_reviewCommentsPerLoc(ctx, field, obj)
+		case "day":
+			out.Values[i] = ec._AIReviewLoadRow_day(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -71335,6 +74037,8 @@ func (ec *executionContext) _AnalyticsResult(ctx context.Context, sel ast.Select
 			out.Values[i] = ec._AnalyticsResult_evidenceQualityStats(ctx, field, obj)
 		case "evidenceQualityByGroup":
 			out.Values[i] = ec._AnalyticsResult_evidenceQualityByGroup(ctx, field, obj)
+		case "filterEmptyReason":
+			out.Values[i] = ec._AnalyticsResult_filterEmptyReason(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -71681,6 +74385,10 @@ func (ec *executionContext) _CapacityForecast(ctx context.Context, sel ast.Selec
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "backlogState":
+			out.Values[i] = ec._CapacityForecast_backlogState(ctx, field, obj)
+		case "backlogAsOfDay":
+			out.Values[i] = ec._CapacityForecast_backlogAsOfDay(ctx, field, obj)
 		case "targetItems":
 			out.Values[i] = ec._CapacityForecast_targetItems(ctx, field, obj)
 		case "targetDate":
@@ -72222,6 +74930,11 @@ func (ec *executionContext) _CognitiveLoadSignal(ctx context.Context, sel ast.Se
 			}
 		case "reviewRequestLoad":
 			out.Values[i] = ec._CognitiveLoadSignal_reviewRequestLoad(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "developerState":
+			out.Values[i] = ec._CognitiveLoadSignal_developerState(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -75105,6 +77818,8 @@ func (ec *executionContext) _OperatingReviewDelta(ctx context.Context, sel ast.S
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "degradedReason":
+			out.Values[i] = ec._OperatingReviewDelta_degradedReason(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -75178,6 +77893,8 @@ func (ec *executionContext) _OperatingReviewMetric(ctx context.Context, sel ast.
 			out.Values[i] = ec._OperatingReviewMetric_rateState(ctx, field, obj)
 		case "changeFailureEvidence":
 			out.Values[i] = ec._OperatingReviewMetric_changeFailureEvidence(ctx, field, obj)
+		case "degradedReason":
+			out.Values[i] = ec._OperatingReviewMetric_degradedReason(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -76880,6 +79597,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_testopsJobFailures(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "testopsTestWindow":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_testopsTestWindow(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -79209,6 +81948,62 @@ func (ec *executionContext) _TestOpsJobFailuresResult(ctx context.Context, sel a
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "filterEmptyReason":
+			out.Values[i] = ec._TestOpsJobFailuresResult_filterEmptyReason(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var testOpsReportCompletenessImplementors = []string{"TestOpsReportCompleteness"}
+
+func (ec *executionContext) _TestOpsReportCompleteness(ctx context.Context, sel ast.SelectionSet, obj *model.TestOpsReportCompleteness) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, testOpsReportCompletenessImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TestOpsReportCompleteness")
+		case "reportRuns":
+			out.Values[i] = ec._TestOpsReportCompleteness_reportRuns(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "partialRuns":
+			out.Values[i] = ec._TestOpsReportCompleteness_partialRuns(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unmarkedRuns":
+			out.Values[i] = ec._TestOpsReportCompleteness_unmarkedRuns(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unmeasuredDays":
+			out.Values[i] = ec._TestOpsReportCompleteness_unmeasuredDays(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -79353,6 +82148,11 @@ func (ec *executionContext) _TestOpsRiskResult(ctx context.Context, sel ast.Sele
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "qualityDragPartial":
+			out.Values[i] = ec._TestOpsRiskResult_qualityDragPartial(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "quadrantData":
 			out.Values[i] = ec._TestOpsRiskResult_quadrantData(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -79490,6 +82290,178 @@ func (ec *executionContext) _TestOpsRiskTrendPoint(ctx context.Context, sel ast.
 	return out
 }
 
+var testOpsTestCaseCountsImplementors = []string{"TestOpsTestCaseCounts"}
+
+func (ec *executionContext) _TestOpsTestCaseCounts(ctx context.Context, sel ast.SelectionSet, obj *model.TestOpsTestCaseCounts) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, testOpsTestCaseCountsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TestOpsTestCaseCounts")
+		case "passed":
+			out.Values[i] = ec._TestOpsTestCaseCounts_passed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "failed":
+			out.Values[i] = ec._TestOpsTestCaseCounts_failed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "skipped":
+			out.Values[i] = ec._TestOpsTestCaseCounts_skipped(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "quarantined":
+			out.Values[i] = ec._TestOpsTestCaseCounts_quarantined(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "total":
+			out.Values[i] = ec._TestOpsTestCaseCounts_total(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var testOpsTestCoverageImplementors = []string{"TestOpsTestCoverage"}
+
+func (ec *executionContext) _TestOpsTestCoverage(ctx context.Context, sel ast.SelectionSet, obj *model.TestOpsTestCoverage) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, testOpsTestCoverageImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TestOpsTestCoverage")
+		case "completedRuns":
+			out.Values[i] = ec._TestOpsTestCoverage_completedRuns(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "runsWithTests":
+			out.Values[i] = ec._TestOpsTestCoverage_runsWithTests(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "sharePct":
+			out.Values[i] = ec._TestOpsTestCoverage_sharePct(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var testOpsTestWindowResultImplementors = []string{"TestOpsTestWindowResult"}
+
+func (ec *executionContext) _TestOpsTestWindowResult(ctx context.Context, sel ast.SelectionSet, obj *model.TestOpsTestWindowResult) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, testOpsTestWindowResultImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TestOpsTestWindowResult")
+		case "sinceDate":
+			out.Values[i] = ec._TestOpsTestWindowResult_sinceDate(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "untilDate":
+			out.Values[i] = ec._TestOpsTestWindowResult_untilDate(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "coverage":
+			out.Values[i] = ec._TestOpsTestWindowResult_coverage(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "cases":
+			out.Values[i] = ec._TestOpsTestWindowResult_cases(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "passRatePct":
+			out.Values[i] = ec._TestOpsTestWindowResult_passRatePct(ctx, field, obj)
+		case "failureRatePct":
+			out.Values[i] = ec._TestOpsTestWindowResult_failureRatePct(ctx, field, obj)
+		case "flakeRatePct":
+			out.Values[i] = ec._TestOpsTestWindowResult_flakeRatePct(ctx, field, obj)
+		case "filterEmptyReason":
+			out.Values[i] = ec._TestOpsTestWindowResult_filterEmptyReason(ctx, field, obj)
+		case "reportCompleteness":
+			out.Values[i] = ec._TestOpsTestWindowResult_reportCompleteness(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var throughputEstimateCoverageImplementors = []string{"ThroughputEstimateCoverage"}
 
 func (ec *executionContext) _ThroughputEstimateCoverage(ctx context.Context, sel ast.SelectionSet, obj *model.ThroughputEstimateCoverage) graphql.Marshaler {
@@ -79518,6 +82490,18 @@ func (ec *executionContext) _ThroughputEstimateCoverage(ctx context.Context, sel
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "grainCount":
+			out.Values[i] = ec._ThroughputEstimateCoverage_grainCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "state":
+			out.Values[i] = ec._ThroughputEstimateCoverage_state(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "asOfDay":
+			out.Values[i] = ec._ThroughputEstimateCoverage_asOfDay(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -79571,6 +82555,15 @@ func (ec *executionContext) _ThroughputForecast(ctx context.Context, sel ast.Sel
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "backlogState":
+			out.Values[i] = ec._ThroughputForecast_backlogState(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "backlogAsOfDay":
+			out.Values[i] = ec._ThroughputForecast_backlogAsOfDay(ctx, field, obj)
+		case "degradedReason":
+			out.Values[i] = ec._ThroughputForecast_degradedReason(ctx, field, obj)
 		case "historyWeeks":
 			out.Values[i] = ec._ThroughputForecast_historyWeeks(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -79597,6 +82590,18 @@ func (ec *executionContext) _ThroughputForecast(ctx context.Context, sel ast.Sel
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "wipCongestionState":
+			out.Values[i] = ec._ThroughputForecast_wipCongestionState(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "wipCongestionAsOfDay":
+			out.Values[i] = ec._ThroughputForecast_wipCongestionAsOfDay(ctx, field, obj)
+		case "wipCongestionGrainCount":
+			out.Values[i] = ec._ThroughputForecast_wipCongestionGrainCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "staleWip":
 			out.Values[i] = ec._ThroughputForecast_staleWip(ctx, field, obj)
 		case "estimateCoverage":
@@ -79606,8 +82611,18 @@ func (ec *executionContext) _ThroughputForecast(ctx context.Context, sel ast.Sel
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "reviewBottleneckState":
+			out.Values[i] = ec._ThroughputForecast_reviewBottleneckState(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "incidentLoad":
 			out.Values[i] = ec._ThroughputForecast_incidentLoad(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "incidentLoadState":
+			out.Values[i] = ec._ThroughputForecast_incidentLoadState(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -79772,6 +82787,21 @@ func (ec *executionContext) _ThroughputStaleWip(ctx context.Context, sel ast.Sel
 			out.Values[i] = ec._ThroughputStaleWip_p50AgeHours(ctx, field, obj)
 		case "p90AgeHours":
 			out.Values[i] = ec._ThroughputStaleWip_p90AgeHours(ctx, field, obj)
+		case "state":
+			out.Values[i] = ec._ThroughputStaleWip_state(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "asOfDay":
+			out.Values[i] = ec._ThroughputStaleWip_asOfDay(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "grainCount":
+			out.Values[i] = ec._ThroughputStaleWip_grainCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -83757,6 +86787,16 @@ func (ec *executionContext) marshalNMissingMapping2ᚕgithubᚗcomᚋfullᚑchao
 	return ret
 }
 
+func (ec *executionContext) unmarshalNNewestDayState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx context.Context, v any) (model.NewestDayState, error) {
+	var res model.NewestDayState
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNNewestDayState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx context.Context, sel ast.SelectionSet, v model.NewestDayState) graphql.Marshaler {
+	return v
+}
+
 func (ec *executionContext) marshalNOperatingReview2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐOperatingReview(ctx context.Context, sel ast.SelectionSet, v model.OperatingReview) graphql.Marshaler {
 	return ec._OperatingReview(ctx, sel, &v)
 }
@@ -85612,6 +88652,16 @@ func (ec *executionContext) marshalNTestOpsJobFailuresResult2ᚖgithubᚗcomᚋf
 	return ec._TestOpsJobFailuresResult(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNTestOpsReportCompleteness2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsReportCompleteness(ctx context.Context, sel ast.SelectionSet, v *model.TestOpsReportCompleteness) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._TestOpsReportCompleteness(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNTestOpsRiskBreakdownItem2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsRiskBreakdownItem(ctx context.Context, sel ast.SelectionSet, v model.TestOpsRiskBreakdownItem) graphql.Marshaler {
 	return ec._TestOpsRiskBreakdownItem(ctx, sel, &v)
 }
@@ -85823,6 +88873,45 @@ func (ec *executionContext) marshalNTestOpsRiskTrendPoint2ᚕgithubᚗcomᚋfull
 	return ret
 }
 
+func (ec *executionContext) marshalNTestOpsTestCaseCounts2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsTestCaseCounts(ctx context.Context, sel ast.SelectionSet, v *model.TestOpsTestCaseCounts) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._TestOpsTestCaseCounts(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNTestOpsTestCoverage2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsTestCoverage(ctx context.Context, sel ast.SelectionSet, v *model.TestOpsTestCoverage) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._TestOpsTestCoverage(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNTestOpsTestWindowInput2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsTestWindowInput(ctx context.Context, v any) (model.TestOpsTestWindowInput, error) {
+	res, err := ec.unmarshalInputTestOpsTestWindowInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNTestOpsTestWindowResult2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsTestWindowResult(ctx context.Context, sel ast.SelectionSet, v model.TestOpsTestWindowResult) graphql.Marshaler {
+	return ec._TestOpsTestWindowResult(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNTestOpsTestWindowResult2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsTestWindowResult(ctx context.Context, sel ast.SelectionSet, v *model.TestOpsTestWindowResult) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._TestOpsTestWindowResult(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNThresholdDirection2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐThresholdDirection(ctx context.Context, v any) (model.ThresholdDirection, error) {
 	var res model.ThresholdDirection
 	err := res.UnmarshalGQL(v)
@@ -85830,6 +88919,16 @@ func (ec *executionContext) unmarshalNThresholdDirection2githubᚗcomᚋfullᚑc
 }
 
 func (ec *executionContext) marshalNThresholdDirection2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐThresholdDirection(ctx context.Context, sel ast.SelectionSet, v model.ThresholdDirection) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) unmarshalNThroughputBacklogState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐThroughputBacklogState(ctx context.Context, v any) (model.ThroughputBacklogState, error) {
+	var res model.ThroughputBacklogState
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNThroughputBacklogState2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐThroughputBacklogState(ctx context.Context, sel ast.SelectionSet, v model.ThroughputBacklogState) graphql.Marshaler {
 	return v
 }
 
@@ -87179,6 +90278,22 @@ func (ec *executionContext) unmarshalOHowFilterInput2ᚖgithubᚗcomᚋfullᚑch
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) unmarshalOID2ᚖstring(ctx context.Context, v any) (*string, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := graphql.UnmarshalID(v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOID2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	res := graphql.MarshalID(*v)
+	return res
+}
+
 func (ec *executionContext) unmarshalOInt2ᚖint(ctx context.Context, v any) (*int, error) {
 	if v == nil {
 		return nil, nil
@@ -87216,6 +90331,22 @@ func (ec *executionContext) marshalOMetricLineage2ᚖgithubᚗcomᚋfullᚑchaos
 		return graphql.Null
 	}
 	return ec._MetricLineage(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalONewestDayState2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx context.Context, v any) (*model.NewestDayState, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var res = new(model.NewestDayState)
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalONewestDayState2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐNewestDayState(ctx context.Context, sel ast.SelectionSet, v *model.NewestDayState) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return v
 }
 
 func (ec *executionContext) marshalOOperatingReviewSizing2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐOperatingReviewSizing(ctx context.Context, sel ast.SelectionSet, v *model.OperatingReviewSizing) graphql.Marshaler {

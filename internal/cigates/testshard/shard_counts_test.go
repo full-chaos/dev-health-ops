@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-// The go-quality legs on ubuntu-26.04 (CAL-2604): 10 test shards and 6 race legs. The pins hold the COUNTS and the row
+// The go-quality legs on ubuntu-26.04 (CAL-2604): 13 test shards and 16 race legs (CHAOS-13833; 13 since CHAOS-13958, 16 since CHAOS-13833 SIM-13833-5). The pins hold the COUNTS and the row
 // partition of those counts; they assert no seconds (D6418).
 
-const wantTestShards, wantRaceLegs = 10, 6
+const wantTestShards, wantRaceLegs = 13, 16
 
 func legCounts(t *testing.T) (tests, races int, names []string) {
 	t.Helper()
@@ -51,7 +51,8 @@ func TestTheLegListHasTheTestShardAndRaceLegCounts(t *testing.T) {
 	}
 }
 
-// planKeys runs a shard plan verb and returns its "module<TAB>package<TAB>key" lines.
+// planKeys runs a shard plan verb and returns its "module<TAB>package<TAB>key" lines and its "module<TAB>package<TAB>key<TAB>part<TAB>parts"
+// lines (a part of a split package, CHAOS-13833: race legs too).
 func planKeys(t *testing.T, verb string, shard, count int) []string {
 	t.Helper()
 	out, errs, err := checkGo(t, nil, verb, fmt.Sprint(shard), fmt.Sprint(count))
@@ -60,11 +61,17 @@ func planKeys(t *testing.T, verb string, shard, count int) []string {
 	}
 	var rows []string
 	for _, l := range strings.Split(out, "\n") {
-		if strings.Count(l, "\t") == 2 {
+		if isPlanRow(l) {
 			rows = append(rows, l)
 		}
 	}
 	return rows
+}
+
+// isPlanRow: a package row (3 fields) or a part row (5 fields) of a shard plan.
+func isPlanRow(l string) bool {
+	n := strings.Count(l, "\t")
+	return n == 2 || n == 4
 }
 
 // partitionDefects: the shards of one verb at one count hold every row of the whole plan once and none twice.
@@ -86,7 +93,7 @@ func partitionDefects(t *testing.T, verb string, count int) []string {
 		_, parts := allLegs(t, nil, verb, count)
 		for k, part := range parts {
 			for _, l := range strings.Split(part, "\n") {
-				if strings.Count(l, "\t") == 2 {
+				if isPlanRow(l) {
 					legs[k] = append(legs[k], l)
 				}
 			}
@@ -213,21 +220,16 @@ func TestTheSuiteCatalogLegRowStatesTheLegCounts(t *testing.T) {
 	t.Fatal("ci/suites.tsv has no go-quality-ci-leg row")
 }
 
-func TestTheWorkflowPoolCommentNamesEveryPoolLeg(t *testing.T) {
+// The ARC race pool is retired (D6994): no leg carries the pool flag and go-quality.yml no longer describes pool legs.
+func TestNoLegIsFlaggedForTheRetiredPool(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "go-quality.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := poolLegNames(t)
-	if len(pool) == 0 {
-		t.Fatal("ci/go_quality_legs.json flags no pool leg")
+	if pool := poolLegNames(t); len(pool) != 0 {
+		t.Fatalf("ci/go_quality_legs.json flags pool legs %v, but the pool is retired", pool)
 	}
-	var short []string
-	for _, n := range pool {
-		short = append(short, strings.TrimSuffix(n, fmt.Sprintf("-of-%d", wantRaceLegs)))
-	}
-	want := fmt.Sprintf("the race legs flagged `pool` (%s)", strings.Join(short, ", "))
-	if !strings.Contains(string(raw), want) {
-		t.Errorf(".github/workflows/go-quality.yml pool comment must say %q (the legs flagged pool in ci/go_quality_legs.json)", want)
+	if strings.Contains(string(raw), "flagged `pool`") {
+		t.Error(".github/workflows/go-quality.yml still describes the race legs flagged `pool`")
 	}
 }

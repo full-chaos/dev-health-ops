@@ -36,6 +36,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	"github.com/full-chaos/dev-health-ops/internal/providersync"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	pgstorage "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 )
 
 // Environment variable NAMES the verb reads; their values are never logged.
@@ -155,7 +156,9 @@ func defaultDeps() deps {
 			}
 		},
 		openStore: func(ctx context.Context, dsn string) (driver.Conn, error) {
-			return clickhousestore.Open(ctx, clickhousestore.DefaultConfig(dsn))
+			config := clickhousestore.DefaultConfig(dsn)
+			config.RawCause = true
+			return clickhousestore.Open(ctx, config)
 		},
 		now:          time.Now,
 		doer:         productionDoer(),
@@ -246,8 +249,8 @@ func runTeams(ctx context.Context, env cli.Env, d deps) int {
 		}
 		return writeError(env.Stderr, cli.ExitRefused, "configuration", detail)
 	}
-	boundary := secrets.NewBoundary(dsn.Reveal())
-	redact := func(err error) string { return boundary.Redact(settings.redact(err)).Error() }
+	boundary := secrets.Join(secrets.NewBoundary(dsn.Reveal()), sinkResolvedCredentials(dsn.Reveal()), settings.boundary())
+	redact := func(err error) string { return secrets.Join(boundary, driverCredentials(err)).Redact(err).Error() }
 	// What the collector and the writer log (not only what they return) is
 	// redacted with the same boundary.
 	defer redactProcessLogger(boundary.RedactText)()
@@ -326,13 +329,32 @@ type settings struct {
 	email          string
 	token          string
 	gatewayURL     string
+	// storedEmail and storedToken are the pair resolved before an ATLASSIAN_* override replaced
+	// email or token: the discovery already authenticated with it, so the run still redacts it.
+	storedEmail string
+	storedToken string
 }
 
-// redact removes the credential from an error text: the gateway can echo a
+// boundary redacts the credential from an error text: the gateway can echo a
 // rejected request.
-func (s settings) redact(err error) error {
-	// The token and the email (CHAOS-7132): the gateway can echo either into its error text.
-	return secrets.NewBoundaryWith(s.token, s.email).Redact(err)
+func (s settings) boundary() secrets.Boundary {
+	// The token, the email and the Basic payload built from them (CHAOS-7132): the gateway can
+	// echo any of them into its error text. The pair resolved before an override is kept too.
+	values := append(pairValues(s.email, s.token), pairValues(s.storedEmail, s.storedToken)...)
+	return secrets.NewBoundaryWith("", credentialSpellings(values...)...)
+}
+
+// withCredentialOverrides applies the ATLASSIAN_EMAIL / ATLASSIAN_API_TOKEN overrides and keeps
+// the pair they replace.
+func (s settings) withCredentialOverrides(o envOverrides) settings {
+	s.storedEmail, s.storedToken = s.email, s.token
+	if o.email != "" {
+		s.email = o.email
+	}
+	if o.token != "" {
+		s.token = o.token
+	}
+	return s
 }
 
 // envOverrides is what the ATLASSIAN_* environment carries for one run. Every
@@ -454,7 +476,9 @@ func resolveTeamsSettings(ctx context.Context, env cli.Env, d deps, orgID string
 		}
 		s, err = resolveJiraStoredSettings(ctx, pool, decryptor, d.doer, d.newOrganizationResolver, orgID, overrides)
 		if err != nil {
-			return settings{}, err
+			// The pool connects on its first query, so the connect failure surfaces here with
+			// the login in its text; openPostgresPool's redaction covered only pgxpool.New.
+			return settings{}, pgstorage.Boundary(pgDSNValue).Redact(err)
 		}
 	}
 	if overrides.organizationID != "" {
@@ -468,12 +492,7 @@ func resolveTeamsSettings(ctx context.Context, env cli.Env, d deps, orgID string
 	// env-configured offline path), not only the org/cloud id pair above --
 	// e.g. ATLASSIAN_API_TOKEN alone must override just the token, matching
 	// the stored credential's own email/base URL.
-	if overrides.email != "" {
-		s.email = overrides.email
-	}
-	if overrides.token != "" {
-		s.token = overrides.token
-	}
+	s = s.withCredentialOverrides(overrides)
 	if overrides.base != "" {
 		tenant, err := normalizeBase(overrides.base)
 		if err != nil {

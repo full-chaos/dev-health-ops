@@ -150,18 +150,18 @@ func TestHomeReaders_SeededRealClickHouse(t *testing.T) {
 	// item. A raw scan would still count the old version (day inside
 	// window) and misreport coverage as containing it.
 	seededExec(ctx, t, conn, fmt.Sprintf(
-		`INSERT INTO work_item_cycle_times (work_item_id, provider, day, work_scope_id, type, status, created_at, cycle_time_hours, computed_at, org_id) VALUES
-		 ('wi-cycle-1', 'jira', '%s', 'scope-1', 'bug', 'in_progress', toDateTime('%s'), 5.0, toDateTime('%s'), '%s')`,
+		`INSERT INTO work_item_cycle_times (work_item_id, provider, day, work_scope_id, type, status, created_at, completed_at, cycle_time_hours, computed_at, org_id) VALUES
+		 ('wi-cycle-1', 'jira', '%s', 'scope-1', 'bug', 'in_progress', toDateTime('%s'), toDateTime('2026-01-01 00:00:00'), 5.0, toDateTime('%s'), '%s')`,
 		day1, tOld, tOld, seededOrgID))
 	seededExec(ctx, t, conn, fmt.Sprintf(
-		`INSERT INTO work_item_cycle_times (work_item_id, provider, day, work_scope_id, type, status, created_at, cycle_time_hours, computed_at, org_id) VALUES
-		 ('wi-cycle-1', 'jira', '%s', '', 'bug', 'closed', toDateTime('%s'), NULL, toDateTime('%s'), '%s')`,
+		`INSERT INTO work_item_cycle_times (work_item_id, provider, day, work_scope_id, type, status, created_at, completed_at, cycle_time_hours, computed_at, org_id) VALUES
+		 ('wi-cycle-1', 'jira', '%s', '', 'bug', 'closed', toDateTime('%s'), toDateTime('2026-01-01 00:00:00'), NULL, toDateTime('%s'), '%s')`,
 		dayOutside, tOld, tNew, seededOrgID))
 	// A second, single-version work item genuinely inside the window, so
 	// the deduped coverage denominator/numerator are not both zero.
 	seededExec(ctx, t, conn, fmt.Sprintf(
-		`INSERT INTO work_item_cycle_times (work_item_id, provider, day, work_scope_id, type, status, created_at, cycle_time_hours, computed_at, org_id) VALUES
-		 ('wi-cycle-2', 'jira', '%s', 'scope-1', 'bug', 'closed', toDateTime('%s'), 3.0, toDateTime('%s'), '%s')`,
+		`INSERT INTO work_item_cycle_times (work_item_id, provider, day, work_scope_id, type, status, created_at, completed_at, cycle_time_hours, computed_at, org_id) VALUES
+		 ('wi-cycle-2', 'jira', '%s', 'scope-1', 'bug', 'closed', toDateTime('%s'), toDateTime('2026-01-01 00:00:00'), 3.0, toDateTime('%s'), '%s')`,
 		day1, tNew, tNew, seededOrgID))
 	// The signal-attribution reader joins cycle times to work_items for
 	// repository scope. wi-cycle-2 belongs to team-1's owned repository;
@@ -175,8 +175,8 @@ func TestHomeReaders_SeededRealClickHouse(t *testing.T) {
 		 ('%s', 'wi-cycle-3', 'jira', 'unowned current item', 'closed', 'closed', toDateTime64('%s',3), toDateTime64('%s',3), toDateTime64('%s',3), '%s')`,
 		repoID, tNew, tNew, tNew, seededOrgID, repoID2, tNew, tNew, tNew, seededOrgID))
 	seededExec(ctx, t, conn, fmt.Sprintf(
-		`INSERT INTO work_item_cycle_times (work_item_id, provider, day, work_scope_id, type, status, created_at, cycle_time_hours, computed_at, org_id) VALUES
-		 ('wi-cycle-3', 'jira', '%s', 'scope-2', 'bug', 'closed', toDateTime('%s'), 4.0, toDateTime('%s'), '%s')`,
+		`INSERT INTO work_item_cycle_times (work_item_id, provider, day, work_scope_id, type, status, created_at, completed_at, cycle_time_hours, computed_at, org_id) VALUES
+		 ('wi-cycle-3', 'jira', '%s', 'scope-2', 'bug', 'closed', toDateTime('%s'), toDateTime('2026-01-01 00:00:00'), 4.0, toDateTime('%s'), '%s')`,
 		day1, tNew, tNew, seededOrgID))
 	seededExec(ctx, t, conn, fmt.Sprintf(
 		`INSERT INTO work_item_team_attributions (org_id, repo_id, work_item_id, provider, team_id, team_name, source, is_primary, confidence, evidence, computed_at) VALUES
@@ -383,7 +383,7 @@ func TestHomeReaders_SeededRealClickHouse(t *testing.T) {
 	})
 
 	t.Run("fetchMetricValue_argMaxDedupSubqueryChangesTheAnswer", func(t *testing.T) {
-		got, err := fetchMetricValue(ctx, client, "repo_metrics_daily", "total_loc_touched", startDay, endDay, "", nil, "sum", seededOrgID, "")
+		got, err := fetchMetricValue(ctx, client, "repo_metrics_daily", "total_loc_touched", startDay, endDay, "", nil, "sum", seededOrgID, "", false)
 		if err != nil {
 			t.Fatalf("fetchMetricValue: %v", err)
 		}
@@ -393,7 +393,7 @@ func TestHomeReaders_SeededRealClickHouse(t *testing.T) {
 	})
 
 	t.Run("fetchMetricValue_emptyWindowHasNoData", func(t *testing.T) {
-		got, err := fetchMetricValue(ctx, client, "repo_metrics_daily", "total_loc_touched", startDay.AddDate(10, 0, 0), endDay.AddDate(10, 0, 0), "", nil, "sum", seededOrgID, "")
+		got, err := fetchMetricValue(ctx, client, "repo_metrics_daily", "total_loc_touched", startDay.AddDate(10, 0, 0), endDay.AddDate(10, 0, 0), "", nil, "sum", seededOrgID, "", false)
 		if err != nil {
 			t.Fatalf("fetchMetricValue: %v", err)
 		}
@@ -403,7 +403,7 @@ func TestHomeReaders_SeededRealClickHouse(t *testing.T) {
 	})
 
 	t.Run("fetchMetricSeries_sameDedupSubquery", func(t *testing.T) {
-		rows, err := fetchMetricSeries(ctx, client, "repo_metrics_daily", "total_loc_touched", startDay, endDay, "", nil, "sum", seededOrgID, "")
+		rows, err := fetchMetricSeries(ctx, client, "repo_metrics_daily", "total_loc_touched", startDay, endDay, "", nil, "sum", seededOrgID, "", false)
 		if err != nil {
 			t.Fatalf("fetchMetricSeries: %v", err)
 		}
@@ -413,7 +413,7 @@ func TestHomeReaders_SeededRealClickHouse(t *testing.T) {
 	})
 
 	t.Run("fetchBlockedHours_argMaxDedupChangesTheAnswer", func(t *testing.T) {
-		total, rows, hasData, err := fetchBlockedHours(ctx, client, startDay, endDay, "", nil, seededOrgID)
+		total, rows, hasData, err := fetchBlockedHours(ctx, client, startDay, endDay, "", nil, seededOrgID, false)
 		if err != nil {
 			t.Fatalf("fetchBlockedHours: %v", err)
 		}
@@ -472,7 +472,7 @@ func TestHomeReaders_SeededRealClickHouse(t *testing.T) {
 		if err != nil {
 			t.Fatalf("scopeFilterForMetric: %v", err)
 		}
-		got, err := fetchMetricValue(ctx, client, "repo_metrics_daily", "total_loc_touched", startDay, endDay, scopeFilter, scopeBindings, "sum", seededOrgID, "")
+		got, err := fetchMetricValue(ctx, client, "repo_metrics_daily", "total_loc_touched", startDay, endDay, scopeFilter, scopeBindings, "sum", seededOrgID, "", false)
 		if err != nil {
 			t.Fatalf("fetchMetricValue with team scope: %v", err)
 		}
@@ -494,7 +494,7 @@ func TestHomeReaders_SeededRealClickHouse(t *testing.T) {
 		// fake client, which never runs the real guard.
 		compareStart := time.Date(2025, 12, 24, 0, 0, 0, 0, time.UTC)
 		compareEnd := time.Date(2025, 12, 26, 0, 0, 0, 0, time.UTC)
-		got, err := fetchMetricDriverDelta(ctx, client, "repo_metrics_daily", "total_loc_touched", "repo_id", startDay, endDay, compareStart, compareEnd, "", nil, seededOrgID, 3)
+		got, err := fetchMetricDriverDelta(ctx, client, "repo_metrics_daily", "total_loc_touched", "repo_id", startDay, endDay, compareStart, compareEnd, "", nil, seededOrgID, 3, "", false)
 		if err != nil {
 			t.Fatalf("fetchMetricDriverDelta: %v", err)
 		}

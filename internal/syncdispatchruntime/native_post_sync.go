@@ -43,6 +43,17 @@ type PostSyncPlan struct {
 	// days those rows touched (CHAOS-9169): a commit written for a day outside
 	// every window of the run marks its own day.
 	Git bool
+	// CommitStats is true when a successful unit of the sync run is the
+	// commit-stats dataset. Only then does the git record also read the stats
+	// table for the committer days of the commits whose stats the run wrote
+	// (CHAOS-14673): that table has no index on last_synced, so a sync that wrote
+	// none does not scan it.
+	CommitStats bool
+	// TestReports is true when a successful unit of the sync run wrote test
+	// suite rows (the cicd or tests target). Only then does the fan-out record
+	// the days of the suites of the runs it wrote, the older attempts' days
+	// included (CHAOS-14006).
+	TestReports bool
 	// RunStartedAt is sync_runs.started_at (created_at for a run that has
 	// none): no unit of the run wrote a raw row before it, apart from clock
 	// skew between processes.
@@ -95,8 +106,13 @@ type NativePostSyncService struct {
 	teamRepoOwnershipDerivationObserver jobruntime.TeamRepoOwnershipDerivationObserver
 	touched                             TouchedDaysStore
 	touchedWriter                       TouchedDayPostSyncWriter
-	touchedObserver                     jobruntime.PostSyncTouchedDaysObserver
-	now                                 func() time.Time
+	testopsWindow                       TouchedDaysStore
+	testopsWindowWriter                 TouchedDayPostSyncWriter
+	// testopsWindowBudget replaces PostSyncTestopsWindowRepoDaysPerFanout when
+	// above zero (SetTestopsWindowRepoDayCap).
+	testopsWindowBudget int
+	touchedObserver     jobruntime.PostSyncTouchedDaysObserver
+	now                 func() time.Time
 }
 
 // SetFanoutObserver wires the optional CHAOS-4263 fanout-outcome telemetry
@@ -186,12 +202,20 @@ func (service *NativePostSyncService) fanout(ctx context.Context, args PostSyncA
 	var (
 		touchedTake   *touchedDaysTake
 		touchedResult touchedDaysResult
+		windowTake    *touchedDaysTake
+		windowResult  touchedDaysResult
 	)
 	if service.touched != nil {
 		touchedTake, err = service.takeTouchedDays(ctx, args, now)
 		if err != nil {
 			service.observeTouchedDaysFailure(ctx, args, "record", jobruntime.PostSyncTouchedDaysRecordFailed)
 			return err
+		}
+		// The keys of the testops window lane are recorded already: a failed
+		// read leaves them pending for the drain and does not fail the fan-out.
+		if windowTake, err = service.takeTestopsWindowDays(ctx, touchedTake); err != nil {
+			service.observeTouchedDaysFailure(ctx, args, "testops_window_take", jobruntime.PostSyncTouchedDaysTestopsWindowTakeFailed)
+			windowTake, err = nil, nil
 		}
 	}
 	state.step = stageBegin
@@ -262,6 +286,19 @@ func (service *NativePostSyncService) fanout(ctx context.Context, args PostSyncA
 	if plan == nil {
 		observe = true
 		outcome = jobruntime.PostSyncFanoutOutcomeNoRepositories
+		state.step = stageOutcomeRecord
+		if err = service.recordPostSyncOutcome(ctx, tx, args, outcome); err != nil {
+			return err
+		}
+		state.step = stageCommitCheck
+		var allowed bool
+		if allowed, err = service.postSyncCommitAllowed(ctx, tx, args); err != nil {
+			return err
+		}
+		if !allowed {
+			observe = false
+			return nil
+		}
 		state.step = stageCommit
 		if err = tx.Commit(ctx); err != nil {
 			return err
@@ -291,7 +328,13 @@ func (service *NativePostSyncService) fanout(ctx context.Context, args PostSyncA
 		outcome = jobruntime.PostSyncFanoutOutcomePublished
 		if touchedTake != nil {
 			state.step = stageTouchedStart
-			if err = service.startTouchedDaysTx(ctx, tx, *plan, touchedTake, &touchedResult); err != nil {
+			if err = service.startTouchedDaysTx(ctx, tx, service.touchedWriter, *plan, touchedTake, &touchedResult); err != nil {
+				return err
+			}
+		}
+		if windowTake != nil {
+			state.step = stageTouchedStart
+			if err = service.startTouchedDaysTx(ctx, tx, service.testopsWindowWriter, *plan, windowTake, &windowResult); err != nil {
 				return err
 			}
 		}
@@ -337,6 +380,19 @@ func (service *NativePostSyncService) fanout(ctx context.Context, args PostSyncA
 	if err = service.publishTeamRepoOwnershipDerivation(ctx, tx, *plan); err != nil {
 		return err
 	}
+	state.step = stageOutcomeRecord
+	if err = service.recordPostSyncOutcome(ctx, tx, args, outcome); err != nil {
+		return err
+	}
+	state.step = stageCommitCheck
+	allowed, err := service.postSyncCommitAllowed(ctx, tx, args)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		observe = false
+		return nil
+	}
 	state.step = stageCommit
 	if commitErr := tx.Commit(ctx); commitErr != nil {
 		err = unavailable(stageCommit, commitErr)
@@ -346,6 +402,7 @@ func (service *NativePostSyncService) fanout(ctx context.Context, args PostSyncA
 	afterCommit.Run()
 	if touchedTake != nil {
 		service.finishTouchedDays(ctx, args, touchedTake, touchedResult)
+		service.finishTestopsWindowDays(ctx, args, touchedTake.testopsWindow, windowTake, windowResult)
 	}
 	return nil
 }
@@ -563,6 +620,39 @@ func (service *NativePostSyncService) observeTeamAutoimportFailure(
 	logger.Error(ctx, synclog.MsgPostSyncTeamAutoimportHandoffDropped, synclog.Org(synclog.ParseID(plan.OrganizationID)), synclog.Run(synclog.ParseID(plan.SyncRunID)), synclog.Failure(err))
 }
 
+// recordPostSyncOutcome stamps the fan-out outcome on the run's post_sync ledger row in the fan-out transaction, so the
+// stamp commits with the work (or rolls back with it) and outlives the River job row: a run whose fan-out never committed
+// keeps a NULL outcome. The time is clock_timestamp(), not now(): this is the pass's last write before its commit check,
+// and now() would give the start of a transaction whose stages can run for minutes. The first committed outcome is kept; a later delivery updates nothing. A run with no ledger row
+// is not an error (the fan-out goes on), but it is logged: nothing records that run's outcome.
+func (service *NativePostSyncService) recordPostSyncOutcome(
+	ctx context.Context, tx pgx.Tx, args PostSyncArgs, outcome jobruntime.PostSyncFanoutOutcome,
+) error {
+	var ledgerPresent bool
+	err := tx.QueryRow(ctx, `
+WITH ledger AS (
+    SELECT id
+    FROM public.sync_run_post_dispatches
+    WHERE sync_run_id = $1::uuid AND org_id = $2 AND kind = 'post_sync'
+), stamped AS (
+    UPDATE public.sync_run_post_dispatches AS stamp
+    SET post_sync_outcome = $3, post_sync_committed_at = clock_timestamp()
+    WHERE stamp.id IN (SELECT id FROM ledger) AND stamp.post_sync_outcome IS NULL
+    RETURNING stamp.id
+)
+SELECT EXISTS (SELECT 1 FROM ledger) OR EXISTS (SELECT 1 FROM stamped)`,
+		args.SyncRunID(), args.OrganizationID(), string(outcome)).Scan(&ledgerPresent)
+	if err != nil {
+		return unavailable(stageOutcomeRecord, err)
+	}
+	if !ledgerPresent {
+		service.logger.Warn(ctx, synclog.MsgPostSyncOutcomeLedgerAbsent,
+			synclog.Run(synclog.ParseID(args.SyncRunID())),
+			synclog.Text(synclog.KeyOutcome, synclog.ParseLabel(string(outcome))))
+	}
+	return nil
+}
+
 func currentPostSyncReference(ctx context.Context, tx pgx.Tx, args PostSyncArgs) (bool, error) {
 	var current bool
 	err := tx.QueryRow(ctx, `
@@ -570,22 +660,36 @@ SELECT EXISTS (
     SELECT 1
     FROM public.sync_dispatch_outbox AS outbox
     JOIN public.sync_dispatch_transport_routes AS route
-      ON route.kind = outbox.kind
-    WHERE outbox.id = $1::uuid
-      AND outbox.sync_run_id = $2::uuid
-      AND outbox.org_id = $3
-      AND outbox.kind = 'post_sync'
-      AND outbox.status = 'dispatched'
-      AND outbox.dispatched_transport = 'river'
-      AND outbox.dispatched_route_generation = $4
-      AND route.transport = 'river'
-      AND route.generation = $4
-      AND route.paused = false
-)`, args.OutboxID(), args.SyncRunID(), args.OrganizationID(), args.RouteGeneration()).Scan(&current)
+      ON route.kind = outbox.kind`+transportReferencePredicate+`
+)`, args.OutboxID(), args.SyncRunID(), args.OrganizationID(), args.RouteGeneration(), outboxKindPostSync, args.Attempt()).Scan(&current)
 	if err != nil {
 		return false, unavailable(stageReference, err)
 	}
 	return current, nil
+}
+
+// postSyncCommitAllowed is the pass's last statement before COMMIT: the shared commit snapshot of the post_sync row
+// (locked to the commit, NOWAIT) judged by decideCommit. A superseded delivery is refused with one line. A held row or
+// route barrier (55P03) is read again within the fence's bound (lockCommitSnapshot, one savepoint per read); one still
+// held after it, or a read error, is ErrPostSyncUnavailable at commit_check over its cause, so River retries the same
+// delivery.
+func (service *NativePostSyncService) postSyncCommitAllowed(ctx context.Context, tx pgx.Tx, args PostSyncArgs) (bool, error) {
+	fence := &transportFence{args: args, kind: outboxKindPostSync, unavailable: unavailable(stageCommitCheck, nil), logger: service.logger,
+		failure: func(cause error) error { return unavailable(stageCommitCheck, cause) }}
+	snapshot, err := fence.lockCommitSnapshot(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	allowed, reason := decideCommit(snapshot, args.RouteGeneration(), args.Attempt())
+	if !allowed {
+		service.logger.Info(ctx, synclog.MsgPostSyncDeliveryNotCurrent,
+			synclog.Org(synclog.ParseID(args.OrganizationID())),
+			synclog.Run(synclog.ParseID(args.SyncRunID())),
+			synclog.Text(synclog.KeyReason, synclog.ParseLabel(reason)),
+			synclog.Count(synclog.KeyDeliveryRouteGeneration, args.RouteGeneration()),
+			synclog.Count(synclog.KeyCurrentRouteGeneration, snapshot.currentRouteGeneration()))
+	}
+	return allowed, nil
 }
 
 func loadPostSyncPlan(
@@ -595,12 +699,12 @@ func loadPostSyncPlan(
 	now time.Time,
 ) (*PostSyncPlan, error) {
 	var orgID, integrationID string
-	var runStartedAt *time.Time
+	var runStartedAt, runCompletedAt *time.Time
 	err := tx.QueryRow(ctx, `
-SELECT org_id, integration_id::text, COALESCE(started_at, created_at)
+SELECT org_id, integration_id::text, COALESCE(started_at, created_at), completed_at
 FROM public.sync_runs
 WHERE id = $1::uuid AND org_id = $2
-FOR SHARE`, args.SyncRunID(), args.OrganizationID()).Scan(&orgID, &integrationID, &runStartedAt)
+FOR SHARE`, args.SyncRunID(), args.OrganizationID()).Scan(&orgID, &integrationID, &runStartedAt, &runCompletedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -621,7 +725,15 @@ ORDER BY id`, args.SyncRunID())
 	if runStartedAt != nil {
 		startedAt = runStartedAt.UTC()
 	}
-	workItemWindows := newWorkItemDayAccumulator(startedAt, now)
+	// The plan window closes at the run's own completion time, which the
+	// finalize writes in the transaction that arms this delivery, so a late or
+	// re-driven delivery plans the run's days, not the days of its own clock
+	// (CHAOS-14115).
+	anchor := now
+	if runCompletedAt != nil {
+		anchor = runCompletedAt.UTC()
+	}
+	workItemWindows := newWorkItemDayAccumulator(startedAt, anchor)
 	var (
 		targets        = map[string]struct{}{}
 		from           *time.Time
@@ -629,6 +741,7 @@ ORDER BY id`, args.SyncRunID())
 		unboundedFrom  bool
 		unboundedTo    bool
 		successfulUnit bool
+		commitStats    bool
 	)
 	for rows.Next() {
 		var provider, dataset string
@@ -641,6 +754,9 @@ ORDER BY id`, args.SyncRunID())
 			continue
 		}
 		successfulUnit = true
+		if dataset == "commit-stats" {
+			commitStats = true
+		}
 		for _, target := range capability.LegacyTargets {
 			targets[target] = struct{}{}
 			if target == "work-items" {
@@ -700,8 +816,8 @@ LIMIT 1`, orgID, integrationID).Scan(&autoImport); err != nil && !errors.Is(err,
 	_, hasOperational := targets["operational"]
 	git := writesGitRows(targets)
 	dora := git || hasDeployments || hasCICD || hasIncidents || hasOperational
-	dailyRelevant := dailyMetricsTrigger(git, hasWorkItems, hasCICD, hasDeployments, hasIncidents)
-	targetDay := now
+	dailyRelevant := dailyRelevantTargets(targets)
+	targetDay := anchor
 	backfillDays := 1
 	if to != nil {
 		targetDay = *to
@@ -714,8 +830,12 @@ LIMIT 1`, orgID, integrationID).Scan(&autoImport); err != nil && !errors.Is(err,
 			backfillDays = 1
 		}
 	}
-	currentSingleDay := (from == nil && to == nil) ||
-		(from != nil && to != nil && sameUTCDate(*from, *to) && sameUTCDate(*to, now))
+	// Complexity scans current file contents and writes one row for its target
+	// day (complexity.BuildSnapshots), so it is planned only when that day is
+	// still today on this delivery's clock; a late delivery leaves it to the
+	// fixed schedule.
+	currentSingleDay := sameUTCDate(targetDay, now) && ((from == nil && to == nil) ||
+		(from != nil && to != nil && sameUTCDate(*from, *to) && sameUTCDate(*to, now)))
 	var workItemWindowDays []time.Time
 	if hasWorkItems && dailyRelevant {
 		workItemWindowDays, err = workItemWindows.days()
@@ -724,7 +844,7 @@ LIMIT 1`, orgID, integrationID).Scan(&autoImport); err != nil && !errors.Is(err,
 		}
 	}
 	return &PostSyncPlan{
-		WorkItems: hasWorkItems, Git: git, RunStartedAt: startedAt,
+		WorkItems: hasWorkItems, Git: git, CommitStats: git && commitStats, TestReports: writesTestReportRows(targets), RunStartedAt: startedAt,
 		WorkItemWindowDays: workItemWindowDays,
 		OrganizationID:     orgID, SyncRunID: args.SyncRunID(), TargetDay: targetDay,
 		BackfillDays: backfillDays, From: from, To: to,
@@ -761,6 +881,16 @@ func dailyMetricsTrigger(git, hasWorkItems, hasCICD, hasDeployments, hasIncident
 	return git || hasWorkItems || hasCICD || hasDeployments || hasIncidents
 }
 
+// dailyRelevantTargets is dailyMetricsTrigger over the targets of the
+// successful units. The tests target writes the same rows as cicd, so either
+// one triggers the daily run, and with it the touched record of the suite days.
+func dailyRelevantTargets(targets map[string]struct{}) bool {
+	_, hasWorkItems := targets["work-items"]
+	_, hasDeployments := targets["deployments"]
+	_, hasIncidents := targets["incidents"]
+	return dailyMetricsTrigger(writesGitRows(targets), hasWorkItems, writesTestReportRows(targets), hasDeployments, hasIncidents)
+}
+
 // writesGitRows says whether a successful unit of the sync run wrote commits
 // or pull requests (the git or the prs target): the same for every provider,
 // as it is read from the dataset capability of each unit, never from a name.
@@ -768,6 +898,15 @@ func writesGitRows(targets map[string]struct{}) bool {
 	_, hasGit := targets["git"]
 	_, hasPRs := targets["prs"]
 	return hasGit || hasPRs
+}
+
+// writesTestReportRows says whether a successful unit of the sync run wrote
+// test suite rows (the cicd or the tests target), read from the dataset
+// capability like writesGitRows.
+func writesTestReportRows(targets map[string]struct{}) bool {
+	_, hasCICD := targets["cicd"]
+	_, hasTests := targets["tests"]
+	return hasCICD || hasTests
 }
 
 func utcDay(value time.Time) time.Time {

@@ -214,7 +214,36 @@ const registeredReviewEdgesV1Document = `query ReviewEdges($input: ReviewEdgesIn
 // `CognitiveLoadInput!` -- same single-input-object shape as
 // registeredReviewEdgesDocument above, not featureFlags's individual
 // scalar args).
+//
+// The `developerState` selection (after `reviewRequestLoad`, CHAOS-14628) is NOT from the web file until the web
+// change that selects it lands; it is in the form urql prints. The previous text is
+// registeredCognitiveLoadV1Document.
 const registeredCognitiveLoadDocument = `query CognitiveLoad($input: CognitiveLoadInput!) {
+  cognitiveLoad(input: $input) {
+    orgId
+    teamId
+    totalDays
+    signals {
+      day
+      prInterruptionLoad
+      contextSpreadCount
+      reviewRequestLoad
+      developerState
+      afterHoursCommitRatio
+      weekendCommitRatio
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredCognitiveLoadV1Document is the text cognitiveLoad accepted BEFORE it asked which developer state a signal
+// has (developerState, CHAOS-14628): the text CHAOS-4369 Wave 3 registered, byte for byte from web's
+// COGNITIVE_LOAD_QUERY and the document acr's catalogue carries. It stays a legacy text (see legacyDigestsByOperation)
+// so a web or acr build still sending it keeps working while the new clients roll out; the operation's ONE current
+// document is registeredCognitiveLoadDocument above. Wire form, same provenance:
+// testdata/wire_form/cognitiveLoad.v1.graphql.
+const registeredCognitiveLoadV1Document = `query CognitiveLoad($input: CognitiveLoadInput!) {
   cognitiveLoad(input: $input) {
     orgId
     teamId
@@ -380,7 +409,72 @@ const registeredOperatingReviewV4Document = `query OperatingReview($orgId: Strin
 // lands: it sits right after `worsened`, in the form urql prints. A document that selects the section's measure and
 // the whole sizing reads the investment section in ISSUE_SIZE; every older text reads it in work units. The web's
 // real wire text wins over this one if they differ.
+//
+// The `degradedReason` selections of a metric (after `changeFailureEvidence`) and of its delta (after `hasPriorData`)
+// (CHAOS-13977) are NOT from the web file until the web change that selects them lands; they are in the form urql
+// prints. The web's real wire text wins over this one if they differ.
 const registeredOperatingReviewDocument = `query OperatingReview($orgId: String!, $input: OperatingReviewInput!) {
+  operatingReview(orgId: $orgId, input: $input) {
+    orgId
+    teamId
+    weekStart
+    priorWeekStart
+    sections {
+      key
+      title
+      changed
+      improved
+      worsened
+      sizing {
+        measure
+        sizingCoverage
+        unsizedUnitCount
+        workUnitCount
+        __typename
+      }
+      metrics {
+        key
+        label
+        value
+        unit
+        hasData
+        scope
+        rateState
+        changeFailureEvidence {
+          basis
+          deployments
+          deploymentsWithStatus
+          coverage
+          unknownReason
+          __typename
+        }
+        degradedReason
+        delta {
+          value
+          priorValue
+          absolute
+          percent
+          status
+          hasPriorData
+          degradedReason
+          __typename
+        }
+        __typename
+      }
+      __typename
+    }
+    recommendations
+    recommendationsEmptyState
+    __typename
+  }
+}`
+
+// registeredOperatingReviewV6Document is the text of `operatingReview` BEFORE a metric and its delta said why a week
+// has no value (CHAOS-13977, `degradedReason`): the text of CHAOS-9873, with the section `sizing`. It stays a legacy
+// text (see legacyDigestsByOperation) beside V1 to V5, so a web build still sending it keeps working; it reads the
+// same answer less the reason. Remove it with the cleanup ticket once no client sends it
+// (testdata/wire_capture/operatingreview_v6_captured.graphql).
+const registeredOperatingReviewV6Document = `query OperatingReview($orgId: String!, $input: OperatingReviewInput!) {
   operatingReview(orgId: $orgId, input: $input) {
     orgId
     teamId
@@ -3177,8 +3271,8 @@ const registeredInvestmentBreakdownDocument = `query InvestmentBreakdown($orgId:
 // TEAM or REPO, exactly one id), so each needs its own name and therefore its own digest. Neither has a legacy text:
 // no client ever sent the V1 text under these names.
 //
-// Since CHAOS-12999 each also selects evidenceQualityStats.sizedUnitCount; the text before it is kept as a V1 legacy
-// document (below) so acr's pinned digest keeps working. Nothing else differs. The analytics resolver already applies the batch scope: TEAM weights each repository by the
+// Since CHAOS-12999 each also selects evidenceQualityStats.sizedUnitCount; the text before it is retired (a request
+// with it gets 404 UNREGISTERED_DOCUMENT). Nothing else differs. The analytics resolver already applies the batch scope: TEAM weights each repository by the
 // team's owner share (teamscope.RepoShare), REPO filters on repo_id. These documents add no resolver, schema, scope or
 // class-gate behaviour: the root is `analytics`, so the MCP class row is mcp:analytics, as for investmentBreakdown.
 //
@@ -3211,33 +3305,6 @@ const registeredInvestmentBreakdownTeamDocument = `query InvestmentBreakdownTeam
   }
 }`
 
-// registeredInvestmentBreakdownTeamV1Document is the InvestmentBreakdownTeam text before CHAOS-12999 (no sizedUnitCount). acr pinned
-// it by digest, so it stays accepted under the same operation until acr has refreshed its catalogue.
-const registeredInvestmentBreakdownTeamV1Document = `query InvestmentBreakdownTeam($orgId: String!, $batch: AnalyticsRequestInput!) {
-  analytics(orgId: $orgId, batch: $batch) {
-    breakdowns {
-      dimension
-      measure
-      items {
-        key
-        value
-        __typename
-      }
-      __typename
-    }
-    evidenceQualityDistribution
-    evidenceQualityStats {
-      mean
-      stddev
-      total
-      bandCounts
-      uncategorizedCount
-      __typename
-    }
-    __typename
-  }
-}`
-
 // registeredInvestmentBreakdownRepositoryDocument: see registeredInvestmentBreakdownTeamDocument above.
 const registeredInvestmentBreakdownRepositoryDocument = `query InvestmentBreakdownRepository($orgId: String!, $batch: AnalyticsRequestInput!) {
   analytics(orgId: $orgId, batch: $batch) {
@@ -3259,33 +3326,6 @@ const registeredInvestmentBreakdownRepositoryDocument = `query InvestmentBreakdo
       bandCounts
       uncategorizedCount
       sizedUnitCount
-      __typename
-    }
-    __typename
-  }
-}`
-
-// registeredInvestmentBreakdownRepositoryV1Document is the InvestmentBreakdownRepository text before CHAOS-12999 (no sizedUnitCount). acr pinned
-// it by digest, so it stays accepted under the same operation until acr has refreshed its catalogue.
-const registeredInvestmentBreakdownRepositoryV1Document = `query InvestmentBreakdownRepository($orgId: String!, $batch: AnalyticsRequestInput!) {
-  analytics(orgId: $orgId, batch: $batch) {
-    breakdowns {
-      dimension
-      measure
-      items {
-        key
-        value
-        __typename
-      }
-      __typename
-    }
-    evidenceQualityDistribution
-    evidenceQualityStats {
-      mean
-      stddev
-      total
-      bandCounts
-      uncategorizedCount
       __typename
     }
     __typename
@@ -3320,34 +3360,6 @@ const registeredTeamWorkItemBreakdownDocument = `query TeamWorkItemBreakdown($or
       bandCounts
       uncategorizedCount
       sizedUnitCount
-      __typename
-    }
-    __typename
-  }
-}`
-
-// registeredTeamWorkItemBreakdownV1Document is the TeamWorkItemBreakdown text before it selected sizedUnitCount (as
-// registered by CHAOS-13017 and sent by web's TEAM_WORK_ITEM_BREAKDOWN_QUERY). It stays accepted under the same
-// operation until every client sends the current text.
-const registeredTeamWorkItemBreakdownV1Document = `query TeamWorkItemBreakdown($orgId: String!, $batch: AnalyticsRequestInput!) {
-  analytics(orgId: $orgId, batch: $batch) {
-    breakdowns {
-      dimension
-      measure
-      items {
-        key
-        value
-        __typename
-      }
-      __typename
-    }
-    evidenceQualityDistribution
-    evidenceQualityStats {
-      mean
-      stddev
-      total
-      bandCounts
-      uncategorizedCount
       __typename
     }
     __typename
@@ -3491,6 +3503,10 @@ const registeredInvestmentFullDocument = `query InvestmentFull($orgId: String!, 
 // fixture under testdata/wire_capture remains the independent, real-HTTP
 // proof that wireForm's output IS what a real fetch() puts on the wire.
 // Source const: CAPACITY_FORECAST_QUERY, queries.ts:236.
+//
+// The `backlogState` and `backlogAsOfDay` selections (after `backlogSize`, CHAOS-7508) are NOT from the web file until
+// the web change that selects them lands; they are in the form urql prints. The previous text is
+// registeredCapacityForecastV3Document.
 const registeredCapacityForecastDocument = `query CapacityForecast($orgId: String!, $input: CapacityForecastInput) {
   capacityForecast(orgId: $orgId, input: $input) {
     forecastId
@@ -3498,6 +3514,8 @@ const registeredCapacityForecastDocument = `query CapacityForecast($orgId: Strin
     teamId
     workScopeId
     backlogSize
+    backlogState
+    backlogAsOfDay
     targetItems
     targetDate
     p50Date
@@ -3551,6 +3569,56 @@ const registeredCapacityCompletionDistributionDocument = `query CapacityCompleti
       items {
         value
         count
+        __typename
+      }
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredCapacityForecastV3Document is the text capacityForecast accepted BEFORE it asked how its backlogSize was
+// found (backlogState, backlogAsOfDay, CHAOS-7508): the text CHAOS-8477 registered. It stays a legacy text (see
+// legacyDigestsByOperation), beside V2 and V1 below, so a web build still sending it keeps working while the new web
+// rolls out; the operation's ONE current document is registeredCapacityForecastDocument above. Wire form, same
+// provenance: testdata/wire_form/capacityForecast.v3.graphql.
+const registeredCapacityForecastV3Document = `query CapacityForecast($orgId: String!, $input: CapacityForecastInput) {
+  capacityForecast(orgId: $orgId, input: $input) {
+    forecastId
+    computedAt
+    teamId
+    workScopeId
+    backlogSize
+    targetItems
+    targetDate
+    p50Date
+    p85Date
+    p95Date
+    p50Days
+    p85Days
+    p95Days
+    p50Items
+    p85Items
+    p95Items
+    throughputMean
+    throughputStddev
+    historyDays
+    insufficientHistory
+    highVariance
+    completionDistribution {
+      runs
+      unfinishedRuns
+      horizonDays
+      days {
+        value
+        count
+        cumulativeShare
+        __typename
+      }
+      items {
+        value
+        count
+        cumulativeShare
         __typename
       }
       __typename
@@ -3642,7 +3710,60 @@ const registeredCapacityForecastV1Document = `query CapacityForecast($orgId: Str
 //
 // Same wire-form provenance as registeredCapacityForecastDocument above.
 // Source const: CAPACITY_FORECASTS_QUERY, queries.ts:330.
+//
+// The `backlogState` and `backlogAsOfDay` selections of the node (after `backlogSize`, CHAOS-7508) are NOT from the
+// web file until the web change that selects them lands; they are in the form urql prints. A stored forecast serves
+// both as null. The previous text is registeredCapacityForecastsV1Document.
 const registeredCapacityForecastsDocument = `query CapacityForecasts($orgId: String!, $filters: CapacityForecastFilterInput) {
+  capacityForecasts(orgId: $orgId, filters: $filters) {
+    edges {
+      node {
+        forecastId
+        computedAt
+        teamId
+        workScopeId
+        backlogSize
+        backlogState
+        backlogAsOfDay
+        targetItems
+        targetDate
+        p50Date
+        p85Date
+        p95Date
+        p50Days
+        p85Days
+        p95Days
+        p50Items
+        p85Items
+        p95Items
+        throughputMean
+        throughputStddev
+        historyDays
+        insufficientHistory
+        highVariance
+        __typename
+      }
+      cursor
+      __typename
+    }
+    pageInfo {
+      hasNextPage
+      hasPreviousPage
+      startCursor
+      endCursor
+      __typename
+    }
+    totalCount
+    __typename
+  }
+}`
+
+// registeredCapacityForecastsV1Document is the text capacityForecasts accepted BEFORE its node asked how backlogSize was
+// found (backlogState, backlogAsOfDay, CHAOS-7508): the text CHAOS-5349 registered. It stays a legacy text (see
+// legacyDigestsByOperation) so a web or acr build still sending it keeps working while the new clients roll out; the
+// operation's ONE current document is registeredCapacityForecastsDocument above. Wire form, same provenance:
+// testdata/wire_form/capacityForecasts.v1.graphql.
+const registeredCapacityForecastsV1Document = `query CapacityForecasts($orgId: String!, $filters: CapacityForecastFilterInput) {
   capacityForecasts(orgId: $orgId, filters: $filters) {
     edges {
       node {
@@ -3690,7 +3811,352 @@ const registeredCapacityForecastsDocument = `query CapacityForecasts($orgId: Str
 //
 // Same wire-form provenance as registeredCapacityForecastDocument above.
 // Source const: THROUGHPUT_FORECAST_QUERY, queries.ts:264.
+//
+// The `backlogState` and `backlogAsOfDay` selections (after `backlogSize`) and the `grainCount` selection of
+// estimateCoverage (CHAOS-8167, CHAOS-8172) are NOT from the web file until the web change that selects them lands;
+// they are in the form urql prints. The web's real wire text wins over this one if they differ. The `degradedReason`
+// selection (after `backlogAsOfDay`, CHAOS-14142) is in the same state: the previous text is
+// registeredThroughputForecastV2Document. So are the newest-day selections of CHAOS-7508 (`wipCongestionState`,
+// `wipCongestionAsOfDay`, `wipCongestionGrainCount` after wipCongestion; `state`, `asOfDay`, `grainCount` of staleWip;
+// `state`, `asOfDay` of estimateCoverage): the previous text is registeredThroughputForecastV3Document. So are the two state selections of CHAOS-14629 (`reviewBottleneckState`, `incidentLoadState`): the previous text is registeredThroughputForecastV4Document.
 const registeredThroughputForecastDocument = `query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
+  throughputForecast(orgId: $orgId, input: $input) {
+    forecastId
+    computedAt
+    teamId
+    workScopeId
+    backlogSize
+    backlogState
+    backlogAsOfDay
+    degradedReason
+    historyWeeks
+    p50Weeks
+    p75Weeks
+    p90Weeks
+    insufficientHistory
+    rollingWindows {
+      windowWeeks
+      meanWeeklyThroughput
+      sampleCount
+      insufficientHistory
+      __typename
+    }
+    primaryRisk {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    wipCongestion {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    wipCongestionState
+    wipCongestionAsOfDay
+    wipCongestionGrainCount
+    staleWip {
+      p50AgeHours
+      p90AgeHours
+      state
+      asOfDay
+      grainCount
+      __typename
+    }
+    estimateCoverage {
+      ratio
+      estimatedCount
+      unestimatedCount
+      backlogSize
+      grainCount
+      state
+      asOfDay
+      __typename
+    }
+    reviewBottleneck {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    reviewBottleneckState
+    incidentLoad {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    incidentLoadState
+    __typename
+  }
+}`
+
+// registeredThroughputForecastV4Document is the text throughputForecast accepted BEFORE it asked how the review latency of
+// reviewBottleneck and the incident rate of incidentLoad were read (CHAOS-14629): the text CHAOS-7508 registered. It stays a
+// legacy text (see legacyDigestsByOperation) so a web or acr build still sending it keeps working while the new clients roll
+// out; it reads the same answer less the two state fields. The operation's ONE current document is
+// registeredThroughputForecastDocument. Wire form, same provenance: testdata/wire_form/throughputForecast.v4.graphql.
+const registeredThroughputForecastV4Document = `query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
+  throughputForecast(orgId: $orgId, input: $input) {
+    forecastId
+    computedAt
+    teamId
+    workScopeId
+    backlogSize
+    backlogState
+    backlogAsOfDay
+    degradedReason
+    historyWeeks
+    p50Weeks
+    p75Weeks
+    p90Weeks
+    insufficientHistory
+    rollingWindows {
+      windowWeeks
+      meanWeeklyThroughput
+      sampleCount
+      insufficientHistory
+      __typename
+    }
+    primaryRisk {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    wipCongestion {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    wipCongestionState
+    wipCongestionAsOfDay
+    wipCongestionGrainCount
+    staleWip {
+      p50AgeHours
+      p90AgeHours
+      state
+      asOfDay
+      grainCount
+      __typename
+    }
+    estimateCoverage {
+      ratio
+      estimatedCount
+      unestimatedCount
+      backlogSize
+      grainCount
+      state
+      asOfDay
+      __typename
+    }
+    reviewBottleneck {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    incidentLoad {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredThroughputForecastV3Document is the text throughputForecast accepted BEFORE it asked which newest day
+// staleWip, estimateCoverage and the current WIP of wipCongestion are read from (CHAOS-7508): the text CHAOS-14142
+// registered. It stays a legacy text (see legacyDigestsByOperation) so a web or acr build still sending it keeps working
+// while the new clients roll out; it reads the same answer less the seven fields. The operation's ONE current document
+// is registeredThroughputForecastDocument. Wire form, same provenance: testdata/wire_form/throughputForecast.v3.graphql.
+const registeredThroughputForecastV3Document = `query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
+  throughputForecast(orgId: $orgId, input: $input) {
+    forecastId
+    computedAt
+    teamId
+    workScopeId
+    backlogSize
+    backlogState
+    backlogAsOfDay
+    degradedReason
+    historyWeeks
+    p50Weeks
+    p75Weeks
+    p90Weeks
+    insufficientHistory
+    rollingWindows {
+      windowWeeks
+      meanWeeklyThroughput
+      sampleCount
+      insufficientHistory
+      __typename
+    }
+    primaryRisk {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    wipCongestion {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    staleWip {
+      p50AgeHours
+      p90AgeHours
+      __typename
+    }
+    estimateCoverage {
+      ratio
+      estimatedCount
+      unestimatedCount
+      backlogSize
+      grainCount
+      __typename
+    }
+    reviewBottleneck {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    incidentLoad {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredThroughputForecastV2Document is the text throughputForecast accepted BEFORE it asked for the nullable
+// degradedReason (CHAOS-14142): the text CHAOS-8167 and CHAOS-8172 registered. It stays a legacy text (see
+// legacyDigestsByOperation) so a web build still sending it keeps working while the new web rolls out; it reads the
+// same answer less the one field. The operation's ONE current document is registeredThroughputForecastDocument.
+// Wire form, same provenance: testdata/wire_form/throughputForecast.v2.graphql.
+const registeredThroughputForecastV2Document = `query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
+  throughputForecast(orgId: $orgId, input: $input) {
+    forecastId
+    computedAt
+    teamId
+    workScopeId
+    backlogSize
+    backlogState
+    backlogAsOfDay
+    historyWeeks
+    p50Weeks
+    p75Weeks
+    p90Weeks
+    insufficientHistory
+    rollingWindows {
+      windowWeeks
+      meanWeeklyThroughput
+      sampleCount
+      insufficientHistory
+      __typename
+    }
+    primaryRisk {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    wipCongestion {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    staleWip {
+      p50AgeHours
+      p90AgeHours
+      __typename
+    }
+    estimateCoverage {
+      ratio
+      estimatedCount
+      unestimatedCount
+      backlogSize
+      grainCount
+      __typename
+    }
+    reviewBottleneck {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    incidentLoad {
+      kind
+      score
+      label
+      value
+      threshold
+      active
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredThroughputForecastV1Document is the text throughputForecast accepted BEFORE it asked how the backlog was
+// found and how many coverage grains were read (CHAOS-8167, CHAOS-8172): the text CHAOS-5349 registered. It stays a
+// legacy text (see legacyDigestsByOperation) so a web build still sending it keeps working while the new web rolls
+// out; it reads the same answer less the three fields. The operation's ONE current document is
+// registeredThroughputForecastDocument above. Wire form, same provenance: testdata/wire_form/throughputForecast.v1.graphql.
+const registeredThroughputForecastV1Document = `query ThroughputForecast($orgId: String!, $input: ThroughputForecastInput!) {
   throughputForecast(orgId: $orgId, input: $input) {
     forecastId
     computedAt
@@ -3929,7 +4395,41 @@ const registeredCompoundingRiskDocument = `query CompoundingRisk($orgId: String!
 // operation, the exact wire-form text a real web client sends
 // (testdata/wire_capture/testopspipeline_captured.graphql): the V1 text plus `scope` on every timeseries
 // (CHAOS-9736, CHAOS-9745), so the Govern area can tell the org series from a team series.
+// CHAOS-13868: it also selects `filterEmptyReason`, the server's reason for an empty team-scoped answer; the text before stays accepted
+// as a legacy text.
 const registeredTestOpsPipelineDocument = `query TestOpsPipeline($orgId: String!, $batch: AnalyticsRequestInput!) {
+  analytics(orgId: $orgId, batch: $batch) {
+    timeseries {
+      dimension
+      dimensionValue
+      scope
+      measure
+      buckets {
+        date
+        value
+        __typename
+      }
+      __typename
+    }
+    breakdowns {
+      dimension
+      measure
+      items {
+        key
+        value
+        __typename
+      }
+      __typename
+    }
+    filterEmptyReason
+    __typename
+  }
+}`
+
+// registeredTestOpsPipelineV2Document is the text of `testOpsPipeline` BEFORE the web selected `filterEmptyReason` (CHAOS-13868;
+// testdata/wire_capture/testopspipeline_v2_captured.graphql). It stays a legacy text (see legacyDigestsByOperation) so a web build still sending it
+// keeps working while the new web rolls out. Remove it with the cleanup ticket once no client sends it.
+const registeredTestOpsPipelineV2Document = `query TestOpsPipeline($orgId: String!, $batch: AnalyticsRequestInput!) {
   analytics(orgId: $orgId, batch: $batch) {
     timeseries {
       dimension
@@ -3988,14 +4488,18 @@ const registeredTestOpsPipelineV1Document = `query TestOpsPipeline($orgId: Strin
   }
 }`
 
-// registeredTestOpsTestDocument is the registered document for the `testOpsTest`
+// registeredTestOpsCoverageDocument is the registered document for the `testOpsCoverage`
 // operation, the exact wire-form text a real web client sends
-// (testdata/wire_capture/testopstest_captured.graphql).
-const registeredTestOpsTestDocument = `query TestOpsTest($orgId: String!, $batch: AnalyticsRequestInput!) {
+// (testdata/wire_capture/testopscoverage_captured.graphql): the V1 text plus `scope` on every timeseries
+// (CHAOS-9736, CHAOS-9745), so the Govern area can tell the org series from a team series.
+// CHAOS-13868: it also selects `filterEmptyReason`, the server's reason for an empty team-scoped answer; the text before stays accepted
+// as a legacy text.
+const registeredTestOpsCoverageDocument = `query TestOpsCoverage($orgId: String!, $batch: AnalyticsRequestInput!) {
   analytics(orgId: $orgId, batch: $batch) {
     timeseries {
       dimension
       dimensionValue
+      scope
       measure
       buckets {
         date
@@ -4010,19 +4514,20 @@ const registeredTestOpsTestDocument = `query TestOpsTest($orgId: String!, $batch
       items {
         key
         value
+        label
         __typename
       }
       __typename
     }
+    filterEmptyReason
     __typename
   }
 }`
 
-// registeredTestOpsCoverageDocument is the registered document for the `testOpsCoverage`
-// operation, the exact wire-form text a real web client sends
-// (testdata/wire_capture/testopscoverage_captured.graphql): the V1 text plus `scope` on every timeseries
-// (CHAOS-9736, CHAOS-9745), so the Govern area can tell the org series from a team series.
-const registeredTestOpsCoverageDocument = `query TestOpsCoverage($orgId: String!, $batch: AnalyticsRequestInput!) {
+// registeredTestOpsCoverageV2Document is the text of `testOpsCoverage` BEFORE the web selected `filterEmptyReason` (CHAOS-13868;
+// testdata/wire_capture/testopscoverage_v2_captured.graphql). It stays a legacy text (see legacyDigestsByOperation) so a web build still sending it
+// keeps working while the new web rolls out. Remove it with the cleanup ticket once no client sends it.
+const registeredTestOpsCoverageV2Document = `query TestOpsCoverage($orgId: String!, $batch: AnalyticsRequestInput!) {
   analytics(orgId: $orgId, batch: $batch) {
     timeseries {
       dimension
@@ -4178,7 +4683,30 @@ const registeredSourceHealthDocument = `query SourceHealth($orgId: String!) {
 // exists), the exact wire-form text the web client sends
 // (testdata/wire_capture/testopsjobfailures_captured.graphql; the wire form of
 // TESTOPS_JOB_FAILURES_QUERY, computed with the web's pinned urql).
+// CHAOS-13868: it also selects `filterEmptyReason`, the server's reason for an empty team-scoped answer; the text before stays accepted
+// as a legacy text.
 const registeredTestopsJobFailuresDocument = `query TestOpsJobFailures($orgId: String!, $input: TestOpsJobFailuresInput!) {
+  testopsJobFailures(orgId: $orgId, input: $input) {
+    groups {
+      workflowName
+      jobName
+      provider
+      runs
+      failedRuns
+      failureRate
+      __typename
+    }
+    totalCount
+    truncated
+    filterEmptyReason
+    __typename
+  }
+}`
+
+// registeredTestopsJobFailuresV1Document is the text of `testopsJobFailures` BEFORE the web selected `filterEmptyReason` (CHAOS-13868;
+// testdata/wire_capture/testopsjobfailures_v1_captured.graphql). It stays a legacy text (see legacyDigestsByOperation) so a web build still sending it
+// keeps working while the new web rolls out. Remove it with the cleanup ticket once no client sends it.
+const registeredTestopsJobFailuresV1Document = `query TestOpsJobFailures($orgId: String!, $input: TestOpsJobFailuresInput!) {
   testopsJobFailures(orgId: $orgId, input: $input) {
     groups {
       workflowName
@@ -4195,10 +4723,155 @@ const registeredTestopsJobFailuresDocument = `query TestOpsJobFailures($orgId: S
   }
 }`
 
+// registeredTestopsTestWindowDocument is the registered document for the
+// `testopsTestWindow` operation (CHAOS-13773, Go-only: no Python resolver
+// exists), the wire-form text the web client sends
+// (testdata/wire_capture/testopstestwindow_captured.graphql). The web query
+// (CHAOS-13774) must produce this exact text.
+// CHAOS-13868: it also selects `filterEmptyReason`, the server's reason for an empty team-scoped answer; the text before stays accepted
+// as a legacy text. It also selects `reportCompleteness` (partial, unmarked and unmeasured report runs); the text before
+// (V2) stays accepted as a legacy text.
+const registeredTestopsTestWindowDocument = `query TestOpsTestWindow($orgId: String!, $input: TestOpsTestWindowInput!) {
+  testopsTestWindow(orgId: $orgId, input: $input) {
+    sinceDate
+    untilDate
+    coverage {
+      completedRuns
+      runsWithTests
+      sharePct
+      __typename
+    }
+    cases {
+      passed
+      failed
+      skipped
+      quarantined
+      total
+      __typename
+    }
+    passRatePct
+    failureRatePct
+    flakeRatePct
+    filterEmptyReason
+    reportCompleteness {
+      reportRuns
+      partialRuns
+      unmarkedRuns
+      unmeasuredDays
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredTestopsTestWindowV2Document is the text of `testopsTestWindow` BEFORE the web selected `reportCompleteness`
+// (testdata/wire_capture/testopstestwindow_v2_captured.graphql). It stays a legacy text (see legacyDigestsByOperation) so a web
+// build still sending it keeps working while the new web rolls out.
+const registeredTestopsTestWindowV2Document = `query TestOpsTestWindow($orgId: String!, $input: TestOpsTestWindowInput!) {
+  testopsTestWindow(orgId: $orgId, input: $input) {
+    sinceDate
+    untilDate
+    coverage {
+      completedRuns
+      runsWithTests
+      sharePct
+      __typename
+    }
+    cases {
+      passed
+      failed
+      skipped
+      quarantined
+      total
+      __typename
+    }
+    passRatePct
+    failureRatePct
+    flakeRatePct
+    filterEmptyReason
+    __typename
+  }
+}`
+
+// registeredTestopsTestWindowV1Document is the text of `testopsTestWindow` BEFORE the web selected `filterEmptyReason` (CHAOS-13868;
+// testdata/wire_capture/testopstestwindow_v1_captured.graphql). It stays a legacy text (see legacyDigestsByOperation) so a web build still sending it
+// keeps working while the new web rolls out. Remove it with the cleanup ticket once no client sends it.
+const registeredTestopsTestWindowV1Document = `query TestOpsTestWindow($orgId: String!, $input: TestOpsTestWindowInput!) {
+  testopsTestWindow(orgId: $orgId, input: $input) {
+    sinceDate
+    untilDate
+    coverage {
+      completedRuns
+      runsWithTests
+      sharePct
+      __typename
+    }
+    cases {
+      passed
+      failed
+      skipped
+      quarantined
+      total
+      __typename
+    }
+    passRatePct
+    failureRatePct
+    flakeRatePct
+    __typename
+  }
+}`
+
 // registeredTestopsRiskDocument is the registered document for the
 // `testopsRisk` operation, the exact wire-form text a real web client
 // sends (testdata/wire_capture/testopsrisk_captured.graphql).
 const registeredTestopsRiskDocument = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
+  testopsRisk(orgId: $orgId, input: $input) {
+    releaseConfidence
+    qualityDragHours
+    pipelineStability
+    timeseries {
+      date
+      riskScore
+      __typename
+    }
+    qualityDragBreakdown {
+      category
+      hours
+      __typename
+    }
+    qualityDragPartial
+    quadrantData {
+      id
+      name
+      pipelineSuccessRate
+      testPassRate
+      __typename
+    }
+    confidenceSpark {
+      ts
+      value
+      __typename
+    }
+    confidenceDelta
+    dragSpark {
+      ts
+      value
+      __typename
+    }
+    dragDelta
+    stabilitySpark {
+      ts
+      value
+      __typename
+    }
+    stabilityDelta
+    __typename
+  }
+}`
+
+// registeredTestopsRiskV2Document is the text testopsRisk accepted BEFORE it selected qualityDragPartial. It stays a legacy text
+// (see legacyDigestsByOperation), so a web build still sending it keeps working while the new web rolls out.
+const registeredTestopsRiskV2Document = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
   testopsRisk(orgId: $orgId, input: $input) {
     releaseConfidence
     qualityDragHours
@@ -4524,9 +5197,100 @@ const registeredAiComparisonDocument = `query AIComparison($orgId: String!, $dat
   }
 }`
 
+// registeredAiReviewLoadV1Document is the text of `aiReviewLoad` BEFORE the trend asked for `daily.day` (CHAOS-14638):
+// a web build still on the old text keeps working while the new one rolls out. Listed in legacyDigestsByOperation;
+// remove it with the cleanup ticket once no client sends it (testdata/wire_capture/aireviewload_v1_captured.graphql).
+const registeredAiReviewLoadV1Document = `query AIReviewLoad($orgId: String!, $dateRange: AIDateRangeInput!, $scope: AIScopeInput) {
+  aiReviewLoad(orgId: $orgId, dateRange: $dateRange, scope: $scope) {
+    orgId
+    startDate
+    endDate
+    dataAvailable
+    byBucket {
+      bucket
+      prsTotal
+      reviewsTotal
+      reviewsPerPr
+      changesRequestedPerPr
+      reviewAmplification
+      postFirstReviewPushesCount
+      postFirstReviewPushesPerPr
+      pickupLatencyHours
+      reviewCommentsPerLoc
+      __typename
+    }
+    daily {
+      bucket
+      prsTotal
+      reviewsTotal
+      reviewsPerPr
+      changesRequestedPerPr
+      reviewAmplification
+      postFirstReviewPushesCount
+      postFirstReviewPushesPerPr
+      pickupLatencyHours
+      reviewCommentsPerLoc
+      __typename
+    }
+    reviewerConcentration {
+      dataAvailable
+      reviewerCount
+      reviewerGini
+      __typename
+    }
+    missingStates {
+      key
+      title
+      guidance
+      __typename
+    }
+    __typename
+  }
+  aiComparison(orgId: $orgId, dateRange: $dateRange, scope: $scope) {
+    orgId
+    startDate
+    endDate
+    dataAvailable
+    aiSide {
+      bucket
+      prsTotal
+      prsMerged
+      cycleTimeAvgHours
+      reviewsPerPr
+      reworkRate
+      revertRate
+      testGapRate
+      incidentRate
+      __typename
+    }
+    baselineSide {
+      bucket
+      prsTotal
+      prsMerged
+      cycleTimeAvgHours
+      reviewsPerPr
+      reworkRate
+      revertRate
+      testGapRate
+      incidentRate
+      __typename
+    }
+    delta {
+      cycleTimeDeltaHours
+      reviewsPerPrDelta
+      reworkRateDelta
+      revertRateDelta
+      testGapRateDelta
+      incidentRateDelta
+      __typename
+    }
+    __typename
+  }
+}`
+
 // registeredAiReviewLoadDocument is the registered document for the
 // `aiReviewLoad` operation, the exact wire-form text a real web client sends
-// (testdata/wire_capture/aireviewload_captured.graphql).
+// (testdata/wire_capture/aireviewload_captured.graphql); it selects `daily.day` (CHAOS-14638).
 const registeredAiReviewLoadDocument = `query AIReviewLoad($orgId: String!, $dateRange: AIDateRangeInput!, $scope: AIScopeInput) {
   aiReviewLoad(orgId: $orgId, dateRange: $dateRange, scope: $scope) {
     orgId
@@ -4557,6 +5321,7 @@ const registeredAiReviewLoadDocument = `query AIReviewLoad($orgId: String!, $dat
       postFirstReviewPushesPerPr
       pickupLatencyHours
       reviewCommentsPerLoc
+      day
       __typename
     }
     reviewerConcentration {
@@ -5479,7 +6244,28 @@ const registeredAcrRepositoryScopesDocument = `query ACRRepositoryScopes($orgId:
 // testdata/wire_capture/data_health_connectors_captured.graphql and asserted equal by
 // TestRegisteredDataHealthDocuments_MatchCapturedWireFixtures. Registration
 // serves it: the catalog switch reads no routing row (CHAOS-8702).
-const registeredConnectorsDataHealthDocument = `query GetConnectorsDataHealth($teamId: ID!) {
+const registeredConnectorsDataHealthDocument = `query GetConnectorsDataHealth {
+  dataHealth {
+    connectors {
+      provider
+      scope
+      lastSyncAt
+      rowsIngested
+      lastFailure {
+        occurredAt
+        message
+        stage
+        __typename
+      }
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredConnectorsDataHealthV1Document is the text the operation accepted BEFORE the CHAOS-14645 web build omitted the team (the document took a required
+// `team` variable). It stays a legacy text (see legacyDigestsByOperation), so a web build still sending it keeps working.
+const registeredConnectorsDataHealthV1Document = `query GetConnectorsDataHealth($teamId: ID!) {
   dataHealth(team: $teamId) {
     connectors {
       provider
@@ -5503,7 +6289,38 @@ const registeredConnectorsDataHealthDocument = `query GetConnectorsDataHealth($t
 // testdata/wire_capture/data_health_identity_captured.graphql and asserted equal by
 // TestRegisteredDataHealthDocuments_MatchCapturedWireFixtures. Registration
 // serves it: the catalog switch reads no routing row (CHAOS-8702).
-const registeredDataHealthIdentityDocument = `query DataHealthIdentity($team: ID!) {
+const registeredDataHealthIdentityDocument = `query DataHealthIdentity {
+  dataHealth {
+    identityMapping {
+      unmappedCount
+      unmappedIdentities {
+        provider
+        email
+        displayName
+        observedCount
+        __typename
+      }
+      suggestedAliases {
+        unmappedIdentity {
+          provider
+          email
+          displayName
+          __typename
+        }
+        suggestedCanonicalId
+        suggestedCanonicalName
+        confidence
+        __typename
+      }
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredDataHealthIdentityV2Document is the text the operation accepted BEFORE the CHAOS-14645 web build omitted the team (the document took a required
+// `team` variable). It stays a legacy text (see legacyDigestsByOperation), so a web build still sending it keeps working.
+const registeredDataHealthIdentityV2Document = `query DataHealthIdentity($team: ID!) {
   dataHealth(team: $team) {
     identityMapping {
       unmappedCount
@@ -5563,12 +6380,32 @@ const registeredDataHealthIdentityV1Document = `query DataHealthIdentity($team: 
   }
 }`
 
-// registeredMetricLineageDocument is the registered document for the metric-lineage read the data-health popover issues under team ALL: the
+// registeredMetricLineageDocument is the registered document for the metric-lineage read the data-health popover issues with the team omitted: the
 // urql wire form of the web client's query, captured under
 // testdata/wire_capture/data_health_metric_lineage_captured.graphql and asserted equal by
 // TestRegisteredDataHealthDocuments_MatchCapturedWireFixtures. Registration
 // serves it: the catalog switch reads no routing row (CHAOS-8702).
 const registeredMetricLineageDocument = `query MetricLineage($metricId: ID!) {
+  dataHealth {
+    metricLineage(metricId: $metricId) {
+      metricId
+      sourceTables
+      computeWindow {
+        kind
+        durationDays
+        __typename
+      }
+      computedAt
+      rowCount
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredMetricLineageV1Document is the text the operation accepted BEFORE the CHAOS-14645 web build omitted the team (the document took a required
+// `team` variable). It stays a legacy text (see legacyDigestsByOperation), so a web build still sending it keeps working.
+const registeredMetricLineageV1Document = `query MetricLineage($metricId: ID!) {
   dataHealth(team: 
 "ALL") {
     metricLineage(metricId: $metricId) {
@@ -5592,7 +6429,30 @@ const registeredMetricLineageDocument = `query MetricLineage($metricId: ID!) {
 // testdata/wire_capture/data_health_mapping_coverage_captured.graphql and asserted equal by
 // TestRegisteredDataHealthDocuments_MatchCapturedWireFixtures. Registration
 // serves it: the catalog switch reads no routing row (CHAOS-8702).
-const registeredMappingCoverageHealthDocument = `query GetMappingCoverageHealth($teamId: ID!) {
+const registeredMappingCoverageHealthDocument = `query GetMappingCoverageHealth {
+  dataHealth {
+    mappingCoverage {
+      deployments {
+        totalRepos
+        coveredRepos
+        coveragePct
+        __typename
+      }
+      workItems {
+        totalRepos
+        coveredRepos
+        coveragePct
+        __typename
+      }
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredMappingCoverageHealthV1Document is the text the operation accepted BEFORE the CHAOS-14645 web build omitted the team (the document took a required
+// `team` variable). It stays a legacy text (see legacyDigestsByOperation), so a web build still sending it keeps working.
+const registeredMappingCoverageHealthV1Document = `query GetMappingCoverageHealth($teamId: ID!) {
   dataHealth(team: $teamId) {
     mappingCoverage {
       deployments {
@@ -6154,7 +7014,12 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 
 	// One posture check per process: it proves the role in the background from here
 	// on, and both the combined check and the per-class probes read its last answer.
-	posture := queryAPIPostureCheck(getenv, pgPool)
+	posture, stopPosture := queryAPIPostureCheck(getenv, pgPool)
+	// closeRoute stops the posture check (its running execution ends and logs) before the pool it runs on closes.
+	closeRoute := func() {
+		stopPosture()
+		pgPool.Close()
+	}
 	// CHAOS-7831: ONE class-row switch for the MCP listener and the named-operation route (:8091), so a root's class row is one decision.
 	classSwitch := newClassRowSwitch(pgPool)
 	// CHAOS-6263 PR (a): /query's edge-access-token carrier, built once
@@ -6167,12 +7032,12 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 	// JWKS check in buildQueryRoute.
 	edgeAuth, edgeStore, err := buildQueryEdgeAuthenticatorFromEnv(getenv, pgPool)
 	if err != nil {
-		pgPool.Close()
+		closeRoute()
 		return queryRouteHandlers{}, nil, nil, fmt.Errorf("query-api: edge authenticator: %w", err)
 	}
 	handler, proofHandler, proofWriteHandler, registryHandler, err := newQueryHandlerWithEdge(analytics.PinInvestmentMembershipScope(chClient), pgPool, verifier, schemaDigest, getenv, edgeAuth, edgeStore, classSwitch)
 	if err != nil {
-		pgPool.Close()
+		closeRoute()
 		return queryRouteHandlers{}, nil, nil, err
 	}
 	// CHAOS-7085/CHAOS-7091: the MCP caller class gets its OWN ClickHouse
@@ -6180,7 +7045,7 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 	// its OWN routing rows (one class row per allowlisted root field).
 	mcpClient, err := newMCPClickHouseClient(cfg.ClickHouseURI)
 	if err != nil {
-		pgPool.Close()
+		closeRoute()
 		return queryRouteHandlers{}, nil, nil, fmt.Errorf("query-api: build the MCP caller-class ClickHouse client: %w", err)
 	}
 	mcpHandler := newMCPHandler(mcpClient, pgPool, classSwitch, getenv)
@@ -6198,7 +7063,7 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 	handlers.RegistryPool = pgPool
 	// Set outside the literal for the same reason (the literal's shape is pinned): the class-gated alias of the serving handler.
 	handlers.RunOperation = markClassGated(handler)
-	cleanup := func() { pgPool.Close() }
+	cleanup := closeRoute
 	// CHAOS-6803/CHAOS-6804: a deployment that names query-api's role
 	// (QUERY_API_DATABASE_ROLE) is not ready until the pool logs in AS that role
 	// and the role holds exactly the query-api manifest the migration leg
@@ -6300,7 +7165,8 @@ func readinessProbes(chClient readinessPinger, pgPool readinessPinger, verifier 
 // queryAPIPostureCheck returns the readiness check for query-api's Postgres role
 // posture, or nil when the deployment names no query-api role
 // (QUERY_API_DATABASE_ROLE unset or blank): such a deployment has not opted in
-// and is checked for nothing extra.
+// and is checked for nothing extra. The second result stops the background
+// check; the owner calls it before it closes pgPool.
 //
 // The whole-catalog posture query takes 1.4-1.9 s on the production catalog
 // (CHAOS-6765), longer than the kubelet's 2 s probe timeout, and the readiness
@@ -6309,7 +7175,7 @@ func readinessProbes(chClient readinessPinger, pgPool readinessPinger, verifier 
 // the role in the BACKGROUND at construction (process start, before readiness
 // can flip: an unproven role is not ready) and /readyz reads the last answer
 // without waiting (CachedPostureCheck.CheckNoWait).
-func queryAPIPostureCheck(getenv getenvFunc, pgPool *pgxpool.Pool) func(context.Context) error {
+func queryAPIPostureCheck(getenv getenvFunc, pgPool *pgxpool.Pool) (func(context.Context) error, func()) {
 	return queryAPIPostureCheckWith(getenv, pgPool, postgresstore.PostureCheckOptions{})
 }
 
@@ -6321,22 +7187,22 @@ func queryAPIPostureCheck(getenv getenvFunc, pgPool *pgxpool.Pool) func(context.
 // no-wait read).
 func queryAPIPostureCheckWith(
 	getenv getenvFunc, pgPool *pgxpool.Pool, options postgresstore.PostureCheckOptions,
-) func(context.Context) error {
+) (func(context.Context) error, func()) {
 	role := strings.TrimSpace(getenv("QUERY_API_DATABASE_ROLE"))
 	if role == "" {
-		return nil
+		return nil, func() {}
 	}
 	options.Logger = slog.Default()
 	sessions, err := queryAPISessionRead(getenv)
 	if err != nil {
 		// An unreadable flag or schema must never weaken the proof: not ready.
-		return func(context.Context) error { return err }
+		return func(context.Context) error { return err }, func() {}
 	}
 	cached := postgresstore.NewCachedQueryAPIPostureCheckWithSessions(
 		pgPool, role, queryAPIRiverSchema(getenv), sessions, options,
 	)
 	cached.Warm()
-	return func(context.Context) error { return cached.CheckNoWait() }
+	return func(context.Context) error { return cached.CheckNoWait() }, cached.Close
 }
 
 // queryAPISessionRead is the auth read the role must hold while auth-service
@@ -6606,7 +7472,6 @@ func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.
 		"acrRepositoryScopes":               digestHex(registeredAcrRepositoryScopesDocument),
 		"busFactor":                         digestHex(registeredBusFactorDocument),
 		"testOpsPipeline":                   digestHex(registeredTestOpsPipelineDocument),
-		"testOpsTest":                       digestHex(registeredTestOpsTestDocument),
 		"testOpsCoverage":                   digestHex(registeredTestOpsCoverageDocument),
 		"featureFlagTimeseries":             digestHex(registeredFeatureFlagTimeseriesDocument),
 		"savedReports":                      digestHex(registeredSavedReportsDocument),
@@ -6633,6 +7498,7 @@ func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.
 		"aiAttributionOverview":             digestHex(registeredAiAttributionOverviewDocument),
 		"testopsRisk":                       digestHex(registeredTestopsRiskDocument),
 		"testopsJobFailures":                digestHex(registeredTestopsJobFailuresDocument),
+		"testopsTestWindow":                 digestHex(registeredTestopsTestWindowDocument),
 		"coverageBaselines":                 digestHex(registeredCoverageBaselinesDocument),
 		"coverageScopeBaseline":             digestHex(registeredCoverageScopeBaselineDocument),
 		"sourceHealth":                      digestHex(registeredSourceHealthDocument),
@@ -6724,19 +7590,24 @@ func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.
 // closure itself -- not a stand-in -- fails closed: a store error must
 // never read as "allowed", and the only way to prove that is to exercise
 // this exact function, not a test double standing in for its contract.
-func newProofOrgAllowed(pool *pgxpool.Pool) func(context.Context, string) bool {
-	return func(ctx context.Context, orgID string) bool {
+func newProofOrgAllowed(pool *pgxpool.Pool) proofOrgCheck {
+	return func(ctx context.Context, orgID string) (bool, error) {
 		allowed, err := postgresstore.ProofOrgAllowed(ctx, pool, orgID)
 		if err != nil {
-			// Fail closed: a store error is never "let it through". Logged
-			// so an operator can tell "nobody is allowlisted yet" (a normal,
-			// expected 403) from "the allowlist read itself is broken".
+			// Fail closed, and say so: the read could not decide, which is not
+			// the verdict "not on the list". The dispatcher answers go-api's
+			// unavailable form for it. Any store error counts, a cancelled or
+			// expired context included.
 			log.Printf("query-api: proof-write org-allowlist read failed for org_id=%q (refusing): %v", orgID, err)
-			return false
+			return false, fmt.Errorf("%w: %w", policy.ErrUnavailable, err)
 		}
-		return allowed
+		return allowed, nil
 	}
 }
+
+// proofOrgCheck decides whether an org may use /query/proof-write. A non-nil error means the check could not be
+// made: nothing was decided about the org.
+type proofOrgCheck func(ctx context.Context, orgID string) (bool, error)
 
 // newGraphQLServer is the gqlgen server every registered operation runs on:
 // the executable schema over the resolvers, the null-argument refusal, and the
@@ -6851,7 +7722,7 @@ func withMutationLocation(ctx context.Context, presented *gqlerror.Error) *gqler
 // OrgID or a "cannot decide" answer from the caller is a refusal, never a
 // fall-through, because a write door is the one place "the check could not
 // run" must never read as "the check passed."
-func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, operationByDigest map[string]string, verifier *principal.Verifier, edgeAuth *policy.Authenticator, edgeStore policy.Store, requireKind string, orgAllowed func(context.Context, string) bool, gates ...documentGate) http.HandlerFunc {
+func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, operationByDigest map[string]string, verifier *principal.Verifier, edgeAuth *policy.Authenticator, edgeStore policy.Store, requireKind string, orgAllowed proofOrgCheck, gates ...documentGate) http.HandlerFunc {
 	// An AUTH_PROXY_IMPERSONATION that does not parse fails closed (one WARN at Build).
 	refuseLegacy, refuseErr := refusesLegacyImpersonation(getenv)
 	refuseLegacy = refuseLegacy || refuseErr != nil
@@ -7025,7 +7896,7 @@ func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, op
 			switch session, err := edgeStore.ActiveImpersonation(r.Context(), id); {
 			case err != nil:
 				log.Printf("query-api: refused a non-query document of a caller without admin.impersonate: reason=%s operation=%s", storeFailureReason("edge_impersonation_lookup_failed", err), operation)
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				policy.WriteAuthFailure(w, "", policy.ErrUnavailable)
 				return
 			case session != nil:
 				log.Printf("query-api: refused a non-query document of a caller without admin.impersonate beside its live go-api impersonation row: operation=%s", operation)
@@ -7058,7 +7929,17 @@ func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, op
 			// claims.OrgID is trusted here for the same reason the rest of this
 			// pipeline trusts claims: authenticateInternalRequest already
 			// verified them, above, before any of this ran.
-			if claims.OrgID == "" || !orgAllowed(r.Context(), claims.OrgID) {
+			allowed := false
+			if claims.OrgID != "" {
+				var allowErr error
+				allowed, allowErr = orgAllowed(r.Context(), claims.OrgID)
+				if allowErr != nil {
+					log.Printf("query-api: proof-write route refused: operation=%s: the proof-org allowlist could not be read", operation)
+					policy.WriteAuthFailure(w, "", policy.ErrUnavailable)
+					return
+				}
+			}
+			if !allowed {
 				log.Printf("query-api: proof-write route refused: operation=%s org_id=%q is not on the proof-org allowlist", operation, claims.OrgID)
 				http.Error(w, "this org is not enabled for proof-write", http.StatusForbidden)
 				return
@@ -7111,29 +7992,35 @@ func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, op
 // digestByOperation. The literal below is cmd/registrydump's second parse target: keep its exact shape
 // (`"<operation>": {digestHex(<constIdent>), ...}`). Empty = every operation accepts one text.
 var legacyDigestsByOperation = map[string][]string{
-	"testOpsPipeline":               {digestHex(registeredTestOpsPipelineV1Document)},
-	"testOpsCoverage":               {digestHex(registeredTestOpsCoverageV1Document)},
-	"testopsRisk":                   {digestHex(registeredTestopsRiskV1Document)},
-	"dataHealthIdentity":            {digestHex(registeredDataHealthIdentityV1Document)},
-	"aiGovernanceSummary":           {digestHex(registeredAiGovernanceSummaryV1Document)},
-	"aiAttributionOverview":         {digestHex(registeredAiAttributionOverviewV1Document)},
-	"aiAttributedPrs":               {digestHex(registeredAiAttributedPrsV1Document)},
-	"aiImpactSummary":               {digestHex(registeredAiImpactSummaryV1Document)},
-	"aiOpportunities":               {digestHex(registeredAiOpportunitiesV1Document)},
-	"aiWorkflowDrilldown":           {digestHex(registeredAiWorkflowDrilldownV1Document)},
-	"capacityForecast":              {digestHex(registeredCapacityForecastV1Document), digestHex(registeredCapacityForecastV2Document)},
-	"compoundingRisk":               {digestHex(registeredCompoundingRiskV1Document)},
-	"coverageScopeBaseline":         {digestHex(registeredCoverageScopeBaselineV1Document)},
-	"hotspots":                      {digestHex(registeredHotspotsV1Document)},
-	"home":                          {digestHex(registeredHomeV1Document), digestHex(registeredHomeV2Document), digestHex(registeredHomeV3Document), digestHex(registeredHomeV4Document), digestHex(registeredHomeV5Document), digestHex(registeredHomeV6Document), digestHex(registeredHomeV7Document), digestHex(registeredHomeV8Document), digestHex(registeredHomeV9Document), digestHex(registeredHomeV10Document), digestHex(registeredHomeV11Document), digestHex(registeredHomeV12Document), digestHex(registeredHomeV13Document)},
-	"improveOpportunities":          {digestHex(registeredImproveOpportunitiesV1Document), digestHex(registeredImproveOpportunitiesV2Document)},
-	"operatingReview":               {digestHex(registeredOperatingReviewV1Document), digestHex(registeredOperatingReviewV2Document), digestHex(registeredOperatingReviewV3Document), digestHex(registeredOperatingReviewV4Document), digestHex(registeredOperatingReviewV5Document)},
-	"reviewEdges":                   {digestHex(registeredReviewEdgesV1Document)},
-	"investmentFull":                {digestHex(registeredInvestmentFullV1Document)},
-	"investmentBreakdown":           {digestHex(registeredInvestmentBreakdownV1Document)},
-	"investmentBreakdownTeam":       {digestHex(registeredInvestmentBreakdownTeamV1Document)},
-	"investmentBreakdownRepository": {digestHex(registeredInvestmentBreakdownRepositoryV1Document)},
-	"teamWorkItemBreakdown":         {digestHex(registeredTeamWorkItemBreakdownV1Document)},
+	"testOpsPipeline":       {digestHex(registeredTestOpsPipelineV1Document), digestHex(registeredTestOpsPipelineV2Document)},
+	"testOpsCoverage":       {digestHex(registeredTestOpsCoverageV1Document), digestHex(registeredTestOpsCoverageV2Document)},
+	"testopsJobFailures":    {digestHex(registeredTestopsJobFailuresV1Document)},
+	"testopsTestWindow":     {digestHex(registeredTestopsTestWindowV1Document), digestHex(registeredTestopsTestWindowV2Document)},
+	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document)},
+	"dataHealthIdentity":    {digestHex(registeredDataHealthIdentityV1Document), digestHex(registeredDataHealthIdentityV2Document)},
+	"connectorsDataHealth":  {digestHex(registeredConnectorsDataHealthV1Document)},
+	"metricLineage":         {digestHex(registeredMetricLineageV1Document)},
+	"mappingCoverageHealth": {digestHex(registeredMappingCoverageHealthV1Document)},
+	"aiGovernanceSummary":   {digestHex(registeredAiGovernanceSummaryV1Document)},
+	"aiAttributionOverview": {digestHex(registeredAiAttributionOverviewV1Document)},
+	"aiAttributedPrs":       {digestHex(registeredAiAttributedPrsV1Document)},
+	"aiImpactSummary":       {digestHex(registeredAiImpactSummaryV1Document)},
+	"aiReviewLoad":          {digestHex(registeredAiReviewLoadV1Document)},
+	"aiOpportunities":       {digestHex(registeredAiOpportunitiesV1Document)},
+	"aiWorkflowDrilldown":   {digestHex(registeredAiWorkflowDrilldownV1Document)},
+	"capacityForecast":      {digestHex(registeredCapacityForecastV1Document), digestHex(registeredCapacityForecastV2Document), digestHex(registeredCapacityForecastV3Document)},
+	"capacityForecasts":     {digestHex(registeredCapacityForecastsV1Document)},
+	"cognitiveLoad":         {digestHex(registeredCognitiveLoadV1Document)},
+	"compoundingRisk":       {digestHex(registeredCompoundingRiskV1Document)},
+	"coverageScopeBaseline": {digestHex(registeredCoverageScopeBaselineV1Document)},
+	"hotspots":              {digestHex(registeredHotspotsV1Document)},
+	"home":                  {digestHex(registeredHomeV1Document), digestHex(registeredHomeV2Document), digestHex(registeredHomeV3Document), digestHex(registeredHomeV4Document), digestHex(registeredHomeV5Document), digestHex(registeredHomeV6Document), digestHex(registeredHomeV7Document), digestHex(registeredHomeV8Document), digestHex(registeredHomeV9Document), digestHex(registeredHomeV10Document), digestHex(registeredHomeV11Document), digestHex(registeredHomeV12Document), digestHex(registeredHomeV13Document)},
+	"improveOpportunities":  {digestHex(registeredImproveOpportunitiesV1Document), digestHex(registeredImproveOpportunitiesV2Document)},
+	"operatingReview":       {digestHex(registeredOperatingReviewV1Document), digestHex(registeredOperatingReviewV2Document), digestHex(registeredOperatingReviewV3Document), digestHex(registeredOperatingReviewV4Document), digestHex(registeredOperatingReviewV5Document), digestHex(registeredOperatingReviewV6Document)},
+	"reviewEdges":           {digestHex(registeredReviewEdgesV1Document)},
+	"investmentFull":        {digestHex(registeredInvestmentFullV1Document)},
+	"investmentBreakdown":   {digestHex(registeredInvestmentBreakdownV1Document)},
+	"throughputForecast":    {digestHex(registeredThroughputForecastV1Document), digestHex(registeredThroughputForecastV2Document), digestHex(registeredThroughputForecastV3Document), digestHex(registeredThroughputForecastV4Document)},
 }
 
 // buildOperationByDigest is the reverse index digest -> operation over every accepted text: each operation's

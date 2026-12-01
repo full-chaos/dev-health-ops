@@ -23,7 +23,7 @@
 // named in the receipt (legacy_documents), never reported as a mismatch (CHAOS-9146). REST paths must still appear as a literal in the web source file that
 // calls them.
 //
-// KNOWN-MISSING operations come from the bigboy routing-ops list (ci/bigboy). A known-missing check is
+// KNOWN-MISSING operations come from the bigboy routing-ops list (the bigboy tree in the private deploy repo). A known-missing check is
 // reported by name and makes the exit code 3, never 0; if it starts passing, the smoke fails so
 // the marker is removed.
 //

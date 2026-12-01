@@ -92,6 +92,7 @@ func TestQuadrantSelectedRepositoriesAndTeamsNarrowAndSayWhy(t *testing.T) {
 		{"one repository", Params{Type: "churn_throughput", ScopeType: "repo", RepoRefs: []string{selRepoOwned}}, []string{"acme/owned"}, "true", "null"},
 		{"one repository by name", Params{Type: "churn_throughput", ScopeType: "repo", RepoRefs: []string{"acme/other"}}, []string{"acme/other"}, "true", "null"},
 		{"the team alone: its repositories", Params{Type: "churn_throughput", ScopeType: "repo", TeamIDs: []string{"team-alpha"}}, []string{"acme/owned"}, "null", "null"},
+		{"a team that owns no repository: nothing, and why", Params{Type: "churn_throughput", ScopeType: "repo", TeamIDs: []string{"team-beta"}}, nil, "null", "team_owns_no_repository"},
 		{"team AND its repository", Params{Type: "churn_throughput", ScopeType: "repo", TeamIDs: []string{"team-alpha"}, RepoRefs: []string{selRepoOwned}}, []string{"acme/owned"}, "true", "null"},
 		{"team AND a repository it does not hold: nothing, and why", Params{Type: "churn_throughput", ScopeType: "repo", TeamIDs: []string{"team-alpha"}, RepoRefs: []string{selRepoOther}}, nil, "true", "repository_not_in_team"},
 		{"a repository that is not found: nothing, and why", Params{Type: "churn_throughput", ScopeType: "repo", RepoRefs: []string{selRepoAbsent}}, nil, "true", "repository_not_found"},
@@ -130,6 +131,7 @@ func TestQuadrantTeamGrainIsNarrowedByTeamsAndRepositoriesAndSaysWhyWhenEmpty(t 
 	}{
 		{"nothing selected: both teams", grain(nil, nil), []string{"team-alpha", "team-beta"}, "null", "null"},
 		{"a selected team narrows the points", grain([]string{"team-alpha"}, nil), []string{"team-alpha"}, "null", "null"},
+		{"a team that owns no repository plots its own rows: no reason", grain([]string{"team-beta"}, nil), []string{"team-beta"}, "null", "null"},
 		{"a repository is applied", grain(nil, []string{selRepoOwned}), []string{"team-alpha", "team-beta"}, "true", "null"},
 		{"a team narrows, a repository it does not hold: nothing, and why", grain([]string{"team-beta"}, []string{selRepoOwned}), []string{"team-beta"}, "true", "repository_not_in_team"},
 		{"an unknown repository: nothing, and why", grain(nil, []string{selRepoAbsent}), []string{"team-alpha", "team-beta"}, "true", "repository_not_found"},

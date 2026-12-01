@@ -67,6 +67,8 @@ func TestHeatmapSelectedRepositoriesAndTeamsNarrowAndSayWhy(t *testing.T) {
 		{"one repository by name", func(p *Params) { p.RepoRefs = []string{"acme/other"} }, 3, "true", "null"},
 		{"the team alone: its repositories", func(p *Params) { p.TeamIDs = []string{"team-alpha"} }, 2, "null", "null"},
 		{"team scope_id, as before", func(p *Params) { p.ScopeType, p.ScopeID = "team", "team-alpha" }, 2, "null", "null"},
+		{"a team that owns no repository: nothing, and why", func(p *Params) { p.TeamIDs = []string{"team-beta"} }, 0, "null", "team_owns_no_repository"},
+		{"team scope_id of a team that owns no repository: nothing, and why", func(p *Params) { p.ScopeType, p.ScopeID = "team", "team-beta" }, 0, "null", "team_owns_no_repository"},
 		{"repo scope_id, as before", func(p *Params) { p.ScopeType, p.ScopeID = "repo", selRepoOther }, 3, "true", "null"},
 		{"team scope_id AND repo_ids", func(p *Params) { p.ScopeType, p.ScopeID, p.RepoRefs = "team", "team-alpha", []string{selRepoOwned} }, 2, "true", "null"},
 		{"team AND a repository it does not hold: nothing, and why", func(p *Params) {

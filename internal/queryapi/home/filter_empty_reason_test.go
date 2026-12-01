@@ -12,11 +12,9 @@ import (
 // named, so there is no reason to give and nothing is read.
 func TestFilterEmptyReasonIgnoresAnEmptyRepositoryReference(t *testing.T) {
 	for name, f := range map[string]Filters{
-		"what.repos with an empty string":   {What: WhatFilter{Repos: []string{""}}},
-		"a repo scope with an empty id":     {Scope: ScopeFilter{Level: "repo", IDs: []string{""}}},
-		"a team scope and an empty string":  {Scope: ScopeFilter{Level: "team", IDs: []string{"team-one"}}, What: WhatFilter{Repos: []string{""}}},
-		"no filter":                         {},
-		"a team scope alone (not a filter)": {Scope: ScopeFilter{Level: "team", IDs: []string{"team-one"}}},
+		"what.repos with an empty string": {What: WhatFilter{Repos: []string{""}}},
+		"a repo scope with an empty id":   {Scope: ScopeFilter{Level: "repo", IDs: []string{""}}},
+		"no filter":                       {},
 	} {
 		if refs := teamscope.NamedRepoRefs(f.Scope.Level, f.Scope.IDs, f.What.Repos); len(refs) != 0 {
 			t.Errorf("%s: NamedRepoRefs = %v, want none", name, refs)

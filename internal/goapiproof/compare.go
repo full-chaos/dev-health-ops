@@ -689,15 +689,6 @@ type BaselineDefect struct {
 	// field.
 	SupersessionSkewShape *SupersessionSkewShape
 
-	// SankeyRepoFanoutShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with a per-edge
-	// integer-multiplier admission built from the two DECODED sankey
-	// nodes/links subtrees -- see SankeyRepoFanoutShape's own doc comment
-	// (sankeyrepofanout.go). nil is the default, unchanged blanket
-	// behaviour every other declared defect still uses. A defect never
-	// sets more than one shape field.
-	SankeyRepoFanoutShape *SankeyRepoFanoutShape
-
 	// KeyedDirectionShape, when set, replaces this defect's blanket "any
 	// leaf difference under Paths is covered" rule with a per-key,
 	// direction-only admission built from the two DECODED lists at a
@@ -706,16 +697,6 @@ type BaselineDefect struct {
 	// behaviour every other declared defect still uses. A defect never
 	// sets more than one shape field.
 	KeyedDirectionShape *KeyedDirectionShape
-
-	// ConservationShape, when set, replaces this defect's blanket "any
-	// leaf difference under Paths is covered" rule with a
-	// direction-agnostic, whole-comparison total-conserved admission
-	// built from the whole comparison's mismatch paths and the two
-	// DECODED lists at a declared path -- see ConservationShape's own
-	// doc comment (sankeyconservation.go). nil is the default, unchanged
-	// blanket behaviour every other declared defect still uses. A defect
-	// never sets more than one shape field.
-	ConservationShape *ConservationShape
 
 	// DictKeyDirectionShape, when set, replaces this defect's blanket
 	// "any leaf difference under Paths is covered" rule with a per-key,
@@ -735,61 +716,16 @@ type BaselineDefect struct {
 	// sets more than one shape field.
 	ScalarDirectionShape *ScalarDirectionShape
 
-	// TeamCoverageIdentityShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with a per-leg
-	// arithmetic identity between a team_coverage leaf and its OWN
-	// response's team-group sankey nodes, admitted only once every
-	// team-group node difference in this comparison is already covered
-	// by another declared defect -- see TeamCoverageIdentityShape's own
-	// doc comment (teamcoverageidentity.go). Unlike every other shape in
-	// this file, it is evaluated in a SECOND pass, after every other
-	// defect's own `covered` decision is final (classifyBaselineDefects
-	// enforces this). nil is the default, unchanged blanket behaviour
-	// every other declared defect still uses. A defect never sets more
-	// than one shape field.
-	TeamCoverageIdentityShape *TeamCoverageIdentityShape
-
 	// LimitDisplacementShape, when set, replaces this defect's blanket
 	// "any leaf difference under Paths is covered" rule with a per-key
 	// admission of a LIMIT-boundary presence swap -- a row entering one
 	// plane's list and another leaving it, both explained by the SAME
 	// already-covered value-multiplying defect -- see
 	// LimitDisplacementShape's own doc comment (limitdisplacement.go).
-	// Like TeamCoverageIdentityShape, it is evaluated in a SECOND pass,
-	// after every other defect's own `covered` decision is final. nil is
+	// It is evaluated in a SECOND pass, after every other defect's own `covered` decision is final. nil is
 	// the default, unchanged blanket behaviour every other declared
 	// defect still uses. A defect never sets more than one shape field.
 	LimitDisplacementShape *LimitDisplacementShape
-
-	// BoundaryTieShape, when set, replaces this defect's blanket "any
-	// leaf difference under Paths is covered" rule with a per-key
-	// admission of a presence swap caused by a genuinely UNORDERED tie at
-	// a LIMIT-bounded list's own cutoff -- unlike LimitDisplacementShape,
-	// there is no value-inflating root cause or direction: the swap is
-	// admitted purely because every displaced key, on both sides, shares
-	// the SAME tie value -- see BoundaryTieShape's own doc comment
-	// (boundarytie.go). It reads nothing from any other defect's own
-	// `covered` state, so unlike TeamCoverageIdentityShape/
-	// LimitDisplacementShape/HotspotListBoundaryShape/TeamRepoSubsetShape
-	// it is evaluated in the FIRST pass, the same as every other
-	// self-contained shape in this file. nil is the default, unchanged
-	// blanket behaviour every other declared defect still uses. A defect
-	// never sets more than one shape field.
-	BoundaryTieShape *BoundaryTieShape
-
-	// HotspotListBoundaryShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with a
-	// LIMIT-boundary admission over a reconstructed file list AND its
-	// own repo->directory parent-sum consequence -- see
-	// HotspotListBoundaryShape's own doc comment
-	// (hotspotlistboundary.go). Its own repository multiplier is read
-	// from another defect's already-covered findings, so like
-	// TeamCoverageIdentityShape and LimitDisplacementShape it is
-	// evaluated in a SECOND pass, after every other defect's own
-	// `covered` decision is final. nil is the default, unchanged
-	// blanket behaviour every other declared defect still uses. A
-	// defect never sets more than one shape field.
-	HotspotListBoundaryShape *HotspotListBoundaryShape
 
 	// TeamRepoSubsetShape, when set, replaces this defect's blanket "any
 	// leaf difference under Paths is covered" rule with a bounded-subset
@@ -801,10 +737,8 @@ type BaselineDefect struct {
 	// classifyBaselineDefects. Its own EqualLeaves check on a matched
 	// element also reads another defect's already-covered findings (an
 	// element whose own leaf difference a sibling shape already explains,
-	// e.g. sankeyRepoDedupParity's own SankeyRepoFanoutShape, never
-	// invalidates the SUBSET claim for the rest of the list), so like
-	// TeamCoverageIdentityShape, LimitDisplacementShape and
-	// HotspotListBoundaryShape it is evaluated in a SECOND pass, after
+	// never invalidates the SUBSET claim for the rest of the list), so
+	// like LimitDisplacementShape it is evaluated in a SECOND pass, after
 	// every other defect's own `covered` decision is final. nil is the
 	// default, unchanged blanket behaviour every other declared defect
 	// still uses. A defect never sets more than one shape field.
@@ -820,18 +754,6 @@ type BaselineDefect struct {
 	// default, unchanged blanket behaviour every other declared defect
 	// still uses. A defect never sets more than one shape field.
 	ZeroValueEmptyListShape *ZeroValueEmptyListShape
-
-	// HeatmapCellBoundaryShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with a
-	// LIMIT-boundary admission over a reconstructed heatmap file list AND
-	// its own axis-reordering consequence -- see HeatmapCellBoundaryShape's
-	// own doc comment (heatmapcellboundary.go). Like LimitDisplacementShape
-	// and HotspotListBoundaryShape, it can admit a STRUCTURAL finding (a
-	// ShapePresence cell), never only a leaf one -- see the gate in
-	// classifyBaselineDefects. nil is the default, unchanged blanket
-	// behaviour every other declared defect still uses. A defect never
-	// sets more than one shape field.
-	HeatmapCellBoundaryShape *HeatmapCellBoundaryShape
 
 	// DuplicateCollapseLengthShape, when set, replaces this defect's
 	// blanket "any leaf difference under Paths is covered" rule with a
@@ -856,66 +778,6 @@ type BaselineDefect struct {
 	// field.
 	HomeConfidenceTierShape *HomeConfidenceTierShape
 
-	// HeatmapAxisRepoOrderShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with a
-	// whole-list, verified-integer-multiplier admission over a heatmap
-	// repo axis reorder -- see HeatmapAxisRepoOrderShape's own doc
-	// comment (heatmapaxisrepoorder.go). It is self-contained, evaluated
-	// in the FIRST pass. nil is the default, unchanged blanket behaviour
-	// every other declared defect still uses. A defect never sets more
-	// than one shape field.
-	HeatmapAxisRepoOrderShape *HeatmapAxisRepoOrderShape
-
-	// HeatmapAxisTieGroupShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with a
-	// tie-group admission over a heatmap axis name list's own
-	// deterministic tiebreak -- see HeatmapAxisTieGroupShape's own doc
-	// comment (heatmapaxistiegroup.go). It is self-contained (a pure
-	// function of the two decoded bodies), evaluated in the FIRST pass
-	// like every other unshaped shape in this file. nil is the default,
-	// unchanged blanket behaviour every other declared defect still
-	// uses. A defect never sets more than one shape field.
-	HeatmapAxisTieGroupShape *HeatmapAxisTieGroupShape
-
-	// DuplicateCollapsePageCutShape, when set, replaces this defect's
-	// blanket "any leaf difference under Paths is covered" rule with a
-	// whole-list admission of a ShapeLength finding for the SECOND,
-	// LIMIT-truncated consequence of the same duplicate-row mechanism --
-	// see DuplicateCollapsePageCutShape's own doc comment
-	// (duplicatecollapsepagecut.go). Like its sibling
-	// DuplicateCollapseLengthShape, it can admit a STRUCTURAL finding (a
-	// ShapeLength on the list itself) -- see the gate in
-	// classifyBaselineDefects -- and its one leaf admission is the
-	// declared CursorPath's ShapeValue finding under that shape's own
-	// rule 7. nil is the default, unchanged blanket
-	// behaviour every other declared defect still uses. A defect never
-	// sets more than one shape field.
-	DuplicateCollapsePageCutShape *DuplicateCollapsePageCutShape
-
-	// QualityDriversRecomputeShape, when set, replaces this defect's
-	// blanket "any leaf difference under Paths is covered" rule with a
-	// per-leg recomputation of evidence_quality_stats.quality_drivers from
-	// that leg's own counts, mean and stddev -- see
-	// QualityDriversRecomputeShape's own doc comment
-	// (qualitystatsrecompute.go). It can admit a STRUCTURAL finding (a
-	// ShapeLength on the list itself) -- see the gate in
-	// classifyBaselineDefects. nil is the default, unchanged blanket
-	// behaviour every other declared defect still uses. A defect never
-	// sets more than one shape field.
-	QualityDriversRecomputeShape *QualityDriversRecomputeShape
-
-	// BandMomentSubsetShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with a
-	// consistency check of evidence_quality_stats.mean/stddev against both
-	// legs' own band counts and their baseline-minus-candidate excluded
-	// population -- see BandMomentSubsetShape's own doc comment
-	// (qualitystatsrecompute.go). It can admit an empty-result finding,
-	// only for a candidate with no rows (rule 0 there) -- see the gate in
-	// classifyBaselineDefects. nil is the default, unchanged blanket
-	// behaviour every other declared defect still uses. A defect never
-	// sets more than one shape field.
-	BandMomentSubsetShape *BandMomentSubsetShape
-
 	// TimestampRenderingShape, when set, replaces this defect's blanket
 	// "any leaf difference under Paths is covered" rule with an admission
 	// of a value finding only where both planes carry one and the same
@@ -931,15 +793,6 @@ type BaselineDefect struct {
 	// comment (leafpair.go). A leaf shape: it never admits a structural
 	// finding. A defect never sets more than one shape field.
 	LeafPairShape *LeafPairShape
-
-	// Accounting, when set, gates every admission this defect makes,
-	// whatever its shape or none: while the route family's candidate-side
-	// check (CandidateAccounting, candidateaccounting.go) fails over its
-	// list, nothing under this defect's Paths is admitted, and each
-	// finding it touched names the first violation. A route family's
-	// Options builder sets it on every declaration whose Paths reach the
-	// list, so a new declaration cannot admit under the list without it.
-	Accounting *CandidateAccounting
 
 	// BaselineCopySumShape, when set, collapses the baseline side's several
 	// elements under one pairing key into ONE element whose declared
@@ -1324,9 +1177,8 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 
 	covered := make([]bool, len(mismatches))
 	// repoMultiplierCovered mirrors `covered`, but is set ONLY for a
-	// finding SankeyRepoFanoutShape or HotspotListBoundaryShape itself
-	// admitted -- the two shapes whose own admission is grounded in a
-	// verified repository fan-out multiplier. TeamRepoSubsetShape's own
+	// finding a shape grounded in a verified repository fan-out
+	// multiplier admitted; no shape sets it today. TeamRepoSubsetShape's own
 	// second-pass composition (teamreposubset.go) reads THIS slice, never
 	// the generic `covered`: a blanket (unshaped) citation, or a
 	// directional shape with no magnitude bound (e.g. KeyedDirectionShape,
@@ -1360,16 +1212,11 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 		touched []int
 	}
 	verdicts := make([]perDefect, len(defects))
-	// gateNotes holds, per finding, the first candidate-accounting refusal
-	// of a declaration that touched it; it is written into the finding's
-	// Detail only if no declaration ends up covering the finding.
-	gateNotes := make([]string, len(mismatches))
 	// evaluateDefect runs the shared per-defect admission logic. Every
 	// existing shape is a pure function of the two decoded bodies (plus,
 	// for a whole-comparison shape, this run's own mismatch paths) and
 	// never needs to see what any OTHER defect decided -- so ordering
-	// among them has never mattered. TeamCoverageIdentityShape,
-	// LimitDisplacementShape, HotspotListBoundaryShape and
+	// among them has never mattered. LimitDisplacementShape and
 	// TeamRepoSubsetShape are the exceptions: each one's own admission is
 	// DEFINED in terms of `covered` from every OTHER defect, so
 	// evaluateDefect is called for them ONLY in a second pass below, once
@@ -1377,10 +1224,6 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 	// everything else in this comparison.
 	evaluateDefect := func(d int, defect BaselineDefect) {
 		hit := false
-		gateRefusal := ""
-		if ok, reason := defect.Accounting.checkLists(baselineData, candidateData); !ok {
-			gateRefusal = reason
-		}
 		// Built once per defect, not per finding: a shape's plan (its
 		// per-repo multiplier map and aggregate totals, or its
 		// whole-comparison coverage-shift verdict) is a property of this
@@ -1402,17 +1245,9 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 		if defect.SupersessionSkewShape != nil {
 			skewPlan = buildSupersessionSkewPlan(defect.SupersessionSkewShape, baselineData, candidateData, mismatches)
 		}
-		var sankeyFanoutPlan *sankeyRepoFanoutPlan
-		if defect.SankeyRepoFanoutShape != nil {
-			sankeyFanoutPlan = buildSankeyRepoFanoutPlan(defect.SankeyRepoFanoutShape, baselineData, candidateData)
-		}
 		var keyedDirPlan *keyedDirectionPlan
 		if defect.KeyedDirectionShape != nil {
 			keyedDirPlan = buildKeyedDirectionPlan(defect.KeyedDirectionShape, baselineData, candidateData)
-		}
-		var conservePlan *conservationPlan
-		if defect.ConservationShape != nil {
-			conservePlan = buildConservationPlan(defect.ConservationShape, baselineData, candidateData, mismatches)
 		}
 		var dictDirPlan *dictKeyDirectionPlan
 		if defect.DictKeyDirectionShape != nil {
@@ -1422,21 +1257,9 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 		if defect.ScalarDirectionShape != nil {
 			scalarDirPlan = buildScalarDirectionPlan(defect.ScalarDirectionShape, baselineData, candidateData, mismatches)
 		}
-		var identityPlan *teamCoverageIdentityPlan
-		if defect.TeamCoverageIdentityShape != nil {
-			identityPlan = buildTeamCoverageIdentityPlan(defect.TeamCoverageIdentityShape, baselineData, candidateData, mismatches, findingRefs, result.Findings, covered)
-		}
 		var displacePlan *limitDisplacementPlan
 		if defect.LimitDisplacementShape != nil {
 			displacePlan = buildLimitDisplacementPlan(defect.LimitDisplacementShape, baselineData, candidateData, mismatches, findingRefs, result.Findings, covered)
-		}
-		var tiePlan *boundaryTiePlan
-		if defect.BoundaryTieShape != nil {
-			tiePlan = buildBoundaryTiePlan(defect.BoundaryTieShape, baselineData, candidateData)
-		}
-		var hotspotBoundaryPlan *hotspotListBoundaryPlan
-		if defect.HotspotListBoundaryShape != nil {
-			hotspotBoundaryPlan = buildHotspotListBoundaryPlan(defect.HotspotListBoundaryShape, baselineData, candidateData, mismatches, findingRefs, result.Findings, covered)
 		}
 		var subsetPlan *teamRepoSubsetPlan
 		if defect.TeamRepoSubsetShape != nil {
@@ -1446,10 +1269,6 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 		if defect.ZeroValueEmptyListShape != nil {
 			zeroValueEmptyListPlan = buildZeroValueEmptyListPlan(defect.ZeroValueEmptyListShape, baselineData, candidateData)
 		}
-		var heatmapCellPlan *heatmapCellBoundaryPlan
-		if defect.HeatmapCellBoundaryShape != nil {
-			heatmapCellPlan = buildHeatmapCellBoundaryPlan(defect.HeatmapCellBoundaryShape, baselineData, candidateData)
-		}
 		var dupLenPlan *duplicateCollapseLengthPlan
 		if defect.DuplicateCollapseLengthShape != nil {
 			dupLenPlan = buildDuplicateCollapseLengthPlan(defect.DuplicateCollapseLengthShape, baselineData, candidateData)
@@ -1457,26 +1276,6 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 		var homeTierPlan *homeConfidenceTierPlan
 		if defect.HomeConfidenceTierShape != nil {
 			homeTierPlan = buildHomeConfidenceTierPlan(defect.HomeConfidenceTierShape, baselineData, candidateData)
-		}
-		var axisRepoOrderPlan *heatmapAxisRepoOrderPlan
-		if defect.HeatmapAxisRepoOrderShape != nil {
-			axisRepoOrderPlan = buildHeatmapAxisRepoOrderPlan(defect.HeatmapAxisRepoOrderShape, baselineData, candidateData)
-		}
-		var axisTieGroupPlan *heatmapAxisTieGroupPlan
-		if defect.HeatmapAxisTieGroupShape != nil {
-			axisTieGroupPlan = buildHeatmapAxisTieGroupPlan(defect.HeatmapAxisTieGroupShape, baselineData, candidateData)
-		}
-		var dupPageCutPlan *duplicateCollapsePageCutPlan
-		if defect.DuplicateCollapsePageCutShape != nil {
-			dupPageCutPlan = buildDuplicateCollapsePageCutPlan(defect.DuplicateCollapsePageCutShape, baselineData, candidateData)
-		}
-		var driversPlan *qualityDriversRecomputePlan
-		if defect.QualityDriversRecomputeShape != nil {
-			driversPlan = buildQualityDriversRecomputePlan(defect.QualityDriversRecomputeShape, baselineData, candidateData)
-		}
-		var momentPlan *bandMomentSubsetPlan
-		if defect.BandMomentSubsetShape != nil {
-			momentPlan = buildBandMomentSubsetPlan(defect.BandMomentSubsetShape, baselineData, candidateData)
 		}
 		var renderingPlan *timestampRenderingPlan
 		if defect.TimestampRenderingShape != nil {
@@ -1503,7 +1302,7 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 		// apart, and a shaped defect that hit on path alone would still
 		// double-report alongside the shape that actually explains the
 		// difference.
-		shaped := repoPlan != nil || covPlan != nil || dedupPlan != nil || skewPlan != nil || sankeyFanoutPlan != nil || keyedDirPlan != nil || conservePlan != nil || dictDirPlan != nil || scalarDirPlan != nil || identityPlan != nil || displacePlan != nil || hotspotBoundaryPlan != nil || subsetPlan != nil || zeroValueEmptyListPlan != nil || tiePlan != nil || heatmapCellPlan != nil || dupLenPlan != nil || homeTierPlan != nil || axisRepoOrderPlan != nil || axisTieGroupPlan != nil || dupPageCutPlan != nil || driversPlan != nil || momentPlan != nil || renderingPlan != nil || pairPlan != nil || copySumPlan != nil
+		shaped := repoPlan != nil || covPlan != nil || dedupPlan != nil || skewPlan != nil || keyedDirPlan != nil || dictDirPlan != nil || scalarDirPlan != nil || displacePlan != nil || subsetPlan != nil || zeroValueEmptyListPlan != nil || dupLenPlan != nil || homeTierPlan != nil || renderingPlan != nil || pairPlan != nil || copySumPlan != nil
 		var touched []int
 		for i, path := range mismatches {
 			if !defectCovers(defect, path) {
@@ -1516,7 +1315,7 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 				// under a cited subtree stays outside every citation.
 				hit = true
 			}
-			// LimitDisplacementShape, HotspotListBoundaryShape and
+			// LimitDisplacementShape and
 			// TeamRepoSubsetShape are the only shapes that admit a
 			// STRUCTURAL finding UNCONDITIONALLY -- a row entering or
 			// leaving a limit-bounded list, or a candidate list narrower
@@ -1549,16 +1348,10 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 			// observable behaviour either phrasing produces today.
 			if !leafDifference(shapes[i]) &&
 				!(displacePlan != nil && shapes[i] == ShapePresence) &&
-				!(hotspotBoundaryPlan != nil && shapes[i] == ShapePresence) &&
 				!(subsetPlan != nil && (shapes[i] == ShapePresence || shapes[i] == ShapeLength)) &&
 				!(dictDirPlan != nil && defect.DictKeyDirectionShape.AdmitBaselineOnlyKeys && shapes[i] == ShapePresence) &&
 				!(zeroValueEmptyListPlan != nil && shapes[i] == ShapePresence) &&
-				!(tiePlan != nil && shapes[i] == ShapePresence) &&
-				!(heatmapCellPlan != nil && shapes[i] == ShapePresence) &&
 				!(dupLenPlan != nil && shapes[i] == ShapeLength) &&
-				!(dupPageCutPlan != nil && shapes[i] == ShapeLength) &&
-				!(driversPlan != nil && shapes[i] == ShapeLength) &&
-				!(momentPlan != nil && shapes[i] == ShapeEmptyResult) &&
 				!(copySumPlan != nil && shapes[i] == ShapeBaselineCopies) {
 				continue
 			}
@@ -1580,51 +1373,29 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 				// finding's own Detail -- a reader of the report can see
 				// which id was not covered and why without cross-
 				// referencing the raw bodies.
-				if !admitted && gateRefusal == "" {
+				if !admitted {
 					if id, ok := dedupPlan.uncoveredEdgeID(result.Findings[findingRefs[i]]); ok {
 						result.Findings[findingRefs[i]].Detail += dedupPlan.refusalDetail(id)
 					}
 				}
 			case skewPlan != nil:
 				admitted = skewPlan.admits(result.Findings[findingRefs[i]])
-			case sankeyFanoutPlan != nil:
-				admitted = sankeyFanoutPlan.admits(result.Findings[findingRefs[i]])
 			case keyedDirPlan != nil:
 				admitted = keyedDirPlan.admits(result.Findings[findingRefs[i]])
-			case conservePlan != nil:
-				admitted = conservePlan.admits(result.Findings[findingRefs[i]])
 			case dictDirPlan != nil:
 				admitted = dictDirPlan.admits(result.Findings[findingRefs[i]])
 			case scalarDirPlan != nil:
 				admitted = scalarDirPlan.admits(result.Findings[findingRefs[i]])
-			case identityPlan != nil:
-				admitted = identityPlan.admits(result.Findings[findingRefs[i]])
 			case displacePlan != nil:
 				admitted = displacePlan.admits(result.Findings[findingRefs[i]])
-			case hotspotBoundaryPlan != nil:
-				admitted = hotspotBoundaryPlan.admits(result.Findings[findingRefs[i]])
 			case subsetPlan != nil:
 				admitted = subsetPlan.admits(result.Findings[findingRefs[i]])
 			case zeroValueEmptyListPlan != nil:
 				admitted = zeroValueEmptyListPlan.admits(result.Findings[findingRefs[i]])
-			case tiePlan != nil:
-				admitted = tiePlan.admits(result.Findings[findingRefs[i]])
-			case heatmapCellPlan != nil:
-				admitted = heatmapCellPlan.admits(result.Findings[findingRefs[i]])
 			case dupLenPlan != nil:
 				admitted = dupLenPlan.admits(result.Findings[findingRefs[i]])
 			case homeTierPlan != nil:
 				admitted = homeTierPlan.admits(result.Findings[findingRefs[i]])
-			case axisRepoOrderPlan != nil:
-				admitted = axisRepoOrderPlan.admits(result.Findings[findingRefs[i]])
-			case axisTieGroupPlan != nil:
-				admitted = axisTieGroupPlan.admits(result.Findings[findingRefs[i]])
-			case dupPageCutPlan != nil:
-				admitted = dupPageCutPlan.admits(result.Findings[findingRefs[i]])
-			case driversPlan != nil:
-				admitted = driversPlan.admits(result.Findings[findingRefs[i]])
-			case momentPlan != nil:
-				admitted = momentPlan.admits(result.Findings[findingRefs[i]])
 			case renderingPlan != nil:
 				admitted = renderingPlan.admits(result.Findings[findingRefs[i]])
 			case pairPlan != nil:
@@ -1632,30 +1403,21 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 			case copySumPlan != nil:
 				admitted = copySumPlan.admits(result.Findings[findingRefs[i]])
 			}
-			if gateRefusal != "" {
-				admitted = false
-				if gateNotes[i] == "" {
-					gateNotes[i] = " (candidate accounting refused: " + gateRefusal + ")"
-				}
-			}
 			if admitted {
 				covered[i] = true
 				hit = true
-				if sankeyFanoutPlan != nil || hotspotBoundaryPlan != nil {
-					repoMultiplierCovered[i] = true
-				}
 			}
 		}
 		verdicts[d] = perDefect{hit: hit, shaped: shaped, touched: touched}
 	}
 	for d, defect := range defects {
-		if defect.TeamCoverageIdentityShape != nil || defect.LimitDisplacementShape != nil || defect.HotspotListBoundaryShape != nil || defect.TeamRepoSubsetShape != nil || defect.BaselineCopySumShape != nil {
+		if defect.LimitDisplacementShape != nil || defect.TeamRepoSubsetShape != nil || defect.BaselineCopySumShape != nil {
 			continue
 		}
 		evaluateDefect(d, defect)
 	}
 	for d, defect := range defects {
-		if defect.TeamCoverageIdentityShape == nil && defect.LimitDisplacementShape == nil && defect.HotspotListBoundaryShape == nil && defect.TeamRepoSubsetShape == nil {
+		if defect.LimitDisplacementShape == nil && defect.TeamRepoSubsetShape == nil {
 			continue
 		}
 		evaluateDefect(d, defect)
@@ -1667,12 +1429,6 @@ func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineD
 			continue
 		}
 		evaluateDefect(d, defect)
-	}
-
-	for i, note := range gateNotes {
-		if note != "" && !covered[i] {
-			result.Findings[findingRefs[i]].Detail += note
-		}
 	}
 
 	var matched, stale, idle, liveUnexplainedDefects []string

@@ -53,13 +53,7 @@ func TestWorkGraphEdgesDecodesInvalidUTF8LikePython(t *testing.T) {
 	defer cancel()
 	conn := wgeClickHouse(ctx, t)
 
-	if err := conn.Exec(ctx, `CREATE TABLE deployments (
-    repo_id UUID, deployment_id String, status Nullable(String), pull_request_number Nullable(UInt32),
-    started_at Nullable(DateTime64(3,'UTC')), finished_at Nullable(DateTime64(3,'UTC')),
-    deployed_at Nullable(DateTime64(3,'UTC')), last_synced DateTime64(3,'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, deployment_id)`); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "deployments")
 	if err := conn.Exec(ctx, `
 INSERT INTO deployments
   (repo_id, deployment_id, pull_request_number, started_at, finished_at, deployed_at, last_synced, org_id)

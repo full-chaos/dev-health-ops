@@ -16,6 +16,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/workgraph/edges"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -108,10 +109,6 @@ ORDER BY (org_id, id, source_revision, source_conflict_key)`,
 	`CREATE TABLE repos (
     org_id String, id UUID, repo String
 ) ENGINE = ReplacingMergeTree() ORDER BY (org_id, id)`,
-	`CREATE TABLE deployments (
-    org_id String, repo_id UUID, deployment_id String, environment String,
-    deployed_at DateTime64(3, 'UTC')
-) ENGINE = ReplacingMergeTree() ORDER BY (org_id, repo_id, deployment_id)`,
 	`CREATE TABLE feature_flag (
     org_id String DEFAULT 'default', provider String, flag_key String, project_key String,
     repo_id String, environment String, flag_type String,
@@ -310,6 +307,7 @@ func newSchemaConn(t *testing.T, ctx context.Context) driver.Conn {
 			t.Fatalf("apply schema statement: %v\nstatement: %s", err, statement)
 		}
 	}
+	chschema.CreateTables(ctx, t, conn, "deployments")
 	return conn
 }
 

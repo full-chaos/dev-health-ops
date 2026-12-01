@@ -220,6 +220,8 @@ type githubIssueWorkItemPayload struct {
 	User       *githubWorkItemUserPayload   `json:"user"`
 	HTMLURL    *string                      `json:"html_url"`
 	URL        *string                      `json:"url"`
+	// ParentIssueURL is the REST API URL of the sub-issue's parent issue.
+	ParentIssueURL *string `json:"parent_issue_url"`
 }
 
 type githubPullRequestWorkItemPayload struct {
@@ -443,6 +445,7 @@ func githubIssueWorkItemSource(
 	}
 	return githubWorkItemSource{
 		kind: githubIssueSourceKind, validate: githubWorkItemRow.validate,
+		parent:     githubParentIssueURLRef(issue.ParentIssueURL, names),
 		workItemID: "gh:" + names.Identity + "#" + strconv.Itoa(issue.Number),
 		title:      issue.Title, typeName: itemType, status: status,
 		statusRaw: nullableString(state), description: description, repoID: &repoID,
@@ -1553,11 +1556,13 @@ const (
 )
 
 // githubWorkItemSource is how a GitHub issue, pull request or Projects v2 item
-// fills the shared work-item row. GitHub collects no hierarchy yet; the three
-// kinds state their declared exceptions (workItemHierarchyExceptions).
+// fills the shared work-item row. An issue and a board item read the sub-issue
+// parent; a pull request has none and states its declared exception, like the
+// epic of all three kinds (workItemHierarchyExceptions).
 type githubWorkItemSource struct {
 	kind     string
 	validate func(row githubWorkItemRow, claim Claim) error
+	parent   workItemRef
 
 	workItemID, title, typeName, status              string
 	statusRaw, description, projectID, reporter, url *string
@@ -1601,7 +1606,37 @@ func (s githubWorkItemSource) PriorityRaw() *string    { return s.priorityRaw }
 func (s githubWorkItemSource) ServiceClass() *string   { return s.serviceClass }
 func (s githubWorkItemSource) DueAt() *time.Time       { return nil }
 func (s githubWorkItemSource) ParentID() workItemRef {
-	return declaredWorkItemException(s.kind, workItemFieldParentID)
+	if s.kind == githubPullRequestSourceKind {
+		return declaredWorkItemException(s.kind, workItemFieldParentID)
+	}
+	return s.parent
+}
+
+// githubParentIssueURLRef reads the REST parent_issue_url
+// (https://api.github.com/repos/{owner}/{repo}/issues/{n}) into the parent key
+// "{owner}/{repo}#{n}". A parent in the issue's own repository is keyed by the
+// repository's minted identity, as the issue's own id is (CHAOS-9879); a parent
+// in another repository keeps the name GitHub states.
+func githubParentIssueURLRef(raw *string, names githubRepoNames) workItemRef {
+	if raw == nil {
+		return workItemRefAbsent()
+	}
+	parts := strings.Split(strings.Trim(strings.TrimSpace(*raw), "/"), "/")
+	if len(parts) < 5 || parts[len(parts)-2] != "issues" || parts[len(parts)-5] != "repos" {
+		return workItemRefKey("")
+	}
+	return githubParentRef(parts[len(parts)-4]+"/"+parts[len(parts)-3], parts[len(parts)-1], names)
+}
+
+func githubParentRef(repository, number string, names githubRepoNames) workItemRef {
+	parsed, err := strconv.Atoi(number)
+	if err != nil || parsed < 1 || strings.Count(repository, "/") != 1 || strings.HasPrefix(repository, "/") || strings.HasSuffix(repository, "/") {
+		return workItemRefKey("")
+	}
+	if strings.EqualFold(repository, names.Current) {
+		repository = names.Identity
+	}
+	return workItemRefKey(repository + "#" + strconv.Itoa(parsed))
 }
 func (s githubWorkItemSource) EpicID() workItemRef {
 	return declaredWorkItemException(s.kind, workItemFieldEpicID)

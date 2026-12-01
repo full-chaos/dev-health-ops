@@ -167,11 +167,10 @@ func TestComputeMatchesFrozenPythonGolden(t *testing.T) {
 	// from ClickHouse, matching Python's own "title" column never being
 	// selected by loaders/clickhouse.py's real pr_query.
 	assertFloat(t, "repo A change_failure_rate (deprecated: the legacy revert ratio)", repoAMetric.ChangeFailureRate, 0.0)
-	// Two pull requests merged, and no revert rate: nothing detects a
-	// reverted pull request, so the rate is unknown. It is never the 0 of the
-	// deprecated column.
+	// Two pull requests merged, none with body text: the revert rate is
+	// unknown, never the 0 of the deprecated column.
 	if repoAMetric.RevertRate != nil {
-		t.Errorf("repo A revert_rate = %v, want nil (unknown: no revert detector)", *repoAMetric.RevertRate)
+		t.Errorf("repo A revert_rate = %v, want nil (unknown: no body text)", *repoAMetric.RevertRate)
 	}
 	// Compute has no deployment or incident input: the incident-based change
 	// failure rate stays unknown until ApplyChangeFailure sets it.
@@ -199,7 +198,7 @@ func TestComputeMatchesFrozenPythonGolden(t *testing.T) {
 		t.Errorf("repo B mttr_hours: got %v, want nil", *repoBMetric.MTTRHours)
 	}
 	// The deprecated column keeps the forced 0 that older readers know, and
-	// there is no revert rate here either.
+	// there is no revert rate here either (no merged pull request).
 	if repoBMetric.RevertRate != nil {
 		t.Errorf("repo B revert_rate: got %v, want nil", *repoBMetric.RevertRate)
 	}
@@ -307,6 +306,39 @@ func findUser(t *testing.T, rows []UserMetric, repoID uuid.UUID, email string) U
 	return UserMetric{}
 }
 
+func bodyPR(number int, title, body string) PullRequestRow {
+	merged := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+	hasText, reverts := ClassifyBody(body, number)
+	return PullRequestRow{
+		RepoID: repoA, Number: number, AuthorEmail: "bob@example.com", AuthorName: "Bob",
+		CreatedAt: time.Date(2026, 7, 20, 8, 0, 0, 0, time.UTC), MergedAt: &merged,
+		Title: title, HasText: hasText, RevertsPR: reverts,
+	}
+}
+
+func computeRepoA(t *testing.T, pullRequests []PullRequestRow) RepoMetric {
+	t.Helper()
+	result := Compute(day, fixtureCommits(), pullRequests, fixtureReviews(),
+		time.Date(2026, 7, 21, 0, 0, 0, 0, time.UTC), DefaultNormalizeIdentity, 1000, nil, nil, nil, nil, nil)
+	return findRepo(t, result.RepoMetrics, repoA)
+}
+
+func TestComputeRevertRateCountsOnlyExplicitRevertBodies(t *testing.T) {
+	metric := computeRepoA(t, []PullRequestRow{
+		bodyPR(1, "Fix retry", "Reverts acme/app#12"),
+		bodyPR(2, "Fix cache", "This reverts merge request !7"),
+		bodyPR(3, `Revert "Add retry"`, ""),
+		bodyPR(4, "Fix queue", "This reverts commit abc123"),
+	})
+	if metric.PRsMerged != 4 {
+		t.Fatalf("merged pull requests = %d, want 4", metric.PRsMerged)
+	}
+	if metric.RevertRate == nil {
+		t.Fatalf("revert_rate = nil, want 0.5")
+	}
+	assertFloat(t, "revert_rate", *metric.RevertRate, 0.5)
+}
+
 // The deprecated change_failure_rate column holds the ported rule exactly: a
 // merged pull request whose title names a revert counts, and the ratio is
 // reverted / merged. The production loader never reads the title, so there the
@@ -331,6 +363,20 @@ func TestComputeKeepsThePortedRatioInTheDeprecatedColumnAndSetsNoRevertRate(t *t
 	assertFloat(t, "deprecated ratio, titles not loaded", asLoaded.ChangeFailureRate, 0.0)
 	assertFloat(t, "deprecated ratio, one of two merged pull requests titled as a revert", titled.ChangeFailureRate, 0.5)
 	if asLoaded.RevertRate != nil || titled.RevertRate != nil {
-		t.Errorf("revert_rate = %v and %v, want nil for both: Compute measures no revert rate", asLoaded.RevertRate, titled.RevertRate)
+		t.Errorf("revert_rate = %v and %v, want nil for both: no body text, and a title never counts", asLoaded.RevertRate, titled.RevertRate)
 	}
+}
+
+func TestComputeRevertRateIsNullWithoutBodyText(t *testing.T) {
+	if got := computeRepoA(t, []PullRequestRow{bodyPR(1, "Revert x", ""), bodyPR(2, "Fix y", "  ")}).RevertRate; got != nil {
+		t.Errorf("merged pull requests with empty bodies: revert_rate = %v, want nil", *got)
+	}
+	if got := computeRepoA(t, nil).RevertRate; got != nil {
+		t.Errorf("no merged pull request: revert_rate = %v, want nil", *got)
+	}
+	got := computeRepoA(t, []PullRequestRow{bodyPR(1, "Fix x", "Adds a retry."), bodyPR(2, "Fix y", "")}).RevertRate
+	if got == nil {
+		t.Fatal("bodies present, no revert: revert_rate = nil, want measured 0")
+	}
+	assertFloat(t, "measured zero", *got, 0.0)
 }

@@ -118,6 +118,12 @@ type PullRequestRow struct {
 	// divergence dressed up as a bug fix. If Python's gap is ever closed,
 	// close this one in the same change, not before.
 	Title string
+	// HasText is true when the pull request body has non-whitespace text.
+	// RevertsPR is true when a body line names another pull request it
+	// reverts (RevertRateTier, revert.go). ClickHouse sets both: the body is
+	// not loaded into the worker.
+	HasText   bool
+	RevertsPR bool
 }
 
 // PullRequestReviewRow mirrors dev_health_ops.metrics.schemas.PullRequestReviewRow.
@@ -179,17 +185,18 @@ type RepoMetric struct {
 	// forced to 1, so 0 when nothing merged. It is still written so that an
 	// older reader and a rollback keep reading the value they always read. It
 	// is not the change failure rate: that is ChangeFailureRateIncident. It is
-	// not a measured revert rate either: with no title loaded the reverted
-	// count is always 0 (see Title above).
+	// not the revert rate either: with no title loaded the reverted count is
+	// always 0 (see Title above). The revert rate is RevertRate.
 	ChangeFailureRate float64
 	// ChangeFailureRateIncident is the day's incident-based change failure
 	// rate (changefailure.Rate over this repository's counts for the day). Nil
 	// is "not applicable" (no deployment) or "unknown" (no incident evidence);
 	// Compute leaves it nil and ApplyChangeFailure sets it.
 	ChangeFailureRateIncident *float64
-	// RevertRate is reverted / merged pull requests. Compute never sets it:
-	// nothing detects a reverted pull request yet (CHAOS-9034), and a rate
-	// that was not measured is stored as NULL (unknown), never as 0.
+	// RevertRate is merged pull requests whose own body says they revert
+	// another pull request / all merged pull requests (RevertRateTier). Nil
+	// (stored as NULL) when the day has no merged pull request with body
+	// text: not measured, never 0.
 	RevertRate *float64
 	ComputedAt time.Time
 	// PRSizeLOCSamples and BugRepairHoursSamples are the samples of PRSizeP50LOC/PRSizeP90LOC and MTTRHours, stored

@@ -203,6 +203,7 @@ func TestProviderRefusalsAreMappedToTheLegacyTextsAndFaultsToTheNamed503(t *test
 		"malformed":     {refusal(400, "malformed"), 400, `"detail":"Invalid SSO provider request"`},
 		"org missing":   {refusal(404, authprovision.ReasonOrganizationMissing), 404, `"detail":"Organization not found"`},
 		"name taken":    {refusal(409, "sso_provider_name_taken"), 409, `"detail":"An SSO provider with this name already exists"`},
+		"role refused":  {refusal(400, "default_role_refused"), 400, `"detail":"default_role must be viewer, member or admin on an SSO provider"`},
 		"other 409":     {refusal(409, "not_a_known_reason"), 503, providersUnavailableText},
 		"unavailable":   {errors.New("authprovision: auth-service provisioning route unavailable"), 503, providersUnavailableText},
 		"store fault":   {refusal(503, "store_unavailable"), 503, providersUnavailableText},

@@ -29,6 +29,7 @@ const (
 	ReasonOrganizationMissing  = "organization_not_found"
 	ReasonMalformed            = "malformed"
 	ReasonSSOProviderNameTaken = "sso_provider_name_taken"
+	ReasonDefaultRoleRefused   = "default_role_refused"
 )
 
 // SSOListRequest is the list's filter; a nil field is not sent and auth-service applies the legacy default.

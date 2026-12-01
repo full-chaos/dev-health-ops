@@ -362,6 +362,12 @@ func TestBuildExplainResponseBlockedWorkAppliesStatusFilterEverywhere(t *testing
 		if !strings.Contains(query, "status = 'blocked'") {
 			t.Fatalf("query missing blocked_work's status filter:\n%s", query)
 		}
+		if at := strings.LastIndex(query, "AS team_view"); at >= 0 {
+			// The driver and contributor rows, one per team, read each team's view (CHAOS-14771): the status filter is
+			// in the view's own filter of key columns and again in the read of the picked rows, beside org_id.
+			assertSameDepth(t, query[at:], "status = 'blocked'", "org_id = {org_id:String}")
+			continue
+		}
 		assertSameDepth(t, query, "status = 'blocked'", "org_id = {org_id:String}")
 	}
 }

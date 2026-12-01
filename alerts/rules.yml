@@ -542,6 +542,16 @@ groups:
       # advancing coverage board, and reports_complete=true -- nothing else
       # in the pipeline notices, and the counter sits unwatched.
       #
+      # Ratio, not recurrence (CHAOS-4240). The alert divides the skip counter by
+      # dev_health_provider_artifact_reads_total{provider,dataset}, the count of
+      # artifact read attempts (every skip is also a read, so the ratio is at
+      # most 1), and fires when more than 10% of a provider/dataset's reads were
+      # skipped over the window. The min-volume guard (>= 50 reads in the
+      # window) stops a quiet source from paging on one or two bad artifacts.
+      # Numerator and denominator use the same window and the same
+      # (provider, dataset) grouping; the reads counter has no reason,
+      # repository or run label either.
+      #
       # Window vs `for`, and why `for` is LONGER than the window. Skips land
       # in bursts, once per sync run, not as a continuous stream. A single
       # isolated burst keeps increase(...[window]) > 0 true for at most
@@ -681,9 +691,19 @@ groups:
       # still cannot.
       - alert: ProviderArtifactSkipsSustained
         expr: |
+          (
+            sum by (provider, dataset) (
+              increase(dev_health_provider_artifact_skipped_total[25h])
+            )
+            /
+            sum by (provider, dataset) (
+              increase(dev_health_provider_artifact_reads_total[25h])
+            )
+          ) > 0.1
+          and
           sum by (provider, dataset) (
-            increase(dev_health_provider_artifact_skipped_total[25h])
-          ) > 0
+            increase(dev_health_provider_artifact_reads_total[25h])
+          ) >= 50
         for: 26h
         labels:
           severity: warning
@@ -691,13 +711,12 @@ groups:
         annotations:
           summary: "Provider {{ $labels.provider }}/{{ $labels.dataset }} is sustaining artifact skips"
           description: |
-            dev_health_provider_artifact_skipped_total has stayed above zero
-            for {{ $labels.provider }}/{{ $labels.dataset }} for at least
-            26 hours -- a RECURRING partial failure, not an isolated bad
-            artifact (CHAOS-4184, follow-up to CHAOS-4177). This does not
-            measure how large a share of artifacts is failing, only that
-            skips keep recurring; check the raw counter and WARN log volume
-            to judge severity. It also aggregates across every organization
+            More than 10% of artifact reads for {{ $labels.provider }}/{{ $labels.dataset }}
+            were skipped (dev_health_provider_artifact_skipped_total over
+            dev_health_provider_artifact_reads_total, 25 h window, at least
+            50 reads) for at least 26 hours -- a SUSTAINED partial failure,
+            not an isolated bad artifact (CHAOS-4184, follow-up to CHAOS-4177;
+            the ratio is CHAOS-4240). It also aggregates across every organization
             sharing this provider/dataset (the metric carries no org label
             by design), so a sustained reading can be several different
             organizations' independent isolated skips rather than one

@@ -129,6 +129,31 @@ func TestPerRunTruncationCounterRendersPerProviderDatasetAndComponent(t *testing
 	absent.RecordPerRunTruncation("github", "cicd", "run_jobs", "per_run_cap")
 }
 
+func TestArtifactReadCounterAggregatesByProviderDatasetOnly(t *testing.T) {
+	t.Parallel()
+	metrics := NewMetrics()
+	metrics.RecordArtifactRead("GitHub", "cicd")
+	metrics.RecordArtifactRead("github", "cicd")
+	metrics.RecordArtifactRead("mystery", "org-4711/repo")
+
+	var output bytes.Buffer
+	if err := metrics.WritePrometheus(&output); err != nil {
+		t.Fatal(err)
+	}
+	rendered := output.String()
+	for _, want := range []string{
+		`dev_health_provider_artifact_reads_total{provider="github",dataset="cicd"} 2`,
+		`dev_health_provider_artifact_reads_total{provider="other",dataset="other"} 1`,
+		"# TYPE dev_health_provider_artifact_reads_total counter",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in:\n%s", want, rendered)
+		}
+	}
+	var absent *Metrics
+	absent.RecordArtifactRead("github", "cicd")
+}
+
 func TestMetricPerRunComponentLabelIsAllowlisted(t *testing.T) {
 	t.Parallel()
 	for input, want := range map[string]string{

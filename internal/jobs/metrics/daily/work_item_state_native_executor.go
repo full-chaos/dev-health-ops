@@ -145,7 +145,7 @@ func (executor *WorkItemStateExecutor) ComputeFamily(
 	if executor.missingAttributionObserver != nil {
 		_ = executor.missingAttributionObserver.ObserveWorkItemStateMissingAttribution(missingAttribution)
 	}
-	if len(rows) == 0 && len(computed.scopeRows) == 0 {
+	if len(rows) == 0 && len(computed.scopeRows) == 0 && len(computed.teamRows) == 0 {
 		return retracted, nil
 	}
 
@@ -153,7 +153,8 @@ func (executor *WorkItemStateExecutor) ComputeFamily(
 	// the count is added before the error check. Each view's rows are
 	// written under that view; blocked durations are per item, from the org
 	// set.
-	written, err := WriteWorkItemStateDurationsDaily(ctx, executor.conn, run.OrganizationID, day, rows, computed.scopeRows, computedAt)
+	written, err := WriteWorkItemStateDurationsDaily(ctx, executor.conn, run.OrganizationID, day,
+		rows, computed.scopeRows, computed.teamRows, computedAt)
 	total := retracted + written
 	if err != nil {
 		return wrapWorkItemScopePartialWrite("work_item_state", total, partition, err)
@@ -173,9 +174,11 @@ type workItemStateComputed struct {
 	ran  bool
 	read workItemScopeRead
 	// rows, itemRows and missingAttribution are of the org set; scopeRows
-	// are the rows of the scope set (the scope view).
+	// are the rows of the scope set (the scope view); teamRows are the org set
+	// fanned out to every team that owns an item (the team view).
 	rows               []workItemStateDailyRow
 	scopeRows          []workItemStateDailyRow
+	teamRows           []workItemStateDailyRow
 	itemRows           []workItemBlockedDurationDailyRow
 	missingAttribution int
 	ended              workitemmetrics.EndedRelationStats
@@ -217,6 +220,13 @@ func computeWorkItemStateRows(
 	computed.rows, computed.itemRows, computed.missingAttribution, computed.scopeRows = computeWorkItemStateViews(
 		scope, read, computedAt, blocked,
 	)
+	if len(read.Items) > 0 {
+		owners, err := loadWorkItemTeamOwners(ctx, conn, run.OrganizationID, read.Items, scope.start, scope.end)
+		if err != nil {
+			return workItemStateComputed{}, err
+		}
+		computed.teamRows = computeWorkItemStateTeamRows(scope, read, owners, computedAt, blocked)
+	}
 	return computed, nil
 }
 

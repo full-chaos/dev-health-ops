@@ -106,7 +106,7 @@ func TestWorkItemWritersWriteEveryRowUnderTheOrgAndTheScopeView(t *testing.T) {
 		{"work_item_state_durations_daily", 1, func(conn workItemBatchConn) (int, error) {
 			return WriteWorkItemStateDurationsDaily(ctx, conn, "org-a", rowViewsDay,
 				[]workItemStateDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t", Status: "open"}},
-				[]workItemStateDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t", Status: "open"}}, rowViewsComputedAt)
+				[]workItemStateDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t", Status: "open"}}, nil, rowViewsComputedAt)
 		}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -154,6 +154,31 @@ func TestWorkItemMetricsWriterStoresTheTeamRowsInTheBlockOfTheViewRows(t *testin
 	}
 }
 
+// The team rows of work_item_state_durations_daily are stored under row_view
+// 'team' in the block of the org and scope rows, each with its full hours. A
+// team key that no other view has counts once.
+func TestWorkItemStateWriterStoresTheTeamRowsInTheBlockOfTheViewRows(t *testing.T) {
+	conn := &liveLegacyConn{batch: &countingBatch{}}
+	row := workItemStateDailyRow{Provider: "github", WorkScopeID: "s", TeamID: "t", Status: "open", DurationHours: 5, ItemsTouched: 1}
+	coOwner := workItemStateDailyRow{Provider: "github", WorkScopeID: "s", TeamID: "u", Status: "open", DurationHours: 5, ItemsTouched: 1}
+	written, err := WriteWorkItemStateDurationsDaily(context.Background(), conn, "org-a", rowViewsDay,
+		[]workItemStateDailyRow{row}, []workItemStateDailyRow{row},
+		[]workItemStateDailyRow{row, coOwner}, rowViewsComputedAt)
+	if err != nil || written != 2 {
+		t.Fatalf("written = %d, err = %v, want the keys t and u", written, err)
+	}
+	var views []any
+	for _, appended := range conn.batch.appended {
+		views = append(views, appended[3], appended[6], appended[len(appended)-1])
+	}
+	if want := []any{"t", 5.0, "org", "t", 5.0, "scope", "t", 5.0, "team", "u", 5.0, "team"}; !reflect.DeepEqual(views, want) {
+		t.Fatalf("team_id, duration_hours and row_view of the appended rows = %v, want %v", views, want)
+	}
+	if conn.prepares != 1 || conn.batch.sends != 1 {
+		t.Fatalf("prepares=%d sends=%d, want one block", conn.prepares, conn.batch.sends)
+	}
+}
+
 // A writer whose connection cannot read the live legacy keys fails closed: it
 // stores nothing rather than leave a legacy row beside the view rows.
 func TestWorkItemWritersFailClosedWithoutAReadingConnection(t *testing.T) {
@@ -184,7 +209,7 @@ func TestWorkItemWritersDoNotPrepareABatchWhenTheLegacyReadFails(t *testing.T) {
 		"state": func(conn workItemBatchConn) (int, error) {
 			return WriteWorkItemStateDurationsDaily(ctx, conn, "org-a", rowViewsDay,
 				[]workItemStateDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t", Status: "open"}},
-				[]workItemStateDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t", Status: "open"}}, rowViewsComputedAt)
+				[]workItemStateDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t", Status: "open"}}, nil, rowViewsComputedAt)
 		},
 	} {
 		conn := &liveLegacyConn{batch: &countingBatch{}, queryErr: errors.New("read failed")}
@@ -255,7 +280,7 @@ func TestWorkItemStateWriterStoresTheLegacyRetractionInTheBlock(t *testing.T) {
 	}
 	written, err := WriteWorkItemStateDurationsDaily(context.Background(), conn, "org-a", rowViewsDay,
 		[]workItemStateDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t", TeamName: "T", Status: "open", DurationHours: 5, ItemsTouched: 2}},
-		[]workItemStateDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t", TeamName: "T", Status: "open", DurationHours: 5, ItemsTouched: 2}}, rowViewsComputedAt)
+		[]workItemStateDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t", TeamName: "T", Status: "open", DurationHours: 5, ItemsTouched: 2}}, nil, rowViewsComputedAt)
 	if err != nil || written != 2 {
 		t.Fatalf("written = %d, err = %v, want the row and its row of zeros", written, err)
 	}

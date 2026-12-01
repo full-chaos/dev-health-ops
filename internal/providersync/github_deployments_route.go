@@ -90,6 +90,7 @@ type deploymentRow struct {
 	MergedAt             *time.Time `json:"merged_at"`
 	PullRequestNumber    *int       `json:"pull_request_number"`
 	PullRequestTier      string     `json:"pull_request_tier,omitempty"`
+	CommitSHA            string     `json:"commit_sha,omitempty"`
 	ReleaseRef           string     `json:"release_ref"`
 	ReleaseRefConfidence float64    `json:"release_ref_confidence"`
 	OrgID                string     `json:"org_id"`

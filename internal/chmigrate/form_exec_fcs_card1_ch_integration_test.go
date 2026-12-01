@@ -552,8 +552,9 @@ func card1Query(ctx context.Context, conn driver.Conn, statement string) (card1R
 	for rows.Next() {
 		dest := make([]any, len(types))
 		for index, columnType := range types {
-			if strings.HasPrefix(columnType.DatabaseTypeName(), "Tuple(") {
-				dest[index] = new(any)
+			// A scalar subquery tuple is Nullable(Tuple(..)); its pointer ScanType is rejected by the Tuple column.
+			if name := columnType.DatabaseTypeName(); strings.HasPrefix(name, "Tuple(") || strings.HasPrefix(name, "Nullable(Tuple(") {
+				dest[index] = new([]any)
 				continue
 			}
 			dest[index] = reflect.New(columnType.ScanType()).Interface()

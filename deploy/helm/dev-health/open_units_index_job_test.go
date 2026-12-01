@@ -47,8 +47,8 @@ func TestOpenUnitsIndexJobIsOffByDefaultAndOrderedBeforeTheMigrateJob(t *testing
 		t.Fatal("no open-units index Job with the flag on")
 	}
 	annotations := job["metadata"].(map[string]any)["annotations"].(map[string]any)
-	if annotations["helm.sh/hook"] != "pre-install,pre-upgrade" || annotations["helm.sh/hook-weight"] != "-2" {
-		t.Fatalf("hook annotations = %v, want pre-install,pre-upgrade at weight -2", annotations)
+	if annotations["helm.sh/hook"] != "pre-upgrade" || annotations["helm.sh/hook-weight"] != "-2" {
+		t.Fatalf("hook annotations = %v, want pre-upgrade at weight -2", annotations)
 	}
 	c := container(t, job, "open-units-index")
 	want := []string{"migrate", "postgres", "build-index", "--lock-timeout=5s", "--deadline=240s", "--attempts=3", "--retry-delay=15s", "open-units"}

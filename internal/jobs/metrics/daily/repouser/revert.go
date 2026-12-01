@@ -22,6 +22,6 @@ var (
 )
 
 // ClassifyBody is the Go twin of the ClickHouse flags in pullRequestsQuery.
-func ClassifyBody(body string) (hasText, revertsPR bool) {
+func ClassifyBody(body string, number int) (hasText, revertsPR bool) {
 	return bodyTextRegexp.MatchString(body), revertBodyRegexp.MatchString(body)
 }

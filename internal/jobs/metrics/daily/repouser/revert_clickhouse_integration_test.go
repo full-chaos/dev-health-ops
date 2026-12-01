@@ -39,12 +39,12 @@ func TestPullRequestsQueryRevertFlagsMatchGoClassifier(t *testing.T) {
 	for i, c := range revertBodyCorpus {
 		encoded := base64.StdEncoding.EncodeToString([]byte(c.body))
 		if err := conn.Exec(ctx, `INSERT INTO git_pull_requests (repo_id, number, created_at, merged_at, body, org_id, last_synced) VALUES
-(toUUID('`+repo.String()+`'), `+strconv.Itoa(i+1)+`, toDateTime64('2026-08-24 09:00:00', 3, 'UTC'), toDateTime64('2026-08-24 12:00:00', 3, 'UTC'), base64Decode('`+encoded+`'), '`+org+`', toDateTime64('2026-08-24 13:00:00', 3, 'UTC'))`); err != nil {
+(toUUID('`+repo.String()+`'), `+strconv.Itoa(corpusNumber(i, c))+`, toDateTime64('2026-08-24 09:00:00', 3, 'UTC'), toDateTime64('2026-08-24 12:00:00', 3, 'UTC'), base64Decode('`+encoded+`'), '`+org+`', toDateTime64('2026-08-24 13:00:00', 3, 'UTC'))`); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// A NULL body is no text.
-	nullNumber := len(revertBodyCorpus) + 1
+	nullNumber := 1000
 	if err := conn.Exec(ctx, `INSERT INTO git_pull_requests (repo_id, number, created_at, merged_at, body, org_id, last_synced) VALUES
 (toUUID('`+repo.String()+`'), `+strconv.Itoa(nullNumber)+`, toDateTime64('2026-08-24 09:00:00', 3, 'UTC'), toDateTime64('2026-08-24 12:00:00', 3, 'UTC'), NULL, '`+org+`', toDateTime64('2026-08-24 13:00:00', 3, 'UTC'))`); err != nil {
 		t.Fatal(err)
@@ -64,11 +64,11 @@ func TestPullRequestsQueryRevertFlagsMatchGoClassifier(t *testing.T) {
 		byNumber[row.Number] = row
 	}
 	for i, c := range revertBodyCorpus {
-		row, ok := byNumber[i+1]
+		row, ok := byNumber[corpusNumber(i, c)]
 		if !ok {
-			t.Fatalf("%s: pull request %d not loaded", c.name, i+1)
+			t.Fatalf("%s: pull request %d not loaded", c.name, corpusNumber(i, c))
 		}
-		goText, goReverts := ClassifyBody(c.body)
+		goText, goReverts := ClassifyBody(c.body, corpusNumber(i, c))
 		if row.HasText != goText || row.RevertsPR != goReverts {
 			t.Errorf("%s: ClickHouse flags = %v, %v; Go = %v, %v", c.name, row.HasText, row.RevertsPR, goText, goReverts)
 		}

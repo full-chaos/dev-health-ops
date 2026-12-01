@@ -308,7 +308,7 @@ func findUser(t *testing.T, rows []UserMetric, repoID uuid.UUID, email string) U
 
 func bodyPR(number int, title, body string) PullRequestRow {
 	merged := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
-	hasText, reverts := ClassifyBody(body)
+	hasText, reverts := ClassifyBody(body, number)
 	return PullRequestRow{
 		RepoID: repoA, Number: number, AuthorEmail: "bob@example.com", AuthorName: "Bob",
 		CreatedAt: time.Date(2026, 7, 20, 8, 0, 0, 0, time.UTC), MergedAt: &merged,

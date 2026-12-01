@@ -77,7 +77,9 @@ type Response struct {
 	// repository filter narrowed the cells, false when it cannot (the individual
 	// heatmap is keyed by a person). FilterEmptyReason: null, or why a filter set
 	// that names repositories matched nothing (teamscope.ClassifyEmptyFilter), or
-	// service_not_found for an unresolved service scope (CHAOS-13707).
+	// service_not_found for an unresolved service scope (CHAOS-13707), or
+	// team_owns_no_repository when no repository is named and the selected teams own
+	// none (CHAOS-13870).
 	RepoFilterApplied *bool   `json:"repo_filter_applied"`
 	FilterEmptyReason *string `json:"filter_empty_reason"`
 }

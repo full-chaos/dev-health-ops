@@ -1,0 +1,174 @@
+{
+ "form": "SIG-LIVE-1.f0",
+ "note": "G3 start/end are 0 here: the CI fills them",
+ "bodies": {
+  "G1": {
+   "row": "CHAOS-14115",
+   "body": {
+    "schemaVersion": "v1",
+    "start": 1795338000000,
+    "end": 1796083200000,
+    "requestType": "scalar",
+    "compositeQuery": {
+     "queries": [
+      {
+       "type": "clickhouse_sql",
+       "spec": {
+        "name": "F",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table IN ('samples_v4', 'time_series_v4') AND partition_id >= '20261121' AND partition_id <= '20261202') NOT BETWEEN 1 AND 9990000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table IN ('samples_v4', 'time_series_v4')) > '20261122', 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4 WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795334400000 AND unix_milli < 1796083200000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795338000000 AND unix_milli < 1796083200000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
+        "disabled": false
+       }
+      }
+     ]
+    }
+   }
+  },
+  "G2": {
+   "row": "CHAOS-14555",
+   "body": {
+    "schemaVersion": "v1",
+    "start": 1795510800000,
+    "end": 1796083200000,
+    "requestType": "scalar",
+    "compositeQuery": {
+     "queries": [
+      {
+       "type": "clickhouse_sql",
+       "spec": {
+        "name": "F",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table IN ('samples_v4', 'time_series_v4') AND partition_id >= '20261123' AND partition_id <= '20261202') NOT BETWEEN 1 AND 9990000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table IN ('samples_v4', 'time_series_v4')) > '20261124', 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4 WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795507200000 AND unix_milli < 1796083200000 AND cost_gate = 0 AND (metric_name = 'dev_health_testops_report_slots_revived_total' OR JSONExtractString(labels, 'reason') IN ('legacy_case_rows_skipped', 'legacy_ids_capped', 'other')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795510800000 AND unix_milli < 1796083200000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
+        "disabled": false
+       }
+      }
+     ]
+    }
+   }
+  },
+  "G3": {
+   "row": "CHAOS-14304",
+   "body": {
+    "schemaVersion": "v1",
+    "start": 0,
+    "end": 0,
+    "requestType": "scalar",
+    "compositeQuery": {
+     "queries": [
+      {
+       "type": "clickhouse_sql",
+       "spec": {
+        "name": "F",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table IN ('samples_v4', 'time_series_v4') AND partition_id >= toString(toYYYYMMDD(toDate(fromUnixTimestamp(toUInt32(intDiv(toUInt64(${START_MS}), 1000) - 86400))))) AND partition_id <= toString(toYYYYMMDD(toDate(fromUnixTimestamp(toUInt32(intDiv(toUInt64(${END_MS}), 1000) + 86400)))))) NOT BETWEEN 1 AND 9990000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4 WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok') AND unix_milli >= toInt64(${START_MS}) - 3600000 AND unix_milli < toInt64(${END_MS}) AND cost_gate = 0 AND (metric_name = 'sync_dispatch_backfill_wait_read_ok' OR (JSONExtractString(labels, 'provider') = 'github' AND JSONExtractString(labels, 'cost_class') = 'medium')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok') AND unix_milli >= toInt64(${START_MS}) AND unix_milli < toInt64(${END_MS}) AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
+        "disabled": false
+       }
+      }
+     ]
+    }
+   }
+  },
+  "G4": {
+   "row": "CHAOS-9184",
+   "body": {
+    "schemaVersion": "v1",
+    "start": 1795312800000,
+    "end": 1796083200000,
+    "requestType": "scalar",
+    "compositeQuery": {
+     "queries": [
+      {
+       "type": "clickhouse_sql",
+       "spec": {
+        "name": "F",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2') AND partition_id >= '20261121' AND partition_id <= '20261202') NOT BETWEEN 1 AND 19000000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2')) > '20261122', 'STOP-COST-GATE')) AS cost_gate SELECT count() AS n_total, countIf(position(body, 'analytics: query cancelled by the client') > 0) AS cancel_lines, countIf(position(body, 'degraded to 503') > 0 AND position(body, 'context canceled') > 0) AS degraded_cancel, countIf(position(body, 'resolver error unwrap chain') > 0 AND position(body, 'context canceled') > 0) AS chain_cancel, toString(toDate(fromUnixTimestamp(toUInt32(intDiv(max(timestamp), 1000000000))), 'UTC')) AS last_day FROM signoz_logs.distributed_logs_v2 WHERE ts_bucket_start >= 1795311000 AND ts_bucket_start <= 1796083200 AND timestamp >= 1795312800000000000 AND timestamp < 1796083200000000000 AND resources_string['service.name'] = 'query-api' AND cost_gate = 0",
+        "disabled": false
+       }
+      }
+     ]
+    }
+   }
+  },
+  "G5": {
+   "row": "CHAOS-14379 spans",
+   "body": {
+    "schemaVersion": "v1",
+    "start": 1795237200000,
+    "end": 1796083200000,
+    "requestType": "scalar",
+    "compositeQuery": {
+     "queries": [
+      {
+       "type": "clickhouse_sql",
+       "spec": {
+        "name": "F",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_traces' AND table IN ('signoz_index_v3') AND partition_id >= '20261120' AND partition_id <= '20261202') NOT BETWEEN 1 AND 19000000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_traces' AND table IN ('signoz_index_v3')) > '20261121', 'STOP-COST-GATE')) AS cost_gate SELECT count() AS calls, countIf(has_error) AS error_spans, countIf(name = 'query-api.analytics') AS analytics_calls, countIf(name = 'query-api.operatingReview') AS opreview_calls, countIf(name = 'query-api.workGraphFlow') AS flow_calls, toString(toDate(max(timestamp), 'UTC')) AS last_day FROM signoz_traces.distributed_signoz_index_v3 WHERE ts_bucket_start >= 1795235400 AND ts_bucket_start <= 1796083200 AND timestamp >= fromUnixTimestamp64Milli(toInt64(1795237200000)) AND timestamp < fromUnixTimestamp64Milli(toInt64(1796083200000)) AND resource_string_service$$name = 'query-api' AND name IN ('query-api.analytics', 'query-api.operatingReview', 'query-api.workGraphFlow') AND cost_gate = 0",
+        "disabled": false
+       }
+      }
+     ]
+    }
+   }
+  },
+  "G6": {
+   "row": "CHAOS-14379 logs",
+   "body": {
+    "schemaVersion": "v1",
+    "start": 1795237200000,
+    "end": 1796083200000,
+    "requestType": "scalar",
+    "compositeQuery": {
+     "queries": [
+      {
+       "type": "clickhouse_sql",
+       "spec": {
+        "name": "F",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2') AND partition_id >= '20261120' AND partition_id <= '20261202') NOT BETWEEN 1 AND 19000000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2')) > '20261121', 'STOP-COST-GATE')) AS cost_gate SELECT count() AS n_total, countIf(position(body, 'resolver error unwrap chain') > 0 OR position(body, 'resolver error masked from the client') > 0) AS resolver_error_lines, toString(toDate(fromUnixTimestamp(toUInt32(intDiv(max(timestamp), 1000000000))), 'UTC')) AS last_day FROM signoz_logs.distributed_logs_v2 WHERE ts_bucket_start >= 1795235400 AND ts_bucket_start <= 1796083200 AND timestamp >= 1795237200000000000 AND timestamp < 1796083200000000000 AND resources_string['service.name'] = 'query-api' AND cost_gate = 0",
+        "disabled": false
+       }
+      }
+     ]
+    }
+   }
+  },
+  "G7": {
+   "row": "CHAOS-14054",
+   "body": {
+    "schemaVersion": "v1",
+    "start": 1795842000000,
+    "end": 1796083200000,
+    "requestType": "scalar",
+    "compositeQuery": {
+     "queries": [
+      {
+       "type": "clickhouse_sql",
+       "spec": {
+        "name": "F",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2') AND partition_id >= '20261127' AND partition_id <= '20261202') NOT BETWEEN 1 AND 19000000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2')) > '20261128', 'STOP-COST-GATE')) AS cost_gate SELECT svc, n_all, n_hit FROM (SELECT arrayJoin(['dev-health-go-stream-external', 'dev-health-go-stream-ingest', 'dev-health-go-stream-pagerduty']) AS svc) AS l LEFT JOIN (SELECT resources_string['service.name'] AS s, count() AS n_all, countIf(position(body, 'use of closed network connection') > 0 OR arrayExists(v -> position(v, 'use of closed network connection') > 0, mapValues(attributes_string))) AS n_hit FROM signoz_logs.distributed_logs_v2 WHERE ts_bucket_start >= 1795840200 AND ts_bucket_start <= 1796083200 AND timestamp >= 1795842000000000000 AND timestamp < 1796083200000000000 AND resources_string['service.name'] IN ('dev-health-go-stream-external', 'dev-health-go-stream-ingest', 'dev-health-go-stream-pagerduty') AND cost_gate = 0 GROUP BY s) AS r ON r.s = l.svc WHERE cost_gate = 0 ORDER BY svc",
+        "disabled": false
+       }
+      }
+     ]
+    }
+   }
+  },
+  "G8": {
+   "row": "CHAOS-14598",
+   "body": {
+    "schemaVersion": "v1",
+    "start": 1795680000000,
+    "end": 1796083200000,
+    "requestType": "scalar",
+    "compositeQuery": {
+     "queries": [
+      {
+       "type": "clickhouse_sql",
+       "spec": {
+        "name": "F",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2') AND partition_id >= '20261125' AND partition_id <= '20261202') NOT BETWEEN 1 AND 19000000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2')) > '20261126', 'STOP-COST-GATE')) AS cost_gate SELECT count() AS n_with_attr, countIf(attributes_string['excluded_non_report_artifact_prefix_source_name'] = 'config') AS n_config, countIf(attributes_string['excluded_non_report_artifact_prefix_source_name'] = 'code') AS n_code, countIf(attributes_string['excluded_non_report_artifact_prefix_source_name'] NOT IN ('config', 'code')) AS n_other, countIf(position(body, 'github tests chunk excluded artifacts by name prefix') > 0) AS n_msg, uniqExact(resources_string['service.name']) AS n_svc FROM signoz_logs.distributed_logs_v2 WHERE ts_bucket_start >= 1795678200 AND ts_bucket_start <= 1796083200 AND timestamp >= 1795680000000000000 AND timestamp < 1796083200000000000 AND mapContains(attributes_string, 'excluded_non_report_artifact_prefix_source_name') AND cost_gate = 0",
+        "disabled": false
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

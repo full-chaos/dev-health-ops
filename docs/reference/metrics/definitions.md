@@ -240,12 +240,21 @@ Do not read it for change failure rate. It is planned for removal.
 
 ### Revert rate
 
-Revert rate is reverted pull requests divided by merged pull requests. It is
-**not measured yet**: no writer detects a reverted pull request (the loader does
-not read the pull request title), so `repo_metrics_daily.revert_rate` is empty
-(`NULL`) on every row and every surface shows no data, never 0%. The deprecated
-`change_failure_rate` column is not copied into it: the reverted count behind
-that column was always 0. A real detector is a follow-up.
+Revert rate is merged pull requests whose own body says they revert another
+pull request, divided by all merged pull requests of the repository and day.
+This is the `explicit_text` tier, the only one that feeds the value. A body
+line must start with `Reverts owner/repo#N` (GitHub revert button),
+`This reverts merge request !N` (GitLab) or `This reverts pull request #N`
+(also `PR`), in any letter case. `This reverts commit <sha>` names a commit and
+does not count. A title never counts. ClickHouse classifies the body when the
+daily job loads the pull requests.
+
+`repo_metrics_daily.revert_rate` is empty (`NULL`) when the day has no merged
+pull request with body text, so a surface shows no data, never 0%. With body
+text and no revert it is a measured `0`. The window value is total reverted /
+total merged. A stored day gets a value when the daily job recomputes it. The
+deprecated `change_failure_rate` column is not copied into it: the reverted
+count behind that column was always 0.
 
 ### Deployment failure rate
 

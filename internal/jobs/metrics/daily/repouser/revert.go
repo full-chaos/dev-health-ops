@@ -1,9 +1,6 @@
 package repouser
 
-import (
-	"regexp"
-	"strings"
-)
+import "regexp"
 
 // RevertRateTier is the only tier that feeds repo_metrics_daily.revert_rate:
 // a merged pull request counts as a revert when its own body says it reverts
@@ -26,8 +23,5 @@ var (
 
 // ClassifyBody is the Go twin of the ClickHouse flags in pullRequestsQuery.
 func ClassifyBody(body string) (hasText, revertsPR bool) {
-	if strings.TrimSpace(body) == "" {
-		return false, false
-	}
 	return bodyTextRegexp.MatchString(body), revertBodyRegexp.MatchString(body)
 }

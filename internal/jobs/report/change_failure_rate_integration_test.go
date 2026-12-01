@@ -154,7 +154,7 @@ func TestChangeFailureRateChartIsTheWindowRuleOverTheCounts(t *testing.T) {
 }
 
 // A report chart of revert rate draws only a measured rate. The writer stores
-// none today (nothing detects a reverted pull request), so a day with merged
+// none for a day with no pull request body text, so a day with merged
 // pull requests has no point: it is not 0%, and the deprecated
 // change_failure_rate column is not read for it. The second organization
 // holds a stored rate, as a revert detector will write it: the chart can draw.

@@ -979,7 +979,7 @@ internal/queryapi/cognitiveload/cognitiveload.go|fetchOwnershipCandidates|*strin
 internal/queryapi/complexitytimeseries/complexitytimeseries.go|fetchFileTimeseries|*time.Time,*string,*string,**uint32,**float64,**uint32,**uint32|9bcc3fe51e5c|spliced-select-list
 internal/queryapi/complexitytimeseries/complexitytimeseries.go|fetchRepoTimeseries|*time.Time,*string,**uint64,**uint64,**float64,**uint64,**uint64|29e1e0d0d0ac|spliced-select-list
 internal/queryapi/compoundingrisk/read.go|latestDay|**time.Time|76c97b6bae01|not-describable
-internal/queryapi/compoundingrisk/read.go|latestRowsLimit|*string,**float64,*string,**float64,**float64,**float64,**float64,**float64,**float64,**float64,**float64,**float64,**float64,*float64,*float64,*float64,*float64,*float64,*float64,*time.Time|d003efe3a9a3|not-describable
+internal/queryapi/compoundingrisk/read.go|latestRowsLimit|*string,**float64,*string,**float64,**float64,**float64,**float64,**float64,**float64,**float64,**float64,**float64,**float64,*float64,*float64,*float64,*float64,*float64,*float64,*time.Time,**float64,**float64,**float64|0fda2d4d7c48|not-describable
 internal/queryapi/compoundingrisk/read.go|repoTrend|*time.Time,**float64|08d7d1ffd280|not-describable
 internal/queryapi/datahealth/connectors.go|Connectors|*string,*string,*[]byte,**time.Time,**bool,**string,*[]byte,**time.Time,**int32,**time.Time,**time.Time,*[]byte,**string|9689c6e6abc7|not-describable
 internal/queryapi/datahealth/coverage.go|MetricLineage|**time.Time,*uint64|b1206298af50|not-describable

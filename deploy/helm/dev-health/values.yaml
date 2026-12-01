@@ -1637,8 +1637,8 @@ migrations:
     #    SHARE lock on sync_run_units). OFF = no such Job in the render; turn it
     #    on for the roll that carries revision 0159 on a database with a large
     #    sync_run_units. The Job fails, and so does the release before the
-    #    migrate Job, unless the index ends present and valid. With
-    #    localBundledPostgres the Job runs on pre-upgrade only. Pass a helm --timeout above activeDeadlineSeconds.
+    #    migrate Job, unless the index ends present and valid. The Job runs on
+    #    pre-upgrade only (a fresh install has no table when pre-install hooks run; the revision builds the index on the empty table). Pass a helm --timeout above activeDeadlineSeconds.
     streakIndex:
       enabled: false
       # -- 1700 since revision 0167's finalize-outbox hook Job joined the budget: ix_sync_run_units_failure_streak is
@@ -1660,8 +1660,8 @@ migrations:
     #    SHARE lock on sync_run_units). OFF = no such Job in the render; turn it
     #    on for the roll that carries revision 0161 on a database with a large
     #    sync_run_units. The Job fails, and so does the release before the
-    #    migrate Job, unless the index ends present and valid. With
-    #    localBundledPostgres the Job runs on pre-upgrade only. Pass a helm --timeout above activeDeadlineSeconds.
+    #    migrate Job, unless the index ends present and valid. The Job runs on
+    #    pre-upgrade only (a fresh install has no table when pre-install hooks run; the revision builds the index on the empty table). Pass a helm --timeout above activeDeadlineSeconds.
     openUnitsIndex:
       enabled: false
       # -- The index is small (about 2 MiB at 830k units), so the Job is short. The hook budget is
@@ -1685,8 +1685,8 @@ migrations:
     #    such Job in the render; turn it on for the roll that carries revision
     #    0167 on a database with a large worker_job_outbox. The Job fails, and
     #    so does the release before the migrate Job, unless the index ends
-    #    present and valid. With localBundledPostgres the Job runs on
-    #    pre-upgrade only. Pass a helm --timeout above activeDeadlineSeconds.
+    #    present and valid. The Job runs on pre-upgrade only (a fresh
+    #    install has no table when pre-install hooks run; the revision builds the index on the empty table). Pass a helm --timeout above activeDeadlineSeconds.
     finalizeOutboxIndex:
       enabled: false
       # -- The index holds only the metrics.daily_finalize rows (about 49k of 482k outbox rows), so the Job is short.

@@ -266,8 +266,8 @@ func (r *gitRepo) classify(base, head string) string {
 }
 
 // seedGoYml is the smallest base go.yml the classifier parses: its on.push.paths are the Go test inputs that are never
-// docs-only. ci/bigboy/** stands in for the real list's Go-read docs paths.
-const seedGoYml = "name: Go\non:\n  push:\n    branches: [main]\n    paths:\n      # a comment line is skipped\n      - '**/*.go'\n      - 'ci/bigboy/**'\n      - 'docs/go-*.md'\n  pull_request:\n    paths:\n      - 'docs/**'\n"
+// docs-only. ci/gate-inputs/** stands in for the real list's Go-read docs paths.
+const seedGoYml = "name: Go\non:\n  push:\n    branches: [main]\n    paths:\n      # a comment line is skipped\n      - '**/*.go'\n      - 'ci/gate-inputs/**'\n      - 'docs/go-*.md'\n  pull_request:\n    paths:\n      - 'docs/**'\n"
 
 func seedFiles() map[string]string {
 	return map[string]string{"seed.txt": "s", ".github/workflows/go.yml": seedGoYml}
@@ -281,7 +281,7 @@ func TestCodeQLDocsOnlyClassifier(t *testing.T) {
 		want  string
 	}{
 		{"markdown in a directory (the 10950 shape)", map[string]string{"ci/other/README.md": "a"}, map[string]string{"ci/other/README.md": "b"}, "true"},
-		{"a docs path the base go.yml lists as a Go input (the 10950 file: ci/bigboy/**)", map[string]string{"ci/bigboy/README.md": "a"}, map[string]string{"ci/bigboy/README.md": "b"}, "false"},
+		{"a docs path the base go.yml lists as a Go input (the 10950 file: ci/gate-inputs/**)", map[string]string{"ci/gate-inputs/README.md": "a"}, map[string]string{"ci/gate-inputs/README.md": "b"}, "false"},
 		{"a docs/ file a single-star Go input glob matches", nil, map[string]string{"docs/go-migration-matrix.md": "x"}, "false"},
 		{"a single star does not cross a directory", nil, map[string]string{"docs/go-x/a.md": "x"}, "true"},
 		{"pull_request paths are not read (push paths are the Go inputs)", nil, map[string]string{"docs/a.md": "x"}, "true"},

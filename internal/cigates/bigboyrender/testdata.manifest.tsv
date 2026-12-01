@@ -1,7 +1,7 @@
 # Every file under internal/cigates/bigboyrender/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
 # python-recorded set: a5d55de42891a0939448394507259660770e8448e0718c348adc04e724e817a8 (240 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-e7f90398b76566b680579d00ff1a6865fced9ceafb9758894036249e2dbb6acb	hand-written	README.md
+5240c2298a71859501833ed40f654385e0bd16412584e54473ae8a5bb1def873	hand-written	README.md
 b2974268e4501179ce3aee6fb44b1afe41ef0c434b42c801f85fc3ae1e2c386d	hand-written	parity/bump-arm-comment-unicode-space/args
 aa93318a0ac43638c58a2722a53a89800a86139c5946c64c386b0480b0371fd9	hand-written	parity/bump-arm-comment-unicode-space/in/values.local.yaml
 a99e08b0d0185bc50f6c65856019730351b265d018d287e1c75814f672a350d8	hand-written	parity/bump-arm-comment-unicode-space/in/values.prod.yaml

@@ -55,14 +55,6 @@ internal/cigates/affected	scan.go	unexpressed
 internal/cigates/affectedmatrix	ci_script_helpers_test.go	unexpressed
 internal/cigates/affectedmodule	ci_script_helpers_test.go	unexpressed
 internal/cigates/affectedreject	ci_script_helpers_test.go	unexpressed
-internal/cigates/bigboy	acr_db_init_fetch_test.go	unexpressed
-internal/cigates/bigboy	cigate_build_test.go	unexpressed
-internal/cigates/bigboy	compose_ch_users_test.go	unexpressed
-internal/cigates/bigboy	compose_one_file_test.go	unexpressed
-internal/cigates/bigboy	composecfg_postgres_test.go	unexpressed
-internal/cigates/bigboy	cut_harness_test.go	unexpressed
-internal/cigates/bigboy	harness_test.go	unexpressed
-internal/cigates/bigboy	repin_support_test.go	unexpressed
 internal/cigates/bigboyrender	helpers_test.go	unexpressed
 internal/cigates/bigboyrender	parity_test.go	cmd/cigate
 internal/cigates/bigboyrender	parity_test.go	unexpressed

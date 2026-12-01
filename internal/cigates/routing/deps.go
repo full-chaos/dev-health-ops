@@ -1,6 +1,6 @@
 // Package routing holds bigboy's plane-split routing tools: the traefik router generator, the query-api env generator,
 // the route coverage probe and the web env-name parity check. cmd/cigate runs them (plane-split-router,
-// query-api-flags, route-coverage, web-env-parity); ci/bigboy/bigboy-cut.sh calls those subcommands.
+// query-api-flags, route-coverage, web-env-parity); the deploy repo's bigboy-cut.sh calls those subcommands.
 //
 // Each was a Python script; the ports keep their arguments, exit codes and output byte for byte (testdata/README.md
 // records the Python runs the tests replay).

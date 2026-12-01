@@ -76,7 +76,7 @@ func TestPostureIntegrationListsTheSixteenPackagesOnATrigger(t *testing.T) {
 		"internal/testsupport/domainroledb/domainroledb.go", "internal/storage/postgres/domain_authorization.go",
 		"internal/storage/postgres/posture_manifest.go", "internal/storage/postgres/role_posture_integration_test.go",
 		"internal/storage/postgres/authschema/x.go", "internal/storage/postgres/aclguard/x.go",
-		"internal/storage/roleprovision/x.go", "ci/bigboy/pg-grants-check.sh", "ci/posture_integration_packages.tsv", "ci/posture_integration.sh",
+		"internal/storage/roleprovision/x.go", "ci/posture_integration_packages.tsv", "ci/posture_integration.sh",
 	}
 	for _, k := range keys { // every listed package directory is itself a trigger
 		triggers = append(triggers, k+"/anything.go")

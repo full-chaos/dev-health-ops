@@ -1611,8 +1611,8 @@ func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
 		for _, label := range []string{"stmt5", "stmt8"} {
 			text := forms[label]
 			if label == p.label {
-				if c := strings.Count(text, p.hash); c != 5 {
-					t.Fatalf("DROP-PART %s: %d hash filters, want 5", p.label, c)
+				if c := strings.Count(text, p.hash); c != 6 {
+					t.Fatalf("DROP-PART %s: %d hash texts, want 6 (5 filters + the header comment)", p.label, c)
 				}
 				text = strings.ReplaceAll(text, p.hash, strings.Replace(p.hash, "% 2 = ", "% 2 = 2 + ", 1))
 			}

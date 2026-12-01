@@ -12,7 +12,7 @@ mkdir -p "${T}/bin"
 DIGEST="sha256:$(printf 'a%.0s' {1..64})"
 OTHER="sha256:$(printf 'b%.0s' {1..64})"
 cat > "${T}/Dockerfile" <<DF
-ARG GO_BUILD_IMAGE="mirror.gcr.io/library/golang:1.27.4-alpine@${DIGEST}"
+ARG GO_BUILD_IMAGE="ghcr.io/full-chaos/library/golang:1.27.4-alpine@${DIGEST}"
 ARG GO_RUNTIME_IMAGE="gcr.io/distroless/static-debian12:nonroot@${OTHER}"
 FROM \${GO_BUILD_IMAGE} AS build
 DF
@@ -27,7 +27,7 @@ printf '%s\n' \
   '  pull)' \
   '    ref="$2"' \
   '    case "${ref}" in' \
-  '      mirror.gcr.io/*) key=mirror; fails="${FAKE_FAIL_MIRROR:-0}" ;;' \
+  '      ghcr.io/full-chaos/*) key=mirror; fails="${FAKE_FAIL_MIRROR:-0}" ;;' \
   '      docker.io/*) key=dockerio; fails="${FAKE_FAIL_DOCKERIO:-0}" ;;' \
   '      gcr.io/*) key=gcr; fails="${FAKE_FAIL_GCR:-0}" ;;' \
   '      *) echo "stub: unknown source ${ref}" >&2; exit 99 ;;' \
@@ -77,7 +77,7 @@ run() {
     PULL_BACKOFF_SECS="0 0" bash -c 'source "$1"; "$3" "$2"; r=$?; tv="$4"; echo "TAG=${!tv:-}"; exit "$r"' _ "${LIB}" "${DF:-${T}/Dockerfile}" "${FN:-pull_pinned_base_image}" "${TV:-PINNED_BASE_TAG}" 2>&1)"
   RC=$?
   set -e
-  PULLS_MIRROR="$(grep -c '^docker pull mirror.gcr.io/' "${FAKE_LOG}" || true)"
+  PULLS_MIRROR="$(grep -c '^docker pull ghcr.io/full-chaos/' "${FAKE_LOG}" || true)"
   PULLS_DOCKERIO="$(grep -c '^docker pull docker.io/' "${FAKE_LOG}" || true)"
   PULLS_GCR="$(grep -c '^docker pull gcr.io/' "${FAKE_LOG}" || true)"
   case "${name}" in t*) printf '=== %s rc=%s mirror=%s dockerio=%s\n%s\n' "${name}" "${RC}" "${PULLS_MIRROR}" "${PULLS_DOCKERIO}" "$(printf '%s\n' "${OUT}" | norm)" >> "${GOLDEN_OUT}" ;; esac
@@ -93,7 +93,7 @@ if grep -q "^docker pull docker.io/library/golang@${DIGEST}\$" "${T}/d.plain.t2/
 
 run t3 FAKE_FAIL_MIRROR=9 FAKE_FAIL_DOCKERIO=9 "${SEEN}"
 if { [ "${RC}" != 0 ] && [ "${PULLS_MIRROR}" = 3 ] && [ "${PULLS_DOCKERIO}" = 3 ]; }; then ok "t3 both fail: 3+3 tries, non-zero"; else bad "t3 (rc=${RC} m=${PULLS_MIRROR} d=${PULLS_DOCKERIO})"; fi
-if grep -q "^FAIL: base image golang@${DIGEST} could not be pulled from: mirror.gcr.io (3 tries), docker.io (3 tries)" <<<"${OUT}"; then ok "t3 named failure line"; else bad "t3 named line"; fi
+if grep -q "^FAIL: base image golang@${DIGEST} could not be pulled from: ghcr.io/full-chaos (3 tries), docker.io (3 tries)" <<<"${OUT}"; then ok "t3 named failure line"; else bad "t3 named line"; fi
 
 run t4 "FAKE_SEEN_DIGEST=${OTHER}"
 if { [ "${RC}" != 0 ] && [ "${PULLS_MIRROR}" = 3 ] && [ "${PULLS_DOCKERIO}" = 3 ]; }; then ok "t4 digest mismatch counts as a failed try"; else bad "t4 (rc=${RC} m=${PULLS_MIRROR} d=${PULLS_DOCKERIO})"; fi
@@ -104,7 +104,7 @@ run t4c "FAKE_SEEN_DIGEST=${OTHER},sha256:$(printf 'd%.0s' {1..64})"
 if [ "${RC}" != 0 ] && [ "${PULLS_MIRROR}" = 3 ] && [ "${PULLS_DOCKERIO}" = 3 ] && grep -q 'digest=mismatch' <<<"${OUT}"; then ok "t4c 2 RepoDigests, none match: failed try, digest=mismatch"; else bad "t4c (rc=${RC})"; fi
 
 run t4d FAKE_TAG_RC=42 "${SEEN}"
-if [ "${RC}" = 1 ] && grep -q "^FAIL: docker tag of mirror.gcr.io/library/golang@${DIGEST} to dho-go-build-base:local-[0-9]* failed rc=42" <<<"${OUT}" && grep -qx 'TAG=' <<<"${OUT}"; then ok "t4d docker tag rc 42: helper rc 1, named line, PINNED_BASE_TAG unset"; else bad "t4d (rc=${RC}): ${OUT}"; fi
+if [ "${RC}" = 1 ] && grep -q "^FAIL: docker tag of ghcr.io/full-chaos/library/golang@${DIGEST} to dho-go-build-base:local-[0-9]* failed rc=42" <<<"${OUT}" && grep -qx 'TAG=' <<<"${OUT}"; then ok "t4d docker tag rc 42: helper rc 1, named line, PINNED_BASE_TAG unset"; else bad "t4d (rc=${RC}): ${OUT}"; fi
 
 run t4e FAKE_INSPECT_RC=3 "${SEEN}"
 if [ "${RC}" != 0 ] && [ "${PULLS_MIRROR}" = 3 ] && [ "${PULLS_DOCKERIO}" = 3 ] && grep -q 'digest=inspect-failed' <<<"${OUT}" && grep -q 'rc=3 ' <<<"${OUT}"; then ok "t4e docker image inspect rc 3: failed try (digest=inspect-failed), no tag"; else bad "t4e (rc=${RC}): ${OUT}"; fi
@@ -114,7 +114,7 @@ if [ "${RC}" = 1 ] && grep -q '^FAIL: cannot read .*missing-Dockerfile' <<<"${OU
 
 printf 'ARG GO_BUILD_IMAGE="gcr.io/library/golang:1@%s"\n' "${DIGEST}" > "${T}/Dockerfile.nomirror"
 DF="${T}/Dockerfile.nomirror" run t4g "${SEEN}"
-if [ "${RC}" = 1 ] && grep -q '^FAIL: GO_BUILD_IMAGE in .* is not a mirror.gcr.io ref' <<<"${OUT}" && [ "${PULLS_MIRROR}" = 0 ]; then ok "t4g non-mirror ref: named failure, no pull"; else bad "t4g (rc=${RC}): ${OUT}"; fi
+if [ "${RC}" = 1 ] && grep -q '^FAIL: GO_BUILD_IMAGE in .* is not a ghcr.io/full-chaos ref' <<<"${OUT}" && [ "${PULLS_MIRROR}" = 0 ]; then ok "t4g non-mirror ref: named failure, no pull"; else bad "t4g (rc=${RC}): ${OUT}"; fi
 
 run t4h PINNED_BASE_TAG=stale-tag FAKE_FAIL_MIRROR=9 FAKE_FAIL_DOCKERIO=9 "${SEEN}"
 if [ "${RC}" = 1 ] && grep -qx 'TAG=' <<<"${OUT}"; then ok "t4h failure clears a stale PINNED_BASE_TAG"; else bad "t4h (rc=${RC}): ${OUT}"; fi
@@ -127,7 +127,7 @@ if [ "$(grep -c '^docker pull' "${FAKE_LOG}")" -le 6 ]; then ok "t6 pull count b
 if grep -q '^docker login' "${FAKE_LOG}"; then bad "t6 docker login called"; else ok "t6 no docker login"; fi
 
 run t7 "${SEEN}"
-if grep -Eq "base-image pull: source=mirror.gcr.io try=1/3 rc=0 elapsed=[0-9]+s digest=${DIGEST}" <<<"${OUT}"; then ok "t7 per-try log line (source, try n/3, rc, elapsed, digest)"; else bad "t7 log line: ${OUT}"; fi
+if grep -Eq "base-image pull: source=ghcr.io/full-chaos try=1/3 rc=0 elapsed=[0-9]+s digest=${DIGEST}" <<<"${OUT}"; then ok "t7 per-try log line (source, try n/3, rc, elapsed, digest)"; else bad "t7 log line: ${OUT}"; fi
 
 TAG1="$(printf '%s\n' "${OUT}" | sed -n 's/^TAG=//p')"
 run t8 "${SEEN}"
@@ -142,7 +142,7 @@ FAKE_DIR="${T}/d.t10"; mkdir -p "${FAKE_DIR}"; FAKE_LOG="${FAKE_DIR}/log"; : > "
 C="sha256:$(printf 'c%.0s' {1..64})"
 # shellcheck disable=SC2016
 OUT="$(env -i PATH="${T}/bin:/usr/bin:/bin" HOME="${T}" TMPDIR="${T}" LC_ALL=C FAKE_DIR="${FAKE_DIR}" FAKE_LOG="${FAKE_LOG}" FAKE_SEEN_DIGEST="${C}" PULL_BACKOFF_SECS="0 0" bash -c 'source "$1"; pull_pinned_base_image "$2"' _ "${LIB}" "${T}/Dockerfile2" 2>&1)" && R=0 || R=$?
-if { [ "${R}" = 0 ] && grep -q "^docker pull mirror.gcr.io/library/golang@${C}\$" "${FAKE_LOG}"; }; then ok "t10 digest is read from the Dockerfile"; else bad "t10"; fi
+if { [ "${R}" = 0 ] && grep -q "^docker pull ghcr.io/full-chaos/library/golang@${C}\$" "${FAKE_LOG}"; }; then ok "t10 digest is read from the Dockerfile"; else bad "t10"; fi
 
 if grep -q 'IFS' "${LIB}"; then bad "helper sets or reads IFS (semgrep ifs-tampering)"; else ok "helper sets no IFS"; fi
 
@@ -208,13 +208,13 @@ runtime_cases() {
   DF="${T}/Dockerfile.rt2" run r6 "FAKE_SEEN_DIGEST=${C2}"
   if [ "${RC}" = 0 ] && grep -q "^docker pull gcr.io/distroless/static-debian12@${C2}\$" "${FAKE_LOG}"; then ok "${m} r6 digest is read from the Dockerfile"; else bad "${m} r6 (rc=${RC}): ${OUT}"; fi
 
-  printf 'ARG GO_RUNTIME_IMAGE="mirror.gcr.io/distroless/static-debian12:nonroot@%s"\n' "${OTHER}" > "${T}/Dockerfile.rt.nogcr"
+  printf 'ARG GO_RUNTIME_IMAGE="ghcr.io/full-chaos/distroless/static-debian12:nonroot@%s"\n' "${OTHER}" > "${T}/Dockerfile.rt.nogcr"
   DF="${T}/Dockerfile.rt.nogcr" run r6b "${RSEEN}"
   if [ "${RC}" = 1 ] && grep -q '^FAIL: GO_RUNTIME_IMAGE in .* is not a gcr.io ref' <<<"${OUT}" && [ "${PULLS_GCR}" = 0 ] && [ "${PULLS_MIRROR}" = 0 ]; then ok "${m} r6b non-gcr.io ref: named failure, no pull"; else bad "${m} r6b (rc=${RC}): ${OUT}"; fi
   printf 'ARG GO_RUNTIME_IMAGE="gcr.io/distroless/static-debian12:nonroot"\n' > "${T}/Dockerfile.rt.nodigest"
   DF="${T}/Dockerfile.rt.nodigest" run r6c "${RSEEN}"
   if [ "${RC}" = 1 ] && grep -q '^FAIL: GO_RUNTIME_IMAGE in .* has no sha256 digest pin' <<<"${OUT}" && [ "${PULLS_GCR}" = 0 ]; then ok "${m} r6c no digest pin: named failure, no pull"; else bad "${m} r6c (rc=${RC}): ${OUT}"; fi
-  printf 'ARG GO_BUILD_IMAGE="mirror.gcr.io/library/golang:1@%s"\n' "${DIGEST}" > "${T}/Dockerfile.rt.noarg"
+  printf 'ARG GO_BUILD_IMAGE="ghcr.io/full-chaos/library/golang:1@%s"\n' "${DIGEST}" > "${T}/Dockerfile.rt.noarg"
   DF="${T}/Dockerfile.rt.noarg" run r6d "${RSEEN}"
   if [ "${RC}" = 1 ] && grep -q '^FAIL: ARG GO_RUNTIME_IMAGE not found in ' <<<"${OUT}" && [ "${PULLS_GCR}" = 0 ]; then ok "${m} r6d missing ARG: named failure, no pull"; else bad "${m} r6d (rc=${RC}): ${OUT}"; fi
   DF="${T}/missing-Dockerfile" run r6e "${RSEEN}"

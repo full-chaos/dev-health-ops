@@ -18,6 +18,7 @@ var oracleGitLabDeploymentsGoOnlyFields = map[string]string{
 	"last_synced": "stamped from normalizedAt by the Go complete-route handler",
 
 	"pull_request_tier": "Go-only match tier of the pull request link (CHAOS-9610)",
+	"commit_sha":        "Go-only deployed commit sha (CHAOS-9606); the Python row has none",
 }
 
 func decodeGitLabDeploymentOracleObject(t *testing.T, value any) map[string]any {

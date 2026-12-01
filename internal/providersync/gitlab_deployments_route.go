@@ -335,6 +335,7 @@ func normalizeGitLabDeployment(
 		StartedAt:            startedAt,
 		FinishedAt:           finishedAt,
 		DeployedAt:           createdAt,
+		CommitSHA:            strings.TrimSpace(stringValue(payload["sha"])),
 		ReleaseRef:           releaseRef,
 		ReleaseRefConfidence: confidence,
 		OrgID:                claim.OrgID,

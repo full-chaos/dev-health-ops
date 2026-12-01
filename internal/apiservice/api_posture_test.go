@@ -38,6 +38,36 @@ func TestAPIPostureFollowsPlatformRolesOwned(t *testing.T) {
 	}
 }
 
+// CHAOS-10867: with the org provisioning switch on, readiness accepts the main manifest or the reduced grant of the auth
+// tables; with it off, the main manifest only.
+func TestAPIPostureAcceptsTheReducedAuthGrantOnlyWhileOrgProvisioningIsOn(t *testing.T) {
+	upstream := &url.URL{Scheme: "http", Host: "auth-service:8095"}
+	for _, owned := range []string{"", "true"} {
+		base := postgres.APIPostureFor(false, owned == "true")
+		off, err := apiPostureFor(AuthProxyConfig{Upstream: upstream}, envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": owned}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(off, base) {
+			t.Errorf("owned=%q switch off: the manifest is not main's", owned)
+		}
+		on, err := apiPostureFor(AuthProxyConfig{Upstream: upstream, OrgProvisioning: true}, envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": owned}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(on, postgres.AcceptReducedOrgAuthGrant(base)) || len(on.AlsoAccepted) != 1 {
+			t.Errorf("owned=%q switch on: AlsoAccepted = %d manifests, want the reduced grant", owned, len(on.AlsoAccepted))
+		}
+		noUpstream, err := apiPostureFor(AuthProxyConfig{OrgProvisioning: true}, envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": owned}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(noUpstream.AlsoAccepted) != 0 {
+			t.Errorf("owned=%q: a switch with no upstream is off, but the reduced grant is accepted", owned)
+		}
+	}
+}
+
 // A malformed switch is a configuration error: readiness cannot name a manifest.
 func TestAPIPostureRefusesABadPlatformRolesOwned(t *testing.T) {
 	_, err := apiPostureFor(AuthProxyConfig{}, envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": "maybe"}))

@@ -443,6 +443,9 @@ func (h *handlers) orgDeletionSendOneRevocation(ctx context.Context, orgIDStr st
 	return true, nil
 }
 
+// errOrgDeletionMembershipsRemain: with the reduced api grant a membership row of the organization is left, and go-api may not delete it.
+var errOrgDeletionMembershipsRemain = errors.New("membership rows of the organization remain")
+
 // orgDeletionLockSQL are the purge's row locks, taken before any delete, in the auth lock order. The invite and membership rows
 // are locked FOR SHARE, not FOR UPDATE: the reduced api grant (CHAOS-10867) holds no UPDATE on those tables and FOR UPDATE needs
 // it. FOR SHARE conflicts with every writer's FOR UPDATE and FOR NO KEY UPDATE, so the order and the waiting are the same; the

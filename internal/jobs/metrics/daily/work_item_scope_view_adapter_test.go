@@ -29,7 +29,7 @@ func stateViews(scope workItemPartitionScope, read workItemScopeRead, computedAt
 }
 
 func writeMetricsViews(ctx context.Context, conn workItemBatchConn, org, scope []workitemmetrics.MetricsDailyRow) (int, error) {
-	return WriteWorkItemMetricsDaily(ctx, conn, "org-a", rowViewsDay, org, scope, rowViewsComputedAt)
+	return WriteWorkItemMetricsDaily(ctx, conn, "org-a", rowViewsDay, org, scope, nil, rowViewsComputedAt)
 }
 
 func writeUserViews(ctx context.Context, conn workItemBatchConn, org, scope []workitemmetrics.UserMetricsDailyRow) (int, error) {
@@ -37,7 +37,7 @@ func writeUserViews(ctx context.Context, conn workItemBatchConn, org, scope []wo
 }
 
 func writeStateViews(ctx context.Context, conn workItemBatchConn, org, scope []workItemStateDailyRow) (int, error) {
-	return WriteWorkItemStateDurationsDaily(ctx, conn.(workItemStateBatchConn), "org-a", rowViewsDay, org, scope, rowViewsComputedAt)
+	return WriteWorkItemStateDurationsDaily(ctx, conn.(workItemStateBatchConn), "org-a", rowViewsDay, org, scope, nil, rowViewsComputedAt)
 }
 
 func metricsViewKeys(org, scope []workitemmetrics.MetricsDailyRow) []staleKey {

@@ -233,15 +233,15 @@ func toGoldenRepoMetric(t *testing.T, row RepoMetric) goldenRepoMetric {
 // requests, denominator forced to 1, so 0.0 when nothing merged), which Go
 // still writes to the deprecated column unchanged. It also checks the two
 // values beside it that Compute must leave unset (CHAOS-8981): RevertRate,
-// because nothing detects a reverted pull request and an unmeasured rate is
-// unknown, and the incident-based ChangeFailureRateIncident.
+// because the golden pull requests carry no body text and an unmeasured rate
+// is unknown, and the incident-based ChangeFailureRateIncident.
 func legacyRevertRatio(t *testing.T, row RepoMetric) float64 {
 	t.Helper()
 	if row.ChangeFailureRateIncident != nil {
 		t.Errorf("repo %s: Compute set change_failure_rate_incident %v; only ApplyChangeFailure may", row.RepoID, *row.ChangeFailureRateIncident)
 	}
 	if row.RevertRate != nil {
-		t.Errorf("repo %s: Compute set revert_rate %v with %d merged pull requests; it measures none", row.RepoID, *row.RevertRate, row.PRsMerged)
+		t.Errorf("repo %s: Compute set revert_rate %v with %d merged pull requests and no body text", row.RepoID, *row.RevertRate, row.PRsMerged)
 	}
 	return row.ChangeFailureRate
 }

@@ -78,7 +78,7 @@ func TestRealClickHouse_TestopsRiskDragNullParts(t *testing.T) {
 	}
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date(c.day), EndDate: date(c.day)})
+			got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date(c.day), EndDate: date(c.day)}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +130,7 @@ func TestRealClickHouse_TestopsRiskDragQueueOnlyNull(t *testing.T) {
 	}
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date(c.day), EndDate: date(c.day)})
+			got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date(c.day), EndDate: date(c.day)}, false)
 			if err != nil {
 				t.Fatal(err)
 			}

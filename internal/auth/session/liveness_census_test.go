@@ -27,8 +27,8 @@ import (
 // why it is not a liveness decision (or which ticket removes it). A new one fails.
 
 var (
-	sessionsWord  = regexp.MustCompile(`\bsessions\b`)
-	livenessWords = regexp.MustCompile(`(\w+\.)?(revoked_at\s+IS\s+(NOT\s+)?NULL|expires_at\s*(>=|<=|>|<))`)
+	sessionsWord  = regexp.MustCompile(`(?i)\bsessions\b`)
+	livenessWords = regexp.MustCompile(`(?i)(\w+\.)?(revoked_at\s+IS\s+(NOT\s+)?NULL|expires_at\s*(>=|<=|>|<))`)
 	spaces        = regexp.MustCompile(`\s+`)
 )
 
@@ -39,13 +39,11 @@ var (
 type allowed struct{ predicates, reason string }
 
 var livenessAllowlist = map[string]allowed{
-	"internal/api/policy/session.go#sessionStateQuery":          {`revoked_at IS NOT NULL`, "CHAOS-12701: go-api and query-api reader on column grants; moves to sessionrule with its grant ruling"},
 	"internal/auth/session/delegation.go#lockBaseAndPriors":     {`s.revoked_at IS NULL`, "the prior-delegation lock set (own revoked_at); the base decision itself uses the rule"},
 	"internal/auth/session/delegation.go#insertDelegation":      {`e.expires_at >`, "creation expiry of a delegated row (min of the base's rule Expiry and grants), not a liveness decision"},
 	"internal/auth/session/end_all.go#revokeAllLive":            {`s.revoked_at IS NULL`, "selects rows to revoke by own revoked_at; liveness of each row is the rule's Expiry"},
 	"internal/auth/session/end_org.go#EndOrgInTx":               {`s.revoked_at IS NULL`, "selects rows to revoke by own revoked_at; liveness of each row is the rule's Expiry"},
 	"internal/auth/session/end_org.go#EndOrganizationInTx":      {`s.revoked_at IS NULL`, "selects rows to revoke by own revoked_at; liveness of each row is the rule's Expiry"},
-	"internal/edgetokenmint/eddsa.go#sessionLiveSQL":            {`expires_at <= | revoked_at IS NOT NULL`, "CI-only mint pre-check that mirrors go-api policy.PGStore.SessionState plus expiry (CHAOS-12701 site); moves to sessionrule with it"},
 	"internal/auth/session/store.go#liveClientSessions":         {`revoked_at IS NULL`, "selects the live client sessions under a revoked web session to name them in session.revoked events (own revoked_at); the server read of each is the rule"},
 	"internal/auth/session/store.go#CurrentWithClientClass":     {`g.revoked_at IS NULL`, "the grant's own revoke (oauth_grants), naming the live grant's client class; the session's liveness in the same statement is the rule's"},
 	"internal/auth/session/store.go#endSessions":                {`revoked_at IS NULL | revoked_at IS NULL`, "UPDATE writer: revokes the rows it was given"},
@@ -124,6 +122,27 @@ func predicatesOf(text string) string {
 	return strings.Join(out, " | ")
 }
 
+// handWrittenIn returns, per statement of one Go file (rel, from the repo root) that names the
+// sessions table and tests revoked_at or expires_at by hand, its predicates.
+func handWrittenIn(t *testing.T, rel string, raw []byte) map[string]string {
+	t.Helper()
+	found := map[string]string{}
+	if !strings.Contains(strings.ToLower(string(raw)), "sessions") {
+		return found
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, rel, raw, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for scope, text := range statementLiterals(fset, file) {
+		if sessionsWord.MatchString(text) && livenessWords.MatchString(text) {
+			found[rel+"#"+scope] = predicatesOf(text)
+		}
+	}
+	return found
+}
+
 func TestNoHandWrittenSessionLivenessPredicate(t *testing.T) {
 	root := repoRoot(t)
 	found := map[string]string{}
@@ -144,18 +163,8 @@ func TestNoHandWrittenSessionLivenessPredicate(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if !strings.Contains(string(raw), "sessions") {
-				return nil
-			}
-			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, path, raw, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			for scope, text := range statementLiterals(fset, file) {
-				if sessionsWord.MatchString(text) && livenessWords.MatchString(text) {
-					found[rel+"#"+scope] = predicatesOf(text)
-				}
+			for key, predicates := range handWrittenIn(t, rel, raw) {
+				found[key] = predicates
 			}
 			return nil
 		})
@@ -224,5 +233,125 @@ func TestCensusSeesASecondPredicateInsideAnAllowlistedStatement(t *testing.T) {
 		if got := predicatesOf("SELECT 1 FROM sessions s WHERE s.principal_id = $1 AND s.revoked_at IS NULL" + extra); got == entry.predicates {
 			t.Errorf("a second predicate %q is not seen", extra)
 		}
+	}
+}
+
+// The two reads that left the allowlist are seen again if their hand-written form comes
+// back: the old texts, read as the files at their paths, are reported and are not allowlisted.
+func TestCensusSeesAPlantedRevokedAtReadAtEitherSite(t *testing.T) {
+	for rel, c := range map[string]struct{ body, key, want string }{
+		"internal/api/policy/session.go": {"package policy\n\nconst sessionStateQuery = `SELECT principal_id, revoked_at IS NOT NULL, legacy_token_version FROM {auth_schema}.sessions WHERE id = $1`\n",
+			"internal/api/policy/session.go#sessionStateQuery", "revoked_at IS NOT NULL"},
+		"internal/edgetokenmint/eddsa.go": {"package edgetokenmint\n\nconst sessionLiveSQL = `SELECT principal_id, revoked_at IS NOT NULL, expires_at <= now(), legacy_token_version FROM %s.sessions WHERE id = $1`\n",
+			"internal/edgetokenmint/eddsa.go#sessionLiveSQL", "expires_at <= | revoked_at IS NOT NULL"},
+	} {
+		found := handWrittenIn(t, rel, []byte(c.body))
+		if found[c.key] != c.want {
+			t.Errorf("%s: the census reports [%s], want [%s]", c.key, found[c.key], c.want)
+		}
+		if _, ok := livenessAllowlist[c.key]; ok {
+			t.Errorf("%s is allowlisted: a planted revoked_at read there passes the census", c.key)
+		}
+	}
+}
+
+// A lower-case or mixed-case spelling of a liveness predicate is the same predicate.
+func TestCensusSeesALowerCaseRevokedAtPredicate(t *testing.T) {
+	for _, body := range []string{
+		"package x\n\nconst q = `select 1 from sessions s where s.revoked_at is not null`\n",
+		"package x\n\nconst q = `SELECT 1 FROM Sessions s WHERE s.Revoked_At IS NULL`\n",
+	} {
+		if found := handWrittenIn(t, "internal/x/x.go", []byte(body)); len(found) == 0 {
+			t.Errorf("the census does not see %q", body)
+		}
+	}
+}
+
+// revokedAtLiteralsIn returns every string of one Go file (rel, for messages) that names the revoked_at column,
+// in any spelling and also when it is built from adjacent literals, outside the text of a storeError call (a
+// diagnostic naming the grant, not SQL). A constant a statement splices in is such a literal.
+func revokedAtLiteralsIn(t *testing.T, rel string, raw []byte) []string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), rel, raw, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := regexp.MustCompile(`(?i)revoked_?at`)
+	diagnostic := map[*ast.BasicLit]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "storeError" {
+				for _, arg := range call.Args {
+					if lit, ok := arg.(*ast.BasicLit); ok {
+						diagnostic[lit] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	var out []string
+	seen := map[*ast.BasicLit]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.BinaryExpr:
+			if v.Op != token.ADD {
+				return true
+			}
+			var parts []string
+			ast.Inspect(v, func(c ast.Node) bool {
+				if lit, ok := c.(*ast.BasicLit); ok && lit.Kind == token.STRING && !diagnostic[lit] {
+					if s, err := strconv.Unquote(lit.Value); err == nil {
+						parts = append(parts, s)
+					}
+				}
+				return true
+			})
+			if joined := strings.Join(parts, ""); named.MatchString(joined) {
+				out = append(out, joined)
+			}
+			return false
+		case *ast.BasicLit:
+			if v.Kind == token.STRING && !diagnostic[v] && !seen[v] {
+				seen[v] = true
+				if s, err := strconv.Unquote(v.Value); err == nil && named.MatchString(s) {
+					out = append(out, s)
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// Neither session read names revoked_at itself, whatever the spelling and even when it is spliced in from a
+// constant: the revoke comes from sessionrule alone.
+func TestNeitherSessionReadSpellsRevokedAtItself(t *testing.T) {
+	root := repoRoot(t)
+	for _, rel := range []string{"internal/api/policy/session.go", "internal/edgetokenmint/eddsa.go"} {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, lit := range revokedAtLiteralsIn(t, rel, raw) {
+			t.Errorf("%s spells revoked_at in %q: take the revoke from sessionrule", rel, lit)
+		}
+	}
+}
+
+func TestCensusSeesAPlantedRevokedAtLiteralAtEitherSite(t *testing.T) {
+	for name, body := range map[string]string{
+		"lower-case predicate": "package policy\n\nconst q = `SELECT principal_id, revoked_at is not null FROM {auth_schema}.sessions WHERE id = $1`\n",
+		"mixed case":           "package policy\n\nconst q = `select Revoked_AT from sessions`\n",
+		"spliced constant":     "package policy\n\nconst col = \"revoked_at\"\n\nfunc q() string { return \"SELECT \" + col + \" IS NOT NULL FROM sessions\" }\n",
+		"split spelling":       "package policy\n\nfunc q() string { return \"SELECT revoked\" + \"_at IS NOT NULL FROM sessions\" }\n",
+	} {
+		if got := revokedAtLiteralsIn(t, "internal/api/policy/session.go", []byte(body)); len(got) == 0 {
+			t.Errorf("planted %s: not reported", name)
+		}
+	}
+	diagnostic := "package policy\n\nfunc f() error { return storeError(nil, \"SELECT on x.sessions (id, revoked_at)\") }\n"
+	if got := revokedAtLiteralsIn(t, "internal/api/policy/session.go", []byte(diagnostic)); len(got) != 0 {
+		t.Errorf("a storeError diagnostic is reported: %v", got)
 	}
 }

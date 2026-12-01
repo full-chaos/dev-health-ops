@@ -82,8 +82,8 @@ func TestNameFieldDocuments_BothTextsResolveToTheOneOperation(t *testing.T) {
 	}
 }
 
-// testopsRisk took its name selections in V2 (CHAOS-8991) and qualityDragPartial in the current text (CHAOS-14001): V2 is V1
-// plus the name selection, and both stay accepted next to the current text.
+// testopsRisk took its name selections in V2 (CHAOS-8991), qualityDragPartial in V3 (CHAOS-14001) and filterEmptyReason in
+// the current text (CHAOS-14502): V2 is V1 plus the name selection, and all three stay accepted next to the current text.
 func TestTestopsRiskV2IsV1PlusTheNameSelection(t *testing.T) {
 	var kept []string
 	for _, line := range strings.Split(registeredTestopsRiskV2Document, "\n") {
@@ -95,7 +95,8 @@ func TestTestopsRiskV2IsV1PlusTheNameSelection(t *testing.T) {
 		t.Errorf("V2 less the name selection is not V1:\n%s", got)
 	}
 	legacy := legacyDigestsByOperation["testopsRisk"]
-	if len(legacy) != 2 || legacy[0] != digestHex(registeredTestopsRiskV1Document) || legacy[1] != digestHex(registeredTestopsRiskV2Document) {
-		t.Errorf("legacyDigestsByOperation[testopsRisk] = %v, want V1 then V2", legacy)
+	if len(legacy) != 3 || legacy[0] != digestHex(registeredTestopsRiskV1Document) || legacy[1] != digestHex(registeredTestopsRiskV2Document) ||
+		legacy[2] != digestHex(registeredTestopsRiskV3Document) {
+		t.Errorf("legacyDigestsByOperation[testopsRisk] = %v, want V1, V2 then V3", legacy)
 	}
 }

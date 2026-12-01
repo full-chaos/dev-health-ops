@@ -29,7 +29,10 @@ type viewWorldStored struct {
 	repo, synced string
 	status, done string // overrides when not ""
 }
-type viewWorldAttr struct{ repo, team, computed string }
+type viewWorldAttr struct {
+	repo, team, computed string
+	coOwner              bool // is_primary 2 (a co-owner team of the copy), else 1
+}
 type viewWorldLink struct {
 	repo, provenance string
 	pr               int
@@ -57,7 +60,9 @@ func viewWorldItems() []viewWorldItem {
 		{id: "gh:a/r#1", provider: "github", typ: "bug", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-13 10:00:00", done: "2026-08-19 12:00:00", assignee: "ann", points: 3, stored: st(oracleR1), attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR1, "native", 100}}},
 		{id: "gh:a/r#2", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-14 08:00:00", done: "2026-08-20 17:30:00", assignee: "bob", points: 5, stored: st(oracleR1), attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR1, "explicit_text", 101}, {oracleR2, "native", 102}}},
 		{id: "gh:a/r#3", provider: "github", typ: "task", status: "in_progress", projectID: "a/r", created: "2026-08-15 09:00:00", started: "2026-08-16 09:00:00", stored: st(oracleR1), attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR1, "heuristic", 103}}},
-		{id: "jira:ABC-1", provider: "jira", typ: "bug", status: "done", projectKey: "ABC", created: "2026-08-10 09:00:00", started: "2026-08-11 09:00:00", done: "2026-08-22 10:00:00", assignee: "cy", stored: st(oracleR2), attrs: at(oracleR2, "t-beta"), links: []viewWorldLink{{oracleR2, "native", 104}}},
+		// co-owned: primary team t-beta, co-owner team t-gamma
+		{id: "jira:ABC-1", provider: "jira", typ: "bug", status: "done", projectKey: "ABC", created: "2026-08-10 09:00:00", started: "2026-08-11 09:00:00", done: "2026-08-22 10:00:00", assignee: "cy", stored: st(oracleR2),
+			attrs: []viewWorldAttr{{repo: oracleR2, team: "t-beta", computed: viewWorldT}, {repo: oracleR2, team: "t-gamma", computed: viewWorldT, coOwner: true}}, links: []viewWorldLink{{oracleR2, "native", 104}}},
 		{id: "jira:ABC-2", provider: "jira", typ: "task", status: "in_progress", projectKey: "ABC", created: "2026-08-17 09:00:00", started: "2026-08-18 09:00:00", stored: st(oracleR2), attrs: at(oracleR2, "t-beta"), links: []viewWorldLink{{oracleR2, "native", 105}}},
 		{id: "gh:a/r#6", provider: "github", typ: "task", status: "todo", projectID: "a/r", created: "2026-08-19 09:00:00", stored: st(oracleR2), links: []viewWorldLink{{oracleR2, "explicit_text", 106}}},
 		{id: "linear:OPS-1", provider: "linear", typ: "task", status: "done", projectID: "ops", created: "2026-08-13 09:00:00", started: "2026-08-14 09:00:00", done: "2026-08-24 15:00:00", assignee: "dee", stored: st(oracleR2), attrs: at(oracleR2, "t-beta"), links: []viewWorldLink{{oracleR2, "native", 107}}},
@@ -80,10 +85,10 @@ func viewWorldItems() []viewWorldItem {
 		// stored under two repositories (same state); the newer row is repository 1's (v2: so a read of any row's attribution takes the wrong team); each row has its own attribution
 		{id: "gh:a/r#60", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-14 09:00:00", started: "2026-08-15 09:00:00", done: "2026-08-23 09:00:00", assignee: "ann", points: 1,
 			stored: []viewWorldStored{{repo: oracleR1, synced: viewWorldT}, {repo: oracleR2, synced: "2026-08-25 23:00:00"}},
-			attrs:  []viewWorldAttr{{oracleR1, "t-alpha", viewWorldT}, {oracleR2, "t-beta", viewWorldT}}, links: []viewWorldLink{{oracleR2, "heuristic", 800}}},
+			attrs:  []viewWorldAttr{{repo: oracleR1, team: "t-alpha", computed: viewWorldT}, {repo: oracleR2, team: "t-beta", computed: viewWorldT}}, links: []viewWorldLink{{oracleR2, "heuristic", 800}}},
 		// an older primary snapshot (alpha) and the current one (beta)
 		{id: "gh:a/r#70", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-13 09:00:00", done: "2026-08-19 09:00:00", assignee: "ann",
-			stored: st(oracleR1), attrs: []viewWorldAttr{{oracleR1, "t-zeta", "2026-08-24 00:00:00"}, {oracleR1, "t-beta", viewWorldT}}, links: []viewWorldLink{{oracleR1, "native", 900}}},
+			stored: st(oracleR1), attrs: []viewWorldAttr{{repo: oracleR1, team: "t-zeta", computed: "2026-08-24 00:00:00"}, {repo: oracleR1, team: "t-beta", computed: viewWorldT}}, links: []viewWorldLink{{oracleR1, "native", 900}}},
 		// re-synced: an older version in progress, the newer one done
 		{id: "gh:a/r#90", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-13 09:00:00", done: "2026-08-21 09:00:00", assignee: "bob",
 			stored: []viewWorldStored{{repo: oracleR1, synced: "2026-08-20 00:00:00", status: "in_progress", done: "NULL"}, {repo: oracleR1, synced: viewWorldT}}, attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR1, "explicit_text", 901}}},
@@ -173,8 +178,12 @@ VALUES (toUUID('%s'), '%s', %s, '%s', 'todo', 'in_progress', 'Todo', 'In Progres
 VALUES (toUUID('%s'), '%s', %s, '%s', 'in_progress', 'done', 'In Progress', 'Done', '', '%s', %s)`, repo, item.id, viewWorldTS(item.done), item.provider, org, viewWorldTS(viewWorldT)))
 		}
 		for _, a := range item.attrs {
+			isPrimary := 1
+			if a.coOwner {
+				isPrimary = 2
+			}
 			exec(fmt.Sprintf(`INSERT INTO work_item_team_attributions (org_id, repo_id, work_item_id, provider, team_id, team_name, source, is_primary, confidence, evidence, computed_at)
-VALUES ('%s', toUUID('%s'), '%s', '%s', '%s', '%s', 'project_ownership', 1, 'high', '', %s)`, org, a.repo, item.id, item.provider, a.team, a.team, viewWorldTS(a.computed)))
+VALUES ('%s', toUUID('%s'), '%s', '%s', '%s', '%s', 'project_ownership', %d, 'high', '', %s)`, org, a.repo, item.id, item.provider, a.team, a.team, isPrimary, viewWorldTS(a.computed)))
 		}
 		for _, link := range item.links {
 			exec(fmt.Sprintf(`INSERT INTO work_graph_issue_pr (repo_id, work_item_id, pr_number, confidence, provenance, evidence, last_synced, org_id)
@@ -220,20 +229,42 @@ func viewWorldFill(ctx context.Context, t *testing.T, admin stdclickhouse.Conn, 
 	}
 }
 
-// viewWorldCompare compares EVERY field of MetricDelta by reflection. The excluded
-// fields are the ones the two reads must differ in, each with its reason.
+// viewWorldExcluded are the fields of MetricDelta the two reads must differ in, each
+// with its reason.
+var viewWorldExcluded = map[string]string{
+	"RepoFilterApplied":      "nil with no repository named, true with one",
+	"RepoLinkState":          "request-time only",
+	"RepoLinkBasis":          "request-time only",
+	"RepoLinkMultiRepoItems": "request-time only",
+	"RepoLinkCoverage":       "request-time only",
+}
+
+// viewWorldCompare compares EVERY field of MetricDelta by reflection, but the
+// excluded ones.
 func viewWorldCompare(t *testing.T, label string, got, want MetricDelta) (line string, equal bool) {
 	t.Helper()
-	excluded := map[string]string{
-		"RepoFilterApplied":      "nil with no repository named, true with one",
-		"RepoLinkState":          "request-time only",
-		"RepoLinkBasis":          "request-time only",
-		"RepoLinkMultiRepoItems": "request-time only",
-		"RepoLinkCoverage":       "request-time only",
+	excluded := viewWorldExcluded
+	diffs, compared := viewWorldDiff(got, want, excluded)
+	for _, diff := range diffs {
+		t.Errorf("%s: %s", label, diff)
 	}
-	equal = true
+	equal = len(diffs) == 0
+	gv := reflect.ValueOf(got)
+	if compared != gv.NumField()-len(excluded) || compared < 9 {
+		t.Fatalf("%s: compared %d fields of %d: the comparison measured too little", label, compared, gv.NumField())
+	}
+	pct := "null"
+	if got.DeltaPct != nil {
+		pct = fmt.Sprintf("%.4f", *got.DeltaPct)
+	}
+	return fmt.Sprintf("%-58s value %-12.6g data %-5v prior %-5v pct %-9s points %d state %s", label, got.Value, got.HasData, got.HasPriorData, pct, len(got.Spark), viewWorldStr(got.RepoLinkState)), equal
+}
+
+// viewWorldDiff is one line per field of MetricDelta (outside excluded) in which
+// the request-time read and the daily-table read differ, and the number of fields
+// compared.
+func viewWorldDiff(got, want MetricDelta, excluded map[string]string) (diffs []string, compared int) {
 	gv, wv := reflect.ValueOf(got), reflect.ValueOf(want)
-	compared := 0
 	for i := 0; i < gv.NumField(); i++ {
 		name := gv.Type().Field(i).Name
 		if _, skip := excluded[name]; skip {
@@ -258,18 +289,10 @@ func viewWorldCompare(t *testing.T, label string, got, want MetricDelta) (line s
 			}
 		}
 		if !same {
-			equal = false
-			t.Errorf("%s: field %s: request-time %s, daily tables %s", label, name, viewWorldShow(g), viewWorldShow(w))
+			diffs = append(diffs, fmt.Sprintf("field %s: request-time %s, daily tables %s", name, viewWorldShow(g), viewWorldShow(w)))
 		}
 	}
-	if compared != gv.NumField()-len(excluded) || compared < 9 {
-		t.Fatalf("%s: compared %d fields of %d: the comparison measured too little", label, compared, gv.NumField())
-	}
-	pct := "null"
-	if got.DeltaPct != nil {
-		pct = fmt.Sprintf("%.4f", *got.DeltaPct)
-	}
-	return fmt.Sprintf("%-58s value %-12.6g data %-5v prior %-5v pct %-9s points %d state %s", label, got.Value, got.HasData, got.HasPriorData, pct, len(got.Spark), viewWorldStr(got.RepoLinkState)), equal
+	return diffs, compared
 }
 
 func viewWorldStr(p *string) string {
@@ -383,6 +406,46 @@ func TestRepoLinkedEveryViewEqualsItsWorld(t *testing.T) {
 			t.Errorf("%s: only %d compared views hold data in the daily tables: the oracle compared too little", name, withData[name])
 		}
 	}
+	// Control: an org row that moves is caught. One more org row in the world of r1
+	// changes the daily-table read of r1 with no team, and the comparison of every
+	// field reports it.
+	r1World := worldOf([]string{oracleR1})
+	throughput := metricSpecByName(t, "throughput")
+	before, err := computeMetricDelta(ctx, client, throughput, start, end, cmpStart, start, Filters{What: WhatFilter{Repos: []string{oracleR1}}}, full, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Exec(ctx, fmt.Sprintf(`INSERT INTO work_item_metrics_daily (day, provider, work_scope_id, team_id, team_name, items_completed, computed_at, org_id, row_view)
+VALUES (toDate('2026-08-20'), 'github', 'planted-scope', 't-alpha', 't-alpha', 1, %s, '%s', 'org')`, viewWorldTS(viewWorldT), r1World)); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := computeMetricDelta(ctx, client, throughput, start, end, cmpStart, start, Filters{}, r1World, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diffs, _ := viewWorldDiff(before, moved, viewWorldExcluded); len(diffs) == 0 {
+		t.Errorf("a planted org row in the world of r1 left the daily-table read equal to the request-time read (%+v): the oracle cannot see an org row that moves", moved)
+	}
+	// Control: a team row that moves is caught. One more team row of t-beta in the world
+	// of r2 changes the daily-table read of r2 for t-beta.
+	r2World := worldOf([]string{oracleR2})
+	betaR2 := Filters{What: WhatFilter{Repos: []string{oracleR2}}, Scope: ScopeFilter{Level: "team", IDs: []string{"t-beta"}}}
+	betaBefore, err := computeMetricDelta(ctx, client, throughput, start, end, cmpStart, start, betaR2, full, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Exec(ctx, fmt.Sprintf(`INSERT INTO work_item_metrics_daily (day, provider, work_scope_id, team_id, team_name, items_completed, computed_at, org_id, row_view)
+VALUES (toDate('2026-08-20'), 'github', 'planted-scope', 't-beta', 't-beta', 1, %s, '%s', 'team')`, viewWorldTS(viewWorldT), r2World)); err != nil {
+		t.Fatal(err)
+	}
+	betaMoved, err := computeMetricDelta(ctx, client, throughput, start, end, cmpStart, start, Filters{Scope: ScopeFilter{Level: "team", IDs: []string{"t-beta"}}}, r2World, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diffs, _ := viewWorldDiff(betaBefore, betaMoved, viewWorldExcluded); len(diffs) == 0 {
+		t.Errorf("a planted team row in the world of r2 left the daily-table read equal to the request-time read (%+v): the oracle cannot see a team row that moves", betaMoved)
+	}
+
 	// A repository no pull request links to an item of: nothing, although an item is STORED under it.
 	for _, name := range []string{"cycle_time", "throughput", "wip_saturation", "blocked_work"} {
 		got, err := computeMetricDelta(ctx, client, metricSpecByName(t, name), start, end, cmpStart, start, Filters{What: WhatFilter{Repos: []string{viewWorldR3}}}, full, end)

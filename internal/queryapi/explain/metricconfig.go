@@ -97,10 +97,11 @@ var metricConfigs = map[string]metricConfig{
 		GroupBy: "repo_id", Scope: "repo", Aggregator: "ratio",
 		Transform: func(v float64) float64 { return v * 100.0 },
 	},
-	// Reverted / merged pull requests, weighted by each day's merged pull
-	// requests so the window value is total reverted / total merged. No
-	// writer stores a revert rate yet (nothing detects a reverted pull
-	// request), so the metric has no data: unknown, never 0%.
+	// Merged pull requests whose own body says they revert another pull
+	// request (tier explicit_text; a title never counts) / merged pull
+	// requests, weighted by each day's merged pull requests so the window
+	// value is total reverted / total merged. A day with no merged pull
+	// request body text stores none: unknown, never 0%.
 	"revert_rate": {
 		Label: "Revert Rate", Unit: "%",
 		Table: "repo_metrics_daily", Column: "revert_rate",

@@ -1,6 +1,7 @@
 package linkeditems
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -112,5 +113,55 @@ func TestRowsByDayLeavesAFinishedItemWithNoEndOutOfWIP(t *testing.T) {
 				t.Errorf("%s, no completed_at, no closed_at, day %s: wip %d; want %d", tc.status, day.Format("2006-01-02"), wip, tc.want)
 			}
 		}
+	}
+}
+
+// An item counts in full for its primary team and for every other team that owns a
+// copy of it that passes the day: the primary team of another copy and a co-owner
+// team. A copy that passes no day adds no team; an item with no primary team counts
+// for unassigned and for its co-owner.
+func TestTeamRowsByDayFansOutToEveryLiveCopyTeam(t *testing.T) {
+	from, to := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 8, 21, 0, 0, 0, 0, time.UTC)
+	older, newer := time.Date(2026, 8, 25, 20, 0, 0, 0, time.UTC), time.Date(2026, 8, 25, 22, 0, 0, 0, time.UTC)
+	doneOn := func(day int) *time.Time {
+		value := time.Date(2026, 8, day, 10, 0, 0, 0, time.UTC)
+		return &value
+	}
+	item := func(id, repo string, synced time.Time, completed *time.Time) Version {
+		v := testCopy(repo, "done", synced, completed)
+		v.Item.WorkItemID = id
+		return v
+	}
+	versions := []Version{
+		item("gh:a/r#1", testRepo1, newer, doneOn(20)), item("gh:a/r#1", testRepo2, older, doneOn(20)),
+		item("gh:a/r#2", testRepo1, newer, doneOn(20)), item("gh:a/r#2", testRepo2, older, doneOn(1)),
+		item("gh:a/r#3", testRepo1, newer, doneOn(20)),
+	}
+	address := func(id, repo string) Address { return Address{"github", id, repo} }
+	attributions := map[Address]workitemmetrics.PrimaryAttribution{
+		address("gh:a/r#1", testRepo1): {TeamID: "team-a"}, address("gh:a/r#1", testRepo2): {TeamID: "team-b"},
+		address("gh:a/r#2", testRepo1): {TeamID: "team-a"}, address("gh:a/r#2", testRepo2): {TeamID: "team-d"},
+	}
+	owners := map[Address][]workitemmetrics.TeamOwner{
+		address("gh:a/r#1", testRepo1): {{TeamID: "team-a"}, {TeamID: "team-c"}},
+		address("gh:a/r#1", testRepo2): {{TeamID: "team-b"}},
+		address("gh:a/r#2", testRepo1): {{TeamID: "team-a"}},
+		address("gh:a/r#2", testRepo2): {{TeamID: "team-d"}},
+		address("gh:a/r#3", testRepo1): {{TeamID: "team-e"}},
+	}
+	byTeam := func(rows map[time.Time][]workitemmetrics.MetricsDailyRow) map[string]int {
+		out := map[string]int{}
+		for _, row := range rows[from] {
+			out[row.TeamID] += row.ItemsCompleted
+		}
+		return out
+	}
+	want := map[string]int{"team-a": 2, "team-b": 1, "team-c": 1, workitemmetrics.UnassignedTeamID: 1, "team-e": 1}
+	if got := byTeam(TeamRowsByDay(from, to, versions, attributions, owners)); !reflect.DeepEqual(got, want) {
+		t.Errorf("team rows items_completed by team = %v, want %v", got, want)
+	}
+	org := map[string]int{"team-a": 2, workitemmetrics.UnassignedTeamID: 1}
+	if got := byTeam(RowsByDay(from, to, versions, attributions)); !reflect.DeepEqual(got, org) {
+		t.Errorf("org rows items_completed by team = %v, want %v (each item once, its current copy's team)", got, org)
 	}
 }

@@ -357,8 +357,9 @@ func breakdownItems(parts ...breakdownPart) []model.TestOpsRiskBreakdownItem {
 
 // Resolve answers testopsRisk for the org over the inclusive date range, narrowed to the repositories of
 // input.RepoIds and the repositories input.TeamIds own (as of now). A scope never widens: the org_id predicate of
-// every read stays.
-func Resolve(ctx context.Context, client QueryClient, orgID string, input model.TestOpsRiskInput) (*model.TestOpsRiskResult, error) {
+// every read stays. filterEmptyReason says the operation selects that field: its one ownership statement is sent
+// only then, and only with a team scope (CHAOS-14502).
+func Resolve(ctx context.Context, client QueryClient, orgID string, input model.TestOpsRiskInput, filterEmptyReason bool) (*model.TestOpsRiskResult, error) {
 	if client == nil {
 		return nil, errors.New("testopsrisk: clickhouse client is required")
 	}
@@ -367,7 +368,8 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, input model.
 		{Name: "start", Value: input.StartDate.Time().Format(dateLayout)},
 		{Name: "end", Value: input.EndDate.Time().Format(dateLayout)},
 	}
-	scope := newScopeFilter(orgID, input.RepoIds, input.TeamIds, time.Now().UTC())
+	asOf := time.Now().UTC()
+	scope := newScopeFilter(orgID, input.RepoIds, input.TeamIds, asOf)
 	rows, err := readDaily(ctx, client, scope, bindings)
 	if err != nil {
 		return nil, err
@@ -426,6 +428,13 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, input model.
 			breakdownPart{"Queue Wait", r.queueWaitHours},
 			breakdownPart{"Retry Overhead", r.retryOverheadHours},
 		)
+	}
+	if filterEmptyReason {
+		reason, err := teamscope.TeamOwnsNoRepository(ctx, client, orgID, input.TeamIds, asOf)
+		if err != nil {
+			return nil, err
+		}
+		out.FilterEmptyReason = teamscope.EmptyReasonText(reason)
 	}
 	return out, nil
 }

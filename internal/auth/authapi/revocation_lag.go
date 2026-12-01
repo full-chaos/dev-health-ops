@@ -40,8 +40,10 @@ func (rec recorder) observeRevocationLag(ctx context.Context, revokedAt *time.Ti
 }
 
 // revokedSeen carries, out of go-api's token decision, that it refused a token
-// because the session row its sid names is revoked and belongs to the token's
-// user. The decision returns only a bare refusal.
+// because the session its sid names is revoked by the session rule and belongs to
+// the token's user. The rule's revoke is the row's own, its principal's password
+// stamp after the row was created, or its web session's revoke. The decision
+// returns only a bare refusal.
 type revokedSeen struct {
 	user, owner, session uuid.UUID
 	userSet, revoked     bool
@@ -67,14 +69,17 @@ func (s *revokedSeen) revokedRow(session, owner uuid.UUID) {
 	s.session, s.owner, s.revoked = session, owner, true
 }
 
-// ownRowRevoked is the session id when the revoked row seen is the token user's own.
+// ownRowRevoked is the session id when the revoked row seen is the token user's own
+// (revoked by any of the rule's three causes).
 func (s *revokedSeen) ownRowRevoked() (uuid.UUID, bool) {
 	return s.session, s.revoked && s.userSet && s.user == s.owner
 }
 
 // observeOwnRowRevocation records the lag of a /validate refusal that go-api's
-// decision made on the session row's own revoke. The time comes from
-// auth-service's own session read; a failed read records nothing.
+// decision made on the session rule's revoke. The histogram counts every cause of
+// that revoke: the row's own, a password change (the stamp revoke) and a revoked
+// web parent. The time comes from auth-service's own session read, which reads the
+// same rule; a failed read records nothing.
 func (h validateHandler) observeOwnRowRevocation(ctx context.Context, seen *revokedSeen) {
 	id, ok := seen.ownRowRevoked()
 	if !ok {

@@ -169,10 +169,10 @@ func (retractor *RunStaleKeyRetractor) RetractStaleKeys(ctx context.Context, run
 		if err != nil {
 			return runStaleKeys{}, err
 		}
-		keys := workItemViewKeys(views.Org.MetricsDaily, views.Scope.MetricsDaily, metricsDailyKey)
+		keys := workItemViewKeys(views.Org.MetricsDaily, views.Scope.MetricsDaily, metricsDailyKey, views.Team.MetricsDaily...)
 		return runStaleKeys{scope: read.staleKeyScope(), everyScope: wholeOrganization, proveNoItem: proveNoItem, keys: keys,
 			writeRows: func(writeCtx context.Context, version time.Time) (int, error) {
-				return WriteWorkItemMetricsDaily(writeCtx, conn, run.OrganizationID, day, views.Org.MetricsDaily, views.Scope.MetricsDaily, version)
+				return WriteWorkItemMetricsDaily(writeCtx, conn, run.OrganizationID, day, views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, version)
 			}}, nil
 	}
 	// work_item_user_metrics_daily (CHAOS-9135): the person rows of the same
@@ -210,10 +210,10 @@ func (retractor *RunStaleKeyRetractor) RetractStaleKeys(ctx context.Context, run
 		if err != nil {
 			return runStaleKeys{}, err
 		}
-		keys := workItemViewKeys(computed.rows, computed.scopeRows, stateDurationsDailyKey)
+		keys := workItemViewKeys(computed.rows, computed.scopeRows, stateDurationsDailyKey, computed.teamRows...)
 		return runStaleKeys{scope: computed.read.staleKeyScope(), everyScope: wholeOrganization, proveNoItem: proveNoItem, keys: keys,
 			writeRows: func(writeCtx context.Context, version time.Time) (int, error) {
-				return WriteWorkItemStateDurationsDaily(writeCtx, conn, run.OrganizationID, day, computed.rows, computed.scopeRows, version)
+				return WriteWorkItemStateDurationsDaily(writeCtx, conn, run.OrganizationID, day, computed.rows, computed.scopeRows, computed.teamRows, version)
 			}}, nil
 	}
 	// ai_governance_coverage_daily: every partition computes the same rows

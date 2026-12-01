@@ -553,10 +553,13 @@ type ComplexityRoot struct {
 		ChurnNorm         func(childComplexity int) int
 		ComplexityDelta   func(childComplexity int) int
 		ComplexityNorm    func(childComplexity int) int
+		MergedPrs30d      func(childComplexity int) int
 		OwnershipGini     func(childComplexity int) int
 		OwnershipNorm     func(childComplexity int) int
 		ReviewLatencyP90h func(childComplexity int) int
 		ReviewNorm        func(childComplexity int) int
+		ReviewShare30d    func(childComplexity int) int
+		ReviewedPrs30d    func(childComplexity int) int
 		ReworkChurn       func(childComplexity int) int
 		SingleOwnerRatio  func(childComplexity int) int
 	}
@@ -1488,6 +1491,7 @@ type ComplexityRoot struct {
 		ConfidenceSpark      func(childComplexity int) int
 		DragDelta            func(childComplexity int) int
 		DragSpark            func(childComplexity int) int
+		FilterEmptyReason    func(childComplexity int) int
 		OrgID                func(childComplexity int) int
 		PipelineStability    func(childComplexity int) int
 		QuadrantData         func(childComplexity int) int
@@ -4232,6 +4236,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.CompoundingRiskComponents.ComplexityNorm(childComplexity), true
 
+	case "CompoundingRiskComponents.mergedPrs30d":
+		if e.complexity.CompoundingRiskComponents.MergedPrs30d == nil {
+			break
+		}
+
+		return e.complexity.CompoundingRiskComponents.MergedPrs30d(childComplexity), true
+
 	case "CompoundingRiskComponents.ownershipGini":
 		if e.complexity.CompoundingRiskComponents.OwnershipGini == nil {
 			break
@@ -4259,6 +4270,20 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.CompoundingRiskComponents.ReviewNorm(childComplexity), true
+
+	case "CompoundingRiskComponents.reviewShare30d":
+		if e.complexity.CompoundingRiskComponents.ReviewShare30d == nil {
+			break
+		}
+
+		return e.complexity.CompoundingRiskComponents.ReviewShare30d(childComplexity), true
+
+	case "CompoundingRiskComponents.reviewedPrs30d":
+		if e.complexity.CompoundingRiskComponents.ReviewedPrs30d == nil {
+			break
+		}
+
+		return e.complexity.CompoundingRiskComponents.ReviewedPrs30d(childComplexity), true
 
 	case "CompoundingRiskComponents.reworkChurn":
 		if e.complexity.CompoundingRiskComponents.ReworkChurn == nil {
@@ -8816,6 +8841,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.TestOpsRiskResult.DragSpark(childComplexity), true
 
+	case "TestOpsRiskResult.filterEmptyReason":
+		if e.complexity.TestOpsRiskResult.FilterEmptyReason == nil {
+			break
+		}
+
+		return e.complexity.TestOpsRiskResult.FilterEmptyReason(childComplexity), true
+
 	case "TestOpsRiskResult.orgId":
 		if e.complexity.TestOpsRiskResult.OrgID == nil {
 			break
@@ -10750,6 +10782,23 @@ type CompoundingRiskComponents {
   ownershipGini: Float
   singleOwnerRatio: Float
   reviewLatencyP90h: Float
+  """
+  The pull requests merged in the 30 days that end on the row's day: the window
+  behind reviewLatencyP90h. A team row adds the counts of its repositories, each
+  at the team's ownership share of the repository, so it can hold a fraction.
+  Null when the row holds no window (a row written before the window was stored).
+  """
+  mergedPrs30d: Float
+  """
+  Of mergedPrs30d, the pull requests that had a first review (same window, same
+  team rule). Null when the row holds no window.
+  """
+  reviewedPrs30d: Float
+  """
+  reviewedPrs30d over mergedPrs30d, from 0 to 1. Null when no pull request merged
+  in the window (no merge is not a share of 0) and when the row holds no window.
+  """
+  reviewShare30d: Float
 }
 
 input CompoundingRiskFilterInput {
@@ -12414,6 +12463,8 @@ type TestOpsRiskResult {
   dragDelta: Float
   stabilitySpark: [TestOpsRiskSparkPoint!]!
   stabilityDelta: Float
+  "Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ` + "`" + `` + "`" + `teamIds` + "`" + `` + "`" + ` selects teams that together own no repository (team_repo_ownership, as of now). Null when ` + "`" + `` + "`" + `teamIds` + "`" + `` + "`" + ` is not set, and when the selected teams own one or more repositories, also when the window has no rows."
+  filterEmptyReason: String
 }
 
 type TestOpsRiskSparkPoint {
@@ -32233,6 +32284,129 @@ func (ec *executionContext) fieldContext_CompoundingRiskComponents_reviewLatency
 	return fc, nil
 }
 
+func (ec *executionContext) _CompoundingRiskComponents_mergedPrs30d(ctx context.Context, field graphql.CollectedField, obj *model.CompoundingRiskComponents) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CompoundingRiskComponents_mergedPrs30d(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.MergedPrs30d, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CompoundingRiskComponents_mergedPrs30d(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CompoundingRiskComponents",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CompoundingRiskComponents_reviewedPrs30d(ctx context.Context, field graphql.CollectedField, obj *model.CompoundingRiskComponents) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CompoundingRiskComponents_reviewedPrs30d(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ReviewedPrs30d, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CompoundingRiskComponents_reviewedPrs30d(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CompoundingRiskComponents",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CompoundingRiskComponents_reviewShare30d(ctx context.Context, field graphql.CollectedField, obj *model.CompoundingRiskComponents) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CompoundingRiskComponents_reviewShare30d(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ReviewShare30d, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CompoundingRiskComponents_reviewShare30d(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CompoundingRiskComponents",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _CompoundingRiskPoint_day(ctx context.Context, field graphql.CollectedField, obj *model.CompoundingRiskPoint) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_CompoundingRiskPoint_day(ctx, field)
 	if err != nil {
@@ -32594,6 +32768,12 @@ func (ec *executionContext) fieldContext_CompoundingRiskPoint_components(_ conte
 				return ec.fieldContext_CompoundingRiskComponents_singleOwnerRatio(ctx, field)
 			case "reviewLatencyP90h":
 				return ec.fieldContext_CompoundingRiskComponents_reviewLatencyP90h(ctx, field)
+			case "mergedPrs30d":
+				return ec.fieldContext_CompoundingRiskComponents_mergedPrs30d(ctx, field)
+			case "reviewedPrs30d":
+				return ec.fieldContext_CompoundingRiskComponents_reviewedPrs30d(ctx, field)
+			case "reviewShare30d":
+				return ec.fieldContext_CompoundingRiskComponents_reviewShare30d(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type CompoundingRiskComponents", field.Name)
 		},
@@ -51438,6 +51618,8 @@ func (ec *executionContext) fieldContext_Query_testopsRisk(ctx context.Context, 
 				return ec.fieldContext_TestOpsRiskResult_stabilitySpark(ctx, field)
 			case "stabilityDelta":
 				return ec.fieldContext_TestOpsRiskResult_stabilityDelta(ctx, field)
+			case "filterEmptyReason":
+				return ec.fieldContext_TestOpsRiskResult_filterEmptyReason(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type TestOpsRiskResult", field.Name)
 		},
@@ -61835,6 +62017,47 @@ func (ec *executionContext) fieldContext_TestOpsRiskResult_stabilityDelta(_ cont
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsRiskResult_filterEmptyReason(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsRiskResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsRiskResult_filterEmptyReason(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.FilterEmptyReason, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsRiskResult_filterEmptyReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsRiskResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -75121,6 +75344,12 @@ func (ec *executionContext) _CompoundingRiskComponents(ctx context.Context, sel 
 			out.Values[i] = ec._CompoundingRiskComponents_singleOwnerRatio(ctx, field, obj)
 		case "reviewLatencyP90h":
 			out.Values[i] = ec._CompoundingRiskComponents_reviewLatencyP90h(ctx, field, obj)
+		case "mergedPrs30d":
+			out.Values[i] = ec._CompoundingRiskComponents_mergedPrs30d(ctx, field, obj)
+		case "reviewedPrs30d":
+			out.Values[i] = ec._CompoundingRiskComponents_reviewedPrs30d(ctx, field, obj)
+		case "reviewShare30d":
+			out.Values[i] = ec._CompoundingRiskComponents_reviewShare30d(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -82199,6 +82428,8 @@ func (ec *executionContext) _TestOpsRiskResult(ctx context.Context, sel ast.Sele
 			}
 		case "stabilityDelta":
 			out.Values[i] = ec._TestOpsRiskResult_stabilityDelta(ctx, field, obj)
+		case "filterEmptyReason":
+			out.Values[i] = ec._TestOpsRiskResult_filterEmptyReason(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}

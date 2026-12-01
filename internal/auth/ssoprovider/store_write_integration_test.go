@@ -248,4 +248,32 @@ VALUES ($1, $2, NULL, 'local', true, true, false, 0, now(), now())`, actor, "sso
 	if _, err := create(second, "taken"); err != nil {
 		t.Errorf("the same name in another organization: %v, want nil", err)
 	}
+
+	// A default_role that sign-in refuses is refused at save, create and update: no row changes and no audit row. A
+	// refused role on an update that names none stays out of reach, and an allowed role still saves.
+	before = snapshot()
+	c0, _ = counts("auth.sso_provider.created")
+	u0, _ = counts("auth.sso_provider.updated")
+	for _, role := range []string{"owner", "root", "unknown"} {
+		bad := role
+		if _, err := store.Create(ctx, org, ssoprovider.CreateInput{Name: "role-" + role, Protocol: ssoprovider.ProtocolSAML, DefaultRole: role,
+			Config: ssoprovider.Config{JSON: config}, AutoProvision: true, AllowedDomains: []string{}}, who); !errors.Is(err, ssoprovider.ErrDefaultRoleRefused) {
+			t.Errorf("create with default_role %q: err = %v, want ErrDefaultRoleRefused", role, err)
+		}
+		if _, err := store.Update(ctx, org, taken, ssoprovider.UpdateInput{DefaultRole: &bad}, who); !errors.Is(err, ssoprovider.ErrDefaultRoleRefused) {
+			t.Errorf("update with default_role %q: err = %v, want ErrDefaultRoleRefused", role, err)
+		}
+	}
+	c1, _ = counts("auth.sso_provider.created")
+	u1, _ = counts("auth.sso_provider.updated")
+	if after := snapshot(); after != before || c1 != c0 || u1 != u0 {
+		t.Errorf("a refused default_role changed rows (%v) or wrote audit rows (created +%d, updated +%d)", after != before, c1-c0, u1-u0)
+	}
+	viewer := "viewer"
+	if _, err := store.Update(ctx, org, taken, ssoprovider.UpdateInput{DefaultRole: &viewer}, who); err != nil {
+		t.Errorf("update to default_role viewer: %v, want nil", err)
+	}
+	if got := column(taken, "default_role"); got != viewer {
+		t.Errorf("default_role after the update = %q, want %q", got, viewer)
+	}
 }

@@ -19,7 +19,8 @@ import (
 // CHAOS-13814 on a migrated ClickHouse. Three repositories of one org, each with a different value in every table
 // the answer reads (release confidence, quality drag, stability), so one statement that lost its scope clause moves
 // the answer of its own site: team-1 owns web and api, team-2 owns api and lib (api is co-owned and counts whole
-// for each owner), and a second org holds a repository with the same id.
+// for each owner), and a second org holds a repository with the same id. The answer selects filterEmptyReason:
+// team_owns_no_repository only for the team that owns nothing (CHAOS-14502).
 func TestRealClickHouse_TestopsRiskScope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -91,6 +92,7 @@ func TestRealClickHouse_TestopsRiskScope(t *testing.T) {
 		conf, drag, stb float64 // 0 with none = the answer is empty
 		quadrant        []string
 		none            bool
+		ownsNone        bool // filterEmptyReason is team_owns_no_repository (CHAOS-14502); null for every other case
 	}{
 		{name: "no scope", conf: (0.8 + 0.6 + 0.2) / 3, drag: 15, stb: (0.9 + 0.7 + 0.1) / 3, quadrant: []string{"acme/lib", "acme/api", "acme/web"}},
 		{name: "empty lists are no scope", repos: []string{}, teams: []string{}, conf: (0.8 + 0.6 + 0.2) / 3, drag: 15, stb: (0.9 + 0.7 + 0.1) / 3, quadrant: []string{"acme/lib", "acme/api", "acme/web"}},
@@ -102,14 +104,17 @@ func TestRealClickHouse_TestopsRiskScope(t *testing.T) {
 		{name: "team-2 owns api and lib: api counts whole", teams: []string{"team-2"}, conf: 0.4, drag: 13, stb: 0.4, quadrant: []string{"acme/lib", "acme/api"}},
 		{name: "both teams: the union, each repository once", teams: []string{"team-1", "team-2"}, conf: (0.8 + 0.6 + 0.2) / 3, drag: 15, stb: (0.9 + 0.7 + 0.1) / 3, quadrant: []string{"acme/lib", "acme/api", "acme/web"}},
 		{name: "team and repository are both applied", teams: []string{"team-1"}, repos: []string{"acme/web", "acme/lib"}, conf: 0.8, drag: 2, stb: 0.9, quadrant: []string{"acme/web"}},
-		{name: "a team that owns nothing", teams: []string{"team-none"}, none: true},
+		{name: "a team that owns nothing", teams: []string{"team-none"}, none: true, ownsNone: true},
 		{name: "a team and a repository it does not own", teams: []string{"team-1"}, repos: []string{"acme/lib"}, none: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := Resolve(ctx, client, org, window(tc.repos, tc.teams))
+			got, err := Resolve(ctx, client, org, window(tc.repos, tc.teams), true)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if reason := got.FilterEmptyReason; (reason != nil && *reason == "team_owns_no_repository") != tc.ownsNone || (reason != nil && !tc.ownsNone) {
+				t.Errorf("filterEmptyReason = %v, want team_owns_no_repository only for a team that owns nothing", reason)
 			}
 			if tc.none {
 				if got.ReleaseConfidence != nil || got.QualityDragHours != nil || got.PipelineStability != nil || len(got.Timeseries) != 0 || len(got.QuadrantData) != 0 {

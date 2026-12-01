@@ -1134,7 +1134,7 @@ func (r *queryResolver) TestopsRisk(ctx context.Context, orgID string, input mod
 	if err := requireOwnOrg(ctx, orgID); err != nil {
 		return nil, err
 	}
-	result, err := testopsrisk.Resolve(ctx, r.ClickHouse, orgID, input)
+	result, err := testopsrisk.Resolve(ctx, r.ClickHouse, orgID, input, homeFieldSelected(ctx, "filterEmptyReason"))
 	if err != nil {
 		return nil, fmt.Errorf("testopsRisk: %w", err)
 	}

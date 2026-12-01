@@ -636,3 +636,77 @@ func TestRealClickHouse_RepoBreakoutTrendFollowsRepoIDs(t *testing.T) {
 		t.Errorf("trend without a repo filter is over every repository: %v", all)
 	}
 }
+
+// CHAOS-9400: compoundingRisk serves the stored 30-day review window on real
+// ClickHouse. A repository row serves its stored counts and share; a row that
+// holds no window serves null for all three (never 0); a repository with no
+// merge serves 0 counts and a null share. A stored team row serves its counts as
+// stored (a co-owner holds a fraction), and a derived team point adds the
+// counts of its repositories and takes the share of the sums.
+func TestRealClickHouse_ServesTheReviewWindowCounts(t *testing.T) {
+	ctx, conn, client := startStore(t)
+	now := time.Now().UTC()
+	const org, orgDerived = "org-win", "org-win-derived"
+	rWin, rNone, rZero := "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000a2", "00000000-0000-4000-8000-0000000000a3"
+	for id, name := range map[string]string{rWin: "acme/win", rNone: "acme/none", rZero: "acme/zero"} {
+		repo(t, ctx, conn, org, id, name)
+		repo(t, ctx, conn, orgDerived, id, name)
+	}
+	row := func(o, scope, id, merged, reviewed, share string) {
+		exec(t, ctx, conn, `INSERT INTO compounding_risk_daily (org_id, day, scope, scope_id, compounding_risk, severity, w_churn, w_complexity, w_ownership, w_review, threshold_elevated, threshold_high, computed_at, merged_prs_30d, reviewed_prs_30d, review_share_30d)
+      SELECT '%s', '%s', '%s', '%s', 0.5, 'elevated', 0.4, 0.3, 0.2, 0.1, 0.4, 0.7, now(), %s, %s, %s`,
+			o, day(now, 1).Format("2006-01-02"), scope, id, merged, reviewed, share)
+	}
+	for _, o := range []string{org, orgDerived} {
+		row(o, "repo", rWin, "10", "4", "0.4")
+		row(o, "repo", rNone, "NULL", "NULL", "NULL")
+		row(o, "repo", rZero, "0", "0", "NULL")
+	}
+	row(org, "team", "tA", "2.5", "1.5", "0.6")
+	exec(t, ctx, conn, `INSERT INTO teams (id, name, org_id, updated_at) VALUES ('tA', 'Alpha', '%s', now64(6))`, org)
+	exec(t, ctx, conn, `INSERT INTO teams (id, name, org_id, updated_at) VALUES ('tD', 'Delta', '%s', now64(6))`, orgDerived)
+	for _, id := range []string{rWin, rNone, rZero} {
+		own(t, ctx, conn, orgDerived, "tD", id, map[string]string{rWin: "acme/win", rNone: "acme/none", rZero: "acme/zero"}[id])
+	}
+	eq := func(got *float64, want float64) bool { return got != nil && *got == want }
+
+	repos, err := Resolve(ctx, client, org, &model.CompoundingRiskFilterInput{Breakout: model.CompoundingRiskScopeRepo, TrendDays: 30}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]*model.CompoundingRiskComponents{}
+	for _, r := range repos.Rows {
+		byID[r.ScopeID] = r.Components
+	}
+	if c := byID[rWin]; c == nil || !eq(c.MergedPrs30d, 10) || !eq(c.ReviewedPrs30d, 4) || !eq(c.ReviewShare30d, 0.4) {
+		t.Errorf("repository with a window = %+v, want 10 4 0.4", c)
+	}
+	if c := byID[rNone]; c == nil || c.MergedPrs30d != nil || c.ReviewedPrs30d != nil || c.ReviewShare30d != nil {
+		t.Errorf("repository with no window = %+v, want null for all three", c)
+	}
+	if c := byID[rZero]; c == nil || !eq(c.MergedPrs30d, 0) || !eq(c.ReviewedPrs30d, 0) || c.ReviewShare30d != nil {
+		t.Errorf("repository with no merge = %+v, want 0 0 and a null share", c)
+	}
+
+	stored, err := Resolve(ctx, client, org, &model.CompoundingRiskFilterInput{Breakout: model.CompoundingRiskScopeTeam, TeamIds: []string{"tA"}, TrendDays: 30}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Rows) != 1 || stored.Rows[0].ScopeID != "tA" {
+		t.Fatalf("stored team rows = %v", ids(stored.Rows))
+	}
+	if c := stored.Rows[0].Components; !eq(c.MergedPrs30d, 2.5) || !eq(c.ReviewedPrs30d, 1.5) || !eq(c.ReviewShare30d, 0.6) {
+		t.Errorf("stored team row = %+v, want 2.5 1.5 0.6 as stored", c)
+	}
+
+	derived, err := Resolve(ctx, client, orgDerived, &model.CompoundingRiskFilterInput{Breakout: model.CompoundingRiskScopeTeam, TeamIds: []string{"tD"}, TrendDays: 30}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(derived.Rows) != 1 || derived.Rows[0].ScopeID != "tD" {
+		t.Fatalf("derived team rows = %v", ids(derived.Rows))
+	}
+	if c := derived.Rows[0].Components; !eq(c.MergedPrs30d, 10) || !eq(c.ReviewedPrs30d, 4) || !eq(c.ReviewShare30d, 0.4) {
+		t.Errorf("derived team point = %+v, want the sums 10 4 and the share 0.4", c)
+	}
+}

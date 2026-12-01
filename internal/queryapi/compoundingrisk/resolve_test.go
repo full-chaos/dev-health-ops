@@ -379,3 +379,50 @@ func TestRepoReads_UseFinal(t *testing.T) {
 		}
 	}
 }
+
+// CHAOS-9400: a point serves the stored 30-day review window as stored, and a
+// row that holds no window serves null, never 0.
+func TestPoint_ServesTheStoredReviewWindow(t *testing.T) {
+	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	stored := mkRow("r", fp(.4), "elevated")
+	stored.mergedPrs30d, stored.reviewedPrs30d, stored.reviewShare30d = fp(10), fp(4), fp(.4)
+	c := point(model.CompoundingRiskScopeRepo, day, "r", "r", stored).Components
+	if !reflect.DeepEqual(c.MergedPrs30d, fp(10)) || !reflect.DeepEqual(c.ReviewedPrs30d, fp(4)) || !reflect.DeepEqual(c.ReviewShare30d, fp(.4)) {
+		t.Errorf("window = %v %v %v, want 10 4 0.4", c.MergedPrs30d, c.ReviewedPrs30d, c.ReviewShare30d)
+	}
+	none := point(model.CompoundingRiskScopeRepo, day, "n", "n", mkRow("n", fp(.4), "elevated")).Components
+	if none.MergedPrs30d != nil || none.ReviewedPrs30d != nil || none.ReviewShare30d != nil {
+		t.Errorf("a row with no window = %v %v %v, want null for all three", none.MergedPrs30d, none.ReviewedPrs30d, none.ReviewShare30d)
+	}
+}
+
+// CHAOS-9400: a derived team point adds the review-window counts of its rows
+// (the counts are additive, as on a stored team row), skips a row that holds
+// no window, and takes the share of the summed counts: null when nothing
+// merged, null for all three when no row holds a window.
+func TestTeamPoints_AddTheReviewWindowCountsOfTheirRows(t *testing.T) {
+	win := func(id string, merged, reviewed float64, share *float64) storedRow {
+		r := mkRow(id, fp(.4), "elevated")
+		r.mergedPrs30d, r.reviewedPrs30d, r.reviewShare30d = fp(merged), fp(reviewed), share
+		return r
+	}
+	rows := []storedRow{
+		win("a1", 10, 4, fp(.4)), win("a2", 6, 6, fp(1)), mkRow("a3", fp(.4), "elevated"),
+		mkRow("b1", fp(.4), "elevated"),
+		win("c1", 0, 0, nil),
+	}
+	teamsOf := map[string][]string{"a1": {"tA"}, "a2": {"tA"}, "a3": {"tA"}, "b1": {"tB"}, "c1": {"tC"}}
+	got := map[string]*model.CompoundingRiskComponents{}
+	for _, p := range teamPoints(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), rows, teamsOf, nil, nil, time.Unix(0, 0)) {
+		got[p.ScopeID] = p.Components
+	}
+	if a := got["tA"]; a == nil || !reflect.DeepEqual(a.MergedPrs30d, fp(16)) || !reflect.DeepEqual(a.ReviewedPrs30d, fp(10)) || !reflect.DeepEqual(a.ReviewShare30d, fp(.625)) {
+		t.Errorf("tA window = %+v, want 16 10 0.625", a)
+	}
+	if b := got["tB"]; b == nil || b.MergedPrs30d != nil || b.ReviewedPrs30d != nil || b.ReviewShare30d != nil {
+		t.Errorf("tB holds no window: %+v, want null for all three", b)
+	}
+	if c := got["tC"]; c == nil || !reflect.DeepEqual(c.MergedPrs30d, fp(0)) || !reflect.DeepEqual(c.ReviewedPrs30d, fp(0)) || c.ReviewShare30d != nil {
+		t.Errorf("tC merged nothing: %+v, want 0 0 and a null share", c)
+	}
+}

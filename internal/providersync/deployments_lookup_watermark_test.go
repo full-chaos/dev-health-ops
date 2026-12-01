@@ -201,10 +201,8 @@ func (d deploymentsLookupDoer) reply(request *http.Request, body string) (*http.
 		Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
-// Only a deployment this batch keeps can stop it: every listed deployment is still looked up (as Python does), but a
-// failed lookup (503, rate limit spent, transport) of a deployment outside the claim window (newer than its end, older
-// than its start) does not stop the unit, and the in-window deployment's row and the watermark are main's. RED for
-// GitLab at 8ff06bc47bad. (GitHub filters by the window before its lookup, so it never looks such a deployment up.)
+// A deployment outside the claim window (newer than its end, older than its start) is not looked up, so a failing
+// lookup cannot stop the unit, and the in-window deployment's row and the watermark are main's.
 func TestDeploymentsLookupOutsideTheWindowDoesNotBlock(t *testing.T) {
 	for _, provider := range []string{"gitlab"} {
 		for _, failure := range []deploymentsLookupCase{deploymentsLookup503, deploymentsLookup429Exhausted, "transport failure"} {

@@ -12,7 +12,6 @@
 # CHAOS-13800 (13 legs): internal/cigates/splitshards 4 -> 5 parts (641 s), so each of its 5 compile-bound tests of 130-300 s has its own part.
 deploy/helm/dev-health	5
 internal/cigates/affected	3
-internal/cigates/bigboy	2
 internal/cigates/chartgates	6
 internal/cigates/checkgo	5
 internal/cigates/checkgoshards	2

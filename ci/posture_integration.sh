@@ -187,7 +187,7 @@ while IFS= read -r -d '' path; do
     internal/pgmigrate/sql/* | internal/pgmigrate/baseline/* | internal/pgmigrate/archive/* | internal/rivermigrate/* | internal/testsupport/domainroledb/*) hit="${path}" ;;
     internal/storage/postgres/domain_authorization* | internal/storage/postgres/posture_* | internal/storage/postgres/role*) hit="${path}" ;;
     internal/storage/postgres/authschema/* | internal/storage/postgres/aclguard/* | internal/storage/roleprovision/*) hit="${path}" ;;
-    ci/bigboy/pg-grants-check.sh | ci/posture_integration_packages.tsv | ci/posture_integration.sh) hit="${path}" ;;
+    ci/posture_integration_packages.tsv | ci/posture_integration.sh) hit="${path}" ;;
   esac
   for pkg in "${packages[@]}"; do
     case "${path}" in "${pkg}"/*) hit="${path}" ;; esac

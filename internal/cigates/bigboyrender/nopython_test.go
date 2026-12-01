@@ -48,7 +48,7 @@ func TestPortedPythonScriptsAreDeleted(t *testing.T) {
 	for _, name := range portedScripts {
 		path := bigboydir.Path(t, root, name)
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Errorf("ci/bigboy/%s still exists (stat err: %v); its Go port is cigate bigboy", name, err)
+			t.Errorf("bigboy tree: %s still exists (stat err: %v); its Go port is cigate bigboy", name, err)
 		}
 	}
 }
@@ -66,7 +66,7 @@ func TestCallersRunNoPython(t *testing.T) {
 			}
 			for _, script := range portedScripts {
 				if strings.Contains(line, script) {
-					t.Errorf("ci/bigboy/%s:%d names a ported Python script: %s", name, number+1, strings.TrimSpace(line))
+					t.Errorf("bigboy tree: %s:%d names a ported Python script: %s", name, number+1, strings.TrimSpace(line))
 				}
 			}
 		}

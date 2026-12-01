@@ -3,7 +3,7 @@
 `parity_test.go` (`TestCLIOutputParityRecordedPair`) replays each case under `parity/` with `bigboyrender.Run` and
 compares exit code, stdout, stderr and every file the verb wrote, byte for byte; it also fails when the verb leaves any
 file the Python script did not. The Python side was recorded once by running the six scripts as they were at ops
-`0731fdb51` (the parent of the commit that ported them, before their deletion) from `ci/bigboy/`:
+`0731fdb51` (the parent of the commit that ported them, before their deletion) from the bigboy tree:
 
 - Python 3.12.3, git 2.43
 - inputs: `parity/<case>/in/` (`*.go.fixture` are copies of Go source, renamed so gofmt and vet skip them;

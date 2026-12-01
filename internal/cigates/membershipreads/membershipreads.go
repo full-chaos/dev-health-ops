@@ -34,6 +34,9 @@
 // internal/auth/**, which is auth-service and holds the writes); an unqualified `memberships` that a search_path resolves to
 // the auth schema (the logins pin their search_path and the posture test pins their grants); a table name that no constant,
 // literal or verb spells (a name assembled by a function call at run time); and _test.go files.
+//
+// The same walk also feeds the statement census (census.go, CHAOS-10867): every SQL statement go-api runs on the auth tables is a
+// row of the ledger in census_ledger_test.go, and a statement the ledger does not list fails by name.
 package membershipreads
 
 import (
@@ -94,10 +97,35 @@ type parsedFile struct {
 // file that does not parse is an error: a gate that skipped it would scan nothing.
 func Check(root string, scopes []Scope) ([]string, error) {
 	var findings []string
+	err := walkSites(root, scopes, func(s site) {
+		for _, ref := range refsAll(s.text) {
+			findings = append(findings, fmt.Sprintf("%s:%d: membership-read: %s code names %s: go-api and query-api read public.memberships and public.organizations only; auth-service writes both copies in one transaction (D6358, CHAOS-10985)",
+				s.rel, s.line, s.service, ref))
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(findings)
+	return findings, nil
+}
+
+// site is one folded string of production code: where it sits, the scope that owns it and its text.
+type site struct {
+	rel     string
+	line    int
+	service string
+	scope   string
+	text    string
+}
+
+// walkSites folds every string literal, `+` chain and fmt.Sprintf of the scopes' production code and hands each to report.
+// scope is the enclosing function ("Recv.Name" or "Name"), or "var Name" / "const Name" for a package-level spec.
+func walkSites(root string, scopes []Scope, emit func(site)) error {
 	for _, scope := range scopes {
 		files, err := collect(root, scope)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		tables := packageConsts(files)
 		for _, pf := range files {
@@ -106,11 +134,9 @@ func Check(root string, scopes []Scope) ([]string, error) {
 			for _, decl := range pf.file.Decls {
 				fl := &folder{pkg: tables[pf.dir], imports: imports, fmtNames: fmtNames}
 				fl.locals = localConsts(decl)
+				current := "-"
 				report := func(n ast.Node, text string) {
-					for _, ref := range refsAll(text) {
-						findings = append(findings, fmt.Sprintf("%s:%d: membership-read: %s code names %s: go-api and query-api read public.memberships and public.organizations only; auth-service writes both copies in one transaction (D6358, CHAOS-10985)",
-							pf.rel, pf.fset.Position(n.Pos()).Line, scope.Service, ref))
-					}
+					emit(site{rel: pf.rel, line: pf.fset.Position(n.Pos()).Line, service: scope.Service, scope: current, text: text})
 				}
 				var visit func(n ast.Node) bool
 				visit = func(n ast.Node) bool {
@@ -143,12 +169,48 @@ func Check(root string, scopes []Scope) ([]string, error) {
 					}
 					return true
 				}
-				ast.Inspect(decl, visit)
+				switch d := decl.(type) {
+				case *ast.FuncDecl:
+					current = declName(d)
+					ast.Inspect(d, visit)
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						current = d.Tok.String() + " " + specName(spec)
+						ast.Inspect(spec, visit)
+					}
+				default:
+					ast.Inspect(decl, visit)
+				}
 			}
 		}
 	}
-	sort.Strings(findings)
-	return findings, nil
+	return nil
+}
+
+func declName(d *ast.FuncDecl) string {
+	if d.Recv == nil || len(d.Recv.List) == 0 {
+		return d.Name.Name
+	}
+	recv := d.Recv.List[0].Type
+	if star, ok := recv.(*ast.StarExpr); ok {
+		recv = star.X
+	}
+	if id, ok := recv.(*ast.Ident); ok {
+		return id.Name + "." + d.Name.Name
+	}
+	return d.Name.Name
+}
+
+func specName(spec ast.Spec) string {
+	switch s := spec.(type) {
+	case *ast.ValueSpec:
+		if len(s.Names) > 0 {
+			return s.Names[0].Name
+		}
+	case *ast.TypeSpec:
+		return s.Name.Name
+	}
+	return "-"
 }
 
 // scanChain folds the constant operands of a `+` chain into runs, scans each run, and descends into the operands that are

@@ -245,8 +245,10 @@ pull request, divided by all merged pull requests of the repository and day.
 This is the `explicit_text` tier, the only one that feeds the value. A body
 line must start with `Reverts owner/repo#N` (GitHub revert button),
 `This reverts merge request !N` (GitLab) or `This reverts pull request #N`
-(also `PR`), in any letter case. `This reverts commit <sha>` names a commit and
-does not count. A title never counts. ClickHouse classifies the body when the
+(also `PR`), in any letter case. The target number follows on the same line, is
+above 0 and ends at a word boundary. A line that names the pull request's own
+number does not count. `This reverts commit <sha>` names a commit and does not
+count. A title never counts. ClickHouse classifies the body when the
 daily job loads the pull requests.
 
 `repo_metrics_daily.revert_rate` is empty (`NULL`) when the day has no merged

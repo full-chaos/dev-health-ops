@@ -175,7 +175,7 @@ SELECT
   first_review_at, first_comment_at, changes_requested_count, reviews_count,
   comments_count, additions, deletions, changed_files,
   match(ifNull(body, ''), {text_pattern:String}) AS has_text,
-  match(ifNull(body, ''), {revert_pattern:String}) AS reverts_pr
+  arrayExists(target -> target != toString(number), extractAll(ifNull(body, ''), {revert_pattern:String})) AS reverts_pr
 FROM git_pull_requests FINAL
 WHERE
   ((created_at >= {start:DateTime} AND created_at < {end:DateTime})

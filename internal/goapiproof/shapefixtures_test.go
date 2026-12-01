@@ -1,6 +1,6 @@
 package goapiproof
 
-// Options values the shape tests (baselinecopysum, teamcoverageidentity, numericleaves, teamscope) run against the captured baselines.
+// Options values the shape tests (baselinecopysum, numericleaves, teamscope) run against the captured baselines.
 // They are test fixtures only: no endpoint spec in restcorpus.go uses them.
 
 var investmentFlowRepoDedupParity = Options{
@@ -19,33 +19,6 @@ var investmentFlowRepoDedupParity = Options{
 		},
 	},
 	BaselineDefects: []BaselineDefect{
-		{
-			Ticket:             "CHAOS-5803",
-			Reason:             "repos is ReplacingMergeTree(last_synced) (000_raw_tables.sql); api/queries/investment.py's readers join it with no FINAL or org_id scoping at all, where this port (internal/investmentflow) reads it FINAL, org_id filtered inside the JOIN's own ON clause. An unmerged physical version of a repo row fans out a clean, uniform integer multiplier across the whole repo-rooted subtree that repo's own edges reach -- the same mechanism already declared for GET/POST /api/v1/sankey's own repos join (sankeyRepoDedupParity), extended here to also admit the anchor's own NODE value: unlike plain sankey, this route's own node builders (nodePresence/nodeRunningTotal) populate a real running total per node, so a genuine instance moves an anchor's node value by the SAME k as its incident edges, not only the edges themselves. Go is correct.",
-			Paths:              []string{"data.nodes", "data.links"},
-			Intermittent:       true,
-			IntermittentReason: "present only while repos holds an unmerged physical version inside the requested window; a comparison taken after the next background merge shows no divergence",
-			SankeyRepoFanoutShape: &SankeyRepoFanoutShape{
-				NodesListPath:       "data.nodes",
-				LinksListPath:       "data.links",
-				LinkValuePath:       "data.links.value",
-				NodeValuePath:       "data.nodes.value",
-				RepoNodeGroups:      []string{"repo"},
-				FallbackAnchorNames: []string{"Unassigned repo", "Other repos", "unassigned"},
-			},
-		},
-		{
-			Ticket:             "CHAOS-4547",
-			Reason:             "work_unit_investments.repo_id/work_unit_type/work_unit_name/provider are Nullable (017_investment_materialize_tables.sql, 019_work_unit_investment_labels.sql); api/queries/investment.py's own LATEST_WORK_UNIT_INVESTMENTS_CTE (the same definition api/queries/sankey.py imports by name for its own investment mode, already declared under this ticket as sankeyInvestmentParity) dedups them via a bare argMax(col, computed_at), which SKIPS a row whose column is NULL when picking the newest version, returning a STALE non-null value from an earlier generation instead of the true latest one. This port reuses analytics.LatestWorkUnitInvestmentsSource(), which tuple-wraps each of those columns -- (argMax(tuple(col), computed_at)).1 -- and therefore reads the true latest value. A work unit whose newest generation cleared one of those columns relative to an earlier one moves its effort from one edge to another -- a redistribution, not an addition, so the response's own total link value is CONSERVED even though no single edge's sign is predictable, the same mechanism already declared for sankeyInvestmentParity's own data.links. Go is correct. Paths names data.links alone: a node's own value is a SUM/max over several edges (finishPresenceEdges/nodeRunningTotal), so this redistribution can move an individual node's total in either direction with no whole-node conservation to check -- ConservationShape's own whole-comparison rule only proves the LIST total is conserved, not any one node's share of it, and that gap is knowingly left uncovered (see the blind-spot note below) rather than guessed at. BLIND SPOT: a node-value-only instance of this exact mechanism -- one whose links happen to stay within FloatTierB tolerance while the node total it feeds visibly moves -- is never covered by this entry; it would surface as an ordinary, uncovered data.nodes.value finding, which is correct and intended, not a gap in this citation's own scope.",
-			Paths:              []string{"data.links"},
-			Intermittent:       true,
-			IntermittentReason: "present only while at least one work unit in the requested window has a newer generation whose repo_id/work_unit_type/work_unit_name/provider differs (including a NULL transition) from an earlier generation's; a request whose work units never re-categorize shows no divergence",
-			ConservationShape: &ConservationShape{
-				ListPath:   "data.links",
-				ValueField: "value",
-				ValuePath:  "data.links.value",
-			},
-		},
 		{
 			Ticket:             "CHAOS-4441",
 			Reason:             "every fetcher in this port composes analytics.LatestWorkUnitInvestmentsSource(), which appends `AND work_unit_id NOT IN (SELECT superseded_work_unit_id FROM work_unit_supersessions WHERE org_id = {org_id:String})` unconditionally -- a Go-only exclusion of work units a later regrouping run retired, making candidate's own row population a STRICT SUBSET of baseline's. A subtree/edge whose value sums that population can only be pulled UP by the rows Go excludes, never down, so baseline is admitted only when strictly greater than candidate at the same (source, target) key -- direction only, no magnitude bound. Go is correct.",
@@ -103,19 +76,6 @@ var investmentFlowRepoDedupParity = Options{
 			DictKeyDirectionShape: &DictKeyDirectionShape{
 				DictPath:  "data.unassigned_reasons",
 				ValuePath: "data.unassigned_reasons",
-			},
-		},
-		{
-			Ticket:             "CHAOS-5923",
-			Reason:             "team_coverage (and its coverage.team_coverage duplicate) is assignedTeamValue/totalValue, summed straight over the fetched rows (coverageStats, investmentflow/builders.go; investment_flow.py's identical sum). A team-group sankey node's own value is finishPresenceEdges' max(incoming, outgoing) with incoming always zero for a team node (no edge ever targets a team label), so it equals that team's own row-value sum -- the SAME sum coverageStats accumulates per team. Summing every team-group node therefore reproduces totalValue on that SAME plane, and summing every one except the unassigned-team bucket (\"Unassigned team\") reproduces assignedTeamValue, so team_coverage is a pure function of that plane's OWN nodes. The sibling repos-join fan-out and supersession-exclusion entries above are what move one or more team-group node values between planes; when every team-group node difference in a comparison is already covered by one of those, the team_coverage difference has no source other than the covered nodes. Go is correct.",
-			Paths:              []string{"data.team_coverage", "data.coverage.team_coverage"},
-			Intermittent:       true,
-			IntermittentReason: "present only under the same conditions the sibling fan-out/supersession-exclusion entries above state for their own node/link differences; a comparison with no covered team-group node difference agrees on both planes",
-			TeamCoverageIdentityShape: &TeamCoverageIdentityShape{
-				NodesListPath:          "data.nodes",
-				TeamGroup:              "team",
-				UnassignedTeamNodeName: "Unassigned team",
-				CoveragePaths:          []string{"data.team_coverage", "data.coverage.team_coverage"},
 			},
 		},
 	},

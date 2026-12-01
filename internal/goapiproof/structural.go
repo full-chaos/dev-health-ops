@@ -357,8 +357,7 @@ func bodySizeDisagreement(baselineBytes, candidateBytes int) (reason, detail str
 }
 
 // bodySizeGateDeferred reports whether at least one declared BaselineDefect's
-// structural shape -- TeamRepoSubsetShape, HotspotListBoundaryShape,
-// LimitDisplacementShape, or DictKeyDirectionShape with its own
+// structural shape -- TeamRepoSubsetShape, LimitDisplacementShape, or DictKeyDirectionShape with its own
 // AdmitBaselineOnlyKeys opt-in set -- builds a VALID plan against the two
 // already-decoded response bodies. These are the only shapes whose own
 // admission rule can ever cover a ShapeLength or ShapePresence finding
@@ -370,17 +369,17 @@ func bodySizeDisagreement(baselineBytes, candidateBytes int) (reason, detail str
 // method refuses everything on when it does not hold -- is a pure function
 // of the two decoded bodies, so it is evaluated here with no mismatch or
 // coverage information at all: none exists yet at this point in Compare,
-// since the ordinary comparison has not run. LimitDisplacementShape and
-// HotspotListBoundaryShape each accept a mismatches/findingRefs/findings/
-// covered argument for their OWN later per-key admission decisions; their
+// since the ordinary comparison has not run. LimitDisplacementShape
+// accepts a mismatches/findingRefs/findings/
+// covered argument for its OWN later per-key admission decisions; its
 // own validity check runs first, before any of those arguments is read,
 // so passing nil for all four here changes nothing about what this
-// function reports for those two.
+// function reports for it.
 //
 // TeamRepoSubsetShape is different: its own `subset` verdict (not just
 // `valid`) can depend on repoMultiplierCovered (teamreposubset.go,
 // compare.go) -- a matched element's EqualLeaves difference that a
-// sibling SankeyRepoFanoutShape/HotspotListBoundaryShape admission would
+// sibling admission would
 // explain in the real comparison reads here, with covered forced to nil,
 // as an ORDINARY unexplained difference, which can only ever make
 // `subset` MORE conservative (false where the real comparison would find
@@ -419,11 +418,6 @@ func bodySizeGateDeferred(opts Options, baselineData, candidateData any) bool {
 		}
 		if shape := defect.LimitDisplacementShape; shape != nil {
 			if buildLimitDisplacementPlan(shape, baselineData, candidateData, nil, nil, nil, nil).valid {
-				return true
-			}
-		}
-		if shape := defect.HotspotListBoundaryShape; shape != nil {
-			if buildHotspotListBoundaryPlan(shape, baselineData, candidateData, nil, nil, nil, nil).valid {
 				return true
 			}
 		}

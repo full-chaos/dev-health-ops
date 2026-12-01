@@ -12,8 +12,7 @@ import "strings"
 // GREATER than candidate at that key, and nothing about the mechanism
 // bounds by how much.
 //
-// This is deliberately WEAKER than SankeyRepoFanoutShape's own
-// integer-multiplier claim: it is for a mechanism where a list element
+// This is deliberately WEAKER than an integer-multiplier claim: it is for a mechanism where a list element
 // (a heatmap cell, a single fixed sankey edge) can be the SUM of MANY
 // unrelated source rows, only SOME of which carry the affected table's
 // own unmerged duplicate -- a heatmap weekday/hour cell mixes PRs and

@@ -2,6 +2,7 @@ package goapiproof
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -330,4 +331,26 @@ func limitDisplacementMin(rows limitDisplacementRowSet, exclude []string) (float
 		}
 	}
 	return min, found
+}
+
+// parsePresenceDetailKey recovers the raw pairing key from a
+// compareListByKey PRESENCE finding's Detail ("key %q present in
+// baseline, absent in candidate" / "key %q present in candidate, absent
+// in baseline") -- the same %q-quoted key parseOrderInsensitiveDetailKey
+// reads from a paired-element VALUE finding's own "[key=%q] ..." prefix,
+// just without the surrounding brackets a presence finding never gets.
+func parsePresenceDetailKey(detail string) (string, bool) {
+	rest, ok := strings.CutPrefix(detail, "key ")
+	if !ok {
+		return "", false
+	}
+	quoted, err := strconv.QuotedPrefix(rest)
+	if err != nil {
+		return "", false
+	}
+	key, err := strconv.Unquote(quoted)
+	if err != nil {
+		return "", false
+	}
+	return key, true
 }

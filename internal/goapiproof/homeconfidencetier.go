@@ -319,3 +319,23 @@ func (p *homeConfidenceTierPlan) admits(finding Finding) bool {
 	}
 	return false
 }
+
+// stringListAtDottedPath reads a JSON list of plain strings at a dotted,
+// index-free path under `data`. ok is false when the path does not
+// resolve to a list of strings -- the caller treats that as "cannot
+// evaluate the shape at all" rather than guessing a partial list.
+func stringListAtDottedPath(root any, dottedPath string) ([]string, bool) {
+	list, ok := listAtDottedPath(root, dottedPath)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, len(list))
+	for i, element := range list {
+		s, ok := element.(string)
+		if !ok {
+			return nil, false
+		}
+		out[i] = s
+	}
+	return out, true
+}

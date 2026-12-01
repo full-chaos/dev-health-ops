@@ -123,3 +123,41 @@ func (r *DuplicateCopyRule) candidateIsCutBoundaryCopy(group []map[string]any, c
 	fields := append(append([]string{}, r.WriteOnceFields...), r.RewrittenFields...)
 	return jsonValuesEqual(withoutFields(first, fields), withoutFields(candidate, fields))
 }
+
+// duplicateCollapsePageCutSortValue reads one list element's own
+// SortField as a timestamp. ok is false when the element is not an
+// object, the field is absent, not a string, or does not parse under
+// parseTimestamp -- the caller treats that as "cannot evaluate rule 6 at
+// all" rather than guessing an order.
+func duplicateCollapsePageCutSortValue(element any, sortField string) (time.Time, bool) {
+	// This type assertion is structurally redundant with rule 3's own
+	// identical assertion (edgeObjectAndID, above): rule 3 already
+	// refuses on ANY non-object candidate element, anywhere in the list,
+	// before rule 6's own loop ever calls this function. Kept anyway as
+	// this function's own contract, not this file's: a private helper
+	// that reads an arbitrary list element must never assume a caller
+	// upstream already validated its shape, or a future caller (or a
+	// reordering of rules 3/6) turns a graceful "cannot evaluate" into a
+	// panic.
+	object, ok := element.(map[string]any)
+	if !ok {
+		return time.Time{}, false
+	}
+	// A field that is ABSENT and a field that is JSON `null` are the same
+	// Go value here (a nil interface): map indexing a Go map gives the
+	// zero value either way, so this ok check is itself redundant with
+	// the string assertion right below it (raw.(string) on nil also
+	// fails) -- kept as ITS OWN named case ("the field is absent") rather
+	// than folded into "the field is not a string", so a reader sees the
+	// SAME distinction rule 6's own doc comment states without having to
+	// re-derive it from Go's own zero-value behaviour.
+	raw, ok := object[sortField]
+	if !ok {
+		return time.Time{}, false
+	}
+	str, ok := raw.(string)
+	if !ok {
+		return time.Time{}, false
+	}
+	return parseTimestamp(str)
+}

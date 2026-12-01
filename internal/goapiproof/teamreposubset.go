@@ -279,13 +279,12 @@ func buildTeamRepoSubsetPlan(shape *TeamRepoSubsetShape, baselineData, candidate
 	plan.valid = true
 
 	// siblingAdmittedEqualLeaf records, per matched key and EqualLeaves
-	// leaf name, whether SankeyRepoFanoutShape or HotspotListBoundaryShape
-	// (the two shapes whose own admission is grounded in a VERIFIED,
-	// INTEGER repository fan-out multiplier -- never any other shape) in
+	// leaf name, whether a shape grounded in a VERIFIED, INTEGER
+	// repository fan-out multiplier (never any other shape) in
 	// the SAME comparison already covered that exact leaf's own ShapeValue
 	// finding. The caller passes repoMultiplierCovered (compare.go), a
-	// narrower slice than the generic `covered` set ONLY by those two
-	// shapes' own admission -- a blanket (unshaped) citation or a
+	// narrower slice than the generic `covered` set ONLY by such a
+	// shape's own admission -- a blanket (unshaped) citation or a
 	// directional shape with no magnitude bound (e.g. heatmap's own
 	// KeyedDirectionShape) must NEVER validate a subset plan: either could
 	// cover a finding of ANY size in either direction, and trusting one
@@ -293,7 +292,7 @@ func buildTeamRepoSubsetPlan(shape *TeamRepoSubsetShape, baselineData, candidate
 	// whole list's subset claim (a hole confirmed by independent review).
 	// classifyBaselineDefects' own second-pass ordering runs THIS shape
 	// only after repoMultiplierCovered is final for every first-pass
-	// defect (SankeyRepoFanoutShape among them). Rule 4 below reads this
+	// defect. Rule 4 below reads this
 	// map instead of a raw value comparison for such a leaf: an
 	// already-explained value difference on one matched element must
 	// never cascade into refusing the whole list's SUBSET claim for every

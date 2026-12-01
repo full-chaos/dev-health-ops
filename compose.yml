@@ -1798,7 +1798,7 @@ services:
   # written last, so its presence means a previous run finished and a later `up` changes nothing; a key/ without it
   # is a partial pair and the step fails (remove the volume). Past its 365 days, remove the volume for a new pair.
   auth-issuer-tls-init:
-    image: mirror.gcr.io/library/golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf
+    image: ghcr.io/full-chaos/library/golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf
     network_mode: none
     restart: "no"
     read_only: true

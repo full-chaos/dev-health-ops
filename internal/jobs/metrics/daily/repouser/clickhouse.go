@@ -146,7 +146,8 @@ func (loader *ClickHouseLoader) loadCommitStats(
 // title is deliberately NOT selected here -- see PullRequestRow.Title's doc
 // comment (types.go) for why: Python's own loader never selects it either,
 // so selecting it here would make Go detect reverts Python's production
-// path never does.
+// path never does. The body is classified in ClickHouse (has_text,
+// reverts_pr) so it is not loaded into the worker.
 //
 // INTENTIONAL DIVERGENCE (not a port gap): the OR is wrapped in outer
 // parens here; Python's literal pr_query (loaders/clickhouse.py:129-151)
@@ -172,7 +173,9 @@ const pullRequestsQuery = `
 SELECT
   repo_id, number, author_email, author_name, created_at, merged_at,
   first_review_at, first_comment_at, changes_requested_count, reviews_count,
-  comments_count, additions, deletions, changed_files
+  comments_count, additions, deletions, changed_files,
+  match(ifNull(body, ''), {text_pattern:String}) AS has_text,
+  arrayExists(target -> target != toString(number), extractAll(ifNull(body, ''), {revert_pattern:String})) AS reverts_pr
 FROM git_pull_requests FINAL
 WHERE
   ((created_at >= {start:DateTime} AND created_at < {end:DateTime})
@@ -188,6 +191,8 @@ func (loader *ClickHouseLoader) loadPullRequests(
 		clickhouse.Named("end", dateTimeArgument(end)),
 		clickhouse.Named("repo_ids", repoIDs),
 		clickhouse.Named("org_id", orgID),
+		clickhouse.Named("text_pattern", bodyTextPattern),
+		clickhouse.Named("revert_pattern", revertBodyPattern),
 	)
 	if err != nil {
 		return nil, err
@@ -211,10 +216,12 @@ func (loader *ClickHouseLoader) loadPullRequests(
 			additions             *uint32
 			deletions             *uint32
 			changedFiles          *uint32
+			hasText               uint8
+			revertsPR             uint8
 		)
 		if err := rows.Scan(&repoID, &number, &authorEmail, &authorName, &createdAt, &mergedAt,
 			&firstReviewAt, &firstCommentAt, &changesRequestedCount, &reviewsCount,
-			&commentsCount, &additions, &deletions, &changedFiles); err != nil {
+			&commentsCount, &additions, &deletions, &changedFiles, &hasText, &revertsPR); err != nil {
 			return nil, fmt.Errorf("scan pull request row: %w", err)
 		}
 		result = append(result, PullRequestRow{
@@ -232,6 +239,8 @@ func (loader *ClickHouseLoader) loadPullRequests(
 			Additions:             int(derefUint32(additions)),
 			Deletions:             int(derefUint32(deletions)),
 			ChangedFiles:          int(derefUint32(changedFiles)),
+			HasText:               hasText != 0,
+			RevertsPR:             revertsPR != 0,
 			// Title left as "" (its zero value): never selected above -- see
 			// PullRequestRow.Title's doc comment.
 		})

@@ -34,6 +34,7 @@ const (
 	textInvalidRequest      = "Invalid SSO provider request"
 	textOrgNotFound         = "Organization not found"
 	textNameTaken           = "An SSO provider with this name already exists"
+	textDefaultRoleRefused  = "default_role must be viewer, member or admin on an SSO provider"
 	errShapeAnswerFormat    = "%w: auth-service answered a provider that is not the model"
 	rfc3339ProviderTimeForm = time.RFC3339Nano
 )
@@ -144,6 +145,9 @@ func (h handlers) providerFault(w http.ResponseWriter, r *http.Request, step str
 			return
 		case authprovision.ReasonOIDCConfigRequired:
 			policy.WriteDetail(w, http.StatusBadRequest, textOIDCConfigRequired, nil)
+			return
+		case authprovision.ReasonDefaultRoleRefused:
+			policy.WriteDetail(w, http.StatusBadRequest, textDefaultRoleRefused, nil)
 			return
 		case authprovision.ReasonMalformed:
 			h.Logger.InfoContext(r.Context(), "api sso providers: auth-service refused the request", "path", r.Pattern, "step", step, "reason", refused.Reason)

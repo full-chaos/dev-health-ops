@@ -53,6 +53,7 @@ const (
 	reasonSAMLConfigRequired   = "saml_config_required"
 	reasonOIDCConfigRequired   = "oidc_config_required"
 	reasonSSOProviderNameTaken = "sso_provider_name_taken"
+	reasonDefaultRoleRefused   = "default_role_refused"
 )
 
 // Legacy texts of those refusals, as go-api's caller answers them.
@@ -358,6 +359,8 @@ func (h provisioningHandlers) ssoStoreFailure(w http.ResponseWriter, r *http.Req
 		answer = refusal{http.StatusNotFound, reasonSSOProviderNotFound}
 	case errors.Is(err, ssoprovider.ErrNameTaken):
 		answer = refusal{http.StatusConflict, reasonSSOProviderNameTaken}
+	case errors.Is(err, ssoprovider.ErrDefaultRoleRefused):
+		answer = refusal{http.StatusBadRequest, reasonDefaultRoleRefused}
 	}
 	h.rec.refuse(w, r, op, answer, failure(answer, err))
 }

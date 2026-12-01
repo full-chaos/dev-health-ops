@@ -4337,10 +4337,66 @@ const registeredCompoundingRiskV1Document = `query CompoundingRisk($orgId: Strin
   }
 }`
 
+// registeredCompoundingRiskV2Document is the text of `compoundingRisk` BEFORE a point's components carried the
+// 30-day review window (CHAOS-9400): V1 plus `coverage` after `score` (CHAOS-6545). It stays a legacy text beside the
+// current one, so a web build or an acr catalogue still sending it keeps working
+// (testdata/wire_capture/compoundingrisk_v2_captured.graphql).
+const registeredCompoundingRiskV2Document = `query CompoundingRisk($orgId: String!, $filter: CompoundingRiskFilterInput = null) {
+  compoundingRisk(orgId: $orgId, filter: $filter) {
+    orgId
+    breakout
+    generatedAt
+    rows {
+      day
+      scope
+      scopeId
+      scopeLabel
+      score
+      coverage
+      severity
+      computedAt
+      components {
+        churnNorm
+        complexityNorm
+        ownershipNorm
+        reviewNorm
+        reworkChurn
+        complexityDelta
+        ownershipGini
+        singleOwnerRatio
+        reviewLatencyP90h
+        __typename
+      }
+      weights {
+        churn
+        complexity
+        ownership
+        review
+        __typename
+      }
+      thresholds {
+        elevated
+        high
+        __typename
+      }
+      __typename
+    }
+    trend {
+      day
+      score
+      severity
+      __typename
+    }
+    __typename
+  }
+}`
+
 // registeredCompoundingRiskDocument is the registered document for the
-// `compoundingRisk` operation: the text of V1 with one line, `coverage` after
-// `score` in each row (CHAOS-6545). The web sends exactly this text once it shows the
-// coverage with the score (testdata/wire_capture/compoundingrisk_captured.graphql).
+// `compoundingRisk` operation: the text of V2 with three lines, `mergedPrs30d`,
+// `reviewedPrs30d` and `reviewShare30d` after `reviewLatencyP90h` in each
+// row's components (CHAOS-9400: the 30-day review window behind the review
+// input). The web sends exactly this text once it selects the window
+// (testdata/wire_capture/compoundingrisk_captured.graphql).
 const registeredCompoundingRiskDocument = `query CompoundingRisk($orgId: String!, $filter: CompoundingRiskFilterInput = null) {
   compoundingRisk(orgId: $orgId, filter: $filter) {
     orgId
@@ -4365,6 +4421,9 @@ const registeredCompoundingRiskDocument = `query CompoundingRisk($orgId: String!
         ownershipGini
         singleOwnerRatio
         reviewLatencyP90h
+        mergedPrs30d
+        reviewedPrs30d
+        reviewShare30d
         __typename
       }
       weights {
@@ -8062,7 +8121,7 @@ var legacyDigestsByOperation = map[string][]string{
 	"capacityForecast":      {digestHex(registeredCapacityForecastV1Document), digestHex(registeredCapacityForecastV2Document), digestHex(registeredCapacityForecastV3Document)},
 	"capacityForecasts":     {digestHex(registeredCapacityForecastsV1Document)},
 	"cognitiveLoad":         {digestHex(registeredCognitiveLoadV1Document)},
-	"compoundingRisk":       {digestHex(registeredCompoundingRiskV1Document)},
+	"compoundingRisk":       {digestHex(registeredCompoundingRiskV1Document), digestHex(registeredCompoundingRiskV2Document)},
 	"coverageScopeBaseline": {digestHex(registeredCoverageScopeBaselineV1Document)},
 	"hotspots":              {digestHex(registeredHotspotsV1Document)},
 	"home":                  {digestHex(registeredHomeV1Document), digestHex(registeredHomeV2Document), digestHex(registeredHomeV3Document), digestHex(registeredHomeV4Document), digestHex(registeredHomeV5Document), digestHex(registeredHomeV6Document), digestHex(registeredHomeV7Document), digestHex(registeredHomeV8Document), digestHex(registeredHomeV9Document), digestHex(registeredHomeV10Document), digestHex(registeredHomeV11Document), digestHex(registeredHomeV12Document), digestHex(registeredHomeV13Document)},

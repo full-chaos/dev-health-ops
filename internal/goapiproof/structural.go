@@ -73,8 +73,8 @@ const (
 // bug this file's own top comment already names for the list itself
 // (JOB 7), one level down. Measured shape: GET /api/v1/work-units
 // team_scoped, where Go's team-repository resolution genuinely omits one
-// PR baseline includes (already declared and admitted by
-// workUnitsTeamScopeSubsetDefect's own TeamRepoSubsetShape) -- both legs'
+// PR baseline includes (a team-scope subset the comparison
+// admitted) -- both legs'
 // own `data` lists carry the SAME LENGTH (both saturate the request's
 // LIMIT), so the one missing baseline unit does not show as a length
 // difference, only as a one-position SHIFT for everything past it.
@@ -95,12 +95,12 @@ const (
 // idOverlapFailure's own literal-"id" rule above -- generalized to
 // whichever identity a list resolves, not a new, separate rule. A list
 // with no resolvable identity keeps today's exact positional walk.
-func structuralAgreementFailure(baseline, candidate any, path string, opts Options) (reason, detail string) {
+func structuralAgreementFailure(baseline, candidate any, path string) (reason, detail string) {
 	baselineMap, baselineIsMap := baseline.(map[string]any)
 	candidateMap, candidateIsMap := candidate.(map[string]any)
 	if baselineIsMap && candidateIsMap {
 		for _, key := range unionOfMapKeys(baselineMap, candidateMap) {
-			if reason, detail := structuralAgreementFailure(baselineMap[key], candidateMap[key], path+"."+key, opts); reason != "" {
+			if reason, detail := structuralAgreementFailure(baselineMap[key], candidateMap[key], path+"."+key); reason != "" {
 				return reason, detail
 			}
 		}
@@ -113,7 +113,7 @@ func structuralAgreementFailure(baseline, candidate any, path string, opts Optio
 		if reason, detail := idOverlapFailure(baselineList, candidateList, path); reason != "" {
 			return reason, detail
 		}
-		if fields, ok := structuralListIdentity(baselineList, candidateList, path, opts); ok {
+		if fields, ok := structuralListIdentity(baselineList, candidateList, path); ok {
 			baselineByKey, ok1 := pairListElementsByKey(baselineList, fields)
 			candidateByKey, ok2 := pairListElementsByKey(candidateList, fields)
 			if ok1 && ok2 {
@@ -140,7 +140,7 @@ func structuralAgreementFailure(baseline, candidate any, path string, opts Optio
 				sort.Strings(matched)
 				for i, key := range matched {
 					elementPath := fmt.Sprintf("%s[%d]", path, i)
-					if reason, detail := structuralAgreementFailure(baselineByKey[key], candidateByKey[key], elementPath, opts); reason != "" {
+					if reason, detail := structuralAgreementFailure(baselineByKey[key], candidateByKey[key], elementPath); reason != "" {
 						return reason, detail
 					}
 				}
@@ -152,7 +152,7 @@ func structuralAgreementFailure(baseline, candidate any, path string, opts Optio
 			// default an unresolved identity gets.
 		}
 		for i := 0; i < len(baselineList) && i < len(candidateList); i++ {
-			if reason, detail := structuralAgreementFailure(baselineList[i], candidateList[i], fmt.Sprintf("%s[%d]", path, i), opts); reason != "" {
+			if reason, detail := structuralAgreementFailure(baselineList[i], candidateList[i], fmt.Sprintf("%s[%d]", path, i)); reason != "" {
 				return reason, detail
 			}
 		}
@@ -168,7 +168,7 @@ func structuralAgreementFailure(baseline, candidate any, path string, opts Optio
 // structuralListIdentity resolves the field(s) elements of the list at
 // path are keyed by, for ALIGNMENT purposes only -- never for the whole-
 // list overlap refusal idOverlapFailure performs above, which stays
-// literal-"id"-only and unchanged. Three sources, checked in this order:
+// literal-"id"-only and unchanged. Two sources, checked in this order:
 //
 //  1. literal "id", when every element on BOTH legs carries it -- this
 //     file's own original, longest-standing convention, unchanged in
@@ -182,16 +182,10 @@ func structuralAgreementFailure(baseline, candidate any, path string, opts Optio
 //     WorkGraphEdgeDedupShape today (drilldown/prs), which already relies
 //     on this exact synthetic field for its OWN admission -- no separate
 //     handling needed here.
-//  3. a BaselineDefect's own TeamRepoSubsetShape whose ListPath equals
-//     this path (dotted, index-free form, tieredPath), when every element
-//     on BOTH legs carries every one of its KeyFields. Covers every route
-//     declaring one across this package -- see workunits_corpus.go's own
-//     doc comment on workUnitsTeamScopeOrderInsensitiveLists for the full
-//     list this rule now keys.
 //
 // Returns nil, false when none apply: the caller keeps today's raw
 // positional walk, exactly as before this function existed.
-func structuralListIdentity(baseline, candidate []any, path string, opts Options) ([]string, bool) {
+func structuralListIdentity(baseline, candidate []any, path string) ([]string, bool) {
 	if _, ok := elementIDs(baseline); ok {
 		if _, ok := elementIDs(candidate); ok {
 			return []string{"id"}, true
@@ -200,25 +194,7 @@ func structuralListIdentity(baseline, candidate []any, path string, opts Options
 	if listElementKeys(baseline, []string{RESTDedupKeyField}) && listElementKeys(candidate, []string{RESTDedupKeyField}) {
 		return []string{RESTDedupKeyField}, true
 	}
-	if shape := teamRepoSubsetShapeAt(opts, path); shape != nil && len(shape.KeyFields) > 0 {
-		if listElementKeys(baseline, shape.KeyFields) && listElementKeys(candidate, shape.KeyFields) {
-			return shape.KeyFields, true
-		}
-	}
 	return nil, false
-}
-
-// teamRepoSubsetShapeAt returns the declared TeamRepoSubsetShape whose own
-// ListPath equals path (dotted, index-free), or nil when none of opts'
-// BaselineDefects declares one there.
-func teamRepoSubsetShapeAt(opts Options, path string) *TeamRepoSubsetShape {
-	normalized := tieredPath(path)
-	for _, defect := range opts.BaselineDefects {
-		if defect.TeamRepoSubsetShape != nil && defect.TeamRepoSubsetShape.ListPath == normalized {
-			return defect.TeamRepoSubsetShape
-		}
-	}
-	return nil
 }
 
 // listElementKeys reports whether EVERY element of elements is an object
@@ -354,81 +330,6 @@ func bodySizeDisagreement(baselineBytes, candidateBytes int) (reason, detail str
 	return RefusalLegsDoNotOverlap, fmt.Sprintf(
 		"response body sizes disagree by %.1fx (baseline %d bytes, candidate %d bytes), over the %.1fx threshold: two responses this far apart in size are not the same shape of answer",
 		ratio, baselineBytes, candidateBytes, bodySizeRatioThreshold)
-}
-
-// bodySizeGateDeferred reports whether at least one declared BaselineDefect's
-// structural shape -- TeamRepoSubsetShape, HotspotListBoundaryShape,
-// LimitDisplacementShape, or DictKeyDirectionShape with its own
-// AdmitBaselineOnlyKeys opt-in set -- builds a VALID plan against the two
-// already-decoded response bodies. These are the only shapes whose own
-// admission rule can ever cover a ShapeLength or ShapePresence finding
-// (classifyBaselineDefects' own shape-field gate, compare.go), so they are
-// the only ones consulted here; every other shape only ever admits a leaf
-// difference and can never explain a gross body-size disagreement.
-//
-// Each shape's own structural precondition -- the same one its own admits()
-// method refuses everything on when it does not hold -- is a pure function
-// of the two decoded bodies, so it is evaluated here with no mismatch or
-// coverage information at all: none exists yet at this point in Compare,
-// since the ordinary comparison has not run. LimitDisplacementShape and
-// HotspotListBoundaryShape each accept a mismatches/findingRefs/findings/
-// covered argument for their OWN later per-key admission decisions; their
-// own validity check runs first, before any of those arguments is read,
-// so passing nil for all four here changes nothing about what this
-// function reports for those two.
-//
-// TeamRepoSubsetShape is different: its own `subset` verdict (not just
-// `valid`) can depend on repoMultiplierCovered (teamreposubset.go,
-// compare.go) -- a matched element's EqualLeaves difference that a
-// sibling SankeyRepoFanoutShape/HotspotListBoundaryShape admission would
-// explain in the real comparison reads here, with covered forced to nil,
-// as an ORDINARY unexplained difference, which can only ever make
-// `subset` MORE conservative (false where the real comparison would find
-// true), never the reverse -- there is no comparison result yet at this
-// point for repoMultiplierCovered to even be built from, so this is not
-// a shortcut taken for convenience, it is the earliest this signal can
-// exist. The consequence is narrow and safe: `bodySizeGateDeferred` can
-// decline to defer (and let bodySizeDisagreement's own >3x refusal stand)
-// in a case where composing with a sibling would have let the real
-// comparison succeed -- a false REFUSAL, never a false ADMISSION, and
-// only when the two response bodies ALSO differ in size by more than
-// bodySizeRatioThreshold with both past minBodySizeForRatioCheck. Every
-// production capture this shape is verified against (the sankey
-// team-scoped investment/hotspot routes) carries baseline/candidate
-// bodies within ~15% of each other's size, nowhere near that threshold --
-// TestBodySizeGateDeferred_TeamScopedInvestmentCaptureNeverReachesRatioCheck
-// pins it.
-//
-// An undeclared request, or a declared shape whose plan does not hold -- an
-// empty candidate list, a boundary length off the route's own limit, a
-// candidate-only key that breaks the subset claim, a list or object this
-// shape cannot even read -- reports false, and the size-ratio refusal stands
-// exactly as it always has.
-func bodySizeGateDeferred(opts Options, baselineData, candidateData any) bool {
-	for _, defect := range opts.BaselineDefects {
-		if shape := defect.TeamRepoSubsetShape; shape != nil {
-			plan := buildTeamRepoSubsetPlan(shape, baselineData, candidateData, nil, nil, nil, nil)
-			if plan.valid && plan.subset {
-				return true
-			}
-		}
-		if shape := defect.DictKeyDirectionShape; shape != nil && shape.AdmitBaselineOnlyKeys {
-			if buildDictKeyDirectionPlan(shape, baselineData, candidateData).valid {
-				return true
-			}
-		}
-		if shape := defect.LimitDisplacementShape; shape != nil {
-			if buildLimitDisplacementPlan(shape, baselineData, candidateData, nil, nil, nil, nil).valid {
-				return true
-			}
-		}
-		if shape := defect.HotspotListBoundaryShape; shape != nil {
-			if buildHotspotListBoundaryPlan(shape, baselineData, candidateData, nil, nil, nil, nil).valid {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // countNonNullLeaves counts every non-null scalar reachable under value,

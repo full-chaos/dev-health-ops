@@ -579,6 +579,12 @@ did not commit.
   set and written under its own `row_view`, with attributions keyed by
   (scope, id) for the scope set. A run of listed repositories equals a full
   run per view (CHAOS-10797).
+  The team view (`work_item_metrics_daily` only) counts an item once for each
+  team that owns it: the org set, each item fanned out to its primary team and
+  to every team of any live copy (a copy that passes the org winner read's day
+  predicate; one more statement per partition, split by `querybound`), under the work scope of the item's org row (CHAOS-14749). The
+  run-level retraction decides the team keys as it decides the org and scope
+  keys.
   Cost: the items read has no `repo_id` predicate. `work_items` is sorted by
   `(org_id, repo_id, work_item_id)`, so the read uses the `org_id` part of the
   key and reads the item rows of the organization, where a read of one

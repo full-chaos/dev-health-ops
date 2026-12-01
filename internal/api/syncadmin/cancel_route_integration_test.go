@@ -438,3 +438,61 @@ func TestAdminSyncRunCancelRouteRepeatAfterTheJoinedRequestClosedRereadsTheRun(t
 		t.Errorf("%d audit rows, want 0 for a refused repeat", got)
 	}
 }
+
+// A cancel whose run ends after the route read it open and before the hand-off writes (the worker's cancel of an
+// earlier request, or a finalizer) answers 409 and writes nothing: no request, no audit row. Run route, backfill route
+// (run marker), and a pending request it would join.
+func TestAdminCancelRouteRunEndedBeforeTheHandOffWritesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		backfill    bool
+		keepPending bool
+	}{
+		{name: "run route, earlier request closed"},
+		{name: "backfill route, earlier request closed", backfill: true},
+		{name: "run route, pending request to join", keepPending: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := startCancelVenue(t)
+			run := v.seedCancelRun(v.org, "dispatching")
+			path := runCancelPath(run)
+			if tc.backfill {
+				one := v.seed("github", `["git"]`, []string{"commits"})
+				task := "sync_run:" + run
+				path = jobCancelPath(v.seedBackfillJob(v.org, one.config, &task))
+			}
+			first := uuid.NewString()
+			v.exec(`INSERT INTO sync_run_cancel_requests (id, org_id, sync_run_id, requested_at, status) VALUES ($1, $2, $3, now(), 'pending')`,
+				first, v.org, run)
+			ran := 0
+			var seamErr error
+			cancelHandOffSeam = func() {
+				ran++
+				ctx := context.Background()
+				if !tc.keepPending {
+					if _, err := v.pool.Exec(ctx, `UPDATE sync_run_cancel_requests SET status = 'done', outcome = 'cancelled', completed_at = now(), attempts = 1 WHERE id = $1`, first); err != nil {
+						seamErr = err
+						return
+					}
+				}
+				if _, err := v.pool.Exec(ctx, `UPDATE sync_runs SET status = 'failed', completed_at = now() WHERE id = $1`, run); err != nil {
+					seamErr = err
+				}
+			}
+			t.Cleanup(func() { cancelHandOffSeam = nil })
+			status, text := v.post(path)
+			if seamErr != nil || ran != 1 {
+				t.Fatalf("the seam ran %d times (err %v), want once", ran, seamErr)
+			}
+			if status != http.StatusConflict || text != `{"detail":"Sync run has already finished"}` {
+				t.Errorf("cancel of a run that ended before the hand-off: %d %s, want 409 Sync run has already finished", status, text)
+			}
+			if got := v.cancelRequests(); got != 1 {
+				t.Errorf("%d cancel requests, want only the earlier one", got)
+			}
+			if got := v.cancelAudits(); got != 0 {
+				t.Errorf("%d audit rows, want 0", got)
+			}
+		})
+	}
+}

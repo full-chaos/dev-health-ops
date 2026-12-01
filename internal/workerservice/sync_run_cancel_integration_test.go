@@ -312,3 +312,48 @@ func TestSyncRunCancelRequestCancelledByAStoppedWorkerStaysCancelled(t *testing.
 		t.Fatalf("request %+v, want done cancelled (the request's own cancel committed)", row)
 	}
 }
+
+// A request waiting behind a worker's earlier, slow request is not taken over by a second worker that polls past the
+// lease: each request's cancel runs once and its claim count stays 1. Worker A's cancel of its first request makes every
+// other claimed request look a lease old and lets worker B step, then cancels.
+func TestSyncRunCancelRequestWaitingBehindASlowRequestRunsOnce(t *testing.T) {
+	v := startCancelDrainVenue(t)
+	firstRun, secondRun := v.seedOpenRun(t), v.seedOpenRun(t)
+	first, second := v.request(t, firstRun), v.request(t, secondRun)
+	calls := map[string]int{}
+	var mu sync.Mutex
+	count := func(run string) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls[run]++
+	}
+	workerB := newTestCancelDrain(t, v.pool)
+	workerB.cancelRun = func(ctx context.Context, pool *pgxpool.Pool, request syncdispatchruntime.CancelSyncRunRequest) (syncdispatchruntime.CancelSyncRunOutcome, error) {
+		count(request.SyncRunID)
+		return syncdispatchruntime.CancelSyncRun(ctx, pool, request)
+	}
+	workerA := newTestCancelDrain(t, v.pool)
+	slowed := false
+	var bErr error
+	workerA.cancelRun = func(ctx context.Context, pool *pgxpool.Pool, request syncdispatchruntime.CancelSyncRunRequest) (syncdispatchruntime.CancelSyncRunOutcome, error) {
+		count(request.SyncRunID)
+		if !slowed {
+			slowed = true
+			if _, err := pool.Exec(ctx, `UPDATE sync_run_cancel_requests SET claimed_at = claimed_at - interval '2 minutes'
+WHERE status = 'pending' AND claimed_at IS NOT NULL AND sync_run_id <> $1::uuid`, request.SyncRunID); err != nil {
+				return syncdispatchruntime.CancelSyncRunOutcome{}, err
+			}
+			_, bErr = workerB.Step(ctx)
+		}
+		return syncdispatchruntime.CancelSyncRun(ctx, pool, request)
+	}
+	if _, err := workerA.Step(v.ctx); err != nil || bErr != nil {
+		t.Fatalf("worker A: %v; worker B: %v", err, bErr)
+	}
+	for run, id := range map[string]string{firstRun: first, secondRun: second} {
+		row := v.requestRow(t, id)
+		if row.status != "done" || row.outcome != "cancelled" || row.attempts != 1 || calls[run] != 1 {
+			t.Errorf("run %s: request %+v and %d cancel calls, want done cancelled after one claim and one call", run, row, calls[run])
+		}
+	}
+}

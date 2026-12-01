@@ -197,6 +197,9 @@ func (h *handlers) handOffCancel(ctx context.Context, r *http.Request, org, runI
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
 		var joined bool
 		var err error
+		if cancelHandOffSeam != nil {
+			cancelHandOffSeam()
+		}
 		requestID, joined, err = insertCancelRequest(ctx, tx, org, runID, jobID, requestedBy, h.now().UTC())
 		if err != nil {
 			return err
@@ -229,6 +232,10 @@ var (
 	errCancelRunFinished = errors.New("sync run finished while the cancel was handed off")
 	errCancelRunGone     = errors.New("sync run went away while the cancel was handed off")
 )
+
+// cancelHandOffSeam, when set, runs between the route's read of the run and the hand-off's insert. It is nil in
+// production; the cells use it to end the run in between.
+var cancelHandOffSeam func()
 
 // cancelConflictSeam, when set, runs between an insert that conflicted with a pending request and the read of that
 // request. It is nil in production; the cells use it to close the pending request in between.

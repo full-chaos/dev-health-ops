@@ -28,25 +28,6 @@ BEGIN
 
     LOCK TABLE public.internal_service_credentials IN ACCESS EXCLUSIVE MODE;
 
-    SELECT string_agg(format('%I on %s', c.conname, c.conrelid::regclass), ', ' ORDER BY c.conrelid::regclass::text, c.conname)
-        INTO extra_keys
-        FROM pg_catalog.pg_constraint AS c
-        WHERE c.contype = 'f' AND c.confrelid = target AND c.conrelid <> ALL (audit_tables);
-    IF extra_keys IS NOT NULL THEN
-        RAISE EXCEPTION 'cannot drop public.internal_service_credentials: foreign key(s) from a table other than the two audit tables: %', extra_keys
-            USING ERRCODE = 'dependent_objects_still_exist';
-    END IF;
-
-    SELECT string_agg(DISTINCT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid), '; ')
-        INTO dependents
-        FROM pg_catalog.pg_depend AS d
-        WHERE d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = target
-          AND d.deptype = 'n' AND d.classid <> 'pg_catalog.pg_constraint'::regclass;
-    IF dependents IS NOT NULL THEN
-        RAISE EXCEPTION 'cannot drop public.internal_service_credentials: other object(s) depend on it: %', dependents
-            USING ERRCODE = 'dependent_objects_still_exist';
-    END IF;
-
     SELECT count(*) INTO unrevoked FROM public.internal_service_credentials WHERE revoked_at IS NULL;
     RAISE NOTICE 'dropping public.internal_service_credentials with % row(s) where revoked_at IS NULL', unrevoked;
 

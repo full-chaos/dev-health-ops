@@ -154,6 +154,7 @@ func TestDispatchCommitsAfterAWakeOfItsOwnRunReleasesTheOutboxRow(t *testing.T) 
 		service, logs := newLoggedContentionDispatchService(t, pool)
 		holder := holdWithOwnRunWake(t, ctx, other, args[0].RunID)
 		defer func() { _ = holder.Rollback(context.Background()) }()
+		installFakeSnapshotClock(t)
 		var released error
 		tracer.onBusy = func() { released = holder.Commit(ctx) }
 

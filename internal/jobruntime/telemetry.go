@@ -681,6 +681,13 @@ const (
 	// TeamCatalogOutcomeRateLimitDeferred: the post-sync collection was rate limited (a classified rate_limited
 	// provider answer) and the job is snoozed to read the catalog again, inside its episode (CHAOS-14581).
 	TeamCatalogOutcomeRateLimitDeferred TeamCatalogOutcome = "rate_limit_deferred"
+	// TeamCatalogOutcomeTurnLost: the post-sync collection lost its per-(org, provider) turn while it ran
+	// (providersync.ErrTeamCatalogTurnLost). Still nonfatal; counted apart from native_failed_nonfatal so a lost turn is
+	// not mixed with provider errors.
+	TeamCatalogOutcomeTurnLost TeamCatalogOutcome = "turn_lost"
+	// TeamCatalogOutcomeTurnNotAcquired: the post-sync collection could not take its turn (a lease wait timeout or
+	// failure, providersync.ErrTeamCatalogTurnNotAcquired). Still nonfatal.
+	TeamCatalogOutcomeTurnNotAcquired TeamCatalogOutcome = "turn_not_acquired"
 )
 
 func teamCatalogOutcomes() []TeamCatalogOutcome {
@@ -688,6 +695,7 @@ func teamCatalogOutcomes() []TeamCatalogOutcome {
 		TeamCatalogOutcomeNative, TeamCatalogOutcomeBridge, TeamCatalogOutcomeSkipped,
 		TeamCatalogOutcomeNativeFailedNonfatal, TeamCatalogOutcomeRosterPreservationFailed,
 		TeamCatalogOutcomeCollectorSkipped, TeamCatalogOutcomeNotImportCapable, TeamCatalogOutcomeRateLimitDeferred,
+		TeamCatalogOutcomeTurnLost, TeamCatalogOutcomeTurnNotAcquired,
 	}
 }
 

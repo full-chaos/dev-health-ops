@@ -619,7 +619,14 @@ func (dispatcher *nativeTeamAutoimportDispatcher) TeamAutoImport(
 		// The failure is still visible via the dedicated nonfatal outcome,
 		// not silently dropped; the log line carries the cause (CHAOS-7132).
 		dispatcher.warnDropped(ctx, orgID, runID, provider, "collect", collectErr)
-		dispatcher.observeDispatch(provider, jobruntime.TeamCatalogOutcomeNativeFailedNonfatal)
+		outcome := jobruntime.TeamCatalogOutcomeNativeFailedNonfatal
+		switch {
+		case errors.Is(collectErr, providersync.ErrTeamCatalogTurnLost):
+			outcome = jobruntime.TeamCatalogOutcomeTurnLost
+		case errors.Is(collectErr, providersync.ErrTeamCatalogTurnNotAcquired):
+			outcome = jobruntime.TeamCatalogOutcomeTurnNotAcquired
+		}
+		dispatcher.observeDispatch(provider, outcome)
 		return nil
 	}
 	if result.Skipped {

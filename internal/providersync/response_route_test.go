@@ -97,6 +97,10 @@ func TestRouteLocalReadersCarryRouteOnBodyReadAndDecodeFailure(t *testing.T) {
 			_, err := fetchGitLabGraphQLBlobs(ctx, c, "acme-secret/api", "main", []string{"a.go"}, "rawBlob")
 			return err
 		}},
+		"gitlab work-item hierarchy graphql": {route: graphQLRoute, run: func(ctx context.Context, c *providerfoundation.HTTPClient) error {
+			_, err := fetchGitLabWorkItemHierarchy(ctx, c, "acme-secret/api", []int{1})
+			return err
+		}},
 		"github files graphql": {route: graphQLRoute, run: func(ctx context.Context, c *providerfoundation.HTTPClient) error {
 			_, err := fetchGitHubFileContents(ctx, c, "acme-secret", "api", "main", []string{"src/a.go"}, map[string]*int{})
 			return err

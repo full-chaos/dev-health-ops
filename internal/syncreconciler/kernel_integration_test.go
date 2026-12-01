@@ -984,6 +984,7 @@ func createKernelIntegrationFixture(
 		"CREATE TABLE public.sync_run_reference_discoveries (id uuid PRIMARY KEY)",
 		"CREATE TABLE public.sync_run_post_dispatches (id uuid PRIMARY KEY, post_sync_outcome text NULL, post_sync_committed_at timestamptz NULL)",
 		"CREATE TABLE public.org_activity (org_id uuid PRIMARY KEY, has_data boolean NOT NULL, computed_at timestamptz, refreshed_at timestamptz NOT NULL)",
+		"CREATE TABLE public.sync_run_cancel_requests (id uuid PRIMARY KEY, org_id uuid NOT NULL, sync_run_id uuid NOT NULL, backfill_job_id uuid, requested_by uuid, requested_at timestamptz NOT NULL, status text NOT NULL DEFAULT 'pending', claimed_at timestamptz, attempts integer NOT NULL DEFAULT 0, outcome text, error_code text, completed_at timestamptz)",
 		"CREATE TABLE public.sync_coverage_projections (id uuid PRIMARY KEY)",
 		"CREATE TABLE public.organizations (id bigint PRIMARY KEY)",
 		"CREATE TABLE public.users (id bigint PRIMARY KEY, email text, full_name text)",

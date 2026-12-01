@@ -5,13 +5,18 @@ package syncadmin
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/policy"
+	envsecrets "github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/edtokens"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 )
 
@@ -48,6 +53,25 @@ func (v *cascadeVenue) runState(id string) string {
 	return state
 }
 
+// startCancelVenue is the cascade venue with its server serving the two cancel routes, mounted here as Routes will mount
+// them (behind policy.AdminOrg) until they join Routes with their endpoint-profile rows.
+func startCancelVenue(t *testing.T) *cascadeVenue {
+	t.Helper()
+	v := startCascadeVenue(t, false)
+	h := &handlers{
+		store: store{pool: v.pool}, writes: store{pool: v.pool}, logger: quiet(), lookupEnv: envsecrets.ProcessLookup,
+		pool: v.pool, clock: time.Now,
+	}
+	guard := testGuard(t)
+	mux := http.NewServeMux()
+	for _, route := range h.cancelRoutes(func(handler http.HandlerFunc) http.Handler { return guard.Wrap(policy.AdminOrg, handler) }) {
+		mux.Handle(route.Method+" "+route.Pattern, route.Handler)
+	}
+	v.server = httptest.NewServer(mux)
+	t.Cleanup(v.server.Close)
+	return v
+}
+
 func runCancelPath(id string) string { return "/api/v1/admin/sync-runs/" + id + "/cancel" }
 
 func jobCancelPath(id string) string { return "/api/v1/admin/backfill-jobs/" + id + "/cancel" }
@@ -61,10 +85,32 @@ type cancelAnswer struct {
 	ErrorCode     string `json:"error_code"`
 }
 
+// post posts to path as an admin of the venue org who has a users row, as every user access token's subject does: the
+// audit row's user_id references it.
+func (v *cascadeVenue) post(path string) (int, string) {
+	v.t.Helper()
+	user := uuid.New()
+	pgseed.User(context.Background(), v.t, v.pool, user.String())
+	signedRoles.Store([2]uuid.UUID{user, uuid.MustParse(v.org)}, "admin")
+	token := tokens.MustMint(v.t, edtokens.Claims{UserID: user, OrgID: v.org})
+	request, err := http.NewRequest(http.MethodPost, v.server.URL+path, nil)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	text, _ := io.ReadAll(response.Body)
+	return response.StatusCode, string(text)
+}
+
 // cancel posts a cancel as the org admin and decodes its 202 body.
 func (v *cascadeVenue) cancel(path string) cancelAnswer {
 	v.t.Helper()
-	status, text := v.call(http.MethodPost, path, "")
+	status, text := v.post(path)
 	if status != http.StatusAccepted {
 		v.t.Fatalf("POST %s: %d %s, want 202", path, status, text)
 	}
@@ -77,7 +123,7 @@ func (v *cascadeVenue) cancel(path string) cancelAnswer {
 
 // A member, and an admin without an organization, are refused by the guard before anything is read or written.
 func TestAdminSyncRunCancelRouteRequiresAdminOrg(t *testing.T) {
-	v := startCascadeVenue(t, false)
+	v := startCancelVenue(t)
 	run := v.seedCancelRun(v.org, "dispatching")
 	before := v.runState(run)
 	for _, path := range []string{runCancelPath(run), jobCancelPath(uuid.NewString())} {
@@ -102,13 +148,13 @@ func TestAdminSyncRunCancelRouteRequiresAdminOrg(t *testing.T) {
 // Another organization's run, a missing run and a malformed id all answer 404 with nothing written; the other
 // organization's run is untouched.
 func TestAdminSyncRunCancelRouteHidesAnotherOrgsRun(t *testing.T) {
-	v := startCascadeVenue(t, false)
+	v := startCancelVenue(t)
 	orgB := uuid.NewString()
 	pgseed.Org(context.Background(), t, v.pool, orgB, "enterprise")
 	other := v.seedCancelRun(orgB, "dispatching")
 	before := v.runState(other)
 	for name, id := range map[string]string{"another org's run": other, "missing run": uuid.NewString(), "malformed id": "not-a-uuid"} {
-		if status, text := v.call(http.MethodPost, runCancelPath(id), ""); status != http.StatusNotFound || text != `{"detail":"Sync run not found"}` {
+		if status, text := v.post(runCancelPath(id)); status != http.StatusNotFound || text != `{"detail":"Sync run not found"}` {
 			t.Errorf("%s: %d %s, want 404 Sync run not found", name, status, text)
 		}
 	}
@@ -125,11 +171,11 @@ func TestAdminSyncRunCancelRouteHidesAnotherOrgsRun(t *testing.T) {
 
 // A run that has already finished answers 409 with nothing written and keeps its own state.
 func TestAdminSyncRunCancelRouteOnAFinishedRunIs409(t *testing.T) {
-	v := startCascadeVenue(t, false)
+	v := startCancelVenue(t)
 	for _, status := range []string{"success", "partial_failed", "failed"} {
 		run := v.seedCancelRun(v.org, status)
 		before := v.runState(run)
-		if code, text := v.call(http.MethodPost, runCancelPath(run), ""); code != http.StatusConflict || text != `{"detail":"Sync run has already finished"}` {
+		if code, text := v.post(runCancelPath(run)); code != http.StatusConflict || text != `{"detail":"Sync run has already finished"}` {
 			t.Errorf("%s run: %d %s, want 409 Sync run has already finished", status, code, text)
 		}
 		if got := v.runState(run); got != before {
@@ -147,7 +193,7 @@ func TestAdminSyncRunCancelRouteOnAFinishedRunIs409(t *testing.T) {
 // With no worker running, the route writes one pending request and one audit row naming the run and the admin, leaves
 // the run alone and answers 202 pending once its wait runs out.
 func TestAdminSyncRunCancelRouteWritesOneRequestAndAnswersPending(t *testing.T) {
-	v := startCascadeVenue(t, false)
+	v := startCancelVenue(t)
 	run := v.seedCancelRun(v.org, "dispatching")
 	before := v.runState(run)
 	answer := v.cancel(runCancelPath(run))
@@ -183,7 +229,7 @@ WHERE action = $1 AND org_id = $2::uuid`, cancelAuditActionText, v.org).Scan(&au
 
 // The route answers what the worker wrote once it closes the request inside the wait.
 func TestAdminSyncRunCancelRouteAnswersTheWorkersOutcome(t *testing.T) {
-	v := startCascadeVenue(t, false)
+	v := startCancelVenue(t)
 	t.Setenv("SYNC_MANUAL_TRIGGER_AWAIT_SECONDS", "10")
 	run := v.seedCancelRun(v.org, "running")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -212,7 +258,7 @@ WHERE sync_run_id = $1 AND status = 'pending'`, run)
 
 // A second cancel while the first is pending joins it: one pending row, the same request id, one audit row per call.
 func TestAdminSyncRunCancelRouteSecondCancelJoinsThePendingRequest(t *testing.T) {
-	v := startCascadeVenue(t, false)
+	v := startCancelVenue(t)
 	run := v.seedCancelRun(v.org, "planned")
 	first := v.cancel(runCancelPath(run))
 	second := v.cancel(runCancelPath(run))
@@ -236,12 +282,12 @@ func TestAdminSyncRunCancelRouteSecondCancelJoinsThePendingRequest(t *testing.T)
 // The request row and its audit row commit together: a failed audit insert leaves no request row, and a failed request
 // insert leaves no audit row.
 func TestAdminSyncRunCancelRouteAuditAndRequestCommitTogether(t *testing.T) {
-	v := startCascadeVenue(t, false)
+	v := startCancelVenue(t)
 	run := v.seedCancelRun(v.org, "dispatching")
 	v.exec(`CREATE FUNCTION refuse_cancel_test_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$`)
 	for _, table := range []string{"audit_logs", "sync_run_cancel_requests"} {
 		v.exec(`CREATE TRIGGER refuse_cancel_test_insert BEFORE INSERT ON ` + table + ` FOR EACH ROW EXECUTE FUNCTION refuse_cancel_test_insert()`)
-		if status, text := v.call(http.MethodPost, runCancelPath(run), ""); status != http.StatusInternalServerError {
+		if status, text := v.post(runCancelPath(run)); status != http.StatusInternalServerError {
 			t.Fatalf("insert into %s refused: %d %s, want 500", table, status, text)
 		}
 		if got := v.cancelRequests(); got != 0 {
@@ -269,13 +315,13 @@ VALUES ($1, $2, $3, $4, 'running', '2026-01-01', '2026-01-02')`, id, org, config
 
 // A backfill job with no run to cancel yet answers 409, an unknown or another org's job 404, both with nothing written.
 func TestAdminBackfillJobCancelRouteWithoutRunAnswers409(t *testing.T) {
-	v := startCascadeVenue(t, false)
+	v := startCancelVenue(t)
 	one := v.seed("github", `["git"]`, []string{"commits"})
 	occurrence := "occurrence:" + uuid.NewString()
 	missingRun := "sync_run:" + uuid.NewString()
 	for name, task := range map[string]*string{"no task id": nil, "occurrence not planned": &occurrence, "run not stored": &missingRun} {
 		job := v.seedBackfillJob(v.org, one.config, task)
-		if status, text := v.call(http.MethodPost, jobCancelPath(job), ""); status != http.StatusConflict || text != `{"detail":"Backfill job has no sync run to cancel yet"}` {
+		if status, text := v.post(jobCancelPath(job)); status != http.StatusConflict || text != `{"detail":"Backfill job has no sync run to cancel yet"}` {
 			t.Errorf("%s: %d %s, want 409 Backfill job has no sync run to cancel yet", name, status, text)
 		}
 	}
@@ -284,7 +330,7 @@ func TestAdminBackfillJobCancelRouteWithoutRunAnswers409(t *testing.T) {
 	otherRun := "sync_run:" + v.seedCancelRun(orgB, "dispatching")
 	otherJob := v.seedBackfillJob(orgB, one.config, &otherRun)
 	for name, id := range map[string]string{"another org's job": otherJob, "missing job": uuid.NewString(), "malformed id": "not-a-uuid"} {
-		if status, text := v.call(http.MethodPost, jobCancelPath(id), ""); status != http.StatusNotFound || text != `{"detail":"Backfill job not found"}` {
+		if status, text := v.post(jobCancelPath(id)); status != http.StatusNotFound || text != `{"detail":"Backfill job not found"}` {
 			t.Errorf("%s: %d %s, want 404 Backfill job not found", name, status, text)
 		}
 	}
@@ -299,7 +345,7 @@ func TestAdminBackfillJobCancelRouteWithoutRunAnswers409(t *testing.T) {
 // A backfill job's cancel hands off its run, named by the job's "sync_run:" marker, and records the job on the request;
 // the run's own cancel then joins that pending request.
 func TestAdminBackfillJobCancelRouteCancelsItsRun(t *testing.T) {
-	v := startCascadeVenue(t, false)
+	v := startCancelVenue(t)
 	one := v.seed("github", `["git"]`, []string{"commits"})
 	run := v.seedCancelRun(v.org, "dispatching")
 	task := "sync_run:" + run
@@ -314,5 +360,29 @@ func TestAdminBackfillJobCancelRouteCancelsItsRun(t *testing.T) {
 	byRun := v.cancel(runCancelPath(run))
 	if byRun.RequestID != answer.RequestID || v.cancelRequests() != 1 {
 		t.Fatalf("the run's cancel %+v, %d requests; want it to join request %s", byRun, v.cancelRequests(), answer.RequestID)
+	}
+}
+
+// Two cancels of one backfill job give one pending request: the request carries the job's resolved run in sync_run_id
+// (NOT NULL), so the pending index on sync_run_id bounds the backfill route as it bounds the run route.
+func TestAdminBackfillJobCancelRouteSecondCancelJoinsThePendingRequest(t *testing.T) {
+	v := startCancelVenue(t)
+	one := v.seed("github", `["git"]`, []string{"commits"})
+	run := v.seedCancelRun(v.org, "dispatching")
+	task := "sync_run:" + run
+	job := v.seedBackfillJob(v.org, one.config, &task)
+	first := v.cancel(jobCancelPath(job))
+	second := v.cancel(jobCancelPath(job))
+	if first.Status != "pending" || second.Status != "pending" || first.RequestID != second.RequestID {
+		t.Fatalf("answers %+v and %+v, want both pending on one request", first, second)
+	}
+	if got := v.count(`SELECT count(*) FROM sync_run_cancel_requests WHERE backfill_job_id = $1 AND status = 'pending'`, job); got != 1 {
+		t.Fatalf("%d pending requests for the job, want 1", got)
+	}
+	if got := v.count(`SELECT count(*) FROM sync_run_cancel_requests WHERE sync_run_id IS NULL`); got != 0 {
+		t.Fatalf("%d requests without a run, want 0 (sync_run_id is NOT NULL)", got)
+	}
+	if got := v.cancelRequests(); got != 1 {
+		t.Fatalf("%d cancel requests, want 1", got)
 	}
 }

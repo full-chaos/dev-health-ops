@@ -1147,6 +1147,16 @@ func configureWorkerDependenciesWithSources(
 	if drain != nil {
 		components = append(components, drain)
 	}
+	// The worker half of the admin cancel routes' hand-off (CHAOS-10014): it closes the cancel requests the api role
+	// inserts. A drain that cannot be built fails startup, as the recompute drain above does.
+	cancelDrain, cancelDrainErr := newSyncRunCancelDrain(dependencies.database, logger)
+	if cancelDrainErr != nil {
+		dependencies.close()
+		return nil, dependencyUnavailable("sync_run_cancel_drain_unavailable")
+	}
+	if cancelDrain != nil {
+		components = append(components, cancelDrain)
+	}
 	workers := river.NewWorkers()
 	// claimLivenessObserver taps HandlerInvoked (and its pair HandlerReturned) so execution_liveness's claim
 	// half (claim_liveness.go) sees every REAL job this process's handlers

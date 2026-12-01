@@ -204,6 +204,7 @@ internal/httpguard	test	ci
 internal/ingressplanes	code	contracts
 internal/ingressplanes	test	ci
 internal/ingressplanes	test	compose.yml
+internal/ingressplanes	test	deploy
 internal/ingressplanes	test	docker
 internal/jobcontract	test	contracts
 internal/joboperator	test	contracts

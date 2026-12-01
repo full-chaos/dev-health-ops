@@ -16,9 +16,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/pgmigrate"
 )
 
-// dropServiceCredentialsRevision is the one place these cells name the revision that drops
-// public.internal_service_credentials (CHAOS-13532). A renumber at merge changes this line and the files themselves.
-const dropServiceCredentialsRevision = "0168"
+const dropServiceCredentialsRevision = pgmigrate.DropServiceCredentialsRevision
 
 const (
 	credentialRowsQuery = `SELECT concat_ws('|', id, service_name, coalesce(revoked_at::text, '-')) FROM public.internal_service_credentials ORDER BY 1`
@@ -221,7 +219,7 @@ func TestServiceCredentialsDropRefusesAnExtraForeignKey(t *testing.T) {
 	f := newDropFixture(t)
 	f.seed(t, true)
 	f.exec(t, `CREATE TABLE public.planted_credential_reference (credential_id uuid REFERENCES public.internal_service_credentials (id))`)
-	f.requireRefusedWithNothingChanged(t, "foreign key(s) from a table other than the two audit tables", "planted_credential_reference")
+	f.requireRefusedWithNothingChanged(t, "foreign key(s) other than the (credential_id) -> (id) key of each audit table", "planted_credential_reference")
 }
 
 func TestServiceCredentialsDropRefusesADependentView(t *testing.T) {
@@ -276,5 +274,104 @@ func TestServiceCredentialsDropRevisionRefusesToGoDown(t *testing.T) {
 	}
 	if got := schemaShape(t, f.uri); got != before {
 		t.Fatalf("the refused downgrade changed the schema:\n%s", shapeDiff(before, got))
+	}
+}
+
+// An audit table may hold exactly one foreign key to the credential table, (credential_id) -> (id). A second one, a
+// duplicate or one on another column, is refused with nothing changed: the drop must not take it along.
+func TestServiceCredentialsDropRefusesASecondForeignKeyFromAnAuditTable(t *testing.T) {
+	for name, plant := range map[string]string{
+		"duplicate": `ALTER TABLE public.worker_operator_audits ADD CONSTRAINT planted_second_credential_key
+FOREIGN KEY (credential_id) REFERENCES public.internal_service_credentials (id) ON DELETE SET NULL NOT VALID`,
+		"other column": `ALTER TABLE public.internal_service_credential_audits ADD CONSTRAINT planted_second_credential_key
+FOREIGN KEY (id) REFERENCES public.internal_service_credentials (id) NOT VALID`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDropFixture(t)
+			f.seed(t, true)
+			f.exec(t, plant)
+			f.requireRefusedWithNothingChanged(t, "foreign key", "planted_second_credential_key")
+		})
+	}
+}
+
+// A sequence OWNED BY a column of the table depends on it automatically: a plain DROP TABLE would take it along
+// silently, so the drop refuses it.
+func TestServiceCredentialsDropRefusesAnOwnedSequence(t *testing.T) {
+	f := newDropFixture(t)
+	f.seed(t, true)
+	f.exec(t, `CREATE SEQUENCE public.planted_credential_seq OWNED BY public.internal_service_credentials.id`)
+	f.requireRefusedWithNothingChanged(t, "other object(s) depend on it", "planted_credential_seq")
+}
+
+// A trigger on the table depends on it automatically: a plain DROP TABLE would take it along silently, so the drop
+// refuses it.
+func TestServiceCredentialsDropRefusesATrigger(t *testing.T) {
+	f := newDropFixture(t)
+	f.seed(t, true)
+	f.exec(t, `CREATE FUNCTION public.planted_credential_touch() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$`)
+	f.exec(t, `CREATE TRIGGER planted_credential_trigger BEFORE UPDATE ON public.internal_service_credentials
+FOR EACH ROW EXECUTE FUNCTION public.planted_credential_touch()`)
+	f.requireRefusedWithNothingChanged(t, "other object(s) depend on it", "planted_credential_trigger")
+}
+
+// The upgrade waits for a lock on the credential table while another session renames an audit table and commits. The
+// drop resolves the tables only under its own locks, so it refuses and the renamed table keeps its foreign key.
+func TestServiceCredentialsDropResolvesTheTablesUnderItsLocks(t *testing.T) {
+	ctx := context.Background()
+	f := newDropFixture(t)
+	f.seed(t, true)
+	holder := connect(t, f.uri)
+	tx, err := holder.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "LOCK TABLE public.internal_service_credentials IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.upgrade() }()
+	watcher := connect(t, f.uri)
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var waiting bool
+		if err := watcher.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'relation'
+AND relation = 'public.internal_service_credentials'::regclass AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the upgrade never waited for the lock on the credential table")
+		}
+	}
+	if _, err := tx.Exec(ctx, "ALTER TABLE public.worker_operator_audits RENAME TO planted_renamed_audits"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err = <-done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the upgrade did not end after the lock was released")
+	}
+	if err == nil {
+		t.Fatal("the drop ran after an audit table was renamed while it waited for its lock")
+	}
+	if !f.tableExists(t) {
+		t.Fatal("the refused drop removed the table")
+	}
+	var keys int
+	if err := f.conn.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_constraint WHERE contype = 'f'
+AND conrelid = 'public.planted_renamed_audits'::regclass AND confrelid = 'public.internal_service_credentials'::regclass`).Scan(&keys); err != nil {
+		t.Fatal(err)
+	}
+	if keys != 1 {
+		t.Fatalf("the renamed audit table holds %d foreign key(s) to the credential table, want 1", keys)
+	}
+	if got := alembicVersions(t, f.uri); strings.Join(got, ",") != "0066,"+f.previous {
+		t.Fatalf("alembic_version %v after the refused drop, want 0066 and %s", got, f.previous)
 	}
 }

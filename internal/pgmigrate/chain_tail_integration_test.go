@@ -7,30 +7,18 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
-	"regexp"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/cli"
 	"github.com/full-chaos/dev-health-ops/internal/pgmigrate"
 )
 
-var downSchemaStatement = regexp.MustCompile(`(?im)^\s*(CREATE|DROP|ALTER|UPDATE|DELETE)\b`)
-
-// forwardOnlyRevisions are the chain revisions whose down file only refuses (it holds no schema statement), such as the
-// drop of a table: nothing reverts them, and a downgrade that has to cross one is refused.
+// forwardOnlyRevisions are the revisions declared forward-only, such as the drop of a table: nothing reverts them, and a
+// downgrade that has to cross one is refused. A down file that refuses does not put its revision on the list: every
+// other revision must go down to its previous schema.
 func forwardOnlyRevisions(t *testing.T) map[string]bool {
 	t.Helper()
-	down, err := pgmigrate.LoadDownChain()
-	if err != nil {
-		t.Fatal(err)
-	}
-	only := map[string]bool{}
-	for _, file := range down {
-		if !downSchemaStatement.MatchString(file.SQL) {
-			only[file.Revision] = true
-		}
-	}
-	return only
+	return pgmigrate.ForwardOnlyRevisions()
 }
 
 // tailRoundTrip is check (g) of the post-freeze rule (CHAOS-10751): for every Go-only revision above the baseline, the

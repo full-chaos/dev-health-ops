@@ -1100,6 +1100,10 @@ func mergeGitHubProjectV2Rows(repository, projects githubWorkItemRows) githubWor
 			if row.Description == nil {
 				row.Description = merged.WorkItems[position].Description
 			}
+			// A board row that states no usable parent must not blank the parent the REST row states.
+			if row.ParentID == nil {
+				row.ParentID = merged.WorkItems[position].ParentID
+			}
 			merged.WorkItems[position] = row
 		} else {
 			index[row.WorkItemID] = len(merged.WorkItems)

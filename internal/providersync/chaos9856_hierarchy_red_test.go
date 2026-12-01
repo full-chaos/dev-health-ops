@@ -97,3 +97,25 @@ func TestChaos9856RedGitHubParentSurvivesRestThenBoard(t *testing.T) {
 	}
 	chaos9856Want(t, "after the board row replaced the REST row", merged.WorkItems[0].ParentID, "gh:acme/api#1")
 }
+
+func TestChaos9856RedBoardRowWithoutParentKeepsRestParent(t *testing.T) {
+	rest, err := normalizeGitHubIssueWorkItem(nativeTestClaim("github", "work-items"), sameGitHubRepoNames("acme/api"),
+		uuid.MustParse("0b7e3d4e-1111-4222-8333-944455556666"),
+		json.RawMessage(`{"number":7,"title":"Child","state":"open","created_at":"2026-10-01T00:00:00Z","labels":[],
+			"parent_issue_url":"https://api.github.com/repos/acme/api/issues/1"}`), nil, chaos9856Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"no parent key":   ``,
+		"unusable parent": `,"parent":{"number":0,"repository":{"nameWithOwner":""}}`,
+		"null parent":     `,"parent":null`,
+	} {
+		board := chaos9856BoardRow(t, content)
+		merged := mergeGitHubProjectV2Rows(githubWorkItemRows{WorkItems: []githubWorkItemRow{rest}}, githubWorkItemRows{WorkItems: []githubWorkItemRow{board}})
+		if len(merged.WorkItems) != 1 {
+			t.Fatalf("%s: rows=%d", name, len(merged.WorkItems))
+		}
+		chaos9856Want(t, name, merged.WorkItems[0].ParentID, "gh:acme/api#1")
+	}
+}

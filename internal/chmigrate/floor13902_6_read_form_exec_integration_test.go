@@ -2869,8 +2869,13 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 	if !fired["stmt5 H3-T16"] {
 		t.Errorf("H3 stmt5: the one-part heavy fixture did not fire STOP-MEM-GATE at K 12")
 	}
-	sizeFire := strings.Replace(f6Size, "throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')", "throwIf(read_rows_cap >= 0, 'STOP-COST-GATE')", 1)
-	if _, err := run.query("SIZE-FIRE", "size", sizeFire, 0, nil); sizeFire == f6Size || err == nil || !strings.Contains(err.Error(), "STOP-COST-GATE") {
+	// the gate line itself (the header comment holds the same throwIf text)
+	sizeGate := "(SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate"
+	if strings.Count(f6Size, sizeGate) != 1 {
+		t.Fatalf("SIZE: the cost gate line is not found once")
+	}
+	sizeFire := strings.Replace(f6Size, sizeGate, "(SELECT throwIf(read_rows_cap >= 0, 'STOP-COST-GATE')) AS cost_gate", 1)
+	if _, err := run.query("SIZE-FIRE", "size", sizeFire, 0, nil); err == nil || !strings.Contains(err.Error(), "STOP-COST-GATE") {
 		t.Errorf("SIZE FIRE: err %v, want STOP-COST-GATE", err)
 	} else {
 		t.Logf("SIZE FIRE: code 395 STOP-COST-GATE")
@@ -2905,7 +2910,7 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 			sizes = append(sizes, "H1", "H2", "H3")
 		}
 		for _, threads := range []string{"T1", "T16"} {
-			maxSlope, enforced := 0.0, 0
+			maxSlope, lineSlope, enforced := 0.0, 0.0, 0
 			var parts []string
 			for _, pr := range pairs {
 				a, okA := point(pr[0]+"-"+threads, label)
@@ -2918,6 +2923,16 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 				if b.u-a.u < 8000000 {
 					// a step under 8 MB: the peak moves in hash-table growth steps of a few MB, so the ratio is noise (INFO)
 					parts = append(parts, fmt.Sprintf("%s->%s %.3f INFO dU<8MB (U %d->%d, peak %d->%d)", pr[0], pr[1], s, a.u, b.u, a.mem, b.mem))
+					continue
+				}
+				if s > lineSlope {
+					lineSlope = s
+				}
+				if sp.parted && a.u < limit/4 {
+					// a run part under 0.25 x u_limit: the 16 threads start up (the peak climbs to ~240 MB by U ~14 MB, far under
+					// K x U + B there); the slope rule applies from 0.25 x u_limit up (lead word); every point still
+					// holds peak <= K x U + B (checkLog) and this slope still feeds the line at the limit (INFO here)
+					parts = append(parts, fmt.Sprintf("%s->%s %.3f INFO U<0.25 limit (U %d->%d, peak %d->%d)", pr[0], pr[1], s, a.u, b.u, a.mem, b.mem))
 					continue
 				}
 				enforced++
@@ -2933,9 +2948,12 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 				if label == "stmt5" {
 					shapeSlope[threads] = maxSlope
 				} else if enforced == 0 || shapeSlope[threads] > maxSlope {
-					parts = append(parts, fmt.Sprintf("shape slope of stmt5 %.3f used", shapeSlope[threads]))
+					parts = append(parts, fmt.Sprintf("shape slope of stmt5 %.3f (enforced)", shapeSlope[threads]))
 					maxSlope = shapeSlope[threads]
 				}
+			}
+			if maxSlope > lineSlope {
+				lineSlope = maxSlope
 			}
 			if label == "stmt5" && enforced == 0 {
 				t.Errorf("SLOPE stmt5 %s: no pair with dU >= 8 MB (the heavy part-0 steps must give one)", threads)
@@ -2946,9 +2964,9 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 					last = p
 				}
 			}
-			atLimit := float64(last.mem) + maxSlope*float64(limit-last.u)
-			t.Logf("SLOPE %s %s max %.3f (K %d): %s; line from U %d (peak %d) at the gate limit U %d: %.0f bytes = %.3f GiB",
-				label, threads, maxSlope, sp.K, strings.Join(parts, "; "), last.u, last.mem, limit, atLimit, atLimit/1073741824)
+			atLimit := float64(last.mem) + lineSlope*float64(limit-last.u)
+			t.Logf("SLOPE %s %s max %.3f (K %d; line slope %.3f = the max of every pair with dU >= 8 MB): %s; line from U %d (peak %d) at the gate limit U %d: %.0f bytes = %.3f GiB",
+				label, threads, maxSlope, sp.K, lineSlope, strings.Join(parts, "; "), last.u, last.mem, limit, atLimit, atLimit/1073741824)
 			if last.u == 0 || atLimit >= 1073741824 {
 				t.Errorf("SLOPE %s %s: the line at the gate limit is %.0f bytes, want < 1 GiB (last gated point U %d)", label, threads, atLimit, last.u)
 			}

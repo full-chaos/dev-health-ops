@@ -663,3 +663,7 @@ func scopeNotReflected(baseline, candidate any, required []ScopeEcho) string {
 	}
 	return ""
 }
+
+// RESTDedupKeyField is the synthetic list-element key the retired REST prover wrote before Compare; the
+// structural rules below still recognise it.
+const RESTDedupKeyField = "_rest_dedup_key"

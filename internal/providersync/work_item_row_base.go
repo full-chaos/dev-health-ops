@@ -128,9 +128,6 @@ var workItemHierarchyExceptions = map[string]map[string]workItemFieldException{
 	githubProjectV2ItemSourceKind: {
 		workItemFieldEpicID: {Ticket: "CHAOS-9852", Reason: "GitHub has no epic object"},
 	},
-	gitlabIssueSourceKind: {
-		workItemFieldParentID: {Ticket: "CHAOS-9858", Reason: "the GitLab work-item hierarchy parent is not collected yet"},
-	},
 	gitlabMergeRequestSourceKind: {
 		workItemFieldParentID: {Ticket: "CHAOS-9852", Reason: "a GitLab merge request has no parent work item"},
 		workItemFieldEpicID:   {Ticket: "CHAOS-9852", Reason: "a GitLab merge request belongs to no epic"},

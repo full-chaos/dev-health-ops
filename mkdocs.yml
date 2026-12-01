@@ -132,6 +132,7 @@ nav:
           - Privacy and telemetry: admin/security-and-audit/privacy.md
       - Ask Dev:
           - admin/ask-dev/index.md
+          - Bring your own API keys: admin/ask-dev/bring-your-own-api-keys.md
       - Troubleshooting:
           - admin/troubleshooting/index.md
           - Authentication and roles: admin/troubleshooting/authentication-and-roles.md

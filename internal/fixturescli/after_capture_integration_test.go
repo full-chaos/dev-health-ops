@@ -166,7 +166,7 @@ var emptyColumnsAfterTheCapture = map[string]map[string]string{
 	// minted from (CHAOS-3383): a captured repository row has neither.
 	"repos": {"provider_repo_id": "134_repos_provider_repo_id.sql", "identity_path": "138_repos_identity_path.sql"},
 	// The report slot of a GitHub test-report row (CHAOS-13873): a captured row predates it.
-	"test_suite_results": {"report_slot": "151_testops_report_slot_attempt.sql"},
+	"test_suite_results": {"report_slot": "151_testops_report_slot_attempt.sql", "report_member_path": "173_test_suite_results_report_member_path.sql"},
 	"coverage_snapshots": {"report_slot": "151_testops_report_slot_attempt.sql"},
 	// The provider's own id and name of a team (CHAOS-9432): the frozen worlds'
 	// team rows were written before them and carry none.

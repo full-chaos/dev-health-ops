@@ -18,6 +18,7 @@ var oracleGitLabDeploymentsGoOnlyFields = map[string]string{
 	"last_synced": "stamped from normalizedAt by the Go complete-route handler",
 
 	"pull_request_tier": "Go-only match tier of the pull request link (CHAOS-9610)",
+	"commit_sha":        "Go-only deployed commit sha (CHAOS-9606); the Python row has none",
 }
 
 func decodeGitLabDeploymentOracleObject(t *testing.T, value any) map[string]any {
@@ -296,9 +297,9 @@ func buildGitLabDeploymentTraversalTrace(t *testing.T, input map[string]any) git
 		UsageRequestCount: batch.Evidence.Requests - 1,
 		Rows:              make([]gitLabDeploymentTraceRow, 0),
 	}
-	for _, request := range doer.requests[1:] {
-		trace.ProducerRequests = append(trace.ProducerRequests, request.URL.RequestURI())
-	}
+	trace.ProducerRequests, trace.UsageRequestCount = oracleGitLabDeploymentRestoreSkippedLookups(
+		t, input, doer.requests[1:], trace.UsageRequestCount,
+	)
 	for _, effect := range batch.Effects {
 		if effect.Destination != "deployments" {
 			continue
@@ -337,12 +338,38 @@ func gitLabDeploymentTraceResponses(t *testing.T, input map[string]any) []gitLab
 	if oracleGitLabDeploymentTraceStatus(t, input, "deployment", "") >= http.StatusBadRequest {
 		return responses
 	}
+	for _, lookup := range oracleGitLabDeploymentLookups(t, input) {
+		if lookup.skipped {
+			continue
+		}
+		sha := lookup.sha
+		responses = append(responses, gitLabDeploymentsResponse{
+			status:  oracleGitLabDeploymentTraceStatus(t, input, "merge_request", sha),
+			body:    oracleGitLabDeploymentTraceJSON(t, oracleGitLabDeploymentTraceMergeRequests(input, sha)),
+			headers: oracleGitLabDeploymentTraceHeaders(input, "merge_request:"+sha),
+		})
+	}
+	return responses
+}
+
+type oracleGitLabDeploymentLookup struct {
+	sha     string
+	skipped bool
+}
+
+// oracleGitLabDeploymentLookups lists, in listing order, each deployment Python looks up a merge request for, and
+// whether the Go route skips it (outside the claim window; owner decision CHAOS-14661).
+func oracleGitLabDeploymentLookups(t *testing.T, input map[string]any) []oracleGitLabDeploymentLookup {
+	t.Helper()
 	deployments, ok := input["deployments"].([]any)
 	if !ok {
 		t.Fatalf("deployments=%T", input["deployments"])
 	}
+	since := oracleGitLabDeploymentTraceTime(t, input, "since")
+	until := oracleGitLabDeploymentTraceTime(t, input, "until")
 	maxDeployments := input["max_deployments"].(int)
-	seen := 0
+	var lookups []oracleGitLabDeploymentLookup
+	seen, pastSince := 0, false
 	for _, value := range deployments {
 		deployment, object := value.(map[string]any)
 		if !object {
@@ -352,17 +379,49 @@ func gitLabDeploymentTraceResponses(t *testing.T, input map[string]any) []gitLab
 			break
 		}
 		seen++
-		sha := stringValue(deployment["sha"])
-		if sha == "" {
+		created, err := time.Parse(time.RFC3339Nano, stringValue(deployment["created_at"]))
+		if since != nil && err == nil && created.Before(*since) {
+			pastSince = true
+		}
+		skipped := err != nil || pastSince || (until != nil && created.After(*until))
+		if sha := stringValue(deployment["sha"]); sha != "" {
+			lookups = append(lookups, oracleGitLabDeploymentLookup{sha: sha, skipped: skipped})
+		}
+	}
+	return lookups
+}
+
+// oracleGitLabDeploymentRestoreSkippedLookups puts back the lookups the Go route skips, so the trace still compares
+// with the frozen Python golden (which looked up every listed deployment). Every other trace field is compared as is.
+func oracleGitLabDeploymentRestoreSkippedLookups(
+	t *testing.T, input map[string]any, requests []*http.Request, usage int,
+) ([]string, int) {
+	t.Helper()
+	paths := make([]string, 0, len(requests))
+	if oracleGitLabDeploymentTraceStatus(t, input, "deployment", "") >= http.StatusBadRequest {
+		for _, request := range requests {
+			paths = append(paths, request.URL.RequestURI())
+		}
+		return paths, usage
+	}
+	paths = append(paths, requests[0].URL.RequestURI(), requests[1].URL.RequestURI())
+	next := 2
+	for _, lookup := range oracleGitLabDeploymentLookups(t, input) {
+		if lookup.skipped {
+			paths = append(paths, "/api/v4/projects/123/repository/commits/"+lookup.sha+"/merge_requests?page=1&per_page=100")
+			usage++
 			continue
 		}
-		responses = append(responses, gitLabDeploymentsResponse{
-			status:  oracleGitLabDeploymentTraceStatus(t, input, "merge_request", sha),
-			body:    oracleGitLabDeploymentTraceJSON(t, oracleGitLabDeploymentTraceMergeRequests(input, sha)),
-			headers: oracleGitLabDeploymentTraceHeaders(input, "merge_request:"+sha),
-		})
+		if next >= len(requests) {
+			t.Fatalf("missing request for lookup %q", lookup.sha)
+		}
+		paths = append(paths, requests[next].URL.RequestURI())
+		next++
 	}
-	return responses
+	for _, request := range requests[next:] {
+		paths = append(paths, request.URL.RequestURI())
+	}
+	return paths, usage
 }
 
 func oracleGitLabDeploymentTraceJSON(t *testing.T, value any) string {

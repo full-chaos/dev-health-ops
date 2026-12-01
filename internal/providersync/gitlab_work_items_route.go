@@ -359,11 +359,25 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 	}
 	pages += issuePages
 	issuePayloads = dropOutsideWorkItemWindow(ctx, counted.Metrics, claim, issuePayloads, gitLabWorkItemWindowView)
+	issues := make([]gitlabIssueWorkItemPayload, 0, len(issuePayloads))
 	for _, raw := range issuePayloads {
 		payload, err := decodeGitLabIssueWorkItem(raw)
 		if err != nil {
 			return CompleteRouteBatch{}, providerfoundation.RouteFailure(gitlabIssuesRoute, providerfoundation.ReasonBodyDecode, err)
 		}
+		issues = append(issues, payload)
+	}
+	issueParents, hierarchyPages, hierarchyUnsupported, err := handler.gitLabIssueParentKeys(ctx, claim, &counted, fullName, repoIdentity, issues)
+	pages += hierarchyPages
+	if err != nil {
+		return CompleteRouteBatch{}, err
+	}
+	hierarchyUnsupportedCount := 0
+	if hierarchyUnsupported {
+		hierarchyUnsupportedCount = 1
+	}
+	for _, payload := range issues {
+		var err error
 		labelEvents := []gitlabLabelEventPayload(nil)
 		if fetchLabels {
 			var labelPages int
@@ -393,7 +407,7 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 			pages += eventPages
 		}
 		item, transitions, normalizeErr := normalizeGitLabIssueWorkItem(
-			claim, fullName, repoIdentity.Path, catalogProjectID, repoID, payload.withFetchEpics(fetchEpics), labelEvents, stateEvents, handler.StatusMapping,
+			claim, fullName, repoIdentity.Path, catalogProjectID, repoID, payload.withFetchEpics(fetchEpics).withHierarchyParent(issueParents[payload.IID]), labelEvents, stateEvents, handler.StatusMapping,
 			handler.ResolveIdentity, normalizedAt,
 		)
 		if normalizeErr != nil {
@@ -584,9 +598,11 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 		// transient (the watermark is held while any did) and terminal 404/403 (the watermark advances).
 		"closing_reference_dependencies_synced": closingSynced,
 		"issue_links_unsupported_shape":         issueLinksUnsupported,
-		"closing_reference_fetch_failed":        closingTransient + closingTerminal,
-		"closing_reference_fetch_transient":     closingTransient,
-		"closing_reference_fetch_terminal":      closingTerminal,
+		// CHAOS-9858: 1 when the server's GraphQL schema has no work-item hierarchy (GitLab older than 15.1): rows have no parent.
+		"hierarchy_unsupported":             hierarchyUnsupportedCount,
+		"closing_reference_fetch_failed":    closingTransient + closingTerminal,
+		"closing_reference_fetch_transient": closingTransient,
+		"closing_reference_fetch_terminal":  closingTerminal,
 	}
 	if incomplete := append(append([]string(nil), closingIncomplete...), epicsIncomplete...); len(incomplete) > 0 {
 		result["incomplete"] = incomplete

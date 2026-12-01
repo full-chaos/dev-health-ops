@@ -27,6 +27,48 @@
   "path": "GET /orgs/acme/teams/data/members",
   "watermark": false
  },
+ "gitlab/deployments|req04|429": {
+  "deadline": true,
+  "effects": 0,
+  "ok": false,
+  "path": "GET /api/v4/projects/123/repository/commits/main/merge_requests",
+  "watermark": false
+ },
+ "gitlab/deployments|req04|503": {
+  "deadline": true,
+  "effects": 0,
+  "ok": false,
+  "path": "GET /api/v4/projects/123/repository/commits/main/merge_requests",
+  "watermark": false
+ },
+ "gitlab/deployments|req05|429": {
+  "deadline": false,
+  "effects": 0,
+  "ok": false,
+  "path": "",
+  "watermark": false
+ },
+ "gitlab/deployments|req05|503": {
+  "deadline": false,
+  "effects": 0,
+  "ok": false,
+  "path": "",
+  "watermark": false
+ },
+ "gitlab/deployments|req06|429": {
+  "deadline": false,
+  "effects": 0,
+  "ok": false,
+  "path": "",
+  "watermark": false
+ },
+ "gitlab/deployments|req06|503": {
+  "deadline": false,
+  "effects": 0,
+  "ok": false,
+  "path": "",
+  "watermark": false
+ },
  "gitlab/work_items|req02|429": {
   "deadline": false,
   "effects": 7,

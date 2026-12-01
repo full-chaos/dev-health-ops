@@ -1,0 +1,11 @@
+-- The report file a test suite came from (test_suite_results.report_member_path).
+--
+--   test_suite_results.report_member_path  String DEFAULT ''  the path of the report file inside its artifact; '' when unknown
+--
+-- It is provenance for audits and for proving, later, whether two suite rows came from one report file read twice or from two
+-- executions. No reader selects it: no count, key or retirement rule changes. A row stored before this migration reads ''; a GitLab
+-- row and a minimal retraction row read '' too.
+--
+-- The column is not in the sorting key, the partition key or the version column. ADD COLUMN with a constant default changes the
+-- table metadata only: no part is rewritten and no mutation is queued. Every statement can run again.
+ALTER TABLE test_suite_results ADD COLUMN IF NOT EXISTS report_member_path String DEFAULT '';

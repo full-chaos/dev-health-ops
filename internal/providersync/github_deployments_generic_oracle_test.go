@@ -12,6 +12,7 @@ var oracleDeploymentsGoOnlyFields = map[string]string{
 	"last_synced": "stamped from normalizedAt by the Go complete-route handler",
 
 	"pull_request_tier": "Go-only match tier of the pull request link (CHAOS-9610)",
+	"commit_sha":        "Go-only deployed commit sha (CHAOS-9606); the Python row has none",
 }
 
 var oracleDeploymentsNormalizedAt = time.Date(2026, 7, 23, 12, 30, 0, 0, time.UTC)

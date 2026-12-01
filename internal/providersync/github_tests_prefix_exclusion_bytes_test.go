@@ -16,8 +16,8 @@ import (
 
 // githubTestsPrefixSourceBytesSHA256 is the sha256 of the resume state below as main encodes it (ops 7fb09c11a049, before
 // CHAOS-14559's source logging): naming the source of a prefix exclusion must not change one byte of the chunk cursor or
-// of the prepared chunk sidecar.
-const githubTestsPrefixSourceBytesSHA256 = "65377015ca835365ece6b5ece88b54f62796652421226bbb8888519575e063fd"
+// of the prepared chunk sidecar. The hash was re-pinned once, for the report_member_path a suite row now carries (CHAOS-14084).
+const githubTestsPrefixSourceBytesSHA256 = "a681e1bc52723552ad85c1a67dd834a4f41830c72573be658323b3e558be994b"
 
 // A unit with prefix exclusions from both lists, walked so every emission resumes (each chunk a new pass), plus the
 // realistic widest cursor stamp: every emission's cursors and prepared chunk sidecar payload, and the stamp's encoding,

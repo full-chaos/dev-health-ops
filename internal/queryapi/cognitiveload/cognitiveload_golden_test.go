@@ -171,7 +171,7 @@ func scriptedRows(kind string, rows []map[string]any) [][]any {
 	for _, r := range rows {
 		switch kind {
 		case "tcl":
-			out = append(out, []any{gDay(r["day"]), gF(r["pr_interruption_load"]), gF(r["context_spread_count"]), gF(r["review_request_load"]), gNullF(r["after_hours_commit_ratio"]), gNullF(r["weekend_commit_ratio"])})
+			out = append(out, []any{gDay(r["day"]), gF(r["pr_interruption_load"]), gF(r["context_spread_count"]), gF(r["review_request_load"]), gNullF(r["after_hours_commit_ratio"]), gNullF(r["weekend_commit_ratio"]), uint32(gF(r["sample_author_count"]))})
 		case "user":
 			out = append(out, []any{gDay(r["day"]), uint64(gF(r["pr_interruption_load"])), uint64(gF(r["context_spread_count"])), uint64(gF(r["review_request_load"]))})
 		case "team", "team_repo":
@@ -202,7 +202,7 @@ type goldenClient struct {
 }
 
 func (c *goldenClient) Query(_ context.Context, statement string, bindings []clickhouse.Binding) (clickhouse.RowScanner, error) {
-	if strings.Contains(statement, "AS measured_teams") || strings.Contains(statement, "AS no_measured_row") || strings.Contains(statement, "AS no_measured_load_day") || strings.Contains(statement, "AS developer_author_day") || strings.Contains(statement, "AS no_live_user_day") {
+	if strings.Contains(statement, "AS measured_teams") || strings.Contains(statement, "AS no_measured_row") || strings.Contains(statement, "AS no_measured_load_day") || strings.Contains(statement, "AS no_live_user_day") {
 		// The four reads of the days that hold retraction rows only are
 		// Go-only (the Python reference has no such read) and are kept out of
 		// the pinned query sequence. The golden inputs hold no retraction

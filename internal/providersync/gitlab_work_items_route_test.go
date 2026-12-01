@@ -29,6 +29,11 @@ type gitLabWorkItemsDoer struct {
 	forceNextHeader map[string]string
 	// statusByPath answers every request of a path with that status and an empty error body.
 	statusByPath map[string]int
+	// hierarchyParents is the hierarchy parent object (JSON) of an issue iid in
+	// the work-item hierarchy GraphQL answer; every other requested iid has none.
+	hierarchyParents map[string]string
+	// hierarchyBodies, when set, are the GraphQL answers in order instead.
+	hierarchyBodies []string
 }
 
 func (doer *gitLabWorkItemsDoer) Do(request *http.Request) (*http.Response, error) {
@@ -39,6 +44,9 @@ func (doer *gitLabWorkItemsDoer) Do(request *http.Request) (*http.Response, erro
 			StatusCode: status, Status: http.StatusText(status), Header: make(http.Header),
 			Body: io.NopCloser(strings.NewReader(`{"message":"refused"}`)), Request: request,
 		}, nil
+	}
+	if request.Method == http.MethodPost && path == "/api/graphql" {
+		return doer.hierarchyAnswer(request)
 	}
 	key := path
 	if request.URL.Query().Get("page") != "" {
@@ -68,6 +76,35 @@ func (doer *gitLabWorkItemsDoer) Do(request *http.Request) (*http.Response, erro
 	}
 	return &http.Response{
 		StatusCode: http.StatusOK, Status: "200 OK", Header: header,
+		Body: io.NopCloser(strings.NewReader(body)), Request: request,
+	}, nil
+}
+
+func (doer *gitLabWorkItemsDoer) hierarchyAnswer(request *http.Request) (*http.Response, error) {
+	var body string
+	if len(doer.hierarchyBodies) > 0 {
+		body, doer.hierarchyBodies = doer.hierarchyBodies[0], doer.hierarchyBodies[1:]
+	} else {
+		var query struct {
+			Variables struct {
+				IIDs []string `json:"iids"`
+			} `json:"variables"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&query); err != nil {
+			return nil, err
+		}
+		nodes := make([]string, 0, len(query.Variables.IIDs))
+		for _, iid := range query.Variables.IIDs {
+			parent := "null"
+			if value, ok := doer.hierarchyParents[iid]; ok {
+				parent = value
+			}
+			nodes = append(nodes, `{"iid":"`+iid+`","widgets":[{},{"type":"HIERARCHY","parent":`+parent+`}]}`)
+		}
+		body = `{"data":{"project":{"workItems":{"pageInfo":{"hasNextPage":false},"nodes":[` + strings.Join(nodes, ",") + `]}}}}`
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header),
 		Body: io.NopCloser(strings.NewReader(body)), Request: request,
 	}, nil
 }

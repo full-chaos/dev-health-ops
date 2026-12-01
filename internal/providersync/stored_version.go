@@ -619,7 +619,7 @@ const (
 	pullRequestLookupField = "pull_request_lookup"
 )
 
-const deploymentsInsert = `INSERT INTO deployments (repo_id, deployment_id, status, environment, started_at, finished_at, deployed_at, merged_at, pull_request_number, pull_request_tier, release_ref, release_ref_confidence, org_id, last_synced)`
+const deploymentsInsert = `INSERT INTO deployments (repo_id, deployment_id, status, environment, started_at, finished_at, deployed_at, merged_at, pull_request_number, pull_request_tier, commit_sha, release_ref, release_ref_confidence, org_id, last_synced)`
 
 // deploymentsContract is the provider-sync deployment writer's contract table
 // (github and gitlab share it). The lifecycle columns are unstated when the
@@ -642,7 +642,7 @@ var deploymentsContract = storedversion.Contract{Writer: "provider_sync", Table:
 		{Name: "pull_request_number", Rule: storedversion.Unstated, Fields: []string{pullRequestLookupField}, With: "merged_at"},
 		{Name: "pull_request_tier", Rule: storedversion.Unstated, Fields: []string{pullRequestLookupField}, With: "merged_at"},
 	},
-	contractColumns(storedversion.Stated, "release_ref", "release_ref_confidence"),
+	contractColumns(storedversion.Stated, "commit_sha", "release_ref", "release_ref_confidence"),
 	contractColumns(storedversion.Writer, "org_id", "last_synced"),
 )}
 
@@ -661,7 +661,7 @@ func deploymentValues(row deploymentRow) []any {
 	return []any{
 		row.RepoID, row.DeploymentID, nullableStringPointer(row.Status), nullableStringPointer(row.Environment),
 		nullableTimePointer(row.StartedAt), nullableTimePointer(row.FinishedAt), nullableTimePointer(row.DeployedAt),
-		nullableTimePointer(row.MergedAt), number, row.PullRequestTier, row.ReleaseRef, row.ReleaseRefConfidence, row.OrgID, row.LastSynced,
+		nullableTimePointer(row.MergedAt), number, row.PullRequestTier, row.CommitSHA, row.ReleaseRef, row.ReleaseRefConfidence, row.OrgID, row.LastSynced,
 	}
 }
 

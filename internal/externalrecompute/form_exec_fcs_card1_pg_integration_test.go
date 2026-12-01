@@ -16,11 +16,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// DO NOT MERGE. Executes the prod read PG-LIVE-1.sql (lane fcs-card1) as psql would: one connection, every statement in
+// DO NOT MERGE. Executes the prod read PG-LIVE-2.sql (lanes fcs-card1, fcs-card4) as psql would: one connection, every statement in
 // file order, BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY .. ROLLBACK. The text is PG-LIVE-1.f0.sql (comment block cut
 // to its first words, every prod literal swapped to a synthetic one; the sha256 below is the sha256 of that text). Each row
 // plants a fixture per WANT arm and checks the out columns. G0 is fired once per cap (cap literal -> 0, WANT STOP-G0).
-const card1PGSHA256 = "5836afc33fce241b65435d47ed150efe6972086c7c705a94757de8bb197ded94"
+const card1PGSHA256 = "8149b3190c1d6cc84aa0181581e08bd1112f6e1d20271c883843e7b004eb9002"
 
 const card1PGSQL = `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 
@@ -280,6 +280,74 @@ WHERE starts_with(u.org_id::text, 'f0f0f0f0') AND starts_with(r.org_id::text, 'f
 GROUP BY 1, 2
 ORDER BY 1, 2;
 
+-- P12 CHAOS-14394
+WITH rel AS (
+  SELECT pg_relation_size(c.oid)::bigint
+         + CASE WHEN c.reltoastrelid = 0::oid THEN 0 ELSE pg_relation_size(c.reltoastrelid)::bigint END AS outbox_bytes
+  FROM pg_catalog.pg_class AS c
+  JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = 'sync_dispatch_outbox'
+),
+gate AS (
+  SELECT CASE WHEN (SELECT count(*) FROM rel) = 1 AND (SELECT max(rel.outbox_bytes) FROM rel) <= 1073741824 THEN 0
+              ELSE ('STOP-G12 outbox_found=' || (SELECT count(*) FROM rel)
+                    || ' outbox_bytes=' || COALESCE((SELECT max(rel.outbox_bytes) FROM rel), -2))::int
+         END AS gate_ok
+),
+older AS (
+  SELECT r.id, r.created_at, (r.triggered_by = 'backfill' OR r.mode = 'backfill') AS bf,
+         (SELECT count(*)::int FROM public.sync_run_units AS w
+           WHERE w.sync_run_id = r.id AND starts_with(w.org_id::text, 'f0f0f0f0')
+             AND w.status IN ('planned', 'retrying')) AS waiting_all,
+         (SELECT count(*)::int FROM public.sync_run_units AS w
+           WHERE w.sync_run_id = r.id AND starts_with(w.org_id::text, 'f0f0f0f0')
+             AND w.provider = 'github' AND w.cost_class = 'medium' AND w.status = 'planned') AS gm_planned
+  FROM public.sync_runs AS r
+  CROSS JOIN gate
+  WHERE gate.gate_ok = 0
+    AND starts_with(r.org_id::text, 'f0f0f0f0')
+    AND r.status <> ALL (ARRAY['success', 'partial_failed', 'failed'])
+    AND r.created_at < now() - interval '600 seconds'
+    AND NOT EXISTS (
+      SELECT 1 FROM public.sync_run_units AS c
+      WHERE c.sync_run_id = r.id AND starts_with(c.org_id::text, 'f0f0f0f0')
+        AND c.provider = 'github' AND c.cost_class = 'medium'
+        AND (c.status <> 'planned' OR c.attempts > 0))
+    AND EXISTS (
+      SELECT 1 FROM public.sync_dispatch_outbox AS o
+      WHERE o.sync_run_id = r.id AND starts_with(o.org_id::text, 'f0f0f0f0')
+        AND o.kind = 'dispatch_sync_run' AND o.status = 'pending' AND o.last_error IS NULL
+        AND o.available_at > now() - interval '600 seconds' AND o.available_at <= now() + interval '600 seconds')
+),
+fin AS MATERIALIZED (
+  SELECT nr.id, nr.created_at, (nr.triggered_by = 'backfill' OR nr.mode = 'backfill') AS nbf, max(nu.updated_at) AS last_fin
+  FROM public.sync_runs AS nr
+  JOIN public.sync_run_units AS nu ON nu.sync_run_id = nr.id
+  WHERE starts_with(nr.org_id::text, 'f0f0f0f0') AND starts_with(nu.org_id::text, 'f0f0f0f0')
+    AND nu.provider = 'github' AND nu.cost_class = 'medium' AND nu.status = 'success'
+    AND nu.updated_at > timestamptz '2026-08-02 10:30:00+00'
+  GROUP BY nr.id, nr.created_at, nbf
+),
+judged AS (
+  SELECT older.id,
+         EXISTS (
+           SELECT 1 FROM fin
+           WHERE (fin.created_at, fin.id) > (older.created_at, older.id)
+             AND (NOT older.bf OR fin.nbf)
+             AND fin.last_fin > older.created_at + interval '600 seconds') AS newer_finished
+  FROM older
+  WHERE older.gm_planned >= 2 AND older.waiting_all <= 256
+)
+SELECT (SELECT gate.gate_ok FROM gate) AS gate_ok,
+       (SELECT count(*)::int FROM older) AS older_never_claimed,
+       (SELECT count(*)::int FROM older WHERE older.gm_planned < 2 OR older.waiting_all > 256) AS older_out_of_rule,
+       count(*)::int AS older_held,
+       (count(*) FILTER (WHERE judged.newer_finished))::int AS stranded,
+       CASE WHEN count(*) = 0 THEN 'NOT EXERCISED'
+            WHEN count(*) FILTER (WHERE judged.newer_finished) > 0 THEN 'FAIL'
+            ELSE 'PASS' END AS verdict
+FROM judged;
+
 ROLLBACK;
 `
 
@@ -472,7 +540,7 @@ func card1StartPG(t *testing.T) *card1PG {
 	t.Cleanup(pool.Close)
 	sum := sha256.Sum256([]byte(card1PGSQL))
 	if got := hex.EncodeToString(sum[:]); got != card1PGSHA256 {
-		t.Fatalf("sha256 of the embedded text = %s, want %s (PG-LIVE-1.f0.sql)", got, card1PGSHA256)
+		t.Fatalf("sha256 of the embedded text = %s, want %s (PG-LIVE-2.f0.sql)", got, card1PGSHA256)
 	}
 	prefixes := regexp.MustCompile(`starts_with\([a-z_.]+::text, '([^']*)'\)`).FindAllStringSubmatch(card1PGSQL, -1)
 	if len(prefixes) == 0 {
@@ -487,7 +555,7 @@ func card1StartPG(t *testing.T) *card1PG {
 		t.Fatalf("the embedded text holds source prefixes other than the synthetic a1a1a1a1 / b2b2b2b2")
 	}
 	order, stmts := card1PGStatements(t, card1PGSQL)
-	if got := strings.Join(order, ","); got != "BEGIN,P0,P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11,ROLLBACK" {
+	if got := strings.Join(order, ","); got != "BEGIN,P0,P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11,P12,ROLLBACK" {
 		t.Fatalf("statements = %s", got)
 	}
 	var version string
@@ -506,4 +574,5 @@ func TestFormExecFcsCard1PG(t *testing.T) {
 	t.Run("P3_P6_14304", func(t *testing.T) { card1PGRow14304(t, h) })
 	t.Run("P7_P8_14468", func(t *testing.T) { card1PGRow14468(t, h) })
 	t.Run("P9_P11_14485", func(t *testing.T) { card1PGRow14485(t, h) })
+	t.Run("P12_14394", func(t *testing.T) { card1PGRow14394(t, h) })
 }

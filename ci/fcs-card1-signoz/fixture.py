@@ -21,6 +21,7 @@ START_S = {
     "G6": iso("2026-11-21T05:00:00Z"),
     "G7": iso("2026-11-28T05:00:00Z"),
     "G8": iso("2026-11-26T08:00:00Z"),
+    "G9": iso("2026-11-24T18:00:00Z"),
 }
 T0 = iso("2026-11-30T12:00:00Z")  # row time inside every window
 DAY0 = "2026-11-30"
@@ -116,17 +117,29 @@ def g3(s_s, e_s):
     units = "sync_dispatch_backfill_wait_units"
     held = "sync_dispatch_backfill_wait_held_back_units"
     rok = "sync_dispatch_backfill_wait_read_ok"
+    opn = "sync_dispatch_backfill_open_runs"
+    trc = "sync_dispatch_backfill_wait_truncated_total"
     lp = '{"provider":"github","cost_class":"medium","state":"planned"}'
     lh = '{"provider":"github","cost_class":"medium"}'
     dist = [ser(units, 302, '{"provider":"gitlab","cost_class":"medium","state":"planned"}', d),
             ser(units, 303, '{"provider":"github","cost_class":"heavy","state":"planned"}', d),
             smp(units, 302, d, 5), smp(units, 303, d, 5)]
-    base = [ser(units, 301, lp, d), ser(held, 304, lh, d), ser(rok, 305, "{}", d),
-            smp(units, 301, d, 2), smp(units, 301, e, 8), smp(held, 304, d, 1), smp(rok, 305, d, 1)] + dist
-    want = lines([mrow(held, lh, [1], ds), mrow(rok, "{}", [1], ds), mrow(units, lp, [2], ds)])
+    # truncated_total: samples from start - 24 h; its series row is 24 h before start (inside the 25 h series window).
+    t24 = s - 86400000
+    trunc = [ser(trc, 307, "{}", t24 + 1000), smp(trc, 307, t24 - 1000, 0), smp(trc, 307, t24 + 1000, 4), smp(trc, 307, d, 4)]
+    gauge = [ser(units, 301, lp, d), ser(held, 304, lh, d), ser(rok, 305, "{}", d), ser(opn, 306, "{}", d),
+             smp(units, 301, d, 2), smp(units, 301, e, 8), smp(held, 304, d, 1), smp(rok, 305, d, 1),
+             smp(opn, 306, s - 1, 9), smp(opn, 306, d, 1)]
+    base = gauge + trunc + dist
+    want = lines([mrow(opn, "{}", [1], ds), mrow(held, lh, [1], ds), mrow(rok, "{}", [1], ds),
+                  mrow(trc, "{}", [4, 4], ds), mrow(units, lp, [2], ds)])
+    inc = gauge + trunc + [smp(trc, 307, d + 60000, 6)] + dist
+    inc_want = lines([mrow(opn, "{}", [1], ds), mrow(held, lh, [1], ds), mrow(rok, "{}", [1], ds),
+                      mrow(trc, "{}", [4, 4, 6], ds), mrow(units, lp, [2], ds)])
     ne = [ser(units, 301, lp, d), smp(units, 301, d, 0)] + dist
     ne_want = lines([mrow(units, lp, [0], ds)])
-    return {"pass": (base, want), "not_exercised": (ne, ne_want), "fire": (base, ERR)}
+    return {"pass": (base, want), "trunc_increase": (inc, inc_want), "not_exercised": (ne, ne_want),
+            "zero_rows": (dist, ""), "fire": (base, ERR)}
 
 
 def g4():
@@ -194,8 +207,26 @@ def g8():
     return build(base, sd, want, {"fail": (fail, fail_want), "not_exercised": (ne, ne_want)})
 
 
+def g9():
+    s = START_S["G9"]
+    svc = "dev-health-migrate"
+    bi = lambda i, msg: lg(svc, '{"level":"INFO","msg":"build-index: %s","attempt":%d}' % (msg, i), T0 + i)
+    res = lg(svc, '{"index":"ix_card_synthetic","action":"built","attempts":1,"valid":true}', T0 + 9)
+    noise = [lg("other-svc", '{"valid":true}', T0 + 20)]
+    base = [bi(0, "existing index"), bi(1, "existing index"), res] + noise
+    sd = lg(svc, '{"level":"WARN","msg":"build-index: the build window ended; no further attempt"}', s - 600)
+    want = "%s\t2\t0\t1\t%s\n" % (svc, DAY0)
+    ended = lg(svc, '{"level":"WARN","msg":"build-index: the build window ended; no further attempt","attempts":2}', T0 + 5)
+    fail = base + [ended]
+    fail_want = "%s\t3\t1\t1\t%s\n" % (svc, DAY0)
+    novalid = [bi(0, "existing index"), bi(1, "existing index")] + noise
+    novalid_want = "%s\t2\t0\t0\t%s\n" % (svc, DAY0)
+    return build(base, sd, want, {"fail": (fail, fail_want), "no_valid_line": (novalid, novalid_want), "not_exercised": (noise, ""),
+                                  "mut_end": (base + [lg(svc, ended[1]["body"], 0, ns=END_S * 10**9)], want)})
+
+
 def all_arms(g3s, g3e):
-    return {"G1": g1(), "G2": g2(), "G3": g3(g3s, g3e), "G4": g4(), "G5": g5(), "G6": g6(), "G7": g7(), "G8": g8()}
+    return {"G1": g1(), "G2": g2(), "G3": g3(g3s, g3e), "G4": g4(), "G5": g5(), "G6": g6(), "G7": g7(), "G8": g8(), "G9": g9()}
 
 
 def q(s):

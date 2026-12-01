@@ -1,5 +1,5 @@
 {
- "form": "SIG-LIVE-1.f0",
+ "form": "SIG-LIVE-2.f0",
  "note": "G3 start/end are 0 here: the CI fills them",
  "bodies": {
   "G1": {
@@ -57,7 +57,7 @@
        "type": "clickhouse_sql",
        "spec": {
         "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table IN ('samples_v4', 'time_series_v4') AND partition_id >= toString(toYYYYMMDD(toDate(fromUnixTimestamp(toUInt32(intDiv(toUInt64(${START_MS}), 1000) - 86400))))) AND partition_id <= toString(toYYYYMMDD(toDate(fromUnixTimestamp(toUInt32(intDiv(toUInt64(${END_MS}), 1000) + 86400)))))) NOT BETWEEN 1 AND 9990000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4 WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok') AND unix_milli >= toInt64(${START_MS}) - 3600000 AND unix_milli < toInt64(${END_MS}) AND cost_gate = 0 AND (metric_name = 'sync_dispatch_backfill_wait_read_ok' OR (JSONExtractString(labels, 'provider') = 'github' AND JSONExtractString(labels, 'cost_class') = 'medium')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok') AND unix_milli >= toInt64(${START_MS}) AND unix_milli < toInt64(${END_MS}) AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table IN ('samples_v4', 'time_series_v4') AND partition_id >= toString(toYYYYMMDD(toDate(fromUnixTimestamp(toUInt32(intDiv(toUInt64(${START_MS}), 1000) - 172800))))) AND partition_id <= toString(toYYYYMMDD(toDate(fromUnixTimestamp(toUInt32(intDiv(toUInt64(${END_MS}), 1000) + 86400)))))) NOT BETWEEN 1 AND 9990000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4 WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok', 'sync_dispatch_backfill_open_runs', 'sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= toInt64(${START_MS}) - 90000000 AND unix_milli < toInt64(${END_MS}) AND cost_gate = 0 AND (metric_name IN ('sync_dispatch_backfill_wait_read_ok', 'sync_dispatch_backfill_open_runs', 'sync_dispatch_backfill_wait_truncated_total') OR (JSONExtractString(labels, 'provider') = 'github' AND JSONExtractString(labels, 'cost_class') = 'medium')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok', 'sync_dispatch_backfill_open_runs', 'sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= if(metric_name = 'sync_dispatch_backfill_wait_truncated_total', toInt64(${START_MS}) - 86400000, toInt64(${START_MS})) AND unix_milli < toInt64(${END_MS}) AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
         "disabled": false
        }
       }
@@ -163,6 +163,27 @@
        "spec": {
         "name": "F",
         "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2') AND partition_id >= '20261125' AND partition_id <= '20261202') NOT BETWEEN 1 AND 19000000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2')) > '20261126', 'STOP-COST-GATE')) AS cost_gate SELECT count() AS n_with_attr, countIf(attributes_string['excluded_non_report_artifact_prefix_source_name'] = 'config') AS n_config, countIf(attributes_string['excluded_non_report_artifact_prefix_source_name'] = 'code') AS n_code, countIf(attributes_string['excluded_non_report_artifact_prefix_source_name'] NOT IN ('config', 'code')) AS n_other, countIf(position(body, 'github tests chunk excluded artifacts by name prefix') > 0) AS n_msg, uniqExact(resources_string['service.name']) AS n_svc FROM signoz_logs.distributed_logs_v2 WHERE ts_bucket_start >= 1795678200 AND ts_bucket_start <= 1796083200 AND timestamp >= 1795680000000000000 AND timestamp < 1796083200000000000 AND mapContains(attributes_string, 'excluded_non_report_artifact_prefix_source_name') AND cost_gate = 0",
+        "disabled": false
+       }
+      }
+     ]
+    }
+   }
+  },
+  "G9": {
+   "row": "CHAOS-14585",
+   "body": {
+    "schemaVersion": "v1",
+    "start": 1795543200000,
+    "end": 1796083200000,
+    "requestType": "scalar",
+    "compositeQuery": {
+     "queries": [
+      {
+       "type": "clickhouse_sql",
+       "spec": {
+        "name": "F",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2') AND partition_id >= '20261124' AND partition_id <= '20261202') NOT BETWEEN 1 AND 19000000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2')) > '20261124', 'STOP-COST-GATE')) AS cost_gate SELECT resources_string['service.name'] AS svc, countIf(position(body, 'build-index: ') > 0) AS n_bi, countIf(position(body, 'build-index: the build window ended') > 0) AS n_ended, countIf(position(body, '\"valid\":true') > 0) AS n_valid, toString(toDate(fromUnixTimestamp(toUInt32(intDiv(max(timestamp), 1000000000))), 'UTC')) AS last_day FROM signoz_logs.distributed_logs_v2 WHERE ts_bucket_start >= 1795541400 AND ts_bucket_start <= 1796083200 AND timestamp >= 1795543200000000000 AND timestamp < 1796083200000000000 AND (position(body, 'build-index: ') > 0 OR position(body, '\"valid\":true') > 0) AND cost_gate = 0 GROUP BY svc HAVING n_bi > 0 ORDER BY svc",
         "disabled": false
        }
       }

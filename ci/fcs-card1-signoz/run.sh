@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Throwaway: executes the SigNoz ClickHouse bodies G1..G8 of form.json on ClickHouse $CH_IMAGE (one-shard cluster 'cluster'):
+# Throwaway: executes the SigNoz ClickHouse bodies G1..G9 of form.json on ClickHouse $CH_IMAGE (one-shard cluster 'cluster'):
 # per body: pass / fail / not_exercised / mutant arms, the cost-gate fire, and the PRE-TTL arm (all bodies except G3).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${CH_IMAGE:?CH_IMAGE is required}"
 sha12() { sha256sum "$1" | cut -c1-12; }
-[ "$(sha12 "$here/form.json")" = 336e082c7fbb ] || { echo "FAIL: form.json sha12 $(sha12 "$here/form.json")"; exit 1; }
-echo "PASS: form.json 336e082c7fbb"
+[ "$(sha12 "$here/form.json")" = 4a834dedcc16 ] || { echo "FAIL: form.json sha12 $(sha12 "$here/form.json")"; exit 1; }
+echo "PASS: form.json 4a834dedcc16"
 
 # CI clock guard: earliest window start (G5/G6) 2026-11-21T05:00:00Z + 14 d; rows have 15 d TTL.
 earliest_start_s=1795237200
@@ -57,7 +57,7 @@ PY
 }
 flat() { tr '\n' '|' < "$1"; }
 
-for g in G1 G2 G3 G4 G5 G6 G7 G8; do
+for g in G1 G2 G3 G4 G5 G6 G7 G8 G9; do
   extract "$g" "$work/$g.sql"
   python3 -I "$here/fixture.py" checksql "$g" "$work/$g.sql" "$g3s" "$g3e" || { echo "FAIL: $g sql window check"; status=1; continue; }
   case "$g" in G1|G2|G3) cap='NOT BETWEEN 1 AND 9990000' ;; *) cap='NOT BETWEEN 1 AND 19000000' ;; esac

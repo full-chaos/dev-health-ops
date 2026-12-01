@@ -34,7 +34,6 @@ internal/joboperator/postgres_integration_test.go	integration_credentials	SUBSET
 internal/joboperator/postgres_integration_test.go	integration_datasets	PROBE	
 internal/joboperator/postgres_integration_test.go	integration_sources	PROBE	
 internal/joboperator/postgres_integration_test.go	integrations	PROBE	
-internal/joboperator/postgres_integration_test.go	internal_service_credentials	SUBSET	
 internal/joboperator/postgres_integration_test.go	job_runs	PROBE	
 internal/joboperator/postgres_integration_test.go	metric_compatibility_execution_repairs	PROBE	
 internal/joboperator/postgres_integration_test.go	metric_compatibility_executions	SUBSET	
@@ -89,7 +88,6 @@ internal/storage/postgres/api_authorization_integration_test.go	pagerduty_webhoo
 internal/storage/postgres/api_authorization_integration_test.go	users	SUBSET	
 internal/storage/postgres/api_authorization_integration_test.go	webhook_deliveries	SUBSET	
 internal/storage/postgres/api_authorization_integration_test.go	worker_job_outbox	SUBSET	
-internal/storage/postgres/coordinator_statement_privileges_integration_test.go	internal_service_credentials	SUBSET	
 internal/storage/postgres/coordinator_statement_privileges_integration_test.go	scheduled_sync_occurrences	PROBE	id
 internal/storage/postgres/coordinator_statement_privileges_integration_test.go	sync_manual_triggers	SUBSET	
 internal/storage/postgres/coordinator_statement_privileges_integration_test.go	sync_run_post_dispatches	SUBSET	

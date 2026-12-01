@@ -73,15 +73,6 @@ const grantCoordinatorPass = "grant_coordinator_password"
 // different error and quietly stop testing privileges at all.
 func coordinatorExclusiveDDL() []string {
 	return []string{
-		`CREATE TABLE public.internal_service_credentials (
-			id uuid PRIMARY KEY,
-			service_name text NOT NULL,
-			token_hash text NOT NULL,
-			scopes jsonb NOT NULL,
-			revoked_at timestamptz,
-			expires_at timestamptz,
-			last_used_at timestamptz
-		)`,
 		// id is an identity column rather than a serial on purpose: the
 		// production INSERT ends in RETURNING id, and an identity column needs
 		// no separate sequence grant, so this test cannot pass or fail for
@@ -169,30 +160,6 @@ type coordinatorStatement struct {
 
 func coordinatorStatements() []coordinatorStatement {
 	return []coordinatorStatement{
-		{
-			name: "workerctl authenticator touches its credential",
-			site: "internal/joboperator/auth.go Authenticate, wired at internal/workersctl/main.go, on the coordinator pool since the CHAOS-3113 repoint",
-			// The UPDATE inside the CTE is why SELECT alone is not enough:
-			// authentication is a write. This runs on EVERY workerctl
-			// invocation, before any command dispatches, so its denial makes
-			// the whole binary unusable rather than degrading one subcommand.
-			privilege: "internal_service_credentials SELECT + UPDATE",
-			sql: `WITH authenticated AS (
-					SELECT id, scopes
-					FROM public.internal_service_credentials
-					WHERE token_hash = 'not-a-real-token-hash'
-						AND service_name = 'worker_operator'
-						AND revoked_at IS NULL
-						AND (expires_at IS NULL OR expires_at > statement_timestamp())
-				), touched AS (
-					UPDATE public.internal_service_credentials AS credential
-					SET last_used_at = statement_timestamp()
-					FROM authenticated
-					WHERE credential.id = authenticated.id
-					RETURNING authenticated.id::text, authenticated.scopes::text
-				)
-				SELECT id, scopes FROM touched`,
-		},
 		{
 			name:      "workerctl audit trail opens an entry",
 			site:      "internal/joboperator/audit.go PostgresAuditor.Begin, wired at internal/workersctl/main.go, on the coordinator pool since the CHAOS-3113 repoint",

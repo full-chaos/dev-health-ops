@@ -31,7 +31,7 @@ func (w Writer) Key() string {
 var publicTables = []string{
 	"users", "refresh_tokens", "email_verification_tokens", "password_reset_tokens",
 	"login_attempts", "org_invites", "memberships", "sso_providers", "impersonation_sessions", "organizations",
-	"internal_service_credentials", "internal_service_credential_audits", "audit_logs", "saml_assertion_replays",
+	"internal_service_credential_audits", "audit_logs", "saml_assertion_replays",
 	"external_ingest_tokens", "worker_operator_audits", "integration_credentials", "provider_oauth_credentials",
 	"provider_oauth_revocations", "pagerduty_webhook_bindings", "github_app_installations", "org_ip_allowlist",
 	"billing_audit_log", "permissions", "role_permissions",

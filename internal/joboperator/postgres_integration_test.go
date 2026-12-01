@@ -380,18 +380,9 @@ func createOperatorIntegrationSchema(
 		// order: provision roles (scripts/worker/provision_river_roles.sql),
 		// then migrate.
 		"CREATE ROLE " + coordinatorRole + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '" + operatorIntegrationCoordinatorPass + "'",
-		`CREATE TABLE public.internal_service_credentials (
-			id uuid PRIMARY KEY,
-			service_name text NOT NULL,
-			token_hash text NOT NULL UNIQUE,
-			scopes jsonb NOT NULL,
-			revoked_at timestamptz,
-			expires_at timestamptz,
-			last_used_at timestamptz
-		)`,
 		`CREATE TABLE public.worker_operator_audits (
 			id bigserial PRIMARY KEY,
-			credential_id uuid REFERENCES public.internal_service_credentials(id) ON DELETE SET NULL,
+			credential_id uuid,
 			principal_type varchar(32) NOT NULL,
 			principal_id varchar(128) NOT NULL,
 			action varchar(32) NOT NULL,

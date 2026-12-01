@@ -18,6 +18,9 @@ import (
 
 var downStatement = regexp.MustCompile(`(?im)^\s*(CREATE|DROP|ALTER|UPDATE|DELETE)\b`)
 
+// downRefusal marks a forward-only revision: its down file only refuses, so it holds no schema statement.
+var downRefusal = regexp.MustCompile(`(?im)^\s*RAISE\s+EXCEPTION\b`)
+
 func nextRevision(revision string) string {
 	n, err := strconv.Atoi(revision)
 	if err != nil {
@@ -63,7 +66,7 @@ func tailProblems(baseline Baseline, chain []ChainFile, down []DownFile) []strin
 		switch {
 		case !ok:
 			problems = append(problems, "sql/"+file.Name+" has no sql/down/"+file.Name)
-		case !downStatement.MatchString(pair.SQL):
+		case !downStatement.MatchString(pair.SQL) && !downRefusal.MatchString(pair.SQL):
 			problems = append(problems, "sql/down/"+file.Name+" holds no statement")
 		default:
 			if found := statementsThatCannotShareATransaction(pair.SQL); len(found) > 0 {
@@ -154,6 +157,14 @@ func TestTheTailChecksRefuseBadDownFilesAndStatements(t *testing.T) {
 			t.Errorf("problems %q", problems)
 		}
 	})
+}
+
+func TestTheTailChecksAcceptAForwardOnlyDownFile(t *testing.T) {
+	baseline, chain, down := plantedTail(t, "plant")
+	down[len(down)-1].SQL = "DO $$\nBEGIN\n    RAISE EXCEPTION 'forward-only';\nEND\n$$;\n"
+	if problems := tailProblems(baseline, chain, down); len(problems) > 0 {
+		t.Errorf("a down file that only refuses is a forward-only revision, got %q", problems)
+	}
 }
 
 func plantedTail(t *testing.T, fixture string) (Baseline, []ChainFile, []DownFile) {

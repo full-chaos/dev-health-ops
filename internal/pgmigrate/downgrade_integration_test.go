@@ -159,6 +159,19 @@ func floor(t *testing.T) string {
 	return ""
 }
 
+// lowestReachable is the lowest revision a downgrade from the head can reach and the number of revisions above it: the
+// baseline floor and the chain's length, or the highest forward-only revision and the revisions above that one.
+func lowestReachable(t *testing.T, chain []pgmigrate.ChainFile) (string, int) {
+	t.Helper()
+	only := forwardOnlyRevisions(t)
+	for i := len(chain) - 1; i >= 0; i-- {
+		if only[chain[i].Revision] {
+			return chain[i].Revision, len(chain) - 1 - i
+		}
+	}
+	return floor(t), len(chain)
+}
+
 func previousName(t *testing.T, chain []pgmigrate.ChainFile, k int) string {
 	t.Helper()
 	if k == 0 {
@@ -189,7 +202,9 @@ func shapeDiff(want, got string) string {
 }
 
 // On a single-head database at the head, -N (N the chain's length) reaches the floor revision and gives the same
-// schema as the explicit floor target, and -(N+1) is refused with the database left alone.
+// schema as the explicit floor target, and -(N+1) is refused with the database left alone. A forward-only revision in the
+// chain (its down file refuses) stops the walk above it: the lowest reachable revision is then that revision, and -N counts
+// the revisions above it.
 func TestDowngradeFloorCasesOnARealSingleHeadDatabase(t *testing.T) {
 	plantedWalk(t)
 	d := newDownInstance(t)
@@ -204,7 +219,8 @@ func TestDowngradeFloorCasesOnARealSingleHeadDatabase(t *testing.T) {
 		}
 		return uri
 	}
-	all, beyond := fmt.Sprintf("-%d", len(chain)), fmt.Sprintf("-%d", len(chain)+1)
+	lowest, steps := lowestReachable(t, chain)
+	all, beyond := fmt.Sprintf("-%d", steps), fmt.Sprintf("-%d", len(chain)+1)
 	refused := singleHead()
 	before := schemaShape(t, refused)
 	code, stdout, stderr := goDowngrade(t, refused, beyond)
@@ -219,14 +235,14 @@ func TestDowngradeFloorCasesOnARealSingleHeadDatabase(t *testing.T) {
 		t.Fatalf("downgrade %s: exit %d %s", all, code, stderr)
 	}
 	explicit := singleHead()
-	if code, _, stderr := goDowngrade(t, explicit, floor(t)); code != cli.ExitOK {
-		t.Fatalf("downgrade %s: exit %d %s", floor(t), code, stderr)
+	if code, _, stderr := goDowngrade(t, explicit, lowest); code != cli.ExitOK {
+		t.Fatalf("downgrade %s: exit %d %s", lowest, code, stderr)
 	}
-	if got := alembicVersions(t, relative); !reflect.DeepEqual(got, []string{floor(t)}) {
-		t.Fatalf("downgrade %s left alembic_version %v, want %s", all, got, floor(t))
+	if got := alembicVersions(t, relative); !reflect.DeepEqual(got, []string{lowest}) {
+		t.Fatalf("downgrade %s left alembic_version %v, want %s", all, got, lowest)
 	}
 	if got, want := schemaShape(t, relative), schemaShape(t, explicit); got != want {
-		t.Errorf("downgrade %s and downgrade %s disagree:\n%s", all, floor(t), shapeDiff(want, got))
+		t.Errorf("downgrade %s and downgrade %s disagree:\n%s", all, lowest, shapeDiff(want, got))
 	}
 }
 
@@ -441,8 +457,8 @@ func (p *ackLossProxy) serve(client net.Conn, serverAddr string) {
 func TestDowngradeReportsOnlyVerifiedStateAfterALostCommitAcknowledgement(t *testing.T) {
 	plantedWalk(t)
 	d := newDownInstance(t)
-	low := floor(t)
 	chain, _ := pgmigrate.LoadChain()
+	low, _ := lowestReachable(t, chain)
 	t.Run("read-back succeeds", func(t *testing.T) {
 		uri := d.at(t, len(chain))
 		proxy := newAckLossProxy(t, uri, false)

@@ -454,6 +454,11 @@ a revoked platform role assignment and the legacy organization, IP allowlist and
 are not carried; and the legacy invite table, the margin-specific blind-margin idempotency and a strict
 manifest parse are open. Until those ship, redo such changes by hand after a restore and check them.
 
+Restore floor of the retired service credentials: PostgreSQL revision 0168 drops `public.internal_service_credentials`
+and cannot be reverted. A restore point from before the drop brings the table back with the rows it held, and the next
+release drops it again. The migration never refuses on those rows: it only writes the count of rows with
+`revoked_at IS NULL` as a NOTICE. The restore fence does not use the table.
+
 First roll of the fence, in this order: (1) the auth-migrate Job (migration 0035), (2) a one-off
 `restore-fence init` Job against the live database (it writes the first fence row for the live timeline; run it once
 and read `status`), (3) the auth-service image. If the image lands before the init, the new pods stay not ready and

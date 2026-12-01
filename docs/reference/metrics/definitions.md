@@ -547,7 +547,7 @@ A report chart of `cancel_rate` or `rerun_rate` is the sum of the numerator over
 ## TestOps pipeline run counts
 
 The analytics timeseries and breakdown measures below are sums over the newest row of each repository-day of
-`testops_pipeline_metrics_daily` in the bucket (CHAOS-14020). The ORG series is the same sum over every repository of
+`testops_pipeline_metrics_daily` in the bucket. The ORG series is the same sum over every repository of
 the org, with no divide.
 
 | Measure | Sum |

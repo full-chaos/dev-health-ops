@@ -91,7 +91,8 @@ func repoFilterRequested(f Filters) bool {
 // unresolved service or developer scope says so with its own reason
 // (CHAOS-13707); an unresolved repository scope keeps the repository rule.
 func filterEmptyReason(ctx context.Context, client QueryClient, f Filters, orgID string, asOf time.Time) (*teamscope.EmptyReason, error) {
-	if f.Scope.Unresolved() {
+	if f.Scope.Unresolved() || f.Scope.developerNamed() {
+		// A named developer answers alike whether or not the id exists, with no repository lookup (CHAOS-14704).
 		if reason := teamscope.ScopeNotFoundReason(f.Scope.Level); reason != nil {
 			return reason, nil
 		}

@@ -5,31 +5,18 @@ import (
 	"testing"
 )
 
-// CHAOS-10867: with AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED on, the api role holds no UPDATE on org_invites and
-// memberships, and FOR UPDATE and FOR NO KEY UPDATE need it (PostgreSQL asks UPDATE on the locked table). The purge locks those
-// rows FOR SHARE, which needs SELECT and still waits for any writer; organizations keeps its column UPDATE and its lock.
-func TestOrgDeletionLocksTakeNoUpdateLockOnTheAuthChildTables(t *testing.T) {
-	var children, others int
-	for _, sql := range orgDeletionLockSQL {
-		switch {
-		case strings.Contains(sql, "FROM org_invites") || strings.Contains(sql, "FROM memberships"):
-			children++
-			if strings.Contains(sql, "UPDATE") || !strings.HasSuffix(sql, " FOR SHARE") || !strings.Contains(sql, "ORDER BY id") {
-				t.Errorf("%q: want an ORDER BY id FOR SHARE lock", sql)
-			}
-		case strings.Contains(sql, "FROM organizations"):
-			others++
-			if !strings.HasSuffix(sql, " FOR NO KEY UPDATE") {
-				t.Errorf("%q: the organization lock is FOR NO KEY UPDATE", sql)
-			}
-		default:
-			t.Errorf("%q: an unknown purge lock", sql)
-		}
+// CHAOS-10867: under the reduced api grant (AUTH_PROXY_ORG_PROVISIONING with AUTH_USERS_OWNED) the role holds no UPDATE on
+// org_invites and memberships, and every row-lock strength (FOR UPDATE, NO KEY UPDATE, SHARE, KEY SHARE) needs UPDATE on a column
+// of the locked table. The reduced purge locks the organization row only; the switches off keep today's three locks.
+func TestOrgDeletionReducedLocksTouchOnlyTheOrganizationRow(t *testing.T) {
+	if len(orgDeletionReducedLockSQL) != 1 || orgDeletionReducedLockSQL[0] != "SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE" {
+		t.Errorf("reduced purge locks = %q, want the organization FOR NO KEY UPDATE lock only", orgDeletionReducedLockSQL)
 	}
-	if children != 2 || others != 1 || len(orgDeletionLockSQL) != 3 {
-		t.Errorf("purge locks = %d child, %d organization, want 2 and 1 (in the auth lock order: organization, invites, memberships)", children, others)
+	if len(orgDeletionLockSQL) != 3 || !strings.Contains(orgDeletionLockSQL[0], "FROM organizations") ||
+		!strings.Contains(orgDeletionLockSQL[1], "FROM org_invites") || !strings.Contains(orgDeletionLockSQL[2], "FROM memberships") {
+		t.Errorf("purge locks = %q, want organization, invites, memberships (today's path)", orgDeletionLockSQL)
 	}
-	if !strings.Contains(orgDeletionLockSQL[0], "organizations") || !strings.Contains(orgDeletionLockSQL[1], "org_invites") || !strings.Contains(orgDeletionLockSQL[2], "memberships") {
-		t.Errorf("purge lock order = %q, want organization, invites, memberships", orgDeletionLockSQL)
+	if strings.Contains(orgDeletionMembershipCountSQL, "FOR ") || !strings.HasPrefix(orgDeletionMembershipCountSQL, "SELECT count(*) FROM memberships") {
+		t.Errorf("the membership count %q is not a plain SELECT count", orgDeletionMembershipCountSQL)
 	}
 }

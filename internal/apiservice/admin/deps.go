@@ -163,6 +163,7 @@ func Routes(deps Deps) []httpapi.Route {
 		invites:            deps.Invites,
 		orgReactivator:     deps.OrgReactivator,
 		orgProvision:       deps.OrgProvisioner,
+		authTablesReduced:  deps.OrgProvisioner != nil && deps.UsersOwned,
 		orgDeletionAuth:    deps.OrgDeletionAuth,
 		orgDeprovision:     deps.OrgDeprovisioner,
 		acrOrgRevoker:      deps.ACROrgRevoker,

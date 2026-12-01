@@ -29,7 +29,10 @@ type viewWorldStored struct {
 	repo, synced string
 	status, done string // overrides when not ""
 }
-type viewWorldAttr struct{ repo, team, computed string }
+type viewWorldAttr struct {
+	repo, team, computed string
+	coOwner              bool // is_primary 2 (a co-owner team of the copy), else 1
+}
 type viewWorldLink struct {
 	repo, provenance string
 	pr               int
@@ -57,7 +60,9 @@ func viewWorldItems() []viewWorldItem {
 		{id: "gh:a/r#1", provider: "github", typ: "bug", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-13 10:00:00", done: "2026-08-19 12:00:00", assignee: "ann", points: 3, stored: st(oracleR1), attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR1, "native", 100}}},
 		{id: "gh:a/r#2", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-14 08:00:00", done: "2026-08-20 17:30:00", assignee: "bob", points: 5, stored: st(oracleR1), attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR1, "explicit_text", 101}, {oracleR2, "native", 102}}},
 		{id: "gh:a/r#3", provider: "github", typ: "task", status: "in_progress", projectID: "a/r", created: "2026-08-15 09:00:00", started: "2026-08-16 09:00:00", stored: st(oracleR1), attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR1, "heuristic", 103}}},
-		{id: "jira:ABC-1", provider: "jira", typ: "bug", status: "done", projectKey: "ABC", created: "2026-08-10 09:00:00", started: "2026-08-11 09:00:00", done: "2026-08-22 10:00:00", assignee: "cy", stored: st(oracleR2), attrs: at(oracleR2, "t-beta"), links: []viewWorldLink{{oracleR2, "native", 104}}},
+		// co-owned: primary team t-beta, co-owner team t-gamma
+		{id: "jira:ABC-1", provider: "jira", typ: "bug", status: "done", projectKey: "ABC", created: "2026-08-10 09:00:00", started: "2026-08-11 09:00:00", done: "2026-08-22 10:00:00", assignee: "cy", stored: st(oracleR2),
+			attrs: []viewWorldAttr{{repo: oracleR2, team: "t-beta", computed: viewWorldT}, {repo: oracleR2, team: "t-gamma", computed: viewWorldT, coOwner: true}}, links: []viewWorldLink{{oracleR2, "native", 104}}},
 		{id: "jira:ABC-2", provider: "jira", typ: "task", status: "in_progress", projectKey: "ABC", created: "2026-08-17 09:00:00", started: "2026-08-18 09:00:00", stored: st(oracleR2), attrs: at(oracleR2, "t-beta"), links: []viewWorldLink{{oracleR2, "native", 105}}},
 		{id: "gh:a/r#6", provider: "github", typ: "task", status: "todo", projectID: "a/r", created: "2026-08-19 09:00:00", stored: st(oracleR2), links: []viewWorldLink{{oracleR2, "explicit_text", 106}}},
 		{id: "linear:OPS-1", provider: "linear", typ: "task", status: "done", projectID: "ops", created: "2026-08-13 09:00:00", started: "2026-08-14 09:00:00", done: "2026-08-24 15:00:00", assignee: "dee", stored: st(oracleR2), attrs: at(oracleR2, "t-beta"), links: []viewWorldLink{{oracleR2, "native", 107}}},
@@ -80,10 +85,10 @@ func viewWorldItems() []viewWorldItem {
 		// stored under two repositories (same state); the newer row is repository 1's (v2: so a read of any row's attribution takes the wrong team); each row has its own attribution
 		{id: "gh:a/r#60", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-14 09:00:00", started: "2026-08-15 09:00:00", done: "2026-08-23 09:00:00", assignee: "ann", points: 1,
 			stored: []viewWorldStored{{repo: oracleR1, synced: viewWorldT}, {repo: oracleR2, synced: "2026-08-25 23:00:00"}},
-			attrs:  []viewWorldAttr{{oracleR1, "t-alpha", viewWorldT}, {oracleR2, "t-beta", viewWorldT}}, links: []viewWorldLink{{oracleR2, "heuristic", 800}}},
+			attrs:  []viewWorldAttr{{repo: oracleR1, team: "t-alpha", computed: viewWorldT}, {repo: oracleR2, team: "t-beta", computed: viewWorldT}}, links: []viewWorldLink{{oracleR2, "heuristic", 800}}},
 		// an older primary snapshot (alpha) and the current one (beta)
 		{id: "gh:a/r#70", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-13 09:00:00", done: "2026-08-19 09:00:00", assignee: "ann",
-			stored: st(oracleR1), attrs: []viewWorldAttr{{oracleR1, "t-zeta", "2026-08-24 00:00:00"}, {oracleR1, "t-beta", viewWorldT}}, links: []viewWorldLink{{oracleR1, "native", 900}}},
+			stored: st(oracleR1), attrs: []viewWorldAttr{{repo: oracleR1, team: "t-zeta", computed: "2026-08-24 00:00:00"}, {repo: oracleR1, team: "t-beta", computed: viewWorldT}}, links: []viewWorldLink{{oracleR1, "native", 900}}},
 		// re-synced: an older version in progress, the newer one done
 		{id: "gh:a/r#90", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-13 09:00:00", done: "2026-08-21 09:00:00", assignee: "bob",
 			stored: []viewWorldStored{{repo: oracleR1, synced: "2026-08-20 00:00:00", status: "in_progress", done: "NULL"}, {repo: oracleR1, synced: viewWorldT}}, attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR1, "explicit_text", 901}}},
@@ -173,8 +178,12 @@ VALUES (toUUID('%s'), '%s', %s, '%s', 'todo', 'in_progress', 'Todo', 'In Progres
 VALUES (toUUID('%s'), '%s', %s, '%s', 'in_progress', 'done', 'In Progress', 'Done', '', '%s', %s)`, repo, item.id, viewWorldTS(item.done), item.provider, org, viewWorldTS(viewWorldT)))
 		}
 		for _, a := range item.attrs {
+			isPrimary := 1
+			if a.coOwner {
+				isPrimary = 2
+			}
 			exec(fmt.Sprintf(`INSERT INTO work_item_team_attributions (org_id, repo_id, work_item_id, provider, team_id, team_name, source, is_primary, confidence, evidence, computed_at)
-VALUES ('%s', toUUID('%s'), '%s', '%s', '%s', '%s', 'project_ownership', 1, 'high', '', %s)`, org, a.repo, item.id, item.provider, a.team, a.team, viewWorldTS(a.computed)))
+VALUES ('%s', toUUID('%s'), '%s', '%s', '%s', '%s', 'project_ownership', %d, 'high', '', %s)`, org, a.repo, item.id, item.provider, a.team, a.team, isPrimary, viewWorldTS(a.computed)))
 		}
 		for _, link := range item.links {
 			exec(fmt.Sprintf(`INSERT INTO work_graph_issue_pr (repo_id, work_item_id, pr_number, confidence, provenance, evidence, last_synced, org_id)
@@ -304,89 +313,6 @@ func viewWorldShow(v any) string {
 	return fmt.Sprintf("%v", v)
 }
 
-// viewWorldTeamMetrics are the metrics Home reads from work_item_metrics_daily, the
-// one table of the three whose writer stores team rows (row_view 'team'). A team
-// view of them counts an item for every team that owns a live copy; the
-// request-time read counts it for the primary team of its current copy only
-// (a known limit, see the PR of the team rows).
-var viewWorldTeamMetrics = map[string]bool{"cycle_time": true, "throughput": true, "wip_saturation": true}
-
-// viewWorldLiveTeams are the teams that own a live copy of the item, by the rule of
-// the work_item family: the primary team of its current copy (newest last_synced,
-// on a tie the lower repository; unassigned when it has none) and the team of the
-// newest attribution of each other stored copy. A copy is live on a day when it
-// passes the day's predicate; every copy of an item of this fixture has one state,
-// so a copy is live on the days its item is (viewWorldItemsOfOneState).
-func viewWorldLiveTeams(item viewWorldItem) map[string]bool {
-	newest := map[string]viewWorldStored{}
-	for _, row := range item.stored {
-		if held, ok := newest[row.repo]; !ok || row.synced > held.synced {
-			newest[row.repo] = row
-		}
-	}
-	current := ""
-	for repo, row := range newest {
-		if current == "" || row.synced > newest[current].synced || row.synced == newest[current].synced && repo < current {
-			current = repo
-		}
-	}
-	teams := map[string]bool{}
-	for repo := range newest {
-		team, computed := "", ""
-		for _, a := range item.attrs {
-			if a.repo == repo && a.computed > computed {
-				team, computed = strings.TrimSpace(a.team), a.computed
-			}
-		}
-		switch {
-		case team != "":
-			teams[team] = true
-		case repo == current:
-			teams["unassigned"] = true
-		}
-	}
-	return teams
-}
-
-// viewWorldItemsOfOneState fails the test for an item whose stored copies in two
-// repositories differ in state: viewWorldLiveTeams would not hold for it.
-func viewWorldItemsOfOneState(t *testing.T, items []viewWorldItem) {
-	t.Helper()
-	for _, item := range items {
-		newest := map[string]viewWorldStored{}
-		for _, row := range item.stored {
-			if held, ok := newest[row.repo]; !ok || row.synced > held.synced {
-				newest[row.repo] = row
-			}
-		}
-		states := map[string]bool{}
-		for _, row := range newest {
-			states[row.status+"|"+row.done] = true
-		}
-		if len(states) > 1 {
-			t.Fatalf("%s: its copies differ in state (%v): the team world rule does not hold for it", item.id, newest)
-		}
-	}
-}
-
-// viewWorldOwnedBy is the fixture in which every item that team owns a live copy of
-// has team as the primary team of every copy: the request-time read of it for team
-// counts what the team rows count.
-func viewWorldOwnedBy(items []viewWorldItem, team string) []viewWorldItem {
-	out := make([]viewWorldItem, 0, len(items))
-	for _, item := range items {
-		if viewWorldLiveTeams(item)[team] {
-			attrs := make([]viewWorldAttr, 0, len(item.stored))
-			for _, row := range item.stored {
-				attrs = append(attrs, viewWorldAttr{repo: row.repo, team: team, computed: viewWorldT})
-			}
-			item.attrs = attrs
-		}
-		out = append(out, item)
-	}
-	return out
-}
-
 func TestRepoLinkedEveryViewEqualsItsWorld(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -398,21 +324,6 @@ func TestRepoLinkedEveryViewEqualsItsWorld(t *testing.T) {
 	const full = "vet-full"
 	viewWorldSeed(ctx, t, admin, full, items, func(viewWorldItem) bool { return true })
 	viewWorldFill(ctx, t, admin, full)
-	// The team view of a metric of work_item_metrics_daily reads the team rows. Its
-	// request-time side reads a copy of the full fixture in which the team owns, as
-	// primary team, every item it owns a live copy of (no daily table: these metrics
-	// are computed from the stored rows at request time).
-	viewWorldItemsOfOneState(t, items)
-	teamWorlds := map[string]string{}
-	ownedBy := func(team string) string {
-		if world, ok := teamWorlds[team]; ok {
-			return world
-		}
-		world := fmt.Sprintf("team-world-%d", len(teamWorlds))
-		teamWorlds[team] = world
-		viewWorldSeed(ctx, t, admin, world, viewWorldOwnedBy(items, team), func(viewWorldItem) bool { return true })
-		return world
-	}
 
 	views := []struct {
 		name  string
@@ -470,11 +381,7 @@ func TestRepoLinkedEveryViewEqualsItsWorld(t *testing.T) {
 					request.Scope = ScopeFilter{Level: "team", IDs: []string{team}}
 					worldFilter.Scope = ScopeFilter{Level: "team", IDs: []string{team}}
 				}
-				requestWorld := full
-				if team != "" && viewWorldTeamMetrics[name] {
-					requestWorld = ownedBy(team)
-				}
-				got, err := computeMetricDelta(ctx, client, spec, start, end, cmpStart, start, request, requestWorld, end)
+				got, err := computeMetricDelta(ctx, client, spec, start, end, cmpStart, start, request, full, end)
 				if err != nil {
 					t.Fatalf("%s %s %s: %v", view.name, team, name, err)
 				}
@@ -518,6 +425,25 @@ VALUES (toDate('2026-08-20'), 'github', 'planted-scope', 't-alpha', 't-alpha', 1
 	}
 	if diffs, _ := viewWorldDiff(before, moved, viewWorldExcluded); len(diffs) == 0 {
 		t.Errorf("a planted org row in the world of r1 left the daily-table read equal to the request-time read (%+v): the oracle cannot see an org row that moves", moved)
+	}
+	// Control: a team row that moves is caught. One more team row of t-beta in the world
+	// of r2 changes the daily-table read of r2 for t-beta.
+	r2World := worldOf([]string{oracleR2})
+	betaR2 := Filters{What: WhatFilter{Repos: []string{oracleR2}}, Scope: ScopeFilter{Level: "team", IDs: []string{"t-beta"}}}
+	betaBefore, err := computeMetricDelta(ctx, client, throughput, start, end, cmpStart, start, betaR2, full, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Exec(ctx, fmt.Sprintf(`INSERT INTO work_item_metrics_daily (day, provider, work_scope_id, team_id, team_name, items_completed, computed_at, org_id, row_view)
+VALUES (toDate('2026-08-20'), 'github', 'planted-scope', 't-beta', 't-beta', 1, %s, '%s', 'team')`, viewWorldTS(viewWorldT), r2World)); err != nil {
+		t.Fatal(err)
+	}
+	betaMoved, err := computeMetricDelta(ctx, client, throughput, start, end, cmpStart, start, Filters{Scope: ScopeFilter{Level: "team", IDs: []string{"t-beta"}}}, r2World, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diffs, _ := viewWorldDiff(betaBefore, betaMoved, viewWorldExcluded); len(diffs) == 0 {
+		t.Errorf("a planted team row in the world of r2 left the daily-table read equal to the request-time read (%+v): the oracle cannot see a team row that moves", betaMoved)
 	}
 
 	// A repository no pull request links to an item of: nothing, although an item is STORED under it.

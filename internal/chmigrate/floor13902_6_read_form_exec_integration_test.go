@@ -2480,7 +2480,7 @@ func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
 		{"RULE-LIST-RETIRED", rep(list, "tupleElement(x, 1) = a.ma"), mRow("2026-02-20")},
 		{"RULE-LIST-NEWEST", rep(list, "tupleElement(x, 1) >= 0 OR a.sr = 1"), mRow("2026-04-02")},
 		{"RULE-LEGACY-DAY", rep("v.report_slot = '' AND v.has_day", "v.report_slot = ''"), mRow("1970-01-01")},
-		{"RULE-LEGACY-ANTI", rep("NOT has(b.ls, tupleElement(x, 1))", "1"), mRow("2026-02-20")},
+		{"RULE-LEGACY-ANTI", rep("NOT has(b.ls, tupleElement(x, 1))", "1"), replaceRow(mRow("2026-02-20"), "testops_test_metrics_daily test_suite_results "+c1+" 2026-02-02 2026-10-26 1", "testops_test_metrics_daily test_suite_results "+c1+" 2026-01-10 2026-10-26 1")},
 	}
 	for _, m := range mutants {
 		g := parts("MUTANT-"+m.kind, m.mut)
@@ -2843,8 +2843,8 @@ func f6SizeRun(t *testing.T, ctx context.Context, conn driver.Conn, run *f6Run, 
 	data := 0
 	for _, col := range q.columns {
 		parts := strings.SplitN(strings.ReplaceAll(col, "`", ""), ".", 3)
-		if len(parts) == 3 && parts[0] == "system" {
-			continue
+		if (len(parts) == 3 && parts[0] == "system") || strings.HasPrefix(strings.ReplaceAll(col, "`", ""), "_table_function.clusterAllReplicas.") {
+			continue // system tables; clusterAllReplicas('default', system.one) logs as _table_function.clusterAllReplicas.dummy
 		}
 		known := false
 		if len(parts) == 3 && parts[1] == "test_suite_results" {

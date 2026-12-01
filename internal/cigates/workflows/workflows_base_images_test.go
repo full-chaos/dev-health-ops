@@ -12,7 +12,7 @@ import (
 
 // CHAOS-10366 (part A): the two base images every Go image build starts from (the golang build image and the debian runtime
 // image of docker/go-api-tools.Dockerfile) are mirrored to ghcr.io/full-chaos by mirror-test-images.yml, from ci/base_images.tsv,
-// by digest. Today the Dockerfiles pull them from mirror.gcr.io, which answers 429 under load. This gate holds: the tsv names
+// by digest. The Dockerfiles pull them from there, not from mirror.gcr.io (which answers 429 under load). This gate holds: the tsv names
 // exactly go-build and tools-runtime and parses through the one reader (ci/builder_images.sh); every Dockerfile pin is that
 // same ref (the registry prefix aside); the mirror workflow resolves the tsv in BOTH of its resolve steps, runs the anonymous
 // digest check after the publish, and starts on a change of either file.
@@ -53,9 +53,9 @@ func baseImagesDeclared(t *testing.T, root string) (map[string]string, string, i
 	return declared, errb.String(), code
 }
 
-// stripRegistry removes the registry part of a Dockerfile pin: the old mirror host or the new owner-qualified ghcr prefix.
+// stripRegistry removes the owner-qualified ghcr prefix of a Dockerfile pin.
 func stripRegistry(ref string) (string, bool) {
-	for _, p := range []string{"mirror.gcr.io/", "ghcr.io/" + baseImagesOwner + "/"} {
+	for _, p := range []string{"ghcr.io/" + baseImagesOwner + "/"} {
 		if rest, ok := strings.CutPrefix(ref, p); ok {
 			return rest, true
 		}
@@ -80,7 +80,7 @@ func baseImagesViolations(t *testing.T, root string) []string {
 			seen[m[1]]++
 			rest, ok := stripRegistry(m[2])
 			if !ok {
-				out = append(out, fmt.Sprintf("%s: ARG %s=%q names a registry other than mirror.gcr.io or ghcr.io/%s", f, m[1], m[2], baseImagesOwner))
+				out = append(out, fmt.Sprintf("%s: ARG %s=%q names a registry other than ghcr.io/%s", f, m[1], m[2], baseImagesOwner))
 				continue
 			}
 			if rest != want[m[1]] {
@@ -153,7 +153,7 @@ func TestBaseImagesPlantedDefects(t *testing.T) {
 		{"a third image is added to the tsv", []mutation{{"ci/base_images.tsv", "tools-runtime\t", "extra\tlibrary/alpine:3@sha256:" + strings.Repeat("a", 64) + "\ntools-runtime\t"}}, []string{"must name exactly go-build and tools-runtime"}},
 		{"a Dockerfile digest drifts from the tsv", []mutation{{"docker/smtpsink.Dockerfile", "@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf", "@sha256:" + strings.Repeat("b", 64)}}, []string{"docker/smtpsink.Dockerfile", "GO_BUILD_IMAGE", "digest and tag must match"}},
 		{"the runtime pin drifts", []mutation{{"docker/go-api-tools.Dockerfile", "@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171", "@sha256:" + strings.Repeat("c", 64)}}, []string{"TOOLS_RUNTIME_IMAGE"}},
-		{"a Dockerfile pin names another registry", []mutation{{"docker/providerstub.Dockerfile", "ARG GO_BUILD_IMAGE=\"mirror.gcr.io/", "ARG GO_BUILD_IMAGE=\"docker.io/"}}, []string{"names a registry other than"}},
+		{"a Dockerfile pin names another registry", []mutation{{"docker/providerstub.Dockerfile", "ARG GO_BUILD_IMAGE=\"ghcr.io/full-chaos/", "ARG GO_BUILD_IMAGE=\"mirror.gcr.io/"}}, []string{"names a registry other than"}},
 		{"the precheck resolve step stops reading the tsv", []mutation{{mirrorWf, `bash ci/builder_images.sh "${OWNER}" ci/base_images.tsv`, `bash ci/builder_images.sh "${OWNER}"`}}, []string{"job precheck", "does not read ci/base_images.tsv"}},
 		{"the anonymous check is gone", []mutation{{mirrorWf, `bash ci/verify_base_images.sh "${OWNER}"`, `true "${OWNER}"`}}, []string{"has no step running"}},
 		{"the push filter lacks the tsv", []mutation{{mirrorWf, "      - ci/base_images.tsv\n", ""}}, []string{"paths lack ci/base_images.tsv"}},
@@ -289,4 +289,30 @@ func TestMirrorPublishGuardPlantedDefects(t *testing.T) {
 			expectViolation(t, mirrorPushGuardViolations(t, tree), c.want...)
 		})
 	}
+}
+
+// CHAOS-10366 (part B): no image ref in a Dockerfile or in compose.yml names mirror.gcr.io (it answers 429 under load).
+func mirrorGcrRefViolations(t *testing.T, root string, files []string) []string {
+	t.Helper()
+	var out []string
+	for _, f := range files {
+		for i, line := range strings.Split(readFile(t, filepath.Join(root, f)), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			if strings.Contains(trimmed, "mirror.gcr.io/") {
+				out = append(out, fmt.Sprintf("%s:%d names mirror.gcr.io: %s", f, i+1, trimmed))
+			}
+		}
+	}
+	return out
+}
+
+func TestNoMirrorGcrImageRefs(t *testing.T) {
+	root := repoRoot(t)
+	files := append([]string{"compose.yml"}, baseImageDockerfiles...)
+	expectNoViolations(t, mirrorGcrRefViolations(t, root, files))
+	tree := plantTree(t, root, files, mutation{"docker/smtpsink.Dockerfile", "ARG GO_BUILD_IMAGE=\"ghcr.io/full-chaos/", "ARG GO_BUILD_IMAGE=\"mirror.gcr.io/"})
+	expectViolation(t, mirrorGcrRefViolations(t, tree, files), "docker/smtpsink.Dockerfile", "names mirror.gcr.io")
 }

@@ -46,6 +46,8 @@ func (f *fakeRowScanner) Scan(dest ...any) error {
 			*ptr = row[i].(uint8)
 		case *uint16:
 			*ptr = row[i].(uint16)
+		case *uint32:
+			*ptr = row[i].(uint32)
 		case *float64:
 			*ptr = row[i].(float64)
 		case **float64:
@@ -119,20 +121,19 @@ func TestResolve_SingleTeamPath_ReadsTeamCognitiveLoadDailyDirectly(t *testing.T
 	client := &fakeClient{
 		responses: []*fakeRowScanner{
 			{rows: [][]any{
-				{day("2026-08-20"), 4.0, 2.0, 1.0, 0.25, nil},
+				{day("2026-08-20"), 4.0, 2.0, 1.0, 0.25, nil, uint32(1)},
 			}},
-			{rows: nil},                          // days whose newest row is a retraction row: none
-			{rows: [][]any{{day("2026-08-20")}}}, // days whose newest row rolled up an author: the day
+			{rows: nil}, // days whose newest row is a retraction row: none
 		},
-		errs: []error{nil, nil, nil},
+		errs: []error{nil, nil},
 	}
 
 	result, err := Resolve(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), strPtr("team-a"), nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if client.calls != 3 {
-		t.Fatalf("calls = %d, want 3 (the single dedup read, no merge; the read of its retraction days; the read of its author days)", client.calls)
+	if client.calls != 2 {
+		t.Fatalf("calls = %d, want 2 (the single dedup read, no merge, which holds the author count of the row; the read of its retraction days)", client.calls)
 	}
 	if !strings.Contains(client.statements[0], "team_cognitive_load_daily") {
 		t.Errorf("expected query against team_cognitive_load_daily, got: %s", client.statements[0])
@@ -165,14 +166,13 @@ func TestResolve_SingleTeamPath_DeveloperStateFollowsTheRolledUpAuthors(t *testi
 	client := &fakeClient{
 		responses: []*fakeRowScanner{
 			{rows: [][]any{
-				{day("2026-08-20"), 0.0, 0.0, 0.0, 0.5, 0.0},
-				{day("2026-08-21"), 0.0, 0.0, 0.0, 0.25, 0.125},
-				{day("2026-08-22"), 3.0, 1.0, 0.0, nil, nil},
+				{day("2026-08-20"), 0.0, 0.0, 0.0, 0.5, 0.0, uint32(1)},
+				{day("2026-08-21"), 0.0, 0.0, 0.0, 0.25, 0.125, uint32(0)},
+				{day("2026-08-22"), 3.0, 1.0, 0.0, nil, nil, uint32(0)},
 			}},
 			{rows: nil},
-			{rows: [][]any{{day("2026-08-20")}}},
 		},
-		errs: []error{nil, nil, nil},
+		errs: []error{nil, nil},
 	}
 	result, err := Resolve(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), strPtr("team-a"), nil)
 	if err != nil {
@@ -197,14 +197,13 @@ func TestResolve_SingleTeamPath_NullRatiosStayNull(t *testing.T) {
 	client := &fakeClient{
 		responses: []*fakeRowScanner{
 			{rows: [][]any{
-				{day("2026-08-20"), 0.0, 0.0, 0.0, nil, nil},
+				{day("2026-08-20"), 0.0, 0.0, 0.0, nil, nil, uint32(0)},
 			}},
 			// The day is a measured day with no load: the read of the
 			// retraction days does not name it, so it stays.
 			{rows: nil},
-			{rows: nil},
 		},
-		errs: []error{nil, nil, nil},
+		errs: []error{nil, nil},
 	}
 	result, err := Resolve(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), strPtr("team-a"), nil)
 	if err != nil {
@@ -585,6 +584,43 @@ func TestResolveOwnedRepoIDTakesEveryMainOwnerOfATie(t *testing.T) {
 		}
 		if found != tc.found || (found && id != "r1") {
 			t.Errorf("%s: resolveOwnedRepoID = (%q, %v), want found %v", tc.team, id, found, tc.found)
+		}
+	}
+}
+
+// CHAOS-14650: the developer state and the loads of a named-team day are read in one tuple of one newest row, so
+// a recompute between two reads cannot pair the loads of an older row with the state of a newer one. The state
+// follows the author count that comes in the same row, and there is no second read of the presence of authors.
+func TestResolve_SingleTeamPath_StateAndLoadsComeFromOneRow(t *testing.T) {
+	client := &fakeClient{
+		responses: []*fakeRowScanner{
+			{rows: [][]any{
+				{day("2026-08-20"), 0.0, 0.0, 0.0, 0.5, 0.0, uint32(3)},
+				{day("2026-08-21"), 0.0, 0.0, 0.0, 0.5, 0.0, uint32(0)},
+			}},
+			{rows: nil},
+		},
+		errs: []error{nil, nil},
+	}
+	result, err := Resolve(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), strPtr("team-a"), nil)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if client.calls != 2 {
+		t.Fatalf("calls = %d, want 2 (one read of the values and the state, one of the retraction days)", client.calls)
+	}
+	if !strings.Contains(client.statements[0], "tupleElement(latest_row, 6) AS sample_author_count") {
+		t.Errorf("the author count is not read in the tuple of the loads: %s", client.statements[0])
+	}
+	for _, statement := range client.statements {
+		if strings.Contains(statement, "AS developer_author_day") {
+			t.Errorf("a second read of the author days is issued: %s", statement)
+		}
+	}
+	want := []model.NewestDayState{model.NewestDayStateMeasured, model.NewestDayStateNoRows}
+	for i, state := range want {
+		if got := result.Signals[i].DeveloperState; got != state {
+			t.Errorf("signal %d DeveloperState = %q, want %s", i, got, state)
 		}
 	}
 }

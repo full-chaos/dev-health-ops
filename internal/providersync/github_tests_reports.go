@@ -202,6 +202,9 @@ type testSuiteResultRow struct {
 	// Retracted marks a zero-measure row that retires its report slot (CHAOS-14259, githubTestsRetractionRows); a live row omits it,
 	// so its JSON and effect digest are unchanged.
 	Retracted bool `json:"retracted,omitempty"`
+	// ReportMemberPath is the path of the report file inside the artifact zip that this suite came from; provenance only, read by no
+	// reader (CHAOS-14084). Empty for a row written before migration 173, a GitLab row and a minimal retraction row.
+	ReportMemberPath string `json:"report_member_path,omitempty"`
 }
 
 type testCaseResultRow struct {
@@ -1414,6 +1417,9 @@ func parseGitHubTestsArchive(
 				continue
 			}
 			result.ReportsRead++
+			for index := range suites {
+				suites[index].ReportMemberPath = name
+			}
 			result.Suites = append(result.Suites, suites...)
 			result.Cases = append(result.Cases, cases...)
 			result.DuplicateCases += countDuplicateTestCases(cases)

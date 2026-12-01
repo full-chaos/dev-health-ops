@@ -149,3 +149,30 @@ func TestARoleChangeIsDatedAtTheRunAndHeldPerRepository(t *testing.T) {
 		}
 	})
 }
+
+func TestAShareDriftBelowTheEpsilonIsNotARewrite(t *testing.T) {
+	start := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
+	repo := uuid.MustParse("00000000-0000-4000-8000-0000000000d1")
+	repos := map[uuid.UUID]teamRepoOwnershipRepoInfo{repo: {Provider: "gitlab", FullName: "grp/p"}}
+	stored := 0.6
+	inferred := teamRepoOwnershipPrecedence[teamRepoOwnershipSourceKindInferred]
+	active := []teamRepoOwnershipActiveRow{{Provider: "gitlab", RepoFullName: "grp/p", TeamID: "team-a", RepoID: repo,
+		MatchType: "exact", IsPrimary: teamRepoOwnershipMainOwner, Share: &stored, ValidFrom: start,
+		Specificity: inferred.Specificity, Priority: inferred.Priority}}
+	derive := func(share float64) []DerivedTeamRepoOwnershipRow {
+		return []DerivedTeamRepoOwnershipRow{{TeamID: "team-a", RepoID: repo.String(),
+			IsPrimary: teamRepoOwnershipMainOwner, Share: share, Specificity: inferred.Specificity}}
+	}
+	for _, tc := range []struct {
+		name  string
+		share float64
+		write int
+	}{
+		{"float noise below the epsilon", stored + 1e-9, 0},
+		{"drift above the epsilon", stored + 1e-3, 1},
+	} {
+		if got := filterUnchangedTeamRepoOwnershipRows(derive(tc.share), repos, active); len(got) != tc.write {
+			t.Errorf("%s: wrote %d rows, want %d", tc.name, len(got), tc.write)
+		}
+	}
+}

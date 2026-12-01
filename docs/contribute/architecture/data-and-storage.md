@@ -479,9 +479,10 @@ Two rules hold for every read of the tree:
 
 4. **An issue has at most one parent issue, and one open `PART_OF` edge.**
    The edge comes from `work_items.parent_id`. Only Linear
-   (`linear:<IDENT>`), Jira (`jira:<KEY>`) and GitHub issues (`gh:<owner>/<repo>#<n>`,
-   the sub-issue parent) write it; both keys are unique in
-   the provider's own namespace, so the parent is the one work item of that
+   (`linear:<IDENT>`), Jira (`jira:<KEY>`), GitHub issues (`gh:<owner>/<repo>#<n>`,
+   the sub-issue parent) and GitLab issues and tasks (`gitlab:<path>#<iid>`, the
+   parent's own work item id; an epic parent goes to `epic_id`) write it; each
+   key is unique in the provider's own namespace, so the parent is the one work item of that
    exact id anywhere in the org (the same exact-id match the investment
    hierarchy cascade walks, `internal/jobs/investment/hierarchycascade.go`).
    An id held by two or more work items names no parent and gives no edge. A

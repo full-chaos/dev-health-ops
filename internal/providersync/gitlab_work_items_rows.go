@@ -95,6 +95,9 @@ type gitlabIssueWorkItemPayload struct {
 	DueDate           *string                      `json:"due_date"`
 	// Epic is the issue's epic (GitLab Premium/Ultimate); absent otherwise.
 	Epic *gitlabIssueEpicPayload `json:"epic"`
+	// HierarchyParent is the "<path>#<iid>" key of the work-item hierarchy
+	// parent, read by the GraphQL pass (the REST issue has no parent field).
+	HierarchyParent string `json:"-"`
 }
 
 func (payload *gitlabIssueWorkItemPayload) UnmarshalJSON(raw []byte) error {
@@ -113,6 +116,11 @@ func (payload gitlabIssueWorkItemPayload) withFetchEpics(fetchEpics bool) gitlab
 	if !fetchEpics {
 		payload.Epic = nil
 	}
+	return payload
+}
+
+func (payload gitlabIssueWorkItemPayload) withHierarchyParent(key string) gitlabIssueWorkItemPayload {
+	payload.HierarchyParent = key
 	return payload
 }
 
@@ -366,7 +374,7 @@ func normalizeGitLabIssueWorkItem(
 	priority, serviceClass := gitlabPriorityFromLabels(labels)
 	row, err := buildWorkItemRow(claim, gitlabWorkItemSource{
 		kind: gitlabIssueSourceKind, workItemID: workItemID, fullName: fullName, epic: payload.Epic,
-		title: payload.Title, typeName: typeValue, status: status,
+		hierarchyParent: payload.HierarchyParent, title: payload.Title, typeName: typeValue, status: status,
 		statusRaw: nullableString(payload.State), description: description, repoID: &repoID,
 		projectID: stringPointer(catalogProjectID), projectKey: stringPointer(identityPath), assignees: assignees, reporter: reporter,
 		createdAt: createdAt.UTC(), updatedAt: updatedAt.UTC(), startedAt: startedAt,
@@ -1265,6 +1273,9 @@ type gitlabWorkItemSource struct {
 	// epicParentRef is a group epic's parent epic ("<group>:epic:<key>"), written
 	// to epic_id as Python does; empty for an epic with no parent.
 	epicParentRef string
+	// hierarchyParent is an issue's work-item hierarchy parent ("<path>#<iid>");
+	// empty when it has none.
+	hierarchyParent string
 
 	workItemID, title, typeName, status                          string
 	statusRaw, description, projectID, projectKey, reporter, url *string
@@ -1311,7 +1322,13 @@ func (s gitlabWorkItemSource) PriorityRaw() *string    { return s.priorityRaw }
 func (s gitlabWorkItemSource) ServiceClass() *string   { return s.serviceClass }
 func (s gitlabWorkItemSource) DueAt() *time.Time       { return s.dueAt }
 func (s gitlabWorkItemSource) ParentID() workItemRef {
-	return declaredWorkItemException(s.kind, workItemFieldParentID)
+	if s.kind != gitlabIssueSourceKind {
+		return declaredWorkItemException(s.kind, workItemFieldParentID)
+	}
+	if s.hierarchyParent == "" {
+		return workItemRefAbsent()
+	}
+	return workItemRefKey(s.hierarchyParent)
 }
 
 // EpicID is Python's provider link from an issue to its epic

@@ -5,14 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/refusedaddr"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/refusedaddr"
 )
 
 // claimsJWT builds an unsigned three-segment token whose payload is
@@ -281,60 +281,6 @@ func TestVerifyReferencePrincipalInputDomain(t *testing.T) {
 	}
 }
 
-// TestRESTAdmitLegIdentityInputDomain enumerates every identity input of
-// the two legs and pins that an admission happens exactly when the
-// baseline is positively the Python app, no leg was served under an
-// impersonation, and a forwarder endpoint's baseline is not a 200.
-func TestRESTAdmitLegIdentityInputDomain(t *testing.T) {
-	const build = "abc123"
-	servers := []string{"uvicorn", "UVICORN", " uvicorn ", "", "nginx", "uvicorn/0.30"}
-	statuses := []int{200, 422}
-	count := 0
-	for _, server := range servers {
-		for _, baselineBuild := range []string{"", build} {
-			for _, candidateImp := range []bool{false, true} {
-				for _, baselineImp := range []bool{false, true} {
-					for _, forwarder := range []bool{false, true} {
-						for _, status := range statuses {
-							count++
-							in := RESTAdmissionInput{
-								NamedBuild:          build,
-								WantCandidateStatus: status, WantBaselineStatus: status,
-								PythonForwarder: forwarder,
-								Candidate:       RESTLeg{StatusCode: status, Body: []byte(`{}`), Build: build, Impersonating: candidateImp},
-								Baseline:        RESTLeg{StatusCode: status, Body: []byte(`{}`), Build: baselineBuild, Server: server, Impersonating: baselineImp},
-							}
-							got := RESTAdmit(in, true)
-							pythonIdentity := strings.EqualFold(strings.TrimSpace(server), "uvicorn") && baselineBuild == ""
-							want := pythonIdentity && !candidateImp && !baselineImp && !(forwarder && status == 200)
-							if got.Admitted != want {
-								t.Errorf("server=%q baselineBuild=%q imp=%v/%v forwarder=%v status=%d: admitted=%v (%s), want %v",
-									server, baselineBuild, candidateImp, baselineImp, forwarder, status, got.Admitted, got.Reason, want)
-							}
-							var wantReason string
-							switch {
-							case candidateImp || baselineImp:
-								wantReason = RESTRefusalServedUnderImpersonation
-							case !pythonIdentity:
-								wantReason = RESTRefusalBaselineNotReferencePlane
-							case forwarder && status == 200:
-								wantReason = RESTRefusalBaselineMayBeRelayed
-							}
-							if got.Reason != wantReason {
-								t.Errorf("server=%q baselineBuild=%q imp=%v/%v forwarder=%v status=%d: reason %q, want %q",
-									server, baselineBuild, candidateImp, baselineImp, forwarder, status, got.Reason, wantReason)
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	if count != 6*2*2*2*2*2 {
-		t.Fatalf("enumerated %d cells", count)
-	}
-}
-
 func TestAdmitRefusesALegServedUnderImpersonation(t *testing.T) {
 	for _, legs := range [][2]bool{{true, false}, {false, true}, {true, true}} {
 		in := AdmissionInput{
@@ -360,24 +306,6 @@ func TestServedUnderImpersonationReadsThePresenceOfTheStamp(t *testing.T) {
 	}
 	if ServedUnderImpersonation(http.Header{}) {
 		t.Fatal("an absent stamp read as present")
-	}
-}
-
-// TestPythonForwarderEndpointsAreExactlyTheForwardedRoutes pins the set
-// of corpus endpoints the Python app can forward to query-api. The Python
-// source has one REST forwarder, investment_explain_dispatcher.py, called
-// from the POST /api/v1/investment/explain handler in api/main.py.
-func TestPythonForwarderEndpointsAreExactlyTheForwardedRoutes(t *testing.T) {
-	var got []string
-	for key, spec := range restEndpointSpecs {
-		if spec.PythonForwarder {
-			got = append(got, key)
-		}
-	}
-	sort.Strings(got)
-	want := []string{"REST:POST:/api/v1/investment/explain"}
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("PythonForwarder endpoints = %v, want %v", got, want)
 	}
 }
 

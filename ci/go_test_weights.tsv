@@ -73,7 +73,6 @@ internal/cigates/workflowpaths	31
 internal/cigates/workflows	91
 internal/cli	78
 internal/fixturescli	13
-internal/goapicli/restprove	17
 internal/goapiproof	37
 internal/gqlgenguard	376
 internal/httpguard	298

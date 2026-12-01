@@ -29,9 +29,6 @@ import (
 var gitTableSites = map[string]gitTableSite{
 	"apiservice/admin/retention.go:retentionResourceTypes":                                                                {1, "NAMES", "a retention resource type name; no read"},
 	"goapiproof/operations.go:operationSpecs":                                                                             {1, "NAMES", "Reason text of a proof spec; no query of this process"},
-	"goapiproof/restcorpus.go:pullRequestDrilldownDefects":                                                                {6, "NAMES", "Reason texts of the reference plane's declared defects; no query of this process"},
-	"goapiproof/restcorpus.go:flamePRIDBoundParity":                                                                       {2, "NAMES", "Reason texts of the reference plane; no query of this process"},
-	"goapiproof/restcorpus.go:heatmapDedupParity":                                                                         {3, "NAMES", "Reason texts of the reference plane; no query of this process"},
 	"jobs/investment/chquery/entities.go:Reader.FetchPullRequests":                                                        {4, "DEDUPED-CELL", "FINAL; cell TestFetchPullRequestsReadsTheCurrentVersionOfAResyncedPullRequest (+3 error texts)"},
 	"jobs/investment/chquery/entities.go:Reader.FetchCommits":                                                             {4, "SAFE", "raw; the materializer maps commits by id and a commit's content is fixed by its hash (+3 error texts)"},
 	"jobs/metrics/daily/ai_governance_native_clickhouse.go:governanceArtifactsSQL":                                        {1, "DEDUPED", "FINAL"},

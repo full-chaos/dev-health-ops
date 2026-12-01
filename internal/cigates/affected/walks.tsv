@@ -324,7 +324,6 @@ internal/fixturescli	dropped_columns_census_test.go	internal/chmigrate/sql	dir	*
 internal/fixturescli	generate_test.go	internal/fixturescli/testdata/generate	dir	*
 internal/fixturescli	synthetic_test.go	internal/fixturescli/testdata/synthetic	dir	*
 internal/goapicli/prove	runbook_flags_test.go	docs	tree	*
-internal/goapicli/restprove	runbook_flags_test.go	docs	tree	*
 internal/goapicli/routing	docs_guards_test.go	ci	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	docs_guards_test.go	cmd	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	docs_guards_test.go	docs	tree	*.go|*.md|*.py|*.sh
@@ -333,7 +332,6 @@ internal/goapicli/routing	docs_guards_test.go	internal	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	docs_guards_test.go	src	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	sinks_test.go	internal/goapicli/routing	dir	*
 internal/goapiproof	edge_bearer_env_var_absence_test.go	unexpressed	-	*.go
-internal/goapiproof	writeskew_inventory_test.go	unexpressed	-	-
 internal/gqlgenguard	confinement_test.go	unexpressed	-	-
 internal/gqlgenguard	copyandwrite_test.go	unexpressed	-	-
 internal/gqlgenguard	guard.go	unexpressed	-	-

@@ -13,10 +13,9 @@ import (
 )
 
 // proverPackages are the packages whose reads must all go through the
-// LegClient: both provers, this package, and the routing tool that reads
+// LegClient: the prover, this package, and the routing tool that reads
 // the registry and /buildinfo through it.
 var proverPackages = []string{
-	"./internal/goapicli/restprove",
 	"./internal/goapicli/prove",
 	"./internal/goapicli/routing",
 	"./internal/goapiproof",

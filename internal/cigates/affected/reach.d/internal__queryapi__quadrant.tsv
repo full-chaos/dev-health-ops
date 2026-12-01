@@ -2,7 +2,6 @@
 internal/queryapi/quadrant	identity.go	cmd/dev-health-migration-matrix
 internal/queryapi/quadrant	identity.go	cmd/dho
 internal/queryapi/quadrant	identity.go	internal/auth/authruntime
-internal/queryapi/quadrant	identity.go	internal/goapicli/restprove
 internal/queryapi/quadrant	identity.go	internal/migrationmatrix
 internal/queryapi/quadrant	identity.go	internal/queryapi/quadrant
 internal/queryapi/quadrant	identity.go	internal/queryapi/server

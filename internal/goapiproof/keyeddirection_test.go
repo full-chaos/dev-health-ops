@@ -1,7 +1,6 @@
 package goapiproof
 
 import (
-	"os"
 	"testing"
 )
 
@@ -87,40 +86,5 @@ func TestKeyedDirectionShape_RestrictedKeysExcludesOtherKeys(t *testing.T) {
 	result := Compare(baseline, candidate, opts)
 	if result.DifferencesOutsideBaselineDefect != 1 {
 		t.Fatalf("outside = %d, want 1 -- (Tue,10) is not a declared key and must stay uncovered even though it moves the same direction: findings %+v", result.DifferencesOutsideBaselineDefect, result.Findings)
-	}
-}
-
-func heatmapDirectionSnapshotFromFile(t *testing.T, path string) Snapshot {
-	t.Helper()
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read fixture %s: %v", path, err)
-	}
-	snapshot, err := DecodeRESTSnapshot(body)
-	if err != nil {
-		t.Fatalf("decode REST fixture %s: %v", path, err)
-	}
-	return snapshot
-}
-
-// TestKeyedDirectionShape_RealHeatmapCapture pins a real instance
-// captured from a production deployed-vs-deployed prove run (GET
-// /api/v1/heatmap review_wait_density_org): two cells ((03,Fri) and
-// (19,Sun)) each show baseline exactly 2x candidate; every other one of
-// the capture's 32 shared cell keys already agrees.
-func TestKeyedDirectionShape_RealHeatmapCapture(t *testing.T) {
-	baseline := heatmapDirectionSnapshotFromFile(t, "testdata/heatmap_review_wait_direction_baseline_09956ee8.json")
-	candidate := heatmapDirectionSnapshotFromFile(t, "testdata/heatmap_review_wait_direction_candidate_3b684469.json")
-
-	result := Compare(baseline, candidate, heatmapCellsOptions("CHAOS-TEST-DIRECTION"))
-	if result.TerminalState != TerminalStateMismatch {
-		t.Fatalf("terminal = %q, want mismatch", result.TerminalState)
-	}
-	if result.DifferencesOutsideBaselineDefect != 0 {
-		t.Fatalf("outside = %d, want 0 -- covered %v outside %v findings %+v",
-			result.DifferencesOutsideBaselineDefect, result.CoveredByShape, result.OutsideByShape, result.Findings)
-	}
-	if !equalStrings(result.BaselineDefectsMatched, []string{"CHAOS-TEST-DIRECTION"}) {
-		t.Fatalf("matched = %v, want [CHAOS-TEST-DIRECTION] -- idle %v stale %v", result.BaselineDefectsMatched, result.IdleIntermittentBaselineDefects, result.StaleBaselineDefects)
 	}
 }

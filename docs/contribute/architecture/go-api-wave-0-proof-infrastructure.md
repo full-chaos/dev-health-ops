@@ -656,7 +656,7 @@ STEP `ch-api-user` and aborts before go-api is recreated when it fails. Do not h
 
 `ghcr.io/full-chaos/dev-health-go-api-tools` (`docker/go-api-tools.Dockerfile`)
 carries the `dho` operator binary on `PATH` (spec S1, CHAOS-6280 folded
-`go-api-routing`, `go-api-prove`, `go-api-rest-prove` and
+`go-api-routing`, `go-api-prove` and
 `mint-edge-token` into its `goapi` and `mint` verbs), the registrydump
 documents dump generated from the SAME commit at build time
 (`/app/go-api/documents.json`), and the checked-in operation catalog at its

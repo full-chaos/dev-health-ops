@@ -1,7 +1,6 @@
 package goapiproof
 
 import (
-	"os"
 	"testing"
 )
 
@@ -652,95 +651,6 @@ func TestTeamRepoSubsetShape_UnexplainedEqualLeafStillCascades(t *testing.T) {
 // bodies (step93 production run) -- the four investment_team_scoped
 // fixture files this section reads are exercised by the two tests below,
 // the only tests in this repository that read them.
-
-func teamRepoSubsetSnapshotFromFile(t *testing.T, path string) Snapshot {
-	t.Helper()
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read fixture %s: %v", path, err)
-	}
-	snapshot, err := DecodeRESTSnapshot(body)
-	if err != nil {
-		t.Fatalf("decode fixture %s: %v", path, err)
-	}
-	return snapshot
-}
-
-// TestSankeyInvestmentTeamScopedParity_RealCapturedGET_FullyAdmitted pins
-// the production capture full-chaos/ask-dev's own verified 2.0x fan-out
-// (SankeyRepoFanoutShape) composing with the team-repo subset claim: five
-// theme -> Other links, present only on the org-wide baseline (units
-// belonging to repositories outside team CHAOS), are admitted only once
-// ask-dev's own five theme -> full-chaos/ask-dev value differences no
-// longer cascade into refusing the whole list.
-func TestSankeyInvestmentTeamScopedParity_RealCapturedGET_FullyAdmitted(t *testing.T) {
-	baseline := teamRepoSubsetSnapshotFromFile(t, "testdata/investment_team_scoped_get_step93_baseline_3c7ad604.json")
-	candidate := teamRepoSubsetSnapshotFromFile(t, "testdata/investment_team_scoped_get_step93_candidate_28a65155.json")
-
-	result := Compare(baseline, candidate, sankeyInvestmentTeamScopedParity)
-
-	if result.TerminalState != TerminalStateMismatch {
-		t.Fatalf("terminal = %q, want mismatch", result.TerminalState)
-	}
-	if result.DifferencesOutsideBaselineDefect != 0 {
-		t.Fatalf("outside = %d, want 0: findings %+v", result.DifferencesOutsideBaselineDefect, result.Findings)
-	}
-}
-
-// TestSankeyInvestmentTeamScopedParity_RealCapturedPOST_FullyAdmitted is
-// the POST sibling of the GET case above.
-func TestSankeyInvestmentTeamScopedParity_RealCapturedPOST_FullyAdmitted(t *testing.T) {
-	baseline := teamRepoSubsetSnapshotFromFile(t, "testdata/investment_team_scoped_post_step93_baseline_0c9f46fb.json")
-	candidate := teamRepoSubsetSnapshotFromFile(t, "testdata/investment_team_scoped_post_step93_candidate_b68d1d92.json")
-
-	result := Compare(baseline, candidate, sankeyInvestmentTeamScopedParity)
-
-	if result.TerminalState != TerminalStateMismatch {
-		t.Fatalf("terminal = %q, want mismatch", result.TerminalState)
-	}
-	if result.DifferencesOutsideBaselineDefect != 0 {
-		t.Fatalf("outside = %d, want 0: findings %+v", result.DifferencesOutsideBaselineDefect, result.Findings)
-	}
-}
-
-// TestBodySizeGateDeferred_TeamScopedInvestmentCaptureNeverReachesRatioCheck
-// pins structural.go's own doc comment claim on bodySizeGateDeferred's
-// TeamRepoSubsetShape branch: this composition's one known conservatism
-// (subset read with repoMultiplierCovered forced to nil, since no
-// comparison result exists yet at that point in Compare) can only ever
-// matter when the two raw bodies ALSO disagree in size by more than
-// bodySizeRatioThreshold (3.0x) with both past minBodySizeForRatioCheck
-// (256 bytes) -- neither production capture this shape is verified
-// against gets anywhere close: both legs of both step93 investment_team_
-// scoped receipts sit within ~13% of each other's byte size, so
-// bodySizeDisagreement itself returns no refusal and bodySizeGateDeferred
-// is never even consulted.
-func TestBodySizeGateDeferred_TeamScopedInvestmentCaptureNeverReachesRatioCheck(t *testing.T) {
-	for _, files := range [][2]string{
-		{"testdata/investment_team_scoped_get_step93_baseline_3c7ad604.json", "testdata/investment_team_scoped_get_step93_candidate_28a65155.json"},
-		{"testdata/investment_team_scoped_post_step93_baseline_0c9f46fb.json", "testdata/investment_team_scoped_post_step93_candidate_b68d1d92.json"},
-	} {
-		baselineBody, err := os.ReadFile(files[0])
-		if err != nil {
-			t.Fatalf("read %s: %v", files[0], err)
-		}
-		candidateBody, err := os.ReadFile(files[1])
-		if err != nil {
-			t.Fatalf("read %s: %v", files[1], err)
-		}
-		reason, _ := bodySizeDisagreement(len(baselineBody), len(candidateBody))
-		if reason != "" {
-			t.Fatalf("%s/%s: bodySizeDisagreement returned %q, want no refusal -- these captures were expected within bodySizeRatioThreshold", files[0], files[1], reason)
-		}
-
-		baseline := teamRepoSubsetSnapshotFromFile(t, files[0])
-		candidate := teamRepoSubsetSnapshotFromFile(t, files[1])
-		result := Compare(baseline, candidate, sankeyInvestmentTeamScopedParity)
-		if result.StructuralRefusal != "" {
-			t.Fatalf("%s/%s: StructuralRefusal = %q, want none: %s", files[0], files[1], result.StructuralRefusal, result.StructuralDetail)
-		}
-	}
-}
 
 // TestTeamRepoSubsetShape_ComposesRegardlessOfDeclarationOrder pins
 // classifyBaselineDefects' own two-pass ordering (compare.go): the

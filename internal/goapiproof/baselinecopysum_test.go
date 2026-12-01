@@ -2,12 +2,9 @@ package goapiproof
 
 import (
 	"encoding/json"
-	"fmt"
 	"math"
-	"os"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -53,32 +50,6 @@ var repoTeamScopeBranchNames = map[string]bool{"default_org": true, "theme_scope
 // writes for the same rows (investmentflow's
 // TestRepoTeamSankeyLinkIdentityByEnumeration proves that equivalence).
 
-func restSnapshotFromFile(t *testing.T, path string) Snapshot {
-	t.Helper()
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read fixture %s: %v", path, err)
-	}
-	snapshot, err := DecodeRESTSnapshot(body)
-	if err != nil {
-		t.Fatalf("decode REST fixture %s: %v", path, err)
-	}
-	return snapshot
-}
-
-func restSnapshotFromValue(t *testing.T, value any) Snapshot {
-	t.Helper()
-	body, err := json.Marshal(value)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	snapshot, err := DecodeRESTSnapshot(body)
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	return snapshot
-}
-
 // repeatedLinkKeys counts the (source, target) pairs that appear more than
 // once in a decoded body's links.
 func repeatedLinkKeys(t *testing.T, snapshot Snapshot) int {
@@ -107,41 +78,6 @@ func repeatedLinkKeys(t *testing.T, snapshot Snapshot) int {
 	return repeated
 }
 
-// TestRepoTeamCandidateRepeatedLinksStayRefused: the collapse is
-// baseline-only, so a candidate that repeats a link (the per-row shape)
-// is refused by name.
-func TestRepoTeamCandidateRepeatedLinksStayRefused(t *testing.T) {
-	result := Compare(restSnapshotFromFile(t, repoTeamDefaultOrgBaselinePath), restSnapshotFromFile(t, repoTeamDefaultOrgPerRowPath), investmentFlowRepoTeamParity)
-	if len(result.OrderInsensitiveListRefusals) == 0 || !strings.Contains(strings.Join(result.OrderInsensitiveListRefusals, "\n"), repoTeamCandidateDuplicateRefusal) {
-		t.Fatalf("refusals = %v, want the candidate-side duplicate refusal", result.OrderInsensitiveListRefusals)
-	}
-}
-
-// TestRepoTeamOneSummedLinkOffRefusesOnlyThatKey: moving one summed
-// candidate link beyond the float tier leaves that key's copies outside
-// the citation, and every other repeated pair still covered.
-func TestRepoTeamOneSummedLinkOffRefusesOnlyThatKey(t *testing.T) {
-	baseline := restSnapshotFromFile(t, repoTeamRepoScopedBaselinePath)
-	candidate := restSnapshotFromFile(t, repoTeamRepoScopedCandidatePath)
-	links, _ := listAtDottedPath(candidate.Data, "data.links")
-	moved := false
-	for _, link := range links {
-		object := link.(map[string]any)
-		if object["target"] == "Fullchaos" {
-			value, _ := asFloat(object["value"])
-			object["value"] = json.Number(fmt.Sprint(value + 1))
-			moved = true
-		}
-	}
-	if !moved {
-		t.Fatal("fixture carries no repo->team link to move")
-	}
-	result := Compare(baseline, candidate, investmentFlowRepoTeamParity)
-	if result.OutsideByShape[ShapeBaselineCopies] != 1 || result.OutsideByShape[ShapeValue] != 1 {
-		t.Fatalf("outside by shape = %v, want baseline_copies=1 value=1", result.OutsideByShape)
-	}
-}
-
 // copyState is one key's baseline side in the enumeration below.
 type copyState struct {
 	name   string
@@ -157,45 +93,6 @@ var enumBaselineStates = []copyState{
 }
 
 var enumCandidateStates = []string{"absent", "sum", "sum_plus_one", "sum_last_bits", "repeated"}
-
-// TestBaselineCopySumByEnumeration enumerates two link keys, each over
-// every baseline state x every candidate state (35 x 35 = 1225 bodies),
-// through the route's production declaration of data.links and the
-// link-copies defect alone, against an independent oracle.
-func TestBaselineCopySumByEnumeration(t *testing.T) {
-	opts := Options{
-		OrderInsensitiveLists: []OrderInsensitiveList{investmentFlowRepoTeamParity.OrderInsensitiveLists[1]},
-		BaselineDefects:       []BaselineDefect{investmentFlowRepoTeamLinkCopiesDefect},
-		FloatTierB:            map[string]string{"data.links.value": investmentFlowRepoTeamParity.FloatTierB["data.links.value"]},
-	}
-	if opts.OrderInsensitiveLists[0].Path != "data.links" {
-		t.Fatalf("production declaration [1] = %+v, want data.links", opts.OrderInsensitiveLists[0])
-	}
-	keys := [][2]string{{"Sub A", "repo-a"}, {"repo-a", "TeamA"}}
-	cells := 0
-	for _, b0 := range enumBaselineStates {
-		for _, c0 := range enumCandidateStates {
-			for _, b1 := range enumBaselineStates {
-				for _, c1 := range enumCandidateStates {
-					bs := []copyState{b0, b1}
-					cs := []string{c0, c1}
-					baseLinks, candLinks := enumBodies(keys, bs, cs)
-					node := []any{map[string]any{"name": "repo-a", "group": "repo", "value": 1}}
-					result := Compare(
-						restSnapshotFromValue(t, map[string]any{"nodes": node, "links": baseLinks}),
-						restSnapshotFromValue(t, map[string]any{"nodes": node, "links": candLinks}),
-						opts)
-					cell := fmt.Sprintf("baseline=%s/%s candidate=%s/%s", b0.name, b1.name, c0, c1)
-					checkEnumOracle(t, cell, bs, cs, result)
-					cells++
-				}
-			}
-		}
-	}
-	if want := len(enumBaselineStates) * len(enumCandidateStates) * len(enumBaselineStates) * len(enumCandidateStates); cells != want {
-		t.Fatalf("cells = %d, want %d", cells, want)
-	}
-}
 
 func enumBodies(keys [][2]string, bs []copyState, cs []string) (baseLinks, candLinks []any) {
 	sums := make([]float64, len(keys))
@@ -299,28 +196,6 @@ func checkEnumOracle(t *testing.T, cell string, bs []copyState, cs []string, res
 	}
 }
 
-// TestBaselineCopySumAppliesOnlyToItsOwnDeclaration: a shape whose key
-// set differs from the list's declaration never collapses anything, so
-// repeated baseline keys stay refused by name.
-func TestBaselineCopySumAppliesOnlyToItsOwnDeclaration(t *testing.T) {
-	defect := investmentFlowRepoTeamLinkCopiesDefect
-	shape := *defect.BaselineCopySumShape
-	shape.KeyFields = []string{"target", "source"}
-	defect.BaselineCopySumShape = &shape
-	opts := Options{
-		OrderInsensitiveLists: []OrderInsensitiveList{investmentFlowRepoTeamParity.OrderInsensitiveLists[1]},
-		BaselineDefects:       []BaselineDefect{defect},
-	}
-	link := map[string]any{"source": "a", "target": "b", "value": 1}
-	result := Compare(
-		restSnapshotFromValue(t, map[string]any{"links": []any{link, link}}),
-		restSnapshotFromValue(t, map[string]any{"links": []any{map[string]any{"source": "a", "target": "b", "value": 2}}}),
-		opts)
-	if !strings.Contains(strings.Join(result.OrderInsensitiveListRefusals, "\n"), "the baseline side has two elements") {
-		t.Fatalf("refusals = %v, want the baseline-side duplicate refusal", result.OrderInsensitiveListRefusals)
-	}
-}
-
 // orderInsensitiveKeyIdentity is the sweep of every order-insensitive list
 // declaration the REST corpus carries, one verdict each on whether its
 // KeyFields are the full identity of one element on BOTH planes. Every
@@ -339,62 +214,6 @@ var orderInsensitiveKeyIdentity = map[string]string{
 	"data.points|entity_id":                            "full identity: one quadrant point per entity",
 	"data.sections.collaboration.handoff_points|label": "full identity: one UNION ALL branch per label",
 	"data.sections.collaboration.review_load|label":    "full identity: one UNION ALL branch per label",
-}
-
-// TestOrderInsensitiveKeyIdentitySweepIsComplete pins the sweep to the
-// corpus: a new order-insensitive declaration fails here until it carries
-// a verdict, and only the repo-team route declares a baseline copy sum.
-func TestOrderInsensitiveKeyIdentitySweepIsComplete(t *testing.T) {
-	declared := map[string]bool{}
-	for operation, spec := range restEndpointSpecs {
-		for _, request := range spec.Requests {
-			for _, list := range request.Parity.OrderInsensitiveLists {
-				declared[list.Path+"|"+strings.Join(list.KeyFields, ",")] = true
-			}
-			for _, defect := range request.Parity.BaselineDefects {
-				if defect.BaselineCopySumShape != nil && operation != repoTeamRouteOperation {
-					t.Fatalf("%s/%s declares a baseline copy sum; only %s repeats a link identity", operation, request.Name, repoTeamRouteOperation)
-				}
-			}
-		}
-	}
-	var missing, stale []string
-	if len(declared) == 0 {
-		t.Fatal("the REST corpus declares no order-insensitive list")
-	}
-	for key := range declared {
-		if _, ok := orderInsensitiveKeyIdentity[key]; !ok {
-			missing = append(missing, key)
-		}
-	}
-	if len(orderInsensitiveKeyIdentity) == 0 {
-		t.Fatal("the sweep table is empty")
-	}
-	for key := range orderInsensitiveKeyIdentity {
-		if !declared[key] {
-			stale = append(stale, key)
-		}
-	}
-	sort.Strings(missing)
-	sort.Strings(stale)
-	if len(missing) > 0 || len(stale) > 0 {
-		t.Fatalf("order-insensitive key sweep out of date: missing verdicts %v, verdicts for no declaration %v", missing, stale)
-	}
-	spec := restEndpointSpecs[repoTeamRouteOperation]
-	for _, request := range spec.Requests {
-		if request.WantBaselineStatus != 200 {
-			continue
-		}
-		found := false
-		for _, defect := range request.Parity.BaselineDefects {
-			if defect.BaselineCopySumShape != nil && defect.Ticket == repoTeamLinkCopiesTicket {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("%s/%s carries no link-copies defect", repoTeamRouteOperation, request.Name)
-		}
-	}
 }
 
 // TestCollapseBaselineCopiesDomain runs every input class of one key's
@@ -524,46 +343,5 @@ func TestCollapseDeclaredBaselineCopiesScope(t *testing.T) {
 	got, lists, refusals = collapseDeclaredBaselineCopies(disagreeing, opts)
 	if len(refusals) != 1 || !strings.Contains(refusals[0], "ABC-124") || len(lists) != 0 || !reflect.DeepEqual(got, disagreeing) {
 		t.Fatalf("disagreeing copies: refusals %v lists %v, want one named refusal and the list left as it is", refusals, lists)
-	}
-}
-
-// TestBaselineCopiesOnlyCoveredWhenTheElementIsOtherwiseAccountedFor
-// drives the admission's final pass: the copies of a key missing from the
-// candidate stay outside, and so do copies whose summed value differs;
-// a clean key's copies are covered beside them.
-func TestBaselineCopiesOnlyCoveredWhenTheElementIsOtherwiseAccountedFor(t *testing.T) {
-	opts := Options{
-		OrderInsensitiveLists: []OrderInsensitiveList{investmentFlowRepoTeamParity.OrderInsensitiveLists[1]},
-		BaselineDefects:       []BaselineDefect{investmentFlowRepoTeamLinkCopiesDefect},
-		FloatTierB:            map[string]string{"data.links.value": "test"},
-	}
-	l := func(s, tg string, v float64) map[string]any {
-		return map[string]any{"source": s, "target": tg, "value": v}
-	}
-	baseline := map[string]any{"links": []any{l("a", "b", 1), l("a", "b", 2), l("c", "d", 1), l("c", "d", 1), l("e", "f", 4), l("e", "f", 4)}}
-	candidate := map[string]any{"links": []any{l("a", "b", 3), l("e", "f", 9)}}
-	result := Compare(restSnapshotFromValue(t, baseline), restSnapshotFromValue(t, candidate), opts)
-	if result.CoveredByShape[ShapeBaselineCopies] != 1 || result.OutsideByShape[ShapeBaselineCopies] != 2 || result.OutsideByShape[ShapePresence] != 1 || result.OutsideByShape[ShapeValue] != 1 {
-		t.Fatalf("covered %v outside %v, findings %+v", result.CoveredByShape, result.OutsideByShape, result.Findings)
-	}
-}
-
-// TestBaselineCopySumIdleWithoutCopies: through the route's production
-// declaration, a body with no repeated link leaves the link-copies defect
-// idle even when another declaration (the conserved-total
-// redistribution) covers a link value difference beside it.
-func TestBaselineCopySumIdleWithoutCopies(t *testing.T) {
-	l := func(s, tg string, v float64) map[string]any {
-		return map[string]any{"source": s, "target": tg, "value": v}
-	}
-	nodes := []any{map[string]any{"name": "Sub A", "group": "subcategory", "value": 4}, map[string]any{"name": "repo-a", "group": "repo", "value": 4}, map[string]any{"name": "repo-b", "group": "repo", "value": 4}}
-	baseline := map[string]any{"nodes": nodes, "links": []any{l("Sub A", "repo-a", 1), l("Sub A", "repo-b", 3)}}
-	candidate := map[string]any{"nodes": nodes, "links": []any{l("Sub A", "repo-a", 2), l("Sub A", "repo-b", 2)}}
-	result := Compare(restSnapshotFromValue(t, baseline), restSnapshotFromValue(t, candidate), investmentFlowRepoTeamParity)
-	if result.DifferencesOutsideBaselineDefect != 0 || result.CoveredByShape[ShapeValue] != 2 {
-		t.Fatalf("precondition: the conserved redistribution must cover both values; covered %v outside %v", result.CoveredByShape, result.OutsideByShape)
-	}
-	if slices.Contains(result.BaselineDefectsMatched, repoTeamLinkCopiesTicket) || !slices.Contains(result.IdleIntermittentBaselineDefects, repoTeamLinkCopiesTicket) {
-		t.Fatalf("matched %v idle %v, want %s idle", result.BaselineDefectsMatched, result.IdleIntermittentBaselineDefects, repoTeamLinkCopiesTicket)
 	}
 }

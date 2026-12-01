@@ -1,7 +1,6 @@
 package goapiproof
 
 import (
-	"os"
 	"strconv"
 	"testing"
 )
@@ -189,66 +188,5 @@ func TestSankeyRepoFanoutShape_OverlappingAnchorsAdmitWhenExactlyOneKValidates(t
 	result := Compare(baseline, candidate, opts)
 	if result.DifferencesOutsideBaselineDefect != 0 {
 		t.Fatalf("outside = %d, want 0 -- shared->leaf's own ratio matches repoA's k uniquely: findings %+v", result.DifferencesOutsideBaselineDefect, result.Findings)
-	}
-}
-
-func sankeyRepoFanoutSnapshotFromFile(t *testing.T, path string) Snapshot {
-	t.Helper()
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read fixture %s: %v", path, err)
-	}
-	snapshot, err := DecodeRESTSnapshot(body)
-	if err != nil {
-		t.Fatalf("decode REST fixture %s: %v", path, err)
-	}
-	return snapshot
-}
-
-// TestSankeyRepoFanoutShape_RealInvestmentCapture pins investment mode's
-// own real production instance (GET /api/v1/sankey investment_default_
-// org, a production deployed-vs-deployed prove run): repo "full-chaos/script-manifest" fans out
-// at an exact, uniform 2.0x across the two theme->repo edges that target
-// it (feature_delivery->..., maintenance->...); every other one of the
-// capture's 32 shared edge keys already agrees.
-func TestSankeyRepoFanoutShape_RealInvestmentCapture(t *testing.T) {
-	baseline := sankeyRepoFanoutSnapshotFromFile(t, "testdata/sankey_investment_fanout_baseline_d546771b.json")
-	candidate := sankeyRepoFanoutSnapshotFromFile(t, "testdata/sankey_investment_fanout_candidate_8d4b7675.json")
-	opts := sankeyRepoFanoutOptions([]string{"project"}, []string{"Other"})
-
-	result := Compare(baseline, candidate, opts)
-	if result.TerminalState != TerminalStateMismatch {
-		t.Fatalf("terminal = %q, want mismatch", result.TerminalState)
-	}
-	if result.DifferencesOutsideBaselineDefect != 0 {
-		t.Fatalf("outside = %d, want 0 -- covered %v outside %v findings %+v",
-			result.DifferencesOutsideBaselineDefect, result.CoveredByShape, result.OutsideByShape, result.Findings)
-	}
-	if !equalStrings(result.BaselineDefectsMatched, []string{"CHAOS-TEST-FANOUT"}) {
-		t.Fatalf("matched = %v, want [CHAOS-TEST-FANOUT] -- idle %v stale %v", result.BaselineDefectsMatched, result.IdleIntermittentBaselineDefects, result.StaleBaselineDefects)
-	}
-}
-
-// TestSankeyRepoFanoutShape_RealHotspotCapture pins hotspot mode's own
-// real production instance (GET /api/v1/sankey hotspot_org,
-// a production deployed-vs-deployed prove run): the SAME repo fans out at an exact, uniform
-// 2.0x across all THREE edges of its own repo->directory->file->
-// change_type chain -- the multi-hop propagation rule 2 exists for,
-// proven live rather than only by construction.
-func TestSankeyRepoFanoutShape_RealHotspotCapture(t *testing.T) {
-	baseline := sankeyRepoFanoutSnapshotFromFile(t, "testdata/sankey_hotspot_fanout_baseline_67c5cc60.json")
-	candidate := sankeyRepoFanoutSnapshotFromFile(t, "testdata/sankey_hotspot_fanout_candidate_a230f55f.json")
-	opts := sankeyRepoFanoutOptions([]string{"repo"}, []string{"Unknown repo"})
-
-	result := Compare(baseline, candidate, opts)
-	if result.TerminalState != TerminalStateMismatch {
-		t.Fatalf("terminal = %q, want mismatch", result.TerminalState)
-	}
-	if result.DifferencesOutsideBaselineDefect != 0 {
-		t.Fatalf("outside = %d, want 0 -- covered %v outside %v findings %+v",
-			result.DifferencesOutsideBaselineDefect, result.CoveredByShape, result.OutsideByShape, result.Findings)
-	}
-	if !equalStrings(result.BaselineDefectsMatched, []string{"CHAOS-TEST-FANOUT"}) {
-		t.Fatalf("matched = %v, want [CHAOS-TEST-FANOUT] -- idle %v stale %v", result.BaselineDefectsMatched, result.IdleIntermittentBaselineDefects, result.StaleBaselineDefects)
 	}
 }

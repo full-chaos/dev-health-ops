@@ -62,6 +62,8 @@ type cancelRequestDrain struct {
 	config cancelRequestDrainConfig
 	logger *slog.Logger
 	now    func() time.Time
+	// cancelRun is syncdispatchruntime.CancelSyncRun; the cells replace it to stop a worker after its cancel.
+	cancelRun func(context.Context, *pgxpool.Pool, syncdispatchruntime.CancelSyncRunRequest) (syncdispatchruntime.CancelSyncRunOutcome, error)
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -73,7 +75,10 @@ func newCancelRequestDrain(pool *pgxpool.Pool, config cancelRequestDrainConfig, 
 	if pool == nil || logger == nil || config.validate() != nil {
 		return nil, errInvalidCancelRequestDrain
 	}
-	return &cancelRequestDrain{pool: pool, config: config, logger: logger, now: func() time.Time { return time.Now().UTC() }}, nil
+	return &cancelRequestDrain{
+		pool: pool, config: config, logger: logger, now: func() time.Time { return time.Now().UTC() },
+		cancelRun: syncdispatchruntime.CancelSyncRun,
+	}, nil
 }
 
 // newSyncRunCancelDrain builds the drain over the worker's domain pool. It returns (nil, nil) only when the process has no
@@ -201,7 +206,7 @@ RETURNING requests.id::text, requests.org_id::text, requests.sync_run_id::text, 
 // work runs one claimed request. A cancel that cannot run now (lock timeout, a unit reclaimed in between) releases the
 // claim for the next step, until the request has had MaxAttempts claims; it is then closed failed.
 func (drain *cancelRequestDrain) work(ctx context.Context, claim cancelRequestClaim) error {
-	outcome, err := syncdispatchruntime.CancelSyncRun(ctx, drain.pool, syncdispatchruntime.CancelSyncRunRequest{
+	outcome, err := drain.cancelRun(ctx, drain.pool, syncdispatchruntime.CancelSyncRunRequest{
 		OrgID: claim.orgID, SyncRunID: claim.runID, ReasonCode: cancelRequestReasonCode, AllowRunning: true, Now: drain.now(),
 	})
 	switch {

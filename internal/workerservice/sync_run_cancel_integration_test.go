@@ -4,6 +4,7 @@ package workerservice
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/full-chaos/dev-health-ops/internal/syncdispatchruntime"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 )
@@ -281,5 +283,32 @@ func TestSyncRunCancelRequestForAMissingRunClosesFailed(t *testing.T) {
 	}
 	if row := v.requestRow(t, id); row != (cancelRequestRow{status: "done", outcome: "failed", code: "sync_run_not_found", attempts: 1, completed: true}) {
 		t.Fatalf("request %+v, want done failed sync_run_not_found", row)
+	}
+}
+
+// A worker that commits the cancel and stops before it records the outcome must not leave the request to a second
+// worker that reads the run as already finished: the request that cancelled the run closes cancelled. Worker A's cancel
+// runs the real operator cancel and then fails as a stopped worker would; worker B steps next. Codex round 1, opinion 3.
+func TestSyncRunCancelRequestCancelledByAStoppedWorkerStaysCancelled(t *testing.T) {
+	v := startCancelDrainVenue(t)
+	run := v.seedOpenRun(t)
+	id := v.request(t, run)
+	stopped := newTestCancelDrain(t, v.pool)
+	committed := 0
+	stopped.cancelRun = func(ctx context.Context, pool *pgxpool.Pool, request syncdispatchruntime.CancelSyncRunRequest) (syncdispatchruntime.CancelSyncRunOutcome, error) {
+		outcome, err := syncdispatchruntime.CancelSyncRun(ctx, pool, request)
+		if err == nil && outcome.Outcome == syncdispatchruntime.CancelOutcomeCancelled {
+			committed++
+		}
+		return syncdispatchruntime.CancelSyncRunOutcome{}, errors.New("worker stopped after its cancel committed")
+	}
+	if claimed, _ := stopped.Step(v.ctx); claimed != 1 || committed != 1 {
+		t.Fatalf("worker A claimed %d and committed %d cancels, want 1 and 1", claimed, committed)
+	}
+	if _, err := newTestCancelDrain(t, v.pool).Step(v.ctx); err != nil {
+		t.Fatalf("worker B: %v", err)
+	}
+	if row := v.requestRow(t, id); row.status != "done" || row.outcome != "cancelled" {
+		t.Fatalf("request %+v, want done cancelled (the request's own cancel committed)", row)
 	}
 }

@@ -83,6 +83,24 @@ VALUES ($1, 'cancel-grant-org', 'cancel-grant-org', 'community', 'stripe', true,
 			}
 		}
 	}
+	// The real privileges on the table (Codex round 1, opinion 4): the api role holds SELECT and INSERT (it reads the
+	// pending request it joins and polls the outcome), the domain role SELECT and UPDATE; no column grant on either.
+	for role, want := range map[string]string{apiRole: "INSERT,SELECT", domainRole: "SELECT,UPDATE"} {
+		var table, columns string
+		if err := adminPool.QueryRow(ctx, `
+SELECT coalesce((SELECT string_agg(a.privilege_type, ',' ORDER BY a.privilege_type)
+                 FROM pg_class c, LATERAL aclexplode(c.relacl) a
+                 WHERE c.oid = 'public.sync_run_cancel_requests'::regclass AND a.grantee = $1::regrole), ''),
+       coalesce((SELECT string_agg(t.attname || ' ' || a.privilege_type, ',' ORDER BY t.attname, a.privilege_type)
+                 FROM pg_attribute t, LATERAL aclexplode(t.attacl) a
+                 WHERE t.attrelid = 'public.sync_run_cancel_requests'::regclass AND t.attacl IS NOT NULL AND a.grantee = $1::regrole), '')`,
+			role).Scan(&table, &columns); err != nil {
+			t.Fatal(err)
+		}
+		if table != want || columns != "" {
+			t.Errorf("%s on sync_run_cancel_requests: table %q columns %q, want table %q and no column grant", role, table, columns, want)
+		}
+	}
 	database := mustDatabaseName(t, instance.URI)
 
 	apiPool := openPool(t, ctx, roleURI(t, instance.URI, apiRole, apiPassword, database))

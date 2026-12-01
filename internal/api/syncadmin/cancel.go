@@ -215,6 +215,10 @@ func (h *handlers) handOffCancel(ctx context.Context, r *http.Request, org, runI
 	return requestID, err
 }
 
+// cancelConflictSeam, when set, runs between an insert that conflicted with a pending request and the read of that
+// request. It is nil in production; the cells use it to close the pending request in between.
+var cancelConflictSeam func()
+
 // insertCancelRequest inserts the run's pending request, or returns the pending one it conflicts with (joined). A
 // pending row closed between the conflict and the read is retried once with a fresh insert.
 func insertCancelRequest(ctx context.Context, tx pgx.Tx, org, runID uuid.UUID, jobID, requestedBy *uuid.UUID, now time.Time) (uuid.UUID, bool, error) {
@@ -231,6 +235,9 @@ RETURNING id`, id, org, runID, jobID, requestedBy, now).Scan(&inserted)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return uuid.UUID{}, false, err
+		}
+		if cancelConflictSeam != nil {
+			cancelConflictSeam()
 		}
 		var pending uuid.UUID
 		err = tx.QueryRow(ctx, `SELECT id FROM sync_run_cancel_requests WHERE sync_run_id = $1 AND status = 'pending'`, runID).Scan(&pending)

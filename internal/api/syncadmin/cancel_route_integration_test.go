@@ -400,3 +400,41 @@ func TestAdminBackfillJobCancelRouteSecondCancelJoinsThePendingRequest(t *testin
 		t.Fatalf("%d cancel requests, want 1", got)
 	}
 }
+
+// A repeat cancel whose insert conflicts with a pending request, where the worker closes that request and finishes the
+// run before the repeat reads it, reads the run again: the run has finished, so the repeat answers 409 and writes
+// nothing (no second request, no audit row). Codex round 1, opinion 2.
+func TestAdminSyncRunCancelRouteRepeatAfterTheJoinedRequestClosedRereadsTheRun(t *testing.T) {
+	v := startCancelVenue(t)
+	run := v.seedCancelRun(v.org, "dispatching")
+	first := uuid.NewString()
+	v.exec(`INSERT INTO sync_run_cancel_requests (id, org_id, sync_run_id, requested_at, status) VALUES ($1, $2, $3, now(), 'pending')`,
+		first, v.org, run)
+	ran := 0
+	var seamErr error
+	cancelConflictSeam = func() {
+		ran++
+		ctx := context.Background()
+		if _, err := v.pool.Exec(ctx, `UPDATE sync_run_cancel_requests SET status = 'done', outcome = 'cancelled', completed_at = now(), attempts = 1 WHERE id = $1`, first); err != nil {
+			seamErr = err
+			return
+		}
+		if _, err := v.pool.Exec(ctx, `UPDATE sync_runs SET status = 'failed', error = 'cancelled: sync run cancelled by the operator (reason admin_api)', completed_at = now() WHERE id = $1`, run); err != nil {
+			seamErr = err
+		}
+	}
+	t.Cleanup(func() { cancelConflictSeam = nil })
+	status, text := v.post(runCancelPath(run))
+	if seamErr != nil || ran == 0 {
+		t.Fatalf("the seam ran %d times (err %v): the repeat's insert did not conflict with the pending request", ran, seamErr)
+	}
+	if status != http.StatusConflict || text != `{"detail":"Sync run has already finished"}` {
+		t.Errorf("repeat cancel after the joined request closed: %d %s, want 409 Sync run has already finished", status, text)
+	}
+	if got := v.cancelRequests(); got != 1 {
+		t.Errorf("%d cancel requests, want only the first one", got)
+	}
+	if got := v.cancelAudits(); got != 0 {
+		t.Errorf("%d audit rows, want 0 for a refused repeat", got)
+	}
+}

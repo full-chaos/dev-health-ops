@@ -87,7 +87,7 @@ WHERE org_id = ? AND row_view = 'org'`, org).Scan(&table.completed, &table.wip, 
 			table.rows = int(tableRows)
 
 			loader := linkeditems.Loader{Client: client, OrgID: org, RepoIDs: []string{oracleR1}, WindowStart: from, WindowEnd: to}
-			versions, attributions, err := loader.Read(ctx)
+			versions, attributions, _, err := loader.Read(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

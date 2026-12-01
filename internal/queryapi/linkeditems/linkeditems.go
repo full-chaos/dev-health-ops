@@ -68,17 +68,18 @@ func (l Loader) Bindings() []dhclickhouse.Binding {
 	}
 }
 
-// Read reads the stored rows of the linked items and each row's primary team.
-func (l Loader) Read(ctx context.Context) ([]Version, map[Address]workitemmetrics.PrimaryAttribution, error) {
+// Read reads the stored rows of the linked items, each row's primary team and each
+// row's owner teams (its primary and co-owner teams, for TeamRowsByDay).
+func (l Loader) Read(ctx context.Context) ([]Version, map[Address]workitemmetrics.PrimaryAttribution, map[Address][]workitemmetrics.TeamOwner, error) {
 	versions, err := l.readItems(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	attributions, err := l.readAttributions(ctx, versions)
+	attributions, owners, err := l.readAttributions(ctx, versions)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return versions, attributions, nil
+	return versions, attributions, owners, nil
 }
 
 // readItems reads every stored row (copy) of the linked items that the work_item
@@ -124,19 +125,22 @@ WHERE org_id = {org_id:String}
 	return out, nil
 }
 
-// readAttributions reads each item's primary team: the row of
-// work_item_team_attributions the work_item family reads (is_primary = 1, the
-// newest snapshot of each (repository, item)). An item with no row has none, which
-// the compute resolves to unassigned as the family does.
-func (l Loader) readAttributions(ctx context.Context, versions []Version) (map[Address]workitemmetrics.PrimaryAttribution, error) {
+// readAttributions reads the teams of each stored row of the newest snapshot of each
+// (repository, item) of work_item_team_attributions, as the work_item family reads
+// them: the primary team (is_primary = 1) and the owner teams, the primary and
+// co-owner teams with a team id (is_primary 1 or 2, the owner read of the team rows).
+// A row with no primary row has none, which the compute resolves to unassigned as
+// the family does.
+func (l Loader) readAttributions(ctx context.Context, versions []Version) (map[Address]workitemmetrics.PrimaryAttribution, map[Address][]workitemmetrics.TeamOwner, error) {
 	out := map[Address]workitemmetrics.PrimaryAttribution{}
+	owners := map[Address][]workitemmetrics.TeamOwner{}
 	if len(versions) == 0 {
-		return out, nil
+		return out, owners, nil
 	}
 	rows, err := l.Client.Query(ctx, `
-SELECT toString(repo_id), provider, work_item_id, ifNull(team_id, ''), ifNull(team_name, '')
+SELECT toString(repo_id), provider, work_item_id, ifNull(team_id, ''), ifNull(team_name, ''), is_primary
 FROM work_item_team_attributions FINAL
-WHERE org_id = {org_id:String} AND is_primary = 1
+WHERE org_id = {org_id:String} AND is_primary IN (1, 2)
   AND work_item_id IN `+Subquery+`
   AND (repo_id, provider, work_item_id, computed_at) IN (
       SELECT repo_id, provider, work_item_id, max(computed_at)
@@ -144,20 +148,26 @@ WHERE org_id = {org_id:String} AND is_primary = 1
       WHERE org_id = {org_id:String} AND work_item_id IN `+Subquery+`
       GROUP BY repo_id, provider, work_item_id)`+l.Budget, l.Bindings())
 	if err != nil {
-		return nil, fmt.Errorf("linkeditems: attributions: %w", err)
+		return nil, nil, fmt.Errorf("linkeditems: attributions: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var address Address
 		var attribution workitemmetrics.PrimaryAttribution
-		if err := rows.Scan(&address.RepoID, &address.Provider, &address.WorkItemID, &attribution.TeamID, &attribution.TeamName); err != nil {
-			return nil, fmt.Errorf("linkeditems: attributions scan: %w", err)
+		var isPrimary uint8
+		if err := rows.Scan(&address.RepoID, &address.Provider, &address.WorkItemID, &attribution.TeamID, &attribution.TeamName, &isPrimary); err != nil {
+			return nil, nil, fmt.Errorf("linkeditems: attributions scan: %w", err)
 		}
 		// Every stored row of an item keeps its own attribution: the item's current
 		// copy (RowsByDay) takes the attribution of the row it is.
-		out[address] = attribution
+		if isPrimary == 1 {
+			out[address] = attribution
+		}
+		if attribution.TeamID != "" {
+			owners[address] = append(owners[address], workitemmetrics.TeamOwner{TeamID: attribution.TeamID, TeamName: attribution.TeamName})
+		}
 	}
-	return out, rows.Err()
+	return out, owners, rows.Err()
 }
 
 // RowsByDay runs the work_item family's compute for every day of [from, to). An item
@@ -168,6 +178,24 @@ WHERE org_id = {org_id:String} AND is_primary = 1
 // attribution of its current copy's stored row. The compute itself keeps the items
 // that are relevant to the day, as it does for the daily job.
 func RowsByDay(from, to time.Time, versions []Version, attributions map[Address]workitemmetrics.PrimaryAttribution) map[time.Time][]workitemmetrics.MetricsDailyRow {
+	return rowsByDay(from, to, versions, attributions, nil, false)
+}
+
+// TeamRowsByDay is RowsByDay for the team rows (row_view 'team') of the daily work
+// item table: an item that counts on a day counts once for its primary team and once
+// for every other team that owns a copy of it that passes the day's predicate
+// (workitemmetrics.FanOutToOwningTeams), each time in full. owners are the owner
+// teams of each stored row (Read).
+func TeamRowsByDay(
+	from, to time.Time, versions []Version, attributions map[Address]workitemmetrics.PrimaryAttribution, owners map[Address][]workitemmetrics.TeamOwner,
+) map[time.Time][]workitemmetrics.MetricsDailyRow {
+	return rowsByDay(from, to, versions, attributions, owners, true)
+}
+
+func rowsByDay(
+	from, to time.Time, versions []Version, attributions map[Address]workitemmetrics.PrimaryAttribution,
+	owners map[Address][]workitemmetrics.TeamOwner, team bool,
+) map[time.Time][]workitemmetrics.MetricsDailyRow {
 	out := map[time.Time][]workitemmetrics.MetricsDailyRow{}
 	if len(versions) == 0 {
 		return out
@@ -197,8 +225,23 @@ func RowsByDay(from, to time.Time, versions []Version, attributions map[Address]
 		if len(items) == 0 {
 			continue
 		}
+		if team {
+			items, dayAttributions = workitemmetrics.FanOutToOwningTeams(items, dayAttributions, liveOwners(versions, owners, day, dayEnd))
+		}
 		if rows := workitemmetrics.ComputeStoredItemsDay(day, items, nil, dayAttributions).MetricsDaily; len(rows) > 0 {
 			out[day] = rows
+		}
+	}
+	return out
+}
+
+// liveOwners are the owner teams of the stored rows that pass the day's predicate,
+// by item id: the teams of an item's live copies.
+func liveOwners(versions []Version, owners map[Address][]workitemmetrics.TeamOwner, day, dayEnd time.Time) map[string][]workitemmetrics.TeamOwner {
+	out := map[string][]workitemmetrics.TeamOwner{}
+	for _, v := range versions {
+		if workitemmetrics.PassesDayPredicate(v.Item.Status, v.Item.CreatedAt, v.Item.CompletedAt, day, dayEnd) {
+			out[v.Item.WorkItemID] = append(out[v.Item.WorkItemID], owners[Address{v.Item.Provider, v.Item.WorkItemID, v.RepoID}]...)
 		}
 	}
 	return out

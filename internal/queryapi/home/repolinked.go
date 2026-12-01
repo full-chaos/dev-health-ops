@@ -96,7 +96,8 @@ type repoLinkedView struct {
 	basis          RepoLinkBasis
 	multiRepoItems int
 	coverage       RepoLinkCoverage
-	// rowsByDay are the compute's rows for every day of both windows.
+	// rowsByDay are the compute's rows for every day of both windows (the team rows
+	// for one team).
 	rowsByDay map[time.Time][]workitemmetrics.MetricsDailyRow
 }
 
@@ -228,7 +229,7 @@ func (loader *repoLinkedLoader) items(budget string) linkeditems.Loader {
 func (loader *repoLinkedLoader) readLinked(ctx context.Context, view *repoLinkedView) (*repoLinkedView, error) {
 	budget := fmt.Sprintf(repoLinkedSettings, repoLinkedMaxExecutionSeconds, RepoLinkedMaxResultRows)
 
-	versions, attributions, err := loader.items(budget).Read(ctx)
+	versions, attributions, owners, err := loader.items(budget).Read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +245,14 @@ func (loader *repoLinkedLoader) readLinked(ctx context.Context, view *repoLinked
 		return nil, err
 	}
 	view.blocked = blocked
-	view.rowsByDay = linkeditems.RowsByDay(loader.compareStart, loader.endDay, versions, attributions)
+	// One team reads the team rows of the daily table (oneTeamScope; the four metrics
+	// are team-scoped): an item counts for every team that owns a live copy of it. A
+	// team set and the organization read the org rows: each item once.
+	if oneTeamScope("team", loader.f) {
+		view.rowsByDay = linkeditems.TeamRowsByDay(loader.compareStart, loader.endDay, versions, attributions, owners)
+	} else {
+		view.rowsByDay = linkeditems.RowsByDay(loader.compareStart, loader.endDay, versions, attributions)
+	}
 	if len(versions) == 0 && len(blocked) == 0 {
 		view.state = repoLinkNoLinks
 	}

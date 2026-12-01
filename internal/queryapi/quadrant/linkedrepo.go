@@ -60,7 +60,7 @@ func (scope *linkedRepoScope) dailyRows(ctx context.Context, client QueryClient,
 			Client: client, OrgID: orgID, RepoIDs: scope.repoIDs, WindowStart: startDay, WindowEnd: endDay,
 			Budget: fmt.Sprintf("\nSETTINGS max_execution_time = %d, max_result_rows = %d", linkedMaxExecutionSeconds, linkedMaxResultRows),
 		}
-		versions, attributions, err := loader.Read(ctx)
+		versions, attributions, _, err := loader.Read(ctx)
 		if err != nil {
 			scope.err = err
 			return

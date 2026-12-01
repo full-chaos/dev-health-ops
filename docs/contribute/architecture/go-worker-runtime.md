@@ -481,7 +481,7 @@ as its own chunked truncation component `report_member_dropped` (coverage_comple
 watermark). The same string is a `dev_health_provider_artifact_skipped_total{reason}` label value. The GitLab direct route
 does not record them.
 
-`dev_health_provider_artifact_reads_total{provider,dataset}` (CHAOS-4240) counts every artifact read attempt, healthy or skipped,
+`dev_health_provider_artifact_reads_total{provider,dataset}` counts every artifact read attempt, healthy or skipped,
 at the same places that can record a skip: the GitHub chunked and direct tests routes (one per listed artifact, plus one per
 committed expired artifact in providerunit), and the GitLab chunked tests route (one per test_report fetch and one per job
 artifact). It is the denominator of the `ProviderArtifactSkipsSustained` ratio. The GitLab direct route records neither series.

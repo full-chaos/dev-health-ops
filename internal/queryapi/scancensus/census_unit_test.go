@@ -6,8 +6,12 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
 func TestNeutralizeKeepsSelectListTypes(t *testing.T) {
@@ -115,5 +119,75 @@ func TestDiffPinsNeverClearsAChangedOrNewSite(t *testing.T) {
 	changed, _, stale = diffPins([]string{a, b}, []string{aEdited})
 	if len(changed) != 1 || len(stale) != 1 || stale[0] != b {
 		t.Errorf("mixed: changed=%v stale=%v", changed, stale)
+	}
+}
+
+// siteDigestSource type-checks a one-file package and returns the siteSource of
+// the function named fn.
+func siteDigestSource(t *testing.T, src, fn string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "p.go")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{},
+		Defs:  map[*ast.Ident]types.Object{},
+		Uses:  map[*ast.Ident]types.Object{},
+	}
+	tp, err := (&types.Config{Importer: importer.Default()}).Check("p", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &packages.Package{Fset: fset, Syntax: []*ast.File{file}, Types: tp, TypesInfo: info}
+	for _, d := range file.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == fn {
+			return siteSource(p, fd)
+		}
+	}
+	t.Fatalf("function %s not found", fn)
+	return ""
+}
+
+const siteDigestFixture = `package p
+const readA = "SELECT a FROM t"
+const readB = "SELECT b FROM u"
+const other = "SELECT c FROM v"
+func a() string { return readA }
+func b() string { return readB }
+func viaHelper() string { return helper() }
+func helper() string { return readB }
+`
+
+func TestSiteDigestIgnoresAnUnrelatedConstantOfTheSameFile(t *testing.T) {
+	base := siteDigestSource(t, siteDigestFixture, "a")
+	edited := siteDigestSource(t, strings.Replace(siteDigestFixture, "SELECT c FROM v", "SELECT c, d FROM v", 1), "a")
+	if base != edited {
+		t.Errorf("an unrelated constant moved the digest source of a():\n%q\n%q", base, edited)
+	}
+	editedB := siteDigestSource(t, strings.Replace(siteDigestFixture, "SELECT b FROM u", "SELECT b, e FROM u", 1), "a")
+	if base != editedB {
+		t.Errorf("a constant a() does not name moved its digest source:\n%q\n%q", base, editedB)
+	}
+}
+
+func TestSiteDigestMovesWhenAReferencedConstantChanges(t *testing.T) {
+	base := siteDigestSource(t, siteDigestFixture, "a")
+	edited := siteDigestSource(t, strings.Replace(siteDigestFixture, "SELECT a FROM t", "SELECT a, z FROM t", 1), "a")
+	if base == edited {
+		t.Error("a referenced constant changed and the digest source stayed")
+	}
+}
+
+func TestSiteDigestMovesWhenAHelperConstantChanges(t *testing.T) {
+	base := siteDigestSource(t, siteDigestFixture, "viaHelper")
+	edited := siteDigestSource(t, strings.Replace(siteDigestFixture, "SELECT b FROM u", "SELECT b, e FROM u", 1), "viaHelper")
+	if base == edited {
+		t.Error("a constant of a reached helper changed and the digest source stayed")
 	}
 }

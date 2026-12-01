@@ -359,11 +359,21 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 	}
 	pages += issuePages
 	issuePayloads = dropOutsideWorkItemWindow(ctx, counted.Metrics, claim, issuePayloads, gitLabWorkItemWindowView)
+	issues := make([]gitlabIssueWorkItemPayload, 0, len(issuePayloads))
 	for _, raw := range issuePayloads {
 		payload, err := decodeGitLabIssueWorkItem(raw)
 		if err != nil {
 			return CompleteRouteBatch{}, providerfoundation.RouteFailure(gitlabIssuesRoute, providerfoundation.ReasonBodyDecode, err)
 		}
+		issues = append(issues, payload)
+	}
+	issueParents, hierarchyPages, err := handler.gitLabIssueParentKeys(ctx, claim, &counted, fullName, repoIdentity, issues)
+	pages += hierarchyPages
+	if err != nil {
+		return CompleteRouteBatch{}, err
+	}
+	for _, payload := range issues {
+		var err error
 		labelEvents := []gitlabLabelEventPayload(nil)
 		if fetchLabels {
 			var labelPages int
@@ -393,7 +403,7 @@ func (handler GitLabWorkItemsRouteHandler) Collect(
 			pages += eventPages
 		}
 		item, transitions, normalizeErr := normalizeGitLabIssueWorkItem(
-			claim, fullName, repoIdentity.Path, catalogProjectID, repoID, payload.withFetchEpics(fetchEpics), labelEvents, stateEvents, handler.StatusMapping,
+			claim, fullName, repoIdentity.Path, catalogProjectID, repoID, payload.withFetchEpics(fetchEpics).withHierarchyParent(issueParents[payload.IID]), labelEvents, stateEvents, handler.StatusMapping,
 			handler.ResolveIdentity, normalizedAt,
 		)
 		if normalizeErr != nil {

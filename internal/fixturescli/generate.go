@@ -68,7 +68,7 @@ var frozenWorldDigests = map[string]string{
 	"testdata/generate/gitlab_chaos-gl__billing-service_r2_160d_c0_p3_t4_s1_raw.json.gz":    "50799334165d477b4db5ab128e10b283e070b137d3d39f3cd21338bd513b4b8f",
 	"testdata/generate/github_chaos-fixtures__payments-api_r2_120d_c0_p6_t4_s1_raw.json.gz": "aef878119eb5dcb019ef6bb44483df2dd27267a338ec8c56bdde69d8e1cfc011",
 	// The mixed-provider demo world (provider_worlds_demo_*).
-	"testdata/generate/mixed_chaos-fixtures__shared-api_r18_180d_c0_p189_t8_s9440_raw.json.gz": "7460cd6a1345dc8b43540908237ed4e00190313603dbf6dd7ce651020271358a",
+	"testdata/generate/mixed_chaos-fixtures__shared-api_r18_180d_c0_p189_t8_s9440_raw.json.gz": "71e5a63641bedf195751929c7d39c199e7207451e70d53ece946749a7de118ac",
 }
 
 // producedWorlds are the provider worlds (github of the real shape, gitlab, jira, linear): written by the

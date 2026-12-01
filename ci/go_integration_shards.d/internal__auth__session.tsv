@@ -1,4 +1,4 @@
-internal/auth/session	668
+internal/auth/session	674
 split-by-test	2
 TestDelegationLifeIsTheFirstEnd	20
 TestDelegationOwnerRoleRevokedBeforeStartGivesTheDelegableSet	13
@@ -74,6 +74,7 @@ TestRevokeUnpinnedTouchesOnlyUnpinnedRows	6
 TestRevokeWritesOneSessionEvent	6
 TestRoutedUserAccessTokenOnRealStores	6
 TestSessionIssuedBeforeThePasswordStampIsVoid	6
+TestSessionStateDiffersExactlyOnTheNamedIntendedSet	6
 TestSessionStateParityOnWriterRows	6
 TestSessionsIssuedAfterThePasswordStampStayLive	6
 TestSignInForADisabledPrincipalWritesNothingWhenUsersOwned	6

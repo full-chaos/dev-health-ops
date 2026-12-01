@@ -272,7 +272,12 @@ func TestCatalogMatchesTheFrozenGolden(t *testing.T) {
 // have when the golden was recorded: measure -> why it was added. The golden is a recording and is not edited; a
 // named measure is taken out of the result before the comparison, and must be present.
 var catalogMeasuresAfterTheRecording = map[string]string{
-	"issue_size": "CHAOS-9619: Investment measured by work-unit issue size (D5999)",
+	"issue_size":                     "CHAOS-9619: Investment measured by work-unit issue size (D5999)",
+	"pipeline_completed_runs":        "CHAOS-14020: pipeline run counts",
+	"pipeline_cancelled_runs":        "CHAOS-14020: pipeline run counts",
+	"pipeline_skipped_runs":          "CHAOS-14020: pipeline run counts",
+	"pipeline_unfinished_runs":       "CHAOS-14020: pipeline run counts",
+	"pipeline_unfinished_stale_runs": "CHAOS-14020: pipeline run counts",
 }
 
 func withoutMeasuresAfterTheRecording(t *testing.T, measures []model.CatalogMeasure) []model.CatalogMeasure {

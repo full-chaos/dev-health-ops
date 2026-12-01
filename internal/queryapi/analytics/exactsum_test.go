@@ -101,7 +101,9 @@ func TestFlowMatrixFixedTemplatesAreUnchanged(t *testing.T) {
 var everyMeasure = []Measure{
 	MeasureCount, MeasureChurnLOC, MeasurePRReworkRatio, MeasureCycleTimeHours, MeasureThroughput,
 	MeasurePipelineSuccessRate, MeasurePipelineFailureRate, MeasurePipelineDurationP95, MeasurePipelineQueueTime,
-	MeasurePipelineRerunRate, MeasureTestPassRate, MeasureTestFailureRate, MeasureTestFlakeRate,
+	MeasurePipelineRerunRate, MeasurePipelineCompletedRuns, MeasurePipelineCancelledRuns, MeasurePipelineSkippedRuns,
+	MeasurePipelineUnfinishedRuns, MeasurePipelineUnfinishedStaleRuns, MeasureTestPassRate, MeasureTestFailureRate,
+	MeasureTestFlakeRate,
 	MeasureTestSuiteDurationP95, MeasureCoverageLinePct, MeasureCoverageBranchPct, MeasureCoverageDeltaPct,
 	MeasureFlagFrictionDelta, MeasureFlagErrorRateDelta, MeasureFlagCoverageRatio, MeasureFlagActivationRate,
 }

@@ -88,28 +88,34 @@ const (
 type Measure string
 
 const (
-	MeasureCount                Measure = "count"
-	MeasureIssueSize            Measure = "issue_size"
-	MeasureChurnLOC             Measure = "churn_loc"
-	MeasurePRReworkRatio        Measure = "pr_rework_ratio"
-	MeasureCycleTimeHours       Measure = "cycle_time_hours"
-	MeasureThroughput           Measure = "throughput"
-	MeasurePipelineSuccessRate  Measure = "pipeline_success_rate"
-	MeasurePipelineFailureRate  Measure = "pipeline_failure_rate"
-	MeasurePipelineDurationP95  Measure = "pipeline_duration_p95"
-	MeasurePipelineQueueTime    Measure = "pipeline_queue_time"
-	MeasurePipelineRerunRate    Measure = "pipeline_rerun_rate"
-	MeasureTestPassRate         Measure = "test_pass_rate"
-	MeasureTestFailureRate      Measure = "test_failure_rate"
-	MeasureTestFlakeRate        Measure = "test_flake_rate"
-	MeasureTestSuiteDurationP95 Measure = "test_suite_duration_p95"
-	MeasureCoverageLinePct      Measure = "coverage_line_pct"
-	MeasureCoverageBranchPct    Measure = "coverage_branch_pct"
-	MeasureCoverageDeltaPct     Measure = "coverage_delta_pct"
-	MeasureFlagFrictionDelta    Measure = "flag_friction_delta"
-	MeasureFlagErrorRateDelta   Measure = "flag_error_rate_delta"
-	MeasureFlagCoverageRatio    Measure = "flag_coverage_ratio"
-	MeasureFlagActivationRate   Measure = "flag_activation_rate"
+	MeasureCount               Measure = "count"
+	MeasureIssueSize           Measure = "issue_size"
+	MeasureChurnLOC            Measure = "churn_loc"
+	MeasurePRReworkRatio       Measure = "pr_rework_ratio"
+	MeasureCycleTimeHours      Measure = "cycle_time_hours"
+	MeasureThroughput          Measure = "throughput"
+	MeasurePipelineSuccessRate Measure = "pipeline_success_rate"
+	MeasurePipelineFailureRate Measure = "pipeline_failure_rate"
+	MeasurePipelineDurationP95 Measure = "pipeline_duration_p95"
+	MeasurePipelineQueueTime   Measure = "pipeline_queue_time"
+	MeasurePipelineRerunRate   Measure = "pipeline_rerun_rate"
+	// The pipeline run counts (CHAOS-14020), summed by pipelineRunCountSum.
+	MeasurePipelineCompletedRuns       Measure = "pipeline_completed_runs"
+	MeasurePipelineCancelledRuns       Measure = "pipeline_cancelled_runs"
+	MeasurePipelineSkippedRuns         Measure = "pipeline_skipped_runs"
+	MeasurePipelineUnfinishedRuns      Measure = "pipeline_unfinished_runs"
+	MeasurePipelineUnfinishedStaleRuns Measure = "pipeline_unfinished_stale_runs"
+	MeasureTestPassRate                Measure = "test_pass_rate"
+	MeasureTestFailureRate             Measure = "test_failure_rate"
+	MeasureTestFlakeRate               Measure = "test_flake_rate"
+	MeasureTestSuiteDurationP95        Measure = "test_suite_duration_p95"
+	MeasureCoverageLinePct             Measure = "coverage_line_pct"
+	MeasureCoverageBranchPct           Measure = "coverage_branch_pct"
+	MeasureCoverageDeltaPct            Measure = "coverage_delta_pct"
+	MeasureFlagFrictionDelta           Measure = "flag_friction_delta"
+	MeasureFlagErrorRateDelta          Measure = "flag_error_rate_delta"
+	MeasureFlagCoverageRatio           Measure = "flag_coverage_ratio"
+	MeasureFlagActivationRate          Measure = "flag_activation_rate"
 )
 
 // BucketInterval is the Go port of sql/validate.py's BucketInterval enum.
@@ -377,6 +383,10 @@ func dbExpression(measure Measure, useInvestment, useRepoAllocation bool) (strin
 		return pooledQueueMean, nil // NULL for a group with no sample (orgpooled.go)
 	case MeasurePipelineRerunRate:
 		return weightedRateSQL(pipelineRerunTerms), nil
+	case MeasurePipelineCompletedRuns, MeasurePipelineCancelledRuns, MeasurePipelineSkippedRuns,
+		MeasurePipelineUnfinishedRuns, MeasurePipelineUnfinishedStaleRuns:
+		sum, _ := pipelineRunCountSum(measure)
+		return sum, nil
 	case MeasureTestPassRate:
 		return weightedRateSQL(testPassTerms), nil
 	case MeasureTestFailureRate:
@@ -411,7 +421,8 @@ func dbExpression(measure Measure, useInvestment, useRepoAllocation bool) (strin
 func measureSourceTable(measure Measure) string {
 	switch measure {
 	case MeasurePipelineSuccessRate, MeasurePipelineFailureRate, MeasurePipelineDurationP95,
-		MeasurePipelineQueueTime, MeasurePipelineRerunRate:
+		MeasurePipelineQueueTime, MeasurePipelineRerunRate, MeasurePipelineCompletedRuns, MeasurePipelineCancelledRuns,
+		MeasurePipelineSkippedRuns, MeasurePipelineUnfinishedRuns, MeasurePipelineUnfinishedStaleRuns:
 		return "testops_pipeline_metrics_daily"
 	case MeasureTestPassRate, MeasureTestFailureRate, MeasureTestFlakeRate, MeasureTestSuiteDurationP95:
 		return "testops_test_metrics_daily"
@@ -449,6 +460,30 @@ var (
 	pipelineFailureTerms = rateTerms{"SUM(failure_count)", "SUM(success_count) + SUM(failure_count)"}
 	pipelineRerunTerms   = rateTerms{"SUM(rerun_rate * pipelines_count)", "SUM(pipelines_count)"}
 )
+
+// pipelineRunCountSum is the sum of a pipeline run count over the stored rows of a group; ok is false for every other
+// measure. Completed runs are the succeeded and the failed runs. The skipped, unfinished and stale-unfinished counts are
+// Nullable (migration 155): a row stored before the migration and not yet recomputed makes its whole group NULL, so a
+// count is never 0 for runs that were not reported. The ORG series takes the same sum.
+func pipelineRunCountSum(measure Measure) (sum string, ok bool) {
+	switch measure {
+	case MeasurePipelineCompletedRuns:
+		return "SUM(success_count) + SUM(failure_count)", true
+	case MeasurePipelineCancelledRuns:
+		return "SUM(cancelled_count)", true
+	case MeasurePipelineSkippedRuns:
+		return reportedCountSum("skipped_count"), true
+	case MeasurePipelineUnfinishedRuns:
+		return reportedCountSum("unfinished_count"), true
+	case MeasurePipelineUnfinishedStaleRuns:
+		return reportedCountSum("unfinished_stale_count"), true
+	}
+	return "", false
+}
+
+func reportedCountSum(column string) string {
+	return "if(countIf(" + column + " IS NULL) > 0, NULL, SUM(" + column + "))"
+}
 
 // The test pass and failure rates divide by the cases that passed or failed (failed_count holds failed and errored
 // cases); skipped and quarantined cases are in neither side, so the two rates add up to 100.

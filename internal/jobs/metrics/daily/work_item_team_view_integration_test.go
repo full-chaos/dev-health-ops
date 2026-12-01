@@ -88,9 +88,10 @@ WHERE org_id = ? AND day = ? AND row_view = 'org'`, org, scopeReadDay).Scan(&sum
 // One org, three items done on the day in one work scope: it-1 of team-a with
 // co-owner team-b, it-2 of team-a, it-3 of team-b. it-4 is stored under two
 // repositories in two work scopes, team-c on its org winner (repo A) and team-d
-// on its other copy, with co-owner team-e. The team view counts each item once
-// for each team that owns a stored copy, under the scope of its org winner; the
-// org view counts each item once.
+// on its other copy, with co-owner team-e. it-5's copy in repo B (team-g) was
+// done two days before, so it is not a live copy of the day and team-g gets no
+// row. The team view counts each item once for each team that owns a live copy,
+// under the scope of its org winner; the org view counts each item once.
 func TestWorkItemWritersEmitOneTeamRowPerItemAndOwningTeam(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -102,6 +103,9 @@ func TestWorkItemWritersEmitOneTeamRowPerItemAndOwningTeam(t *testing.T) {
 		scopeReadItem{org: org, repo: scopeReadRepoA, id: "it-3", projectID: "proj-1"},
 		scopeReadItem{org: org, repo: scopeReadRepoA, id: "it-4", projectID: "proj-1", lastSynced: scopeReadDay.Add(13 * time.Hour)},
 		scopeReadItem{org: org, repo: scopeReadRepoB, id: "it-4", projectID: "proj-2"},
+		scopeReadItem{org: org, repo: scopeReadRepoA, id: "it-5", projectID: "proj-1", lastSynced: scopeReadDay.Add(13 * time.Hour)},
+		scopeReadItem{org: org, repo: scopeReadRepoB, id: "it-5", projectID: "proj-2",
+			createdAt: scopeReadDay.Add(-72 * time.Hour), completedAt: scopeReadDay.Add(-48 * time.Hour)},
 	)
 	seedTeamViewOwners(t, ctx, conn, org,
 		teamViewOwner{scopeReadRepoA, "it-1", "team-a", 1},
@@ -111,6 +115,8 @@ func TestWorkItemWritersEmitOneTeamRowPerItemAndOwningTeam(t *testing.T) {
 		teamViewOwner{scopeReadRepoA, "it-4", "team-c", 1},
 		teamViewOwner{scopeReadRepoB, "it-4", "team-d", 1},
 		teamViewOwner{scopeReadRepoB, "it-4", "team-e", 2},
+		teamViewOwner{scopeReadRepoA, "it-5", "team-f", 1},
+		teamViewOwner{scopeReadRepoB, "it-5", "team-g", 1},
 	)
 
 	// The team_name of a co-owner team (team-b, team-e) comes from its own
@@ -121,6 +127,7 @@ func TestWorkItemWritersEmitOneTeamRowPerItemAndOwningTeam(t *testing.T) {
 		{scope: teamViewScopeOfASplitItem, team: "team-c", completed: 1, name: "Name team-c"},
 		{scope: teamViewScopeOfASplitItem, team: "team-d", completed: 1, name: "Name team-d"},
 		{scope: teamViewScopeOfASplitItem, team: "team-e", completed: 1, name: "Name team-e"},
+		{scope: "proj-1", team: "team-f", completed: 1, name: "Name team-f"},
 	}
 	check := func(step string) {
 		t.Helper()
@@ -135,11 +142,14 @@ func TestWorkItemWritersEmitOneTeamRowPerItemAndOwningTeam(t *testing.T) {
 				t.Errorf("%s: team view %s team_name = %q, want %q", step, key, got[key].name, row.name)
 			}
 		}
+		if _, stale := got["proj-1/team-g"]; stale {
+			t.Errorf("%s: team-g owns only a copy of it-5 that is not live on the day (done two days before) and has a team row %v", step, got["proj-1/team-g"])
+		}
 		if len(got) != len(want) {
 			t.Errorf("%s: live team keys = %v, want the %d keys %v", step, got, len(want), want)
 		}
-		if completed := orgViewCompleted(t, ctx, conn, org); completed != 4 {
-			t.Errorf("%s: org view items_completed = %v, want 4 (each item once)", step, completed)
+		if completed := orgViewCompleted(t, ctx, conn, org); completed != 5 {
+			t.Errorf("%s: org view items_completed = %v, want 5 (each item once)", step, completed)
 		}
 	}
 

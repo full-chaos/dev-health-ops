@@ -1624,7 +1624,11 @@ project (section 0.1): a native team key gives one team.
   `team_id`. Their writers keep the primary team (`Resolve()` and the `is_primary = 1` loaders
   `LoadWorkItemPrimaryTeamAttributions` / `loadWorkItemScopeAttributions`), so organization totals do not
   change. A rollup-based team view shows a co-owned item under its primary team only, until the rollup rows
-  carry the team set with one organization-counted row per set. Linked-issue inheritance (section 2) also
+  carry the team set with one organization-counted row per set. `work_item_metrics_daily` carries it: its
+  team rows (`row_view = 'team'`, CHAOS-14749) count each item of the org set once for its primary team
+  (unassigned too) and once for every other team of any live copy of the item (a copy that passes the day predicate of the org winner read)
+  (`workitemmetrics.FanOutToOwningTeams`), under the work scope of the item's org row; a team reader takes them
+  through `rowview.TeamSource`, which prefers a live team row to the org row of the same key. Linked-issue inheritance (section 2) also
   passes the primary team only. One exception holds the team set: the `team_split_*` arrays of a
   `work_item_user_metrics_daily` row, which the work_item family fills from one more read,
   `loadWorkItemScopeTeamSets` (`is_primary IN (1, 2)`, one row per item and team), for the landscape only; the row's

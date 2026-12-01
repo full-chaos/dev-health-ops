@@ -256,7 +256,7 @@ func rowsByDay(
 			continue
 		}
 		if team {
-			items, dayAttributions = workitemmetrics.FanOutToOwningTeams(items, dayAttributions, liveOwners(versions, owners, day, dayEnd))
+			items, dayAttributions = workitemmetrics.FanOutToOwningTeams(items, dayAttributions, LiveOwners(versions, owners, day, dayEnd))
 		}
 		if rows := workitemmetrics.ComputeStoredItemsDay(day, items, nil, dayAttributions).MetricsDaily; len(rows) > 0 {
 			out[day] = rows
@@ -265,9 +265,9 @@ func rowsByDay(
 	return out
 }
 
-// liveOwners are the owner teams of the stored rows that pass the day's predicate,
-// by item id: the teams of an item's live copies.
-func liveOwners(versions []Version, owners map[Address][]workitemmetrics.TeamOwner, day, dayEnd time.Time) map[string][]workitemmetrics.TeamOwner {
+// LiveOwners are the owner teams of the stored rows that pass the predicate of the
+// day [day, dayEnd), by item id: the teams of an item's live copies.
+func LiveOwners(versions []Version, owners map[Address][]workitemmetrics.TeamOwner, day, dayEnd time.Time) map[string][]workitemmetrics.TeamOwner {
 	out := map[string][]workitemmetrics.TeamOwner{}
 	for _, v := range versions {
 		if workitemmetrics.PassesDayPredicate(v.Item.Status, v.Item.CreatedAt, v.Item.CompletedAt, day, dayEnd) {

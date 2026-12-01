@@ -71,6 +71,8 @@ func TestRepoLinkedOneTeamCountsAnItemForEveryLiveCopyTeam(t *testing.T) {
 		items := fanOutItems(coOwners)
 		viewWorldSeed(ctx, t, admin, full, items, func(viewWorldItem) bool { return true })
 		viewWorldSeed(ctx, t, admin, linked, items, func(item viewWorldItem) bool { return viewWorldLinkedTo(item, oracleR1) })
+		// The full world's per-item blocked rows (work_item_blocked_durations_daily) are what blocked_work reads at request time.
+		viewWorldFill(ctx, t, admin, full)
 		viewWorldFill(ctx, t, admin, linked)
 		worlds[coOwners] = [2]string{full, linked}
 	}

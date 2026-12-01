@@ -101,7 +101,8 @@ type repoLinkedView struct {
 	rowsByDay map[time.Time][]workitemmetrics.MetricsDailyRow
 }
 
-// blockedItemRow is one (day, team) of the per-item blocked hours.
+// blockedItemRow is the per-item blocked hours of one (day, team); a team can have two
+// rows of a day (its own items and the items it co-owns, readCoOwnedBlocked).
 type blockedItemRow struct {
 	Day      time.Time
 	TeamID   string
@@ -240,19 +241,29 @@ func (loader *repoLinkedLoader) readLinked(ctx context.Context, view *repoLinked
 	if err := loader.readCoverage(ctx, budget, view); err != nil {
 		return nil, err
 	}
+	// One team reads the team rows of the daily tables (oneTeamScope; the four metrics
+	// are team-scoped): an item counts for every team that owns a live copy of it. A
+	// team set and the organization read the org rows: each item once.
+	oneTeam := oneTeamScope("team", loader.f)
+	var owners map[linkeditems.Address][]workitemmetrics.TeamOwner
+	if oneTeam {
+		if owners, err = loader.items(budget).ReadOwners(ctx, loader.f.Scope.IDs[0]); err != nil {
+			return nil, err
+		}
+	}
 	blocked, err := loader.readBlocked(ctx, budget)
 	if err != nil {
 		return nil, err
 	}
-	view.blocked = blocked
-	// One team reads the team rows of the daily table (oneTeamScope; the four metrics
-	// are team-scoped): an item counts for every team that owns a live copy of it. A
-	// team set and the organization read the org rows: each item once.
-	if oneTeamScope("team", loader.f) {
-		owners, err := loader.items(budget).ReadOwners(ctx, loader.f.Scope.IDs[0])
+	if oneTeam {
+		coOwned, err := loader.readCoOwnedBlocked(ctx, budget, loader.f.Scope.IDs[0], versions, owners)
 		if err != nil {
 			return nil, err
 		}
+		blocked = append(blocked, coOwned...)
+	}
+	view.blocked = blocked
+	if oneTeam {
 		view.rowsByDay = linkeditems.TeamRowsByDay(loader.compareStart, loader.endDay, versions, attributions, owners)
 	} else {
 		view.rowsByDay = linkeditems.RowsByDay(loader.compareStart, loader.endDay, versions, attributions)
@@ -383,6 +394,80 @@ GROUP BY day, team_id`+budget, loader.bindings())
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// readCoOwnedBlocked reads the blocked hours of the items team owns a stored row of
+// (owners: its primary or co-owner rows) that are stored under another team, and
+// keeps an item's hours of a day when the team owns a copy of it that passes the
+// day's predicate (linkeditems.LiveOwners): the full hours, as the team rows of
+// work_item_state_durations_daily hold them. The hours stored under team itself are
+// readBlocked's. One row per day, for team.
+func (loader *repoLinkedLoader) readCoOwnedBlocked(
+	ctx context.Context, budget, team string, versions []linkeditems.Version, owners map[linkeditems.Address][]workitemmetrics.TeamOwner,
+) ([]blockedItemRow, error) {
+	seen := map[string]bool{}
+	var ids []string
+	for address := range owners {
+		if !seen[address.WorkItemID] {
+			seen[address.WorkItemID] = true
+			ids = append(ids, address.WorkItemID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	sort.Strings(ids)
+	rows, err := loader.client.Query(ctx, `
+SELECT day, work_item_id, argMax(team_id, computed_at) AS team_id, argMax(duration_hours, computed_at) AS duration_hours
+FROM work_item_blocked_durations_daily
+WHERE org_id = {org_id:String} AND day >= {win_start:Date} AND day < {win_end:Date}
+  AND work_item_id IN {owned_item_ids:Array(String)}
+  AND work_item_id IN `+linkeditems.Subquery+`
+  AND (provider, work_item_id) IN (SELECT provider, work_item_id FROM work_items FINAL WHERE org_id = {org_id:String})
+GROUP BY day, provider, work_item_id`+budget, append(loader.bindings(), dhclickhouse.Binding{Name: "owned_item_ids", Value: ids}))
+	if err != nil {
+		return nil, fmt.Errorf("home: repo-linked co-owned blocked: %w", err)
+	}
+	defer rows.Close()
+	live := map[time.Time]map[string][]workitemmetrics.TeamOwner{}
+	byDay := map[time.Time]*blockedItemRow{}
+	for rows.Next() {
+		var day time.Time
+		var id, stored string
+		var hours float64
+		if err := rows.Scan(&day, &id, &stored, &hours); err != nil {
+			return nil, fmt.Errorf("home: repo-linked co-owned blocked scan: %w", err)
+		}
+		if normalizeTeamID(stored) == team {
+			continue
+		}
+		owned, ok := live[day]
+		if !ok {
+			owned = linkeditems.LiveOwners(versions, owners, day, day.AddDate(0, 0, 1))
+			live[day] = owned
+		}
+		if len(owned[id]) == 0 {
+			continue
+		}
+		row := byDay[day]
+		if row == nil {
+			row = &blockedItemRow{Day: day, TeamID: team}
+			byDay[day] = row
+		}
+		row.Duration += hours
+		if hours > 0 {
+			row.Positive++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("home: repo-linked co-owned blocked: %w", err)
+	}
+	out := make([]blockedItemRow, 0, len(byDay))
+	for _, row := range byDay {
+		out = append(out, *row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Day.Before(out[j].Day) })
+	return out, nil
 }
 
 // dayValue is one value of a window's aggregate.

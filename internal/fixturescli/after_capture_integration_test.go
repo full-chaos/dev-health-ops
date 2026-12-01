@@ -159,8 +159,9 @@ var emptyColumnsAfterTheCapture = map[string]map[string]string{
 		"target_ref_name": "127_projects_target_provenance.sql",
 	},
 	// The rule that matched a deployment's pull request link (CHAOS-9610): a
-	// captured deployment has no tier.
-	"deployments": {"pull_request_tier": "126_deployments_pull_request_tier.sql"},
+	// captured deployment has no tier. The commit sha a deployment deployed
+	// (CHAOS-9606): a captured deployment predates it.
+	"deployments": {"pull_request_tier": "126_deployments_pull_request_tier.sql", "commit_sha": "172_deployments_commit_sha.sql"},
 	// The provider's own stable id of a repository, and the path its id was
 	// minted from (CHAOS-3383): a captured repository row has neither.
 	"repos": {"provider_repo_id": "134_repos_provider_repo_id.sql", "identity_path": "138_repos_identity_path.sql"},

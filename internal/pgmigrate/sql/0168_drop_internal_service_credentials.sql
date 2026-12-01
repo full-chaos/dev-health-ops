@@ -72,7 +72,7 @@ BEGIN
             WHERE c.oid = target
         ),
         own_indexes AS (
-            SELECT i.indexrelid, regexp_replace(pg_catalog.pg_get_indexdef(i.indexrelid), ' INDEX \S+ ON ', ' INDEX ON ') AS def
+            SELECT i.indexrelid, regexp_replace(pg_catalog.pg_get_indexdef(i.indexrelid), ' INDEX [^ ]+ ON ', ' INDEX ON ') AS def
             FROM pg_catalog.pg_index AS i
             WHERE i.indrelid = target
         ),
@@ -88,7 +88,7 @@ BEGIN
         ),
         own_constraints AS (
             SELECT c.oid,
-                   c.contype || ':' || (SELECT string_agg(a.attname, ',' ORDER BY k.n)
+                   c.contype::text || ':' || (SELECT string_agg(a.attname, ',' ORDER BY k.n)
                                         FROM unnest(c.conkey) WITH ORDINALITY AS k (attnum, n)
                                         JOIN pg_catalog.pg_attribute AS a ON a.attrelid = c.conrelid AND a.attnum = k.attnum)
                    || CASE WHEN c.contype = 'f' THEN

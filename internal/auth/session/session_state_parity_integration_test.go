@@ -395,7 +395,7 @@ func TestSessionStateDiffersExactlyOnTheNamedIntendedSet(t *testing.T) {
 	}
 	expiredParent := newWeb()
 	childOfExpired := e.clientOf(t, ctx, expiredParent)
-	// Time passes: the parent's own expiry is behind it (no writer expires a session early).
+	// Expiry is time-based, so no writer is skipped: moving the stored times stands in for the clock.
 	e.guardedRow(t, ctx, "UPDATE acp.sessions SET issued_at = now() - interval '2 hours', created_at = now() - interval '2 hours', expires_at = now() - interval '1 second' WHERE id = $1",
 		[]any{expiredParent}, nil)
 	liveParent := newWeb()

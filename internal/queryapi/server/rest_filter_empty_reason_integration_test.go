@@ -21,7 +21,8 @@ import (
 // (CHAOS-9098), one value for the whole answer: every combination of named
 // repositories (held by the team, existing but not held, unknown), with and
 // without a team scope, with and without rows in the window. Filters AND and
-// never widen (D5844); an id that resolves to nothing is no data (D5841).
+// never widen (D5844); an id that resolves to nothing is no data (D5841). A team
+// scope that names no repository and owns none says team_owns_no_repository (CHAOS-13870).
 // Real handler, real ClickHouse.
 func TestRESTHomeNamesWhyAFilterCombinationMatchedNothing(t *testing.T) {
 	conn, client := startTeamScopeClickHouse(t)
@@ -78,6 +79,7 @@ func TestRESTHomeNamesWhyAFilterCombinationMatchedNothing(t *testing.T) {
 		return `{"filters":{` + scope + what + window + `}}`
 	}
 	team := `"scope":{"level":"team","ids":["team-one"]},`
+	ownsNone := `"scope":{"level":"team","ids":["team-owns-none"]},`
 	cases := []struct {
 		name string
 		body string
@@ -85,6 +87,9 @@ func TestRESTHomeNamesWhyAFilterCombinationMatchedNothing(t *testing.T) {
 	}{
 		{"no repository, no team", filters(""), nil},
 		{"no repository, a team", filters(team), nil},
+		{"no repository, a team that owns no repository", filters(ownsNone), "team_owns_no_repository"},
+		{"a team that owns no repository and a repository: the repository rule", filters(ownsNone, notHeld.String()), "repository_not_in_team"},
+		{"a team that owns no repository and an unknown repository: the repository rule", filters(ownsNone, unknown), "repository_not_found"},
 		{"an empty string names nothing", filters(team, ""), nil},
 		{"a held repository", filters(team, held.String()), nil},
 		{"a held repository by name", filters(team, "acme/held"), nil},

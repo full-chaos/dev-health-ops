@@ -82,7 +82,8 @@ type Response struct {
 	// cannot (the team and person grains plot rows no repository keys).
 	// FilterEmptyReason: null, or why a filter set that names repositories matched
 	// nothing (repository_not_in_team / repository_not_found), the one definition of
-	// teamscope.ClassifyEmptyFilter.
+	// teamscope.ClassifyEmptyFilter, or, at the repository grain with no repository
+	// named, team_owns_no_repository when the selected teams own none (CHAOS-13870).
 	RepoFilterApplied *bool   `json:"repo_filter_applied" pyjson:"nullable"`
 	FilterEmptyReason *string `json:"filter_empty_reason" pyjson:"nullable"`
 }

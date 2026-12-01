@@ -90,6 +90,8 @@ func TestEveryRouteIsGuardedAtAdminOrg(t *testing.T) {
 		"GET /api/v1/admin/backfill-jobs/{job_id}",
 		"GET /api/v1/admin/sync-runs/{run_id}",
 		"GET /api/v1/admin/sync-runs/{run_id}/units",
+		"POST /api/v1/admin/sync-runs/{run_id}/cancel",
+		"POST /api/v1/admin/backfill-jobs/{job_id}/cancel",
 	}
 	if len(routes) != len(want) {
 		t.Fatalf("%d routes, want %d", len(routes), len(want))

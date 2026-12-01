@@ -40,7 +40,7 @@ func TestNilStabilityReadsAbsent(t *testing.T) {
 		{&day1, nil, nil, nil, nil, nil, nil, nil, 0.8},
 		{&day2, nil, nil, nil, nil, nil, nil, nil, nil},
 	}}
-	got, err := Resolve(context.Background(), client, "org-1", model.TestOpsRiskInput{StartDate: date("2026-11-13"), EndDate: date("2026-11-14")})
+	got, err := Resolve(context.Background(), client, "org-1", model.TestOpsRiskInput{StartDate: date("2026-11-13"), EndDate: date("2026-11-14")}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

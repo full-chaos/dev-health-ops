@@ -79,7 +79,7 @@ func TestRealClickHouse_TestopsRiskRepoIdsMatch(t *testing.T) {
 			conf, drag, stab float64
 			quadrant         string
 		}{"acme/api": {0.4, 7, 0.3, "acme/api"}, "acme/api-v2": {0.8, 2, 0.9, "acme/api-v2"}} {
-			got, err := Resolve(ctx, client, org, window(name))
+			got, err := Resolve(ctx, client, org, window(name), false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +99,7 @@ func TestRealClickHouse_TestopsRiskRepoIdsMatch(t *testing.T) {
 		seed(org, rA, 0.8, 2, 0.9)
 		seed(org, rB, 0.4, 7, 0.3)
 		for name, ids := range map[string][]string{"blank only": {""}, "blank and a name": {"", "acme/web"}} {
-			got, err := Resolve(ctx, client, org, window(ids...))
+			got, err := Resolve(ctx, client, org, window(ids...), false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -121,7 +121,7 @@ func TestRealClickHouse_TestopsRiskRepoIdsMatch(t *testing.T) {
 		// rC has risk rows and no catalog row: the quadrant names it by its id.
 		seed(org, rB, 0.4, 7, 0.3)
 		seed(org, rC, 0.9, 1, 0.8)
-		all, err := Resolve(ctx, client, org, window())
+		all, err := Resolve(ctx, client, org, window(), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +132,7 @@ func TestRealClickHouse_TestopsRiskRepoIdsMatch(t *testing.T) {
 		if !listed {
 			t.Fatalf("the quadrant does not list %s: %#v", rC, all.QuadrantData)
 		}
-		got, err := Resolve(ctx, client, org, window(rC))
+		got, err := Resolve(ctx, client, org, window(rC), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +150,7 @@ func TestRealClickHouse_TestopsRiskRepoIdsMatch(t *testing.T) {
 		seed(other, rB, 0.4, 7, 0.3)
 		seed(other, rC, 0.2, 9, 0.1)
 		for name, ids := range map[string][]string{"name of the other org": {"acme/b"}, "id of the other org": {rB, rC}} {
-			got, err := Resolve(ctx, client, org, window(ids...))
+			got, err := Resolve(ctx, client, org, window(ids...), false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -158,7 +158,7 @@ func TestRealClickHouse_TestopsRiskRepoIdsMatch(t *testing.T) {
 				t.Errorf("%s: confidence %v drag %v quadrant %#v, want an empty answer", name, got.ReleaseConfidence, got.QualityDragHours, got.QuadrantData)
 			}
 		}
-		same, err := Resolve(ctx, client, org, window("acme/a"))
+		same, err := Resolve(ctx, client, org, window("acme/a"), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +175,7 @@ func TestRealClickHouse_TestopsRiskRepoIdsMatch(t *testing.T) {
 		repo(org, letters, "acme/b", t1)
 		seed(org, rA, 0.8, 2, 0.9)
 		seed(org, letters, 0.4, 7, 0.3)
-		mixed, err := Resolve(ctx, client, org, window("", letters))
+		mixed, err := Resolve(ctx, client, org, window("", letters), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,7 +185,7 @@ func TestRealClickHouse_TestopsRiskRepoIdsMatch(t *testing.T) {
 		if strings.ToUpper(letters) == letters {
 			t.Fatal("the upper-case control id equals the lower-case one: the cell would prove nothing")
 		}
-		upper, err := Resolve(ctx, client, org, window(strings.ToUpper(letters)))
+		upper, err := Resolve(ctx, client, org, window(strings.ToUpper(letters)), false)
 		if err != nil {
 			t.Fatal(err)
 		}

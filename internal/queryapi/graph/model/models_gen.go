@@ -1765,6 +1765,8 @@ type TestOpsRiskResult struct {
 	DragDelta          *float64                   `json:"dragDelta,omitempty"`
 	StabilitySpark     []TestOpsRiskSparkPoint    `json:"stabilitySpark"`
 	StabilityDelta     *float64                   `json:"stabilityDelta,omitempty"`
+	// Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ``teamIds`` selects teams that together own no repository (team_repo_ownership, as of now). Null when ``teamIds`` is not set, and when the selected teams own one or more repositories, also when the window has no rows.
+	FilterEmptyReason *string `json:"filterEmptyReason,omitempty"`
 }
 
 type TestOpsRiskSparkPoint struct {

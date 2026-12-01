@@ -84,7 +84,7 @@ func TestRealClickHouse_TestopsRiskQualityDragPartial(t *testing.T) {
 	}
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date(c.start), EndDate: date(c.end)})
+			got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date(c.start), EndDate: date(c.end)}, false)
 			if err != nil {
 				t.Fatal(err)
 			}

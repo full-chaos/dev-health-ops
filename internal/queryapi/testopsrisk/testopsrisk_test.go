@@ -161,7 +161,7 @@ func TestResolve_MatchesPythonCells(t *testing.T) {
 			for _, q := range c.Quad {
 				cl.quadrant = append(cl.quadrant, []any{q.Label, nil, q.Success, q.Pass})
 			}
-			got, err := Resolve(context.Background(), cl, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")})
+			got, err := Resolve(context.Background(), cl, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -219,7 +219,7 @@ func TestResolve_MatchesPythonCells(t *testing.T) {
 
 func TestResolve_ScopesEveryStatement(t *testing.T) {
 	cl := &fakeClient{}
-	if _, err := Resolve(context.Background(), cl, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")}); err != nil {
+	if _, err := Resolve(context.Background(), cl, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")}, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(cl.statements) != 2 {
@@ -283,7 +283,7 @@ func TestResolve_SkipsRowsWithoutADay(t *testing.T) {
 		{nil, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0, nil, 0.5},
 		{day, 0.8, nil, nil, nil, nil, nil, nil, nil},
 	}}
-	got, err := Resolve(context.Background(), cl, "o", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")})
+	got, err := Resolve(context.Background(), cl, "o", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestResolve_QuadrantPointsCarryTheRepoName(t *testing.T) {
 		{"acme/web", "acme/web", 0.9, 0.8},
 		{"33333333-3333-3333-3333-333333333333", nil, 0.5, 0.4},
 	}}
-	got, err := Resolve(context.Background(), cl, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")})
+	got, err := Resolve(context.Background(), cl, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestQuadrantStatement_NamesOnlyFromTheOrgScopedCatalogue(t *testing.T) {
 func TestResolve_WhitespaceQuadrantNameIsNil(t *testing.T) {
 	ws := " \t"
 	cl := &fakeClient{quadrant: [][]any{{"acme/web", &ws, 0.9, 0.8}}}
-	got, err := Resolve(context.Background(), cl, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")})
+	got, err := Resolve(context.Background(), cl, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestResolve_QualityDragPartialFollowsTheLatestDragDay(t *testing.T) {
 		"no drag value on the day": {[][]any{{&day1, 0.5, nil, nil, nil, nil, nil, nil, nil}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := Resolve(context.Background(), &fakeClient{daily: c.rows}, "o", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")})
+			got, err := Resolve(context.Background(), &fakeClient{daily: c.rows}, "o", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31")}, false)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -39,7 +39,7 @@ func bindingMap(b []clickhouse.Binding) map[string]any {
 func TestResolve_ScopeIsInEveryRead(t *testing.T) {
 	cl := &fakeClient{}
 	in := model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31"), RepoIds: []string{"acme/web"}, TeamIds: []string{"team-1"}}
-	if _, err := Resolve(context.Background(), cl, "org-1", in); err != nil {
+	if _, err := Resolve(context.Background(), cl, "org-1", in, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(cl.statements) != 2 {
@@ -93,7 +93,7 @@ func TestResolve_NoScopeSendsTheBaseStatementsAndBindings(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			cl := &fakeClient{}
-			if _, err := Resolve(context.Background(), cl, "org-1", in); err != nil {
+			if _, err := Resolve(context.Background(), cl, "org-1", in, false); err != nil {
 				t.Fatal(err)
 			}
 			if cl.statements[0] != dailyQuery || cl.statements[1] != quadrantQuery {

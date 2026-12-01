@@ -49,6 +49,8 @@ import (
 // one version per key (argMax of the measures tuple by computed_at and hash); status, body and statement count are unchanged.
 // Re-pinned for CHAOS-14430 again: a repository table hashes one fixed column list for all its metrics; status, body
 // and statement count are unchanged.
+// Re-pinned for CHAOS-14771: the explain statement digest moved because its contributor and driver rows, one per team,
+// read each team's view; status, body and statement count are unchanged.
 const rule1NoOrgGolden = `{"edge caller, user access token routed | drilldown_issues":{"body":"{\"items\":[]}",
 "digest":"73c3edacbc2a0598",
 "statements":1,
@@ -58,7 +60,7 @@ const rule1NoOrgGolden = `{"edge caller, user access token routed | drilldown_is
 "statements":1,
 "status":200},
 "edge caller, user access token routed | explain":{"body":"{\"metric\":\"blocked_work\",\"label\":\"Blocked Work\",\"unit\":\"hours\",\"value\":0.0,\"delta_pct\":null,\"drivers\":[],\"contributors\":[],\"drilldown_links\":{\"prs\":\"/api/v1/drilldown/prs?metric=blocked_work\",\"issues\":\"/api/v1/drilldown/issues?metric=blocked_work\"},\"repositories\":null,\"source_url\":null,\"has_data\":false,\"has_prior_data\":false,\"source\":null,\"link_tier\":null,\"rate_state\":null,\"evidence_basis\":null}",
-"digest":"abf3963f76ee7d24",
+"digest":"fbcdcebca48428b4",
 "statements":5,
 "status":200},
 "edge caller, user access token routed | filteroptions":{"body":"{\"teams\":[],\"repos\":[],\"services\":[],\"developers\":[],\"work_category\":[\"feature_delivery\",\"maintenance\",\"operational\",\"quality\",\"risk\",\"feature_delivery.customer\",\"feature_delivery.enablement\",\"feature_delivery.roadmap\",\"maintenance.debt\",\"maintenance.refactor\",\"maintenance.upgrade\",\"operational.incident_response\",\"operational.on_call\",\"operational.support\",\"quality.bugfix\",\"quality.reliability\",\"quality.testing\",\"risk.compliance\",\"risk.security\",\"risk.vulnerability\"],\"issue_type\":[],\"flow_stage\":[]}",
@@ -142,7 +144,7 @@ const rule1NoOrgGolden = `{"edge caller, user access token routed | drilldown_is
 "statements":1,
 "status":200},
 "edge token | explain":{"body":"{\"metric\":\"blocked_work\",\"label\":\"Blocked Work\",\"unit\":\"hours\",\"value\":0.0,\"delta_pct\":null,\"drivers\":[],\"contributors\":[],\"drilldown_links\":{\"prs\":\"/api/v1/drilldown/prs?metric=blocked_work\",\"issues\":\"/api/v1/drilldown/issues?metric=blocked_work\"},\"repositories\":null,\"source_url\":null,\"has_data\":false,\"has_prior_data\":false,\"source\":null,\"link_tier\":null,\"rate_state\":null,\"evidence_basis\":null}",
-"digest":"abf3963f76ee7d24",
+"digest":"fbcdcebca48428b4",
 "statements":5,
 "status":200},
 "edge token | filteroptions":{"body":"{\"teams\":[],\"repos\":[],\"services\":[],\"developers\":[],\"work_category\":[\"feature_delivery\",\"maintenance\",\"operational\",\"quality\",\"risk\",\"feature_delivery.customer\",\"feature_delivery.enablement\",\"feature_delivery.roadmap\",\"maintenance.debt\",\"maintenance.refactor\",\"maintenance.upgrade\",\"operational.incident_response\",\"operational.on_call\",\"operational.support\",\"quality.bugfix\",\"quality.reliability\",\"quality.testing\",\"risk.compliance\",\"risk.security\",\"risk.vulnerability\"],\"issue_type\":[],\"flow_stage\":[]}",
@@ -226,7 +228,7 @@ const rule1NoOrgGolden = `{"edge caller, user access token routed | drilldown_is
 "statements":1,
 "status":200},
 "user access token routed | explain":{"body":"{\"metric\":\"blocked_work\",\"label\":\"Blocked Work\",\"unit\":\"hours\",\"value\":0.0,\"delta_pct\":null,\"drivers\":[],\"contributors\":[],\"drilldown_links\":{\"prs\":\"/api/v1/drilldown/prs?metric=blocked_work\",\"issues\":\"/api/v1/drilldown/issues?metric=blocked_work\"},\"repositories\":null,\"source_url\":null,\"has_data\":false,\"has_prior_data\":false,\"source\":null,\"link_tier\":null,\"rate_state\":null,\"evidence_basis\":null}",
-"digest":"abf3963f76ee7d24",
+"digest":"fbcdcebca48428b4",
 "statements":5,
 "status":200},
 "user access token routed | filteroptions":{"body":"{\"teams\":[],\"repos\":[],\"services\":[],\"developers\":[],\"work_category\":[\"feature_delivery\",\"maintenance\",\"operational\",\"quality\",\"risk\",\"feature_delivery.customer\",\"feature_delivery.enablement\",\"feature_delivery.roadmap\",\"maintenance.debt\",\"maintenance.refactor\",\"maintenance.upgrade\",\"operational.incident_response\",\"operational.on_call\",\"operational.support\",\"quality.bugfix\",\"quality.reliability\",\"quality.testing\",\"risk.compliance\",\"risk.security\",\"risk.vulnerability\"],\"issue_type\":[],\"flow_stage\":[]}",
@@ -310,7 +312,7 @@ const rule1NoOrgGolden = `{"edge caller, user access token routed | drilldown_is
 "statements":1,
 "status":200},
 "user access token routed, PDP shadow, cell off | explain":{"body":"{\"metric\":\"blocked_work\",\"label\":\"Blocked Work\",\"unit\":\"hours\",\"value\":0.0,\"delta_pct\":null,\"drivers\":[],\"contributors\":[],\"drilldown_links\":{\"prs\":\"/api/v1/drilldown/prs?metric=blocked_work\",\"issues\":\"/api/v1/drilldown/issues?metric=blocked_work\"},\"repositories\":null,\"source_url\":null,\"has_data\":false,\"has_prior_data\":false,\"source\":null,\"link_tier\":null,\"rate_state\":null,\"evidence_basis\":null}",
-"digest":"abf3963f76ee7d24",
+"digest":"fbcdcebca48428b4",
 "statements":5,
 "status":200},
 "user access token routed, PDP shadow, cell off | filteroptions":{"body":"{\"teams\":[],\"repos\":[],\"services\":[],\"developers\":[],\"work_category\":[\"feature_delivery\",\"maintenance\",\"operational\",\"quality\",\"risk\",\"feature_delivery.customer\",\"feature_delivery.enablement\",\"feature_delivery.roadmap\",\"maintenance.debt\",\"maintenance.refactor\",\"maintenance.upgrade\",\"operational.incident_response\",\"operational.on_call\",\"operational.support\",\"quality.bugfix\",\"quality.reliability\",\"quality.testing\",\"risk.compliance\",\"risk.security\",\"risk.vulnerability\"],\"issue_type\":[],\"flow_stage\":[]}",

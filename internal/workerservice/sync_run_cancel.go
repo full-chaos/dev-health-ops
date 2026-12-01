@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/full-chaos/dev-health-ops/internal/syncdispatchruntime"
@@ -206,12 +207,34 @@ RETURNING requests.id::text, requests.org_id::text, requests.sync_run_id::text, 
 // work runs one claimed request. A cancel that cannot run now (lock timeout, a unit reclaimed in between) releases the
 // claim for the next step, until the request has had MaxAttempts claims; it is then closed failed.
 func (drain *cancelRequestDrain) work(ctx context.Context, claim cancelRequestClaim) error {
+	closedWithCancel := false
+	// The request's close commits with the cancel itself: a worker that stops after its cancel commits leaves no pending
+	// request for another worker to read as already finished.
+	closeWithCancel := func(ctx context.Context, tx pgx.Tx, outcome syncdispatchruntime.CancelSyncRunOutcome) error {
+		tag, err := tx.Exec(ctx, closeRequestSQL, claim.id, claim.claimedAt, outcome.Outcome, nil, drain.now().UTC())
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errCancelRequestClaimLost
+		}
+		closedWithCancel = true
+		return nil
+	}
 	outcome, err := drain.cancelRun(ctx, drain.pool, syncdispatchruntime.CancelSyncRunRequest{
 		OrgID: claim.orgID, SyncRunID: claim.runID, ReasonCode: cancelRequestReasonCode, AllowRunning: true, Now: drain.now(),
+		BeforeCommit: closeWithCancel,
 	})
 	switch {
+	case err == nil && closedWithCancel:
+		drain.logClosed(ctx, claim, outcome.Outcome, "", outcome.UnitsFailed, true)
+		return nil
 	case err == nil:
 		return drain.close(ctx, claim, outcome.Outcome, "", outcome.UnitsFailed)
+	case errors.Is(err, errCancelRequestClaimLost):
+		drain.logger.WarnContext(ctx, "sync run cancel request claim lost before the cancel committed; the cancel rolled back",
+			"request_id", claim.id, "org_id", claim.orgID, "sync_run_id", claim.runID)
+		return nil
 	case errors.Is(err, syncdispatchruntime.ErrSyncRunNotFound):
 		return drain.close(ctx, claim, cancelRequestOutcomeFailed, "sync_run_not_found", 0)
 	case errors.Is(err, syncdispatchruntime.ErrCancelSyncRunInvalid):
@@ -234,23 +257,32 @@ WHERE id = $1::uuid AND status = 'pending' AND claimed_at = $2`, claim.id, claim
 	return nil
 }
 
-// close writes the request's outcome under its own claim: a request another worker reclaimed after this claim's lease
-// ran out is left to that worker.
+// closeRequestSQL closes a request under its own claim: a request another worker reclaimed after this claim's lease ran
+// out is left to that worker.
+const closeRequestSQL = `
+UPDATE public.sync_run_cancel_requests
+SET status = 'done', outcome = $3, error_code = $4, completed_at = $5
+WHERE id = $1::uuid AND status = 'pending' AND claimed_at = $2`
+
+// errCancelRequestClaimLost is a cancel whose request was no longer this worker's claim at its commit.
+var errCancelRequestClaimLost = errors.New("sync run cancel request is no longer this worker's claim")
+
+// close writes the request's outcome under its own claim.
 func (drain *cancelRequestDrain) close(ctx context.Context, claim cancelRequestClaim, outcome, code string, unitsFailed int) error {
 	var errorCode *string
 	if code != "" {
 		errorCode = &code
 	}
-	tag, err := drain.pool.Exec(ctx, `
-UPDATE public.sync_run_cancel_requests
-SET status = 'done', outcome = $3, error_code = $4, completed_at = $5
-WHERE id = $1::uuid AND status = 'pending' AND claimed_at = $2`,
-		claim.id, claim.claimedAt, outcome, errorCode, drain.now().UTC())
+	tag, err := drain.pool.Exec(ctx, closeRequestSQL, claim.id, claim.claimedAt, outcome, errorCode, drain.now().UTC())
 	if err != nil {
 		return fmt.Errorf("close sync run cancel request %s: %w", claim.id, err)
 	}
+	drain.logClosed(ctx, claim, outcome, code, unitsFailed, tag.RowsAffected() == 1)
+	return nil
+}
+
+func (drain *cancelRequestDrain) logClosed(ctx context.Context, claim cancelRequestClaim, outcome, code string, unitsFailed int, closed bool) {
 	drain.logger.InfoContext(ctx, "sync run cancel request closed",
 		"request_id", claim.id, "org_id", claim.orgID, "sync_run_id", claim.runID, "outcome", outcome,
-		"error_code", code, "units_failed", unitsFailed, "closed", tag.RowsAffected() == 1)
-	return nil
+		"error_code", code, "units_failed", unitsFailed, "closed", closed)
 }

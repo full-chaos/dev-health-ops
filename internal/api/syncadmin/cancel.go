@@ -151,6 +151,14 @@ func (h *handlers) cancelRun(w http.ResponseWriter, r *http.Request, runID uuid.
 		return
 	}
 	requestID, err := h.handOffCancel(ctx, r, org, runID, jobID)
+	if errors.Is(err, errCancelRunFinished) {
+		policy.WriteDetail(w, http.StatusConflict, "Sync run has already finished", nil)
+		return
+	}
+	if errors.Is(err, errCancelRunGone) {
+		writeSyncRunNotFound(w)
+		return
+	}
 	if err != nil {
 		h.fail(w, r, "hand_off_cancel", err)
 		return
@@ -215,6 +223,13 @@ func (h *handlers) handOffCancel(ctx context.Context, r *http.Request, org, runI
 	return requestID, err
 }
 
+// errCancelRunFinished and errCancelRunGone are a run that finished, or went away, while a repeat cancel was joining
+// its pending request: the route answers as it does for such a run on its first read, and writes nothing.
+var (
+	errCancelRunFinished = errors.New("sync run finished while the cancel was handed off")
+	errCancelRunGone     = errors.New("sync run went away while the cancel was handed off")
+)
+
 // cancelConflictSeam, when set, runs between an insert that conflicted with a pending request and the read of that
 // request. It is nil in production; the cells use it to close the pending request in between.
 var cancelConflictSeam func()
@@ -223,6 +238,21 @@ var cancelConflictSeam func()
 // pending row closed between the conflict and the read is retried once with a fresh insert.
 func insertCancelRequest(ctx context.Context, tx pgx.Tx, org, runID uuid.UUID, jobID, requestedBy *uuid.UUID, now time.Time) (uuid.UUID, bool, error) {
 	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			// The pending request this insert conflicted with closed before it could be read: its cancel may have ended
+			// the run, so the open-state read the route made first no longer holds. Read the run again.
+			var status string
+			err := tx.QueryRow(ctx, `SELECT status FROM sync_runs WHERE id = $1`, runID).Scan(&status)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return uuid.UUID{}, false, errCancelRunGone
+			}
+			if err != nil {
+				return uuid.UUID{}, false, err
+			}
+			if terminalRunStatus(status) {
+				return uuid.UUID{}, false, errCancelRunFinished
+			}
+		}
 		id := uuid.New()
 		var inserted uuid.UUID
 		err := tx.QueryRow(ctx, `

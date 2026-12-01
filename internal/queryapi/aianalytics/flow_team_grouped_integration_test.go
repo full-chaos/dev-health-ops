@@ -12,6 +12,9 @@ import (
 	stdclickhouse "github.com/ClickHouse/clickhouse-go/v2"
 )
 
+const flowOrgScopedPick = "work_item_metrics_daily.org_id = {org_id:String} AND "
+const flowOrgScopedWhere = "\n  AND org_id = {org_id:String}"
+
 // The cells of the team entities of the flow opportunities read when no team is named (CHAOS-14772, also 14377 in
 // Linear): each active team is read as its one-team read is (the team row, else the org row, else the legacy row; a live
 // row first), so the entity of a co-owner team is the same as the answer for that team alone. Team T-A is the primary
@@ -131,4 +134,30 @@ func TestFlowGroupedTeamsNeverMixTwoOrgs(t *testing.T) {
 	seedFlowTeamView(ctx, t, admin, orgB, rowsB)
 	_, _, keys := flowServed(ctx, t, client, orgA, "")
 	wantFlowEntities(t, "org A no team (org B holds T-B rows only)", keys, "LOW_THROUGHPUT T-A 1")
+
+	// The mutant arm: the same statement with both org_id predicates cut out (the pick's and the outer one) and no
+	// active-team filter must see org B's T-B, so the plant can tell the reads apart.
+	if !strings.Contains(teamFlowStatement, flowOrgScopedPick) || !strings.Contains(teamFlowStatement, flowOrgScopedWhere) {
+		t.Fatalf("the statement holds no org_id predicate to cut:\n%s", teamFlowStatement)
+	}
+	mutant := strings.ReplaceAll(strings.ReplaceAll(teamFlowStatement, flowOrgScopedPick, ""), flowOrgScopedWhere, "")
+	mutant = strings.ReplaceAll(mutant, "@@TEAM@@", "")
+	rows, err := admin.Query(ctx, mutant, stdclickhouse.Named("window_days", uint32(flowTeamViewWindow)))
+	if err != nil {
+		t.Fatalf("mutant read: %v", err)
+	}
+	defer rows.Close()
+	seenB := false
+	for rows.Next() {
+		var entity string
+		var days uint64
+		var cycle, wip, items *float64
+		if err := rows.Scan(&entity, &days, &cycle, &wip, &items); err != nil {
+			t.Fatalf("mutant scan: %v", err)
+		}
+		seenB = seenB || (entity == "T-B")
+	}
+	if !seenB {
+		t.Error("mutant: the team statement with no org_id predicate does not see org B's T-B, the plant cannot tell")
+	}
 }

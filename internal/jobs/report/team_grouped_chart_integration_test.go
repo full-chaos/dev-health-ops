@@ -3,8 +3,11 @@
 package report
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
 // The cells of a report chart grouped by team (CHAOS-14772, also 14377 in Linear): a chart with one point per team reads
@@ -100,7 +103,8 @@ func TestReportTeamGroupedChartLiveFirst(t *testing.T) {
 }
 
 // (4) Two organizations never mix through the team source of a grouped chart: org B's team rows (and its team C) do not
-// reach org A's chart. The chart's where holds org_id; the job path takes the unscoped TeamPick.
+// reach org A's chart. The chart's where holds org_id; the job path takes the unscoped TeamPick. The mutant arm runs the
+// same statement with the org_id predicate cut out and must see org B's team C, so the plant can tell the reads apart.
 func TestReportTeamGroupedChartNeverMixesTwoOrgs(t *testing.T) {
 	e := startPooledEnv(t)
 	const orgA, orgB = "org-14772-grouped-two-a", "org-14772-grouped-two-b"
@@ -114,6 +118,42 @@ func TestReportTeamGroupedChartNeverMixesTwoOrgs(t *testing.T) {
 	})
 	wantTeamChart(t, "org A grouped by team", e.groupedChart(orgA), map[string]float64{"P": 5})
 	wantTeamChart(t, "org B grouped by team", e.groupedChart(orgB), map[string]float64{"P": 80, "C": 20})
+
+	spec := ChartSpec{ChartType: "bar", Metric: "items_completed", GroupBy: "team",
+		OrganizationID: orgA, TimeRangeStart: "2026-02-01", TimeRangeEnd: "2026-02-28"}
+	definition := withRepositoryOwners(withPooledChart(withChartRule(supportedMetrics["items_completed"]), time.Now()), time.Now())
+	statement, parameters, err := buildChartQuery(spec, definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const orgPredicate = "org_id = {org_id:String} AND\n        "
+	if !strings.Contains(statement, orgPredicate) {
+		t.Fatalf("the chart statement holds no org_id predicate to cut:\n%s", statement)
+	}
+	mutant := strings.Replace(statement, orgPredicate, "", 1)
+	var kept []any
+	for _, parameter := range parameters {
+		if named, ok := parameter.(driver.NamedValue); !ok || named.Name != "org_id" {
+			kept = append(kept, parameter)
+		}
+	}
+	rows, err := e.conn.Query(e.ctx, mutant, kept...)
+	if err != nil {
+		t.Fatalf("mutant read: %v", err)
+	}
+	defer rows.Close()
+	seenC := false
+	for rows.Next() {
+		var x, group *string
+		var y *float64
+		if err := rows.Scan(&x, &group, &y); err != nil {
+			t.Fatalf("mutant scan: %v", err)
+		}
+		seenC = seenC || (x != nil && *x == "C")
+	}
+	if !seenC {
+		t.Error("mutant: the grouped chart with no org_id predicate does not see org B's team C, the plant cannot tell")
+	}
 }
 
 // (5) Today's data holds no team row: the grouped chart reads what the org form reads, as on main (golden values of main).

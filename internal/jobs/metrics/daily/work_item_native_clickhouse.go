@@ -507,7 +507,8 @@ type workItemViewRow[T any] struct {
 // workItemViews lays out the rows of the views for one insert block: the org
 // rows under row_view 'org', then the scope rows under 'scope' (CHAOS-10797:
 // each view from its own item set; a legacy row is never written again), then
-// the team rows under 'team' (only work_item_metrics_daily has them). keys are
+// the team rows under 'team' (work_item_metrics_daily and
+// work_item_state_durations_daily have them). keys are
 // the union of the views' keys without row_view, in the order first seen, and
 // firsts the first row of each key: the row a legacy row of zeros takes its
 // values from.

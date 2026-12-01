@@ -78,6 +78,7 @@ var allowed = map[string]allowance{
 	"internal/joboperator/postgres_integration_test.go":                                          {[]string{nameTable}, untilDrop},
 	"internal/pgmigrate/archive/baseline-0138/head.json":                                         {[]string{nameTable}, history},
 	"internal/pgmigrate/baseline/head.json":                                                      {[]string{nameTable}, history},
+	"internal/pgmigrate/card13532_owner_read_integration_test.go":                                {[]string{nameTable}, untilDrop},
 	"internal/pgmigrate/internal_audit_principal_integration_test.go":                            {[]string{nameTable}, untilDrop},
 	"internal/pgmigrate/testdata/hand_ddl_ledger.tsv":                                            {[]string{nameTable}, untilDrop},
 	"internal/pushcli/testdata/golden/push.json":                                                 {[]string{nameVerbs}, history},

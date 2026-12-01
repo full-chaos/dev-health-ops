@@ -801,6 +801,13 @@ type gitHubProjectV2ContentPayload struct {
 	Repository  struct {
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
+	// Parent is asked on Issue only: the sub-issue's parent issue.
+	Parent *struct {
+		Number     int `json:"number"`
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+		} `json:"repository"`
+	} `json:"parent"`
 	Labels    gitHubProjectV2Connection[githubWorkItemLabelPayload] `json:"labels"`
 	Assignees gitHubProjectV2Connection[githubWorkItemUserPayload]  `json:"assignees"`
 	Author    *githubWorkItemUserPayload                            `json:"author"`
@@ -1021,6 +1028,9 @@ func normalizeGitHubProjectV2Item(
 		createdAt: createdAt.UTC(), updatedAt: updatedAt.UTC(), closedAt: closedAt,
 		labels: labels, storyPoints: storyPoints, url: content.URL,
 	}
+	if content.Parent != nil {
+		source.parent = githubParentRef(strings.TrimSpace(content.Parent.Repository.NameWithOwner), strconv.Itoa(content.Parent.Number), githubRepoNames{})
+	}
 	if statusRaw == "" {
 		source.statusRaw = nullableString(state)
 	}
@@ -1130,7 +1140,7 @@ query($login: String!, $number: Int!, $after: String, $first: Int!) {
           id createdAt updatedAt
           content {
             __typename
-            ... on Issue { id number title url state stateReason createdAt updatedAt closedAt repository { nameWithOwner } labels(first: 100) { nodes { name } pageInfo { hasNextPage } } assignees(first: 10) { nodes { login email name } } author { login ... on User { email name } } }
+            ... on Issue { id number title url state stateReason createdAt updatedAt closedAt repository { nameWithOwner } parent { number repository { nameWithOwner } } labels(first: 100) { nodes { name } pageInfo { hasNextPage } } assignees(first: 10) { nodes { login email name } } author { login ... on User { email name } } }
             ... on PullRequest { id number title url state createdAt updatedAt closedAt mergedAt repository { nameWithOwner } labels(first: 100) { nodes { name } pageInfo { hasNextPage } } assignees(first: 10) { nodes { login email name } } author { login ... on User { email name } } }
             ... on DraftIssue { id title createdAt updatedAt }
           }
@@ -1194,6 +1204,11 @@ func (fetcher GitHubProjectV2Fetcher) itemsByRepositoryIdentity(
 				renamed++
 			}
 			out[index].Content.Repository.NameWithOwner = mapped
+			if parent := out[index].Content.Parent; parent != nil && strings.EqualFold(strings.TrimSpace(parent.Repository.NameWithOwner), name) {
+				sameRepository := *parent
+				sameRepository.Repository.NameWithOwner = mapped
+				out[index].Content.Parent = &sameRepository
+			}
 		}
 	}
 	slog.Default().InfoContext(ctx, "github_projects_v2_items_identity",

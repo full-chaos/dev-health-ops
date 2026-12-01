@@ -361,7 +361,7 @@ func normalizeGitHubDeployment(claim Claim, repoID string, deployment gitHubDepl
 		return deploymentRow{}, false, false
 	}
 	releaseRef, confidence, nonFinite := deploymentReleaseRef(deployment, releases)
-	return deploymentRow{RepoID: repoID, DeploymentID: stringValue(deployment.ID), Status: optionalString(deployment.State, deployment.Status), Environment: optionalString(deployment.Environment), DeployedAt: deployedAt, ReleaseRef: releaseRef, ReleaseRefConfidence: confidence, OrgID: claim.OrgID, LastSynced: normalizedAt}, true, nonFinite
+	return deploymentRow{RepoID: repoID, DeploymentID: stringValue(deployment.ID), Status: optionalString(deployment.State, deployment.Status), Environment: optionalString(deployment.Environment), DeployedAt: deployedAt, CommitSHA: deploymentCommitSHA(deployment.SHA), ReleaseRef: releaseRef, ReleaseRefConfidence: confidence, OrgID: claim.OrgID, LastSynced: normalizedAt}, true, nonFinite
 }
 
 // deploymentLifecycleFromStatuses derives started_at/finished_at from a
@@ -566,6 +566,14 @@ func chooseDeploymentPullRequest(pulls []gitHubPullPayload, sha string) (*int, *
 	}
 	value := int(number)
 	return &value, parseGitHubWorkflowTime(chosen.MergedAt), tier
+}
+
+// deploymentCommitSHA is the sha a provider states for a deployment, trimmed; "" when it states none.
+func deploymentCommitSHA(sha *string) string {
+	if sha == nil {
+		return ""
+	}
+	return strings.TrimSpace(*sha)
 }
 
 func (row deploymentRow) validate(claim Claim) error {

@@ -23,13 +23,14 @@ import (
 // literal swapped to a synthetic value (the org prefix -> f0f0f0f0, the Q0 window day -> 2031-01-02, its two times -> 03:04:00
 // and 03:07:00). Its sha256 is pinned. It reuses the FLOOR-13902-5 cell (f3*) and FLOOR-13902-2 cell (floor2*) helpers.
 const (
-	f6SHA256 = "fb9f09b493b6bc7746682dea274d3fa898bdad8c1303ef4502e03ba26c4f3a50"
+	f6SHA256 = "9247987d9c9ee7441b0e6dbb2c11fe6a3db32e6206b7804b3c0f275b73397ffc"
 	m1       = "7a7a7a7a-0000-4000-8000-00000000007a"
 )
 
 const f6Form = `-- FLOOR-13902-8: raw floor + gone-repository read of CHAOS-13902 (CARD-13902-recompute-31), every family the recompute can ERASE.
 --   ClickHouse, SELECT only. = FLOOR-13902-7 aace7d671a40 (frozen) + acp read of card -30 R1: the memory gate K = 6 (was 4) in EVERY
---   statement (CI: the stmt5 ADVERSE T16 two-point slope was 5.51 > 4). Lane l13902-31 (lead fcsup), 2031-01-02.
+--   statement, K = 12 in stmt5 / stmt8 (CI: the stmt5 ADVERSE T16 two-point slope was 5.51 > 4; the -8 CI run measured stmt5 / stmt8
+--   local slopes up to 9.58 at max_threads 16, PEAK-13902-8.md). Lane l13902-31 (lead fcsup), 2031-01-02.
 --   FLOOR-13902-7 = FLOOR-13902-6 c3bbc31cca54 (frozen) + stmt5 split by scope into stmt5 / stmt8 (lead decision 2031-01-02).
 --   FLOOR-13902-6 = FLOOR-13902-5 6d68836bbee0 + the 2031-01-02 Q-f1 stmt2 memory STOP fix (acp ruling, BRIEF-l13902-29):
 --   (a) FLOOR-13902-5 stmt2 is split by shape into stmt2 (ci_pipeline_runs), stmt5 + stmt8 (test_suite_results, the window arm
@@ -95,8 +96,9 @@ const f6Form = `-- FLOOR-13902-8: raw floor + gone-repository read of CHAOS-1390
 --   reads); throwIf(read_rows_cap >= 20000000). pm WANT: read_rows <= read_rows_cap.
 -- Memory gate per statement (ruling (3)): peak <= K x U + B (U, K, B: the statement's memory line, PEAK-13902-8.md); the gate
 --   throws before any data read when the bound is 1 GiB or more, or when max_threads > 16 (the CI proof ran max_threads 1 and 16).
---   K = 6, B = 402653184 (384 MiB) in every statement: a statement runs only when U < 111848107 bytes (6 x U + B < 1 GiB). The CI
---   peaks at 3 sizes and the slope per statement (each slope <= K): PEAK-13902-8.md, EXEC-PROOF-FLOOR-13902-8.md.
+--   K = 6 in stmt1-4, stmt6, stmt7 (runs only when U < 111848107 bytes: 6 x U + B < 1 GiB); K = 12 in stmt5 / stmt8 (runs only when
+--   U < 55924054 bytes); B = 402653184 (384 MiB) in every statement. The CI peaks at 3 sizes (+ 2 ADVERSE sizes for stmt5 / stmt8) and
+--   the slope per statement (each slope <= its K): PEAK-13902-8.md, EXEC-PROOF-FLOOR-13902-8.md.
 
 -- Q0 HEAD (acp ruling (4); run ONCE, as the first call of the -29 Q-f1, before stmt1; never per chunk, never in P2F). Read-only,
 --   numbers only (no query / formatted_query / exception text selected): per replica (hostName()) and log_comment, the queries that
@@ -619,7 +621,7 @@ ORDER BY family, raw_table, scope_id;
 -- Memory gate (acp ruling (3), PEAK-13902-8.md): U = mem_in.1 + u_part. mem_in = parts_columns bytes of the testops_test_metrics_daily
 --   columns read (every active part, every org; a Compact part counts its whole data_uncompressed_bytes once, on its org_id row);
 --   u_part = sum(byteSize(the 11 columns read)) of the org's test_suite_results rows of the part (every version, no FINAL: >= the
---   rows the statement reads), a streaming sum read after the cost gate. throwIf(6 x U + 402653184 >= 1 GiB OR max_threads > 16,
+--   rows the statement reads), a streaming sum read after the cost gate. throwIf(12 x U + 402653184 >= 1 GiB OR max_threads > 16,
 --   'STOP-MEM-GATE'), checked after the cost gate. The cost cap is x n_rep and counts the parts_columns rows (2 x) and the n_rep rows.
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
@@ -629,7 +631,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
   (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
      WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(repo_id) % 2 = 0 AND cost_gate = 0) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (6 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+  (SELECT throwIf(cost_gate = 0 AND (12 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -837,7 +839,7 @@ ORDER BY family, raw_table, scope_id;
 -- Memory gate (acp ruling (3), PEAK-13902-8.md): U = mem_in.1 + u_part. mem_in = parts_columns bytes of the testops_test_metrics_daily
 --   columns read (every active part, every org; a Compact part counts its whole data_uncompressed_bytes once, on its org_id row);
 --   u_part = sum(byteSize(the 11 columns read)) of the org's test_suite_results rows of the part (every version, no FINAL: >= the
---   rows the statement reads), a streaming sum read after the cost gate. throwIf(6 x U + 402653184 >= 1 GiB OR max_threads > 16,
+--   rows the statement reads), a streaming sum read after the cost gate. throwIf(12 x U + 402653184 >= 1 GiB OR max_threads > 16,
 --   'STOP-MEM-GATE'), checked after the cost gate. The cost cap is x n_rep and counts the parts_columns rows (2 x) and the n_rep rows.
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
@@ -847,7 +849,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
   (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
      WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(repo_id) % 2 = 1 AND cost_gate = 0) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (6 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+  (SELECT throwIf(cost_gate = 0 AND (12 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -1080,9 +1082,9 @@ var f6Specs = map[string]f6Spec{
 	"stmt4": {f: 1, s: 3, K: 6, B: 402653184, orgsTab: "repos", k: map[string]uint64{"repos": 2},
 		tables: []string{"ai_impact_metrics_daily", "repos", "team_metrics_daily", "testops_coverage_metrics_daily", "testops_pipeline_stability", "testops_quality_drag",
 			"testops_release_confidence", "testops_test_metrics_daily", "user_metrics_daily", "work_items"}},
-	"stmt5": {f: 2, s: 2, K: 6, B: 402653184, orgsTab: "testops_test_metrics_daily", k: map[string]uint64{"test_suite_results": 4, "testops_test_metrics_daily": 2},
+	"stmt5": {f: 2, s: 2, K: 12, B: 402653184, orgsTab: "testops_test_metrics_daily", k: map[string]uint64{"test_suite_results": 4, "testops_test_metrics_daily": 2},
 		tables: []string{"test_suite_results", "testops_test_metrics_daily"}, parted: true, part: 0},
-	"stmt8": {f: 2, s: 2, K: 6, B: 402653184, orgsTab: "testops_test_metrics_daily", k: map[string]uint64{"test_suite_results": 4, "testops_test_metrics_daily": 2},
+	"stmt8": {f: 2, s: 2, K: 12, B: 402653184, orgsTab: "testops_test_metrics_daily", k: map[string]uint64{"test_suite_results": 4, "testops_test_metrics_daily": 2},
 		tables: []string{"test_suite_results", "testops_test_metrics_daily"}, parted: true, part: 1},
 	"stmt6": {f: 2, s: 1, K: 6, B: 402653184, orgsTab: "testops_coverage_metrics_daily", k: map[string]uint64{"ci_pipeline_runs": 2, "testops_coverage_metrics_daily": 2},
 		tables: []string{"ci_pipeline_runs", "coverage_snapshots", "testops_coverage_metrics_daily"}},
@@ -1795,7 +1797,7 @@ func f6Repos(prefix string, n int) []string {
 	return out
 }
 
-// TestFloor13902v6PeakMemoryWithinTheGateBound (FLOOR-13902-8, K 6): the scaled fixture grows in 3 equal steps S1, S2, S3 (one part
+// TestFloor13902v6PeakMemoryWithinTheGateBound (FLOOR-13902-8, K 6; stmt5 / stmt8 K 12): the scaled fixture grows in 3 equal steps S1, S2, S3 (one part
 // per step and table; S3 = the FLOOR-13902-7 PEAK fixture: 360,000 / 7,998 rows in 3 parts, the same generateRandom seeds), then the
 // ADVERSE test_suite_results rows in 2 steps A1 (1 part) and A2 (+2 parts; A2 = the FLOOR-13902-7 ADVERSE fixture). At each size every
 // statement runs at max_threads 1 and 16. A statement whose derived bound is >= 1 GiB must STOP-MEM-GATE before start (the gate at

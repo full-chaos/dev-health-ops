@@ -19,7 +19,7 @@ import "testing"
 // every admissible request -- the exclusion has not yet been
 // observed live on the fields this shape covers. Proven here only by a
 // deliberately injected fixture fault, exactly as sankeyInvestmentParity's
-// own argMax-null-skip/ConservationShape entry already is (restcorpus.go).
+// own argMax-null-skip entry already was.
 
 func themeDistributionOptions(ticket string) Options {
 	return Options{

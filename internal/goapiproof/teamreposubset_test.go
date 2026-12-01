@@ -530,16 +530,12 @@ func TestTeamRepoSubsetShape_DisplacementUnconfiguredCandidateOnlyStaysOutside(t
 // leaf -- but that sibling is a plain, UNSHAPED blanket citation (no
 // magnitude bound at all: it would cover ANY value, in either direction,
 // under data.items.value). classifyBaselineDefects' own repoMultiplierCovered
-// (compare.go) is set ONLY by SankeyRepoFanoutShape/HotspotListBoundaryShape,
-// never by a blanket or directional sibling, so this composition must
+// (compare.go) is never set by a blanket or directional sibling, so this composition must
 // never fire: ABC-1's own value difference still cascades and refuses
 // the whole list, leaving ABC-2's own legitimate subset absence outside
 // right alongside it -- confirmed by an independent review as a genuine
 // hole (a heatmap-style KeyedDirectionShape sibling, with no magnitude
 // bound either, would otherwise validate an unbounded undercount).
-// TestTeamRepoSubsetShape_SankeyRepoFanoutSiblingComposesCorrectly is
-// this test's own positive twin, using the ONE sibling shape family this
-// composition is narrowed to.
 func TestTeamRepoSubsetShape_BlanketSiblingNeverComposes(t *testing.T) {
 	shape := &TeamRepoSubsetShape{
 		ListPath:    "data.items",
@@ -554,9 +550,7 @@ func TestTeamRepoSubsetShape_BlanketSiblingNeverComposes(t *testing.T) {
 			{
 				// The sibling: an ordinary, unshaped citation that covers
 				// ANY leaf difference under data.items.value on its own --
-				// deliberately NOT a SankeyRepoFanoutShape/
-				// HotspotListBoundaryShape, the one case this composition
-				// must refuse.
+				// the one case this composition must refuse.
 				Ticket: "CHAOS-TEST-SIBLING", Reason: "test fixture",
 				Paths: []string{"data.items.value"},
 			},
@@ -575,53 +569,6 @@ func TestTeamRepoSubsetShape_BlanketSiblingNeverComposes(t *testing.T) {
 	result := Compare(baseline, candidate, opts)
 	if result.DifferencesOutsideBaselineDefect == 0 {
 		t.Fatalf("outside = 0, want > 0 -- a blanket (unshaped) sibling's own coverage must never validate the subset plan: findings %+v", result.Findings)
-	}
-}
-
-// TestTeamRepoSubsetShape_SankeyRepoFanoutSiblingComposesCorrectly is the
-// positive twin, using a REAL SankeyRepoFanoutShape sibling (the sankey
-// investment-mode shape, minimally reproduced): themeX -> full-chaos/ops
-// carries a verified 2.0x anchor fan-out (10 vs 5), which
-// SankeyRepoFanoutShape itself admits; themeY -> Other is a baseline-only
-// edge, a legitimate subset absence once that one value difference no
-// longer cascades.
-func TestTeamRepoSubsetShape_SankeyRepoFanoutSiblingComposesCorrectly(t *testing.T) {
-	opts := Options{
-		OrderInsensitiveLists: []OrderInsensitiveList{
-			{Path: "data.links", KeyFields: []string{"source", "target"}, Reason: "test fixture", Ticket: "CHAOS-TEST-ORDER"},
-		},
-		BaselineDefects: []BaselineDefect{
-			{
-				Ticket: "CHAOS-TEST-FANOUT", Reason: "test fixture",
-				Paths:        []string{"data.links"},
-				Intermittent: true, IntermittentReason: "test fixture",
-				SankeyRepoFanoutShape: &SankeyRepoFanoutShape{
-					NodesListPath:       "data.nodes",
-					LinksListPath:       "data.links",
-					LinkValuePath:       "data.links.value",
-					RepoNodeGroups:      []string{"project"},
-					FallbackAnchorNames: []string{"Other"},
-				},
-			},
-			{
-				Ticket: "CHAOS-TEST-SUBSET", Reason: "test fixture",
-				Paths:              []string{"data.links"},
-				Intermittent:       true,
-				IntermittentReason: "test fixture",
-				TeamRepoSubsetShape: &TeamRepoSubsetShape{
-					ListPath:    "data.links",
-					KeyFields:   []string{"source", "target"},
-					EqualLeaves: []string{"value"},
-				},
-			},
-		},
-	}
-	baseline := snapshotFromJSON(t, `{"data":{"nodes":[{"name":"full-chaos/ops","group":"project","value":null}],"links":[{"source":"themeX","target":"full-chaos/ops","value":10},{"source":"themeY","target":"Other","value":7}]}}`)
-	candidate := snapshotFromJSON(t, `{"data":{"nodes":[{"name":"full-chaos/ops","group":"project","value":null}],"links":[{"source":"themeX","target":"full-chaos/ops","value":5}]}}`)
-
-	result := Compare(baseline, candidate, opts)
-	if result.DifferencesOutsideBaselineDefect != 0 {
-		t.Fatalf("outside = %d, want 0 -- SankeyRepoFanoutShape's own admission of themeX's verified 2.0x fan-out must compose with the subset plan, admitting themeY -> Other's own legitimate subset absence: findings %+v", result.DifferencesOutsideBaselineDefect, result.Findings)
 	}
 }
 
@@ -644,66 +591,5 @@ func TestTeamRepoSubsetShape_UnexplainedEqualLeafStillCascades(t *testing.T) {
 	result := Compare(baseline, candidate, teamRepoSubsetPresenceOptions(shape))
 	if result.DifferencesOutsideBaselineDefect != 2 {
 		t.Fatalf("outside = %d, want 2 -- an unexplained value difference must still cascade, leaving both it and ABC-2's own presence finding outside: findings %+v", result.DifferencesOutsideBaselineDefect, result.Findings)
-	}
-}
-
-// --- real captured GET/POST /api/v1/sankey?mode=investment&team_scoped
-// bodies (step93 production run) -- the four investment_team_scoped
-// fixture files this section reads are exercised by the two tests below,
-// the only tests in this repository that read them.
-
-// TestTeamRepoSubsetShape_ComposesRegardlessOfDeclarationOrder pins
-// classifyBaselineDefects' own two-pass ordering (compare.go): the
-// IDENTICAL fixture and declarations as
-// TestTeamRepoSubsetShape_SankeyRepoFanoutSiblingComposesCorrectly, but
-// with the TWO BaselineDefect entries declared in the OPPOSITE order --
-// the TeamRepoSubsetShape entry FIRST, the SankeyRepoFanoutShape sibling
-// SECOND. If TeamRepoSubsetShape were ever moved back into the FIRST
-// pass (classifyBaselineDefects' own exclusion list, compare.go), a
-// single sequential pass evaluates defects in slice order, and this
-// swapped order would evaluate the subset plan BEFORE its sibling ever
-// runs -- reading repoMultiplierCovered as entirely empty and cascading
-// exactly as the pre-fix code did. The correct, current two-pass design
-// finishes EVERY first-pass defect (the sibling, regardless of its own
-// slice position) before any second-pass defect runs, so this declared
-// order must compose identically to the declared order the sibling test
-// above uses.
-func TestTeamRepoSubsetShape_ComposesRegardlessOfDeclarationOrder(t *testing.T) {
-	opts := Options{
-		OrderInsensitiveLists: []OrderInsensitiveList{
-			{Path: "data.links", KeyFields: []string{"source", "target"}, Reason: "test fixture", Ticket: "CHAOS-TEST-ORDER"},
-		},
-		BaselineDefects: []BaselineDefect{
-			{
-				Ticket: "CHAOS-TEST-SUBSET", Reason: "test fixture",
-				Paths:              []string{"data.links"},
-				Intermittent:       true,
-				IntermittentReason: "test fixture",
-				TeamRepoSubsetShape: &TeamRepoSubsetShape{
-					ListPath:    "data.links",
-					KeyFields:   []string{"source", "target"},
-					EqualLeaves: []string{"value"},
-				},
-			},
-			{
-				Ticket: "CHAOS-TEST-FANOUT", Reason: "test fixture",
-				Paths:        []string{"data.links"},
-				Intermittent: true, IntermittentReason: "test fixture",
-				SankeyRepoFanoutShape: &SankeyRepoFanoutShape{
-					NodesListPath:       "data.nodes",
-					LinksListPath:       "data.links",
-					LinkValuePath:       "data.links.value",
-					RepoNodeGroups:      []string{"project"},
-					FallbackAnchorNames: []string{"Other"},
-				},
-			},
-		},
-	}
-	baseline := snapshotFromJSON(t, `{"data":{"nodes":[{"name":"full-chaos/ops","group":"project","value":null}],"links":[{"source":"themeX","target":"full-chaos/ops","value":10},{"source":"themeY","target":"Other","value":7}]}}`)
-	candidate := snapshotFromJSON(t, `{"data":{"nodes":[{"name":"full-chaos/ops","group":"project","value":null}],"links":[{"source":"themeX","target":"full-chaos/ops","value":5}]}}`)
-
-	result := Compare(baseline, candidate, opts)
-	if result.DifferencesOutsideBaselineDefect != 0 {
-		t.Fatalf("outside = %d, want 0 -- composition must not depend on which order the two BaselineDefect entries are declared in: findings %+v", result.DifferencesOutsideBaselineDefect, result.Findings)
 	}
 }

@@ -2,8 +2,6 @@ package goapiproof
 
 import (
 	"math"
-	"math/big"
-	"math/rand/v2"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/workgraph/units"
@@ -60,185 +58,7 @@ func TestEvidenceQualityBandsFrom_FollowsTheFloors(t *testing.T) {
 		t.Fatalf("evidenceQualityBandsFrom = %+v, want %+v", got, want)
 	}
 }
-
-func outsidePaths(result Result) map[string]bool {
-	covered := map[string]bool{}
-	for _, f := range result.Findings {
-		covered[tieredPath(f.Path)] = true
-	}
-	return covered
-}
-
 func f64(v float64) *float64 { return &v }
-
-var qualityDriversShapeUnderTest = &QualityDriversRecomputeShape{
-	StatsPath:   "data.evidence_quality_stats",
-	DriversPath: "data.evidence_quality_stats.quality_drivers",
-}
-
-var bandMomentShapeUnderTest = &BandMomentSubsetShape{
-	StatsPath:  "data.evidence_quality_stats",
-	MeanPath:   "data.evidence_quality_stats.mean",
-	StddevPath: "data.evidence_quality_stats.stddev",
-}
-
-// momentsOf returns the population mean and standard deviation of values.
-func momentsOf(values ...float64) (*float64, *float64) {
-	var sum, sq float64
-	for _, v := range values {
-		sum += v
-		sq += v * v
-	}
-	n := float64(len(values))
-	mean := sum / n
-	variance := sq/n - mean*mean
-	sd := math.Sqrt(math.Max(variance, 0))
-	return &mean, &sd
-}
-
-// TestMomentPairRefusal pins each bound on a four-row population, two
-// very_low and two moderate. For mean 0.45 the least E[x^2] is 0.225
-// (0.3, 0.3, 0.6, 0.6) and the greatest is 0.33 (0, 0.2, 0.8, 0.8).
-func TestMomentPairRefusal(t *testing.T) {
-	counts := map[string]int64{"very_low": 2, "low": 0, "moderate": 2, "high": 0}
-	cases := []struct {
-		name     string
-		n        int64
-		mean, e2 float64
-		want     string
-	}{
-		{"no rows", 0, 0.45, 0.25, momentPairEmpty},
-		{"mean at the low edge", 4, 0.3, 0.18, ""},
-		{"mean below the low edge", 4, 0.29, 0.18, momentPairMeanBelow},
-		{"mean just inside the high edge", 4, 0.59, 0.39, ""},
-		{"level in a higher band than the first non-empty one", 4, 0.59, 0.38, momentPairSecondBelow},
-		{"mean above the high edge", 4, 0.61, 0.4, momentPairMeanAbove},
-		{"E[x^2] at the least", 4, 0.45, 0.225, ""},
-		{"E[x^2] below the least", 4, 0.45, 0.224, momentPairSecondBelow},
-		{"E[x^2] just below the greatest", 4, 0.45, 0.3299, ""},
-		{"E[x^2] just above the greatest", 4, 0.45, 0.3301, momentPairSecondAbove},
-	}
-	for _, tc := range cases {
-		if got := momentPairRefusal(counts, tc.n, tc.mean, tc.e2, momentError{}); got != tc.want {
-			t.Fatalf("%s: refusal = %q, want %q", tc.name, got, tc.want)
-		}
-	}
-	// An upper-edge mean for 1183 very_low + 258 high rows forces every
-	// value to its High (0.4 and 1.0), so stddev 0 is impossible.
-	edge := map[string]int64{"very_low": 1183, "low": 0, "moderate": 0, "high": 258}
-	edgeMean := 0.5074253990284525
-	if got := momentPairRefusal(edge, 1441, edgeMean, edgeMean*edgeMean, reportedMomentError(1441)); got != momentPairSecondBelow {
-		t.Fatalf("upper-edge mean with stddev 0: refusal = %q, want %q", got, momentPairSecondBelow)
-	}
-	// A mean rounded just past the upper edge still puts every value at
-	// its High.
-	past := (1183*0.4 + 258*1.0) / 1441 * (1 + 1e-15)
-	if past*1441 <= 1183*0.4+258*1.0 {
-		t.Fatalf("test mean %v is not past the upper edge", past)
-	}
-	if got := momentPairRefusal(edge, 1441, past, past*past, reportedMomentError(1441)); got != momentPairSecondBelow {
-		t.Fatalf("mean just past the upper edge with stddev 0: refusal = %q, want %q", got, momentPairSecondBelow)
-	}
-	// A sum exactly on the lower edge of 28 low + 2 high rows (every value
-	// at its Low), with an empty band below the first non-empty one:
-	// E[x^2] is exactly (28*0.16 + 2*0.64)/30 = 0.192, so anything below
-	// it is refused as below the least.
-	lowEdge := map[string]int64{"very_low": 0, "low": 28, "moderate": 0, "high": 2}
-	if got := momentSumPairRefusal(lowEdge, 30, new(big.Rat).SetFloat64(momentBreaks(lowEdge)[0]), 0.192-0.0001, reportedMomentError(30)); got != momentPairSecondBelow {
-		t.Fatalf("lower-edge sum over an empty lower band: refusal = %q, want %q", got, momentPairSecondBelow)
-	}
-	// One row has variance 0 whatever its value.
-	one := map[string]int64{"very_low": 1, "low": 0, "moderate": 0, "high": 0}
-	if got := momentPairRefusal(one, 1, 0.2, 0.2*0.2+0.02, reportedMomentError(1)); got != momentPairSecondAbove {
-		t.Fatalf("one row with stddev sqrt(0.02): refusal = %q, want %q", got, momentPairSecondAbove)
-	}
-	// Values exactly on one band edge, with no reported rounding: this
-	// function's own arithmetic must not refuse them.
-	top := map[string]int64{"very_low": 0, "low": 0, "moderate": 0, "high": 1516}
-	if got := momentPairRefusal(top, 1516, 0.8, 0.8*0.8, momentError{}); got != "" {
-		t.Fatalf("1516 values all 0.8, exact stats: refusal = %q, want none", got)
-	}
-}
-
-// TestMomentGreatestSquares_MatchesEveryVertex compares
-// momentGreatestSquares with the greatest sum of squares over every
-// vertex (each value at its band's Low or High, at most one free) on
-// random small populations, so a vertex the threshold enumeration misses
-// fails here.
-func TestMomentGreatestSquares_MatchesEveryVertex(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
-	checked := 0
-	for trial := 0; trial < 20000; trial++ {
-		var rows []evidenceQualityBand
-		counts := map[string]int64{}
-		size := 1 + rng.IntN(8)
-		for i := 0; i < size; i++ {
-			band := evidenceQualityBands[rng.IntN(len(evidenceQualityBands))]
-			rows = append(rows, band)
-			counts[band.Name]++
-		}
-		var lo, hi float64
-		for _, r := range rows {
-			lo += r.Low
-			hi += r.High
-		}
-		// Half the sums sit within one band width of either end, where
-		// the free value alone carries the surplus.
-		var sum float64
-		switch trial % 4 {
-		case 0:
-			sum = lo + rng.Float64()*math.Min(0.4, hi-lo)
-		case 1:
-			sum = hi - rng.Float64()*math.Min(0.4, hi-lo)
-		default:
-			sum = lo + rng.Float64()*(hi-lo)
-		}
-		want := math.Inf(-1)
-		for free := 0; free < len(rows); free++ {
-			for mask := 0; mask < 1<<len(rows); mask++ {
-				var s, sq float64
-				for i, r := range rows {
-					if i == free {
-						continue
-					}
-					v := r.Low
-					if mask&(1<<i) != 0 {
-						v = r.High
-					}
-					s += v
-					sq += v * v
-				}
-				x := sum - s
-				if x < rows[free].Low-1e-12 || x > rows[free].High+1e-12 {
-					continue
-				}
-				want = math.Max(want, sq+x*x)
-			}
-		}
-		got := momentGreatestSquares(counts, sum, 0)
-		if math.Abs(got-want) > 1e-9 {
-			t.Fatalf("counts %v sum %v: momentGreatestSquares = %v, every-vertex greatest = %v", counts, sum, got, want)
-		}
-		checked++
-	}
-	if checked == 0 {
-		t.Fatalf("no population checked")
-	}
-	// Every value at its band's High: the threshold band's own count caps
-	// k, and that capped vertex is the only one.
-	allHigh := map[string]int64{"very_low": 4}
-	if got := momentGreatestSquares(allHigh, 1.6, 0); math.Abs(got-0.64) > 1e-12 {
-		t.Fatalf("four very_low values at 0.4: momentGreatestSquares = %v, want 0.64", got)
-	}
-	// 1531 low and 2 moderate rows with mean 0.6: the greatest puts both
-	// moderate rows at 0.8 and two low rows at 0.4 (1529*0.36 + 2*0.16 +
-	// 2*0.64 = 552.04). Rounding in the k range can put the high endpoint
-	// one step short there, and the low endpoint then carries the vertex.
-	atBreak := map[string]int64{"low": 1531, "moderate": 2}
-	if got := momentGreatestSquares(atBreak, 919.8, 0); math.Abs(got-552.04) > 1e-9 {
-		t.Fatalf("1531 low + 2 moderate at mean 0.6: momentGreatestSquares = %v, want 552.04", got)
-	}
-}
 
 // TestRecomputeQualityDrivers_Boundaries holds each threshold at its
 // boundary (not reported) and one step past it (reported), over 100 rows.
@@ -294,21 +114,14 @@ func reportedStats(values []float64) (mean, stddev float64) {
 	return mean, math.Sqrt(math.Max((sq-sum*sum/n)/n, 0))
 }
 
-// bandCountsOf returns the [high, moderate, low, very_low, unknown] band
-// counts of values banded by the writer's own thresholds.
-func bandCountsOf(values []float64) [5]int {
-	var counts [5]int
-	for _, v := range values {
-		switch units.EvidenceQualityBand(v) {
-		case "high":
-			counts[0]++
-		case "moderate":
-			counts[1]++
-		case "low":
-			counts[2]++
-		default:
-			counts[3]++
+func equalStringLists(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
 		}
 	}
-	return counts
+	return true
 }

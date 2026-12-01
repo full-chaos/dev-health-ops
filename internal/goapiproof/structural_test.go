@@ -305,9 +305,9 @@ func jsonRepeat(element string, n int) string {
 }
 
 // A declaration whose Paths overlap a size-disagreeing pair but names no
-// structural shape (TeamRepoSubsetShape, HotspotListBoundaryShape,
-// LimitDisplacementShape, DictKeyDirectionShape) must never defer the
-// size-ratio refusal: only those four shapes' own admission rule can ever
+// structural shape (TeamRepoSubsetShape, LimitDisplacementShape,
+// DictKeyDirectionShape) must never defer the
+// size-ratio refusal: only those three shapes' own admission rule can ever
 // cover a ShapeLength/ShapePresence finding, and an ordinary blanket
 // citation is leaf-only.
 func TestBodySizeGateStillRefusesForADeclarationWithNoStructuralShape(t *testing.T) {
@@ -419,8 +419,8 @@ func TestBodySizeGateStillRefusesWhenSubsetClaimIsBroken(t *testing.T) {
 	}
 }
 
-// bodySizeGateDeferred must decide LimitDisplacementShape/
-// HotspotListBoundaryShape validity from the two decoded bodies ALONE:
+// bodySizeGateDeferred must decide LimitDisplacementShape
+// validity from the two decoded bodies ALONE:
 // nothing else exists yet at this point in Compare. This pins that directly
 // against the plan builder itself, passing nil for every mismatch/coverage
 // argument -- exactly what bodySizeGateDeferred passes -- and asserts the

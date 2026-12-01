@@ -10,8 +10,7 @@ import (
 // shape-specific admission that replaces a blanket "any difference under
 // data.cells is covered" rule for a strictly additive row-dedup
 // mechanism whose affected list element can sum many unrelated source
-// rows (so no clean multiplier is provable in general, unlike
-// SankeyRepoFanoutShape's own mechanism).
+// rows (so no clean multiplier is provable in general).
 
 func heatmapCellsOptions(ticket string) Options {
 	return Options{

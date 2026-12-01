@@ -1,6 +1,9 @@
 package goapiproof
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 // This file exercises ScalarDirectionShape (scalardirection.go) directly
 // through small, self-contained response bodies -- the direction-only
@@ -14,8 +17,8 @@ import "testing"
 // team_coverage/repo_coverage/distinct_team_targets/distinct_repo_targets/
 // evidence_quality_stats.total fields as a clean match on every
 // admissible request. Proven here only by a deliberately injected
-// fixture fault, exactly as sankeyInvestmentParity's own argMax-null-skip/
-// ConservationShape entry already is (restcorpus.go).
+// fixture fault, exactly as sankeyInvestmentParity's own argMax-null-skip
+// entry already was.
 
 func scalarDirectionOptions(baselineMustBeGreater bool, contested []string) Options {
 	return Options{
@@ -146,4 +149,12 @@ func TestScalarDirectionShape_GateAdmitsWhenOnlyGatedPathDiffers(t *testing.T) {
 	if !equalStrings(result.BaselineDefectsMatched, []string{"CHAOS-TEST-SCALARDIR"}) {
 		t.Fatalf("matched = %v, want [CHAOS-TEST-SCALARDIR]", result.BaselineDefectsMatched)
 	}
+}
+
+func sankeyLink(source, target string, value float64) string {
+	return `{"source":"` + source + `","target":"` + target + `","value":` + jsonFloat(value) + `}`
+}
+
+func jsonFloat(v float64) string {
+	return strconv.FormatFloat(v, 'g', -1, 64)
 }

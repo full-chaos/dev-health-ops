@@ -92,3 +92,32 @@ func teamTripletFromWorkItemRows(
 	rows, teams := workitemmetrics.FanOutToOwningTeams(storedItemsOfRows(items), primaryAttributionsOf(attributions), owners)
 	return workitemmetrics.ComputeStoredItemsDay(day, rows, workItemMetricsTransitions(transitions), teams)
 }
+
+// computeWorkItemStateTeamRows is the state-duration compute of the team view:
+// the org set of read fanned out to every team that owns an item
+// (workitemmetrics.FanOutToOwningTeams). A team row holds the full hours of
+// each item its team owns; an item is not split between its teams.
+func computeWorkItemStateTeamRows(
+	scope workItemPartitionScope, read workItemScopeRead, owners map[string][]workitemmetrics.TeamOwner,
+	computedAt time.Time, blocked map[string][]workitemmetrics.BlockedInterval,
+) []workItemStateDailyRow {
+	fanned, teams := workitemmetrics.FanOutToOwningTeams(storedItemsOfRows(read.Items), primaryAttributionsOf(read.Attributions), owners)
+	byIdentity := make(map[workItemIdentity]workItemStateWorkItem, len(read.Items))
+	for _, row := range read.Items {
+		byIdentity[workItemIdentity{row.Provider, row.WorkItemID}] = row.workItemStateWorkItem
+	}
+	items := make([]workItemStateWorkItem, 0, len(fanned))
+	for _, copied := range fanned {
+		item := byIdentity[workItemIdentity{copied.Provider, copied.WorkItemID}]
+		item.attributionScope = copied.Scope
+		items = append(items, item)
+	}
+	attributions := make(map[string]workItemPrimaryAttribution, len(teams))
+	for key, team := range teams {
+		attributions[key] = workItemPrimaryAttribution{TeamID: team.TeamID, TeamName: team.TeamName}
+	}
+	rows, _, _ := computeWorkItemStateDurationRowsForRepo(
+		scope.day, scope.start, scope.end, items, read.Transitions, attributions, computedAt, blocked,
+	)
+	return rows
+}

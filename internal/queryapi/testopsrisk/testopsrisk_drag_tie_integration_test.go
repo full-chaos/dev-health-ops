@@ -27,7 +27,7 @@ func TestRealClickHouse_TestopsRiskDragSameSecondTie(t *testing.T) {
 	const tied = "2026-01-01 02:00:00"
 	read := func(day string) *model.TestOpsRiskResult {
 		t.Helper()
-		got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date(day), EndDate: date(day)})
+		got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date(day), EndDate: date(day)}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

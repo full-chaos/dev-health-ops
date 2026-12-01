@@ -41,7 +41,7 @@ func TestRealClickHouse_TestopsRiskRetiredDayIsAbsent(t *testing.T) {
 	retire("testops_quality_drag", rB, "2026-01-02", "2026-01-03 03:00:00")
 	retire("testops_pipeline_stability", rB, "2026-01-02", "2026-01-03 03:00:00")
 
-	got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-02")})
+	got, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-02")}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestRealClickHouse_TestopsRiskRetiredDayIsAbsent(t *testing.T) {
 	conf(t, ctx, conn, "org-1", rB, "2026-01-02", 0.7, f1, "2026-01-04 02:00:00")
 	drag(t, ctx, conn, "org-1", rB, "2026-01-02", 4, 1, 1, 1, 1, "2026-01-04 02:00:00")
 	stab(t, ctx, conn, "org-1", rB, "2026-01-02", 0.4, "2026-01-04 02:00:00")
-	again, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-02")})
+	again, err := Resolve(ctx, client, "org-1", model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-02")}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

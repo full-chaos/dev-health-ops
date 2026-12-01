@@ -1491,6 +1491,7 @@ type ComplexityRoot struct {
 		ConfidenceSpark      func(childComplexity int) int
 		DragDelta            func(childComplexity int) int
 		DragSpark            func(childComplexity int) int
+		FilterEmptyReason    func(childComplexity int) int
 		OrgID                func(childComplexity int) int
 		PipelineStability    func(childComplexity int) int
 		QuadrantData         func(childComplexity int) int
@@ -8840,6 +8841,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.TestOpsRiskResult.DragSpark(childComplexity), true
 
+	case "TestOpsRiskResult.filterEmptyReason":
+		if e.complexity.TestOpsRiskResult.FilterEmptyReason == nil {
+			break
+		}
+
+		return e.complexity.TestOpsRiskResult.FilterEmptyReason(childComplexity), true
+
 	case "TestOpsRiskResult.orgId":
 		if e.complexity.TestOpsRiskResult.OrgID == nil {
 			break
@@ -12435,6 +12443,8 @@ type TestOpsRiskResult {
   dragDelta: Float
   stabilitySpark: [TestOpsRiskSparkPoint!]!
   stabilityDelta: Float
+  "Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ` + "`" + `` + "`" + `teamIds` + "`" + `` + "`" + ` selects teams that together own no repository (team_repo_ownership, as of now). Null when ` + "`" + `` + "`" + `teamIds` + "`" + `` + "`" + ` is not set, and when the selected teams own one or more repositories, also when the window has no rows."
+  filterEmptyReason: String
 }
 
 type TestOpsRiskSparkPoint {
@@ -51588,6 +51598,8 @@ func (ec *executionContext) fieldContext_Query_testopsRisk(ctx context.Context, 
 				return ec.fieldContext_TestOpsRiskResult_stabilitySpark(ctx, field)
 			case "stabilityDelta":
 				return ec.fieldContext_TestOpsRiskResult_stabilityDelta(ctx, field)
+			case "filterEmptyReason":
+				return ec.fieldContext_TestOpsRiskResult_filterEmptyReason(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type TestOpsRiskResult", field.Name)
 		},
@@ -61985,6 +61997,47 @@ func (ec *executionContext) fieldContext_TestOpsRiskResult_stabilityDelta(_ cont
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsRiskResult_filterEmptyReason(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsRiskResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsRiskResult_filterEmptyReason(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.FilterEmptyReason, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsRiskResult_filterEmptyReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsRiskResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -82355,6 +82408,8 @@ func (ec *executionContext) _TestOpsRiskResult(ctx context.Context, sel ast.Sele
 			}
 		case "stabilityDelta":
 			out.Values[i] = ec._TestOpsRiskResult_stabilityDelta(ctx, field, obj)
+		case "filterEmptyReason":
+			out.Values[i] = ec._TestOpsRiskResult_filterEmptyReason(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}

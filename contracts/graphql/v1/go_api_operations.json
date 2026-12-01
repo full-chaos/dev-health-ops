@@ -482,7 +482,7 @@
   },
   {
     "operation": "testopsRisk",
-    "digest": "a4821707fd5bb38f6a4250b093963768a1f72ec8b41983f1bfec66493415a1a9"
+    "digest": "2c2f2fa956a1783c07519c1e6cc1bb553ff7b4867b135e1d2885682f32ee8e97"
   },
   {
     "operation": "testopsRisk",
@@ -492,6 +492,11 @@
   {
     "operation": "testopsRisk",
     "digest": "72c3e61ea17ba9550d5ab96ae298879f4559e08de8c0d6742c394b9a7b93d13e",
+    "legacy": true
+  },
+  {
+    "operation": "testopsRisk",
+    "digest": "a4821707fd5bb38f6a4250b093963768a1f72ec8b41983f1bfec66493415a1a9",
     "legacy": true
   },
   {

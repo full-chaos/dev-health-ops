@@ -59,6 +59,7 @@ BEGIN
         EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', fk.owner_table, fk.conname);
     END LOOP;
 
-    DROP TABLE public.internal_service_credentials;
 END
 $$;
+
+DROP TABLE IF EXISTS public.internal_service_credentials;

@@ -347,6 +347,9 @@ func oraclePlaceholders(env oracleEnv, role string, posture RolePosture) map[str
 		}
 	}
 	for _, table := range posture.RequiredTables {
+		if slices.Contains(posture.RetiredTables, table.TableName) {
+			continue // dropped table: nothing to grant on
+		}
 		set("req", table.TableName)
 		if !table.AllowInsert {
 			set("reqNoIns", table.TableName)

@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func TestCoordinatorAuthorizationRefusesOwnershipAndGrantableHeldPrivileges(t *t
 	}
 	role := roles.coordinator
 	posture := coordinatorPosture()
-	table := posture.RequiredTables[0].TableName
+	table := liveRequiredTable(posture)
 	column := posture.ColumnScoped[0]
 
 	runPlantedPostures(t, ctx, admin,
@@ -73,4 +74,14 @@ func TestCoordinatorAuthorizationRefusesOwnershipAndGrantableHeldPrivileges(t *t
 			},
 		},
 	)
+}
+
+// liveRequiredTable is the first required table that still exists: a retired table is dropped.
+func liveRequiredTable(posture RolePosture) string {
+	for _, table := range posture.RequiredTables {
+		if !slices.Contains(posture.RetiredTables, table.TableName) {
+			return table.TableName
+		}
+	}
+	panic("the posture has no live required table")
 }

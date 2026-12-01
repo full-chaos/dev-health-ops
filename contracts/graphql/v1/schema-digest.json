@@ -18,6 +18,6 @@
     "Cross-checked by: go run ./cmd/registrydump -schema-digest"
   ],
   "sdl": "contracts/graphql/v1/schema.graphql",
-  "schema_digest": "sha256:ea378e8d0d5ca23776a88585d7f9bdbcffdd257f872d36b4d8a54ee364088a0d",
+  "schema_digest": "sha256:f1b1c6931b9c75905e19ca8e184f5d66fae1d19ea4ff1da98c941a0161299ac6",
   "history_doc": "docs/contribute/architecture/go-api-wave-0-proof-infrastructure.md"
 }

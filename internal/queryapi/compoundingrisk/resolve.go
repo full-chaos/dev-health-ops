@@ -51,6 +51,7 @@ func point(scope model.CompoundingRiskScope, day time.Time, scopeID, label strin
 			ReviewNorm: r.reviewNorm, ReworkChurn: r.reworkChurn, ComplexityDelta: r.complexityDelta,
 			BusFactor: r.busFactor, OwnershipGini: r.ownershipGini, SingleOwnerRatio: r.singleOwnerRatio,
 			ReviewLatencyP90h: r.reviewLatencyP90h,
+			MergedPrs30d:      r.mergedPrs30d, ReviewedPrs30d: r.reviewedPrs30d, ReviewShare30d: r.reviewShare30d,
 		},
 		Weights:     &model.CompoundingRiskWeights{Churn: r.wChurn, Complexity: r.wComplexity, Ownership: r.wOwnership, Review: r.wReview},
 		Thresholds:  &model.CompoundingRiskThresholds{Elevated: r.thresholdElevated, High: r.thresholdHigh},
@@ -119,7 +120,8 @@ func meanOf(rows []storedRow, pick func(storedRow) *float64) *float64 {
 // teamPoints derives team points from repo rows: each repo row joins every
 // team that owns its repository, and a team's point is the unweighted mean
 // of its rows' score and components with weights and thresholds taken from
-// its first row and severity re-bucketed from the mean score.
+// its first row and severity re-bucketed from the mean score; the review-window
+// counts are summed (reviewWindowOf).
 func teamPoints(day time.Time, rows []storedRow, teamsOfRepo map[string][]string, labels map[string]string, teamFilter []string, now time.Time) []model.CompoundingRiskPoint {
 	byTeam := map[string][]storedRow{}
 	var order []string
@@ -165,6 +167,7 @@ func teamPoints(day time.Time, rows []storedRow, teamsOfRepo map[string][]string
 		agg.ownershipGini = meanOf(rs, func(r storedRow) *float64 { return r.ownershipGini })
 		agg.singleOwnerRatio = meanOf(rs, func(r storedRow) *float64 { return r.singleOwnerRatio })
 		agg.reviewLatencyP90h = meanOf(rs, func(r storedRow) *float64 { return r.reviewLatencyP90h })
+		agg.mergedPrs30d, agg.reviewedPrs30d, agg.reviewShare30d = reviewWindowOf(rs)
 		p := point(model.CompoundingRiskScopeTeam, day, team, labelOr(labels, team), agg)
 		p.Severity = sev
 		if first.computedAt.IsZero() {
@@ -174,6 +177,32 @@ func teamPoints(day time.Time, rows []storedRow, teamsOfRepo map[string][]string
 	}
 	sortByScore(out)
 	return out
+}
+
+// reviewWindowOf is the review window of a derived team point. The counts are
+// additive, so they are summed over the rows that hold a window (a stored team
+// row sums them the same way, at the owner's share; a derived point takes each
+// repository whole). The share is that of the sums, nil when nothing merged.
+// All three are nil when no row holds a window: missing is not zero.
+func reviewWindowOf(rows []storedRow) (merged, reviewed, share *float64) {
+	var m, r float64
+	found := false
+	for _, row := range rows {
+		if row.mergedPrs30d == nil || row.reviewedPrs30d == nil {
+			continue
+		}
+		found = true
+		m += *row.mergedPrs30d
+		r += *row.reviewedPrs30d
+	}
+	if !found {
+		return nil, nil, nil
+	}
+	if m > 0 {
+		s := r / m
+		share = &s
+	}
+	return &m, &r, share
 }
 
 func sortByScore(points []model.CompoundingRiskPoint) {

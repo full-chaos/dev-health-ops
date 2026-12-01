@@ -387,7 +387,16 @@ selects `coverage`; it stays accepted as a legacy text of `home`
 
 # compoundingRisk wire fixture
 
-`compoundingrisk_captured.graphql` is the current registered text. It is NOT
+Newest text (CHAOS-9400): `compoundingrisk_captured.graphql` is NOT a capture. It is
+`compoundingrisk_v2_captured.graphql` (the previous current text, byte-identical, digest
+`6bb6a6de9cc77faa27f47c2646436f67cfbd0558f3deded569e44f77689bc460`, kept as a legacy
+registration) plus the three selections `mergedPrs30d`, `reviewedPrs30d` and
+`reviewShare30d` in `components`, after `reviewLatencyP90h`, in the form urql prints (the
+30-day review window behind the review input). The web change that selects them must put the
+fields at that place in `COMPOUNDING_RISK_QUERY`; its real wire text wins over this file if
+they differ.
+
+Before CHAOS-9400, `compoundingrisk_v2_captured.graphql` was the current text. It is NOT
 a capture: it is `compoundingrisk_v1_captured.graphql` plus the one line
 `coverage` in `rows`, after `score` (CHAOS-6545: the share of the score's
 weight that was present). `compoundingrisk_v1_captured.graphql` (digest

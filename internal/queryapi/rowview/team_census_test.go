@@ -39,7 +39,7 @@ import (
 //	discovery       lists the teams a job runs for: keeps today's team set (TestTeamDiscoveryKeepsTodaysTeamSet);
 //	view-invariant  a listing, a presence test or a key read that every view answers alike.
 var teamReaderRoles = map[string]struct{ form, why string }{
-	"internal/jobs/metrics/daily/benchmarking/clickhouse.go":               {"team-pending", "the team series takes the team form (ops-2b); the global series stays org"},
+	"internal/jobs/metrics/daily/benchmarking/clickhouse.go":               {"team", "the team series reads each team's view (TeamSource, CHAOS-14773); the global series stays org"},
 	"internal/jobs/metrics/remaining/capacity_native_clickhouse.go":        {"team", "a forecast of one team reads the team view (TeamPick over the capacity collapse); the all-teams discovery stays on today's team set"},
 	"internal/jobs/metrics/remaining/recommendations_loader.go":            {"team", "reads one team: TeamSource"},
 	"internal/jobs/metrics/remaining/recommendations_native_clickhouse.go": {"discovery", "lists the teams the recommendations job evaluates"},

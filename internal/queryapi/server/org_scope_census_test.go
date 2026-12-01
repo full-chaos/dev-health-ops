@@ -104,10 +104,11 @@ var orgScopeReadsScopedElsewhere = map[string]orgScopeElsewhere{
 // orgScopeTeamViewCallers is the scope of the team view helpers (CHAOS-14353). LIMIT: no served (queryapi) caller may
 // rely on this row: the served readers decide self-scoping in their own plan before the first one lands.
 var orgScopeTeamViewCallers = orgScopeElsewhere{
-	"its where is the caller's filter, which holds the org_id predicate; callers today: jobs only (capacity, recommendations loader)",
+	"its where is the caller's filter, which holds the org_id predicate; callers today: jobs only (capacity, recommendations loader, benchmarking team series)",
 	[]orgScopeSite{
 		{"internal/jobs/metrics/remaining/capacity_native_clickhouse.go", "capacityScopeFilters", "org_id = {org_id:String}"},
 		{"internal/jobs/metrics/remaining/recommendations_loader.go", "orgClause", "AND org_id = {org_id:String}"},
+		{"internal/jobs/metrics/daily/benchmarking/clickhouse.go", "FetchMetricSeriesByScope", "org_id = {org_id:String}"},
 	},
 }
 

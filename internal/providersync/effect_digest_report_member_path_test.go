@@ -2,9 +2,19 @@ package providersync
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 )
+
+// withoutReportMemberPath cuts the row's byte suffix, so the field must stay the last one of the row.
+func TestReportMemberPathIsTheLastSuiteRowField(t *testing.T) {
+	rowType := reflect.TypeOf(testSuiteResultRow{})
+	last := rowType.Field(rowType.NumField() - 1)
+	if last.Name != "ReportMemberPath" || last.Tag.Get("json") != "report_member_path,omitempty" {
+		t.Fatalf("the last field of testSuiteResultRow is %s %q; withoutReportMemberPath (effect_ledger.go) needs ReportMemberPath last", last.Name, last.Tag.Get("json"))
+	}
+}
 
 // CHAOS-14084: the member path is provenance; a chunk prepared before it and prepared again after it must keep one digest.
 func TestEffectDigestIgnoresTheSuiteReportMemberPath(t *testing.T) {

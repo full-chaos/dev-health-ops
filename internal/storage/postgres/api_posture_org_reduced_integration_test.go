@@ -93,6 +93,9 @@ func TestAPIPostureAcceptsTheWideOrReducedAuthTableGrantAndNothingBetween(t *tes
 	exec(t, admin,
 		"REVOKE TEMPORARY ON DATABASE "+dbName+" FROM PUBLIC",
 		"REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+		// readiness refuses EXECUTE on any public function for PUBLIC; the migrated schema's functions carry the default
+		"REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC",
+		"REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC",
 		"CREATE ROLE "+api+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+apiPassword+"'",
 		"GRANT CONNECT ON DATABASE "+dbName+" TO "+api,
 		"GRANT USAGE ON SCHEMA public TO "+api,

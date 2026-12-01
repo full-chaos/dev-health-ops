@@ -1,6 +1,0 @@
-# Every file under internal/goapicli/restprove/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
-# python-recorded set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-# header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-3cf7226056005069f40131ffd66b36c1904981e12321c459eefc286a0f48eef8	unclassified	investmentsunburst_teamscoped_skew_baseline_3cf72260.json
-a12379ac06ee932d7c22f45fdbbfab6d3fede5c1a90d3299724bf0efc9add851	unclassified	investmentsunburst_teamscoped_skew_candidate_a12379ac.json
-4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945	unclassified	workunits_reposcoped_emptyrepo_baseline.json

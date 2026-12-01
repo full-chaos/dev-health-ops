@@ -173,36 +173,3 @@ func withWatermark(s Snapshot, watermark string) Snapshot {
 	s.Watermark = watermark
 	return s
 }
-
-// TestCompareVacuityCountsOnlyThePlanesOwnLeaves pins that the synthetic
-// dedup key the REST prover injects before Compare (RESTDedupKeyField,
-// built from the row's own key fields) is not response evidence: rows
-// whose every field is null are still vacuous after injection, while a
-// row with any real non-null leaf is not.
-func TestCompareVacuityCountsOnlyThePlanesOwnLeaves(t *testing.T) {
-	relax := Options{BaselineDefects: []BaselineDefect{{Ticket: "ABC-123", Reason: "test fixture", Paths: []string{"data.items.unused"}}}}
-	for _, cell := range []struct {
-		name        string
-		body        string
-		wantVacuous bool
-	}{
-		{"all-null rows", `{"items":[{"repo_id":null,"number":null}]}`, true},
-		{"all-null rows, key fields absent", `{"items":[{"title":null}]}`, true},
-		{"null keys, a real leaf elsewhere", `{"items":[{"repo_id":null,"number":null,"title":"ABC-123"}]}`, false},
-		{"real keys", `{"items":[{"repo_id":"ABC-123","number":7}]}`, false},
-	} {
-		t.Run(cell.name, func(t *testing.T) {
-			leg := func() Snapshot {
-				s := snapshotFromJSON(t, `{"data":`+cell.body+`}`)
-				s.Data = InjectRESTDedupKeys(s.Data, "items", []string{"repo_id", "number"})
-				return s
-			}
-			result := Compare(leg(), leg(), relax)
-			got := result.StructuralRefusal == RefusalVacuousEmptyLegs
-			t.Logf("%s -> terminal=%q refusal=%q", cell.name, result.TerminalState, result.StructuralRefusal)
-			if got != cell.wantVacuous {
-				t.Fatalf("vacuous = %v, want %v", got, cell.wantVacuous)
-			}
-		})
-	}
-}

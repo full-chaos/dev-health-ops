@@ -22,7 +22,6 @@ import (
 
 // notAnOriginRule are the production files that compare a Host, Port or Scheme field and are not a credential origin rule.
 var notAnOriginRule = map[string]string{
-	"goapicli/restprove/main.go":  "CLI flag sanity check that two operator-given URLs name one service; no request, no credential",
 	"platform/config/config.go":   "database endpoint count (host and port of a DSN fallback), not a URL",
 	"storage/postgres/runtime.go": "database endpoint equality (pgx config), not a URL",
 }

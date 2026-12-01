@@ -21,7 +21,6 @@ import (
 	chdriver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 
-	"github.com/full-chaos/dev-health-ops/internal/goapiproof"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/investmentexplain"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pepgate"
@@ -141,18 +140,11 @@ func TestTeamScopeRoutes_OwnedRepositoriesOnly(t *testing.T) {
 		wantUnits  []string
 		wantChurn  float64
 		ownedCount int
-		// wantHomeDeclaration/wantUnitsDeclaration: whether the corpus's own
-		// BaselineTimeoutDeclared paths hold on the real handler's body. Home's
-		// investment-by-theme tile reads the categorized units of the repositories
-		// the team owns (CHAOS-9198), so it is non-empty for a team that owns a
-		// repository with a unit in the window, and empty for a team that owns none:
-		// the declaration admits only a non-empty tile.
-		wantHomeDeclaration, wantUnitsDeclaration bool
 	}{
-		{"two owned repositories, one unowned repository present", "team-two", []string{"wu-a", "wu-b"}, 30, 2, true, true},
-		{"one owned repository", "team-one", []string{"wu-c"}, 400, 1, true, true},
-		{"no owned repository", "team-none", []string{}, 0, 0, false, false},
-		{"organization scope reads every repository", "", []string{"wu-a", "wu-b", "wu-c", "wu-d"}, 8430, 4, false, true},
+		{"two owned repositories, one unowned repository present", "team-two", []string{"wu-a", "wu-b"}, 30, 2},
+		{"one owned repository", "team-one", []string{"wu-c"}, 400, 1},
+		{"no owned repository", "team-none", []string{}, 0, 0},
+		{"organization scope reads every repository", "", []string{"wu-a", "wu-b", "wu-c", "wu-d"}, 8430, 4},
 	} {
 		t.Run(cell.name, func(t *testing.T) {
 			var unitsQuery, homeQuery, unitsScope, homeScope string
@@ -179,40 +171,6 @@ func TestTeamScopeRoutes_OwnedRepositoriesOnly(t *testing.T) {
 			for _, operation := range []string{"REST:GET:/api/v1/home", "REST:POST:/api/v1/home"} {
 				if got := homeChurnIn(t, bodies[operation]); got != cell.wantChurn {
 					t.Errorf("%s churn for %q = %v, want %v (the sum over exactly its %d owned repositories)", operation, cell.team, got, cell.wantChurn, cell.ownedCount)
-				}
-			}
-			// The corpus's declared non-empty paths, evaluated on the real
-			// handlers' own bodies (the four team-scoped requests only).
-			if cell.team == "" {
-				return
-			}
-			for operation, want := range map[string]bool{
-				"REST:GET:/api/v1/work-units": cell.wantUnitsDeclaration, "REST:POST:/api/v1/work-units": cell.wantUnitsDeclaration,
-				"REST:GET:/api/v1/home": cell.wantHomeDeclaration, "REST:POST:/api/v1/home": cell.wantHomeDeclaration,
-			} {
-				spec, err := goapiproof.SpecForREST(operation)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var declared *goapiproof.BaselineTimeoutDeclaration
-				for _, request := range spec.Requests {
-					if request.BaselineTimeoutDeclared != nil {
-						declared = request.BaselineTimeoutDeclared
-					}
-				}
-				if declared == nil {
-					t.Fatalf("%s carries no declaration", operation)
-				}
-				snapshot, err := goapiproof.DecodeRESTSnapshot(bodies[operation])
-				if err != nil {
-					t.Fatalf("%s: %v", operation, err)
-				}
-				holds := true
-				for _, path := range declared.NonEmptyPaths {
-					holds = holds && goapiproof.SnapshotHoldsNonEmpty(snapshot, path)
-				}
-				if holds != want {
-					t.Errorf("%s for %q: declared NonEmptyPaths %v hold=%v, want %v", operation, cell.team, declared.NonEmptyPaths, holds, want)
 				}
 			}
 		})

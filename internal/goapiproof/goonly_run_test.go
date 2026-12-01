@@ -3,7 +3,6 @@ package goapiproof
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 )
@@ -134,40 +133,6 @@ func TestALedgeredOperationWhoseBaselineAnswersTakesTheTwoPlanePath(t *testing.T
 		if HasGoOnlyPrefix(citation) {
 			t.Fatalf("an ordinary receipt carries the go-only prefix: %q", citation)
 		}
-	}
-}
-
-// The writer refuses every forged use of the prefix before touching the
-// database, and passes a receipt without it.
-func TestTheWriterRefusesAForgedGoOnlyCitation(t *testing.T) {
-	ledger := defaultLedgerForTest(t)
-	own, _ := NewGoOnlyCitation(ledger, "capacityForecast")
-	base := Receipt{
-		SchemaDigest: "s", DocumentDigest: "d", SelectedOperation: "capacityForecast", CandidateBuild: "b",
-		Stage: EnablementProofStage, TerminalState: TerminalStateMismatch,
-		MeasurementRoute: RouteEdge, BuildBinding: EdgeBuildPresent,
-	}
-	for name, mutate := range map[string]func(*Receipt){
-		"a typed citation": func(r *Receipt) {
-			r.BaselineDefects = []string{"GO-ONLY:op=capacityForecast;two_plane=" + strings.Repeat("0", 40) + ";guards=TestX"}
-		},
-		"own citation on match": func(r *Receipt) { r.TerminalState = TerminalStateMatch; r.BaselineDefects = []string{own} },
-		"own plus another":      func(r *Receipt) { r.BaselineDefects = []string{own, "ABC-123"} },
-		"another operation's":   func(r *Receipt) { r.SelectedOperation = "throughputForecast"; r.BaselineDefects = []string{own} },
-		"a lowercase claim":     func(r *Receipt) { r.BaselineDefects = []string{strings.ToLower(own)} },
-	} {
-		receipt := base
-		mutate(&receipt)
-		if _, err := Write(context.Background(), nil, receipt); err == nil {
-			t.Errorf("%s: err=%v", name, err)
-		}
-	}
-	rest := RESTReceipt{
-		Method: "GET", Path: "/x", CandidateBuild: "b", Stage: EnablementProofStage, TerminalState: TerminalStateMismatch,
-		MeasurementRoute: RouteProof, BuildBinding: EdgeBuildPresent, BaselineDefects: []string{own},
-	}
-	if _, err := WriteREST(context.Background(), nil, rest); err == nil {
-		t.Error("the REST writer accepted the go-only prefix")
 	}
 }
 

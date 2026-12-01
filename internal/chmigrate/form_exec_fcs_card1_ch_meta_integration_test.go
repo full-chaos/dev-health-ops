@@ -97,7 +97,6 @@ func card1CHRowMeta(t *testing.T, h *card1CH) {
 	t.Run("mutant_org_prefix", func(t *testing.T) {
 		// A second org whose id also starts with f0f0f0f0: orgs must read 2 (the ORG-1 WANT orgs = 1 can fail).
 		h.truncate(t, "test_suite_results")
-		card1MetaPlant(t, h, card1Org, card1MetaTablesExcept("test_suite_results")...)
 		card1MetaPlantSuite(t, h, card1Org, "run-a1")
 		card1MetaPlantSuite(t, h, card1MetaOtherF0, "run-a2")
 		s1 := h.run(t, "mutant_org_prefix", "S1")
@@ -116,16 +115,6 @@ func card1CHRowMeta(t *testing.T, h *card1CH) {
 	t.Run("fire", func(t *testing.T) {
 		h.fire(t, "S1", "> 9900000")
 	})
-}
-
-func card1MetaTablesExcept(except string) []string {
-	var out []string
-	for _, table := range card1MetaTables {
-		if table != except {
-			out = append(out, table)
-		}
-	}
-	return out
 }
 
 func card1MetaPlantSuite(t *testing.T, h *card1CH, org, run string) {

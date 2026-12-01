@@ -27,11 +27,12 @@ var githubTestsOracleSlotGoOnlyFields = map[string]string{
 
 // githubTestsOracleSuiteGoOnlyFields and githubTestsOracleCoverageGoOnlyFields add the pre-slot keys a slotted row lists (CHAOS-13925).
 var githubTestsOracleSuiteGoOnlyFields = map[string]string{
-	"last_synced":      githubTestsOracleSlotGoOnlyFields["last_synced"],
-	"report_slot":      githubTestsOracleSlotGoOnlyFields["report_slot"],
-	"run_attempt":      githubTestsOracleSlotGoOnlyFields["run_attempt"],
-	"legacy_suite_ids": "CHAOS-13925: Go-only columns, Python writer frozen: the pre-slot suite keys a slotted row replaces",
-	"retracted":        "CHAOS-14259: Go-only column, Python writer frozen: a zero-measure row retiring a dropped report's slot",
+	"last_synced":        githubTestsOracleSlotGoOnlyFields["last_synced"],
+	"report_slot":        githubTestsOracleSlotGoOnlyFields["report_slot"],
+	"run_attempt":        githubTestsOracleSlotGoOnlyFields["run_attempt"],
+	"legacy_suite_ids":   "CHAOS-13925: Go-only columns, Python writer frozen: the pre-slot suite keys a slotted row replaces",
+	"retracted":          "CHAOS-14259: Go-only column, Python writer frozen: a zero-measure row retiring a dropped report's slot",
+	"report_member_path": "CHAOS-14084: Go-only column, Python writer frozen: the report file path inside the artifact, provenance only",
 }
 
 var githubTestsOracleCoverageGoOnlyFields = map[string]string{

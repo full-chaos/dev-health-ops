@@ -61,6 +61,9 @@ for var in AUTH_SIGNING_KEY_FILE AUTH_SIGNING_KEY_ID; do
   if grep -qE "^      ${var}: \"\"\$" "${OVR}"; then ok "override-blanks-${var}"; else bad "override-blanks-${var}"; fi
 done
 
+# No envelope key file in the rehearsal stack (CHAOS-13688): the override mounts no envelope_keys volume and sets no GO_API_ENVELOPE_*.
+if grep -vE '^[[:space:]]*#' "${OVR}" | grep -qE 'envelope_keys|GO_API_ENVELOPE_'; then bad override-has-no-envelope-key; else ok override-has-no-envelope-key; fi
+
 # go-api and query-api read auth.sessions to accept an EdDSA access token (smoke v5: missing_grant SELECT on sessions): the
 # migration jobs grant the session readers, as the chart does with authService.migrations.sessionReaders.
 for job in auth-migrate auth-grants; do

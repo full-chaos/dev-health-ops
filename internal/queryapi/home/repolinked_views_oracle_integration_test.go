@@ -220,20 +220,42 @@ func viewWorldFill(ctx context.Context, t *testing.T, admin stdclickhouse.Conn, 
 	}
 }
 
-// viewWorldCompare compares EVERY field of MetricDelta by reflection. The excluded
-// fields are the ones the two reads must differ in, each with its reason.
+// viewWorldExcluded are the fields of MetricDelta the two reads must differ in, each
+// with its reason.
+var viewWorldExcluded = map[string]string{
+	"RepoFilterApplied":      "nil with no repository named, true with one",
+	"RepoLinkState":          "request-time only",
+	"RepoLinkBasis":          "request-time only",
+	"RepoLinkMultiRepoItems": "request-time only",
+	"RepoLinkCoverage":       "request-time only",
+}
+
+// viewWorldCompare compares EVERY field of MetricDelta by reflection, but the
+// excluded ones.
 func viewWorldCompare(t *testing.T, label string, got, want MetricDelta) (line string, equal bool) {
 	t.Helper()
-	excluded := map[string]string{
-		"RepoFilterApplied":      "nil with no repository named, true with one",
-		"RepoLinkState":          "request-time only",
-		"RepoLinkBasis":          "request-time only",
-		"RepoLinkMultiRepoItems": "request-time only",
-		"RepoLinkCoverage":       "request-time only",
+	excluded := viewWorldExcluded
+	diffs, compared := viewWorldDiff(got, want, excluded)
+	for _, diff := range diffs {
+		t.Errorf("%s: %s", label, diff)
 	}
-	equal = true
+	equal = len(diffs) == 0
+	gv := reflect.ValueOf(got)
+	if compared != gv.NumField()-len(excluded) || compared < 9 {
+		t.Fatalf("%s: compared %d fields of %d: the comparison measured too little", label, compared, gv.NumField())
+	}
+	pct := "null"
+	if got.DeltaPct != nil {
+		pct = fmt.Sprintf("%.4f", *got.DeltaPct)
+	}
+	return fmt.Sprintf("%-58s value %-12.6g data %-5v prior %-5v pct %-9s points %d state %s", label, got.Value, got.HasData, got.HasPriorData, pct, len(got.Spark), viewWorldStr(got.RepoLinkState)), equal
+}
+
+// viewWorldDiff is one line per field of MetricDelta (outside excluded) in which
+// the request-time read and the daily-table read differ, and the number of fields
+// compared.
+func viewWorldDiff(got, want MetricDelta, excluded map[string]string) (diffs []string, compared int) {
 	gv, wv := reflect.ValueOf(got), reflect.ValueOf(want)
-	compared := 0
 	for i := 0; i < gv.NumField(); i++ {
 		name := gv.Type().Field(i).Name
 		if _, skip := excluded[name]; skip {
@@ -258,18 +280,10 @@ func viewWorldCompare(t *testing.T, label string, got, want MetricDelta) (line s
 			}
 		}
 		if !same {
-			equal = false
-			t.Errorf("%s: field %s: request-time %s, daily tables %s", label, name, viewWorldShow(g), viewWorldShow(w))
+			diffs = append(diffs, fmt.Sprintf("field %s: request-time %s, daily tables %s", name, viewWorldShow(g), viewWorldShow(w)))
 		}
 	}
-	if compared != gv.NumField()-len(excluded) || compared < 9 {
-		t.Fatalf("%s: compared %d fields of %d: the comparison measured too little", label, compared, gv.NumField())
-	}
-	pct := "null"
-	if got.DeltaPct != nil {
-		pct = fmt.Sprintf("%.4f", *got.DeltaPct)
-	}
-	return fmt.Sprintf("%-58s value %-12.6g data %-5v prior %-5v pct %-9s points %d state %s", label, got.Value, got.HasData, got.HasPriorData, pct, len(got.Spark), viewWorldStr(got.RepoLinkState)), equal
+	return diffs, compared
 }
 
 func viewWorldStr(p *string) string {
@@ -290,6 +304,89 @@ func viewWorldShow(v any) string {
 	return fmt.Sprintf("%v", v)
 }
 
+// viewWorldTeamMetrics are the metrics Home reads from work_item_metrics_daily, the
+// one table of the three whose writer stores team rows (row_view 'team'). A team
+// view of them counts an item for every team that owns a live copy; the
+// request-time read counts it for the primary team of its current copy only
+// (a known limit, see the PR of the team rows).
+var viewWorldTeamMetrics = map[string]bool{"cycle_time": true, "throughput": true, "wip_saturation": true}
+
+// viewWorldLiveTeams are the teams that own a live copy of the item, by the rule of
+// the work_item family: the primary team of its current copy (newest last_synced,
+// on a tie the lower repository; unassigned when it has none) and the team of the
+// newest attribution of each other stored copy. A copy is live on a day when it
+// passes the day's predicate; every copy of an item of this fixture has one state,
+// so a copy is live on the days its item is (viewWorldItemsOfOneState).
+func viewWorldLiveTeams(item viewWorldItem) map[string]bool {
+	newest := map[string]viewWorldStored{}
+	for _, row := range item.stored {
+		if held, ok := newest[row.repo]; !ok || row.synced > held.synced {
+			newest[row.repo] = row
+		}
+	}
+	current := ""
+	for repo, row := range newest {
+		if current == "" || row.synced > newest[current].synced || row.synced == newest[current].synced && repo < current {
+			current = repo
+		}
+	}
+	teams := map[string]bool{}
+	for repo := range newest {
+		team, computed := "", ""
+		for _, a := range item.attrs {
+			if a.repo == repo && a.computed > computed {
+				team, computed = strings.TrimSpace(a.team), a.computed
+			}
+		}
+		switch {
+		case team != "":
+			teams[team] = true
+		case repo == current:
+			teams["unassigned"] = true
+		}
+	}
+	return teams
+}
+
+// viewWorldItemsOfOneState fails the test for an item whose stored copies in two
+// repositories differ in state: viewWorldLiveTeams would not hold for it.
+func viewWorldItemsOfOneState(t *testing.T, items []viewWorldItem) {
+	t.Helper()
+	for _, item := range items {
+		newest := map[string]viewWorldStored{}
+		for _, row := range item.stored {
+			if held, ok := newest[row.repo]; !ok || row.synced > held.synced {
+				newest[row.repo] = row
+			}
+		}
+		states := map[string]bool{}
+		for _, row := range newest {
+			states[row.status+"|"+row.done] = true
+		}
+		if len(states) > 1 {
+			t.Fatalf("%s: its copies differ in state (%v): the team world rule does not hold for it", item.id, newest)
+		}
+	}
+}
+
+// viewWorldOwnedBy is the fixture in which every item that team owns a live copy of
+// has team as the primary team of every copy: the request-time read of it for team
+// counts what the team rows count.
+func viewWorldOwnedBy(items []viewWorldItem, team string) []viewWorldItem {
+	out := make([]viewWorldItem, 0, len(items))
+	for _, item := range items {
+		if viewWorldLiveTeams(item)[team] {
+			attrs := make([]viewWorldAttr, 0, len(item.stored))
+			for _, row := range item.stored {
+				attrs = append(attrs, viewWorldAttr{repo: row.repo, team: team, computed: viewWorldT})
+			}
+			item.attrs = attrs
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 func TestRepoLinkedEveryViewEqualsItsWorld(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -301,6 +398,21 @@ func TestRepoLinkedEveryViewEqualsItsWorld(t *testing.T) {
 	const full = "vet-full"
 	viewWorldSeed(ctx, t, admin, full, items, func(viewWorldItem) bool { return true })
 	viewWorldFill(ctx, t, admin, full)
+	// The team view of a metric of work_item_metrics_daily reads the team rows. Its
+	// request-time side reads a copy of the full fixture in which the team owns, as
+	// primary team, every item it owns a live copy of (no daily table: these metrics
+	// are computed from the stored rows at request time).
+	viewWorldItemsOfOneState(t, items)
+	teamWorlds := map[string]string{}
+	ownedBy := func(team string) string {
+		if world, ok := teamWorlds[team]; ok {
+			return world
+		}
+		world := fmt.Sprintf("team-world-%d", len(teamWorlds))
+		teamWorlds[team] = world
+		viewWorldSeed(ctx, t, admin, world, viewWorldOwnedBy(items, team), func(viewWorldItem) bool { return true })
+		return world
+	}
 
 	views := []struct {
 		name  string
@@ -358,7 +470,11 @@ func TestRepoLinkedEveryViewEqualsItsWorld(t *testing.T) {
 					request.Scope = ScopeFilter{Level: "team", IDs: []string{team}}
 					worldFilter.Scope = ScopeFilter{Level: "team", IDs: []string{team}}
 				}
-				got, err := computeMetricDelta(ctx, client, spec, start, end, cmpStart, start, request, full, end)
+				requestWorld := full
+				if team != "" && viewWorldTeamMetrics[name] {
+					requestWorld = ownedBy(team)
+				}
+				got, err := computeMetricDelta(ctx, client, spec, start, end, cmpStart, start, request, requestWorld, end)
 				if err != nil {
 					t.Fatalf("%s %s %s: %v", view.name, team, name, err)
 				}
@@ -383,6 +499,27 @@ func TestRepoLinkedEveryViewEqualsItsWorld(t *testing.T) {
 			t.Errorf("%s: only %d compared views hold data in the daily tables: the oracle compared too little", name, withData[name])
 		}
 	}
+	// Control: an org row that moves is caught. One more org row in the world of r1
+	// changes the daily-table read of r1 with no team, and the comparison of every
+	// field reports it.
+	r1World := worldOf([]string{oracleR1})
+	throughput := metricSpecByName(t, "throughput")
+	before, err := computeMetricDelta(ctx, client, throughput, start, end, cmpStart, start, Filters{What: WhatFilter{Repos: []string{oracleR1}}}, full, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Exec(ctx, fmt.Sprintf(`INSERT INTO work_item_metrics_daily (day, provider, work_scope_id, team_id, team_name, items_completed, computed_at, org_id, row_view)
+VALUES (toDate('2026-08-20'), 'github', 'planted-scope', 't-alpha', 't-alpha', 1, %s, '%s', 'org')`, viewWorldTS(viewWorldT), r1World)); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := computeMetricDelta(ctx, client, throughput, start, end, cmpStart, start, Filters{}, r1World, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diffs, _ := viewWorldDiff(before, moved, viewWorldExcluded); len(diffs) == 0 {
+		t.Errorf("a planted org row in the world of r1 left the daily-table read equal to the request-time read (%+v): the oracle cannot see an org row that moves", moved)
+	}
+
 	// A repository no pull request links to an item of: nothing, although an item is STORED under it.
 	for _, name := range []string{"cycle_time", "throughput", "wip_saturation", "blocked_work"} {
 		got, err := computeMetricDelta(ctx, client, metricSpecByName(t, name), start, end, cmpStart, start, Filters{What: WhatFilter{Repos: []string{viewWorldR3}}}, full, end)

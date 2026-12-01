@@ -638,6 +638,10 @@ type RolePosture struct {
 	// A column UPDATE without the table-wide one is refused, as is any other
 	// privilege the entry does not declare.
 	RetiredTableUpdates []string
+	// AlsoAccepted are whole manifests readiness (CheckRolePosture) accepts in place of this one: the login passes when
+	// it holds exactly this manifest or exactly one of them. Each is judged on its own, so a mix of two is refused. The
+	// River migration and DiagnoseRolePosture read this manifest only.
+	AlsoAccepted []RolePosture
 }
 
 // domainPosture is the domain runtime role's declared manifest under the
@@ -1425,6 +1429,20 @@ func DomainPosture() RolePosture {
 // RequiredTables/ColumnScoped, and each role's own check passes because the
 // table is, correctly, in its own manifest.
 func CheckRolePosture(ctx context.Context, pool *pgxpool.Pool, expectedRole, riverSchema string, posture RolePosture) error {
+	err := checkOneRolePosture(ctx, pool, expectedRole, riverSchema, posture)
+	if err == nil || !errors.Is(err, ErrPostureRefused) {
+		return err
+	}
+	for _, other := range posture.AlsoAccepted {
+		if checkOneRolePosture(ctx, pool, expectedRole, riverSchema, other) == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// checkOneRolePosture is CheckRolePosture against exactly one manifest; AlsoAccepted is not read.
+func checkOneRolePosture(ctx context.Context, pool *pgxpool.Pool, expectedRole, riverSchema string, posture RolePosture) error {
 	if pool == nil || !validRuntimeIdentifier(expectedRole) || !validRuntimeIdentifier(riverSchema) {
 		return ErrUnavailable
 	}

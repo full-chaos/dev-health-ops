@@ -108,7 +108,10 @@ func TestAPIPosturePlatformRolesFlagOffIsUnchanged(t *testing.T) {
 
 // usersDDLColumns is every column of public.users: the baseline plus any ADD
 // COLUMN of a later public revision.
-func usersDDLColumns(t *testing.T) map[string]bool {
+func usersDDLColumns(t *testing.T) map[string]bool { return tableDDLColumns(t, "users") }
+
+// tableDDLColumns is every column of a public table: the baseline plus any ADD COLUMN of a later public revision.
+func tableDDLColumns(t *testing.T, table string) map[string]bool {
 	t.Helper()
 	raw, err := os.ReadFile("../../pgmigrate/baseline/head.json")
 	if err != nil {
@@ -120,9 +123,9 @@ func usersDDLColumns(t *testing.T) map[string]bool {
 	if err := json.Unmarshal(raw, &baseline); err != nil {
 		t.Fatal(err)
 	}
-	body := regexp.MustCompile(`(?s)CREATE TABLE public\.users \((.*?)\n\);`).FindStringSubmatch(baseline.Schema)
+	body := regexp.MustCompile(`(?s)CREATE TABLE public\.` + table + ` \((.*?)\n\);`).FindStringSubmatch(baseline.Schema)
 	if body == nil {
-		t.Fatal("users is not in the baseline")
+		t.Fatal(table + " is not in the baseline")
 	}
 	columns := map[string]bool{}
 	for _, match := range regexp.MustCompile(`(?m)^\s+([a-z_]+) `).FindAllStringSubmatch(body[1], -1) {
@@ -132,7 +135,7 @@ func usersDDLColumns(t *testing.T) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := regexp.MustCompile(`(?is)ALTER TABLE\s+(?:ONLY\s+)?(?:public\.)?users\s+ADD COLUMN\s+(?:IF NOT EXISTS\s+)?([a-z_]+)`)
+	add := regexp.MustCompile(`(?is)ALTER TABLE\s+(?:ONLY\s+)?(?:public\.)?` + table + `\s+ADD COLUMN\s+(?:IF NOT EXISTS\s+)?([a-z_]+)`)
 	for _, file := range files {
 		if file.IsDir() {
 			continue
@@ -179,6 +182,27 @@ func TestAPIPostureUsersColumnsCoverTheDDL(t *testing.T) {
 			if !columns[column] {
 				t.Errorf("refused %s column %s is not in the DDL", privilege, column)
 			}
+		}
+	}
+}
+
+// CHAOS-10867: every organizations column the reduced manifest lets go-api UPDATE is in the DDL, and the columns it does not
+// are the ones no go-api statement sets (the census pins those statements).
+func TestReducedOrgAuthPostureUpdateColumnsAreInTheDDL(t *testing.T) {
+	columns := tableDDLColumns(t, "organizations")
+	if !columns["slug"] || !columns["name"] {
+		t.Fatalf("the DDL read is wrong: %v", columns)
+	}
+	granted := map[string]bool{}
+	for _, column := range orgAuthUpdateColumnsWhileReduced {
+		granted[column] = true
+		if !columns[column] {
+			t.Errorf("organizations.%s is granted UPDATE but is not in the DDL", column)
+		}
+	}
+	for _, refused := range []string{"id", "slug", "stripe_customer_id", "created_at"} {
+		if !columns[refused] || granted[refused] {
+			t.Errorf("organizations.%s: in the DDL = %v, granted UPDATE = %v; want a column that stays unwritable", refused, columns[refused], granted[refused])
 		}
 	}
 }

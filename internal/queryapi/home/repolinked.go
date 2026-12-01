@@ -229,7 +229,7 @@ func (loader *repoLinkedLoader) items(budget string) linkeditems.Loader {
 func (loader *repoLinkedLoader) readLinked(ctx context.Context, view *repoLinkedView) (*repoLinkedView, error) {
 	budget := fmt.Sprintf(repoLinkedSettings, repoLinkedMaxExecutionSeconds, RepoLinkedMaxResultRows)
 
-	versions, attributions, owners, err := loader.items(budget).Read(ctx)
+	versions, attributions, err := loader.items(budget).Read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -249,6 +249,10 @@ func (loader *repoLinkedLoader) readLinked(ctx context.Context, view *repoLinked
 	// are team-scoped): an item counts for every team that owns a live copy of it. A
 	// team set and the organization read the org rows: each item once.
 	if oneTeamScope("team", loader.f) {
+		owners, err := loader.items(budget).ReadOwners(ctx, loader.f.Scope.IDs[0])
+		if err != nil {
+			return nil, err
+		}
 		view.rowsByDay = linkeditems.TeamRowsByDay(loader.compareStart, loader.endDay, versions, attributions, owners)
 	} else {
 		view.rowsByDay = linkeditems.RowsByDay(loader.compareStart, loader.endDay, versions, attributions)

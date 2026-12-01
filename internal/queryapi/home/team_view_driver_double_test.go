@@ -130,7 +130,7 @@ func driverDoubleHome(t *testing.T, metric string, linked, orgRows bool, ids []s
 	addItem := func(id, status string, start time.Time, done any) {
 		items = append(items, []any{driverDoubleRepo, now, id, "jira", status, "PROJ", "123", "", "Platform Project",
 			start, done, "story", []string{}, start, done, nil})
-		attributions = append(attributions, []any{driverDoubleRepo, "jira", id, driverDoubleTeam, "Platform", uint8(1)})
+		attributions = append(attributions, []any{driverDoubleRepo, "jira", id, driverDoubleTeam, "Platform"})
 	}
 	if linked {
 		priorStart, curStart := prev.Add(time.Hour), cur.Add(time.Hour)

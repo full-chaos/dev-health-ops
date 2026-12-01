@@ -17,23 +17,24 @@ func TestCompoundingRisk_AcceptsTheOldAndTheNewText(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, text := range map[string]string{
-		"new text": registeredCompoundingRiskDocument,
-		"old text": registeredCompoundingRiskV1Document,
+		"new text":      registeredCompoundingRiskDocument,
+		"old text":      registeredCompoundingRiskV1Document,
+		"coverage text": registeredCompoundingRiskV2Document,
 	} {
 		if op, ok := operationForDocument(text, byDigest); !ok || op != "compoundingRisk" {
 			t.Errorf("%s resolves to %q, %v; want compoundingRisk, true", name, op, ok)
 		}
 	}
+	if !strings.Contains(registeredCompoundingRiskV2Document, "      score\n      coverage\n      severity\n") {
+		t.Error("the V2 text does not select coverage after score in each row")
+	}
 	if strings.Contains(registeredCompoundingRiskV1Document, "coverage") {
 		t.Error("the legacy text selects coverage; it must be the text from before")
 	}
-	if !strings.Contains(registeredCompoundingRiskDocument, "      score\n      coverage\n      severity\n") {
-		t.Error("the current text does not select coverage after score in each row")
+	if registeredCompoundingRiskV2Document == registeredCompoundingRiskV1Document {
+		t.Error("the V1 and V2 texts must differ")
 	}
-	if registeredCompoundingRiskDocument == registeredCompoundingRiskV1Document {
-		t.Error("the two texts must differ")
-	}
-	if got := legacyDigestsByOperation["compoundingRisk"]; len(got) != 1 || got[0] != digestHex(registeredCompoundingRiskV1Document) {
-		t.Errorf("legacyDigestsByOperation[compoundingRisk] = %v, want the digest of the V1 text", got)
+	if got := legacyDigestsByOperation["compoundingRisk"]; len(got) != 2 || got[0] != digestHex(registeredCompoundingRiskV1Document) || got[1] != digestHex(registeredCompoundingRiskV2Document) {
+		t.Errorf("legacyDigestsByOperation[compoundingRisk] = %v, want the digests of the V1 and V2 texts", got)
 	}
 }

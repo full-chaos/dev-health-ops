@@ -427,10 +427,12 @@ func TestFiveHundredOneNamedTeamsPickTheDayOnlyTheLastTeamHasAStoredRowOn(t *tes
 
 // Digests of the answers and of the statements with their bindings for every
 // case of TestStoredTeamReadsWith500OrFewerNamedTeamsAreUnchanged, recorded at
-// the commit before CHAOS-14521.
+// the commit before CHAOS-14521. The statements digest was re-recorded for
+// CHAOS-9400: the latest-rows read also selects the three review-window
+// columns; the served digest is unchanged.
 const (
 	namedTeamsServedDigest     = "399d05df5cd8eefb284df45408218eff57976d4fd8218e3f59ad52c0c989100f"
-	namedTeamsStatementsDigest = "4ad43864e9d47c6456cb877c1ac7bebf29057c00ef5f055ef95365983f44fc81"
+	namedTeamsStatementsDigest = "6b8fc455ea90aeaff50ba19b16f9372e3a0909a40fbedecce897f1bb42d110ba"
 )
 
 // With 500 or fewer named teams the stored team reads are unchanged: the served

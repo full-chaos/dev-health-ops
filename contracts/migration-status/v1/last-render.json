@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "ops_sha": "28adf8cd326b3f7bf99adc3e6568ac7ada46c006",
-  "schema_digest": "sha256:ea378e8d0d5ca23776a88585d7f9bdbcffdd257f872d36b4d8a54ee364088a0d",
+  "schema_digest": "sha256:f1b1c6931b9c75905e19ca8e184f5d66fae1d19ea4ff1da98c941a0161299ac6",
   "fleet_read_at": "2026-10-15T21:07:21.874440782Z",
   "fleet_source": "docker inspect dev-health-go-worker-1 dev-health-go-worker-heavy-1 dev-health-go-worker-ops-1 dev-health-go-scheduler-1 dev-health-go-reconciler-1 dev-health-query-api-1"
 }

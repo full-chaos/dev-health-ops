@@ -59,6 +59,11 @@ type storedRow struct {
 	thresholdElevated float64
 	thresholdHigh     float64
 	computedAt        time.Time
+	// The 30-day review window behind reviewLatencyP90h (CHAOS-9400); nil when
+	// the row holds no window.
+	mergedPrs30d   *float64
+	reviewedPrs30d *float64
+	reviewShare30d *float64
 	// coverage is the share of the weight that was present in the score,
 	// derived from the stored weights and component norms (CHAOS-6545).
 	coverage *float64
@@ -231,7 +236,10 @@ func latestRowsLimit(ctx context.Context, client QueryClient, orgID string, day 
             tupleElement(latest_row, 16) AS w_review,
             tupleElement(latest_row, 17) AS threshold_elevated,
             tupleElement(latest_row, 18) AS threshold_high,
-            tupleElement(latest_row, 19) AS latest_computed_at
+            tupleElement(latest_row, 19) AS latest_computed_at,
+            tupleElement(latest_row, 20) AS merged_prs_30d,
+            tupleElement(latest_row, 21) AS reviewed_prs_30d,
+            tupleElement(latest_row, 22) AS review_share_30d
         FROM (
             SELECT
                 scope_id,
@@ -255,7 +263,10 @@ func latestRowsLimit(ctx context.Context, client QueryClient, orgID string, day 
                         w_review,
                         threshold_elevated,
                         threshold_high,
-                        computed_at
+                        computed_at,
+                        merged_prs_30d,
+                        reviewed_prs_30d,
+                        review_share_30d
                     ),
                     computed_at
                 ) AS latest_row
@@ -294,7 +305,8 @@ func latestRowsLimit(ctx context.Context, client QueryClient, orgID string, day 
 		if err := rs.Scan(&r.scopeID, &r.score, &r.severity, &r.churnNorm, &r.complexityNorm, &r.ownershipNorm,
 			&r.reviewNorm, &r.reworkChurn, &r.complexityDelta, &r.busFactor, &r.ownershipGini,
 			&r.singleOwnerRatio, &r.reviewLatencyP90h, &r.wChurn, &r.wComplexity, &r.wOwnership,
-			&r.wReview, &r.thresholdElevated, &r.thresholdHigh, &r.computedAt); err != nil {
+			&r.wReview, &r.thresholdElevated, &r.thresholdHigh, &r.computedAt,
+			&r.mergedPrs30d, &r.reviewedPrs30d, &r.reviewShare30d); err != nil {
 			return nil, fmt.Errorf("compoundingrisk: latest rows scan: %w", err)
 		}
 		r.coverage = coverageOf(r)

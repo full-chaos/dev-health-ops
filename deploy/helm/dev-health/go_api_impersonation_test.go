@@ -137,7 +137,7 @@ func TestImpersonationRefusals(t *testing.T) {
 func TestImpersonationBesideOrgProvisioning(t *testing.T) {
 	t.Parallel()
 
-	docs, out, err := renderAuth(t, impersonationArgs("4", append([]string{"--set", "goApi.authProxy.impersonation=true", "--set", "goApi.authProxy.orgProvisioning=true"}, membershipRoutesOn...)...)...)
+	docs, out, err := renderAuth(t, impersonationArgs("4", append([]string{"--set", "goApi.authProxy.impersonation=true", "--set", "goApi.authProxy.orgProvisioning=true"}, provisioningOn...)...)...)
 	if err != nil {
 		t.Fatalf("both keys on: render failed: %v\n%.400s", err, out)
 	}

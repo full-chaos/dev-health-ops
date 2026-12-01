@@ -31,6 +31,12 @@ func goAPIExtraEnv(entries ...string) []string {
 	return []string{"--set-json", "goApi.extraEnv=[" + strings.Join(entries, ",") + "]"}
 }
 
+// provisioningInputs are go-api's start-up inputs for a provisioning switch; provisioningOn adds auth-service's routes.
+var (
+	provisioningInputs = goAPIExtraEnv(workloadSubjectEnv, workloadIssuerEnv)
+	provisioningOn     = append(append([]string{}, membershipRoutesOn...), provisioningInputs...)
+)
+
 func switchOnArgs(s authProxySwitch, sets ...string) []string {
 	on := []string{"--set", "goApi.authProxy." + s.key + "=true"}
 	if s.routes {

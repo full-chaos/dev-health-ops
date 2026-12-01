@@ -475,7 +475,7 @@ func TestRolePostureQueryAgreesWithTheLegacyQueryAcrossTheGrantMatrix(t *testing
 	}
 	subjects := []subject{
 		{roles.domain, oracleDomainPosture(t, ctx, env, roles.domain), true},
-		{roles.coordinator, coordinatorPosture(), false},
+		{roles.coordinator, withoutRetiredTables(coordinatorPosture()), false},
 	}
 	answers := map[string]int{"true": 0, "false": 0}
 	for _, subj := range subjects {
@@ -786,4 +786,17 @@ func TestBuiltInDefaultFunctionAclCountsAsEffectiveInTheRiverSchemaCheck(t *test
 			t.Fatalf("%s: legacy=%v current=%v, want both %v", step.name, legacy, current, step.want)
 		}
 	}
+}
+
+// withoutRetiredTables drops the retired tables from the posture: the legacy query has no retired rule, and a dropped
+// table is absent for both queries, so the two must agree on the posture without it.
+func withoutRetiredTables(posture RolePosture) RolePosture {
+	live := make([]TablePrivilege, 0, len(posture.RequiredTables))
+	for _, table := range posture.RequiredTables {
+		if !slices.Contains(posture.RetiredTables, table.TableName) {
+			live = append(live, table)
+		}
+	}
+	posture.RequiredTables, posture.RetiredTables = live, nil
+	return posture
 }

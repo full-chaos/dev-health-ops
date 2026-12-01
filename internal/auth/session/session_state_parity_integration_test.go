@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -223,19 +225,24 @@ FROM (SELECT `+created+` AS at) c RETURNING id`,
 	return id
 }
 
-// client writes a browser client's session under web with the row session.Store.InsertClientSession writes
-// (linked): principal, organization, pin, auth_time and amr are the web session's, created now. It skips the
-// writer's liveness check on web, so the row is one no writer makes once web has ended.
-func (e *parityEnv) client(t *testing.T, ctx context.Context, web uuid.UUID) uuid.UUID {
+// clientOf writes a browser client's session under web through session.Store.InsertClientSession, as the
+// consent approval does (linked), in its own audit transaction.
+func (e *parityEnv) clientOf(t *testing.T, ctx context.Context, web uuid.UUID) uuid.UUID {
 	t.Helper()
-	var id uuid.UUID
-	e.guardedRow(t, ctx, `INSERT INTO acp.sessions (principal_id, organization_id, token_hash, issued_at, created_at, updated_at, expires_at,
-	auth_time, amr, legacy_token_version, web_session_id)
-SELECT w.principal_id, w.organization_id, $2::bytea, t.at, t.at, t.at, t.at + make_interval(secs => $3::double precision),
-	w.auth_time, w.amr, w.legacy_token_version, w.id
-FROM acp.sessions w CROSS JOIN (SELECT clock_timestamp() AS at) t
-WHERE w.id = $1::uuid AND w.web_session_id IS NULL
-RETURNING id`, []any{web, tokenHash(t), ClientSessionLifetime.Seconds()}, func(r pgx.Row) error { return r.Scan(&id) })
+	id := uuid.New()
+	err := audit.Commit(ctx, e.admin, e.schema, audit.Mutation{
+		Apply: func(ctx context.Context, tx audit.TxOps) error {
+			_, err := e.sessions.InsertClientSession(ctx, tx, ClientSessionInput{ID: id, WebSession: web, Linked: true})
+			return err
+		},
+		Audit: audit.AuditEvent{EventType: eventClientSession, Outcome: audit.OutcomeAllowed,
+			Attributes: map[string]any{"reason_code": "accepted", "target_kind": "session", "target_id": id.String()}},
+		OffStream: audit.OffStreamSessionLifecycle,
+		Refusals:  []error{ErrWebSessionNotLive, ErrWebSessionDelegated, ErrWebSessionNoOrganization},
+	})
+	if err != nil {
+		t.Fatalf("InsertClientSession: %v", err)
+	}
 	return id
 }
 
@@ -359,45 +366,76 @@ func TestSessionStateParityOnWriterRows(t *testing.T) {
 	}
 }
 
-// The rows where the two reads differ, each a state no writer makes, named with why. The
-// session rule's answer is auth-service's own (session.Store reads the same rule).
-func TestSessionStateDiffersOnlyOnStatesNoWriterMakes(t *testing.T) {
+// Where the two reads differ is exactly the named intended set, and nowhere else:
+//
+//	(i)  a principal's password stamp after the session was created (the rule revokes it; the old read did not);
+//	(ii) a linked client session of a web session that is revoked or expired (the rule reads the parent; the old
+//	     read did not; on the mint the cap also moves when the parent expires first).
+//
+// Case (ii) is driven through the real writers: InsertClientSession writes the linked child and Store.Revoke
+// writes the parent's revoke and no child row. Controls (a live parent) must not differ. Any other difference
+// fails the cell.
+func TestSessionStateDiffersExactlyOnTheNamedIntendedSet(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	e := startParityEnv(t, ctx)
 	p := e.principal(t, ctx)
-	// A client session's web session carries an organization (InsertClientSession refuses one without).
-	parentRevoked := e.seed(t, ctx, p, &e.org, "now() - interval '2 hours'", "now() + interval '1 hour'", true, 2)
-	parentExpired := e.seed(t, ctx, p, &e.org, "now() - interval '2 hours'", "now() - interval '1 second'", false, 2)
-	clientOfRevoked := e.client(t, ctx, parentRevoked)
-	clientOfExpired := e.client(t, ctx, parentExpired)
-
-	for _, c := range []struct {
-		name, why      string
-		sid            uuid.UUID
-		wantOld, wantN string
-	}{
-		{"client session of a revoked web session", "a client session's sid is only in an ACR-audience token, which go-api and query-api refuse before any read (acr_mint_refusal_test); CI proof sessions are unlinked",
-			clientOfRevoked, "served | mint live", "refused | mint refused (not live)"},
-		{"client session of an expired web session", "as above; go-api decides no expiry, so only the mint answer moves",
-			clientOfExpired, "served | mint live", "served | mint refused (not live)"},
-	} {
-		old, now := e.both(t, ctx, p, c.sid)
-		t.Logf("%s (%s): old %q, new %q", c.name, c.why, old, now)
-		if old != c.wantOld || now != c.wantN {
-			t.Errorf("%s: old %q, new %q; want old %q, new %q", c.name, old, now, c.wantOld, c.wantN)
+	newWeb := func() uuid.UUID {
+		web, err := e.sessions.Create(ctx, p, &e.org, []string{"pwd"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
 		}
+		return web.Session.ID
 	}
 
-	// A password stamp after the session with the pin still current: identity.SetPasswordHashFor bumps the
-	// public token_version in the same transaction, and the signup stamps (local.go, cliuser.go) precede any
-	// session, so no writer leaves this row.
+	revokedParent := newWeb()
+	childOfRevoked := e.clientOf(t, ctx, revokedParent)
+	if _, err := e.sessions.Revoke(ctx, revokedParent, Actor{}); err != nil {
+		t.Fatalf("Revoke: %v", err)
+	}
+	expiredParent := newWeb()
+	childOfExpired := e.clientOf(t, ctx, expiredParent)
+	// Time passes: the parent's own expiry is behind it (no writer expires a session early).
+	e.guardedRow(t, ctx, "UPDATE acp.sessions SET issued_at = now() - interval '2 hours', created_at = now() - interval '2 hours', expires_at = now() - interval '1 second' WHERE id = $1",
+		[]any{expiredParent}, nil)
+	liveParent := newWeb()
+	childOfLive := e.clientOf(t, ctx, liveParent)
+
+	// (i): the stamp after the session, pin still current. identity.SetPasswordHashFor bumps the public
+	// token_version in the same transaction, and the signup stamps precede any session, so the pin stays.
 	q := e.principal(t, ctx)
 	stampAfter := e.seed(t, ctx, q, nil, "now() - interval '2 hours'", "now() + interval '1 hour'", false, 2)
-	e.guardedRow(t, ctx, `UPDATE acp.users SET password_updated_at = now() - interval '1 hour' WHERE principal_id = $1`, []any{q}, nil)
-	old, now := e.both(t, ctx, q, stampAfter)
-	t.Logf("password stamp after the session, pin current: old %q, new %q", old, now)
-	if old != "served | mint live" || now != "refused | mint refused (not live)" {
-		t.Errorf("password stamp after the session, pin current: old %q, new %q", old, now)
+	e.guardedRow(t, ctx, "UPDATE acp.users SET password_updated_at = now() - interval '1 hour' WHERE principal_id = $1", []any{q}, nil)
+
+	const served, refusedNotLive = "served | mint live", "refused | mint refused (not live)"
+	cases := []struct {
+		name             string
+		principal, sid   uuid.UUID
+		intended         bool
+		wantOld, wantNew string
+	}{
+		{"(ii) linked client session of a revoked web session", p, childOfRevoked, true, served, refusedNotLive},
+		{"(ii) linked client session of an expired web session (mint cap; go-api decides no expiry)", p, childOfExpired, true, served, "served | mint refused (not live)"},
+		{"(i) password stamp after the session, pin current", q, stampAfter, true, served, refusedNotLive},
+		{"control: linked client session of a live web session", p, childOfLive, false, served, served},
+	}
+	var differing, intended []string
+	for _, c := range cases {
+		old, now := e.both(t, ctx, c.principal, c.sid)
+		t.Logf("%s: old %q, new %q", c.name, old, now)
+		if old != c.wantOld || now != c.wantNew {
+			t.Errorf("%s: old %q, new %q; want old %q, new %q", c.name, old, now, c.wantOld, c.wantNew)
+		}
+		if old != now {
+			differing = append(differing, c.name)
+		}
+		if c.intended {
+			intended = append(intended, c.name)
+		}
+	}
+	sort.Strings(differing)
+	sort.Strings(intended)
+	if !slices.Equal(differing, intended) {
+		t.Errorf("the rows that differ are %q, want exactly the named intended set %q", differing, intended)
 	}
 }

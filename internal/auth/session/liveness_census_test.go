@@ -27,8 +27,8 @@ import (
 // why it is not a liveness decision (or which ticket removes it). A new one fails.
 
 var (
-	sessionsWord  = regexp.MustCompile(`\bsessions\b`)
-	livenessWords = regexp.MustCompile(`(\w+\.)?(revoked_at\s+IS\s+(NOT\s+)?NULL|expires_at\s*(>=|<=|>|<))`)
+	sessionsWord  = regexp.MustCompile(`(?i)\bsessions\b`)
+	livenessWords = regexp.MustCompile(`(?i)(\w+\.)?(revoked_at\s+IS\s+(NOT\s+)?NULL|expires_at\s*(>=|<=|>|<))`)
 	spaces        = regexp.MustCompile(`\s+`)
 )
 
@@ -127,7 +127,7 @@ func predicatesOf(text string) string {
 func handWrittenIn(t *testing.T, rel string, raw []byte) map[string]string {
 	t.Helper()
 	found := map[string]string{}
-	if !strings.Contains(string(raw), "sessions") {
+	if !strings.Contains(strings.ToLower(string(raw)), "sessions") {
 		return found
 	}
 	fset := token.NewFileSet()
@@ -252,5 +252,106 @@ func TestCensusSeesAPlantedRevokedAtReadAtEitherSite(t *testing.T) {
 		if _, ok := livenessAllowlist[c.key]; ok {
 			t.Errorf("%s is allowlisted: a planted revoked_at read there passes the census", c.key)
 		}
+	}
+}
+
+// A lower-case or mixed-case spelling of a liveness predicate is the same predicate.
+func TestCensusSeesALowerCaseRevokedAtPredicate(t *testing.T) {
+	for _, body := range []string{
+		"package x\n\nconst q = `select 1 from sessions s where s.revoked_at is not null`\n",
+		"package x\n\nconst q = `SELECT 1 FROM Sessions s WHERE s.Revoked_At IS NULL`\n",
+	} {
+		if found := handWrittenIn(t, "internal/x/x.go", []byte(body)); len(found) == 0 {
+			t.Errorf("the census does not see %q", body)
+		}
+	}
+}
+
+// revokedAtLiteralsIn returns every string of one Go file (rel, for messages) that names the revoked_at column,
+// in any spelling and also when it is built from adjacent literals, outside the text of a storeError call (a
+// diagnostic naming the grant, not SQL). A constant a statement splices in is such a literal.
+func revokedAtLiteralsIn(t *testing.T, rel string, raw []byte) []string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), rel, raw, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := regexp.MustCompile(`(?i)revoked_?at`)
+	diagnostic := map[*ast.BasicLit]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "storeError" {
+				for _, arg := range call.Args {
+					if lit, ok := arg.(*ast.BasicLit); ok {
+						diagnostic[lit] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	var out []string
+	seen := map[*ast.BasicLit]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.BinaryExpr:
+			if v.Op != token.ADD {
+				return true
+			}
+			var parts []string
+			ast.Inspect(v, func(c ast.Node) bool {
+				if lit, ok := c.(*ast.BasicLit); ok && lit.Kind == token.STRING && !diagnostic[lit] {
+					if s, err := strconv.Unquote(lit.Value); err == nil {
+						parts = append(parts, s)
+					}
+				}
+				return true
+			})
+			if joined := strings.Join(parts, ""); named.MatchString(joined) {
+				out = append(out, joined)
+			}
+			return false
+		case *ast.BasicLit:
+			if v.Kind == token.STRING && !diagnostic[v] && !seen[v] {
+				seen[v] = true
+				if s, err := strconv.Unquote(v.Value); err == nil && named.MatchString(s) {
+					out = append(out, s)
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// Neither session read names revoked_at itself, whatever the spelling and even when it is spliced in from a
+// constant: the revoke comes from sessionrule alone.
+func TestNeitherSessionReadSpellsRevokedAtItself(t *testing.T) {
+	root := repoRoot(t)
+	for _, rel := range []string{"internal/api/policy/session.go", "internal/edgetokenmint/eddsa.go"} {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, lit := range revokedAtLiteralsIn(t, rel, raw) {
+			t.Errorf("%s spells revoked_at in %q: take the revoke from sessionrule", rel, lit)
+		}
+	}
+}
+
+func TestCensusSeesAPlantedRevokedAtLiteralAtEitherSite(t *testing.T) {
+	for name, body := range map[string]string{
+		"lower-case predicate": "package policy\n\nconst q = `SELECT principal_id, revoked_at is not null FROM {auth_schema}.sessions WHERE id = $1`\n",
+		"mixed case":           "package policy\n\nconst q = `select Revoked_AT from sessions`\n",
+		"spliced constant":     "package policy\n\nconst col = \"revoked_at\"\n\nfunc q() string { return \"SELECT \" + col + \" IS NOT NULL FROM sessions\" }\n",
+		"split spelling":       "package policy\n\nfunc q() string { return \"SELECT revoked\" + \"_at IS NOT NULL FROM sessions\" }\n",
+	} {
+		if got := revokedAtLiteralsIn(t, "internal/api/policy/session.go", []byte(body)); len(got) == 0 {
+			t.Errorf("planted %s: not reported", name)
+		}
+	}
+	diagnostic := "package policy\n\nfunc f() error { return storeError(nil, \"SELECT on x.sessions (id, revoked_at)\") }\n"
+	if got := revokedAtLiteralsIn(t, "internal/api/policy/session.go", []byte(diagnostic)); len(got) != 0 {
+		t.Errorf("a storeError diagnostic is reported: %v", got)
 	}
 }

@@ -1,0 +1,1732 @@
+//go:build integration
+
+package chmigrate_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/full-chaos/dev-health-ops/internal/chmigrate"
+)
+
+// Throwaway exec proof of FLOOR-13902-6 (CHAOS-13902, card -29): not for merge. f6Form = the lane file with every prod-derived
+// literal swapped to a synthetic value (the org prefix -> f0f0f0f0, the Q0 window day -> 2031-01-02, its two times -> 03:04:00
+// and 03:07:00). Its sha256 is pinned. It reuses the FLOOR-13902-5 cell (f3*) and FLOOR-13902-2 cell (floor2*) helpers.
+const (
+	f6SHA256 = "f53535817aad5a046b8c64cbc563e75d83add81e722793273e77b98957ee020c"
+	m1       = "7a7a7a7a-0000-4000-8000-00000000007a"
+)
+
+const f6Form = `-- FLOOR-13902-6: raw floor + gone-repository read of CHAOS-13902 (CARD-13902-recompute-29), every family the recompute can ERASE.
+--   ClickHouse, SELECT only. = FLOOR-13902-5 6d68836bbee0 + the 2031-01-02 Q-f1 stmt2 memory STOP fix (acp ruling, BRIEF-l13902-29):
+--   (a) FLOOR-13902-5 stmt2 is split by shape into stmt2 (ci_pipeline_runs), stmt5 (test_suite_results, the window arm rewritten
+--   as GROUP BY + anti-join, equal rows), stmt6 (coverage join), stmt7 (deployments + incidents); (b) EVERY statement gets a
+--   memory gate (STOP-MEM-GATE) and its cost cap x the replica count; (c) a head statement Q0 (Q-f1 only). SEVEN data statements
+--   (one per connector call, file order stmt1, stmt2, stmt3, stmt4, stmt5, stmt6, stmt7) run by pm per chunk at the run minute
+--   right before 'chunk-start.sh <FROM> <TO> <DIGEST> --go' (card s4 step 1, (y)), and once right before the pass-2 batch
+--   (chunk P2F). Lane l13902-29 (lead fcsup), 2031-01-02. Prod: NOT EXECUTED. CI exec + peaks: EXEC-PROOF-FLOOR-13902-6.md,
+--   PEAK-13902-6.md. acp FORM read: OPEN. Code cites at ops 528cf9c8fd87 (= 3207ac6258c0 for these tables, card -28 (vv)).
+-- Placeholders: {{FROM}} {{TO}} = the chunk bounds; {{FILL_ID}} = 12 hex written by the fill. Only
+--   'chunk-start.sh --floor-sql <FROM> <TO>' fills them (ledger line FLOOR-FILL <C> fill=<id> sql_sha12=<..>). Q0 has none.
+-- Why: SIZING-14285-6.out (e0d4de33c436 :7) raw git_commits start 2025-11-01, stored daily rows from 2025-07-26. A family
+--   that ERASEs (writes zeros or retracted = 1 over a live stored key it does not produce, card s13) turns a day with live
+--   stored keys and no raw source into zeros. Floor(T, S) = max(card --from 2026-04-17, first day of raw or input table T
+--   for scope S, all days, read now). S = the repo when T has a repo key, else the org.
+-- Output columns, every row (18): stmt, family (stored table), raw_table, scope_id (repo id CUT to its first 8 hex, or 'org';
+--   no full id), raw_first_day ('none' = no raw row), stored_first_day (first stored day in [FROM, TO]), stored_days,
+--   read_rows_cap, orgs (ORG-1: uniqExact(org_id) of one table of the statement, WANT 1), fam_rows (the statement's family
+--   rows), scopes_full / scopes_cut (distinct full ids / 8-hex cuts of those rows: WANT equal), read_at (server now(), UTC,
+--   to the second), fill_id (the fill nonce), gone_keys, gone_repos, gone_first_day, empty_repo_keys (stmt4 only; 0 / 'none'
+--   in stmt1-3). Plus ONE control row per statement (family '_stmt', raw_table '_cap'). Joins use the full ids.
+-- ERASE families and their raw / input (card s13):
+--   stmt1 repo_metrics_daily (git commits, PRs, reviews: reviews are no source of its retire rule
+--   repo_user_commit_native_executor.go:241-248, kept as a safe false-STOP source), user_metrics_daily (same 3; the
+--   ic_finalize synthesized keys left out, see stmt3), commit_metrics, team_metrics_daily (commits), ai_impact_metrics_daily
+--   (PRs; reviews only load after PRs or incidents exist, ai_impact_native_executor.go:133: a safe false-STOP source; the
+--   incident arm is stmt3 ai_impact_metrics_daily.org).
+--   stmt2/5/6/7 (FLOOR-13902-5 stmt2, split by shape) cicd (ci_pipeline_runs finished: writer cicd/clickhouse.go:51-57, testops/status_export.go:15 "deleted", :20-21
+--   "running"/"queued", :36 NotOpenRunSQL), testops pipeline / coverage / release_confidence / quality_drag /
+--   pipeline_stability (started arm != 'deleted': testops_native_clickhouse.go:126-130), testops_test (the kept suite rows of
+--   the loader, testops_native_clickhouse.go:140, queryapi/testopspooled/fragments.go:113-122, :165-188), deploy (deployed_at,
+--   canceled excluded as the loader: deploy_native_clickhouse.go:23-28, deploymentstatus.go:58 CanceledStatuses, :85-112
+--   CanceledExclusionSQL rendered here as text), repo_change_failure_daily (deployments: the change-failure loader
+--   LoadWorkGraphEdgeDeployments, work_graph_edges_native_clickhouse.go:164-167, day = coalesce(deployed_at, finished_at,
+--   started_at, last_synced), called repo_user_commit_native_executor.go:132; canceled is "not a deployment"
+--   change_failure_native_clickhouse.go:229-239; and incidents: LoadIncidentsStarted :136, incident_native_clickhouse.go:79,
+--   an org-scope raw = the org's first started_at day, is_deleted 0: a stored repo with nothing to count gets zeros,
+--   repouser/changefailure.go:11-41).
+--   stmt3 (org scope): incident (keys hold repo_id; the floor is org-wide = lower or equal to any per-repo mapping floor =
+--   fewer STOPs; said here, acp P3); the 6 work-item tables; team_complexity; team_cognitive_load (input user_metrics_daily
+--   only: the executor takes user OR team rows, team_cognitive_load_native_executor.go:88-99, so this floor can only be
+--   higher = safe); compounding_risk team; ai_governance (input view ai_attribution_resolved, ai_governance_native_clickhouse.go
+--   :44); work_item_measure_capability (live = newest item_count > 0 per (provider, measure, window_end); retirement rows
+--   work_item_measure_capability.go:186-245); ic_landscape_rolling_30d (live = teamkeytables ICLandscapeRolling30d LiveHaving,
+--   teamkeytables.go:234-245, :517-538; zeros over points not produced, ic_finalize_native_executor.go:51-63) vs
+--   user_metrics_daily.live AND work_item_user_metrics_daily.live (icfinalize/loader.go:115, :167, :260); user_metrics_daily.synth
+--   (synthesized repo_id = UUIDv5(1b4e28ba-2fa1-11d2-883f-b9a761bde3fb, org_id || 0x1F || author_email), icfinalize/executor.go
+--   :130, :159-160; retracted :64-84, stale_team_keys.go:404-425) vs work_item_user_metrics_daily.live;
+--   ai_impact_metrics_daily.org (incidents, ai_impact_native_executor.go:120-130); benchmarking (retireDay over the SIX output
+--   tables when the input window holds no live key and the run is full_org, benchmarking_finalize_native_executor.go:198-230;
+--   empty run :162-177 / benchmarking_empty_run_retire.go:148-183; retireDay :187-201, tables :46-62, live key :74-80; inputs
+--   testops pipeline / test / coverage stored live, benchmarking/run.go:14-25 + comparisons.go:17-21 -> run.go:229-250
+--   InputTables, benchmarking/clickhouse.go:372-428 LiveInputKeys).
+--   stmt4 GONE: the 8 repository tables of the full-org finalize (stmt4 header).
+-- No ERASE (no row here; card s13 with cites): file_metrics_daily, file_hotspot_daily, review_edges_daily,
+--   compounding_risk_daily scope repo, ai_workflow_*, work_graph_*_edges, work_item_team_attributions, work_item_cycle_times
+--   (retracts only items with an OPEN raw copy, work_item_cycle_retract.go:207-300), ai_policy_events (insert only,
+--   ai_governance_native_clickhouse.go:435-478; in no stale-key table set).
+-- Cost gate per statement (SIZING-14285-6 D1-D3 shape, acp READ-SIZING-14285-6-1 OK) x n_rep (the replica count, ruling (2)):
+--   read_rows_cap = n_rep x (f x ceil(1.25 x (sum(marks x k) x 8192 + P)) + (1 + s) x (2P + 1) + 2 x PC + 1) (s = the scalar
+--   subqueries that use cost_gate: 1 in stmt1-3 and stmt5-7 (ORG-1), 3 in stmt4; PC = the parts_columns rows the memory gate
+--   reads); throwIf(read_rows_cap >= 20000000). pm WANT: read_rows <= read_rows_cap.
+-- Memory gate per statement (ruling (3)): peak <= K x U + B (U, K, B: the statement's memory line, PEAK-13902-6.md); the gate
+--   throws before any data read when the bound is 1 GiB or more, or when max_threads > 16 (the CI proof ran max_threads 16).
+
+-- Q0 HEAD (acp ruling (4); run ONCE, as the first call of the -29 Q-f1, before stmt1; never per chunk, never in P2F). Read-only,
+--   numbers only (no query / formatted_query / exception text selected): per replica (hostName()) and log_comment, the queries that
+--   ended in [2031-01-02 03:04:00, 2031-01-02 03:07:00] UTC with exception_code 241 or an OvercommitTracker exception. WANT 1 row,
+--   n = 1 (the FLOOR-13902-5 stmt2 STOP). More rows or n > 1 = a RECORD line + an acp read before any next statement.
+-- Cost gate: ql_rows = the query_log rows of every replica in the active parts that hold 2031-01-02 (clusterAllReplicas('default',
+--   system.parts)); throwIf(ql_rows >= 9000000). Work: the scan reads at most ql_rows + the parts rows: 2 x 9,000,000 + 2P + 1 < 20 M.
+--   Memory: group keys = replicas x log_comments, count() state.
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT sum(rows) FROM clusterAllReplicas('default', system.parts) WHERE active AND database = 'system' AND table = 'query_log'
+      AND min_date <= toDate('2031-01-02') AND max_date >= toDate('2031-01-02')) AS ql_rows,
+  (SELECT throwIf(ql_rows >= 9000000, 'STOP-COST-GATE')) AS cost_gate
+SELECT hostName() AS host, log_comment, count() AS n, n_rep AS replicas, ql_rows AS read_rows_cap
+FROM clusterAllReplicas('default', system.query_log)
+WHERE event_date = toDate('2031-01-02') AND event_time >= toDateTime('2031-01-02 03:04:00', 'UTC')
+  AND event_time <= toDateTime('2031-01-02 03:07:00', 'UTC') AND type IN ('ExceptionBeforeStart', 'ExceptionWhileProcessing')
+  AND (exception_code = 241 OR position(exception, 'OvercommitTracker') > 0) AND cost_gate = 0
+GROUP BY host, log_comment
+ORDER BY host, log_comment;
+
+-- stmt1 GIT families (scope = repo).
+-- Stored (live day of a repo): repo_metrics_daily and user_metrics_daily newest row per key not retracted (user_metrics_daily
+--   without the ic_finalize synthesized keys: repo_id = UUIDv5(1b4e28ba-2fa1-11d2-883f-b9a761bde3fb, org_id || 0x1F ||
+--   author_email), icfinalize/executor.go:124-160, executor.go:333; they are stmt3 family user_metrics_daily.synth); commit_metrics,
+--   team_metrics_daily (repo_id != ''), ai_impact_metrics_daily every stored row (no retracted column).
+-- Raw: git_commits FINAL toDate(committer_when); git_pull_requests FINAL toDate(created_at); git_pull_request_reviews
+--   toDate(submitted_at) (raw, as the loader). Cost gate k repo_metrics_daily 2 (+ the ORG-1 scalar), every other table 1, f 2 (FINAL), s 1.
+--   Rows = FLOOR-13902-5 stmt1 (same text below the WITH).
+-- Memory gate (acp ruling (3), PEAK-13902-6.md): mem_in = (U, the parts_columns rows read); U = the uncompressed bytes of the
+--   columns the statement reads (every active part, every org: system.parts_columns, the named columns of each table);
+--   throwIf(4 x U + 201326592 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), checked after the cost gate. The cost cap is x n_rep
+--   (replicas, clusterAllReplicas('default', system.one)) and counts the parts_columns rows (2 x) and the n_rep rows.
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT (sumIf(column_data_uncompressed_bytes, active AND ((table, column) IN (('ai_impact_metrics_daily', 'org_id'), ('ai_impact_metrics_daily', 'team_id'), ('ai_impact_metrics_daily', 'repo_id'), ('ai_impact_metrics_daily', 'work_type'), ('ai_impact_metrics_daily', 'attribution_bucket'), ('ai_impact_metrics_daily', 'day'), ('ai_impact_metrics_daily', 'computed_at'), ('ai_impact_metrics_daily', 'prs_total'), ('ai_impact_metrics_daily', 'prs_merged'), ('ai_impact_metrics_daily', 'ai_assisted_prs'), ('ai_impact_metrics_daily', 'agent_created_prs'), ('ai_impact_metrics_daily', 'human_prs'), ('ai_impact_metrics_daily', 'unknown_prs'), ('ai_impact_metrics_daily', 'agent_created_pr_count'), ('ai_impact_metrics_daily', 'rework_prs'), ('ai_impact_metrics_daily', 'followup_commits_count'), ('ai_impact_metrics_daily', 'revert_prs'), ('ai_impact_metrics_daily', 'incidents_count'), ('ai_impact_metrics_daily', 'test_gap_prs'), ('ai_impact_metrics_daily', 'leverage_prs_component'), ('ai_impact_metrics_daily', 'ai_assisted_pr_ratio'), ('ai_impact_metrics_daily', 'cycle_time_avg_hours'), ('ai_impact_metrics_daily', 'baseline_cycle_time_avg_hours'), ('ai_impact_metrics_daily', 'ai_cycle_time_delta_hours'), ('ai_impact_metrics_daily', 'reviews_per_pr'), ('ai_impact_metrics_daily', 'baseline_reviews_per_pr'), ('ai_impact_metrics_daily', 'ai_review_amplification'), ('ai_impact_metrics_daily', 'changes_requested_per_pr'), ('ai_impact_metrics_daily', 'rework_drag_rate'), ('ai_impact_metrics_daily', 'revert_rate'), ('ai_impact_metrics_daily', 'incident_drag_rate'), ('ai_impact_metrics_daily', 'test_gap_rate'), ('ai_impact_metrics_daily', 'leverage_cycle_time_component'), ('ai_impact_metrics_daily', 'leverage_review_component'), ('ai_impact_metrics_daily', 'leverage_rework_component'), ('ai_impact_metrics_daily', 'leverage_test_component'), ('ai_impact_metrics_daily', 'leverage_incident_component'), ('commit_metrics', 'org_id'), ('commit_metrics', 'repo_id'), ('commit_metrics', 'day'), ('git_commits', 'org_id'), ('git_commits', 'repo_id'), ('git_commits', 'hash'), ('git_commits', 'last_synced'), ('git_commits', 'committer_when'), ('git_pull_request_reviews', 'org_id'), ('git_pull_request_reviews', 'repo_id'), ('git_pull_request_reviews', 'submitted_at'), ('git_pull_requests', 'org_id'), ('git_pull_requests', 'repo_id'), ('git_pull_requests', 'number'), ('git_pull_requests', 'last_synced'), ('git_pull_requests', 'created_at'), ('repo_metrics_daily', 'org_id'), ('repo_metrics_daily', 'repo_id'), ('repo_metrics_daily', 'day'), ('repo_metrics_daily', 'retracted'), ('repo_metrics_daily', 'computed_at'), ('team_metrics_daily', 'org_id'), ('team_metrics_daily', 'team_id'), ('team_metrics_daily', 'repo_id'), ('team_metrics_daily', 'day'), ('team_metrics_daily', 'computed_at'), ('team_metrics_daily', 'commits_count'), ('team_metrics_daily', 'after_hours_commits_count'), ('team_metrics_daily', 'weekend_commits_count'), ('team_metrics_daily', 'after_hours_commit_ratio'), ('team_metrics_daily', 'weekend_commit_ratio'), ('user_metrics_daily', 'org_id'), ('user_metrics_daily', 'repo_id'), ('user_metrics_daily', 'author_email'), ('user_metrics_daily', 'day'), ('user_metrics_daily', 'retracted'), ('user_metrics_daily', 'computed_at')))), count())
+     FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('ai_impact_metrics_daily', 'commit_metrics', 'git_commits', 'git_pull_request_reviews', 'git_pull_requests', 'repo_metrics_daily', 'team_metrics_daily', 'user_metrics_daily')) AS mem_in,
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'repo_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 2 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+      AND table IN ('ai_impact_metrics_daily', 'commit_metrics', 'git_commits', 'git_pull_request_reviews', 'git_pull_requests', 'repo_metrics_daily', 'team_metrics_daily', 'user_metrics_daily')) AS read_rows_cap,
+  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
+  (SELECT throwIf(cost_gate = 0 AND (4 * tupleElement(mem_in, 1) + 201326592 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
+  if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
+  o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
+  (SELECT uniqExact(org_id) FROM repo_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs,
+  countIf(o.family != '_stmt') OVER () AS fam_rows,
+  uniqExactIf(o.scope_full, o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_full,
+  uniqExactIf(substring(o.scope_full, 1, 8), o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_cut,
+  toString(now('UTC')) AS read_at, '{{FILL_ID}}' AS fill_id,
+  toUInt64(0) AS gone_keys, toUInt64(0) AS gone_repos, 'none' AS gone_first_day, toUInt64(0) AS empty_repo_keys
+FROM (
+  SELECT toUInt8(1) AS stmt, p.p_family AS family, p.p_raw AS raw_table, p.p_scope AS scope_full,
+    if(ifNull(r.present, 0) = 1, toString(r.f), 'none') AS raw_first_day, toString(p.p_sf) AS stored_first_day,
+    toUInt64(p.p_sd) AS stored_days
+  FROM (
+    SELECT st.s_family AS p_family, st.s_scope AS p_scope, st.s_sf AS p_sf, st.s_sd AS p_sd, raw_name AS p_raw
+    FROM (
+    SELECT 'repo_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM repo_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'user_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT u.repo_id AS repo_id, u.day AS day, u.rt AS rt,
+            toString(u.repo_id) = UUIDNumToString(toFixedString(concat(substring(u.h, 1, 6), char(bitOr(bitAnd(reinterpretAsUInt8(substring(u.h, 7, 1)), 15), 80)),
+              substring(u.h, 8, 1), char(bitOr(bitAnd(reinterpretAsUInt8(substring(u.h, 9, 1)), 63), 128)), substring(u.h, 10, 7)), 16)) AS synth
+          FROM (SELECT repo_id, author_email, day, argMax(retracted, computed_at) AS rt,
+                  SHA1(concat(UUIDStringToNum('1b4e28ba-2fa1-11d2-883f-b9a761bde3fb'), any(org_id), '\x1F', author_email)) AS h
+                FROM user_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') GROUP BY repo_id, author_email, day) AS u) AS k
+    WHERE k.rt = 0 AND NOT k.synth GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'commit_metrics' AS s_family, toString(repo_id) AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM commit_metrics WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') GROUP BY repo_id
+    UNION ALL
+    SELECT 'team_metrics_daily' AS s_family, toString(repo_id) AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM team_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND repo_id != '' GROUP BY repo_id
+    UNION ALL
+    SELECT 'ai_impact_metrics_daily' AS s_family, toString(repo_id) AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM ai_impact_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') GROUP BY repo_id
+    ) AS st
+    ARRAY JOIN multiIf(st.s_family = 'repo_metrics_daily', ['git_commits', 'git_pull_requests', 'git_pull_request_reviews'],
+                     st.s_family = 'user_metrics_daily', ['git_commits', 'git_pull_requests', 'git_pull_request_reviews'],
+                     st.s_family = 'commit_metrics', ['git_commits'],
+                     st.s_family = 'team_metrics_daily', ['git_commits'],
+                     st.s_family = 'ai_impact_metrics_daily', ['git_pull_requests', 'git_pull_request_reviews'],
+                     ['?']) AS raw_name
+  ) AS p
+  LEFT JOIN (
+    SELECT 'git_commits' AS r_raw, toString(repo_id) AS r_scope, min(toDate(committer_when)) AS f, toUInt8(1) AS present
+    FROM git_commits FINAL WHERE startsWith(org_id, 'f0f0f0f0') GROUP BY repo_id
+    UNION ALL
+    SELECT 'git_pull_requests' AS r_raw, toString(repo_id) AS r_scope, min(toDate(created_at)) AS f, toUInt8(1) AS present
+    FROM git_pull_requests FINAL WHERE startsWith(org_id, 'f0f0f0f0') GROUP BY repo_id
+    UNION ALL
+    SELECT 'git_pull_request_reviews' AS r_raw, toString(repo_id) AS r_scope, min(toDate(submitted_at)) AS f, toUInt8(1) AS present
+    FROM git_pull_request_reviews WHERE startsWith(org_id, 'f0f0f0f0') GROUP BY repo_id
+  ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
+  UNION ALL
+  SELECT toUInt8(1) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
+    '{{FROM}}' AS stored_first_day, toUInt64(0) AS stored_days
+) AS o
+WHERE cost_gate = 0 AND mem_gate = 0
+ORDER BY family, raw_table, scope_id;
+
+-- stmt2 CI PIPELINE families (scope = repo): FLOOR-13902-5 stmt2 split by shape (acp ruling (2)), this part = the families whose
+--   raw is ci_pipeline_runs FINAL GROUP BY repo_id only: cicd (.finished), testops pipeline / release_confidence / quality_drag /
+--   pipeline_stability (.started). Group keys = the org's repos.
+-- Stored: newest row per (repo_id, day) not retracted (= FLOOR-13902-5 stmt2 text per family). Raw: the FLOOR-13902-5 stmt2 arm text.
+-- Cost gate k ci_pipeline_runs 2, cicd_metrics_daily 2 (+ ORG-1), every other table 1; f 2; s 1.
+-- Memory gate (acp ruling (3), PEAK-13902-6.md): mem_in = (U, the parts_columns rows read); U = the uncompressed bytes of the
+--   columns the statement reads (every active part, every org: system.parts_columns, the named columns of each table);
+--   throwIf(4 x U + 201326592 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), checked after the cost gate. The cost cap is x n_rep
+--   (replicas, clusterAllReplicas('default', system.one)) and counts the parts_columns rows (2 x) and the n_rep rows.
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT (sumIf(column_data_uncompressed_bytes, active AND ((table, column) IN (('ci_pipeline_runs', 'org_id'), ('ci_pipeline_runs', 'repo_id'), ('ci_pipeline_runs', 'run_id'), ('ci_pipeline_runs', 'last_synced'), ('ci_pipeline_runs', 'status'), ('ci_pipeline_runs', 'started_at'), ('ci_pipeline_runs', 'finished_at'), ('cicd_metrics_daily', 'org_id'), ('cicd_metrics_daily', 'repo_id'), ('cicd_metrics_daily', 'day'), ('cicd_metrics_daily', 'retracted'), ('cicd_metrics_daily', 'computed_at'), ('testops_pipeline_metrics_daily', 'org_id'), ('testops_pipeline_metrics_daily', 'repo_id'), ('testops_pipeline_metrics_daily', 'day'), ('testops_pipeline_metrics_daily', 'retracted'), ('testops_pipeline_metrics_daily', 'computed_at'), ('testops_pipeline_stability', 'org_id'), ('testops_pipeline_stability', 'repo_id'), ('testops_pipeline_stability', 'day'), ('testops_pipeline_stability', 'retracted'), ('testops_pipeline_stability', 'computed_at'), ('testops_quality_drag', 'org_id'), ('testops_quality_drag', 'repo_id'), ('testops_quality_drag', 'day'), ('testops_quality_drag', 'retracted'), ('testops_quality_drag', 'computed_at'), ('testops_release_confidence', 'org_id'), ('testops_release_confidence', 'repo_id'), ('testops_release_confidence', 'day'), ('testops_release_confidence', 'retracted'), ('testops_release_confidence', 'computed_at')))), count())
+     FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS mem_in,
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 2, table = 'cicd_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 2 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+      AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
+  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
+  (SELECT throwIf(cost_gate = 0 AND (4 * tupleElement(mem_in, 1) + 201326592 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
+  if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
+  o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
+  (SELECT uniqExact(org_id) FROM cicd_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs,
+  countIf(o.family != '_stmt') OVER () AS fam_rows,
+  uniqExactIf(o.scope_full, o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_full,
+  uniqExactIf(substring(o.scope_full, 1, 8), o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_cut,
+  toString(now('UTC')) AS read_at, '{{FILL_ID}}' AS fill_id,
+  toUInt64(0) AS gone_keys, toUInt64(0) AS gone_repos, 'none' AS gone_first_day, toUInt64(0) AS empty_repo_keys
+FROM (
+  SELECT toUInt8(2) AS stmt, p.p_family AS family, p.p_raw AS raw_table, p.p_scope AS scope_full,
+    if(ifNull(r.present, 0) = 1, toString(r.f), 'none') AS raw_first_day, toString(p.p_sf) AS stored_first_day,
+    toUInt64(p.p_sd) AS stored_days
+  FROM (
+    SELECT st.s_family AS p_family, st.s_scope AS p_scope, st.s_sf AS p_sf, st.s_sd AS p_sd, raw_name AS p_raw
+    FROM (
+    SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    ) AS st
+    ARRAY JOIN multiIf(st.s_family = 'cicd_metrics_daily', ['ci_pipeline_runs.finished'],
+                     st.s_family = 'testops_pipeline_metrics_daily', ['ci_pipeline_runs.started'],
+                     st.s_family = 'testops_release_confidence', ['ci_pipeline_runs.started'],
+                     st.s_family = 'testops_quality_drag', ['ci_pipeline_runs.started'],
+                     st.s_family = 'testops_pipeline_stability', ['ci_pipeline_runs.started'],
+                     ['?']) AS raw_name
+  ) AS p
+  LEFT JOIN (
+    SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    UNION ALL
+    SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+  ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
+  UNION ALL
+  SELECT toUInt8(2) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
+    '{{FROM}}' AS stored_first_day, toUInt64(0) AS stored_days
+) AS o
+WHERE cost_gate = 0 AND mem_gate = 0
+ORDER BY family, raw_table, scope_id;
+
+-- stmt3 ORG-SCOPE families (no repo key on the raw side, or a stored input).
+-- Stored (org-wide first stored day in the chunk): incident_metrics_daily and work_item_user_metrics_daily newest row per
+--   key not retracted; work_item_metrics_daily, estimate_coverage_metrics_daily, work_item_state_durations_daily,
+--   issue_type_metrics_daily, work_item_completion_daily, team_complexity_daily, team_cognitive_load_daily,
+--   compounding_risk_daily (scope 'team'), ai_governance_coverage_daily: every stored row.
+-- Raw / input (org-wide first day, ALL days): operational_incidents toDate(started_at) of the NEWEST revision per (org_id, id)
+--   (ORDER BY org_id, id, source_revision DESC, source_conflict_key DESC, ingest_revision DESC LIMIT 1 BY org_id, id; no FINAL:
+--   the engine is ReplacingMergeTree(ingest_revision) ORDER BY (org_id, id, source_revision, source_conflict_key), so FINAL keeps
+--   one row PER REVISION), THEN is_deleted 0 and started_at not NULL: the loader's order (operationalordering.go:27 RevisionOrder,
+--   :34-50 RevisionCurrentRows, postFilters after the selection; incident_native_clickhouse.go:181-186);
+--   work_items FINAL toDate(created_at); repo_complexity_daily day (stored by a job this card does not run);
+--   user_metrics_daily / repo_metrics_daily first LIVE day (the stored inputs of team_cognitive_load / compounding team);
+--   ai_attribution FINAL toDate(observed_at), superseded_by IS NULL (= the view ai_attribution_resolved).
+--   work_item_measure_capability (live = newest item_count > 0 per (provider, measure, window_end); day = window_end;
+--   retirement rows work_item_measure_capability.go:186-245), ic_landscape_rolling_30d (day = as_of_day; live = the newest row
+--   holds a measure (teamkeytables LiveHaving); zeros over points not produced, ic_finalize_native_executor.go:51-63) vs
+--   user_metrics_daily.live AND work_item_user_metrics_daily.live (first day of a key whose newest row is not retracted, row views
+--   '' and 'org' only, as the loader: icfinalize/loader.go:181 rowview.OrgPredicate, rowview.go:76-84), and
+--   user_metrics_daily.synth (the ic_finalize synthesized keys, :64-84) vs work_item_user_metrics_daily.live.
+--   benchmarking: the six output tables (day column per table, newest retracted 0 per key) vs the 3 testops input tables.
+-- Cost gate k user_metrics_daily 3 (the .live input, the .synth family, the ORG-1 scalar), work_item_user_metrics_daily 2 (the
+--   family + the .live input), every other table 1, f 2, s 1. Rows = FLOOR-13902-5 stmt3 (same text below the WITH).
+-- Memory gate (acp ruling (3), PEAK-13902-6.md): mem_in = (U, the parts_columns rows read); U = the uncompressed bytes of the
+--   columns the statement reads (every active part, every org: system.parts_columns, the named columns of each table) (ai_attribution: the columns the view ai_attribution_resolved reads, every org: it ranks every org's rows);
+--   throwIf(4 x U + 201326592 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), checked after the cost gate. The cost cap is x n_rep
+--   (replicas, clusterAllReplicas('default', system.one)) and counts the parts_columns rows (2 x) and the n_rep rows.
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT (sumIf(column_data_uncompressed_bytes, active AND ((table, column) IN (('ai_attribution', 'org_id'), ('ai_attribution', 'provider'), ('ai_attribution', 'subject_type'), ('ai_attribution', 'repo_id'), ('ai_attribution', 'subject_id'), ('ai_attribution', 'source'), ('ai_attribution', 'computed_at'), ('ai_attribution', 'confidence'), ('ai_attribution', 'superseded_by'), ('ai_attribution', 'observed_at'), ('ai_governance_coverage_daily', 'org_id'), ('ai_governance_coverage_daily', 'day'), ('ai_impact_metrics_daily', 'org_id'), ('ai_impact_metrics_daily', 'team_id'), ('ai_impact_metrics_daily', 'repo_id'), ('ai_impact_metrics_daily', 'work_type'), ('ai_impact_metrics_daily', 'attribution_bucket'), ('ai_impact_metrics_daily', 'day'), ('ai_impact_metrics_daily', 'computed_at'), ('ai_impact_metrics_daily', 'prs_total'), ('ai_impact_metrics_daily', 'prs_merged'), ('ai_impact_metrics_daily', 'ai_assisted_prs'), ('ai_impact_metrics_daily', 'agent_created_prs'), ('ai_impact_metrics_daily', 'human_prs'), ('ai_impact_metrics_daily', 'unknown_prs'), ('ai_impact_metrics_daily', 'agent_created_pr_count'), ('ai_impact_metrics_daily', 'rework_prs'), ('ai_impact_metrics_daily', 'followup_commits_count'), ('ai_impact_metrics_daily', 'revert_prs'), ('ai_impact_metrics_daily', 'incidents_count'), ('ai_impact_metrics_daily', 'test_gap_prs'), ('ai_impact_metrics_daily', 'leverage_prs_component'), ('ai_impact_metrics_daily', 'ai_assisted_pr_ratio'), ('ai_impact_metrics_daily', 'cycle_time_avg_hours'), ('ai_impact_metrics_daily', 'baseline_cycle_time_avg_hours'), ('ai_impact_metrics_daily', 'ai_cycle_time_delta_hours'), ('ai_impact_metrics_daily', 'reviews_per_pr'), ('ai_impact_metrics_daily', 'baseline_reviews_per_pr'), ('ai_impact_metrics_daily', 'ai_review_amplification'), ('ai_impact_metrics_daily', 'changes_requested_per_pr'), ('ai_impact_metrics_daily', 'rework_drag_rate'), ('ai_impact_metrics_daily', 'revert_rate'), ('ai_impact_metrics_daily', 'incident_drag_rate'), ('ai_impact_metrics_daily', 'test_gap_rate'), ('ai_impact_metrics_daily', 'leverage_cycle_time_component'), ('ai_impact_metrics_daily', 'leverage_review_component'), ('ai_impact_metrics_daily', 'leverage_rework_component'), ('ai_impact_metrics_daily', 'leverage_test_component'), ('ai_impact_metrics_daily', 'leverage_incident_component'), ('compounding_risk_daily', 'org_id'), ('compounding_risk_daily', 'scope'), ('compounding_risk_daily', 'day'), ('estimate_coverage_metrics_daily', 'org_id'), ('estimate_coverage_metrics_daily', 'day'), ('ic_landscape_rolling_30d', 'org_id'), ('ic_landscape_rolling_30d', 'repo_id'), ('ic_landscape_rolling_30d', 'team_id'), ('ic_landscape_rolling_30d', 'map_name'), ('ic_landscape_rolling_30d', 'identity_id'), ('ic_landscape_rolling_30d', 'as_of_day'), ('ic_landscape_rolling_30d', 'computed_at'), ('ic_landscape_rolling_30d', 'x_raw'), ('ic_landscape_rolling_30d', 'y_raw'), ('ic_landscape_rolling_30d', 'x_norm'), ('ic_landscape_rolling_30d', 'y_norm'), ('ic_landscape_rolling_30d', 'churn_loc_30d'), ('ic_landscape_rolling_30d', 'delivery_units_30d'), ('ic_landscape_rolling_30d', 'wip_max_30d'), ('ic_landscape_rolling_30d', 'cycle_p50_30d_hours'), ('incident_metrics_daily', 'org_id'), ('incident_metrics_daily', 'repo_id'), ('incident_metrics_daily', 'day'), ('incident_metrics_daily', 'retracted'), ('incident_metrics_daily', 'computed_at'), ('issue_type_metrics_daily', 'org_id'), ('issue_type_metrics_daily', 'day'), ('operational_incidents', 'org_id'), ('operational_incidents', 'id'), ('operational_incidents', 'source_revision'), ('operational_incidents', 'source_conflict_key'), ('operational_incidents', 'ingest_revision'), ('operational_incidents', 'is_deleted'), ('operational_incidents', 'started_at'), ('repo_complexity_daily', 'org_id'), ('repo_complexity_daily', 'day'), ('repo_metrics_daily', 'org_id'), ('repo_metrics_daily', 'repo_id'), ('repo_metrics_daily', 'day'), ('repo_metrics_daily', 'retracted'), ('repo_metrics_daily', 'computed_at'), ('team_cognitive_load_daily', 'org_id'), ('team_cognitive_load_daily', 'day'), ('team_complexity_daily', 'org_id'), ('team_complexity_daily', 'day'), ('testops_benchmark_insights', 'org_id'), ('testops_benchmark_insights', 'insight_id'), ('testops_benchmark_insights', 'period_end'), ('testops_benchmark_insights', 'retracted'), ('testops_benchmark_insights', 'computed_at'), ('testops_coverage_metrics_daily', 'org_id'), ('testops_coverage_metrics_daily', 'repo_id'), ('testops_coverage_metrics_daily', 'day'), ('testops_coverage_metrics_daily', 'retracted'), ('testops_coverage_metrics_daily', 'computed_at'), ('testops_maturity_bands', 'org_id'), ('testops_maturity_bands', 'metric_name'), ('testops_maturity_bands', 'scope_type'), ('testops_maturity_bands', 'scope_key'), ('testops_maturity_bands', 'period_end'), ('testops_maturity_bands', 'retracted'), ('testops_maturity_bands', 'computed_at'), ('testops_metric_anomalies', 'org_id'), ('testops_metric_anomalies', 'metric_name'), ('testops_metric_anomalies', 'scope_type'), ('testops_metric_anomalies', 'scope_key'), ('testops_metric_anomalies', 'anomaly_type'), ('testops_metric_anomalies', 'day'), ('testops_metric_anomalies', 'retracted'), ('testops_metric_anomalies', 'computed_at'), ('testops_metric_baselines', 'org_id'), ('testops_metric_baselines', 'metric_name'), ('testops_metric_baselines', 'scope_type'), ('testops_metric_baselines', 'scope_key'), ('testops_metric_baselines', 'rolling_window_days'), ('testops_metric_baselines', 'period_end'), ('testops_metric_baselines', 'retracted'), ('testops_metric_baselines', 'computed_at'), ('testops_metric_correlations', 'org_id'), ('testops_metric_correlations', 'metric_name'), ('testops_metric_correlations', 'paired_metric_name'), ('testops_metric_correlations', 'scope_type'), ('testops_metric_correlations', 'scope_key'), ('testops_metric_correlations', 'period_end'), ('testops_metric_correlations', 'retracted'), ('testops_metric_correlations', 'computed_at'), ('testops_period_comparisons', 'org_id'), ('testops_period_comparisons', 'metric_name'), ('testops_period_comparisons', 'scope_type'), ('testops_period_comparisons', 'scope_key'), ('testops_period_comparisons', 'comparison_period_end'), ('testops_period_comparisons', 'current_period_end'), ('testops_period_comparisons', 'retracted'), ('testops_period_comparisons', 'computed_at'), ('testops_pipeline_metrics_daily', 'org_id'), ('testops_pipeline_metrics_daily', 'repo_id'), ('testops_pipeline_metrics_daily', 'day'), ('testops_pipeline_metrics_daily', 'retracted'), ('testops_pipeline_metrics_daily', 'computed_at'), ('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at'), ('user_metrics_daily', 'org_id'), ('user_metrics_daily', 'repo_id'), ('user_metrics_daily', 'author_email'), ('user_metrics_daily', 'day'), ('user_metrics_daily', 'retracted'), ('user_metrics_daily', 'computed_at'), ('work_item_completion_daily', 'org_id'), ('work_item_completion_daily', 'day'), ('work_item_measure_capability', 'org_id'), ('work_item_measure_capability', 'provider'), ('work_item_measure_capability', 'measure'), ('work_item_measure_capability', 'window_end'), ('work_item_measure_capability', 'item_count'), ('work_item_measure_capability', 'computed_at'), ('work_item_metrics_daily', 'org_id'), ('work_item_metrics_daily', 'day'), ('work_item_state_durations_daily', 'org_id'), ('work_item_state_durations_daily', 'day'), ('work_item_user_metrics_daily', 'org_id'), ('work_item_user_metrics_daily', 'provider'), ('work_item_user_metrics_daily', 'work_scope_id'), ('work_item_user_metrics_daily', 'user_identity'), ('work_item_user_metrics_daily', 'day'), ('work_item_user_metrics_daily', 'row_view'), ('work_item_user_metrics_daily', 'retracted'), ('work_item_user_metrics_daily', 'computed_at'), ('work_items', 'org_id'), ('work_items', 'repo_id'), ('work_items', 'work_item_id'), ('work_items', 'last_synced'), ('work_items', 'created_at')))), count())
+     FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('ai_attribution', 'ai_governance_coverage_daily', 'ai_impact_metrics_daily', 'compounding_risk_daily', 'estimate_coverage_metrics_daily', 'ic_landscape_rolling_30d', 'incident_metrics_daily', 'issue_type_metrics_daily', 'operational_incidents', 'repo_complexity_daily', 'repo_metrics_daily', 'team_cognitive_load_daily', 'team_complexity_daily', 'testops_benchmark_insights', 'testops_coverage_metrics_daily', 'testops_maturity_bands', 'testops_metric_anomalies', 'testops_metric_baselines', 'testops_metric_correlations', 'testops_period_comparisons', 'testops_pipeline_metrics_daily', 'testops_test_metrics_daily', 'user_metrics_daily', 'work_item_completion_daily', 'work_item_measure_capability', 'work_item_metrics_daily', 'work_item_state_durations_daily', 'work_item_user_metrics_daily', 'work_items')) AS mem_in,
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'user_metrics_daily', 3, table = 'work_item_user_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 2 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+      AND table IN ('ai_attribution', 'ai_governance_coverage_daily', 'ai_impact_metrics_daily', 'compounding_risk_daily', 'estimate_coverage_metrics_daily', 'ic_landscape_rolling_30d', 'incident_metrics_daily', 'issue_type_metrics_daily', 'operational_incidents', 'repo_complexity_daily', 'repo_metrics_daily', 'team_cognitive_load_daily', 'team_complexity_daily', 'testops_benchmark_insights', 'testops_coverage_metrics_daily', 'testops_maturity_bands', 'testops_metric_anomalies', 'testops_metric_baselines', 'testops_metric_correlations', 'testops_period_comparisons', 'testops_pipeline_metrics_daily', 'testops_test_metrics_daily', 'user_metrics_daily', 'work_item_completion_daily', 'work_item_measure_capability', 'work_item_metrics_daily', 'work_item_state_durations_daily', 'work_item_user_metrics_daily', 'work_items')) AS read_rows_cap,
+  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
+  (SELECT throwIf(cost_gate = 0 AND (4 * tupleElement(mem_in, 1) + 201326592 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
+  if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
+  o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
+  (SELECT uniqExact(org_id) FROM user_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs,
+  countIf(o.family != '_stmt') OVER () AS fam_rows,
+  uniqExactIf(o.scope_full, o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_full,
+  uniqExactIf(substring(o.scope_full, 1, 8), o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_cut,
+  toString(now('UTC')) AS read_at, '{{FILL_ID}}' AS fill_id,
+  toUInt64(0) AS gone_keys, toUInt64(0) AS gone_repos, 'none' AS gone_first_day, toUInt64(0) AS empty_repo_keys
+FROM (
+  SELECT toUInt8(3) AS stmt, p.p_family AS family, p.p_raw AS raw_table, p.p_scope AS scope_full,
+    if(ifNull(r.present, 0) = 1, toString(r.f), 'none') AS raw_first_day, toString(p.p_sf) AS stored_first_day,
+    toUInt64(p.p_sd) AS stored_days
+  FROM (
+    SELECT st.s_family AS p_family, st.s_scope AS p_scope, st.s_sf AS p_sf, st.s_sd AS p_sd, raw_name AS p_raw
+    FROM (
+    SELECT 'incident_metrics_daily' AS s_family, 'org' AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM incident_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 HAVING count() > 0
+    UNION ALL
+    SELECT 'work_item_metrics_daily' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM work_item_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') HAVING count() > 0
+    UNION ALL
+    SELECT 'work_item_user_metrics_daily' AS s_family, 'org' AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT provider, work_scope_id, user_identity, day, row_view, argMax(retracted, computed_at) AS rt FROM work_item_user_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY provider, work_scope_id, user_identity, day, row_view) AS k
+    WHERE k.rt = 0 HAVING count() > 0
+    UNION ALL
+    SELECT 'estimate_coverage_metrics_daily' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM estimate_coverage_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') HAVING count() > 0
+    UNION ALL
+    SELECT 'work_item_state_durations_daily' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM work_item_state_durations_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') HAVING count() > 0
+    UNION ALL
+    SELECT 'issue_type_metrics_daily' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM issue_type_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') HAVING count() > 0
+    UNION ALL
+    SELECT 'work_item_completion_daily' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM work_item_completion_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') HAVING count() > 0
+    UNION ALL
+    SELECT 'team_complexity_daily' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM team_complexity_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') HAVING count() > 0
+    UNION ALL
+    SELECT 'team_cognitive_load_daily' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM team_cognitive_load_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') HAVING count() > 0
+    UNION ALL
+    SELECT 'compounding_risk_daily.team' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM compounding_risk_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND scope = 'team' HAVING count() > 0
+    UNION ALL
+    SELECT 'ai_governance_coverage_daily' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM ai_governance_coverage_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') HAVING count() > 0
+    UNION ALL
+    SELECT 'work_item_measure_capability' AS s_family, 'org' AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT provider, measure, window_end AS day, argMax(item_count, computed_at) AS ic FROM work_item_measure_capability
+          WHERE startsWith(org_id, 'f0f0f0f0') AND window_end >= toDate('{{FROM}}') AND window_end <= toDate('{{TO}}')
+          GROUP BY provider, measure, window_end) AS k
+    WHERE k.ic > 0 HAVING count() > 0
+    UNION ALL
+    SELECT 'ic_landscape_rolling_30d' AS s_family, 'org' AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT as_of_day AS day FROM ic_landscape_rolling_30d
+          WHERE startsWith(org_id, 'f0f0f0f0') AND as_of_day >= toDate('{{FROM}}') AND as_of_day <= toDate('{{TO}}')
+          GROUP BY repo_id, team_id, map_name, identity_id, as_of_day
+          HAVING argMax(x_raw, computed_at) != 0 OR argMax(y_raw, computed_at) != 0 OR argMax(x_norm, computed_at) != 0 OR argMax(y_norm, computed_at) != 0 OR argMax(churn_loc_30d, computed_at) != 0 OR argMax(delivery_units_30d, computed_at) != 0 OR argMax(wip_max_30d, computed_at) != 0 OR isNotNull(tupleElement(argMax(tuple(cycle_p50_30d_hours), computed_at), 1))) AS k
+    HAVING count() > 0
+    UNION ALL
+    SELECT 'user_metrics_daily.synth' AS s_family, 'org' AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT u.repo_id AS repo_id, u.day AS day, u.rt AS rt,
+            toString(u.repo_id) = UUIDNumToString(toFixedString(concat(substring(u.h, 1, 6), char(bitOr(bitAnd(reinterpretAsUInt8(substring(u.h, 7, 1)), 15), 80)),
+              substring(u.h, 8, 1), char(bitOr(bitAnd(reinterpretAsUInt8(substring(u.h, 9, 1)), 63), 128)), substring(u.h, 10, 7)), 16)) AS synth
+          FROM (SELECT repo_id, author_email, day, argMax(retracted, computed_at) AS rt,
+                  SHA1(concat(UUIDStringToNum('1b4e28ba-2fa1-11d2-883f-b9a761bde3fb'), any(org_id), '\x1F', author_email)) AS h
+                FROM user_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') GROUP BY repo_id, author_email, day) AS u) AS k
+    WHERE k.rt = 0 AND k.synth HAVING count() > 0
+    UNION ALL
+    SELECT 'ai_impact_metrics_daily.org' AS s_family, 'org' AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM ai_impact_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') HAVING count() > 0
+    UNION ALL
+    SELECT 'benchmarking' AS s_family, 'org' AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT period_end AS day, argMax(retracted, computed_at) AS rt FROM testops_metric_baselines
+          WHERE startsWith(org_id, 'f0f0f0f0') AND period_end >= toDate('{{FROM}}') AND period_end <= toDate('{{TO}}') GROUP BY metric_name, scope_type, scope_key, rolling_window_days, period_end
+          UNION ALL
+          SELECT period_end AS day, argMax(retracted, computed_at) AS rt FROM testops_maturity_bands
+          WHERE startsWith(org_id, 'f0f0f0f0') AND period_end >= toDate('{{FROM}}') AND period_end <= toDate('{{TO}}') GROUP BY metric_name, scope_type, scope_key, period_end
+          UNION ALL
+          SELECT day AS day, argMax(retracted, computed_at) AS rt FROM testops_metric_anomalies
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') GROUP BY metric_name, scope_type, scope_key, anomaly_type, day
+          UNION ALL
+          SELECT current_period_end AS day, argMax(retracted, computed_at) AS rt FROM testops_period_comparisons
+          WHERE startsWith(org_id, 'f0f0f0f0') AND current_period_end >= toDate('{{FROM}}') AND current_period_end <= toDate('{{TO}}') GROUP BY metric_name, scope_type, scope_key, comparison_period_end, current_period_end
+          UNION ALL
+          SELECT period_end AS day, argMax(retracted, computed_at) AS rt FROM testops_metric_correlations
+          WHERE startsWith(org_id, 'f0f0f0f0') AND period_end >= toDate('{{FROM}}') AND period_end <= toDate('{{TO}}') GROUP BY metric_name, paired_metric_name, scope_type, scope_key, period_end
+          UNION ALL
+          SELECT assumeNotNull(period_end) AS day, argMax(retracted, computed_at) AS rt FROM testops_benchmark_insights
+          WHERE startsWith(org_id, 'f0f0f0f0') AND assumeNotNull(period_end) >= toDate('{{FROM}}') AND assumeNotNull(period_end) <= toDate('{{TO}}') GROUP BY insight_id, period_end) AS k
+    WHERE k.rt = 0 HAVING count() > 0
+    ) AS st
+    ARRAY JOIN multiIf(st.s_family = 'incident_metrics_daily', ['operational_incidents'],
+                     st.s_family = 'work_item_metrics_daily', ['work_items'],
+                     st.s_family = 'work_item_user_metrics_daily', ['work_items'],
+                     st.s_family = 'estimate_coverage_metrics_daily', ['work_items'],
+                     st.s_family = 'work_item_state_durations_daily', ['work_items'],
+                     st.s_family = 'issue_type_metrics_daily', ['work_items'],
+                     st.s_family = 'work_item_completion_daily', ['work_items'],
+                     st.s_family = 'team_complexity_daily', ['repo_complexity_daily'],
+                     st.s_family = 'team_cognitive_load_daily', ['user_metrics_daily.live'],
+                     st.s_family = 'compounding_risk_daily.team', ['repo_metrics_daily.live'],
+                     st.s_family = 'ai_governance_coverage_daily', ['ai_attribution'],
+                     st.s_family = 'work_item_measure_capability', ['work_items'],
+                     st.s_family = 'ic_landscape_rolling_30d', ['user_metrics_daily.live', 'work_item_user_metrics_daily.live'],
+                     st.s_family = 'user_metrics_daily.synth', ['work_item_user_metrics_daily.live'],
+                     st.s_family = 'ai_impact_metrics_daily.org', ['operational_incidents'],
+                     st.s_family = 'benchmarking', ['benchmarking.inputs'],
+                     ['?']) AS raw_name
+  ) AS p
+  LEFT JOIN (
+    SELECT 'operational_incidents' AS r_raw, 'org' AS r_scope, min(toDate(assumeNotNull(oi.started_at))) AS f, toUInt8(1) AS present
+    FROM (SELECT org_id, id, is_deleted, started_at FROM operational_incidents WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0
+          ORDER BY org_id, id, source_revision DESC, source_conflict_key DESC, ingest_revision DESC LIMIT 1 BY org_id, id) AS oi
+    WHERE oi.is_deleted = 0 AND oi.started_at IS NOT NULL HAVING count() > 0
+    UNION ALL
+    SELECT 'work_items' AS r_raw, 'org' AS r_scope, min(toDate(created_at)) AS f, toUInt8(1) AS present
+    FROM work_items FINAL WHERE startsWith(org_id, 'f0f0f0f0') HAVING count() > 0
+    UNION ALL
+    SELECT 'repo_complexity_daily' AS r_raw, 'org' AS r_scope, min(day) AS f, toUInt8(1) AS present
+    FROM repo_complexity_daily WHERE startsWith(org_id, 'f0f0f0f0') HAVING count() > 0
+    UNION ALL
+    SELECT 'work_item_user_metrics_daily.live' AS r_raw, 'org' AS r_scope, min(w.day) AS f, toUInt8(1) AS present
+    FROM (SELECT provider, work_scope_id, user_identity, day, row_view, argMax(retracted, computed_at) AS rt FROM work_item_user_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND row_view IN ('', 'org') GROUP BY provider, work_scope_id, user_identity, day, row_view) AS w
+    WHERE w.rt = 0 HAVING count() > 0
+    UNION ALL
+    SELECT 'user_metrics_daily.live' AS r_raw, 'org' AS r_scope, min(u.day) AS f, toUInt8(1) AS present
+    FROM (SELECT repo_id, author_email, day, argMax(retracted, computed_at) AS rt FROM user_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') GROUP BY repo_id, author_email, day) AS u WHERE u.rt = 0 HAVING count() > 0
+    UNION ALL
+    SELECT 'repo_metrics_daily.live' AS r_raw, 'org' AS r_scope, min(m.day) AS f, toUInt8(1) AS present
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM repo_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') GROUP BY repo_id, day) AS m WHERE m.rt = 0 HAVING count() > 0
+    UNION ALL
+    SELECT 'ai_attribution' AS r_raw, 'org' AS r_scope, min(toDate(observed_at)) AS f, toUInt8(1) AS present
+    FROM ai_attribution_resolved WHERE startsWith(toString(org_id), 'f0f0f0f0') HAVING count() > 0
+    UNION ALL
+    SELECT 'benchmarking.inputs' AS r_raw, 'org' AS r_scope, min(b.day) AS f, toUInt8(1) AS present
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') GROUP BY repo_id, day
+          UNION ALL
+          SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_test_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') GROUP BY repo_id, day
+          UNION ALL
+          SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_coverage_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') GROUP BY repo_id, day) AS b
+    WHERE b.rt = 0 HAVING count() > 0
+  ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
+  UNION ALL
+  SELECT toUInt8(3) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
+    '{{FROM}}' AS stored_first_day, toUInt64(0) AS stored_days
+) AS o
+WHERE cost_gate = 0 AND mem_gate = 0
+ORDER BY family, raw_table, scope_id;
+
+-- stmt4 GONE (acp READ-CARD-13902-12-1 s3 (3): the full-org finalize, stale_team_keys_run.go:83-93, :290-333).
+-- A run of the whole organization (daily-start with no --repo-id: full_org, daily/postgres.go:308-314) ends with
+--   retractStaleTeamKeysOutsideRun (stale_team_keys.go:672-760) for the 8 OrganizationRunStaleKeyTables: a LIVE key of the day
+--   (teamkeytables LiveHaving: newest row retracted 0 for user + testops x5, a measure != 0 / a nullable measure NOT NULL for
+--   team and ai_impact; teamkeytables.go:517-538, the table specs :180-210, :291-345) whose repository (ScopeTuple = the
+--   repo_id text, :596-606) is in no partition of the run AND not in the org's repositories (present = ClickHouseRepositoryDiscoverer
+--   .RepositoryIDs: every repos id of the org, any version, + the nil id when a work item has no repository; daily/clickhouse.go
+--   :85-125, :226-240) gets a row of zeros. Synthesized user keys are skipped (stale_team_keys.go:714-718). Raw rows of a gone
+--   repository do not save its keys. For a full-org run partitions = the same discovery (stale_team_keys_run.go:301-307), so a
+--   key is ERASED when its repo_id is not in held_repos. A snapshot-stamped table defers a gone key that is newer than the run's
+--   snapshot (stale_team_keys.go:723-728); this statement counts it as gone too = more STOPs, the safe side (acp ruled it).
+-- repo_id '' (legacy team_metrics_daily rows written before migration 080, wellbeing_native_clickhouse.go:276-284): '' is in
+--   no partition and no repos id, so the rule zeroes such a live key too: counted as empty_repo_keys (lib: STOP, acp reads).
+-- Rows: one per table (8, always), family gone:<table>, raw_table repos, scope org, raw_first_day 1970-01-01 (no day floor),
+--   stored_first_day = first day of a live key in [FROM, TO] (the chunk FROM day when none), stored_days = live keys in [FROM, TO] (the
+--   data control: their sum WANT > 0), gone_keys (WANT 0), gone_repos, gone_first_day, empty_repo_keys (WANT 0).
+-- Cost gate k repos 2 (held_repos + ORG-1), every other table 1, f 1 (no FINAL), s 3 (ORG-1, held_repos, the nil-id check).
+--   Rows = FLOOR-13902-5 stmt4 (same text below the WITH).
+-- Memory gate (acp ruling (3), PEAK-13902-6.md): mem_in = (U, the parts_columns rows read); U = the uncompressed bytes of the
+--   columns the statement reads (every active part, every org: system.parts_columns, the named columns of each table);
+--   throwIf(4 x U + 201326592 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), checked after the cost gate. The cost cap is x n_rep
+--   (replicas, clusterAllReplicas('default', system.one)) and counts the parts_columns rows (2 x) and the n_rep rows.
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT (sumIf(column_data_uncompressed_bytes, active AND ((table, column) IN (('ai_impact_metrics_daily', 'org_id'), ('ai_impact_metrics_daily', 'team_id'), ('ai_impact_metrics_daily', 'repo_id'), ('ai_impact_metrics_daily', 'work_type'), ('ai_impact_metrics_daily', 'attribution_bucket'), ('ai_impact_metrics_daily', 'day'), ('ai_impact_metrics_daily', 'computed_at'), ('ai_impact_metrics_daily', 'prs_total'), ('ai_impact_metrics_daily', 'prs_merged'), ('ai_impact_metrics_daily', 'ai_assisted_prs'), ('ai_impact_metrics_daily', 'agent_created_prs'), ('ai_impact_metrics_daily', 'human_prs'), ('ai_impact_metrics_daily', 'unknown_prs'), ('ai_impact_metrics_daily', 'agent_created_pr_count'), ('ai_impact_metrics_daily', 'rework_prs'), ('ai_impact_metrics_daily', 'followup_commits_count'), ('ai_impact_metrics_daily', 'revert_prs'), ('ai_impact_metrics_daily', 'incidents_count'), ('ai_impact_metrics_daily', 'test_gap_prs'), ('ai_impact_metrics_daily', 'leverage_prs_component'), ('ai_impact_metrics_daily', 'ai_assisted_pr_ratio'), ('ai_impact_metrics_daily', 'cycle_time_avg_hours'), ('ai_impact_metrics_daily', 'baseline_cycle_time_avg_hours'), ('ai_impact_metrics_daily', 'ai_cycle_time_delta_hours'), ('ai_impact_metrics_daily', 'reviews_per_pr'), ('ai_impact_metrics_daily', 'baseline_reviews_per_pr'), ('ai_impact_metrics_daily', 'ai_review_amplification'), ('ai_impact_metrics_daily', 'changes_requested_per_pr'), ('ai_impact_metrics_daily', 'rework_drag_rate'), ('ai_impact_metrics_daily', 'revert_rate'), ('ai_impact_metrics_daily', 'incident_drag_rate'), ('ai_impact_metrics_daily', 'test_gap_rate'), ('ai_impact_metrics_daily', 'leverage_cycle_time_component'), ('ai_impact_metrics_daily', 'leverage_review_component'), ('ai_impact_metrics_daily', 'leverage_rework_component'), ('ai_impact_metrics_daily', 'leverage_test_component'), ('ai_impact_metrics_daily', 'leverage_incident_component'), ('repos', 'org_id'), ('repos', 'id'), ('team_metrics_daily', 'org_id'), ('team_metrics_daily', 'team_id'), ('team_metrics_daily', 'repo_id'), ('team_metrics_daily', 'day'), ('team_metrics_daily', 'computed_at'), ('team_metrics_daily', 'commits_count'), ('team_metrics_daily', 'after_hours_commits_count'), ('team_metrics_daily', 'weekend_commits_count'), ('team_metrics_daily', 'after_hours_commit_ratio'), ('team_metrics_daily', 'weekend_commit_ratio'), ('testops_coverage_metrics_daily', 'org_id'), ('testops_coverage_metrics_daily', 'repo_id'), ('testops_coverage_metrics_daily', 'day'), ('testops_coverage_metrics_daily', 'retracted'), ('testops_coverage_metrics_daily', 'computed_at'), ('testops_pipeline_stability', 'org_id'), ('testops_pipeline_stability', 'repo_id'), ('testops_pipeline_stability', 'day'), ('testops_pipeline_stability', 'retracted'), ('testops_pipeline_stability', 'computed_at'), ('testops_quality_drag', 'org_id'), ('testops_quality_drag', 'repo_id'), ('testops_quality_drag', 'day'), ('testops_quality_drag', 'retracted'), ('testops_quality_drag', 'computed_at'), ('testops_release_confidence', 'org_id'), ('testops_release_confidence', 'repo_id'), ('testops_release_confidence', 'day'), ('testops_release_confidence', 'retracted'), ('testops_release_confidence', 'computed_at'), ('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at'), ('user_metrics_daily', 'org_id'), ('user_metrics_daily', 'repo_id'), ('user_metrics_daily', 'author_email'), ('user_metrics_daily', 'day'), ('user_metrics_daily', 'retracted'), ('user_metrics_daily', 'computed_at'), ('work_items', 'org_id'), ('work_items', 'repo_id'), ('work_items', 'work_item_id'), ('work_items', 'last_synced'), ('work_items', 'created_at')))), count())
+     FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('ai_impact_metrics_daily', 'repos', 'team_metrics_daily', 'testops_coverage_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence', 'testops_test_metrics_daily', 'user_metrics_daily', 'work_items')) AS mem_in,
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'repos', 2, 1)) * 8192 + count()) + 3, 4) + 4 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+      AND table IN ('ai_impact_metrics_daily', 'repos', 'team_metrics_daily', 'testops_coverage_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence', 'testops_test_metrics_daily', 'user_metrics_daily', 'work_items')) AS read_rows_cap,
+  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
+  (SELECT throwIf(cost_gate = 0 AND (4 * tupleElement(mem_in, 1) + 201326592 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate,
+  (SELECT arrayConcat(groupUniqArray(toString(id)),
+     if((SELECT count() FROM work_items WHERE startsWith(org_id, 'f0f0f0f0') AND repo_id = toUUID('00000000-0000-0000-0000-000000000000') AND cost_gate = 0 AND mem_gate = 0) > 0, ['00000000-0000-0000-0000-000000000000'], []))
+   FROM repos WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS held_repos
+SELECT o.stmt AS stmt, o.family AS family, if(o.family = '_stmt', '_cap', 'repos') AS raw_table, 'org' AS scope_id,
+  if(o.family = '_stmt', 'none', '1970-01-01') AS raw_first_day,
+  if(o.live_keys > 0, toString(o.live_first), '{{FROM}}') AS stored_first_day, toUInt64(o.live_keys) AS stored_days, read_rows_cap,
+  (SELECT uniqExact(org_id) FROM repos WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs,
+  countIf(o.family != '_stmt') OVER () AS fam_rows, toUInt64(0) AS scopes_full, toUInt64(0) AS scopes_cut,
+  toString(now('UTC')) AS read_at, '{{FILL_ID}}' AS fill_id,
+  toUInt64(o.gone_keys) AS gone_keys, toUInt64(o.gone_repos) AS gone_repos,
+  if(o.gone_keys > 0, toString(o.gone_first), 'none') AS gone_first_day, toUInt64(o.empty_keys) AS empty_repo_keys
+FROM (
+  SELECT toUInt8(4) AS stmt, a.family AS family, a.live_keys AS live_keys, a.gone_keys AS gone_keys, a.gone_repos AS gone_repos,
+    a.gone_first AS gone_first, a.live_first AS live_first, a.empty_keys AS empty_keys
+  FROM (
+    SELECT 'gone:ai_impact_metrics_daily' AS family, count() AS live_keys, countIf(g.gone) AS gone_keys, uniqExactIf(g.repo, g.gone) AS gone_repos,
+      minIf(g.day, g.gone) AS gone_first, min(g.day) AS live_first, countIf(g.repo = '') AS empty_keys
+    FROM (SELECT k.repo AS repo, k.day AS day, k.repo != '' AND NOT has(held_repos, k.repo) AS gone
+          FROM (SELECT toString(repo_id) AS repo, day FROM ai_impact_metrics_daily
+                WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+                GROUP BY team_id, repo_id, work_type, attribution_bucket, day
+                HAVING argMax(prs_total, computed_at) != 0 OR argMax(prs_merged, computed_at) != 0 OR argMax(ai_assisted_prs, computed_at) != 0 OR argMax(agent_created_prs, computed_at) != 0 OR argMax(human_prs, computed_at) != 0 OR argMax(unknown_prs, computed_at) != 0 OR argMax(agent_created_pr_count, computed_at) != 0 OR argMax(rework_prs, computed_at) != 0 OR argMax(followup_commits_count, computed_at) != 0 OR argMax(revert_prs, computed_at) != 0 OR argMax(incidents_count, computed_at) != 0 OR argMax(test_gap_prs, computed_at) != 0 OR argMax(leverage_prs_component, computed_at) != 0 OR isNotNull(tupleElement(argMax(tuple(ai_assisted_pr_ratio), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(cycle_time_avg_hours), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(baseline_cycle_time_avg_hours), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(ai_cycle_time_delta_hours), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(reviews_per_pr), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(baseline_reviews_per_pr), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(ai_review_amplification), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(changes_requested_per_pr), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(rework_drag_rate), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(revert_rate), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(incident_drag_rate), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(test_gap_rate), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(leverage_cycle_time_component), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(leverage_review_component), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(leverage_rework_component), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(leverage_test_component), computed_at), 1)) OR isNotNull(tupleElement(argMax(tuple(leverage_incident_component), computed_at), 1))) AS k) AS g
+    UNION ALL
+    SELECT 'gone:team_metrics_daily' AS family, count() AS live_keys, countIf(g.gone) AS gone_keys, uniqExactIf(g.repo, g.gone) AS gone_repos,
+      minIf(g.day, g.gone) AS gone_first, min(g.day) AS live_first, countIf(g.repo = '') AS empty_keys
+    FROM (SELECT k.repo AS repo, k.day AS day, k.repo != '' AND NOT has(held_repos, k.repo) AS gone
+          FROM (SELECT toString(repo_id) AS repo, day FROM team_metrics_daily
+                WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+                GROUP BY team_id, repo_id, day
+                HAVING argMax(commits_count, computed_at) != 0 OR argMax(after_hours_commits_count, computed_at) != 0 OR argMax(weekend_commits_count, computed_at) != 0 OR argMax(after_hours_commit_ratio, computed_at) != 0 OR argMax(weekend_commit_ratio, computed_at) != 0) AS k) AS g
+    UNION ALL
+    SELECT 'gone:testops_coverage_metrics_daily' AS family, count() AS live_keys, countIf(g.gone) AS gone_keys, uniqExactIf(g.repo, g.gone) AS gone_repos,
+      minIf(g.day, g.gone) AS gone_first, min(g.day) AS live_first, countIf(g.repo = '') AS empty_keys
+    FROM (SELECT k.repo AS repo, k.day AS day, k.repo != '' AND NOT has(held_repos, k.repo) AS gone
+          FROM (SELECT toString(repo_id) AS repo, day FROM testops_coverage_metrics_daily
+                WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+                GROUP BY repo_id, day
+                HAVING argMax(retracted, computed_at) = 0) AS k) AS g
+    UNION ALL
+    SELECT 'gone:testops_pipeline_stability' AS family, count() AS live_keys, countIf(g.gone) AS gone_keys, uniqExactIf(g.repo, g.gone) AS gone_repos,
+      minIf(g.day, g.gone) AS gone_first, min(g.day) AS live_first, countIf(g.repo = '') AS empty_keys
+    FROM (SELECT k.repo AS repo, k.day AS day, k.repo != '' AND NOT has(held_repos, k.repo) AS gone
+          FROM (SELECT toString(repo_id) AS repo, day FROM testops_pipeline_stability
+                WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+                GROUP BY repo_id, day
+                HAVING argMax(retracted, computed_at) = 0) AS k) AS g
+    UNION ALL
+    SELECT 'gone:testops_quality_drag' AS family, count() AS live_keys, countIf(g.gone) AS gone_keys, uniqExactIf(g.repo, g.gone) AS gone_repos,
+      minIf(g.day, g.gone) AS gone_first, min(g.day) AS live_first, countIf(g.repo = '') AS empty_keys
+    FROM (SELECT k.repo AS repo, k.day AS day, k.repo != '' AND NOT has(held_repos, k.repo) AS gone
+          FROM (SELECT toString(repo_id) AS repo, day FROM testops_quality_drag
+                WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+                GROUP BY repo_id, day
+                HAVING argMax(retracted, computed_at) = 0) AS k) AS g
+    UNION ALL
+    SELECT 'gone:testops_release_confidence' AS family, count() AS live_keys, countIf(g.gone) AS gone_keys, uniqExactIf(g.repo, g.gone) AS gone_repos,
+      minIf(g.day, g.gone) AS gone_first, min(g.day) AS live_first, countIf(g.repo = '') AS empty_keys
+    FROM (SELECT k.repo AS repo, k.day AS day, k.repo != '' AND NOT has(held_repos, k.repo) AS gone
+          FROM (SELECT toString(repo_id) AS repo, day FROM testops_release_confidence
+                WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+                GROUP BY repo_id, day
+                HAVING argMax(retracted, computed_at) = 0) AS k) AS g
+    UNION ALL
+    SELECT 'gone:testops_test_metrics_daily' AS family, count() AS live_keys, countIf(g.gone) AS gone_keys, uniqExactIf(g.repo, g.gone) AS gone_repos,
+      minIf(g.day, g.gone) AS gone_first, min(g.day) AS live_first, countIf(g.repo = '') AS empty_keys
+    FROM (SELECT k.repo AS repo, k.day AS day, k.repo != '' AND NOT has(held_repos, k.repo) AS gone
+          FROM (SELECT toString(repo_id) AS repo, day FROM testops_test_metrics_daily
+                WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+                GROUP BY repo_id, day
+                HAVING argMax(retracted, computed_at) = 0) AS k) AS g
+    UNION ALL
+    SELECT 'gone:user_metrics_daily' AS family, count() AS live_keys, countIf(g.gone) AS gone_keys, uniqExactIf(g.repo, g.gone) AS gone_repos,
+      minIf(g.day, g.gone) AS gone_first, min(g.day) AS live_first, countIf(g.repo = '') AS empty_keys
+    FROM (SELECT k.repo AS repo, k.day AS day, k.repo != '' AND NOT has(held_repos, k.repo) AS gone
+          FROM (SELECT toString(k.repo_id) AS repo, k.day AS day
+              FROM (SELECT u.repo_id AS repo_id, u.day AS day, u.rt AS rt,
+                      toString(u.repo_id) = UUIDNumToString(toFixedString(concat(substring(u.h, 1, 6), char(bitOr(bitAnd(reinterpretAsUInt8(substring(u.h, 7, 1)), 15), 80)),
+                        substring(u.h, 8, 1), char(bitOr(bitAnd(reinterpretAsUInt8(substring(u.h, 9, 1)), 63), 128)), substring(u.h, 10, 7)), 16)) AS synth
+                    FROM (SELECT repo_id, author_email, day, argMax(retracted, computed_at) AS rt,
+                            SHA1(concat(UUIDStringToNum('1b4e28ba-2fa1-11d2-883f-b9a761bde3fb'), any(org_id), '\x1F', author_email)) AS h
+                          FROM user_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') GROUP BY repo_id, author_email, day) AS u) AS k
+                WHERE k.rt = 0 AND NOT k.synth) AS k) AS g
+  ) AS a
+  UNION ALL
+  SELECT toUInt8(4) AS stmt, '_stmt' AS family, toUInt64(0) AS live_keys, toUInt64(0) AS gone_keys, toUInt64(0) AS gone_repos,
+    toDate('1970-01-01') AS gone_first, toDate('1970-01-01') AS live_first, toUInt64(0) AS empty_keys
+) AS o
+WHERE cost_gate = 0 AND mem_gate = 0
+ORDER BY family, raw_table, scope_id;
+
+-- stmt5 TESTOPS TEST family (scope = repo): FLOOR-13902-5 stmt2 split by shape (acp ruling (2)), this part = testops_test_metrics_daily
+--   vs test_suite_results. The raw arm = the FLOOR-13902-5 rule (the loader's kept rows, testops_native_clickhouse.go:140,
+--   queryapi/testopspooled/fragments.go:113-122, :165-188) written with GROUP BY + an anti-join instead of the two window levels
+--   (acp ruling (3); equal rows vs FLOOR-13902-5: EXEC-PROOF-FLOOR-13902-6.md). Per report slot (repo_id, run_id, report_slot != ''):
+--   ma = max(run_attempt), sr = argMax(retracted, (run_attempt, last_synced, retracted)) (1 = retired), best = max over the rows
+--   with retracted 0 and a day of (run_attempt, -day): the slot keeps its rows of attempt ma with retracted 0 when best.1 = ma
+--   and sr = 0, first day -best.2. A legacy row (report_slot '') with a day is kept when no slotted row of its run lists its
+--   suite_id in legacy_suite_ids at its slot's newest attempt (any retracted) or in a retired slot (NOT IN the listed
+--   (repo_id, run_id, suite_id) set). Group keys = the slots of the org; the NOT IN set = the listed ids of the org.
+-- Stored: newest row per (repo_id, day) not retracted (= FLOOR-13902-5 stmt2 text per family). Raw: the FLOOR-13902-5 stmt2 arm text.
+-- Cost gate k test_suite_results 3 (slots, legacy rows, listed set), testops_test_metrics_daily 2 (+ ORG-1); f 2; s 1.
+-- Memory gate (acp ruling (3), PEAK-13902-6.md): mem_in = (U, the parts_columns rows read); U = the uncompressed bytes of the
+--   columns the statement reads (every active part, every org: system.parts_columns, the named columns of each table);
+--   throwIf(4 x U + 201326592 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), checked after the cost gate. The cost cap is x n_rep
+--   (replicas, clusterAllReplicas('default', system.one)) and counts the parts_columns rows (2 x) and the n_rep rows.
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT (sumIf(column_data_uncompressed_bytes, active AND ((table, column) IN (('test_suite_results', 'org_id'), ('test_suite_results', 'repo_id'), ('test_suite_results', 'run_id'), ('test_suite_results', 'suite_id'), ('test_suite_results', 'last_synced'), ('test_suite_results', 'report_slot'), ('test_suite_results', 'run_attempt'), ('test_suite_results', 'retracted'), ('test_suite_results', 'legacy_suite_ids'), ('test_suite_results', 'started_at'), ('test_suite_results', 'finished_at'), ('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
+     FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS mem_in,
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 2 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+      AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
+  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
+  (SELECT throwIf(cost_gate = 0 AND (4 * tupleElement(mem_in, 1) + 201326592 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
+  if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
+  o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
+  (SELECT uniqExact(org_id) FROM testops_test_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs,
+  countIf(o.family != '_stmt') OVER () AS fam_rows,
+  uniqExactIf(o.scope_full, o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_full,
+  uniqExactIf(substring(o.scope_full, 1, 8), o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_cut,
+  toString(now('UTC')) AS read_at, '{{FILL_ID}}' AS fill_id,
+  toUInt64(0) AS gone_keys, toUInt64(0) AS gone_repos, 'none' AS gone_first_day, toUInt64(0) AS empty_repo_keys
+FROM (
+  SELECT toUInt8(5) AS stmt, p.p_family AS family, p.p_raw AS raw_table, p.p_scope AS scope_full,
+    if(ifNull(r.present, 0) = 1, toString(r.f), 'none') AS raw_first_day, toString(p.p_sf) AS stored_first_day,
+    toUInt64(p.p_sd) AS stored_days
+  FROM (
+    SELECT st.s_family AS p_family, st.s_scope AS p_scope, st.s_sf AS p_sf, st.s_sd AS p_sd, raw_name AS p_raw
+    FROM (
+    SELECT 'testops_test_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_test_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    ) AS st
+    ARRAY JOIN multiIf(st.s_family = 'testops_test_metrics_daily', ['test_suite_results'],
+                     ['?']) AS raw_name
+  ) AS p
+  LEFT JOIN (
+    SELECT 'test_suite_results' AS r_raw, toString(u.repo_id) AS r_scope, min(u.d) AS f, toUInt8(1) AS present
+    FROM (SELECT s.repo_id AS repo_id, addDays(toDate('1970-01-01'), -tupleElement(s.best, 2)) AS d
+          FROM (SELECT v.repo_id AS repo_id, v.run_id AS run_id, v.report_slot AS report_slot, max(v.run_attempt) AS ma,
+                  argMax(v.retracted, (v.run_attempt, v.last_synced, v.retracted)) AS sr, countIf(v.retracted = 0 AND v.has_day) AS nk,
+                  maxIf((v.run_attempt, -toInt64(toUInt16(v.d))), v.retracted = 0 AND v.has_day) AS best
+                FROM (SELECT repo_id, run_id, report_slot, run_attempt, retracted, last_synced,
+                        toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0')) AS v
+                WHERE v.report_slot != '' GROUP BY v.repo_id, v.run_id, v.report_slot) AS s
+          WHERE s.nk > 0 AND tupleElement(s.best, 1) = s.ma AND s.sr = 0
+          UNION ALL
+          SELECT l.repo_id AS repo_id, toDate(assumeNotNull(coalesce(l.started_at, l.finished_at))) AS d
+          FROM (SELECT repo_id, run_id, suite_id, report_slot, started_at, finished_at
+                FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0')) AS l
+          WHERE l.report_slot = '' AND coalesce(l.started_at, l.finished_at) IS NOT NULL
+            AND (l.repo_id, l.run_id, l.suite_id) NOT IN (
+              SELECT g.repo_id, g.run_id, arrayJoin(arrayFlatten(arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> tupleElement(x, 1) = g.ma OR g.sr = 1, g.lp))))
+              FROM (SELECT v.repo_id AS repo_id, v.run_id AS run_id, max(v.run_attempt) AS ma,
+                      argMax(v.retracted, (v.run_attempt, v.last_synced, v.retracted)) AS sr,
+                      groupArrayIf((v.run_attempt, v.legacy_suite_ids), notEmpty(v.legacy_suite_ids)) AS lp
+                    FROM (SELECT repo_id, run_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids
+                          FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0')) AS v
+                    WHERE v.report_slot != '' GROUP BY v.repo_id, v.run_id, v.report_slot) AS g)) AS u
+    GROUP BY u.repo_id
+  ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
+  UNION ALL
+  SELECT toUInt8(5) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
+    '{{FROM}}' AS stored_first_day, toUInt64(0) AS stored_days
+) AS o
+WHERE cost_gate = 0 AND mem_gate = 0
+ORDER BY family, raw_table, scope_id;
+
+-- stmt6 TESTOPS COVERAGE family (scope = repo): FLOOR-13902-5 stmt2 split by shape (acp ruling (2)), this part =
+--   testops_coverage_metrics_daily vs ci_pipeline_runs.started and coverage_snapshots (FINAL joined to ci_pipeline_runs FINAL on
+--   (org_id, repo_id, run_id); the hash side = the org's runs).
+-- Stored: newest row per (repo_id, day) not retracted (= FLOOR-13902-5 stmt2 text per family). Raw: the FLOOR-13902-5 stmt2 arm text.
+-- Cost gate k ci_pipeline_runs 2 (.started + the join), testops_coverage_metrics_daily 2 (+ ORG-1), every other table 1; f 2; s 1.
+-- Memory gate (acp ruling (3), PEAK-13902-6.md): mem_in = (U, the parts_columns rows read); U = the uncompressed bytes of the
+--   columns the statement reads (every active part, every org: system.parts_columns, the named columns of each table);
+--   throwIf(4 x U + 201326592 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), checked after the cost gate. The cost cap is x n_rep
+--   (replicas, clusterAllReplicas('default', system.one)) and counts the parts_columns rows (2 x) and the n_rep rows.
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT (sumIf(column_data_uncompressed_bytes, active AND ((table, column) IN (('ci_pipeline_runs', 'org_id'), ('ci_pipeline_runs', 'repo_id'), ('ci_pipeline_runs', 'run_id'), ('ci_pipeline_runs', 'last_synced'), ('ci_pipeline_runs', 'status'), ('ci_pipeline_runs', 'started_at'), ('ci_pipeline_runs', 'finished_at'), ('coverage_snapshots', 'org_id'), ('coverage_snapshots', 'repo_id'), ('coverage_snapshots', 'run_id'), ('coverage_snapshots', 'snapshot_id'), ('coverage_snapshots', 'last_synced'), ('testops_coverage_metrics_daily', 'org_id'), ('testops_coverage_metrics_daily', 'repo_id'), ('testops_coverage_metrics_daily', 'day'), ('testops_coverage_metrics_daily', 'retracted'), ('testops_coverage_metrics_daily', 'computed_at')))), count())
+     FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS mem_in,
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 2, table = 'testops_coverage_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 2 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+      AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS read_rows_cap,
+  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
+  (SELECT throwIf(cost_gate = 0 AND (4 * tupleElement(mem_in, 1) + 201326592 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
+  if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
+  o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
+  (SELECT uniqExact(org_id) FROM testops_coverage_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs,
+  countIf(o.family != '_stmt') OVER () AS fam_rows,
+  uniqExactIf(o.scope_full, o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_full,
+  uniqExactIf(substring(o.scope_full, 1, 8), o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_cut,
+  toString(now('UTC')) AS read_at, '{{FILL_ID}}' AS fill_id,
+  toUInt64(0) AS gone_keys, toUInt64(0) AS gone_repos, 'none' AS gone_first_day, toUInt64(0) AS empty_repo_keys
+FROM (
+  SELECT toUInt8(6) AS stmt, p.p_family AS family, p.p_raw AS raw_table, p.p_scope AS scope_full,
+    if(ifNull(r.present, 0) = 1, toString(r.f), 'none') AS raw_first_day, toString(p.p_sf) AS stored_first_day,
+    toUInt64(p.p_sd) AS stored_days
+  FROM (
+    SELECT st.s_family AS p_family, st.s_scope AS p_scope, st.s_sf AS p_sf, st.s_sd AS p_sd, raw_name AS p_raw
+    FROM (
+    SELECT 'testops_coverage_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_coverage_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    ) AS st
+    ARRAY JOIN multiIf(st.s_family = 'testops_coverage_metrics_daily', ['ci_pipeline_runs.started', 'coverage_snapshots'],
+                     ['?']) AS raw_name
+  ) AS p
+  LEFT JOIN (
+    SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    UNION ALL
+    SELECT 'coverage_snapshots' AS r_raw, toString(cs.c_repo) AS r_scope, min(toDate(pr.p_started)) AS f, toUInt8(1) AS present
+    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0')) AS cs
+    INNER JOIN (SELECT org_id AS p_org, repo_id AS p_repo, run_id AS p_run, started_at AS p_started FROM ci_pipeline_runs FINAL
+                WHERE startsWith(org_id, 'f0f0f0f0')) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
+    GROUP BY cs.c_repo
+  ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
+  UNION ALL
+  SELECT toUInt8(6) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
+    '{{FROM}}' AS stored_first_day, toUInt64(0) AS stored_days
+) AS o
+WHERE cost_gate = 0 AND mem_gate = 0
+ORDER BY family, raw_table, scope_id;
+
+-- stmt7 DEPLOY families (scope = repo): FLOOR-13902-5 stmt2 split by shape (acp ruling (2)), this part = deploy_metrics_daily
+--   (deployments.deployed) and repo_change_failure_daily (deployments.any + operational_incidents, the org-scope raw: the join
+--   takes 'org' for it, the out keeps the repo cut). deployments FINAL GROUP BY repo_id; operational_incidents newest revision
+--   per (org_id, id) (ORDER BY .. LIMIT 1 BY: a sort of the org's incident rows).
+-- Stored: newest row per (repo_id, day) not retracted (= FLOOR-13902-5 stmt2 text per family). Raw: the FLOOR-13902-5 stmt2 arm text.
+-- Cost gate k deployments 2, deploy_metrics_daily 2 (+ ORG-1), every other table 1; f 2; s 1.
+-- Memory gate (acp ruling (3), PEAK-13902-6.md): mem_in = (U, the parts_columns rows read); U = the uncompressed bytes of the
+--   columns the statement reads (every active part, every org: system.parts_columns, the named columns of each table);
+--   throwIf(4 x U + 201326592 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), checked after the cost gate. The cost cap is x n_rep
+--   (replicas, clusterAllReplicas('default', system.one)) and counts the parts_columns rows (2 x) and the n_rep rows.
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT (sumIf(column_data_uncompressed_bytes, active AND ((table, column) IN (('deploy_metrics_daily', 'org_id'), ('deploy_metrics_daily', 'repo_id'), ('deploy_metrics_daily', 'day'), ('deploy_metrics_daily', 'retracted'), ('deploy_metrics_daily', 'computed_at'), ('deployments', 'org_id'), ('deployments', 'repo_id'), ('deployments', 'deployment_id'), ('deployments', 'last_synced'), ('deployments', 'status'), ('deployments', 'deployed_at'), ('deployments', 'finished_at'), ('deployments', 'started_at'), ('operational_incidents', 'org_id'), ('operational_incidents', 'id'), ('operational_incidents', 'source_revision'), ('operational_incidents', 'source_conflict_key'), ('operational_incidents', 'ingest_revision'), ('operational_incidents', 'is_deleted'), ('operational_incidents', 'started_at'), ('repo_change_failure_daily', 'org_id'), ('repo_change_failure_daily', 'repo_id'), ('repo_change_failure_daily', 'day')))), count())
+     FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('deploy_metrics_daily', 'deployments', 'operational_incidents', 'repo_change_failure_daily')) AS mem_in,
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'deploy_metrics_daily', 2, table = 'deployments', 2, 1)) * 8192 + count()) + 3, 4) + 2 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+      AND table IN ('deploy_metrics_daily', 'deployments', 'operational_incidents', 'repo_change_failure_daily')) AS read_rows_cap,
+  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
+  (SELECT throwIf(cost_gate = 0 AND (4 * tupleElement(mem_in, 1) + 201326592 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
+  if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
+  o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
+  (SELECT uniqExact(org_id) FROM deploy_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs,
+  countIf(o.family != '_stmt') OVER () AS fam_rows,
+  uniqExactIf(o.scope_full, o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_full,
+  uniqExactIf(substring(o.scope_full, 1, 8), o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_cut,
+  toString(now('UTC')) AS read_at, '{{FILL_ID}}' AS fill_id,
+  toUInt64(0) AS gone_keys, toUInt64(0) AS gone_repos, 'none' AS gone_first_day, toUInt64(0) AS empty_repo_keys
+FROM (
+  SELECT toUInt8(7) AS stmt, p.p_family AS family, p.p_raw AS raw_table, p.p_scope AS scope_full,
+    if(ifNull(r.present, 0) = 1, toString(r.f), 'none') AS raw_first_day, toString(p.p_sf) AS stored_first_day,
+    toUInt64(p.p_sd) AS stored_days
+  FROM (
+    SELECT st.s_family AS p_family, st.s_scope AS p_scope, st.s_sf AS p_sf, st.s_sd AS p_sd, raw_name AS p_raw,
+      if(raw_name = 'operational_incidents', 'org', st.s_scope) AS p_rscope
+    FROM (
+    SELECT 'deploy_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM deploy_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}')
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'repo_change_failure_daily' AS s_family, toString(repo_id) AS s_scope, min(day) AS s_sf, uniqExact(day) AS s_sd
+    FROM repo_change_failure_daily WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') GROUP BY repo_id
+    ) AS st
+    ARRAY JOIN multiIf(st.s_family = 'deploy_metrics_daily', ['deployments.deployed'],
+                     st.s_family = 'repo_change_failure_daily', ['deployments.any', 'operational_incidents'],
+                     ['?']) AS raw_name
+  ) AS p
+  LEFT JOIN (
+    SELECT 'deployments.deployed' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(deployed_at))) AS f, toUInt8(1) AS present
+    FROM deployments FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND deployed_at IS NOT NULL
+      AND lowerUTF8(replaceRegexpAll(coalesce(status, ''), '^(?:\\x09|\\x0a|\\x0b|\\x0c|\\x0d|\\x20|\xC2\x85|\xC2\xA0|\xE1\x9A\x80|\xE2\x80\x80|\xE2\x80\x81|\xE2\x80\x82|\xE2\x80\x83|\xE2\x80\x84|\xE2\x80\x85|\xE2\x80\x86|\xE2\x80\x87|\xE2\x80\x88|\xE2\x80\x89|\xE2\x80\x8A|\xE2\x80\xA8|\xE2\x80\xA9|\xE2\x80\xAF|\xE2\x81\x9F|\xE3\x80\x80)+|(?:\\x09|\\x0a|\\x0b|\\x0c|\\x0d|\\x20|\xC2\x85|\xC2\xA0|\xE1\x9A\x80|\xE2\x80\x80|\xE2\x80\x81|\xE2\x80\x82|\xE2\x80\x83|\xE2\x80\x84|\xE2\x80\x85|\xE2\x80\x86|\xE2\x80\x87|\xE2\x80\x88|\xE2\x80\x89|\xE2\x80\x8A|\xE2\x80\xA8|\xE2\x80\xA9|\xE2\x80\xAF|\xE2\x81\x9F|\xE3\x80\x80)+$', '')) NOT IN ('canceled', 'cancelled')
+    GROUP BY repo_id
+    UNION ALL
+    SELECT 'deployments.any' AS r_raw, toString(repo_id) AS r_scope, min(toDate(coalesce(deployed_at, finished_at, started_at, last_synced))) AS f, toUInt8(1) AS present
+    FROM deployments FINAL WHERE startsWith(org_id, 'f0f0f0f0')
+      AND lowerUTF8(replaceRegexpAll(coalesce(status, ''), '^(?:\\x09|\\x0a|\\x0b|\\x0c|\\x0d|\\x20|\xC2\x85|\xC2\xA0|\xE1\x9A\x80|\xE2\x80\x80|\xE2\x80\x81|\xE2\x80\x82|\xE2\x80\x83|\xE2\x80\x84|\xE2\x80\x85|\xE2\x80\x86|\xE2\x80\x87|\xE2\x80\x88|\xE2\x80\x89|\xE2\x80\x8A|\xE2\x80\xA8|\xE2\x80\xA9|\xE2\x80\xAF|\xE2\x81\x9F|\xE3\x80\x80)+|(?:\\x09|\\x0a|\\x0b|\\x0c|\\x0d|\\x20|\xC2\x85|\xC2\xA0|\xE1\x9A\x80|\xE2\x80\x80|\xE2\x80\x81|\xE2\x80\x82|\xE2\x80\x83|\xE2\x80\x84|\xE2\x80\x85|\xE2\x80\x86|\xE2\x80\x87|\xE2\x80\x88|\xE2\x80\x89|\xE2\x80\x8A|\xE2\x80\xA8|\xE2\x80\xA9|\xE2\x80\xAF|\xE2\x81\x9F|\xE3\x80\x80)+$', '')) NOT IN ('canceled', 'cancelled')
+    GROUP BY repo_id
+    UNION ALL
+    SELECT 'operational_incidents' AS r_raw, 'org' AS r_scope, min(toDate(assumeNotNull(oi.started_at))) AS f, toUInt8(1) AS present
+    FROM (SELECT org_id, id, is_deleted, started_at FROM operational_incidents WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0
+          ORDER BY org_id, id, source_revision DESC, source_conflict_key DESC, ingest_revision DESC LIMIT 1 BY org_id, id) AS oi
+    WHERE oi.is_deleted = 0 AND oi.started_at IS NOT NULL HAVING count() > 0
+  ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_rscope
+  UNION ALL
+  SELECT toUInt8(7) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
+    '{{FROM}}' AS stored_first_day, toUInt64(0) AS stored_days
+) AS o
+WHERE cost_gate = 0 AND mem_gate = 0
+ORDER BY family, raw_table, scope_id;
+`
+
+var f6Pairs = map[string][]string{
+	"ai_attribution":                  {"org_id", "provider", "subject_type", "repo_id", "subject_id", "source", "computed_at", "confidence", "superseded_by", "observed_at"},
+	"ai_governance_coverage_daily":    {"org_id", "day"},
+	"ai_impact_metrics_daily":         {"org_id", "team_id", "repo_id", "work_type", "attribution_bucket", "day", "computed_at", "prs_total", "prs_merged", "ai_assisted_prs", "agent_created_prs", "human_prs", "unknown_prs", "agent_created_pr_count", "rework_prs", "followup_commits_count", "revert_prs", "incidents_count", "test_gap_prs", "leverage_prs_component", "ai_assisted_pr_ratio", "cycle_time_avg_hours", "baseline_cycle_time_avg_hours", "ai_cycle_time_delta_hours", "reviews_per_pr", "baseline_reviews_per_pr", "ai_review_amplification", "changes_requested_per_pr", "rework_drag_rate", "revert_rate", "incident_drag_rate", "test_gap_rate", "leverage_cycle_time_component", "leverage_review_component", "leverage_rework_component", "leverage_test_component", "leverage_incident_component"},
+	"ci_pipeline_runs":                {"org_id", "repo_id", "run_id", "last_synced", "status", "started_at", "finished_at"},
+	"cicd_metrics_daily":              {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"commit_metrics":                  {"org_id", "repo_id", "day"},
+	"compounding_risk_daily":          {"org_id", "scope", "day"},
+	"coverage_snapshots":              {"org_id", "repo_id", "run_id", "snapshot_id", "last_synced"},
+	"deploy_metrics_daily":            {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"deployments":                     {"org_id", "repo_id", "deployment_id", "last_synced", "status", "deployed_at", "finished_at", "started_at"},
+	"estimate_coverage_metrics_daily": {"org_id", "day"},
+	"git_commits":                     {"org_id", "repo_id", "hash", "last_synced", "committer_when"},
+	"git_pull_request_reviews":        {"org_id", "repo_id", "submitted_at"},
+	"git_pull_requests":               {"org_id", "repo_id", "number", "last_synced", "created_at"},
+	"ic_landscape_rolling_30d":        {"org_id", "repo_id", "team_id", "map_name", "identity_id", "as_of_day", "computed_at", "x_raw", "y_raw", "x_norm", "y_norm", "churn_loc_30d", "delivery_units_30d", "wip_max_30d", "cycle_p50_30d_hours"},
+	"incident_metrics_daily":          {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"issue_type_metrics_daily":        {"org_id", "day"},
+	"operational_incidents":           {"org_id", "id", "source_revision", "source_conflict_key", "ingest_revision", "is_deleted", "started_at"},
+	"repo_change_failure_daily":       {"org_id", "repo_id", "day"},
+	"repo_complexity_daily":           {"org_id", "day"},
+	"repo_metrics_daily":              {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"repos":                           {"org_id", "id"},
+	"team_cognitive_load_daily":       {"org_id", "day"},
+	"team_complexity_daily":           {"org_id", "day"},
+	"team_metrics_daily":              {"org_id", "team_id", "repo_id", "day", "computed_at", "commits_count", "after_hours_commits_count", "weekend_commits_count", "after_hours_commit_ratio", "weekend_commit_ratio"},
+	"test_suite_results":              {"org_id", "repo_id", "run_id", "suite_id", "last_synced", "report_slot", "run_attempt", "retracted", "legacy_suite_ids", "started_at", "finished_at"},
+	"testops_benchmark_insights":      {"org_id", "insight_id", "period_end", "retracted", "computed_at"},
+	"testops_coverage_metrics_daily":  {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"testops_maturity_bands":          {"org_id", "metric_name", "scope_type", "scope_key", "period_end", "retracted", "computed_at"},
+	"testops_metric_anomalies":        {"org_id", "metric_name", "scope_type", "scope_key", "anomaly_type", "day", "retracted", "computed_at"},
+	"testops_metric_baselines":        {"org_id", "metric_name", "scope_type", "scope_key", "rolling_window_days", "period_end", "retracted", "computed_at"},
+	"testops_metric_correlations":     {"org_id", "metric_name", "paired_metric_name", "scope_type", "scope_key", "period_end", "retracted", "computed_at"},
+	"testops_period_comparisons":      {"org_id", "metric_name", "scope_type", "scope_key", "comparison_period_end", "current_period_end", "retracted", "computed_at"},
+	"testops_pipeline_metrics_daily":  {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"testops_pipeline_stability":      {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"testops_quality_drag":            {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"testops_release_confidence":      {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"testops_test_metrics_daily":      {"org_id", "repo_id", "day", "retracted", "computed_at"},
+	"user_metrics_daily":              {"org_id", "repo_id", "author_email", "day", "retracted", "computed_at"},
+	"work_item_completion_daily":      {"org_id", "day"},
+	"work_item_measure_capability":    {"org_id", "provider", "measure", "window_end", "item_count", "computed_at"},
+	"work_item_metrics_daily":         {"org_id", "day"},
+	"work_item_state_durations_daily": {"org_id", "day"},
+	"work_item_user_metrics_daily":    {"org_id", "provider", "work_scope_id", "user_identity", "day", "row_view", "retracted", "computed_at"},
+	"work_items":                      {"org_id", "repo_id", "work_item_id", "last_synced", "created_at"},
+}
+
+type f6Spec struct {
+	tables  []string
+	k       map[string]uint64
+	f, s    uint64
+	K, B    uint64
+	orgsTab string
+}
+
+func (sp f6Spec) names() []string {
+	n := append([]string(nil), sp.tables...)
+	sort.Strings(n)
+	return n
+}
+
+// gate = the exact WITH text of the statement (the lane generator, written again in Go).
+func (sp f6Spec) gate() string {
+	names := sp.names()
+	var allcol, pairs, arms []string
+	for _, t := range names {
+		if cs, ok := f6Pairs[t]; ok {
+			for _, c := range cs {
+				pairs = append(pairs, fmt.Sprintf("('%s', '%s')", t, c))
+			}
+		} else {
+			allcol = append(allcol, t)
+		}
+		if sp.k[t] > 1 {
+			arms = append(arms, fmt.Sprintf("table = '%s', %d", t, sp.k[t]))
+		}
+	}
+	var conds []string
+	if len(allcol) > 0 {
+		conds = append(conds, "table IN ('"+strings.Join(allcol, "', '")+"')")
+	}
+	if len(pairs) > 0 {
+		conds = append(conds, "(table, column) IN ("+strings.Join(pairs, ", ")+")")
+	}
+	weight := ""
+	if len(arms) > 0 {
+		weight = " * multiIf(" + strings.Join(arms, ", ") + ", 1)"
+	}
+	tl := "'" + strings.Join(names, "', '") + "'"
+	return "WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,\n" +
+		"  (SELECT (sumIf(column_data_uncompressed_bytes, active AND (" + strings.Join(conds, " OR ") + ")), count())\n" +
+		"     FROM system.parts_columns WHERE database = currentDatabase() AND table IN (" + tl + ")) AS mem_in,\n" +
+		fmt.Sprintf("  (SELECT n_rep * (%d * intDiv(5 * (sum(marks%s) * 8192 + count()) + 3, 4) + %d * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()\n", sp.f, weight, 1+sp.s) +
+		"      AND table IN (" + tl + ")) AS read_rows_cap,\n" +
+		"  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,\n" +
+		fmt.Sprintf("  (SELECT throwIf(cost_gate = 0 AND (%d * tupleElement(mem_in, 1) + %d >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate", sp.K, sp.B)
+}
+
+// memWhere = the parts_columns condition of U (the columns the statement reads).
+func (sp f6Spec) memWhere() string {
+	g := sp.gate()
+	i := strings.Index(g, "sumIf(column_data_uncompressed_bytes, ")
+	j := strings.Index(g, "), count())")
+	return g[i+len("sumIf(column_data_uncompressed_bytes, ") : j]
+}
+
+type f6Meta struct{ capRows, p, pc, u uint64 }
+
+// meta: the Go derivation of the statement's read_rows_cap (n_rep = 1 here) and U on the live system tables.
+func (sp f6Spec) meta(t *testing.T, ctx context.Context, conn driver.Conn) f6Meta {
+	t.Helper()
+	live := floor2LiveParts(t, ctx, conn)
+	var w, p uint64
+	for _, table := range sp.tables {
+		k := sp.k[table]
+		if k == 0 {
+			k = 1
+		}
+		w += k * live[table].marks
+		p += live[table].parts
+	}
+	tl := "'" + strings.Join(sp.names(), "', '") + "'"
+	var u, pc uint64
+	q := "SELECT sumIf(column_data_uncompressed_bytes, " + sp.memWhere() + "), count() FROM system.parts_columns WHERE database = currentDatabase() AND table IN (" + tl + ")"
+	if err := conn.QueryRow(ctx, q).Scan(&u, &pc); err != nil {
+		t.Fatalf("parts_columns: %v", err)
+	}
+	return f6Meta{sp.f*((5*(w*8192+p)+3)/4) + (1+sp.s)*(2*p+1) + 2*pc + 1, p, pc, u}
+}
+
+func (sp f6Spec) bound(u uint64) uint64 { return sp.K*u + sp.B }
+
+var f6Specs = map[string]f6Spec{
+	"stmt1": {f: 2, s: 1, K: 4, B: 201326592, orgsTab: "repo_metrics_daily", k: map[string]uint64{"repo_metrics_daily": 2},
+		tables: []string{"ai_impact_metrics_daily", "commit_metrics", "git_commits", "git_pull_request_reviews", "git_pull_requests", "repo_metrics_daily", "team_metrics_daily", "user_metrics_daily"}},
+	"stmt2": {f: 2, s: 1, K: 4, B: 201326592, orgsTab: "cicd_metrics_daily", k: map[string]uint64{"ci_pipeline_runs": 2, "cicd_metrics_daily": 2},
+		tables: []string{"ci_pipeline_runs", "cicd_metrics_daily", "testops_pipeline_metrics_daily", "testops_pipeline_stability", "testops_quality_drag", "testops_release_confidence"}},
+	"stmt3": {f: 2, s: 1, K: 4, B: 201326592, orgsTab: "user_metrics_daily", k: map[string]uint64{"user_metrics_daily": 3, "work_item_user_metrics_daily": 2},
+		tables: []string{"ai_attribution", "ai_governance_coverage_daily", "ai_impact_metrics_daily", "compounding_risk_daily", "estimate_coverage_metrics_daily",
+			"ic_landscape_rolling_30d", "incident_metrics_daily", "issue_type_metrics_daily", "operational_incidents", "repo_complexity_daily", "repo_metrics_daily",
+			"team_cognitive_load_daily", "team_complexity_daily", "testops_benchmark_insights", "testops_coverage_metrics_daily", "testops_maturity_bands",
+			"testops_metric_anomalies", "testops_metric_baselines", "testops_metric_correlations", "testops_period_comparisons", "testops_pipeline_metrics_daily",
+			"testops_test_metrics_daily", "user_metrics_daily", "work_item_completion_daily", "work_item_measure_capability", "work_item_metrics_daily",
+			"work_item_state_durations_daily", "work_item_user_metrics_daily", "work_items"}},
+	"stmt4": {f: 1, s: 3, K: 4, B: 201326592, orgsTab: "repos", k: map[string]uint64{"repos": 2},
+		tables: []string{"ai_impact_metrics_daily", "repos", "team_metrics_daily", "testops_coverage_metrics_daily", "testops_pipeline_stability", "testops_quality_drag",
+			"testops_release_confidence", "testops_test_metrics_daily", "user_metrics_daily", "work_items"}},
+	"stmt5": {f: 2, s: 1, K: 4, B: 201326592, orgsTab: "testops_test_metrics_daily", k: map[string]uint64{"test_suite_results": 3, "testops_test_metrics_daily": 2},
+		tables: []string{"test_suite_results", "testops_test_metrics_daily"}},
+	"stmt6": {f: 2, s: 1, K: 4, B: 201326592, orgsTab: "testops_coverage_metrics_daily", k: map[string]uint64{"ci_pipeline_runs": 2, "testops_coverage_metrics_daily": 2},
+		tables: []string{"ci_pipeline_runs", "coverage_snapshots", "testops_coverage_metrics_daily"}},
+	"stmt7": {f: 2, s: 1, K: 4, B: 201326592, orgsTab: "deploy_metrics_daily", k: map[string]uint64{"deployments": 2, "deploy_metrics_daily": 2},
+		tables: []string{"deploy_metrics_daily", "deployments", "operational_incidents", "repo_change_failure_daily"}},
+}
+
+var f6Labels = []string{"stmt1", "stmt2", "stmt3", "stmt4", "stmt5", "stmt6", "stmt7"}
+
+type f6Logged struct {
+	phase, label, comment string
+	m                     f6Meta
+	fire                  bool
+	threads               int
+}
+
+type f6Run struct {
+	t    *testing.T
+	ctx  context.Context
+	conn driver.Conn
+	log  []f6Logged
+}
+
+// query runs one statement with a log_comment (and max_threads when threads > 0); the read_rows_cap column must equal the
+// Go derivation on the live system tables (n_rep = 1).
+func (r *f6Run) query(phase, label, text string, threads int, extra clickhouse.Settings) ([]map[string]string, error) {
+	t := r.t
+	comment := fmt.Sprintf("f6-%s-%s-%d", phase, label, time.Now().UnixNano())
+	sp, known := f6Specs[label]
+	var m f6Meta
+	if known {
+		m = sp.meta(t, r.ctx, r.conn)
+	}
+	set := clickhouse.Settings{"log_comment": comment}
+	if threads > 0 {
+		set["max_threads"] = threads
+	}
+	for k, v := range extra {
+		set[k] = v
+	}
+	rows, err := r.conn.Query(clickhouse.Context(r.ctx, clickhouse.WithSettings(set)), text)
+	var got []map[string]string
+	if err == nil {
+		cols := rows.Columns()
+		types := rows.ColumnTypes()
+		for rows.Next() {
+			cells := make([]any, len(types))
+			for i, ct := range types {
+				cells[i] = reflect.New(ct.ScanType()).Interface()
+			}
+			if err := rows.Scan(cells...); err != nil {
+				t.Fatalf("%s %s: scan: %v", phase, label, err)
+			}
+			row := map[string]string{}
+			for i, name := range cols {
+				row[name] = floor2Cell(cells[i])
+			}
+			if known {
+				if c, ok := row["read_rows_cap"]; ok && c != fmt.Sprint(m.capRows) {
+					t.Errorf("%s %s: read_rows_cap %s, want %d (Go formula on live system.parts / parts_columns)", phase, label, c, m.capRows)
+				}
+			}
+			got = append(got, row)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+	}
+	r.log = append(r.log, f6Logged{phase, label, comment, m, err != nil, threads})
+	return got, err
+}
+
+type f6QL struct {
+	types   []string
+	read    uint64
+	memory  int64
+	columns []string
+}
+
+func f6QueryLog(t *testing.T, ctx context.Context, conn driver.Conn, comment string) f6QL {
+	t.Helper()
+	rows, err := conn.Query(ctx, `SELECT toString(type), read_rows, memory_usage, columns FROM system.query_log
+		WHERE log_comment = ? AND type != 'QueryStart' AND is_initial_query ORDER BY event_time_microseconds`, comment)
+	if err != nil {
+		t.Fatalf("query log %s: %v", comment, err)
+	}
+	defer rows.Close()
+	var q f6QL
+	for rows.Next() {
+		var typ string
+		var r uint64
+		var mem int64
+		var cols []string
+		if err := rows.Scan(&typ, &r, &mem, &cols); err != nil {
+			t.Fatalf("query log scan: %v", err)
+		}
+		q.types = append(q.types, typ)
+		q.read += r
+		if mem > q.memory {
+			q.memory = mem
+		}
+		q.columns = append(q.columns, cols...)
+	}
+	return q
+}
+
+// checkLog: every finished statement read <= its cap, read only columns its U counts, and used <= K x U + B (the peak lines);
+// every fired statement stopped before start and read <= the metadata rows.
+func (r *f6Run) checkLog(db string) map[string]string {
+	t := r.t
+	if err := r.conn.Exec(r.ctx, "SYSTEM FLUSH LOGS"); err != nil {
+		t.Fatalf("flush logs: %v", err)
+	}
+	fired := map[string]string{}
+	for _, c := range r.log {
+		q := f6QueryLog(t, r.ctx, r.conn, c.comment)
+		sp, known := f6Specs[c.label]
+		if c.fire {
+			meta := 2*(2*c.m.p+1)*(1+sp.s) + 2*c.m.pc + 2
+			t.Logf("%s %s query_log types=%v read_rows=%d metadata bound=%d", c.phase, c.label, q.types, q.read, meta)
+			if known && (len(q.types) != 1 || q.types[0] != "ExceptionBeforeStart" || q.read > meta) {
+				t.Errorf("%s %s: query_log %v read_rows %d, want [ExceptionBeforeStart] and <= %d", c.phase, c.label, q.types, q.read, meta)
+			}
+			fired[c.label+" "+c.phase] = strings.Join(q.types, ",")
+			continue
+		}
+		if !known {
+			t.Logf("%s %s query_log types=%v read_rows=%d memory_usage=%d", c.phase, c.label, q.types, q.read, q.memory)
+			continue
+		}
+		b := sp.bound(c.m.u)
+		t.Logf("PEAK %s %s threads=%d memory_usage=%d U=%d bound=K*U+B=%d*%d+%d=%d peak/U=%.3f read_rows=%d read_rows_cap=%d",
+			c.phase, c.label, c.threads, q.memory, c.m.u, sp.K, c.m.u, sp.B, b, float64(q.memory)/float64(c.m.u+1), q.read, c.m.capRows)
+		if len(q.types) != 1 || q.types[0] != "QueryFinish" || q.read > c.m.capRows {
+			t.Errorf("%s %s: query_log %v read_rows %d, want [QueryFinish] and <= %d", c.phase, c.label, q.types, q.read, c.m.capRows)
+		}
+		if q.memory < 0 || uint64(q.memory) > b {
+			t.Errorf("%s %s: memory_usage %d > the gate bound %d (K %d, U %d, B %d)", c.phase, c.label, q.memory, b, sp.K, c.m.u, sp.B)
+		}
+		for _, col := range q.columns {
+			parts := strings.SplitN(strings.ReplaceAll(col, "`", ""), ".", 3)
+			if len(parts) != 3 || parts[0] != db {
+				continue
+			}
+			table, column := parts[1], parts[2]
+			if table == "ai_attribution_resolved" {
+				table = "ai_attribution"
+			}
+			counted := false
+			if cs, ok := f6Pairs[table]; ok {
+				for _, x := range cs {
+					counted = counted || x == column
+				}
+			} else {
+				for _, x := range sp.tables {
+					counted = counted || x == table
+				}
+			}
+			if !counted {
+				t.Errorf("%s %s: query_log column %s is read but not in U", c.phase, c.label, col)
+			}
+		}
+	}
+	r.log = nil
+	return fired
+}
+
+func f6Split(t *testing.T) map[string]string {
+	t.Helper()
+	statements := floor2Split(f6Form)
+	if len(statements) != 8 || statements[0].label != "" {
+		t.Fatalf("FLOOR-13902-6: %d statements (first label %q), want Q0 + 7", len(statements), statements[0].label)
+	}
+	forms := map[string]string{"Q0": statements[0].text}
+	for i, st := range statements[1:] {
+		label := fmt.Sprintf("stmt%d", i+1)
+		if st.label != label {
+			t.Fatalf("statement %d label %q, want %s (file order stmt1..stmt7)", i+1, st.label, label)
+		}
+		body := chmigrate.StripLineComments(st.text)
+		if strings.Count(st.text, f6Specs[label].gate()) != 1 {
+			t.Fatalf("%s: the gate text of the Go spec is not found once:\n%s", label, f6Specs[label].gate())
+		}
+		for _, one := range []string{"'STOP-COST-GATE'", "'STOP-MEM-GATE'", ">= 20000000", ">= 1073741824", "WHERE cost_gate = 0 AND mem_gate = 0\nORDER BY",
+			"AND cost_gate = 0 AND mem_gate = 0) AS orgs", "clusterAllReplicas('default', system.one)"} {
+			if strings.Count(body, one) != 1 {
+				t.Fatalf("%s: %q not exactly once", label, one)
+			}
+		}
+		if !strings.Contains(body, "(SELECT uniqExact(org_id) FROM "+f6Specs[label].orgsTab+" WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs") {
+			t.Fatalf("%s: ORG-1 scalar not on %s", label, f6Specs[label].orgsTab)
+		}
+		forms[label] = st.text
+	}
+	for _, label := range append([]string{"Q0"}, f6Labels...) {
+		marker := "-- " + label
+		if label == "Q0" {
+			marker = "-- Q0"
+		}
+		cut := forms[label][strings.Index(forms[label], marker):] + ";"
+		cs := sha256.Sum256([]byte(cut))
+		t.Logf("CUT %s swapped_sha12=%s (from the %s line to its first non-comment ';' line)", label, hex.EncodeToString(cs[:])[:12], marker)
+	}
+	return forms
+}
+
+func f6Fill(t *testing.T, text, from, to string) string {
+	out := strings.NewReplacer("{{FROM}}", from, "{{TO}}", to, "{{FILL_ID}}", f3FillID).Replace(text)
+	if strings.Contains(out, "{{") {
+		t.Fatalf("a placeholder is left after the fill")
+	}
+	return out
+}
+
+func f6Tables() map[string]bool {
+	tables := map[string]bool{}
+	for _, sp := range f6Specs {
+		for _, table := range sp.tables {
+			tables[table] = true
+		}
+	}
+	return tables
+}
+
+func f6Family(rows []map[string]string) []string {
+	var out []string
+	for _, r := range f3Rows(rows) {
+		if !strings.HasPrefix(r, "_stmt ") {
+			out = append(out, r)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func f6ReplaceNth(t *testing.T, text, pat, repl string, n, want int) string {
+	t.Helper()
+	if c := strings.Count(text, pat); c != want {
+		t.Fatalf("mutant pattern %q found %d times, want %d", pat, c, want)
+	}
+	idx := -1
+	for i := 0; i <= n; i++ {
+		j := strings.Index(text[idx+1:], pat)
+		idx += 1 + j
+	}
+	return text[:idx] + repl + text[idx+len(pat):]
+}
+
+// f6TSRFixture: report-slot cases on repo m1, one per new condition of the stmt5 rule (and b0 rows for its 3 org filters).
+func f6TSRFixture() string {
+	row := func(org, run, suite, slot string, attempt int, legacy, started, synced string, retracted int) string {
+		st := "NULL"
+		if started != "" {
+			st = "'" + started + " 10:00:00'"
+		}
+		return fmt.Sprintf("('%s', '%s', '%s', '%s', 'unit', %s, %s, '%s', '%s', %d, %s, %d)", org, m1, run, suite, st, st, synced, slot, attempt, legacy, retracted)
+	}
+	rows := []string{
+		row(fOrg, "runN", "sn-1", "sn", 1, "['lgN']", "2026-04-01", "2026-04-01 11:00:00", 0),
+		row(fOrg, "runN", "sn-2", "sn", 2, "[]", "2026-04-02", "2026-04-02 11:00:00", 0),
+		row(fOrg, "runN", "lgN", "", 0, "[]", "2026-02-25", "2026-02-25 11:00:00", 0),
+		row(fOrg, "runS", "ss-a", "ss", 2, "[]", "2026-02-10", "2026-03-01 10:00:00", 0),
+		row(fOrg, "runS", "ss-b", "ss", 2, "[]", "2026-02-12", "2026-03-01 11:00:00", 1),
+		row(fOrg, "runM", "sm-1", "sm", 1, "[]", "2026-02-11", "2026-03-02 10:00:00", 0),
+		row(fOrg, "runM", "sm-2", "sm", 2, "[]", "", "2026-03-02 09:00:00", 0),
+		row(fOrg, "runZ", "sz-0", "sz", 0, "[]", "", "2026-03-03 09:00:00", 0),
+		row(fOrg, "runQ", "sq-1", "sq", 1, "['lgQ']", "2026-05-01", "2026-05-01 10:00:00", 0),
+		row(fOrg, "runQ", "sq-2", "sq", 2, "[]", "2026-05-02", "2026-05-02 11:00:00", 1),
+		row(fOrg, "runQ", "lgQ", "", 0, "[]", "2026-02-20", "2026-02-20 11:00:00", 0),
+		row(fOrg, "runD", "lgD", "", 0, "[]", "", "2026-03-04 11:00:00", 0),
+		row(bOrg, "runB2", "sb-1", "sb", 1, "[]", "2024-02-01", "2024-02-01 11:00:00", 0),
+		row(bOrg, "runN", "bx-1", "bx", 1, "['lgN']", "2024-03-01", "2024-03-01 11:00:00", 0),
+		row(bOrg, "runB3", "lgB", "", 0, "[]", "2024-02-02", "2024-02-02 11:00:00", 0),
+	}
+	return "INSERT INTO test_suite_results (org_id, repo_id, run_id, suite_id, suite_name, started_at, finished_at, last_synced, report_slot, run_attempt, legacy_suite_ids, retracted) VALUES\n" +
+		strings.Join(rows, ",\n") + ";\n" +
+		"INSERT INTO testops_test_metrics_daily (org_id, repo_id, day, computed_at, retracted) VALUES ('" + fOrg + "', '" + m1 + "', '2026-10-26', '2026-10-27 01:00:00', 0);\n" +
+		"INSERT INTO repos (org_id, id, repo, created_at, last_synced) VALUES ('" + fOrg + "', '" + m1 + "', 'm1', '2025-01-01 00:00:00', '2025-01-01 00:00:00');\n"
+}
+
+// f6RandomTSR: n pseudo-random suite rows (sipHash64 of the row number and a salt) on 3 repos a<salt>.., small domains so
+// that slots, attempts, legacy lists, retractions, NULL days and FINAL versions collide; each repo has a live stored key.
+func f6RandomTSR(salt, n int) (string, []string) {
+	var repos []string
+	for i := 1; i <= 3; i++ {
+		repos = append(repos, fmt.Sprintf("a%d%d00000-0000-4000-8000-0000000000%d%d", salt, i, salt, i))
+	}
+	h := func(k int) string { return fmt.Sprintf("sipHash64(number, %d, %d)", salt, k) }
+	arr := "['" + strings.Join(repos, "', '") + "']"
+	day := func(k int) string {
+		return fmt.Sprintf("if(%s %% 8 = 0, NULL, toDateTime64('2025-06-01 00:00:00', 3, 'UTC') + toIntervalSecond(%s %% 45000000))", h(k), h(k+1))
+	}
+	sql := fmt.Sprintf(`INSERT INTO test_suite_results (org_id, repo_id, run_id, suite_id, suite_name, started_at, finished_at, last_synced, report_slot, run_attempt, legacy_suite_ids, retracted)
+SELECT '%s', toUUID(arrayElement(%s, 1 + %s %% 3)), concat('r', toString(%s %% 40)), concat('s', toString(%s %% 6)), 'unit', %s, %s,
+  toDateTime64('2026-01-01 00:00:00', 3, 'UTC') + toIntervalSecond(%s %% 20000000), arrayElement(['', 'a', 'b'], 1 + %s %% 3), toUInt32(%s %% 3),
+  if(%s %% 3 = 0, arrayMap(j -> concat('s', toString(sipHash64(number, %d, j) %% 6)), range(1 + %s %% 3)), []), toUInt8(%s %% 4 = 0)
+FROM numbers(%d);
+`, fOrg, arr, h(1), h(2), h(3), day(4), day(6), h(8), h(9), h(10), h(11), salt, h(12), h(13), n)
+	for _, r := range repos {
+		sql += "INSERT INTO testops_test_metrics_daily (org_id, repo_id, day, computed_at, retracted) VALUES ('" + fOrg + "', '" + r + "', '2026-10-26', '2026-10-27 01:00:00', 0);\n"
+		sql += "INSERT INTO repos (org_id, id, repo, created_at, last_synced) VALUES ('" + fOrg + "', '" + r + "', 'ra', '2025-01-01 00:00:00', '2025-01-01 00:00:00');\n"
+	}
+	return sql, repos
+}
+
+func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	f3Pin(t, "FLOOR-13902-6", f6Form, f6SHA256)
+	f3Pin(t, "FLOOR-13902-5", f3Form, f3SHA256)
+	if n := strings.Count(chmigrate.StripLineComments(f6Form), "'f0f0f0f0'"); n != 76 {
+		t.Fatalf("%d org prefixes in the SQL, want 76", n)
+	}
+	forms := f6Split(t)
+	old := map[string]string{}
+	for i, st := range floor2Split(f3Form) {
+		old[fmt.Sprintf("stmt%d", i+1)] = st.text
+	}
+	conn := f3Schema(t, ctx, f6Tables())
+	var db string
+	if err := conn.QueryRow(ctx, "SELECT currentDatabase()").Scan(&db); err != nil {
+		t.Fatal(err)
+	}
+	var nRep uint64
+	if err := conn.QueryRow(ctx, "SELECT count() FROM clusterAllReplicas('default', system.one)").Scan(&nRep); err != nil {
+		t.Fatalf("clusterAllReplicas('default', system.one): %v", err)
+	}
+	var mt string
+	if err := conn.QueryRow(ctx, "SELECT toString(getSetting('max_threads')), toTypeName(getSetting('max_threads'))").Scan(&mt, new(string)); err != nil {
+		t.Fatalf("getSetting: %v", err)
+	}
+	t.Logf("n_rep %d (want 1 here), max_threads %s", nRep, mt)
+	if nRep != 1 {
+		t.Fatalf("n_rep %d, want 1 in CI (the Go cap derivation takes 1)", nRep)
+	}
+	run := &f6Run{t: t, ctx: ctx, conn: conn}
+	synth := f3Synth(fOrg, "u9@x")
+	f3Exec(t, ctx, conn, f3Fixture(synth))
+	f3Exec(t, ctx, conn, f6TSRFixture())
+
+	// EQUAL: every family row of FLOOR-13902-6 (stmt1-7) = the FLOOR-13902-5 rows (stmt1-4) on the same data and range;
+	// each FLOOR-6 statement holds one control row with its own counts.
+	equal := func(phase, from, to string) map[string][]string {
+		var r5, r6 []map[string]string
+		for _, label := range []string{"stmt1", "stmt2", "stmt3", "stmt4"} {
+			got, err := run.query(phase+"-F5", "old-"+label, f6Fill(t, old[label], from, to), 0, nil)
+			if err != nil {
+				t.Fatalf("%s FLOOR-5 %s: %v", phase, label, err)
+			}
+			r5 = append(r5, got...)
+		}
+		per := map[string][]string{}
+		for _, label := range f6Labels {
+			start := time.Now().UTC()
+			got, err := run.query(phase, label, f6Fill(t, forms[label], from, to), 0, nil)
+			if err != nil {
+				t.Fatalf("%s %s: %v", phase, label, err)
+			}
+			fam, ctl, cuts := 0, 0, map[string]bool{}
+			for _, r := range got {
+				if r["stmt"] != strings.TrimPrefix(label, "stmt") {
+					t.Errorf("%s %s: row stmt %s", phase, label, r["stmt"])
+				}
+				if r["family"] == "_stmt" {
+					ctl++
+					continue
+				}
+				fam++
+				if r["scope_id"] != "org" {
+					cuts[r["scope_id"]] = true
+				}
+			}
+			for _, r := range got {
+				at, err := time.Parse("2006-01-02 15:04:05", r["read_at"])
+				if r["orgs"] != "1" || r["fam_rows"] != fmt.Sprint(fam) || r["scopes_full"] != r["scopes_cut"] || (label != "stmt4" && r["scopes_cut"] != fmt.Sprint(len(cuts))) ||
+					r["fill_id"] != f3FillID || err != nil || at.Before(start.Add(-2*time.Second)) || at.After(time.Now().UTC().Add(2*time.Second)) {
+					t.Errorf("%s %s: control columns %v (want orgs 1, fam_rows %d, scopes %d, fill %s, read_at now)", phase, label, r, fam, len(cuts), f3FillID)
+					break
+				}
+			}
+			if ctl != 1 {
+				t.Errorf("%s %s: %d control rows, want 1", phase, label, ctl)
+			}
+			per[label] = f6Family(got)
+			r6 = append(r6, got...)
+		}
+		a, b := f6Family(r5), f6Family(r6)
+		if strings.Join(a, "\n") != strings.Join(b, "\n") {
+			t.Errorf("%s [%s, %s]: FLOOR-6 family rows != FLOOR-5:\n FLOOR-5 %s\n FLOOR-6 %s", phase, from, to, strings.Join(a, "\n         "), strings.Join(b, "\n         "))
+		} else {
+			t.Logf("EQUAL %s [%s, %s]: %d family rows, FLOOR-13902-6 stmt1-7 = FLOOR-13902-5 stmt1-4", phase, from, to, len(a))
+		}
+		return per
+	}
+	c1, cm := q1[:8], m1[:8]
+	pass := equal("PASS", f3RunDay1, f3RunDayN)
+	s5 := []string{"testops_test_metrics_daily test_suite_results " + c1 + " 2026-02-02 2026-10-26 1",
+		"testops_test_metrics_daily test_suite_results " + cm + " 2026-02-25 2026-10-26 1"}
+	if strings.Join(pass["stmt5"], "\n") != strings.Join(f3Sorted(s5), "\n") {
+		t.Errorf("PASS stmt5 rows:\n got  %s\n want %s", strings.Join(pass["stmt5"], "\n      "), strings.Join(f3Sorted(s5), "\n      "))
+	} else {
+		t.Logf("PASS stmt5 exact: %s", strings.Join(pass["stmt5"], " | "))
+	}
+	equal("QF1", "2020-01-01", f3RunDayN)
+	equal("ZERO", "2026-04-17", "2026-04-19")
+
+	// MUTANTS of the stmt5 rule (each an exact WANT) and of the org filters of its 3 test_suite_results reads.
+	fromTSR := "FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0')"
+	mRow := func(day string) []string {
+		return replaceRow(s5, "testops_test_metrics_daily test_suite_results "+cm+" 2026-02-25 2026-10-26 1", "testops_test_metrics_daily test_suite_results "+cm+" "+day+" 2026-10-26 1")
+	}
+	type mutant struct {
+		kind, text string
+		want       []string
+	}
+	st5 := forms["stmt5"]
+	mutate := func(from, to string) string { return f6ReplaceNth(t, st5, from, to, 0, 1) }
+	mutants := []mutant{
+		{"RULE-SLOT-ATTEMPT", mutate("WHERE s.nk > 0 AND tupleElement(s.best, 1) = s.ma AND s.sr = 0", "WHERE s.nk > 0 AND s.sr = 0"), mRow("2026-02-11")},
+		{"RULE-SLOT-RETIRED", mutate("WHERE s.nk > 0 AND tupleElement(s.best, 1) = s.ma AND s.sr = 0", "WHERE s.nk > 0 AND tupleElement(s.best, 1) = s.ma"), mRow("2026-02-10")},
+		{"RULE-SLOT-NONE", mutate("WHERE s.nk > 0 AND tupleElement(s.best, 1) = s.ma AND s.sr = 0", "WHERE tupleElement(s.best, 1) = s.ma AND s.sr = 0"), mRow("1970-01-01")},
+		{"RULE-LIST-RETIRED", mutate("tupleElement(x, 1) = g.ma OR g.sr = 1", "tupleElement(x, 1) = g.ma"), mRow("2026-02-20")},
+		{"RULE-LIST-NEWEST", mutate("tupleElement(x, 1) = g.ma OR g.sr = 1", "tupleElement(x, 1) >= 0 OR g.sr = 1"), mRow("2026-04-02")},
+		{"RULE-LEGACY-DAY", mutate("WHERE l.report_slot = '' AND coalesce(l.started_at, l.finished_at) IS NOT NULL", "WHERE l.report_slot = ''"), mRow("1970-01-01")},
+		{"ORG-SLOTS", f6ReplaceNth(t, st5, fromTSR, strings.Replace(fromTSR, "'f0f0f0f0'", "''", 1), 0, 3), mRow("2024-02-01")},
+		{"ORG-LEGACY", f6ReplaceNth(t, st5, fromTSR, strings.Replace(fromTSR, "'f0f0f0f0'", "''", 1), 1, 3),
+			replaceRow(mRow("2024-02-02"), "testops_test_metrics_daily test_suite_results "+c1+" 2026-02-02 2026-10-26 1", "testops_test_metrics_daily test_suite_results "+c1+" 2024-01-03 2026-10-26 1")},
+		{"ORG-LISTED", f6ReplaceNth(t, st5, fromTSR, strings.Replace(fromTSR, "'f0f0f0f0'", "''", 1), 2, 3), mRow("2026-04-02")},
+	}
+	for _, m := range mutants {
+		got, err := run.query("MUTANT-"+m.kind, "stmt5", f6Fill(t, m.text, f3RunDay1, f3RunDayN), 0, nil)
+		if err != nil {
+			t.Fatalf("MUTANT-%s stmt5: SQL error: %v", m.kind, err)
+		}
+		g := f6Family(got)
+		if strings.Join(g, "\n") == strings.Join(f3Sorted(s5), "\n") {
+			t.Errorf("MUTANT-%s stmt5 did not change the output", m.kind)
+		} else if strings.Join(g, "\n") != strings.Join(f3Sorted(m.want), "\n") {
+			t.Errorf("MUTANT-%s stmt5 rows:\n got  %s\n want %s", m.kind, strings.Join(g, "\n      "), strings.Join(f3Sorted(m.want), "\n      "))
+		} else {
+			t.Logf("MUTANT-%s stmt5 CHANGED, exact: %s", m.kind, strings.Join(g, " | "))
+		}
+	}
+	// ORG mutant of every split statement (all prefixes -> b0): the output moves.
+	for _, label := range []string{"stmt2", "stmt5", "stmt6", "stmt7"} {
+		n := strings.Count(forms[label], "'f0f0f0f0'")
+		got, err := run.query("MUTANT-ORG", label, f6Fill(t, strings.ReplaceAll(forms[label], "'f0f0f0f0'", "'b0000000'"), f3RunDay1, f3RunDayN), 0, nil)
+		if err != nil {
+			t.Fatalf("MUTANT-ORG %s: %v", label, err)
+		}
+		if strings.Join(f6Family(got), "\n") == strings.Join(pass[label], "\n") {
+			t.Errorf("MUTANT-ORG %s did not change the output", label)
+		} else {
+			t.Logf("MUTANT-ORG %s CHANGED (%d places)", label, n)
+		}
+	}
+
+	// RANDOM: 3 salts x 20000 pseudo-random suite rows; stmt5 rows = the FLOOR-5 stmt2 test_suite_results rows (window rule).
+	for salt := 1; salt <= 3; salt++ {
+		sql, repos := f6RandomTSR(salt, 20000)
+		f3Exec(t, ctx, conn, sql)
+		got5, err := run.query("RANDOM-F5", "old-stmt2", f6Fill(t, old["stmt2"], f3RunDay1, f3RunDayN), 0, nil)
+		if err != nil {
+			t.Fatalf("RANDOM FLOOR-5 stmt2: %v", err)
+		}
+		got6, err := run.query("RANDOM", "stmt5", f6Fill(t, forms["stmt5"], f3RunDay1, f3RunDayN), 0, nil)
+		if err != nil {
+			t.Fatalf("RANDOM stmt5: %v", err)
+		}
+		var a []string
+		for _, r := range f6Family(got5) {
+			if strings.HasPrefix(r, "testops_test_metrics_daily ") {
+				a = append(a, r)
+			}
+		}
+		b := f6Family(got6)
+		var mine []string
+		for _, r := range b {
+			for _, rp := range repos {
+				if strings.Contains(r, " "+rp[:8]+" ") {
+					mine = append(mine, r)
+				}
+			}
+		}
+		if strings.Join(a, "\n") != strings.Join(b, "\n") || len(mine) != 3 {
+			t.Errorf("RANDOM salt %d: stmt5 != FLOOR-5 window rule:\n FLOOR-5 %s\n FLOOR-6 %s", salt, strings.Join(a, "\n         "), strings.Join(b, "\n         "))
+		} else {
+			t.Logf("RANDOM salt %d EQUAL (%d rows): %s", salt, len(b), strings.Join(mine, " | "))
+		}
+	}
+	run.checkLog(db)
+
+	// Q0: a code-241 query at T (and a code-395 one), then Q0 over [T - 60 s, T + 120 s] with the swapped window literals.
+	q0 := forms["Q0"]
+	trigger := fmt.Sprintf("f6-q0-trigger-%d", time.Now().UnixNano())
+	var at time.Time
+	if err := conn.QueryRow(ctx, "SELECT now('UTC')").Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	var sink uint64
+	if err := conn.QueryRow(clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"log_comment": trigger, "max_memory_usage": 20000000})),
+		"SELECT length(groupArray(number)) FROM numbers(50000000)").Scan(&sink); err == nil || !strings.Contains(err.Error(), "241") {
+		t.Fatalf("Q0 trigger: err %v, want code 241", err)
+	}
+	if err := conn.QueryRow(clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"log_comment": trigger + "-395"})), "SELECT throwIf(1, 'x')").Scan(&sink); err == nil {
+		t.Fatalf("Q0 control trigger did not fail")
+	}
+	if err := conn.Exec(ctx, "SYSTEM FLUSH LOGS"); err != nil {
+		t.Fatal(err)
+	}
+	q0At := func(text string, from, to time.Time) string {
+		return strings.NewReplacer("'2031-01-02 03:04:00'", "'"+from.Format("2006-01-02 15:04:05")+"'", "'2031-01-02 03:07:00'", "'"+to.Format("2006-01-02 15:04:05")+"'",
+			"'2031-01-02'", "'"+at.Format("2006-01-02")+"'").Replace(text)
+	}
+	q0Rows := func(phase, text string) []string {
+		got, err := run.query(phase, "Q0", q0At(text, at.Add(-60*time.Second), at.Add(120*time.Second)), 0, nil)
+		if err != nil {
+			t.Fatalf("%s Q0: %v", phase, err)
+		}
+		var out []string
+		for _, r := range got {
+			if strings.HasPrefix(r["log_comment"], trigger) {
+				out = append(out, r["log_comment"]+" n="+r["n"]+" replicas="+r["replicas"])
+			} else {
+				t.Logf("%s Q0 other row: log_comment %q n %s", phase, r["log_comment"], r["n"])
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
+	if got := q0Rows("Q0-PASS", q0); strings.Join(got, "|") != trigger+" n=1 replicas=1" {
+		t.Errorf("Q0 PASS rows %v, want [%s n=1 replicas=1]", got, trigger)
+	} else {
+		t.Logf("Q0 PASS: 1 row n=1 (the code-241 query; the code-395 query in the window is not counted)")
+	}
+	if got := q0Rows("Q0-MUTANT-CODE", f6ReplaceNth(t, q0, "  AND (exception_code = 241 OR position(exception, 'OvercommitTracker') > 0) AND cost_gate = 0", "  AND cost_gate = 0", 0, 1)); len(got) != 2 {
+		t.Errorf("Q0 MUTANT-CODE rows %v, want 2 (the 395 query counted too)", got)
+	} else {
+		t.Logf("Q0 MUTANT-CODE CHANGED: %v", got)
+	}
+	if got, err := run.query("Q0-FIRE", "Q0", q0At(f6ReplaceNth(t, q0, "throwIf(ql_rows >= 9000000, 'STOP-COST-GATE')", "throwIf(ql_rows >= 0, 'STOP-COST-GATE')", 0, 1), at.Add(-60*time.Second), at.Add(120*time.Second)), 0, nil); err == nil || !strings.Contains(err.Error(), "STOP-COST-GATE") {
+		t.Errorf("Q0 FIRE: rows %v err %v, want STOP-COST-GATE", got, err)
+	} else {
+		t.Logf("Q0 FIRE: code 395 STOP-COST-GATE")
+	}
+	run.checkLog(db)
+}
+
+// f6Scale inserts n rows into table in 9 parts (merges are stopped): generateRandom values, with the org, repo, day, time and
+// a few key columns drawn so that the reads group, join and dedupe as on prod (special: per-column overrides).
+func f6Scale(t *testing.T, ctx context.Context, conn driver.Conn, table string, n int, repos []string, special map[string]string) {
+	t.Helper()
+	rows, err := conn.Query(ctx, "SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = ? AND default_kind NOT IN ('MATERIALIZED', 'ALIAS', 'EPHEMERAL') ORDER BY position", table)
+	if err != nil {
+		t.Fatalf("columns %s: %v", table, err)
+	}
+	var names, structure, exprs []string
+	for rows.Next() {
+		var name, typ string
+		if err := rows.Scan(&name, &typ); err != nil {
+			t.Fatal(err)
+		}
+		base := typ
+		for _, p := range []string{"LowCardinality(", "Nullable("} {
+			if strings.HasPrefix(base, p) {
+				base = strings.TrimSuffix(strings.TrimPrefix(base, p), ")")
+			}
+		}
+		names = append(names, "`"+name+"`")
+		structure = append(structure, name+" "+typ)
+		cast := func(e string) string { return "CAST(" + e + " AS " + typ + ")" }
+		e, ok := special[name]
+		switch {
+		case ok:
+			e = cast(e)
+		case name == "org_id":
+			e = cast("'" + fOrg + "'")
+		case name == "repo_id":
+			e = cast("arrayElement(['" + strings.Join(repos, "', '") + "'], 1 + rand(1) % " + fmt.Sprint(len(repos)) + ")")
+		case strings.HasPrefix(base, "DateTime"):
+			e = cast("toDateTime('2025-06-01 00:00:00', 'UTC') + rand(3) % 44928000")
+		case strings.HasPrefix(base, "Date"):
+			e = cast("toDate('2025-06-01') + rand(2) % 520")
+		case name == "retracted":
+			e = cast("rand(4) % 5 = 0")
+		case name == "is_deleted":
+			e = cast("rand(5) % 10 = 0")
+		case name == "ordering_contract":
+			e = cast("2")
+		case name == "superseded_by":
+			e = cast("NULL")
+		case name == "row_view":
+			e = cast("arrayElement(['', 'org', 'team'], 1 + rand(6) % 3)")
+		case name == "status":
+			e = cast("arrayElement(['success', 'failure', 'deleted', 'running', 'canceled', ' Cancelled '], 1 + rand(8) % 6)")
+		case name == "author_email" || name == "user_identity" || name == "identity_id":
+			e = cast("concat('u', toString(rand(9) % 5000))")
+		default:
+			e = "`" + name + "`"
+		}
+		exprs = append(exprs, e)
+	}
+	_ = rows.Close()
+	if len(names) == 0 {
+		t.Fatalf("no columns for %s", table)
+	}
+	start := time.Now()
+	for b := 0; b < 9; b++ {
+		q := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM generateRandom('%s', %d, 16, 4) LIMIT %d", table, strings.Join(names, ", "), strings.Join(exprs, ", "),
+			strings.ReplaceAll(strings.Join(structure, ", "), "'", "\\'"), 1000+b, n/9)
+		if err := conn.Exec(ctx, q); err != nil {
+			t.Errorf("scale %s: %v\n%s", table, err, q)
+			return
+		}
+	}
+	t.Logf("SCALE %s: %d rows in 9 parts, %s", table, n/9*9, time.Since(start).Round(time.Millisecond))
+}
+
+func f6Repos(prefix string, n int) []string {
+	var out []string
+	for i := 1; i <= n; i++ {
+		out = append(out, fmt.Sprintf("%s%02d0000-0000-4000-8000-0000000000%02d", prefix, i, i))
+	}
+	return out
+}
+
+func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	forms := f6Split(t)
+	old := floor2Split(f3Form)
+	conn := f3Schema(t, ctx, f6Tables())
+	var db string
+	if err := conn.QueryRow(ctx, "SELECT currentDatabase()").Scan(&db); err != nil {
+		t.Fatal(err)
+	}
+	run := &f6Run{t: t, ctx: ctx, conn: conn}
+	repos := f6Repos("d0", 11)
+	big := map[string]bool{"test_suite_results": true, "ci_pipeline_runs": true, "coverage_snapshots": true, "deployments": true, "git_commits": true,
+		"git_pull_requests": true, "git_pull_request_reviews": true, "user_metrics_daily": true, "work_items": true, "operational_incidents": true, "ai_attribution": true}
+	runID := "concat('r', toString(rand(10) % 60000))"
+	special := map[string]map[string]string{
+		"test_suite_results": {"run_id": runID, "suite_id": "concat('s', toString(rand(11) % 50))", "report_slot": "arrayElement(['', 'a', 'b', 'c'], 1 + rand(12) % 4)",
+			"run_attempt": "rand(13) % 3", "legacy_suite_ids": "if(rand(14) % 3 = 0, arrayMap(j -> concat('s', toString(rand(15 + j) % 50)), range(1 + rand(16) % 3)), [])"},
+		"ci_pipeline_runs":      {"run_id": runID},
+		"coverage_snapshots":    {"run_id": runID},
+		"operational_incidents": {"id": "concat('i', toString(rand(17) % 20000))"},
+	}
+	tables := f6Tables()
+	var names []string
+	for table := range tables {
+		names = append(names, table)
+	}
+	sort.Strings(names)
+	for _, table := range names {
+		n := 40000
+		if big[table] {
+			n = 180000
+		}
+		f6Scale(t, ctx, conn, table, n, repos, special[table])
+	}
+	for _, threads := range []int{1, 16} {
+		for _, label := range f6Labels {
+			if _, err := run.query(fmt.Sprintf("PEAK-T%d", threads), label, f6Fill(t, forms[label], "2020-01-01", f3RunDayN), threads, nil); err != nil {
+				t.Errorf("PEAK-T%d %s: %v", threads, label, err)
+			}
+		}
+	}
+	// The FLOOR-13902-5 stmt2 on the same data (the shape that stopped on prod), capped at 3 GB here.
+	if _, err := run.query("OLD-T16", "old-stmt2", f6Fill(t, old[1].text, "2020-01-01", f3RunDayN), 16, clickhouse.Settings{"max_memory_usage": 3000000000}); err != nil {
+		t.Logf("OLD-T16 FLOOR-13902-5 stmt2: %v", err)
+	}
+	run.checkLog(db)
+	// ADVERSE stmt5 shapes: every row its own run and slot, legacy lists of 20 ids of 30 chars.
+	f6Scale(t, ctx, conn, "test_suite_results", 99000, repos, map[string]string{"run_id": "concat('x', toString(rand(20)))", "report_slot": "if(rand(21) % 4 = 0, '', concat('z', toString(rand(22))))",
+		"suite_id": "concat('s', toString(rand(23) % 50))", "run_attempt": "rand(24) % 3",
+		"legacy_suite_ids": "arrayMap(j -> concat(repeat('L', 22), toString(rand(25 + j) % 100000000)), range(20))"})
+	for _, threads := range []int{1, 16} {
+		if _, err := run.query(fmt.Sprintf("ADVERSE-T%d", threads), "stmt5", f6Fill(t, forms["stmt5"], "2020-01-01", f3RunDayN), threads, nil); err != nil {
+			t.Errorf("ADVERSE-T%d stmt5: %v", threads, err)
+		}
+	}
+	if _, err := run.query("ADVERSE-OLD-T16", "old-stmt2", f6Fill(t, old[1].text, "2020-01-01", f3RunDayN), 16, clickhouse.Settings{"max_memory_usage": 3000000000}); err != nil {
+		t.Logf("ADVERSE-OLD-T16 FLOOR-13902-5 stmt2: %v", err)
+	}
+	run.checkLog(db)
+}
+
+func TestFloor13902v6EveryGateFires(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	forms := f6Split(t)
+	conn := f3Schema(t, ctx, f6Tables())
+	var db string
+	if err := conn.QueryRow(ctx, "SELECT currentDatabase()").Scan(&db); err != nil {
+		t.Fatal(err)
+	}
+	run := &f6Run{t: t, ctx: ctx, conn: conn}
+	f3Exec(t, ctx, conn, f3Fixture(f3Synth(fOrg, "u9@x")))
+	fire := func(phase, label, want string, threads int) {
+		_, err := run.query(phase, label, f6Fill(t, forms[label], f3RunDay1, f3RunDayN), threads, nil)
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "395") {
+			t.Errorf("%s %s: err = %v, want code 395 %s", phase, label, err, want)
+		} else {
+			t.Logf("%s %s FIRED: code 395 %s", phase, label, want)
+		}
+	}
+	for _, label := range f6Labels {
+		if _, err := run.query("PASS", label, f6Fill(t, forms[label], f3RunDay1, f3RunDayN), 16, nil); err != nil {
+			t.Fatalf("PASS %s at max_threads 16: %v", label, err)
+		}
+		fire("FIRE-THREADS", label, "STOP-MEM-GATE", 17)
+	}
+	// FIRE-MEM: e0 rows with 100 KB strings in a U column of each statement (few rows: the cost cap stays small).
+	bigCols := []struct{ table, col, extra string }{
+		{"git_commits", "hash", ""}, {"ci_pipeline_runs", "run_id", ", started_at"}, {"work_items", "work_item_id", ""},
+		{"test_suite_results", "suite_id", ""}, {"coverage_snapshots", "snapshot_id", ""}, {"deployments", "deployment_id", ""},
+	}
+	need := uint64(0)
+	for _, label := range f6Labels {
+		sp := f6Specs[label]
+		if v := (1073741824-sp.B)/sp.K + 1; v > need {
+			need = v
+		}
+	}
+	rows := int(need/100000) + 50
+	for _, bc := range bigCols {
+		extra := ""
+		if bc.extra != "" {
+			extra = ", toDateTime64('2026-01-01 00:00:00', 3, 'UTC')"
+		}
+		for done := 0; done < rows; done += 200 {
+			q := fmt.Sprintf("INSERT INTO %s (org_id, repo_id, %s, last_synced%s) SELECT '%s', toUUID('00000000-0000-4000-8000-000000000009'), concat(toString(number + %d), repeat('x', 100000)), toDateTime64('2026-01-01 00:00:00', 3, 'UTC')%s FROM numbers(200)",
+				bc.table, bc.col, bc.extra, eOrg, done, extra)
+			if err := conn.Exec(ctx, q); err != nil {
+				t.Fatalf("fire-mem rows %s: %v", bc.table, err)
+			}
+		}
+		t.Logf("FIRE-MEM rows: %s.%s %d x 100 KB (e0)", bc.table, bc.col, rows/200*200+200)
+	}
+	for _, label := range f6Labels {
+		sp := f6Specs[label]
+		m := sp.meta(t, ctx, conn)
+		if sp.bound(m.u) < 1073741824 || m.capRows >= 20000000 {
+			t.Fatalf("FIRE-MEM %s: derived bound %d, cap %d: the fixture must cross the memory bound only", label, sp.bound(m.u), m.capRows)
+		}
+		fire("FIRE-MEM", label, "STOP-MEM-GATE", 0)
+	}
+	// FIRE-COST (as FLOOR-13902-5 FIRE-A..C): e0 rows, each its own key; the cost gate throws first (mem_gate reads cost_gate).
+	insert := func(sql string) {
+		start := time.Now()
+		if err := conn.Exec(ctx, sql); err != nil {
+			t.Fatalf("fire rows: %v", err)
+		}
+		t.Logf("fire rows inserted in %s", time.Since(start).Round(time.Millisecond))
+	}
+	insert(`INSERT INTO ci_pipeline_runs (org_id, repo_id, run_id, provider, status, started_at, last_synced)
+SELECT '` + eOrg + `', toUUID('00000000-0000-4000-8000-000000000009'), concat('fire-', toString(number)), 'github_actions', 'success',
+  toDateTime64('2026-01-01 00:00:00', 3, 'UTC'), toDateTime64('2026-01-01 00:00:00', 3, 'UTC') FROM numbers(4200000)`)
+	insert(`INSERT INTO test_suite_results (org_id, repo_id, run_id, suite_id, suite_name, last_synced)
+SELECT '` + eOrg + `', toUUID('00000000-0000-4000-8000-000000000009'), 'fire', concat('s', toString(number)), 'u', toDateTime64('2026-01-01 00:00:00', 3, 'UTC') FROM numbers(2800000)`)
+	insert(`INSERT INTO deployments (org_id, repo_id, deployment_id, last_synced)
+SELECT '` + eOrg + `', toUUID('00000000-0000-4000-8000-000000000009'), concat('d', toString(number)), toDateTime64('2026-01-01 00:00:00', 3, 'UTC') FROM numbers(4200000)`)
+	insert(`INSERT INTO repo_metrics_daily (org_id, repo_id, day, computed_at)
+SELECT '` + eOrg + `', generateUUIDv4(number), toDate('2026-01-01') + (number % 300), toDateTime('2026-01-02 00:00:00', 'UTC') FROM numbers(8200000)`)
+	insert(`INSERT INTO repos (org_id, id, repo, created_at, last_synced)
+SELECT '` + eOrg + `', generateUUIDv4(number), 'x', toDateTime64('2026-01-01 00:00:00', 3, 'UTC'), toDateTime64('2026-01-01 00:00:00', 3, 'UTC') FROM numbers(8200000)`)
+	for _, label := range f6Labels {
+		m := f6Specs[label].meta(t, ctx, conn)
+		if m.capRows < 20000000 {
+			t.Fatalf("FIRE-COST %s: derived read_rows_cap %d, the fixture must make it fire", label, m.capRows)
+		}
+		fire("FIRE-COST", label, "STOP-COST-GATE", 0)
+	}
+	fired := run.checkLog(db)
+	for _, label := range f6Labels {
+		for _, phase := range []string{"FIRE-THREADS", "FIRE-MEM", "FIRE-COST"} {
+			if fired[label+" "+phase] != "ExceptionBeforeStart" {
+				t.Errorf("%s %s: query_log %q, want ExceptionBeforeStart", phase, label, fired[label+" "+phase])
+			}
+		}
+	}
+}

@@ -188,7 +188,6 @@ internal/fixturescli	test	ci
 internal/fixturescli	test	deploy
 internal/goapicli/prove	test	deploy
 internal/goapicli/prove	test	docs
-internal/goapicli/restprove	test	docs
 internal/goapicli/routing	test	contracts
 internal/goapicli/routing	test	docs
 internal/goapiproof	code	contracts

@@ -2642,3 +2642,42 @@ func stableObservableBytes(snapshot Snapshot, opts Options) (int, bool) {
 	}
 	return size, true
 }
+
+// volatileRoot is the path segment a snapshot's body sits under in every
+// declared path ("data.events.ts" for a body's own events[].ts).
+const volatileRoot = "data"
+
+// withoutVolatile returns data with every declared VolatileFields path
+// removed. A volatile field is drawn per request (a wall-clock stamp), so
+// two reads of the SAME plane disagree on it by construction.
+// Paths use the declared dotted, index-free form (tieredPath).
+func withoutVolatile(data any, opts Options) any {
+	if len(opts.VolatileFields) == 0 {
+		return data
+	}
+	return stripVolatile(data, volatileRoot, opts.VolatileFields)
+}
+
+func stripVolatile(v any, path string, volatile map[string]string) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, child := range x {
+			key := path + "." + k
+			if _, drop := volatile[key]; drop {
+				continue
+			}
+			out[k] = stripVolatile(child, key, volatile)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, child := range x {
+			out[i] = stripVolatile(child, path, volatile)
+		}
+		return out
+	}
+	return v
+}
+
+// decodedEqual is exact equality of two decoded JSON values, numbers by

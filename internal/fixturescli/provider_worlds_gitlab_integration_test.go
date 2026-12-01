@@ -3,6 +3,7 @@
 package fixturescli
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -349,6 +350,27 @@ func (item gitlabItem) notes() []any {
 		"created_at": item.ApprovedAt, "updated_at": item.ApprovedAt, "author": item.approver().payload()}}
 }
 
+// gitlabHierarchyAnswer is the work-items route's hierarchy read of a project's issues: the world holds
+// no work-item hierarchy, so every asked iid has no parent.
+func gitlabHierarchyAnswer(path string) providerAnswer {
+	return providerAnswer{Method: "POST", Host: gitlabHost, Path: "/api/graphql", Status: 200, GraphQL: "workItems(iids: $iids",
+		Respond: func(request replayRequest) (any, bool) {
+			var vars struct {
+				FullPath string   `json:"fullPath"`
+				IIDs     []string `json:"iids"`
+			}
+			if json.Unmarshal(request.Variables, &vars) != nil || vars.FullPath != path {
+				return nil, false
+			}
+			nodes := make([]any, 0, len(vars.IIDs))
+			for _, iid := range vars.IIDs {
+				nodes = append(nodes, map[string]any{"iid": iid, "widgets": []any{map[string]any{"type": "HIERARCHY", "parent": nil}}})
+			}
+			return map[string]any{"data": map[string]any{"project": map[string]any{"workItems": map[string]any{
+				"pageInfo": map[string]any{"hasNextPage": false}, "nodes": nodes}}}}, true
+		}}
+}
+
 func gitlabProjectAnswers(path string, items []gitlabItem) []providerAnswer {
 	project := gitlabProjects[path]
 	root := "/api/v4/projects/" + strconv.Itoa(project.ID)
@@ -392,6 +414,9 @@ func gitlabProjectAnswers(path string, items []gitlabItem) []providerAnswer {
 			glList(issueRoot+"/closed_by", "*", closedBy),
 			glList(issueRoot+"/notes", "*", []any{}),
 		)
+	}
+	if len(issues) > 0 {
+		answers = append(answers, gitlabHierarchyAnswer(path))
 	}
 	answers = append(answers,
 		glList(root+"/milestones", "*", []any{}),

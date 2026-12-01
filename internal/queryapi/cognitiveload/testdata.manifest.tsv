@@ -1,5 +1,5 @@
 # Every file under internal/queryapi/cognitiveload/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
-# python-recorded set: 23d7cbba8709c7bf84df4adfe7d631954996f462fc3ac19259ad53dde1cb063d (1 files)
+# python-recorded set: 2707543123412d51d4aa19eb16256f6411c33b12ac8851857015803f3266b99b (1 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-f4d4642c521faf58c37358082cc847df1367c09b551cbded311bd6073559e035	hand-written	README.md
-88adea050df15fa0c4bffd7fc09a0e30c55c3c1ed9a5d6551c756ad2b945bd3f	python-recorded	cognitive_load_golden.json
+05a0ed7b5eab4ec4407547fe30fc4a4034f016b0c210ba89f47b8321fcabc3fc	hand-written	README.md
+d5b26341f7b9d5a18c0b2a1fa4309986de80f8dab14b37b7e2308d92e7f2ea6e	python-recorded	cognitive_load_golden.json

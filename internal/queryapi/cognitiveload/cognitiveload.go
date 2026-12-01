@@ -640,7 +640,7 @@ type fullDayRow struct {
 	reviewRequestLoad     float64
 	afterHoursCommitRatio *float64
 	weekendCommitRatio    *float64
-	// developerMeasured is true when developer rows fed the day's rollup row (CHAOS-14628).
+	// developerMeasured is true when the newest row of the day counted an author (CHAOS-14628); it comes from the same row as the loads.
 	developerMeasured bool
 }
 
@@ -665,7 +665,8 @@ func fetchTeamCognitiveLoad(ctx context.Context, client QueryClient, orgID, team
             tupleElement(latest_row, 2) AS context_spread_count,
             tupleElement(latest_row, 3) AS review_request_load,
             tupleElement(latest_row, 4) AS after_hours_commit_ratio,
-            tupleElement(latest_row, 5) AS weekend_commit_ratio
+            tupleElement(latest_row, 5) AS weekend_commit_ratio,
+            tupleElement(latest_row, 6) AS sample_author_count
         FROM (
             SELECT
                 day,
@@ -675,7 +676,8 @@ func fetchTeamCognitiveLoad(ctx context.Context, client QueryClient, orgID, team
                         context_spread_count,
                         review_request_load,
                         after_hours_commit_ratio,
-                        weekend_commit_ratio
+                        weekend_commit_ratio,
+                        sample_author_count
                     ),
                     computed_at
                 ) AS latest_row
@@ -705,7 +707,8 @@ func fetchTeamCognitiveLoad(ctx context.Context, client QueryClient, orgID, team
 		var day time.Time
 		var pr, cs, rr float64
 		var afterHours, weekend *float64
-		if scanErr := rows.Scan(&day, &pr, &cs, &rr, &afterHours, &weekend); scanErr != nil {
+		var authors uint32
+		if scanErr := rows.Scan(&day, &pr, &cs, &rr, &afterHours, &weekend, &authors); scanErr != nil {
 			return nil, fmt.Errorf("scan: %w", scanErr)
 		}
 		result = append(result, fullDayRow{
@@ -715,6 +718,7 @@ func fetchTeamCognitiveLoad(ctx context.Context, client QueryClient, orgID, team
 			reviewRequestLoad:     rr,
 			afterHoursCommitRatio: afterHours,
 			weekendCommitRatio:    weekend,
+			developerMeasured:     authors > 0,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -723,7 +727,8 @@ func fetchTeamCognitiveLoad(ctx context.Context, client QueryClient, orgID, team
 	if len(result) == 0 {
 		return result, nil
 	}
-	// The SQL above is pinned to the Python reference and does not read the
+	// The SQL above carries the author count in the same tuple as the loads, so the
+	// state of the day and its loads come from one row. It does not read the other
 	// counts of the row, so a retraction row (package liverow: the newest row
 	// of a day of a team id that was retired) reads as a day with a load of 0
 	// and no commit ratio. The team id is one the caller named; a retired id
@@ -745,52 +750,7 @@ func fetchTeamCognitiveLoad(ctx context.Context, client QueryClient, orgID, team
 			return nil, nil
 		}
 	}
-	authorDays, err := fetchDeveloperAuthorDays(ctx, client, bindings)
-	if err != nil {
-		return nil, err
-	}
-	for i := range kept {
-		kept[i].developerMeasured = authorDays[kept[i].day.UTC()]
-	}
 	return kept, nil
-}
-
-// developerAuthorDaysQuery returns the days of one team whose newest row of team_cognitive_load_daily rolled up at
-// least one author: sample_author_count counts the distinct authors of the developer rows of the day, and a commit-timing
-// row adds none (CHAOS-14628). It is a Go-only read: the pinned statement above does not read the count.
-var developerAuthorDaysQuery = `
-        SELECT day AS developer_author_day
-        FROM (
-            SELECT day, argMax(sample_author_count, computed_at) AS authors
-            FROM team_cognitive_load_daily
-            WHERE org_id = {org_id:String}
-              AND team_id = {team_id:String}
-              AND day >= {since_date:Date}
-              AND day <= {until_date:Date}
-            GROUP BY day
-            HAVING ` + liverow.NewestPredicate("team_cognitive_load_daily", "") + `
-        )
-        WHERE authors > 0
-        ORDER BY developer_author_day`
-
-func fetchDeveloperAuthorDays(ctx context.Context, client QueryClient, bindings []clickhouse.Binding) (map[time.Time]bool, error) {
-	rows, err := client.Query(ctx, developerAuthorDaysQuery, bindings)
-	if err != nil {
-		return nil, fmt.Errorf("developer author days query: %w", err)
-	}
-	defer rows.Close()
-	days := map[time.Time]bool{}
-	for rows.Next() {
-		var day time.Time
-		if scanErr := rows.Scan(&day); scanErr != nil {
-			return nil, fmt.Errorf("developer author days scan: %w", scanErr)
-		}
-		days[day.UTC()] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("developer author days rows: %w", err)
-	}
-	return days, nil
 }
 
 // teamRollupDeveloperState is the developer state of a day read from its rollup row: MEASURED when developer rows fed

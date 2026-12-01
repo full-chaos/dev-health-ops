@@ -24,13 +24,12 @@ func TestDeveloperStateOnEveryResolvePath(t *testing.T) {
 				return &fakeClient{
 					responses: []*fakeRowScanner{
 						{rows: [][]any{
-							{day("2026-08-20"), 0.0, 0.0, 0.0, 0.5, 0.0},
-							{day("2026-08-21"), 4.0, 2.0, 1.0, 0.25, 0.0},
+							{day("2026-08-20"), 0.0, 0.0, 0.0, 0.5, 0.0, uint32(0)},
+							{day("2026-08-21"), 4.0, 2.0, 1.0, 0.25, 0.0, uint32(2)},
 						}},
 						{rows: nil},
-						{rows: [][]any{{day("2026-08-21")}}},
 					},
-					errs: []error{nil, nil, nil},
+					errs: []error{nil, nil},
 				}
 			},
 		},

@@ -3,6 +3,8 @@ package postgres
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -123,6 +125,41 @@ func TestBothAcceptedAPIManifestsBuildReadinessArguments(t *testing.T) {
 			if _, err := rolePostureArgs("api_role", "river", posture); err != nil {
 				t.Errorf("%v: %v", switches, err)
 			}
+		}
+	}
+}
+
+// CHAOS-10867 round 1: an error from any manifest is returned at once; only a no from every manifest is a refusal.
+func TestAnyPostureAuthorizedReturnsANonRefusalErrorOfAnyManifestAtOnce(t *testing.T) {
+	main := RolePosture{RequiredSequences: []string{"main"}}
+	main.AlsoAccepted = []RolePosture{{RequiredSequences: []string{"first"}}, {RequiredSequences: []string{"second"}}}
+	unavailable := fmt.Errorf("%w: querying role posture: %w", ErrUnavailable, errors.New("connection reset"))
+	for name, c := range map[string]struct {
+		answers    map[string]error // sequence name -> error; absent = a definitive no
+		yes        map[string]bool
+		want       bool
+		wantErr    error
+		wantAsked  []string
+		wantNoMore string
+	}{
+		"main refuses, the reduced manifest errors": {answers: map[string]error{"first": unavailable}, wantErr: unavailable, wantAsked: []string{"main", "first"}},
+		"main errors, nothing else is asked":        {answers: map[string]error{"main": unavailable}, wantErr: unavailable, wantAsked: []string{"main"}},
+		"main refuses, the second manifest errors":  {answers: map[string]error{"second": unavailable}, wantErr: unavailable, wantAsked: []string{"main", "first", "second"}},
+		"every manifest refuses":                    {wantAsked: []string{"main", "first", "second"}},
+		"main passes, nothing else is asked":        {yes: map[string]bool{"main": true}, want: true, wantAsked: []string{"main"}},
+		"the first alternative passes":              {yes: map[string]bool{"first": true}, want: true, wantAsked: []string{"main", "first"}},
+	} {
+		var asked []string
+		got, err := anyPostureAuthorized(main, func(p RolePosture) (bool, error) {
+			name := p.RequiredSequences[0]
+			asked = append(asked, name)
+			return c.yes[name], c.answers[name]
+		})
+		if got != c.want || !errors.Is(err, c.wantErr) || (c.wantErr == nil && err != nil) {
+			t.Errorf("%s: got (%v, %v), want (%v, %v)", name, got, err, c.want, c.wantErr)
+		}
+		if !reflect.DeepEqual(asked, c.wantAsked) {
+			t.Errorf("%s: asked %v, want %v", name, asked, c.wantAsked)
 		}
 	}
 }

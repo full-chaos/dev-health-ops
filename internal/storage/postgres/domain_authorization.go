@@ -1429,41 +1429,14 @@ func DomainPosture() RolePosture {
 // RequiredTables/ColumnScoped, and each role's own check passes because the
 // table is, correctly, in its own manifest.
 func CheckRolePosture(ctx context.Context, pool *pgxpool.Pool, expectedRole, riverSchema string, posture RolePosture) error {
-	err := checkOneRolePosture(ctx, pool, expectedRole, riverSchema, posture)
-	if err == nil || !errors.Is(err, ErrPostureRefused) {
-		return err
-	}
-	for _, other := range posture.AlsoAccepted {
-		if checkOneRolePosture(ctx, pool, expectedRole, riverSchema, other) == nil {
-			return nil
-		}
-	}
-	return err
-}
-
-// checkOneRolePosture is CheckRolePosture against exactly one manifest; AlsoAccepted is not read.
-func checkOneRolePosture(ctx context.Context, pool *pgxpool.Pool, expectedRole, riverSchema string, posture RolePosture) error {
-	if pool == nil || !validRuntimeIdentifier(expectedRole) || !validRuntimeIdentifier(riverSchema) {
-		return ErrUnavailable
-	}
-	args, err := rolePostureArgs(expectedRole, riverSchema, posture)
-	if err != nil {
-		return err
-	}
-	authorized, err := queryPostureAnswer(ctx, pool, rolePostureStatementTimeout, rolePostureQuery, args...)
+	authorized, err := anyPostureAuthorized(posture, func(candidate RolePosture) (bool, error) {
+		return answerRolePosture(ctx, pool, expectedRole, riverSchema, candidate)
+	})
 	switch {
 	case err != nil:
-		// The query never produced an answer at all: connection refused, auth
-		// failure, context deadline, a driver-level fault. Both ErrUnavailable
-		// and the driver error itself are %w-wrapped (Go's multi-%w support),
-		// so a caller can errors.Is/errors.As all the way to the concrete
-		// driver error -- never the DSN this pool was built from (Config.URI
-		// is deliberately excluded from every error path in this package) --
-		// while staying readiness-compatible via errors.Is(err, ErrUnavailable)
-		// and distinguishable from ErrPostureRefused below.
-		return fmt.Errorf("%w: querying role posture: %w", ErrUnavailable, err)
+		return err
 	case !authorized:
-		// The query ran and answered "no": this role's own grants do not
+		// The query ran and answered "no" for every manifest: this role's own grants do not
 		// match its declared posture. A completely different incident from
 		// the case above, and a role name is a checked-in runtime identifier
 		// (config, not connection material), so it is always safe to log.
@@ -1472,6 +1445,50 @@ func checkOneRolePosture(ctx context.Context, pool *pgxpool.Pool, expectedRole, 
 	default:
 		return nil
 	}
+}
+
+// anyPostureAuthorized asks answer about the posture, then about each AlsoAccepted manifest, and stops at the first yes.
+// An error from any manifest is returned at once: only a no from every manifest is a refusal.
+func anyPostureAuthorized(posture RolePosture, answer func(RolePosture) (bool, error)) (bool, error) {
+	authorized, err := answer(posture)
+	if err != nil || authorized {
+		return authorized, err
+	}
+	for _, other := range posture.AlsoAccepted {
+		authorized, err := answer(other)
+		if err != nil {
+			return false, err
+		}
+		if authorized {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// answerRolePosture is the readiness query against exactly one manifest; AlsoAccepted is not read. A nil error with false
+// is the query's definitive no.
+func answerRolePosture(ctx context.Context, pool *pgxpool.Pool, expectedRole, riverSchema string, posture RolePosture) (bool, error) {
+	if pool == nil || !validRuntimeIdentifier(expectedRole) || !validRuntimeIdentifier(riverSchema) {
+		return false, ErrUnavailable
+	}
+	args, err := rolePostureArgs(expectedRole, riverSchema, posture)
+	if err != nil {
+		return false, err
+	}
+	authorized, err := queryPostureAnswer(ctx, pool, rolePostureStatementTimeout, rolePostureQuery, args...)
+	if err != nil {
+		// The query never produced an answer at all: connection refused, auth
+		// failure, context deadline, a driver-level fault. Both ErrUnavailable
+		// and the driver error itself are %w-wrapped (Go's multi-%w support),
+		// so a caller can errors.Is/errors.As all the way to the concrete
+		// driver error -- never the DSN this pool was built from (Config.URI
+		// is deliberately excluded from every error path in this package) --
+		// while staying readiness-compatible via errors.Is(err, ErrUnavailable)
+		// and distinguishable from ErrPostureRefused.
+		return false, fmt.Errorf("%w: querying role posture: %w", ErrUnavailable, err)
+	}
+	return authorized, nil
 }
 
 // rolePostureArgs builds rolePostureQuery's parameters ($1..$14) from a role's

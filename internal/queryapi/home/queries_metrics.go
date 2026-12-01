@@ -28,16 +28,17 @@ func formatDay(t time.Time) string { return t.Format("2006-01-02") }
 // same shape serves both the primary window (start_day/end_day) and the
 // driver-delta comparison window (compare_start/compare_end).
 //
-// oneTeam is a read for exactly one team (oneTeamScope): a table with team rows
-// is then read through the served team view (CHAOS-14379), one row per key, and
-// the argMax/GROUP BY below runs over that row.
-func metricFromClause(table, column, scopeFilter, startParam, endParam string, oneTeam bool) string {
+// teamRows reads a table with team rows through the served team view, one row per
+// key, and the argMax/GROUP BY below runs over that row: a read for exactly one
+// team (oneTeamScope, CHAOS-14379), or a read grouped by team (groupedByTeam,
+// CHAOS-14771), whose row of each team is then that team's one-team read.
+func metricFromClause(table, column, scopeFilter, startParam, endParam string, teamRows bool) string {
 	naturalKey, dedup := dedupByComputedAt[table]
 	if !dedup {
 		return table
 	}
 	source, teamView := "", false
-	if oneTeam {
+	if teamRows {
 		source, teamView = teamViewSource(table, fmt.Sprintf("day >= {%s:Date} AND day < {%s:Date}%s", startParam, endParam, scopeFilter))
 	}
 	if !teamView {
@@ -408,8 +409,8 @@ type driverRow struct {
 // repository sum under a team scope (scopeShareForMetric), "" otherwise.
 func fetchMetricDriverDelta(ctx context.Context, client QueryClient, table, column, groupBy string, startDay, endDay, compareStart, compareEnd time.Time, scopeFilter string, scopeBindings []dhclickhouse.Binding, orgID string, limit int, shareSQL string, fromZero bool) ([]driverRow, error) {
 	scopeFilter += driverStatusFilter(table, column)
-	currentFrom := driverDeltaSource(table, column, scopeFilter, "start_day", "end_day")
-	previousFrom := driverDeltaSource(table, column, scopeFilter, "compare_start", "compare_end")
+	currentFrom := driverDeltaSource(table, column, groupBy, scopeFilter, "start_day", "end_day")
+	previousFrom := driverDeltaSource(table, column, groupBy, scopeFilter, "compare_start", "compare_end")
 	value, rate := driverValueSQL(table, column, shareSQL)
 	if rate {
 		return fetchRateDriverDelta(ctx, client, value, groupBy, currentFrom, previousFrom, startDay, endDay, compareStart, compareEnd, scopeBindings, orgID, limit, fromZero)

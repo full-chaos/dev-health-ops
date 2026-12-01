@@ -148,9 +148,10 @@ func BuildExplainResponse(ctx context.Context, reader *Reader, orgID string, par
 		scopeBindings = append(scopeBindings, shareBindings...)
 	}
 	scopeFilterSQL += metricStatusFilterSQL(config.StatusFilter)
-	// A team metric of exactly one team reads that team's view of the stored rows (CHAOS-14379). No team and a team
-	// set read the org view (a team set is CHAOS-10665's). The driver and contributor rows of one team read the same
-	// view, so the value, the contributor row and the driver row of that team are one answer.
+	// A team metric of exactly one team reads that team's view of the stored rows (CHAOS-14379). The value of no team
+	// and of a team set reads the org view (a team set is CHAOS-10665's). The driver and contributor rows, one per
+	// team, read each team's view (CHAOS-14771), so the row of a team and the one-team answer of that team are one
+	// answer.
 	oneTeam := !unresolved && config.Scope == "team" && params.ScopeLevel == "team" && len(params.ScopeIDs) == 1
 
 	var (

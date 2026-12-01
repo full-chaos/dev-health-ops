@@ -19,8 +19,9 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// The cells of the team view of the one-team explain headline (CHAOS-14379). Only the headline value read (current and
-// comparison window) reads the team view, for exactly one team; the contributor and driver rows keep the org form.
+// The cells of the team view of explain (CHAOS-14379, CHAOS-14771). One team reads the team view in the headline, the
+// contributor and the driver rows. No team and a team set: the headline keeps the org form; the contributor and driver
+// rows, one per team, read each team's view.
 // Team P is the primary team of the items of scope S; team C co-owns some of them, so C has 'team' rows only.
 // D1 (the comparison window) holds a legacy row only. D2 (the current window) holds the rows of the org writer: the
 // legacy row retracted with a row of zeros, an org row and a scope row; the team cells add team rows. D3 is in the
@@ -188,36 +189,38 @@ func explainTeamViewSummary(response *Response) string {
 
 // explainTeamViewWant is a hand-computed answer, in the numbers m of the seeded rows (0 = no row).
 type explainTeamViewWant struct {
-	current, prior float64    // the headline row of the current and of the comparison window
-	contributor    float64    // the team's contributor row (current window)
-	driver         [2]float64 // the team's driver row, current and comparison window
-	team           string     // the id of the contributor and driver row; "" = P
+	current, prior float64               // the headline row of the current and of the comparison window
+	contributor    float64               // the team's contributor row (current window)
+	driver         [2]float64            // the team's driver row, current and comparison window
+	team           string                // the id of the contributor and driver row; "" = P
+	others         []explainTeamViewWant // the rows of other teams, after this one (only team, contributor, driver)
 }
 
 // render is the summary the want gives: each value is explainTeamViewServed of its m, and a delta is (c - p) / p * 100
 // (deltarule; the served raw values are a fixed multiple of m, so the percent is the same in m).
 func (want explainTeamViewWant) render(metric string) string {
 	served := func(m float64) string { return explainTeamViewNumber(explainTeamViewServed(metric, m)) }
-	team := want.team
-	if team == "" {
-		team = "P"
-	}
 	pct := func(c, p float64) string {
 		if c == 0 || p == 0 {
 			return "null"
 		}
 		return explainTeamViewNumber((c - p) / p * 100)
 	}
-	contributors := "[]"
-	if want.contributor != 0 {
-		contributors = fmt.Sprintf("[%s=%s/null/true/false]", team, served(want.contributor))
+	var contributors, drivers []string
+	for _, row := range append([]explainTeamViewWant{want}, want.others...) {
+		team := row.team
+		if team == "" {
+			team = "P"
+		}
+		if row.contributor != 0 {
+			contributors = append(contributors, fmt.Sprintf("%s=%s/null/true/false", team, served(row.contributor)))
+		}
+		if row.driver[0] != 0 || row.driver[1] != 0 {
+			drivers = append(drivers, fmt.Sprintf("%s=%s/%s/%v/%v", team, served(row.driver[0]), pct(row.driver[0], row.driver[1]), row.driver[0] != 0, row.driver[1] != 0))
+		}
 	}
-	drivers := "[]"
-	if want.driver[0] != 0 || want.driver[1] != 0 {
-		drivers = fmt.Sprintf("[%s=%s/%s/%v/%v]", team, served(want.driver[0]), pct(want.driver[0], want.driver[1]), want.driver[0] != 0, want.driver[1] != 0)
-	}
-	return fmt.Sprintf("value=%s delta=%s data=%v/%v contributors=%s drivers=%s",
-		served(want.current), pct(want.current, want.prior), want.current != 0, want.prior != 0, contributors, drivers)
+	return fmt.Sprintf("value=%s delta=%s data=%v/%v contributors=[%s] drivers=[%s]",
+		served(want.current), pct(want.current, want.prior), want.current != 0, want.prior != 0, strings.Join(contributors, " "), strings.Join(drivers, " "))
 }
 
 func wantExplainTeamView(ctx context.Context, t *testing.T, reader *Reader, org, what string, teams []string, want explainTeamViewWant) {
@@ -291,9 +294,10 @@ func TestExplainTeamViewNoOp(t *testing.T) {
 	}
 }
 
-// (2) A team row wins where one exists, for one team; a team set keeps the org form. One team is one answer: the
-// headline, the contributor row and the driver row of that team read the same team view (headline = contributor =
-// driver current). A team set and no team read the org form in all three.
+// (2) A team row wins where one exists, for one team; a team set keeps the org form in the headline. One team is one
+// answer: the headline, the contributor row and the driver row of that team read the same team view (headline =
+// contributor = driver current). A team set and no team read the org form in the headline and each team's view in the
+// contributor and driver rows (CHAOS-14771).
 func TestExplainTeamViewTeamRowWins(t *testing.T) {
 	ctx, admin, reader := startExplainTeamView(t)
 	t1, t2, t3 := explainTeamViewVersions()
@@ -309,13 +313,16 @@ func TestExplainTeamViewTeamRowWins(t *testing.T) {
 	// One team C: the headline reads C's team rows, D2 m=3 and D1 m=2: delta (3 - 2) / 2 * 100 = 50. The contributor
 	// row reads the same 3 and the driver row 3 against 2 (delta 50).
 	wantExplainTeamView(ctx, t, reader, org, "team C", []string{"C"}, explainTeamViewWant{current: 3, prior: 2, contributor: 3, driver: [2]float64{3, 2}, team: "C"})
-	// A team set [P, C] reads the org form: P's org row 4 and legacy 5; C has no org-form row.
-	wantExplainTeamView(ctx, t, reader, org, "teams P and C (a team set: org form)", []string{"P", "C"}, explainTeamViewOrgFormOfP())
+	// A team set [P, C]: the headline reads the org form (P's org row 4 and legacy 5; C has no org-form row). The rows,
+	// one per team, read each team's view: P 9 against 5 (delta 80) and C 3 against 2 (delta 50), as the one-team reads.
+	teamRows := explainTeamViewWant{current: 4, prior: 5, contributor: 9, driver: [2]float64{9, 5},
+		others: []explainTeamViewWant{{team: "C", contributor: 3, driver: [2]float64{3, 2}}}}
+	wantExplainTeamView(ctx, t, reader, org, "teams P and C (a team set)", []string{"P", "C"}, teamRows)
 	// The team id list is a set: [P, P] is the one team P, [P, C, P] the team set [P, C].
 	wantExplainTeamView(ctx, t, reader, org, "[P,P]", []string{"P", "P"}, teamP)
-	wantExplainTeamView(ctx, t, reader, org, "[P,C,P]", []string{"P", "C", "P"}, explainTeamViewOrgFormOfP())
-	// No team reads the org form too.
-	wantExplainTeamView(ctx, t, reader, org, "no team", nil, explainTeamViewOrgFormOfP())
+	wantExplainTeamView(ctx, t, reader, org, "[P,C,P]", []string{"P", "C", "P"}, teamRows)
+	// No team reads as the team set does.
+	wantExplainTeamView(ctx, t, reader, org, "no team", nil, teamRows)
 }
 
 // (3) Live first: a retracted team row never hides the live org row.
@@ -347,8 +354,8 @@ func TestExplainTeamViewTwoOrgs(t *testing.T) {
 	wantExplainTeamView(ctx, t, reader, orgA, "org A team P", []string{"P"}, explainTeamViewWant{current: 9, prior: 5, contributor: 9, driver: [2]float64{9, 5}})
 	// Org A team C: C has rows in org B only.
 	wantExplainTeamView(ctx, t, reader, orgA, "org A team C (rows in org B only)", []string{"C"}, explainTeamViewWant{})
-	// Org A no team: A's org form of P.
-	wantExplainTeamView(ctx, t, reader, orgA, "org A no team", nil, explainTeamViewOrgFormOfP())
+	// Org A no team: the headline reads A's org form of P; the row of P reads A's team row 9 against A's legacy 5.
+	wantExplainTeamView(ctx, t, reader, orgA, "org A no team", nil, explainTeamViewWant{current: 4, prior: 5, contributor: 9, driver: [2]float64{9, 5}})
 }
 
 // The documented divergence (R2 of the plan): a live legacy row beside a live org row of one key, which no writer on main

@@ -144,7 +144,7 @@ func TestTeamCatalogTurnFailureStopsTheRunBeforeTheCarryAndTheCollector(t *testi
 		map[string]TeamCatalogCollector{"linear": carrySeamCollector{ran: &ran}})
 	_, err := registry["linear"].CollectTeamCatalog(context.Background(), TeamCatalogReference{OrgID: "org-1"},
 		providerfoundation.Credential{}, nil, TeamCatalogSelections{Teams: true}, time.Now())
-	if !errors.Is(err, failed) || ran || len(conn.queries) != 0 || conn.batches != 0 {
+	if !errors.Is(err, failed) || !errors.Is(err, ErrTeamCatalogTurnNotAcquired) || ran || len(conn.queries) != 0 || conn.batches != 0 {
 		t.Fatalf("err = %v, collector ran = %v, carry reads = %d, batches = %d; want the turn's error and nothing else", err, ran, len(conn.queries), conn.batches)
 	}
 }

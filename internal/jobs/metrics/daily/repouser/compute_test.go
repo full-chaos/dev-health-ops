@@ -307,6 +307,39 @@ func findUser(t *testing.T, rows []UserMetric, repoID uuid.UUID, email string) U
 	return UserMetric{}
 }
 
+func bodyPR(number int, title, body string) PullRequestRow {
+	merged := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+	hasText, reverts := ClassifyBody(body)
+	return PullRequestRow{
+		RepoID: repoA, Number: number, AuthorEmail: "bob@example.com", AuthorName: "Bob",
+		CreatedAt: time.Date(2026, 7, 20, 8, 0, 0, 0, time.UTC), MergedAt: &merged,
+		Title: title, HasText: hasText, RevertsPR: reverts,
+	}
+}
+
+func computeRepoA(t *testing.T, pullRequests []PullRequestRow) RepoMetric {
+	t.Helper()
+	result := Compute(day, fixtureCommits(), pullRequests, fixtureReviews(),
+		time.Date(2026, 7, 21, 0, 0, 0, 0, time.UTC), DefaultNormalizeIdentity, 1000, nil, nil, nil, nil, nil)
+	return findRepo(t, result.RepoMetrics, repoA)
+}
+
+func TestComputeRevertRateCountsOnlyExplicitRevertBodies(t *testing.T) {
+	metric := computeRepoA(t, []PullRequestRow{
+		bodyPR(1, "Fix retry", "Reverts acme/app#12"),
+		bodyPR(2, "Fix cache", "This reverts merge request !7"),
+		bodyPR(3, `Revert "Add retry"`, ""),
+		bodyPR(4, "Fix queue", "This reverts commit abc123"),
+	})
+	if metric.PRsMerged != 4 {
+		t.Fatalf("merged pull requests = %d, want 4", metric.PRsMerged)
+	}
+	if metric.RevertRate == nil {
+		t.Fatalf("revert_rate = nil, want 0.5")
+	}
+	assertFloat(t, "revert_rate", *metric.RevertRate, 0.5)
+}
+
 // The deprecated change_failure_rate column holds the ported rule exactly: a
 // merged pull request whose title names a revert counts, and the ratio is
 // reverted / merged. The production loader never reads the title, so there the

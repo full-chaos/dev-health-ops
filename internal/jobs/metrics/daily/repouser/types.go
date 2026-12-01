@@ -118,6 +118,12 @@ type PullRequestRow struct {
 	// divergence dressed up as a bug fix. If Python's gap is ever closed,
 	// close this one in the same change, not before.
 	Title string
+	// HasText is true when the pull request body has non-whitespace text.
+	// RevertsPR is true when a body line names another pull request it
+	// reverts (RevertRateTier, revert.go). ClickHouse sets both: the body is
+	// not loaded into the worker.
+	HasText   bool
+	RevertsPR bool
 }
 
 // PullRequestReviewRow mirrors dev_health_ops.metrics.schemas.PullRequestReviewRow.

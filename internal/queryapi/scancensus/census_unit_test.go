@@ -147,7 +147,7 @@ func siteDigestSource(t *testing.T, src, fn string) string {
 	p := &packages.Package{Fset: fset, Syntax: []*ast.File{file}, Types: tp, TypesInfo: info}
 	for _, d := range file.Decls {
 		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == fn {
-			return siteSource(p, file, fd)
+			return siteSource(p, fd)
 		}
 	}
 	t.Fatalf("function %s not found", fn)

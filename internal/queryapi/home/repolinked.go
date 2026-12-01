@@ -399,8 +399,8 @@ GROUP BY day, team_id`+budget, loader.bindings())
 // readCoOwnedBlocked reads the blocked hours of the items team owns a stored row of
 // (owners: its primary or co-owner rows) that are stored under another team, and
 // keeps an item's hours of a day when the team owns a copy of it that passes the
-// day's predicate (linkeditems.LiveOwners): the full hours, as the team rows of
-// work_item_state_durations_daily hold them. The hours stored under team itself are
+// day's predicate (linkeditems.LiveOwners): the full hours, as the stored team rows
+// of the state durations hold them. The hours stored under team itself are
 // readBlocked's. One row per day, for team.
 func (loader *repoLinkedLoader) readCoOwnedBlocked(
 	ctx context.Context, budget, team string, versions []linkeditems.Version, owners map[linkeditems.Address][]workitemmetrics.TeamOwner,

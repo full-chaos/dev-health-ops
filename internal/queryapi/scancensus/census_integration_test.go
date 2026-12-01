@@ -973,7 +973,7 @@ internal/queryapi/aianalytics/ai_opportunities.go|loadClusters|*string,*uint64,*
 internal/queryapi/aianalytics/ai_opportunities.go|loadDocDrift|*string,*uint64,*uint64|b9af3899a8aa|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadFlaky|*string,*uint64,**float64|30a056d1bfa6|not-describable
 internal/queryapi/aianalytics/flow_opportunities.go|loadRepoFlowRows|*string,*uint64,**float64,**float64,**float64,**float64|ef00bca3cfd0|not-describable
-internal/queryapi/aianalytics/flow_opportunities.go|loadTeamFlowRows|*string,*uint64,**float64,**float64,**float64|82112739652b|not-describable
+internal/queryapi/aianalytics/flow_opportunities.go|loadTeamFlowRows|*string,*uint64,**float64,**float64,**float64|d367281f4246|not-describable
 internal/queryapi/aianalytics/loaders.go|loadLabels|*string,*string|6fd7dd825355|spliced-select-list
 internal/queryapi/aianalytics/scope.go|ownerTeams|*string,*string|b553597f506d|not-describable
 internal/queryapi/analytics/breakdown.go|executeBreakdownRaw|**string,**float64|4b403622c934|statement-not-static

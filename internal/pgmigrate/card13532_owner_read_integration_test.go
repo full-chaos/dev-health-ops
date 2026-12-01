@@ -44,14 +44,22 @@ SELECT 'G0|cost_gate_ok=' || (SELECT CASE WHEN z.ok THEN 0 ELSE ('STOP-G0 ' || z
                                    'pg_catalog.pg_index'::regclass, 'pg_catalog.pg_type'::regclass,
                                    'pg_catalog.pg_trigger'::regclass, 'pg_catalog.pg_namespace'::regclass)
                       OR c.oid = to_regclass('public.alembic_version')) AS k) AS z) AS line;
--- stmt S1: owners of the three tables (0168 locks all three, ALTERs both audit tables and DROPs the target: each needs
--- the owner login) and the recorded revisions.
+-- stmt S1: the session login (= the ops migrate login: deploy scripts/load-secrets.sh builds MIGRATION_DATABASE_URI from
+-- the same chart postgresql.credentials user as POSTGRES_USER), the owner of each of the three tables (0168 locks all
+-- three, ALTERs both audit tables and DROPs the target: each needs the owner role) and whether the login is a member
+-- of that owner role (pg_has_role MEMBER: true for the owner itself and for a superuser), and the recorded revisions.
 SELECT x.line
 FROM (
-    SELECT 'S1|owner=' || pg_catalog.pg_get_userbyid(c.relowner)
-           || '|owner_credential_audits=' || coalesce((SELECT pg_catalog.pg_get_userbyid(a.relowner) FROM pg_catalog.pg_class AS a
+    SELECT 'S1|login=' || session_user
+           || '|owner=' || pg_catalog.pg_get_userbyid(c.relowner)
+           || '|member=' || CASE WHEN pg_catalog.pg_has_role(session_user, c.relowner, 'MEMBER') THEN 't' ELSE 'f' END
+           || '|owner_credential_audits=' || coalesce((SELECT pg_catalog.pg_get_userbyid(a.relowner) || '|member_credential_audits='
+                                                              || CASE WHEN pg_catalog.pg_has_role(session_user, a.relowner, 'MEMBER') THEN 't' ELSE 'f' END
+                                                       FROM pg_catalog.pg_class AS a
                                                        WHERE a.oid = to_regclass('public.internal_service_credential_audits')), 'absent')
-           || '|owner_operator_audits=' || coalesce((SELECT pg_catalog.pg_get_userbyid(w.relowner) FROM pg_catalog.pg_class AS w
+           || '|owner_operator_audits=' || coalesce((SELECT pg_catalog.pg_get_userbyid(w.relowner) || '|member_operator_audits='
+                                                            || CASE WHEN pg_catalog.pg_has_role(session_user, w.relowner, 'MEMBER') THEN 't' ELSE 'f' END
+                                                     FROM pg_catalog.pg_class AS w
                                                      WHERE w.oid = to_regclass('public.worker_operator_audits')), 'absent')
            || '|revisions=' || coalesce((SELECT string_agg(v.version_num, ',' ORDER BY v.version_num) FROM public.alembic_version AS v), 'none') AS line
     FROM pg_catalog.pg_class AS c
@@ -280,7 +288,7 @@ line
 G0|cost_gate_ok=0
 (1 row)
 line
-S1|owner=worker_test|owner_credential_audits=worker_test|owner_operator_audits=worker_test|revisions=0066,0167
+S1|login=worker_test|owner=worker_test|member=t|owner_credential_audits=worker_test|member_credential_audits=t|owner_operator_audits=worker_test|member_operator_audits=t|revisions=0066,0167
 (1 row)
 line
 S2|audit_keys=2|credential_audits=1|operator_audits=1|other_keys=0
@@ -328,7 +336,7 @@ func card13532Database(t *testing.T, isolated bool) (downInstance, string, strin
 }
 
 // card13532Run runs the card text through the server's own psql, SQL on stdin, stdout and stderr in separate files.
-func card13532Run(t *testing.T, d downInstance, database, name, sql string) card13532Out {
+func card13532Run(t *testing.T, d downInstance, database, login, password, name, sql string) card13532Out {
 	t.Helper()
 	ctx := context.Background()
 	path := "/tmp/card13532-" + name
@@ -349,7 +357,7 @@ func card13532Run(t *testing.T, d downInstance, database, name, sql string) card
 		}
 		return string(output)
 	}
-	rc := sh(`PGOPTIONS="-c statement_timeout=30000" PGPASSWORD=worker_test_password psql -h 127.0.0.1 -U worker_test -d ` + database +
+	rc := sh(`PGOPTIONS="-c statement_timeout=30000" PGPASSWORD=` + password + ` psql -h 127.0.0.1 -U ` + login + ` -d ` + database +
 		` -X -A -F"|" -v ON_ERROR_STOP=1 -f - < ` + path + `.sql > ` + path + `.out 2> ` + path + `.err; echo "rc=$?"`)
 	got := card13532Out{rc: strings.TrimSpace(rc), out: sh("cat " + path + ".out"), err: sh("cat " + path + ".err")}
 	t.Logf("CARD-RC %s %s", name, got.rc)
@@ -384,7 +392,7 @@ func TestCard13532OwnerReadPrintsTheWantLines(t *testing.T) {
 	t.Logf("CARD-SHA256 %s", hex.EncodeToString(sum[:]))
 	d, uri, database := card13532Database(t, false)
 	card13532Seed(t, uri)
-	got := card13532Run(t, d, database, "pass", card13532SQL)
+	got := card13532Run(t, d, database, "worker_test", "worker_test_password", "pass", card13532SQL)
 	if got.rc != "rc=0" || got.out != card13532Want || got.err != "" {
 		t.Fatalf("pass arm: %s\nout:\n%s\nerr:\n%s\nwant:\n%s", got.rc, got.out, got.err, card13532Want)
 	}
@@ -397,7 +405,7 @@ func TestCard13532OwnerReadPrintsTheWantLines(t *testing.T) {
 					t.Fatalf("the card holds %q %d times, want once", limit.value+marker, c)
 				}
 				fired := strings.Replace(card13532SQL, limit.value+marker, "0"+marker, 1)
-				got := card13532Run(t, d, database, "fire-"+label+"-"+limit.kind, fired)
+				got := card13532Run(t, d, database, "worker_test", "worker_test_password", "fire-"+label+"-"+limit.kind, fired)
 				if got.rc != "rc=3" || !strings.Contains(got.err, "STOP-"+label+" ") || got.out != card13532Prefix(n) {
 					t.Fatalf("gate %s %s: %s\nout:\n%s\nerr:\n%s", label, limit.kind, got.rc, got.out, got.err)
 				}
@@ -413,7 +421,7 @@ func TestCard13532OwnerReadPlantedForeignKeyIsNoRoll(t *testing.T) {
 		`CREATE TABLE public.planted_card_reference (credential_id uuid REFERENCES public.internal_service_credentials (id))`); err != nil {
 		t.Fatal(err)
 	}
-	got := card13532Run(t, d, database, "planted-fk", card13532SQL)
+	got := card13532Run(t, d, database, "worker_test", "worker_test_password", "planted-fk", card13532SQL)
 	if got.rc != "rc=0" || got.out == card13532Want || got.err != "" {
 		t.Fatalf("planted fk: %s\nout:\n%s\nerr:\n%s", got.rc, got.out, got.err)
 	}
@@ -437,7 +445,7 @@ func TestCard13532OwnerReadPlantedViewIsNoRoll(t *testing.T) {
 		`CREATE VIEW public.planted_card_view AS SELECT id, service_name FROM public.internal_service_credentials`); err != nil {
 		t.Fatal(err)
 	}
-	got := card13532Run(t, d, database, "planted-view", card13532SQL)
+	got := card13532Run(t, d, database, "worker_test", "worker_test_password", "planted-view", card13532SQL)
 	if got.rc != "rc=0" || got.out == card13532Want || got.err != "" {
 		t.Fatalf("planted view: %s\nout:\n%s\nerr:\n%s", got.rc, got.out, got.err)
 	}
@@ -459,26 +467,51 @@ func TestCard13532OwnerReadAbsentTableStopsAtG0(t *testing.T) {
 	if _, err := connect(t, uri).Exec(context.Background(), `DROP TABLE public.internal_service_credentials CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	got := card13532Run(t, d, database, "absent", card13532SQL)
+	got := card13532Run(t, d, database, "worker_test", "worker_test_password", "absent", card13532SQL)
 	if got.rc != "rc=3" || got.out != "BEGIN\n" || !strings.Contains(got.err, "STOP-G0 target_bytes=absent ") {
 		t.Fatalf("absent table: %s\nout:\n%s\nerr:\n%s", got.rc, got.out, got.err)
 	}
 }
-func TestCard13532OwnerReadPlantedAuditOwnerIsNoRoll(t *testing.T) {
+func TestCard13532OwnerReadOwnerMembership(t *testing.T) {
 	d, uri, database := card13532Database(t, true)
 	card13532Seed(t, uri)
 	conn := connect(t, uri)
-	for _, statement := range []string{
-		`CREATE ROLE planted_card_owner NOLOGIN`,
-		`ALTER TABLE public.worker_operator_audits OWNER TO planted_card_owner`,
-	} {
-		if _, err := conn.Exec(context.Background(), statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
+	exec := func(statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := conn.Exec(context.Background(), statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
 		}
 	}
-	got := card13532Run(t, d, database, "planted-owner", card13532SQL)
-	want := strings.Replace(card13532Want, "owner_operator_audits=worker_test", "owner_operator_audits=planted_card_owner", 1)
-	if got.rc != "rc=0" || got.out != want || got.err != "" {
-		t.Fatalf("planted owner: %s\nout:\n%s\nerr:\n%s\nwant:\n%s", got.rc, got.out, got.err, want)
+	exec(`CREATE ROLE card_migrator LOGIN NOSUPERUSER PASSWORD 'card-cell-pass'`,
+		`ALTER TABLE public.internal_service_credentials OWNER TO card_migrator`,
+		`ALTER TABLE public.internal_service_credential_audits OWNER TO card_migrator`,
+		`ALTER TABLE public.worker_operator_audits OWNER TO card_migrator`,
+		`GRANT SELECT ON public.alembic_version TO card_migrator`)
+	const superuserLine = "S1|login=worker_test|owner=worker_test|member=t|owner_credential_audits=worker_test|member_credential_audits=t|owner_operator_audits=worker_test|member_operator_audits=t|"
+	for _, arm := range []struct {
+		name  string
+		setup []string
+		line  string
+	}{
+		{"migrator-owns-all", nil,
+			"S1|login=card_migrator|owner=card_migrator|member=t|owner_credential_audits=card_migrator|member_credential_audits=t|owner_operator_audits=card_migrator|member_operator_audits=t|"},
+		{"owner-role-the-migrator-is-member-of", []string{
+			`CREATE ROLE planted_card_group NOLOGIN`,
+			`GRANT planted_card_group TO card_migrator`,
+			`ALTER TABLE public.worker_operator_audits OWNER TO planted_card_group`},
+			"S1|login=card_migrator|owner=card_migrator|member=t|owner_credential_audits=card_migrator|member_credential_audits=t|owner_operator_audits=planted_card_group|member_operator_audits=t|"},
+		{"owner-role-the-migrator-is-not-member-of", []string{
+			`CREATE ROLE planted_card_owner NOLOGIN`,
+			`ALTER TABLE public.worker_operator_audits OWNER TO planted_card_owner`},
+			"S1|login=card_migrator|owner=card_migrator|member=t|owner_credential_audits=card_migrator|member_credential_audits=t|owner_operator_audits=planted_card_owner|member_operator_audits=f|"},
+	} {
+		exec(arm.setup...)
+		got := card13532Run(t, d, database, "card_migrator", "card-cell-pass", arm.name, card13532SQL)
+		want := strings.Replace(card13532Want, superuserLine, arm.line, 1)
+		if want == card13532Want || got.rc != "rc=0" || got.out != want || got.err != "" {
+			t.Fatalf("%s: %s\nout:\n%s\nerr:\n%s\nwant:\n%s", arm.name, got.rc, got.out, got.err, want)
+		}
 	}
 }

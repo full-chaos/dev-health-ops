@@ -204,6 +204,9 @@ func (h *handlers) handOffCancel(ctx context.Context, r *http.Request, org, runI
 		if err != nil {
 			return err
 		}
+		if err := runStillOpen(ctx, tx, runID); err != nil {
+			return err
+		}
 		changes := pyjson.NewObject()
 		changes.Set("request_id", requestID.String())
 		changes.Set("joined_pending_request", joined)
@@ -226,12 +229,31 @@ func (h *handlers) handOffCancel(ctx context.Context, r *http.Request, org, runI
 	return requestID, err
 }
 
-// errCancelRunFinished and errCancelRunGone are a run that finished, or went away, while a repeat cancel was joining
-// its pending request: the route answers as it does for such a run on its first read, and writes nothing.
+// errCancelRunFinished and errCancelRunGone are a run that finished, or went away, between the route's read and the
+// hand-off: the route answers as it does for such a run on its first read, and writes nothing.
 var (
 	errCancelRunFinished = errors.New("sync run finished while the cancel was handed off")
 	errCancelRunGone     = errors.New("sync run went away while the cancel was handed off")
 )
+
+// runStillOpen reads the run again inside the hand-off, after its insert or join: the route's first read may be stale.
+// The worker closes a request in the same transaction that ends its run, and an insert that meets that close on the
+// pending index waits for it, so a cancel's end committed before this read is seen here. A finished run answers 409 and
+// a gone run 404, with the transaction rolled back.
+func runStillOpen(ctx context.Context, tx pgx.Tx, runID uuid.UUID) error {
+	var status string
+	err := tx.QueryRow(ctx, `SELECT status FROM sync_runs WHERE id = $1`, runID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errCancelRunGone
+	}
+	if err != nil {
+		return err
+	}
+	if terminalRunStatus(status) {
+		return errCancelRunFinished
+	}
+	return nil
+}
 
 // cancelHandOffSeam, when set, runs between the route's read of the run and the hand-off's insert. It is nil in
 // production; the cells use it to end the run in between.
@@ -245,21 +267,6 @@ var cancelConflictSeam func()
 // pending row closed between the conflict and the read is retried once with a fresh insert.
 func insertCancelRequest(ctx context.Context, tx pgx.Tx, org, runID uuid.UUID, jobID, requestedBy *uuid.UUID, now time.Time) (uuid.UUID, bool, error) {
 	for attempt := 0; attempt < 2; attempt++ {
-		if attempt > 0 {
-			// The pending request this insert conflicted with closed before it could be read: its cancel may have ended
-			// the run, so the open-state read the route made first no longer holds. Read the run again.
-			var status string
-			err := tx.QueryRow(ctx, `SELECT status FROM sync_runs WHERE id = $1`, runID).Scan(&status)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return uuid.UUID{}, false, errCancelRunGone
-			}
-			if err != nil {
-				return uuid.UUID{}, false, err
-			}
-			if terminalRunStatus(status) {
-				return uuid.UUID{}, false, errCancelRunFinished
-			}
-		}
 		id := uuid.New()
 		var inserted uuid.UUID
 		err := tx.QueryRow(ctx, `

@@ -159,49 +159,56 @@ type cancelRequestClaim struct {
 	claimedAt        time.Time
 }
 
-// Step claims one batch of pending requests and works each, returning how many it claimed. A request another worker
-// holds (row lock, or a claim inside its lease) is skipped, so one request is worked by one worker at a time.
+// Step claims and works pending requests one at a time, up to BatchSize, returning how many it claimed. Each claim is
+// taken just before its own cancel, so its lease spans that cancel only: a request is never held in a batch while
+// earlier ones run. A request another worker holds (row lock, or a claim inside its lease) is skipped, and a request
+// this step already worked is not claimed again in it.
 func (drain *cancelRequestDrain) Step(ctx context.Context) (int, error) {
-	now := drain.now().UTC().Truncate(time.Microsecond)
-	rows, err := drain.pool.Query(ctx, `
-UPDATE public.sync_run_cancel_requests AS requests
-SET claimed_at = $1, attempts = requests.attempts + 1
-FROM (
-    SELECT id FROM public.sync_run_cancel_requests
-    WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < $2)
-    ORDER BY requested_at, id
-    FOR UPDATE SKIP LOCKED
-    LIMIT $3
-) AS due
-WHERE requests.id = due.id
-RETURNING requests.id::text, requests.org_id::text, requests.sync_run_id::text, requests.attempts`,
-		now, now.Add(-drain.config.ClaimLease), drain.config.BatchSize)
-	if err != nil {
-		return 0, fmt.Errorf("claim sync run cancel requests: %w", err)
-	}
-	var claims []cancelRequestClaim
-	for rows.Next() {
-		claim := cancelRequestClaim{claimedAt: now}
-		if err := rows.Scan(&claim.id, &claim.orgID, &claim.runID, &claim.attempts); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("scan sync run cancel request: %w", err)
-		}
-		claims = append(claims, claim)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("claim sync run cancel requests: %w", err)
-	}
 	var failures []error
-	for _, claim := range claims {
+	worked := []string{}
+	for len(worked) < drain.config.BatchSize {
 		if ctx.Err() != nil {
-			return len(claims), ctx.Err()
+			return len(worked), ctx.Err()
 		}
+		claim, found, err := drain.claimOne(ctx, worked)
+		if err != nil {
+			return len(worked), errors.Join(append(failures, err)...)
+		}
+		if !found {
+			break
+		}
+		worked = append(worked, claim.id)
 		if err := drain.work(ctx, claim); err != nil {
 			failures = append(failures, err)
 		}
 	}
-	return len(claims), errors.Join(failures...)
+	return len(worked), errors.Join(failures...)
+}
+
+// claimOne claims the oldest pending request no other worker holds, other than those in skip.
+func (drain *cancelRequestDrain) claimOne(ctx context.Context, skip []string) (cancelRequestClaim, bool, error) {
+	now := drain.now().UTC().Truncate(time.Microsecond)
+	claim := cancelRequestClaim{claimedAt: now}
+	err := drain.pool.QueryRow(ctx, `
+UPDATE public.sync_run_cancel_requests AS requests
+SET claimed_at = $1, attempts = requests.attempts + 1
+FROM (
+    SELECT id FROM public.sync_run_cancel_requests
+    WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < $2) AND NOT (id = ANY($3::uuid[]))
+    ORDER BY requested_at, id
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+) AS due
+WHERE requests.id = due.id
+RETURNING requests.id::text, requests.org_id::text, requests.sync_run_id::text, requests.attempts`,
+		now, now.Add(-drain.config.ClaimLease), skip).Scan(&claim.id, &claim.orgID, &claim.runID, &claim.attempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return cancelRequestClaim{}, false, nil
+	}
+	if err != nil {
+		return cancelRequestClaim{}, false, fmt.Errorf("claim a sync run cancel request: %w", err)
+	}
+	return claim, true, nil
 }
 
 // work runs one claimed request. A cancel that cannot run now (lock timeout, a unit reclaimed in between) releases the

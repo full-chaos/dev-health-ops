@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +64,40 @@ type gitLabStatedParent struct {
 
 type gitLabHierarchyCounts struct {
 	withParent, epicParent, unkeyable int
+	// unsupported: the server's GraphQL schema has no work-item hierarchy read.
+	unsupported bool
+}
+
+// errGitLabHierarchyUnsupported is a hierarchy answer whose only errors say the
+// schema lacks a field, type or argument the query names: GitLab older than
+// 15.1 has no Project.workItems. The unit then writes its rows with no parent.
+var errGitLabHierarchyUnsupported = errors.New("providersync: gitlab work-item hierarchy is not in the GraphQL schema")
+
+var gitLabGraphQLSchemaErrorCodes = map[string]bool{
+	"undefinedField": true, "undefinedType": true, "argumentNotAccepted": true,
+}
+
+var gitLabGraphQLSchemaErrorMessage = regexp.MustCompile(
+	`^(Field '[A-Za-z]+' doesn't exist on type '[A-Za-z]+'|No such type [A-Za-z]+, so it can't be a fragment condition|Field '[A-Za-z]+' doesn't accept argument '[A-Za-z]+')$`)
+
+// gitLabGraphQLSchemaUnsupported reports whether every GraphQL error says the
+// schema lacks what the query names. Any other error keeps the unit failing.
+func gitLabGraphQLSchemaUnsupported(raw json.RawMessage) bool {
+	var graphQLErrors []struct {
+		Message    string `json:"message"`
+		Extensions struct {
+			Code string `json:"code"`
+		} `json:"extensions"`
+	}
+	if json.Unmarshal(raw, &graphQLErrors) != nil || len(graphQLErrors) == 0 {
+		return false
+	}
+	for _, graphQLError := range graphQLErrors {
+		if !gitLabGraphQLSchemaErrorCodes[graphQLError.Extensions.Code] && !gitLabGraphQLSchemaErrorMessage.MatchString(graphQLError.Message) {
+			return false
+		}
+	}
+	return true
 }
 
 // collectGitLabWorkItemParents reads the work-item hierarchy parent of every
@@ -83,6 +119,10 @@ func collectGitLabWorkItemParents(
 		chunk := iids[start:min(start+gitLabWorkItemHierarchyChunk, len(iids))]
 		nodes, err := fetchGitLabWorkItemHierarchy(ctx, client, projectFullPath, chunk)
 		requests++
+		if errors.Is(err, errGitLabHierarchyUnsupported) {
+			counts.unsupported = true
+			return parents, counts, requests, nil
+		}
 		if err != nil {
 			return nil, counts, requests, err
 		}
@@ -173,6 +213,9 @@ func fetchGitLabWorkItemHierarchy(
 	}
 	trimmedErrors := bytes.TrimSpace(envelope.Errors)
 	if len(trimmedErrors) > 0 && !bytes.Equal(trimmedErrors, []byte("null")) && !bytes.Equal(trimmedErrors, []byte("[]")) {
+		if gitLabGraphQLSchemaUnsupported(trimmedErrors) {
+			return nil, errGitLabHierarchyUnsupported
+		}
 		return nil, providerfoundation.ResponseGraphQL(response, providerfoundation.ErrGraphQLResponse)
 	}
 	project := envelope.Data.Project
@@ -211,9 +254,9 @@ func (handler GitLabWorkItemsRouteHandler) gitLabIssueParentKeys(
 	fullName string,
 	own GitLabRepoIdentity,
 	issues []gitlabIssueWorkItemPayload,
-) (map[int]string, int, error) {
+) (map[int]string, int, bool, error) {
 	if len(issues) == 0 {
-		return map[int]string{}, 0, nil
+		return map[int]string{}, 0, false, nil
 	}
 	iids := make([]int, 0, len(issues))
 	seen := make(map[int]bool, len(issues))
@@ -225,7 +268,11 @@ func (handler GitLabWorkItemsRouteHandler) gitLabIssueParentKeys(
 	}
 	parents, counts, requests, err := collectGitLabWorkItemParents(budgetAccount(ctx, "issues"), client, fullName, iids)
 	if err != nil {
-		return nil, requests, err
+		return nil, requests, false, err
+	}
+	if counts.unsupported {
+		slog.Default().WarnContext(ctx, "providersync.gitlab.work_item_hierarchy_unsupported",
+			"org_id", claim.OrgID, "unit_id", claim.ID, "issues", len(iids), "requests", requests)
 	}
 	paths := make([]string, 0, len(parents))
 	for _, parent := range parents {
@@ -234,7 +281,7 @@ func (handler GitLabWorkItemsRouteHandler) gitLabIssueParentKeys(
 	sort.Strings(paths)
 	identityPaths, err := resolveGitLabIdentityPaths(ctx, handler.RepoIdentity, claim, fullName, own, paths)
 	if err != nil {
-		return nil, requests, err
+		return nil, requests, false, err
 	}
 	keys := make(map[int]string, len(parents))
 	for iid, parent := range parents {
@@ -243,5 +290,5 @@ func (handler GitLabWorkItemsRouteHandler) gitLabIssueParentKeys(
 	slog.Default().DebugContext(ctx, "gitlab_work_items_hierarchy",
 		"org_id", claim.OrgID, "unit_id", claim.ID, "issues", len(iids), "requests", requests,
 		"with_parent", counts.withParent, "epic_parent", counts.epicParent, "unkeyable_parent", counts.unkeyable)
-	return keys, requests, nil
+	return keys, requests, counts.unsupported, nil
 }

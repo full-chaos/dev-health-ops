@@ -91,6 +91,9 @@ func TestChaos9858RedGitLabIssueTaskParent(t *testing.T) {
 		t.Fatalf("hierarchy posts=%d requests=%d evidence=%d, want one post for two issues, all counted", posts, len(doer.requests), batch.Evidence.Requests)
 	}
 	assertRouteRequestsAreLabelled(t, "gitlab", "work-items", client.Ledger, "issues")
+	if batch.Result["hierarchy_unsupported"] != 0 {
+		t.Fatalf("hierarchy_unsupported=%v on a supported schema, want 0", batch.Result["hierarchy_unsupported"])
+	}
 }
 
 // An epic parent is the issue's epic: epic_id keeps it and parent_id stays
@@ -127,14 +130,16 @@ func TestChaos9858HierarchyPageFailureFailsTheUnit(t *testing.T) {
 	}
 	node := func(iid string) string { return `{"iid":"` + iid + `","widgets":[]}` }
 	for name, doer := range map[string]*gitLabWorkItemsDoer{
-		"status 502":       {statusByPath: map[string]int{"/api/graphql": http.StatusBadGateway}},
-		"graphql errors":   {hierarchyBodies: []string{`{"data":{"project":null},"errors":[{"message":"boom"}]}`}},
-		"project null":     {hierarchyBodies: []string{`{"data":{"project":null}}`}},
-		"iid missing":      {hierarchyBodies: []string{page("false", node("42"))}},
-		"iid not asked":    {hierarchyBodies: []string{page("false", node("42"), node("43"), node("44"))}},
-		"iid twice":        {hierarchyBodies: []string{page("false", node("42"), node("42"))}},
-		"next page":        {hierarchyBodies: []string{page("true", node("42"), node("43"))}},
-		"page end missing": {hierarchyBodies: []string{`{"data":{"project":{"workItems":{"nodes":[]}}}}`}},
+		"status 502":                      {statusByPath: map[string]int{"/api/graphql": http.StatusBadGateway}},
+		"graphql errors":                  {hierarchyBodies: []string{`{"data":{"project":null},"errors":[{"message":"boom"}]}`}},
+		"schema error plus another error": {hierarchyBodies: []string{`{"errors":[` + chaos9858UndefinedWorkItems + `,{"message":"boom"}]}`}},
+		"internal error":                  {hierarchyBodies: []string{`{"errors":[{"message":"Internal server error"}]}`}},
+		"project null":                    {hierarchyBodies: []string{`{"data":{"project":null}}`}},
+		"iid missing":                     {hierarchyBodies: []string{page("false", node("42"))}},
+		"iid not asked":                   {hierarchyBodies: []string{page("false", node("42"), node("43"), node("44"))}},
+		"iid twice":                       {hierarchyBodies: []string{page("false", node("42"), node("42"))}},
+		"next page":                       {hierarchyBodies: []string{page("true", node("42"), node("43"))}},
+		"page end missing":                {hierarchyBodies: []string{`{"data":{"project":{"workItems":{"nodes":[]}}}}`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doer.responses = chaos9858Responses()
@@ -144,6 +149,44 @@ func TestChaos9858HierarchyPageFailureFailsTheUnit(t *testing.T) {
 			}
 			if len(batch.Effects) != 0 {
 				t.Fatalf("a failed unit returned %d effects", len(batch.Effects))
+			}
+		})
+	}
+}
+
+const chaos9858UndefinedWorkItems = `{"message":"Field 'workItems' doesn't exist on type 'Project'","locations":[{"line":3,"column":5}],` +
+	`"path":["query","project","workItems"],"extensions":{"code":"undefinedField","typeName":"Project","fieldName":"workItems"}}`
+
+// GitLab older than 15.1 has no Project.workItems: the unit degrades instead of
+// failing. Its rows carry no parent and the result counts one unsupported read.
+func TestChaos9858HierarchyUnsupportedSchemaDegrades(t *testing.T) {
+	for name, body := range map[string]string{
+		"undefined field":    `{"errors":[` + chaos9858UndefinedWorkItems + `]}`,
+		"message only":       `{"errors":[{"message":"Field 'workItems' doesn't exist on type 'Project'"}]}`,
+		"no widget type":     `{"errors":[{"message":"No such type WorkItemWidgetHierarchy, so it can't be a fragment condition","extensions":{"code":"undefinedType"}}]}`,
+		"argument not known": `{"errors":[{"message":"Field 'workItems' doesn't accept argument 'iids'","extensions":{"code":"argumentNotAccepted"}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			doer := &gitLabWorkItemsDoer{responses: chaos9858Responses(), hierarchyBodies: []string{body}}
+			batch, _, err := chaos9858Collect(t, doer)
+			if err != nil {
+				t.Fatalf("the unit failed on an unsupported hierarchy schema: %v", err)
+			}
+			rows := chaos9858IssueRows(t, batch)
+			for _, id := range []string{"gitlab:acme/api#42", "gitlab:acme/api#43"} {
+				row, ok := rows[id]
+				if !ok || row.ParentID != nil {
+					t.Fatalf("%s present=%v parent_id=%s, want a row with no parent", id, ok, valueOrNil(row.ParentID))
+				}
+			}
+			posts := 0
+			for _, request := range doer.requests {
+				if request.Method == http.MethodPost {
+					posts++
+				}
+			}
+			if batch.Result["hierarchy_unsupported"] != 1 || posts != 1 {
+				t.Fatalf("hierarchy_unsupported=%v posts=%d, want 1 and 1", batch.Result["hierarchy_unsupported"], posts)
 			}
 		})
 	}

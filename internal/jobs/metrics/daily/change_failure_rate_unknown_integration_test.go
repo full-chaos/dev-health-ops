@@ -102,10 +102,10 @@ WHERE org_id = ? AND repo_id = ? AND day = ? ORDER BY computed_at DESC LIMIT 1`,
 	}
 }
 
-// Revert rate is not measured: nothing detects a reverted pull request (the
-// loader does not read the title the ported rule needs). So a day with merged
-// pull requests stores no revert rate, through the production entry point,
-// also when one of them is titled as a revert. An unmeasured rate is unknown,
+// Revert rate counts only a body that says it reverts a pull request (a title
+// never counts), and this day has no body text. So a day with merged pull
+// requests stores no revert rate, through the production entry point, also
+// when one of them is titled as a revert. An unmeasured rate is unknown,
 // never 0%. The deprecated change_failure_rate column keeps the 0 the ported
 // rule always produced.
 func TestRepoUserCommitStoresNoRevertRateForADayWithMergedPullRequests(t *testing.T) {

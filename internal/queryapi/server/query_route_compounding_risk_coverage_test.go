@@ -17,8 +17,8 @@ func TestCompoundingRisk_AcceptsTheOldAndTheNewText(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, text := range map[string]string{
-		"new text": registeredCompoundingRiskDocument,
-		"old text": registeredCompoundingRiskV1Document,
+		"new text":      registeredCompoundingRiskDocument,
+		"old text":      registeredCompoundingRiskV1Document,
 		"coverage text": registeredCompoundingRiskV2Document,
 	} {
 		if op, ok := operationForDocument(text, byDigest); !ok || op != "compoundingRisk" {

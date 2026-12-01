@@ -18,6 +18,8 @@ import (
 //   - gh:fan#3: the current copy of t-alpha; an older copy of t-gamma done before
 //     both windows, so it is live on no day and adds no team.
 //   - gh:fan#4: one copy of t-gamma only.
+//   - gh:fan#5: an open item of t-alpha that blocks gh:fan#1 to gh:fan#4 from 08-16, so
+//     each of them has blocked hours in both windows.
 //
 // coOwners false leaves out every team but the primary team of the current copy.
 func fanOutItems(coOwners bool) []viewWorldItem {
@@ -35,6 +37,11 @@ func fanOutItems(coOwners bool) []viewWorldItem {
 			attrs:  []viewWorldAttr{{repo: oracleR1, team: "t-alpha", computed: viewWorldT}, {repo: oracleR2, team: "t-gamma", computed: viewWorldT}}, links: links(1003)},
 		{id: "gh:fan#4", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-15 09:00:00", done: "2026-08-22 09:00:00", assignee: "dee",
 			stored: st(oracleR1), attrs: at(oracleR1, "t-gamma"), links: links(1004)},
+		{id: "gh:fan#5", provider: "github", typ: "task", status: "in_progress", projectID: "a/r", created: "2026-08-05 09:00:00", started: "2026-08-06 09:00:00", assignee: "eve",
+			stored: st(oracleR1), attrs: at(oracleR1, "t-alpha"), links: links(1005)},
+	}
+	for i := range items[:4] {
+		items[i].blockers = []viewWorldBlocker{{id: "gh:fan#5", from: "2026-08-16 12:00:00"}}
 	}
 	if !coOwners {
 		for i := range items[:3] {
@@ -46,7 +53,7 @@ func fanOutItems(coOwners bool) []viewWorldItem {
 
 // The request-time read of one team with a repository filter counts an item for
 // every team that owns a live copy of it, as the team rows of
-// work_item_metrics_daily do: for t-gamma, gh:fan#1 (a live copy of t-gamma),
+// work_item_metrics_daily and work_item_state_durations_daily (blocked_work) do: for t-gamma, gh:fan#1 (a live copy of t-gamma),
 // gh:fan#2 (co-owner) and gh:fan#4, not gh:fan#3 (its copy of t-gamma is live on no
 // day). A team set and the organization count each item once, as their org rows
 // do; one team never counts an item it owns no live copy of; the owner rows of
@@ -64,6 +71,8 @@ func TestRepoLinkedOneTeamCountsAnItemForEveryLiveCopyTeam(t *testing.T) {
 		items := fanOutItems(coOwners)
 		viewWorldSeed(ctx, t, admin, full, items, func(viewWorldItem) bool { return true })
 		viewWorldSeed(ctx, t, admin, linked, items, func(item viewWorldItem) bool { return viewWorldLinkedTo(item, oracleR1) })
+		// The full world's per-item blocked rows (work_item_blocked_durations_daily) are what blocked_work reads at request time.
+		viewWorldFill(ctx, t, admin, full)
 		viewWorldFill(ctx, t, admin, linked)
 		worlds[coOwners] = [2]string{full, linked}
 	}
@@ -99,10 +108,13 @@ func TestRepoLinkedOneTeamCountsAnItemForEveryLiveCopyTeam(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			full, linked := worlds[c.coOwners][0], worlds[c.coOwners][1]
-			for _, name := range []string{"cycle_time", "throughput", "wip_saturation"} {
+			for _, name := range []string{"cycle_time", "throughput", "wip_saturation", "blocked_work"} {
 				got := compare(t, name, c.scope, full, linked)
 				if name == "throughput" && (!got.HasData || got.Value != c.throughput) {
 					t.Errorf("throughput %+v = %v (data %v), want %v", c.scope, got.Value, got.HasData, c.throughput)
+				}
+				if name == "blocked_work" && !got.HasData {
+					t.Errorf("blocked_work %+v has no data: every scope here holds a blocked item", c.scope)
 				}
 			}
 		})

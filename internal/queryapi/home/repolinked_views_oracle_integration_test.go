@@ -37,6 +37,9 @@ type viewWorldLink struct {
 	repo, provenance string
 	pr               int
 }
+type viewWorldBlocker struct {
+	id, from string // the blocking item and the start of the relation
+}
 type viewWorldItem struct {
 	id, provider, typ, status         string
 	projectKey, projectID, nativeTeam string
@@ -46,6 +49,7 @@ type viewWorldItem struct {
 	stored                            []viewWorldStored
 	attrs                             []viewWorldAttr
 	links                             []viewWorldLink
+	blockers                          []viewWorldBlocker
 }
 
 const viewWorldT = "2026-08-26 00:00:00"
@@ -73,8 +77,10 @@ func viewWorldItems() []viewWorldItem {
 		{id: "gitlab:grp/proj#30", provider: "gitlab", typ: "bug", status: "done", projectID: "grp/proj", created: "2026-08-12 09:00:00", started: "2026-08-13 09:00:00", done: "2026-08-20 09:00:00", assignee: "gil", stored: st(viewWorldR3), attrs: at(viewWorldR3, "t-gamma"), links: []viewWorldLink{{oracleR1, "explicit_text", 300}}},
 		// stored under repository 1, linked to repository 2 only
 		{id: "gh:a/r#40", provider: "github", typ: "task", status: "done", projectID: "a/r", created: "2026-08-12 09:00:00", started: "2026-08-15 09:00:00", done: "2026-08-22 09:00:00", assignee: "ann", stored: st(oracleR1), attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR2, "native", 400}}},
-		// linear team-only scope, heuristic links to both repositories, blocked by gh:a/r#2 from 08-10 (so the first day of the comparison window holds blocked hours)
-		{id: "linear:T-5", provider: "linear", typ: "task", status: "in_progress", nativeTeam: "TEAMK", created: "2026-08-09 09:00:00", started: "2026-08-10 09:00:00", assignee: "hal", stored: st(oracleR2), attrs: at(oracleR2, "t-beta"), links: []viewWorldLink{{oracleR1, "heuristic", 500}, {oracleR2, "heuristic", 501}}},
+		// linear team-only scope, heuristic links to both repositories, blocked by gh:a/r#2 from 08-10 (so the first day of the comparison window holds blocked hours);
+		// primary team t-beta, co-owner team t-alpha: its blocked hours count in full for each of them
+		{id: "linear:T-5", provider: "linear", typ: "task", status: "in_progress", nativeTeam: "TEAMK", created: "2026-08-09 09:00:00", started: "2026-08-10 09:00:00", assignee: "hal", stored: st(oracleR2),
+			attrs: []viewWorldAttr{{repo: oracleR2, team: "t-beta", computed: viewWorldT}, {repo: oracleR2, team: "t-alpha", computed: viewWorldT, coOwner: true}}, links: []viewWorldLink{{oracleR1, "heuristic", 500}, {oracleR2, "heuristic", 501}}},
 		// window-edge items
 		{id: "jira:XY-7", provider: "jira", typ: "story", status: "done", projectKey: "XY", projectID: "9001", created: "2026-08-10 09:00:00", started: "2026-08-12 09:00:00", done: "2026-08-18 00:00:00", assignee: "zed", stored: st(oracleR1), attrs: at(oracleR1, "   "), links: []viewWorldLink{{oracleR1, "native", 600}}},
 		{id: "jira:XY-8", provider: "jira", typ: "story", status: "done", projectKey: "XY", created: "2026-08-05 09:00:00", started: "2026-08-06 09:00:00", done: "2026-08-11 00:00:00", assignee: "zed", stored: st(oracleR1), attrs: at(oracleR1, "t-alpha"), links: []viewWorldLink{{oracleR1, "native", 601}}},
@@ -201,6 +207,11 @@ VALUES ('%s', '%s', 'blocks', 'blocks', toDateTime64('%s', 3), '%s', 'canonical-
 	}
 	dep("gh:a/r#6", "jira:ABC-2", "2026-08-19 10:00:00")
 	dep("gh:a/r#99", "linear:T-5", "2026-08-10 12:00:00")
+	for _, item := range items {
+		for _, blocker := range item.blockers {
+			dep(blocker.id, item.id, blocker.from)
+		}
+	}
 }
 
 func viewWorldFill(ctx context.Context, t *testing.T, admin stdclickhouse.Conn, org string) {

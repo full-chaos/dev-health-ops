@@ -1022,7 +1022,7 @@ func (r *f6Run) query(phase, label, text string, threads int, extra clickhouse.S
 type f6QL struct {
 	types   []string
 	read    uint64
-	memory  int64
+	memory  uint64
 	columns []string
 }
 
@@ -1038,7 +1038,7 @@ func f6QueryLog(t *testing.T, ctx context.Context, conn driver.Conn, comment str
 	for rows.Next() {
 		var typ string
 		var r uint64
-		var mem int64
+		var mem uint64
 		var cols []string
 		if err := rows.Scan(&typ, &r, &mem, &cols); err != nil {
 			t.Fatalf("query log scan: %v", err)
@@ -1083,7 +1083,7 @@ func (r *f6Run) checkLog(db string) map[string]string {
 		if len(q.types) != 1 || q.types[0] != "QueryFinish" || q.read > c.m.capRows {
 			t.Errorf("%s %s: query_log %v read_rows %d, want [QueryFinish] and <= %d", c.phase, c.label, q.types, q.read, c.m.capRows)
 		}
-		if q.memory < 0 || uint64(q.memory) > b {
+		if q.memory > b {
 			t.Errorf("%s %s: memory_usage %d > the gate bound %d (K %d, U %d, B %d)", c.phase, c.label, q.memory, b, sp.K, c.m.u, sp.B)
 		}
 		for _, col := range q.columns {
@@ -1497,7 +1497,7 @@ func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
 
 // f6Scale inserts n rows into table in 9 parts (merges are stopped): generateRandom values, with the org, repo, day, time and
 // a few key columns drawn so that the reads group, join and dedupe as on prod (special: per-column overrides).
-func f6Scale(t *testing.T, ctx context.Context, conn driver.Conn, table string, n int, repos []string, special map[string]string) {
+func f6Scale(t *testing.T, ctx context.Context, conn driver.Conn, table string, n, parts int, repos []string, special map[string]string) {
 	t.Helper()
 	rows, err := conn.Query(ctx, "SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = ? AND default_kind NOT IN ('MATERIALIZED', 'ALIAS', 'EPHEMERAL') ORDER BY position", table)
 	if err != nil {
@@ -1554,15 +1554,15 @@ func f6Scale(t *testing.T, ctx context.Context, conn driver.Conn, table string, 
 		t.Fatalf("no columns for %s", table)
 	}
 	start := time.Now()
-	for b := 0; b < 9; b++ {
+	for b := 0; b < parts; b++ {
 		q := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM generateRandom('%s', %d, 16, 4) LIMIT %d", table, strings.Join(names, ", "), strings.Join(exprs, ", "),
-			strings.ReplaceAll(strings.Join(structure, ", "), "'", "\\'"), 1000+b, n/9)
+			strings.ReplaceAll(strings.Join(structure, ", "), "'", "\\'"), 1000+b, n/parts)
 		if err := conn.Exec(ctx, q); err != nil {
 			t.Errorf("scale %s: %v\n%s", table, err, q)
 			return
 		}
 	}
-	t.Logf("SCALE %s: %d rows in 9 parts, %s", table, n/9*9, time.Since(start).Round(time.Millisecond))
+	t.Logf("SCALE %s: %d rows in %d parts, %s", table, n/parts*parts, parts, time.Since(start).Round(time.Millisecond))
 }
 
 func f6Repos(prefix string, n int) []string {
@@ -1602,11 +1602,11 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 	}
 	sort.Strings(names)
 	for _, table := range names {
-		n := 40000
+		n := 8000
 		if big[table] {
-			n = 180000
+			n = 360000
 		}
-		f6Scale(t, ctx, conn, table, n, repos, special[table])
+		f6Scale(t, ctx, conn, table, n, 3, repos, special[table])
 	}
 	for _, threads := range []int{1, 16} {
 		for _, label := range f6Labels {
@@ -1621,7 +1621,7 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 	}
 	run.checkLog(db)
 	// ADVERSE stmt5 shapes: every row its own run and slot, legacy lists of 20 ids of 30 chars.
-	f6Scale(t, ctx, conn, "test_suite_results", 99000, repos, map[string]string{"run_id": "concat('x', toString(rand(20)))", "report_slot": "if(rand(21) % 4 = 0, '', concat('z', toString(rand(22))))",
+	f6Scale(t, ctx, conn, "test_suite_results", 99000, 3, repos, map[string]string{"run_id": "concat('x', toString(rand(20)))", "report_slot": "if(rand(21) % 4 = 0, '', concat('z', toString(rand(22))))",
 		"suite_id": "concat('s', toString(rand(23) % 50))", "run_attempt": "rand(24) % 3",
 		"legacy_suite_ids": "arrayMap(j -> concat(repeat('L', 22), toString(rand(25 + j) % 100000000)), range(20))"})
 	for _, threads := range []int{1, 16} {

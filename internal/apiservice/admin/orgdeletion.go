@@ -443,6 +443,16 @@ func (h *handlers) orgDeletionSendOneRevocation(ctx context.Context, orgIDStr st
 	return true, nil
 }
 
+// orgDeletionLockSQL are the purge's row locks, taken before any delete, in the auth lock order. The invite and membership rows
+// are locked FOR SHARE, not FOR UPDATE: the reduced api grant (CHAOS-10867) holds no UPDATE on those tables and FOR UPDATE needs
+// it. FOR SHARE conflicts with every writer's FOR UPDATE and FOR NO KEY UPDATE, so the order and the waiting are the same; the
+// organization lock before it already serializes two purges of one org. Pinned by TestOrgDeletionLocksTakeNoUpdateLockOnTheAuthChildTables.
+var orgDeletionLockSQL = []string{
+	`SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`,
+	`SELECT 1 FROM org_invites WHERE org_id = $1 ORDER BY id FOR SHARE`,
+	`SELECT 1 FROM memberships WHERE org_id = $1 ORDER BY id FOR SHARE`,
+}
+
 // orgDeletionPurgePostgres disables every scheduled job for the org, then
 // deletes every target with a nonzero count, all in one transaction --
 // org_deletion.py's session.flush() at the end of its one implicit
@@ -462,12 +472,7 @@ func (h *handlers) orgDeletionPurgePostgres(ctx context.Context, orgUUID uuid.UU
 	// holds NO KEY UPDATE: an invite accept that holds its invite takes the
 	// foreign key's KEY SHARE on this row, and FOR UPDATE here would cycle
 	// with it. The final DELETE takes FOR UPDATE, as it always did.
-	locks := []string{
-		`SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`,
-		`SELECT 1 FROM org_invites WHERE org_id = $1 ORDER BY id FOR UPDATE`,
-		`SELECT 1 FROM memberships WHERE org_id = $1 ORDER BY id FOR UPDATE`,
-	}
-	for _, lock := range locks {
+	for _, lock := range orgDeletionLockSQL {
 		if _, err := tx.Exec(ctx, lock, orgUUID); err != nil {
 			return fmt.Errorf("lock: %w", err)
 		}

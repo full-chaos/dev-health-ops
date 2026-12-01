@@ -128,10 +128,10 @@ internal/apiservice/admin/operator.go	Operator.DeleteUser	SELECT	users	-	1
 internal/apiservice/admin/org_acr_revoke.go	handlers.revokeACRBeforeDelete	UPDATE	organizations	is_active,updated_at	1
 internal/apiservice/admin/orgdeletion.go	deletionTarget.countSQL	DYNAMIC-SELECT	(dynamic)	-	1
 internal/apiservice/admin/orgdeletion.go	deletionTarget.deleteSQL	DYNAMIC-DELETE	(dynamic)	-	1
-internal/apiservice/admin/orgdeletion.go	handlers.orgDeletionPurgePostgres	DYNAMIC-UPDATE	(dynamic)	-	1
-internal/apiservice/admin/orgdeletion.go	handlers.orgDeletionPurgePostgres	SELECT	memberships	-	1
-internal/apiservice/admin/orgdeletion.go	handlers.orgDeletionPurgePostgres	SELECT	org_invites	-	1
-internal/apiservice/admin/orgdeletion.go	handlers.orgDeletionPurgePostgres	SELECT	organizations	-	1
+internal/apiservice/admin/orgdeletion.go	var orgDeletionLockSQL	DYNAMIC-UPDATE	(dynamic)	-	1
+internal/apiservice/admin/orgdeletion.go	var orgDeletionLockSQL	SELECT	memberships	-	1
+internal/apiservice/admin/orgdeletion.go	var orgDeletionLockSQL	SELECT	org_invites	-	1
+internal/apiservice/admin/orgdeletion.go	var orgDeletionLockSQL	SELECT	organizations	-	1
 internal/apiservice/admin/orgdeletion_targets.go	var orgDeletionTargets	NAME	impersonation_sessions	-	1
 internal/apiservice/admin/orgdeletion_targets.go	var orgDeletionTargets	NAME	memberships	-	1
 internal/apiservice/admin/orgdeletion_targets.go	var orgDeletionTargets	NAME	org_invites	-	1

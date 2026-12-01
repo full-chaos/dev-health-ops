@@ -66,9 +66,22 @@ func TestOrgProvisioningOnRendersTheSwitchTrueAndNothingElse(t *testing.T) {
 		if got := proxyEnv(t, docs)[orgProvisioningEnv]; got != "true" {
 			t.Fatalf("phase %s: %s = %q, want \"true\"", phase, orgProvisioningEnv, got)
 		}
+		// The switch is one env entry (2 lines) on go-api and the same entry on the River step that grants the api role
+		// (CHAOS-10867): the hook, and the migrate Job when it runs the River step.
+		var sites []string
+		for _, site := range []struct{ kind, name string }{{"Deployment", "a-dev-health-go-api"}, {"Job", "a-dev-health-river-migrate"}, {"Job", "a-dev-health-migrate"}} {
+			if doc := authDoc(docs, site.kind, site.name); doc != nil {
+				if value, set := containerEnvValue(t, doc, orgProvisioningEnv); set && value == "true" {
+					sites = append(sites, site.name)
+				}
+			}
+		}
+		if len(sites) < 2 || sites[0] != "a-dev-health-go-api" {
+			t.Fatalf("phase %s: the switch is on %v, want go-api and the River step", phase, sites)
+		}
 		off, on := strings.Split(offOut, "\n"), strings.Split(onOut, "\n")
-		if len(on) != len(off)+2 {
-			t.Fatalf("phase %s: the switch changed %d lines, want exactly the 2 of one env entry", phase, len(on)-len(off))
+		if len(on) != len(off)+2*len(sites) {
+			t.Fatalf("phase %s: the switch changed %d lines, want exactly the 2 of one env entry on each of %v", phase, len(on)-len(off), sites)
 		}
 		seen := map[string]int{}
 		for _, line := range off {
@@ -85,8 +98,8 @@ func TestOrgProvisioningOnRendersTheSwitchTrueAndNothingElse(t *testing.T) {
 				t.Errorf("phase %s: the switch added the line %q", phase, line)
 			}
 		}
-		if extra != 2 {
-			t.Errorf("phase %s: %d added lines, want 2", phase, extra)
+		if extra != 2*len(sites) {
+			t.Errorf("phase %s: %d added lines, want %d", phase, extra, 2*len(sites))
 		}
 		if cred := sessionsContainerEnv(t, docs, "Deployment", "a-dev-health-go-api")["AUTH_SESSION_ISSUE_CREDENTIAL"]; at(cred, "value") != "workload" {
 			t.Errorf("phase %s: the switch is on and go-api's AUTH_SESSION_ISSUE_CREDENTIAL = %v, want workload", phase, cred)

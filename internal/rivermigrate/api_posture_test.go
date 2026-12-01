@@ -93,3 +93,61 @@ func TestMigrateNamesTheAPIManifestOnlyThroughAPIPostureFromLookup(t *testing.T)
 		t.Error("rivermigrate.go does not build the api grants with apiPostureFromLookup")
 	}
 }
+
+// CHAOS-10867 (PR-3): the api role loses its direct writes on memberships, org_invites and organizations only with
+// AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED both on; any other combination grants as main. The manifest is the one
+// go-api's readiness accepts as the reduced grant.
+func TestRivermigrateReducesTheAuthTableGrantsOnlyWithBothSwitchesOn(t *testing.T) {
+	for _, c := range []struct {
+		provisioning, usersOwned string
+		reduced                  bool
+	}{
+		{"", "", false}, {"true", "", false}, {"", "true", false}, {"true", "false", false}, {"false", "true", false},
+		{"true", "true", true}, {" TRUE ", " True ", true}, {"1", "true", true},
+	} {
+		values := map[string]string{"AUTH_PROXY_SESSIONS": "true", "AUTH_PLATFORM_ROLES_OWNED": "true"}
+		if c.provisioning != "" {
+			values["AUTH_PROXY_ORG_PROVISIONING"] = c.provisioning
+		}
+		if c.usersOwned != "" {
+			values["AUTH_USERS_OWNED"] = c.usersOwned
+		}
+		posture, _, err := apiPostureFromLookup(envLookup(values))
+		if err != nil {
+			t.Fatalf("%+v: %v", c, err)
+		}
+		base := postgresstore.APIPostureFor(true, true)
+		want := base
+		if c.reduced {
+			want = postgresstore.AcceptReducedOrgAuthGrant(base).AlsoAccepted[0]
+		}
+		if !reflect.DeepEqual(posture, want) {
+			t.Errorf("%+v: the api manifest is not the %s one", c, map[bool]string{true: "reduced", false: "main"}[c.reduced])
+		}
+		for _, table := range posture.RequiredTables {
+			switch table.TableName {
+			case "memberships":
+				if table.AllowInsert || table.AllowUpdate || table.AllowDelete {
+					if c.reduced {
+						t.Errorf("%+v: memberships still writable: %+v", c, table)
+					}
+				} else if !c.reduced {
+					t.Errorf("%+v: memberships lost its writes without both switches", c)
+				}
+			}
+		}
+	}
+}
+
+// A malformed switch is a configuration error, never read as off.
+func TestRivermigrateRefusesABadOrgProvisioningOrUsersOwned(t *testing.T) {
+	for name, values := range map[string]map[string]string{
+		"AUTH_PROXY_ORG_PROVISIONING": {"AUTH_PROXY_ORG_PROVISIONING": "yes"},
+		"AUTH_USERS_OWNED":            {"AUTH_USERS_OWNED": "1"},
+	} {
+		_, _, err := apiPostureFromLookup(envLookup(values))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: a bad value was accepted: %v", name, err)
+		}
+	}
+}

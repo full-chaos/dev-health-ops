@@ -21,6 +21,7 @@ func TestComposeHasNoEnvelopeKeyFiles(t *testing.T) {
 		"ci/auth_session_issue_workload.override.yml",
 		"ci/auth_webproof_compose.override.yml",
 		"ci/go_workers_compose_proof.override.yml",
+		"deploy/go-api/compose-query-api.yml",
 	}
 	for _, name := range files {
 		text, err := os.ReadFile(repoFile(t, name))

@@ -94,6 +94,33 @@ func homeChurnIn(t *testing.T, raw []byte) float64 {
 	return 0
 }
 
+// homeTilesNonEmpty reports whether the home body carries a non-empty deltas
+// list and a non-empty rework_theme_allocation (CHAOS-9198: the
+// investment-by-theme tile reads the categorized units of the repositories the
+// team owns).
+func homeTilesNonEmpty(t *testing.T, raw []byte) bool {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode home: %v", err)
+	}
+	for _, key := range []string{"deltas", "rework_theme_allocation"} {
+		switch typed := body[key].(type) {
+		case []any:
+			if len(typed) == 0 {
+				return false
+			}
+		case map[string]any:
+			if len(typed) == 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func TestTeamScopeRoutes_OwnedRepositoriesOnly(t *testing.T) {
 	conn, client := startTeamScopeClickHouse(t)
 	validFrom := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -140,11 +167,15 @@ func TestTeamScopeRoutes_OwnedRepositoriesOnly(t *testing.T) {
 		wantUnits  []string
 		wantChurn  float64
 		ownedCount int
+		// wantHomeTiles: home's deltas and rework_theme_allocation are non-empty
+		// for a team that owns a repository with a unit in the window, and the
+		// theme tile is empty for a team that owns none.
+		wantHomeTiles bool
 	}{
-		{"two owned repositories, one unowned repository present", "team-two", []string{"wu-a", "wu-b"}, 30, 2},
-		{"one owned repository", "team-one", []string{"wu-c"}, 400, 1},
-		{"no owned repository", "team-none", []string{}, 0, 0},
-		{"organization scope reads every repository", "", []string{"wu-a", "wu-b", "wu-c", "wu-d"}, 8430, 4},
+		{"two owned repositories, one unowned repository present", "team-two", []string{"wu-a", "wu-b"}, 30, 2, true},
+		{"one owned repository", "team-one", []string{"wu-c"}, 400, 1, true},
+		{"no owned repository", "team-none", []string{}, 0, 0, false},
+		{"organization scope reads every repository", "", []string{"wu-a", "wu-b", "wu-c", "wu-d"}, 8430, 4, false},
 	} {
 		t.Run(cell.name, func(t *testing.T) {
 			var unitsQuery, homeQuery, unitsScope, homeScope string
@@ -171,6 +202,14 @@ func TestTeamScopeRoutes_OwnedRepositoriesOnly(t *testing.T) {
 			for _, operation := range []string{"REST:GET:/api/v1/home", "REST:POST:/api/v1/home"} {
 				if got := homeChurnIn(t, bodies[operation]); got != cell.wantChurn {
 					t.Errorf("%s churn for %q = %v, want %v (the sum over exactly its %d owned repositories)", operation, cell.team, got, cell.wantChurn, cell.ownedCount)
+				}
+			}
+			if cell.team == "" {
+				return
+			}
+			for _, operation := range []string{"REST:GET:/api/v1/home", "REST:POST:/api/v1/home"} {
+				if got := homeTilesNonEmpty(t, bodies[operation]); got != cell.wantHomeTiles {
+					t.Errorf("%s for %q: deltas and rework_theme_allocation non-empty = %v, want %v", operation, cell.team, got, cell.wantHomeTiles)
 				}
 			}
 		})

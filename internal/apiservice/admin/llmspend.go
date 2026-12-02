@@ -2,9 +2,11 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -147,11 +149,45 @@ func spendRunItem(run spendRun) *pyjson.Object {
 	item.Set("output_tokens", uintValue(run.out))
 	item.Set("computed_at", spendTime(run.computedAt))
 	item.Set("failures_by_class", run.failures)
+	item.Set("llm_failure_classes", run.llmFailureClasses)
 	return item
 }
 
+// storedFailureClassTag prefixes the class a failed unit stores in its errors document.
+const storedFailureClassTag = "llm_failure_class:"
+
+// storedFailureClassSet is the closed set categorize.FailureClass answers; any
+// other stored text is served as "other" and never echoed.
+var storedFailureClassSet = map[string]bool{
+	"llm_error": true, "auth": true, "rate_limit": true, "server_error": true,
+	"context_length": true, "output_error": true, "batch_timeout": true,
+	"model_not_found": true, "quota_exceeded": true, "missing_key": true, "invalid_api_key": true,
+}
+
+// storedFailureClasses is the distinct classes one unit's errors document
+// stores, in order of first appearance. A document that is not a list reads as none.
 func storedFailureClasses(errorsJSON string) []string {
-	return nil
+	var entries []any
+	if json.Unmarshal([]byte(errorsJSON), &entries) != nil {
+		return nil
+	}
+	var classes []string
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		text, ok := entry.(string)
+		if !ok || !strings.HasPrefix(text, storedFailureClassTag) {
+			continue
+		}
+		class := strings.TrimPrefix(text, storedFailureClassTag)
+		if !storedFailureClassSet[class] {
+			class = "other"
+		}
+		if !seen[class] {
+			seen[class] = true
+			classes = append(classes, class)
+		}
+	}
+	return classes
 }
 
 func uintValue(value uint64) pyjson.Value {
@@ -331,7 +367,7 @@ func (c clickhouseSpend) runs(ctx context.Context, orgID, since string, runIDs [
 		return nil, err
 	}
 	_ = rows.Close()
-	failures, err := c.failures(ctx, params)
+	failures, classes, err := c.failures(ctx, params)
 	if err != nil {
 		return nil, err
 	}
@@ -340,25 +376,42 @@ func (c clickhouseSpend) runs(ctx context.Context, orgID, since string, runIDs [
 		if out[index].failures == nil {
 			out[index].failures = pyjson.NewObject()
 		}
+		out[index].llmFailureClasses = classes[out[index].runID]
+		if out[index].llmFailureClasses == nil {
+			out[index].llmFailureClasses = pyjson.NewObject()
+		}
 	}
 	return out, nil
 }
 
-func (c clickhouseSpend) failures(ctx context.Context, params []any) (map[string]*pyjson.Object, error) {
+func (c clickhouseSpend) failures(ctx context.Context, params []any) (map[string]*pyjson.Object, map[string]*pyjson.Object, error) {
 	rows, err := c.conn.Query(ctx, spendFailuresQuery, params...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	out := map[string]*pyjson.Object{}
+	classes := map[string]*pyjson.Object{}
 	for rows.Next() {
 		var runID, status, errorsJSON string
 		if err := rows.Scan(&runID, &status, &errorsJSON); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		class, err := categorizationOutcomeClass(status, errorsJSON)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		for _, stored := range storedFailureClasses(errorsJSON) {
+			bucket := classes[runID]
+			if bucket == nil {
+				bucket = pyjson.NewObject()
+				classes[runID] = bucket
+			}
+			count := int64(1)
+			if previous, ok := bucket.Get(stored); ok {
+				count = previous.(pyjson.Int).Int64() + 1
+			}
+			bucket.Set(stored, pyjson.IntOf(count))
 		}
 		if class == "" {
 			continue
@@ -374,7 +427,7 @@ func (c clickhouseSpend) failures(ctx context.Context, params []any) (map[string
 		}
 		counts.Set(class, pyjson.IntOf(count))
 	}
-	return out, rows.Err()
+	return out, classes, rows.Err()
 }
 
 func (c clickhouseSpend) unattributed(ctx context.Context, orgID, since string) ([]spendUnattributed, error) {

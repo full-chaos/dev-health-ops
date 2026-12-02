@@ -11,7 +11,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
 )
 
 // CHAOS-12962: a `helm template` without --namespace takes the namespace of the kube client config, and
@@ -28,11 +31,19 @@ func hasNamespaceArg(args []string) bool {
 	return false
 }
 
+// CHAOS-11747: helm reads the chart in a child process, so go test does not see it; tracking the chart dir makes a
+// chart edit rerun a cached test. A failed track fails the helm call.
+var trackChart = sync.OnceValue(func() error { return cacheinputs.Track(".") })
+
 func helmCommand(args ...string) *exec.Cmd {
 	if len(args) > 0 && args[0] == "template" && !hasNamespaceArg(args) {
 		args = append([]string{"template", "--namespace", helmDefaultNamespace}, args[1:]...)
 	}
-	return exec.Command("helm", args...)
+	cmd := exec.Command("helm", args...)
+	if err := trackChart(); err != nil {
+		cmd.Err = err
+	}
+	return cmd
 }
 
 var rawHelmExec = regexp.MustCompile(`exec\.Command(Context)?\([^)]*"helm"`)

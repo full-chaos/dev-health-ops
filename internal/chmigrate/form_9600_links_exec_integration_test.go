@@ -24,7 +24,7 @@ import (
 // DO NOT MERGE. Throwaway CI exec proof of a prod read form (CHAOS-9600). form9600 is the form file byte for byte (it
 // holds no org literal); its sha256 is pinned. Synthetic rows only.
 const (
-	form9600SHA256   = "74b6681a2a5b22f267ab40aa25240137b28181625c3f761292e9f5c81a4c82c0"
+	form9600SHA256   = "5fde3339f2945848d6409fe2e11636b01bb2578dcd54e9c96d8c590ca087f7ec"
 	form9600RowsCap  = "max_rows > 19000000"
 	form9600BytesCap = "max_bytes > 4000000000"
 	form9600PartsCap = "all_parts > 300000"
@@ -34,10 +34,10 @@ const (
 	form9600Words    = "IN ('blocks', 'relates_to', 'duplicates', 'other')"
 )
 
-const form9600 = `-- FORM-9600-LINKS-2 (ClickHouse, prod, read-only). CHAOS-9600 step 1. Base: FORM-9600-LINKS-1.sql bc1a4f381021 + the acp read of -1
---   (NOT CLEAN, decisions a-d, R1-R6, LOW). Shape: FORM-TEMPLATE-5.md 7fb32b16d35d (a) ClickHouse. SELECT only. No SET, no SETTINGS,
+const form9600 = `-- FORM-9600-LINKS-3 (ClickHouse, prod, read-only). CHAOS-9600 step 1. Base: FORM-9600-LINKS-2.sql 74b6681a2a5b + the acp read of -2
+--   (NOT CLEAN, 1 REQUIRED R1, text only, no SQL change). Shape: FORM-TEMPLATE-5.md 7fb32b16d35d (a) ClickHouse. SELECT only. No SET, no SETTINGS,
 --   no EXPLAIN, no FORMAT, no FINAL, no write.
--- Status: EXECUTED on a CI leg only (synthetic rows, schema at the chain head): EXEC-PROOF-FORM-9600-LINKS-2.md. Prod: NOT RUN.
+-- Status: EXECUTED on a CI leg only (synthetic rows, schema at the chain head): EXEC-PROOF-FORM-9600-LINKS-3.md. Prod: NOT RUN.
 -- What: how many Jira link rows in work_item_dependencies (stored relationship_type 'other') hold the wordings "is caused by",
 --   "causes" or a "regress" wording, per org ordinal and per semantics version, so the build (step 2) maps exactly
 --   "is caused by" and "causes" and nothing else, and knows what the regression links are.
@@ -78,7 +78,9 @@ const form9600 = `-- FORM-9600-LINKS-2 (ClickHouse, prod, read-only). CHAOS-9600
 --   stmtR reads system.one N + 2. stmt0 reads system.parts A + system.one 3.
 --   LOW: the stmtR and stmt0 gates are system.one gates (STOP-ONE-GATE): they cannot fire on cost. stmt0's read (A rows of
 --   system.parts) has no cap: a cap needs the same read. stmt1..stmt3 STOP when A > 300,000.
---   read_rows WANT (client "Processed N rows" or query_log read_rows): stmt1..stmt3 each <= M + A + 2. A miss = STOP, acp reads.
+--   read_rows WANT (client "Processed N rows" or query_log read_rows) for stmt1..stmt3: STOP only when read_rows > 19,300,001
+--   (the own-gate bound) or read_rows > 2 x M + A + 2 (a second scan of the table). M + A + 2 < read_rows <= 2 x M + A + 2 =
+--   INFO "drift" (the table took inserts after stmt0, M and A are from stmt0), no STOP, acp reads it after the run.
 
 -- stmtR replicas and ClickHouse major (decision d). WANT 1 row, replicas = replica_rows >= 1, major_min = major_max = 26,
 --   major_gate = 0 (any other major on any replica = STOP-CH-MAJOR). Record N = replicas.
@@ -92,7 +94,7 @@ WHERE cost_gate = 0;
 
 -- stmt0 sizes per replica, system.parts through all replicas (R4). WANT 1 row, replicas = stmtR replicas, max_part_rows > 0,
 --   all_parts > 0. max_part_rows > 19,000,000, max_part_bytes > 4,000,000,000 or all_parts > 300,000 = the stmt1..stmt3
---   gates STOP: the FORM then gets a day bound (-3).
+--   gates STOP: the FORM then gets a day bound (a new -N).
 WITH (SELECT throwIf((SELECT count() FROM system.one) != 1, 'STOP-ONE-GATE')) AS cost_gate
 SELECT uniqExact(host) AS replicas, min(host_rows) AS min_part_rows, max(host_rows) AS max_part_rows,
   max(host_bytes) AS max_part_bytes, min(host_parts) AS min_parts, max(host_parts) AS max_parts, sum(host_parts) AS all_parts
@@ -103,8 +105,8 @@ FROM (SELECT hostName() AS host, sum(rows) AS host_rows, sum(bytes_on_disk) AS h
 WHERE cost_gate = 0;
 
 -- stmt1 orgs (R2). One row per org ordinal and semantics version. WANT >= 1 row, < 1000 rows (1000 = cut, STOP),
---   sum(rows_all_versions) <= M, jira_other_rows <= jira_rows <= rows_all_versions. rows_all_versions counts unmerged
---   versions too (ReplacingMergeTree, no FINAL).
+--   jira_other_rows <= jira_rows <= rows_all_versions. INFO: sum(rows_all_versions) vs stmt0 M (the table can take inserts
+--   between calls, a sum over M = INFO "drift", no STOP). rows_all_versions counts unmerged versions too (ReplacingMergeTree, no FINAL).
 WITH (SELECT throwIf(max_rows > 19000000 OR max_bytes > 4000000000 OR all_parts > 300000, 'STOP-COST-GATE')
   FROM (SELECT max(host_rows) AS max_rows, max(host_bytes) AS max_bytes, sum(host_parts) AS all_parts
     FROM (SELECT hostName() AS host, sum(rows) AS host_rows, sum(bytes_on_disk) AS host_bytes, count() AS host_parts
@@ -146,8 +148,8 @@ ORDER BY semantics, type_bucket
 LIMIT 100;
 
 -- stmt3 THE ANSWER (R3, R5): per org ordinal and semantics version, on the stored 'other' Jira rows (o), exact match of n
---   (NAME RULE) to the two owner names, plus the regression wordings. WANT the same (org_ord, semantics) rows as stmt1, with
---   jira_rows and other_rows = stmt1 jira_rows and jira_other_rows. rows_* and pairs_* may be 0 (0 = prod stores that name
+--   (NAME RULE) to the two owner names, plus the regression wordings. INFO the same (org_ord, semantics) rows as stmt1, with
+--   jira_rows and other_rows = stmt1 jira_rows and jira_other_rows (a difference = INFO "drift", no STOP, acp reads). rows_* and pairs_* may be 0 (0 = prod stores that name
 --   nowhere today). rows_other_cause_words = other wordings that hold "cause" (e.g. "was caused by"): they stay 'other' in the
 --   build. rows_regress / pairs_regress / regress_names = 'other' Jira rows whose n holds "regress" (R5),
 --   rows_regress_typed = Jira rows of any other stored type whose n holds "regress". other_names = the count of every
@@ -545,7 +547,9 @@ func TestForm9600LinksExecutesAtTheChainHead(t *testing.T) {
 		t.FailNow()
 	}
 	maxRows, allParts := num(pass["stmt0"].rows[0]["max_part_rows"]), num(pass["stmt0"].rows[0]["all_parts"])
-	bound := maxRows + allParts + 2
+	drift := maxRows + allParts + 2
+	bound := 2*maxRows + allParts + 2
+	const ownGate = 19300001
 
 	const v2, v1 = "canonical-blocks.v2", "legacy.v1"
 	s1 := func(ord, sem, all, jira, other string) map[string]string {
@@ -582,8 +586,12 @@ func TestForm9600LinksExecutesAtTheChainHead(t *testing.T) {
 			"rows_other_names", "1", "other_names", "1"),
 	}}, pass["stmt3"])
 	for _, label := range form9600Gated {
-		if got := pass[label].readRows; got > bound {
-			t.Errorf("%s: client read_rows %d over M + A + 2 = %d", label, got, bound)
+		got := pass[label].readRows
+		if got > bound || got > ownGate {
+			t.Errorf("%s: client read_rows %d over STOP bound min(2 x M + A + 2 = %d, %d)", label, got, bound, ownGate)
+		}
+		if got > drift {
+			t.Logf("INFO drift %s: client read_rows %d over M + A + 2 = %d", label, got, drift)
 		}
 	}
 
@@ -746,8 +754,11 @@ func TestForm9600LinksExecutesAtTheChainHead(t *testing.T) {
 		if len(types) != 1 || types[0] != "QueryFinish" {
 			t.Errorf("PASS %s: query_log types %v, want [QueryFinish]", s.label, types)
 		}
-		if s.label != "stmtR" && s.label != "stmt0" && read > bound {
-			t.Errorf("PASS %s: query_log read_rows %d, want <= M + A + 2 = %d", s.label, read, bound)
+		if s.label != "stmtR" && s.label != "stmt0" && (read > bound || read > ownGate) {
+			t.Errorf("PASS %s: query_log read_rows %d, over STOP bound min(2 x M + A + 2 = %d, %d)", s.label, read, bound, ownGate)
+		}
+		if s.label != "stmtR" && s.label != "stmt0" && read > drift {
+			t.Logf("INFO drift %s: query_log read_rows %d over M + A + 2 = %d", s.label, read, drift)
 		}
 	}
 }

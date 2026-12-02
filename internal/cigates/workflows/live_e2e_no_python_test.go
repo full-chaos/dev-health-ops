@@ -442,7 +442,6 @@ var metricsProofCuts = []proofCut{
 	{pkg: "internal/workersctl", reason: dhoVerbOff + " (workers)"},
 	{pkg: "internal/cigates", reason: cigateVerbOff + " (governance, govulncheck, scope verbs)"},
 	{pkg: "internal/cigates/affected", reason: cigateVerbOff + " (plan-verdict, plan-reads)"},
-	{pkg: "internal/cigates/bigboyrender", reason: cigateVerbOff + " (bigboy)"},
 	{pkg: "internal/cigates/docsbuild", reason: cigateVerbOff + " (docs-build)"},
 	{pkg: "internal/cigates/docsprepare", reason: cigateVerbOff + " (docs-prepare)"},
 	{pkg: "internal/cigates/docstools", reason: cigateVerbOff + " (docs)"},

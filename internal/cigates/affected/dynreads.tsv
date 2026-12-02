@@ -186,15 +186,6 @@ internal/cigates/affectedmodule	affected_helpers_test.go
 internal/cigates/affectedmodule	ci_script_helpers_test.go
 internal/cigates/affectedreject	affected_helpers_test.go
 internal/cigates/affectedreject	ci_script_helpers_test.go
-internal/cigates/bigboyrender	chusers.go
-internal/cigates/bigboyrender	guards_test.go
-internal/cigates/bigboyrender	helpers_test.go
-internal/cigates/bigboyrender	nopython_test.go
-internal/cigates/bigboyrender	parity_test.go
-internal/cigates/bigboyrender	posture.go
-internal/cigates/bigboyrender	projectscope.go
-internal/cigates/bigboyrender	projectscope_test.go
-internal/cigates/bigboyrender	values.go
 internal/cigates/cachepoison	cachepoison_test.go
 internal/cigates/chartgates	alerts_auth_slo_test.go
 internal/cigates/chartgates	dashboard_onequery_test.go

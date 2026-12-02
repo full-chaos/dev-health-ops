@@ -630,32 +630,9 @@ On a roll, query-api serves an operation only for a document text it has registe
 - A changed client document must be registered first, current text plus legacy texts, in ops, and must roll before the web or acr client that sends it merges.
 
 
-### Where the bigboy stack lives
+### Where the bigboy routing tools live
 
-The bigboy compose stack, its cut and repin scripts and its check scripts live in the private deploy repo, not in this repo. This repo keeps the Go tools they call (`cigate bigboy ...`, `cigate plane-split-router`, `cigate query-api-flags`, `cigate web-env-parity`) and the test cells that pin them.
-
-### go-api's ClickHouse login on bigboy (CHAOS-7162)
-
-`dho_api_ch` is declared to ClickHouse as a `users.d` file, not created inside the running container: the
-bigboy compose file mounts the host file `DHO_API_CH_USERS_XML`
-(default `$BIGBOY_ROOT/.go-api-dev/dho_api_ch.xml`) read-only at
-`/etc/clickhouse-server/users.d/dho_api_ch.xml`, so recreating the ClickHouse container no longer loses the
-user (a recreate that did, after the login was `docker cp`ed in, is what made go-api fail every ClickHouse call
-with code 516). `cigate bigboy render-ch-users <authorization.go> <out>` writes the file. It takes no XML: it builds a fixed
-element table (`networks/ip`, `profile`, `quota`, `access_management`, `password_sha256_hex`, `grants/query`) whose only
-variable parts are the SHA-256 of the password in `API_CH_PASSWORD` (environment only, never printed) and the grants,
-read from the `APIPosture` manifest in the given `authorization.go` (the file at the ops sha being cut). No attribute,
-comment or text from any input reaches the output.
-
-The file must be world-readable (0644): it holds only the password hash and grants, and clickhouse-server runs as
-uid 101 in the container and **exits** on a mounted file it cannot read, so a 0600 file owned by the host user
-takes ClickHouse down. `check-dho-api-ch-user.sh` refuses such a file (or a missing one, which Docker
-would turn into a directory), and then requires the file to EQUAL the canonical render byte for byte: it re-renders
-from the posture manifest (this checkout's `authorization.go`, or `DHO_API_CH_POSTURE_GO`) and the API password in
-process and compares (CHAOS-8382: the password is read by pipe from the 0600 credentials file passed as arg 2, never sourced; the renderer runs with a placeholder and its hash is swapped for the real one; the login proof sends a clickhouse-client config on stdin; no credential is in any host argv or child env, and scratch lives under a private `TMPDIR`, never `/tmp`). The file is valid if and only if it is that render, so a comment, an edit, a malformed grant or
-a hash for another password is refused (rc 4, `CH_API_USER_FILE_MISMATCH`) without printing any content. After that it
-checks `dho_api_ch` is in `system.users` and that it logs in with the API password; the cut script runs it as the
-STEP `ch-api-user` and aborts before go-api is recreated when it fails. Do not hand-edit the file; regenerate it. Run the check by hand before recreating ClickHouse as `TMPDIR=<0700 dir outside /tmp> check-dho-api-ch-user.sh <users.xml> <go-api.creds>`. The renderer itself still takes `API_CH_PASSWORD` in its environment when an operator regenerates the file (tracked on CHAOS-8382, not on the cut path).
+The bigboy host is retired. This repo still keeps the Go tools its cut scripts called (`cigate plane-split-router`, `cigate query-api-flags`, `cigate web-env-parity`) and the test cells that pin them.
 
 ## Tools pod (operator image)
 

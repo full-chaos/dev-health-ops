@@ -56,10 +56,6 @@ internal/cigates/affected	scan.go	unexpressed
 internal/cigates/affectedmatrix	ci_script_helpers_test.go	unexpressed
 internal/cigates/affectedmodule	ci_script_helpers_test.go	unexpressed
 internal/cigates/affectedreject	ci_script_helpers_test.go	unexpressed
-internal/cigates/bigboyrender	helpers_test.go	unexpressed
-internal/cigates/bigboyrender	parity_test.go	cmd/cigate
-internal/cigates/bigboyrender	parity_test.go	unexpressed
-internal/cigates/bigboyrender	posture.go	unexpressed
 internal/cigates/chartgates	helpers_test.go	unexpressed
 internal/cigates/chartgates	overlay_parallel_test.go	unexpressed
 internal/cigates/chartgates	overlay_test.go	unexpressed

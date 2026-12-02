@@ -1,8 +1,0 @@
-package postgres
-
-func apiPosture() []RequiredTable {
-	return []RequiredTable{
-		{"alpha", true, false, false},
-		{"beta", true, true, false},
-	}
-}

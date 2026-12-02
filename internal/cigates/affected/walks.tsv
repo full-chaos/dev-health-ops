@@ -189,9 +189,6 @@ internal/cigates/affected	reach.go	unexpressed	-	-
 internal/cigates/affected	reachcache.go	unexpressed	-	-
 internal/cigates/affected	scan.go	unexpressed	-	*.go
 internal/cigates/affected	scan.go	unexpressed	-	-
-internal/cigates/bigboyrender	guards_test.go	unexpressed	-	-
-internal/cigates/bigboyrender	parity_test.go	internal/cigates/bigboyrender/testdata/parity	dir	*
-internal/cigates/bigboyrender	parity_test.go	unexpressed	-	-
 internal/cigates/cachepoison	cachepoison_test.go	.github/workflows	dir	*
 internal/cigates/chartgates	dashboard_authslo_test.go	unexpressed	-	-
 internal/cigates/chartgates	dashboard_onequery_test.go	unexpressed	-	-

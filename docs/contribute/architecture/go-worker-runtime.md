@@ -456,7 +456,8 @@ an artifact over 100 MiB, `artifact_oversized`): the unit result carries `skippe
 the cap that was exceeded; the observed size is not known because the read stops at the cap) and `skipped_items_overflow`,
 bounded at `gitLabTestsMaxSkippedItems` (5) with one marker per pipeline and component.
 `skipped_items_overflow` counts skip observations past that bound, not distinct pipelines: a replayed walk can count one skip again. A unit that began on a binary without
-this marker has none for the pipelines it skipped before the roll (the log line still names them).
+this marker has none for the pipelines it skipped before the roll (the log line still names them), and a unit that finished on
+the old binary and published after the roll lacks both keys (absent, not `[]` / `0`).
 
 Two in-archive member skips are recorded the same way: `compression_ratio`
 (a report member over the compression-ratio guard) and `archive_entry_cap`

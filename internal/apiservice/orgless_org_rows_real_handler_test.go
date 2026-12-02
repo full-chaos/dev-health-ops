@@ -58,8 +58,9 @@ func orglessRealRows(t *testing.T) map[string]string {
 			out[key] = levels[key]
 		}
 	}
-	if len(out) != 137 {
-		t.Fatalf("%d organization rows, want 137", len(out))
+	// CHAOS-10014 added the two admin cancel rows (137 before).
+	if len(out) != 139 {
+		t.Fatalf("%d organization rows, want 139", len(out))
 	}
 	return out
 }
@@ -229,7 +230,7 @@ func orglessCallsText(calls []pep.Request) string {
 	return "[" + strings.Join(parts, " ") + "]"
 }
 
-// The census (acp F-4): over the production mounts of the 137 organization rows, the org-less caller is asked exactly
+// The census (acp F-4): over the production mounts of the 139 organization rows, the org-less caller is asked exactly
 // the platform action the legacy guard admits it by. Every row is a plain level mount today, so that action is
 // admin.orgs (Guard.wrap orglessAction); a row mounted with its own gate action would be asked that action instead.
 func TestOrglessOrgRowsAskTheLegacyOrglessActionOnEveryRow(t *testing.T) {
@@ -242,8 +243,8 @@ func TestOrglessOrgRowsAskTheLegacyOrglessActionOnEveryRow(t *testing.T) {
 	for _, problem := range problems {
 		t.Error(problem)
 	}
-	if checked != 137 {
-		t.Fatalf("%d rows checked, want 137", checked)
+	if checked != 139 {
+		t.Fatalf("%d rows checked, want 139", checked)
 	}
 }
 

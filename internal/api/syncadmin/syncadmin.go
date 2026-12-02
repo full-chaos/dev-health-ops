@@ -103,7 +103,7 @@ func Routes(deps Deps) []httpapi.Route {
 	}
 	h.discovery = newCreateDiscovery(deps, logger, clock)
 	wrap := func(handler http.HandlerFunc) http.Handler { return deps.Guard.Wrap(policy.AdminOrg, handler) }
-	return []httpapi.Route{
+	return append([]httpapi.Route{
 		{Method: http.MethodGet, Pattern: prefix + "/sync-configs/auto-import-capabilities", Handler: wrap(h.autoImportCapabilities)},
 		{Method: http.MethodGet, Pattern: prefix + "/sync-targets", Handler: wrap(h.syncTargets)},
 		{Method: http.MethodGet, Pattern: prefix + "/sync-configs", Handler: wrap(h.listSyncConfigs)},
@@ -127,7 +127,7 @@ func Routes(deps Deps) []httpapi.Route {
 		{Method: http.MethodGet, Pattern: prefix + "/backfill-jobs/{job_id}", Handler: wrap(h.getBackfillJob)},
 		{Method: http.MethodGet, Pattern: prefix + "/sync-runs/{run_id}", Handler: wrap(h.getSyncRun)},
 		{Method: http.MethodGet, Pattern: prefix + "/sync-runs/{run_id}/units", Handler: wrap(h.getRunUnits)},
-	}
+	}, h.cancelRoutes(wrap)...)
 }
 
 type handlers struct {

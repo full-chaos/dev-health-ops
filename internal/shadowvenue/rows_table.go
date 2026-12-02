@@ -181,4 +181,6 @@ C2	GET	/api/v1/admin/integrations	A	no	-	drift-S	mismatch	/api/v1/admin/integrat
 169	POST	/api/v1/admin/service-accounts/{service_account_id}/disable	A	no	-	-	match	/api/v1/admin/service-accounts/{missing}/disable	-
 170	POST	/api/v1/admin/service-accounts/{service_account_id}/enable	A	no	-	-	match	/api/v1/admin/service-accounts/{missing}/enable	-
 171	POST	/api/v1/admin/service-accounts/{service_account_id}/owner	A	no	-	-	match	/api/v1/admin/service-accounts/{missing}/owner	{"owner_principal_id":"{missing}"}
+172	POST	/api/v1/admin/sync-runs/{run_id}/cancel	A	no	-	-	match	/api/v1/admin/sync-runs/{missing}/cancel	-
+173	POST	/api/v1/admin/backfill-jobs/{job_id}/cancel	A	no	-	-	match	/api/v1/admin/backfill-jobs/{missing}/cancel	-
 `)

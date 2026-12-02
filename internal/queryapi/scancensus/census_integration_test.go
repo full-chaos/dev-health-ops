@@ -976,6 +976,14 @@ const nullableIntoPlainSites = `
 // team-set value read (teamSetFromClause, rowview.ServedTeamSetSource; FROM source only); select lists, scan targets and
 // reasons are unchanged: explain fetchMetricValue 0b3346837b29 -> e8a66082f05c; home fetchBlockedHours b0845d98f589 ->
 // f283e31b9656, fetchMetricSeries 30772b786706 -> ae3f31aa5bcd, fetchMetricValue 25b5beb46682 -> 896846ae52c1.
+// CHAOS-14799: six forecast pins edited by hand, digests copied from the hosted TestScanTypeCensus failure output (Go
+// run 46829755822, job 143284289649, census_integration_test.go:338/341), not computed. A team set reads the team-set
+// view (rowview.ServedTeamSetSource / ServedTeamSetPick; FROM source only), select lists, scan targets and reasons
+// unchanged: capacity loadBacklog 3b868291ef47 -> 6c6fc040d7c4; throughput loadBacklog b73eee9a590c -> 3b5624d422db,
+// loadStaleWIP 90aec60d04a6 -> 489a3c40fec3, loadWorkItemOverlay c53f15329d7a -> 05ae2d0d00c2. capacity loadThroughput
+// and throughput loadThroughputHistory now scan a destination list (variadic-destinations): (day Date -> *time.Time,
+// sum(items_completed) UInt64 -> *uint64) and, for a team set only, doubly_seen = sumIf(items_completed UInt32) UInt64
+// -> *uint64 and team_set_rows = countIf UInt64 -> *uint64.
 const unverifiedSites = `
 internal/queryapi/aggflame/clickhouse.go|fetchCycleBreakdown|*string,*float64,*uint64|b8b32f9d95ce|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadClusters|*string,*string,*uint64,*[]string,*string,*uint32|b58eaff2e339|not-describable
@@ -996,8 +1004,8 @@ internal/queryapi/analytics/sankeycoverage.go|runSankeyCoverageQuery|*float64,*f
 internal/queryapi/analytics/sankeygrouped.go|executeSankeyGrouped|[]any|db63dddaded8|variadic-destinations
 internal/queryapi/analytics/timeseries.go|ExecuteOrgTimeseries|**time.Time,**float64,**float64|c59a2452b58f|statement-not-static
 internal/queryapi/analytics/timeseries.go|ExecuteTimeseries|**time.Time,**string,**float64|0dbfd25dfe9b|statement-not-static
-internal/queryapi/capacityforecast/clickhouse.go|loadBacklog|*uint64,*uint64,*uint64,*time.Time|3b868291ef47|spliced-select-list
-internal/queryapi/capacityforecast/clickhouse.go|loadThroughput|*time.Time,*uint64|1286d0e1900a|not-describable
+internal/queryapi/capacityforecast/clickhouse.go|loadBacklog|*uint64,*uint64,*uint64,*time.Time|6c6fc040d7c4|spliced-select-list
+internal/queryapi/capacityforecast/clickhouse.go|loadThroughput|[]any|f8a400f253cc|variadic-destinations
 internal/queryapi/cognitiveload/cognitiveload.go|fetchOwnershipCandidates|*string,*string,*uint8,*uint16|97aab825a28d|spliced-select-list
 internal/queryapi/complexitytimeseries/complexitytimeseries.go|fetchFileTimeseries|*time.Time,*string,*string,**uint32,**float64,**uint32,**uint32|9bcc3fe51e5c|spliced-select-list
 internal/queryapi/complexitytimeseries/complexitytimeseries.go|fetchRepoTimeseries|*time.Time,*string,**uint64,**uint64,**float64,**uint64,**uint64|29e1e0d0d0ac|spliced-select-list
@@ -1051,10 +1059,10 @@ internal/queryapi/sankey/queries.go|fetchExpenseCounts|*float64,*float64,*float6
 internal/queryapi/sankey/queries.go|fetchStateStatusCounts|*string,*float64|f8e8e662bfe4|not-describable
 internal/queryapi/server/mcp_route.go|Scan|[]any|1e279b7ab0b3|variadic-destinations
 internal/queryapi/testopsrisk/testopsrisk.go|readDaily|**time.Time,**float64,**float64,**float64,**float64,**float64,**float64,**uint64,**float64|71a554202eff|not-describable
-internal/queryapi/throughputforecast/clickhouse.go|loadBacklog|*uint64,*uint64,*uint64,*time.Time|b73eee9a590c|not-describable
-internal/queryapi/throughputforecast/clickhouse.go|loadStaleWIP|**float64,**float64,*uint64,*uint64,*time.Time|90aec60d04a6|not-describable
-internal/queryapi/throughputforecast/clickhouse.go|loadThroughputHistory|*time.Time,*uint64|b2dbcd7f436b|not-describable
-internal/queryapi/throughputforecast/clickhouse.go|loadWorkItemOverlay|*float64,*uint64,*uint64,*time.Time|c53f15329d7a|not-describable
+internal/queryapi/throughputforecast/clickhouse.go|loadBacklog|*uint64,*uint64,*uint64,*time.Time|3b5624d422db|not-describable
+internal/queryapi/throughputforecast/clickhouse.go|loadStaleWIP|**float64,**float64,*uint64,*uint64,*time.Time|489a3c40fec3|not-describable
+internal/queryapi/throughputforecast/clickhouse.go|loadThroughputHistory|[]any|60c44c98cbac|variadic-destinations
+internal/queryapi/throughputforecast/clickhouse.go|loadWorkItemOverlay|*float64,*uint64,*uint64,*time.Time|05ae2d0d00c2|not-describable
 internal/queryapi/workgraph/edges.go|countMatchingEdges|*uint64|cfe470977b69|not-describable
 internal/queryapi/workgraph/edges.go|fetchDedupedEdgeRows|*string,*string,*string,*string,*string,*string,*string,*string,*string,*float64,*string|94a967d1f176|statement-not-static
 internal/queryapi/workgraph/edges.go|queryDependencyEdges|*string,*string,*string,*string,*string,*string,*string,*string,*string,*float64,*string|a7fbb0735a1c|statement-not-static

@@ -7,8 +7,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
 )
 
-// CHAOS-11747: TestFailureOutputNamesTheUpstreamJobThatCausedIt runs ci/aggregate_gate_results.sh in a child process. The script must be in the test log, as go test
-// writes it, or an edit to it keeps a cached result.
+// CHAOS-11747: TestFailureOutputNamesTheUpstreamJobThatCausedIt runs ci/aggregate_gate_results.sh in a child process.
+// The script must be in the test log, as go test writes it, or an edit to it keeps a cached result.
 func TestARepoScriptRunListsTheScriptAsATestInput(t *testing.T) {
 	opened, err := cacheinputs.Opened("-test.run=^TestFailureOutputNamesTheUpstreamJobThatCausedIt$")
 	if err != nil {

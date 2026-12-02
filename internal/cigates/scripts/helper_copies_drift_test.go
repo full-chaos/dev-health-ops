@@ -146,7 +146,7 @@ func TestHelperCopyGuardCatchesPlantedDrift(t *testing.T) {
 			})},
 		{"a copied function drifts from its source", "func repoRoot differs from its source",
 			mut(func(c map[string]string) {
-				c["affected/support_test.go"] = strings.Replace(c["affected/support_test.go"], "go.mod", "go.sum", 1)
+				c["checkgoshards/support_test.go"] = strings.Replace(c["checkgoshards/support_test.go"], "go.mod", "go.sum", 1)
 			})},
 		{"a copied function has no source", "has no source",
 			mut(func(c map[string]string) {

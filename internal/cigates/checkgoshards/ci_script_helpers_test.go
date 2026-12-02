@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
 )
 
 // CHAOS-10174 PR C: shared plumbing for the guards that execute checked-in ci scripts. A guard is a function of the
@@ -306,30 +308,31 @@ func inheritedEnv(drop []string, extra ...string) []string {
 
 var recordOnce sync.Once
 
-// rootOf is repoRoot plus a read of every tracked file. Go's test cache keys a result on the files the test process
-// opened; a ci script run through os/exec reads its inputs in a child process the cache cannot see, so a cached pass
-// would outlive an edit to the script. Opening every tracked file here makes any tracked-file change a cache miss.
+// rootOf is repoRoot plus cacheinputs.Track of every tracked file (CHAOS-11747). Go's test cache keys a result on the
+// files the test process opened; a ci script run through os/exec reads its inputs (the script, ci/ tables, the module
+// through go list) in a child process the cache cannot see, so a cached pass would outlive an edit to them.
 func rootOf(t *testing.T) string {
 	t.Helper()
-	root := repoRoot(t)
+	root := repoRootNoT()
 	recordOnce.Do(func() {
 		listed := cmdSpec{dir: root, env: gitEnv}.run("git", "ls-files", "-z", "--cached")
 		if listed.code != 0 {
 			t.Fatalf("git ls-files: %s", listed.stderr)
 		}
-		read := 0
+		var files []string
 		for _, rel := range strings.Split(listed.stdout, "\x00") {
 			if rel == "" {
 				continue
 			}
 			if info, err := os.Lstat(filepath.Join(root, rel)); err == nil && info.Mode().IsRegular() {
-				if _, err := os.ReadFile(filepath.Join(root, rel)); err == nil {
-					read++
-				}
+				files = append(files, filepath.Join(root, rel))
 			}
 		}
-		if read < 1000 {
-			t.Fatalf("recorded only %d tracked files as test inputs", read)
+		if len(files) < 1000 {
+			t.Fatalf("recorded only %d tracked files as test inputs", len(files))
+		}
+		if err := cacheinputs.Track(files...); err != nil {
+			t.Fatal(err)
 		}
 	})
 	return root

@@ -12,22 +12,15 @@ internal/auth/contracts	git	existing before the gate (CHAOS-11747): the reads of
 internal/auth/delegationinput	go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/auth/entitlement	go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/authzenforce	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/affected	bash,dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/affectedmatrix	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/affectedmodule	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/affectedreject	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/chartgates	dynamic,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/chdatetime	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/checkgo	bash,dynamic,jq,setsid	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/checkgoshards	bash,dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/chparams	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/docmaketargets	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/docs	bash,git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/docstools	dynamic,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/frozengoldens	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/integrationshards	bash,dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/livee2e	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/metricsproof	bash	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
+internal/cigates/metricsproof	bash	inline: the test reads ci/run_metrics_executed_proof.sh itself and sources one extracted function from a temp file; the child reads no repo file
 internal/cigates/nopython	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/proofteardown	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/racescope	bash	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
@@ -35,14 +28,10 @@ internal/cigates/raceunweighted	bash	existing before the gate (CHAOS-11747): the
 internal/cigates/releasetag	dynamic,git,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/retiredcredentialnames	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/retiredservicecred	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/scripts	bash,chmod,dynamic,git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/splitshards	dynamic,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/suitecatalog	bash	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
+internal/cigates/suitecatalog	bash	temp tree only: the test copies ci/run_shell_tests.sh into a temp tree with a stub catalog and suite; the child reads no repo file
 internal/cigates/testshard	awk,bash,dynamic,env,go,jq	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/webproxyproof	docker	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/weightsfiles	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/workflowpaths	bash,git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/workflows	bash,docker,dynamic,env,git,go,jq,sh,sleep	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/deploy/inputs	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/fixturescli	git,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/gqlgenguard	dynamic,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
@@ -60,7 +49,7 @@ internal/storage/postgres	dynamic,go,psql	existing before the gate (CHAOS-11747)
 internal/storage/river	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/storage/roleprovision	psql	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/synccli	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/testsupport/authrows	bash	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
+internal/testsupport/authrows	bash	inline: the test reads ci/auth_corpus_external.sh itself and runs one extracted assignment with -c; the child reads no repo file
 internal/testsupport/goldenscan	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/testsupport/ratchet	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/testsupport/ratchet/cmd/ratchets	git,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet

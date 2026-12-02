@@ -65,5 +65,23 @@ new_dirs="$(venue_oracle_changed_dirs "${VENUE_CHANGED_FILE}")"
 same "${new_dirs}" "${old_dirs}" "newline list: the changed dirs equal the old reader's"
 same "$(vo_paths "${VENUE_CHANGED_FILE}" | cksum)" "$(cksum < "${VENUE_CHANGED_FILE}")" "newline list: the lines are the file, byte for byte"
 
+# CHAOS-9970: module metadata and repo-local replace directories select every venue package.
+VENUE_GOMOD="${T}/go.mod"
+printf 'module example.test/m\n\ngo 1.27\n\nreplace atlassian => ./third_party/vendor/atlassian // vendored\n\nreplace (\n\tfoo => ./third_party/foo/\n\tbar => ../outside\n\tbaz v1.0.0 => github.com/x/baz v1.1.0\n)\n' > "${VENUE_GOMOD}"
+same "$(venue_oracle_module_dirs | tr '\n' ' ')" "third_party/vendor/atlassian third_party/foo " "module: replace dirs parsed from go.mod"
+for f in go.mod go.sum go.work go.work.sum third_party/vendor/atlassian/client.go third_party/foo/a/b.go; do
+  printf '%s\n' "${f}" > "${VENUE_CHANGED_FILE}"
+  expect "module: ${f} selects every package" selected internal/pkg
+  expect "module: ${f} selects every test of a package" selected internal/other TestZ
+done
+for f in sub/go.mod third_party/vendor/atlassianx/a.go third_party/vendor/atlassian other/go.sum docs/go.mod.md; do
+  printf '%s\n' "${f}" > "${VENUE_CHANGED_FILE}"
+  expect "module: ${f} selects nothing" not internal/pkg
+done
+printf 'go.mod\0' > "${VENUE_CHANGED_FILE}"
+expect "module: NUL go.mod selects every package" selected internal/pkg
+VENUE_GOMOD=""
+unset VENUE_GOMOD
+
 if [ "${fails}" -ne 0 ]; then printf '%d case(s) failed\n' "${fails}"; exit 1; fi
 printf 'venue_oracle_changed_test: all cases passed\n'

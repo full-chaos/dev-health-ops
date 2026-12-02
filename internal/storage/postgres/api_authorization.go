@@ -58,8 +58,8 @@ func apiPosture() RolePosture {
 			{"internal_service_credentials", false, true, false},
 			// The entitlement route's per-outcome audit row (INSERT only).
 			{"internal_service_credential_audits", true, false, false},
-			// The acr route reads one feature row (key =
-			// "agent_context_runtime"). The admin feature-flag routes list
+			// The acr routes read feature rows (the ask_dev decision, served
+			// as agent_context_runtime). The admin feature-flag routes list
 			// every flag and update is_enabled/is_beta/is_deprecated.
 			{"feature_flags", false, true, false},
 			// Per-org override for that same feature. CHAOS-6306: a purge

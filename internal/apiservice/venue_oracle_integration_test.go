@@ -517,7 +517,7 @@ const telemetryOptInRuling = "CHAOS-13591 (acp ruling: telemetry opt-in/opt-out 
 const loneSurrogateRuling = "CHAOS-12282 lone surrogate refused at the go-api body boundary: 422 string_unicode (deliberate departure: legacy kept it or answered 500)"
 
 // protectedRoutesPinRuling is the one line the pin file states: all rulings.
-const protectedRoutesPinRuling = teamsRuling + "; " + productTelemetryRuling + "; " + telemetryOptInRuling + "; " + loneSurrogateRuling
+const protectedRoutesPinRuling = teamsRuling + "; " + productTelemetryRuling + "; " + telemetryOptInRuling + "; " + loneSurrogateRuling + "; " + retiredFeatureKeyRuling
 
 // retiredFeatureKeyRuling (CHAOS-14806; chris 2026-08-10 retired the key, CHAOS-3695 default C re-baselines the
 // frozen answers, F36 = b): the licensing entitlements answer serves no agent_context_runtime key. The frozen Python

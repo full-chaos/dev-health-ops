@@ -71,17 +71,53 @@ func TestAccountVerbsDialAPIDatabaseOverPostgresURI(t *testing.T) {
 	}
 }
 
-// MIGRATION_DATABASE_URI, when set, still wins over API_DATABASE_URI.
-func TestAccountVerbsDialMigrationDatabaseFirst(t *testing.T) {
+// Without API_DATABASE_URI, MIGRATION_DATABASE_URI still wins over POSTGRES_URI.
+func TestAccountVerbsDialMigrationDatabaseWithoutAPIDatabase(t *testing.T) {
 	migration := fakepg.StartEchoing(t)
-	api := fakepg.StartRefusing(t)
-	values := map[string]string{"MIGRATION_DATABASE_URI": migration.URI, "API_DATABASE_URI": api.URI, "POSTGRES_URI": api.URI}
+	domain := fakepg.StartRefusing(t)
+	values := map[string]string{"MIGRATION_DATABASE_URI": migration.URI, "POSTGRES_URI": domain.URI}
 	lookup := func(key string) (string, bool) { value, ok := values[key]; return value, ok }
 	var stdout, stderr bytes.Buffer
 	runUsersList(context.Background(), cli.Env{Args: []string{"--limit", "5"}, Lookup: lookup, Stdout: &stdout, Stderr: &stderr})
 	migration.RequireConnected(t)
-	if api.Connections() != 0 {
-		t.Fatalf("dialed API_DATABASE_URI although MIGRATION_DATABASE_URI is set; output %q", stdout.String()+stderr.String())
+	if domain.Connections() != 0 {
+		t.Fatalf("dialed POSTGRES_URI although MIGRATION_DATABASE_URI is set; output %q", stdout.String()+stderr.String())
+	}
+}
+
+// With API_DATABASE_URI configured (the go-api pod), every users and orgs verb refuses a MIGRATION_* setting beside
+// it by name and dials no database.
+func TestAccountVerbsRefuseMigrationNamesBesideAPIDatabase(t *testing.T) {
+	for _, verb := range accountVerbs {
+		t.Run(verb.name, func(t *testing.T) {
+			requireMigrationBesideAPIRefused(t, verb.name, func(env cli.Env) int {
+				env.Args, env.Stdin = verb.args, strings.NewReader(verb.stdin)
+				return verb.run(context.Background(), env)
+			})
+		})
+	}
+}
+
+// requireMigrationBesideAPIRefused runs a verb with MIGRATION_DATABASE_URI, API_DATABASE_URI and POSTGRES_URI each
+// on its own server and requires a failure exit that names the setting, with no connection to any of them.
+func requireMigrationBesideAPIRefused(t *testing.T, name string, run func(cli.Env) int) {
+	t.Helper()
+	migration := fakepg.StartEchoing(t)
+	api := fakepg.StartEchoing(t)
+	domain := fakepg.StartRefusing(t)
+	values := map[string]string{"MIGRATION_DATABASE_URI": migration.URI, "API_DATABASE_URI": api.URI, "POSTGRES_URI": domain.URI}
+	lookup := func(key string) (string, bool) { value, ok := values[key]; return value, ok }
+	var stdout, stderr bytes.Buffer
+	code := run(cli.Env{Lookup: lookup, Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr})
+	output := stdout.String() + stderr.String()
+	if code == cli.ExitOK {
+		t.Fatalf("%s: exit OK with MIGRATION_DATABASE_URI beside API_DATABASE_URI; output %q", name, output)
+	}
+	if connections := migration.Connections() + api.Connections() + domain.Connections(); connections != 0 {
+		t.Fatalf("%s: %d connection(s), want none; output %q", name, connections, output)
+	}
+	if !strings.Contains(output, "set beside API_DATABASE_URI") || !strings.Contains(output, "MIGRATION_DATABASE_URI") {
+		t.Fatalf("%s: the refusal does not name MIGRATION_DATABASE_URI beside API_DATABASE_URI: %q", name, output)
 	}
 }
 

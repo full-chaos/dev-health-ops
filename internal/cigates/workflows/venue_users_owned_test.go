@@ -245,6 +245,71 @@ func authFlagsRowOwned(tsv string) bool {
 	return false
 }
 
+// helmVenueRe matches a CI script line that installs the chart's auth-service image (every helm venue sets it with --set).
+var helmVenueRe = regexp.MustCompile(`--set[ \t]+"?authService\.image\.repository=`)
+
+const helmVenueReason = "chart renders no AUTH_USERS_OWNED below phase 4; 13351 PR-C (usersOwnedStage)"
+
+// helmVenueExempt lists the helm venues that start auth-service below phase 4.
+var helmVenueExempt = map[string]string{
+	"ci/check_auth_k8s.sh":                 helmVenueReason,
+	"ci/pdp_load_k3s.sh":                   helmVenueReason,
+	"ci/rehearse_auth_key_rotation_k3s.sh": helmVenueReason,
+	"ci/auth_owner_move_k3s.sh":            helmVenueReason,
+}
+
+// unlistedHelmVenues returns, sorted, the CI scripts (rel path -> text) that install auth-service from the chart from the chart
+// and are not in helmVenueExempt.
+func unlistedHelmVenues(texts map[string]string) []string {
+	var out []string
+	for rel, text := range texts {
+		if _, ok := helmVenueExempt[rel]; ok || !helmVenueRe.MatchString(text) {
+			continue
+		}
+		out = append(out, rel)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestEveryHelmVenueAuthServiceStartIsListed(t *testing.T) {
+	root := repoRoot(t)
+	texts := map[string]string{}
+	matches, err := filepath.Glob(filepath.Join(root, "ci", "*.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range matches {
+		if strings.HasSuffix(path, "_test.sh") {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, _ := filepath.Rel(root, path)
+		texts[filepath.ToSlash(rel)] = string(raw)
+	}
+	for _, rel := range unlistedHelmVenues(texts) {
+		t.Errorf("FAIL: %s installs the chart's auth-service from the chart and is not in helmVenueExempt: below phase 4 the chart renders no AUTH_USERS_OWNED, unset is false (CHAOS-13356)", rel)
+	}
+	// Non-vacuity: every listed venue is still found as a helm venue.
+	for rel := range helmVenueExempt {
+		if !helmVenueRe.MatchString(texts[rel]) {
+			t.Errorf("FAIL: %s is listed as a helm venue but no longer installs auth-service from the chart: drop the row", rel)
+		}
+	}
+	// Planted arms: an unlisted helm venue is caught, a listed one and a non-helm script are not.
+	planted := map[string]string{
+		"ci/new_auth_k3s.sh":   "helm install x --set authService.image.repository=r \\\n",
+		"ci/check_auth_k8s.sh": "--set \"authService.image.repository=${I}\"\n",
+		"ci/plain.sh":          "echo authService.image.repository=r is not a --set\n",
+	}
+	if got := unlistedHelmVenues(planted); len(got) != 1 || got[0] != "ci/new_auth_k3s.sh" {
+		t.Errorf("FAIL: planted arm H1 (unlisted helm venue) found %v, want [ci/new_auth_k3s.sh]", got)
+	}
+}
+
 func TestEveryVenueAuthServiceStartSetsUsersOwned(t *testing.T) {
 	root := repoRoot(t)
 	read := func(rel string) string {

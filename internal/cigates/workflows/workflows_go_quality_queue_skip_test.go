@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 const (
@@ -82,7 +84,7 @@ func runQualityHelper(t *testing.T, sha string, runs string, jobs string, failRu
 		write("fail-runs", "")
 	}
 	command := exec.Command("bash", script, qualityRepo, sha, "go-quality.yml", qualityLegPrefix, qualityLegStep, fmt.Sprint(len(qualityLegNames)))
-	command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir)
+	command.Env = cienv.Scrubbed("PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir)
 	if idFile != "" {
 		command.Env = append(command.Env, "QUEUE_TESTED_RUN_ID_FILE="+idFile)
 	}
@@ -426,7 +428,7 @@ func runQualityHelperMulti(t *testing.T, runs string, jobsByID map[string]string
 	idFile := filepath.Join(dir, "run-id")
 	args := append([]string{filepath.Join(rootOf(t), "ci", "queue_tested_sha.sh"), qualityRepo, qualitySha, "go-quality.yml", qualityLegPrefix, qualityLegStep, "11"}, extra...)
 	command := exec.Command("bash", args...)
-	command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir, "QUEUE_TESTED_RUN_ID_FILE="+idFile)
+	command.Env = cienv.Scrubbed("PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir, "QUEUE_TESTED_RUN_ID_FILE="+idFile)
 	err := command.Run()
 	if _, statErr := os.Stat(idFile); err != nil && statErr == nil {
 		t.Errorf("run id file written on a refusal")
@@ -478,8 +480,23 @@ func TestQueueTestedShaRefusesExtraArguments(t *testing.T) {
 func TestQueueTestedShaRefusesTooFewArguments(t *testing.T) {
 	script := filepath.Join(rootOf(t), "ci", "queue_tested_sha.sh")
 	for _, args := range [][]string{{}, {qualityRepo}} {
-		if err := exec.Command("bash", append([]string{script}, args...)...).Run(); err == nil {
+		cmd := exec.Command("bash", append([]string{script}, args...)...)
+		cmd.Env = cienv.Scrubbed()
+		if err := cmd.Run(); err == nil {
 			t.Errorf("%d argument(s) must be refused", len(args))
 		}
+	}
+}
+
+// A job exports QUEUE_TESTED_RUN_ID_FILE to its own step only; a helper run must write the run id where the test says, never where the job env says.
+func TestQueueTestedShaHelperIgnoresAnInheritedRunIDFile(t *testing.T) {
+	leak := filepath.Join(t.TempDir(), "leaked-run-id")
+	t.Setenv("QUEUE_TESTED_RUN_ID_FILE", leak)
+	good := qualityRunsJSON(qualitySha, "merge_group", qualityRepo, "success")
+	if ok, _ := runQualityHelper(t, qualitySha, good, qualityJobsJSON(qualityLegs(nil)), false, ""); !ok {
+		t.Fatal("control: the helper refused an all-green run")
+	}
+	if _, err := os.Stat(leak); err == nil {
+		t.Errorf("the child script inherited QUEUE_TESTED_RUN_ID_FILE and wrote %s", leak)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // These tests run the real ci/check_go_containers.sh against a stand-in docker that only logs its arguments and
@@ -50,7 +52,7 @@ func runGoContainersScript(t *testing.T, env []string, args ...string) (string, 
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", append([]string{filepath.Join(repoRoot(t), "ci", "check_go_containers.sh")}, args...)...)
-	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "STUB_LOG="+log)
+	cmd.Env = cienv.Scrubbed("PATH="+bin+":"+os.Getenv("PATH"), "STUB_LOG="+log)
 	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
 	calls, _ := os.ReadFile(log)

@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // CHAOS-10289: a package listed in ci/go_race_solo.tsv is left out of the weight-balanced split of ci/go_race_shard.awk,
@@ -21,7 +23,7 @@ func soloExec(t *testing.T, dir string, env []string, stdin string, name string,
 	t.Helper()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
-	cmd.Env = inheritedEnv(deadlineEnvNames, env...)
+	cmd.Env = cienv.Scrubbed(env...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}

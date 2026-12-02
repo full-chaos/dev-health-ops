@@ -42,9 +42,12 @@ services:
       # workload (compose.yml's own value): go-api's workload token on the session issue route.
       AUTH_SESSION_ISSUE_CREDENTIAL: ${AUTH_SESSION_ISSUE_CREDENTIAL:-workload}
 
-  # CHAOS-10867: the River step reads the same provisioning switch as go-api (with AUTH_USERS_OWNED from compose.yml), so the
-  # api role's grant is the one go-api's readiness accepts.
+  # CHAOS-10867: every service that runs the River grant step reads the same provisioning switch as go-api (with AUTH_USERS_OWNED from
+  # compose.yml), so the api role's grant is the one go-api's readiness accepts.
   go-river-migrate:
+    environment:
+      AUTH_PROXY_ORG_PROVISIONING: "true"
+  migrate:
     environment:
       AUTH_PROXY_ORG_PROVISIONING: "true"
 

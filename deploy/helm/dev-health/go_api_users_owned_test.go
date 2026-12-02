@@ -15,8 +15,8 @@ func TestGoAPIUsersOwnedSwitchIsUnsetBelowPhase4(t *testing.T) {
 		if err != nil {
 			t.Fatalf("phase %s: render: %v\n%.400s", phase, err, out)
 		}
-		if value, set := containerEnvValue(t, authDoc(docs, "Deployment", "a-dev-health-go-api"), "AUTH_USERS_OWNED"); set {
-			t.Errorf("phase %s: go-api AUTH_USERS_OWNED=%q; want it unset", phase, value)
+		if value, set := containerEnvValue(t, authDoc(docs, "Deployment", "a-dev-health-go-api"), "AUTH_USERS_OWNED"); set && value != "false" {
+			t.Errorf("phase %s: go-api AUTH_USERS_OWNED=%q; want it off (go-api renders the switch, \"false\", in every render)", phase, value)
 		}
 		if got := proxyEnv(t, docs)["AUTH_PROXY_CREDENTIALS"]; got == "true" {
 			t.Errorf("phase %s: go-api AUTH_PROXY_CREDENTIALS=true; want it off below phase 4", phase)

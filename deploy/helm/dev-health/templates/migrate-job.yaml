@@ -1,5 +1,6 @@
-{{- if .Values.migrations.hook.enabled }}
+{{- /* CHAOS-10867: checked whether or not the hook renders: the names are reserved. */}}
 {{- include "dev-health.refuseAuthTableSwitchEnv" . }}
+{{- if .Values.migrations.hook.enabled }}
 {{- $hookEvents := .Values.migrations.hook.events }}
 {{- $localBundledPostgres := .Values.migrations.hook.localBundledPostgres }}
 {{- if and (has "post-install" $hookEvents) (not $localBundledPostgres) }}
@@ -251,7 +252,7 @@ spec:
               value: "true"
             {{- end }}
             {{- /* CHAOS-10867: both names always, with go-api's values: the River step's api role loses its direct writes on memberships, org_invites and organizations only with both on (postgres.ReducedOrgAuthPosture). */}}
-            {{- include "dev-health.authTableSwitchEnv" (dict "context" . "always" true) | trim | nindent 12 }}
+            {{- include "dev-health.authTableSwitchEnv" . | trim | nindent 12 }}
             {{- if $chCloud.enabled }}
             {{- /*
             CHAOS-10754 / CHAOS-11995: the Cloud login for the DDL this Job

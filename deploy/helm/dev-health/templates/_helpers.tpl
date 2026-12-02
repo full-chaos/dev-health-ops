@@ -1948,22 +1948,18 @@ schema and the River step then leaves that read out.
 {{- /*
 CHAOS-10867: the two switches that decide the api role's grant on memberships, org_invites and organizations are read by go-api
 (readiness accepts the reduced grant, the admin routes) and by the River step that applies the grant (the River hook, or the migrate
-Job when it runs the River step). They are rendered here, once, so the three sites carry one pair: AUTH_PROXY_ORG_PROVISIONING
-(goApi.authProxy.orgProvisioning) and AUTH_USERS_OWNED (go-api's users switch). With always true (the River step) both names are
-rendered, "true" or "false", so neither is inherited from the hook's Secret, the Job's ConfigMap or an extraEnv; go-api (always
-false) renders a name only when it is on, as before. The two names are refused in migrations.hook.extraEnv (dev-health.refuseAuthTableSwitchEnv).
+Job when it runs the River step). They are rendered here, once, and each of the three sites renders BOTH names, "true" or "false":
+AUTH_PROXY_ORG_PROVISIONING (goApi.authProxy.orgProvisioning) and AUTH_USERS_OWNED (go-api's users switch). An env entry beats an
+envFrom key of the same name, so neither value is inherited from a Secret, a ConfigMap or goApi.envFrom; the two names are refused in
+migrations.hook.extraEnv (dev-health.refuseAuthTableSwitchEnv), which is appended after the rendered entries.
 */ -}}
 {{- define "dev-health.authTableSwitchEnv" -}}
-{{- $orgProvisioning := eq (default false (default dict .context.Values.goApi.authProxy).orgProvisioning) true -}}
-{{- $usersOwned := eq (include "dev-health.authOn" (dict "flag" "goApiUsersOwned" "context" .context)) "true" -}}
-{{- if or .always $orgProvisioning }}
+{{- $orgProvisioning := eq (default false (default dict .Values.goApi.authProxy).orgProvisioning) true -}}
+{{- $usersOwned := eq (include "dev-health.authOn" (dict "flag" "goApiUsersOwned" "context" .)) "true" }}
 - name: AUTH_PROXY_ORG_PROVISIONING
   value: {{ ternary "true" "false" $orgProvisioning | quote }}
-{{- end }}
-{{- if or .always $usersOwned }}
 - name: AUTH_USERS_OWNED
   value: {{ ternary "true" "false" $usersOwned | quote }}
-{{- end }}
 {{- end -}}
 
 {{- define "dev-health.refuseAuthTableSwitchEnv" -}}

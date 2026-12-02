@@ -69,7 +69,13 @@ func TestGoAPIAuthProxyIsOffByDefault(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: render failed: %v\n%.400s", name, err, out)
 		}
-		if env := proxyEnv(t, docs); len(env) != 0 {
+		env := proxyEnv(t, docs)
+		// go-api names the provisioning switch in every render, "false" by default (CHAOS-10867: the River step carries the same pair).
+		if env[orgProvisioningEnv] != "false" {
+			t.Errorf("%s: go-api %s=%q, want false", name, orgProvisioningEnv, env[orgProvisioningEnv])
+		}
+		delete(env, orgProvisioningEnv)
+		if len(env) != 0 {
 			t.Errorf("%s: the default render sets %v", name, env)
 		}
 		if strings.Contains(name, "auth-service") {
@@ -86,10 +92,10 @@ func TestGoAPIAuthProxyRendersEveryFlagExplicitlyFromPhase2(t *testing.T) {
 	for phase, want := range map[string]map[string]string{
 		"2": {"AUTH_PROXY_URL": "http://a-dev-health-auth-service:8095", "AUTH_PROXY_SESSIONS": "true",
 			"AUTH_PROXY_LOCAL_LOGIN": "false", "AUTH_PROXY_CREDENTIALS": "false", "AUTH_PROXY_SOCIAL": "false",
-			"AUTH_PROXY_OIDC": "false", "AUTH_PROXY_SAML": "false"},
+			"AUTH_PROXY_OIDC": "false", "AUTH_PROXY_SAML": "false", "AUTH_PROXY_ORG_PROVISIONING": "false"},
 		"3": {"AUTH_PROXY_URL": "http://a-dev-health-auth-service:8095", "AUTH_PROXY_SESSIONS": "true",
 			"AUTH_PROXY_LOCAL_LOGIN": "true", "AUTH_PROXY_CREDENTIALS": "false", "AUTH_PROXY_SOCIAL": "true",
-			"AUTH_PROXY_OIDC": "false", "AUTH_PROXY_SAML": "false"},
+			"AUTH_PROXY_OIDC": "false", "AUTH_PROXY_SAML": "false", "AUTH_PROXY_ORG_PROVISIONING": "false"},
 	} {
 		docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=" + phase}, phase3Secrets...)...)...)
 		if err != nil {

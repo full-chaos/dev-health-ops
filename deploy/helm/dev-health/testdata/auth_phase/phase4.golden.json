@@ -19,6 +19,7 @@
   "Deployment/a-dev-health-go-api/go-api/AUTH_PROXY_CREDENTIALS": "value:true",
   "Deployment/a-dev-health-go-api/go-api/AUTH_PROXY_LOCAL_LOGIN": "value:true",
   "Deployment/a-dev-health-go-api/go-api/AUTH_PROXY_OIDC": "value:false",
+  "Deployment/a-dev-health-go-api/go-api/AUTH_PROXY_ORG_PROVISIONING": "value:false",
   "Deployment/a-dev-health-go-api/go-api/AUTH_PROXY_SAML": "value:false",
   "Deployment/a-dev-health-go-api/go-api/AUTH_PROXY_SESSIONS": "value:true",
   "Deployment/a-dev-health-go-api/go-api/AUTH_PROXY_SOCIAL": "value:true",

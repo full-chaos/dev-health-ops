@@ -40,6 +40,14 @@ x-state-secret-keys:
 # ip_range).
 x-router-address: &router-address "10.199.81.2"
 
+# CHAOS-10867: the pair that decides whether the api role keeps its direct writes on memberships, org_invites and organizations (the
+# reduced manifest only with both on). go-api reads it (readiness, the admin routes) and every service that runs the River grant step
+# reads it (migrate and go-river-migrate): ONE mapping, merged into each, so no two of them can differ.
+# ci/auth_session_issue_workload.override.yml turns the first on for all three.
+x-auth-table-switches: &auth-table-switches
+  AUTH_PROXY_ORG_PROVISIONING: ${AUTH_PROXY_ORG_PROVISIONING:-false}
+  AUTH_USERS_OWNED: ${AUTH_USERS_OWNED:-true}
+
 # Go/River worker topology (CHAOS-3142, folded in at CHAOS-3088 from
 # deploy/docker-compose/compose.go-workers.yml (deleted, CHAOS-6950) -- that file keeps its own
 # copy for compose.production.yml (deleted, CHAOS-6950)'s separate `--profile go-workers` overlay
@@ -614,7 +622,7 @@ services:
       # can log in, with the auth runtime login (it is no part of `migrate upgrade`, which ignores all three).
       AUTH_DATABASE_URI: host=postgres port=5432 user=${AUTH_RUNTIME_DATABASE_ROLE:-devhealth_auth} password='${AUTH_RUNTIME_DATABASE_PASSWORD:-devhealth_auth}' dbname=${POSTGRES_DB:-postgres} sslmode=disable
       AUTH_DATABASE_SCHEMA: ${AUTH_DATABASE_SCHEMA:-auth}
-      AUTH_USERS_OWNED: ${AUTH_USERS_OWNED:-true}
+      <<: *auth-table-switches
     depends_on:
       postgres:
         condition: service_healthy
@@ -773,11 +781,8 @@ services:
       # (auth-service writes refresh_tokens, go-api only revokes), and go-api's
       # /readyz refuses a login that does not hold exactly that manifest.
       AUTH_PROXY_SESSIONS: "true"
-      # CHAOS-10867: the pair that decides whether the api role keeps its direct writes on memberships, org_invites and
-      # organizations (the reduced manifest only with both on). go-api carries the same two below, and
-      # ci/auth_session_issue_workload.override.yml turns the first on for both.
-      AUTH_PROXY_ORG_PROVISIONING: ${AUTH_PROXY_ORG_PROVISIONING:-false}
-      AUTH_USERS_OWNED: ${AUTH_USERS_OWNED:-true}
+      # CHAOS-10867: the api role's grant follows the pair in x-auth-table-switches (top of this file), the same one go-api reads.
+      <<: *auth-table-switches
       # The two plane logins that go-river-provision creates get their table
       # privileges HERE: `dho migrate river` applies the api manifest to
       # API_DATABASE_ROLE (unset: devhealth_api) and applies the query-api
@@ -1173,6 +1178,7 @@ services:
       <<:
         - *state-secret-keys
         - *settings-encryption-key
+        - *auth-table-switches
       # Signs and accepts invite, verification and reset links; unset, those routes answer 503 config_missing. Local-only placeholder.
       LINK_TOKEN_SECRET: ${LINK_TOKEN_SECRET:-local-dev-link-token-secret-0123456789abcdef}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
@@ -1198,10 +1204,9 @@ services:
       # go-api-deployment.yaml sets it from authService.usersOwned): every
       # service below that reads it has the same default. go-api refuses it
       # without sessions, local login and credentials forwarded (above).
-      AUTH_USERS_OWNED: ${AUTH_USERS_OWNED:-true}
-      # CHAOS-10867: with AUTH_USERS_OWNED, the provisioning switch is the other half of the pair go-river-migrate reads to
-      # decide the api role's grant (same default there).
-      AUTH_PROXY_ORG_PROVISIONING: ${AUTH_PROXY_ORG_PROVISIONING:-false}
+      # CHAOS-10867: AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED come from x-auth-table-switches (top of this file, merged with the keys
+      # above), the pair migrate and go-river-migrate read to decide the api role's grant. go-api refuses AUTH_USERS_OWNED without
+      # sessions, local login and credentials forwarded (above).
       # Observability: OpenTelemetry (traces and metrics to SigNoz). Off by
       # default.
       OTEL_ENABLED: ${OTEL_ENABLED:-false}

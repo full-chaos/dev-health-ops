@@ -373,10 +373,8 @@ spec:
               value: "workload"
             {{- end }}
             {{- end }}
-            {{- /* CHAOS-11858, CHAOS-10867: AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED, each only when on, so the default manifest carries no trace of them; the River step renders the same pair (dev-health.authTableSwitchEnv). */}}
-            {{- with include "dev-health.authTableSwitchEnv" (dict "context" . "always" false) | trim }}
-            {{- . | nindent 12 }}
-            {{- end }}
+            {{- /* CHAOS-11858, CHAOS-10867: AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED, both names always, with the River step's values (dev-health.authTableSwitchEnv). */}}
+            {{- include "dev-health.authTableSwitchEnv" . | trim | nindent 12 }}
             {{- if eq (include "dev-health.platformRolesOwned" .) "true" }}
             - name: AUTH_PLATFORM_ROLES_OWNED
               value: "true"

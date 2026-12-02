@@ -108,8 +108,7 @@ func TestRiverStepAlwaysRendersBothAuthTableSwitchesWithTheGoAPIValues(t *testin
 				if !set || got != want {
 					t.Errorf("%s: %s %s=%q set=%v, want %q", name, site.name, env, got, set, want)
 				}
-				goValue, goSet := containerEnvValue(t, goAPI, env)
-				if (goSet && goValue != got) || (!goSet && got != "false") {
+				if goValue, goSet := containerEnvValue(t, goAPI, env); !goSet || goValue != got {
 					t.Errorf("%s: %s %s=%q but go-api has %q (set=%v)", name, site.name, env, got, goValue, goSet)
 				}
 			}
@@ -154,6 +153,50 @@ func TestAuthTableSwitchesAreRefusedInTheMigrationHookExtraEnv(t *testing.T) {
 					t.Errorf("%s: the refusal %.300q does not name %s and migrations.hook.extraEnv", site.name, out, env)
 				}
 			}
+		}
+	}
+}
+
+// go-api renders both names too, "true" or "false", so an env source (goApi.envFrom over a Secret or ConfigMap the chart does not own)
+// cannot hand it a different value than the River step carries: an env entry beats an envFrom key of the same name. (Main also refuses
+// the chart's own config for these names; an external source is what is left, and it is invisible in the render.)
+func TestGoAPIRendersBothAuthTableSwitchesExplicitlyAgainstEnvFrom(t *testing.T) {
+	t.Parallel()
+
+	args := append(append(orgProvisioningArgs("4"), riverHookSets...),
+		"--set-json", `goApi.envFrom=[{"secretRef":{"name":"external-auth-switches"}}]`)
+	docs, out, err := renderAuth(t, args...)
+	if err != nil {
+		t.Fatalf("render: %v\n%.400s", err, out)
+	}
+	goAPI := authDoc(docs, "Deployment", "a-dev-health-go-api")
+	river := authDoc(docs, "Job", "a-dev-health-river-migrate")
+	if goAPI == nil || river == nil {
+		t.Fatal("go-api or the River hook is missing from the render")
+	}
+	for env, want := range map[string]string{riverOrgProvisioningEnv: "false", riverUsersOwnedEnv: "true"} {
+		for name, doc := range map[string]map[string]any{"go-api": goAPI, "River hook": river} {
+			if got, set := containerEnvValue(t, doc, env); !set || got != want {
+				t.Errorf("%s %s=%q set=%v, want %q rendered explicitly (the values say so; the external envFrom source may say otherwise)", name, env, got, set, want)
+			}
+		}
+	}
+}
+
+// The reserved names are refused in migrations.hook.extraEnv whether or not the migration hook renders.
+func TestAuthTableSwitchesAreRefusedWithTheMigrationHookDisabled(t *testing.T) {
+	t.Parallel()
+
+	for _, env := range []string{riverOrgProvisioningEnv, riverUsersOwnedEnv} {
+		args := append(orgProvisioningArgs("4"), "--set", "migrations.hook.enabled=false",
+			"--set", "migrations.hook.extraEnv[0].name="+env, "--set-string", "migrations.hook.extraEnv[0].value=true")
+		_, out, err := renderAuth(t, args...)
+		if err == nil {
+			t.Errorf("migrations.hook.enabled=false with %s in migrations.hook.extraEnv rendered, want a refusal", env)
+			continue
+		}
+		if !strings.Contains(out, env) || !strings.Contains(out, "migrations.hook.extraEnv") {
+			t.Errorf("the refusal %.300q does not name %s and migrations.hook.extraEnv", out, env)
 		}
 	}
 }

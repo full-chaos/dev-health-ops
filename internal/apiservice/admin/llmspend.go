@@ -167,15 +167,15 @@ var storedFailureClassSet = map[string]bool{
 // storedFailureClasses is the distinct classes one unit's errors document
 // stores, in order of first appearance. A document that is not a list reads as none.
 func storedFailureClasses(errorsJSON string) []string {
-	var entries []any
+	var entries []json.RawMessage
 	if json.Unmarshal([]byte(errorsJSON), &entries) != nil {
 		return nil
 	}
 	var classes []string
 	seen := map[string]bool{}
 	for _, entry := range entries {
-		text, ok := entry.(string)
-		if !ok || !strings.HasPrefix(text, storedFailureClassTag) {
+		var text string
+		if json.Unmarshal(entry, &text) != nil || !strings.HasPrefix(text, storedFailureClassTag) {
 			continue
 		}
 		class := strings.TrimPrefix(text, storedFailureClassTag)

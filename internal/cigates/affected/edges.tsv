@@ -6,9 +6,11 @@ cmd/dho	dsn_class_binary_test.go	cmd/dho
 cmd/dho	dsn_class_binary_test.go	unexpressed
 cmd/dho	org_stdin_binary_test.go	cmd/dho
 cmd/dho	org_stdin_binary_test.go	unexpressed
+cmd/dho	repo_inputs_test.go	unexpressed
 cmd/dho	service_migrate_guard_test.go	unexpressed
 cmd/gqlgen-guard	main_test.go	cmd/gqlgen-guard
 cmd/gqlgen-guard	main_test.go	unexpressed
+cmd/gqlgen-guard	repo_inputs_test.go	unexpressed
 deploy/helm/dev-health	auth_flipback_runbook_test.go	unexpressed
 deploy/helm/dev-health	auth_session_secret_script_test.go	unexpressed
 deploy/helm/dev-health	auth_users_owned_barrier_script_test.go	unexpressed
@@ -33,12 +35,15 @@ internal/atlassianteams	vendored_redirect_test.go	unexpressed
 internal/auth/accessverify	jwks_metrics_test.go	unexpressed
 internal/auth/authorization	imports_test.go	unexpressed
 internal/auth/authruntime	orgs_owned_removed_test.go	unexpressed
+internal/auth/authruntime	repo_inputs_test.go	unexpressed
 internal/auth/authruntime	wrong_class_gate_test.go	cmd/auth-service
 internal/auth/contracts	credential_anchor_history_test.go	unexpressed
 internal/auth/contracts	endpoint_profile_source_commit_test.go	unexpressed
 internal/auth/delegationinput	deps_test.go	unexpressed
+internal/auth/delegationinput	repo_inputs_test.go	unexpressed
 internal/auth/entitlement	deps_test.go	internal/auth/...
 internal/auth/entitlement	deps_test.go	unexpressed
+internal/auth/entitlement	repo_inputs_test.go	unexpressed
 internal/auth/identity	service_provider_callers_test.go	internal/auth/...
 internal/auth/identity/oidc	environment_proxy_test.go	unexpressed
 internal/auth/passwordpolicy	callers_test.go	unexpressed
@@ -59,6 +64,7 @@ internal/cigates/affectedreject	ci_script_helpers_test.go	unexpressed
 internal/cigates/chartgates	helpers_test.go	unexpressed
 internal/cigates/chartgates	overlay_parallel_test.go	unexpressed
 internal/cigates/chartgates	overlay_test.go	unexpressed
+internal/cigates/chartgates	repo_inputs_test.go	unexpressed
 internal/cigates/chartgates	worker_secret_env_scan_test.go	**/cmd/...
 internal/cigates/chartgates	worker_secret_env_scan_test.go	**/internal/...
 internal/cigates/chartgates	worker_secret_env_scan_test.go	unexpressed
@@ -86,6 +92,7 @@ internal/cigates/docstools	provider_limits_test.go	unexpressed
 internal/cigates/docstools	refusals_pub_test.go	unexpressed
 internal/cigates/docstools	refusals_test.go	**/cmd/cigate
 internal/cigates/docstools	refusals_test.go	unexpressed
+internal/cigates/docstools	repo_inputs_test.go	unexpressed
 internal/cigates/docstools	validate_inventory_review_refusals_test.go	unexpressed
 internal/cigates/frozengoldens	frozengoldens_test.go	unexpressed
 internal/cigates/frozengoldens	reads.go	unexpressed
@@ -106,6 +113,7 @@ internal/cigates/raceunweighted	repo_inputs_test.go	unexpressed
 internal/cigates/releasetag	parity_test.go	cmd/cigate
 internal/cigates/releasetag	parity_test.go	unexpressed
 internal/cigates/releasetag	releasetag.go	unexpressed
+internal/cigates/releasetag	repo_inputs_test.go	unexpressed
 internal/cigates/retiredcredentialnames	census_test.go	unexpressed
 internal/cigates/retiredcredentialnames	planted_test.go	unexpressed
 internal/cigates/retiredservicecred	census_test.go	unexpressed
@@ -192,10 +200,12 @@ internal/deploy/inputs	hookrender_test.go	unexpressed
 internal/deploy/run	run.go	unexpressed
 internal/deploy/run	state_test.go	unexpressed
 internal/fixturescli	provider_worlds_producer_integration_test.go	unexpressed
+internal/fixturescli	repo_inputs_test.go	unexpressed
 internal/fixturescli	synthetic_integration_test.go	cmd/dho
 internal/goapiproof	legclient_pin_test.go	unexpressed
 internal/gqlgenguard	confinement_test.go	unexpressed
 internal/gqlgenguard	guard.go	unexpressed
+internal/gqlgenguard	repo_inputs_test.go	unexpressed
 internal/gqlgenguard	wiring_test.go	unexpressed
 internal/httpguard	environment_proxy_test.go	unexpressed
 internal/httpguard	redirect_doers_test.go	unexpressed
@@ -204,8 +214,10 @@ internal/ingressplanes	real_nginx_integration_test.go	unexpressed
 internal/joboutbox	publish_route_agreement_test.go	...
 internal/jobruntime	budget_postgres_integration_test.go	unexpressed
 internal/jobruntime	reason_test.go	unexpressed
+internal/jobruntime	repo_inputs_test.go	unexpressed
 internal/jobs	fma_lint_test.go	internal/jobs/...
 internal/jobs	fma_lint_test.go	unexpressed
+internal/jobs/investment/categorize	repo_inputs_test.go	unexpressed
 internal/jobs/investment/categorize	sharedprovider_oracle_test.go	unexpressed
 internal/jobs/metrics/remaining	stepcause_callers_test.go	internal/jobs/metrics/remaining/...
 internal/jobs/metrics/remaining/stepcause	api_surface_test.go	internal/jobs/metrics/remaining/stepcause
@@ -217,6 +229,7 @@ internal/migrationmatrix	live.go	unexpressed
 internal/pgmigrate	squash_test.go	unexpressed
 internal/platform/logging	binaries_enumeration_test.go	cmd/...
 internal/platform/logging	provider_origin_sources_test.go	unexpressed
+internal/platform/logging	repo_inputs_test.go	unexpressed
 internal/platform/logging	value_redaction_test.go	unexpressed
 internal/platform/otlpmetrics	environment_proxy_test.go	unexpressed
 internal/platform/shell	otlp_push_test.go	unexpressed
@@ -227,6 +240,7 @@ internal/providerfoundation	environment_proxy_test.go	unexpressed
 internal/providersync	census_load_test.go	unexpressed
 internal/providersync	item_route_ssa_test.go	unexpressed
 internal/providersync	project_id_test.go	unexpressed
+internal/providersync	repo_inputs_test.go	unexpressed
 internal/providersync	route_census_runtime_test.go	unexpressed
 internal/providersync	work_item_row_base_census_test.go	unexpressed
 internal/queryapi/pdp	headers_switch_census_test.go	unexpressed
@@ -242,6 +256,7 @@ internal/queryapi/server	home_coverage_oracle_policy_guard_integration_test.go	u
 internal/queryapi/server	home_no_data_oracle_ledger_guard_integration_test.go	unexpressed
 internal/queryapi/server	log_request_id_census_test.go	unexpressed
 internal/queryapi/server	mcp_class_parity_venue_oracle_integration_test.go	cmd/registrydump
+internal/queryapi/server	repo_inputs_test.go	unexpressed
 internal/storage/clickhouse	open_proxy_test.go	unexpressed
 internal/storage/clickhouse	param_types_census_test.go	cmd/...
 internal/storage/clickhouse	param_types_census_test.go	internal/...
@@ -252,6 +267,7 @@ internal/storage/postgres	api_authorization_integration_test.go	unexpressed
 internal/storage/postgres	openers_test.go	unexpressed
 internal/storage/postgres	provision_script_integration_test.go	unexpressed
 internal/storage/postgres	query_api_authorization_integration_test.go	unexpressed
+internal/storage/postgres	repo_inputs_test.go	unexpressed
 internal/storage/river	migrate_integration_test.go	unexpressed
 internal/storage/roleprovision	roleprovision_integration_test.go	unexpressed
 internal/synccli	environment_proxy_test.go	unexpressed

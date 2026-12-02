@@ -1,4 +1,5 @@
 -- FORM-SHDEP-59-1 (acp-train43, 2026-12-02, PRE; NEEDS ACP READ before any run) = PRECOND -3 P0i: no River-leg role holds an
+-- -3 = -2 0a1a4d1906be + pre-roll markers (the 0169 table is not a marker: P0i runs before the roll).
 -- -2 = -1 4bc611a95c0c + the WANT comments in the real printed form (true/false).
 -- ACL entry in a database OTHER than the app DB. READ ONLY; catalog only (pg_shdepend, pg_roles, pg_database; no table row).
 -- PostgreSQL main DB (the app DB the River hooks migrate). One transaction REPEATABLE READ READ ONLY, ends ROLLBACK. No SET.
@@ -17,7 +18,7 @@
 --     devhealth_migrator; an unexplained row is judged a problem there.
 --   (Not a hook: query-api readiness internal/storage/postgres/query_api_authorization.go:273 Enumerate = devhealth_query_api.)
 -- Cost gate: EVERY statement CROSS JOINs gate g. g reads pg_catalog only: the app DB markers exist (auth.sessions,
---   river.river_job, public.sync_run_cancel_requests), devhealth_query_api exists, and the 6 roles hold <= 1,000,000 'a' rows
+--   river.river_job, public.sync_runs), devhealth_query_api exists, and the 6 roles hold <= 1,000,000 'a' rows
 --   (pg_shdepend is read by its (refclassid, refobjid) index); else the ::int cast of the non-constant STOP text aborts the
 --   transaction (run with ON_ERROR_STOP). Row bound: stmt0 1, stmt1 6, stmt2 1.
 -- WANT (prod): "G0|0"; 6 rows "SHDEP|<role>|true|0"; "SHDEP-OTHERDB-TOTAL|0". Any count > 0 = STOP before START.
@@ -26,7 +27,7 @@ BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 -- stmt0 G0. WANT exactly "G0|0".
 WITH g AS (
   SELECT CASE WHEN to_regclass('auth.sessions') IS NOT NULL AND to_regclass('river.river_job') IS NOT NULL
-              AND to_regclass('public.sync_run_cancel_requests') IS NOT NULL
+              AND to_regclass('public.sync_runs') IS NOT NULL
               AND (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = 'devhealth_query_api') = 1
               AND (SELECT count(*) FROM pg_catalog.pg_shdepend d
                     WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.deptype = 'a'
@@ -34,7 +35,7 @@ WITH g AS (
          THEN 0
          ELSE concat('STOP-G stmt0 app_db_markers=',
                      (to_regclass('auth.sessions') IS NOT NULL)::int + (to_regclass('river.river_job') IS NOT NULL)::int
-                       + (to_regclass('public.sync_run_cancel_requests') IS NOT NULL)::int,
+                       + (to_regclass('public.sync_runs') IS NOT NULL)::int,
                      ' query_api_role=', (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = 'devhealth_query_api'),
                      ' acl_rows=', (SELECT count(*) FROM pg_catalog.pg_shdepend d
                                     WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.deptype = 'a'
@@ -45,7 +46,7 @@ SELECT 'G0|' || g.g_ok AS line FROM g;
 -- stmt1 one row per River-leg role: exists, ACL rows in OTHER databases. WANT 6 rows "SHDEP|<role>|true|0".
 WITH g AS (
   SELECT CASE WHEN to_regclass('auth.sessions') IS NOT NULL AND to_regclass('river.river_job') IS NOT NULL
-              AND to_regclass('public.sync_run_cancel_requests') IS NOT NULL
+              AND to_regclass('public.sync_runs') IS NOT NULL
               AND (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = 'devhealth_query_api') = 1
               AND (SELECT count(*) FROM pg_catalog.pg_shdepend d
                     WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.deptype = 'a'
@@ -53,7 +54,7 @@ WITH g AS (
          THEN 0
          ELSE concat('STOP-G stmt1 app_db_markers=',
                      (to_regclass('auth.sessions') IS NOT NULL)::int + (to_regclass('river.river_job') IS NOT NULL)::int
-                       + (to_regclass('public.sync_run_cancel_requests') IS NOT NULL)::int,
+                       + (to_regclass('public.sync_runs') IS NOT NULL)::int,
                      ' query_api_role=', (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = 'devhealth_query_api'),
                      ' acl_rows=', (SELECT count(*) FROM pg_catalog.pg_shdepend d
                                     WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.deptype = 'a'
@@ -72,7 +73,7 @@ ORDER BY w.role;
 -- stmt2 the total over the 6 roles. WANT exactly "SHDEP-OTHERDB-TOTAL|0".
 WITH g AS (
   SELECT CASE WHEN to_regclass('auth.sessions') IS NOT NULL AND to_regclass('river.river_job') IS NOT NULL
-              AND to_regclass('public.sync_run_cancel_requests') IS NOT NULL
+              AND to_regclass('public.sync_runs') IS NOT NULL
               AND (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = 'devhealth_query_api') = 1
               AND (SELECT count(*) FROM pg_catalog.pg_shdepend d
                     WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.deptype = 'a'
@@ -80,7 +81,7 @@ WITH g AS (
          THEN 0
          ELSE concat('STOP-G stmt2 app_db_markers=',
                      (to_regclass('auth.sessions') IS NOT NULL)::int + (to_regclass('river.river_job') IS NOT NULL)::int
-                       + (to_regclass('public.sync_run_cancel_requests') IS NOT NULL)::int,
+                       + (to_regclass('public.sync_runs') IS NOT NULL)::int,
                      ' query_api_role=', (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = 'devhealth_query_api'),
                      ' acl_rows=', (SELECT count(*) FROM pg_catalog.pg_shdepend d
                                     WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.deptype = 'a'

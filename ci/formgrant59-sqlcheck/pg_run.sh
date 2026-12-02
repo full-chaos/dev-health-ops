@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Throwaway (never merged): executes FORM-GRANT-59-3.pg.sql and FORM-SHDEP-59-2.pg.sql (byte copies of the lane files, no literal swap) on a
+# Throwaway (never merged): executes FORM-GRANT-59-3.pg.sql and FORM-SHDEP-59-3.pg.sql (byte copies of the lane files, no literal swap) on a
 # PostgreSQL whose auth-schema and public.sync_run_cancel_requests grants are made by THIS commit's own code at the
 # pin c8aab7c66b31 (checked below: the tree differs from the pin only in this cell's files). No GRANT is hand-written
 # for the good path: the real binaries (cmd/auth-migrate, cmd/dho) run the prod hook chain in hook-weight order, with
@@ -21,8 +21,8 @@ CELL=formgrant59
 PIN=c8aab7c66b31e4df9a07c0b6b18f842681c8de65
 FORM_SHA12=1e7cea5cb2b3
 FORM="$here/FORM-GRANT-59-3.pg.sql"
-SHDEP_SHA12=0a1a4d1906be
-SHDEP="$here/FORM-SHDEP-59-2.pg.sql"
+SHDEP_SHA12=22a5d71f758a
+SHDEP="$here/FORM-SHDEP-59-3.pg.sql"
 work=$(mktemp -d)
 bin="$work/bin"
 status=0
@@ -34,7 +34,7 @@ die() { echo "[$CELL] FAIL: $*"; echo "[$CELL] RESULT FAIL"; exit 1; }
 [ "$(sha256sum "$FORM" | cut -c1-12)" = "$FORM_SHA12" ] || die "FORM sha12 is not $FORM_SHA12"
 say "FORM-GRANT-59-3.pg.sql sha256 $(sha256sum "$FORM" | cut -c1-64)"
 [ "$(sha256sum "$SHDEP" | cut -c1-12)" = "$SHDEP_SHA12" ] || die "FORM-SHDEP sha12 is not $SHDEP_SHA12"
-say "FORM-SHDEP-59-2.pg.sql sha256 $(sha256sum "$SHDEP" | cut -c1-64)"
+say "FORM-SHDEP-59-3.pg.sql sha256 $(sha256sum "$SHDEP" | cut -c1-64)"
 git -C "$root" fetch -q --no-tags --depth=1 origin "$PIN"
 changed=$(git -C "$root" diff --name-only "$PIN" HEAD)
 say "HEAD $(git -C "$root" rev-parse HEAD); files that differ from the pin:"
@@ -179,6 +179,14 @@ acl_digest() {
     || coalesce((SELECT string_agg(format('%s=%s', nspname, nspacl), ',' ORDER BY nspname) FROM pg_catalog.pg_namespace WHERE nspname IN ('auth', 'public')), ''))"
 }
 
+MIGRATE_ENV=(MIGRATION_DATABASE_URI="$DSN" AUTH_DATABASE_SCHEMA=auth DEV_HEALTH_ALLOW_CELERY_RIVER_CUTOVER=1
+  RIVER_DATABASE_SCHEMA=river AUTH_PROXY_SESSIONS=true AUTH_PLATFORM_ROLES_OWNED=true OPERATIONAL_ORDERING_CONTRACT=2)
+RIVER_ENV=(MIGRATION_DATABASE_URI="$DSN" RIVER_DATABASE_SCHEMA=river RIVER_DOMAIN_DATABASE_ROLE=devhealth_domain
+  RIVER_QUEUE_DATABASE_ROLE=devhealth_queue RIVER_COORDINATOR_DATABASE_ROLE=devhealth_coordinator
+  QUERY_API_DATABASE_ROLE=devhealth_query_api AUTH_DATABASE_SCHEMA=auth AUTH_PROXY_SESSIONS=true AUTH_PLATFORM_ROLES_OWNED=true)
+KEDA_ENV=(RIVER_KEDA_READONLY_DATABASE_ROLE=devhealth_keda_readonly RIVER_KEDA_READONLY_PASSWORD=ci-keda)
+alembic_line() { psql_adm devhealth -Atc "SELECT 'alembic_version ' || string_agg(version_num, ',' ORDER BY version_num) FROM public.alembic_version" | sed "s/^/[$CELL $1] /" || true; }
+
 # --- 3. the hook chain
 # pre: the logins exist before the first hook (auth-migrate refuses a reader role that does not exist).
 hook pre-roles "${ROLES_ENV[@]}" API_DATABASE_ROLE=devhealth_api API_DATABASE_PASSWORD=ci-api \
@@ -191,9 +199,7 @@ say "pre: CREATE ROLE devhealth_auth (LOGIN), devhealth_auth_push_writer, devhea
 hook w0-auth-migrate "${AUTH_COMMON_ENV[@]}" AUTH_SESSION_READER_ROLES=devhealth_api,devhealth_query_api \
   AUTH_WORKLOAD_READER_ROLES=devhealth_api -- "$bin/auth-migrate"
 # w0 migrate: the PostgreSQL step of `dho migrate upgrade --river=false` (features seed + ClickHouse are not grants)
-hook w0-migrate-postgres MIGRATION_DATABASE_URI="$DSN" AUTH_DATABASE_SCHEMA=auth DEV_HEALTH_ALLOW_CELERY_RIVER_CUTOVER=1 \
-  RIVER_DATABASE_SCHEMA=river AUTH_PROXY_SESSIONS=true AUTH_PLATFORM_ROLES_OWNED=true OPERATIONAL_ORDERING_CONTRACT=2 \
-  -- "$bin/dho" migrate postgres upgrade
+hook w0-migrate-postgres "${MIGRATE_ENV[@]}" -- "$bin/dho" migrate postgres upgrade
 # w1 auth-grants (the auth-grants Job env: no session or workload reader roles)
 hook w1-auth-grants "${AUTH_COMMON_ENV[@]}" -- "$bin/auth-migrate" grants
 # w5 provision-roles
@@ -208,19 +214,15 @@ pre_after=$(acl_digest devhealth)
 check_full preriver - - -INFO
 if [ "$pre_before" = "$pre_after" ]; then say "PASS preriver: read-only (auth/public ACL digest unchanged)"; else fail "preriver: ACL digest changed"; fi
 # w10 river-migrate (API_DATABASE_ROLE unset = the default devhealth_api, rivermigrate.go:42/216, as in the prod render)
-hook w10-river-migrate MIGRATION_DATABASE_URI="$DSN" RIVER_DATABASE_SCHEMA=river RIVER_DOMAIN_DATABASE_ROLE=devhealth_domain \
-  RIVER_QUEUE_DATABASE_ROLE=devhealth_queue RIVER_COORDINATOR_DATABASE_ROLE=devhealth_coordinator \
-  QUERY_API_DATABASE_ROLE=devhealth_query_api AUTH_DATABASE_SCHEMA=auth AUTH_PROXY_SESSIONS=true AUTH_PLATFORM_ROLES_OWNED=true \
-  -- "$bin/dho" migrate river --apply-and-check
-psql_adm devhealth -Atc "SELECT 'alembic_version ' || string_agg(version_num, ',' ORDER BY version_num) FROM public.alembic_version" | sed "s/^/[$CELL] /" || true
+hook w10-river-migrate "${RIVER_ENV[@]}" -- "$bin/dho" migrate river --apply-and-check
+alembic_line after-w10
 psql_adm devhealth -Atc "SELECT 'auth_schema_migrations_max ' || max(version) FROM auth.schema_migrations" | sed "s/^/[$CELL] /" || true
 
-# --- 3b. FORM-SHDEP-59-2 (PRECOND -3 P0i): River-leg roles' ACL rows in databases other than the app DB.
+# --- 3b. FORM-SHDEP-59-3 (PRECOND -3 P0i): River-leg roles' ACL rows in databases other than the app DB.
 # Runs while devhealth is the only database with grants (before any copy). The KEDA login is provisioned first, by a
 # second provision-roles pass with the prod render's KEDA env (the River schema exists now; on a fresh install the w5
 # pass cannot make it), so all 6 roles exist as in prod.
-hook w5b-provision-roles-keda "${ROLES_ENV[@]}" RIVER_KEDA_READONLY_DATABASE_ROLE=devhealth_keda_readonly \
-  RIVER_KEDA_READONLY_PASSWORD=ci-keda -- "$bin/dho" migrate roles
+hook w5b-provision-roles-keda "${ROLES_ENV[@]}" "${KEDA_ENV[@]}" -- "$bin/dho" migrate roles
 # check_shdep <label> <devhealth_query_api count> <total>: every statement ran; the other 5 roles |true|0
 # (the exists column is EXISTS (...)::text, so it prints true/false).
 check_shdep() {
@@ -238,6 +240,28 @@ check_shdep() {
   [ "$ok" = 1 ] && say "PASS $label"
   return 0
 }
+# PRE-ROLL shape (P0i runs on prod BEFORE the roll, so public.sync_run_cancel_requests, revision 0169, is absent).
+# The real dho cannot stop the chain at 0167: the chain is embedded (internal/pgmigrate/pgmigrate.go:84 go:embed sql,
+# no target flag), and its own downgrade refuses 0168 -> 0167 (internal/pgmigrate/sql/down/0168_*.sql RAISE: forward
+# only). So the pre-roll shape is the real `dho migrate postgres downgrade 0168` (sql/down/0169_*.sql: DROP TABLE
+# public.sync_run_cancel_requests + alembic_version 0168). For this FORM it is the pre-roll shape: the 3 markers
+# (auth.sessions, river.river_job, public.sync_runs, baseline head.json), the 6 roles, no other database; the only
+# 0168 difference (public.internal_service_credentials dropped) is no marker and no ACL row the FORM reads.
+hook preroll-downgrade-0168 "${MIGRATE_ENV[@]}" -- "$bin/dho" migrate postgres downgrade 0168
+alembic_line preroll
+[ "$(psql_adm devhealth -Atc "SELECT (to_regclass('public.sync_run_cancel_requests') IS NULL)::text || '|' || (to_regclass('public.sync_runs') IS NOT NULL)::text")" = 'true|true' ] \
+  || fail "preroll: want the 0169 table absent and public.sync_runs present"
+run shdep-preroll devhealth "$SHDEP"
+check_shdep shdep-preroll 0 0
+# THE ROLL: the same hook chain again on the pre-roll DB, prod hook order (provision-roles with the prod KEDA env).
+hook roll-w0-auth-migrate "${AUTH_COMMON_ENV[@]}" AUTH_SESSION_READER_ROLES=devhealth_api,devhealth_query_api \
+  AUTH_WORKLOAD_READER_ROLES=devhealth_api -- "$bin/auth-migrate"
+hook roll-w0-migrate-postgres "${MIGRATE_ENV[@]}" -- "$bin/dho" migrate postgres upgrade
+hook roll-w1-auth-grants "${AUTH_COMMON_ENV[@]}" -- "$bin/auth-migrate" grants
+hook roll-w5-provision-roles "${ROLES_ENV[@]}" "${KEDA_ENV[@]}" -- "$bin/dho" migrate roles
+hook roll-w10-river-migrate "${RIVER_ENV[@]}" -- "$bin/dho" migrate river --apply-and-check
+alembic_line after-roll
+# POST-ROLL: good, planted (other-DB row), wrong DB.
 run shdep-good devhealth "$SHDEP"
 check_shdep shdep-good 0 0
 # planted: a 2nd database; 1 table grant to devhealth_query_api there (dbid = that db: counted, the River leg's
@@ -289,5 +313,5 @@ check_stop m4-missing-role 'STOP-G roles=1 auth_tables=5 cancel_table=1 auth_col
 psql_adm fg_m4 -c 'ALTER ROLE devhealth_query_api_m4 RENAME TO devhealth_query_api'
 
 docker rm -f pg >/dev/null
-if [ "$status" = 0 ]; then say "RESULT PASS (preriver, shdep-good, shdep-planted, shdep-wrongdb, good, m1, m2, m3, m3b, m4, m5)"; else say "RESULT FAIL"; fi
+if [ "$status" = 0 ]; then say "RESULT PASS (preriver, shdep-preroll, shdep-good, shdep-planted, shdep-wrongdb, good, m1, m2, m3, m3b, m4, m5)"; else say "RESULT FAIL"; fi
 exit "$status"

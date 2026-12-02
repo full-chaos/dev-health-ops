@@ -1106,10 +1106,13 @@ func TestExplicitHeadBesideALiteralSiblingOfAWildcard(t *testing.T) {
 // it at construction; an exact path and a "{$}" path are unaffected.
 func TestATrailingSlashPatternIsRejectedAtConstruction(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	methods := []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodHead}
 	for _, pattern := range []string{"/v1/tokens/", "/f/", "/"} {
-		_, err := NewServer(testOptions(Route{Method: http.MethodPost, Pattern: pattern, Handler: ok}))
-		if err == nil || !strings.Contains(err.Error(), "must not end in") {
-			t.Errorf("pattern %q: err = %v, want a trailing-slash rejection", pattern, err)
+		for _, method := range methods {
+			_, err := NewServer(testOptions(Route{Method: method, Pattern: pattern, Handler: ok}))
+			if err == nil || !strings.Contains(err.Error(), "must not end in") || !strings.Contains(err.Error(), `"`+pattern+`"`) {
+				t.Errorf("%s %q: err = %v, want a trailing-slash rejection naming the pattern", method, pattern, err)
+			}
 		}
 	}
 	t.Logf("NewServer error: %v", func() error {

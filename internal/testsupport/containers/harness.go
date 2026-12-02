@@ -486,9 +486,11 @@ func start(
 	request testcontainers.ContainerRequest,
 	containerPort string,
 ) (testcontainers.Container, string, string, error) {
-	container, err := newGenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: request,
-		Started:          true,
+	container, err := retryCreate(ctx, func(ctx context.Context) (testcontainers.Container, error) {
+		return newGenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: request,
+			Started:          true,
+		})
 	})
 	if err != nil {
 		return nil, "", "", err

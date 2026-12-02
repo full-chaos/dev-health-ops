@@ -44,3 +44,4 @@ con-doc-templates	con-docs	/contribute/documentation/templates/	Documentation au
 con-doc-style	con-docs	/contribute/documentation/style-guide/	Documentation editorial and accessibility style	reference	true	public	planned	false	
 con-doc-reader-tasks	con-docs	/contribute/documentation/reader-tasks/	Representative documentation tasks	reference	true	public	planned	false	
 con-doc-ia-diagrams	con-docs	/contribute/documentation/ia-diagrams/	IA diagrams	architecture	true	public	planned	false	
+con-doc-screenshot-manifest	con-docs	/contribute/documentation/screenshot-manifest/	Screenshot manifest	reference	true	public	active	false	

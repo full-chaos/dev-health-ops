@@ -34,6 +34,16 @@ Use any of these:
 - the **Ask Dev** row in the left navigation, which opens the full page at `/dev`;
 - **Open full page** in the side panel, which moves the conversation to the full page.
 
+![The top bar with the Open Ask Dev button, the Full Chaos logo, between the search box and the Sources button.](../../assets/ask-dev/use-ask-dev-top-bar-button.png)
+
+The side panel opens beside the page you are on, with a box for your question and a **History** button.
+
+![The Ask Dev side panel open beside the Home page, with an empty conversation and the question box at the bottom.](../../assets/ask-dev/use-ask-dev-side-panel.png)
+
+The full page shows the same conversation with a conversation list on the left and room for wide answers.
+
+![The Ask Dev full page with the conversation list on the left, an empty conversation in the middle, and a sources area on the right.](../../assets/ask-dev/use-ask-dev-full-page.png)
+
 ## 2. Ask a question
 
 Type in the box that reads "Ask about a project, a repository, a team…". A question can be up to 8,000 characters.
@@ -43,6 +53,8 @@ Ask Dev handles questions of these kinds: status, completion forecast, investmen
 ### Page context
 
 On some pages Ask Dev offers a removable chip for what the page shows, such as one repository or one team. Chips appear only where an administrator has also enabled contextual entry points. A chip is a hint, not a limit: nothing is sent when you open the panel, only the entity identifiers go with your next question, and you can remove the chip first. Filters, the time window, your role, and people are never sent.
+
+![The Ask Dev side panel on the Flow page with a Context from this page chip that reads Organization: My Organization and has a remove button.](../../assets/ask-dev/use-ask-dev-page-context-chip.png)
 
 ## 3. Read the answer
 
@@ -66,7 +78,9 @@ Ask Dev words its explanations as what the evidence *appears* or *suggests*. Che
 
 ## 5. Manage conversations
 
-Your history lists your conversations. You can reopen one or delete it. Deleting cannot be undone, and it does not stop a question that is still running. Renaming a conversation is not available.
+Your history lists your conversations. Select **History** in the side panel to see it. You can reopen one or delete it. Deleting cannot be undone, and it does not stop a question that is still running. Renaming a conversation is not available.
+
+![The Ask Dev side panel showing the History view, with a Back to conversation button, a New conversation button and a message that no repository is available.](../../assets/ask-dev/use-ask-dev-history.png)
 
 Retention is a per-conversation tier of 0 days or 30 days. A conversation from the web app uses the service default, which is 0 days: the content is meant to be removed 24 hours after its last turn. An expired conversation is not served on any read; the stored rows are removed only where the operator has turned on the Ask Dev service's retention cleanup job, and the web app does not request the 30-day tier. Do not rely on a conversation being kept.
 

@@ -22,9 +22,8 @@ printf 'package\tengine\twall_s\ttest_s\tstart_s\tclose_s\tschema_s\tsetup_share
 for pkg in "${PKGS[@]}"; do
   name="${pkg#./internal/}"; name="${name//\//_}"
   log="${OUT}/${name}.log"
-  tmo="$(bash ci/check_go.sh job-timeout 8)"
   rc=0
-  DEV_HEALTH_TEST_HARNESS_TIMING=1 go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -v "${pkg}" >"${log}" 2>&1 || rc=$?
+  DEV_HEALTH_TEST_HARNESS_TIMING=1 go test -mod=readonly -trimpath -tags=integration -count=1 -timeout=8m -v "${pkg}" >"${log}" 2>&1 || rc=$?
   if [ "${rc}" -ne 0 ]; then
     echo "harness-timing: ${pkg} failed (rc ${rc}); log follows" >&2
     tail -n 60 "${log}" >&2

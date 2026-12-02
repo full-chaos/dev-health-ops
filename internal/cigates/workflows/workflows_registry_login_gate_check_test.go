@@ -36,6 +36,7 @@ var jobLoginCensus = map[jobKey]loginCount{
 	{"docker-images.yml", "go-api-tools-merge"}:                  {1, 0},
 	{"docker-images.yml", "fan-in-latest"}:                       {1, 0},
 	{"freeze-provider-worlds.yml", "freeze"}:                     {1, 0},
+	{"harness-timing-11459.yml", "probe"}:                        {1, 0},
 	{"go-quality.yml", "go-quality-leg"}:                         {1, 1},
 	{"go-workers-compose-proof.yml", "go-workers-compose-proof"}: {1, 0},
 	{"go.yml", "go-storage-integration-shard"}:                   {1, 1},

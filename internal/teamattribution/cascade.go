@@ -2798,8 +2798,11 @@ LIMIT ?`, orgID, asOf, asOf, GithubWorkItemDerivationContextLimit+1)
 // LoadDonorRows reads the own primary attribution row of each item of ids:
 // the newest primary row of the item in work_item_team_attributions (by
 // computed_at), with its team and source. An item with no primary row, or
-// whose newest primary row names no team, has no entry. The rows are the
-// donors a linked item copies (BuildLinkedIssueIndexFromRows).
+// whose newest primary row names no team, has no entry. An id stored under
+// more than one repository (a GitHub issue on a Projects v2 board is also
+// written under the zero repository) whose copies' newest primary rows name
+// more than one team has no entry either: the donor gives no team. The rows
+// are the donors a linked item copies (BuildLinkedIssueIndexFromRows).
 func (source ClickHouseFactSource) LoadDonorRows(
 	ctx context.Context, orgID string, ids []string,
 ) (map[string]GithubWorkItemDerivationDonorRow, error) {
@@ -2820,11 +2823,19 @@ func (source ClickHouseFactSource) loadDonorRowsChunk(
 ) error {
 	rows, err := source.Conn.Query(ctx, `
 SELECT work_item_id,
-       argMax(ifNull(team_id, ''), computed_at),
-       argMax(ifNull(team_name, ''), computed_at),
-       argMax(toString(source), computed_at)
-FROM work_item_team_attributions FINAL
-WHERE org_id = ? AND has(?, work_item_id) AND is_primary = 1
+       if(uniqExact(repo_id) > 1 AND uniqExactIf(copy_team_id, copy_team_id != '') > 1, '', argMax(copy_team_id, copy_computed_at)),
+       argMax(copy_team_name, copy_computed_at),
+       argMax(copy_source, copy_computed_at)
+FROM (
+    SELECT work_item_id, repo_id,
+           argMax(ifNull(team_id, ''), computed_at) AS copy_team_id,
+           argMax(ifNull(team_name, ''), computed_at) AS copy_team_name,
+           argMax(toString(source), computed_at) AS copy_source,
+           max(computed_at) AS copy_computed_at
+    FROM work_item_team_attributions FINAL
+    WHERE org_id = ? AND has(?, work_item_id) AND is_primary = 1
+    GROUP BY work_item_id, repo_id
+)
 GROUP BY work_item_id
 LIMIT ?`, orgID, ids, len(ids)+1)
 	if err != nil {

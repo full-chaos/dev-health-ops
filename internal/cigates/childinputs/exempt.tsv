@@ -16,7 +16,6 @@ internal/cigates/affected	bash,dynamic	existing before the gate (CHAOS-11747): t
 internal/cigates/affectedmatrix	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/affectedmodule	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/affectedreject	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/bigboyrender	dynamic,git,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/chartgates	dynamic,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/chdatetime	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/checkgo	bash,dynamic,jq,setsid	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
@@ -36,7 +35,6 @@ internal/cigates/raceunweighted	bash	existing before the gate (CHAOS-11747): the
 internal/cigates/releasetag	dynamic,git,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/retiredcredentialnames	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/retiredservicecred	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/routing	dynamic,git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/scripts	bash,chmod,dynamic,git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/splitshards	dynamic,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/suitecatalog	bash	existing before the gate (CHAOS-11747): the reads of its children are not checked yet

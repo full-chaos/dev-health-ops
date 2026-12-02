@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // The leg file is validated as a whole before any event filter: one static leg with args "static", test-K-of-N with args "test K N"
@@ -131,7 +133,7 @@ func runQualityHelperNames(t *testing.T, jobs, namesFile string) bool {
 		arg = "@" + filepath.Join(dir, "names.txt")
 	}
 	cmd := exec.Command("bash", filepath.Join(rootOf(t), "ci", "queue_tested_sha.sh"), qualityRepo, qualitySha, "go-quality.yml", qualityLegPrefix, qualityLegStep, arg)
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir)
+	cmd.Env = cienv.Scrubbed("PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir)
 	return cmd.Run() == nil
 }
 

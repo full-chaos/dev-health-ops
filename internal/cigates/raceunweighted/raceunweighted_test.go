@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // CHAOS-10481: the providersync race leg runs go test -json and fails, naming the test, when a top-level test took >= 30 s and
@@ -109,7 +111,7 @@ func checkGo(t *testing.T, args []string, stream []string, rc int, weights strin
 	log := write(filepath.Join(dir, "calls.log"), "")
 	testLog := write(filepath.Join(dir, "test-calls.log"), "")
 	root := repoRoot(t)
-	full := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+	full := cienv.Scrubbed("PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE_GO_JSON="+jsonFile, "FAKE_GO_LOG="+log, "FAKE_GO_TEST_LOG="+testLog, fmt.Sprintf("FAKE_GO_RC=%d", rc),
 		"TMPDIR="+filepath.Join(dir, "tmp"), "GO_TEST_JSON_DIR="+filepath.Join(dir, "json"),
 		"FAKE_GO_RACE_SPLIT_WEIGHTS="+filepath.Join(root, "ci", "go_race_split_weights.tsv"),

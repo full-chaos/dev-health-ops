@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 func authProofRoot(t *testing.T) string {
@@ -158,7 +160,7 @@ func TestAuthComposeProofRefusesAProjectThatAlreadyHasResources(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("bash", filepath.Join(root, "ci", "check_auth_compose.sh"))
-			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "AUTH_COMPOSE_PROOF_PROJECT=authproofcollision")
+			cmd.Env = cienv.Scrubbed("PATH="+bin+":"+os.Getenv("PATH"), "AUTH_COMPOSE_PROOF_PROJECT=authproofcollision")
 			out, err := cmd.CombinedOutput()
 			calls, _ := os.ReadFile(log)
 			reached := strings.Contains(string(calls), " up ")
@@ -196,7 +198,7 @@ func TestAuthComposeProofIgnoresContainersOfOtherHostUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", filepath.Join(root, "ci", "check_auth_compose.sh"))
-	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "AUTH_COMPOSE_PROOF_PROJECT=acp561stubproj")
+	cmd.Env = cienv.Scrubbed("PATH="+bin+":"+os.Getenv("PATH"), "AUTH_COMPOSE_PROOF_PROJECT=acp561stubproj")
 	out, _ := cmd.CombinedOutput()
 	if strings.Contains(string(out), "does not carry the") || strings.Contains(string(out), "disappeared") {
 		t.Errorf("a container of another host user failed the proof:\n%s", out)
@@ -215,7 +217,7 @@ func TestAuthComposeProofDefaultProjectNameIsUnguessable(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", filepath.Join(root, "ci", "check_auth_compose.sh"))
-	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	cmd.Env = cienv.Scrubbed("PATH=" + bin + ":" + os.Getenv("PATH"))
 	_, _ = cmd.CombinedOutput()
 	calls, _ := os.ReadFile(log)
 	m := regexp.MustCompile(`compose -p (\S+)`).FindStringSubmatch(string(calls))

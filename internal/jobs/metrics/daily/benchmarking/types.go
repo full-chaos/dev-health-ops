@@ -64,6 +64,9 @@ type MetricDefinition struct {
 	// deployment_frequency uses one (it shares dora_metrics_daily with other
 	// metrics and must select its own by name).
 	ExtraFilters []string
+	// TeamViewOrder, when set, makes the team series read each team's view of the table (rowview.TeamSource) by this
+	// version order, in place of ExtraFilters; the global series keeps the org form.
+	TeamViewOrder string
 }
 
 // PeriodComparisonRecord mirrors testops_schemas.py:480-496.

@@ -4,9 +4,20 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/testcontainers/testcontainers-go"
 )
+
+type fakeContainer struct {
+	testcontainers.Container
+	terminated int
+}
+
+func (f *fakeContainer) Terminate(context.Context, ...testcontainers.TerminateOption) error {
+	f.terminated++
+	return nil
+}
 
 func TestRetryCreateDecision(t *testing.T) {
 	boom := errors.New("boom")
@@ -40,5 +51,40 @@ func TestRetryCreateDecision(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestRetryCreateTerminatesFirstContainer(t *testing.T) {
+	first := &fakeContainer{}
+	calls := 0
+	_, err := retryCreate(context.Background(), func(context.Context) (testcontainers.Container, error) {
+		calls++
+		if calls == 1 {
+			return first, context.DeadlineExceeded
+		}
+		return &fakeContainer{}, nil
+	})
+	if err != nil || calls != 2 || first.terminated != 1 {
+		t.Fatalf("err=%v calls=%d terminated=%d", err, calls, first.terminated)
+	}
+}
+
+func TestRetryCreateFirstAttemptCannotTakeWholeCallerBudget(t *testing.T) {
+	caller, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	calls := 0
+	_, err := retryCreate(caller, func(ctx context.Context) (testcontainers.Container, error) {
+		calls++
+		if calls == 1 {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		if caller.Err() != nil {
+			t.Fatal("caller ctx dead before the retry")
+		}
+		return nil, nil
+	})
+	if err != nil || calls != 2 {
+		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }

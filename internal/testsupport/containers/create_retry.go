@@ -3,20 +3,33 @@ package containers
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// retryCreate runs create once more when the first call failed on a create
-// deadline while the caller's own ctx is still live (a slow Docker daemon or
-// image pull). Any other error, or a dead ctx, is returned as is.
+// retryCreate gives the first create half of the caller's remaining time, so
+// a hung Docker create cannot eat the whole caller deadline. When that first
+// attempt fails on its own deadline while the caller ctx is still live, it
+// terminates any container the attempt returned and creates once more with
+// the caller ctx. Any other error is returned as is.
 func retryCreate(
 	ctx context.Context,
 	create func(context.Context) (testcontainers.Container, error),
 ) (testcontainers.Container, error) {
-	container, err := create(ctx)
-	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-		return create(ctx)
+	attemptCtx, cancel := ctx, context.CancelFunc(func() {})
+	if deadline, ok := ctx.Deadline(); ok {
+		attemptCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
 	}
-	return container, err
+	container, err := create(attemptCtx)
+	cancel()
+	if err == nil || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+		return container, err
+	}
+	if container != nil {
+		termCtx, termCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		_ = container.Terminate(termCtx)
+		termCancel()
+	}
+	return create(ctx)
 }

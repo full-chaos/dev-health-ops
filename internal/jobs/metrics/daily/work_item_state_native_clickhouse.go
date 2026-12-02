@@ -366,7 +366,7 @@ func WriteWorkItemStateDurationsDaily(
 	}
 	dayValue := time.Date(day.UTC().Year(), day.UTC().Month(), day.UTC().Day(), 0, 0, 0, 0, time.UTC)
 	computedAtUTC := computedAt.UTC()
-	viewRows, keys, firsts := workItemViews(orgRows, scopeRows, stateDurationsDailyKey, teamRows...)
+	viewRows, keys, firsts := workItemViews(orgRows, scopeRows, teamRows, nil, stateDurationsDailyKey)
 	legacy, err := legacyRetractionVersions(ctx, conn, teamkeytables.WorkItemStateDurationsDaily, organizationID, dayValue, keys, computedAtUTC)
 	if err != nil {
 		return 0, err

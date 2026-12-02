@@ -34,6 +34,7 @@ internal/atlassianteams	environment_proxy_test.go	unexpressed
 internal/atlassianteams	vendored_redirect_test.go	unexpressed
 internal/auth/accessverify	jwks_metrics_test.go	unexpressed
 internal/auth/authorization	imports_test.go	unexpressed
+internal/auth/authorization	repo_inputs_test.go	unexpressed
 internal/auth/authruntime	orgs_owned_removed_test.go	unexpressed
 internal/auth/authruntime	repo_inputs_test.go	unexpressed
 internal/auth/authruntime	wrong_class_gate_test.go	cmd/auth-service
@@ -150,6 +151,7 @@ internal/cigates/testshard	standin_test.go	unexpressed
 internal/cigates/testshard	testshard_test.go	unexpressed
 internal/cigates/testshard	weightscensus_test.go	unexpressed
 internal/cigates/webproxyproof	proof_test.go	unexpressed
+internal/cigates/webproxyproof	repo_inputs_test.go	unexpressed
 internal/cigates/weightsfiles	ci_script_helpers_test.go	unexpressed
 internal/cigates/weightsfiles	free_run_test.go	unexpressed
 internal/cigates/workflowpaths	docs_only_go_inputs_test.go	unexpressed
@@ -197,6 +199,7 @@ internal/cigates/workflows	workflows_wire_parity_test.go	unexpressed
 internal/cli	flagparse_census_test.go	cmd/dho
 internal/cli	flagparse_census_test.go	unexpressed
 internal/deploy/inputs	hookrender_test.go	unexpressed
+internal/deploy/inputs	repo_child_inputs_test.go	unexpressed
 internal/deploy/run	run.go	unexpressed
 internal/deploy/run	state_test.go	unexpressed
 internal/fixturescli	provider_worlds_producer_integration_test.go	unexpressed
@@ -226,6 +229,7 @@ internal/localgit	git.go	unexpressed
 internal/localgit	localgit_test.go	unexpressed
 internal/mail	environment_proxy_test.go	unexpressed
 internal/migrationmatrix	live.go	unexpressed
+internal/pgmigrate	repo_inputs_test.go	unexpressed
 internal/pgmigrate	squash_test.go	unexpressed
 internal/platform/logging	binaries_enumeration_test.go	cmd/...
 internal/platform/logging	provider_origin_sources_test.go	unexpressed

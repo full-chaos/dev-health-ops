@@ -180,14 +180,14 @@ WHERE org_id = {org_id:String} AND is_primary IN (1, 2) AND team_id IN {owner_te
 // none.
 func (l Loader) ReadOwners(ctx context.Context, teams []string) (map[Address][]workitemmetrics.TeamOwner, error) {
 	out := map[Address][]workitemmetrics.TeamOwner{}
-	var named []string
+	var ownerTeams []string
 	for _, team := range teams {
 		if team != "" {
-			named = append(named, team)
+			ownerTeams = append(ownerTeams, team)
 		}
 	}
-	if len(named) > 0 {
-		rows, err := l.Client.Query(ctx, ownerTeamSource+l.Budget, append(l.Bindings(), dhclickhouse.Binding{Name: "owner_teams", Value: named}))
+	if len(ownerTeams) > 0 {
+		rows, err := l.Client.Query(ctx, ownerTeamSource+l.Budget, append(l.Bindings(), dhclickhouse.Binding{Name: "owner_teams", Value: ownerTeams}))
 		if err != nil {
 			return nil, fmt.Errorf("linkeditems: owners: %w", err)
 		}

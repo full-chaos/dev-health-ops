@@ -103,6 +103,35 @@ type gitLabTestsSkippedItem struct {
 	CapBytes  int64  `json:"b"`
 }
 
+// gitLabTestsSkippedItemsWellFormed accepts only skip evidence the writer can have written: no null value for a present key, a
+// canonical positive pipeline id, a positive cap, one marker per (run, component), each marker's component in the truncated
+// set (a skip always adds it, so reports_complete is false), and an overflow only behind a full sample.
+func gitLabTestsSkippedItemsWellFormed(raw string, cursor gitLabTestsChunkCursor, truncated map[string]bool) bool {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &keys) != nil {
+		return false
+	}
+	for _, key := range []string{"si", "sio"} {
+		if value, present := keys[key]; present && strings.TrimSpace(string(value)) == "null" {
+			return false
+		}
+	}
+	if cursor.SkippedItemsOverflow > 0 && len(cursor.SkippedItems) != gitLabTestsMaxSkippedItems {
+		return false
+	}
+	markers := map[gitLabTestsSkippedItem]bool{}
+	for _, item := range cursor.SkippedItems {
+		id, err := strconv.ParseInt(item.RunID, 10, 64)
+		key := gitLabTestsSkippedItem{RunID: item.RunID, Component: item.Component}
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != item.RunID || !gitLabTestsSizeSkipComponent(item.Component) ||
+			!truncated[item.Component] || item.CapBytes <= 0 || markers[key] {
+			return false
+		}
+		markers[key] = true
+	}
+	return true
+}
+
 func gitLabTestsSizeSkipComponent(component string) bool {
 	return component == gitLabReportTooLargeComponent || component == gitLabArtifactOversizedComponent
 }
@@ -392,13 +421,8 @@ func decodeGitLabTestsChunkCursor(raw string) (gitLabTestsChunkCursor, error) {
 		}
 		seen[component] = true
 	}
-	markers := map[gitLabTestsSkippedItem]bool{}
-	for _, item := range cursor.SkippedItems {
-		key := gitLabTestsSkippedItem{RunID: item.RunID, Component: item.Component}
-		if item.RunID == "" || !gitLabTestsSizeSkipComponent(item.Component) || item.CapBytes < 0 || markers[key] {
-			return gitLabTestsChunkCursor{}, ErrChunkCheckpointConflict
-		}
-		markers[key] = true
+	if !gitLabTestsSkippedItemsWellFormed(raw, cursor, seen) {
+		return gitLabTestsChunkCursor{}, ErrChunkCheckpointConflict
 	}
 	return cursor, nil
 }

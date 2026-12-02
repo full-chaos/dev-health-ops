@@ -20,7 +20,7 @@ func gitLabWidestCursor(phase string, repoLen int) gitLabTestsChunkCursor {
 	}
 	for index := range gitLabTestsMaxSkippedItems {
 		widest.SkippedItems = append(widest.SkippedItems, gitLabTestsSkippedItem{
-			RunID: strings.Repeat("9", 18) + strconv.Itoa(index), Component: gitLabArtifactOversizedComponent, CapBytes: math.MaxInt64,
+			RunID: "922337203685477580" + strconv.Itoa(index), Component: gitLabArtifactOversizedComponent, CapBytes: math.MaxInt64,
 		})
 	}
 	widest.SkippedItemsOverflow = math.MaxInt

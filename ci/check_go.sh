@@ -3103,42 +3103,31 @@ REMAINING_INTEGRATION_PACKAGE_KEY="internal/jobs/metrics/remaining"
 # 493 s, so CHAOS-11658 took it out of this list. An isolated package needs an empty shard when its turn comes in the
 # longest-weight-first order: at its true weight it would find none and the plan would fail.
 INTEGRATION_ISOLATED_PACKAGE_KEYS=" ${DEV_HEALTH_GO_INTEGRATION_ISOLATED_KEYS:-internal/workerservice internal/queryapi/server internal/jobs/metrics/remaining} "
-DAILY_TEST_SHARD_COUNT=0
-DAILY_INTEGRATION_TEST_WEIGHT=0
-DAILY_ORDINARY_TEST_WEIGHT=0
-declare -A DAILY_INTEGRATION_TEST_NAMES=()
-declare -A DAILY_TEST_CLASS=()
-declare -A DAILY_TEST_SHARD_BY_NAME=()
-declare -a DAILY_TEST_NAMES=()
-declare -a DAILY_TEST_SHARD_TOTALS=()
-declare -a DAILY_TEST_SHARD_COUNTS=()
-WORKERSERVICE_TEST_SHARD_COUNT=0
-WORKERSERVICE_INTEGRATION_TEST_WEIGHT=0
-WORKERSERVICE_ORDINARY_TEST_WEIGHT=0
-declare -A WORKERSERVICE_INTEGRATION_TEST_NAMES=()
-declare -A WORKERSERVICE_TEST_CLASS=()
-declare -A WORKERSERVICE_TEST_SHARD_BY_NAME=()
-declare -a WORKERSERVICE_TEST_NAMES=()
-declare -a WORKERSERVICE_TEST_SHARD_TOTALS=()
-declare -a WORKERSERVICE_TEST_SHARD_COUNTS=()
-QAPISERVER_TEST_SHARD_COUNT=0
-QAPISERVER_INTEGRATION_TEST_WEIGHT=0
-QAPISERVER_ORDINARY_TEST_WEIGHT=0
-declare -A QAPISERVER_INTEGRATION_TEST_NAMES=()
-declare -A QAPISERVER_TEST_CLASS=()
-declare -A QAPISERVER_TEST_SHARD_BY_NAME=()
-declare -a QAPISERVER_TEST_NAMES=()
-declare -a QAPISERVER_TEST_SHARD_TOTALS=()
-declare -a QAPISERVER_TEST_SHARD_COUNTS=()
-REMAINING_TEST_SHARD_COUNT=0
-REMAINING_INTEGRATION_TEST_WEIGHT=0
-REMAINING_ORDINARY_TEST_WEIGHT=0
-declare -A REMAINING_INTEGRATION_TEST_NAMES=()
-declare -A REMAINING_TEST_CLASS=()
-declare -A REMAINING_TEST_SHARD_BY_NAME=()
-declare -a REMAINING_TEST_NAMES=()
-declare -a REMAINING_TEST_SHARD_TOTALS=()
-declare -a REMAINING_TEST_SHARD_COUNTS=()
+# CHAOS-9672: the daily, workerservice, queryapiserver and remaining targets share one name-partitioned shard planner
+# (plan_split_test_shards); a target's state is its global PREFIX_* variables, declared here for every row.
+SPLIT_TEST_TARGETS=(daily workerservice queryapiserver remaining)
+
+# split_target_prefix TARGET: the variable prefix of a split target; fails for any other name.
+split_target_prefix() {
+  case "$1" in
+    daily) printf 'DAILY\n' ;;
+    workerservice) printf 'WORKERSERVICE\n' ;;
+    queryapiserver) printf 'QAPISERVER\n' ;;
+    remaining) printf 'REMAINING\n' ;;
+    *) die "unknown split test target '$1'" ;;
+  esac
+}
+
+for split_declare_target in "${SPLIT_TEST_TARGETS[@]}"; do
+  split_declare_prefix="$(split_target_prefix "${split_declare_target}")"
+  declare -g "${split_declare_prefix}_TEST_SHARD_COUNT=0" "${split_declare_prefix}_INTEGRATION_TEST_WEIGHT=0" \
+    "${split_declare_prefix}_ORDINARY_TEST_WEIGHT=0"
+  declare -gA "${split_declare_prefix}_INTEGRATION_TEST_NAMES=()" "${split_declare_prefix}_TEST_CLASS=()" \
+    "${split_declare_prefix}_TEST_SHARD_BY_NAME=()"
+  declare -ga "${split_declare_prefix}_TEST_NAMES=()" "${split_declare_prefix}_TEST_SHARD_TOTALS=()" \
+    "${split_declare_prefix}_TEST_SHARD_COUNTS=()"
+done
+unset split_declare_target split_declare_prefix
 declare -A PROVIDER_INTEGRATION_TEST_NAMES=()
 declare -A PROVIDER_TEST_WEIGHTS=()
 declare -A PROVIDER_TEST_CLASS=()
@@ -4403,83 +4392,100 @@ plan_providersync_test_shards() {
   done
 }
 
-# The daily manifest owns the number of test shards and the two relative
-# weights. The complete test-name set always comes from the current Go
-# package (go list names the active files; their top-level Test functions are
-# read from source), so a checked-in list cannot drift. Every discovered test
-# is assigned to exactly one shard by construction; tests/tooling asserts the
-# set equals `go test -list` of the package.
-load_daily_test_shard_manifest() {
-  local manifest="${DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST}"
+# The daily, workerservice, queryapiserver and remaining targets are name-partitioned shards of one package each
+# (CHAOS-9672: one planner, four rows in SPLIT_TEST_TARGETS). A target's state is its global PREFIX_* variables:
+# PREFIX_INTEGRATION_PACKAGE_KEY, PREFIX_TEST_SHARD_COUNT, PREFIX_INTEGRATION_TEST_WEIGHT, PREFIX_ORDINARY_TEST_WEIGHT,
+# PREFIX_TEST_NAMES, PREFIX_INTEGRATION_TEST_NAMES, PREFIX_TEST_CLASS, PREFIX_TEST_SHARD_BY_NAME, PREFIX_TEST_SHARD_TOTALS,
+# PREFIX_TEST_SHARD_COUNTS and PREFIX_UNFILTERED. Its manifest path is DEV_HEALTH_GO_PREFIX_TEST_SHARD_MANIFEST.
+# Each manifest owns the number of test shards and the two relative weights. The complete test-name set always comes from the
+# current Go package (go list names the active files; their top-level Test functions are read from source), so a checked-in
+# list cannot drift. Every discovered test is assigned to exactly one shard by construction; tests/tooling asserts the set
+# equals 'go test -list' of the package.
+load_split_test_shard_manifest() {
+  local target="$1" prefix manifest_var manifest
+  prefix="$(split_target_prefix "${target}")" || exit 2
+  manifest_var="DEV_HEALTH_GO_${prefix}_TEST_SHARD_MANIFEST"
+  manifest="${!manifest_var}"
+  local -n shard_count="${prefix}_TEST_SHARD_COUNT"
+  local -n integration_weight="${prefix}_INTEGRATION_TEST_WEIGHT"
+  local -n ordinary_weight="${prefix}_ORDINARY_TEST_WEIGHT"
   local line_number=0 key value extra
   local shards_seen=0 integration_weight_seen=0 ordinary_weight_seen=0
 
-  [ -f "${manifest}" ] || die "daily test shard manifest not found: ${manifest}"
+  [ -f "${manifest}" ] || die "${target} test shard manifest not found: ${manifest}"
 
-  DAILY_TEST_SHARD_COUNT=0
-  DAILY_INTEGRATION_TEST_WEIGHT=0
-  DAILY_ORDINARY_TEST_WEIGHT=0
+  shard_count=0
+  integration_weight=0
+  ordinary_weight=0
   while IFS=$'\t ' read -r key value extra; do
     line_number=$((line_number + 1))
     case "${key}" in
       ""|\#*) continue ;;
     esac
     [ -z "${extra}" ] \
-      || die "daily test shard manifest ${manifest}:${line_number} must contain exactly two fields"
+      || die "${target} test shard manifest ${manifest}:${line_number} must contain exactly two fields"
     case "${value}" in
       ""|*[!0-9]*)
-        die "daily test shard manifest ${manifest}:${line_number} has non-numeric value '${value}'"
+        die "${target} test shard manifest ${manifest}:${line_number} has non-numeric value '${value}'"
         ;;
     esac
     [ "${value}" -gt 0 ] \
-      || die "daily test shard manifest ${manifest}:${line_number} values must be positive"
+      || die "${target} test shard manifest ${manifest}:${line_number} values must be positive"
     case "${key}" in
       shards)
-        [ "${shards_seen}" -eq 0 ] || die "daily test shard manifest declares 'shards' more than once"
+        [ "${shards_seen}" -eq 0 ] || die "${target} test shard manifest declares 'shards' more than once"
         shards_seen=1
-        DAILY_TEST_SHARD_COUNT="${value}"
+        shard_count="${value}"
         ;;
       integration-test-weight)
         [ "${integration_weight_seen}" -eq 0 ] \
-          || die "daily test shard manifest declares 'integration-test-weight' more than once"
+          || die "${target} test shard manifest declares 'integration-test-weight' more than once"
         integration_weight_seen=1
-        DAILY_INTEGRATION_TEST_WEIGHT="${value}"
+        integration_weight="${value}"
         ;;
       ordinary-test-weight)
         [ "${ordinary_weight_seen}" -eq 0 ] \
-          || die "daily test shard manifest declares 'ordinary-test-weight' more than once"
+          || die "${target} test shard manifest declares 'ordinary-test-weight' more than once"
         ordinary_weight_seen=1
-        DAILY_ORDINARY_TEST_WEIGHT="${value}"
+        ordinary_weight="${value}"
         ;;
       *)
-        die "daily test shard manifest ${manifest}:${line_number} has unknown key '${key}'"
+        die "${target} test shard manifest ${manifest}:${line_number} has unknown key '${key}'"
         ;;
     esac
   done < "${manifest}"
 
-  [ "${shards_seen}" -eq 1 ] || die "daily test shard manifest must declare one 'shards' row"
+  [ "${shards_seen}" -eq 1 ] || die "${target} test shard manifest must declare one 'shards' row"
   [ "${integration_weight_seen}" -eq 1 ] \
-    || die "daily test shard manifest must declare one 'integration-test-weight' row"
+    || die "${target} test shard manifest must declare one 'integration-test-weight' row"
   [ "${ordinary_weight_seen}" -eq 1 ] \
-    || die "daily test shard manifest must declare one 'ordinary-test-weight' row"
-  [ "${DAILY_TEST_SHARD_COUNT}" -ge 2 ] \
-    || die "daily test shard manifest must declare at least two shards"
+    || die "${target} test shard manifest must declare one 'ordinary-test-weight' row"
+  [ "${shard_count}" -ge 2 ] \
+    || die "${target} test shard manifest must declare at least two shards"
 }
 
-discover_daily_tests() {
+discover_split_tests() {
+  local target="$1" prefix
+  prefix="$(split_target_prefix "${target}")" || exit 2
+  local key_var="${prefix}_INTEGRATION_PACKAGE_KEY" package_key
+  package_key="${!key_var}"
+  local -n test_names="${prefix}_TEST_NAMES"
+  local -n integration_names="${prefix}_INTEGRATION_TEST_NAMES"
+  local -n test_class="${prefix}_TEST_CLASS"
+  local -n shard_count="${prefix}_TEST_SHARD_COUNT"
   local files_output go_file source_file test_name integration_file
   declare -A discovered_names=()
 
-  integration_test_files . "./${DAILY_INTEGRATION_PACKAGE_KEY}"
-  files_output="${TEST_FILES_TAGGED[./${DAILY_INTEGRATION_PACKAGE_KEY}]-}"
+  integration_test_files . "./${package_key}"
+  files_output="${TEST_FILES_TAGGED[./${package_key}]-}"
 
-  DAILY_TEST_NAMES=()
-  DAILY_INTEGRATION_TEST_NAMES=()
-  scan_listed_go_tests 'daily' "${ROOT}/${DAILY_INTEGRATION_PACKAGE_KEY}" "${files_output}"
-  DAILY_UNFILTERED="$(split_package_hook "${DAILY_INTEGRATION_PACKAGE_KEY}" "${files_output}")"
+  test_names=()
+  integration_names=()
+  scan_listed_go_tests "${target}" "${ROOT}/${package_key}" "${files_output}"
+  printf -v "${prefix}_UNFILTERED" '%s' "$(split_package_hook "${package_key}" "${files_output}")"
   while IFS= read -r go_file; do
     [ -n "${go_file}" ] || continue
-    source_file="${ROOT}/${DAILY_INTEGRATION_PACKAGE_KEY}/${go_file}"
+    source_file="${ROOT}/${package_key}/${go_file}"
     integration_file=0
     if [ -n "${TEST_FILE_TAG_ONLY[${source_file}]+set}" ]; then
       integration_file=1
@@ -4489,737 +4495,150 @@ discover_daily_tests() {
       # TestMain is the process entry point, not a selectable test.
       [ "${test_name}" != "TestMain" ] || continue
       case "${test_name}" in
-        Test*) go_test_name_ok "${test_name}" || die "daily source discovery returned unsupported top-level test name '${test_name}'" ;;
+        Test*) go_test_name_ok "${test_name}" || die "${target} source discovery returned unsupported top-level test name '${test_name}'" ;;
         *) continue ;;
       esac
       [ -z "${discovered_names[${test_name}]+set}" ] \
-        || die "daily source discovery returned '${test_name}' more than once"
+        || die "${target} source discovery returned '${test_name}' more than once"
       discovered_names["${test_name}"]=1
-      DAILY_TEST_NAMES+=("${test_name}")
+      test_names+=("${test_name}")
       if [ "${integration_file}" -eq 1 ]; then
-        DAILY_INTEGRATION_TEST_NAMES["${test_name}"]=1
+        integration_names["${test_name}"]=1
       fi
     done <<<"${SCAN_TESTS[${source_file}]-}"
   done < <(printf '%s\n' "${files_output}")
 
-  mapfile -t DAILY_TEST_NAMES < <(printf '%s\n' "${DAILY_TEST_NAMES[@]}" | LC_ALL=C sort)
-  [ "${#DAILY_TEST_NAMES[@]}" -gt 0 ] || die "daily source discovery returned zero top-level tests"
-  [ "${DAILY_TEST_SHARD_COUNT}" -le "${#DAILY_TEST_NAMES[@]}" ] \
-    || die "daily test shard manifest declares more shards than discovered tests"
-  [ "${#DAILY_INTEGRATION_TEST_NAMES[@]}" -gt 0 ] \
-    || die "daily source discovery returned zero integration-tagged top-level tests"
+  mapfile -t test_names < <(printf '%s\n' "${test_names[@]}" | LC_ALL=C sort)
+  [ "${#test_names[@]}" -gt 0 ] || die "${target} source discovery returned zero top-level tests"
+  [ "${shard_count}" -le "${#test_names[@]}" ] \
+    || die "${target} test shard manifest declares more shards than discovered tests"
+  [ "${#integration_names[@]}" -gt 0 ] \
+    || die "${target} source discovery returned zero integration-tagged top-level tests"
 
-  DAILY_TEST_CLASS=()
-  for test_name in "${DAILY_TEST_NAMES[@]}"; do
-    if [ -n "${DAILY_INTEGRATION_TEST_NAMES[${test_name}]+set}" ]; then
-      DAILY_TEST_CLASS["${test_name}"]="integration"
+  test_class=()
+  for test_name in "${test_names[@]}"; do
+    if [ -n "${integration_names[${test_name}]+set}" ]; then
+      test_class["${test_name}"]="integration"
     else
-      DAILY_TEST_CLASS["${test_name}"]="ordinary"
+      test_class["${test_name}"]="ordinary"
     fi
   done
+  [ "${#test_class[@]}" -eq "${#test_names[@]}" ] || die "${target} source discovery classified ${#test_class[@]} of ${#test_names[@]} tests"
 }
 
-plan_daily_test_shards() {
+plan_split_test_shards() {
+  local target="$1" prefix
+  prefix="$(split_target_prefix "${target}")" || exit 2
+  local -n shard_count="${prefix}_TEST_SHARD_COUNT"
+  local -n integration_weight="${prefix}_INTEGRATION_TEST_WEIGHT"
+  local -n ordinary_weight="${prefix}_ORDINARY_TEST_WEIGHT"
+  local -n plan_names="${prefix}_TEST_NAMES"
+  local -n integration_names="${prefix}_INTEGRATION_TEST_NAMES"
+  local -n plan_class="${prefix}_TEST_CLASS"
+  local -n shard_by_name="${prefix}_TEST_SHARD_BY_NAME"
+  local -n shard_totals="${prefix}_TEST_SHARD_TOTALS"
+  local -n shard_counts="${prefix}_TEST_SHARD_COUNTS"
+  local unfiltered_var="${prefix}_UNFILTERED"
   local test_name weight shard selected_shard selected_total
 
-  load_daily_test_shard_manifest
-  discover_daily_tests
+  load_split_test_shard_manifest "${target}"
+  discover_split_tests "${target}"
+  local hook_state="${!unfiltered_var}"
 
-  DAILY_TEST_SHARD_BY_NAME=()
-  DAILY_TEST_SHARD_TOTALS=()
-  DAILY_TEST_SHARD_COUNTS=()
-  for ((shard = 1; shard <= DAILY_TEST_SHARD_COUNT; shard++)); do
-    DAILY_TEST_SHARD_TOTALS[shard]=0
-    DAILY_TEST_SHARD_COUNTS[shard]=0
+  shard_by_name=()
+  shard_totals=()
+  shard_counts=()
+  for ((shard = 1; shard <= shard_count; shard++)); do
+    shard_totals[shard]=0
+    shard_counts[shard]=0
   done
 
   while IFS=$'\t' read -r weight test_name; do
     selected_shard=1
-    selected_total="${DAILY_TEST_SHARD_TOTALS[1]}"
-    for ((shard = 2; shard <= DAILY_TEST_SHARD_COUNT; shard++)); do
-      if [ "${DAILY_TEST_SHARD_TOTALS[${shard}]}" -lt "${selected_total}" ]; then
+    selected_total="${shard_totals[1]}"
+    for ((shard = 2; shard <= shard_count; shard++)); do
+      if [ "${shard_totals[${shard}]}" -lt "${selected_total}" ]; then
         selected_shard="${shard}"
-        selected_total="${DAILY_TEST_SHARD_TOTALS[${shard}]}"
+        selected_total="${shard_totals[${shard}]}"
       fi
     done
-    DAILY_TEST_SHARD_BY_NAME["${test_name}"]="${selected_shard}"
-    DAILY_TEST_SHARD_TOTALS[selected_shard]=$((DAILY_TEST_SHARD_TOTALS[selected_shard] + weight))
-    DAILY_TEST_SHARD_COUNTS[selected_shard]=$((DAILY_TEST_SHARD_COUNTS[selected_shard] + 1))
+    shard_by_name["${test_name}"]="${selected_shard}"
+    shard_totals[selected_shard]=$((shard_totals[selected_shard] + weight))
+    shard_counts[selected_shard]=$((shard_counts[selected_shard] + 1))
   done < <(
-    for test_name in "${DAILY_TEST_NAMES[@]}"; do
-      split_test_runs_here "${DAILY_TEST_CLASS[${test_name}]}" "${DAILY_UNFILTERED}" || continue
-      if [ "${DAILY_TEST_CLASS[${test_name}]}" = "integration" ]; then
-        weight="${DAILY_INTEGRATION_TEST_WEIGHT}"
+    for test_name in "${plan_names[@]}"; do
+      split_test_runs_here "${plan_class[${test_name}]}" "${hook_state}" || continue
+      if [ "${plan_class[${test_name}]}" = "integration" ]; then
+        weight="${integration_weight}"
       else
-        weight="${DAILY_ORDINARY_TEST_WEIGHT}"
+        weight="${ordinary_weight}"
       fi
       printf '%s\t%s\n' "${weight}" "${test_name}"
     done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2
   )
 
-  split_plan_scope "daily" "${DAILY_UNFILTERED}" "${#DAILY_TEST_NAMES[@]}" "${#DAILY_INTEGRATION_TEST_NAMES[@]}" "${DAILY_TEST_SHARD_COUNT}" DAILY_TEST_SHARD_COUNTS
-  printf 'daily test plan: %d shard(s), %d top-level test(s), %d integration-tagged\n' \
-    "${DAILY_TEST_SHARD_COUNT}" "${#DAILY_TEST_NAMES[@]}" "${#DAILY_INTEGRATION_TEST_NAMES[@]}"
-  for ((shard = 1; shard <= DAILY_TEST_SHARD_COUNT; shard++)); do
-    printf 'daily test shard %d: relative weight %d, %d test(s)\n' \
-      "${shard}" "${DAILY_TEST_SHARD_TOTALS[${shard}]}" "${DAILY_TEST_SHARD_COUNTS[${shard}]}"
-    for test_name in "${DAILY_TEST_NAMES[@]}"; do
-      if [ "${DAILY_TEST_SHARD_BY_NAME[${test_name}]:-0}" -eq "${shard}" ]; then
-        printf '  DAILY-SHARD %d %s class=%s\n' "${shard}" "${test_name}" "${DAILY_TEST_CLASS[${test_name}]}"
+  split_plan_scope "${target}" "${hook_state}" "${#plan_names[@]}" "${#integration_names[@]}" "${shard_count}" "${prefix}_TEST_SHARD_COUNTS"
+  printf '%s test plan: %d shard(s), %d top-level test(s), %d integration-tagged\n' \
+    "${target}" "${shard_count}" "${#plan_names[@]}" "${#integration_names[@]}"
+  for ((shard = 1; shard <= shard_count; shard++)); do
+    printf '%s test shard %d: relative weight %d, %d test(s)\n' \
+      "${target}" "${shard}" "${shard_totals[${shard}]}" "${shard_counts[${shard}]}"
+    for test_name in "${plan_names[@]}"; do
+      if [ "${shard_by_name[${test_name}]:-0}" -eq "${shard}" ]; then
+        printf '  %s-SHARD %d %s class=%s\n' "${prefix}" "${shard}" "${test_name}" "${plan_class[${test_name}]}"
       fi
     done
   done
 }
 
-check_daily_test_shard() {
-  local shard="$1" mode="$2"
+plan_all_split_test_shards() {
+  local target
+  for target in "${SPLIT_TEST_TARGETS[@]}"; do
+    plan_split_test_shards "${target}"
+  done
+}
+
+check_split_test_shard() {
+  local target="$1" shard="$2" mode="$3" prefix
+  prefix="$(split_target_prefix "${target}")" || exit 2
+  local key_var="${prefix}_INTEGRATION_PACKAGE_KEY" package_key
+  package_key="${!key_var}"
+  local -n shard_count="${prefix}_TEST_SHARD_COUNT"
+  local -n run_names="${prefix}_TEST_NAMES"
+  local -n run_by_name="${prefix}_TEST_SHARD_BY_NAME"
+  local -n run_counts="${prefix}_TEST_SHARD_COUNTS"
   local test_name separator="" test_regex='^('
   local selected_count=0
 
-  if [ "${shard}" -lt 1 ] || [ "${shard}" -gt "${DAILY_TEST_SHARD_COUNT}" ]; then
-    die "daily test shard ${shard} is outside 1..${DAILY_TEST_SHARD_COUNT}"
+  if [ "${shard}" -lt 1 ] || [ "${shard}" -gt "${shard_count}" ]; then
+    die "${target} test shard ${shard} is outside 1..${shard_count}"
   fi
 
-  for test_name in "${DAILY_TEST_NAMES[@]}"; do
-    [ "${DAILY_TEST_SHARD_BY_NAME[${test_name}]:-0}" -eq "${shard}" ] || continue
-    printf '  DAILY-TEST-RUN %s\n' "${test_name}"
+  for test_name in "${run_names[@]}"; do
+    [ "${run_by_name[${test_name}]:-0}" -eq "${shard}" ] || continue
+    printf '  %s-TEST-RUN %s\n' "${prefix}" "${test_name}"
     test_regex+="${separator}${test_name}"
     separator="|"
     selected_count=$((selected_count + 1))
   done
   test_regex+=')$'
 
-  [ "${selected_count}" -gt 0 ] || die "daily test shard ${shard} selected zero tests"
-  if [ "${selected_count}" -ne "${DAILY_TEST_SHARD_COUNTS[${shard}]}" ]; then
-    die "daily test shard ${shard} selected ${selected_count} tests but plan declared ${DAILY_TEST_SHARD_COUNTS[${shard}]}"
+  [ "${selected_count}" -gt 0 ] || die "${target} test shard ${shard} selected zero tests"
+  if [ "${selected_count}" -ne "${run_counts[${shard}]}" ]; then
+    die "${target} test shard ${shard} selected ${selected_count} tests but plan declared ${run_counts[${shard}]}"
   fi
   if [ "${mode}" = "--dry-run" ]; then
-    printf 'daily test shard %s: DRY RUN selected %d top-level test(s); no tests executed\n' \
-      "${shard}" "${selected_count}"
+    printf '%s test shard %s: DRY RUN selected %d top-level test(s); no tests executed\n' \
+      "${target}" "${shard}" "${selected_count}"
     return 0
   fi
 
-  printf 'go test daily test shard %s: %d top-level test(s)\n' "${shard}" "${selected_count}"
+  printf 'go test %s test shard %s: %d top-level test(s)\n' "${target}" "${shard}" "${selected_count}"
   local tmo
   tmo="$(job_go_test_timeout 22)" || return 2
   (
     cd "${ROOT}"
-    run_shard_json "daily-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${DAILY_INTEGRATION_PACKAGE_KEY}"
-  )
-}
-
-# The workerservice manifest owns the number of test shards and the two relative
-# weights. The complete test-name set always comes from the current Go
-# package (go list names the active files; their top-level Test functions are
-# read from source), so a checked-in list cannot drift. Every discovered test
-# is assigned to exactly one shard by construction; tests/tooling asserts the
-# set equals `go test -list` of the package.
-load_workerservice_test_shard_manifest() {
-  local manifest="${DEV_HEALTH_GO_WORKERSERVICE_TEST_SHARD_MANIFEST}"
-  local line_number=0 key value extra
-  local shards_seen=0 integration_weight_seen=0 ordinary_weight_seen=0
-
-  [ -f "${manifest}" ] || die "workerservice test shard manifest not found: ${manifest}"
-
-  WORKERSERVICE_TEST_SHARD_COUNT=0
-  WORKERSERVICE_INTEGRATION_TEST_WEIGHT=0
-  WORKERSERVICE_ORDINARY_TEST_WEIGHT=0
-  while IFS=$'\t ' read -r key value extra; do
-    line_number=$((line_number + 1))
-    case "${key}" in
-      ""|\#*) continue ;;
-    esac
-    [ -z "${extra}" ] \
-      || die "workerservice test shard manifest ${manifest}:${line_number} must contain exactly two fields"
-    case "${value}" in
-      ""|*[!0-9]*)
-        die "workerservice test shard manifest ${manifest}:${line_number} has non-numeric value '${value}'"
-        ;;
-    esac
-    [ "${value}" -gt 0 ] \
-      || die "workerservice test shard manifest ${manifest}:${line_number} values must be positive"
-    case "${key}" in
-      shards)
-        [ "${shards_seen}" -eq 0 ] || die "workerservice test shard manifest declares 'shards' more than once"
-        shards_seen=1
-        WORKERSERVICE_TEST_SHARD_COUNT="${value}"
-        ;;
-      integration-test-weight)
-        [ "${integration_weight_seen}" -eq 0 ] \
-          || die "workerservice test shard manifest declares 'integration-test-weight' more than once"
-        integration_weight_seen=1
-        WORKERSERVICE_INTEGRATION_TEST_WEIGHT="${value}"
-        ;;
-      ordinary-test-weight)
-        [ "${ordinary_weight_seen}" -eq 0 ] \
-          || die "workerservice test shard manifest declares 'ordinary-test-weight' more than once"
-        ordinary_weight_seen=1
-        WORKERSERVICE_ORDINARY_TEST_WEIGHT="${value}"
-        ;;
-      *)
-        die "workerservice test shard manifest ${manifest}:${line_number} has unknown key '${key}'"
-        ;;
-    esac
-  done < "${manifest}"
-
-  [ "${shards_seen}" -eq 1 ] || die "workerservice test shard manifest must declare one 'shards' row"
-  [ "${integration_weight_seen}" -eq 1 ] \
-    || die "workerservice test shard manifest must declare one 'integration-test-weight' row"
-  [ "${ordinary_weight_seen}" -eq 1 ] \
-    || die "workerservice test shard manifest must declare one 'ordinary-test-weight' row"
-  [ "${WORKERSERVICE_TEST_SHARD_COUNT}" -ge 2 ] \
-    || die "workerservice test shard manifest must declare at least two shards"
-}
-
-discover_workerservice_tests() {
-  local files_output go_file source_file test_name integration_file
-  declare -A discovered_names=()
-
-  integration_test_files . "./${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}"
-  files_output="${TEST_FILES_TAGGED[./${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}]-}"
-
-  WORKERSERVICE_TEST_NAMES=()
-  WORKERSERVICE_INTEGRATION_TEST_NAMES=()
-  scan_listed_go_tests 'workerservice' "${ROOT}/${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}" "${files_output}"
-  WORKERSERVICE_UNFILTERED="$(split_package_hook "${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}" "${files_output}")"
-  while IFS= read -r go_file; do
-    [ -n "${go_file}" ] || continue
-    source_file="${ROOT}/${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}/${go_file}"
-    integration_file=0
-    if [ -n "${TEST_FILE_TAG_ONLY[${source_file}]+set}" ]; then
-      integration_file=1
-    fi
-    while IFS= read -r test_name; do
-      [ -n "${test_name}" ] || continue
-      # TestMain is the process entry point, not a selectable test.
-      [ "${test_name}" != "TestMain" ] || continue
-      case "${test_name}" in
-        Test*) go_test_name_ok "${test_name}" || die "workerservice source discovery returned unsupported top-level test name '${test_name}'" ;;
-        *) continue ;;
-      esac
-      [ -z "${discovered_names[${test_name}]+set}" ] \
-        || die "workerservice source discovery returned '${test_name}' more than once"
-      discovered_names["${test_name}"]=1
-      WORKERSERVICE_TEST_NAMES+=("${test_name}")
-      if [ "${integration_file}" -eq 1 ]; then
-        WORKERSERVICE_INTEGRATION_TEST_NAMES["${test_name}"]=1
-      fi
-    done <<<"${SCAN_TESTS[${source_file}]-}"
-  done < <(printf '%s\n' "${files_output}")
-
-  mapfile -t WORKERSERVICE_TEST_NAMES < <(printf '%s\n' "${WORKERSERVICE_TEST_NAMES[@]}" | LC_ALL=C sort)
-  [ "${#WORKERSERVICE_TEST_NAMES[@]}" -gt 0 ] || die "workerservice source discovery returned zero top-level tests"
-  [ "${WORKERSERVICE_TEST_SHARD_COUNT}" -le "${#WORKERSERVICE_TEST_NAMES[@]}" ] \
-    || die "workerservice test shard manifest declares more shards than discovered tests"
-  [ "${#WORKERSERVICE_INTEGRATION_TEST_NAMES[@]}" -gt 0 ] \
-    || die "workerservice source discovery returned zero integration-tagged top-level tests"
-
-  WORKERSERVICE_TEST_CLASS=()
-  for test_name in "${WORKERSERVICE_TEST_NAMES[@]}"; do
-    if [ -n "${WORKERSERVICE_INTEGRATION_TEST_NAMES[${test_name}]+set}" ]; then
-      WORKERSERVICE_TEST_CLASS["${test_name}"]="integration"
-    else
-      WORKERSERVICE_TEST_CLASS["${test_name}"]="ordinary"
-    fi
-  done
-}
-
-plan_workerservice_test_shards() {
-  local test_name weight shard selected_shard selected_total
-
-  load_workerservice_test_shard_manifest
-  discover_workerservice_tests
-
-  WORKERSERVICE_TEST_SHARD_BY_NAME=()
-  WORKERSERVICE_TEST_SHARD_TOTALS=()
-  WORKERSERVICE_TEST_SHARD_COUNTS=()
-  for ((shard = 1; shard <= WORKERSERVICE_TEST_SHARD_COUNT; shard++)); do
-    WORKERSERVICE_TEST_SHARD_TOTALS[shard]=0
-    WORKERSERVICE_TEST_SHARD_COUNTS[shard]=0
-  done
-
-  while IFS=$'\t' read -r weight test_name; do
-    selected_shard=1
-    selected_total="${WORKERSERVICE_TEST_SHARD_TOTALS[1]}"
-    for ((shard = 2; shard <= WORKERSERVICE_TEST_SHARD_COUNT; shard++)); do
-      if [ "${WORKERSERVICE_TEST_SHARD_TOTALS[${shard}]}" -lt "${selected_total}" ]; then
-        selected_shard="${shard}"
-        selected_total="${WORKERSERVICE_TEST_SHARD_TOTALS[${shard}]}"
-      fi
-    done
-    WORKERSERVICE_TEST_SHARD_BY_NAME["${test_name}"]="${selected_shard}"
-    WORKERSERVICE_TEST_SHARD_TOTALS[selected_shard]=$((WORKERSERVICE_TEST_SHARD_TOTALS[selected_shard] + weight))
-    WORKERSERVICE_TEST_SHARD_COUNTS[selected_shard]=$((WORKERSERVICE_TEST_SHARD_COUNTS[selected_shard] + 1))
-  done < <(
-    for test_name in "${WORKERSERVICE_TEST_NAMES[@]}"; do
-      split_test_runs_here "${WORKERSERVICE_TEST_CLASS[${test_name}]}" "${WORKERSERVICE_UNFILTERED}" || continue
-      if [ "${WORKERSERVICE_TEST_CLASS[${test_name}]}" = "integration" ]; then
-        weight="${WORKERSERVICE_INTEGRATION_TEST_WEIGHT}"
-      else
-        weight="${WORKERSERVICE_ORDINARY_TEST_WEIGHT}"
-      fi
-      printf '%s\t%s\n' "${weight}" "${test_name}"
-    done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2
-  )
-
-  split_plan_scope "workerservice" "${WORKERSERVICE_UNFILTERED}" "${#WORKERSERVICE_TEST_NAMES[@]}" "${#WORKERSERVICE_INTEGRATION_TEST_NAMES[@]}" "${WORKERSERVICE_TEST_SHARD_COUNT}" WORKERSERVICE_TEST_SHARD_COUNTS
-  printf 'workerservice test plan: %d shard(s), %d top-level test(s), %d integration-tagged\n' \
-    "${WORKERSERVICE_TEST_SHARD_COUNT}" "${#WORKERSERVICE_TEST_NAMES[@]}" "${#WORKERSERVICE_INTEGRATION_TEST_NAMES[@]}"
-  for ((shard = 1; shard <= WORKERSERVICE_TEST_SHARD_COUNT; shard++)); do
-    printf 'workerservice test shard %d: relative weight %d, %d test(s)\n' \
-      "${shard}" "${WORKERSERVICE_TEST_SHARD_TOTALS[${shard}]}" "${WORKERSERVICE_TEST_SHARD_COUNTS[${shard}]}"
-    for test_name in "${WORKERSERVICE_TEST_NAMES[@]}"; do
-      if [ "${WORKERSERVICE_TEST_SHARD_BY_NAME[${test_name}]:-0}" -eq "${shard}" ]; then
-        printf '  WORKERSERVICE-SHARD %d %s class=%s\n' "${shard}" "${test_name}" "${WORKERSERVICE_TEST_CLASS[${test_name}]}"
-      fi
-    done
-  done
-}
-
-check_workerservice_test_shard() {
-  local shard="$1" mode="$2"
-  local test_name separator="" test_regex='^('
-  local selected_count=0
-
-  if [ "${shard}" -lt 1 ] || [ "${shard}" -gt "${WORKERSERVICE_TEST_SHARD_COUNT}" ]; then
-    die "workerservice test shard ${shard} is outside 1..${WORKERSERVICE_TEST_SHARD_COUNT}"
-  fi
-
-  for test_name in "${WORKERSERVICE_TEST_NAMES[@]}"; do
-    [ "${WORKERSERVICE_TEST_SHARD_BY_NAME[${test_name}]:-0}" -eq "${shard}" ] || continue
-    printf '  WORKERSERVICE-TEST-RUN %s\n' "${test_name}"
-    test_regex+="${separator}${test_name}"
-    separator="|"
-    selected_count=$((selected_count + 1))
-  done
-  test_regex+=')$'
-
-  [ "${selected_count}" -gt 0 ] || die "workerservice test shard ${shard} selected zero tests"
-  if [ "${selected_count}" -ne "${WORKERSERVICE_TEST_SHARD_COUNTS[${shard}]}" ]; then
-    die "workerservice test shard ${shard} selected ${selected_count} tests but plan declared ${WORKERSERVICE_TEST_SHARD_COUNTS[${shard}]}"
-  fi
-  if [ "${mode}" = "--dry-run" ]; then
-    printf 'workerservice test shard %s: DRY RUN selected %d top-level test(s); no tests executed\n' \
-      "${shard}" "${selected_count}"
-    return 0
-  fi
-
-  printf 'go test workerservice test shard %s: %d top-level test(s)\n' "${shard}" "${selected_count}"
-  local tmo
-  tmo="$(job_go_test_timeout 22)" || return 2
-  (
-    cd "${ROOT}"
-    run_shard_json "workerservice-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}"
-  )
-}
-
-# The queryapiserver manifest owns the number of test shards and the two relative
-# weights. The complete test-name set always comes from the current Go
-# package (go list names the active files; their top-level Test functions are
-# read from source), so a checked-in list cannot drift. Every discovered test
-# is assigned to exactly one shard by construction; tests/tooling asserts the
-# set equals `go test -list` of the package.
-load_queryapiserver_test_shard_manifest() {
-  local manifest="${DEV_HEALTH_GO_QAPISERVER_TEST_SHARD_MANIFEST}"
-  local line_number=0 key value extra
-  local shards_seen=0 integration_weight_seen=0 ordinary_weight_seen=0
-
-  [ -f "${manifest}" ] || die "queryapiserver test shard manifest not found: ${manifest}"
-
-  QAPISERVER_TEST_SHARD_COUNT=0
-  QAPISERVER_INTEGRATION_TEST_WEIGHT=0
-  QAPISERVER_ORDINARY_TEST_WEIGHT=0
-  while IFS=$'\t ' read -r key value extra; do
-    line_number=$((line_number + 1))
-    case "${key}" in
-      ""|\#*) continue ;;
-    esac
-    [ -z "${extra}" ] \
-      || die "queryapiserver test shard manifest ${manifest}:${line_number} must contain exactly two fields"
-    case "${value}" in
-      ""|*[!0-9]*)
-        die "queryapiserver test shard manifest ${manifest}:${line_number} has non-numeric value '${value}'"
-        ;;
-    esac
-    [ "${value}" -gt 0 ] \
-      || die "queryapiserver test shard manifest ${manifest}:${line_number} values must be positive"
-    case "${key}" in
-      shards)
-        [ "${shards_seen}" -eq 0 ] || die "queryapiserver test shard manifest declares 'shards' more than once"
-        shards_seen=1
-        QAPISERVER_TEST_SHARD_COUNT="${value}"
-        ;;
-      integration-test-weight)
-        [ "${integration_weight_seen}" -eq 0 ] \
-          || die "queryapiserver test shard manifest declares 'integration-test-weight' more than once"
-        integration_weight_seen=1
-        QAPISERVER_INTEGRATION_TEST_WEIGHT="${value}"
-        ;;
-      ordinary-test-weight)
-        [ "${ordinary_weight_seen}" -eq 0 ] \
-          || die "queryapiserver test shard manifest declares 'ordinary-test-weight' more than once"
-        ordinary_weight_seen=1
-        QAPISERVER_ORDINARY_TEST_WEIGHT="${value}"
-        ;;
-      *)
-        die "queryapiserver test shard manifest ${manifest}:${line_number} has unknown key '${key}'"
-        ;;
-    esac
-  done < "${manifest}"
-
-  [ "${shards_seen}" -eq 1 ] || die "queryapiserver test shard manifest must declare one 'shards' row"
-  [ "${integration_weight_seen}" -eq 1 ] \
-    || die "queryapiserver test shard manifest must declare one 'integration-test-weight' row"
-  [ "${ordinary_weight_seen}" -eq 1 ] \
-    || die "queryapiserver test shard manifest must declare one 'ordinary-test-weight' row"
-  [ "${QAPISERVER_TEST_SHARD_COUNT}" -ge 2 ] \
-    || die "queryapiserver test shard manifest must declare at least two shards"
-}
-
-discover_queryapiserver_tests() {
-  local files_output go_file source_file test_name integration_file
-  declare -A discovered_names=()
-
-  integration_test_files . "./${QAPISERVER_INTEGRATION_PACKAGE_KEY}"
-  files_output="${TEST_FILES_TAGGED[./${QAPISERVER_INTEGRATION_PACKAGE_KEY}]-}"
-
-  QAPISERVER_TEST_NAMES=()
-  QAPISERVER_INTEGRATION_TEST_NAMES=()
-  scan_listed_go_tests 'queryapiserver' "${ROOT}/${QAPISERVER_INTEGRATION_PACKAGE_KEY}" "${files_output}"
-  QAPISERVER_UNFILTERED="$(split_package_hook "${QAPISERVER_INTEGRATION_PACKAGE_KEY}" "${files_output}")"
-  while IFS= read -r go_file; do
-    [ -n "${go_file}" ] || continue
-    source_file="${ROOT}/${QAPISERVER_INTEGRATION_PACKAGE_KEY}/${go_file}"
-    integration_file=0
-    if [ -n "${TEST_FILE_TAG_ONLY[${source_file}]+set}" ]; then
-      integration_file=1
-    fi
-    while IFS= read -r test_name; do
-      [ -n "${test_name}" ] || continue
-      # TestMain is the process entry point, not a selectable test.
-      [ "${test_name}" != "TestMain" ] || continue
-      case "${test_name}" in
-        Test*) go_test_name_ok "${test_name}" || die "queryapiserver source discovery returned unsupported top-level test name '${test_name}'" ;;
-        *) continue ;;
-      esac
-      [ -z "${discovered_names[${test_name}]+set}" ] \
-        || die "queryapiserver source discovery returned '${test_name}' more than once"
-      discovered_names["${test_name}"]=1
-      QAPISERVER_TEST_NAMES+=("${test_name}")
-      if [ "${integration_file}" -eq 1 ]; then
-        QAPISERVER_INTEGRATION_TEST_NAMES["${test_name}"]=1
-      fi
-    done <<<"${SCAN_TESTS[${source_file}]-}"
-  done < <(printf '%s\n' "${files_output}")
-
-  mapfile -t QAPISERVER_TEST_NAMES < <(printf '%s\n' "${QAPISERVER_TEST_NAMES[@]}" | LC_ALL=C sort)
-  [ "${#QAPISERVER_TEST_NAMES[@]}" -gt 0 ] || die "queryapiserver source discovery returned zero top-level tests"
-  [ "${QAPISERVER_TEST_SHARD_COUNT}" -le "${#QAPISERVER_TEST_NAMES[@]}" ] \
-    || die "queryapiserver test shard manifest declares more shards than discovered tests"
-  [ "${#QAPISERVER_INTEGRATION_TEST_NAMES[@]}" -gt 0 ] \
-    || die "queryapiserver source discovery returned zero integration-tagged top-level tests"
-
-  QAPISERVER_TEST_CLASS=()
-  for test_name in "${QAPISERVER_TEST_NAMES[@]}"; do
-    if [ -n "${QAPISERVER_INTEGRATION_TEST_NAMES[${test_name}]+set}" ]; then
-      QAPISERVER_TEST_CLASS["${test_name}"]="integration"
-    else
-      QAPISERVER_TEST_CLASS["${test_name}"]="ordinary"
-    fi
-  done
-}
-
-plan_queryapiserver_test_shards() {
-  local test_name weight shard selected_shard selected_total
-
-  load_queryapiserver_test_shard_manifest
-  discover_queryapiserver_tests
-
-  QAPISERVER_TEST_SHARD_BY_NAME=()
-  QAPISERVER_TEST_SHARD_TOTALS=()
-  QAPISERVER_TEST_SHARD_COUNTS=()
-  for ((shard = 1; shard <= QAPISERVER_TEST_SHARD_COUNT; shard++)); do
-    QAPISERVER_TEST_SHARD_TOTALS[shard]=0
-    QAPISERVER_TEST_SHARD_COUNTS[shard]=0
-  done
-
-  while IFS=$'\t' read -r weight test_name; do
-    selected_shard=1
-    selected_total="${QAPISERVER_TEST_SHARD_TOTALS[1]}"
-    for ((shard = 2; shard <= QAPISERVER_TEST_SHARD_COUNT; shard++)); do
-      if [ "${QAPISERVER_TEST_SHARD_TOTALS[${shard}]}" -lt "${selected_total}" ]; then
-        selected_shard="${shard}"
-        selected_total="${QAPISERVER_TEST_SHARD_TOTALS[${shard}]}"
-      fi
-    done
-    QAPISERVER_TEST_SHARD_BY_NAME["${test_name}"]="${selected_shard}"
-    QAPISERVER_TEST_SHARD_TOTALS[selected_shard]=$((QAPISERVER_TEST_SHARD_TOTALS[selected_shard] + weight))
-    QAPISERVER_TEST_SHARD_COUNTS[selected_shard]=$((QAPISERVER_TEST_SHARD_COUNTS[selected_shard] + 1))
-  done < <(
-    for test_name in "${QAPISERVER_TEST_NAMES[@]}"; do
-      split_test_runs_here "${QAPISERVER_TEST_CLASS[${test_name}]}" "${QAPISERVER_UNFILTERED}" || continue
-      if [ "${QAPISERVER_TEST_CLASS[${test_name}]}" = "integration" ]; then
-        weight="${QAPISERVER_INTEGRATION_TEST_WEIGHT}"
-      else
-        weight="${QAPISERVER_ORDINARY_TEST_WEIGHT}"
-      fi
-      printf '%s\t%s\n' "${weight}" "${test_name}"
-    done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2
-  )
-
-  split_plan_scope "queryapiserver" "${QAPISERVER_UNFILTERED}" "${#QAPISERVER_TEST_NAMES[@]}" "${#QAPISERVER_INTEGRATION_TEST_NAMES[@]}" "${QAPISERVER_TEST_SHARD_COUNT}" QAPISERVER_TEST_SHARD_COUNTS
-  printf 'queryapiserver test plan: %d shard(s), %d top-level test(s), %d integration-tagged\n' \
-    "${QAPISERVER_TEST_SHARD_COUNT}" "${#QAPISERVER_TEST_NAMES[@]}" "${#QAPISERVER_INTEGRATION_TEST_NAMES[@]}"
-  for ((shard = 1; shard <= QAPISERVER_TEST_SHARD_COUNT; shard++)); do
-    printf 'queryapiserver test shard %d: relative weight %d, %d test(s)\n' \
-      "${shard}" "${QAPISERVER_TEST_SHARD_TOTALS[${shard}]}" "${QAPISERVER_TEST_SHARD_COUNTS[${shard}]}"
-    for test_name in "${QAPISERVER_TEST_NAMES[@]}"; do
-      if [ "${QAPISERVER_TEST_SHARD_BY_NAME[${test_name}]:-0}" -eq "${shard}" ]; then
-        printf '  QAPISERVER-SHARD %d %s class=%s\n' "${shard}" "${test_name}" "${QAPISERVER_TEST_CLASS[${test_name}]}"
-      fi
-    done
-  done
-}
-
-check_queryapiserver_test_shard() {
-  local shard="$1" mode="$2"
-  local test_name separator="" test_regex='^('
-  local selected_count=0
-
-  if [ "${shard}" -lt 1 ] || [ "${shard}" -gt "${QAPISERVER_TEST_SHARD_COUNT}" ]; then
-    die "queryapiserver test shard ${shard} is outside 1..${QAPISERVER_TEST_SHARD_COUNT}"
-  fi
-
-  for test_name in "${QAPISERVER_TEST_NAMES[@]}"; do
-    [ "${QAPISERVER_TEST_SHARD_BY_NAME[${test_name}]:-0}" -eq "${shard}" ] || continue
-    printf '  QAPISERVER-TEST-RUN %s\n' "${test_name}"
-    test_regex+="${separator}${test_name}"
-    separator="|"
-    selected_count=$((selected_count + 1))
-  done
-  test_regex+=')$'
-
-  [ "${selected_count}" -gt 0 ] || die "queryapiserver test shard ${shard} selected zero tests"
-  if [ "${selected_count}" -ne "${QAPISERVER_TEST_SHARD_COUNTS[${shard}]}" ]; then
-    die "queryapiserver test shard ${shard} selected ${selected_count} tests but plan declared ${QAPISERVER_TEST_SHARD_COUNTS[${shard}]}"
-  fi
-  if [ "${mode}" = "--dry-run" ]; then
-    printf 'queryapiserver test shard %s: DRY RUN selected %d top-level test(s); no tests executed\n' \
-      "${shard}" "${selected_count}"
-    return 0
-  fi
-
-  printf 'go test queryapiserver test shard %s: %d top-level test(s)\n' "${shard}" "${selected_count}"
-  local tmo
-  tmo="$(job_go_test_timeout 22)" || return 2
-  (
-    cd "${ROOT}"
-    run_shard_json "queryapiserver-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${QAPISERVER_INTEGRATION_PACKAGE_KEY}"
-  )
-}
-
-# The internal/jobs/metrics/remaining manifest owns the number of test shards and the two relative
-# weights. The complete test-name set always comes from the current Go
-# package (go list names the active files; their top-level Test functions are
-# read from source), so a checked-in list cannot drift. Every discovered test
-# is assigned to exactly one shard by construction; tests/tooling asserts the
-# set equals `go test -list` of the package.
-load_remaining_test_shard_manifest() {
-  local manifest="${DEV_HEALTH_GO_REMAINING_TEST_SHARD_MANIFEST}"
-  local line_number=0 key value extra
-  local shards_seen=0 integration_weight_seen=0 ordinary_weight_seen=0
-
-  [ -f "${manifest}" ] || die "remaining test shard manifest not found: ${manifest}"
-
-  REMAINING_TEST_SHARD_COUNT=0
-  REMAINING_INTEGRATION_TEST_WEIGHT=0
-  REMAINING_ORDINARY_TEST_WEIGHT=0
-  while IFS=$'\t ' read -r key value extra; do
-    line_number=$((line_number + 1))
-    case "${key}" in
-      ""|\#*) continue ;;
-    esac
-    [ -z "${extra}" ] \
-      || die "remaining test shard manifest ${manifest}:${line_number} must contain exactly two fields"
-    case "${value}" in
-      ""|*[!0-9]*)
-        die "remaining test shard manifest ${manifest}:${line_number} has non-numeric value '${value}'"
-        ;;
-    esac
-    [ "${value}" -gt 0 ] \
-      || die "remaining test shard manifest ${manifest}:${line_number} values must be positive"
-    case "${key}" in
-      shards)
-        [ "${shards_seen}" -eq 0 ] || die "remaining test shard manifest declares 'shards' more than once"
-        shards_seen=1
-        REMAINING_TEST_SHARD_COUNT="${value}"
-        ;;
-      integration-test-weight)
-        [ "${integration_weight_seen}" -eq 0 ] \
-          || die "remaining test shard manifest declares 'integration-test-weight' more than once"
-        integration_weight_seen=1
-        REMAINING_INTEGRATION_TEST_WEIGHT="${value}"
-        ;;
-      ordinary-test-weight)
-        [ "${ordinary_weight_seen}" -eq 0 ] \
-          || die "remaining test shard manifest declares 'ordinary-test-weight' more than once"
-        ordinary_weight_seen=1
-        REMAINING_ORDINARY_TEST_WEIGHT="${value}"
-        ;;
-      *)
-        die "remaining test shard manifest ${manifest}:${line_number} has unknown key '${key}'"
-        ;;
-    esac
-  done < "${manifest}"
-
-  [ "${shards_seen}" -eq 1 ] || die "remaining test shard manifest must declare one 'shards' row"
-  [ "${integration_weight_seen}" -eq 1 ] \
-    || die "remaining test shard manifest must declare one 'integration-test-weight' row"
-  [ "${ordinary_weight_seen}" -eq 1 ] \
-    || die "remaining test shard manifest must declare one 'ordinary-test-weight' row"
-  [ "${REMAINING_TEST_SHARD_COUNT}" -ge 2 ] \
-    || die "remaining test shard manifest must declare at least two shards"
-}
-
-discover_remaining_tests() {
-  local files_output go_file source_file test_name integration_file
-  declare -A discovered_names=()
-
-  integration_test_files . "./${REMAINING_INTEGRATION_PACKAGE_KEY}"
-  files_output="${TEST_FILES_TAGGED[./${REMAINING_INTEGRATION_PACKAGE_KEY}]-}"
-
-  REMAINING_TEST_NAMES=()
-  REMAINING_INTEGRATION_TEST_NAMES=()
-  scan_listed_go_tests 'remaining' "${ROOT}/${REMAINING_INTEGRATION_PACKAGE_KEY}" "${files_output}"
-  REMAINING_UNFILTERED="$(split_package_hook "${REMAINING_INTEGRATION_PACKAGE_KEY}" "${files_output}")"
-  while IFS= read -r go_file; do
-    [ -n "${go_file}" ] || continue
-    source_file="${ROOT}/${REMAINING_INTEGRATION_PACKAGE_KEY}/${go_file}"
-    integration_file=0
-    if [ -n "${TEST_FILE_TAG_ONLY[${source_file}]+set}" ]; then
-      integration_file=1
-    fi
-    while IFS= read -r test_name; do
-      [ -n "${test_name}" ] || continue
-      # TestMain is the process entry point, not a selectable test.
-      [ "${test_name}" != "TestMain" ] || continue
-      case "${test_name}" in
-        Test*) go_test_name_ok "${test_name}" || die "remaining source discovery returned unsupported top-level test name '${test_name}'" ;;
-        *) continue ;;
-      esac
-      [ -z "${discovered_names[${test_name}]+set}" ] \
-        || die "remaining source discovery returned '${test_name}' more than once"
-      discovered_names["${test_name}"]=1
-      REMAINING_TEST_NAMES+=("${test_name}")
-      if [ "${integration_file}" -eq 1 ]; then
-        REMAINING_INTEGRATION_TEST_NAMES["${test_name}"]=1
-      fi
-    done <<<"${SCAN_TESTS[${source_file}]-}"
-  done < <(printf '%s\n' "${files_output}")
-
-  mapfile -t REMAINING_TEST_NAMES < <(printf '%s\n' "${REMAINING_TEST_NAMES[@]}" | LC_ALL=C sort)
-  [ "${#REMAINING_TEST_NAMES[@]}" -gt 0 ] || die "remaining source discovery returned zero top-level tests"
-  [ "${REMAINING_TEST_SHARD_COUNT}" -le "${#REMAINING_TEST_NAMES[@]}" ] \
-    || die "remaining test shard manifest declares more shards than discovered tests"
-  [ "${#REMAINING_INTEGRATION_TEST_NAMES[@]}" -gt 0 ] \
-    || die "remaining source discovery returned zero integration-tagged top-level tests"
-
-  REMAINING_TEST_CLASS=()
-  for test_name in "${REMAINING_TEST_NAMES[@]}"; do
-    if [ -n "${REMAINING_INTEGRATION_TEST_NAMES[${test_name}]+set}" ]; then
-      REMAINING_TEST_CLASS["${test_name}"]="integration"
-    else
-      REMAINING_TEST_CLASS["${test_name}"]="ordinary"
-    fi
-  done
-}
-
-plan_remaining_test_shards() {
-  local test_name weight shard selected_shard selected_total
-
-  load_remaining_test_shard_manifest
-  discover_remaining_tests
-
-  REMAINING_TEST_SHARD_BY_NAME=()
-  REMAINING_TEST_SHARD_TOTALS=()
-  REMAINING_TEST_SHARD_COUNTS=()
-  for ((shard = 1; shard <= REMAINING_TEST_SHARD_COUNT; shard++)); do
-    REMAINING_TEST_SHARD_TOTALS[shard]=0
-    REMAINING_TEST_SHARD_COUNTS[shard]=0
-  done
-
-  while IFS=$'\t' read -r weight test_name; do
-    selected_shard=1
-    selected_total="${REMAINING_TEST_SHARD_TOTALS[1]}"
-    for ((shard = 2; shard <= REMAINING_TEST_SHARD_COUNT; shard++)); do
-      if [ "${REMAINING_TEST_SHARD_TOTALS[${shard}]}" -lt "${selected_total}" ]; then
-        selected_shard="${shard}"
-        selected_total="${REMAINING_TEST_SHARD_TOTALS[${shard}]}"
-      fi
-    done
-    REMAINING_TEST_SHARD_BY_NAME["${test_name}"]="${selected_shard}"
-    REMAINING_TEST_SHARD_TOTALS[selected_shard]=$((REMAINING_TEST_SHARD_TOTALS[selected_shard] + weight))
-    REMAINING_TEST_SHARD_COUNTS[selected_shard]=$((REMAINING_TEST_SHARD_COUNTS[selected_shard] + 1))
-  done < <(
-    for test_name in "${REMAINING_TEST_NAMES[@]}"; do
-      split_test_runs_here "${REMAINING_TEST_CLASS[${test_name}]}" "${REMAINING_UNFILTERED}" || continue
-      if [ "${REMAINING_TEST_CLASS[${test_name}]}" = "integration" ]; then
-        weight="${REMAINING_INTEGRATION_TEST_WEIGHT}"
-      else
-        weight="${REMAINING_ORDINARY_TEST_WEIGHT}"
-      fi
-      printf '%s\t%s\n' "${weight}" "${test_name}"
-    done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2
-  )
-
-  split_plan_scope "remaining" "${REMAINING_UNFILTERED}" "${#REMAINING_TEST_NAMES[@]}" "${#REMAINING_INTEGRATION_TEST_NAMES[@]}" "${REMAINING_TEST_SHARD_COUNT}" REMAINING_TEST_SHARD_COUNTS
-  printf 'remaining test plan: %d shard(s), %d top-level test(s), %d integration-tagged\n' \
-    "${REMAINING_TEST_SHARD_COUNT}" "${#REMAINING_TEST_NAMES[@]}" "${#REMAINING_INTEGRATION_TEST_NAMES[@]}"
-  for ((shard = 1; shard <= REMAINING_TEST_SHARD_COUNT; shard++)); do
-    printf 'remaining test shard %d: relative weight %d, %d test(s)\n' \
-      "${shard}" "${REMAINING_TEST_SHARD_TOTALS[${shard}]}" "${REMAINING_TEST_SHARD_COUNTS[${shard}]}"
-    for test_name in "${REMAINING_TEST_NAMES[@]}"; do
-      if [ "${REMAINING_TEST_SHARD_BY_NAME[${test_name}]:-0}" -eq "${shard}" ]; then
-        printf '  REMAINING-SHARD %d %s class=%s\n' "${shard}" "${test_name}" "${REMAINING_TEST_CLASS[${test_name}]}"
-      fi
-    done
-  done
-}
-
-check_remaining_test_shard() {
-  local shard="$1" mode="$2"
-  local test_name separator="" test_regex='^('
-  local selected_count=0
-
-  if [ "${shard}" -lt 1 ] || [ "${shard}" -gt "${REMAINING_TEST_SHARD_COUNT}" ]; then
-    die "remaining test shard ${shard} is outside 1..${REMAINING_TEST_SHARD_COUNT}"
-  fi
-
-  for test_name in "${REMAINING_TEST_NAMES[@]}"; do
-    [ "${REMAINING_TEST_SHARD_BY_NAME[${test_name}]:-0}" -eq "${shard}" ] || continue
-    printf '  REMAINING-TEST-RUN %s\n' "${test_name}"
-    test_regex+="${separator}${test_name}"
-    separator="|"
-    selected_count=$((selected_count + 1))
-  done
-  test_regex+=')$'
-
-  [ "${selected_count}" -gt 0 ] || die "remaining test shard ${shard} selected zero tests"
-  if [ "${selected_count}" -ne "${REMAINING_TEST_SHARD_COUNTS[${shard}]}" ]; then
-    die "remaining test shard ${shard} selected ${selected_count} tests but plan declared ${REMAINING_TEST_SHARD_COUNTS[${shard}]}"
-  fi
-  if [ "${mode}" = "--dry-run" ]; then
-    printf 'remaining test shard %s: DRY RUN selected %d top-level test(s); no tests executed\n' \
-      "${shard}" "${selected_count}"
-    return 0
-  fi
-
-  printf 'go test remaining test shard %s: %d top-level test(s)\n' "${shard}" "${selected_count}"
-  local tmo
-  tmo="$(job_go_test_timeout 22)" || return 2
-  (
-    cd "${ROOT}"
-    run_shard_json "remaining-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${REMAINING_INTEGRATION_PACKAGE_KEY}"
+    run_shard_json "${target}-${shard}" run_tc_session "${GO_ENV_OFF[@]}" GOWORK=off go test -mod=readonly -trimpath -tags=integration -count=1 -timeout="${tmo}" -run "${test_regex}" "./${package_key}"
   )
 }
 
@@ -5329,10 +4748,7 @@ emit_integration_shard_matrix() {
 check_integration_shard_plan() {
   plan_integration_shards
   plan_providersync_test_shards
-  plan_daily_test_shards
-  plan_workerservice_test_shards
-  plan_queryapiserver_test_shards
-  plan_remaining_test_shards
+  plan_all_split_test_shards
   emit_integration_shard_matrix
 }
 
@@ -5740,10 +5156,7 @@ check_integration_shard() {
 
   plan_integration_shards
   plan_providersync_test_shards
-  plan_daily_test_shards
-  plan_workerservice_test_shards
-  plan_queryapiserver_test_shards
-  plan_remaining_test_shards
+  plan_all_split_test_shards
   case "${target}" in
     packages)
       if [ "${shard}" = all ]; then
@@ -5753,10 +5166,7 @@ check_integration_shard() {
       fi
       ;;
     providersync) check_providersync_test_shard "${shard}" "${mode}" ;;
-    daily) check_daily_test_shard "${shard}" "${mode}" ;;
-    workerservice) check_workerservice_test_shard "${shard}" "${mode}" ;;
-    queryapiserver) check_queryapiserver_test_shard "${shard}" "${mode}" ;;
-    remaining) check_remaining_test_shard "${shard}" "${mode}" ;;
+    daily|workerservice|queryapiserver|remaining) check_split_test_shard "${target}" "${shard}" "${mode}" ;;
   esac
 }
 

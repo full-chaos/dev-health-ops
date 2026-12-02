@@ -72,7 +72,11 @@ hook() {
   (cd "$root" && env -i PATH="$PATH" HOME="$HOME" "${vars[@]}" "$@") > "$work/hook-$label.log" 2>&1 || rc=$?
   sed "s/^/[$CELL hook $label] /" "$work/hook-$label.log"
   echo "[$CELL hook $label] rc=$rc"
-  [ "$rc" = 0 ] || die "hook $label exited $rc: the grants under test were not applied by the code"
+  if [ "$rc" != 0 ]; then
+    # The server's own ERROR / STATEMENT lines name the failing SQL (a migrate stage error prints no cause).
+    docker logs pg 2>&1 | grep -E 'ERROR|STATEMENT|DETAIL|HINT' | tail -n 40 | sed "s/^/[$CELL hook $label pglog] /" || true
+    die "hook $label exited $rc: the grants under test were not applied by the code"
+  fi
 }
 
 # Role env of the prod render of the pin (role names are code names; the passwords are synthetic CI values).
@@ -87,41 +91,6 @@ AUTH_COMMON_ENV=(AUTH_MIGRATION_DATABASE_URI="$DSN" AUTH_DATABASE_SCHEMA=auth AU
   AUTH_PROJECTION_READER_ROLES=devhealth_domain
   AUTH_PUSH_LIFECYCLE_WRITER_ROLE=devhealth_auth_push_writer AUTH_PUSH_LIFECYCLE_CALLER_ROLES=devhealth_api,devhealth_domain
   AUTH_REPO_IDENTITY_WRITER_ROLE=devhealth_auth_repo_identity_writer AUTH_REPO_IDENTITY_CALLER_ROLES=devhealth_domain)
-
-# --- 3. the hook chain
-# pre: the logins exist before the first hook (auth-migrate refuses a reader role that does not exist).
-hook pre-roles "${ROLES_ENV[@]}" API_DATABASE_ROLE=devhealth_api API_DATABASE_PASSWORD=ci-api \
-  QUERY_API_DATABASE_ROLE=devhealth_query_api QUERY_API_DATABASE_PASSWORD=ci-query-api -- "$bin/dho" migrate roles
-psql_adm devhealth -c "CREATE ROLE devhealth_auth LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'ci-auth'" \
-  -c 'CREATE ROLE devhealth_auth_push_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS' \
-  -c 'CREATE ROLE devhealth_auth_repo_identity_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
-say "pre: CREATE ROLE devhealth_auth (LOGIN), devhealth_auth_push_writer, devhealth_auth_repo_identity_writer (NOLOGIN)"
-# w0 auth-migrate (the auth-migrate Job env)
-hook w0-auth-migrate "${AUTH_COMMON_ENV[@]}" AUTH_SESSION_READER_ROLES=devhealth_api,devhealth_query_api \
-  AUTH_WORKLOAD_READER_ROLES=devhealth_api -- "$bin/auth-migrate"
-# w0 migrate: the PostgreSQL step of `dho migrate upgrade --river=false` (features seed + ClickHouse are not grants)
-hook w0-migrate-postgres MIGRATION_DATABASE_URI="$DSN" AUTH_DATABASE_SCHEMA=auth DEV_HEALTH_ALLOW_CELERY_RIVER_CUTOVER=1 \
-  RIVER_DATABASE_SCHEMA=river AUTH_PROXY_SESSIONS=true AUTH_PLATFORM_ROLES_OWNED=true OPERATIONAL_ORDERING_CONTRACT=2 \
-  -- "$bin/dho" migrate postgres upgrade
-# w1 auth-grants (the auth-grants Job env: no session or workload reader roles)
-hook w1-auth-grants "${AUTH_COMMON_ENV[@]}" -- "$bin/auth-migrate" grants
-# w5 provision-roles
-hook w5-provision-roles "${ROLES_ENV[@]}" -- "$bin/dho" migrate roles
-psql_adm postgres -c 'CREATE DATABASE fg_preriver TEMPLATE devhealth'
-# w10 river-migrate (API_DATABASE_ROLE unset = the default devhealth_api, rivermigrate.go:42/216, as in the prod render)
-hook w10-river-migrate MIGRATION_DATABASE_URI="$DSN" RIVER_DATABASE_SCHEMA=river RIVER_DOMAIN_DATABASE_ROLE=devhealth_domain \
-  RIVER_QUEUE_DATABASE_ROLE=devhealth_queue RIVER_COORDINATOR_DATABASE_ROLE=devhealth_coordinator \
-  QUERY_API_DATABASE_ROLE=devhealth_query_api AUTH_DATABASE_SCHEMA=auth AUTH_PROXY_SESSIONS=true AUTH_PLATFORM_ROLES_OWNED=true \
-  -- "$bin/dho" migrate river --apply-and-check
-psql_adm devhealth -Atc "SELECT 'alembic_version ' || string_agg(version_num, ',' ORDER BY version_num) FROM public.alembic_version" | sed "s/^/[$CELL] /" || true
-psql_adm devhealth -Atc "SELECT 'auth_schema_migrations_max ' || max(version) FROM auth.schema_migrations" | sed "s/^/[$CELL] /" || true
-
-# --- 4. mutant copies (made before any FORM run; each one changes ONE thing)
-for db in fg_m1 fg_m2 fg_m3 fg_m4 fg_m5; do psql_adm postgres -c "CREATE DATABASE $db TEMPLATE devhealth"; done
-psql_adm fg_m1 -c 'REVOKE SELECT (web_session_id) ON auth.sessions FROM devhealth_query_api'
-psql_adm fg_m2 -c 'GRANT SELECT (expires_at) ON auth.sessions TO devhealth_api'
-psql_adm fg_m3 -c 'DROP TABLE public.sync_run_cancel_requests'
-psql_adm fg_m5 -c 'REVOKE INSERT ON public.sync_run_cancel_requests FROM devhealth_api'
 
 # run <label> <db> [file]: the FORM, unchanged, with the FORM's psql flags. Out -> $work/<label>.out / .err / .rc
 run() {
@@ -185,16 +154,56 @@ acl_digest() {
     || coalesce((SELECT string_agg(format('%s=%s', nspname, nspacl), ',' ORDER BY nspname) FROM pg_catalog.pg_namespace WHERE nspname IN ('auth', 'public')), ''))"
 }
 
+# --- 3. the hook chain
+# pre: the logins exist before the first hook (auth-migrate refuses a reader role that does not exist).
+hook pre-roles "${ROLES_ENV[@]}" API_DATABASE_ROLE=devhealth_api API_DATABASE_PASSWORD=ci-api \
+  QUERY_API_DATABASE_ROLE=devhealth_query_api QUERY_API_DATABASE_PASSWORD=ci-query-api -- "$bin/dho" migrate roles
+psql_adm devhealth -c "CREATE ROLE devhealth_auth LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'ci-auth'" \
+  -c 'CREATE ROLE devhealth_auth_push_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS' \
+  -c 'CREATE ROLE devhealth_auth_repo_identity_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+say "pre: CREATE ROLE devhealth_auth (LOGIN), devhealth_auth_push_writer, devhealth_auth_repo_identity_writer (NOLOGIN)"
+# w0 auth-migrate (the auth-migrate Job env)
+hook w0-auth-migrate "${AUTH_COMMON_ENV[@]}" AUTH_SESSION_READER_ROLES=devhealth_api,devhealth_query_api \
+  AUTH_WORKLOAD_READER_ROLES=devhealth_api -- "$bin/auth-migrate"
+# w0 migrate: the PostgreSQL step of `dho migrate upgrade --river=false` (features seed + ClickHouse are not grants)
+hook w0-migrate-postgres MIGRATION_DATABASE_URI="$DSN" AUTH_DATABASE_SCHEMA=auth DEV_HEALTH_ALLOW_CELERY_RIVER_CUTOVER=1 \
+  RIVER_DATABASE_SCHEMA=river AUTH_PROXY_SESSIONS=true AUTH_PLATFORM_ROLES_OWNED=true OPERATIONAL_ORDERING_CONTRACT=2 \
+  -- "$bin/dho" migrate postgres upgrade
+# w1 auth-grants (the auth-grants Job env: no session or workload reader roles)
+hook w1-auth-grants "${AUTH_COMMON_ENV[@]}" -- "$bin/auth-migrate" grants
+# w5 provision-roles
+hook w5-provision-roles "${ROLES_ENV[@]}" -- "$bin/dho" migrate roles
+# pre-river FORM run, on devhealth itself (no second database before w10: the river query-api leg enumerates the
+# role's pg_shdepend ACL rows of EVERY database and refuses one it cannot explain, internal/storage/roleacl/roleacl.go
+# :327-352 + :451-454 -> internal/storage/river/migrate.go:1007-1009). The auth lines as auth-migrate alone leaves them
+# (prod's river login may skip the auth leg, migrate.go resolveAuthLeg :969-979); the CANCEL line is INFO (w10 makes it).
+pre_before=$(acl_digest devhealth)
+run preriver devhealth
+pre_after=$(acl_digest devhealth)
+check_full preriver - - -INFO
+if [ "$pre_before" = "$pre_after" ]; then say "PASS preriver: read-only (auth/public ACL digest unchanged)"; else fail "preriver: ACL digest changed"; fi
+# w10 river-migrate (API_DATABASE_ROLE unset = the default devhealth_api, rivermigrate.go:42/216, as in the prod render)
+hook w10-river-migrate MIGRATION_DATABASE_URI="$DSN" RIVER_DATABASE_SCHEMA=river RIVER_DOMAIN_DATABASE_ROLE=devhealth_domain \
+  RIVER_QUEUE_DATABASE_ROLE=devhealth_queue RIVER_COORDINATOR_DATABASE_ROLE=devhealth_coordinator \
+  QUERY_API_DATABASE_ROLE=devhealth_query_api AUTH_DATABASE_SCHEMA=auth AUTH_PROXY_SESSIONS=true AUTH_PLATFORM_ROLES_OWNED=true \
+  -- "$bin/dho" migrate river --apply-and-check
+psql_adm devhealth -Atc "SELECT 'alembic_version ' || string_agg(version_num, ',' ORDER BY version_num) FROM public.alembic_version" | sed "s/^/[$CELL] /" || true
+psql_adm devhealth -Atc "SELECT 'auth_schema_migrations_max ' || max(version) FROM auth.schema_migrations" | sed "s/^/[$CELL] /" || true
+
+# --- 4. mutant copies (made after w10, before the good run; each one changes ONE thing)
+for db in fg_m1 fg_m2 fg_m3 fg_m4 fg_m5; do psql_adm postgres -c "CREATE DATABASE $db TEMPLATE devhealth"; done
+psql_adm fg_m1 -c 'REVOKE SELECT (web_session_id) ON auth.sessions FROM devhealth_query_api'
+psql_adm fg_m2 -c 'GRANT SELECT (expires_at) ON auth.sessions TO devhealth_api'
+psql_adm fg_m3 -c 'DROP TABLE public.sync_run_cancel_requests'
+psql_adm fg_m5 -c 'REVOKE INSERT ON public.sync_run_cancel_requests FROM devhealth_api'
+
+
 # --- 5. good path (the code's grants) + read-only proof
 before=$(acl_digest devhealth)
 run good devhealth
 after=$(acl_digest devhealth)
 check_full good - - "$CANCEL_WANT"
 if [ "$before" = "$after" ]; then say "PASS good: read-only (auth/public ACL digest $after unchanged)"; else fail "good: ACL digest changed $before -> $after"; fi
-# pre-river copy: the auth lines as auth-migrate alone leaves them (prod's river login may skip the auth leg,
-# internal/storage/river/migrate.go resolveAuthLeg); the CANCEL line there is INFO (the river hook makes it).
-run preriver fg_preriver
-check_full preriver - - -INFO
 
 # --- 6. mutants
 run m1-revoke-col fg_m1

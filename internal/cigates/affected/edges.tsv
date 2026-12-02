@@ -49,6 +49,7 @@ internal/auth/identity	service_provider_callers_test.go	internal/auth/...
 internal/auth/identity/oidc	environment_proxy_test.go	unexpressed
 internal/auth/passwordpolicy	callers_test.go	unexpressed
 internal/authzenforce	census_test.go	unexpressed
+internal/authzenforce	repo_inputs_test.go	unexpressed
 internal/cigates	governance.go	unexpressed
 internal/cigates/affected	always_select_test.go	unexpressed
 internal/cigates/affected	ci_script_helpers_test.go	unexpressed
@@ -69,6 +70,7 @@ internal/cigates/chartgates	repo_inputs_test.go	unexpressed
 internal/cigates/chartgates	worker_secret_env_scan_test.go	**/cmd/...
 internal/cigates/chartgates	worker_secret_env_scan_test.go	**/internal/...
 internal/cigates/chartgates	worker_secret_env_scan_test.go	unexpressed
+internal/cigates/chdatetime	repo_inputs_test.go	unexpressed
 internal/cigates/chdatetime	scan_test.go	unexpressed
 internal/cigates/checkgo	auth_leg_go_test_json_test.go	unexpressed
 internal/cigates/checkgo	ci_script_helpers_test.go	unexpressed
@@ -81,7 +83,9 @@ internal/cigates/checkgo	testcontainers_session_reap_test.go	unexpressed
 internal/cigates/checkgoshards	ci_script_helpers_test.go	unexpressed
 internal/cigates/checkgoshards	cigates_timeout_test.go	unexpressed
 internal/cigates/chparams	chparams_test.go	unexpressed
+internal/cigates/chparams	repo_inputs_test.go	unexpressed
 internal/cigates/docmaketargets	docmaketargets_test.go	unexpressed
+internal/cigates/docmaketargets	repo_inputs_test.go	unexpressed
 internal/cigates/docs	docs_helpers_test.go	unexpressed
 internal/cigates/docs	repo_inputs_test.go	unexpressed
 internal/cigates/docs	repo_paths_test.go	unexpressed
@@ -103,6 +107,7 @@ internal/cigates/integrationshards	shard_run_tee_bound_test.go	unexpressed
 internal/cigates/integrationshards	shard_run_term_test.go	unexpressed
 internal/cigates/livee2e	smtpsink_test.go	unexpressed
 internal/cigates/metricsproof	proof_test.go	unexpressed
+internal/cigates/nopython	repo_inputs_test.go	unexpressed
 internal/cigates/nopython	trackedfiles_test.go	unexpressed
 internal/cigates/outboundtransport	outboundtransport_test.go	unexpressed
 internal/cigates/proofteardown	harness_test.go	unexpressed
@@ -117,8 +122,10 @@ internal/cigates/releasetag	releasetag.go	unexpressed
 internal/cigates/releasetag	repo_inputs_test.go	unexpressed
 internal/cigates/retiredcredentialnames	census_test.go	unexpressed
 internal/cigates/retiredcredentialnames	planted_test.go	unexpressed
+internal/cigates/retiredcredentialnames	repo_inputs_test.go	unexpressed
 internal/cigates/retiredservicecred	census_test.go	unexpressed
 internal/cigates/retiredservicecred	planted_test.go	unexpressed
+internal/cigates/retiredservicecred	repo_inputs_test.go	unexpressed
 internal/cigates/scripts	auth_corpus_closure_relevance_test.go	unexpressed
 internal/cigates/scripts	auth_corpus_queue_relevance_test.go	unexpressed
 internal/cigates/scripts	auth_queue_relevance_test.go	unexpressed
@@ -248,8 +255,10 @@ internal/providersync	repo_inputs_test.go	unexpressed
 internal/providersync	route_census_runtime_test.go	unexpressed
 internal/providersync	work_item_row_base_census_test.go	unexpressed
 internal/queryapi/pdp	headers_switch_census_test.go	unexpressed
+internal/queryapi/pdp	repo_inputs_test.go	unexpressed
 internal/queryapi/pepgate	census_test.go	unexpressed
 internal/queryapi/pepgate	legacy_site_census_test.go	unexpressed
+internal/queryapi/pepgate	repo_inputs_test.go	unexpressed
 internal/queryapi/principal	verifier.go	unexpressed
 internal/queryapi/scancensus	census_test.go	internal/queryapi/...
 internal/queryapi/scancensus	census_test.go	internal/storage/...
@@ -289,6 +298,7 @@ internal/testsupport/ratchet	ratchet_test.go	unexpressed
 internal/testsupport/ratchet/cmd/ratchets	main_test.go	internal/testsupport/ratchet/cmd/ratchets
 internal/testsupport/ratchet/cmd/ratchets	main_test.go	unexpressed
 internal/testsupport/recordedfiles	recordedfiles_test.go	unexpressed
+internal/testsupport/recordedfiles	repo_inputs_test.go	unexpressed
 internal/testsupport/recordedfiles	tracked_rows_test.go	unexpressed
 internal/testsupport/venuechanged	changed_test.go	unexpressed
 internal/testsupport/venuechanged	closure_derivation_test.go	**/internal/venue

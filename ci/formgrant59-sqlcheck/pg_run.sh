@@ -21,6 +21,8 @@ CELL=formgrant59
 PIN=c8aab7c66b31e4df9a07c0b6b18f842681c8de65
 FORM_SHA12=f80ffd4258d7
 FORM="$here/FORM-GRANT-59-2.pg.sql"
+SHDEP_SHA12=4bc611a95c0c
+SHDEP="$here/FORM-SHDEP-59-1.pg.sql"
 work=$(mktemp -d)
 bin="$work/bin"
 status=0
@@ -31,6 +33,8 @@ die() { echo "[$CELL] FAIL: $*"; echo "[$CELL] RESULT FAIL"; exit 1; }
 # --- 0. inputs: the FORM bytes and the code under test
 [ "$(sha256sum "$FORM" | cut -c1-12)" = "$FORM_SHA12" ] || die "FORM sha12 is not $FORM_SHA12"
 say "FORM-GRANT-59-2.pg.sql sha256 $(sha256sum "$FORM" | cut -c1-64)"
+[ "$(sha256sum "$SHDEP" | cut -c1-12)" = "$SHDEP_SHA12" ] || die "FORM-SHDEP sha12 is not $SHDEP_SHA12"
+say "FORM-SHDEP-59-1.pg.sql sha256 $(sha256sum "$SHDEP" | cut -c1-64)"
 git -C "$root" fetch -q --no-tags --depth=1 origin "$PIN"
 changed=$(git -C "$root" diff --name-only "$PIN" HEAD)
 say "HEAD $(git -C "$root" rev-parse HEAD); files that differ from the pin:"
@@ -190,6 +194,43 @@ hook w10-river-migrate MIGRATION_DATABASE_URI="$DSN" RIVER_DATABASE_SCHEMA=river
 psql_adm devhealth -Atc "SELECT 'alembic_version ' || string_agg(version_num, ',' ORDER BY version_num) FROM public.alembic_version" | sed "s/^/[$CELL] /" || true
 psql_adm devhealth -Atc "SELECT 'auth_schema_migrations_max ' || max(version) FROM auth.schema_migrations" | sed "s/^/[$CELL] /" || true
 
+# --- 3b. FORM-SHDEP-59-1 (PRECOND -3 P0i): River-leg roles' ACL rows in databases other than the app DB.
+# Runs while devhealth is the only database with grants (before any copy). The KEDA login is provisioned first, by a
+# second provision-roles pass with the prod render's KEDA env (the River schema exists now; on a fresh install the w5
+# pass cannot make it), so all 6 roles exist as in prod.
+hook w5b-provision-roles-keda "${ROLES_ENV[@]}" RIVER_KEDA_READONLY_DATABASE_ROLE=devhealth_keda_readonly \
+  RIVER_KEDA_READONLY_PASSWORD=ci-keda -- "$bin/dho" migrate roles
+# check_shdep <label> <devhealth_query_api count> <total>: every statement ran; the other 5 roles |t|0.
+check_shdep() {
+  local label=$1 q=$2 total=$3 f="$work/$1.out" e="$work/$1.err" ok=1 footers line
+  [ "$(cat "$work/$label.rc")" = 0 ] || { fail "$label: psql rc $(cat "$work/$label.rc")"; ok=0; }
+  [ ! -s "$e" ] || { fail "$label: psql wrote to stderr"; ok=0; }
+  [ "$(count '^line$' "$f")" = 3 ] || { fail "$label: want 3 result headers"; ok=0; }
+  footers=$(grep -E '^\([0-9]+ rows?\)$' "$f" | paste -sd, -)
+  [ "$footers" = '(1 row),(6 rows),(1 row)' ] || { fail "$label: footers '$footers'"; ok=0; }
+  [ "$(count '^SHDEP\|' "$f")" = 6 ] || { fail "$label: want 6 SHDEP rows"; ok=0; }
+  for line in 'G0|0' "SHDEP|devhealth_query_api|t|$q" 'SHDEP|devhealth_domain|t|0' 'SHDEP|devhealth_queue|t|0' \
+      'SHDEP|devhealth_coordinator|t|0' 'SHDEP|devhealth_keda_readonly|t|0' 'SHDEP|devhealth_migrator|t|0' "SHDEP-OTHERDB-TOTAL|$total"; do
+    grep -qxF "$line" "$f" || { fail "$label: missing exact line '$line'"; ok=0; }
+  done
+  [ "$ok" = 1 ] && say "PASS $label"
+  return 0
+}
+run shdep-good devhealth "$SHDEP"
+check_shdep shdep-good 0 0
+# planted: a 2nd database; 1 table grant to devhealth_query_api there (dbid = that db: counted, the River leg's
+# self-check cannot explain it) + 1 CONNECT on that database to devhealth_domain (dbid 0, a shared object: explained by
+# roleacl's database branch, NOT counted). WANT query_api 1, the others 0, total 1.
+psql_adm postgres -c 'CREATE DATABASE fg_shdep'
+psql_adm fg_shdep -c 'CREATE TABLE public.planted (id int)' -c 'GRANT SELECT ON public.planted TO devhealth_query_api' \
+  -c 'GRANT CONNECT ON DATABASE fg_shdep TO devhealth_domain'
+run shdep-planted devhealth "$SHDEP"
+check_shdep shdep-planted 1 1
+# gate: not the app DB -> the STOP abort.
+run shdep-wrongdb fg_shdep "$SHDEP"
+check_stop shdep-wrongdb 'STOP-G stmt0 app_db_markers=0 query_api_role=1 acl_rows='
+psql_adm postgres -c 'DROP DATABASE fg_shdep'
+
 # --- 4. mutant copies (made after w10, before the good run; each one changes ONE thing)
 for db in fg_m1 fg_m2 fg_m3 fg_m4 fg_m5; do psql_adm postgres -c "CREATE DATABASE $db TEMPLATE devhealth"; done
 psql_adm fg_m1 -c 'REVOKE SELECT (web_session_id) ON auth.sessions FROM devhealth_query_api'
@@ -226,5 +267,5 @@ check_stop m4-missing-role 'STOP-G roles=1 auth_tables=5 cancel_table=1 auth_col
 psql_adm fg_m4 -c 'ALTER ROLE devhealth_query_api_m4 RENAME TO devhealth_query_api'
 
 docker rm -f pg >/dev/null
-if [ "$status" = 0 ]; then say "RESULT PASS (good, preriver, m1, m2, m3, m3b, m4, m5)"; else say "RESULT FAIL"; fi
+if [ "$status" = 0 ]; then say "RESULT PASS (preriver, shdep-good, shdep-planted, shdep-wrongdb, good, m1, m2, m3, m3b, m4, m5)"; else say "RESULT FAIL"; fi
 exit "$status"

@@ -275,20 +275,17 @@ func unlistedHelmVenues(texts map[string]string) []string {
 func TestEveryHelmVenueAuthServiceStartIsListed(t *testing.T) {
 	root := repoRoot(t)
 	texts := map[string]string{}
-	matches, err := filepath.Glob(filepath.Join(root, "ci", "*.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range matches {
-		if strings.HasSuffix(path, "_test.sh") {
+	for _, path := range venueFiles(t, root) {
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if filepath.Dir(rel) != "ci" || !strings.HasSuffix(rel, ".sh") || strings.HasSuffix(rel, "_test.sh") {
 			continue
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rel, _ := filepath.Rel(root, path)
-		texts[filepath.ToSlash(rel)] = string(raw)
+		texts[rel] = string(raw)
 	}
 	for _, rel := range unlistedHelmVenues(texts) {
 		t.Errorf("FAIL: %s installs the chart's auth-service from the chart and is not in helmVenueExempt: below phase 4 the chart renders no AUTH_USERS_OWNED, unset is false (CHAOS-13356)", rel)

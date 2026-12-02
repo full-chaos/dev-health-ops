@@ -41,7 +41,6 @@ var batchC = []string{
 	"internal/api/audit",
 	"internal/api/licensing",
 	"internal/api/policy",
-	"internal/api/teamsidentity",
 	"internal/atlassianteams",
 	"internal/goapicli/routing",
 	"internal/goapiproof/writeproof",

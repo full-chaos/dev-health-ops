@@ -68,7 +68,6 @@ internal/cigates/affectedmodule	test	docs
 internal/cigates/affectedreject	test	.github
 internal/cigates/affectedreject	test	ci
 internal/cigates/affectedreject	test	docs
-internal/cigates/bigboyrender	test	ci
 internal/cigates/cachepoison	test	.github
 internal/cigates/chartgates	test	alerts
 internal/cigates/chartgates	test	ci
@@ -130,9 +129,6 @@ internal/cigates/retiredservicecred	test	ci
 internal/cigates/retiredservicecred	test	contracts
 internal/cigates/retiredservicecred	test	docs
 internal/cigates/retiredservicecred	test	docs-data
-internal/cigates/routing	test	ci
-internal/cigates/routing	test	compose.yml
-internal/cigates/routing	test	deploy
 internal/cigates/scripts	test	.github
 internal/cigates/scripts	test	README.md
 internal/cigates/scripts	test	ci

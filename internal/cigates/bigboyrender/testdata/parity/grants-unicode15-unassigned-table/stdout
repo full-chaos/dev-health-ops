@@ -1,2 +1,0 @@
-bigboy_grants_check expected=1 actual=1 missing=[] extra=[]
-GRANTS_CHECK_OK

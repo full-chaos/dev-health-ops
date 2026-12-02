@@ -21,24 +21,24 @@ Ask Dev takes an engineering question in plain words, investigates it across the
 
 - You are signed in, and your organization has Ask Dev enabled.
 - You are not impersonating another user. Ask Dev is hidden while you impersonate.
-- Ask Dev is not offered on sign-in, marketing, or platform-validation pages.
+- Ask Dev is not offered on sign-in and marketing pages, the platform validation page, or the Agent Context explorer.
 - Your access is checked on every question. Ask Dev answers only from data you are allowed to see.
 
 ## 1. Open Ask Dev
 
 Use any of these:
 
-- the **Ask Dev** button in the top bar, which opens a side panel;
+- the **Open Ask Dev** button in the top bar (the Full Chaos logo), which opens a side panel;
 - the shortcut Ctrl+J (Cmd+J on macOS);
 - the command palette;
 - the **Ask Dev** row in the left navigation, which opens the full page at `/dev`;
-- **Expand** in the side panel, which moves the conversation to the full page.
+- **Open full page** in the side panel, which moves the conversation to the full page.
 
 ## 2. Ask a question
 
 Type in the box that reads "Ask about a project, a repository, a team…". A question can be up to 8,000 characters.
 
-Ask Dev handles questions of these kinds today: status, completion forecast, investment, comparison, cohort ranking, quadrant, sankey and sunburst views. It does not rank people against each other.
+Ask Dev handles questions of these kinds: status, completion forecast, investment, comparison, cohort ranking, quadrant, sankey and sunburst views. The comparison table, quadrant, sunburst and sankey views are each turned on per deployment, so your deployment may not show them. It does not rank people against each other.
 
 ### Page context
 
@@ -75,10 +75,12 @@ Retention is a per-conversation tier of 0 days or 30 days. A conversation from t
 | You see | What it means |
 | --- | --- |
 | No Ask Dev button | Ask Dev is not enabled for your organization, you are impersonating, or the page is excluded. |
-| "Too many questions in a short time" | You hit the per-user limit. Wait a minute and ask again. |
+| "Too many questions in a short time" | You hit the per-user limit. Wait a moment and ask again. |
 | "Your organization has used this month's Ask Dev allowance" | The monthly allowance is spent. An administrator can ask the platform owner about it. |
-| "No repository is available to you here" | Your organization has no repository you may use. Ask Dev needs one in this version. |
-| The panel says Ask Dev is not available | The service is not reachable or streaming is off in this deployment. Tell an administrator. |
+| "No repository is available to you here" | Your organization has no repository you may use. Connect a repository, or ask an administrator for access to one. |
+| "Ask Dev cannot stream answers on this deployment right now" | Streaming is off in this deployment. Contact your administrator. |
+| "Ask Dev is not available for this organization" | Ask Dev is not enabled for your organization. Ask an administrator. |
+| "Ask Dev is not available in this session" | Ask Dev refused your access. Sign in again with your own account, or ask an administrator to add you to this organization. |
 
 ## Related information
 

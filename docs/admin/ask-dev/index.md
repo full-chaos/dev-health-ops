@@ -37,7 +37,7 @@ See [Feature flags and availability](../../reference/configuration/feature-flags
 
 ### The two gates differ
 
-For a browser call, which is what the web app makes, the Ask Dev service requires `ask_dev`. It also checks `agent_context_runtime`, but Dev Health sends that as `ask_dev` or the legacy grant, so `ask_dev` alone satisfies it, and a legacy grant alone does not. The web app shows the Ask Dev button only when `ask_dev` **and** `agent_context_runtime` are both on in its own feature map. Whether that map applies the same rule was not traced. If it reads the raw grants, an organization with only `ask_dev` is admitted by the service and is not shown the button; this follows from reading the code and has not been reproduced. To be sure users see Ask Dev, enable both flags.
+For a browser call, which is what the web app makes, the Ask Dev service requires `ask_dev`. It also checks `agent_context_runtime`, but Dev Health sends that as `ask_dev` or the legacy grant, so `ask_dev` alone satisfies it, and a legacy grant alone does not. The web app shows the Ask Dev button only when `ask_dev` **and** `agent_context_runtime` are both on in its own feature map. The web app's feature map holds each flag's own grant and does not apply that rule, so an organization with only `ask_dev` is admitted by the service and is not shown the button. To make sure users see Ask Dev, enable both flags.
 
 ## The model
 
@@ -67,13 +67,14 @@ When the model cannot be used, users meet one of the refusals in [Ask Dev model 
 ## Stop, history and retention depend on the deployment
 
 - Stopping a running question needs the run lease turned on in the Ask Dev service (`ACR_CONTEXT_FABRIC_RUN_LEASE_ENABLED`, default off).
-- Streaming needs `ACR_CONTEXT_FABRIC_EVENT_STREAM_ENABLED` (default off). With it off the panel says Ask Dev is not available.
+- Streaming needs `ACR_CONTEXT_FABRIC_EVENT_STREAM_ENABLED` (default off). With it off a question ends with "Ask Dev cannot stream answers on this deployment right now". The run lease needs streaming turned on.
 - Removing expired conversations from the Ask Dev service's own store needs `ACR_ASK_DEV_RETENTION_ENABLED`, a setting of the Ask Dev service (default off); expired conversations are not served on any read either way. Older rows in the Dev Health database are purged by Dev Health's own daily cleanup. See [Privacy and telemetry](../security-and-audit/privacy.md) for what is stored and for how long.
-- Titles that show the first question need `ACR_THREAD_LIST_FIRST_QUESTION_ENABLED` (default off).
+- Some answer views need their own switch in the Ask Dev service, all default off: `ACR_CONTEXT_FABRIC_COMPARISON_TABLE_ENABLED` (comparison table), `ACR_CONTEXT_FABRIC_LANDSCAPE_QUADRANT_ENABLED` (quadrant), `ACR_CONTEXT_FABRIC_INVESTMENT_TREEMAP_ENABLED` (treemap), `ACR_CONTEXT_FABRIC_INVESTMENT_SUNBURST_ENABLED` (sunburst) and `ACR_CONTEXT_FABRIC_INVESTMENT_SANKEY_ENABLED` (sankey).
+- A conversation title shows its first question when one is recorded; no setting controls it.
 
 ## Turn it off
 
-Turn off in the reverse order of turning on: `ask_dev_contextual_entrypoints` first (chips disappear, plain questions still work), then the organization flags (the button disappears), then the Ask Dev service's streaming flag (the panel says Ask Dev is not available). Stored content is kept until the retention cleanup removes it.
+Turn off in the reverse order of turning on: `ask_dev_contextual_entrypoints` first (chips disappear, plain questions still work), then the organization flags (the button disappears), then the Ask Dev service's streaming flag (questions end with "Ask Dev cannot stream answers on this deployment right now"). Stored content is kept until the retention cleanup removes it.
 
 ## Related information
 

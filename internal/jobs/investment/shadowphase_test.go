@@ -893,6 +893,54 @@ func TestAWorkerStartsNoUnitAfterADeterministicFailure(t *testing.T) {
 	}
 }
 
+// stopOnFirstClassifier answers every call with a deterministic stop and counts
+// the calls that reach it with a context that is already cancelled.
+type stopOnFirstClassifier struct {
+	mu        sync.Mutex
+	calls     int
+	cancelled int
+}
+
+func (classifier *stopOnFirstClassifier) Classify(ctx context.Context, _ units.TextBundle) (decision.Classification, error) {
+	classifier.mu.Lock()
+	classifier.calls++
+	if ctx.Err() != nil {
+		classifier.cancelled++
+	}
+	classifier.mu.Unlock()
+	return decision.Classification{
+		State: decision.StateRequestFailed, Status: decision.StatusForState(decision.StateRequestFailed),
+		SufficiencyLevel: -1, Stop: true,
+	}, nil
+}
+
+// After a deterministic stop no unit reaches the classifier with a cancelled
+// context. The producer select and the worker loop can both be ready after the
+// cancel, so the cell loops the stop and bounds the WORK: the number of units
+// the classifier was handed after the phase context ended.
+func TestNoUnitReachesTheClassifierAfterADeterministicStop(t *testing.T) {
+	fake := newFakeJev(t, nil)
+	settings := shadowTestSettings()
+	settings.Concurrency = 1
+	phase := newTestShadowPhase(t, fake, settings, testLogger())
+	classifier := &stopOnFirstClassifier{}
+	phase.classifier = classifier
+	entries := shadowTestEntries(t, "u1", "u2", "u3", "u4", "u5", "u6")
+	const rounds = 200
+	for round := 0; round < rounds; round++ {
+		summary := phase.run(context.Background(), &memoryShadowStore{}, shadowTestConfig(), entries)
+		if summary.StopReason != ShadowStopDeterministicFailure {
+			t.Fatalf("round %d: summary = %+v", round, summary)
+		}
+	}
+	if classifier.calls < rounds {
+		t.Fatalf("classifier calls = %d, want at least %d: the stop was not reached", classifier.calls, rounds)
+	}
+	if classifier.cancelled != 0 {
+		t.Fatalf("units handed to the classifier after the stop = %d, want 0 (calls = %d)", classifier.cancelled, classifier.calls)
+	}
+}
+
 // panickingWriteStore is a store whose shadow write panics.
 type panickingWriteStore struct{ *memoryShadowStore }
 

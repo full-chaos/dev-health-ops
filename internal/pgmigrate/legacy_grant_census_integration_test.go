@@ -272,13 +272,13 @@ func TestLegacyGrantCensusProofs(t *testing.T) {
 
 	// Each planted fault moves a count.
 	plants := []struct {
-		name, statement, from, to string
+		name, statement, from, to, wantErr string
 	}{
-		{"drop the ask_dev expiry test", "stmt3", "(p.a_exp IS NULL OR p.a_exp > now())", "true"},
-		{"drop the legacy zero rule", "stmt3", "p.v_leg::text ~ '^-?0+(" + "\\" + ".0+)?([eE][+-]?[0-9]+)?$'", "false"},
-		{"drop the NUL guard", "stmt3", "strpos(l.features_override::text, '" + "\\" + "u0000') > 0", "false"},
-		{"count an organization once per source", "stmt3", "UNION SELECT org_id FROM lic", "UNION ALL SELECT org_id FROM lic"},
-		{"miss the array form of a bundle", "stmt4", "e::text = '\"agent_context_runtime\"'", "e::text = '\"agent_context_runtime_x\"'"},
+		{"drop the ask_dev expiry test", "stmt3", "(p.a_exp IS NULL OR p.a_exp > now())", "true", ""},
+		{"drop the legacy zero rule", "stmt3", "p.v_leg::text ~ '^-?0+(" + "\\" + ".0+)?([eE][+-]?[0-9]+)?$'", "false", ""},
+		{"drop the NUL guard", "stmt3", "strpos(l.features_override::text, '" + "\\" + "u0000') > 0", "false", "unsupported Unicode escape sequence"},
+		{"count an organization once per source", "stmt3", "UNION SELECT org_id FROM lic", "UNION ALL SELECT org_id FROM lic", ""},
+		{"miss the array form of a bundle", "stmt4", "e::text = '\"agent_context_runtime\"'", "e::text = '\"agent_context_runtime_x\"'", ""},
 	}
 	for _, plant := range plants {
 		text := statements[plant.statement]
@@ -286,6 +286,10 @@ func TestLegacyGrantCensusProofs(t *testing.T) {
 			t.Fatalf("plant %q: the %s text does not hold %q", plant.name, plant.statement, plant.from)
 		}
 		mutated, err := f.census(strings.Replace(text, plant.from, plant.to, -1))
+		if err != nil && plant.wantErr != "" && strings.Contains(err.Error(), plant.wantErr) {
+			record("plant %q makes the %s statement fail (%s): the guard keeps it from running", plant.name, plant.statement, plant.wantErr)
+			continue
+		}
 		if err != nil {
 			t.Fatalf("plant %q: %v", plant.name, err)
 		}

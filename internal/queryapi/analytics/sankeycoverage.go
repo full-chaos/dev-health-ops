@@ -312,7 +312,7 @@ func compileSankeyCoverage(req SankeyRequest, orgID string, timeoutSeconds int, 
 			var scopeShare string
 			scopeShare, scopeShareBindings = teamscope.RepoShare(orgID, unitRepoExpr("wure", "work_unit_investments"), scoped, time.Now().UTC())
 			if scopeShare != "" {
-				repoEffortCol = "(" + repoEffortCol + " * " + scopeShare + ")"
+				_ = scopeShare
 			}
 		}
 		// CHAOS-9619 (D5999): the newest issue size of each unit; under ISSUE_SIZE every weighted column is weighed

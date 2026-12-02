@@ -63,8 +63,8 @@ func TestUsersOwnedFalseMatcher(t *testing.T) {
 	}
 }
 
-func TestNoVenueSetsUsersOwnedFalse(t *testing.T) {
-	root := repoRoot(t)
+func venueFiles(t *testing.T, root string) []string {
+	t.Helper()
 	var files []string
 	tops, err := filepath.Glob(filepath.Join(root, "compose*.yml"))
 	if err != nil {
@@ -87,6 +87,12 @@ func TestNoVenueSetsUsersOwnedFalse(t *testing.T) {
 		}
 	}
 	sort.Strings(files)
+	return files
+}
+
+func TestNoVenueSetsUsersOwnedFalse(t *testing.T) {
+	root := repoRoot(t)
+	files := venueFiles(t, root)
 	seen := map[string]bool{}
 	for _, path := range files {
 		raw, err := os.ReadFile(path)
@@ -104,6 +110,99 @@ func TestNoVenueSetsUsersOwnedFalse(t *testing.T) {
 		"ci/live_e2e_auth_stack.sh", "ci/live_e2e_auth_flags.tsv"} {
 		if !seen[want] {
 			t.Errorf("FAIL: the venue walk did not read %s", want)
+		}
+	}
+}
+
+// CHAOS-13356 reopen: unset is false (internal/api/usersowned FromLookup), so a go-api start that omits the switch runs
+// users NOT owned, and the false-only scan above misses it. Every file that starts go-api (the `dho api` process, the
+// image `api` smoke, the compose service) must set AUTH_USERS_OWNED to true.
+
+// goAPIStartRe matches a line that starts go-api: the dho binary or the image tag with the api verb and a listener flag,
+// or the compose command's --api-addr argument.
+var goAPIStartRe = regexp.MustCompile(`(?:dho"?|"\$\{tag\}"|\$\{DHO_BIN\}"?)[ \t]+api[ \t]+--(?:api|http)-addr|^[ \t]*-[ \t]+--api-addr=`)
+
+// usersOwnedTrueRe matches AUTH_USERS_OWNED set to true: the literal or a ${AUTH_USERS_OWNED:-true} default.
+var usersOwnedTrueRe = regexp.MustCompile(`AUTH_USERS_OWNED["']?[ \t]*[:=][ \t]*["']?(?:\$\{AUTH_USERS_OWNED:?-)?true\b`)
+
+// goAPIStartExempt names the go-api starts that run no auth path: the reason is the pin.
+var goAPIStartExempt = map[string]string{
+	"ci/check_go_containers.sh": "image smoke: starts `api` with no database and no auth-service, and asserts only the unmounted-path 404 and the security headers",
+}
+
+func TestGoAPIStartMatcher(t *testing.T) {
+	for _, line := range []string{
+		`  exec "${BIN_DIR}/dho" api --api-addr="${API_HOST}:${API_PORT}" --http-addr="127.0.0.1:${API_OPERATOR_PORT}"`,
+		`    "${tag}" api --http-addr=:8080 --api-addr=:8000 >/dev/null`,
+		`      - --api-addr=:8000`,
+	} {
+		if !goAPIStartRe.MatchString(line) {
+			t.Errorf("the start matcher misses a go-api start: %q", line)
+		}
+	}
+	for _, line := range []string{
+		`  gh api "repos/${repo}/actions/runs"`,
+		`api() { ${GH} api "$1"; }`,
+		`    || die "dho api did not become ready"`,
+	} {
+		if goAPIStartRe.MatchString(line) {
+			t.Errorf("the start matcher flags a line that starts nothing: %q", line)
+		}
+	}
+	for _, line := range []string{
+		`  export AUTH_USERS_OWNED=true`,
+		`      AUTH_USERS_OWNED: ${AUTH_USERS_OWNED:-true}`,
+		`      - AUTH_USERS_OWNED=true`,
+	} {
+		if !usersOwnedTrueRe.MatchString(line) {
+			t.Errorf("the owned matcher misses a true setting: %q", line)
+		}
+	}
+	for _, line := range []string{`  export AUTH_USERS_OWNED=false`, `# AUTH_USERS_OWNED is read here`, `  expect_env AUTH_USERS_OWNED "" "phase 3"`} {
+		if usersOwnedTrueRe.MatchString(line) {
+			t.Errorf("the owned matcher accepts a line that does not set true: %q", line)
+		}
+	}
+}
+
+func TestEveryVenueGoAPIStartSetsUsersOwned(t *testing.T) {
+	root := repoRoot(t)
+	started := map[string]bool{}
+	for _, path := range venueFiles(t, root) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		text := string(raw)
+		var starts []int
+		for i, line := range strings.Split(text, "\n") {
+			if goAPIStartRe.MatchString(line) {
+				starts = append(starts, i+1)
+			}
+		}
+		if len(starts) == 0 {
+			continue
+		}
+		started[rel] = true
+		if _, ok := goAPIStartExempt[rel]; ok {
+			continue
+		}
+		hasTrue := false
+		for _, line := range strings.Split(text, "\n") {
+			if usersOwnedTrueRe.MatchString(line) {
+				hasTrue = true
+				break
+			}
+		}
+		if !hasTrue {
+			t.Errorf("FAIL: %s:%d starts go-api and never sets AUTH_USERS_OWNED to true; unset is false, users not owned (CHAOS-13356)", rel, starts[0])
+		}
+	}
+	for _, want := range []string{"compose.yml", "ci/run_live_backend_e2e.sh", "ci/check_go_containers.sh"} {
+		if !started[want] {
+			t.Errorf("FAIL: the start scan did not find a go-api start in %s", want)
 		}
 	}
 }

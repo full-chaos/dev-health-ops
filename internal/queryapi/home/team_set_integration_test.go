@@ -221,8 +221,8 @@ func teamSetNoCoOwnedPlant(d, at time.Time, teamSet bool) []teamSetRow {
 	return rows
 }
 
-// No co-owned item: the team-set rows change no served byte of Home or explain, for every request form, and the
-// answer of the org rows alone is main's (logged here, pinned below once read from the base run).
+// No co-owned item: the team-set rows change no served byte of Home or explain, for every request form; both answers
+// are main's (golden from the pin).
 func TestHomeTeamSetIsANoOpWithoutACoOwnedItem(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -232,13 +232,24 @@ func TestHomeTeamSetIsANoOpWithoutACoOwnedItem(t *testing.T) {
 	const orgRowsOnly, withTeamSet = "org-10665-noop-org", "org-10665-noop-teamset"
 	seedTeamSet(ctx, t, admin, orgRowsOnly, teamSetNoCoOwnedPlant(d, at, false))
 	seedTeamSet(ctx, t, admin, withTeamSet, teamSetNoCoOwnedPlant(d, at, true))
-	for _, teams := range [][]string{{"T-A", "T-B"}, {"T-A", "T-C"}, {"T-A"}, nil} {
-		home := homeServedDigest(ctx, t, client, orgRowsOnly, teams...)
-		wantHome(t, fmt.Sprintf("served Home %v", teams), homeServedDigest(ctx, t, client, withTeamSet, teams...), home)
-		explained := teamSetExplainDigest(ctx, t, client, orgRowsOnly, teams...)
-		wantHome(t, fmt.Sprintf("served explain %v", teams), teamSetExplainDigest(ctx, t, client, withTeamSet, teams...), explained)
-		t.Logf("PIN %v home=%s explain=%s", teams, home, explained)
+	for _, pin := range teamSetNoOpPins {
+		for _, org := range []string{orgRowsOnly, withTeamSet} {
+			wantHome(t, fmt.Sprintf("%s served Home %v", org, pin.teams), homeServedDigest(ctx, t, client, org, pin.teams...), pin.home)
+			wantHome(t, fmt.Sprintf("%s served explain %v", org, pin.teams), teamSetExplainDigest(ctx, t, client, org, pin.teams...), pin.explain)
+		}
 	}
+}
+
+// teamSetNoOpPins are the served digests of the org rows alone, pinned from the base run (main 92347a01dc53, Go run
+// 46794753812, job 143166918151, "PIN" log lines of the red commit).
+var teamSetNoOpPins = []struct {
+	teams         []string
+	home, explain string
+}{
+	{[]string{"T-A", "T-B"}, "9f1a32742711", "c69e330a3c3a"},
+	{[]string{"T-A", "T-C"}, "db3c16c5bcd7", "2e166739e586"},
+	{[]string{"T-A"}, "9385de75ce5f", "c69e330a3c3a"},
+	{nil, "be99bbd09fea", "e003e0865666"},
 }
 
 // A team-set row (huge values, key "T-A<US>T-B") leaves every reader of one team and of no team as it is: the whole

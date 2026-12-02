@@ -127,6 +127,14 @@ const (
 	TeamRowView   = "team"
 )
 
+// TeamSetRowView is the row_view of the rows that count each item once under the set of the teams that own it
+// (CHAOS-10665, work_item_metrics_daily and work_item_state_durations_daily only): their team_id is the sorted owning
+// team ids joined by TeamSetSeparator, or the plain team id of an item of one team. It is a key string, not a team id.
+const (
+	TeamSetRowView   = "teamset"
+	TeamSetSeparator = "\x1f"
+)
+
 // The team-keyed daily tables that take the shared rule. All lists them.
 // TeamMetricsDailyPick is the whole version of one team_metrics_daily key: every
 // measure of the table, so a pick that takes it by TeamMetricsDailyNewestOrder

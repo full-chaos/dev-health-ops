@@ -251,8 +251,8 @@ func driverDoubleHome(t *testing.T, metric string, linked, orgRows bool, ids []s
 		case strings.Contains(q, "name AS display_name"):
 			return scan([][]any{{driverDoubleTeam, "Platform"}, {driverDoubleNewTeam, "New"}})
 		// A value read picks one version of every measure (CHAOS-14430): it is the read of this metric when it aggregates
-		// this column.
-		case !linked && (strings.Contains(q, "LIMIT 1 BY") || orgRows) && strings.Contains(q, "AS picked") && (strings.Contains(q, "avg("+column+")") || strings.Contains(q, "sum("+column)) && (strings.Contains(q, "AS value") || strings.Contains(q, "AS blocked_hours")):
+		// this column. The team-set read of a team set (CHAOS-10665) finds no team-set row here: it reads the org rows.
+		case !linked && (strings.Contains(q, "LIMIT 1 BY") && !strings.Contains(q, "team_set_form") || orgRows) && strings.Contains(q, "AS picked") && (strings.Contains(q, "avg("+column+")") || strings.Contains(q, "sum("+column)) && (strings.Contains(q, "AS value") || strings.Contains(q, "AS blocked_hours")):
 			start, _ := time.Parse(time.DateOnly, bound("start_day"))
 			operation := "sum"
 			if strings.Contains(q, "avg("+column+") AS") || strings.Contains(q, "avg("+column+")) AS") {

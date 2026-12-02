@@ -35,7 +35,8 @@ import (
 //	team-pending    ruled to the team form, still on the org form (CHAOS-10664 ops-2a and ops-2b);
 //	org             organization-wide, or kept on the org form by ruling (team quadrants share-weighted);
 //	scope           reads one work scope: ScopePredicate;
-//	team-set        sums several teams into one number: org form until the once-per-set rule (L2d);
+//	team-set        sums several teams into one number: the team-set view (ServedTeamSetSource, L2d) in the reader that
+//	                takes it, else the org form until its once-per-set PR;
 //	discovery       lists the teams a job runs for: keeps today's team set (TestTeamDiscoveryKeepsTodaysTeamSet);
 //	view-invariant  a listing, a presence test or a key read that every view answers alike.
 var teamReaderRoles = map[string]struct{ form, why string }{
@@ -50,11 +51,11 @@ var teamReaderRoles = map[string]struct{ form, why string }{
 	"internal/queryapi/aianalytics/flow_opportunities.go":                  {"team", "one named team and the rows of all teams (one per team, each its one-team read) read the served team view (ServedTeamSource)"},
 	"internal/queryapi/capacityforecast/clickhouse.go":                     {"team", "one team reads the served team view (ServedTeamSource, ServedTeamPick for the backlog); no team and a team set keep the org view (L2d)"},
 	"internal/queryapi/datahealth/coverage.go":                             {"org", "the row count of an organization's table: takes the org view in its own ticket (14339)"},
-	"internal/queryapi/explain/metricconfig.go":                            {"team-set", "the value of no team and of a team set sums into one number on the org form (L2d); the contributor and driver rows, one per team, and one team read the team view in metrics.go"},
-	"internal/queryapi/explain/metrics.go":                                 {"team", "one team reads the served team view (ServedTeamSource) in the value, the contributor and the driver rows; the contributor and driver rows of no team and of a team set, one per team, read each team's view (CHAOS-14771); their value keeps the org view (L2d)"},
+	"internal/queryapi/explain/metricconfig.go":                            {"team-set", "the value of no team sums into one number on the org form, of a team set on the team-set view in metrics.go (L2d); the contributor and driver rows, one per team, and one team read the team view in metrics.go"},
+	"internal/queryapi/explain/metrics.go":                                 {"team", "one team reads the served team view (ServedTeamSource) in the value, the contributor and the driver rows; the contributor and driver rows of no team and of a team set, one per team, read each team's view (CHAOS-14771); the value of a team set reads the team-set view (ServedTeamSetSource, L2d), of no team the org view"},
 	"internal/queryapi/filteroptions/filteroptions.go":                     {"view-invariant", "DISTINCT status: a team row carries the statuses of the org rows"},
-	"internal/queryapi/home/metricspec.go":                                 {"team-set", "the value of no team and of a team set sums into one number on the org form (L2d); the driver rows, one per team, and one team read the team view in queries_metrics.go (one team's driver is the team when its value moves)"},
-	"internal/queryapi/home/queries_metrics.go":                            {"team", "one team reads the served team view (ServedTeamSource) in the values (its driver is the team when its value moves, no driver read); the driver rows of no team and of a team set, one per team, read each team's view (CHAOS-14771); their values keep the org view (L2d)"},
+	"internal/queryapi/home/metricspec.go":                                 {"team-set", "the value of no team sums into one number on the org form, of a team set on the team-set view in queries_metrics.go (L2d); the driver rows, one per team, and one team read the team view in queries_metrics.go (one team's driver is the team when its value moves)"},
+	"internal/queryapi/home/queries_metrics.go":                            {"team", "one team reads the served team view (ServedTeamSource) in the values (its driver is the team when its value moves, no driver read); the driver rows of no team and of a team set, one per team, read each team's view (CHAOS-14771); the values of a team set read the team-set view (ServedTeamSetSource, L2d), of no team the org view"},
 	"internal/queryapi/operatingreview/operatingreview.go":                 {"team", "one team reads the served team view (ServedTeamSource); no team and a team set (L2d) keep the org view"},
 	"internal/queryapi/quadrant/quadrant.go":                               {"org", "team quadrants stay share-weighted (ruling on 10664 Q4); the repository axis reads the scope view"},
 	"internal/queryapi/sankey/queries.go":                                  {"team", "one team reads the served team view (ServedTeamSource); no team and a team set (L2d) keep the org view"},

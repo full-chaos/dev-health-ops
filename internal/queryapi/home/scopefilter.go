@@ -155,10 +155,31 @@ func scopeFilterForMetric(ctx context.Context, client QueryClient, metricScope s
 }
 
 // oneTeamScope reports that a team-keyed metric is read for exactly one team: that team's view of the stored rows
-// (CHAOS-14379). No team and a team set read the org view (a team set is CHAOS-10665's). The ids are a set by then
+// (CHAOS-14379). No team reads the org view, a team set the team-set view (teamReadFor). The ids are a set by then
 // (ResolveScope), so [t, t] is the one team t.
 func oneTeamScope(metricScope string, f Filters) bool {
 	return !f.Scope.unresolved && metricScope == "team" && f.Scope.Level == "team" && len(f.Scope.IDs) == 1
+}
+
+// teamRead is the stored rows a team-keyed value reads. A team set's read takes no team_id clause: the set is the
+// team-set view's own predicate on the bound scope_ids.
+type teamRead uint8
+
+const (
+	orgRows     teamRead = iota // no team: the org view, each item once
+	oneTeamRows                 // one team: the team view (CHAOS-14379)
+	teamSetRows                 // a team set: the team-set view, each item once when a team of the set owns it (CHAOS-10665)
+)
+
+// teamReadFor is the rows of a metric's value for the request's scope.
+func teamReadFor(metricScope string, f Filters) teamRead {
+	switch {
+	case oneTeamScope(metricScope, f):
+		return oneTeamRows
+	case !f.Scope.unresolved && metricScope == "team" && f.Scope.Level == "team" && len(f.Scope.IDs) > 1:
+		return teamSetRows
+	}
+	return orgRows
 }
 
 // scopeShareForMetric is the weight of a summed repository metric under a team scope: the share of each repository the

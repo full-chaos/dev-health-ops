@@ -111,6 +111,28 @@ func teamViewSource(table, where string) (source string, ok bool) {
 	return "", false
 }
 
+// teamSetFromClause is the deduplicated source of a team-keyed value of a team set (CHAOS-10665): the served team-set
+// view (rowview.ServedTeamSetSource), each item once when any team of the set owns a live copy, one row per key, and
+// the argMax/GROUP BY of metricFromClause over that row. The set is the helper's own predicate on scope_ids, so the
+// caller's filter holds no team_id clause.
+func teamSetFromClause(table, column, startParam, endParam string) string {
+	where := fmt.Sprintf("day >= {%s:Date} AND day < {%s:Date}", startParam, endParam)
+	return newestVersionSource(table, []string{column}, teamSetViewSource(table, where), "WHERE "+where,
+		"GROUP BY "+strings.Join(dedupByComputedAt[table], ", "))
+}
+
+// teamSetViewSource is the served team-set view of a table with team rows, aliased as the table. Each call names its
+// table as a literal, so a census reads the table. It panics for another table: no team metric reads one.
+func teamSetViewSource(table, where string) string {
+	switch table {
+	case "work_item_metrics_daily":
+		return rowview.ServedTeamSetSource("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder, "scope_ids") + " AS work_item_metrics_daily"
+	case "work_item_state_durations_daily":
+		return rowview.ServedTeamSetSource("work_item_state_durations_daily", where, rowview.StateDurationsNewestOrder, "scope_ids") + " AS work_item_state_durations_daily"
+	}
+	panic("home: no team-set view of " + table)
+}
+
 // metricValueExpression ports _metric_value_expression (api/queries/
 // metrics.py:201-204).
 func metricValueExpression(table, column, aggregator, shareSQL string) string {
@@ -157,11 +179,14 @@ type metricValue struct {
 
 // fetchMetricSeries ports fetch_metric_series (api/queries/metrics.py:
 // 107-152).
-func fetchMetricSeries(ctx context.Context, client QueryClient, table, column string, startDay, endDay time.Time, scopeFilter string, scopeBindings []dhclickhouse.Binding, aggregator, orgID, shareSQL string, oneTeam bool) ([]dayValueRow, error) {
+func fetchMetricSeries(ctx context.Context, client QueryClient, table, column string, startDay, endDay time.Time, scopeFilter string, scopeBindings []dhclickhouse.Binding, aggregator, orgID, shareSQL string, read teamRead) ([]dayValueRow, error) {
 	valueExpr := metricValueExpression(table, column, aggregator, shareSQL)
 	var query string
 	if _, dedup := dedupByComputedAt[table]; dedup {
-		fromClause := metricFromClause(table, column, scopeFilter, "start_day", "end_day", oneTeam)
+		fromClause := metricFromClause(table, column, scopeFilter, "start_day", "end_day", read == oneTeamRows)
+		if read == teamSetRows {
+			fromClause = teamSetFromClause(table, column, "start_day", "end_day")
+		}
 		query = fmt.Sprintf(`
         SELECT
             day,
@@ -217,11 +242,14 @@ func fetchMetricSeries(ctx context.Context, client QueryClient, table, column st
 
 // fetchMetricValue ports fetch_metric_value (api/queries/metrics.py:
 // 155-198).
-func fetchMetricValue(ctx context.Context, client QueryClient, table, column string, startDay, endDay time.Time, scopeFilter string, scopeBindings []dhclickhouse.Binding, aggregator, orgID, shareSQL string, oneTeam bool) (metricValue, error) {
+func fetchMetricValue(ctx context.Context, client QueryClient, table, column string, startDay, endDay time.Time, scopeFilter string, scopeBindings []dhclickhouse.Binding, aggregator, orgID, shareSQL string, read teamRead) (metricValue, error) {
 	valueExpr := metricValueExpression(table, column, aggregator, shareSQL)
 	var query string
 	if _, dedup := dedupByComputedAt[table]; dedup {
-		fromClause := metricFromClause(table, column, scopeFilter, "start_day", "end_day", oneTeam)
+		fromClause := metricFromClause(table, column, scopeFilter, "start_day", "end_day", read == oneTeamRows)
+		if read == teamSetRows {
+			fromClause = teamSetFromClause(table, column, "start_day", "end_day")
+		}
 		query = fmt.Sprintf(`
         SELECT
 			toInt64(count()) AS row_count,
@@ -343,13 +371,17 @@ func fetchPRReworkView(ctx context.Context, client QueryClient, startDay, endDay
 // fetchBlockedHours ports fetch_blocked_hours (api/queries/metrics.py:
 // 207-248).
 //
-// oneTeam reads the served team view of the one team (CHAOS-14379), as
-// metricFromClause does.
-func fetchBlockedHours(ctx context.Context, client QueryClient, startDay, endDay time.Time, scopeFilter string, scopeBindings []dhclickhouse.Binding, orgID string, oneTeam bool) (float64, []dayValueRow, bool, error) {
+// One team reads the served team view of the team (CHAOS-14379), a team set the served team-set view (CHAOS-10665), as
+// fetchMetricValue does.
+func fetchBlockedHours(ctx context.Context, client QueryClient, startDay, endDay time.Time, scopeFilter string, scopeBindings []dhclickhouse.Binding, orgID string, read teamRead) (float64, []dayValueRow, bool, error) {
 	source, view := "work_item_state_durations_daily", "\n              AND "+rowview.OrgPredicate("work_item_state_durations_daily", "")
-	if oneTeam {
+	switch read {
+	case oneTeamRows:
 		source, view = rowview.ServedTeamSource("work_item_state_durations_daily",
 			"day >= {start_day:Date} AND day < {end_day:Date} AND status = 'blocked'"+scopeFilter, rowview.StateDurationsNewestOrder)+" AS work_item_state_durations_daily", ""
+	case teamSetRows:
+		source, view = teamSetViewSource("work_item_state_durations_daily", "day >= {start_day:Date} AND day < {end_day:Date} AND status = 'blocked'"), ""
+		scopeFilter = ""
 	}
 	query := fmt.Sprintf(`
         SELECT

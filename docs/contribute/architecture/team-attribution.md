@@ -1651,8 +1651,13 @@ project (section 0.1): a native team key gives one team.
   through `rowview.TeamSource`, which prefers a live team row to the org row of the same key. A reader grouped by team
   (one row per team, with no team or a team set: the Home driver rows of the summary sentence and the signal captions,
   the explain contributor and driver rows, the benchmarking job's team series, the flow opportunities of each team with no team named, a report chart grouped by team) reads the same team view, so the row of each team is that team's one-team
-  read. The value of no team or of a team set keeps the org view (each item once). So the per-team rows
-  can sum above the set / org value: a co-owned item counts once in each of its teams' rows. Linked-issue inheritance (section 2) also
+  read. The value of no team keeps the org view (each item once). The value of a team set (Home, explain) reads the
+  team-set rows (`row_view = 'teamset'`, key = the sorted owning team ids joined by U+001F) through
+  `rowview.ServedTeamSetSource`: an item counts once when any team of the set owns a live copy, also when its primary
+  team is outside the set. A (day, provider, work scope) with no live team-set row (a day before the team-set writer,
+  or retracted team-set rows) reads the org form, the org rows of the set's teams. A non-additive measure (cycle time
+  p50, average WIP) is averaged over the team-set rows, one per owning set: approximate, as over the org rows. So the
+  per-team rows can sum above the set / org value: a co-owned item counts once in each of its teams' rows. Linked-issue inheritance (section 2) also
   passes the primary team only. One exception holds the team set: the `team_split_*` arrays of a
   `work_item_user_metrics_daily` row, which the work_item family fills from one more read,
   `loadWorkItemScopeTeamSets` (`is_primary IN (1, 2)`, one row per item and team), for the landscape only; the row's

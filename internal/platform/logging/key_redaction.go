@@ -13,6 +13,9 @@ import (
 type keyScrubber struct {
 	inner slog.Handler
 	level placeholderLevel
+	// mask is set under a WithGroup whose original name was protected and unclean: the placeholder name that replaces it
+	// carries no protected word, so every later leaf value is hidden here.
+	mask bool
 }
 
 // placeholderLevel tracks the reserved names claimed at one group level: any entry named RedactedKeyName (a leaf or a
@@ -34,7 +37,7 @@ func (h keyScrubber) Handle(ctx context.Context, record slog.Record) error {
 		dirty = dirty || attrNeedsKeyScrub(attr)
 		return !dirty
 	})
-	if !dirty && !h.level.claimed {
+	if !dirty && !h.level.claimed && !h.mask {
 		return h.inner.Handle(ctx, record)
 	}
 	attrs := make([]slog.Attr, 0, record.NumAttrs())
@@ -44,23 +47,31 @@ func (h keyScrubber) Handle(ctx context.Context, record slog.Record) error {
 	})
 	scrubbed := slog.NewRecord(record.Time, record.Level, record.Message, record.PC)
 	out, _ := scrubAttrKeys(attrs, h.level)
+	if h.mask {
+		out = maskGroupMembers(out)
+	}
 	scrubbed.AddAttrs(out...)
 	return h.inner.Handle(ctx, scrubbed)
 }
 
 func (h keyScrubber) WithAttrs(attrs []slog.Attr) slog.Handler {
 	scrubbed, level := scrubAttrKeys(attrs, h.level)
-	return keyScrubber{inner: h.inner.WithAttrs(scrubbed), level: level}
+	if h.mask {
+		scrubbed = maskGroupMembers(scrubbed)
+	}
+	return keyScrubber{inner: h.inner.WithAttrs(scrubbed), level: level, mask: h.mask}
 }
 
 func (h keyScrubber) WithGroup(name string) slog.Handler {
+	mask := h.mask
 	if !KeyClean(name) {
+		mask = mask || protectedKeyCached(name)
 		name = RedactedKeyName
 		if h.level.leaf {
 			name = RedactedGroupName
 		}
 	}
-	return keyScrubber{inner: h.inner.WithGroup(name)}
+	return keyScrubber{inner: h.inner.WithGroup(name), mask: mask}
 }
 
 func attrNeedsKeyScrub(attr slog.Attr) bool {
@@ -109,6 +120,20 @@ func scrubAttrKeys(attrs []slog.Attr, level placeholderLevel) ([]slog.Attr, plac
 	return out, level
 }
 
+// maskGroupMembers hides every leaf value under a group whose original name was protected: the placeholder name that
+// replaces it carries no protected word, so the handler's group-name check can no longer hide them.
+func maskGroupMembers(members []slog.Attr) []slog.Attr {
+	out := make([]slog.Attr, 0, len(members))
+	for _, member := range members {
+		if member.Value.Kind() == slog.KindGroup {
+			out = append(out, slog.Attr{Key: member.Key, Value: slog.GroupValue(maskGroupMembers(member.Value.Group())...)})
+			continue
+		}
+		out = append(out, slog.String(member.Key, redacted))
+	}
+	return out
+}
+
 func scrubAttrKey(attr slog.Attr) slog.Attr {
 	clean := KeyClean(attr.Key)
 	value := attr.Value.Resolve()
@@ -117,6 +142,9 @@ func scrubAttrKey(attr slog.Attr) slog.Attr {
 		key := attr.Key
 		if !clean {
 			key = RedactedKeyName
+			if protectedKeyCached(attr.Key) {
+				members = maskGroupMembers(members)
+			}
 		}
 		return slog.Attr{Key: key, Value: slog.GroupValue(members...)}
 	}

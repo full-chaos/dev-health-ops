@@ -7,6 +7,7 @@ import (
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
 )
 
@@ -18,5 +19,5 @@ var testMetricReader = sdkmetric.NewManualReader()
 
 func TestMain(m *testing.M) {
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(testMetricReader)))
-	os.Exit(venueoracle.RunTests(m))
+	os.Exit(containers.RunWithSharedServers(func() int { return venueoracle.RunTests(m) }))
 }

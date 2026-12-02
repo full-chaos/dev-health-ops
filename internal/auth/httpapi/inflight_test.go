@@ -100,9 +100,10 @@ func TestZeroMaxInFlightIsUncapped(t *testing.T) {
 	var parked atomic.Int32
 	release := make(chan struct{})
 	var wg sync.WaitGroup
-	for i := 0; i < 64; i++ {
+	recs := make([]*httptest.ResponseRecorder, 64)
+	for i := range recs {
 		wg.Add(1)
-		go func() { defer wg.Done(); parkedPost(h, &parked, release) }()
+		go func() { defer wg.Done(); recs[i] = parkedPost(h, &parked, release) }()
 	}
 	time.Sleep(300 * time.Millisecond)
 	if got := parked.Load(); got != 64 {
@@ -110,4 +111,9 @@ func TestZeroMaxInFlightIsUncapped(t *testing.T) {
 	}
 	close(release)
 	wg.Wait()
+	for i, rec := range recs {
+		if rec.Code != http.StatusNoContent {
+			t.Errorf("request %d: status = %d, want 204", i, rec.Code)
+		}
+	}
 }

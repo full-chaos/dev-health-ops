@@ -1,6 +1,6 @@
 ---
 page_id: con-doc-screenshot-manifest
-summary: The record behind each published product screenshot: purpose, source, revision, sanitization, owner, and review trigger.
+summary: "The record behind each published product screenshot: purpose, source, revision, sanitization, owner, and review trigger."
 content_type: reference
 owner: documentation
 source_of_truth:

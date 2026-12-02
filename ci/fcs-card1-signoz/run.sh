@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Throwaway: executes the SigNoz metric bodies of form.json (SIG-LIVE-5 CI text, FORM-LIVE-8) on ClickHouse $CH_IMAGE (one-shard cluster 'cluster').
 # Per body: the WANT arms, a prune arm, a fire arm per gate cap (literal set to 0) and a data mutant per gate.
-# Each arm also checks the MergeTree rows the body selected (system.events SelectedRows delta; merges stopped).
+# Each arm also checks the rows the body selected: system.query_log ProfileEvents['SelectedRows'] of its query_id (all scalars incl.),
+# with META rows for the system-table reads (system.parts / system.clusters); mut_k must select >= 3,500,001 (the counter is live on a scalar STOP).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${CH_IMAGE:?CH_IMAGE is required}"
@@ -14,6 +15,7 @@ now_s=$(date -u +%s)
 if [ "$now_s" -gt 1797724800 ]; then echo "FAIL: CI clock ${now_s} is past 2026-12-20T00:00:00Z"; exit 1; fi
 work=$(mktemp -d)
 status=0
+META=10000
 
 docker run -d --name ch --ulimit nofile=262144:262144 -v "$here/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro" "$CH_IMAGE" >/dev/null
 trap 'docker rm -f ch >/dev/null 2>&1 || true' EXIT
@@ -73,22 +75,27 @@ for b in $bodies; do
     [ "$arm" = tz ] && tzopt=(--session_timezone=Pacific/Kiritimati)
     docker cp "$sqlfile" ch:/tmp/q.sql
     rc=0
+    qid="fcs-sig5-${b}-${arm}-$(date +%s)-$RANDOM"
     s0=$(selected)
-    ch "${tzopt[@]}" --query_id "fcs-sig5-${b}-${arm}-$(date +%s)-$RANDOM" --format TSV --queries-file /tmp/q.sql > "$work/out.tsv" 2> "$work/err.txt" || rc=$?
+    ch "${tzopt[@]}" --query_id "$qid" --format TSV --queries-file /tmp/q.sql > "$work/out.tsv" 2> "$work/err.txt" || rc=$?
     s1=$(selected)
-    sel=$(( s1 - s0 ))
+    ch -q "SYSTEM FLUSH LOGS"
+    qlog=$(ch -q "SELECT count(), toUInt64(ifNull(max(ProfileEvents['SelectedRows']), 0)) FROM system.query_log WHERE query_id = '$qid' AND type != 'QueryStart' FORMAT TSV")
+    read -r qn sel <<< "$qlog"
+    [ "$qn" -ge 1 ] || { echo "FAIL: $b $arm no query_log row"; status=1; continue; }
     docker cp "$work/$b.bound.sql" ch:/tmp/bound.sql
     bnd=$(ch --format TSV --queries-file /tmp/bound.sql) || { echo "FAIL: $b $arm bound query"; status=1; continue; }
     read -r t_rows e_keys k_rows sl_rows <<< "$bnd"
     case "$lvl" in
-      L1) lim=0 ;;
-      L2) lim=$t_rows ;;
-      L3) lim=$(( 2 * t_rows + k_rows + sl_rows )) ;;
-      *) lim=$(( 4 * t_rows + 2 * (k_rows + sl_rows) )) ;;
+      L1) lim=$META ;;
+      L2) lim=$(( t_rows + META )) ;;
+      L3) lim=$(( 2 * t_rows + k_rows + sl_rows + META )) ;;
+      *) lim=$(( 4 * t_rows + 2 * (k_rows + sl_rows) + META )) ;;
     esac
     [ "$arm" = prune ] && [ $(( 4 * sel )) -gt 1000000 ] && lim=-1
-    info="selected_rows ${sel} <= ${lim} (${lvl} t=${t_rows} e=${e_keys} k=${k_rows} sl=${sl_rows})"
-    if [ "$sel" -gt "$lim" ]; then
+    [ "$arm" = mut_k ] && [ "$sel" -lt 3500001 ] && lim=-1
+    info="selected_rows ${sel} <= ${lim} (${lvl} t=${t_rows} e=${e_keys} k=${k_rows} sl=${sl_rows} global_delta=$(( s1 - s0 )))"
+    if [ "$sel" -gt "$lim" ] || [ "$lim" -lt 0 ]; then
       echo "FAIL: $b $arm $info"; status=1
     elif [ "$(head -c 6 "$work/want.tsv")" = "@ERROR" ]; then
       if [ "$rc" -ne 0 ] && grep -q 'STOP-COST-GATE' "$work/err.txt"; then echo "PASS: $b $arm $info"

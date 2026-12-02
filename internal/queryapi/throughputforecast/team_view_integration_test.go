@@ -80,7 +80,7 @@ func readTeamView(ctx context.Context, t *testing.T, client QueryClient, org str
 	var reads teamViewReads
 	var err error
 	teams := distinctTeamIDs(given)
-	if reads.History, err = loadThroughputHistory(ctx, client, org, teams, nil, 4, teamViewToday()); err != nil {
+	if reads.History, _, err = loadThroughputHistory(ctx, client, org, teams, nil, 4, teamViewToday()); err != nil {
 		t.Fatalf("%v history: %v", teams, err)
 	}
 	if reads.CurrentWIP, reads.AverageWIP, _, err = loadWorkItemOverlay(ctx, client, org, teams, nil, 4, teamViewToday()); err != nil {

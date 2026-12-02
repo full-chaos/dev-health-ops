@@ -50,10 +50,11 @@ func TestSelectedTeams(t *testing.T) {
 func runWith(t *testing.T, input *model.CapacityForecastInput) (*model.CapacityForecast, *fakeClient) {
 	t.Helper()
 	input.HistoryDays, input.Simulations = 30, 50
-	client := &fakeClient{responses: []*fakeRowScanner{
-		throughputRows(t, 2, 4, 6, 8, 10),
-		backlogRows(30),
-	}}
+	history := throughputRows(t, 2, 4, 6, 8, 10)
+	if ids, _ := selectedTeams(input); len(ids) > 1 {
+		history = teamSetThroughputRows(t, 2, 4, 6, 8, 10)
+	}
+	client := &fakeClient{responses: []*fakeRowScanner{history, backlogRows(30)}}
 	got, err := ResolveForecast(context.Background(), client, "org-7", input, day(t, "2026-09-01"))
 	if err != nil {
 		t.Fatalf("ResolveForecast: %v", err)
@@ -88,14 +89,14 @@ func TestResolveForecastBindsEverySelectedTeamUnderIN(t *testing.T) {
 			t.Errorf("statement %d team_ids: got %#v, want a typed []string %v", index, value, want)
 		}
 	}
-	// Each source is the newest version of each key, filtered by the predicate before the pick (capacityOrgNewest).
-	// The throughput statement holds it in its source and its outer WHERE; the backlog statement repeats both in the
+	// Each source is the team-set view (CHAOS-10665): the set is its own predicate, in the org form's IN, and the
+	// outer WHERE holds none. The throughput statement holds it once; the backlog statement repeats the source in the
 	// max(day) subquery.
-	if n := strings.Count(client.statements[0], "team_id IN {team_ids:Array(String)}"); n != 2 {
-		t.Errorf("throughput: the IN predicate appears %d times, want 2 (source and outer)", n)
+	if n := strings.Count(client.statements[0], "team_id IN {team_ids:Array(String)}"); n != 1 {
+		t.Errorf("throughput: the IN predicate appears %d times, want 1 (the team-set source)", n)
 	}
-	if n := strings.Count(client.statements[1], "team_id IN {team_ids:Array(String)}"); n != 4 {
-		t.Errorf("backlog: the IN predicate appears %d times, want 4 (source and outer, in the statement and in the max(day) subquery)", n)
+	if n := strings.Count(client.statements[1], "team_id IN {team_ids:Array(String)}"); n != 2 {
+		t.Errorf("backlog: the IN predicate appears %d times, want 2 (the team-set source, in the statement and in the max(day) subquery)", n)
 	}
 	if got.TeamID != nil {
 		t.Errorf("teamId: got %q, want null for several teams (no invented first team)", *got.TeamID)

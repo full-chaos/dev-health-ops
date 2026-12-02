@@ -45,7 +45,7 @@ func TestCapacityInputsOfANamedRetiredTeamGiveRetractionRowsNoWeight(t *testing.
 		t.Helper()
 		var out answers
 		var err error
-		if out.History, err = loadThroughput(ctx, client, org, []string{teamID}, nil, 30, today); err != nil {
+		if out.History, _, err = loadThroughput(ctx, client, org, []string{teamID}, nil, 30, today); err != nil {
 			t.Fatalf("%s %s throughput: %v", org, teamID, err)
 		}
 		backlog, err := loadBacklog(ctx, client, org, []string{teamID}, nil, 30, today)
@@ -123,7 +123,7 @@ VALUES (?, ?, 'jira', 'ENGPROJ', ?, 'Engineering', ?, ?, ?, ?)`, org, day, retir
 	measure(store.Days[1], 1, 7, 2) // comes back after its retraction row
 	measure(store.Days[2], 3, 0, 0) // a measured day with nothing completed and nothing in progress
 
-	history, err := loadThroughput(ctx, client, org, []string{retired}, nil, 30, time.Now().UTC())
+	history, _, err := loadThroughput(ctx, client, org, []string{retired}, nil, 30, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ VALUES (?, ?, 'jira', 'SCOPE-A', ?, ?)`, org, day, team, store.NewComputedAt); e
 		t.Fatal(err)
 	}
 
-	history, err := loadThroughput(ctx, client, org, []string{team}, nil, 30, time.Now().UTC())
+	history, _, err := loadThroughput(ctx, client, org, []string{team}, nil, 30, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}

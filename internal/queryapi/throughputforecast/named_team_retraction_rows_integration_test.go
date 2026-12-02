@@ -76,7 +76,7 @@ func TestForecastInputsOfANamedRetiredTeamGiveRetractionRowsNoWeight(t *testing.
 		var out forecastInputs
 		var err error
 		teams := []string{teamID}
-		if out.History, err = loadThroughputHistory(ctx, client, org, teams, nil, historyWeeks, today); err != nil {
+		if out.History, _, err = loadThroughputHistory(ctx, client, org, teams, nil, historyWeeks, today); err != nil {
 			t.Fatalf("%s %s history: %v", org, teamID, err)
 		}
 		if out.CurrentWIP, out.AverageWIP, _, err = loadWorkItemOverlay(ctx, client, org, teams, nil, historyWeeks, today); err != nil {
@@ -238,7 +238,7 @@ VALUES (?, ?, 'jira', 'ENGPROJ', ?, 'Engineering', ?, ?, ?, ?)`, org, day, retir
 	measure(store.Days[2], 3, 0, 0) // a measured day with nothing completed and nothing in progress
 
 	today := time.Now().UTC()
-	history, err := loadThroughputHistory(ctx, client, org, []string{retired}, nil, 4, today)
+	history, _, err := loadThroughputHistory(ctx, client, org, []string{retired}, nil, 4, today)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ VALUES (?, ?, 'jira', 'SCOPE-A', ?, ?)`, org, day, team, store.NewComputedAt); e
 	}
 
 	today := time.Now().UTC()
-	history, err := loadThroughputHistory(ctx, client, org, []string{team}, nil, 4, today)
+	history, _, err := loadThroughputHistory(ctx, client, org, []string{team}, nil, 4, today)
 	if err != nil {
 		t.Fatal(err)
 	}

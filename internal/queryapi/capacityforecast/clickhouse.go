@@ -49,11 +49,11 @@ func newForecastID() string {
 // separately written copies would be free to drift while both still looked
 // right.
 func capacityScopeFilters(orgID string, teamIDs []string, workScopeID *string) ([]string, []clickhouse.Binding) {
-	// No team or a team set: each item once in the organization (CHAOS-8498 sums a team set, CHAOS-8863 views), legacy
-	// rows and the org view. One team reads the team view instead (CHAOS-14376): every view stays in the filter and
-	// capacitySource picks one per key.
+	// No team: each item once in the organization (CHAOS-8863 views), legacy rows and the org view. One team reads the
+	// team view (CHAOS-14376) and a team set the team-set view (CHAOS-10665) instead: every view stays in the filter and
+	// capacitySource picks the rows.
 	conditions := []string{"org_id = {org_id:String}"}
-	if len(teamIDs) != 1 {
+	if len(teamIDs) == 0 {
 		conditions = append(conditions, rowview.OrgPredicate("work_item_metrics_daily", ""))
 	}
 	bindings := []clickhouse.Binding{{Name: "org_id", Value: orgID}}
@@ -61,17 +61,15 @@ func capacityScopeFilters(orgID string, teamIDs []string, workScopeID *string) (
 	// not "scoped to the empty id".
 	// CHAOS-7964: every selected team counts, not the first. One team keeps
 	// the single-bind text it always had; several use one typed Array(String)
-	// bind under IN, never a string built from the ids. The table holds one
-	// pre-aggregated row per (org, provider, day, work_scope, team) -- there is
-	// no item key -- so SUM over the IN set adds each team's row once and an
-	// item cannot be counted twice.
+	// bind, never a string built from the ids. The set is the team-set source's
+	// own predicate on that bind (capacitySource), so its filter holds no team_id
+	// clause: an item that two teams of the set own counts once (CHAOS-10665).
 	switch len(teamIDs) {
 	case 0:
 	case 1:
 		conditions = append(conditions, "team_id = {team_id:String}")
 		bindings = append(bindings, clickhouse.Binding{Name: "team_id", Value: teamIDs[0]})
 	default:
-		conditions = append(conditions, "team_id IN {team_ids:Array(String)}")
 		bindings = append(bindings, clickhouse.Binding{Name: "team_ids", Value: teamIDs})
 	}
 	if workScopeID != nil && *workScopeID != "" {
@@ -112,8 +110,10 @@ func capacityOrgNewest(where string) string {
 		where, rowview.WorkItemMetricsNewestOrder, strings.Join(key, ", "))
 }
 
-// capacitySource is the FROM source of a capacity read of work_item_metrics_daily. No team or a team set reads the
-// newest version of each key (capacityOrgNewest; the org view is in the where). One team reads the team view of the
+// capacitySource is the FROM source of a capacity read of work_item_metrics_daily. No team reads the newest version of
+// each key (capacityOrgNewest; the org view is in the where). A team set reads the team-set view of the organization
+// (CHAOS-10665): each item once when a team of the set owns it (rowview.ServedTeamSetSource), the form chosen per work
+// scope for a newest-day read (rowview.ServedTeamSetPick). One team reads the team view of the
 // organization (CHAOS-14376): of the newest row of each view of a key, a live row first, then team, org, legacy
 // (rowview.ServedTeamSource); a newest-day read takes the pick with no live-row rule after it (rowview.ServedTeamPick),
 // so a key whose every view is retracted stays that key's newest day, as in the org form. Both forms take each key's
@@ -121,8 +121,12 @@ func capacityOrgNewest(where string) string {
 // they serve one version of a computed_at tie (CHAOS-14406). The source is aliased as the table.
 func capacitySource(teamIDs []string, where string, newestDay bool) string {
 	switch {
-	case len(teamIDs) != 1:
+	case len(teamIDs) == 0:
 		return capacityOrgNewest(where)
+	case len(teamIDs) > 1 && newestDay:
+		return rowview.ServedTeamSetPick("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder, "team_ids") + " AS work_item_metrics_daily"
+	case len(teamIDs) > 1:
+		return rowview.ServedTeamSetSource("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder, "team_ids") + " AS work_item_metrics_daily"
 	case newestDay:
 		return rowview.ServedTeamPick("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder) + " AS work_item_metrics_daily"
 	default:
@@ -142,10 +146,14 @@ func capacitySource(teamIDs []string, where string, newestDay bool) string {
 // day, but the result is a LIST of days and the forecast counts them: a day
 // whose rows in scope are all retraction rows (the keys of a retired team id)
 // is a day with no data, not a day on which 0 items were completed.
+//
+// For a team set the same statement reads doublySeen (CHAOS-10665): per day, the completed items that two or more
+// teams of the set own. A day that reads the org form (no team-set row) has no entry. One team and no team read none
+// (nil); a team set reads a list, empty when no day holds a team-set row.
 func loadThroughput(
 	ctx context.Context, client QueryClient, orgID string,
 	teamIDs []string, workScopeID *string, historyDays int, today time.Time,
-) ([]int, error) {
+) ([]int, []model.DoublySeenDay, error) {
 	conditions, bindings := capacityScopeFilters(orgID, teamIDs, workScopeID)
 	start := today.UTC().AddDate(0, 0, -historyDays).Format("2006-01-02")
 	// Python interpolates this date into the SQL rather than binding it
@@ -162,38 +170,59 @@ func loadThroughput(
 	// superseded by recomputes, so reading every version would read stale
 	// throughput.
 	where := strings.Join(conditions, " AND ")
+	teamSet := len(teamIDs) > 1
+	marks := ""
+	if teamSet {
+		marks = ",\n            " + rowview.TeamSetDoublySeen("work_item_metrics_daily", "", "items_completed", "team_ids") +
+			" AS doubly_seen,\n            " + rowview.TeamSetRows("work_item_metrics_daily", "") + " AS team_set_rows"
+	}
 	query := fmt.Sprintf(`
-        SELECT day, SUM(items_completed) AS items_completed
+        SELECT day, SUM(items_completed) AS items_completed%s
         FROM %s
         WHERE %s
           AND %s
         GROUP BY day
         ORDER BY day
-    `, capacitySource(teamIDs, where, false), where, liverow.Predicate("work_item_metrics_daily", ""))
+    `, marks, capacitySource(teamIDs, where, false), where, liverow.Predicate("work_item_metrics_daily", ""))
 
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
-		return nil, fmt.Errorf("capacityForecast: throughput query: %w", err)
+		return nil, nil, fmt.Errorf("capacityForecast: throughput query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	var history []int
+	var doublySeen []model.DoublySeenDay
+	if teamSet {
+		doublySeen = []model.DoublySeenDay{}
+	}
 	for rows.Next() {
 		var day time.Time
-		var completed uint64
-		if scanErr := rows.Scan(&day, &completed); scanErr != nil {
-			return nil, fmt.Errorf("capacityForecast: throughput scan: %w", scanErr)
+		var completed, doubly, teamSetRows uint64
+		destinations := []any{&day, &completed}
+		if teamSet {
+			destinations = append(destinations, &doubly, &teamSetRows)
+		}
+		if scanErr := rows.Scan(destinations...); scanErr != nil {
+			return nil, nil, fmt.Errorf("capacityForecast: throughput scan: %w", scanErr)
 		}
 		count, convErr := countFromAggregate("items_completed", completed)
 		if convErr != nil {
-			return nil, convErr
+			return nil, nil, convErr
 		}
 		history = append(history, count)
+		if teamSetRows > 0 {
+			items, convErr := countFromAggregate("doubly_seen", doubly)
+			if convErr != nil {
+				return nil, nil, convErr
+			}
+			doublySeen = append(doublySeen, model.DoublySeenDay{Day: graphqldate.New(day), Items: items})
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("capacityForecast: throughput rows: %w", err)
+		return nil, nil, fmt.Errorf("capacityForecast: throughput rows: %w", err)
 	}
-	return history, nil
+	return history, doublySeen, nil
 }
 
 // backlogRead is the backlog of a scope and how it was found (CHAOS-7508): the newest day of a key can be long before

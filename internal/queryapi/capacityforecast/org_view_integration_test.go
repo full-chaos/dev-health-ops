@@ -76,7 +76,7 @@ func TestCapacityReadsTakeTheOrgViewOfWorkItemMetrics(t *testing.T) {
 	}
 	defer func() { _ = client.Close() }()
 
-	history, err := loadThroughput(ctx, client, org, []string{"t1"}, nil, 10, today)
+	history, _, err := loadThroughput(ctx, client, org, []string{"t1"}, nil, 10, today)
 	if err != nil {
 		t.Fatalf("loadThroughput: %v", err)
 	}

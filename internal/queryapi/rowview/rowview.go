@@ -201,7 +201,23 @@ func ServedTeamSetSource(table, where, order, setParam string) string {
 	if strings.TrimSpace(where) == "" {
 		panic("rowview: a served team view of " + table + " needs a filter")
 	}
-	return teamSetSource(declared, setParam, servedNewest(declared, "("+where+") AND "+viewIn(table), order))
+	return teamSetSource(declared, setParam, servedNewest(declared, "("+where+") AND "+viewIn(table), order), true)
+}
+
+// ServedTeamSetPick is ServedTeamSetSource for a served reader of each key's newest day. The form is chosen per
+// (provider, work_scope_id) over every row the filter reads, not per day: an org key whose newest day is before the
+// team-set writer would else add to a team-set key's newest day after it, and read an item twice. As ServedTeamPick,
+// no live-row rule runs after the choice, so a key whose newest row is retracted keeps it as its newest day (it adds 0).
+// It panics as ServedTeamSetSource does.
+func ServedTeamSetPick(table, where, order, setParam string) string {
+	declared := mustTeamTable(table)
+	if strings.TrimSpace(setParam) == "" {
+		panic("rowview: ServedTeamSetPick of " + table + " needs the set parameter")
+	}
+	if strings.TrimSpace(where) == "" {
+		panic("rowview: a served team view of " + table + " needs a filter")
+	}
+	return teamSetSource(declared, setParam, servedNewest(declared, "("+where+") AND "+viewIn(table), order), false)
 }
 
 // TeamSetSource is ServedTeamSetSource for a job reader (CHAOS-14800): the same form choice and rows, but the
@@ -218,7 +234,7 @@ func TeamSetSource(table, where, order, setParam string) string {
 	case strings.TrimSpace(order) == "":
 		panic("rowview: TeamSetSource of " + table + " needs a version order")
 	}
-	return teamSetSource(declared, setParam, orderedNewest(declared, "("+where+") AND "+viewIn(table), order))
+	return teamSetSource(declared, setParam, orderedNewest(declared, "("+where+") AND "+viewIn(table), order), true)
 }
 
 // viewIn is the predicate of the three views a team-set read picks from.
@@ -226,11 +242,18 @@ func viewIn(table string) string {
 	return fmt.Sprintf("%s.row_view IN ('%s', '%s', '%s')", table, teamkeytables.LegacyRowView, teamkeytables.OrgRowView, teamkeytables.TeamSetRowView)
 }
 
-// teamSetSource is the form choice over newest, the newest rows of each full key of the three views.
-func teamSetSource(declared teamkeytables.Table, setParam, newest string) string {
+// teamSetSource is the form choice over newest, the newest rows of each full key of the three views: per (day,
+// provider, work_scope_id) with the live-row rule after the choice (perDay), else per (provider, work_scope_id) with no
+// live-row rule after it (a newest-day read).
+func teamSetSource(declared teamkeytables.Table, setParam, newest string, perDay bool) string {
 	table := declared.Table
 	view := table + "." + Column
-	partition := []string{table + "." + declared.DayColumn}
+	var partition []string
+	live := ""
+	if perDay {
+		partition = append(partition, table+"."+declared.DayColumn)
+		live = "\n      AND " + declared.LiveRow(teamSetSourceAlias+".")
+	}
 	for _, column := range declared.Scope {
 		partition = append(partition, table+"."+column)
 	}
@@ -241,11 +264,35 @@ func teamSetSource(declared teamkeytables.Table, setParam, newest string) string
     ) AS %[6]s
     WHERE if(%[6]s.team_set_form = 1,
         %[6]s.%[7]s = '%[2]s' AND hasAny(splitByChar(%[13]s, toString(%[6]s.%[8]s)), {%[9]s:Array(String)}),
-        %[6]s.%[7]s IN ('%[10]s', '%[11]s') AND %[6]s.%[8]s IN {%[9]s:Array(String)})
-      AND %[12]s
+        %[6]s.%[7]s IN ('%[10]s', '%[11]s') AND %[6]s.%[8]s IN {%[9]s:Array(String)})%[12]s
 )`, view, teamkeytables.TeamSetRowView, declared.LiveRow(table+"."), strings.Join(partition, ", "), newest,
 		teamSetSourceAlias, Column, declared.TeamColumn, setParam, teamkeytables.LegacyRowView, teamkeytables.OrgRowView,
-		declared.LiveRow(teamSetSourceAlias+"."), fmt.Sprintf("'\\x%02X'", teamkeytables.TeamSetSeparator[0]))
+		live, teamSetSeparatorLiteral)
+}
+
+// teamSetSeparatorLiteral is TeamSetSeparator as a ClickHouse string literal.
+var teamSetSeparatorLiteral = fmt.Sprintf("'\\x%02X'", teamkeytables.TeamSetSeparator[0])
+
+// TeamSetDoublySeen is the aggregate, over the rows of a team-set source (ServedTeamSetSource), of column on the
+// team-set rows whose owning set holds two or more teams of the set: the items a team set counts once that two or more
+// of its teams own. qualifier is as for OrgPredicate; setParam names the bound Array(String) of the set.
+func TeamSetDoublySeen(table, qualifier, column, setParam string) string {
+	declared := mustTeamTable(table)
+	if qualifier == "" {
+		qualifier = table
+	}
+	return fmt.Sprintf("sumIf(%[1]s.%[2]s, %[1]s.%[3]s = '%[4]s' AND length(arrayIntersect(splitByChar(%[5]s, toString(%[1]s.%[6]s)), {%[7]s:Array(String)})) >= 2)",
+		qualifier, column, Column, teamkeytables.TeamSetRowView, teamSetSeparatorLiteral, declared.TeamColumn, setParam)
+}
+
+// TeamSetRows is the aggregate that counts the team-set rows among the rows of a team-set source: a group of rows
+// (a day) with none read the org form. qualifier is as for OrgPredicate.
+func TeamSetRows(table, qualifier string) string {
+	mustTeamTable(table)
+	if qualifier == "" {
+		qualifier = table
+	}
+	return fmt.Sprintf("countIf(%s.%s = '%s')", qualifier, Column, teamkeytables.TeamSetRowView)
 }
 
 // servedNewest is the newest row of each full key of the table in the organization,

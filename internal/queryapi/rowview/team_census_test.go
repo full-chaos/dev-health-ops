@@ -49,7 +49,7 @@ var teamReaderRoles = map[string]struct{ form, why string }{
 	"internal/orgactivity/chread/chread.go":                                {"view-invariant", "count() > 0 and max(computed_at) of an organization"},
 	"internal/queryapi/aggflame/clickhouse.go":                             {"team", "one team reads the served team view (ServedTeamSource); no team keeps the org view"},
 	"internal/queryapi/aianalytics/flow_opportunities.go":                  {"team", "one named team and the rows of all teams (one per team, each its one-team read) read the served team view (ServedTeamSource)"},
-	"internal/queryapi/capacityforecast/clickhouse.go":                     {"team", "one team reads the served team view (ServedTeamSource, ServedTeamPick for the backlog); no team and a team set keep the org view (L2d)"},
+	"internal/queryapi/capacityforecast/clickhouse.go":                     {"team", "one team reads the served team view (ServedTeamSource, ServedTeamPick for the backlog); a team set reads the team-set view (ServedTeamSetSource, ServedTeamSetPick for the backlog, L2d); no team keeps the org view"},
 	"internal/queryapi/datahealth/coverage.go":                             {"org", "the row count of an organization's table: takes the org view in its own ticket (14339)"},
 	"internal/queryapi/explain/metricconfig.go":                            {"team-set", "the value of no team sums into one number on the org form, of a team set on the team-set view in metrics.go (L2d); the contributor and driver rows, one per team, and one team read the team view in metrics.go"},
 	"internal/queryapi/explain/metrics.go":                                 {"team", "one team reads the served team view (ServedTeamSource) in the value, the contributor and the driver rows; the contributor and driver rows of no team and of a team set, one per team, read each team's view (CHAOS-14771); the value of a team set reads the team-set view (ServedTeamSetSource, L2d), of no team the org view"},
@@ -59,7 +59,7 @@ var teamReaderRoles = map[string]struct{ form, why string }{
 	"internal/queryapi/operatingreview/operatingreview.go":                 {"team", "one team reads the served team view (ServedTeamSource); a team set reads the team-set view (ServedTeamSetSource, L2d); no team keeps the org view"},
 	"internal/queryapi/quadrant/quadrant.go":                               {"org", "team quadrants stay share-weighted (ruling on 10664 Q4); the repository axis reads the scope view"},
 	"internal/queryapi/sankey/queries.go":                                  {"team", "one team reads the served team view (ServedTeamSource); a team set reads the team-set view (ServedTeamSetSource, L2d); no team keeps the org view"},
-	"internal/queryapi/throughputforecast/clickhouse.go":                   {"team", "one team reads the served team view (ServedTeamSource, ServedTeamPick for the newest-day reads); no team and a team set keep the org view (L2d)"},
+	"internal/queryapi/throughputforecast/clickhouse.go":                   {"team", "one team reads the served team view (ServedTeamSource, ServedTeamPick for the newest-day reads); a team set reads the team-set view (ServedTeamSetSource, ServedTeamSetPick for the newest-day reads, L2d); no team keeps the org view"},
 }
 
 var teamForms = map[string]bool{

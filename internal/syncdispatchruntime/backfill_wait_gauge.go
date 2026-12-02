@@ -40,7 +40,7 @@ WITH grouped AS (
     FROM public.sync_runs AS run
     JOIN public.sync_run_units AS unit ON unit.sync_run_id = run.id
     WHERE run.status <> ALL($1::text[])
-      AND (run.triggered_by = 'backfill' OR run.mode = 'backfill')
+      AND (` + backfillRunPredicate + `)
       AND unit.status IN ('planned', 'retrying')
     GROUP BY unit.org_id, unit.provider, unit.cost_class, unit.status
 ), buckets AS (
@@ -75,7 +75,7 @@ const backfillWaitOpenRunsSQL = `
 SELECT count(*)::int
 FROM public.sync_runs AS run
 WHERE run.status <> ALL($1::text[])
-  AND (run.triggered_by = 'backfill' OR run.mode = 'backfill')`
+  AND (` + backfillRunPredicate + `)`
 
 // BackfillWaitDB is the Postgres handle of the gauge (a pgx pool of the domain role).
 type BackfillWaitDB interface {

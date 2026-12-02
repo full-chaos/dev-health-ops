@@ -198,6 +198,9 @@ func (h *handlers) deleteOrganizationData(ctx context.Context, orgUUID uuid.UUID
 
 	if !dryRun {
 		if err := h.orgDeletionPurgePostgres(ctx, orgUUID, orgIDStr, result); err != nil {
+			if errors.Is(err, errOrgDeletionMembershipsRemain) {
+				h.logMembershipsRemain(ctx, orgIDStr, err)
+			}
 			return nil, &orgDeletionStepError{"postgres purge", err}
 		}
 	}
@@ -472,7 +475,13 @@ const orgDeletionMembershipCountSQL = `SELECT count(*) FROM memberships WHERE or
 var errOrgDeletionMembershipsRemain = errors.New("membership rows of the organization remain")
 
 // orgDeletionMembershipsRemainDetail is the answer to a delete that found a membership row left under the reduced grant.
-const orgDeletionMembershipsRemainDetail = "Membership rows of this organization remain after auth-service deprovisioned it, and go-api may not delete them. Nothing in Postgres was changed; run the delete again once they are gone."
+const orgDeletionMembershipsRemainDetail = "Membership rows of this organization remain in go-api's tables. Nothing in Postgres was changed; retry the delete after auth-service removes the memberships."
+
+// logMembershipsRemain is the one line of a delete refused because membership rows are left (reduced api grant).
+func (h *handlers) logMembershipsRemain(ctx context.Context, orgID string, err error) {
+	h.logger.WarnContext(ctx, "admin: org deletion refused: membership rows remain; retry the delete after auth-service removes the memberships",
+		"org_id", orgID, "error", err)
+}
 
 // orgDeletionPurgePostgres disables every scheduled job for the org, then
 // deletes every target with a nonzero count, all in one transaction --

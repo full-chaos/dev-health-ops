@@ -203,12 +203,15 @@ func TestMigrateRiverAuthTableGrantsFollowOrgProvisioningAndUsersOwned(t *testin
 	runs("both on: delete org_invites", "DELETE FROM org_invites WHERE false")
 	runs("both on: delete organizations", "DELETE FROM organizations WHERE false")
 	runs("both on: read memberships", "SELECT id FROM memberships WHERE false")
-	// The org purge's locks: FOR SHARE needs SELECT; FOR UPDATE needs the UPDATE privilege the role no longer holds.
+	// The org purge locks the organization row only: every row-lock strength needs UPDATE on a column of the locked table, which the
+	// role holds on organizations (8 columns) and no longer on org_invites and memberships.
 	runs("both on: purge lock organizations", "SELECT 1 FROM organizations WHERE false FOR NO KEY UPDATE")
-	runs("both on: purge lock org_invites", "SELECT 1 FROM org_invites WHERE false FOR SHARE")
-	runs("both on: purge lock memberships", "SELECT 1 FROM memberships WHERE false FOR SHARE")
-	refused("both on: FOR UPDATE on org_invites", "SELECT 1 FROM org_invites WHERE false FOR UPDATE")
-	refused("both on: FOR UPDATE on memberships", "SELECT 1 FROM memberships WHERE false FOR UPDATE")
+	for _, table := range []string{"org_invites", "memberships"} {
+		for _, strength := range []string{"FOR UPDATE", "FOR NO KEY UPDATE", "FOR SHARE", "FOR KEY SHARE"} {
+			refused("both on: "+strength+" on "+table, "SELECT 1 FROM "+table+" WHERE false "+strength)
+		}
+	}
+	runs("both on: count memberships", "SELECT count(*) FROM memberships WHERE false")
 
 	if _, err := admin.Exec(ctx, "GRANT INSERT ON TABLE public.memberships TO "+api); err != nil {
 		t.Fatal(err)

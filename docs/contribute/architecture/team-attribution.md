@@ -667,6 +667,23 @@ means the ClickHouse `teams` dimension is empty.
 > is not read. A team that owns no repository answers empty on these reads, and they say nothing more: the analytics
 > answer, `testopsTestWindow`, `testopsJobFailures` and `testopsRisk` carry the reason `team_owns_no_repository` (see "A team that owns no
 > repository" in the owner-shares section).
+>
+> Every team-scoped AI analytics read and its rule. Rule O: the repositories the team owns through
+> `teamscope.HeldRepoIDs`, as of the request. Rule L: the stored per-owner-team row of a daily table, whose
+> `team_id` is the team of the compute moment (the owner shares of "A team-scoped read has two parts").
+>
+> - `ReviewLoad` (aiReviewLoad): mixed. Its daily rows are rule L; its engagement and reviewer concentration are rule O.
+> - `RiskBreakdown` (aiRiskBreakdown): rule O.
+> - `AttributedPrs` (aiAttributedPrs): rule O.
+> - `AttributionOverview` (aiAttributionOverview): rule O.
+> - `ImpactSummary` (aiImpactSummary): rule L, from `ai_impact_metrics_daily`.
+> - `Comparison` (aiComparison): rule L, from `ai_impact_metrics_daily`.
+> - `GovernanceSummary` (aiGovernanceSummary): rule L, from `ai_governance_coverage_daily` and `ai_policy_events`.
+> - `AiOpportunities` (aiOpportunities): rule L, from `ai_impact_metrics_daily`.
+> - `FlowOpportunities` (improve opportunities): rule L, from `work_item_metrics_daily`; its team is the work-item team, not a repository set.
+>
+> One rule for all these reads is a named limit: after an ownership change, a rule L read keeps the owner of the compute
+> moment and a rule O read uses the owner now. A single rule needs a reader table first.
 
 > **`team_cognitive_load_daily` — an
 > append-only, ownership-scoped table.** The `resolveCognitiveLoad` GraphQL resolver's single-team

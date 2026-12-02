@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // CHAOS-10177: Go port of tests/tooling/test_builder_images_pinned.py (CHAOS-9064). Every docker/setup-buildx and
@@ -22,6 +24,7 @@ func builderDeclared(t *testing.T, root string) (map[string]string, string, int)
 	t.Helper()
 	cmd := exec.Command("bash", filepath.Join(root, "ci", "builder_images.sh"), builderOwner)
 	cmd.Dir = root
+	cmd.Env = cienv.Scrubbed()
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	code := 0

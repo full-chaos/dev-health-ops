@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // A merge_group run and a main push run every integration shard: the planner plans FULL for both events whatever the
@@ -54,15 +56,9 @@ func unfilteredShardPlan(t *testing.T, event string) *shardPlanOut {
 	}
 	root := repoRoot(t)
 	out := filepath.Join(t.TempDir(), "output")
-	var env []string
-	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "INTEGRATION_AFFECTED_FILE=") && !strings.HasPrefix(e, "GITHUB_EVENT_NAME=") && !strings.HasPrefix(e, "GITHUB_OUTPUT=") {
-			env = append(env, e)
-		}
-	}
 	cmd := exec.Command("bash", "ci/check_go.sh", "integration-shard-plan")
 	cmd.Dir = root
-	cmd.Env = append(env, "GITHUB_EVENT_NAME="+event, "GITHUB_OUTPUT="+out)
+	cmd.Env = cienv.Scrubbed("GITHUB_EVENT_NAME="+event, "GITHUB_OUTPUT="+out)
 	stdout, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("integration-shard-plan for %s: %v", event, err)

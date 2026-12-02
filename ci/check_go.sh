@@ -2582,8 +2582,39 @@ vo_paths() {
 venue_oracle_changed_dirs() {
   vo_paths "$1" | awk 'NF { d = $0; sub(/\/[^\/]*$/, "", d); sub(/\/testdata(\/.*)?$/, "", d); print d }' | LC_ALL=C sort -u
 }
+# venue_oracle_module_dirs: the repo-local `replace` targets of go.mod (VENUE_GOMOD, default ${ROOT}/go.mod), one clean
+# directory per line (CHAOS-9970). A target outside the repo (../x) or an absolute one cannot be a changed path.
+venue_oracle_module_dirs() {
+  vo_awk '{ sub(/\/\/.*/, "") }
+    /^[[:space:]]*replace[[:space:]]*\([[:space:]]*$/ { blk = 1; next }
+    blk && /^[[:space:]]*\)/ { blk = 0; next }
+    blk || /^[[:space:]]*replace[[:space:]]/ {
+      i = index($0, "=>"); if (!i) next
+      split(substr($0, i + 2), f, /[[:space:]]+/)
+      for (k = 1; k in f; k++) if (f[k] != "") { t = f[k]; break }
+      gsub(/"/, "", t)
+      if (t !~ /^\.\//) next
+      sub(/^(\.\/)+/, "", t); sub(/\/+$/, "", t)
+      if (t != "" && t != "." && t !~ /(^|\/)\.\.(\/|$)/) print t
+    }' "${VENUE_GOMOD:-${ROOT}/go.mod}"
+}
+# venue_oracle_module_changed: succeeds when the change set holds module metadata (go.mod, go.sum, go.work, go.work.sum)
+# or a file under a repo-local replace directory. Such a change alters every test binary, so it selects every venue package.
+venue_oracle_module_changed() {
+  vo_grep -qE '^go\.(mod|sum|work|work\.sum)$' < <(vo_paths "${VENUE_CHANGED_FILE}") && return 0
+  local dir escaped
+  while IFS= read -r dir; do
+    [ -n "${dir}" ] || continue
+    escaped="$(printf '%s' "${dir}" | sed 's/[][\\.*^$/]/\\&/g')"
+    if vo_grep -qE "^${escaped}/.+$" < <(vo_paths "${VENUE_CHANGED_FILE}"); then
+      return 0
+    fi
+  done < <(venue_oracle_module_dirs)
+  return 1
+}
 venue_oracle_changed_selects() {
   local escaped pkg name path
+  venue_oracle_module_changed && return 0
   escaped="$(printf '%s' "$1" | sed 's/[][\\.*^$/]/\\&/g')"
   # grep -q stops at its first match: it reads a process substitution, never a pipe whose writer would die of SIGPIPE and
   # fail the whole pipeline under pipefail on a large change set (the match was lost and the run read as "nothing to run").

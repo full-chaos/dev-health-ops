@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 	"gopkg.in/yaml.v3"
 )
 
@@ -258,6 +259,7 @@ func (r *gitRepo) classify(base, head string) string {
 	r.t.Helper()
 	cmd := exec.Command("bash", filepath.Join(repoRoot(r.t), "ci", "codeql_docs_only.sh"), base, head)
 	cmd.Dir = r.dir
+	cmd.Env = cienv.Scrubbed()
 	out, err := cmd.Output()
 	if err != nil {
 		r.t.Fatalf("classifier failed: %v", err)
@@ -339,7 +341,7 @@ func TestCodeQLDocsOnlyClassifierFailsClosedWhenGitFailsAfterOutput(t *testing.T
 	}
 	cmd := exec.Command("bash", filepath.Join(repoRoot(t), "ci", "codeql_docs_only.sh"), base, head)
 	cmd.Dir = r.dir
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = cienv.Scrubbed("PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"))
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("classifier failed: %v", err)
@@ -349,6 +351,7 @@ func TestCodeQLDocsOnlyClassifierFailsClosedWhenGitFailsAfterOutput(t *testing.T
 	}
 	cmd = exec.Command("bash", filepath.Join(repoRoot(t), "ci", "codeql_docs_only.sh"), base, head)
 	cmd.Dir = r.dir
+	cmd.Env = cienv.Scrubbed()
 	if out, _ := cmd.Output(); strings.TrimSpace(string(out)) != "true" {
 		t.Errorf("control: the real git on the same input = %q, want true", out)
 	}
@@ -371,6 +374,7 @@ func TestCodeQLDocsOnlyClassifierFailsClosedOnBadInput(t *testing.T) {
 	} {
 		cmd := exec.Command("bash", append([]string{filepath.Join(repoRoot(t), "ci", "codeql_docs_only.sh")}, args...)...)
 		cmd.Dir = r.dir
+		cmd.Env = cienv.Scrubbed()
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("%s: classifier failed: %v", name, err)

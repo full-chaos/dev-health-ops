@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Throwaway fixture for the fcs SigNoz CI cell (SIG-LIVE-3 re-read bodies). Synthetic values only. Stdlib only.
-# Modes: bodies | arms B | insert B ARM | want B ARM | checksql B FILE
+# Throwaway fixture for the fcs SigNoz CI cell (SIG-LIVE-5 metric bodies, FORM-LIVE-8). Synthetic values only. Stdlib only.
+# Modes: bodies | arms B | insert B ARM | want B ARM | checksql B FILE | level B ARM | bound B
 import calendar
 import datetime
 import json
@@ -91,7 +91,7 @@ def g1_day(d0):
     ne_want = lines([mrow(skp, "{}", [0], m), mrow(tot, lab, [0], m)])
     nos = [ser(skp, 102, "{}", m), smp(skp, 102, m, 0)] + out
     nos_want = lines([mrow(skp, "{}", [0], m)])
-    return {"pass": (base, want), "not_exercised": (ne, ne_want), "no_series": (nos, nos_want), "fire": (base, ERR), "empty_day": (out[:4], ERR)}
+    return {"pass": (base, want), "not_exercised": (ne, ne_want), "no_series": (nos, nos_want), "empty_day": (out[:4], ERR)}
 
 
 def g2_day(d0):
@@ -109,7 +109,7 @@ def g2_day(d0):
     fail = base + [ser(ret, 204, loth, m), smp(ret, 204, m, 1)]
     fail_want = lines([mrow(ret, lcap, [2], m), mrow(ret, loth, [1], m), mrow(rev, "{}", [1], m)])
     ne = [ser(ret, 203, lsuite, m), smp(ret, 203, m, 5)] + out
-    return {"pass": (base, want), "fail": (fail, fail_want), "zero_rows": (ne, ""), "fire": (base, ERR), "empty_day": (out[:2], ERR)}
+    return {"pass": (base, want), "fail": (fail, fail_want), "zero_rows": (ne, ""), "empty_day": (out[:2], ERR)}
 
 
 def g3a():
@@ -133,8 +133,7 @@ def g3a():
     inc_want = lines([mrow(opn, "{}", [1], last), mrow(held, lh, [1], last), mrow(rok, "{}", [1], last), mrow(TRC, "{}", [4, 4, 6], s + 2000), mrow(units, lp, [2], last)])
     ne = [ser(units, 301, lp, s), smp(units, 301, s + 1000, 0)] + dist
     ne_want = lines([mrow(units, lp, [0], s + 1000)])
-    return {"pass": (base, want), "trunc_increase": (inc, inc_want), "not_exercised": (ne, ne_want), "zero_rows": (dist, ""),
-            "fire": (base, ERR), "empty_day": (prevday, ERR)}
+    return {"pass": (base, want), "trunc_increase": (inc, inc_want), "not_exercised": (ne, ne_want), "zero_rows": (dist, ""), "empty_day": (prevday, ERR)}
 
 
 def g3b():
@@ -146,104 +145,82 @@ def g3b():
     want = lines([mrow(TRC, "{}", [4, 4], d1 - 1000)])
     inc = base + [smp(TRC, 307, t24 + 5000, 6)]
     inc_want = lines([mrow(TRC, "{}", [4, 6, 4], d1 - 1000)])
-    return {"pass": (base, want), "trunc_increase": (inc, inc_want), "zero_rows": (other + nextday, ""), "fire": (base, ERR), "empty_day": (nextday, ERR)}
+    return {"pass": (base, want), "trunc_increase": (inc, inc_want), "zero_rows": (other + nextday, ""), "empty_day": (nextday, ERR)}
 
 
-def g0():
-    a, b = iso("2026-11-22T06:00:00Z") * 1000, iso("2026-12-01T06:00:00Z") * 1000
-    outside = [ser(TRC, 9, "{}", iso("2026-11-21T06:00:00Z") * 1000), smp(TRC, 9, iso("2026-12-02T06:00:00Z") * 1000, 1)]
-    rows = [ser(TRC, 1, "{}", a), ser(TRC, 2, "{}", a + 3600000), ser(TRC, 1, "{}", b), smp(TRC, 1, a, 1), smp(TRC, 1, a + 1, 1), smp(TRC, 1, b, 1)] + outside
-    want = lines(["samples_v4\t20261122\t2", "samples_v4\t20261201\t1", "time_series_v4\t20261122\t2", "time_series_v4\t20261201\t1",
-                  "time_series_v4_1day\t20261122\t2", "time_series_v4_1day\t20261201\t1"])
-    return {"pass": (rows, want), "fire": (rows, ERR)}
+
+M_G1 = ["sync_dispatch_post_sync_redrive_total", "sync_dispatch_post_sync_redrive_skipped_window"]
+M_G2 = ["dev_health_testops_report_slots_revived_total", "dev_health_provider_report_retraction_limited_total"]
+M_G3A = ["sync_dispatch_backfill_wait_units", "sync_dispatch_backfill_wait_held_back_units", "sync_dispatch_backfill_wait_read_ok", "sync_dispatch_backfill_open_runs", TRC]
+M_G3B = [TRC]
+BULK = 1000000
+L1 = ("fire_clu", "fire_ts", "tz", "empty_day", "mut_ts")
+L2 = ("fire_key", "fire_slack", "mut_key", "mut_slack")
+L3 = ("fire_k", "mut_k")
 
 
-def logpre(rows, sd):
-    return rows + [sd]
+def raw(sql):
+    return ("raw", sql)
 
 
-def lw(*v):
-    return "\t".join(str(x) for x in v) + "\n"
+def base_keys(rows, M, dk):
+    return len({r[1] for r in rows if r[0] == "series" and r[1] in M and dk <= r[4] < dk + DAY * 1000})
 
 
-def g4():
-    L = lambda body, t, svc=Q, res="map", pod=QPOD: lg(svc, body, t, pod=pod, res=res)
-    base = [L(CANCEL, T0 + i) for i in range(3)] + [L("query-api: request served", T0 + 3), L("query-api: cache warm", T0 + 4)]
-    rs = lambda res, svc=Q: [L(r[1]["body"], r[1]["ns"] // 10**9, svc, res) for r in base]
-    sd = L(CANCEL, G4_S - 600)
-    ok = lw(5, 5, 0, 5, 0, 3, 0, 0, DAY0)
-    arms = {"pass": (logpre(base, sd), ok),
-            "fail": (logpre(base + [L(BAD_CANCEL, T0 + 5)], sd), lw(6, 6, 0, 6, 0, 3, 1, 0, DAY0)),
-            "not_exercised": (logpre(base[3:], sd), lw(2, 2, 0, 2, 0, 0, 0, 0, DAY0)),
-            "wrong_name": (logpre(rs("map", "query-api"), sd), lw(5, 0, 0, 5, 0, 3, 0, 0, DAY0)),
-            "mut_svc": (logpre(base + [lg("other-svc", BAD_CANCEL, T0 + 5, pod="other-pod-1")], sd), ok),
-            "mut_end": (logpre(base + [lg(Q, BAD_CANCEL, 0, ns=END_S * 10**9, pod=QPOD)], sd), ok),
-            "json_only": (logpre(rs("json"), sd), lw(5, 0, 5, 0, 5, 3, 0, 0, DAY0)),
-            "json_fail": (logpre(base + [L(BAD_CANCEL, T0 + 5, res="json")], sd), lw(6, 5, 1, 5, 1, 3, 1, 0, DAY0)),
-            "json_wrong_name": (logpre(rs("json", "query-api"), sd), lw(5, 0, 0, 0, 5, 3, 0, 0, DAY0)),
-            "both_cols": (logpre(rs("both"), sd), lw(5, 5, 5, 5, 5, 3, 0, 0, DAY0)),
-            "no_res": (logpre(rs("none"), sd), lw(0, 0, 0, 0, 0, 0, 0, 0, "1970-01-01")),
-            "mut_svc_json": (logpre(base + [lg("other-svc", BAD_CANCEL, T0 + 5, pod="other-pod-1", res="json")], sd), ok),
-            "fire": (logpre(base, sd), ERR), "pre_ttl": (base, ERR)}
+def ts1(metric, env, fp, dk):
+    return raw("INSERT INTO signoz_metrics.time_series_v4_1day (env, temporality, metric_name, fingerprint, unix_milli, labels) VALUES (%s, 'Unspecified', %s, %d, %d, '{}');" % (q(env), q(metric), fp, dk))
+
+
+def gate_arms(arms, M, dk):
+    base, want = arms["pass"]
+    e0 = base_keys(base, M, dk)
+    prune = raw("INSERT INTO signoz_metrics.samples_v4 (env, temporality, metric_name, fingerprint, unix_milli, value) SELECT 'default', ['Unspecified', 'Cumulative', 'Delta'][number %% 3 + 1], ['aa_bulk', 'mm_bulk', 'zz_bulk'][intDiv(number, 3) %% 3 + 1], number %% 5000, %d + number %% 86400000, 1 FROM numbers(%d);" % (dk, BULK))
+    ts_bulk = raw("INSERT INTO signoz_metrics.time_series_v4_1day (env, temporality, metric_name, fingerprint, unix_milli, labels) SELECT 'default', 'Unspecified', 'zz_bulk', number, %d, '{}' FROM numbers(500001);" % dk)
+    keys = lambda n: [ts1(M[0], "e%02d" % i, 900 + i, dk) for i in range(n)]
+    slab = [raw("INSERT INTO signoz_metrics.samples_v4 (metric_name, fingerprint, unix_milli, value) SELECT 'zz_bulk', number %% 5000, %d + number %% 86400000, 1 FROM numbers(950000);" % dk) for _ in range(6)]
+    kbulk = raw("INSERT INTO signoz_metrics.samples_v4 (metric_name, fingerprint, unix_milli, value) SELECT %s, 999, %d + number %% 86400000, 0 FROM numbers(3500001);" % (q(M[0]), dk))
+    arms["prune"] = (base + [prune], want)
+    for a in ("fire_clu", "fire_ts", "fire_key", "fire_slack", "fire_k", "tz"):
+        arms[a] = (base, ERR)
+    arms["mut_ts"] = (base + [ts_bulk], ERR)
+    arms["mut_key"] = (base + keys(65), ERR)
+    arms["mut_slack"] = (base + keys(64 - e0) + slab, ERR)
+    arms["mut_k"] = (base + [ser(M[0], 999, "{}", dk), kbulk], ERR)
     return arms
 
 
-def g5():
-    base = [sp(Q, "query-api.analytics", T0), sp(Q, "query-api.analytics", T0 + 1), sp(Q, "query-api.operatingReview", T0 + 2), sp(Q, "query-api.http", T0 + 3)]
-    sd = sp(Q, "query-api.analytics", G5_S - 600, 1)
-    return {"pass": (logpre(base, sd), "4\t3\t0\t2\t1\t0\t0\t%s\n" % DAY0),
-            "fail": (logpre(base + [sp(Q, "query-api.analytics", T0 + 4, 1)], sd), "5\t4\t1\t3\t1\t0\t0\t%s\n" % DAY0),
-            "not_exercised": (logpre(base[3:], sd), "1\t0\t0\t0\t0\t0\t0\t%s\n" % DAY0),
-            "wrong_name": (logpre([sp("query-api", r[1]["name"], r[1]["ts"]) for r in base[:3]], sd), "0\t0\t0\t0\t0\t0\t3\t%s\n" % DAY0),
-            "mut_other": (logpre(base + [sp("other-svc", "other.op", T0 + 5, 1)], sd), "4\t3\t0\t2\t1\t0\t0\t%s\n" % DAY0),
-            "fire": (logpre(base, sd), ERR), "pre_ttl": (base, ERR)}
-
-
-def g6():
-    L = lambda body, t, svc=Q, res="map": lg(svc, body, t, pod=QPOD, res=res)
-    base = [L("query-api: request served %d" % i, T0 + i) for i in range(4)]
-    rs = lambda res, svc=Q: [L(r[1]["body"], r[1]["ns"] // 10**9, svc, res) for r in base]
-    sd = L("query-api: home resolver error unwrap chain: pre", G5_S - 600)
-    bad = "query-api: home resolver error unwrap chain: x"
-    return {"pass": (logpre(base, sd), lw(4, 4, 0, 4, 0, 0, DAY0)),
-            "fail": (logpre(base + [L(bad, T0 + 5)], sd), lw(5, 5, 0, 5, 0, 1, DAY0)),
-            "wrong_name": (logpre(rs("map", "query-api"), sd), lw(4, 0, 0, 4, 0, 0, DAY0)),
-            "json_only": (logpre(rs("json"), sd), lw(4, 0, 4, 0, 4, 0, DAY0)),
-            "json_fail": (logpre(base + [L(bad, T0 + 5, res="json")], sd), lw(5, 4, 1, 4, 1, 1, DAY0)),
-            "json_wrong_name": (logpre(rs("json", "query-api"), sd), lw(4, 0, 0, 0, 4, 0, DAY0)),
-            "both_cols": (logpre(rs("both"), sd), lw(4, 4, 4, 4, 4, 0, DAY0)),
-            "no_res": (logpre(rs("none"), sd), lw(0, 0, 0, 0, 0, 0, "1970-01-01")),
-            "fire": (logpre(base, sd), ERR), "pre_ttl": (base, ERR)}
-
-
-def g7():
-    base = [lg(v, "stream: ok", T0 + i, pod=SPOD[v]) for i, v in enumerate(STREAM)]
-    rs = lambda res: [lg(v, "stream: ok", T0 + i, pod=SPOD[v], res=res) for i, v in enumerate(STREAM)]
-    sd = lg(STREAM[1], CLOSED, G7_S - 600, pod=SPOD[STREAM[1]])
-    per = lambda *r: lines(["%s\t%s" % (v, "\t".join(str(x) for x in c)) for v, c in zip(STREAM, r)])
-    m1, z = (1, 0, 1, 0, 0), (0, 0, 0, 0, 0)
-    fail_want = per(m1, (2, 0, 2, 0, 1), m1)
-    return {"pass": (logpre(base, sd), per(m1, m1, m1)),
-            "fail": (logpre(base + [lg(STREAM[1], CLOSED, T0 + 10, pod=SPOD[STREAM[1]])], sd), fail_want),
-            "fail_attr": (logpre(base + [lg(STREAM[1], "stream: ok", T0 + 10, attrs={"error": CLOSED}, pod=SPOD[STREAM[1]])], sd), fail_want),
-            "not_exercised": (logpre(base[:2], sd), per(m1, m1, z)),
-            "wrong_name": (logpre(base[:2] + [lg("dev-health-ops", "stream: ok", T0 + 2, pod=SPOD[STREAM[2]])], sd), per(m1, m1, (0, 0, 1, 0, 0))),
-            "json_only": (logpre(rs("json"), sd), per(*[(0, 1, 0, 1, 0)] * 3)),
-            "json_fail": (logpre(base + [lg(STREAM[1], CLOSED, T0 + 10, pod=SPOD[STREAM[1]], res="json")], sd), per(m1, (1, 1, 1, 1, 1), m1)),
-            "json_wrong_name": (logpre(base[:2] + [lg("dev-health-ops", "stream: ok", T0 + 2, pod=SPOD[STREAM[2]], res="json")], sd), per(m1, m1, (0, 0, 0, 1, 0))),
-            "both_cols": (logpre(rs("both"), sd), per(*[(1, 1, 1, 1, 0)] * 3)),
-            "no_res": (logpre(rs("none"), sd), per(z, z, z)),
-            "fire": (logpre(base, sd), ERR), "pre_ttl": (base, ERR)}
-
-
 def all_arms():
-    a = {"G0": g0()}
+    a = {}
     for d0 in G1_DAYS:
-        a["G1_" + ymd8(d0)[4:]] = g1_day(d0)
+        a["G1_" + ymd8(d0)[4:]] = gate_arms(g1_day(d0), M_G1, d0 * 1000)
     for d0 in G2_DAYS:
-        a["G2_" + ymd8(d0)[4:]] = g2_day(d0)
-    a.update({"G3a": g3a(), "G3b": g3b(), "G4": g4(), "G5": g5(), "G6": g6(), "G7": g7()})
+        a["G2_" + ymd8(d0)[4:]] = gate_arms(g2_day(d0), M_G2, d0 * 1000)
+    a["G3a"] = gate_arms(g3a(), M_G3A, END_S * 1000)
+    a["G3b"] = gate_arms(g3b(), M_G3B, (END_S - DAY) * 1000)
     return a
+
+
+def body_day(b):
+    if b.startswith("G1_") or b.startswith("G2_"):
+        days = G1_DAYS if b.startswith("G1_") else G2_DAYS
+        return [d for d in days if ymd8(d)[4:] == b[3:]][0] * 1000, (M_G1 if b.startswith("G1_") else M_G2)
+    return {"G3a": (END_S * 1000, M_G3A), "G3b": ((END_S - DAY) * 1000, M_G3B)}[b]
+
+
+def bound_sql(b):
+    dk, M = body_day(b)
+    D = ymd8(dk // 1000)
+    mlist = ", ".join(q(m) for m in M)
+    keyset = "SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN (%s) AND unix_milli >= %d AND unix_milli < %d" % (mlist, dk, dk + DAY * 1000)
+    parts = "FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = '%s' AND partition_id = '" + D + "'"
+    return ("WITH (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN (%s) AND unix_milli >= %d AND unix_milli < %d)) AS e"
+            " SELECT ifNull((SELECT sum(rows) %s), 0) AS t, e,"
+            " (SELECT count() FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (%s) AND unix_milli >= %d AND unix_milli < %d) AS k,"
+            " ifNull((SELECT sum(least(rows, 16384 * e)) %s), 0) AS sl FORMAT TSV\n") % (mlist, dk, dk + DAY * 1000, parts % "time_series_v4_1day", keyset, dk, dk + DAY * 1000, parts % "samples_v4")
+
+
+def level(arm):
+    return "L1" if arm in L1 else "L2" if arm in L2 else "L3" if arm in L3 else "RUN"
 
 
 def window_literals(b):
@@ -252,9 +229,7 @@ def window_literals(b):
         d0 = [d for d in days if ymd8(d)[4:] == b[3:]][0]
         lo, hi = win(st, d0)
         return [lo, hi, d0 * 1000, (d0 + DAY) * 1000]
-    return {"G0": [], "G3a": [G3S_MS, G3E_MS, END_S * 1000], "G3b": [G3S_MS - DAY * 1000, END_S * 1000, (END_S - DAY) * 1000],
-            "G4": [G4_S * 10**9, END_S * 10**9], "G5": [G5_S * 1000, END_S * 1000], "G6": [G5_S * 10**9, END_S * 10**9],
-            "G7": [G7_S * 10**9, END_S * 10**9]}[b]
+    return {"G3a": [G3S_MS, G3E_MS, END_S * 1000], "G3b": [G3S_MS - DAY * 1000, END_S * 1000, (END_S - DAY) * 1000]}[b]
 
 
 def q(s):
@@ -265,28 +240,12 @@ def inserts(rows):
     out = []
     for r in rows:
         k = r[0]
-        if k == "series":
+        if k == "raw":
+            out.append(r[1])
+        elif k == "series":
             out.append("INSERT INTO signoz_metrics.time_series_v4 (metric_name, fingerprint, unix_milli, labels) VALUES (%s, %d, %d, %s);" % (q(r[1]), r[2], r[4], q(r[3])))
         elif k == "sample":
             out.append("INSERT INTO signoz_metrics.samples_v4 (metric_name, fingerprint, unix_milli, value) VALUES (%s, %d, %d, %s);" % (q(r[1]), r[2], r[3], repr(float(r[4]))))
-        elif k == "log":
-            d = r[1]
-            sec = d["ns"] // 10**9
-            attrs = "map(" + ", ".join("%s, %s" % (q(a), q(b)) for a, b in d["attrs"].items()) + ")"
-            kv = {"service.name": d["svc"]}
-            if d["pod"] is not None:
-                kv["k8s.pod.name"] = d["pod"]
-            in_map, in_json = d["res"] in ("map", "both"), d["res"] in ("json", "both")
-            res = "map(" + ", ".join("%s, %s" % (q(a), q(b)) for a, b in kv.items()) + ")" if in_map else "map()"
-            rjson = q(json.dumps(kv if in_json else {}))
-            out.append("INSERT INTO signoz_logs.logs_v2 (ts_bucket_start, resource_fingerprint, timestamp, observed_timestamp, id, body, severity_text, attributes_string, resources_string, resource) VALUES (%d, %s, %d, %d, %s, %s, 'INFO', %s, %s, %s);" % (
-                sec // 1800 * 1800, q("fp-" + d["svc"]), d["ns"], d["ns"], q("id-%d-%d" % (d["ns"], len(out))), q(d["body"]), attrs, res, rjson))
-        elif k == "span":
-            d = r[1]
-            ts = datetime.datetime.fromtimestamp(d["ts"], datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S") + ".000000000"
-            n = len(out)
-            out.append("INSERT INTO signoz_traces.signoz_index_v3 (ts_bucket_start, resource_fingerprint, timestamp, trace_id, span_id, name, has_error, resources_string) VALUES (%d, %s, %s, '%032x', '%016x', %s, %d, map('service.name', %s));" % (
-                d["ts"] // 1800 * 1800, q("fp-" + d["svc"]), q(ts), n + 1, n + 1, q(d["name"]), d["err"], q(d["svc"])))
         else:
             raise SystemExit("bad row kind " + k)
     return "\n".join(out) + "\n"
@@ -299,6 +258,12 @@ def main():
         print(" ".join(arms.keys()))
         return
     b = sys.argv[2]
+    if mode == "bound":
+        sys.stdout.write(bound_sql(b))
+        return
+    if mode == "level":
+        print(level(sys.argv[3]))
+        return
     if mode == "checksql":
         sql = open(sys.argv[3]).read()
         for t in window_literals(b):

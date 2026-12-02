@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Throwaway: executes the SigNoz ClickHouse bodies of form.json (SIG-LIVE-4 CI text) on ClickHouse $CH_IMAGE (one-shard cluster 'cluster'):
-# per body: the fixture arms (pass / fail / not_exercised / wrong_name / mutants), the cost-gate fire, the empty-day and PRE-TTL arms.
+# Throwaway: executes the SigNoz metric bodies of form.json (SIG-LIVE-5 CI text, FORM-LIVE-8) on ClickHouse $CH_IMAGE (one-shard cluster 'cluster').
+# Per body: the WANT arms, a prune arm, a fire arm per gate cap (literal set to 0) and a data mutant per gate.
+# Each arm also checks the MergeTree rows the body selected (system.events SelectedRows delta; merges stopped).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${CH_IMAGE:?CH_IMAGE is required}"
 sha12() { sha256sum "$1" | cut -c1-12; }
-[ "$(sha12 "$here/form.json")" = 0e3e62f76108 ] || { echo "FAIL: form.json sha12 $(sha12 "$here/form.json")"; exit 1; }
-echo "PASS: form.json 0e3e62f76108"
+[ "$(sha12 "$here/form.json")" = 70efbd565bbc ] || { echo "FAIL: form.json sha12 $(sha12 "$here/form.json")"; exit 1; }
+echo "PASS: form.json 70efbd565bbc"
 
-# CI clock guard: earliest log window start (G5/G6) 2026-11-21T05:00:00Z + 14 d; log rows have 15 d TTL.
-earliest_start_s=1795237200
+# CI clock guard: earliest fixture metric row 2026-11-21T12:00:00Z; metric rows have 30 d TTL (ttl_only_drop_parts).
 now_s=$(date -u +%s)
-if [ "$now_s" -gt $(( earliest_start_s + 14 * 86400 )) ]; then echo "FAIL: CI clock ${now_s} is past the earliest window start + 14 d"; exit 1; fi
+if [ "$now_s" -gt 1797724800 ]; then echo "FAIL: CI clock ${now_s} is past 2026-12-20T00:00:00Z"; exit 1; fi
 work=$(mktemp -d)
 status=0
 
@@ -23,13 +23,10 @@ for _ in $(seq 1 90); do
 done
 ch() { docker exec ch clickhouse-client "$@"; }
 echo "ClickHouse version(): $(ch -q 'SELECT version()')"
-ch -q 'CREATE DATABASE signoz_traces'
-ch -q 'CREATE DATABASE signoz_logs'
 ch -q 'CREATE DATABASE signoz_metrics'
-for ddl in ddl_traces_local.sql ddl_traces_distributed.sql ddl_logs.sql ddl_metrics.sql; do
-  docker cp "$here/$ddl" "ch:/tmp/$ddl"
-  ch --queries-file "/tmp/$ddl" || { echo "FAIL: DDL $ddl"; exit 1; }
-done
+docker cp "$here/ddl_metrics.sql" "ch:/tmp/ddl_metrics.sql"
+ch --queries-file /tmp/ddl_metrics.sql || { echo "FAIL: DDL ddl_metrics.sql"; exit 1; }
+for t in samples_v4 time_series_v4 time_series_v4_1day; do ch -q "SYSTEM STOP MERGES signoz_metrics.$t"; done
 
 extract() { # B out
   python3 -I - "$here/form.json" "$1" "$2" <<'PY'
@@ -50,30 +47,55 @@ open(dst, "w").write(t.replace(old, new))
 PY
 }
 flat() { tr '\n' '|' < "$1"; }
+selected() { ch -q "SELECT toUInt64(ifNull(sum(value), 0)) FROM system.events WHERE event = 'SelectedRows'"; }
 
 bodies=$(python3 -I "$here/fixture.py" bodies)
 [ "$(python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["bodies"].keys()))' "$here/form.json")" = "$bodies" ] || { echo "FAIL: form.json body list != fixture body list"; exit 1; }
 for b in $bodies; do
   extract "$b" "$work/$b.sql"
   python3 -I "$here/fixture.py" checksql "$b" "$work/$b.sql" || { echo "FAIL: $b sql window check"; status=1; continue; }
-  case "$b" in G0) cap='NOT BETWEEN 1 AND 1' ;; *) cap='NOT BETWEEN 1 AND 19000000' ;; esac
-  mutate "$work/$b.sql" "$work/$b.fire.sql" "$cap" 'NOT BETWEEN 1 AND 0'
+  mutate "$work/$b.sql" "$work/$b.fire_clu.sql" "NOT BETWEEN 1 AND 1 OR" "NOT BETWEEN 1 AND 0 OR"
+  mutate "$work/$b.sql" "$work/$b.fire_ts.sql" "NOT BETWEEN 1 AND 500000," "NOT BETWEEN 1 AND 0,"
+  mutate "$work/$b.sql" "$work/$b.fire_key.sql" "NOT BETWEEN 0 AND 64 OR" "NOT BETWEEN 0 AND 0 OR"
+  mutate "$work/$b.sql" "$work/$b.fire_slack.sql" ") > 4500000," ") > 0,"
+  mutate "$work/$b.sql" "$work/$b.fire_k.sql" ") > 3500000," ") > 0,"
+  python3 -I "$here/fixture.py" bound "$b" > "$work/$b.bound.sql"
   for arm in $(python3 -I "$here/fixture.py" arms "$b"); do
-    for t in signoz_traces.signoz_index_v3 signoz_logs.logs_v2 signoz_metrics.samples_v4 signoz_metrics.time_series_v4 signoz_metrics.time_series_v4_1day; do ch -q "TRUNCATE TABLE $t"; done
+    for t in samples_v4 time_series_v4 time_series_v4_1day; do ch -q "TRUNCATE TABLE signoz_metrics.$t"; done
     python3 -I "$here/fixture.py" insert "$b" "$arm" > "$work/ins.sql"
     docker cp "$work/ins.sql" ch:/tmp/ins.sql
     ch --queries-file /tmp/ins.sql || { echo "FAIL: $b $arm insert"; status=1; continue; }
     python3 -I "$here/fixture.py" want "$b" "$arm" > "$work/want.tsv"
-    sqlfile="$work/$b.sql"; [ "$arm" = fire ] && sqlfile="$work/$b.fire.sql"
+    lvl=$(python3 -I "$here/fixture.py" level "$b" "$arm")
+    sqlfile="$work/$b.sql"
+    case "$arm" in fire_*) sqlfile="$work/$b.$arm.sql" ;; esac
+    tzopt=()
+    [ "$arm" = tz ] && tzopt=(--session_timezone=Pacific/Kiritimati)
     docker cp "$sqlfile" ch:/tmp/q.sql
     rc=0
-    ch --query_id "fcs-sig4-${b}-${arm}-$(date +%s)-$RANDOM" --format TSV --queries-file /tmp/q.sql > "$work/out.tsv" 2> "$work/err.txt" || rc=$?
-    if [ "$(head -c 6 "$work/want.tsv")" = "@ERROR" ]; then
-      if [ "$rc" -ne 0 ] && grep -q 'STOP-COST-GATE' "$work/err.txt"; then echo "PASS: $b $arm"
+    s0=$(selected)
+    ch "${tzopt[@]}" --query_id "fcs-sig5-${b}-${arm}-$(date +%s)-$RANDOM" --format TSV --queries-file /tmp/q.sql > "$work/out.tsv" 2> "$work/err.txt" || rc=$?
+    s1=$(selected)
+    sel=$(( s1 - s0 ))
+    docker cp "$work/$b.bound.sql" ch:/tmp/bound.sql
+    bnd=$(ch --format TSV --queries-file /tmp/bound.sql) || { echo "FAIL: $b $arm bound query"; status=1; continue; }
+    read -r t_rows e_keys k_rows sl_rows <<< "$bnd"
+    case "$lvl" in
+      L1) lim=0 ;;
+      L2) lim=$t_rows ;;
+      L3) lim=$(( 2 * t_rows + k_rows + sl_rows )) ;;
+      *) lim=$(( 4 * t_rows + 2 * (k_rows + sl_rows) )) ;;
+    esac
+    [ "$arm" = prune ] && [ $(( 4 * sel )) -gt 1000000 ] && lim=-1
+    info="selected_rows ${sel} <= ${lim} (${lvl} t=${t_rows} e=${e_keys} k=${k_rows} sl=${sl_rows})"
+    if [ "$sel" -gt "$lim" ]; then
+      echo "FAIL: $b $arm $info"; status=1
+    elif [ "$(head -c 6 "$work/want.tsv")" = "@ERROR" ]; then
+      if [ "$rc" -ne 0 ] && grep -q 'STOP-COST-GATE' "$work/err.txt"; then echo "PASS: $b $arm $info"
       else echo "FAIL: $b $arm got=rc=${rc} out=$(flat "$work/out.tsv") err=$(head -c 300 "$work/err.txt" | tr '\n' ' ') want=STOP-COST-GATE"; status=1; fi
     elif [ "$rc" -ne 0 ]; then
       echo "FAIL: $b $arm got=rc=${rc} err=$(head -c 300 "$work/err.txt" | tr '\n' ' ') want=$(flat "$work/want.tsv")"; status=1
-    elif diff -q "$work/want.tsv" "$work/out.tsv" >/dev/null; then echo "PASS: $b $arm"
+    elif diff -q "$work/want.tsv" "$work/out.tsv" >/dev/null; then echo "PASS: $b $arm $info"
     else echo "FAIL: $b $arm got=$(flat "$work/out.tsv") want=$(flat "$work/want.tsv")"; status=1; fi
   done
 done

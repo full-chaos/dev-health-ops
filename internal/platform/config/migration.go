@@ -121,7 +121,7 @@ var ErrMigrationNamesBesideAPIDatabase = errors.New("migration database settings
 // configured, any MIGRATION_* setting beside it is refused by name
 // (ErrMigrationNamesBesideAPIDatabase): the go-api pod resolves the api role only.
 func ResolveAdminDatabase(lookup secrets.LookupEnv, stderr io.Writer) (secrets.Value, string, bool) {
-	if names := migrationNamesSet(lookup); len(names) > 0 {
+	if names := dsnNamesSet(lookup, "MIGRATION_DATABASE_URI", MigrationDatabaseSpec); len(names) > 0 {
 		api, _, err := ResolveDSN(lookup, "API_DATABASE_URI", APIDatabaseSpec)
 		if err != nil {
 			WriteConfigError(stderr, err)
@@ -160,11 +160,11 @@ func ResolveAdminDatabase(lookup secrets.LookupEnv, stderr io.Writer) (secrets.V
 	return normalizeMigrationDSN(postgres), "POSTGRES_URI", true
 }
 
-// migrationNamesSet names every MIGRATION_DATABASE_URI setting present with a
-// value: the raw key, its _FILE form, and each DEV_HEALTH_MIGRATION_PG_* key.
-func migrationNamesSet(lookup secrets.LookupEnv) []string {
+// dsnNamesSet names every setting of one DSN present with a value: the raw
+// key, its _FILE form, and each component key of spec.
+func dsnNamesSet(lookup secrets.LookupEnv, rawKey string, spec ComponentSpec) []string {
 	var names []string
-	for _, key := range append([]string{"MIGRATION_DATABASE_URI", "MIGRATION_DATABASE_URI_FILE"}, MigrationDatabaseSpec.componentKeys()...) {
+	for _, key := range append([]string{rawKey, rawKey + "_FILE"}, spec.componentKeys()...) {
 		if value, present := lookup(key); present && value != "" {
 			names = append(names, key)
 		}

@@ -311,6 +311,12 @@ flowchart TD
 > `TestAPullRequestKeepsItsLinkedIssueDonor`, `TestAMemberFallbackRuleIsProvenanceOnly` and
 > `TestAWorkItemTeamIsReachedThroughOwnershipOnlyInEveryDailyTable` (every daily table) pin it.
 
+> **One copy per item in a run.** The compute keys an item by `work_item_id`. A GitHub issue on a Projects v2
+> board can be stored twice: by the repository sync under its repository, and by a run with a board target under
+> the zero repository. A run that loads both copies (the backstop's subject and donor loads) keeps one by a fixed
+> rule, never by the order ClickHouse returns the rows: the copy under a repository, then the lower repository id
+> (`keepWorkItemSubjectCopy`). The daily partition of a repository loads only that repository's copy.
+
 > **An issue takes no `repo_ownership` from its own `repo_id`.** An issue's repositories are the
 > repositories of its linked pull requests (`work_graph_issue_pr`), never its own `work_items.repo_id`
 > (data-and-storage, entity tree). Only a pull or merge request (`type` `pr` on GitHub,

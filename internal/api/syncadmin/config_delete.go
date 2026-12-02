@@ -62,7 +62,7 @@ func (s store) deleteConfig(ctx context.Context, orgID string, config *syncConfi
 
 func deleteConfigTx(ctx context.Context, tx pgx.Tx, orgID, name, provider string) error {
 	var id uuid.UUID
-	err := tx.QueryRow(ctx, `SELECT id FROM sync_configurations WHERE org_id = $1 AND name = $2 AND provider = $3`, orgID, name, provider).Scan(&id)
+	err := tx.QueryRow(ctx, `SELECT id FROM sync_configurations WHERE $1::text IS NOT NULL AND name = $2 AND provider = $3`, orgID, name, provider).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

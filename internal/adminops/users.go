@@ -598,9 +598,10 @@ func sortedKeys(m map[string]int64) []string {
 
 func runOrgsCreate(ctx context.Context, env cli.Env) int {
 	flags := newAccountFlags(env, "dho admin orgs create")
-	var name, slug, description, ownerEmail optString
+	var id, name, slug, description, ownerEmail optString
+	flags.Var(&id, "id", "organization id (a uuid; generated when omitted)")
 	flags.Var(&name, "name", "organization name (required)")
-	flags.Var(&slug, "slug", "URL-safe slug (generated when omitted)")
+	flags.Var(&slug, "slug", "URL-safe slug (generated when omitted; with --id a taken slug is refused)")
 	flags.Var(&description, "description", "organization description")
 	tier := flags.String("tier", "community", "subscription tier")
 	flags.Var(&ownerEmail, "owner-email", "email of the initial owner")
@@ -616,11 +617,13 @@ func runOrgsCreate(ctx context.Context, env cli.Env) int {
 	if code != 0 {
 		return code
 	}
-	result, err := op.CreateOrg(ctx, admin.CreateOrgInput{Name: name.value, Slug: slug.ptr(), Description: description.ptr(),
+	result, err := op.CreateOrg(ctx, admin.CreateOrgInput{ID: id.ptr(), Name: name.value, Slug: slug.ptr(), Description: description.ptr(),
 		Tier: *tier, OwnerEmail: ownerEmail.ptr()})
 	if err != nil {
 		return report(env, accountRedactor(env), err)
 	}
+	logging.NewJSON(env.Stderr, slog.LevelInfo).InfoContext(ctx, "admin: org create by the operator CLI",
+		"org_id", result.Org.ID.String(), "tier", result.Org.Tier, "id_given", id.set)
 	fmt.Fprintf(env.Stdout, "Created organization: %s (slug: %s, id: %s)\n", result.Org.Name, result.Org.Slug, result.Org.ID)
 	if result.OwnerEmail != "" {
 		fmt.Fprintf(env.Stdout, "  Owner: %s\n", result.OwnerEmail)

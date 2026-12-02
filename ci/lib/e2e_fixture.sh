@@ -19,17 +19,20 @@ e2e_dho_admin() {
 }
 
 # Seeds the e2e organization, user and admin membership and prints the access token the api's /health check sends.
-# The user goes through the dho verb, so the writer's invariants apply. The organization row, the membership and
-# the user's session are the raw writes: no dho verb exists for creating an organization with a chosen id (E2E_ORG_ID
-# is the fixed uuid the ClickHouse fixtures and the envelope tokens already name), and an access token is accepted
-# only for a live session of its user, pinned to the user's token_version, which auth-service writes at login (no
-# login runs here). The session row is the test double of that login; the token is minted by the CI issuer stub's key.
+# The organization (with the fixed uuid E2E_ORG_ID the ClickHouse fixtures and the envelope tokens already name) and
+# the user go through the dho verbs, so the writers' invariants apply. The membership and the user's session are the raw
+# writes: an access token is accepted only for a live session of its user, pinned to the user's token_version, which
+# auth-service writes at login (no login runs here). The session row is the test double of that login; the token is
+# minted by the CI issuer stub's key.
 generate_auth_token() {
   local created user_id password session_id
-  e2e_psql -c "
-    INSERT INTO organizations (id, slug, name, settings, tier, is_active, created_at, updated_at)
-      VALUES ('${E2E_ORG_ID}', 'e2e-org', 'E2E Org', '{}', 'enterprise', true, now(), now())
-      ON CONFLICT (id) DO NOTHING;" >/dev/null
+  # A rerun against the same database finds the organization (a read) and the verb, which refuses an existing id, is skipped.
+  if [ -z "$(e2e_psql -c "SELECT 1 FROM organizations WHERE id = '${E2E_ORG_ID}'")" ]; then
+    created="$(e2e_dho_admin orgs create --id "${E2E_ORG_ID}" --name "E2E Org" --slug e2e-org --tier enterprise)" || {
+      echo "ERROR: dho admin orgs create failed: ${created}" >&2
+      return 1
+    }
+  fi
   # A rerun against the same database reuses the user (a read), the way the fixed-id seed did.
   user_id="$(e2e_psql -c "SELECT id FROM users WHERE email = 'e2e@test.local'")"; user_id="${user_id%%$'\n'*}"
   if [ -z "${user_id}" ]; then

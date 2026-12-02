@@ -1,0 +1,4 @@
+# Packages whose tests start a child process without cacheinputs.Track (CHAOS-11747): package<TAB>class<TAB>reason.
+# class = the programs the tests start, sorted, comma-separated; dynamic = a program name that is not a string literal.
+# Regenerate: go test ./internal/cigates/childinputs -run '^TestExemptTableUpdate$' -update (a new row has an empty
+# reason, which the gate refuses until a reviewer writes one).

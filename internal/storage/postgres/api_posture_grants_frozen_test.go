@@ -29,11 +29,13 @@ func apiGrantInputs(posture RolePosture) string {
 // ae1e234d (before CHAOS-14131), frozen: the River migration's api grants of this build are byte-equal to main's.
 // CHAOS-10014 adds one line under every switch, "table sync_run_cancel_requests insert=true update=false delete=false"
 // (the admin cancel hand-off); the rest is byte-equal to the earlier digests.
+// CHAOS-11730 adds one line under every switch, "table org_deletion_records insert=true update=false delete=false"
+// (the org deletion record); the rest is byte-equal to the CHAOS-10014 digests.
 var mainAPIGrantInputs = map[[2]bool]string{
-	{false, false}: "1590468d4f553d3b5a5bc178f84d6b2234cc0e6bfb4456b75a4ff1b4371fcb88",
-	{true, false}:  "d081e77d22719811d546bf3c4e33e611e27e380b5e86227254cb04905b683559",
-	{false, true}:  "ebd8ad84abf4a68a5a0aae9a3f49b204e2e0a67b7fd3900f418dfa80bd09f08c",
-	{true, true}:   "deb6bf56690da1785fd45900bf4c1b7a659d635909b494621f2262c6e201b13d",
+	{false, false}: "b036c3a16032008e1708a500a88417a232a0c5d641c24d2ea360a33556b56354",
+	{true, false}:  "69205529a99eb2e42c25b150c2b9fa939d1132445bb07541ed182217b78c16c0",
+	{false, true}:  "fab5d500c5b9add9de80e605772718377e90f7d54ae3e06e91386f5d545e2c0a",
+	{true, true}:   "58f8d8f4d60da40dbeade0259c4f38495896ca775a11898a0167cae9cc2e5d85",
 }
 
 // mainSSOProvidersGrant is main's sso_providers line of apiGrantInputs, under every switch.

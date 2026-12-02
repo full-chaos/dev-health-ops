@@ -710,7 +710,9 @@ func (o Operator) orgDeleteHandlers(config DeleteOrgConfig, httpDoer providerfou
 		authTablesReduced: o.OrgProvisioning && o.UsersOwned,
 	}
 	if !dryRun {
-		h.orgProvision = actorProvisioner{Provisioner: o.Provisioner, actor: config.Actor, resolve: o.resolveActor}
+		h.orgDeletionSource = orgDeletionSourceCLI
+		h.orgDeletionActor = new(uuid.UUID)
+		h.orgProvision = actorProvisioner{Provisioner: o.Provisioner, actor: config.Actor, resolve: o.resolveActor, resolved: h.orgDeletionActor}
 	}
 	return h
 }

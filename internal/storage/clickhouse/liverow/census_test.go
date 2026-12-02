@@ -84,7 +84,7 @@ var namesOnly = map[string]struct{ reader, why string }{
 	"internal/teamkeytables/teamkeytables.go": {"", "the registry of the tables and their measures"},
 	"internal/queryapi/rowview/rowview.go":    {"", "the reader side of the view column: table names of its registry, no query"},
 	"internal/queryapi/sankey/queries.go": {"", "reads work_item_metrics_daily and work_item_state_durations_daily FROM a run-time source (the org view FINAL, " +
-		"or the served team view of one team, CHAOS-14379): fetchStateStatusCounts applies the rule after it; fetchExpenseCounts makes three sums " +
+		"the served team view of one team, CHAOS-14379, or of a team set, CHAOS-10665): fetchStateStatusCounts applies the rule after it; fetchExpenseCounts makes three sums " +
 		"over the whole scope, one row, no list: a retraction row adds 0"},
 	"internal/queryapi/aggflame/clickhouse.go": {"", "fetchCycleBreakdown reads work_item_state_durations_daily FROM a run-time source (the table, or the served " +
 		"team view of one team, CHAOS-14379) and applies the rule in its HAVING"},

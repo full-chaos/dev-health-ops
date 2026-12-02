@@ -1657,7 +1657,7 @@ project (section 0.1): a native team key gives one team.
   through `rowview.TeamSource`, which prefers a live team row to the org row of the same key. A reader grouped by team
   (one row per team, with no team or a team set: the Home driver rows of the summary sentence and the signal captions,
   the explain contributor and driver rows, the benchmarking job's team series, the flow opportunities of each team with no team named, a report chart grouped by team) reads the same team view, so the row of each team is that team's one-team
-  read. The value of no team keeps the org view (each item once). The value of a team set (Home, explain) reads the
+  read. The value of no team keeps the org view (each item once). The value of a team set (Home, explain, the operating review's work items and state durations, the sankey expense and state counts) reads the
   team-set rows (`row_view = 'teamset'`, key = the sorted owning team ids joined by U+001F) through
   `rowview.ServedTeamSetSource`: an item counts once when any team of the set owns a live copy, also when its primary
   team is outside the set. A (day, provider, work scope) with no live team-set row (a day before the team-set writer,

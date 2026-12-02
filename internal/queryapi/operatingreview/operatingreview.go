@@ -446,6 +446,9 @@ type workItemsRow struct {
 // NULL in one of them.
 func fetchWorkItems(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) (out []workItemsRow, err error) {
 	teamFilter, teamGroup, teamBinding := teamClauses(teams)
+	if len(teams) > 1 {
+		teamFilter = "" // the team-set view takes the set as its own predicate
+	}
 	query := `
         SELECT
           day,
@@ -543,6 +546,9 @@ type stateDurationRow struct {
 // (metrics/operating_review.py:157-182).
 func fetchStateDurations(ctx context.Context, client QueryClient, orgID string, teams teamSelection, start, end time.Time) (out []stateDurationRow, err error) {
 	teamFilter, teamGroup, teamBinding := teamClauses(teams)
+	if len(teams) > 1 {
+		teamFilter = "" // the team-set view takes the set as its own predicate
+	}
 	query := `
         SELECT
           status,
@@ -1457,14 +1463,26 @@ func teamClauses(teams teamSelection) (teamFilter, teamGroup string, binding *cl
 const stateDurationsVersionOrder = rowview.StateDurationsNewestOrder
 
 // workItemSource is the FROM source of a read of a work item daily table. No team
-// and a team set read the table (a team set is CHAOS-10665's). Exactly one team
-// reads the served team view of that team (CHAOS-14379): one row per key, the
-// newest row of each view of the key, a live row first, then team, org, legacy
-// (rowview.ServedTeamSource); the argMax/GROUP BY of the read runs over that row.
-// Each call names its table as a literal, so a census reads the table.
+// reads the table. Exactly one team reads the served team view of that team
+// (CHAOS-14379): one row per key, the newest row of each view of the key, a live row
+// first, then team, org, legacy (rowview.ServedTeamSource); the argMax/GROUP BY of
+// the read runs over that row. A team set reads the served team-set view
+// (rowview.ServedTeamSetSource, CHAOS-10665): each item once when any team of the
+// set owns a live copy; the set is the helper's own predicate on team_ids. Each call
+// names its table as a literal, so a census reads the table.
 func workItemSource(table string, teams teamSelection) string {
-	if len(teams) != 1 {
+	if len(teams) == 0 {
 		return table
+	}
+	if len(teams) > 1 {
+		const setWhere = "day >= {start:Date} AND day < {end:Date}"
+		switch table {
+		case "work_item_metrics_daily":
+			return rowview.ServedTeamSetSource("work_item_metrics_daily", setWhere, rowview.WorkItemMetricsNewestOrder, "team_ids") + " AS work_item_metrics_daily"
+		case "work_item_state_durations_daily":
+			return rowview.ServedTeamSetSource("work_item_state_durations_daily", setWhere, stateDurationsVersionOrder, "team_ids") + " AS work_item_state_durations_daily"
+		}
+		panic("operatingreview: no team-set view of " + table)
 	}
 	const where = "team_id = {team_id:String} AND day >= {start:Date} AND day < {end:Date}"
 	switch table {
@@ -1477,9 +1495,9 @@ func workItemSource(table string, teams teamSelection) string {
 }
 
 // workItemView is the view predicate of a read of a work item daily table: the org
-// view, or none when workItemSource already picked the one team's view.
+// view, or none when workItemSource already picked the view of one team or of the set.
 func workItemView(table string, teams teamSelection) string {
-	if len(teams) == 1 {
+	if len(teams) > 0 {
 		return ""
 	}
 	return "\n            AND " + rowview.OrgPredicate(table, "")

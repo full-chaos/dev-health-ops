@@ -215,12 +215,15 @@ type expenseCountsRow struct {
 // already a Float64-typed expression (UInt32 * Float64), so it needs no
 // cast.
 //
-// oneTeam reads the served team view of the one team (CHAOS-14379, see
-// servedTeamWhere).
-func fetchExpenseCounts(ctx context.Context, client QueryClient, startDay, endDay time.Time, scopeFilterSQL string, scopeBindings []dhclickhouse.Binding, orgID string, oneTeam bool) ([]expenseCountsRow, error) {
+// read is the stored rows of the value (CHAOS-14379, CHAOS-10665, see servedTeamWhere); for teamSetRows
+// scopeFilterSQL holds no team clause and scopeBindings holds the set as scope_ids.
+func fetchExpenseCounts(ctx context.Context, client QueryClient, startDay, endDay time.Time, scopeFilterSQL string, scopeBindings []dhclickhouse.Binding, orgID string, read teamRead) ([]expenseCountsRow, error) {
 	source, view := "work_item_metrics_daily FINAL", "\n          AND "+rowview.OrgPredicate("work_item_metrics_daily", "")
-	if oneTeam {
+	switch read {
+	case oneTeamRows:
 		source, view = rowview.ServedTeamSource("work_item_metrics_daily", servedTeamWhere(scopeFilterSQL), "")+" AS work_item_metrics_daily", ""
+	case teamSetRows:
+		source, view = rowview.ServedTeamSetSource("work_item_metrics_daily", servedTeamWhere(scopeFilterSQL), "", "scope_ids")+" AS work_item_metrics_daily", ""
 	}
 	query := fmt.Sprintf(`
         SELECT
@@ -261,9 +264,10 @@ func fetchExpenseCounts(ctx context.Context, client QueryClient, startDay, endDa
 }
 
 // servedTeamWhere is the filter of the served team view of one team (CHAOS-14379): the window and the scope filter,
-// which holds only key columns, so it applies before the pick. No team and a team set read the table FINAL with the
-// org view (a team set is CHAOS-10665's). One team reads rowview.ServedTeamSource: one row per key, the newest row of
-// each view of the key, a live row first, then team, org, legacy.
+// which holds only key columns, so it applies before the pick. No team reads the table FINAL with the org view. One
+// team reads rowview.ServedTeamSource: one row per key, the newest row of each view of the key, a live row first, then
+// team, org, legacy. A team set reads rowview.ServedTeamSetSource (CHAOS-10665): each item once when any team of the
+// set owns a live copy, the set being the helper's own predicate (its filter holds no team clause).
 func servedTeamWhere(scopeFilterSQL string) string {
 	return "day >= {start_day:Date} AND day < {end_day:Date}" + scopeFilterSQL
 }
@@ -346,12 +350,14 @@ type stateStatusCountRow struct {
 // so this reader CASTs the sum to Float64 in SQL rather than widening the
 // Go scan target.
 //
-// oneTeam reads the served team view of the one team (CHAOS-14379, see
-// servedTeamWhere).
-func fetchStateStatusCounts(ctx context.Context, client QueryClient, startDay, endDay time.Time, scopeFilterSQL string, scopeBindings []dhclickhouse.Binding, orgID string, oneTeam bool) ([]stateStatusCountRow, error) {
+// read is the stored rows of the value (see fetchExpenseCounts).
+func fetchStateStatusCounts(ctx context.Context, client QueryClient, startDay, endDay time.Time, scopeFilterSQL string, scopeBindings []dhclickhouse.Binding, orgID string, read teamRead) ([]stateStatusCountRow, error) {
 	source, view := "work_item_state_durations_daily FINAL", "\n          AND "+rowview.OrgPredicate("work_item_state_durations_daily", "")
-	if oneTeam {
+	switch read {
+	case oneTeamRows:
 		source, view = rowview.ServedTeamSource("work_item_state_durations_daily", servedTeamWhere(scopeFilterSQL), "")+" AS work_item_state_durations_daily", ""
+	case teamSetRows:
+		source, view = rowview.ServedTeamSetSource("work_item_state_durations_daily", servedTeamWhere(scopeFilterSQL), "", "scope_ids")+" AS work_item_state_durations_daily", ""
 	}
 	query := fmt.Sprintf(`
         SELECT

@@ -56,9 +56,9 @@ var teamReaderRoles = map[string]struct{ form, why string }{
 	"internal/queryapi/filteroptions/filteroptions.go":                     {"view-invariant", "DISTINCT status: a team row carries the statuses of the org rows"},
 	"internal/queryapi/home/metricspec.go":                                 {"team-set", "the value of no team sums into one number on the org form, of a team set on the team-set view in queries_metrics.go (L2d); the driver rows, one per team, and one team read the team view in queries_metrics.go (one team's driver is the team when its value moves)"},
 	"internal/queryapi/home/queries_metrics.go":                            {"team", "one team reads the served team view (ServedTeamSource) in the values (its driver is the team when its value moves, no driver read); the driver rows of no team and of a team set, one per team, read each team's view (CHAOS-14771); the values of a team set read the team-set view (ServedTeamSetSource, L2d), of no team the org view"},
-	"internal/queryapi/operatingreview/operatingreview.go":                 {"team", "one team reads the served team view (ServedTeamSource); no team and a team set (L2d) keep the org view"},
+	"internal/queryapi/operatingreview/operatingreview.go":                 {"team", "one team reads the served team view (ServedTeamSource); a team set reads the team-set view (ServedTeamSetSource, L2d); no team keeps the org view"},
 	"internal/queryapi/quadrant/quadrant.go":                               {"org", "team quadrants stay share-weighted (ruling on 10664 Q4); the repository axis reads the scope view"},
-	"internal/queryapi/sankey/queries.go":                                  {"team", "one team reads the served team view (ServedTeamSource); no team and a team set (L2d) keep the org view"},
+	"internal/queryapi/sankey/queries.go":                                  {"team", "one team reads the served team view (ServedTeamSource); a team set reads the team-set view (ServedTeamSetSource, L2d); no team keeps the org view"},
 	"internal/queryapi/throughputforecast/clickhouse.go":                   {"team", "one team reads the served team view (ServedTeamSource, ServedTeamPick for the newest-day reads); no team and a team set keep the org view (L2d)"},
 }
 

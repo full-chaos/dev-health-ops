@@ -9,8 +9,8 @@ import (
 	stdclickhouse "github.com/ClickHouse/clickhouse-go/v2"
 )
 
-// The two repositories and teams of SeedAmbiguousItemIDs. Team A holds
-// repository A and team B holds repository B (team_repo_ownership).
+// The two repositories and teams of SeedAmbiguousItemIDs. A test that needs
+// ownership gives team A repository A and team B repository B.
 const (
 	AmbiguousRepoA = "14741000-0000-4000-8000-00000000000a"
 	AmbiguousRepoB = "14741000-0000-4000-8000-00000000000b"
@@ -65,27 +65,15 @@ var AmbiguousDay = time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
 // SeedAmbiguousItemIDs writes, for org, the same work item ids under two
 // repositories (a jira or linear id carries no repository, and one id can be
 // synced through two repositories): one completed cycle-time row per id (that
-// table has no repository), a work_items row per repository, the primary
-// attribution row per repository by AmbiguousItems' kind (repository A's rows
-// source issue_project, confidence high; repository B's repo_ownership, medium;
-// a row with no team unassigned, none), the two repos rows and the two
-// ownership rows.
+// table has no repository) and the primary attribution row per repository by
+// AmbiguousItems' kind (repository A's rows source issue_project, confidence
+// high; repository B's repo_ownership, medium; a row with no team unassigned,
+// none). A test that reads the work_items copies or the ownership seeds them
+// itself.
 func SeedAmbiguousItemIDs(ctx context.Context, t *testing.T, admin stdclickhouse.Conn, org string) {
 	t.Helper()
 	day := AmbiguousDay
 	older, newer := day.Add(2*time.Hour), day.Add(3*time.Hour)
-	for _, owned := range []struct{ repo, name, team string }{
-		{AmbiguousRepoA, "acme/amb-a", AmbiguousTeamA},
-		{AmbiguousRepoB, "acme/amb-b", AmbiguousTeamB},
-	} {
-		Exec(ctx, t, admin, `
-INSERT INTO repos (id, repo, provider, org_id, created_at, last_synced)
-VALUES (toUUID(?), ?, 'github', ?, ?, ?)`, owned.repo, owned.name, org, older, older)
-		Exec(ctx, t, admin, `
-INSERT INTO team_repo_ownership (org_id, provider, team_id, repo_id, repo_full_name, match_type, source, is_primary, specificity, priority, valid_from, valid_to, updated_at)
-VALUES (?, 'github', ?, toUUID(?), ?, 'exact', 'inferred', 1, 0, 0, ?, NULL, ?)`,
-			org, owned.team, owned.repo, owned.name, day.Add(-30*24*time.Hour), older)
-	}
 	attribution := func(repo string, item AmbiguousItem, team string, computed time.Time) {
 		source, confidence := "issue_project", "high"
 		if repo == AmbiguousRepoB {
@@ -109,14 +97,6 @@ INSERT INTO work_item_cycle_times
     (work_item_id, provider, day, work_scope_id, assignee, type, status, created_at, started_at, completed_at, cycle_time_hours, lead_time_hours, computed_at, org_id)
 VALUES (?, ?, ?, 'AMB', ?, 'story', 'done', ?, ?, ?, 5, 6, ?, ?)`,
 			item.ID, item.Provider, day, AmbiguousAssignee, day, day, day.Add(time.Hour), older, org)
-		for _, repo := range []string{AmbiguousRepoA, AmbiguousRepoB} {
-			Exec(ctx, t, admin, `
-INSERT INTO work_items (repo_id, work_item_id, provider, title, type, status, status_raw, project_key, project_id,
-    native_team_key, project_name, assignees, reporter, created_at, updated_at, started_at, completed_at, closed_at,
-    labels, sprint_id, sprint_name, parent_id, epic_id, url, last_synced, org_id)
-VALUES (toUUID(?), ?, ?, ?, 'story', 'done', 'done', 'AMB', 'AMB', '', 'AMB', ?, '', ?, ?, ?, ?, ?, [], '', '', '', '', '', ?, ?)`,
-				repo, item.ID, item.Provider, item.ID, []string{AmbiguousAssignee}, day, day, day, day.Add(time.Hour), day.Add(time.Hour), older, org)
-		}
 		switch item.Kind {
 		case AmbiguousTie:
 			attribution(AmbiguousRepoA, item, AmbiguousTeamA, older)

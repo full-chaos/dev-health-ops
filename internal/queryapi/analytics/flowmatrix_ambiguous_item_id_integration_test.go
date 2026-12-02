@@ -6,9 +6,27 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
+
+	stdclickhouse "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/crossorg"
 )
+
+// seedAmbiguousWorkItemCopies writes each id of crossorg.AmbiguousItems once
+// per repository in work_items.
+func seedAmbiguousWorkItemCopies(ctx context.Context, t *testing.T, admin stdclickhouse.Conn, org string) {
+	t.Helper()
+	day := crossorg.AmbiguousDay
+	for _, item := range crossorg.AmbiguousItems() {
+		for _, repo := range []string{crossorg.AmbiguousRepoA, crossorg.AmbiguousRepoB} {
+			crossorg.Exec(ctx, t, admin, `
+INSERT INTO work_items (repo_id, work_item_id, provider, title, type, status, status_raw, project_key, project_id, created_at, updated_at, last_synced, org_id)
+VALUES (toUUID(?), ?, ?, 't', 'story', 'done', 'done', 'AMB', 'AMB', ?, ?, ?, ?)`,
+				repo, item.ID, item.Provider, day, day, day.Add(2*time.Hour), org)
+		}
+	}
+}
 
 // The same work item ids sit under two repositories (team A holds A, team B
 // holds B). Every provider.
@@ -26,6 +44,7 @@ func TestTheFlowMatrixReadsAnItemIDUnderTwoRepositoriesByRepository(t *testing.T
 	admin, client := crossorg.Start(ctx, t)
 	org := crossorg.Default().OrgA
 	crossorg.SeedAmbiguousItemIDs(ctx, t, admin, org)
+	seedAmbiguousWorkItemCopies(ctx, t, admin, org)
 	day := crossorg.AmbiguousDay
 	all, attributed, sameTeam := 0.0, 0.0, 0.0
 	for _, item := range crossorg.AmbiguousItems() {

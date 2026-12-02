@@ -3139,7 +3139,7 @@ when the rows name different answers, the reader gives none, and never picks a w
   authorization relation and acr's team project reach. acr's graph producer applies the same
   rule to its team-project edges.
 
-**The served readers in this repository (CHAOS-14741).** Every reader fences the snapshot to the
+**The served readers in this repository.** Every reader fences the snapshot to the
 newest `computed_at` of each (`repo_id`, `work_item_id`), never of the id alone, so a copy written
 earlier under another repository is still read. Then:
 

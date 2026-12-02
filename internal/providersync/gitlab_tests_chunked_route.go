@@ -753,7 +753,7 @@ func (handler GitLabTestsRouteHandler) CollectChunks(
 					make([]string, 0, len(cursor.Truncated)), cursor.Truncated...),
 				"skipped_items":          gitLabTestsSkippedItemsResult(cursor.SkippedItems),
 				"skipped_items_overflow": cursor.SkippedItemsOverflow,
-				"actual_route_family": gitLabTestsActualRouteFamily(claim.Dataset),
+				"actual_route_family":    gitLabTestsActualRouteFamily(claim.Dataset),
 				"observations": map[string]any{"provider_usage": []any{map[string]any{
 					"transport": "rest", "route_family": gitLabTestsActualRouteFamily(claim.Dataset),
 					"dimension": "rest_core", "request_count": cursor.Requests,

@@ -99,6 +99,57 @@ func TestSyncEntryPointNeverHidesLessThanTheFormerPort(t *testing.T) {
 	t.Logf("%d texts compared, %d where the tip shows what the former port hid", compared, shown)
 }
 
+// shortFragmentShown is the second metric of the monotone gate: visibleTokenPattern floors at 4 characters, so a leak of 1 to 3
+// characters of a credential is invisible to it. A fragment counts when the former port hid it and the tip shows it.
+func shortFragmentShown(former, tip string, fragments []string) (string, bool) {
+	for _, fragment := range fragments {
+		if !strings.Contains(former, fragment) && strings.Contains(tip, fragment) {
+			return fragment, true
+		}
+	}
+	return "", false
+}
+
+var shortFragments = []string{"Q", "Zq", "Qz7"}
+
+func TestSyncEntryPointNeverShowsAShortFragmentTheFormerPortHid(t *testing.T) {
+	keys := []string{"token=", "api_key:", "Authorization: ", "Bearer ", "secret = ", "client_secret=", "access_token:"}
+	compared := 0
+	for _, key := range keys {
+		for _, fragment := range shortFragments {
+			text := "failed: " + key + fragment + " end"
+			former, tip := formerSyncSanitize(text), syncdispatchruntime.SanitizeErrorText(text)
+			compared++
+			if strings.Contains(former, fragment) {
+				t.Fatalf("former port keeps the fragment %q in %q: the corpus no longer exercises a hidden value", fragment, text)
+			}
+			if shown, bad := shortFragmentShown(former, tip, []string{fragment}); bad {
+				t.Errorf("the tip shows %q that the former port hid: %q\n tip %q", shown, text, tip)
+			}
+		}
+	}
+	if compared == 0 {
+		t.Fatal("no text compared")
+	}
+}
+
+// The plant: a tip that keeps 1, 2 or 3 characters of the value must turn the short metric RED, while the 4-character metric
+// stays blind to it.
+func TestShortFragmentMetricSeesAPlantedLeakTheTokenMetricMisses(t *testing.T) {
+	for _, fragment := range shortFragments {
+		text := "failed: token=" + fragment + " end"
+		former, plantedTip := formerSyncSanitize(text), "failed: [REDACTED]"+fragment+" end"
+		if _, bad := shortFragmentShown(former, plantedTip, []string{fragment}); !bad {
+			t.Errorf("the short metric misses the planted leak of %q", fragment)
+		}
+		for _, token := range visibleTokenPattern.FindAllString(text, -1) {
+			if !strings.Contains(former, token) && strings.Contains(plantedTip, token) {
+				t.Errorf("the 4-character metric sees %q: the plant no longer shows the blind spot", token)
+			}
+		}
+	}
+}
+
 // A key that straddles the cap is redacted whole at the parity entry point too: the shapes run before the cap, so the cap cannot
 // cut a key to a fragment below a shape's minimum length.
 func TestParityEntryPointRedactsAKeyAtTheCapWhole(t *testing.T) {

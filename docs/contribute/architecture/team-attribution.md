@@ -433,7 +433,9 @@ donor id order and the evidence names no tier. Pinned by `TestLinkedIssueDonorNa
 that run computes for it with the facts of the linked item's day (a daily partition's day; the backstop's
 day of each linked item; a provider sync for the items it syncs); any other donor gives its stored newest
 primary row in `work_item_team_attributions` (`ClickHouseFactSource.LoadDonorRows`), with that row's team
-and source, never a resolution of it. A donor with no row of its own gives nothing (the item falls
+and source, never a resolution of it. A donor id stored under more than one repository (a GitHub issue on a
+Projects v2 board is also written under the zero repository) whose copies' newest primary rows name more than one
+team gives no row, whichever copy is newer; the donor-change trigger reads it the same way. A donor with no row of its own gives nothing (the item falls
 through) until it is attributed; a later run then copies its row. **A later change of the donor's row
 re-derives the items that copy it:** each backstop run reads the stored rows and re-derives an
 item that inherits through an inheritable edge when one of its donors has a primary row newer than the

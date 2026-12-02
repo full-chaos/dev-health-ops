@@ -157,7 +157,7 @@ func TestGitLabTestsSkippedItemsDecodeGuard(t *testing.T) {
 			t.Fatalf("%s decoded: err=%v, want a checkpoint conflict", name, err)
 		}
 	}
-	if _, err := decodeGitLabTestsChunkCursor(`{"phase":"pipelines","si":[` + item("1", "report_too_large") + `,` + item("1", "artifact_oversized") + `]}`); err != nil {
+	if _, err := decodeGitLabTestsChunkCursor(`{"phase":"pipelines","truncated":["report_too_large","artifact_oversized"],"si":[` + item("1", "report_too_large") + `,` + item("1", "artifact_oversized") + `]}`); err != nil {
 		t.Fatalf("one marker per run and component: err=%v", err)
 	}
 }
@@ -206,5 +206,55 @@ func TestGitLabTestsMemberDroppedLeavesNoSizeMarker(t *testing.T) {
 	cursor := gitLabRecordSkips(gitLabTestsChunkCursor{Phase: "reports"}, gitLabReportMemberDroppedComponent, "1001")
 	if len(cursor.SkippedItems) != 0 || cursor.SkippedItemsOverflow != 0 {
 		t.Fatalf("report_member_dropped made a size marker: %+v", cursor.SkippedItems)
+	}
+}
+
+// A replay (a new pipeline shifts a listing page) re-reads a pipeline whose skip got no marker: one skip is one overflow.
+func TestGitLabTestsReplayOfAnUnsampledRunCountsOnce(t *testing.T) {
+	cursor := gitLabRecordSkips(gitLabTestsChunkCursor{Phase: "reports"}, gitLabReportTooLargeComponent, "1001", "1002", "1003", "1004", "1005", "1006")
+	cursor = gitLabRecordSkips(cursor, gitLabReportTooLargeComponent, "1006")
+	if cursor.SkippedItemsOverflow != 1 {
+		t.Fatalf("overflow = %d after one skipped run was read twice, want 1", cursor.SkippedItemsOverflow)
+	}
+}
+
+// The wire shape of skip evidence in a stored cursor: anything the writer cannot have written is a checkpoint conflict.
+func TestGitLabTestsSkippedItemsDecodeRejectsMalformedEvidence(t *testing.T) {
+	const marker = `{"r":"1001","c":"report_too_large","b":2097152}`
+	five := strings.Join([]string{
+		`{"r":"1001","c":"report_too_large","b":2097152}`, `{"r":"1002","c":"report_too_large","b":2097152}`, `{"r":"1003","c":"report_too_large","b":2097152}`,
+		`{"r":"1004","c":"report_too_large","b":2097152}`, `{"r":"1005","c":"report_too_large","b":2097152}`}, ",")
+	for name, raw := range map[string]string{
+		"si null":                    `{"phase":"pipelines","truncated":["report_too_large"],"si":null}`,
+		"sio null":                   `{"phase":"pipelines","truncated":["report_too_large"],"sio":null}`,
+		"non-numeric run id":         `{"phase":"pipelines","truncated":["report_too_large"],"si":[{"r":"abc","c":"report_too_large","b":2097152}]}`,
+		"zero run id":                `{"phase":"pipelines","truncated":["report_too_large"],"si":[{"r":"0","c":"report_too_large","b":2097152}]}`,
+		"zero cap":                   `{"phase":"pipelines","truncated":["report_too_large"],"si":[{"r":"1001","c":"report_too_large","b":0}]}`,
+		"missing cap":                `{"phase":"pipelines","truncated":["report_too_large"],"si":[{"r":"1001","c":"report_too_large"}]}`,
+		"overflow with empty sample": `{"phase":"pipelines","truncated":["report_too_large"],"sio":1}`,
+		"marker without its component in truncated": `{"phase":"pipelines","si":[` + marker + `]}`,
+		"overflow without truncated":                `{"phase":"pipelines","si":[` + five + `],"sio":1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := decodeGitLabTestsChunkCursor(raw); !errors.Is(err, ErrChunkCheckpointConflict) {
+				t.Fatalf("decoded: err=%v, want a checkpoint conflict", err)
+			}
+		})
+	}
+}
+
+func TestGitLabTestsLegacyCursorWithoutSkippedItemsStillDecodes(t *testing.T) {
+	for _, raw := range []string{
+		`{"phase":"pipelines"}`,
+		`{"phase":"reports","truncated":["report_too_large","artifact_oversized"],"ws":1700000000}`,
+		`{"phase":"done","truncated":["report_too_large"],"si":[{"r":"1001","c":"report_too_large","b":2097152}]}`,
+	} {
+		cursor, err := decodeGitLabTestsChunkCursor(raw)
+		if err != nil {
+			t.Fatalf("%s: err=%v", raw, err)
+		}
+		if again, err := encodeGitLabTestsChunkCursor(cursor); err != nil || again == "" {
+			t.Fatalf("%s: re-encode err=%v", raw, err)
+		}
 	}
 }

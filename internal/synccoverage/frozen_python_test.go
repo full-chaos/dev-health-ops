@@ -4,11 +4,14 @@ import (
 	"os"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/programoracle"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
 )
 
-func TestMain(m *testing.M) { os.Exit(venueoracle.RunTests(m)) }
+func TestMain(m *testing.M) {
+	os.Exit(containers.RunWithSharedServers(func() int { return venueoracle.RunTests(m) }))
+}
 
 // coverageGoldens is the set of this package's frozen Python answers: each
 // oracle program was executed once on Build, and its answer is frozen under

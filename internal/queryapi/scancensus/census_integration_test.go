@@ -997,7 +997,7 @@ internal/queryapi/compoundingrisk/read.go|repoTrend|*time.Time,**float64|08d7d1f
 internal/queryapi/datahealth/connectors.go|Connectors|*string,*string,*[]byte,**time.Time,**bool,**string,*[]byte,**time.Time,**int32,**time.Time,**time.Time,*[]byte,**string|9689c6e6abc7|not-describable
 internal/queryapi/datahealth/coverage.go|MetricLineage|**time.Time,*uint64|b1206298af50|not-describable
 internal/queryapi/datahealth/sourcehealth.go|SourceHealth|*string,**string,*bool,**time.Time,*bool,*string,*[]byte,**time.Time,**bool,*bool,**time.Time,**string,*bool,**time.Time,**time.Time,**string,**string|907bee8846e2|not-describable
-internal/queryapi/drilldown/issues.go|BuildIssuesResponse|*string,*string,*string,**string,**string,**float64,**float64,**time.Time,**time.Time|28fa18ff4681|not-describable
+internal/queryapi/drilldown/issues.go|BuildIssuesResponse|*string,*string,*string,**string,**string,**float64,**float64,**time.Time,**time.Time|d0e37509483a|not-describable
 internal/queryapi/drilldown/issues.go|buildBlockedIssuesResponse|*string,*string,**string,**string,*uint64|448e9a7d8d6f|not-describable
 internal/queryapi/explain/metrics.go|fetchChangeFailureView|[]any|8c1a78007123|variadic-destinations
 internal/queryapi/explain/metrics.go|fetchMetricContributors|*string,**float64|7a67825ca7f9|spliced-select-list
@@ -1050,5 +1050,5 @@ internal/queryapi/workgraph/edges.go|fetchDedupedEdgeRows|*string,*string,*strin
 internal/queryapi/workgraph/edges.go|queryDependencyEdges|*string,*string,*string,*string,*string,*string,*string,*string,*string,*float64,*string|a7fbb0735a1c|statement-not-static
 internal/queryapi/workgraph/membership.go|batchResolveMembership|*string,*string,*string,*string|00bb03603acd|not-describable
 internal/queryapi/workgraph/scope.go|detectMembershipDegradedReason|*uint64,*uint64|89eccf3c45b4|spliced-select-list
-internal/queryapi/workgraph/teamattribution.go|resolveWorkUnitTeamAttributions|*string,*string,*string,*string,*string,*uint64|44df73cb80ec|not-describable
+internal/queryapi/workgraph/teamattribution.go|resolveWorkUnitTeamAttributions|*string,*string,*string,*string,*string,*uint64|2b2afb3e6031|not-describable
 `

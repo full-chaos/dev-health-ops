@@ -13,14 +13,16 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/teamattribution"
 )
 
-// A donor issue id stored under two repositories (a GitHub issue on a
-// Projects v2 board is written under the zero repository by the board and
-// under its repository by the repository sync; the fixture does the same for
-// every provider). The daily family writes each copy's own row from that
-// copy's facts. When the copies' newest primary rows name two teams, the donor
-// gives no team: the pull request that copies it falls through, whichever copy
-// is newer, and the next run is a no-op. When both name the same team, the pull
-// request copies that team.
+// A GitHub donor issue stored under two repositories (an issue on a Projects
+// v2 board is written under the zero repository by the board and under its
+// repository by the repository sync; providersync
+// TestChaos14793ABoardAndARepositoryCopyOfOneIssueGiveNoDonorTeam writes the
+// two copies through the real paths). The daily family writes each copy's own
+// row from that copy's facts. When the copies' newest primary rows name two
+// teams, the donor gives no team: the pull request that copies it falls
+// through, whichever copy is newer, and the next run is a no-op. When both name
+// the same team, the pull request copies that team. A Jira, Linear or GitLab
+// donor stored once (the controls) gives its team.
 func TestADonorIDUnderTwoRepositoriesOfTwoTeamsGivesNoTeam(t *testing.T) {
 	ctx := context.Background()
 	conn := workItemAttributionMigratedClickHouse(t, ctx)
@@ -33,7 +35,11 @@ func TestADonorIDUnderTwoRepositoriesOfTwoTeamsGivesNoTeam(t *testing.T) {
 	repo := uuid.MustParse("14793000-0000-4000-8000-00000000000a")
 
 	for _, provider := range coOwnerProviders {
-		for _, shape := range []string{"two_teams", "same_team"} {
+		shapes := []string{"single"}
+		if provider == "github" {
+			shapes = []string{"two_teams", "same_team"}
+		}
+		for _, shape := range shapes {
 			t.Run(provider+"/"+shape, func(t *testing.T) {
 				orgID := "org-donor-two-repos-" + provider + "-" + uuid.NewString()
 				donorID := map[string]string{"github": "gh:acme/api#1", "gitlab": "gitlab:acme/api#1", "jira": "jira:CORE-1", "linear": "linear:CORE-1"}[provider]
@@ -61,12 +67,18 @@ func TestADonorIDUnderTwoRepositoriesOfTwoTeamsGivesNoTeam(t *testing.T) {
 						t.Fatalf("seed %s: %v", id, err)
 					}
 				}
-				otherProject := "proj-b"
-				if shape == "same_team" {
-					otherProject = "proj-a"
+				donorRepo := repo
+				if provider == "jira" || provider == "linear" {
+					donorRepo = uuid.Nil
 				}
-				seedItem(donorID, provider, "issue", "proj-a", repo)
-				seedItem(donorID, provider, "issue", otherProject, uuid.Nil)
+				seedItem(donorID, provider, "issue", "proj-a", donorRepo)
+				if shape != "single" {
+					otherProject := "proj-b"
+					if shape == "same_team" {
+						otherProject = "proj-a"
+					}
+					seedItem(donorID, provider, "issue", otherProject, uuid.Nil)
+				}
 				seedItem(prID, prProvider, prType, "", uuid.New())
 				seedWorkItemAttributionDependency(t, ctx, conn, orgID, prID, target, "relates_to", setup)
 
@@ -93,8 +105,10 @@ WHERE org_id = ? AND repo_id = ? AND work_item_id = ?`, orgID, copyRepo, donorID
 						t.Fatalf("write donor copy %s: %v", copyRepo, err)
 					}
 				}
-				writeCopy(repo, now.Add(-12*time.Hour))
-				writeCopy(uuid.Nil, now.Add(-6*time.Hour))
+				writeCopy(donorRepo, now.Add(-12*time.Hour))
+				if shape != "single" {
+					writeCopy(uuid.Nil, now.Add(-6*time.Hour))
+				}
 
 				backstop, err := NewWorkItemAttributionExecutor(ctx, conn, writer)
 				if err != nil {
@@ -109,9 +123,9 @@ WHERE org_id = ? AND repo_id = ? AND work_item_id = ?`, orgID, copyRepo, donorID
 						got = append(got, fmt.Sprintf("%s/%s/%s", row.teamID, row.source, linkedIssueEvidenceDonor(row.evidence)))
 					}
 				}
-				want := "[/unassigned/]"
-				if shape == "same_team" {
-					want = fmt.Sprintf("[team-a/linked_issue/%s]", donorID)
+				want := fmt.Sprintf("[team-a/linked_issue/%s]", donorID)
+				if shape == "two_teams" {
+					want = "[/unassigned/]"
 				}
 				if fmt.Sprint(got) != want {
 					t.Fatalf("pull request primary %v, want %s", got, want)

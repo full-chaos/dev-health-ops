@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
-
 )
 
 type venue struct {

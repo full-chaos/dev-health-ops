@@ -63,8 +63,8 @@ func TestUsersOwnedFalseMatcher(t *testing.T) {
 	}
 }
 
-func TestNoVenueSetsUsersOwnedFalse(t *testing.T) {
-	root := repoRoot(t)
+func venueFiles(t *testing.T, root string) []string {
+	t.Helper()
 	var files []string
 	tops, err := filepath.Glob(filepath.Join(root, "compose*.yml"))
 	if err != nil {
@@ -87,6 +87,12 @@ func TestNoVenueSetsUsersOwnedFalse(t *testing.T) {
 		}
 	}
 	sort.Strings(files)
+	return files
+}
+
+func TestNoVenueSetsUsersOwnedFalse(t *testing.T) {
+	root := repoRoot(t)
+	files := venueFiles(t, root)
 	seen := map[string]bool{}
 	for _, path := range files {
 		raw, err := os.ReadFile(path)
@@ -104,6 +110,239 @@ func TestNoVenueSetsUsersOwnedFalse(t *testing.T) {
 		"ci/live_e2e_auth_stack.sh", "ci/live_e2e_auth_flags.tsv"} {
 		if !seen[want] {
 			t.Errorf("FAIL: the venue walk did not read %s", want)
+		}
+	}
+}
+
+// CHAOS-13356 reopen: unset is false (internal/api/usersowned FromLookup), so a go-api start that omits the switch runs
+// users NOT owned, and the false-only scan above misses it. Every file that starts go-api (the `dho api` process, the
+// image `api` smoke, the compose service) must set AUTH_USERS_OWNED to true.
+
+// goAPIStartRe matches a line that starts go-api: the dho binary or the image tag with the api verb and a listener flag,
+// or the compose command's --api-addr argument.
+var goAPIStartRe = regexp.MustCompile(`(?:dho"?|"\$\{tag\}"|\$\{DHO_BIN\}"?)[ \t]+api[ \t]+--(?:api|http)-addr|^[ \t]*-[ \t]+--api-addr=`)
+
+// usersOwnedTrueRe matches AUTH_USERS_OWNED set to true: the literal or a ${AUTH_USERS_OWNED:-true} default.
+var usersOwnedTrueRe = regexp.MustCompile(`AUTH_USERS_OWNED["']?[ \t]*[:=][ \t]*["']?(?:\$\{AUTH_USERS_OWNED:?-)?true\b`)
+
+// goAPIStartExempt names the go-api starts that run no auth path: the reason is the pin.
+var goAPIStartExempt = map[string]string{
+	"ci/check_go_containers.sh": "image smoke: starts `api` with no database and no auth-service, and asserts only the unmounted-path 404 and the security headers",
+}
+
+func TestGoAPIStartMatcher(t *testing.T) {
+	for _, line := range []string{
+		`  exec "${BIN_DIR}/dho" api --api-addr="${API_HOST}:${API_PORT}" --http-addr="127.0.0.1:${API_OPERATOR_PORT}"`,
+		`    "${tag}" api --http-addr=:8080 --api-addr=:8000 >/dev/null`,
+		`      - --api-addr=:8000`,
+	} {
+		if !goAPIStartRe.MatchString(line) {
+			t.Errorf("the start matcher misses a go-api start: %q", line)
+		}
+	}
+	for _, line := range []string{
+		`  gh api "repos/${repo}/actions/runs"`,
+		`api() { ${GH} api "$1"; }`,
+		`    || die "dho api did not become ready"`,
+	} {
+		if goAPIStartRe.MatchString(line) {
+			t.Errorf("the start matcher flags a line that starts nothing: %q", line)
+		}
+	}
+	for _, line := range []string{
+		`  export AUTH_USERS_OWNED=true`,
+		`      AUTH_USERS_OWNED: ${AUTH_USERS_OWNED:-true}`,
+		`      - AUTH_USERS_OWNED=true`,
+	} {
+		if !usersOwnedTrueRe.MatchString(line) {
+			t.Errorf("the owned matcher misses a true setting: %q", line)
+		}
+	}
+	for _, line := range []string{`  export AUTH_USERS_OWNED=false`, `# AUTH_USERS_OWNED is read here`, `  expect_env AUTH_USERS_OWNED "" "phase 3"`} {
+		if usersOwnedTrueRe.MatchString(line) {
+			t.Errorf("the owned matcher accepts a line that does not set true: %q", line)
+		}
+	}
+}
+
+func TestEveryVenueGoAPIStartSetsUsersOwned(t *testing.T) {
+	root := repoRoot(t)
+	started := map[string]bool{}
+	for _, path := range venueFiles(t, root) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		text := string(raw)
+		var starts []int
+		for i, line := range strings.Split(text, "\n") {
+			if goAPIStartRe.MatchString(line) {
+				starts = append(starts, i+1)
+			}
+		}
+		if len(starts) == 0 {
+			continue
+		}
+		started[rel] = true
+		if _, ok := goAPIStartExempt[rel]; ok {
+			continue
+		}
+		hasTrue := false
+		for _, line := range strings.Split(text, "\n") {
+			if usersOwnedTrueRe.MatchString(line) {
+				hasTrue = true
+				break
+			}
+		}
+		if !hasTrue {
+			t.Errorf("FAIL: %s:%d starts go-api and never sets AUTH_USERS_OWNED to true; unset is false, users not owned (CHAOS-13356)", rel, starts[0])
+		}
+	}
+	for _, want := range []string{"compose.yml", "ci/run_live_backend_e2e.sh", "ci/check_go_containers.sh"} {
+		if !started[want] {
+			t.Errorf("FAIL: the start scan did not find a go-api start in %s", want)
+		}
+	}
+}
+
+// CHAOS-13356 (acp read): auth-service reads the same switch, and unset is false for it too (authconfig.UsersOwnedFromLookup),
+// so an auth-service start that omits it runs users not owned. The starts outside the chart are the compose service and the
+// live-e2e auth stack (its environment is the auth-service rows of ci/live_e2e_auth_flags.tsv). The chart venues
+// (ci/check_auth_k8s.sh, ci/rehearse_auth_key_rotation_k3s.sh, ci/pdp_load_k3s.sh) render through deploy/helm at authService.phase 1 or 2,
+// where the chart sets no AUTH_USERS_OWNED: that is the chart's usersOwnedStage key, CHAOS-13351 PR-C, and not this cell.
+
+// composeServiceBlock is the text of a top-level compose service: from its header to the next service header.
+func composeServiceBlock(text, name string) string {
+	header := "\n  " + name + ":\n"
+	from := strings.Index(text, header)
+	if from < 0 {
+		return ""
+	}
+	rest := text[from+len(header):]
+	if to := regexp.MustCompile("\n  [a-z0-9-]+:\n").FindStringIndex(rest); to != nil {
+		rest = rest[:to[0]]
+	}
+	return rest
+}
+
+func hasUsersOwnedTrue(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		if usersOwnedTrueRe.MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
+
+func authFlagsRowOwned(tsv string) bool {
+	for _, line := range strings.Split(tsv, "\n") {
+		if strings.HasPrefix(line, "auth-service\tAUTH_USERS_OWNED\ttrue\t") {
+			return true
+		}
+	}
+	return false
+}
+
+// helmVenueRe matches a CI script line that installs the chart's auth-service image (every helm venue sets it with --set).
+var helmVenueRe = regexp.MustCompile(`--set[ \t]+"?authService\.image\.repository=`)
+
+const helmVenueReason = "chart renders no AUTH_USERS_OWNED below phase 4; 13351 PR-C (usersOwnedStage)"
+
+// helmVenueExempt lists the helm venues that start auth-service below phase 4.
+var helmVenueExempt = map[string]string{
+	"ci/check_auth_k8s.sh":                 helmVenueReason,
+	"ci/pdp_load_k3s.sh":                   helmVenueReason,
+	"ci/rehearse_auth_key_rotation_k3s.sh": helmVenueReason,
+	"ci/auth_owner_move_k3s.sh":            helmVenueReason,
+}
+
+// unlistedHelmVenues returns, sorted, the CI scripts (rel path -> text) that install auth-service from the chart from the chart
+// and are not in helmVenueExempt.
+func unlistedHelmVenues(texts map[string]string) []string {
+	var out []string
+	for rel, text := range texts {
+		if _, ok := helmVenueExempt[rel]; ok || !helmVenueRe.MatchString(text) {
+			continue
+		}
+		out = append(out, rel)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestEveryHelmVenueAuthServiceStartIsListed(t *testing.T) {
+	root := repoRoot(t)
+	texts := map[string]string{}
+	for _, path := range venueFiles(t, root) {
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if filepath.Dir(rel) != "ci" || !strings.HasSuffix(rel, ".sh") || strings.HasSuffix(rel, "_test.sh") {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[rel] = string(raw)
+	}
+	for _, rel := range unlistedHelmVenues(texts) {
+		t.Errorf("FAIL: %s installs the chart's auth-service from the chart and is not in helmVenueExempt: below phase 4 the chart renders no AUTH_USERS_OWNED, unset is false (CHAOS-13356)", rel)
+	}
+	// Non-vacuity: every listed venue is still found as a helm venue.
+	for rel := range helmVenueExempt {
+		if !helmVenueRe.MatchString(texts[rel]) {
+			t.Errorf("FAIL: %s is listed as a helm venue but no longer installs auth-service from the chart: drop the row", rel)
+		}
+	}
+	// Planted arms: an unlisted helm venue is caught, a listed one and a non-helm script are not.
+	planted := map[string]string{
+		"ci/new_auth_k3s.sh":   "helm install x --set authService.image.repository=r \\\n",
+		"ci/check_auth_k8s.sh": "--set \"authService.image.repository=${I}\"\n",
+		"ci/plain.sh":          "echo authService.image.repository=r is not a --set\n",
+	}
+	if got := unlistedHelmVenues(planted); len(got) != 1 || got[0] != "ci/new_auth_k3s.sh" {
+		t.Errorf("FAIL: planted arm H1 (unlisted helm venue) found %v, want [ci/new_auth_k3s.sh]", got)
+	}
+}
+
+func TestEveryVenueAuthServiceStartSetsUsersOwned(t *testing.T) {
+	root := repoRoot(t)
+	read := func(rel string) string {
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	compose, stack, flags := read("compose.yml"), read("ci/live_e2e_auth_stack.sh"), read("ci/live_e2e_auth_flags.tsv")
+	block := composeServiceBlock(compose, "auth-service")
+	if block == "" || !strings.Contains(block, "DEV_HEALTH_GO_AUTH_SERVICE_IMAGE") {
+		t.Fatal("FAIL: compose.yml has no auth-service service block that runs the auth-service image")
+	}
+	if !hasUsersOwnedTrue(block) {
+		t.Errorf("FAIL: compose.yml auth-service never sets AUTH_USERS_OWNED to true; unset is false, users not owned (CHAOS-13356)")
+	}
+	if !strings.Contains(stack, `with-env auth-service "${STATE}" -- "${STATE}/bin/auth-service"`) {
+		t.Error("FAIL: ci/live_e2e_auth_stack.sh no longer starts auth-service through with-env auth-service: the start scan reads nothing")
+	}
+	if !authFlagsRowOwned(flags) {
+		t.Errorf("FAIL: ci/live_e2e_auth_flags.tsv has no auth-service AUTH_USERS_OWNED true row: the live-e2e auth stack starts auth-service users not owned (CHAOS-13356)")
+	}
+
+	// Planted arms: each omission must be caught, by name.
+	for _, m := range []struct {
+		name string
+		got  bool
+	}{
+		{"M1 compose auth-service without the switch", hasUsersOwnedTrue(strings.ReplaceAll(block, "AUTH_USERS_OWNED", "AUTH_USERS_OWNED_X"))},
+		{"M2 compose auth-service switch false", hasUsersOwnedTrue(strings.ReplaceAll(block, "${AUTH_USERS_OWNED:-true}", "false"))},
+		{"M3 flags row absent", authFlagsRowOwned(strings.ReplaceAll(flags, "auth-service\tAUTH_USERS_OWNED\ttrue", "auth-service\tAUTH_X\ttrue"))},
+		{"M4 flags row false", authFlagsRowOwned(strings.ReplaceAll(flags, "auth-service\tAUTH_USERS_OWNED\ttrue", "auth-service\tAUTH_USERS_OWNED\tfalse"))},
+	} {
+		if m.got {
+			t.Errorf("FAIL: planted arm %s passed the census", m.name)
 		}
 	}
 }

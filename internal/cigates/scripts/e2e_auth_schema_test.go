@@ -10,7 +10,8 @@ import (
 )
 
 // The live e2e verifies its access token against a session row in the auth schema, and `dho migrate postgres` does
-// not create that schema: auth-migrate does. The runner must apply it before it seeds a session and mints a token.
+// not create that schema: the auth stack's `up` does (its auth-migrate steps). The runner must bring it up before it
+// seeds a session and mints a token.
 func TestLiveE2EAppliesTheAuthSchemaBeforeSeedingASession(t *testing.T) {
 	root, err := moduleroot.Root()
 	if err != nil {
@@ -21,18 +22,13 @@ func TestLiveE2EAppliesTheAuthSchemaBeforeSeedingASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	migrate := strings.Index(text, `"${BIN_DIR}/auth-migrate"`)
+	migrate := strings.Index(text, `live_e2e_auth_stack.sh" up`)
 	seed := strings.Index(text, "AUTH_TOKEN=\"$(generate_auth_token)\"")
 	if migrate < 0 {
-		t.Fatal(`ci/run_live_backend_e2e.sh never runs "${BIN_DIR}/auth-migrate"`)
+		t.Fatal(`ci/run_live_backend_e2e.sh never runs the auth stack's up`)
 	}
 	if seed < 0 || migrate > seed {
-		t.Fatal("auth-migrate must run before generate_auth_token seeds the session")
-	}
-	for _, name := range []string{"AUTH_MIGRATION_DATABASE_URI", "AUTH_RUNTIME_DATABASE_ROLE"} {
-		if !strings.Contains(text, name) {
-			t.Errorf("the auth-migrate step does not set %s", name)
-		}
+		t.Fatal("the auth stack's up must run before generate_auth_token seeds the session")
 	}
 }
 

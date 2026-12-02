@@ -135,7 +135,8 @@ check_full() {
   [ ! -s "$e" ] || { fail "$label: psql wrote to stderr"; ok=0; }
   [ "$(count '^line$' "$f")" = 5 ] || { fail "$label: $(count '^line$' "$f") result headers, want 5 (each statement once)"; ok=0; }
   footers=$(grep -E '^\([0-9]+ rows?\)$' "$f" | paste -sd, -)
-  [ "$footers" = "$FOOTERS_WANT" ] || { fail "$label: footers '$footers', want '$FOOTERS_WANT'"; ok=0; }
+  local fw=$FOOTERS_WANT; [ "$wantx" = - ] || fw='(1 row),(33 rows),(2 rows),(1 row),(1 row)'   # one planted EXTRA row = the EXTRA footer (1 row)
+  [ "$footers" = "$fw" ] || { fail "$label: footers '$footers', want '$fw'"; ok=0; }
   [ "$(count '^G0\|' "$f")" = 1 ] && [ "$(count '^G0\|0$' "$f")" = 1 ] || { fail "$label: no exact G0|0 line"; ok=0; }
   [ "$(count '^COL\|' "$f")" = 33 ] || { fail "$label: $(count '^COL\|' "$f") COL rows, want 33"; ok=0; }
   if [ "$wantf" = - ]; then

@@ -257,13 +257,15 @@ LIMIT 500`
 // A retraction row (see package liverow) is left out: it is not a day of data
 // of its team, and the 0 it holds in wip_congestion_ratio is not a measured 0.
 //
-// teamFlowStatement reads every team (or the active ones) in the org view: its
-// rows are one per team. oneTeamFlowStatement reads one named team in that
-// team's view of the stored rows (CHAOS-14379): one row per key, the newest row
-// of each view of the key, a live row first, then team, org, legacy
-// (rowview.ServedTeamSource).
+// Both statements read the team's view of the stored rows (CHAOS-14379): one row
+// per key, the newest row of each view of the key, a live row first, then team,
+// org, legacy (rowview.ServedTeamSource). oneTeamFlowStatement reads one named
+// team. teamFlowStatement reads every team (or the active ones), one row per
+// team, each as its one-team read is (CHAOS-14772): a team that co-owns items
+// has its own entity, and its numbers can sum above the org's.
 var (
-	teamFlowStatement    = teamFlowStatementFrom("work_item_metrics_daily FINAL", "\n  AND "+rowview.OrgPredicate("work_item_metrics_daily", ""))
+	teamFlowStatement = teamFlowStatementFrom(rowview.ServedTeamSource("work_item_metrics_daily",
+		"day >= today() - {window_days:UInt32}", "")+" AS work_item_metrics_daily", "")
 	oneTeamFlowStatement = teamFlowStatementFrom(rowview.ServedTeamSource("work_item_metrics_daily",
 		"day >= today() - {window_days:UInt32} AND team_id = {team_id:String}", "")+" AS work_item_metrics_daily", "")
 )

@@ -1631,7 +1631,7 @@ project (section 0.1): a native team key gives one team.
   full hours and items of each item its team owns (an item is not split between its teams); a team reader takes them
   through `rowview.TeamSource`, which prefers a live team row to the org row of the same key. A reader grouped by team
   (one row per team, with no team or a team set: the Home driver rows of the summary sentence and the signal captions,
-  the explain contributor and driver rows, the benchmarking job's team series) reads the same team view, so the row of each team is that team's one-team
+  the explain contributor and driver rows, the benchmarking job's team series, the flow opportunities of each team with no team named, a report chart grouped by team) reads the same team view, so the row of each team is that team's one-team
   read. The value of no team or of a team set keeps the org view (each item once). So the per-team rows
   can sum above the set / org value: a co-owned item counts once in each of its teams' rows. Linked-issue inheritance (section 2) also
   passes the primary team only. One exception holds the team set: the `team_split_*` arrays of a

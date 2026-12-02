@@ -45,7 +45,7 @@ var readerRoles = map[string]struct{ role, why string }{
 	"internal/providersync/recovery_contract.go":                           {"writer", "writes the table or builds its rows"},
 	"internal/queryapi/aggflame/aggflame.go":                               {"names", "guard, spec, grant, doc comment or fixture: no row read of its own"},
 	"internal/queryapi/aggflame/clickhouse.go":                             {"reader-sum", "sums rows of several work scopes: takes the org predicate (CHAOS-8863 PR2); one team reads the served team view (CHAOS-14379)"},
-	"internal/queryapi/aianalytics/flow_opportunities.go":                  {"reader-sum", "sums rows of several work scopes: takes the org predicate (CHAOS-8863 PR2); one team reads the served team view (CHAOS-14379)"},
+	"internal/queryapi/aianalytics/flow_opportunities.go":                  {"reader-sum", "sums rows of several work scopes: each team, one per team, reads the served team view (CHAOS-14379, CHAOS-14772)"},
 	"internal/queryapi/analytics/timeseries.go":                            {"names", "guard, spec, grant, doc comment or fixture: no row read of its own"},
 	"internal/queryapi/capacityforecast/capacityforecast.go":               {"names", "guard, spec, grant, doc comment or fixture: no row read of its own"},
 	"internal/queryapi/capacityforecast/clickhouse.go":                     {"reader-sum", "sums rows of several work scopes: takes the org predicate (CHAOS-8863 PR2); one team reads the served team view (CHAOS-14376)"},

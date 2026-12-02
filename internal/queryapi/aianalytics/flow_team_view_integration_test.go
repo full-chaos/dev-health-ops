@@ -200,7 +200,7 @@ const (
 	flowMainServedTeamC  = `{"orgId":"org-14379-flow-noop","opportunities":[],"detectorReady":true,"totalCount":0}`
 )
 
-// (2) A team row wins where one exists, for one team. No team keeps the org form.
+// (2) A team row wins where one exists, for one team and for each team of the no-team read.
 func TestFlowTeamViewTeamRowWins(t *testing.T) {
 	ctx, admin, client := startFlowTeamView(t)
 	t1, t2, t3 := flowTeamViewVersions()
@@ -220,9 +220,11 @@ func TestFlowTeamViewTeamRowWins(t *testing.T) {
 	// Scores: wip (0.6/0.4-1)/2+0.5 = 0.75; cycle (160/120-1)/2+0.5 = 0.667.
 	_, _, keys = flowServed(ctx, t, client, org, "C")
 	wantFlowKeys(t, "team C", keys, "HIGH_WIP C 0.6; SLOW_CYCLE_TIME C 160")
-	// No team: the org form; C has no org or legacy row.
+	// No team: each team is read as its one-team read is (CHAOS-14772), so C has its entity. Served order is by score:
+	// HIGH_WIP C 0.75, HIGH_WIP P 0.7, SLOW_CYCLE_TIME C 0.667, SLOW_CYCLE_TIME P 0.642, LOW_THROUGHPUT P 0.5.
 	_, _, keys = flowServed(ctx, t, client, org, "")
-	wantFlowKeys(t, "no team (org form)", keys, flowOrgFormP)
+	wantFlowKeys(t, "no team (each team's own view)", keys,
+		"HIGH_WIP C 0.6; HIGH_WIP P 0.56; SLOW_CYCLE_TIME C 160; SLOW_CYCLE_TIME P 154; LOW_THROUGHPUT P 0")
 }
 
 // (3) Live first: a retracted team row never hides the live org row.

@@ -144,6 +144,9 @@ func TestVenueOracleProtectedRoutes(t *testing.T) {
 		// byte-for-byte body comparison no longer needs a per-request
 		// exception for it.
 		Normalize: normalizeProtected,
+		// retiredFeatureKeyRuling: the frozen licensing answer lists the
+		// retired agent_context_runtime key; Go serves no such key.
+		NormalizePython: dropRetiredFeatureKey,
 		Inspect: func(request venueoracle.Request, goResponse venueoracle.Response) {
 			if strings.HasPrefix(request.Name, "report: ") && goResponse.Status == http.StatusOK {
 				assertPerTableCounts(t, ctx, venue.AdminURI(t, venue.GoDB), goResponse.Body)
@@ -165,6 +168,9 @@ func TestVenueOracleProtectedRoutes(t *testing.T) {
 		// A HEAD probe has no body to normalize, but its content-length is the
 		// length of the ruled GET body.
 		SkipContentLength: func(request venueoracle.Request) bool {
+			if isLicensingEntitlementsAnswer(request) {
+				return true
+			}
 			return request.Method == http.MethodHead && (request.Path == "/health" || request.Path == "/health/workers")
 		},
 	}))
@@ -512,6 +518,26 @@ const loneSurrogateRuling = "CHAOS-12282 lone surrogate refused at the go-api bo
 
 // protectedRoutesPinRuling is the one line the pin file states: all rulings.
 const protectedRoutesPinRuling = teamsRuling + "; " + productTelemetryRuling + "; " + telemetryOptInRuling + "; " + loneSurrogateRuling
+
+// retiredFeatureKeyRuling (CHAOS-14806; chris 2026-08-10 retired the key, CHAOS-3695 default C re-baselines the
+// frozen answers, F36 = b): the licensing entitlements answer serves no agent_context_runtime key. The frozen Python
+// answer is compared with that one key taken out and every other byte kept.
+const retiredFeatureKeyRuling = "CHAOS-14806: the licensing features map serves no retired agent_context_runtime key"
+
+// retiredFeatureKeyEntry is the frozen answer's first features entry: the key sorts first in the map.
+var retiredFeatureKeyEntry = regexp.MustCompile(`"features":\{"agent_context_runtime":(?:true|false),`)
+
+func isLicensingEntitlementsAnswer(request venueoracle.Request) bool {
+	return request.Method == http.MethodGet && strings.HasPrefix(request.Path, "/api/v1/licensing/entitlements/")
+}
+
+// dropRetiredFeatureKey takes the retired key out of a frozen licensing entitlements answer (retiredFeatureKeyRuling).
+func dropRetiredFeatureKey(request venueoracle.Request, body string) string {
+	if !isLicensingEntitlementsAnswer(request) {
+		return body
+	}
+	return retiredFeatureKeyEntry.ReplaceAllLiteralString(body, `"features":{`)
+}
 
 // retiredTelemetryOptInRequests are the requests whose answer moved from 200 to 403 under telemetryOptInRuling.
 var retiredTelemetryOptInRequests = map[string]bool{"tel: opt-in member": true, "tel: opt-in again": true}

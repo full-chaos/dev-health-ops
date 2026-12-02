@@ -59,7 +59,7 @@ func decodeObject(t *testing.T, resp routeResponse) map[string]any {
 
 // TestServiceModelSelfServiceToggle is CHAOS-10243's persisted-state proof
 // (real Postgres, real HTTP routes): an org admin on a team or enterprise plan
-// with agent_context_runtime turns acr_service_model on and off for their own
+// with ask_dev (the ACR precondition) turns acr_service_model on and off for their own
 // org; the acr entitlement route then serves the new value. The toggle never
 // overwrites or erases an override that billing or support wrote, and a later
 // billing write is never lost to it.
@@ -112,7 +112,7 @@ SELECT $1, $2, id, $3, '{}'::json, $5, now(), now() FROM feature_flags WHERE key
 				}
 			}
 			for _, org := range []uuid.UUID{orgTeam, orgEnterprise, orgCommunity, orgBilling, orgFresh, orgSavedBYO} {
-				override(org, "agent_context_runtime", true, nil)
+				override(org, "ask_dev", true, nil)
 			}
 			exec(`INSERT INTO settings (id, org_id, category, key, value, is_encrypted, created_at, updated_at)
 VALUES (gen_random_uuid(), $1, 'llm', 'provider', 'anthropic', false, now(), now())`, orgSavedBYO.String())

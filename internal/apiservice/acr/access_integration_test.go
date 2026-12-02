@@ -251,7 +251,7 @@ func TestPrincipalAccessReadsLiveStateEndToEnd(t *testing.T) {
 	t.Run("live session, member, both flags, inventory", func(t *testing.T) {
 		got := read(t, org, alice, &aliceSession)
 		want := PrincipalAccess{Member: true, Session: &SessionAccess{Live: true, Reason: sessionReasonLive},
-			AskDev: true, AgentContextRuntime: true, ACRBasis: "both", Repositories: []string{"acme/api"}, ListingReason: "repositories"}
+			AskDev: true, AgentContextRuntime: true, Repositories: []string{"acme/api"}, ListingReason: "repositories"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("access = %+v session %+v", got, got.Session)
 		}
@@ -296,8 +296,9 @@ VALUES ($1, $2, $3, $4, 'member', now() + interval '1 hour', now())`, impersonat
 	})
 	t.Run("flag off is read on the next call", func(t *testing.T) {
 		setFeature(t, ctx, pool, org, "ask_dev", false)
-		if got := read(t, org, alice, nil); got.AskDev || !got.AgentContextRuntime {
-			t.Fatalf("ask_dev=%v agent_context_runtime=%v after ask_dev off", got.AskDev, got.AgentContextRuntime)
+		// The org still holds the retired agent_context_runtime grant: it opens nothing (CHAOS-14806).
+		if got := read(t, org, alice, nil); got.AskDev || got.AgentContextRuntime {
+			t.Fatalf("ask_dev=%v agent_context_runtime=%v after ask_dev off, want both false", got.AskDev, got.AgentContextRuntime)
 		}
 		setFeature(t, ctx, pool, org, "ask_dev", true)
 	})

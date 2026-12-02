@@ -32,7 +32,7 @@ The rules come from ACP-ADR-07 in the [Auth Control Plane ADRs](../../contribute
 | --- | --- |
 | Billing and licensing are the authority | The control plane holds a bounded projection with a source revision and an expiry. It is never a second source of truth. |
 | Entitlement is an input, never a claim | An authorization decision may carry an entitlement-derived obligation. An access token may not carry an entitlement. The envelope's `tier` and `licensed_features` are deprecated at its next schema version. |
-| Two independent gates | A paid entitlement grants no action. A role grants no product. `agent_context_runtime` stays a product entitlement, independent of ACR credential scope and of a repository grant. |
+| Two independent gates | A paid entitlement grants no action. A role grants no product. `ask_dev` (served to acr as `agent_context_runtime`) stays a product entitlement, independent of ACR credential scope and of a repository grant. |
 | Fail closed | An unavailable or expired entitlement state denies a gated action. The community tier is the model of "closed": a defined minimum, not a denial of service. |
 
 ## What a client does today

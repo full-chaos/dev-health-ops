@@ -41,26 +41,26 @@ In the SaaS model, entitlements are managed dynamically through our billing inte
 
 ### Hosted Agent Context Runtime
 
-`agent_context_runtime` is a purchased hosted product entitlement, not a tier
-benefit. It is present in the canonical feature registry, but is `false` for
-Community, Team, and Enterprise defaults. A paid tier, trial, or self-hosted
-install must not enable it implicitly.
+Hosted ACR access is the `ask_dev` decision (CHAOS-3695, "ACR = Ask Dev").
+`ask_dev` is a purchased product entitlement, not a tier benefit: it is `false`
+for Community, Team, and Enterprise defaults, and only an active organization
+override or a license JSON key turns it on. The global `FeatureFlag.is_enabled`
+kill switch still wins, and expired organization overrides are ignored.
 
-The billing bridge grants the entitlement only when the organization purchases a
-`FeatureBundle` containing `agent_context_runtime`; it persists the resolved key
-in `OrgLicense.features_override`. A superadmin may also use the existing
-organization-scoped `OrgFeatureOverride` for a support-approved grant or
-revocation. The global `FeatureFlag.is_enabled` kill switch still wins over both
-paths, and expired organization overrides are ignored.
-
-Self-hosted default license payloads also report the key as `false`. A
-self-hosted deployment must not infer hosted ACR access from its license tier.
+The `agent_context_runtime` feature is retired (CHAOS-14806). A grant of it opens
+nothing: the acr entitlement route and the principal access read serve the
+`ask_dev` decision under the field name `agent_context_runtime`, and the
+licensing entitlements read serves no `agent_context_runtime` key. Its stored
+rows stay inert until the delete migration. A grant written under the retired
+key (a bundle, an override, the Stripe sync) is stored as `ask_dev`
+(CHAOS-14804).
 
 ### ACR Consumer Contract
 
-The future hosted ACR API resolves the entitlement server-side from
-`GET /api/v1/licensing/entitlements/{org_id}`. It may treat only
-`features.agent_context_runtime == true` as product authorization after it has
+The hosted ACR API resolves the entitlement server-side from the internal
+`GET /api/v1/internal/acr/entitlements/{org_id}` route (`internal/apiservice/acr/handlers.go`,
+see `acr-entitlement-route.md`). It may treat only
+`agent_context_runtime == true` (the `ask_dev` decision) as product authorization after it has
 independently authenticated the caller and resolved the organization and
 repository scope. `false`, a missing feature row, or an unavailable entitlement
 record denies access. The Dev Health license key is entitlement evidence only;

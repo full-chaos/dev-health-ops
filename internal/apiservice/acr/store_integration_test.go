@@ -66,8 +66,9 @@ func TestPostgresEntitlementStoreLookupEndToEnd(t *testing.T) {
 
 	orgID := uuid.NewString()
 	pgseed.Org(ctx, t, pool, orgID, "community")
-	// The migrations register agent_context_runtime; the "not registered" case starts without it.
-	if _, err := pool.Exec(ctx, `DELETE FROM feature_flags WHERE key = 'agent_context_runtime'`); err != nil {
+	// The migrations register ask_dev, whose decision the agent_context_runtime field serves (CHAOS-14806); the "not
+	// registered" case starts without it.
+	if _, err := pool.Exec(ctx, `DELETE FROM feature_flags WHERE key = 'ask_dev'`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -85,7 +86,7 @@ func TestPostgresEntitlementStoreLookupEndToEnd(t *testing.T) {
 	})
 
 	featureID := uuid.NewString()
-	pgseed.FeatureFlag(ctx, t, pool, featureID, "agent_context_runtime", "community", true)
+	pgseed.FeatureFlag(ctx, t, pool, featureID, "ask_dev", "community", true)
 	pgseed.OrgOverride(ctx, t, pool, orgID, featureID, true)
 
 	t.Run("org override enables it", func(t *testing.T) {
@@ -94,7 +95,7 @@ func TestPostgresEntitlementStoreLookupEndToEnd(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if !entitlement.AgentContextRuntime {
-			t.Fatal("AgentContextRuntime = false, want true: an active org override exists")
+			t.Fatal("AgentContextRuntime = false, want true: an active ask_dev org override exists")
 		}
 	})
 

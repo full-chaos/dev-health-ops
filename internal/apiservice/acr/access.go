@@ -19,8 +19,8 @@ import (
 
 // PrincipalAccessPattern is the principal access read (CHAOS-12084): acr-api
 // calls it on every protected call by a user-class credential to re-check, live,
-// the user's membership, the bound session, the ask_dev and
-// agent_context_runtime entitlements and the repositories the user may read
+// the user's membership, the bound session, the ask_dev entitlement (served
+// twice: ask_dev and agent_context_runtime) and the repositories the user may read
 // (North Star check 18). Contract:
 // .github/docs-legacy/architecture/acr-entitlement-route.md, "Principal access
 // read".
@@ -95,12 +95,11 @@ type PrincipalAccess struct {
 	// user-class call while it is true (design §3.1 step 3, chris decision 6).
 	Impersonating bool
 	// Session is nil when the query names no session.
-	Session             *SessionAccess
-	AskDev              bool
+	Session *SessionAccess
+	AskDev  bool
+	// AgentContextRuntime is the ask_dev decision, served under the field
+	// name agent_context_runtime (CHAOS-14806, F36 = b).
 	AgentContextRuntime bool
-	// ACRBasis names the grant behind AgentContextRuntime (licensing.ACRBasis*);
-	// logged, never served (CHAOS-3695).
-	ACRBasis string
 	// Repositories is the user's own readable repository keys (auth-service's
 	// read listing for acr.context.read), sorted. Empty, with OrganizationWide
 	// false, means none.
@@ -255,7 +254,7 @@ func principalAccessHandler(store PrincipalAccessStore, auth routeAuth, logger *
 		attrs := []slog.Attr{
 			slog.String("org_id", orgRaw), slog.String("user_id", userRaw),
 			slog.Bool("member", access.Member), slog.Bool("impersonating", access.Impersonating), slog.Bool("ask_dev", access.AskDev),
-			slog.Bool("agent_context_runtime", access.AgentContextRuntime), slog.String("acr_entitlement_basis", access.ACRBasis),
+			slog.Bool("agent_context_runtime", access.AgentContextRuntime),
 			slog.Int("repositories", len(access.Repositories)), slog.Bool("organization_wide", access.OrganizationWide),
 			slog.String("listing", access.ListingReason), slog.Duration("elapsed", elapsed),
 		}

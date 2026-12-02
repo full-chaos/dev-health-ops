@@ -274,16 +274,16 @@ func TestResponseBodyHasNoTrailingBytesAfterTheJSONValue(t *testing.T) {
 	}
 }
 
-// The entitlement route's Info answer line carries the ACR basis on success
-// (CHAOS-3695; CHAOS-12292 counts the orgs on the legacy grant alone), and the
-// body never does.
-func TestEntitlementLookupLogsTheACRBasisAtInfo(t *testing.T) {
-	for _, basis := range []string{"none", "ask_dev", "agent_context_runtime", "both"} {
-		t.Run(basis, func(t *testing.T) {
+// The entitlement route's Info answer line carries the served
+// agent_context_runtime value on success, and no ACR basis (CHAOS-14806: the
+// retired grant is no second basis).
+func TestEntitlementLookupLogsTheDecisionAtInfo(t *testing.T) {
+	for _, allowed := range []bool{false, true} {
+		t.Run(fmt.Sprint(allowed), func(t *testing.T) {
 			var logs bytes.Buffer
 			mux := http.NewServeMux()
 			for _, route := range Routes(Deps{
-				Store:    &fakeStore{entitlement: Entitlement{OrgID: "the-org-id", AgentContextRuntime: basis != "none", ACRBasis: basis}},
+				Store:    &fakeStore{entitlement: Entitlement{OrgID: "the-org-id", AgentContextRuntime: allowed}},
 				Auth:     newFakeCredentials(),
 				Workload: testWorkload,
 				Logger:   slog.New(slog.NewJSONHandler(&logs, nil)),
@@ -298,8 +298,8 @@ func TestEntitlementLookupLogsTheACRBasisAtInfo(t *testing.T) {
 			}
 			raw, _ := io.ReadAll(response.Body)
 			response.Body.Close()
-			if response.StatusCode != http.StatusOK || bytes.Contains(raw, []byte("acr_entitlement_basis")) {
-				t.Fatalf("status %d body %s, want 200 without the basis", response.StatusCode, raw)
+			if response.StatusCode != http.StatusOK || bytes.Contains(logs.Bytes(), []byte("acr_entitlement_basis")) {
+				t.Fatalf("status %d body %s, want 200 and no basis on any log line:\n%s", response.StatusCode, raw, logs.String())
 			}
 			var line map[string]any
 			for _, l := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
@@ -308,8 +308,8 @@ func TestEntitlementLookupLogsTheACRBasisAtInfo(t *testing.T) {
 					line = record
 				}
 			}
-			if line == nil || line["level"] != "INFO" || line["acr_entitlement_basis"] != basis {
-				t.Fatalf("answer line %v, want INFO with acr_entitlement_basis=%s:\n%s", line, basis, logs.String())
+			if line == nil || line["level"] != "INFO" || line["agent_context_runtime"] != allowed {
+				t.Fatalf("answer line %v, want INFO with agent_context_runtime=%v:\n%s", line, allowed, logs.String())
 			}
 		})
 	}

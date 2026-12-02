@@ -13,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// agentContextRuntimeFeatureKey is the one feature this route decides.
-// Python: dev_health_ops.licensing.registry.py, "agent_context_runtime".
-const agentContextRuntimeFeatureKey = "agent_context_runtime"
+// The route's agent_context_runtime wire field is the ask_dev decision
+// (askDevFeatureKey): the agent_context_runtime feature is retired (CHAOS-14806,
+// F36 = b keeps the field name).
 
 // acrServiceModelFeatureKey is the second feature this route decides: ACR AI
 // features are on for the org. The route serves its effective value (see
@@ -57,11 +57,10 @@ type Entitlement struct {
 	// function parameter, not str(org_uuid)) -- acr's client asserts this
 	// equals the org_id IT sent (internal/entitlements/response.go:137),
 	// which trivially holds by construction on both planes.
-	OrgID               string
+	OrgID string
+	// AgentContextRuntime is the ask_dev decision, served under the field name
+	// agent_context_runtime (CHAOS-14806).
 	AgentContextRuntime bool
-	// ACRBasis names the grant behind AgentContextRuntime (licensing.ACRBasis*);
-	// logged, never served (CHAOS-3695).
-	ACRBasis string
 	// ACRServiceModel is the effective acr_service_model: the org's explicit
 	// override, else true for an org with a saved BYO LLM configuration, else
 	// the plan decision (false for an unregistered feature row).
@@ -70,7 +69,7 @@ type Entitlement struct {
 	PlatformModelFallback bool
 }
 
-// EntitlementStore looks up one org's agent_context_runtime entitlement.
+// EntitlementStore looks up one org's ACR entitlement (the ask_dev decision).
 type EntitlementStore interface {
 	Lookup(ctx context.Context, orgID string) (Entitlement, error)
 	// Ready reports whether the store can be read now; the health route
@@ -117,13 +116,6 @@ func (store PostgresEntitlementStore) Lookup(ctx context.Context, orgID string) 
 		return Entitlement{}, ErrOrgDisabled
 	}
 	decisionStore := licensing.PostgresStore{Pool: store.Pool, Now: store.Now}
-	decision, err := decisionStore.Decide(ctx, parsedOrgID.String(), agentContextRuntimeFeatureKey)
-	if err != nil {
-		return Entitlement{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
-	}
-	// CHAOS-3695 (chris 2026-08-10, "ACR = Ask Dev"): the entitlement is ask_dev
-	// OR the legacy agent_context_runtime grant, so no org loses ACR while the
-	// legacy grants retire (CHAOS-12292). The wire field keeps its name.
 	askDev, err := decisionStore.Decide(ctx, parsedOrgID.String(), askDevFeatureKey)
 	if err != nil {
 		return Entitlement{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
@@ -140,8 +132,7 @@ func (store PostgresEntitlementStore) Lookup(ctx context.Context, orgID string) 
 	if err != nil {
 		return Entitlement{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	return Entitlement{OrgID: orgID, AgentContextRuntime: askDev.Allowed || decision.Allowed, ACRServiceModel: serviceModelOn, PlatformModelFallback: fallback.Allowed,
-		ACRBasis: licensing.ACREntitlementBasis(askDev.Allowed, decision.Allowed)}, nil
+	return Entitlement{OrgID: orgID, AgentContextRuntime: askDev.Allowed, ACRServiceModel: serviceModelOn, PlatformModelFallback: fallback.Allowed}, nil
 }
 
 // readyTimeout bounds the health route's ping, so an unreachable store is a
@@ -161,7 +152,7 @@ func (store PostgresEntitlementStore) Ready(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
 	decisionStore := licensing.PostgresStore{Pool: store.Pool, Now: store.Now}
-	if _, err := decisionStore.Decide(ctx, uuid.Nil.String(), agentContextRuntimeFeatureKey); err != nil {
+	if _, err := decisionStore.Decide(ctx, uuid.Nil.String(), askDevFeatureKey); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	return nil

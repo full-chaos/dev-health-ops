@@ -462,7 +462,7 @@ func TestAccessStoreServesEveryFieldLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := PrincipalAccess{Member: true, Session: &SessionAccess{Live: true, Reason: sessionReasonLive},
-		AskDev: true, AgentContextRuntime: true, ACRBasis: "both", Repositories: []string{"acme/api", "acme/web"},
+		AskDev: true, AgentContextRuntime: true, Repositories: []string{"acme/api", "acme/web"},
 		ListingReason: "repositories"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("access = %+v (session %+v), want %+v", got, got.Session, want)
@@ -618,11 +618,11 @@ func TestAccessStoreEntitlements(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// ask_dev is its own decision; agent_context_runtime is ask_dev OR the
-			// legacy grant (CHAOS-3695), so with either one key off it stays on.
-			if got.AskDev == (key == "ask_dev") || !got.AgentContextRuntime {
-				t.Fatalf("ask_dev=%v agent_context_runtime=%v with %s off, want ask_dev=%v agent_context_runtime=true",
-					got.AskDev, got.AgentContextRuntime, key, key != "ask_dev")
+			// agent_context_runtime is the ask_dev decision (CHAOS-14806): the
+			// retired grant's decision changes neither field.
+			if want := key != "ask_dev"; got.AskDev != want || got.AgentContextRuntime != want {
+				t.Fatalf("ask_dev=%v agent_context_runtime=%v with %s off, want both %v",
+					got.AskDev, got.AgentContextRuntime, key, want)
 			}
 		})
 	}
@@ -662,7 +662,6 @@ func TestAccessStoreFailsClosedOnEveryReadFailure(t *testing.T) {
 		}},
 		{"impersonation", func(f *accessFixture) { f.reads.err["impersonation"] = errBoom }},
 		{"ask_dev", func(f *accessFixture) { f.features.err["ask_dev"] = errBoom }},
-		{"agent_context_runtime", func(f *accessFixture) { f.features.err["agent_context_runtime"] = errBoom }},
 		{"inventory", func(f *accessFixture) { f.inventory.err = errBoom }},
 		{"read listing", func(f *accessFixture) { f.inventory.listErr = errBoom }},
 		{"read listing, empty org", func(f *accessFixture) { f.inventory.repos, f.inventory.listErr = nil, errBoom }},
@@ -724,10 +723,10 @@ func TestAccessStoreReadsLiveOnEveryCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.Session.Live || second.AskDev || len(second.Repositories) != 0 {
+	if second.Session.Live || second.AskDev || second.AgentContextRuntime || len(second.Repositories) != 0 {
 		t.Fatalf("second = %+v (session %+v): a change between calls must be read", second, second.Session)
 	}
-	if f.reads.calls["sessions"] != 2 || f.inventory.calls != 2 || f.inventory.listCalls != 2 || f.features.calls != 4 {
+	if f.reads.calls["sessions"] != 2 || f.inventory.calls != 2 || f.inventory.listCalls != 2 || f.features.calls != 2 {
 		t.Fatalf("calls %v inventory %d features %d", f.reads.calls, f.inventory.calls, f.features.calls)
 	}
 }

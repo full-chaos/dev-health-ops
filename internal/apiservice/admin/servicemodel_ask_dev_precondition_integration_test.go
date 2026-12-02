@@ -16,10 +16,11 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 )
 
-// CHAOS-3695: the self-service acr_service_model toggle's ACR precondition is
-// ask_dev OR the legacy agent_context_runtime grant, through the real state
-// load on migrated tables. The refusal reason keeps its wire string.
-func TestServiceModelACRPreconditionIsAskDevOrTheLegacyGrant(t *testing.T) {
+// CHAOS-14806: the self-service acr_service_model toggle's ACR precondition is
+// the ask_dev decision alone, through the real state load on migrated tables:
+// an org that holds only the retired agent_context_runtime grant is refused.
+// The refusal reason keeps its wire string.
+func TestServiceModelACRPreconditionIsTheAskDevDecision(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	instance, err := containers.StartPostgres(ctx)
@@ -47,7 +48,7 @@ func TestServiceModelACRPreconditionIsAskDevOrTheLegacyGrant(t *testing.T) {
 
 	h := &handlers{store: pgStore{Pool: pool, Now: func() time.Time { return time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC) }}}
 	for _, tc := range []struct{ askDev, legacy bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		t.Run(fmt.Sprintf("ask_dev=%v agent_context_runtime=%v", tc.askDev, tc.legacy), func(t *testing.T) {
+		t.Run(fmt.Sprintf("ask_dev=%v legacy=%v", tc.askDev, tc.legacy), func(t *testing.T) {
 			org := uuid.New()
 			pgseed.Org(ctx, t, pool, org.String(), "team")
 			if tc.askDev {
@@ -60,13 +61,9 @@ func TestServiceModelACRPreconditionIsAskDevOrTheLegacyGrant(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := tc.askDev || tc.legacy
+			want := tc.askDev
 			if state.acrAllowed != want {
 				t.Fatalf("acrAllowed = %v, want %v", state.acrAllowed, want)
-			}
-			wantBasis := map[[2]bool]string{{false, false}: "none", {true, false}: "ask_dev", {false, true}: "agent_context_runtime", {true, true}: "both"}[[2]bool{tc.askDev, tc.legacy}]
-			if state.acrBasis != wantBasis {
-				t.Fatalf("acrBasis = %q, want %q", state.acrBasis, wantBasis)
 			}
 			if wantReason := map[bool]string{true: "", false: "agent_context_runtime_required"}[want]; state.ineligibleReason() != wantReason {
 				t.Fatalf("ineligibleReason = %q, want %q", state.ineligibleReason(), wantReason)

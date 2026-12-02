@@ -257,6 +257,19 @@ func Decisions(keys []string, rows Rows, evaluatedAt time.Time) map[string]bool 
 	return allowed
 }
 
+// withoutRetiredKeys drops the retired agent_context_runtime key: the
+// entitlements read serves no decision for it, though its feature_flags row and
+// stored license JSON keys may still name it (CHAOS-14806).
+func withoutRetiredKeys(keys []string) []string {
+	out := keys[:0:0]
+	for _, key := range keys {
+		if !licensing.IsRetiredFeatureKey(key) {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
 // UniqueSorted is sorted(set(keys)).
 func UniqueSorted(keys []string) []string {
 	seen := make(map[string]bool, len(keys))

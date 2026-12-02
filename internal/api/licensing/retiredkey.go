@@ -17,6 +17,13 @@ func CanonicalFeatureKey(key string) string {
 	return key
 }
 
+// IsRetiredFeatureKey reports whether key is the retired agent_context_runtime
+// feature: no answer serves a decision for it (CHAOS-14806), though its stored
+// rows and license JSON keys stay until the delete migration.
+func IsRetiredFeatureKey(key string) bool {
+	return key == retiredACRFeatureKey
+}
+
 // CanonicalFeatureKeys maps every key of keys through CanonicalFeatureKey, in order. A key list that holds no retired
 // key comes back as the same slice.
 func CanonicalFeatureKeys(keys []string) []string {

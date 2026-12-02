@@ -260,7 +260,7 @@ func (h handlers) entitlements(w http.ResponseWriter, r *http.Request) {
 	if license != nil && Truthy(license.FeaturesOverride) {
 		keys = append(keys, LicenseOverrides(license.FeaturesOverride).Keys()...)
 	}
-	keys = UniqueSorted(keys)
+	keys = withoutRetiredKeys(UniqueSorted(keys))
 	decisionRows, loadErr := LoadRows(ctx, h.pool, orgID, keys)
 	var decisions map[string]bool
 	if loadErr != nil {

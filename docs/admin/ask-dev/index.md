@@ -29,7 +29,7 @@ Ask Dev needs entitlement flags, a model for the organization, and an Ask Dev se
 | Flag | What it does | Default |
 | --- | --- | --- |
 | `ask_dev` | The in-app Ask Dev layer, and admission by the Ask Dev service | Off until enabled for an organization or license |
-| `agent_context_runtime` | The earlier grant for the same capability. The Ask Dev service also checks it for browser calls, but treats `ask_dev` as satisfying it, so a legacy grant alone does not admit browser calls | Off until enabled |
+| `agent_context_runtime` | Retired. A grant of it opens nothing; Dev Health sends the `ask_dev` decision under this name to the Ask Dev service | Not served |
 | `ask_dev_contextual_entrypoints` | The page-context chips on product pages | Off until enabled |
 | `ask_dev_wave_3_1` | Registered in the feature registry. No Ask Dev runtime reader for it was found on main, so enabling it has no effect on Ask Dev today | Off until enabled |
 
@@ -37,7 +37,7 @@ See [Feature flags and availability](../../reference/configuration/feature-flags
 
 ### The two gates differ
 
-For a browser call, which is what the web app makes, the Ask Dev service requires `ask_dev`. It also checks `agent_context_runtime`, but Dev Health sends that as `ask_dev` or the legacy grant, so `ask_dev` alone satisfies it, and a legacy grant alone does not. The web app shows the Ask Dev button only when `ask_dev` **and** `agent_context_runtime` are both on in its own feature map. The web app's feature map holds each flag's own grant and does not apply that rule, so an organization with only `ask_dev` is admitted by the service and is not shown the button. To make sure users see Ask Dev, enable both flags.
+For a browser call, which is what the web app makes, the Ask Dev service requires `ask_dev`. It also checks `agent_context_runtime`, but Dev Health sends that as the `ask_dev` decision, so `ask_dev` alone satisfies it, and an `agent_context_runtime` grant alone does not. The organization's feature map no longer lists `agent_context_runtime`; enable `ask_dev`.
 
 ## The model
 

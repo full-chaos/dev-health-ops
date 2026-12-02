@@ -33,3 +33,11 @@ func TestCanonicalFeatureKeysMapsInOrderAndLeavesTheInputAlone(t *testing.T) {
 		t.Errorf("a list without the retired key changed: %v", got)
 	}
 }
+
+func TestIsRetiredFeatureKeyNamesOnlyAgentContextRuntime(t *testing.T) {
+	for key, want := range map[string]bool{"agent_context_runtime": true, "ask_dev": false, "": false, "Agent_Context_Runtime": false} {
+		if got := IsRetiredFeatureKey(key); got != want {
+			t.Errorf("IsRetiredFeatureKey(%q) = %v, want %v", key, got, want)
+		}
+	}
+}

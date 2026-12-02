@@ -169,10 +169,10 @@ func (retractor *RunStaleKeyRetractor) RetractStaleKeys(ctx context.Context, run
 		if err != nil {
 			return runStaleKeys{}, err
 		}
-		keys := workItemViewKeys(views.Org.MetricsDaily, views.Scope.MetricsDaily, metricsDailyKey, views.Team.MetricsDaily...)
+		keys := workItemViewKeys(views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, views.TeamSet.MetricsDaily, metricsDailyKey)
 		return runStaleKeys{scope: read.staleKeyScope(), everyScope: wholeOrganization, proveNoItem: proveNoItem, keys: keys,
 			writeRows: func(writeCtx context.Context, version time.Time) (int, error) {
-				return WriteWorkItemMetricsDaily(writeCtx, conn, run.OrganizationID, day, views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, version)
+				return WriteWorkItemMetricsDaily(writeCtx, conn, run.OrganizationID, day, views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, views.TeamSet.MetricsDaily, version)
 			}}, nil
 	}
 	// work_item_user_metrics_daily (CHAOS-9135): the person rows of the same
@@ -185,7 +185,7 @@ func (retractor *RunStaleKeyRetractor) RetractStaleKeys(ctx context.Context, run
 		if err != nil {
 			return runStaleKeys{}, err
 		}
-		keys := workItemViewKeys(views.Org.UserMetricsDaily, views.Scope.UserMetricsDaily, userMetricsDailyKey)
+		keys := workItemViewKeys(views.Org.UserMetricsDaily, views.Scope.UserMetricsDaily, nil, nil, userMetricsDailyKey)
 		return runStaleKeys{scope: read.staleKeyScope(), everyScope: wholeOrganization, proveNoItem: proveNoItem, keys: keys,
 			writeRows: func(writeCtx context.Context, version time.Time) (int, error) {
 				return WriteWorkItemUserMetricsDaily(writeCtx, conn, run.OrganizationID, day, views.Org.UserMetricsDaily, views.Scope.UserMetricsDaily, version)
@@ -210,7 +210,7 @@ func (retractor *RunStaleKeyRetractor) RetractStaleKeys(ctx context.Context, run
 		if err != nil {
 			return runStaleKeys{}, err
 		}
-		keys := workItemViewKeys(computed.rows, computed.scopeRows, stateDurationsDailyKey, computed.teamRows...)
+		keys := workItemViewKeys(computed.rows, computed.scopeRows, computed.teamRows, nil, stateDurationsDailyKey)
 		return runStaleKeys{scope: computed.read.staleKeyScope(), everyScope: wholeOrganization, proveNoItem: proveNoItem, keys: keys,
 			writeRows: func(writeCtx context.Context, version time.Time) (int, error) {
 				return WriteWorkItemStateDurationsDaily(writeCtx, conn, run.OrganizationID, day, computed.rows, computed.scopeRows, computed.teamRows, version)

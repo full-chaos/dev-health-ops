@@ -93,6 +93,16 @@ func teamTripletFromWorkItemRows(
 	return workitemmetrics.ComputeStoredItemsDay(day, rows, workItemMetricsTransitions(transitions), teams)
 }
 
+// teamSetTripletFromWorkItemRows is the compute of the team-set view: the org set keyed
+// by the set of the teams that own each item (workitemmetrics.KeyByOwningTeamSet).
+func teamSetTripletFromWorkItemRows(
+	day time.Time, items []workItemMetricsRow, transitions []workItemStateTransition,
+	attributions map[string]workItemPrimaryAttribution, owners map[string][]workitemmetrics.TeamOwner,
+) workitemmetrics.Triplet {
+	rows, sets := workitemmetrics.KeyByOwningTeamSet(storedItemsOfRows(items), primaryAttributionsOf(attributions), owners)
+	return workitemmetrics.ComputeStoredItemsDay(day, rows, workItemMetricsTransitions(transitions), sets)
+}
+
 // computeWorkItemStateTeamRows is the state-duration compute of the team view:
 // the org set of read fanned out to every team that owns an item
 // (workitemmetrics.FanOutToOwningTeams). A team row holds the full hours of

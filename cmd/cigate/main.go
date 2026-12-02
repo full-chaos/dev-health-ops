@@ -9,10 +9,6 @@
 //	cigate metrics-proof [flags]         metrics.daily executed-proof readback against ClickHouse
 //	cigate ch-posture compare [flags]    worker login system.grants rows vs the declared ClickHouse posture
 //	cigate docs <verb> [args]            documentation, docs-delivery and commit-message gates
-//	cigate plane-split-router [args]     bigboy traefik plane-split router from deploy values
-//	cigate query-api-flags [args]        bigboy query-api env names from deploy values
-//	cigate route-coverage [args]         ROUTEPROBE every routed path on the running Go planes
-//	cigate web-env-parity [args]         web env-name parity between deploy values and compose.bigboy.yml
 //	cigate live-e2e <verb>               live backend e2e harness checks and fixture steps
 //	cigate release next-tag [flags]      next pre-release tag from the latest git tag and a package.json
 package main
@@ -30,7 +26,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/cigates/livee2e"
 	"github.com/full-chaos/dev-health-ops/internal/cigates/metricsproof"
 	"github.com/full-chaos/dev-health-ops/internal/cigates/releasetag"
-	"github.com/full-chaos/dev-health-ops/internal/cigates/routing"
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 )
@@ -42,7 +37,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: cigate governance|plan-verdict|plan-reads|govulncheck|scope-candidates|scope-verdict|metrics-proof|ch-posture|docs|docs-build|docs-prepare|plane-split-router|query-api-flags|route-coverage|web-env-parity|live-e2e|release [args]")
+		fmt.Fprintln(os.Stderr, "usage: cigate governance|plan-verdict|plan-reads|govulncheck|scope-candidates|scope-verdict|metrics-proof|ch-posture|docs|docs-build|docs-prepare|live-e2e|release [args]")
 		return 2
 	}
 	switch args[0] {
@@ -83,14 +78,6 @@ func run(args []string) int {
 		return chPosture(args[1:], os.Stdout, os.Stderr)
 	case "docs":
 		return docstools.Run(args[1:], os.Stdout, os.Stderr)
-	case "plane-split-router":
-		return routing.RunPlaneSplitRouter(args[1:], routing.OSDeps(), os.Stdout, os.Stderr)
-	case "query-api-flags":
-		return routing.RunQueryAPIFlags(args[1:], routing.OSDeps(), os.Stdout, os.Stderr)
-	case "route-coverage":
-		return routing.RunRouteCoverage(args[1:], routing.OSDeps(), os.Stdout, os.Stderr)
-	case "web-env-parity":
-		return routing.RunWebEnvParity(args[1:], routing.OSDeps(), os.Stdout, os.Stderr)
 	case "scope-candidates":
 		switch {
 		case len(args) == 2:

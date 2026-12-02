@@ -630,10 +630,6 @@ On a roll, query-api serves an operation only for a document text it has registe
 - A changed client document must be registered first, current text plus legacy texts, in ops, and must roll before the web or acr client that sends it merges.
 
 
-### Where the bigboy routing tools live
-
-The bigboy host is retired. This repo still keeps the Go tools its cut scripts called (`cigate plane-split-router`, `cigate query-api-flags`, `cigate web-env-parity`) and the test cells that pin them.
-
 ## Tools pod (operator image)
 
 `ghcr.io/full-chaos/dev-health-go-api-tools` (`docker/go-api-tools.Dockerfile`)

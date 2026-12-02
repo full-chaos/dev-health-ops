@@ -447,7 +447,6 @@ var metricsProofCuts = []proofCut{
 	{pkg: "internal/cigates/docstools", reason: cigateVerbOff + " (docs)"},
 	{pkg: "internal/cigates/livee2e", reason: cigateVerbOff + " (live-e2e)"},
 	{pkg: "internal/cigates/releasetag", reason: cigateVerbOff + " (release)"},
-	{pkg: "internal/cigates/routing", reason: cigateVerbOff + " (route-coverage, plane-split-router)"},
 	{pkg: "internal/jobs/report", reason: queuesOff + "report.execute_* run on queue reports, registered only when it is selected (internal/workerservice/reports.go:30)"},
 	{pkg: "internal/jobs/operational", reason: queuesOff + "operational.* run on queue webhooks, registered only when it is selected (internal/workerservice/operational.go:55)"},
 	{pkg: "internal/jobs/system", reason: queuesOff + "system.heartbeat and system.retention_cleanup run on queues heartbeat and retention, registered only when selected (internal/workerservice/operational.go:55)"},

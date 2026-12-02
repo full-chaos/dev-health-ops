@@ -125,7 +125,6 @@ internal/auth/contracts	refresh_response_v2_test.go
 internal/auth/contracts	reject_location_test.go
 internal/auth/contracts	repokey_cells_test.go
 internal/auth/contracts	retired_credential_class_test.go
-internal/auth/contracts	retired_legacy_ingest_test.go
 internal/auth/contracts	schema_dialect_test.go
 internal/auth/contracts	service_account_token_goldens_test.go
 internal/auth/contracts	session_goldens_test.go
@@ -291,12 +290,6 @@ internal/cigates/releasetag	parity_test.go
 internal/cigates/releasetag	releasetag.go
 internal/cigates/retiredcredentialnames	census_test.go
 internal/cigates/retiredservicecred	census_test.go
-internal/cigates/routing	chart_test.go
-internal/cigates/routing	cut_test.go
-internal/cigates/routing	deps.go
-internal/cigates/routing	parity_test.go
-internal/cigates/routing	planes_test.go
-internal/cigates/routing	tools_test.go
 internal/cigates/scripts	auth_corpus_queue_relevance_test.go
 internal/cigates/scripts	auth_queue_relevance_test.go
 internal/cigates/scripts	census_ops_script_test.go
@@ -668,7 +661,6 @@ internal/teamcreated	census_test.go
 internal/teamprovider	census_test.go
 internal/testsupport/authrows	golden_test.go
 internal/testsupport/authrows	responses_test.go
-internal/testsupport/bigboydir	bigboydir.go
 internal/testsupport/cacheinputs	cacheinputs.go
 internal/testsupport/chschema	contract_test.go
 internal/testsupport/chschema	handbuilt_census_test.go

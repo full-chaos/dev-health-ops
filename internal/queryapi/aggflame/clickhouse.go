@@ -17,46 +17,80 @@ func formatDay(t time.Time) string {
 	return t.Format(dateLayout)
 }
 
-// primaryWorkItemTeamAttributionSource is this package's own copy of
-// PRIMARY_WORK_ITEM_TEAM_ATTRIBUTION_SOURCE (api/queries/investment.py),
-// byte-for-byte -- internal/quadrant already carries an identical
-// independent copy (its own package doc comment), the established
-// per-file convention this binary uses instead of a shared constant.
+// primaryWorkItemTeamAttributionSource is the one primary team of each work
+// item id, for a join by the id alone (work_item_cycle_times has no
+// repository). The rows are the newest snapshot of each (repository, item). An
+// id whose primary rows span more than one repository and more than one team
+// has no row (fail closed, as dev-health-go ReadTeamThemeMix); the same team
+// under two repositories is one row; a copy with no team is dropped when
+// another copy names one.
 const primaryWorkItemTeamAttributionSource = `(
     SELECT
         work_item_id,
         team_id,
         team_name
-    FROM work_item_team_attributions FINAL
-    WHERE org_id = {org_id:String}
-      AND is_primary = 1
-      AND (work_item_id, computed_at) IN (
-          SELECT work_item_id, max(computed_at)
-          FROM work_item_team_attributions
-          WHERE org_id = {org_id:String}
-          GROUP BY work_item_id
-      )
+    FROM (
+        SELECT
+            work_item_id,
+            team_id,
+            team_name,
+            minIf(repo_id, is_primary = 1) OVER item != maxIf(repo_id, is_primary = 1) OVER item
+                AND ifNull(minIf(nullIf(team_id, ''), is_primary = 1) OVER item
+                    != maxIf(nullIf(team_id, ''), is_primary = 1) OVER item, 0) AS ambiguous_item,
+            nullIf(team_id, '') IS NULL
+                AND maxIf(nullIf(team_id, ''), is_primary = 1) OVER item IS NOT NULL AS shadowed_unassigned
+        FROM work_item_team_attributions FINAL
+        WHERE org_id = {org_id:String}
+          AND is_primary = 1
+          AND (repo_id, work_item_id, computed_at) IN (
+              SELECT repo_id, work_item_id, max(computed_at)
+              FROM work_item_team_attributions
+              WHERE org_id = {org_id:String}
+              GROUP BY repo_id, work_item_id
+          )
+        WINDOW item AS (PARTITION BY work_item_id)
+    )
+    WHERE NOT ambiguous_item
+      AND NOT shadowed_unassigned
+    LIMIT 1 BY work_item_id, team_id
 )`
 
 // teamScopedWorkItemTeamAttributionSource is the same read for a TEAM-scoped
 // query: it also takes the co-owner rows (is_primary = 2, teamattribution.
 // AttributionCoOwner), so an item of a project with several owning teams is
 // in each of those teams' views. Only a query that filters t.team_id may use
-// it; without a team filter it would count such an item once per team.
+// it; without a team filter it would count such an item once per team. The
+// rule for an id under several repositories is primaryWorkItemTeamAttributionSource's,
+// judged on the primary rows.
 const teamScopedWorkItemTeamAttributionSource = `(
     SELECT
         work_item_id,
         team_id,
         team_name
-    FROM work_item_team_attributions FINAL
-    WHERE org_id = {org_id:String}
-      AND is_primary IN (1, 2)
-      AND (work_item_id, computed_at) IN (
-          SELECT work_item_id, max(computed_at)
-          FROM work_item_team_attributions
-          WHERE org_id = {org_id:String}
-          GROUP BY work_item_id
-      )
+    FROM (
+        SELECT
+            work_item_id,
+            team_id,
+            team_name,
+            minIf(repo_id, is_primary = 1) OVER item != maxIf(repo_id, is_primary = 1) OVER item
+                AND ifNull(minIf(nullIf(team_id, ''), is_primary = 1) OVER item
+                    != maxIf(nullIf(team_id, ''), is_primary = 1) OVER item, 0) AS ambiguous_item,
+            nullIf(team_id, '') IS NULL
+                AND maxIf(nullIf(team_id, ''), is_primary = 1) OVER item IS NOT NULL AS shadowed_unassigned
+        FROM work_item_team_attributions FINAL
+        WHERE org_id = {org_id:String}
+          AND is_primary IN (1, 2)
+          AND (repo_id, work_item_id, computed_at) IN (
+              SELECT repo_id, work_item_id, max(computed_at)
+              FROM work_item_team_attributions
+              WHERE org_id = {org_id:String}
+              GROUP BY repo_id, work_item_id
+          )
+        WINDOW item AS (PARTITION BY work_item_id)
+    )
+    WHERE NOT ambiguous_item
+      AND NOT shadowed_unassigned
+    LIMIT 1 BY work_item_id, team_id
 )`
 
 // cycleBreakdownRow is one row fetch_cycle_breakdown (api/queries/

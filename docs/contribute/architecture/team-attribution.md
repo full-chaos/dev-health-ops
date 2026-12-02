@@ -489,7 +489,7 @@ means the ClickHouse `teams` dimension is empty.
 > Neither rule changes the 9-value `_SOURCE_ORDER`
 > ladder or any rank — they change what gets *recorded* (rule 1) and what gets *resolved at all*
 > (rule 2), not precedence. Confirmed serving-path scope while implementing: both the flow-matrix
-> Team node (`primaryWorkItemTeamAttributionSource`, `internal/queryapi/analytics/flowmatrix.go`)
+> Team node (then a primary source in `internal/queryapi/analytics/flowmatrix.go`; it now reads the team-scoped source, §0.4d)
 > and the work-unit team list's per-unit team vote (`resolveWorkUnitTeamAttributions`,
 > `internal/queryapi/workgraph/teamattribution.go`) read
 > the SAME `is_primary = 1`, latest-`computed_at` source — there is no separate path joining
@@ -1609,14 +1609,14 @@ project (section 0.1): a native team key gives one team.
 - **A team that moves between 1 and 2.** The table is `ReplacingMergeTree(computed_at)` ordered by
   `(org_id, repo_id, work_item_id, ifNull(team_id, ''), source)`; `is_primary` is not in the key. A team whose
   row goes from `1` to `2` (a new team ranks first) keeps the same key, and the newer `computed_at` replaces the
-  row. The readers in this repository also fence the item to its newest `computed_at`; the context-fabric
+  row. The readers in this repository also fence each (repository, item) to its newest `computed_at` (§0.8); the context-fabric
   readers read `FINAL` with `is_primary = 1` and rely on that key replacement only (a `2` row never reaches
   them). Before a merge both versions are stored; `FINAL` and the fence read the new one.
 - **A team that leaves the project.** Its old co-owner row keeps its own key `(…, team, source)`, so no newer
   row replaces it and it stays stored. The next attribution run of the item (the daily run, or the remaining
   backstop that re-attributes the scope on a `team_project_ownership` change and the organization on a
   `teams` change) writes the item's rows with a newer `computed_at` and without that team. The team-scoped
-  readers fence the item to its newest `computed_at`, so from that run on the old row is not read. Until that
+  readers fence each (repository, item) to its newest `computed_at`, so from that run on the old row is not read. Until that
   run the team still shows the item; the organization total is not changed at any time (the old row is a `2`).
 - **Known limit: the daily rollups show the item under one team.** The rollup tables
   (`work_item_metrics_daily`, `work_item_state_durations_daily`, `work_item_cycle_times`,
@@ -3139,13 +3139,33 @@ when the rows name different answers, the reader gives none, and never picks a w
   authorization relation and acr's team project reach. acr's graph producer applies the same
   rule to its team-project edges.
 
-**Open in this repository.** Several served readers here still join
-`work_item_team_attributions` on `work_item_id` alone, with no such guard:
-`internal/queryapi/analytics/flowmatrix.go`, `internal/queryapi/drilldown/issues.go`,
-`internal/queryapi/people/drilldownissues.go`, `internal/queryapi/quadrant/quadrant.go`,
-`internal/queryapi/aggflame/clickhouse.go`, `internal/queryapi/home/queries_signal_attribution.go`
-and `internal/queryapi/workgraph/teamattribution.go` (the work-unit team vote). Each is to be
-checked, then fixed with a red cell first.
+**The served readers in this repository (CHAOS-14741).** Every reader fences the snapshot to the
+newest `computed_at` of each (`repo_id`, `work_item_id`), never of the id alone, so a copy written
+earlier under another repository is still read. Then:
+
+- **The other side carries the repository: join on it.** The flow-matrix REPO dimension
+  (`internal/queryapi/analytics/flowmatrix.go`, `teamScopedRepoWorkItemTeamAttributionSource`) and
+  the Home signal attribution (`internal/queryapi/home/queries_signal_attribution.go`) join each
+  `work_items` copy to the rows of its own repository. A team's view reads the copy in the team's
+  repositories, never a newer copy elsewhere.
+- **The other side has no repository: fail closed, by the rule above.** `work_item_cycle_times`,
+  a membership `node_id` and an evidence ref name the item by id only. An id whose primary rows
+  span more than one repository and more than one team gives no team; the same team under two
+  repositories is one row; a copy with no team gives way to a copy that names one. Readers: the
+  flow-matrix TEAM dimension, the issues drilldown (`internal/queryapi/drilldown/issues.go`), a
+  person's issues (`internal/queryapi/people/drilldownissues.go`), the team cycle / throughput
+  quadrant (`internal/queryapi/quadrant/quadrant.go`), the throughput flames
+  (`internal/queryapi/aggflame/clickhouse.go`), the explain page's evidence team
+  (`internal/queryapi/investmentexplain/workunitreader.go`) and the work-unit team vote
+  (`internal/queryapi/workgraph/teamattribution.go`). The team-scoped sources judge the rule on the
+  primary rows and then take the co-owner rows of the ids that pass.
+- **Already keyed by repository:** `internal/queryapi/linkeditems`, and the daily readers
+  (`work_item_scope_read.go`, `work_item_team_view.go`, `work_item_state_native_clickhouse.go`,
+  `ai_impact_incident_team_clickhouse.go` in `internal/jobs/metrics/daily`).
+
+Each reader has a real-ClickHouse cell on one fixture (`crossorg.SeedAmbiguousItemIDs`): an id per
+provider with two teams at one `computed_at`, two teams with one copy newer, one team twice, and a
+team plus an unassigned copy.
 
 ---
 

@@ -613,6 +613,12 @@ func fetchQuadrantMetricIn(ctx context.Context, client QueryClient, spec MetricS
 // over EVERY owner of the repository and the item's teams over EVERY team of the
 // item, before any selected-team narrowing, so a team in view keeps its own
 // share of the item, never the whole item.
+//
+// work_item_cycle_times has no repository, so the item joins these rows by its
+// id alone. The rows are the newest snapshot of each (repository, item); an id
+// whose primary rows span more than one repository and more than one team has
+// no team (fail closed, as dev-health-go ReadTeamThemeMix), and the same team
+// under two repositories is one team of the item.
 const teamScopedWorkItemTeamAttributionSourceFmt = `(
     SELECT
         w.work_item_id AS work_item_id,
@@ -637,17 +643,29 @@ const teamScopedWorkItemTeamAttributionSourceFmt = `(
                 ifNull(team_id, '') AS tid,
                 any(team_name) AS team_name,
                 any(repo_id) AS repo_id
-            FROM work_item_team_attributions FINAL
-            WHERE org_id = {org_id:String}
-              AND is_primary IN (1, 2)
+            FROM (
+                SELECT
+                    work_item_id,
+                    team_id,
+                    team_name,
+                    repo_id,
+                    minIf(repo_id, is_primary = 1) OVER item != maxIf(repo_id, is_primary = 1) OVER item
+                        AND ifNull(minIf(nullIf(team_id, ''), is_primary = 1) OVER item
+                            != maxIf(nullIf(team_id, ''), is_primary = 1) OVER item, 0) AS ambiguous_item
+                FROM work_item_team_attributions FINAL
+                WHERE org_id = {org_id:String}
+                  AND is_primary IN (1, 2)
+                  AND (repo_id, work_item_id, computed_at) IN (
+                      SELECT repo_id, work_item_id, max(computed_at)
+                      FROM work_item_team_attributions
+                      WHERE org_id = {org_id:String}
+                      GROUP BY repo_id, work_item_id
+                  )
+                WINDOW item AS (PARTITION BY work_item_id)
+            )
+            WHERE NOT ambiguous_item
               AND team_id IS NOT NULL
               AND team_id != ''
-              AND (work_item_id, computed_at) IN (
-                  SELECT work_item_id, max(computed_at)
-                  FROM work_item_team_attributions
-                  WHERE org_id = {org_id:String}
-                  GROUP BY work_item_id
-              )
             GROUP BY work_item_id, tid
         ) AS a
         LEFT JOIN %s AS s

@@ -1,4 +1,5 @@
 -- FORM-GRANT-59-1 (acp-train43, 2026-12-02, PRE; NEEDS ACP READ before any run) = the STEP 359 READBACK W3 grant read (acp RULING -2 item 3 W3).
+-- -3 = -2 f80ffd4258d7 + the WANT comments in the real printed form (true/false).
 -- -2 = -1 9a38c5e7e25b + acp LOW-1 (stmt0 ELSE text names the auth-column count; stmt3 ELSE count uses the relkind filter of its WHEN).
 -- Base = w59/research/R-AUTH-59-1.sql ed41fc5193f4, moved into the FORM rules. READ ONLY; catalog + privilege functions only (no table row is read).
 -- PostgreSQL main DB (the db of the api / query-api roles). One transaction REPEATABLE READ READ ONLY, ends ROLLBACK. No SET. No write. No org id.
@@ -40,7 +41,7 @@ WITH g AS (
          END AS g_ok)
 SELECT 'G0|' || g.g_ok AS line FROM g;
 
--- stmt1 COL: one row per role x listed column. WANT 33 rows, every one ending "|t".
+-- stmt1 COL: one row per role x listed column. WANT 33 rows, every one ending "|true".
 WITH g AS (
   SELECT CASE WHEN (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN ('devhealth_api', 'devhealth_query_api')) = 2
               AND (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -66,7 +67,7 @@ FROM want AS w CROSS JOIN g
 WHERE g.g_ok = 0
 ORDER BY w.role, w.tbl, w.col;
 
--- stmt2 USAGE on schema auth per role. WANT exactly 2 rows "USAGE|<role>|auth|t".
+-- stmt2 USAGE on schema auth per role. WANT exactly 2 rows "USAGE|<role>|auth|true".
 WITH g AS (
   SELECT CASE WHEN (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN ('devhealth_api', 'devhealth_query_api')) = 2
               AND (SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname = 'auth') = 1
@@ -110,7 +111,7 @@ ORDER BY 1
 LIMIT 50;
 
 -- stmt4 CANCEL: the api role on public.sync_run_cancel_requests per the c8aab7c6 manifest (api_authorization.go:253).
--- WANT exactly "CANCEL|devhealth_api|select=t|insert=t|update=f|delete=f|truncate=f|references=f|trigger=f".
+-- WANT exactly "CANCEL|devhealth_api|select=true|insert=true|update=false|delete=false|truncate=false|references=false|trigger=false".
 WITH g AS (
   SELECT CASE WHEN (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname = 'sync_run_cancel_requests') = 1

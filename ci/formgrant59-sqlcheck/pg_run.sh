@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Throwaway (never merged): executes FORM-GRANT-59-2.pg.sql (a byte copy of the lane file, no literal swap) on a
+# Throwaway (never merged): executes FORM-GRANT-59-3.pg.sql and FORM-SHDEP-59-2.pg.sql (byte copies of the lane files, no literal swap) on a
 # PostgreSQL whose auth-schema and public.sync_run_cancel_requests grants are made by THIS commit's own code at the
 # pin c8aab7c66b31 (checked below: the tree differs from the pin only in this cell's files). No GRANT is hand-written
 # for the good path: the real binaries (cmd/auth-migrate, cmd/dho) run the prod hook chain in hook-weight order, with
@@ -19,10 +19,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 CELL=formgrant59
 PIN=c8aab7c66b31e4df9a07c0b6b18f842681c8de65
-FORM_SHA12=f80ffd4258d7
-FORM="$here/FORM-GRANT-59-2.pg.sql"
-SHDEP_SHA12=4bc611a95c0c
-SHDEP="$here/FORM-SHDEP-59-1.pg.sql"
+FORM_SHA12=1e7cea5cb2b3
+FORM="$here/FORM-GRANT-59-3.pg.sql"
+SHDEP_SHA12=0a1a4d1906be
+SHDEP="$here/FORM-SHDEP-59-2.pg.sql"
 work=$(mktemp -d)
 bin="$work/bin"
 status=0
@@ -32,9 +32,9 @@ die() { echo "[$CELL] FAIL: $*"; echo "[$CELL] RESULT FAIL"; exit 1; }
 
 # --- 0. inputs: the FORM bytes and the code under test
 [ "$(sha256sum "$FORM" | cut -c1-12)" = "$FORM_SHA12" ] || die "FORM sha12 is not $FORM_SHA12"
-say "FORM-GRANT-59-2.pg.sql sha256 $(sha256sum "$FORM" | cut -c1-64)"
+say "FORM-GRANT-59-3.pg.sql sha256 $(sha256sum "$FORM" | cut -c1-64)"
 [ "$(sha256sum "$SHDEP" | cut -c1-12)" = "$SHDEP_SHA12" ] || die "FORM-SHDEP sha12 is not $SHDEP_SHA12"
-say "FORM-SHDEP-59-1.pg.sql sha256 $(sha256sum "$SHDEP" | cut -c1-64)"
+say "FORM-SHDEP-59-2.pg.sql sha256 $(sha256sum "$SHDEP" | cut -c1-64)"
 git -C "$root" fetch -q --no-tags --depth=1 origin "$PIN"
 changed=$(git -C "$root" diff --name-only "$PIN" HEAD)
 say "HEAD $(git -C "$root" rev-parse HEAD); files that differ from the pin:"
@@ -55,7 +55,7 @@ done
 
 # --- 2. PostgreSQL
 : "${PG_IMAGE:?PG_IMAGE is required}"
-docker run -d --name pg -e POSTGRES_PASSWORD=ci -p 127.0.0.1:55432:5432 "$PG_IMAGE" >/dev/null
+docker run -d --name pg -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=ci -p 127.0.0.1:55432:5432 "$PG_IMAGE" >/dev/null
 for _ in $(seq 1 90); do
   docker exec pg pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
   sleep 1
@@ -63,6 +63,7 @@ done
 docker exec pg pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 || die "PostgreSQL did not come up"
 psql_adm() { local db=$1; shift; docker exec -i pg psql -X -q -v ON_ERROR_STOP=1 -U postgres -d "$db" "$@"; }
 say "server_version $(psql_adm postgres -Atc 'SHOW server_version')"
+say "FORM psql client (the server container's own psql) $(docker exec pg psql --version)"
 psql_adm postgres -c 'CREATE DATABASE devhealth'
 DSN='postgres://postgres:ci@127.0.0.1:55432/devhealth?sslmode=disable'
 
@@ -97,9 +98,27 @@ AUTH_COMMON_ENV=(AUTH_MIGRATION_DATABASE_URI="$DSN" AUTH_DATABASE_SCHEMA=auth AU
   AUTH_REPO_IDENTITY_WRITER_ROLE=devhealth_auth_repo_identity_writer AUTH_REPO_IDENTITY_CALLER_ROLES=devhealth_domain)
 
 # run <label> <db> [file]: the FORM, unchanged, with the FORM's psql flags. Out -> $work/<label>.out / .err / .rc
+# The pm PG venue's in-container sh -c text, byte for byte (pm README :693): the FORM on stdin, the server container's
+# own psql, the container's superuser login and password ($POSTGRES_USER / $POSTGRES_PASSWORD, expanded inside it),
+# database devhealth, TCP to 127.0.0.1.
+VENUE_PSQL='PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d devhealth -X -q -A -F"|" -v ON_ERROR_STOP=1 -f -'
+say "FORM venue command: $VENUE_PSQL"
+# rename_db <old> <new>: retried, because a just-closed session can still hold the database for a moment.
+rename_db() {
+  local i
+  for i in $(seq 1 40); do
+    if docker exec pg psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c "ALTER DATABASE $1 RENAME TO $2" >/dev/null 2>&1; then return 0; fi
+    sleep 0.5
+  done
+  die "could not rename database $1 to $2"
+}
+# run <label> <db> [file]: the FORM, unchanged, with the venue command. A case on another database is swapped in under
+# the name devhealth for the run (devhealth -> fg_base, <db> -> devhealth), then swapped back.
 run() {
   local label=$1 db=$2 file=${3:-$FORM} rc=0
-  docker exec -i pg psql -X -q -A -F"|" -v ON_ERROR_STOP=1 -U postgres -d "$db" -f - < "$file" > "$work/$label.out" 2> "$work/$label.err" || rc=$?
+  if [ "$db" != devhealth ]; then rename_db devhealth fg_base; rename_db "$db" devhealth; fi
+  docker exec -i pg sh -c "$VENUE_PSQL" < "$file" > "$work/$label.out" 2> "$work/$label.err" || rc=$?
+  if [ "$db" != devhealth ]; then rename_db devhealth "$db"; rename_db fg_base devhealth; fi
   echo "$rc" > "$work/$label.rc"
   sed "s/^/[$CELL $label out] /" "$work/$label.out"
   sed "s/^/[$CELL $label err] /" "$work/$label.err"
@@ -195,7 +214,7 @@ hook w10-river-migrate MIGRATION_DATABASE_URI="$DSN" RIVER_DATABASE_SCHEMA=river
 psql_adm devhealth -Atc "SELECT 'alembic_version ' || string_agg(version_num, ',' ORDER BY version_num) FROM public.alembic_version" | sed "s/^/[$CELL] /" || true
 psql_adm devhealth -Atc "SELECT 'auth_schema_migrations_max ' || max(version) FROM auth.schema_migrations" | sed "s/^/[$CELL] /" || true
 
-# --- 3b. FORM-SHDEP-59-1 (PRECOND -3 P0i): River-leg roles' ACL rows in databases other than the app DB.
+# --- 3b. FORM-SHDEP-59-2 (PRECOND -3 P0i): River-leg roles' ACL rows in databases other than the app DB.
 # Runs while devhealth is the only database with grants (before any copy). The KEDA login is provisioned first, by a
 # second provision-roles pass with the prod render's KEDA env (the River schema exists now; on a fresh install the w5
 # pass cannot make it), so all 6 roles exist as in prod.

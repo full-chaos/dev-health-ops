@@ -1,4 +1,4 @@
-# Throwaway (never merged): executes FORM-GRANT-59-2.pg.sql on the grants this commit's own binaries apply (the pin's
+# Throwaway (never merged): executes FORM-GRANT-59-3.pg.sql + FORM-SHDEP-59-2.pg.sql on the grants this commit's own binaries apply (the pin's
 # auth-migrate + dho hook chain), plus mutants. Delete with the draft PR.
 name: formgrant59-sqlcheck
 

@@ -1,4 +1,5 @@
 -- FORM-SHDEP-59-1 (acp-train43, 2026-12-02, PRE; NEEDS ACP READ before any run) = PRECOND -3 P0i: no River-leg role holds an
+-- -2 = -1 4bc611a95c0c + the WANT comments in the real printed form (true/false).
 -- ACL entry in a database OTHER than the app DB. READ ONLY; catalog only (pg_shdepend, pg_roles, pg_database; no table row).
 -- PostgreSQL main DB (the app DB the River hooks migrate). One transaction REPEATABLE READ READ ONLY, ends ROLLBACK. No SET.
 -- No write. No org id. Output = role names + booleans + counts only (no database name, no object name).
@@ -19,7 +20,7 @@
 --   river.river_job, public.sync_run_cancel_requests), devhealth_query_api exists, and the 6 roles hold <= 1,000,000 'a' rows
 --   (pg_shdepend is read by its (refclassid, refobjid) index); else the ::int cast of the non-constant STOP text aborts the
 --   transaction (run with ON_ERROR_STOP). Row bound: stmt0 1, stmt1 6, stmt2 1.
--- WANT (prod): "G0|0"; 6 rows "SHDEP|<role>|t|0"; "SHDEP-OTHERDB-TOTAL|0". Any count > 0 = STOP before START.
+-- WANT (prod): "G0|0"; 6 rows "SHDEP|<role>|true|0"; "SHDEP-OTHERDB-TOTAL|0". Any count > 0 = STOP before START.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 
 -- stmt0 G0. WANT exactly "G0|0".
@@ -41,7 +42,7 @@ WITH g AS (
          END AS g_ok)
 SELECT 'G0|' || g.g_ok AS line FROM g;
 
--- stmt1 one row per River-leg role: exists, ACL rows in OTHER databases. WANT 6 rows "SHDEP|<role>|t|0".
+-- stmt1 one row per River-leg role: exists, ACL rows in OTHER databases. WANT 6 rows "SHDEP|<role>|true|0".
 WITH g AS (
   SELECT CASE WHEN to_regclass('auth.sessions') IS NOT NULL AND to_regclass('river.river_job') IS NOT NULL
               AND to_regclass('public.sync_run_cancel_requests') IS NOT NULL

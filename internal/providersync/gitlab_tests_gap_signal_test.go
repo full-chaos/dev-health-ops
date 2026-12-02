@@ -2,6 +2,7 @@ package providersync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -107,5 +108,56 @@ func TestGitLabTestsCollectFailsTheUnitOnAnOversizedReport(t *testing.T) {
 	}
 	if batch.Result != nil || len(batch.Effects) != 0 {
 		t.Fatalf("a failed unit returned a result: %+v", batch.Result)
+	}
+}
+
+func gitLabSkippedItemsJSON(t *testing.T, result map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(result["skipped_items"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// CHAOS-13790: a size skip names its run in the unit result, so a run without cases is told from a run with no tests.
+func TestGitLabTestsSkippedReportPutsOneMarkerWithItsRunID(t *testing.T) {
+	final := gitLabGapSignalFinal(t, gitLabGapSignalOversize())
+	if got, want := gitLabSkippedItemsJSON(t, final.Result), `[{"cap_bytes":2097152,"component":"report_too_large","run_id":"9000"}]`; got != want {
+		t.Fatalf("skipped_items = %s, want %s", got, want)
+	}
+	if got, ok := final.Result["skipped_items_overflow"].(int); !ok || got != 0 {
+		t.Fatalf("skipped_items_overflow = %v (%T), want int 0", final.Result["skipped_items_overflow"], final.Result["skipped_items_overflow"])
+	}
+}
+
+func TestGitLabTestsCompleteUnitHasEmptySkippedItems(t *testing.T) {
+	final := gitLabGapSignalFinal(t, gitLabGapSignalReport(3))
+	if got := gitLabSkippedItemsJSON(t, final.Result); got != "[]" {
+		t.Fatalf("skipped_items = %s, want [] for a complete unit", got)
+	}
+	if got, ok := final.Result["skipped_items_overflow"].(int); !ok || got != 0 {
+		t.Fatalf("skipped_items_overflow = %v, want int 0", final.Result["skipped_items_overflow"])
+	}
+}
+
+func TestGitLabTestsSkippedItemsDecodeGuard(t *testing.T) {
+	item := func(run, component string) string { return `{"r":"` + run + `","c":"` + component + `","b":2097152}` }
+	six := strings.Join([]string{item("1", "report_too_large"), item("2", "report_too_large"), item("3", "report_too_large"),
+		item("4", "report_too_large"), item("5", "report_too_large"), item("6", "report_too_large")}, ",")
+	for name, raw := range map[string]string{
+		"six markers":       `{"phase":"pipelines","si":[` + six + `]}`,
+		"unknown component": `{"phase":"pipelines","si":[` + item("1", "run_jobs") + `]}`,
+		"dropped member":    `{"phase":"pipelines","si":[` + item("1", "report_member_dropped") + `]}`,
+		"empty run id":      `{"phase":"pipelines","si":[` + item("", "report_too_large") + `]}`,
+		"duplicate":         `{"phase":"pipelines","si":[` + item("1", "report_too_large") + `,` + item("1", "report_too_large") + `]}`,
+		"negative overflow": `{"phase":"pipelines","sio":-1}`,
+	} {
+		if _, err := decodeGitLabTestsChunkCursor(raw); !errors.Is(err, ErrChunkCheckpointConflict) {
+			t.Fatalf("%s decoded: err=%v, want a checkpoint conflict", name, err)
+		}
+	}
+	if _, err := decodeGitLabTestsChunkCursor(`{"phase":"pipelines","si":[` + item("1", "report_too_large") + `,` + item("1", "artifact_oversized") + `]}`); err != nil {
+		t.Fatalf("one marker per run and component: err=%v", err)
 	}
 }

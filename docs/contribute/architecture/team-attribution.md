@@ -337,7 +337,7 @@ flowchart TD
 > (`LoadIssueLinkedPullRequests`), and a backstop run of a repository whose ownership changed re-derives the
 > issues linked to it. **A link change re-derives the issue:** each backstop run reads the stored rows (no
 > watermark, like a changed donor row) and re-derives an issue (not a pull / merge request) when a link its
-> newest rows name (`repo_ownership` evidence, any `is_primary`) is gone, has another tier or is below its best
+> newest rows (those of the issue's own copy: the rows under the repository of the `work_items` row the run reads) name (`repo_ownership` evidence, any `is_primary`) is gone, has another tier or is below its best
 > tier now; when a best-tier link was written after its newest rows; or when its primary is `unassigned` or
 > `manual_fallback`, it has a best-tier link, and the cascade on the facts of its day (the re-derive's own) gives
 > another primary. The re-derive writes the cascade's full new row set (another owner, a project or fallback

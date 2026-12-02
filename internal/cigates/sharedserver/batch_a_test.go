@@ -37,6 +37,9 @@ var batchB = []string{
 // batchC lists the packages of the third batch of the adoption (small packages,
 // one to six start sites each), under the same rule as batchA.
 var batchC = []string{
+	"internal/api/audit",
+	"internal/goapiproof/writeproof",
+	"internal/jobrescue",
 	"internal/jobs/investment/chquery",
 	"internal/jobs/investment/chwrite",
 	"internal/jobs/metrics/changefailure",
@@ -49,6 +52,8 @@ var batchC = []string{
 	"internal/jobs/workgraph/issueprlinks",
 	"internal/jobs/workgraph/operationaledges",
 	"internal/jobs/workgraph/prcommit",
+	"internal/orgactivity/refresh",
+	"internal/platform/selfprobe",
 	"internal/queryapi/aianalytics",
 	"internal/queryapi/busfactor",
 	"internal/queryapi/capacityforecast",
@@ -71,7 +76,12 @@ var batchC = []string{
 	"internal/queryapi/testopsrisk",
 	"internal/queryapi/testopswindow",
 	"internal/queryapi/throughputforecast",
+	"internal/queryapiservice",
+	"internal/schedulerservice",
+	"internal/storage/clickhouse/liverow",
+	"internal/storedversion",
 	"internal/syncbudget",
+	"internal/teamprovider",
 }
 
 // repoScan walks the module's internal tree once for every test of this

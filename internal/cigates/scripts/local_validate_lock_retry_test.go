@@ -21,7 +21,7 @@ if [ "${EEXIST_FIRST:-0}" = "all" ] || [ "${n}" -le "${EEXIST_FIRST:-0}" ]; then
   echo "ln: failed to create symbolic link: File exists" >&2
   exit 1
 fi
-exec /bin/ln "$@"
+exec "${REAL_LN}" "$@"
 `
 
 type lvLockRun struct {
@@ -58,12 +58,16 @@ func lvLockAcquire(t *testing.T, lockDir, eexistFirst string, env ...string) lvL
 	if err := os.WriteFile(countFile, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	realLn, err := exec.LookPath("ln")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-c", b.String())
 	cmd.Env = append([]string{
 		"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + dir, "ROOT=" + dir, "LOCK_DIR=" + lockDir,
-		"LOCK_WAIT_SECS=1", "LN_COUNT_FILE=" + countFile, "EEXIST_FIRST=" + eexistFirst,
+		"LOCK_WAIT_SECS=1", "LN_COUNT_FILE=" + countFile, "EEXIST_FIRST=" + eexistFirst, "REAL_LN=" + realLn,
 	}, env...)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {

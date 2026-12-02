@@ -105,6 +105,10 @@ func (h *handlers) deleteOrganization(w http.ResponseWriter, r *http.Request) {
 			policy.WriteDetail(w, http.StatusServiceUnavailable, orgDeletionRevocationInFlightDetail, nil)
 			return
 		}
+		if errors.Is(err, errOrgDeletionMembershipsRemain) {
+			policy.WriteDetail(w, http.StatusConflict, orgDeletionMembershipsRemainDetail, nil)
+			return
+		}
 		if errors.Is(err, errOrgDeletionACRRevoke) {
 			policy.WriteDetail(w, http.StatusServiceUnavailable, orgDeletionACRRevokeAnswer(err), nil)
 			return
@@ -194,6 +198,9 @@ func (h *handlers) deleteOrganizationData(ctx context.Context, orgUUID uuid.UUID
 
 	if !dryRun {
 		if err := h.orgDeletionPurgePostgres(ctx, orgUUID, orgIDStr, result); err != nil {
+			if errors.Is(err, errOrgDeletionMembershipsRemain) {
+				h.logMembershipsRemain(ctx, orgIDStr, err)
+			}
 			return nil, &orgDeletionStepError{"postgres purge", err}
 		}
 	}
@@ -443,6 +450,39 @@ func (h *handlers) orgDeletionSendOneRevocation(ctx context.Context, orgIDStr st
 	return true, nil
 }
 
+// orgDeletionLockSQL are the purge's row locks, taken before any delete, in the auth lock order (the switches off: today's path).
+var orgDeletionLockSQL = []string{
+	`SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`,
+	`SELECT 1 FROM org_invites WHERE org_id = $1 ORDER BY id FOR UPDATE`,
+	`SELECT 1 FROM memberships WHERE org_id = $1 ORDER BY id FOR UPDATE`,
+}
+
+// orgDeletionReducedLockSQL is the purge's one lock under the reduced api grant (CHAOS-10867). Every row-lock strength needs
+// UPDATE on a column of the locked table, and the role holds none on org_invites and memberships, so those tables are not
+// locked: the organization row (the role keeps a column UPDATE on it) serializes the purge against every other writer that
+// takes it, the invite rows go by DELETE, and the membership rows are only counted. It stays NO KEY UPDATE, not UPDATE: an
+// invite accept that holds its invite takes the foreign key's KEY SHARE on this row, and FOR UPDATE would cycle with it.
+var orgDeletionReducedLockSQL = []string{
+	`SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`,
+}
+
+// orgDeletionMembershipCountSQL counts the organization's membership rows under the reduced grant: auth-service removes them in
+// the deprovision before the purge, and go-api holds no DELETE on memberships then.
+const orgDeletionMembershipCountSQL = `SELECT count(*) FROM memberships WHERE org_id = $1`
+
+// errOrgDeletionMembershipsRemain: with the reduced api grant a membership row of the organization is left, and go-api may not
+// delete it. The purge refuses before any write.
+var errOrgDeletionMembershipsRemain = errors.New("membership rows of the organization remain")
+
+// orgDeletionMembershipsRemainDetail is the answer to a delete that found a membership row left under the reduced grant.
+const orgDeletionMembershipsRemainDetail = "Membership rows of this organization remain in go-api's tables. Nothing in Postgres was changed; retry the delete after auth-service removes the memberships."
+
+// logMembershipsRemain is the one line of a delete refused because membership rows are left (reduced api grant).
+func (h *handlers) logMembershipsRemain(ctx context.Context, orgID string, err error) {
+	h.logger.WarnContext(ctx, "admin: org deletion refused: membership rows remain; retry the delete after auth-service removes the memberships",
+		"org_id", orgID, "error", err)
+}
+
 // orgDeletionPurgePostgres disables every scheduled job for the org, then
 // deletes every target with a nonzero count, all in one transaction --
 // org_deletion.py's session.flush() at the end of its one implicit
@@ -462,14 +502,22 @@ func (h *handlers) orgDeletionPurgePostgres(ctx context.Context, orgUUID uuid.UU
 	// holds NO KEY UPDATE: an invite accept that holds its invite takes the
 	// foreign key's KEY SHARE on this row, and FOR UPDATE here would cycle
 	// with it. The final DELETE takes FOR UPDATE, as it always did.
-	locks := []string{
-		`SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`,
-		`SELECT 1 FROM org_invites WHERE org_id = $1 ORDER BY id FOR UPDATE`,
-		`SELECT 1 FROM memberships WHERE org_id = $1 ORDER BY id FOR UPDATE`,
+	locks := orgDeletionLockSQL
+	if h.authTablesReduced {
+		locks = orgDeletionReducedLockSQL
 	}
 	for _, lock := range locks {
 		if _, err := tx.Exec(ctx, lock, orgUUID); err != nil {
 			return fmt.Errorf("lock: %w", err)
+		}
+	}
+	if h.authTablesReduced {
+		var remaining int64
+		if err := tx.QueryRow(ctx, orgDeletionMembershipCountSQL, orgUUID).Scan(&remaining); err != nil {
+			return fmt.Errorf("count memberships: %w", err)
+		}
+		if remaining > 0 {
+			return fmt.Errorf("%w: %d", errOrgDeletionMembershipsRemain, remaining)
 		}
 	}
 
@@ -480,7 +528,7 @@ func (h *handlers) orgDeletionPurgePostgres(ctx context.Context, orgUUID uuid.UU
 	}
 
 	for _, target := range orgDeletionTargets {
-		if result.postgresTableCount[target.Table] == 0 {
+		if result.postgresTableCount[target.Table] == 0 || (h.authTablesReduced && target.Table == "memberships") {
 			continue
 		}
 		if _, err := tx.Exec(ctx, target.deleteSQL(), target.bindValue(orgUUID, orgIDStr)); err != nil {

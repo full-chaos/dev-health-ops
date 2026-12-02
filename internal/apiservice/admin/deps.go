@@ -163,6 +163,7 @@ func Routes(deps Deps) []httpapi.Route {
 		invites:            deps.Invites,
 		orgReactivator:     deps.OrgReactivator,
 		orgProvision:       deps.OrgProvisioner,
+		authTablesReduced:  deps.OrgProvisioner != nil && deps.UsersOwned,
 		orgDeletionAuth:    deps.OrgDeletionAuth,
 		orgDeprovision:     deps.OrgDeprovisioner,
 		acrOrgRevoker:      deps.ACROrgRevoker,
@@ -249,6 +250,10 @@ type handlers struct {
 	// orgProvision is Deps.OrgProvisioner: when set, the member, invite and
 	// delete routes ask auth-service and write nothing of their own.
 	orgProvision authprovision.Provisioner
+	// authTablesReduced is AUTH_PROXY_ORG_PROVISIONING with AUTH_USERS_OWNED: the River step then grants the api role no write on
+	// memberships, no INSERT or UPDATE on org_invites and only column UPDATE on organizations (postgres.ReducedOrgAuthPosture),
+	// so the org purge takes no row lock on the two child tables and never deletes memberships.
+	authTablesReduced bool
 	// orgDeletionAuth and orgDeprovision are Deps.OrgDeletionAuth and Deps.OrgDeprovisioner.
 	orgDeletionAuth bool
 	orgDeprovision  OrgDeprovisioner

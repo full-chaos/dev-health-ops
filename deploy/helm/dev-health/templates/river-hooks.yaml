@@ -513,6 +513,8 @@ spec:
             - name: AUTH_PLATFORM_ROLES_OWNED
               value: "true"
             {{- end }}
+            {{- /* CHAOS-10867: both names always, with go-api's values: the River hook's api role loses its direct writes on memberships, org_invites and organizations only with both on (postgres.ReducedOrgAuthPosture). */}}
+            {{- include "dev-health.authTableSwitchEnv" . | trim | nindent 12 }}
           envFrom:
             - secretRef:
                 {{- if .Values.secrets.create }}

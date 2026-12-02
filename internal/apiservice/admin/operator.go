@@ -707,6 +707,7 @@ func (o Operator) orgDeleteHandlers(config DeleteOrgConfig, httpDoer providerfou
 		readGrants:        o.readGrants,
 		readRefreshStates: o.readRefreshStates,
 		acrOrgRevoker:     config.ACROrgRevoker,
+		authTablesReduced: o.OrgProvisioning && o.UsersOwned,
 	}
 	if !dryRun {
 		h.orgProvision = actorProvisioner{Provisioner: o.Provisioner, actor: config.Actor, resolve: o.resolveActor}
@@ -749,6 +750,9 @@ func (o Operator) DeleteOrg(ctx context.Context, orgID string, dryRun bool, conf
 		}
 		if errors.Is(err, errOrgDeletionRevocationInFlight) {
 			return nil, refuse("%s", orgDeletionRevocationInFlightDetail)
+		}
+		if errors.Is(err, errOrgDeletionMembershipsRemain) {
+			return nil, refuse("%s", orgDeletionMembershipsRemainDetail)
 		}
 		if errors.Is(err, errOrgDeletionACRRevoke) {
 			return nil, refuse("%s", orgDeletionACRRevokeAnswer(err))

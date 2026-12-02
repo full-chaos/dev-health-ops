@@ -73,3 +73,59 @@ func TestDeleteConfigReadsTheRowByNameAgain(t *testing.T) {
 		t.Fatalf("delete of a deleted config: err %v, %d rows, want 3", err, count())
 	}
 }
+
+// TestDeleteConfigFiltersByOrgAndProvider pins both filters of the by-name
+// lookup. The earlier-inserted row of each colliding pair stays present while
+// the later one is deleted, so a lookup without the org_id filter or without
+// the provider filter reads the earlier row (first in heap order) and deletes
+// the wrong config.
+func TestDeleteConfigFiltersByOrgAndProvider(t *testing.T) {
+	ctx := context.Background()
+	instance, err := containers.StartPostgres(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = instance.Close(context.Background()) })
+	pool, err := pgxpool.New(ctx, instance.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	pgschema.Apply(ctx, t, pool)
+	insert := func(id uuid.UUID, org, name, provider string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO sync_configurations (id, org_id, name, provider, created_at, updated_at) VALUES ($1, $2, $3, $4, now(), now())`,
+			id, org, name, provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(id uuid.UUID) bool {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM sync_configurations WHERE id = $1`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	writes := store{pool: pool}
+
+	orgFirst, orgLater := uuid.New(), uuid.New()
+	insert(orgFirst, "org-a", "planner", "github")
+	insert(orgLater, "org-b", "planner", "github")
+	if err := writes.deleteConfig(ctx, "org-b", &syncConfig{ID: orgLater, Name: "planner", Provider: "github"}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(orgLater) || !exists(orgFirst) {
+		t.Fatalf("delete in org-b: its own config present = %v, org-a's present = %v, want false and true", exists(orgLater), exists(orgFirst))
+	}
+
+	providerFirst, providerLater := uuid.New(), uuid.New()
+	insert(providerFirst, "org-a", "same-name", "github")
+	insert(providerLater, "org-a", "same-name", "gitlab")
+	if err := writes.deleteConfig(ctx, "org-a", &syncConfig{ID: providerLater, Name: "same-name", Provider: "gitlab"}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(providerLater) || !exists(providerFirst) {
+		t.Fatalf("delete of the gitlab config: it is present = %v, the github one is present = %v, want false and true", exists(providerLater), exists(providerFirst))
+	}
+}

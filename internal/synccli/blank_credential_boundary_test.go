@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strconv"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 )
 
 func TestBlankAppKeyIsNotAPlanBoundaryValue(t *testing.T) {
@@ -26,7 +28,7 @@ func TestBlankValueIsNotAJiraBoundaryValue(t *testing.T) {
 	if got != echo {
 		t.Errorf("got %q, want the text as it is", got)
 	}
-	if values := credentialSpellings(" ", " \t\n", "\n"); len(values) != 0 {
+	if values := secrets.TrimmedSpellings(" ", " \t\n", "\n"); len(values) != 0 {
 		t.Errorf("credentialSpellings of blank values = %q, want none", values)
 	}
 }
@@ -49,7 +51,7 @@ func TestRealKeyAndTokenAreStillPlanBoundaryValues(t *testing.T) {
 	if got := planBoundaryOf(gitlab).RedactText("echo syn-token-abc"); got != "echo [REDACTED]" {
 		t.Errorf("gitlab token: got %q", got)
 	}
-	if values := credentialSpellings("syn-token-abc", "syn-key\n"); len(values) != 3 {
+	if values := secrets.TrimmedSpellings("syn-token-abc", "syn-key\n"); len(values) != 3 {
 		t.Errorf("credentialSpellings of real values = %q, want 3 spellings", values)
 	}
 }

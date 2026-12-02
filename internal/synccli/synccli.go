@@ -341,7 +341,7 @@ func (s settings) boundary() secrets.Boundary {
 	// The token, the email and the Basic payload built from them (CHAOS-7132): the gateway can
 	// echo any of them into its error text. The pair resolved before an override is kept too.
 	values := append(pairValues(s.email, s.token), pairValues(s.storedEmail, s.storedToken)...)
-	return secrets.NewBoundaryWith("", credentialSpellings(values...)...)
+	return secrets.NewBoundaryWith("", secrets.TrimmedSpellings(values...)...)
 }
 
 // withCredentialOverrides applies the ATLASSIAN_EMAIL / ATLASSIAN_API_TOKEN overrides and keeps

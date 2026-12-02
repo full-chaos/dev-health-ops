@@ -7,6 +7,7 @@ deploy/helm/dev-health	auth_orgs_owned_removed_test.go	deploy/helm/dev-health/te
 deploy/helm/dev-health	auth_session_secret_script_test.go	unexpressed	-	-
 deploy/helm/dev-health	auth_sso_jit_test.go	deploy/helm/dev-health/templates	dir	*
 deploy/helm/dev-health	auth_switch_strict_test.go	deploy/helm/dev-health/templates	dir	*
+deploy/helm/dev-health	chart_test_inputs_test.go	deploy/helm/dev-health/templates	tree	*
 deploy/helm/dev-health	helm_namespace_test.go	deploy/helm/dev-health	dir	*
 deploy/helm/dev-health	render_cache_test.go	deploy/helm/dev-health	tree	*
 deploy/helm/dev-health	render_cache_test.go	unexpressed	-	-
@@ -585,6 +586,7 @@ internal/teamcreated	census_test.go	cmd	tree	*
 internal/teamcreated	census_test.go	internal	tree	*
 internal/teamprovider	census_test.go	cmd	tree	*
 internal/teamprovider	census_test.go	internal	tree	*
+internal/testsupport/cacheinputs	cacheinputs.go	unexpressed	-	-
 internal/testsupport/chschema	contract1_squash_integration_test.go	internal/chmigrate/archive/sql	dir	*
 internal/testsupport/chschema	contract_test.go	internal/testsupport/chschema	dir	*
 internal/testsupport/chschema	contract_test.go	unexpressed	-	-

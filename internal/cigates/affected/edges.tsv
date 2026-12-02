@@ -12,6 +12,7 @@ cmd/gqlgen-guard	main_test.go	unexpressed
 deploy/helm/dev-health	auth_flipback_runbook_test.go	unexpressed
 deploy/helm/dev-health	auth_session_secret_script_test.go	unexpressed
 deploy/helm/dev-health	auth_users_owned_barrier_script_test.go	unexpressed
+deploy/helm/dev-health	chart_test_inputs_test.go	unexpressed
 deploy/helm/dev-health	clickhouse_started_test.go	unexpressed
 deploy/helm/dev-health	go_pgbouncer_secret_keep_test.go	unexpressed
 deploy/helm/dev-health	go_pgbouncer_session_rollingupdate_test.go	unexpressed
@@ -263,6 +264,7 @@ internal/syncdispatchruntime	log_error_text_test.go	internal/syncdispatchruntime
 internal/syncdispatchruntime	post_sync_failure_test.go	unexpressed
 internal/syncdispatchruntime/synclog	synclog_test.go	internal/syncdispatchruntime/synclog
 internal/testsupport/authrows	golden_test.go	unexpressed
+internal/testsupport/cacheinputs	cacheinputs_test.go	unexpressed
 internal/testsupport/containers	template_test.go	unexpressed
 internal/testsupport/goldenscan	vectors_test.go	unexpressed
 internal/testsupport/proxycapture	proxycapture_test.go	unexpressed

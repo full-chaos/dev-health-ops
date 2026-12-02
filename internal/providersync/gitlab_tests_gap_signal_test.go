@@ -161,3 +161,50 @@ func TestGitLabTestsSkippedItemsDecodeGuard(t *testing.T) {
 		t.Fatalf("one marker per run and component: err=%v", err)
 	}
 }
+
+func gitLabRecordSkips(cursor gitLabTestsChunkCursor, component string, runs ...string) gitLabTestsChunkCursor {
+	capBytes := nativeMaxObjectBytes
+	if component == gitLabArtifactOversizedComponent {
+		capBytes = gitLabTestsMaxDownload
+	}
+	for _, run := range runs {
+		cursor = recordGitLabTestsSkippedItem(cursor, nil, nativeTestClaim("gitlab", "tests"), component, run, capBytes)
+	}
+	return cursor
+}
+
+func TestGitLabTestsSkippedItemsOverflowPastTheBound(t *testing.T) {
+	cursor := gitLabRecordSkips(gitLabTestsChunkCursor{Phase: "reports"}, gitLabReportTooLargeComponent, "1001", "1002", "1003", "1004", "1005", "1006", "1007")
+	if len(cursor.SkippedItems) != gitLabTestsMaxSkippedItems || cursor.SkippedItemsOverflow != 2 {
+		t.Fatalf("markers=%d overflow=%d, want %d and 2", len(cursor.SkippedItems), cursor.SkippedItemsOverflow, gitLabTestsMaxSkippedItems)
+	}
+	if got := cursor.SkippedItems[4].RunID; got != "1005" {
+		t.Fatalf("last marker run %q, want 1005 (first five kept)", got)
+	}
+	if !slices.Equal(cursor.Truncated, []string{gitLabReportTooLargeComponent}) {
+		t.Fatalf("truncated = %v", cursor.Truncated)
+	}
+}
+
+func TestGitLabTestsSkippedArtifactMarkerNamesTheArtifactComponent(t *testing.T) {
+	cursor := gitLabRecordSkips(gitLabTestsChunkCursor{Phase: "reports"}, gitLabArtifactOversizedComponent, "1001")
+	want := []gitLabTestsSkippedItem{{RunID: "1001", Component: gitLabArtifactOversizedComponent, CapBytes: gitLabTestsMaxDownload}}
+	if !slices.Equal(cursor.SkippedItems, want) {
+		t.Fatalf("markers = %+v, want %+v", cursor.SkippedItems, want)
+	}
+}
+
+func TestGitLabTestsReplayedRunAddsNoSecondMarker(t *testing.T) {
+	cursor := gitLabRecordSkips(gitLabTestsChunkCursor{Phase: "reports"}, gitLabReportTooLargeComponent, "1001", "1001")
+	cursor = gitLabRecordSkips(cursor, gitLabArtifactOversizedComponent, "1001")
+	if len(cursor.SkippedItems) != 2 || cursor.SkippedItemsOverflow != 0 {
+		t.Fatalf("markers=%+v overflow=%d, want one per run and component", cursor.SkippedItems, cursor.SkippedItemsOverflow)
+	}
+}
+
+func TestGitLabTestsMemberDroppedLeavesNoSizeMarker(t *testing.T) {
+	cursor := gitLabRecordSkips(gitLabTestsChunkCursor{Phase: "reports"}, gitLabReportMemberDroppedComponent, "1001")
+	if len(cursor.SkippedItems) != 0 || cursor.SkippedItemsOverflow != 0 {
+		t.Fatalf("report_member_dropped made a size marker: %+v", cursor.SkippedItems)
+	}
+}

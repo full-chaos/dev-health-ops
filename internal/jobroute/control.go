@@ -103,14 +103,20 @@ func (controller *Controller) Resolve(ctx context.Context, kind string) (string,
 	return state.Transport, nil
 }
 
-// DeferredKinds returns routes whose current durable transport remains Celery.
-// The relay refreshes this list for every bounded step so rollback immediately
-// prevents new River inserts without a process restart.
-func (controller *Controller) DeferredKinds(ctx context.Context) ([]string, error) {
+// DeferredKinds returns the kinds the relay must not claim: deferred routes
+// whose current durable transport remains Celery, and paused routes. The relay
+// refreshes both lists for every bounded step so rollback or pause immediately
+// prevents new River inserts without a process restart. A paused kind is held
+// on its own; it does not fail the enumeration for the other kinds.
+func (controller *Controller) DeferredKinds(ctx context.Context) (deferred []string, paused []string, err error) {
 	descriptors := controller.registry.Descriptors()
-	deferred := make([]string, 0, len(descriptors))
+	deferred = make([]string, 0, len(descriptors))
 	for _, descriptor := range descriptors {
 		transport, err := controller.Resolve(ctx, descriptor.Kind)
+		if errors.Is(err, ErrPaused) {
+			paused = append(paused, descriptor.Kind)
+			continue
+		}
 		if err != nil {
 			// CHAOS-4993: this loop's own iteration is the only place that
 			// knows WHICH kind failed -- joboutbox.Relay.Step collapses
@@ -121,13 +127,13 @@ func (controller *Controller) DeferredKinds(ctx context.Context) ([]string, erro
 			// no worker_job_routes row (a native-from-birth kind whose own
 			// seed migration -- 0094, 0115, 0123 -- was never written) hits
 			// this exact path with ErrUnknownRoute.
-			return nil, fmt.Errorf("resolve route for kind %q: %w", descriptor.Kind, err)
+			return nil, nil, fmt.Errorf("resolve route for kind %q: %w", descriptor.Kind, err)
 		}
 		if transport == "celery" {
 			deferred = append(deferred, descriptor.Kind)
 		}
 	}
-	return deferred, nil
+	return deferred, paused, nil
 }
 
 // ApplyCheckedIn moves a kind to the exact route committed in migration

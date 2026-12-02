@@ -826,7 +826,7 @@ func sameSet(a, b map[string]bool) bool {
 var discoveryFunctions = []string{
 	"die", "check_listed_test_file", "scan_listed_go_tests", "scan_go_test_paths", "gotestfuncs_bin", "go_run_name_ok", "byte_len", "go_test_name_ok",
 	"integration_test_files", "split_plain_test_files", "split_package_hook", "discover_integration_tagged_tests",
-	"run_integration_packages", "warn_integration_weight_drift", "discover_daily_tests",
+	"run_integration_packages", "warn_integration_weight_drift", "split_target_prefix", "discover_split_tests",
 	"is_assoc", "run_integration_split_filter",
 }
 
@@ -1102,8 +1102,7 @@ func TestIntegrationShardScriptShape(t *testing.T) {
 			!strings.Contains(helper[1], "{{range .TestGoFiles}}") || !strings.Contains(helper[1], "{{range .XTestGoFiles}}") {
 			t.Errorf("integration_test_files does not take both file lists from go list:\n%s", helper[1])
 		}
-		for _, fn := range []string{"discover_integration_tagged_tests", "discover_providersync_tests", "discover_daily_tests",
-			"discover_workerservice_tests", "discover_queryapiserver_tests", "discover_remaining_tests", "split_package_hook"} {
+		for _, fn := range []string{"discover_integration_tagged_tests", "discover_providersync_tests", "discover_split_tests", "split_package_hook"} {
 			m := regexp.MustCompile(`(?ms)^` + fn + `\(\) \{\n(.*?)^\}`).FindStringSubmatch(src)
 			if m == nil {
 				t.Errorf("%s is missing", fn)
@@ -1410,7 +1409,7 @@ GOWORK=off go test -mod=readonly -tags=integration -list '.*' ./h | sed -nE "s/^
 			"x/plain_test.go": good["x/plain_test.go"],
 			"x/tag_test.go":   "//go:build integration\n\npackage x\n\nimport \"testing\"\n\nfunc TestTagged(t *testing.T) {\n",
 		}
-		body := "run_integration_packages --dry-run . fixture ./x\nDAILY_INTEGRATION_PACKAGE_KEY=x DAILY_TEST_SHARD_COUNT=1\ndiscover_daily_tests\nprintf 'CLASS %s\\n' \"${DAILY_TEST_NAMES[@]}\"\n"
+		body := "run_integration_packages --dry-run . fixture ./x\nDAILY_INTEGRATION_PACKAGE_KEY=x DAILY_TEST_SHARD_COUNT=1\ndiscover_split_tests daily\nprintf 'CLASS %s\\n' \"${DAILY_TEST_NAMES[@]}\"\n"
 		if res := discoveryHarness(t, good, "", body); res.code != 0 || !strings.Contains(res.stdout, "  SHARD-TEST x TestTagged\n") {
 			t.Fatalf("control: exit %d: %s%s", res.code, res.stdout, res.stderr)
 		}
@@ -1423,7 +1422,7 @@ GOWORK=off go test -mod=readonly -tags=integration -list '.*' ./h | sed -nE "s/^
 			"a lister that exits non-zero":      {good, "//go:build ignore\n\npackage main\n\nimport \"os\"\n\nfunc main() { os.Exit(3) }\n"},
 			"a lister that prints a bad record": {good, "//go:build ignore\n\npackage main\n\nimport \"fmt\"\n\nfunc main() { fmt.Print(\"Z\\x1fx\\x1fy\\n\") }\n"},
 		} {
-			for _, step := range []string{"run_integration_packages --dry-run . fixture ./x\n", "DAILY_INTEGRATION_PACKAGE_KEY=x DAILY_TEST_SHARD_COUNT=1\ndiscover_daily_tests\nprintf 'CLASS %s\\n' \"${DAILY_TEST_NAMES[@]}\"\n"} {
+			for _, step := range []string{"run_integration_packages --dry-run . fixture ./x\n", "DAILY_INTEGRATION_PACKAGE_KEY=x DAILY_TEST_SHARD_COUNT=1\ndiscover_split_tests daily\nprintf 'CLASS %s\\n' \"${DAILY_TEST_NAMES[@]}\"\n"} {
 				res := discoveryHarness(t, c.files, c.tool, step)
 				if res.code == 0 || strings.Contains(res.stdout, "SHARD-") || strings.Contains(res.stdout, "CLASS") {
 					t.Errorf("%s: %q exit %d, output %q: a lister failure must stop the plan", name, strings.SplitN(step, "\n", 2)[0], res.code, res.stdout)
@@ -1491,11 +1490,11 @@ GOWORK=off go test -mod=readonly -tags=integration -list . ./v >/dev/null 2>lowe
 regex="$(run_integration_packages --dry-run . fixture ./p | sed -n 's/^  SHARD-REGEX \. //p')"
 GOWORK=off go test -mod=readonly -tags=integration -list "${regex}" ./p | sed -n 's/^Test/LISTED Test/p'
 DAILY_INTEGRATION_PACKAGE_KEY=p DAILY_TEST_SHARD_COUNT=1
-discover_daily_tests
+discover_split_tests daily
 for n in "${DAILY_TEST_NAMES[@]}"; do printf 'CLASS %s %s\n' "${n}" "${DAILY_TEST_CLASS[${n}]}"; done
 printf 'SPLITHOOK p [%s]\n' "${DAILY_UNFILTERED}"
 DAILY_INTEGRATION_PACKAGE_KEY=h
-discover_daily_tests
+discover_split_tests daily
 printf 'SPLITHOOK h [%s]\n' "${DAILY_UNFILTERED}"
 `)
 		want := []string{

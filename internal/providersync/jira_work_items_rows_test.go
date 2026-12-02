@@ -39,6 +39,11 @@ func TestJiraRelationshipCanonicalizesRelatesTo(t *testing.T) {
 		{name: "is blocked by", raw: "is blocked by", want: "blocked_by"},
 		{name: "duplicates", raw: "duplicates", want: "duplicates"},
 		{name: "unrecognised", raw: "clones", want: "other"},
+		{name: "is caused by", raw: "is caused by", want: "caused_by"},
+		{name: "causes title case", raw: "Causes", want: "caused_by"},
+		{name: "causes padded", raw: " causes ", want: "caused_by"},
+		{name: "was caused by stays other", raw: "was caused by", want: "other"},
+		{name: "root cause of stays other", raw: "root cause of", want: "other"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -109,6 +114,42 @@ func TestNormalizeJiraDependenciesRelatesTo(t *testing.T) {
 	// jira_work_items_rows.go:469-471.
 	if inward.SourceWorkItemID != "jira:OPS-300" || inward.TargetWorkItemID != "jira:OPS-100" {
 		t.Fatalf("unexpected inward edge direction: %+v", inward)
+	}
+}
+
+// Both sides of one Jira link ("OPS-100 is caused by OPS-200" read from OPS-100,
+// "OPS-200 causes OPS-100" read from OPS-200) store one caused_by key: source is the
+// effect, target is the cause.
+func TestNormalizeJiraDependenciesCausedBy(t *testing.T) {
+	claim := Claim{Unit: Unit{OrgID: "org-1"}}
+	normalizedAt := time.Date(2026, 8, 31, 15, 6, 0, 0, time.UTC)
+	linkType := map[string]any{"outward": "causes", "inward": "is caused by"}
+
+	fromEffect := normalizeJiraDependencies(claim, "jira:ACME-1", map[string]any{
+		"fields": map[string]any{"issuelinks": []any{
+			map[string]any{"type": linkType, "inwardIssue": map[string]any{"key": "ACME-2"}},
+		}},
+	}, normalizedAt)
+	fromCause := normalizeJiraDependencies(claim, "jira:ACME-2", map[string]any{
+		"fields": map[string]any{"issuelinks": []any{
+			map[string]any{"type": linkType, "outwardIssue": map[string]any{"key": "ACME-1"}},
+		}},
+	}, normalizedAt)
+
+	for name, rows := range map[string][]jiraWorkItemDependencyRow{"inward": fromEffect, "outward": fromCause} {
+		if len(rows) != 1 {
+			t.Fatalf("%s: got %d rows, want 1: %+v", name, len(rows), rows)
+		}
+		row := rows[0]
+		if row.RelationshipType != "caused_by" {
+			t.Fatalf("%s: RelationshipType = %q, want caused_by (raw=%q)", name, row.RelationshipType, row.RelationshipTypeRaw)
+		}
+		if row.SourceWorkItemID != "jira:ACME-1" || row.TargetWorkItemID != "jira:ACME-2" {
+			t.Fatalf("%s: got %s -> %s, want effect jira:ACME-1 -> cause jira:ACME-2", name, row.SourceWorkItemID, row.TargetWorkItemID)
+		}
+	}
+	if fromEffect[0].RelationshipTypeRaw != "is caused by" || fromCause[0].RelationshipTypeRaw != "causes" {
+		t.Fatalf("raw names changed: %q, %q", fromEffect[0].RelationshipTypeRaw, fromCause[0].RelationshipTypeRaw)
 	}
 }
 

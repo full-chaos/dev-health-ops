@@ -188,17 +188,22 @@ func provisionError(err error, role string) error {
 	return fmt.Errorf("the authentication service did not take the change; nothing was written: %w", err)
 }
 
-// actorProvisioner reads the actor's id when the deprovision call is made.
+// actorProvisioner reads the actor's id when the deprovision call is made; resolved, when set, keeps it for the
+// deletion record.
 type actorProvisioner struct {
 	authprovision.Provisioner
-	actor   string
-	resolve func(context.Context, string) (uuid.UUID, error)
+	actor    string
+	resolve  func(context.Context, string) (uuid.UUID, error)
+	resolved *uuid.UUID
 }
 
 func (p actorProvisioner) Deprovision(ctx context.Context, org, _ uuid.UUID) error {
 	actor, err := p.resolve(ctx, p.actor)
 	if err != nil {
 		return err
+	}
+	if p.resolved != nil {
+		*p.resolved = actor
 	}
 	return p.Provisioner.Deprovision(ctx, org, actor)
 }

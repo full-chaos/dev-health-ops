@@ -217,7 +217,11 @@ func (h *handlers) deleteOrganizationData(ctx context.Context, orgUUID uuid.UUID
 		}
 		h.logger.ErrorContext(ctx, "admin: org deletion clickhouse purge incomplete",
 			"org_id", orgIDStr, "tables", incomplete.tables, "postgres_committed", true, "error", h.redactClickHouse(incomplete.err))
+		h.recordClickHousePurge(ctx, result.run, orgUUID, result, len(incomplete.tables))
 		return nil, err
+	}
+	if !dryRun {
+		h.recordClickHousePurge(ctx, result.run, orgUUID, result, 0)
 	}
 	h.logger.InfoContext(ctx, "admin: org deletion done",
 		"org_id", orgIDStr, "dry_run", dryRun, "postgres_total", result.postgresTotal,
@@ -241,6 +245,8 @@ type orgDeletionResult struct {
 	disabledJobs       int64
 	credentialsDeleted int64
 	warnings           []string
+	// run is the record context of a real delete, set by the Postgres purge; it is not part of the answer.
+	run orgDeletionRun
 }
 
 func (r *orgDeletionResult) json() *pyjson.Object {
@@ -527,13 +533,28 @@ func (h *handlers) orgDeletionPurgePostgres(ctx context.Context, orgUUID uuid.UU
 		return fmt.Errorf("disable scheduled_jobs: %w", err)
 	}
 
+	deleted := map[string]int64{}
 	for _, target := range orgDeletionTargets {
 		if result.postgresTableCount[target.Table] == 0 || (h.authTablesReduced && target.Table == "memberships") {
 			continue
 		}
-		if _, err := tx.Exec(ctx, target.deleteSQL(), target.bindValue(orgUUID, orgIDStr)); err != nil {
+		tag, err := tx.Exec(ctx, target.deleteSQL(), target.bindValue(orgUUID, orgIDStr))
+		if err != nil {
 			return fmt.Errorf("delete %s: %w", target.Table, err)
 		}
+		deleted[target.Table] = tag.RowsAffected()
+	}
+
+	// The durable record (CHAOS-11730) commits with the purge or not at all: a failed insert deletes nothing.
+	if result.run.id == uuid.Nil {
+		result.run = h.orgDeletionRunFor(ctx)
+	}
+	args, err := h.orgDeletionPostgresRecordArgs(result.run, orgUUID, deleted, result)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, orgDeletionRecordPostgresSQL, args...); err != nil {
+		return fmt.Errorf("record: %w", err)
 	}
 
 	return tx.Commit(ctx)

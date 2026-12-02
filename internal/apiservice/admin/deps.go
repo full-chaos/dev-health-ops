@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	valkeygo "github.com/valkey-io/valkey-go"
 
@@ -257,6 +258,10 @@ type handlers struct {
 	// orgDeletionAuth and orgDeprovision are Deps.OrgDeletionAuth and Deps.OrgDeprovisioner.
 	orgDeletionAuth bool
 	orgDeprovision  OrgDeprovisioner
+	// orgDeletionSource and orgDeletionActor are the source and actor of an org_deletion_records row: empty is the route
+	// (its actor is the acting user); the operator verb sets "cli" and the --actor id its deprovision call resolves.
+	orgDeletionSource string
+	orgDeletionActor  *uuid.UUID
 	// acrOrgRevoker is Deps.ACROrgRevoker.
 	acrOrgRevoker OrgCredentialRevoker
 	// openOrgDeletionClickHouse replaces the org deletion's ClickHouse preflight in tests; nil is the preflight.

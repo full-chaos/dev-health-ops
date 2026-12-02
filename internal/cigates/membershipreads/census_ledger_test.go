@@ -136,6 +136,7 @@ internal/apiservice/admin/orgdeletion.go	var orgDeletionLockSQL	SELECT	org_invit
 internal/apiservice/admin/orgdeletion.go	var orgDeletionLockSQL	SELECT	organizations	-	1
 internal/apiservice/admin/orgdeletion.go	var orgDeletionReducedLockSQL	DYNAMIC-UPDATE	(dynamic)	-	1
 internal/apiservice/admin/orgdeletion.go	var orgDeletionReducedLockSQL	SELECT	organizations	-	1
+internal/apiservice/admin/orgdeletion_record.go	handlers.orgDeletionPostgresRecordArgs	NAME	organizations	-	1
 internal/apiservice/admin/orgdeletion_targets.go	var orgDeletionTargets	NAME	impersonation_sessions	-	1
 internal/apiservice/admin/orgdeletion_targets.go	var orgDeletionTargets	NAME	memberships	-	1
 internal/apiservice/admin/orgdeletion_targets.go	var orgDeletionTargets	NAME	org_invites	-	1

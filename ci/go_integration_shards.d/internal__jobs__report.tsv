@@ -1,4 +1,4 @@
-internal/jobs/report	751
+internal/jobs/report	787
 split-by-test	3
 TestPooledWritersRetireAnEmptiedDay	57
 TestReportChartsGiveRetractionRowsNoWeight	56
@@ -8,6 +8,9 @@ TestRegistryTestopsPipelineTeamIsRepositoryOwnership	19
 TestClickHouseQueryAdapterChartsEveryRegistryMetric	15
 TestRegistryCicdTeamIsRepositoryOwnership	15
 TestReportChartsIgnoreATeamSetRow	12
+TestReportTeamSetChartCountsACoOwnedItemOnce	12
+TestReportTeamSetChartFallsBackToTheOrgForm	12
+TestReportTeamSetChartNeverMixesTwoOrgs	12
 TestChangeFailureRateChartIsTheWindowRuleOverTheCounts	11
 TestOperatingReviewMTTRTileDataFollowsThePool	11
 TestRegistryTestopsTestTeamIsRepositoryOwnership	11

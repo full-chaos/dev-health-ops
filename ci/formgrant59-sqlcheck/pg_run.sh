@@ -106,9 +106,10 @@ run() {
   echo "[$CELL $label] rc=$rc"
 }
 count() { grep -c -E "$1" "$2" || true; }
-CANCEL_WANT='CANCEL|devhealth_api|select=t|insert=t|update=f|delete=f|truncate=f|references=f|trigger=f'
+# The FORMs print booleans as bool::text = true/false (not psql's t/f): the matchers follow the real printed text.
+CANCEL_WANT='CANCEL|devhealth_api|select=true|insert=true|update=false|delete=false|truncate=false|references=false|trigger=false'
 FOOTERS_WANT='(1 row),(33 rows),(2 rows),(0 rows),(1 row)'
-# check_full <label> <want COL |f line or -> <want EXTRA line or -> <want CANCEL line or -INFO>
+# check_full <label> <want COL |false line or -> <want EXTRA line or -> <want CANCEL line or -INFO>
 check_full() {
   local label=$1 wantf=$2 wantx=$3 wantc=$4 f="$work/$1.out" e="$work/$1.err" ok=1 footers
   [ "$(cat "$work/$label.rc")" = 0 ] || { fail "$label: psql rc $(cat "$work/$label.rc")"; ok=0; }
@@ -119,13 +120,13 @@ check_full() {
   [ "$(count '^G0\|' "$f")" = 1 ] && [ "$(count '^G0\|0$' "$f")" = 1 ] || { fail "$label: no exact G0|0 line"; ok=0; }
   [ "$(count '^COL\|' "$f")" = 33 ] || { fail "$label: $(count '^COL\|' "$f") COL rows, want 33"; ok=0; }
   if [ "$wantf" = - ]; then
-    [ "$(count '^COL\|[^|]+\|[^|]+\|[^|]+\|t$' "$f")" = 33 ] || { fail "$label: not every COL row ends |t"; ok=0; }
+    [ "$(count '^COL\|[^|]+\|[^|]+\|[^|]+\|true$' "$f")" = 33 ] || { fail "$label: not every COL row ends |true"; ok=0; }
   else
-    [ "$(count '^COL\|[^|]+\|[^|]+\|[^|]+\|t$' "$f")" = 32 ] || { fail "$label: want 32 COL rows |t"; ok=0; }
-    [ "$(count '^COL\|.*\|f$' "$f")" = 1 ] && grep -qxF "$wantf" "$f" || { fail "$label: the one |f row is not '$wantf'"; ok=0; }
+    [ "$(count '^COL\|[^|]+\|[^|]+\|[^|]+\|true$' "$f")" = 32 ] || { fail "$label: want 32 COL rows |true"; ok=0; }
+    [ "$(count '^COL\|.*\|false$' "$f")" = 1 ] && grep -qxF "$wantf" "$f" || { fail "$label: the one |false row is not '$wantf'"; ok=0; }
   fi
-  [ "$(count '^USAGE\|' "$f")" = 2 ] && grep -qxF 'USAGE|devhealth_api|auth|t' "$f" && grep -qxF 'USAGE|devhealth_query_api|auth|t' "$f" \
-    || { fail "$label: USAGE rows are not the 2 |t rows"; ok=0; }
+  [ "$(count '^USAGE\|' "$f")" = 2 ] && grep -qxF 'USAGE|devhealth_api|auth|true' "$f" && grep -qxF 'USAGE|devhealth_query_api|auth|true' "$f" \
+    || { fail "$label: USAGE rows are not the 2 |true rows"; ok=0; }
   if [ "$wantx" = - ]; then
     [ "$(count '^EXTRA\|' "$f")" = 0 ] || { fail "$label: $(count '^EXTRA\|' "$f") EXTRA rows, want 0"; ok=0; }
   else
@@ -200,7 +201,8 @@ psql_adm devhealth -Atc "SELECT 'auth_schema_migrations_max ' || max(version) FR
 # pass cannot make it), so all 6 roles exist as in prod.
 hook w5b-provision-roles-keda "${ROLES_ENV[@]}" RIVER_KEDA_READONLY_DATABASE_ROLE=devhealth_keda_readonly \
   RIVER_KEDA_READONLY_PASSWORD=ci-keda -- "$bin/dho" migrate roles
-# check_shdep <label> <devhealth_query_api count> <total>: every statement ran; the other 5 roles |t|0.
+# check_shdep <label> <devhealth_query_api count> <total>: every statement ran; the other 5 roles |true|0
+# (the exists column is EXISTS (...)::text, so it prints true/false).
 check_shdep() {
   local label=$1 q=$2 total=$3 f="$work/$1.out" e="$work/$1.err" ok=1 footers line
   [ "$(cat "$work/$label.rc")" = 0 ] || { fail "$label: psql rc $(cat "$work/$label.rc")"; ok=0; }
@@ -209,8 +211,8 @@ check_shdep() {
   footers=$(grep -E '^\([0-9]+ rows?\)$' "$f" | paste -sd, -)
   [ "$footers" = '(1 row),(6 rows),(1 row)' ] || { fail "$label: footers '$footers'"; ok=0; }
   [ "$(count '^SHDEP\|' "$f")" = 6 ] || { fail "$label: want 6 SHDEP rows"; ok=0; }
-  for line in 'G0|0' "SHDEP|devhealth_query_api|t|$q" 'SHDEP|devhealth_domain|t|0' 'SHDEP|devhealth_queue|t|0' \
-      'SHDEP|devhealth_coordinator|t|0' 'SHDEP|devhealth_keda_readonly|t|0' 'SHDEP|devhealth_migrator|t|0' "SHDEP-OTHERDB-TOTAL|$total"; do
+  for line in 'G0|0' "SHDEP|devhealth_query_api|true|$q" 'SHDEP|devhealth_domain|true|0' 'SHDEP|devhealth_queue|true|0' \
+      'SHDEP|devhealth_coordinator|true|0' 'SHDEP|devhealth_keda_readonly|true|0' 'SHDEP|devhealth_migrator|true|0' "SHDEP-OTHERDB-TOTAL|$total"; do
     grep -qxF "$line" "$f" || { fail "$label: missing exact line '$line'"; ok=0; }
   done
   [ "$ok" = 1 ] && say "PASS $label"
@@ -248,7 +250,7 @@ if [ "$before" = "$after" ]; then say "PASS good: read-only (auth/public ACL dig
 
 # --- 6. mutants
 run m1-revoke-col fg_m1
-check_full m1-revoke-col 'COL|devhealth_query_api|sessions|web_session_id|f' - "$CANCEL_WANT"
+check_full m1-revoke-col 'COL|devhealth_query_api|sessions|web_session_id|false' - "$CANCEL_WANT"
 run m2-extra-col fg_m2
 check_full m2-extra-col - 'EXTRA|devhealth_api|sessions|expires_at' "$CANCEL_WANT"
 run m3-drop-cancel fg_m3
@@ -259,7 +261,7 @@ grep -q "^SELECT 'CANCEL|devhealth_api|select=" "$work/stmt4.sql" || fail "m3b: 
 run m3b-drop-cancel-stmt4 fg_m3 "$work/stmt4.sql"
 check_stop m3b-drop-cancel-stmt4 'STOP-G stmt4 cancel_table=0'
 run m5-revoke-insert fg_m5
-check_full m5-revoke-insert - - 'CANCEL|devhealth_api|select=t|insert=f|update=f|delete=f|truncate=f|references=f|trigger=f'
+check_full m5-revoke-insert - - 'CANCEL|devhealth_api|select=true|insert=false|update=false|delete=false|truncate=false|references=false|trigger=false'
 # m4 last: a role is cluster-wide. Rename keeps every grant and removes the name the FORM gates on.
 psql_adm fg_m4 -c 'ALTER ROLE devhealth_query_api RENAME TO devhealth_query_api_m4'
 run m4-missing-role fg_m4

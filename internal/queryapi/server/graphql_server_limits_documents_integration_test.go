@@ -28,6 +28,7 @@ func TestEveryRegisteredDocumentStaysUnderTheConfiguredLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	dumpBinary := filepath.Join(t.TempDir(), "registrydump")
+	trackRepoHere(t)
 	build := exec.Command("go", "build", "-o", dumpBinary, "./cmd/registrydump")
 	build.Dir = root
 	if out, buildErr := build.CombinedOutput(); buildErr != nil {

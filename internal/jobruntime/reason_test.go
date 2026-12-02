@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
 )
 
 // testReasonProbe exists only for these tests. It is built the same way
@@ -68,6 +70,9 @@ func TestReasonConstructorRejectsRuntimeValue(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+			if err := cacheinputs.Track("testdata/reasonconstructor"); err != nil {
+				t.Fatal(err)
+			}
 			cmd := exec.Command("go", "build", "-o", os.DevNull, test.file)
 			out, err := cmd.CombinedOutput()
 			built := err == nil

@@ -105,6 +105,7 @@ var postFreezeOperations = map[string]bool{"capacityCompletionDistribution": tru
 
 func registeredEdgeDocuments(t *testing.T, root string) []registeredEdgeDocument {
 	t.Helper()
+	trackRepoHere(t)
 	command := exec.Command("go", "run", "./cmd/registrydump", "-file", "internal/queryapi/server/query_route.go")
 	command.Dir = root
 	out, err := command.Output()

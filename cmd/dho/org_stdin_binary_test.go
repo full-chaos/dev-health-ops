@@ -16,6 +16,7 @@ import (
 func TestDhoOrgStdinFromTheRealProcessStdin(t *testing.T) {
 	const org = "5d8e2c1a-7b3f-4a90-b6d4-0e9f1a2b3c4d"
 	binary := filepath.Join(t.TempDir(), "dho")
+	trackRepoHere(t)
 	build := exec.Command("go", "build", "-o", binary, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build dho: %v\n%s", err, out)

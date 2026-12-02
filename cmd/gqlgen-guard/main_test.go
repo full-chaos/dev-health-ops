@@ -91,6 +91,7 @@ func buildGuard(t *testing.T) string {
 		}
 		guardDir = dir
 		guardPath = filepath.Join(dir, "gqlgen-guard")
+		trackRepoHere(t)
 		cmd := exec.Command("go", "build", "-o", guardPath, "./cmd/gqlgen-guard")
 		cmd.Dir = repoRoot(t)
 		out, err := cmd.CombinedOutput()

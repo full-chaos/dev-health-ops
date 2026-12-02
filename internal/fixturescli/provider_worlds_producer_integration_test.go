@@ -623,6 +623,7 @@ func withoutProducerServerStamped(t *testing.T, dsn string, table FrozenTable) F
 // rows, and it is what pins a world to its producers.
 func producerCommit(t *testing.T) string {
 	t.Helper()
+	trackRepoHere(t)
 	out, err := exec.Command("git", "merge-base", "HEAD", "origin/main").Output()
 	if err != nil {
 		t.Fatalf("git merge-base HEAD origin/main: %v", err)

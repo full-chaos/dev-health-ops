@@ -150,6 +150,7 @@ func liveCigate(t *testing.T) string {
 	t.Helper()
 	cigateOnce.Do(func() {
 		cigateBin = filepath.Join(cigateDir, "cigate")
+		trackRepoHere(t)
 		cmd := exec.Command("go", "build", "-buildvcs=false", "-o", cigateBin, "./cmd/cigate")
 		cmd.Dir = cigateRoot
 		if out, err := cmd.CombinedOutput(); err != nil {

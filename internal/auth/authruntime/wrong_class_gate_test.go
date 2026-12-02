@@ -1001,6 +1001,7 @@ func TestWrongClassGateAuthServiceHasNoShadow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trackRepoHere(t)
 	command := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}\t{{.Dir}}\t{{join .GoFiles \",\"}}{{end}}", "./cmd/auth-service")
 	command.Dir = root
 	out, err := command.Output()

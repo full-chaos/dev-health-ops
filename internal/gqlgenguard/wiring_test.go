@@ -112,6 +112,7 @@ func TestTheGuardsInputsAreSelectedByThePlanVerdict(t *testing.T) {
 	work := t.TempDir()
 	run := func(name string, args ...string) []byte {
 		t.Helper()
+		trackRepoHere(t)
 		cmd := exec.Command(name, args...)
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "GOFLAGS=")

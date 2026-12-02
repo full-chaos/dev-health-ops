@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
@@ -147,6 +149,9 @@ func goBuildMisuse(t *testing.T, dir string) (string, error) {
 	t.Helper()
 	root, err := moduleroot.Root()
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cacheinputs.Track(filepath.Join(root, "internal", "providersync", "testdata", "projectid_misuse", dir)); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("go", "build", "-o", "/dev/null", "./internal/providersync/testdata/projectid_misuse/"+dir)

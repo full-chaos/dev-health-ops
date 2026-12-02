@@ -218,6 +218,7 @@ func TestCHAOS8169GraphQLEdgeHomeLedgerGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("find module root: %v", err)
 	}
+	trackRepoHere(t)
 	command := exec.Command("go", "run", "-trimpath", "./internal/queryapi/server/testdata/chaos-8169/home_no_data_ledger_generate.go", "-root", ".", "-check")
 	command.Dir = root
 	output, err := command.CombinedOutput()

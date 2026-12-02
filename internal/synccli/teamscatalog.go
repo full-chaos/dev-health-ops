@@ -223,7 +223,7 @@ func runCatalogTeams(ctx context.Context, env cli.Env, d deps, request catalogRe
 
 	// The provider token joins the print union and the process logger before the
 	// store open: its failure text can echo it.
-	boundary = secrets.Join(boundary, secrets.NewBoundaryWith("", credentialSpellings(token)...))
+	boundary = secrets.Join(boundary, secrets.NewBoundaryWith("", secrets.TrimmedSpellings(token)...))
 
 	conn, err := d.openStore(ctx, request.dsn)
 	if err != nil {

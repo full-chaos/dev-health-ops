@@ -999,23 +999,7 @@ func planCredentialValues(plan Plan) []string {
 		raw = append(raw, creds.Token, creds.PrivateKey)
 	}
 	raw = append(raw, plan.GitLabToken)
-	return credentialSpellings(raw...)
-}
-
-// credentialSpellings is each non-blank value and, when it differs, the value with
-// its terminal whitespace trimmed.
-func credentialSpellings(values ...string) []string {
-	var out []string
-	for _, value := range values {
-		if isBlank(value) {
-			continue
-		}
-		out = append(out, value)
-		if trimmed := strings.TrimRightFunc(value, unicode.IsSpace); trimmed != "" && trimmed != value {
-			out = append(out, trimmed)
-		}
-	}
-	return out
+	return secrets.TrimmedSpellings(raw...)
 }
 
 // credentialRegistrar is the process logger's Boundary for one run. runTarget

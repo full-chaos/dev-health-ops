@@ -80,6 +80,8 @@ func (d *recDB) queryRow(prefix, sql string, args []any) pgx.Row {
 		return recRow{value: d.counts[tableAfter(flat)]}
 	case strings.HasPrefix(flat, "SELECT EXISTS "):
 		return recRow{value: false}
+	case strings.Contains(flat, "FROM org_deletion_records") && len(args) > 0:
+		return d.openRun(fmt.Sprint(args[0]))
 	}
 	return recRow{err: pgx.ErrNoRows}
 }
@@ -145,6 +147,8 @@ func (r recRow) Scan(dest ...any) error {
 		*target = r.value.(int64)
 	case *bool:
 		*target = r.value.(bool)
+	case *uuid.UUID:
+		*target = r.value.(uuid.UUID)
 	default:
 		return fmt.Errorf("recRow: cannot scan into %T", dest[0])
 	}
@@ -179,6 +183,15 @@ func (d *recDB) records(t *testing.T) []recordOf {
 	t.Helper()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	out, err := d.parseRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// parseRecords reads the inserts from the log; the caller holds mu.
+func (d *recDB) parseRecords() ([]recordOf, error) {
 	var out []recordOf
 	for i, call := range d.calls {
 		sql := strings.TrimPrefix(call.sql, "tx:")
@@ -188,7 +201,7 @@ func (d *recDB) records(t *testing.T) []recordOf {
 		list, _, _ := strings.Cut(strings.TrimPrefix(sql, "INSERT INTO org_deletion_records ("), ")")
 		columns := strings.Split(list, ", ")
 		if len(columns) != len(call.args) {
-			t.Fatalf("%d columns, %d values: %s", len(columns), len(call.args), call.sql)
+			return nil, fmt.Errorf("%d columns, %d values: %s", len(columns), len(call.args), call.sql)
 		}
 		values := map[string]string{}
 		for j, column := range columns {
@@ -196,7 +209,35 @@ func (d *recDB) records(t *testing.T) []recordOf {
 		}
 		out = append(out, recordOf{index: i, inTx: strings.HasPrefix(call.sql, "tx:"), values: values})
 	}
-	return out
+	return out, nil
+}
+
+// openRun answers a read of org_deletion_records for the organization's latest committed postgres_purged run with no
+// clickhouse_purged row, from the inserts the log holds (a transaction insert counts once COMMIT follows it).
+func (d *recDB) openRun(org string) recRow {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	records, err := d.parseRecords()
+	if err != nil {
+		return recRow{err: err}
+	}
+	closed := map[string]bool{}
+	for _, record := range records {
+		if record.values["event"] == "clickhouse_purged" {
+			closed[record.values["run_id"]] = true
+		}
+	}
+	open := ""
+	for _, record := range records {
+		committed := !record.inTx || (record.index+1 < len(d.calls) && d.calls[record.index+1].sql == "COMMIT")
+		if record.values["event"] == "postgres_purged" && record.values["deleted_org_id"] == org && committed && !closed[record.values["run_id"]] {
+			open = record.values["run_id"]
+		}
+	}
+	if open == "" {
+		return recRow{err: pgx.ErrNoRows}
+	}
+	return recRow{value: uuid.MustParse(open)}
 }
 
 // recClickHouse is a ClickHouse with the one org table "events"; conn records every ALTER DELETE.
@@ -270,7 +311,8 @@ func TestOrgDeletionRouteLeavesADurableRecordInThePurgeTransaction(t *testing.T)
 }
 
 // An incomplete ClickHouse purge answers 500 as before and leaves a 'clickhouse_incomplete' row naming how many tables
-// failed. The repeat that completes it is a new run: its own run id, no organization row deleted, 'clickhouse_purged'.
+// failed. The repeat that completes it deletes no Postgres row, so it writes no postgres_purged row: it writes exactly one
+// 'clickhouse_purged' row, under the run id of the open Postgres record. A further repeat writes nothing.
 func TestOrgDeletionRecordsAnIncompleteClickHousePurgeAndItsRepeat(t *testing.T) {
 	db := &recDB{counts: map[string]int64{"organizations": 1}}
 	var logs bytes.Buffer
@@ -288,19 +330,70 @@ func TestOrgDeletionRecordsAnIncompleteClickHousePurgeAndItsRepeat(t *testing.T)
 
 	db.counts = map[string]int64{}
 	if code := deleteOrg(recHandlers(db, recConn(nil, nil), &logs), "", deleteActor).Code; code != http.StatusOK {
-		t.Fatalf("repeat: %d, want 200", code)
+		t.Fatalf("recovery: %d, want 200", code)
 	}
 	all := db.records(t)
-	if len(all) != 4 {
-		t.Fatalf("after the repeat: %d records, want 4", len(all))
+	if len(all) != 3 {
+		t.Fatalf("after the recovery: %d records, want 3 (one new clickhouse row): %v", len(all), all)
 	}
-	again := all[2:]
-	if again[0].values["run_id"] == first[0].values["run_id"] || again[1].values["run_id"] != again[0].values["run_id"] {
-		t.Errorf("run ids: first %s, repeat %s and %s; want a new run id shared by the repeat's rows",
-			first[0].values["run_id"], again[0].values["run_id"], again[1].values["run_id"])
+	wantRecord(t, "recovery", all[2], map[string]string{
+		"event": "clickhouse_purged", "run_id": first[0].values["run_id"], "clickhouse_failed_tables": "0", "deleted_org_id": validUUID,
+	})
+
+	if code := deleteOrg(recHandlers(db, recConn(nil, nil), &logs), "", deleteActor).Code; code != http.StatusOK {
+		t.Fatalf("repeat after the recovery: %d, want 200", code)
 	}
-	wantRecord(t, "repeat, postgres record", again[0], map[string]string{"event": "postgres_purged", "org_row_deleted": "false", "postgres_total": "0"})
-	wantRecord(t, "repeat, clickhouse record", again[1], map[string]string{"event": "clickhouse_purged", "clickhouse_failed_tables": "0"})
+	if again := db.records(t); len(again) != 3 {
+		t.Errorf("a repeat after the recovery wrote %d records, want none: %v", len(again)-3, again[3:])
+	}
+}
+
+// A repeat of a complete route delete removes nothing and writes no record.
+func TestOrgDeletionRouteRepeatWritesNoRecord(t *testing.T) {
+	db := &recDB{counts: map[string]int64{"audit_logs": 2, "organizations": 1}}
+	if code := deleteOrg(recHandlers(db, recConn(nil, nil), io.Discard), "", deleteActor).Code; code != http.StatusOK {
+		t.Fatalf("delete: %d", code)
+	}
+	if got := len(db.records(t)); got != 2 {
+		t.Fatalf("delete: %d records, want 2", got)
+	}
+	db.counts = map[string]int64{}
+	if code := deleteOrg(recHandlers(db, recConn(nil, nil), io.Discard), "", deleteActor).Code; code != http.StatusOK {
+		t.Fatalf("repeat: %d", code)
+	}
+	if records := db.records(t); len(records) != 2 {
+		t.Errorf("the repeat wrote %d records, want none: %v", len(records)-2, records[2:])
+	}
+}
+
+// A repeat of a complete operator-verb delete removes nothing and writes no record.
+func TestOperatorOrgDeleteRepeatWritesNoRecord(t *testing.T) {
+	actor := uuid.MustParse("00000000-0000-4000-8000-00000000a730")
+	db := &recDB{counts: map[string]int64{"organizations": 1}}
+	o := Operator{db: db, Provisioner: &fakeProvisioner{db: &provisionDB{}}}
+	ctx := policy.WithUser(context.Background(), &policy.User{})
+	for run := 1; run <= 2; run++ {
+		h := o.orgDeleteHandlers(DeleteOrgConfig{Actor: actor.String()}, nil, false)
+		h.openOrgDeletionClickHouse = recClickHouse(recConn(nil, nil))
+		if _, err := h.deleteOrganizationData(ctx, uuid.MustParse(validUUID), false); err != nil {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		db.counts = map[string]int64{}
+	}
+	if records := db.records(t); len(records) != 2 {
+		t.Errorf("%d records after a delete and its repeat, want 2 (the first run's): %v", len(records), records)
+	}
+}
+
+// A delete of an id that never existed removes nothing and writes no record.
+func TestOrgDeletionOfAnIdThatNeverExistedWritesNoRecord(t *testing.T) {
+	db := &recDB{counts: map[string]int64{}}
+	if code := deleteOrg(recHandlers(db, recConn(nil, nil), io.Discard), "", deleteActor).Code; code != http.StatusOK {
+		t.Fatalf("delete: %d", code)
+	}
+	if records := db.records(t); len(records) != 0 {
+		t.Errorf("a delete of an unknown id wrote %d records: %v", len(records), records)
+	}
 }
 
 // The operator verb's record names the source "cli" and the --actor id resolved at the deprovision call (the context holds

@@ -132,6 +132,25 @@ VALUES ($1, $2, 'record-probe', 'organization', $3, '{}'::json, '{}'::json, 'suc
 	if chRecord.runID != pgRecord.runID || chRecord.actor != super.String() || chRecord.failedTables != 0 {
 		t.Errorf("clickhouse_purged row %+v, want run %s, actor %s, 0 failed tables", chRecord, pgRecord.runID, super)
 	}
+
+	// A repeat of the complete delete, and a delete of an id that never existed, remove nothing and write no record.
+	unknown := uuid.New()
+	for _, id := range []uuid.UUID{org, unknown} {
+		request := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/orgs/"+id.String(), nil)
+		request = request.WithContext(policy.WithUser(request.Context(), &policy.User{IsSuperuser: true, UserID: super.String(), ID: super}))
+		request.SetPathValue("org_id", id.String())
+		recorder := httptest.NewRecorder()
+		h.deleteOrganization(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("delete of %s again: %d %s", id, recorder.Code, recorder.Body.String())
+		}
+	}
+	if got := deletionRecords(ctx, t, pool, org); len(got) != 2 || got["postgres_purged"] != pgRecord || got["clickhouse_purged"] != chRecord {
+		t.Errorf("after the repeat: records %+v, want the first run's two rows only", got)
+	}
+	if got := deletionRecords(ctx, t, pool, unknown); len(got) != 0 {
+		t.Errorf("a delete of an id that never existed wrote records: %+v", got)
+	}
 }
 
 // The purge as the api role under the reduced grant (CHAOS-10867) writes the record with the INSERT the posture grants,
@@ -145,8 +164,14 @@ func TestOrgPurgeAsTheReducedAPIRoleWritesTheDeletionRecord(t *testing.T) {
 		t.Fatalf("purge as the reduced api role: %v", err)
 	}
 	records := deletionRecords(ctx, t, pool, org)
-	if record, ok := records["postgres_purged"]; len(records) != 1 || !ok || !record.orgRowDeleted || record.source != "route" {
+	record, ok := records["postgres_purged"]
+	if len(records) != 1 || !ok || !record.orgRowDeleted || record.source != "route" {
 		t.Fatalf("records %+v, want one postgres_purged row with the organization row deleted", records)
+	}
+	// The ClickHouse recovery read runs as the api role: the run has no clickhouse_purged row yet, so it is the open run.
+	var open uuid.UUID
+	if err := runtime.QueryRow(ctx, orgDeletionOpenRunSQL, org).Scan(&open); err != nil || open.String() != record.runID {
+		t.Errorf("open run as the api role: %s, %v; want %s", open, err, record.runID)
 	}
 	for _, statement := range []string{
 		`UPDATE org_deletion_records SET source = 'cli' WHERE deleted_org_id = $1`,

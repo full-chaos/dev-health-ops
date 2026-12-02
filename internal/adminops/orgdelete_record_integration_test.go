@@ -71,6 +71,12 @@ FROM org_deletion_records WHERE deleted_org_id = $1::uuid`, org)
 	if pg[2] != ch[2] {
 		t.Errorf("run ids %s and %s, want one run", pg[2], ch[2])
 	}
+	if code, out := goVerbEnv(t, db, clickhouseEnv, []string{"orgs", "delete", "--org-id", targetOrg}); code != 0 {
+		t.Fatalf("repeat: exit %d: %s", code, out)
+	}
+	if again := records(targetOrg); len(again) != 2 || again["postgres_purged"] != pg || again["clickhouse_purged"] != ch {
+		t.Errorf("after a repeat delete: records %v, want the first run's two rows only", again)
+	}
 	if control := records(controlOrg); len(control) != 0 {
 		t.Errorf("the control organization has records: %v", control)
 	}

@@ -545,16 +545,20 @@ func (h *handlers) orgDeletionPurgePostgres(ctx context.Context, orgUUID uuid.UU
 		deleted[target.Table] = tag.RowsAffected()
 	}
 
-	// The durable record (CHAOS-11730) commits with the purge or not at all: a failed insert deletes nothing.
+	// The durable record (CHAOS-11730) is written only by the run that deleted the organization row, and commits with the
+	// purge or not at all: a failed insert deletes nothing. A repeat or an unknown id deletes no organization row: no record.
 	if result.run.id == uuid.Nil {
 		result.run = h.orgDeletionRunFor(ctx)
 	}
-	args, err := h.orgDeletionPostgresRecordArgs(result.run, orgUUID, deleted, result)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, orgDeletionRecordPostgresSQL, args...); err != nil {
-		return fmt.Errorf("record: %w", err)
+	if deleted["organizations"] == 1 {
+		args, err := h.orgDeletionPostgresRecordArgs(result.run, orgUUID, deleted, result)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, orgDeletionRecordPostgresSQL, args...); err != nil {
+			return fmt.Errorf("record: %w", err)
+		}
+		result.run.postgresRecorded = true
 	}
 
 	return tx.Commit(ctx)

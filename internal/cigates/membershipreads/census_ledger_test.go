@@ -130,6 +130,7 @@ internal/apiservice/admin/orgdeletion.go	const orgDeletionMembershipCountSQL	SEL
 internal/apiservice/admin/orgdeletion.go	deletionTarget.countSQL	DYNAMIC-SELECT	(dynamic)	-	1
 internal/apiservice/admin/orgdeletion.go	deletionTarget.deleteSQL	DYNAMIC-DELETE	(dynamic)	-	1
 internal/apiservice/admin/orgdeletion.go	handlers.orgDeletionPurgePostgres	NAME	memberships	-	1
+internal/apiservice/admin/orgdeletion.go	handlers.orgDeletionPurgePostgres	NAME	organizations	-	1
 internal/apiservice/admin/orgdeletion.go	var orgDeletionLockSQL	DYNAMIC-UPDATE	(dynamic)	-	1
 internal/apiservice/admin/orgdeletion.go	var orgDeletionLockSQL	SELECT	memberships	-	1
 internal/apiservice/admin/orgdeletion.go	var orgDeletionLockSQL	SELECT	org_invites	-	1

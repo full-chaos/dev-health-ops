@@ -3,9 +3,11 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 )
@@ -33,11 +35,20 @@ const orgDeletionRecordClickHouseSQL = `INSERT INTO org_deletion_records (id, ru
 actor_user_id, clickhouse_total, clickhouse_tables, clickhouse_failed_tables)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
 
+// orgDeletionOpenRunSQL is the latest run of the organization whose postgres_purged row has no clickhouse_purged row:
+// a run whose ClickHouse purge did not complete. The keys are the record rows, not a ClickHouse count.
+const orgDeletionOpenRunSQL = `SELECT p.run_id FROM org_deletion_records AS p
+WHERE p.deleted_org_id = $1 AND p.event = 'postgres_purged'
+AND NOT EXISTS (SELECT 1 FROM org_deletion_records AS c WHERE c.run_id = p.run_id AND c.event = 'clickhouse_purged')
+ORDER BY p.occurred_at DESC LIMIT 1`
+
 // orgDeletionRun is one real delete's record context: the run id ties its rows, the source and actor say who ran it.
+// postgresRecorded is set once the purge wrote this run's postgres_purged row (it deleted the organization row).
 type orgDeletionRun struct {
-	id     uuid.UUID
-	source string
-	actor  *uuid.UUID
+	id               uuid.UUID
+	source           string
+	actor            *uuid.UUID
+	postgresRecorded bool
 }
 
 // orgDeletionRunFor is the record context of a real delete: the operator verb's actor is the --actor id resolved at the
@@ -71,16 +82,28 @@ func (h *handlers) orgDeletionPostgresRecordArgs(run orgDeletionRun, orgUUID uui
 		deleted["organizations"] == 1, string(rows), total, result.disabledJobs, result.credentialsDeleted}, nil
 }
 
-// recordClickHousePurge writes the ClickHouse outcome of a real delete. Postgres has committed, so a failure here
-// changes nothing the delete answers: it is one ERROR line, and the Postgres record of the run stays.
+// recordClickHousePurge writes the ClickHouse outcome of a real delete, under the run that deleted the organization row:
+// this run, or else the latest earlier run whose ClickHouse purge did not complete (the repeat that recovers it). A run
+// with neither (a repeat of a complete delete, an unknown id) writes nothing. Postgres has committed, so a failure here
+// changes nothing the delete answers: it is one ERROR line, and the Postgres record stays.
 func (h *handlers) recordClickHousePurge(ctx context.Context, run orgDeletionRun, orgUUID uuid.UUID, result *orgDeletionResult, failedTables int) {
 	event := orgDeletionEventClickHousePurged
 	if failedTables > 0 {
 		event = orgDeletionEventClickHouseIncomplete
 	}
-	if _, err := h.store.Pool.Exec(ctx, orgDeletionRecordClickHouseSQL, uuid.New(), run.id, orgUUID, event, h.now(), run.source,
+	runID := run.id
+	if !run.postgresRecorded {
+		if err := h.store.Pool.QueryRow(ctx, orgDeletionOpenRunSQL, orgUUID).Scan(&runID); err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				h.logger.ErrorContext(ctx, "admin: org deletion record of the clickhouse purge not written",
+					"org_id", orgUUID.String(), "event", event, "error", err)
+			}
+			return
+		}
+	}
+	if _, err := h.store.Pool.Exec(ctx, orgDeletionRecordClickHouseSQL, uuid.New(), runID, orgUUID, event, h.now(), run.source,
 		run.actor, result.clickhouseTotal, len(result.clickhouseTables), failedTables); err != nil {
 		h.logger.ErrorContext(ctx, "admin: org deletion record of the clickhouse purge not written",
-			"org_id", orgUUID.String(), "run_id", run.id.String(), "event", event, "error", err)
+			"org_id", orgUUID.String(), "run_id", runID.String(), "event", event, "error", err)
 	}
 }

@@ -218,6 +218,7 @@ internal/cigates/chpin	chpin_test.go
 internal/cigates/docmaketargets	docmaketargets_test.go
 internal/cigates/docs	docs_helpers_test.go
 internal/cigates/docs	parity_test.go
+internal/cigates/docs	repo_inputs_test.go
 internal/cigates/docs	repo_paths_test.go
 internal/cigates/docsbuild	docsbuild.go
 internal/cigates/docsprepare	docsprepare.go
@@ -285,8 +286,10 @@ internal/cigates/queuecreds	queuerows_flow_test.go
 internal/cigates/queuecreds	queuerows_test.go
 internal/cigates/queuecreds	scan.go
 internal/cigates/queuecreds	scan_test.go
+internal/cigates/racescope	repo_inputs_test.go
 internal/cigates/racescope	scan.go
 internal/cigates/raceunweighted	raceunweighted_test.go
+internal/cigates/raceunweighted	repo_inputs_test.go
 internal/cigates/releasetag	parity_test.go
 internal/cigates/releasetag	releasetag.go
 internal/cigates/retiredcredentialnames	census_test.go
@@ -320,6 +323,7 @@ internal/cigates/testshard	authsplitweights_test.go
 internal/cigates/testshard	checkgofresh_test.go
 internal/cigates/testshard	providersync_test.go
 internal/cigates/testshard	racesplits_test.go
+internal/cigates/testshard	repo_inputs_test.go
 internal/cigates/testshard	securityfresh_test.go
 internal/cigates/testshard	splitweights_test.go
 internal/cigates/testshard	standin_concurrent_test.go
@@ -330,6 +334,7 @@ internal/cigates/ttlclock	ttlclock_test.go
 internal/cigates/webproxyproof	proof_test.go
 internal/cigates/weightsfiles	ci_script_helpers_test.go
 internal/cigates/weightsfiles	race_weights_files_test.go
+internal/cigates/workflowpaths	repo_inputs_test.go
 internal/cigates/workflowpaths	workflow_path_filters_test.go
 internal/cigates/workflows	auth_compose_proof_test.go
 internal/cigates/workflows	auth_corpus_closure_test.go
@@ -686,6 +691,7 @@ internal/testsupport/routescan	scan.go
 internal/testsupport/routescan	shift.go
 internal/testsupport/routescan	shift_test.go
 internal/testsupport/venuechanged	changed_test.go
+internal/testsupport/venuechanged	repo_inputs_test.go
 internal/testsupport/venuechanged	trigger_coverage_test.go
 internal/testsupport/venueoracle	external.go
 internal/testsupport/venueoracle	external_test.go

@@ -6,9 +6,15 @@ internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/affectedmodule
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/affectedreject
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/checkgo
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/checkgoshards
+internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/docs
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/integrationshards
+internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/racescope
+internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/raceunweighted
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/scripts
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/splitshards
+internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/testshard
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/weightsfiles
+internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/workflowpaths
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/workflows
 internal/testsupport/cacheinputs	cacheinputs.go	internal/testsupport/cacheinputs
+internal/testsupport/cacheinputs	cacheinputs.go	internal/testsupport/venuechanged

@@ -48,6 +48,9 @@ var (
 // a guard that silently scanned nothing would pass.
 func trackedFiles(t *testing.T, root string) []string {
 	t.Helper()
+	if err := trackRepo(root); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("git", "-C", root, "ls-files", "-z")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

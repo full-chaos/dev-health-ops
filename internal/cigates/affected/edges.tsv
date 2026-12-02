@@ -76,6 +76,7 @@ internal/cigates/checkgoshards	cigates_timeout_test.go	unexpressed
 internal/cigates/chparams	chparams_test.go	unexpressed
 internal/cigates/docmaketargets	docmaketargets_test.go	unexpressed
 internal/cigates/docs	docs_helpers_test.go	unexpressed
+internal/cigates/docs	repo_inputs_test.go	unexpressed
 internal/cigates/docs	repo_paths_test.go	unexpressed
 internal/cigates/docsbuild	docsbuild.go	unexpressed
 internal/cigates/docstools	hostsmoke_live_test.go	unexpressed
@@ -98,8 +99,10 @@ internal/cigates/nopython	trackedfiles_test.go	unexpressed
 internal/cigates/outboundtransport	outboundtransport_test.go	unexpressed
 internal/cigates/proofteardown	harness_test.go	unexpressed
 internal/cigates/racescope	racescope_test.go	unexpressed
+internal/cigates/racescope	repo_inputs_test.go	unexpressed
 internal/cigates/racescope	scan.go	unexpressed
 internal/cigates/raceunweighted	raceunweighted_test.go	unexpressed
+internal/cigates/raceunweighted	repo_inputs_test.go	unexpressed
 internal/cigates/releasetag	parity_test.go	cmd/cigate
 internal/cigates/releasetag	parity_test.go	unexpressed
 internal/cigates/releasetag	releasetag.go	unexpressed
@@ -132,6 +135,7 @@ internal/cigates/testshard	providersync_test.go	unexpressed
 internal/cigates/testshard	race_apart_test.go	unexpressed
 internal/cigates/testshard	raceshard_test.go	unexpressed
 internal/cigates/testshard	racesplits_test.go	unexpressed
+internal/cigates/testshard	repo_inputs_test.go	unexpressed
 internal/cigates/testshard	splitweights_test.go	unexpressed
 internal/cigates/testshard	standin_concurrent_test.go	unexpressed
 internal/cigates/testshard	standin_test.go	unexpressed
@@ -141,6 +145,7 @@ internal/cigates/webproxyproof	proof_test.go	unexpressed
 internal/cigates/weightsfiles	ci_script_helpers_test.go	unexpressed
 internal/cigates/weightsfiles	free_run_test.go	unexpressed
 internal/cigates/workflowpaths	docs_only_go_inputs_test.go	unexpressed
+internal/cigates/workflowpaths	repo_inputs_test.go	unexpressed
 internal/cigates/workflowpaths	workflow_path_filters_test.go	unexpressed
 internal/cigates/workflows	aggregate_gate_results_test.go	unexpressed
 internal/cigates/workflows	auth_compose_proof_test.go	unexpressed
@@ -268,6 +273,7 @@ internal/testsupport/recordedfiles	tracked_rows_test.go	unexpressed
 internal/testsupport/venuechanged	changed_test.go	unexpressed
 internal/testsupport/venuechanged	closure_derivation_test.go	**/internal/venue
 internal/testsupport/venuechanged	closure_test.go	unexpressed
+internal/testsupport/venuechanged	repo_inputs_test.go	unexpressed
 internal/testsupport/venueoracle	external.go	unexpressed
 internal/testsupport/venueoracle	golden_tokens_test.go	unexpressed
 internal/testsupport/venueoracle	gosubstrate_test.go	unexpressed

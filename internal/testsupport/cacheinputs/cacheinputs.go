@@ -25,6 +25,21 @@ func Track(roots ...string) error {
 	return nil
 }
 
+// TrackListing opens each directory without walking it, so go test lists its entries as an input: a file added to it
+// or removed from it reruns a cached test.
+func TrackListing(dirs ...string) error {
+	for _, dir := range dirs {
+		f, err := os.Open(dir)
+		if err != nil {
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // A symbolic link is opened, not walked: a link to a directory records its listing and cannot loop.
 func track(path string, dir bool) error {
 	if !dir {

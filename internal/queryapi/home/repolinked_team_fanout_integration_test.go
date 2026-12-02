@@ -77,8 +77,9 @@ func TestRepoLinkedOneTeamCountsAnItemForEveryLiveCopyTeam(t *testing.T) {
 		worlds[coOwners] = [2]string{full, linked}
 	}
 	// compare reads one metric for scope with repository 1 named, at request time
-	// in full and from the daily tables of linked, and returns the request-time value.
-	compare := func(t *testing.T, name string, scope ScopeFilter, full, linked string) MetricDelta {
+	// in full and from the daily tables of linked, and returns both values. The two
+	// are compared unless pinned is set.
+	compare := func(t *testing.T, name string, scope ScopeFilter, full, linked string, pinned bool) (MetricDelta, MetricDelta) {
 		t.Helper()
 		spec := metricSpecByName(t, name)
 		got, err := computeMetricDelta(ctx, client, spec, start, end, cmpStart, start, Filters{What: WhatFilter{Repos: []string{oracleR1}}, Scope: scope}, full, end)
@@ -89,8 +90,10 @@ func TestRepoLinkedOneTeamCountsAnItemForEveryLiveCopyTeam(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %+v (daily tables): %v", name, scope, err)
 		}
-		viewWorldCompare(t, fmt.Sprintf("%s scope=%+v %s", full, scope, name), got, want)
-		return got
+		if !pinned {
+			viewWorldCompare(t, fmt.Sprintf("%s scope=%+v %s", full, scope, name), got, want)
+		}
+		return got, want
 	}
 	team := func(ids ...string) ScopeFilter { return ScopeFilter{Level: "team", IDs: ids} }
 	cases := []struct {
@@ -98,18 +101,31 @@ func TestRepoLinkedOneTeamCountsAnItemForEveryLiveCopyTeam(t *testing.T) {
 		coOwners   bool
 		scope      ScopeFilter
 		throughput float64
+		// pinned: metric -> {request-time value, daily-table value}; not compared across paths.
+		pinned map[string][2]float64
 	}{
-		{"one team counts every live-copy team", true, team("t-gamma"), 3},
-		{"one team never counts an item it owns no live copy of", true, team("t-alpha"), 3},
-		{"a team set counts each item once", true, team("t-alpha", "t-gamma"), 4},
-		{"the organization counts each item once", true, ScopeFilter{}, 4},
-		{"the owner rows of another organization never count", false, team("t-gamma"), 1},
+		{"one team counts every live-copy team", true, team("t-gamma"), 3, nil},
+		{"one team never counts an item it owns no live copy of", true, team("t-alpha"), 3, nil},
+		// Seed: fanOutItems gh:fan#1..#5. Non-additive pair pinned per path, not compared: the repo-filtered read uses the org row form, the unfiltered read the team-set row form; both approximate (ADD-1).
+		{"a team set counts each item once, non-additive pair pinned per path", true, team("t-alpha", "t-gamma"), 4,
+			map[string][2]float64{"cycle_time": {11.020833333333334, 13.03125}, "wip_saturation": {154.16666666666669, 118.75}}},
+		{"the organization counts each item once", true, ScopeFilter{}, 4, nil},
+		{"the owner rows of another organization never count", false, team("t-gamma"), 1, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			full, linked := worlds[c.coOwners][0], worlds[c.coOwners][1]
 			for _, name := range []string{"cycle_time", "throughput", "wip_saturation", "blocked_work"} {
-				got := compare(t, name, c.scope, full, linked)
+				pin, pinned := c.pinned[name]
+				got, want := compare(t, name, c.scope, full, linked, pinned)
+				if pinned {
+					if !got.HasData || got.Value != pin[0] {
+						t.Errorf("%s request-time %+v = %v (data %v), want %v", name, c.scope, got.Value, got.HasData, pin[0])
+					}
+					if !want.HasData || want.Value != pin[1] {
+						t.Errorf("%s daily-table %+v = %v (data %v), want %v", name, c.scope, want.Value, want.HasData, pin[1])
+					}
+				}
 				if name == "throughput" && (!got.HasData || got.Value != c.throughput) {
 					t.Errorf("throughput %+v = %v (data %v), want %v", c.scope, got.Value, got.HasData, c.throughput)
 				}

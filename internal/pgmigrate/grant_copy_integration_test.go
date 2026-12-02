@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -595,12 +596,24 @@ func TestGrantCopyMigrationRevisionRefusesToGoDown(t *testing.T) {
 	}
 }
 
-// halfMinDenormal is 2^-1075 scaled by 10^324, exactly (5^1075 / 10^751). A license number of that value times 10^-324 ties
-// between 0 and the smallest float64 and rounds to 0 (even), so Go reads it as false; one more digit above it reads as true.
-var halfMinDenormal = func() string {
+// halfMinDenormal is 2^-1075 scaled by 10^324, exactly (5^1075 / 10^751; TestHalfMinDenormalIsFiveToThe1075 checks it). A
+// license number of that value times 10^-324 ties between 0 and the smallest float64 and rounds to 0 (even), so Go reads it
+// as false; one more digit above it reads as true. A constant: a package-level initializer call is a side effect the shard
+// planner refuses.
+const halfMinDenormal = "2.4703282292062327208828439643411068618252990130716238221279284125033775363510437593264991818081799618989828234772285886546332835517796989819938739800539093906315035659515570226392290858392449105184435931802849936536152500319370457678249219365623669863658480757001585769269903706311928279558551332927834338409351978015531246597263579574622766465272827220056374006485499977096599470454020828166226237857393450736339007967761930577506740176324673600968951340535537458516661134223766678604162159680461914467291840300530057530849048765391711386591646239524912623653881879636239373280423891018672348497668235089863388587925628302755995657524455507255189313690836254779186948667994968324049705821028513185451396213837722826145437693412532098591327667236328125"
+
+func TestHalfMinDenormalIsFiveToThe1075(t *testing.T) {
 	digits := new(big.Int).Exp(big.NewInt(5), big.NewInt(1075), nil).String()
-	return digits[:1] + "." + digits[1:]
-}()
+	if want := digits[:1] + "." + digits[1:]; halfMinDenormal != want {
+		t.Fatal("halfMinDenormal is not 5^1075 / 10^751")
+	}
+	if got, _ := strconv.ParseFloat(halfMinDenormal+"e-324", 64); got != 0 {
+		t.Fatalf("the tie parses to %v, want 0", got)
+	}
+	if got, _ := strconv.ParseFloat(halfMinDenormal+"1e-324", 64); got == 0 {
+		t.Fatal("one digit above the tie parses to 0")
+	}
+}
 
 // grantMatrix is the state matrix of both decision cells: every shape of the two keys the engine tells apart.
 var grantMatrix = []grantOrg{

@@ -176,14 +176,6 @@ FROM cls$q$ INTO to_copy, denied, expired_row, deny_expired;
             ELSE false END;
     GET DIAGNOSTICS bundles_changed = ROW_COUNT;
 
-    UPDATE public.org_licenses l
-        SET features_override = (l.features_override::jsonb
-                || jsonb_build_object('ask_dev', l.features_override::jsonb -> 'agent_context_runtime'))::json,
-            updated_at = now()
-        WHERE json_typeof(l.features_override) = 'object' AND (l.features_override -> 'agent_context_runtime') IS NOT NULL
-            AND (l.features_override -> 'ask_dev') IS NULL;
-    GET DIAGNOSTICS licenses_changed = ROW_COUNT;
-
     EXECUTE classes || $q$
 INSERT INTO public.org_feature_overrides (id, org_id, feature_id, is_enabled, expires_at, config, reason, created_by, updated_by, created_at, updated_at)
 SELECT gen_random_uuid(), o.org_id, (SELECT id FROM flags WHERE key = 'ask_dev'), o.is_enabled, o.expires_at, o.config, o.reason,
@@ -205,6 +197,16 @@ WHERE cls.l_active AND NOT cls.l_en AND NOT cls.a_has AND NOT cls.ask_ok
 ON CONFLICT (org_id, feature_id) DO NOTHING$q$;
         GET DIAGNOSTICS deny_mirrors = ROW_COUNT;
     END IF;
+
+    -- After the override writes: the classification reads the license JSON, and a copied license value would hide the
+    -- override cases (an organization's ask_dev would already decide from the license) from the two inserts above.
+    UPDATE public.org_licenses l
+        SET features_override = (l.features_override::jsonb
+                || jsonb_build_object('ask_dev', l.features_override::jsonb -> 'agent_context_runtime'))::json,
+            updated_at = now()
+        WHERE json_typeof(l.features_override) = 'object' AND (l.features_override -> 'agent_context_runtime') IS NOT NULL
+            AND (l.features_override -> 'ask_dev') IS NULL;
+    GET DIAGNOSTICS licenses_changed = ROW_COUNT;
 
     EXECUTE classes || $q$SELECT count(*) FROM cls WHERE leg_ok AND NOT ask_ok$q$ INTO left_over;
     IF left_over > 0 THEN

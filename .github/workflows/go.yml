@@ -593,56 +593,6 @@ jobs:
         id: plan
         run: bash ci/check_go.sh integration-shard-plan
 
-      # CHAOS-9672 one-shot proof (this branch only; inert on every other ref): the plan printed by the merge-base check_go.sh
-      # and by this tree's check_go.sh, on the same tree and with no affected filter, must be byte for byte the same.
-      - name: Prove the shard plan equals the merge-base plan (CHAOS-9672)
-        if: github.event_name == 'pull_request' && github.head_ref == 'chaos-9672-single-shard-planner'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          mb="$(git merge-base "${BASE_SHA}" HEAD)"
-          git show "${mb}:ci/check_go.sh" > ci/check_go_base_planner.sh
-          trap 'rm -f ci/check_go_base_planner.sh' EXIT
-          tmp="${RUNNER_TEMP}/planproof"
-          mkdir -p "${tmp}"
-          printf 'FULL proof\n' > "${tmp}/in-full"
-          printf 'NONE\n' > "${tmp}/in-none"
-          printf 'AFFECTED 1\ninternal/jobs/metrics/daily\n' > "${tmp}/in-daily"
-          printf 'AFFECTED 1\ninternal/workerservice\n' > "${tmp}/in-workerservice"
-          printf 'AFFECTED 1\ninternal/queryapi/server\n' > "${tmp}/in-queryapiserver"
-          printf 'AFFECTED 1\ninternal/jobs/metrics/remaining\n' > "${tmp}/in-remaining"
-          printf 'AFFECTED 3\ninternal/admincli\ninternal/jobs/metrics/daily\ninternal/workerservice\n' > "${tmp}/in-mixed"
-          failed=0
-          for name in unset full none daily workerservice queryapiserver remaining mixed; do
-            for side in base new; do
-              script=ci/check_go.sh
-              [ "${side}" != base ] || script=ci/check_go_base_planner.sh
-              out="${tmp}/${name}-${side}.out"
-              : > "${tmp}/${name}-${side}.gho"
-              if [ "${name}" = unset ]; then
-                env -u INTEGRATION_AFFECTED_FILE GITHUB_OUTPUT="${tmp}/${name}-${side}.gho" bash "${script}" integration-shard-plan > "${out}"
-              else
-                env INTEGRATION_AFFECTED_FILE="${tmp}/in-${name}" GITHUB_OUTPUT="${tmp}/${name}-${side}.gho" bash "${script}" integration-shard-plan > "${out}"
-              fi
-              cat "${tmp}/${name}-${side}.gho" >> "${out}"
-            done
-            b="$(sha256sum "${tmp}/${name}-base.out" | cut -d' ' -f1)"
-            n="$(sha256sum "${tmp}/${name}-new.out" | cut -d' ' -f1)"
-            echo "case ${name}: base sha256 ${b} new sha256 ${n} lines $(wc -l < "${tmp}/${name}-new.out")"
-            if [ "${b}" != "${n}" ]; then
-              diff -u "${tmp}/${name}-base.out" "${tmp}/${name}-new.out" || true
-              echo "::error title=SHARD PLAN CHANGED::case ${name}: the plan of this tree differs from the merge-base plan"
-              failed=1
-            fi
-          done
-          for target in DAILY WORKERSERVICE QAPISERVER REMAINING; do
-            [ "$(grep -c "^  ${target}-SHARD " "${tmp}/unset-base.out")" -gt 0 ] \
-              || { echo "::error title=SHARD PLAN PROOF::the unfiltered plan has no ${target}-SHARD row"; failed=1; }
-          done
-          [ "${failed}" -eq 0 ] || exit 1
-          echo "SHARD PLAN IDENTICAL in 8 cases"
-
       # CHAOS-13075: why a NONE selection runs no shard (docs, queue = a main push the merge queue ran green, planner, draft;
       # empty when no step wrote NONE).
       # The go-storage-integration aggregate passes a zero-leg plan only for docs, queue and planner.

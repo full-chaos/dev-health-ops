@@ -4472,7 +4472,6 @@ discover_split_tests() {
   local -n test_names="${prefix}_TEST_NAMES"
   local -n integration_names="${prefix}_INTEGRATION_TEST_NAMES"
   local -n test_class="${prefix}_TEST_CLASS"
-  local -n unfiltered="${prefix}_UNFILTERED"
   local -n shard_count="${prefix}_TEST_SHARD_COUNT"
   local files_output go_file source_file test_name integration_file
   declare -A discovered_names=()
@@ -4483,7 +4482,7 @@ discover_split_tests() {
   test_names=()
   integration_names=()
   scan_listed_go_tests "${target}" "${ROOT}/${package_key}" "${files_output}"
-  unfiltered="$(split_package_hook "${package_key}" "${files_output}")"
+  printf -v "${prefix}_UNFILTERED" '%s' "$(split_package_hook "${package_key}" "${files_output}")"
   while IFS= read -r go_file; do
     [ -n "${go_file}" ] || continue
     source_file="${ROOT}/${package_key}/${go_file}"
@@ -4524,6 +4523,7 @@ discover_split_tests() {
       test_class["${test_name}"]="ordinary"
     fi
   done
+  [ "${#test_class[@]}" -eq "${#test_names[@]}" ] || die "${target} source discovery classified ${#test_class[@]} of ${#test_names[@]} tests"
 }
 
 plan_split_test_shards() {
@@ -4532,17 +4532,18 @@ plan_split_test_shards() {
   local -n shard_count="${prefix}_TEST_SHARD_COUNT"
   local -n integration_weight="${prefix}_INTEGRATION_TEST_WEIGHT"
   local -n ordinary_weight="${prefix}_ORDINARY_TEST_WEIGHT"
-  local -n test_names="${prefix}_TEST_NAMES"
+  local -n plan_names="${prefix}_TEST_NAMES"
   local -n integration_names="${prefix}_INTEGRATION_TEST_NAMES"
-  local -n test_class="${prefix}_TEST_CLASS"
+  local -n plan_class="${prefix}_TEST_CLASS"
   local -n shard_by_name="${prefix}_TEST_SHARD_BY_NAME"
   local -n shard_totals="${prefix}_TEST_SHARD_TOTALS"
   local -n shard_counts="${prefix}_TEST_SHARD_COUNTS"
-  local -n unfiltered="${prefix}_UNFILTERED"
+  local unfiltered_var="${prefix}_UNFILTERED"
   local test_name weight shard selected_shard selected_total
 
   load_split_test_shard_manifest "${target}"
   discover_split_tests "${target}"
+  local hook_state="${!unfiltered_var}"
 
   shard_by_name=()
   shard_totals=()
@@ -4565,9 +4566,9 @@ plan_split_test_shards() {
     shard_totals[selected_shard]=$((shard_totals[selected_shard] + weight))
     shard_counts[selected_shard]=$((shard_counts[selected_shard] + 1))
   done < <(
-    for test_name in "${test_names[@]}"; do
-      split_test_runs_here "${test_class[${test_name}]}" "${unfiltered}" || continue
-      if [ "${test_class[${test_name}]}" = "integration" ]; then
+    for test_name in "${plan_names[@]}"; do
+      split_test_runs_here "${plan_class[${test_name}]}" "${hook_state}" || continue
+      if [ "${plan_class[${test_name}]}" = "integration" ]; then
         weight="${integration_weight}"
       else
         weight="${ordinary_weight}"
@@ -4576,15 +4577,15 @@ plan_split_test_shards() {
     done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2
   )
 
-  split_plan_scope "${target}" "${unfiltered}" "${#test_names[@]}" "${#integration_names[@]}" "${shard_count}" "${prefix}_TEST_SHARD_COUNTS"
+  split_plan_scope "${target}" "${hook_state}" "${#plan_names[@]}" "${#integration_names[@]}" "${shard_count}" "${prefix}_TEST_SHARD_COUNTS"
   printf '%s test plan: %d shard(s), %d top-level test(s), %d integration-tagged\n' \
-    "${target}" "${shard_count}" "${#test_names[@]}" "${#integration_names[@]}"
+    "${target}" "${shard_count}" "${#plan_names[@]}" "${#integration_names[@]}"
   for ((shard = 1; shard <= shard_count; shard++)); do
     printf '%s test shard %d: relative weight %d, %d test(s)\n' \
       "${target}" "${shard}" "${shard_totals[${shard}]}" "${shard_counts[${shard}]}"
-    for test_name in "${test_names[@]}"; do
+    for test_name in "${plan_names[@]}"; do
       if [ "${shard_by_name[${test_name}]:-0}" -eq "${shard}" ]; then
-        printf '  %s-SHARD %d %s class=%s\n' "${prefix}" "${shard}" "${test_name}" "${test_class[${test_name}]}"
+        printf '  %s-SHARD %d %s class=%s\n' "${prefix}" "${shard}" "${test_name}" "${plan_class[${test_name}]}"
       fi
     done
   done
@@ -4603,9 +4604,9 @@ check_split_test_shard() {
   local key_var="${prefix}_INTEGRATION_PACKAGE_KEY" package_key
   package_key="${!key_var}"
   local -n shard_count="${prefix}_TEST_SHARD_COUNT"
-  local -n test_names="${prefix}_TEST_NAMES"
-  local -n shard_by_name="${prefix}_TEST_SHARD_BY_NAME"
-  local -n shard_counts="${prefix}_TEST_SHARD_COUNTS"
+  local -n run_names="${prefix}_TEST_NAMES"
+  local -n run_by_name="${prefix}_TEST_SHARD_BY_NAME"
+  local -n run_counts="${prefix}_TEST_SHARD_COUNTS"
   local test_name separator="" test_regex='^('
   local selected_count=0
 
@@ -4613,8 +4614,8 @@ check_split_test_shard() {
     die "${target} test shard ${shard} is outside 1..${shard_count}"
   fi
 
-  for test_name in "${test_names[@]}"; do
-    [ "${shard_by_name[${test_name}]:-0}" -eq "${shard}" ] || continue
+  for test_name in "${run_names[@]}"; do
+    [ "${run_by_name[${test_name}]:-0}" -eq "${shard}" ] || continue
     printf '  %s-TEST-RUN %s\n' "${prefix}" "${test_name}"
     test_regex+="${separator}${test_name}"
     separator="|"
@@ -4623,8 +4624,8 @@ check_split_test_shard() {
   test_regex+=')$'
 
   [ "${selected_count}" -gt 0 ] || die "${target} test shard ${shard} selected zero tests"
-  if [ "${selected_count}" -ne "${shard_counts[${shard}]}" ]; then
-    die "${target} test shard ${shard} selected ${selected_count} tests but plan declared ${shard_counts[${shard}]}"
+  if [ "${selected_count}" -ne "${run_counts[${shard}]}" ]; then
+    die "${target} test shard ${shard} selected ${selected_count} tests but plan declared ${run_counts[${shard}]}"
   fi
   if [ "${mode}" = "--dry-run" ]; then
     printf '%s test shard %s: DRY RUN selected %d top-level test(s); no tests executed\n' \

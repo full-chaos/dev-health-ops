@@ -165,3 +165,33 @@ func TestTeamRowsByDayFansOutToEveryLiveCopyTeam(t *testing.T) {
 		t.Errorf("org rows items_completed by team = %v, want %v (each item once, its current copy's team)", got, org)
 	}
 }
+
+// A team set counts an item once when any team of the set owns a copy of it that
+// passes the day, whatever its primary team, under its own primary team's row; an item
+// no team of the set owns counts for none.
+func TestSetRowsByDayCountsAnItemOnceForAnyOwningTeamOfTheSet(t *testing.T) {
+	from, to := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 8, 21, 0, 0, 0, 0, time.UTC)
+	newer := time.Date(2026, 8, 25, 22, 0, 0, 0, time.UTC)
+	doneOn := time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)
+	item := func(id string) Version {
+		v := testCopy(testRepo1, "done", newer, &doneOn)
+		v.Item.WorkItemID = id
+		return v
+	}
+	versions := []Version{item("gh:a/r#1"), item("gh:a/r#2"), item("gh:a/r#3")}
+	address := func(id string) Address { return Address{"github", id, testRepo1} }
+	attributions := map[Address]workitemmetrics.PrimaryAttribution{
+		address("gh:a/r#1"): {TeamID: "team-c"}, address("gh:a/r#2"): {TeamID: "team-a"}, address("gh:a/r#3"): {TeamID: "team-c"},
+	}
+	owners := map[Address][]workitemmetrics.TeamOwner{
+		address("gh:a/r#1"): {{TeamID: "team-a"}},
+		address("gh:a/r#2"): {{TeamID: "team-a"}, {TeamID: "team-b"}},
+	}
+	byTeam := map[string]int{}
+	for _, row := range SetRowsByDay(from, to, versions, attributions, owners)[from] {
+		byTeam[row.TeamID] += row.ItemsCompleted
+	}
+	if want := map[string]int{"team-a": 1, "team-c": 1}; !reflect.DeepEqual(byTeam, want) {
+		t.Errorf("set rows items_completed by team = %v, want %v (gh:a/r#2 once, gh:a/r#1 whose primary team is outside the set, not gh:a/r#3)", byTeam, want)
+	}
+}

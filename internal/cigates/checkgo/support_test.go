@@ -1,7 +1,6 @@
 package checkgo_test
 
 import (
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -10,22 +9,11 @@ import (
 
 // Verbatim copies of helpers that live in a sibling package; this package needs them and cannot import another package's _test files.
 
+// repoRoot is rootOf: every script run that finds the repository through it records the repository as test inputs
+// (CHAOS-11747).
 func repoRoot(t *testing.T) string {
 	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("go.mod not found above the test directory")
-		}
-		dir = parent
-	}
+	return rootOf(t)
 }
 
 func rowFiles(t *testing.T, dir string) []string {

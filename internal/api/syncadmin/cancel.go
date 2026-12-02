@@ -178,7 +178,7 @@ func (h *handlers) cancelRun(w http.ResponseWriter, r *http.Request, runID uuid.
 	if code != "" {
 		body.Set("error_code", code)
 	}
-	policy.WriteModel(w, http.StatusAccepted, body, nil)
+	policy.WriteJSON(w, http.StatusAccepted, body, nil)
 }
 
 // handOffCancel writes the request row (or joins the run's pending one) and its audit row in one transaction.

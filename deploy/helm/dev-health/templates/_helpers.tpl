@@ -1975,3 +1975,29 @@ migrations.hook.extraEnv (dev-health.refuseAuthTableSwitchEnv), which is appende
 {{- end }}
 {{- end }}
 {{- end -}}
+
+{{/*
+CHAOS-13346: the one list of Valkey clients, read by the Valkey NetworkPolicy. A client is a workload that opens a Valkey connection
+(go-api, web, auth-service, and every goWorkers group with `valkey: true`). JSON list of {component, group}; group is empty except for
+go-worker pods. The shared ConfigMaps still carry VALKEY_URI/REDIS_URL, so the pods that only envFrom them (heavy, ops, scheduler,
+reconciler, hook Jobs) hold a URL but are not admitted by the policy.
+*/}}
+{{- define "dev-health.valkeyClients" -}}
+{{- $clients := list }}
+{{- if .Values.goApi.enabled }}{{- $clients = append $clients (dict "component" "go-api" "group" "") }}{{- end }}
+{{- if .Values.web.enabled }}{{- $clients = append $clients (dict "component" "web" "group" "") }}{{- end }}
+{{- if and (eq (include "dev-health.authOn" (dict "flag" "service" "context" .)) "true") .Values.authService.valkey.secretName }}{{- $clients = append $clients (dict "component" "auth-service" "group" "") }}{{- end }}
+{{- if .Values.goWorkers.enabled }}
+{{- range $group := .Values.goWorkers.groups }}
+{{- if $group.valkey }}{{- $clients = append $clients (dict "component" "go-worker" "group" $group.name) }}{{- end }}
+{{- end }}
+{{- end }}
+{{- toJson $clients -}}
+{{- end }}
+
+{{/*
+CHAOS-13346: renders "true" when the in-chart Valkey has its own NetworkPolicy (and so leaves the release-wide one).
+*/}}
+{{- define "dev-health.valkeyOwnNetworkPolicy" -}}
+{{- if and .Values.networkPolicy.enabled .Values.valkey.enabled .Values.valkey.networkPolicy.enabled }}true{{- end }}
+{{- end }}

@@ -77,6 +77,28 @@
           "description": "AOF fsync policy of the in-chart Valkey, checked for every render whether or not valkey.enabled is set. no is refused: the revision-feed floor rule needs a durable AOF.",
           "type": "string",
           "enum": ["everysec", "always"]
+        },
+        "networkPolicy": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "extraPeers": {
+              "description": "CHAOS-13346: extra pods of the release namespace admitted at the Valkey port besides the real clients (for example a metrics collector).",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["matchLabels"],
+                "additionalProperties": false,
+                "properties": {
+                  "matchLabels": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": { "type": "string", "minLength": 1 }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -496,6 +518,7 @@
               "subcommand": { "type": "string", "enum": ["reconciler", "scheduler", "stream-runner", "worker"] },
               "runtimeProfile": { "type": "string", "enum": ["ingest", "external", "pagerduty"] },
               "extraEnv": { "type": "array", "items": { "type": "object", "required": ["name"] } },
+              "valkey": { "type": "boolean" },
               "autoscaling": {
                 "type": "object",
                 "required": ["enabled"],

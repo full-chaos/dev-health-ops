@@ -100,6 +100,7 @@ func (h hit) String() string { return h.path + ":" + h.where + ": " + h.name }
 // trackedFiles is `git ls-files -z` in root. A git failure fails the test: a census that scanned nothing would pass.
 func trackedFiles(t *testing.T, root string) []string {
 	t.Helper()
+	trackRepoHere(t)
 	cmd := exec.Command("git", "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-C", root, "ls-files", "-z")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

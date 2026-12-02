@@ -18,7 +18,7 @@ func TestGoAPIVenuesSetTheLinkTokenSecret(t *testing.T) {
 	}
 	for _, venue := range []struct{ file, start, end string }{
 		{"compose.yml", "\n  go-api:\n", "\n  go-"},
-		{"ci/run_live_backend_e2e.sh", "export AUTH_ACCESS_TOKEN_ISSUER=", "exec \"${BIN_DIR}/dho\" api"},
+		{"ci/run_live_backend_e2e.sh", "export AUTH_ACCESS_TOKEN_ISSUER=", "\"${BIN_DIR}/dho\" api"},
 	} {
 		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(venue.file)))
 		if err != nil {

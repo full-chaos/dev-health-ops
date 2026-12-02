@@ -3465,7 +3465,7 @@ func f11InSet(label string) bool {
 }
 
 // f6Size = SIZE-13902-5.sql (lane file) with the org prefix swapped (sha256 pinned): every gate's U and cap, read before Q-f1, in 7 calls.
-const f6SizeSHA256 = "50ffb26edc16a2b8e73a00680f3b04ad8eea8389506c7468911674534c651c6a"
+const f6SizeSHA256 = "406bc6684a78ab2687d3cee1d239cc2c8797184866f9ab0cf4dbf3a5212cf81f"
 
 const f6Size = `-- SIZE-13902-5: pre-read of CHAOS-13902 (CARD-13902-recompute-36 s12 item 3 (a)). ClickHouse, SELECT only, numbers only. Lane l13902-35 (lead fcsup),
 --   2026-12-02. Prod: NOT EXECUTED.
@@ -3477,6 +3477,11 @@ const f6Size = `-- SIZE-13902-5: pre-read of CHAOS-13902 (CARD-13902-recompute-3
 --      set (stmt2 set 8, stmt6 set 5). Own cost cap n_rep x (3 x PC + 3 x P + ceil(1.25 x (marks x 8192 + PT)) + 2) (PC reads: pc_rows, u_whole, mm; marks / PT of the
 --      hashed tables); own memory gate 1 x u_whole + B, u_whole = the META bytes of the hashed tables.
 -- WANT (pm, per call): as SIZE-13902-4: EXACTLY its rows; EVERY margin_ok = 1 and cap_ok = 1; read_rows <= that call's read_rows_cap; else STOP.
+--   H3 (-12 INFO, lead 2026-12-02) calls 6 and 7 also print one INFO row per table of their set (6 / 3 rows: stmt 0, u_kind 'info:<table>', u = the
+--      META bytes of the table's named columns, every org; no margin rule: u_limit 0, margin_ok 1, cap_ok 1); their sum = the FLOOR-13902-10 stmt2 / stmt6
+--      gate U. A margin_ok 0 STOP at call 6 / 7 is the expected safe ending when ci_pipeline_runs holds most of u; the INFO rows tell which table
+--      holds it (the -13 input). Rows ORDER BY stmt, u_kind (the INFO rows first). Own cost cap of calls 6-7: 4 x PC (pc_rows, u_whole, mm, the info read).
+--      SIZE out: 30 gate rows + 9 INFO rows = 39 rows, 42 lines.
 -- SIZE-13902-4: pre-read of CHAOS-13902 (CARD-13902-recompute-35 s12 item 3 (a): after the RECORD line and M1, before the QF1 fill, Q0 and
 --   Q-f1). ClickHouse, SELECT only, numbers only (no id, no text of a row). Lane l13902-35 (lead fcsup), 2026-12-02. Prod: NOT EXECUTED.
 -- Hunks vs SIZE-13902-3 d750edd04147 (frozen; its call 1 STOPPED on prod: margin_ok 0 for stmt1, stmt2, stmt6; card -35 s12):
@@ -3704,11 +3709,13 @@ ORDER BY stmt;
 --   tables + ONE gated grouped scan of each hashed table (cicd_metrics_daily, testops_pipeline_metrics_daily, testops_pipeline_stability, testops_quality_drag, testops_release_confidence: the org's rows, every version, no FINAL, no day range: >= the
 --   part's FLOOR scan terms at any chunk) + the META bytes of ci_pipeline_runs (WHOLE, every org: the same mem_in as the parts). Cost cap n_rep x (3 x PC
 --   + 3 x P + ceil(1.25 x (marks x 8192 + PT)) + 2) (marks / PT of the hashed tables); memory gate 1 x u_whole + B (u_whole = the META bytes of the hashed tables). WANT 6 rows.
+--   (-12 INFO) + 6 INFO rows (stmt 0, k 0, u_kind 'info:<table>', u = the META bytes of that table's named columns, every org; u_limit 0,
+--   u_ratio 0, margin_ok 1, cap_ok 1, stmt_cap 0: NO margin rule; their sum = the FLOOR-13902-10 stmt2 gate U): the -13 input. 4 x PC: + the info read.
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT count() FROM system.parts_columns WHERE database = currentDatabase()) AS pc_rows,
   (SELECT count() FROM system.parts WHERE database = currentDatabase()) AS p_rows,
   (SELECT (sum(marks), count()) FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS scan_meta,
-  (SELECT n_rep * (3 * pc_rows + 3 * p_rows + intDiv(5 * (tupleElement(scan_meta, 1) * 8192 + tupleElement(scan_meta, 2)) + 3, 4) + 2)) AS read_rows_cap,
+  (SELECT n_rep * (4 * pc_rows + 3 * p_rows + intDiv(5 * (tupleElement(scan_meta, 1) * 8192 + tupleElement(scan_meta, 2)) + 3, 4) + 2)) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
   (SELECT sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('cicd_metrics_daily', 'org_id'), ('cicd_metrics_daily', 'repo_id'), ('cicd_metrics_daily', 'day'), ('cicd_metrics_daily', 'retracted'), ('cicd_metrics_daily', 'computed_at'), ('testops_pipeline_metrics_daily', 'org_id'), ('testops_pipeline_metrics_daily', 'repo_id'), ('testops_pipeline_metrics_daily', 'day'), ('testops_pipeline_metrics_daily', 'retracted'), ('testops_pipeline_metrics_daily', 'computed_at'), ('testops_pipeline_stability', 'org_id'), ('testops_pipeline_stability', 'repo_id'), ('testops_pipeline_stability', 'day'), ('testops_pipeline_stability', 'retracted'), ('testops_pipeline_stability', 'computed_at'), ('testops_quality_drag', 'org_id'), ('testops_quality_drag', 'repo_id'), ('testops_quality_drag', 'day'), ('testops_quality_drag', 'retracted'), ('testops_quality_drag', 'computed_at'), ('testops_release_confidence', 'org_id'), ('testops_release_confidence', 'repo_id'), ('testops_release_confidence', 'day'), ('testops_release_confidence', 'retracted'), ('testops_release_confidence', 'computed_at'))))
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence') AND cost_gate = 0) AS u_whole,
@@ -3723,8 +3730,8 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0 GROUP BY h) AS g) AS u_t4,
   (SELECT groupArray((g.h, g.u)) FROM (SELECT cityHash64(day) % 6 AS h, sum(byteSize(org_id, repo_id, day, retracted, computed_at)) AS u FROM testops_release_confidence
      WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0 GROUP BY h) AS g) AS u_t5
-SELECT s.stmt AS stmt, s.k AS k, s.u_kind AS u_kind, s.u AS u, intDiv(1073741824 - 402653184 - 1, s.k) AS u_limit,
-  round(s.u / intDiv(1073741824 - 402653184 - 1, s.k), 4) AS u_ratio, toUInt8(s.u * 5 < 4 * intDiv(1073741824 - 402653184 - 1, s.k)) AS margin_ok,
+SELECT s.stmt AS stmt, s.k AS k, s.u_kind AS u_kind, s.u AS u, if(s.k = 0, 0, intDiv(1073741824 - 402653184 - 1, s.k)) AS u_limit,
+  if(s.k = 0, 0, round(s.u / intDiv(1073741824 - 402653184 - 1, s.k), 4)) AS u_ratio, if(s.k = 0, toUInt8(1), toUInt8(s.u * 5 < 4 * intDiv(1073741824 - 402653184 - 1, s.k))) AS margin_ok,
   s.stmt_cap AS stmt_cap, toUInt8(s.stmt_cap < 20000000) AS cap_ok, read_rows_cap, toString(now('UTC')) AS read_at
 FROM (
   SELECT toUInt8(arrayElement([2, 23, 24, 25, 26, 27], x.part + 1)) AS stmt, toUInt64(8) AS k, 'scan' AS u_kind,
@@ -3735,19 +3742,27 @@ FROM (
           FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('ci_pipeline_runs') AND cost_gate = 0) AS mm
   CROSS JOIN (SELECT sum(marks * multiIf(table = 'ci_pipeline_runs', 2, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) AS w, count() AS p FROM system.parts
           WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence') AND cost_gate = 0) AS pp
+  UNION ALL
+  SELECT toUInt8(0) AS stmt, toUInt64(0) AS k, concat('info:', it.t) AS u_kind,
+    toUInt64(arraySum(arrayMap(y -> if(tupleElement(y, 1) = it.t, tupleElement(y, 2), 0), tw.tu))) AS u, toUInt64(0) AS stmt_cap
+  FROM (SELECT arrayJoin(['ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence']) AS t) AS it
+  CROSS JOIN (SELECT groupArray((w.table, w.u)) AS tu FROM (SELECT table, sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('ci_pipeline_runs', 'org_id'), ('ci_pipeline_runs', 'repo_id'), ('ci_pipeline_runs', 'run_id'), ('ci_pipeline_runs', 'last_synced'), ('ci_pipeline_runs', 'status'), ('ci_pipeline_runs', 'started_at'), ('ci_pipeline_runs', 'finished_at'), ('cicd_metrics_daily', 'org_id'), ('cicd_metrics_daily', 'repo_id'), ('cicd_metrics_daily', 'day'), ('cicd_metrics_daily', 'retracted'), ('cicd_metrics_daily', 'computed_at'), ('testops_pipeline_metrics_daily', 'org_id'), ('testops_pipeline_metrics_daily', 'repo_id'), ('testops_pipeline_metrics_daily', 'day'), ('testops_pipeline_metrics_daily', 'retracted'), ('testops_pipeline_metrics_daily', 'computed_at'), ('testops_pipeline_stability', 'org_id'), ('testops_pipeline_stability', 'repo_id'), ('testops_pipeline_stability', 'day'), ('testops_pipeline_stability', 'retracted'), ('testops_pipeline_stability', 'computed_at'), ('testops_quality_drag', 'org_id'), ('testops_quality_drag', 'repo_id'), ('testops_quality_drag', 'day'), ('testops_quality_drag', 'retracted'), ('testops_quality_drag', 'computed_at'), ('testops_release_confidence', 'org_id'), ('testops_release_confidence', 'repo_id'), ('testops_release_confidence', 'day'), ('testops_release_confidence', 'retracted'), ('testops_release_confidence', 'computed_at')))) AS u
+          FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence') AND cost_gate = 0 GROUP BY table) AS w) AS tw
 ) AS s
 WHERE cost_gate = 0 AND mem_gate = 0
-ORDER BY stmt;
+ORDER BY stmt, u_kind;
 
 -- stmt7 SIZE call 7 of 7: rows stmt6, stmt28, stmt29, stmt30 of FLOOR-13902-12 (the 4 hash parts of FLOOR-13902-10 stmt6, part 0..3). System
 --   tables + ONE gated grouped scan of each hashed table (coverage_snapshots, testops_coverage_metrics_daily: the org's rows, every version, no FINAL, no day range: >= the
 --   part's FLOOR scan terms at any chunk) + the META bytes of ci_pipeline_runs (WHOLE, every org: the same mem_in as the parts). Cost cap n_rep x (3 x PC
 --   + 3 x P + ceil(1.25 x (marks x 8192 + PT)) + 2) (marks / PT of the hashed tables); memory gate 1 x u_whole + B (u_whole = the META bytes of the hashed tables). WANT 4 rows.
+--   (-12 INFO) + 3 INFO rows (stmt 0, k 0, u_kind 'info:<table>', u = the META bytes of that table's named columns, every org; u_limit 0,
+--   u_ratio 0, margin_ok 1, cap_ok 1, stmt_cap 0: NO margin rule; their sum = the FLOOR-13902-10 stmt6 gate U): the -13 input. 4 x PC: + the info read.
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT count() FROM system.parts_columns WHERE database = currentDatabase()) AS pc_rows,
   (SELECT count() FROM system.parts WHERE database = currentDatabase()) AS p_rows,
   (SELECT (sum(marks), count()) FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('coverage_snapshots', 'testops_coverage_metrics_daily')) AS scan_meta,
-  (SELECT n_rep * (3 * pc_rows + 3 * p_rows + intDiv(5 * (tupleElement(scan_meta, 1) * 8192 + tupleElement(scan_meta, 2)) + 3, 4) + 2)) AS read_rows_cap,
+  (SELECT n_rep * (4 * pc_rows + 3 * p_rows + intDiv(5 * (tupleElement(scan_meta, 1) * 8192 + tupleElement(scan_meta, 2)) + 3, 4) + 2)) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
   (SELECT sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('coverage_snapshots', 'org_id'), ('coverage_snapshots', 'repo_id'), ('coverage_snapshots', 'run_id'), ('coverage_snapshots', 'snapshot_id'), ('coverage_snapshots', 'last_synced'), ('testops_coverage_metrics_daily', 'org_id'), ('testops_coverage_metrics_daily', 'repo_id'), ('testops_coverage_metrics_daily', 'day'), ('testops_coverage_metrics_daily', 'retracted'), ('testops_coverage_metrics_daily', 'computed_at'))))
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('coverage_snapshots', 'testops_coverage_metrics_daily') AND cost_gate = 0) AS u_whole,
@@ -3756,8 +3771,8 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0 GROUP BY h) AS g) AS u_t1,
   (SELECT groupArray((g.h, g.u)) FROM (SELECT cityHash64(day) % 4 AS h, sum(byteSize(org_id, repo_id, day, retracted, computed_at)) AS u FROM testops_coverage_metrics_daily
      WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0 GROUP BY h) AS g) AS u_t2
-SELECT s.stmt AS stmt, s.k AS k, s.u_kind AS u_kind, s.u AS u, intDiv(1073741824 - 402653184 - 1, s.k) AS u_limit,
-  round(s.u / intDiv(1073741824 - 402653184 - 1, s.k), 4) AS u_ratio, toUInt8(s.u * 5 < 4 * intDiv(1073741824 - 402653184 - 1, s.k)) AS margin_ok,
+SELECT s.stmt AS stmt, s.k AS k, s.u_kind AS u_kind, s.u AS u, if(s.k = 0, 0, intDiv(1073741824 - 402653184 - 1, s.k)) AS u_limit,
+  if(s.k = 0, 0, round(s.u / intDiv(1073741824 - 402653184 - 1, s.k), 4)) AS u_ratio, if(s.k = 0, toUInt8(1), toUInt8(s.u * 5 < 4 * intDiv(1073741824 - 402653184 - 1, s.k))) AS margin_ok,
   s.stmt_cap AS stmt_cap, toUInt8(s.stmt_cap < 20000000) AS cap_ok, read_rows_cap, toString(now('UTC')) AS read_at
 FROM (
   SELECT toUInt8(arrayElement([6, 28, 29, 30], x.part + 1)) AS stmt, toUInt64(5) AS k, 'scan' AS u_kind,
@@ -3768,9 +3783,15 @@ FROM (
           FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('ci_pipeline_runs') AND cost_gate = 0) AS mm
   CROSS JOIN (SELECT sum(marks * multiIf(table = 'ci_pipeline_runs', 2, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) AS w, count() AS p FROM system.parts
           WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily') AND cost_gate = 0) AS pp
+  UNION ALL
+  SELECT toUInt8(0) AS stmt, toUInt64(0) AS k, concat('info:', it.t) AS u_kind,
+    toUInt64(arraySum(arrayMap(y -> if(tupleElement(y, 1) = it.t, tupleElement(y, 2), 0), tw.tu))) AS u, toUInt64(0) AS stmt_cap
+  FROM (SELECT arrayJoin(['ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily']) AS t) AS it
+  CROSS JOIN (SELECT groupArray((w.table, w.u)) AS tu FROM (SELECT table, sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('ci_pipeline_runs', 'org_id'), ('ci_pipeline_runs', 'repo_id'), ('ci_pipeline_runs', 'run_id'), ('ci_pipeline_runs', 'last_synced'), ('ci_pipeline_runs', 'status'), ('ci_pipeline_runs', 'started_at'), ('ci_pipeline_runs', 'finished_at'), ('coverage_snapshots', 'org_id'), ('coverage_snapshots', 'repo_id'), ('coverage_snapshots', 'run_id'), ('coverage_snapshots', 'snapshot_id'), ('coverage_snapshots', 'last_synced'), ('testops_coverage_metrics_daily', 'org_id'), ('testops_coverage_metrics_daily', 'repo_id'), ('testops_coverage_metrics_daily', 'day'), ('testops_coverage_metrics_daily', 'retracted'), ('testops_coverage_metrics_daily', 'computed_at')))) AS u
+          FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily') AND cost_gate = 0 GROUP BY table) AS w) AS tw
 ) AS s
 WHERE cost_gate = 0 AND mem_gate = 0
-ORDER BY stmt;
+ORDER BY stmt, u_kind;
 `
 
 var f6Pairs = map[string][]string{
@@ -5233,10 +5254,49 @@ func f10SizeOwn(t *testing.T, ctx context.Context, conn driver.Conn, s f10SizeSt
 		t.Fatalf("scan marks: %v", err)
 	}
 	pcReads := uint64(3)
-	if s.kind == "split" && len(f6Specs[s.labels[0]].whole) == 0 {
-		pcReads = 2 // (-12) a set with a whole table also reads its mem_in: 3 x PC
+	if s.kind == "split" {
+		pcReads = 2
+		if len(f6Specs[s.labels[0]].whole) > 0 {
+			pcReads = 4 // (-12) a set with a whole table also reads its mem_in and the INFO rows' parts_columns: 4 x PC
+		}
 	}
 	return pcReads*pc + 3*p + (5*(marks*8192+parts)+3)/4 + 2, f10UWhole(t, ctx, conn, s.tables) + 402653184
+}
+
+// f10SizeInfo (-12 INFO): a split call with a whole table (calls 6-7) prints one INFO row per table of its set (stmt 0, k 0, u_kind
+// 'info:<table>', u = the META bytes of the table's named columns, every org; u_limit 0, margin_ok 1, cap_ok 1, stmt_cap 0) and their sum
+// = the FLOOR-13902-10 statement's gate U (f10stmt2 / f10stmt6 meta); every other call prints none.
+func f10SizeInfo(t *testing.T, ctx context.Context, conn driver.Conn, ph string, s f10SizeStmt, info []map[string]string, capRows uint64) {
+	t.Helper()
+	ref := "f10" + s.labels[0]
+	if s.kind != "split" || len(f6Specs[s.labels[0]].whole) == 0 {
+		if len(info) != 0 {
+			t.Errorf("%s: %d INFO rows, want 0", ph, len(info))
+		}
+		return
+	}
+	want := f6Specs[ref].names()
+	var got []string
+	var sum uint64
+	for _, r := range info {
+		table := strings.TrimPrefix(r["u_kind"], "info:")
+		got = append(got, table)
+		var u uint64
+		q := "SELECT " + (f6Spec{whole: []string{table}}).wholeSum() + " FROM system.parts_columns WHERE database = currentDatabase() AND table = '" + table + "'"
+		if err := conn.QueryRow(ctx, q).Scan(&u); err != nil {
+			t.Fatalf("%s INFO %s: %v", ph, table, err)
+		}
+		if r["stmt"] != "0" || r["k"] != "0" || r["u"] != fmt.Sprint(u) || r["u_limit"] != "0" || r["margin_ok"] != "1" || r["cap_ok"] != "1" || r["stmt_cap"] != "0" || r["read_rows_cap"] != fmt.Sprint(capRows) {
+			t.Errorf("%s INFO %s: row %v, want stmt 0, k 0, u %d (META), u_limit 0, margin_ok 1, cap_ok 1, stmt_cap 0, read_rows_cap %d", ph, table, r, u, capRows)
+		}
+		sum += u
+	}
+	m := f6Specs[ref].meta(t, ctx, conn)
+	if strings.Join(got, " ") != strings.Join(want, " ") || sum != m.u {
+		t.Errorf("%s INFO: tables %v (want %v), sum %d, want the %s gate U %d", ph, got, want, sum, ref, m.u)
+	} else {
+		t.Logf("SIZE %s INFO: %d tables, sum %d = the %s gate U (META, every org)", ph, len(got), sum, ref)
+	}
 }
 
 // f10SizeRun runs the 7 SIZE-13902-5 statements in file order, one call each (threads > 0 sets max_threads; mut(i, text) changes
@@ -5267,7 +5327,12 @@ func f10SizeRun(t *testing.T, ctx context.Context, conn driver.Conn, run *f6Run,
 			return out, i, err
 		}
 		var labels []string
+		var info []map[string]string
 		for _, r := range got {
+			if strings.HasPrefix(r["u_kind"], "info:") {
+				info = append(info, r)
+				continue
+			}
 			label := "stmt" + r["stmt"]
 			labels = append(labels, label)
 			sp, ok := f6Specs[label]
@@ -5288,6 +5353,7 @@ func f10SizeRun(t *testing.T, ctx context.Context, conn driver.Conn, run *f6Run,
 		if strings.Join(labels, " ") != strings.Join(s.labels, " ") {
 			t.Errorf("%s: rows %v, want %v", ph, labels, s.labels)
 		}
+		f10SizeInfo(t, ctx, conn, ph, s, info, capRows)
 		if len(q.types) != 1 || q.types[0] != "QueryFinish" || q.read > capRows {
 			t.Errorf("%s: query_log %v read_rows %d, want [QueryFinish] and <= its own read_rows_cap %d", ph, q.types, q.read, capRows)
 		}

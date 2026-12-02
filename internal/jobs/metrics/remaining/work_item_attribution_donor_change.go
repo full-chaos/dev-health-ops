@@ -14,7 +14,10 @@ import (
 
 // workItemAttributionNewestPrimary is an item's newest primary row
 // (work_item_team_attributions, by computed_at), and its newest linked_issue
-// row, primary or not (an issue's linked_issue row is provenance only).
+// row, primary or not (an issue's linked_issue row is provenance only). An id
+// stored under more than one repository whose copies' newest primary rows name
+// more than one team has no TeamID, as teamattribution LoadDonorRows gives it
+// no donor row.
 type workItemAttributionNewestPrimary struct {
 	TeamID, Source, Evidence     string
 	ComputedAt                   time.Time
@@ -354,17 +357,31 @@ func (executor *WorkItemAttributionExecutor) loadNewestPrimaryRows(
 	for _, chunk := range chunkStringsByRenderedBytes(ids, workItemAttributionMaxArrayBytes) {
 		rows, err := executor.conn.Query(ctx, `
 SELECT work_item_id,
-       argMaxIf(ifNull(team_id, ''), computed_at, is_primary = 1),
-       argMaxIf(toString(source), computed_at, is_primary = 1),
-       argMaxIf(evidence, computed_at, is_primary = 1),
-       maxIf(computed_at, is_primary = 1),
-       argMaxIf(ifNull(team_id, ''), computed_at, source = 'linked_issue'),
-       argMaxIf(evidence, computed_at, source = 'linked_issue'),
-       maxIf(computed_at, source = 'linked_issue')
-FROM work_item_team_attributions FINAL
-WHERE org_id = ? AND has(?, work_item_id) AND (is_primary = 1 OR source = 'linked_issue')
+       if(uniqExactIf(repo_id, copy_primary) > 1 AND uniqExactIf(copy_team_id, copy_primary AND copy_team_id != '') > 1,
+          '', argMaxIf(copy_team_id, copy_computed_at, copy_primary)),
+       argMaxIf(copy_source, copy_computed_at, copy_primary),
+       argMaxIf(copy_evidence, copy_computed_at, copy_primary),
+       maxIf(copy_computed_at, copy_primary),
+       argMaxIf(copy_linked_team_id, copy_linked_computed_at, copy_linked),
+       argMaxIf(copy_linked_evidence, copy_linked_computed_at, copy_linked),
+       maxIf(copy_linked_computed_at, copy_linked)
+FROM (
+    SELECT work_item_id, repo_id,
+           countIf(is_primary = 1) > 0 AS copy_primary,
+           argMaxIf(ifNull(team_id, ''), computed_at, is_primary = 1) AS copy_team_id,
+           argMaxIf(toString(source), computed_at, is_primary = 1) AS copy_source,
+           argMaxIf(evidence, computed_at, is_primary = 1) AS copy_evidence,
+           maxIf(computed_at, is_primary = 1) AS copy_computed_at,
+           countIf(source = 'linked_issue') > 0 AS copy_linked,
+           argMaxIf(ifNull(team_id, ''), computed_at, source = 'linked_issue') AS copy_linked_team_id,
+           argMaxIf(evidence, computed_at, source = 'linked_issue') AS copy_linked_evidence,
+           maxIf(computed_at, source = 'linked_issue') AS copy_linked_computed_at
+    FROM work_item_team_attributions FINAL
+    WHERE org_id = ? AND has(?, work_item_id) AND (is_primary = 1 OR source = 'linked_issue')
+    GROUP BY work_item_id, repo_id
+)
 GROUP BY work_item_id
-HAVING countIf(is_primary = 1) > 0`, orgID, chunk)
+HAVING countIf(copy_primary) > 0`, orgID, chunk)
 		if err != nil {
 			return nil, stepcause.Failure(stepcause.QueryNewestPrimaryRowsDonorChange, err)
 		}

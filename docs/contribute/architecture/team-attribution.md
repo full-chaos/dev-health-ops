@@ -337,7 +337,7 @@ flowchart TD
 > (`LoadIssueLinkedPullRequests`), and a backstop run of a repository whose ownership changed re-derives the
 > issues linked to it. **A link change re-derives the issue:** each backstop run reads the stored rows (no
 > watermark, like a changed donor row) and re-derives an issue (not a pull / merge request) when a link its
-> newest rows name (`repo_ownership` evidence, any `is_primary`) is gone, has another tier or is below its best
+> newest rows (those of the issue's own copy: the rows under the repository of the `work_items` row the run reads) name (`repo_ownership` evidence, any `is_primary`) is gone, has another tier or is below its best
 > tier now; when a best-tier link was written after its newest rows; or when its primary is `unassigned` or
 > `manual_fallback`, it has a best-tier link, and the cascade on the facts of its day (the re-derive's own) gives
 > another primary. The re-derive writes the cascade's full new row set (another owner, a project or fallback
@@ -433,7 +433,9 @@ donor id order and the evidence names no tier. Pinned by `TestLinkedIssueDonorNa
 that run computes for it with the facts of the linked item's day (a daily partition's day; the backstop's
 day of each linked item; a provider sync for the items it syncs); any other donor gives its stored newest
 primary row in `work_item_team_attributions` (`ClickHouseFactSource.LoadDonorRows`), with that row's team
-and source, never a resolution of it. A donor with no row of its own gives nothing (the item falls
+and source, never a resolution of it. A donor id stored under more than one repository (a GitHub issue on a
+Projects v2 board is also written under the zero repository) whose copies' newest primary rows name more than one
+team gives no row, whichever copy is newer; the donor-change trigger reads it the same way. A donor with no row of its own gives nothing (the item falls
 through) until it is attributed; a later run then copies its row. **A later change of the donor's row
 re-derives the items that copy it:** each backstop run reads the stored rows and re-derives an
 item that inherits through an inheritable edge when one of its donors has a primary row newer than the

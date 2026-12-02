@@ -83,6 +83,7 @@ var defaultLoggingCalls = map[string]map[string]bool{
 func loadCmdPackages(t *testing.T) (map[string]listedPackage, map[string][]*ast.File, *token.FileSet) {
 	t.Helper()
 	root := moduleRoot(t)
+	trackRepoHere(t)
 	command := exec.Command("go", "list", "-deps", "-json=ImportPath,Name,Dir,GoFiles,CgoFiles,Deps,Module", "./cmd/...")
 	command.Dir = root
 	output, err := command.Output()

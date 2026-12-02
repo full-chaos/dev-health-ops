@@ -127,6 +127,7 @@ func TestServiceVerbsCannotMigrate(t *testing.T) {
 
 func goListDeps(t *testing.T, pkg string) []listedPackage {
 	t.Helper()
+	trackRepoHere(t)
 	command := exec.Command("go", "list", "-deps", "-json=ImportPath,Dir,GoFiles,Imports,Module", pkg)
 	output, err := command.Output()
 	if err != nil {

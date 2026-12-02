@@ -603,6 +603,7 @@ func TestProviderOriginContentNeverEntersAnErrorAtItsSource(t *testing.T) {
 		arguments = append(arguments, "./cmd/"+binary)
 	}
 	arguments = append(arguments, workerPackages...)
+	trackRepoHere(t)
 	command := exec.Command("go", arguments...)
 	command.Dir = root
 	output, err := command.Output()

@@ -23,6 +23,7 @@ import (
 	"github.com/full-chaos/dev-health-go/llm"
 
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
 )
 
 // No-regression guard for serving OpenAI through the shared llm package: the
@@ -46,6 +47,10 @@ const (
 // testdata would be a Python golden the record verb never made.
 func sharedOracleDir(t *testing.T) string {
 	t.Helper()
+	root := moduleRootHere(t)
+	if err := cacheinputs.Track(filepath.Join(root, "go.mod"), filepath.Join(root, "go.sum")); err != nil {
+		t.Fatal(err)
+	}
 	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/full-chaos/dev-health-go").Output()
 	dir := strings.TrimSpace(string(out))
 	if err != nil || dir == "" {

@@ -1,0 +1,17 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+// CHAOS-11747: TestServiceVerbsCannotMigrate reads the repository through a go child (go build / list / run, or a binary built from the module) that reads the module.
+// Those inputs must be in the test log, as go test writes it, or an edit to them keeps a cached result.
+func TestARepoChildReadListsItsInputsAsTestInputs(t *testing.T) {
+	opened := testLogOpens(t, "-test.run=^TestServiceVerbsCannotMigrate$")
+	for _, want := range []string{filepath.Join(moduleRootHere(t), "go.sum"), filepath.Join(moduleRootHere(t), "internal")} {
+		if !opened[want] {
+			t.Errorf("the test log of TestServiceVerbsCannotMigrate lists no open of %s", want)
+		}
+	}
+}

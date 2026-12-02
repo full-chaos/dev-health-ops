@@ -40,6 +40,9 @@ func runWithOverlay(t *testing.T, c overlayCase) (string, bool) {
 
 func runOverlayAtRoot(t *testing.T, root string, c overlayCase) (string, bool) {
 	t.Helper()
+	if root == realRoot(t) {
+		trackRepoHere(t) // the nested go test builds and runs the guard over the real module
+	}
 	src := filepath.Join(root, filepath.FromSlash(c.file))
 	b, err := os.ReadFile(src)
 	if err != nil {

@@ -15,6 +15,7 @@ const (
 
 func deps(t *testing.T, pkg string) []string {
 	t.Helper()
+	trackRepoHere(t)
 	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", pkg).CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list %s: %v\n%s", pkg, err, out)
@@ -58,6 +59,7 @@ func TestPackageImportsNoTokenOrClaimsPackage(t *testing.T) {
 }
 
 func TestNoAuthPackageImportsEntitlement(t *testing.T) {
+	trackRepoHere(t)
 	out, err := exec.Command("go", "list", "-f", "{{.ImportPath}} {{join .Imports \" \"}}", "github.com/full-chaos/dev-health-ops/internal/auth/...").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v\n%s", err, out)

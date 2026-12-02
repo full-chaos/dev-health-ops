@@ -16,22 +16,17 @@ internal/cigates/chartgates	dynamic,go	existing before the gate (CHAOS-11747): t
 internal/cigates/chdatetime	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/chparams	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/docmaketargets	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/docs	bash,git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/docstools	dynamic,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/frozengoldens	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/livee2e	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/metricsproof	bash	inline: the test reads ci/run_metrics_executed_proof.sh itself and sources one extracted function from a temp file; the child reads no repo file
 internal/cigates/nopython	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/proofteardown	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/racescope	bash	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/raceunweighted	bash	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/releasetag	dynamic,git,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/retiredcredentialnames	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/retiredservicecred	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/suitecatalog	bash	temp tree only: the test copies ci/run_shell_tests.sh into a temp tree with a stub catalog and suite; the child reads no repo file
-internal/cigates/testshard	awk,bash,dynamic,env,go,jq	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/webproxyproof	docker	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/workflowpaths	bash,git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/deploy/inputs	dynamic	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/fixturescli	git,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/gqlgenguard	dynamic,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
@@ -54,4 +49,3 @@ internal/testsupport/goldenscan	dynamic	existing before the gate (CHAOS-11747): 
 internal/testsupport/ratchet	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/testsupport/ratchet/cmd/ratchets	git,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/testsupport/recordedfiles	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/testsupport/venuechanged	bash,go	existing before the gate (CHAOS-11747): the reads of its children are not checked yet

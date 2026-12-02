@@ -107,6 +107,15 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 			t.Errorf("%s render: %d PDP rate-limit env entries, want four per auth-service Deployment", name, n)
 		}
 		tip = pdpEnv.ReplaceAllString(tip, "")
+		// The River step (the River hook, and the migrate Job that runs it) gained the always-rendered pair AUTH_PROXY_ORG_PROVISIONING and
+		// AUTH_USERS_OWNED after the base (CHAOS-10867): with both off, as here, the two "false" entries are left out of the tip, once each per
+		// River-step Job where it renders.
+		riverPair := regexp.MustCompile(`            - name: AUTH_(PROXY_ORG_PROVISIONING|USERS_OWNED)\n              value: "false"\n`)
+		riverJobs := strings.Count(tip, "kind: Job\nmetadata:\n  name: a-dev-health-migrate\n") + strings.Count(tip, "kind: Job\nmetadata:\n  name: a-dev-health-river-migrate\n")
+		if n := len(riverPair.FindAllString(tip, -1)); n < 2*riverJobs {
+			t.Errorf("%s render: %d River-step switch entries, want two per River-step Job (%d Jobs)", name, n, riverJobs)
+		}
+		tip = riverPair.ReplaceAllString(tip, "")
 		// The Valkey args gained a pinned --appendfsync after the base: that one pair is left out of the tip, exactly once.
 		fsyncArgs := "            - --appendfsync\n            - everysec\n"
 		if n := strings.Count(tipValkey, fsyncArgs); n != 1 {

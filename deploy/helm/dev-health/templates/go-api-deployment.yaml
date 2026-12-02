@@ -351,11 +351,6 @@ spec:
             - name: {{ index . 0 }}
               value: {{ ternary "true" "false" (index . 1) | quote }}
             {{- end }}
-            {{- /* CHAOS-11858: rendered only when on, so the default manifest carries no trace of it. */}}
-            {{- if eq (default false (default dict .Values.goApi.authProxy).orgProvisioning) true }}
-            - name: AUTH_PROXY_ORG_PROVISIONING
-              value: "true"
-            {{- end }}
             {{- /* CHAOS-12914: rendered only when on; the render refuses it below phase 2. */}}
             {{- if eq (default false (default dict .Values.goApi.authProxy).impersonation) true }}
             - name: AUTH_PROXY_IMPERSONATION
@@ -378,9 +373,9 @@ spec:
               value: "workload"
             {{- end }}
             {{- end }}
-            {{- if eq (include "dev-health.authOn" (dict "flag" "goApiUsersOwned" "context" .)) "true" }}
-            - name: AUTH_USERS_OWNED
-              value: "true"
+            {{- /* CHAOS-11858, CHAOS-10867: AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED, each only when on, so the default manifest carries no trace of them; the River step renders the same pair (dev-health.authTableSwitchEnv). */}}
+            {{- with include "dev-health.authTableSwitchEnv" (dict "context" . "always" false) | trim }}
+            {{- . | nindent 12 }}
             {{- end }}
             {{- if eq (include "dev-health.platformRolesOwned" .) "true" }}
             - name: AUTH_PLATFORM_ROLES_OWNED

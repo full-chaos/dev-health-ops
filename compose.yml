@@ -773,6 +773,11 @@ services:
       # (auth-service writes refresh_tokens, go-api only revokes), and go-api's
       # /readyz refuses a login that does not hold exactly that manifest.
       AUTH_PROXY_SESSIONS: "true"
+      # CHAOS-10867: the pair that decides whether the api role keeps its direct writes on memberships, org_invites and
+      # organizations (the reduced manifest only with both on). go-api carries the same two below, and
+      # ci/auth_session_issue_workload.override.yml turns the first on for both.
+      AUTH_PROXY_ORG_PROVISIONING: ${AUTH_PROXY_ORG_PROVISIONING:-false}
+      AUTH_USERS_OWNED: ${AUTH_USERS_OWNED:-true}
       # The two plane logins that go-river-provision creates get their table
       # privileges HERE: `dho migrate river` applies the api manifest to
       # API_DATABASE_ROLE (unset: devhealth_api) and applies the query-api
@@ -1194,6 +1199,9 @@ services:
       # service below that reads it has the same default. go-api refuses it
       # without sessions, local login and credentials forwarded (above).
       AUTH_USERS_OWNED: ${AUTH_USERS_OWNED:-true}
+      # CHAOS-10867: with AUTH_USERS_OWNED, the provisioning switch is the other half of the pair go-river-migrate reads to
+      # decide the api role's grant (same default there).
+      AUTH_PROXY_ORG_PROVISIONING: ${AUTH_PROXY_ORG_PROVISIONING:-false}
       # Observability: OpenTelemetry (traces and metrics to SigNoz). Off by
       # default.
       OTEL_ENABLED: ${OTEL_ENABLED:-false}

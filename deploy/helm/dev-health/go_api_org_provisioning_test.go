@@ -45,8 +45,14 @@ func TestOrgProvisioningOffRendersByteEqualToNoValueAtAllPhases(t *testing.T) {
 		if env := proxyEnv(t, base); env[orgProvisioningEnv] != "" {
 			t.Errorf("phase %s: the default render sets %s=%q", phase, orgProvisioningEnv, env[orgProvisioningEnv])
 		}
-		if strings.Contains(baseOut, orgProvisioningEnv) {
-			t.Errorf("phase %s: the default render mentions %s", phase, orgProvisioningEnv)
+		// Only the River step names it by default, and as "false" (go-api renders it only when on).
+		for _, value := range orgProvisioningEntryValues(baseOut) {
+			if value != "false" {
+				t.Errorf("phase %s: the default render sets %s=%q", phase, orgProvisioningEnv, value)
+			}
+		}
+		if strings.Count(baseOut, orgProvisioningEnv) != len(orgProvisioningEntryValues(baseOut)) {
+			t.Errorf("phase %s: the default render mentions %s outside an env entry", phase, orgProvisioningEnv)
 		}
 	}
 }
@@ -66,8 +72,8 @@ func TestOrgProvisioningOnRendersTheSwitchTrueAndNothingElse(t *testing.T) {
 		if got := proxyEnv(t, docs)[orgProvisioningEnv]; got != "true" {
 			t.Fatalf("phase %s: %s = %q, want \"true\"", phase, orgProvisioningEnv, got)
 		}
-		// The switch is one env entry (2 lines) on go-api and the same entry on the River step that grants the api role
-		// (CHAOS-10867): the hook, and the migrate Job when it runs the River step.
+		// The switch is one env entry on go-api and, with its value turned from "false" to "true", the same entry on the River step that
+		// grants the api role (CHAOS-10867): the hook, and the migrate Job when it runs the River step. Nothing else in the render moves.
 		var sites []string
 		for _, site := range []struct{ kind, name string }{{"Deployment", "a-dev-health-go-api"}, {"Job", "a-dev-health-river-migrate"}, {"Job", "a-dev-health-migrate"}} {
 			if doc := authDoc(docs, site.kind, site.name); doc != nil {
@@ -79,27 +85,11 @@ func TestOrgProvisioningOnRendersTheSwitchTrueAndNothingElse(t *testing.T) {
 		if len(sites) < 2 || sites[0] != "a-dev-health-go-api" {
 			t.Fatalf("phase %s: the switch is on %v, want go-api and the River step", phase, sites)
 		}
-		off, on := strings.Split(offOut, "\n"), strings.Split(onOut, "\n")
-		if len(on) != len(off)+2*len(sites) {
-			t.Fatalf("phase %s: the switch changed %d lines, want exactly the 2 of one env entry on each of %v", phase, len(on)-len(off), sites)
+		if withoutOrgProvisioningEntries(offOut) != withoutOrgProvisioningEntries(onOut) {
+			t.Errorf("phase %s: the switch changed the render beyond its own env entries", phase)
 		}
-		seen := map[string]int{}
-		for _, line := range off {
-			seen[line]++
-		}
-		extra := 0
-		for _, line := range on {
-			if seen[line] > 0 {
-				seen[line]--
-				continue
-			}
-			extra++
-			if !strings.Contains(line, orgProvisioningEnv) && strings.TrimSpace(line) != `value: "true"` {
-				t.Errorf("phase %s: the switch added the line %q", phase, line)
-			}
-		}
-		if extra != 2*len(sites) {
-			t.Errorf("phase %s: %d added lines, want %d", phase, extra, 2*len(sites))
+		if len(orgProvisioningEntryValues(onOut)) != len(orgProvisioningEntryValues(offOut))+1 {
+			t.Errorf("phase %s: the switch added %d env entries, want the one on go-api", phase, len(orgProvisioningEntryValues(onOut))-len(orgProvisioningEntryValues(offOut)))
 		}
 		if cred := sessionsContainerEnv(t, docs, "Deployment", "a-dev-health-go-api")["AUTH_SESSION_ISSUE_CREDENTIAL"]; at(cred, "value") != "workload" {
 			t.Errorf("phase %s: the switch is on and go-api's AUTH_SESSION_ISSUE_CREDENTIAL = %v, want workload", phase, cred)
@@ -189,7 +179,7 @@ func TestOrgProvisioningNeedsTheAuthMembershipRoutes(t *testing.T) {
 	if _, out, err := renderAuth(t, orgProvisioningArgs("4", lastTrue...)...); err != nil {
 		t.Fatalf("false then true: render failed: %v\n%.400s", err, out)
 	}
-	if _, out, err := renderAuth(t, orgProvisioningArgs("4", membershipRoutesOn...)...); err != nil || strings.Contains(out, orgProvisioningEnv) {
-		t.Fatalf("the routes on with the switch off: err=%v, mentions the switch=%v; want a render without it", err, strings.Contains(out, orgProvisioningEnv))
+	if docs, out, err := renderAuth(t, orgProvisioningArgs("4", membershipRoutesOn...)...); err != nil || proxyEnv(t, docs)[orgProvisioningEnv] != "" || strings.Contains(strings.Join(orgProvisioningEntryValues(out), ","), "true") {
+		t.Fatalf("the routes on with the switch off: err=%v; want a render in which go-api carries no switch and no site carries it true", err)
 	}
 }

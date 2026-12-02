@@ -1,4 +1,5 @@
 {{- if .Values.migrations.hook.enabled }}
+{{- include "dev-health.refuseAuthTableSwitchEnv" . }}
 {{- $hookEvents := .Values.migrations.hook.events }}
 {{- $localBundledPostgres := .Values.migrations.hook.localBundledPostgres }}
 {{- if and (has "post-install" $hookEvents) (not $localBundledPostgres) }}
@@ -249,17 +250,8 @@ spec:
             - name: AUTH_PLATFORM_ROLES_OWNED
               value: "true"
             {{- end }}
-            {{- if eq (default false (default dict .Values.goApi.authProxy).orgProvisioning) true }}
-            {{- /* go-api's AUTH_PROXY_ORG_PROVISIONING: with AUTH_USERS_OWNED, the River step's api role loses its direct writes on
-            memberships, org_invites and organizations (postgres.ReducedOrgAuthPosture, CHAOS-10867). */}}
-            - name: AUTH_PROXY_ORG_PROVISIONING
-              value: "true"
-            {{- end }}
-            {{- if eq (include "dev-health.authOn" (dict "flag" "goApiUsersOwned" "context" .)) "true" }}
-            {{- /* go-api's AUTH_USERS_OWNED, the same value go-api renders. */}}
-            - name: AUTH_USERS_OWNED
-              value: "true"
-            {{- end }}
+            {{- /* CHAOS-10867: both names always, with go-api's values: the River step's api role loses its direct writes on memberships, org_invites and organizations only with both on (postgres.ReducedOrgAuthPosture). */}}
+            {{- include "dev-health.authTableSwitchEnv" (dict "context" . "always" true) | trim | nindent 12 }}
             {{- if $chCloud.enabled }}
             {{- /*
             CHAOS-10754 / CHAOS-11995: the Cloud login for the DDL this Job

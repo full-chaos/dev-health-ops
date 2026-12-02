@@ -1,8 +1,26 @@
 package devhealth_test
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 )
+
+// riverSwitchEntry is one rendered AUTH_PROXY_ORG_PROVISIONING env entry. go-api renders it only when on; the River step renders it
+// in every render, so the default render holds it with "false" on the River sites and nowhere else.
+var riverSwitchEntry = regexp.MustCompile(`(?m)^\s*- name: AUTH_PROXY_ORG_PROVISIONING\n\s*value: "(true|false)"\n`)
+
+func orgProvisioningEntryValues(out string) []string {
+	var values []string
+	for _, m := range riverSwitchEntry.FindAllStringSubmatch(out, -1) {
+		values = append(values, m[1])
+	}
+	return values
+}
+
+func withoutOrgProvisioningEntries(out string) string {
+	return riverSwitchEntry.ReplaceAllString(out, "")
+}
 
 // The River step that grants the api role reads AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED (CHAOS-10867): the api role
 // loses its direct writes on memberships, org_invites and organizations only when both are on, and go-api's readiness reads the
@@ -56,26 +74,86 @@ func TestOrgProvisioningReachesTheRiverStepWithTheGoAPIValues(t *testing.T) {
 	}
 }
 
-// With the switch off (the default) the River step carries no AUTH_PROXY_ORG_PROVISIONING; its AUTH_USERS_OWNED is go-api's.
-func TestOrgProvisioningOffLeavesTheRiverStepWithoutTheSwitch(t *testing.T) {
+// The River step carries BOTH names in every render, "true" or "false", so neither is ever inherited from the hook's Secret, the
+// Job's ConfigMap or its extraEnv: an env entry beats an envFrom key of the same name. Each value is the one go-api carries (go-api
+// omits a switch that is off).
+func TestRiverStepAlwaysRendersBothAuthTableSwitchesWithTheGoAPIValues(t *testing.T) {
 	t.Parallel()
 
-	for _, site := range riverOrgProvisioningSites {
-		docs, out, err := renderAuth(t, riverSiteArgs(site.name)...)
-		if err != nil {
-			t.Fatalf("%s: render: %v\n%.400s", site.name, err, out)
+	for name, c := range map[string]struct {
+		phase string
+		extra []string
+		want  map[string]string
+	}{
+		"phase 4, switch off": {"4", nil, map[string]string{riverOrgProvisioningEnv: "false", riverUsersOwnedEnv: "true"}},
+		"phase 4, switch on":  {"4", append([]string{"--set", "goApi.authProxy.orgProvisioning=true"}, riverOrgProvisioningOn...), map[string]string{riverOrgProvisioningEnv: "true", riverUsersOwnedEnv: "true"}},
+		"phase 0":             {"0", nil, map[string]string{riverOrgProvisioningEnv: "false", riverUsersOwnedEnv: "false"}},
+	} {
+		for _, site := range riverOrgProvisioningSites {
+			args := append(append(orgProvisioningArgs(c.phase), riverHookSets...), c.extra...)
+			if site.name == "a-dev-health-migrate" {
+				args = append(args, "--set", "migrations.hook.riverMigrate.enabled=false")
+			}
+			docs, out, err := renderAuth(t, args...)
+			if err != nil {
+				t.Fatalf("%s, %s: render: %v\n%.400s", name, site.name, err, out)
+			}
+			river := authDoc(docs, site.kind, site.name)
+			if river == nil {
+				t.Fatalf("%s: %s is missing from the render", name, site.name)
+			}
+			goAPI := authDoc(docs, "Deployment", "a-dev-health-go-api")
+			for env, want := range c.want {
+				got, set := containerEnvValue(t, river, env)
+				if !set || got != want {
+					t.Errorf("%s: %s %s=%q set=%v, want %q", name, site.name, env, got, set, want)
+				}
+				goValue, goSet := containerEnvValue(t, goAPI, env)
+				if (goSet && goValue != got) || (!goSet && got != "false") {
+					t.Errorf("%s: %s %s=%q but go-api has %q (set=%v)", name, site.name, env, got, goValue, goSet)
+				}
+			}
 		}
-		river := authDoc(docs, site.kind, site.name)
-		if river == nil {
-			t.Fatalf("%s: the River step is missing from the render", site.name)
+	}
+}
+
+// The hook with an external Secret still carries both names itself.
+func TestRiverHookDoesNotInheritTheAuthTableSwitchesFromItsExternalSecret(t *testing.T) {
+	t.Parallel()
+
+	args := append(append(orgProvisioningArgs("4"), riverHookSets...), "--set", "secrets.create=false", "--set", "secrets.externalSecretName=app-external", "--set", "migrations.hook.externalSecretName=river-external")
+	docs, out, err := renderAuth(t, args...)
+	if err != nil {
+		t.Fatalf("render: %v\n%.400s", err, out)
+	}
+	hook := authDoc(docs, "Job", "a-dev-health-river-migrate")
+	if hook == nil {
+		t.Fatal("the River hook is missing from the render")
+	}
+	for env, want := range map[string]string{riverOrgProvisioningEnv: "false", riverUsersOwnedEnv: "true"} {
+		if got, set := containerEnvValue(t, hook, env); !set || got != want {
+			t.Errorf("the River hook %s=%q set=%v, want %q beside its external Secret", env, got, set, want)
 		}
-		if value, set := containerEnvValue(t, river, riverOrgProvisioningEnv); set {
-			t.Errorf("%s sets %s=%q; want it unset", site.name, riverOrgProvisioningEnv, value)
-		}
-		goAPI := authDoc(docs, "Deployment", "a-dev-health-go-api")
-		want, wantSet := containerEnvValue(t, goAPI, riverUsersOwnedEnv)
-		if got, gotSet := containerEnvValue(t, river, riverUsersOwnedEnv); gotSet != wantSet || got != want {
-			t.Errorf("%s %s=%q set=%v; go-api has %q set=%v", site.name, riverUsersOwnedEnv, got, gotSet, want, wantSet)
+	}
+}
+
+// The two names are reserved: migrations.hook.extraEnv is appended after the rendered entries and would shadow them.
+func TestAuthTableSwitchesAreRefusedInTheMigrationHookExtraEnv(t *testing.T) {
+	t.Parallel()
+
+	for _, env := range []string{riverOrgProvisioningEnv, riverUsersOwnedEnv} {
+		for _, value := range []string{"true", "false"} {
+			for _, site := range riverOrgProvisioningSites {
+				extra := []string{"--set", "migrations.hook.extraEnv[0].name=" + env, "--set-string", "migrations.hook.extraEnv[0].value=" + value}
+				_, out, err := renderAuth(t, riverSiteArgs(site.name, extra...)...)
+				if err == nil {
+					t.Errorf("%s: migrations.hook.extraEnv %s=%s rendered, want a refusal", site.name, env, value)
+					continue
+				}
+				if !strings.Contains(out, env) || !strings.Contains(out, "migrations.hook.extraEnv") {
+					t.Errorf("%s: the refusal %.300q does not name %s and migrations.hook.extraEnv", site.name, out, env)
+				}
+			}
 		}
 	}
 }

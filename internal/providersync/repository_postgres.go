@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/platform/workersignals"
@@ -1820,7 +1821,7 @@ func stampNeedsAttention(ctx context.Context, tx pgx.Tx, claim Claim) (func(), e
 		}
 		return nil
 	}
-	streak, err := sourceFailureStreak(ctx, savepoint, claim)
+	streak, err := boundedSourceFailureStreak(ctx, savepoint, claim)
 	if err != nil || streak.Count < FailureStreakThreshold {
 		if transientErr := rollback(err); transientErr != nil {
 			return noLog, transientErr
@@ -1882,6 +1883,34 @@ func stampNeedsAttention(ctx context.Context, tx pgx.Tx, claim Claim) (func(), e
 			slog.Int("failures_in_a_row", streak.Count),
 			slog.Duration("retry_interval", FailureStreakRetryInterval))
 	}, nil
+}
+
+// failureStreakReadTimeout bounds the worker's failure-streak read on the
+// server (CHAOS-11432), like the scheduler's read (CHAOS-11427). A read that
+// is cut off is not fatal: stampNeedsAttention logs it and writes no stamp.
+const failureStreakReadTimeout = 500 * time.Millisecond
+
+// boundedSourceFailureStreak runs sourceFailureStreak with a LOCAL
+// statement_timeout and puts the previous value back before it returns, so the
+// rest of the unit-fail transaction keeps the pool's own timeout. The caller
+// rolls the savepoint back on error, which also ends the LOCAL setting.
+func boundedSourceFailureStreak(ctx context.Context, tx pgx.Tx, claim Claim) (FailureStreak, error) {
+	var previous string
+	if err := tx.QueryRow(ctx, "SELECT current_setting('statement_timeout')").Scan(&previous); err != nil {
+		return FailureStreak{}, err
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)",
+		strconv.FormatInt(failureStreakReadTimeout.Milliseconds(), 10)); err != nil {
+		return FailureStreak{}, err
+	}
+	streak, err := sourceFailureStreak(ctx, tx, claim)
+	if err != nil {
+		return FailureStreak{}, err
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", previous); err != nil {
+		return FailureStreak{}, err
+	}
+	return streak, nil
 }
 
 // sourceFailureStreak reads the streak of one source from its newest terminal

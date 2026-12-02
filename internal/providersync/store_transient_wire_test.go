@@ -271,6 +271,10 @@ func (w *storeWire) answer(c *wireConn, sql string) bool {
 		wireTag(c, "SAVEPOINT")
 	case c.status == 'E':
 		c.backend.Send(&pgproto3.ErrorResponse{Severity: "ERROR", SeverityUnlocalized: "ERROR", Code: "25P02", Message: "aborted"})
+	case sql == "SELECT current_setting('statement_timeout')":
+		wireRows(c, []uint32{25}, []string{"0"})
+	case strings.HasPrefix(sql, "SELECT set_config('statement_timeout'"):
+		wireRows(c, []uint32{25}, []string{"0"})
 	case strings.HasPrefix(sql, "SELECT set_config("):
 		if code := w.fault("read_config"); code != "" {
 			return wireFail(c, code)

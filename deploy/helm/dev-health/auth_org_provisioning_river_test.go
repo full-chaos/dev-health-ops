@@ -21,7 +21,7 @@ func riverSiteArgs(site string, extra ...string) []string {
 	if site == "a-dev-health-migrate" {
 		extra = append(extra, "--set", "migrations.hook.riverMigrate.enabled=false")
 	}
-	return phaseArgs(4, extra...)
+	return append(append(orgProvisioningArgs("4"), riverHookSets...), extra...)
 }
 
 // With the switch on, the River step carries AUTH_PROXY_ORG_PROVISIONING=true and AUTH_USERS_OWNED=true, the values go-api carries.

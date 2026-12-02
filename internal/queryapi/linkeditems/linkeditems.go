@@ -165,7 +165,7 @@ WHERE org_id = {org_id:String} AND is_primary = 1
 // snapshot of each (repository, item), the owner read of the work_item family's
 // team rows.
 const ownerTeamSource = `
-SELECT provider, work_item_id, toString(repo_id), team_id, ifNull(team_name, '')
+SELECT provider, work_item_id, toString(repo_id), ifNull(team_id, ''), ifNull(team_name, '')
 FROM work_item_team_attributions FINAL
 WHERE org_id = {org_id:String} AND is_primary IN (1, 2) AND team_id IN {owner_teams:Array(String)}
   AND work_item_id IN ` + Subquery + `
@@ -215,7 +215,7 @@ func (l Loader) ReadOwners(ctx context.Context, teams []string) (map[Address][]w
 // attribution of its current copy's stored row. The compute itself keeps the items
 // that are relevant to the day, as it does for the daily job.
 func RowsByDay(from, to time.Time, versions []Version, attributions map[Address]workitemmetrics.PrimaryAttribution) map[time.Time][]workitemmetrics.MetricsDailyRow {
-	return rowsByDay(from, to, versions, attributions, nil, false, "")
+	return rowsByDay(from, to, versions, attributions, nil, false, false)
 }
 
 // TeamRowsByDay is RowsByDay for the team rows (row_view 'team') of the daily work
@@ -226,23 +226,23 @@ func RowsByDay(from, to time.Time, versions []Version, attributions map[Address]
 func TeamRowsByDay(
 	from, to time.Time, versions []Version, attributions map[Address]workitemmetrics.PrimaryAttribution, owners map[Address][]workitemmetrics.TeamOwner,
 ) map[time.Time][]workitemmetrics.MetricsDailyRow {
-	return rowsByDay(from, to, versions, attributions, owners, true, "")
+	return rowsByDay(from, to, versions, attributions, owners, true, false)
 }
 
 // SetRowsByDay is RowsByDay for a team set: an item that counts on a day counts
 // once when any team of the set owns a copy of it that passes the day's predicate
-// (LiveOwners of owners, the set's owner rows), whatever its primary team. Every
-// row carries setKey as its team, the one label of the set.
+// (LiveOwners of owners, the set's owner rows), whatever its primary team. The rows
+// keep the org form: one row per primary team of the counted items.
 func SetRowsByDay(
 	from, to time.Time, versions []Version, attributions map[Address]workitemmetrics.PrimaryAttribution,
-	owners map[Address][]workitemmetrics.TeamOwner, setKey string,
+	owners map[Address][]workitemmetrics.TeamOwner,
 ) map[time.Time][]workitemmetrics.MetricsDailyRow {
-	return rowsByDay(from, to, versions, attributions, owners, false, setKey)
+	return rowsByDay(from, to, versions, attributions, owners, false, true)
 }
 
 func rowsByDay(
 	from, to time.Time, versions []Version, attributions map[Address]workitemmetrics.PrimaryAttribution,
-	owners map[Address][]workitemmetrics.TeamOwner, team bool, setKey string,
+	owners map[Address][]workitemmetrics.TeamOwner, team, set bool,
 ) map[time.Time][]workitemmetrics.MetricsDailyRow {
 	out := map[time.Time][]workitemmetrics.MetricsDailyRow{}
 	if len(versions) == 0 {
@@ -275,14 +275,12 @@ func rowsByDay(
 		}
 		if team {
 			items, dayAttributions = workitemmetrics.FanOutToOwningTeams(items, dayAttributions, LiveOwners(versions, owners, day, dayEnd))
-		} else if setKey != "" {
+		} else if set {
 			live := LiveOwners(versions, owners, day, dayEnd)
 			owned := items[:0:0]
-			dayAttributions = map[string]workitemmetrics.PrimaryAttribution{}
 			for _, item := range items {
 				if len(live[item.WorkItemID]) > 0 {
 					owned = append(owned, item)
-					dayAttributions[item.WorkItemID] = workitemmetrics.PrimaryAttribution{TeamID: setKey}
 				}
 			}
 			items = owned

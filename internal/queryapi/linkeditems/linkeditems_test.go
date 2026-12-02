@@ -167,7 +167,7 @@ func TestTeamRowsByDayFansOutToEveryLiveCopyTeam(t *testing.T) {
 }
 
 // A team set counts an item once when any team of the set owns a copy of it that
-// passes the day, whatever its primary team, under the one label of the set; an item
+// passes the day, whatever its primary team, under its own primary team's row; an item
 // no team of the set owns counts for none.
 func TestSetRowsByDayCountsAnItemOnceForAnyOwningTeamOfTheSet(t *testing.T) {
 	from, to := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 8, 21, 0, 0, 0, 0, time.UTC)
@@ -188,10 +188,10 @@ func TestSetRowsByDayCountsAnItemOnceForAnyOwningTeamOfTheSet(t *testing.T) {
 		address("gh:a/r#2"): {{TeamID: "team-a"}, {TeamID: "team-b"}},
 	}
 	byTeam := map[string]int{}
-	for _, row := range SetRowsByDay(from, to, versions, attributions, owners, "team-a")[from] {
+	for _, row := range SetRowsByDay(from, to, versions, attributions, owners)[from] {
 		byTeam[row.TeamID] += row.ItemsCompleted
 	}
-	if want := map[string]int{"team-a": 2}; !reflect.DeepEqual(byTeam, want) {
+	if want := map[string]int{"team-a": 1, "team-c": 1}; !reflect.DeepEqual(byTeam, want) {
 		t.Errorf("set rows items_completed by team = %v, want %v (gh:a/r#2 once, gh:a/r#1 whose primary team is outside the set, not gh:a/r#3)", byTeam, want)
 	}
 }

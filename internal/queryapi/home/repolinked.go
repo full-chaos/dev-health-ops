@@ -100,6 +100,8 @@ type repoLinkedView struct {
 	// rowsByDay are the compute's rows for every day of both windows (the team rows
 	// for one team).
 	rowsByDay map[time.Time][]workitemmetrics.MetricsDailyRow
+	// setRows: rowsByDay holds only items the team set owns, under any primary team.
+	setRows bool
 }
 
 // blockedItemRow is the per-item blocked hours of one (day, team); a team can have two
@@ -276,8 +278,10 @@ func (loader *repoLinkedLoader) readLinked(ctx context.Context, view *repoLinked
 	case oneTeam:
 		view.rowsByDay = linkeditems.TeamRowsByDay(loader.compareStart, loader.endDay, versions, attributions, owners)
 	case teamSet:
-		// The set's rows carry its first id as their team: aggregateLinkedWindow keeps them for any id of the set.
-		view.rowsByDay = linkeditems.SetRowsByDay(loader.compareStart, loader.endDay, versions, attributions, owners, loader.f.Scope.IDs[0])
+		// The rows keep the org form (one per primary team of the counted items, as the stored org rows), so a set with no
+		// co-owned item outside it reads as before; aggregateLinkedWindow keeps all of them.
+		view.setRows = true
+		view.rowsByDay = linkeditems.SetRowsByDay(loader.compareStart, loader.endDay, versions, attributions, owners)
 	default:
 		view.rowsByDay = linkeditems.RowsByDay(loader.compareStart, loader.endDay, versions, attributions)
 	}
@@ -543,7 +547,7 @@ func (view *repoLinkedView) aggregateLinkedWindow(metric string, from, to time.T
 				continue
 			}
 			for _, row := range rows {
-				if !teamOK(row.TeamID) {
+				if !view.setRows && !teamOK(row.TeamID) {
 					continue
 				}
 				rowCount++

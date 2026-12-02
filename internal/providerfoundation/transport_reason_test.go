@@ -58,12 +58,29 @@ func (b *lockedBuffer) String() string {
 // an accept error) fails the test when it ends.
 func newQuietTLSServer(t *testing.T, handler http.Handler) *httptest.Server {
 	t.Helper()
-	server, errs := startCapturedTLSServer(handler)
-	t.Cleanup(func() {
-		server.Close()
-		failUnexpectedServerErrors(t, errs.String())
-	})
+	server, _ := newQuietTLSServerReporting(t, t.Cleanup, t, handler)
 	return server
+}
+
+func newQuietTLSServerReporting(t *testing.T, cleanup func(func()), report failureRecorder, handler http.Handler) (*httptest.Server, *lockedBuffer) {
+	t.Helper()
+	server, errs := startCapturedTLSServer(handler)
+	cleanup(func() {
+		server.Close()
+		failUnexpectedServerErrors(report, errs.String())
+	})
+	return server, errs
+}
+
+func waitForServerLog(t *testing.T, errs *lockedBuffer, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(errs.String(), want) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !strings.Contains(errs.String(), want) {
+		t.Fatalf("server log lacks %q: %s", want, errs.String())
+	}
 }
 
 func startCapturedTLSServer(handler http.Handler) (*httptest.Server, *lockedBuffer) {
@@ -207,15 +224,15 @@ func (r *recordedFailure) Helper()               {}
 func (r *recordedFailure) Errorf(string, ...any) { r.failed = true }
 
 func TestQuietTLSServerReportsAHandlerPanic(t *testing.T) {
-	server, errs := startCapturedTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
-	defer server.Close()
-	_, _ = server.Client().Get(server.URL)
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(errs.String(), "http: panic serving") && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
 	var failure recordedFailure
-	failUnexpectedServerErrors(&failure, errs.String())
+	var cleanups []func()
+	server, errs := newQuietTLSServerReporting(t, func(fn func()) { cleanups = append(cleanups, fn) }, &failure,
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
+	_, _ = server.Client().Get(server.URL)
+	waitForServerLog(t, errs, "http: panic serving")
+	for _, fn := range cleanups {
+		fn()
+	}
 	if !failure.failed {
 		t.Fatalf("a handler panic was not reported as an unexpected server error: %s", errs.String())
 	}
@@ -223,9 +240,20 @@ func TestQuietTLSServerReportsAHandlerPanic(t *testing.T) {
 
 func TestQuietTLSServerDropsOnlyTheHandshakeLines(t *testing.T) {
 	var failure recordedFailure
-	failUnexpectedServerErrors(&failure, "http: TLS handshake error from 127.0.0.1:1: EOF\n")
+	var cleanups []func()
+	server, errs := newQuietTLSServerReporting(t, func(fn func()) { cleanups = append(cleanups, fn) }, &failure,
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	plain := http.Client{Timeout: 5 * time.Second}
+	resp, err := plain.Get(strings.Replace(server.URL, "https://", "http://", 1))
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	waitForServerLog(t, errs, "http: TLS handshake error from ")
+	for _, fn := range cleanups {
+		fn()
+	}
 	if failure.failed {
-		t.Fatal("a TLS handshake error line failed the test")
+		t.Fatalf("a TLS handshake error line failed the test: %s", errs.String())
 	}
 }
 

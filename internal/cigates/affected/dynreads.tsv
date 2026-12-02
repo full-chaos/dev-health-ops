@@ -649,6 +649,7 @@ internal/synccli	print_sites_test.go
 internal/synccli	target.go
 internal/synccli	walk_order_integration_test.go
 internal/syncdispatchcontract	routes.go
+internal/syncdispatchruntime	backfill_predicate_census_test.go
 internal/syncdispatchruntime	log_error_text_test.go
 internal/synchandoff	trigger_writer_census_test.go
 internal/syncreconciler	no_celery_test.go

@@ -78,6 +78,7 @@ internal/cigates/chartgates	test	docker
 internal/cigates/chartgates	test	docs
 internal/cigates/checkgo	test	ci
 internal/cigates/checkgoshards	test	ci
+internal/cigates/childinputs	test	deploy
 internal/cigates/chpin	test	.github
 internal/cigates/chpin	test	.gitlab-ci.yml
 internal/cigates/chpin	test	ci

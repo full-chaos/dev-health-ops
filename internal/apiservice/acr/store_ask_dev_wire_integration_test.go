@@ -5,6 +5,7 @@ package acr
 import (
 	"context"
 	"fmt"
+	"io"
 	"testing"
 	"time"
 
@@ -15,10 +16,13 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 )
 
-// CHAOS-3695: the entitlement route's agent_context_runtime is ask_dev OR the
-// legacy agent_context_runtime grant, decided through the real licensing read
-// on migrated tables: each org holds an org override for none, one or both.
-func TestPostgresEntitlementStoreLookupFollowsAskDevOrTheLegacyGrant(t *testing.T) {
+// CHAOS-14806 (F36 = b): the acr_entitlement.v1 wire field
+// agent_context_runtime stays, and its value is the ask_dev decision alone,
+// decided through the real licensing read on migrated tables. An org that
+// holds only the retired agent_context_runtime grant (its rows are still
+// present until the delete migration) is closed. The field names and the key
+// order do not change.
+func TestEntitlementRouteAgentContextRuntimeIsTheAskDevDecision(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	instance, err := containers.StartPostgres(ctx)
@@ -44,8 +48,10 @@ func TestPostgresEntitlementStoreLookupFollowsAskDevOrTheLegacyGrant(t *testing.
 	pgseed.FeatureFlag(ctx, t, pool, askDevID, "ask_dev", "community", true)
 
 	store := PostgresEntitlementStore{Pool: pool, Now: func() time.Time { return time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC) }}
+	server := newTestServer(store)
+	defer server.Close()
 	for _, tc := range []struct{ askDev, legacy bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		t.Run(fmt.Sprintf("ask_dev=%v agent_context_runtime=%v", tc.askDev, tc.legacy), func(t *testing.T) {
+		t.Run(fmt.Sprintf("ask_dev=%v legacy=%v", tc.askDev, tc.legacy), func(t *testing.T) {
 			org := uuid.NewString()
 			pgseed.Org(ctx, t, pool, org, "community")
 			if tc.askDev {
@@ -54,16 +60,16 @@ func TestPostgresEntitlementStoreLookupFollowsAskDevOrTheLegacyGrant(t *testing.
 			if tc.legacy {
 				pgseed.OrgOverride(ctx, t, pool, org, legacyID, true)
 			}
-			got, err := store.Lookup(ctx, org)
+			response, err := getAuthed(server.URL + "/api/v1/internal/acr/entitlements/" + org)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := tc.askDev || tc.legacy; got.AgentContextRuntime != want {
-				t.Fatalf("AgentContextRuntime = %v, want %v", got.AgentContextRuntime, want)
-			}
-			wantBasis := map[[2]bool]string{{false, false}: "none", {true, false}: "ask_dev", {false, true}: "agent_context_runtime", {true, true}: "both"}[[2]bool{tc.askDev, tc.legacy}]
-			if got.ACRBasis != wantBasis {
-				t.Fatalf("ACRBasis = %q, want %q", got.ACRBasis, wantBasis)
+			raw, _ := io.ReadAll(response.Body)
+			response.Body.Close()
+			want := fmt.Sprintf(`{"schema_version":"acr_entitlement.v1","org_id":%q,"agent_context_runtime":%t,"acr_service_model":false,"platform_model_fallback":false}`,
+				org, tc.askDev)
+			if response.StatusCode != 200 || string(raw) != want {
+				t.Fatalf("status %d body\n%s\nwant\n%s", response.StatusCode, raw, want)
 			}
 		})
 	}

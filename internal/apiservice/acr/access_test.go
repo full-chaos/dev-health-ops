@@ -1,7 +1,6 @@
 package acr
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -760,36 +759,22 @@ func TestAccessStoreFailsClosedOnASessionStateFault(t *testing.T) {
 	}
 }
 
-// CHAOS-3695 (chris 2026-08-10, "ACR = Ask Dev"): the access read's
-// agent_context_runtime is ask_dev OR the legacy agent_context_runtime grant,
-// so no org loses ACR while the legacy grants retire (CHAOS-12292), and an
-// org with ask_dev alone gains it. ask_dev itself is unchanged.
-func TestPrincipalAccessAgentContextRuntimeIsAskDevOrTheLegacyGrant(t *testing.T) {
+// CHAOS-14806 (F36 = b): the acr_principal_access.v1 wire field
+// agent_context_runtime stays, and its value is the ask_dev decision alone. An
+// org that holds only the retired agent_context_runtime grant is closed on
+// both fields; the field names and the key order do not change.
+func TestPrincipalAccessAgentContextRuntimeIsTheAskDevDecision(t *testing.T) {
 	for _, tc := range []struct{ askDev, legacy bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		t.Run(fmt.Sprintf("ask_dev=%v agent_context_runtime=%v", tc.askDev, tc.legacy), func(t *testing.T) {
+		t.Run(fmt.Sprintf("ask_dev=%v legacy=%v", tc.askDev, tc.legacy), func(t *testing.T) {
 			f := newAccessFixture()
 			f.features.allowed = map[string]bool{"ask_dev": tc.askDev, "agent_context_runtime": tc.legacy}
-			got, err := f.store().Access(context.Background(), AccessQuery{OrgID: accessOrg, UserID: accessUser})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.AskDev != tc.askDev || got.AgentContextRuntime != (tc.askDev || tc.legacy) {
-				t.Fatalf("ask_dev=%v agent_context_runtime=%v, want %v and %v", got.AskDev, got.AgentContextRuntime, tc.askDev, tc.askDev || tc.legacy)
-			}
-			// The basis (CHAOS-12292 counts the orgs on the legacy grant alone)
-			// is on the Info answer line, and only there: never in the body.
-			wantBasis := map[[2]bool]string{{false, false}: "none", {true, false}: "ask_dev", {false, true}: "agent_context_runtime", {true, true}: "both"}[[2]bool{tc.askDev, tc.legacy}]
-			if got.ACRBasis != wantBasis {
-				t.Fatalf("ACRBasis = %q, want %q", got.ACRBasis, wantBasis)
-			}
-			var logs bytes.Buffer
-			rec := do(accessServer(t, f.store(), accessCreds(), Deps{Logger: slog.New(slog.NewJSONHandler(&logs, nil))}),
+			rec := do(accessServer(t, f.store(), accessCreds(), Deps{}),
 				accessPath(accessOrg.String(), accessUser.String(), ""), "Bearer "+accessToken)
-			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "acr_entitlement_basis") {
-				t.Fatalf("status %d body %s, want 200 without the basis", rec.Code, rec.Body.String())
-			}
-			if !strings.Contains(logs.String(), `"acr_entitlement_basis":"`+wantBasis+`"`) {
-				t.Fatalf("the Info answer line lacks acr_entitlement_basis=%s:\n%s", wantBasis, logs.String())
+			want := fmt.Sprintf(`{"schema_version":"acr_principal_access.v1","org_id":%q,"user_id":%q,"member":true,"impersonating":false,`+
+				`"entitlements":{"ask_dev":%t,"agent_context_runtime":%t},"repository_scope":{"kind":"repos","repos":["acme/api","acme/web"]}}`,
+				accessOrg.String(), accessUser.String(), tc.askDev, tc.askDev)
+			if rec.Code != http.StatusOK || rec.Body.String() != want {
+				t.Fatalf("status %d body\n%s\nwant\n%s", rec.Code, rec.Body.String(), want)
 			}
 		})
 	}

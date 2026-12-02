@@ -568,6 +568,7 @@ func (o Operator) UpdateUser(ctx context.Context, in UpdateUserInput) (*UpdateUs
 
 // CreateOrgInput is `admin orgs create`.
 type CreateOrgInput struct {
+	ID          *string
 	Name        string
 	Slug        *string
 	Description *string

@@ -32,6 +32,7 @@ type spendRun struct {
 	calls, in, out         uint64
 	computedAt             time.Time
 	failures               *pyjson.Object
+	llmFailureClasses      *pyjson.Object
 }
 
 // spendUnattributed is usage written with the organization's own credentials
@@ -92,16 +93,7 @@ func (h *handlers) getLLMSpend(w http.ResponseWriter, r *http.Request) {
 		out.Set("limit", pyjson.IntOf(int64(limit)))
 		runs := []pyjson.Value{}
 		for _, run := range summary.runs {
-			item := pyjson.NewObject()
-			item.Set("run_id", run.runID)
-			item.Set("provider", run.provider)
-			item.Set("model", run.model)
-			item.Set("calls", uintValue(run.calls))
-			item.Set("input_tokens", uintValue(run.in))
-			item.Set("output_tokens", uintValue(run.out))
-			item.Set("computed_at", spendTime(run.computedAt))
-			item.Set("failures_by_class", run.failures)
-			runs = append(runs, item)
+			runs = append(runs, spendRunItem(run))
 		}
 		out.Set("runs", runs)
 		unattributed := []pyjson.Value{}
@@ -143,6 +135,23 @@ func (h *handlers) getLLMSpend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(summary)
+}
+
+func spendRunItem(run spendRun) *pyjson.Object {
+	item := pyjson.NewObject()
+	item.Set("run_id", run.runID)
+	item.Set("provider", run.provider)
+	item.Set("model", run.model)
+	item.Set("calls", uintValue(run.calls))
+	item.Set("input_tokens", uintValue(run.in))
+	item.Set("output_tokens", uintValue(run.out))
+	item.Set("computed_at", spendTime(run.computedAt))
+	item.Set("failures_by_class", run.failures)
+	return item
+}
+
+func storedFailureClasses(errorsJSON string) []string {
+	return nil
 }
 
 func uintValue(value uint64) pyjson.Value {

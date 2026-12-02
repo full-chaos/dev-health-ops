@@ -53,20 +53,21 @@ func TestBillingVerbsDialAPIDatabaseOverPostgresURI(t *testing.T) {
 	}
 }
 
-// MIGRATION_DATABASE_URI, when set, still wins for the billing verbs.
-func TestBillingVerbsDialMigrationDatabaseFirst(t *testing.T) {
+// With API_DATABASE_URI configured, every billing verb refuses a MIGRATION_* setting beside it.
+func TestBillingVerbsRefuseMigrationNamesBesideAPIDatabase(t *testing.T) {
 	for _, verb := range billingVerbs {
 		t.Run(verb.name, func(t *testing.T) {
-			migration := fakepg.StartEchoing(t)
-			api := fakepg.StartRefusing(t)
-			values := map[string]string{"MIGRATION_DATABASE_URI": migration.URI, "API_DATABASE_URI": api.URI, "POSTGRES_URI": api.URI, "STRIPE_SECRET_KEY": "stripe-test-value-not-a-credential"}
-			lookup := func(key string) (string, bool) { value, ok := values[key]; return value, ok }
-			var stdout, stderr bytes.Buffer
-			verb.run(context.Background(), cli.Env{Args: verb.args, Lookup: lookup, Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr})
-			migration.RequireConnected(t)
-			if api.Connections() != 0 {
-				t.Fatalf("dialed API_DATABASE_URI although MIGRATION_DATABASE_URI is set")
-			}
+			requireMigrationBesideAPIRefused(t, verb.name, func(env cli.Env) int {
+				lookup := env.Lookup
+				env.Lookup = func(key string) (string, bool) {
+					if key == "STRIPE_SECRET_KEY" {
+						return "stripe-test-value-not-a-credential", true
+					}
+					return lookup(key)
+				}
+				env.Args = verb.args
+				return verb.run(context.Background(), env)
+			})
 		})
 	}
 }

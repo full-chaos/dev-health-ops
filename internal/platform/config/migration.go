@@ -108,12 +108,30 @@ func normalizeMigrationDSN(value secrets.Value) secrets.Value {
 	return value
 }
 
+// ErrMigrationNamesBesideAPIDatabase is ResolveAdminDatabase's refusal of a
+// MIGRATION_* setting where API_DATABASE_URI is configured.
+var ErrMigrationNamesBesideAPIDatabase = errors.New("migration database settings are set beside API_DATABASE_URI; " +
+	"where API_DATABASE_URI is configured the admin verbs connect with it only, so unset")
+
 // ResolveAdminDatabase is the DSN of the `dho admin users|orgs` verbs, the first
 // one configured of: MIGRATION_DATABASE_URI, API_DATABASE_URI (the role the admin
 // HTTP routes write users and organizations with, set in the go-api pod), then
 // POSTGRES_URI. A worker pod's POSTGRES_URI is the domain role, which cannot
-// write users, so API_DATABASE_URI must win over it.
+// write users, so API_DATABASE_URI must win over it. Where API_DATABASE_URI is
+// configured, any MIGRATION_* setting beside it is refused by name
+// (ErrMigrationNamesBesideAPIDatabase): the go-api pod resolves the api role only.
 func ResolveAdminDatabase(lookup secrets.LookupEnv, stderr io.Writer) (secrets.Value, string, bool) {
+	if names := migrationNamesSet(lookup); len(names) > 0 {
+		api, _, err := ResolveDSN(lookup, "API_DATABASE_URI", APIDatabaseSpec)
+		if err != nil {
+			WriteConfigError(stderr, err)
+			return secrets.Value{}, "", false
+		}
+		if strings.TrimSpace(api.Reveal()) != "" {
+			WriteConfigError(stderr, fmt.Errorf("%w: %s", ErrMigrationNamesBesideAPIDatabase, strings.Join(names, ", ")))
+			return secrets.Value{}, "", false
+		}
+	}
 	value, configured, err := ResolveDSN(lookup, "MIGRATION_DATABASE_URI", MigrationDatabaseSpec)
 	if err != nil {
 		WriteConfigError(stderr, err)
@@ -140,6 +158,18 @@ func ResolveAdminDatabase(lookup secrets.LookupEnv, stderr io.Writer) (secrets.V
 		return secrets.Value{}, "", false
 	}
 	return normalizeMigrationDSN(postgres), "POSTGRES_URI", true
+}
+
+// migrationNamesSet names every MIGRATION_DATABASE_URI setting present with a
+// value: the raw key, its _FILE form, and each DEV_HEALTH_MIGRATION_PG_* key.
+func migrationNamesSet(lookup secrets.LookupEnv) []string {
+	var names []string
+	for _, key := range append([]string{"MIGRATION_DATABASE_URI", "MIGRATION_DATABASE_URI_FILE"}, MigrationDatabaseSpec.componentKeys()...) {
+		if value, present := lookup(key); present && value != "" {
+			names = append(names, key)
+		}
+	}
+	return names
 }
 
 // NoAdminDatabaseMessage is ResolveAdminDatabase's refusal when no DSN is set.

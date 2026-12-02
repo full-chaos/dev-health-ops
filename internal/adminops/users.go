@@ -116,7 +116,7 @@ const dbEnvHelp = "\nEnvironment:\n" +
 	"  POSTGRES_URI (or _FILE)   used when MIGRATION_DATABASE_URI is not configured\n"
 
 const accountDBEnvHelp = "\nEnvironment (the first one configured is the database):\n" +
-	"  MIGRATION_DATABASE_URI (or _FILE, or the DEV_HEALTH_MIGRATION_PG_* component form)\n" +
+	"  MIGRATION_DATABASE_URI (or _FILE, or the DEV_HEALTH_MIGRATION_PG_* component form)   refused where API_DATABASE_URI is configured\n" +
 	"  API_DATABASE_URI (or _FILE, or the DEV_HEALTH_PG_API_* component form)   the api role; set in the go-api pod: run this verb there\n" +
 	"  POSTGRES_URI (or _FILE)   in a worker pod this is the domain role, which cannot write users\n"
 
@@ -162,7 +162,8 @@ func migrationDSN(lookup secrets.LookupEnv, stderr io.Writer) (secrets.Value, bo
 }
 
 // accountDSN is the users and orgs verbs' database: MIGRATION_DATABASE_URI, then
-// API_DATABASE_URI, then POSTGRES_URI (config.ResolveAdminDatabase).
+// API_DATABASE_URI, then POSTGRES_URI; MIGRATION_* beside API_DATABASE_URI is
+// refused (config.ResolveAdminDatabase).
 func accountDSN(lookup secrets.LookupEnv, stderr io.Writer) (secrets.Value, bool) {
 	dsn, _, ok := config.ResolveAdminDatabase(lookup, stderr)
 	return dsn, ok

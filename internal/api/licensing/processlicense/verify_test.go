@@ -310,6 +310,30 @@ func lookupFrom(env map[string]string) func(string) (string, bool) {
 	return func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 }
 
+// secretMaterial is what a variable holds: its value, and for a *_FILE
+// variable the contents of the file it names (the value is only a path).
+func secretMaterial(env map[string]string, name string) []string {
+	value := env[name]
+	if !strings.HasSuffix(name, "_FILE") {
+		return []string{value}
+	}
+	raw, err := os.ReadFile(value)
+	if err != nil {
+		return nil
+	}
+	return []string{strings.TrimSpace(string(raw))}
+}
+
+// fragmentsOf is the first and last 16 bytes of a secret: a log line that
+// carries a prefix or suffix of the key must fail the test.
+func fragmentsOf(secret string) []string {
+	const size = 16
+	if len(secret) < 2*size {
+		return nil
+	}
+	return []string{secret[:size], secret[len(secret)-size:]}
+}
+
 func install(t *testing.T, env map[string]string, now int64) (*licensing.ProcessLicense, Reason, string) {
 	t.Helper()
 	t.Cleanup(func() { licensing.SetProcessLicense(nil) })
@@ -319,6 +343,13 @@ func install(t *testing.T, env map[string]string, now int64) (*licensing.Process
 	for name, value := range env {
 		if len(value) >= 8 && strings.Contains(output, value) {
 			t.Fatalf("the value of %s reached the log:\n%s", name, output)
+		}
+		for _, secret := range secretMaterial(env, name) {
+			for _, fragment := range fragmentsOf(secret) {
+				if strings.Contains(output, fragment) {
+					t.Fatalf("a fragment %q of the key material of %s reached the log:\n%s", fragment, name, output)
+				}
+			}
 		}
 	}
 	if !strings.Contains(output, `"reason":"`+string(reason)+`"`) && license == nil {

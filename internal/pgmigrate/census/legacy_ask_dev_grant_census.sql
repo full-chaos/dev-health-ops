@@ -6,7 +6,8 @@
 -- as a count only; naming those organizations is a separate scoped read on the owner's word.
 --
 -- Every statement starts with its own cost gate over exactly the tables it reads: pg_total_relation_size (metadata, reads no
--- row) of each table must be at most 32 MiB (33554432), else a named cast error aborts the transaction. The data is read inside
+-- row) of each table must be at most 32 MiB (33554432), else a named cast error aborts the transaction (the error text is built with
+-- current_setting, a stable function, so the planner cannot fold the cast of a constant and raise it when the gate passes). The data is read inside
 -- a LATERAL under the gate row, so the gate is evaluated first. Work math: stmt1 reads organizations once, stmt2 feature_flags
 -- once, stmt3 feature_flags + org_feature_overrides + org_licenses once each (every CTE is MATERIALIZED), stmt4 feature_bundles
 -- once; at 4096 pages per table the dearest statement reads at most 12288 pages (96 MiB).
@@ -18,14 +19,14 @@ BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 -- stmt0 catalog gate (metadata only). WANT cost_gate_ok = 0.
 SELECT CASE WHEN greatest(pg_total_relation_size('public.feature_flags'::regclass), pg_total_relation_size('public.org_feature_overrides'::regclass),
   pg_total_relation_size('public.org_licenses'::regclass), pg_total_relation_size('public.feature_bundles'::regclass),
-  pg_total_relation_size('public.organizations'::regclass)) > 33554432 THEN ('STOP-G0')::int ELSE 0 END AS cost_gate_ok;
+  pg_total_relation_size('public.organizations'::regclass)) > 33554432 THEN ('STOP-G0 block ' || current_setting('block_size'))::int ELSE 0 END AS cost_gate_ok;
 -- stmt1 control: organizations exist. WANT orgs_total > 0.
 WITH gate AS MATERIALIZED (SELECT CASE WHEN greatest(pg_total_relation_size('public.organizations'::regclass)) > 33554432
-  THEN ('STOP-COST-GATE stmt1')::int ELSE 0 END AS ok)
+  THEN ('STOP-COST-GATE stmt1 block ' || current_setting('block_size'))::int ELSE 0 END AS ok)
 SELECT count(*) AS orgs_total FROM gate CROSS JOIN LATERAL (SELECT 1 FROM public.organizations o WHERE gate.ok = 0) x;
 -- stmt2 C3: the two flag rows. WANT rows_two = true; ask_dev_usable = 1 (else STOP when c1_total > 0).
 WITH gate AS MATERIALIZED (SELECT CASE WHEN greatest(pg_total_relation_size('public.feature_flags'::regclass)) > 33554432
-  THEN ('STOP-COST-GATE stmt2')::int ELSE 0 END AS ok)
+  THEN ('STOP-COST-GATE stmt2 block ' || current_setting('block_size'))::int ELSE 0 END AS ok)
 SELECT count(*) AS flag_rows, (count(*) = 2) AS rows_two,
   count(*) FILTER (WHERE f.key = 'ask_dev' AND f.is_enabled) AS ask_dev_usable,
   count(*) FILTER (WHERE f.key = 'agent_context_runtime' AND f.is_enabled) AS legacy_usable
@@ -33,7 +34,7 @@ FROM gate CROSS JOIN LATERAL (SELECT f.key, f.is_enabled FROM public.feature_fla
   WHERE gate.ok = 0 AND f.key IN ('agent_context_runtime', 'ask_dev')) f;
 -- stmt3 C1 C2 C5 C6 C7 and the guards. One row per organization, so an organization counts once.
 WITH gate AS MATERIALIZED (SELECT CASE WHEN greatest(pg_total_relation_size('public.feature_flags'::regclass), pg_total_relation_size('public.org_feature_overrides'::regclass), pg_total_relation_size('public.org_licenses'::regclass)) > 33554432
-  THEN ('STOP-COST-GATE stmt3')::int ELSE 0 END AS ok),
+  THEN ('STOP-COST-GATE stmt3 block ' || current_setting('block_size'))::int ELSE 0 END AS ok),
 flags AS MATERIALIZED (
   SELECT f.key, f.id, (f.is_enabled AND f.min_tier IN ('community', 'team', 'enterprise')) AS usable
   FROM gate CROSS JOIN LATERAL (SELECT * FROM public.feature_flags f WHERE gate.ok = 0 AND f.key IN ('agent_context_runtime', 'ask_dev')) f),
@@ -100,7 +101,7 @@ SELECT count(*) AS cand_orgs,
 FROM cls;
 -- stmt4 C4: bundles holding the legacy key and not ask_dev. WANT want_partition = true: every bundle is in exactly one of the three classes.
 WITH gate AS MATERIALIZED (SELECT CASE WHEN greatest(pg_total_relation_size('public.feature_bundles'::regclass)) > 33554432
-  THEN ('STOP-COST-GATE stmt4')::int ELSE 0 END AS ok),
+  THEN ('STOP-COST-GATE stmt4 block ' || current_setting('block_size'))::int ELSE 0 END AS ok),
 b AS MATERIALIZED (
   SELECT b.id,
     CASE json_typeof(b.features)

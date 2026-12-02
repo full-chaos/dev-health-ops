@@ -20,5 +20,6 @@ lifecycle: active
 - [Documentation editorial and accessibility style](style-guide.md) — voice, titling, product language, and accessibility rules.
 - [Representative documentation tasks](reader-tasks.md) — the reader tasks navigation and search must satisfy.
 - [IA diagrams](ia-diagrams.md) — explanatory views of the information architecture and URL topology.
+- [Screenshot manifest](screenshot-manifest.md) — the record behind each published product screenshot.
 
 The IA manifest and the disposition inventory are machine-consumed authoring inputs kept outside the published site. Public documentation contains only durable reader-facing guidance.

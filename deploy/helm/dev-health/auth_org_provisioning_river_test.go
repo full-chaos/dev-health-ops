@@ -17,6 +17,11 @@ const (
 	riverUsersOwnedEnv      = "AUTH_USERS_OWNED"
 )
 
+// riverOrgProvisioningOn is auth-service's routes plus go-api's start-up inputs for the switch: a workload token and its issuer
+// (the chart refuses the switch without them).
+var riverOrgProvisioningOn = append(append([]string{}, membershipRoutesOn...), "--set-json",
+	`goApi.extraEnv=[{"name":"AUTH_WORKLOAD_SUBJECT_FILE","value":"/var/run/dev-health/workload/token"},{"name":"AUTH_WORKLOAD_ISSUER","value":"https://auth.example"}]`)
+
 func riverSiteArgs(site string, extra ...string) []string {
 	if site == "a-dev-health-migrate" {
 		extra = append(extra, "--set", "migrations.hook.riverMigrate.enabled=false")
@@ -29,7 +34,7 @@ func TestOrgProvisioningReachesTheRiverStepWithTheGoAPIValues(t *testing.T) {
 	t.Parallel()
 
 	for _, site := range riverOrgProvisioningSites {
-		docs, out, err := renderAuth(t, riverSiteArgs(site.name, append([]string{"--set", "goApi.authProxy.orgProvisioning=true"}, membershipRoutesOn...)...)...)
+		docs, out, err := renderAuth(t, riverSiteArgs(site.name, append([]string{"--set", "goApi.authProxy.orgProvisioning=true"}, riverOrgProvisioningOn...)...)...)
 		if err != nil {
 			t.Fatalf("%s: render: %v\n%.400s", site.name, err, out)
 		}

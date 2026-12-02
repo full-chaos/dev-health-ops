@@ -26,7 +26,7 @@ import (
 // cuts (swapped, pinned): the reference of their parts (stmt3 + stmt17 + stmt18, stmt4 + stmt19). f6Size = SIZE-13902-4 (7 statements,
 // swapped, pinned). It reuses the FLOOR-13902-5 cell (f3*) and FLOOR-13902-2 cell (floor2*) helpers.
 const (
-	f6SHA256 = "94a2b9d909c6f8adeccc2b39ba0014bcbdf2d9d9682bcecba139c2ffd756468b"
+	f6SHA256 = "62d68286337931e89a6e22f606971dfc7b9d5c7952e66c6abdd18b7d2785ee39"
 	m1       = "7a7a7a7a-0000-4000-8000-00000000007a"
 )
 
@@ -39,6 +39,20 @@ const f6Form = `-- FLOOR-13902-11: raw floor + gone-repository read of CHAOS-139
 --   H4 stmt6 = PART 1 of 4 of FLOOR-13902-10 stmt6 (replaces it); H5 NEW stmt20..stmt30 after stmt19: stmt20-22 = stmt1 parts 2-4,
 --      stmt23-27 = stmt2 parts 2-6, stmt28-30 = stmt6 parts 2-4.
 --   Q0, stmt3, stmt4, stmt5, stmt7..stmt19 and the 18 output columns: byte-equal to FLOOR-13902-10.
+--   Items for the acp read (lead 2026-12-02):
+--   (a) GATE KIND of the stmt1 / stmt2 / stmt6 hash parts: META u (system.parts_columns bytes of whole tables, every org) -> SCAN u
+--       (u_part = sum(byteSize(the named columns)) of the org's rows the part reads, every version, no FINAL). The cost cap of a part counts
+--       the new scans: k = the -10 k + 1 per table (each scan reads its table once more), s = 1 (ORG-1) + the scans (9 / 7 / 4), no PC term
+--       (no parts_columns read). SIZE-13902-4 calls 5-7 (the grouped scans of the part u): own cap n_rep x (2 x PC + 3 x P +
+--       ceil(1.25 x (marks x 8192 + PT)) + 2), own memory gate 1 x u_whole + B.
+--   (b) FLOOR_MAX_AGE_S (l13902-lib.sh, l13902-scripts-19) 600 -> 1200: 30 calls per chunk (was 19) x ~30 s per connector call = ~900 s >
+--       600 s; 1200 s = ~40 s per call.
+--   (c) MERGE of the N parts of a split set (l13902-lib.sh floor_check and the CI cell f11Merge): per (family, scope) stored_first_day MIN
+--       and stored_days SUM; per (raw_table, scope) raw_first_day MIN over every row of the set's parts; family '_raw' = a raw scope with
+--       no stored row in its part. CI: the MERGE of the parts = the one-statement FLOOR-13902-10 rows on the same data (the PASS, QF1 and
+--       ZERO fixtures, the S1-S3 generateRandom seeds, and join_use_nulls 1).
+--   Run-time values (acp ruling 2026-12-02: the prod rolls run before card -35): SIZE-13902-4 and every gate read u, the k limits, the
+--   parts and the caps live at run time; no pre-roll number is pinned here. ops main ddf4530e4456 vs c61a5456d9cb: no chmigrate change.
 -- Why: SIZE-13902-3 call 1 on prod = STOP margin_ok 0 (u >= 0.8 x u_limit) for stmt1, stmt2 and stmt6 (card -35 s12 holds the u values and
 --   the STOP file; no prod value is in this file: its CI copy is public).
 -- Split of stmt1 / stmt2 / stmt6 (why a hash split, not a table split):

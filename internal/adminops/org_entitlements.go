@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
 	"github.com/full-chaos/dev-health-ops/internal/entitlements"
 )
@@ -122,12 +123,13 @@ func runEntitlementsGrant(ctx context.Context, env cli.Env) int {
 	if code != 0 {
 		return code
 	}
-	featureID, found, err := entitlements.FeatureIDByKey(ctx, op.Pool, featureKey.value)
+	grantKey := licensing.CanonicalFeatureKey(featureKey.value)
+	featureID, found, err := entitlements.FeatureIDByKey(ctx, op.Pool, grantKey)
 	if err != nil {
 		return databaseFailure(env, err)
 	}
 	if !found {
-		fmt.Fprintf(env.Stdout, "Error: Feature flag '%s' not found\n", featureKey.value)
+		fmt.Fprintf(env.Stdout, "Error: Feature flag '%s' not found\n", grantKey)
 		return cli.ExitFailure
 	}
 	if err := entitlements.Grant(ctx, op.Pool, entitlements.GrantParams{
@@ -135,7 +137,7 @@ func runEntitlementsGrant(ctx context.Context, env cli.Env) int {
 	}); err != nil {
 		return databaseFailure(env, err)
 	}
-	line := map[string]any{"action": "grant", "org_id": org.String(), "feature_key": featureKey.value, "expires_at": nil}
+	line := map[string]any{"action": "grant", "org_id": org.String(), "feature_key": grantKey, "expires_at": nil}
 	if expires != nil {
 		line["expires_at"] = isoUTC(*expires)
 	}

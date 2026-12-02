@@ -26,6 +26,9 @@ func UseChainFS(t testing.TB, fsys fs.FS) {
 // DropServiceCredentialsRevision is the revision that drops the retired service credential table.
 const DropServiceCredentialsRevision = dropServiceCredentialsRevision
 
+// GrantCopyRevision is the revision that copies the legacy ask_dev grant to ask_dev.
+const GrantCopyRevision = grantCopyRevision
+
 // ForwardOnlyRevisions is a copy of the declared forward-only revision list.
 func ForwardOnlyRevisions() map[string]bool { return maps.Clone(forwardOnlyRevisions) }
 

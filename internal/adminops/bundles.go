@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/full-chaos/dev-health-ops/internal/admincli"
+	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
 	"github.com/full-chaos/dev-health-ops/internal/entitlements"
@@ -102,6 +103,7 @@ func runBundlesCreate(ctx context.Context, env cli.Env) int {
 		fmt.Fprintf(env.Stdout, "Error: %s\n", err)
 		return cli.ExitFailure
 	}
+	keys = licensing.CanonicalFeatureKeys(keys)
 	op, closePool, code := operator(ctx, env)
 	defer closePool()
 	if code != 0 {
@@ -292,12 +294,13 @@ func runBundlesAssignOrg(ctx context.Context, env cli.Env) int {
 	if code != 0 {
 		return code
 	}
-	featureID, found, err := entitlements.FeatureIDByKey(ctx, op.Pool, featureKey.value)
+	grantKey := licensing.CanonicalFeatureKey(featureKey.value)
+	featureID, found, err := entitlements.FeatureIDByKey(ctx, op.Pool, grantKey)
 	if err != nil {
 		return databaseFailure(env, err)
 	}
 	if !found {
-		fmt.Fprintf(env.Stdout, "Error: Feature flag '%s' not found\n", featureKey.value)
+		fmt.Fprintf(env.Stdout, "Error: Feature flag '%s' not found\n", grantKey)
 		return cli.ExitFailure
 	}
 	var expires *time.Time
@@ -328,7 +331,7 @@ func runBundlesAssignOrg(ctx context.Context, env cli.Env) int {
 	}); err != nil {
 		return databaseFailure(env, err)
 	}
-	fmt.Fprintf(env.Stdout, "Assigned feature '%s' override to org '%s'\n", featureKey.value, orgID.value)
+	fmt.Fprintf(env.Stdout, "Assigned feature '%s' override to org '%s'\n", grantKey, orgID.value)
 	if expires != nil {
 		fmt.Fprintf(env.Stdout, "  Expires: %s\n", isoUTC(*expires))
 	}

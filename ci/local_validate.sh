@@ -540,14 +540,15 @@ reclaim_stale_lock() {
 # LOCK_DIR into a full LOCK_WAIT_SECS hang with a diagnosis ("remove it by
 # hand") that is actively wrong (there is no PID, nothing to remove).
 try_acquire_once() {
-  local ln_err attempt
+  local ln_err retries=0 started="${SECONDS}"
   # `ln -s` can fail with EEXIST and the holder can release (or a reclaimer delete) before the
-  # check below, leaving nothing at LOCK_DIR (CHAOS-9923). The message is no judge: GNU and BSD
-  # ln word it differently. What is at LOCK_DIR after the failure is: a symlink is contention, a
-  # non-symlink is a wrong path, and nothing there means the holder just left, so try again. A
-  # structural error (missing parent, read-only filesystem, permissions) leaves nothing there
-  # every time and dies after the last attempt.
-  for attempt in 1 2 3 4 5; do
+  # check below, leaving nothing at LOCK_DIR (CHAOS-9923). What is at LOCK_DIR after the failure
+  # is the judge: a symlink is contention, a non-symlink is a wrong path. With nothing there, the
+  # errno text decides (strerror is fixed under LC_ALL=C on GNU and BSD ln): "File exists" means
+  # the holder just left, so retry, bounded by LOCK_WAIT_SECS and not by a count (CHAOS-9939);
+  # any other cause (missing parent, read-only filesystem, permissions) cannot resolve by
+  # polling and dies on the first attempt.
+  while :; do
     if ln_err="$(LC_ALL=C ln -s "$(lock_owner_metadata)" "${LOCK_DIR}" 2>&1)"; then
       return 0
     fi
@@ -555,6 +556,17 @@ try_acquire_once() {
       return 1
     fi
     [ -e "${LOCK_DIR}" ] && break
+    case "${ln_err}" in
+    *"File exists"*) ;;
+    *) break ;;
+    esac
+    if [ $((SECONDS - started)) -gt "${LOCK_WAIT_SECS}" ]; then
+      die "cannot create lock symlink at ${LOCK_DIR}: the lock vanished after every one of ${retries} attempts in ${LOCK_WAIT_SECS}s (${ln_err}). Check for another process creating and removing it."
+    fi
+    retries=$((retries + 1))
+    if [ "${LOCK_DEBUG:-0}" = "1" ]; then
+      printf '   DEBUG: lock symlink %s vanished after ln -s reported EEXIST; retry %s\n' "${LOCK_DIR}" "${retries}" >&2
+    fi
   done
   die "cannot create lock symlink at ${LOCK_DIR}: ${ln_err}. This is NOT lock contention (no symlink exists there) -- check that LOCK_DIR's parent directory exists and is writable."
 }

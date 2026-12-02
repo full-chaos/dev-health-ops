@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // CHAOS-10366 (part A): the two base images every Go image build starts from (the golang build image and the debian runtime
@@ -33,6 +35,7 @@ func baseImagesDeclared(t *testing.T, root string) (map[string]string, string, i
 	t.Helper()
 	cmd := exec.Command("bash", filepath.Join(root, "ci", "builder_images.sh"), baseImagesOwner, "ci/base_images.tsv")
 	cmd.Dir = root
+	cmd.Env = cienv.Scrubbed()
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	code := 0

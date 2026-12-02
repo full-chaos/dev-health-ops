@@ -1063,8 +1063,8 @@ WHERE org_id = ? AND (
 		if err != nil {
 			return nil, err
 		}
-		for id, subject := range part {
-			merged[id] = subject
+		for _, subject := range part {
+			keepWorkItemSubjectCopy(merged, subject)
 		}
 	}
 	return merged, nil
@@ -1122,7 +1122,7 @@ func querySubjectsInto(
 		if repoID != "" && repoID != uuid.Nil.String() {
 			subject.RepoID = &repoID
 		}
-		result[subject.WorkItemID] = subject
+		keepWorkItemSubjectCopy(result, subject)
 	}
 	if err := rows.Err(); err != nil {
 		return result, stepcause.Failure(stepcause.IterateWorkItems, err)
@@ -1140,6 +1140,30 @@ func querySubjectsInto(
 			"anchored", anchor.Anchored, "unanchored", anchor.Unanchored)
 	}
 	return result, nil
+}
+
+// keepWorkItemSubjectCopy puts subject in result unless result already holds a
+// copy of the same id that wins. An id can be stored under more than one
+// repository (a GitHub issue on a Projects v2 board is also written under the
+// zero repository), and ClickHouse returns the copies in no fixed order, so the
+// run keeps one copy by a fixed rule: a copy under a repository wins over the
+// copy under the zero repository, then the lower repository id wins.
+func keepWorkItemSubjectCopy(
+	result map[string]teamattribution.GithubWorkItemDerivationSubject,
+	subject teamattribution.GithubWorkItemDerivationSubject,
+) {
+	existing, seen := result[subject.WorkItemID]
+	if seen {
+		switch {
+		case existing.RepoID != nil && subject.RepoID == nil:
+			return
+		case existing.RepoID != nil && subject.RepoID != nil && *existing.RepoID <= *subject.RepoID:
+			return
+		case existing.RepoID == nil && subject.RepoID == nil:
+			return
+		}
+	}
+	result[subject.WorkItemID] = subject
 }
 
 // loadDependencyEdges loads work_item_dependencies rows whose SOURCE is one

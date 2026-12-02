@@ -122,6 +122,7 @@ internal/cigates/scripts	ci_script_helpers_test.go	unexpressed
 internal/cigates/scripts	free_run_test.go	unexpressed
 internal/cigates/scripts	heredoc_budget_test.go	unexpressed
 internal/cigates/scripts	local_validate_clickhouse_test.go	unexpressed
+internal/cigates/scripts	local_validate_lock_retry_test.go	unexpressed
 internal/cigates/scripts	local_validate_stage_manifest_test.go	unexpressed
 internal/cigates/scripts	oracle_triggers_script_test.go	unexpressed
 internal/cigates/scripts	posture_integration_test.go	unexpressed

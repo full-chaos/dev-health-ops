@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 func TestIntegrationGoTestRunsThroughTheSessionReapHelper(t *testing.T) {
@@ -56,7 +58,7 @@ func TestReapTestcontainersSessionRemovesOnlyThatSessionByID(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", script, "sess-12345678")
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	cmd.Env = cienv.Scrubbed("PATH=" + dir + ":" + os.Getenv("PATH"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("reap failed: %v\n%s", err, out)
 	}
@@ -200,7 +202,7 @@ func helperHarnessWith(t *testing.T, sid string, signal, noSetsid, slowPS bool, 
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "bash", "-c", script)
-	cmd.Env = inheritedEnv(deadlineEnvNames, "PATH="+bin+":"+os.Getenv("PATH"),
+	cmd.Env = cienv.Scrubbed("PATH="+bin+":"+os.Getenv("PATH"),
 		"TESTCONTAINERS_SESSION_ID="+sid, "PROOF_MARKER="+markerPath)
 	err = cmd.Run()
 	exit = 0

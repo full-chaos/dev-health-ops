@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 const queueSkipStep = "Skip the integration shards on a main push that the merge queue already tested"
@@ -159,7 +161,7 @@ func TestQueueTestedShaAnswersOnlyForAGreenMergeGroupRunWithGreenShards(t *testi
 				write("fail-runs", "")
 			}
 			command := exec.Command("bash", script, "full-chaos/dev-health-ops", sha)
-			command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir)
+			command.Env = cienv.Scrubbed("PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir)
 			err := command.Run()
 			if got := err == nil; got != tc.want {
 				t.Fatalf("exit ok = %v, want %v (err %v)", got, tc.want, err)
@@ -213,7 +215,7 @@ func TestQueueTestedShaStaysRedWhenAFailedShardComesFirstInALongAnswer(t *testin
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			command := exec.Command("bash", script, "full-chaos/dev-health-ops", sha)
-			command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir)
+			command.Env = cienv.Scrubbed("PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir)
 			green[attempt] = command.Run() == nil
 		}()
 	}
@@ -281,13 +283,7 @@ func TestMergeGroupPlansTheSameIntegrationShardsAsAMainPush(t *testing.T) {
 	plan := func(event, out string) (string, error) {
 		command := exec.Command("bash", "ci/check_go.sh", "integration-shard-plan")
 		command.Dir = root
-		var env []string
-		for _, entry := range os.Environ() {
-			if !strings.HasPrefix(entry, "INTEGRATION_AFFECTED_FILE=") && !strings.HasPrefix(entry, "GITHUB_EVENT_NAME=") {
-				env = append(env, entry)
-			}
-		}
-		command.Env = append(env, "GITHUB_EVENT_NAME="+event, "GITHUB_OUTPUT="+out)
+		command.Env = cienv.Scrubbed("GITHUB_EVENT_NAME="+event, "GITHUB_OUTPUT="+out)
 		if output, err := command.CombinedOutput(); err != nil {
 			return "", fmt.Errorf("integration-shard-plan for %s: %v\n%s", event, err, output)
 		}

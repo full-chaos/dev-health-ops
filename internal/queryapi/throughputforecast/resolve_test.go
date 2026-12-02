@@ -3,6 +3,7 @@ package throughputforecast
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,19 @@ func historyRows(t *testing.T, days int, perDay uint64) *fakeRowScanner {
 		rows = append(rows, []any{mustDay(t, "2026-06-01").AddDate(0, 0, index), perDay})
 	}
 	return &fakeRowScanner{rows: rows}
+}
+
+// responsesFor is fullResponseSet for a team selection: the history read of a team set also carries, per day, its
+// doubly-seen items and its team-set row count (0 and 0: the org form).
+func responsesFor(t *testing.T, teamIDs []string, days int, perDay uint64) []*fakeRowScanner {
+	t.Helper()
+	responses := fullResponseSet(t, days, perDay)
+	if len(distinctTeamIDs(teamIDs)) > 1 {
+		for index := range responses[0].rows {
+			responses[0].rows[index] = append(responses[0].rows[index], uint64(0), uint64(0))
+		}
+	}
+	return responses
 }
 
 func oneRow(values ...any) *fakeRowScanner {
@@ -240,7 +254,7 @@ func TestResolveTeamFilterSwitchesShapeOnCardinality(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			client := &fakeClient{responses: fullResponseSet(t, 120, 7)}
+			client := &fakeClient{responses: responsesFor(t, testCase.teamIDs, 120, 7)}
 			if _, err := Resolve(context.Background(), client, "org-1",
 				model.ThroughputForecastInput{TeamIds: testCase.teamIDs, HistoryWeeks: 12},
 				mustDay(t, "2026-09-01"),
@@ -279,7 +293,7 @@ func TestResolveLabelsTheTeamOnlyForASingleTeamScope(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			client := &fakeClient{responses: fullResponseSet(t, 120, 7)}
+			client := &fakeClient{responses: responsesFor(t, testCase.teamIDs, 120, 7)}
 			got, err := Resolve(context.Background(), client, "org-1",
 				model.ThroughputForecastInput{TeamIds: testCase.teamIDs, HistoryWeeks: 12},
 				mustDay(t, "2026-09-01"))
@@ -712,4 +726,50 @@ func TestResolvePropagatesACoverageQueryFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+// doublySeen (CHAOS-10665) is served for a team set only: a list for two or more teams (empty when no day reads
+// team-set rows; a day with team-set rows has an entry), null for one team and for no team.
+func TestResolveServesDoublySeenForATeamSetOnly(t *testing.T) {
+	for _, testCase := range []struct {
+		name    string
+		teamIDs []string
+		want    string
+	}{
+		{"no team", nil, "null"},
+		{"one team", []string{"team-a"}, "null"},
+		{"[t, t] is one team", []string{"team-a", "team-a"}, "null"},
+		{"a team set with no team-set day", []string{"team-a", "team-b"}, "[]"},
+	} {
+		client := &fakeClient{responses: responsesFor(t, testCase.teamIDs, 120, 7)}
+		got, err := Resolve(context.Background(), client, "org-1",
+			model.ThroughputForecastInput{TeamIds: testCase.teamIDs, HistoryWeeks: 12}, mustDay(t, "2026-09-01"))
+		if err != nil {
+			t.Fatalf("%s: Resolve: %v", testCase.name, err)
+		}
+		if served := doublySeenText(got.DoublySeen); served != testCase.want {
+			t.Errorf("%s: doublySeen %s, want %s", testCase.name, served, testCase.want)
+		}
+	}
+	responses := responsesFor(t, []string{"team-a", "team-b"}, 3, 7)
+	responses[0].rows[1][2], responses[0].rows[1][3] = uint64(2), uint64(1)
+	got, err := Resolve(context.Background(), &fakeClient{responses: responses}, "org-1",
+		model.ThroughputForecastInput{TeamIds: []string{"team-a", "team-b"}, HistoryWeeks: 12}, mustDay(t, "2026-09-01"))
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if served := doublySeenText(got.DoublySeen); served != "[2026-06-02:2]" {
+		t.Errorf("a team set with one team-set day: doublySeen %s, want [2026-06-02:2]", served)
+	}
+}
+
+func doublySeenText(days []model.DoublySeenDay) string {
+	if days == nil {
+		return "null"
+	}
+	out := make([]string, 0, len(days))
+	for _, day := range days {
+		out = append(out, day.Day.String()+":"+strconv.Itoa(day.Items))
+	}
+	return "[" + strings.Join(out, " ") + "]"
 }

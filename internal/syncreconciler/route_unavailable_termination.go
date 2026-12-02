@@ -20,13 +20,13 @@ import (
 // (internal/joboutbox/relay.go's Step). That split means a route the relay
 // cannot resolve does not fail a dispatch -- it parks a run:
 //
-//   - a route row that is absent, duplicated, paused or drifted makes
+//   - a route row that is absent, duplicated or drifted makes
 //     jobroute.Controller.DeferredKinds fail, and Relay.Step returns before it
 //     claims ANY outbox row. Nothing increments attempt_count, so the relay's
 //     own MaxRelayAttempts bound is never approached;
-//   - a route rolled back to celery excludes the kind from the relay's claim
-//     entirely, with the same effect on attempt_count and no consumer left to
-//     take the work.
+//   - a route rolled back to celery, or a paused route, excludes the kind from
+//     the relay's claim entirely, with the same effect on attempt_count and no
+//     consumer left to take the work.
 //
 // Either way the run's units hold 'planned' or 'dispatching' forever,
 // finalize_sync_run requires every unit terminal and so never completes the

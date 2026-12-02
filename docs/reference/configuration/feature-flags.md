@@ -47,7 +47,7 @@ Provider availability still applies:
 
 ## Ask Dev and AI gates
 
-Ask Dev has five independent feature decisions:
+Ask Dev has seven independent feature decisions:
 
 | Key | Controls | Default |
 | --- | --- | --- |

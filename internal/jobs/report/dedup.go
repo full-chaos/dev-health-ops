@@ -154,6 +154,29 @@ func teamDedupFromSource(table string) string {
 		rowview.TeamPick(table, newest), table, liverow.Predicate(table, ""), table)
 }
 
+// teamSetDedupFromSource is the source of a chart of SEVERAL filter teams, not grouped by team (CHAOS-14800), of a table
+// that holds team rows: rowview.TeamSetSource, each item once when any team of the set owns a live copy of it. The
+// organization and the chart's days are in its where (the job helper is unscoped); the set is the bound filter_teams,
+// so the chart's own where holds no team_id clause (a team-set row's key is not a team id). A (day, scope) with no live
+// team-set row reads the org form. A non-additive measure (the chart's mean) is taken over the rows read, one per owning
+// set: approximate, as over the org rows.
+func teamSetDedupFromSource(spec ChartSpec, definition metricDefinition) string {
+	table := definition.SourceTable
+	where := "org_id = {org_id:String}"
+	day := definition.dayColumn()
+	if spec.TimeRangeStart != "" {
+		where += " AND " + day + " >= {time_range_start:Date}"
+	}
+	if spec.TimeRangeEnd != "" {
+		where += " AND " + day + " <= {time_range_end:Date}"
+	}
+	order := rowview.WorkItemMetricsNewestOrder
+	if table == "work_item_state_durations_daily" {
+		order = rowview.StateDurationsNewestOrder
+	}
+	return rowview.TeamSetSource(table, where, order, "filter_teams") + " AS " + table
+}
+
 // newestVersions is the newest version of each declared key of the table, aliased
 // as the table (CHAOS-14407). Two versions that share the version column give one
 // of them whatever the scan order: work_item_metrics_daily orders by its one

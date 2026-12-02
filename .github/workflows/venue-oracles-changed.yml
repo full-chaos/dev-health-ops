@@ -38,6 +38,11 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'go.work'
+      - 'go.work.sum'
+      - 'third_party/vendor/atlassian/**'
       - 'contracts/graphql/**'
       - 'ci/venue_oracle_registry.d/**'
       - 'ci/venue_oracle_triggers.d/**'

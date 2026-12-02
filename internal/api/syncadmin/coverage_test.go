@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"testing"
 
@@ -248,6 +249,67 @@ func TestCoverageCompletedEventCarriesStoredValuesAsJSON(t *testing.T) {
 	} {
 		if got := string(completed[key]); got != want {
 			t.Errorf("%s = %s, want %s (all: %v)", key, got, want, completed)
+		}
+	}
+}
+
+// TestCoverageInfoEventsHaveExactNamesAndAttributeKeys pins each Info event's
+// exact msg and its exact attribute key set, so a renamed event or an extra
+// attribute (a payload, say) cannot enter the logs unnoticed.
+func TestCoverageInfoEventsHaveExactNamesAndAttributeKeys(t *testing.T) {
+	infoEvents := func(row *coverageProjection) []map[string]json.RawMessage {
+		t.Helper()
+		var logs bytes.Buffer
+		reader := &coverageReader{faultReader: &faultReader{}, row: row}
+		h := &handlers{store: reader, features: faultFeatures{}, logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+		serveAs(t, h, h.getCoverage, "/x", map[string]string{"config_id": faultConfigID.String()})
+		var out []map[string]json.RawMessage
+		for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+			var event map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(line), &event); err != nil {
+				t.Fatalf("log line %q: %v", line, err)
+			}
+			if string(event["level"]) == `"INFO"` {
+				out = append(out, event)
+			}
+		}
+		return out
+	}
+	shape := func(event map[string]json.RawMessage) (string, string) {
+		var keys []string
+		for key := range event {
+			if key != "time" && key != "level" && key != "msg" {
+				keys = append(keys, key)
+			}
+		}
+		sort.Strings(keys)
+		return string(event["msg"]), strings.Join(keys, ",")
+	}
+	const configKeys = "history_lookback_days,org_id,sync_config_id"
+	const completedKeys = "elapsed_seconds,failed_range_count,gap_count,history_lookback_days,org_id,projection_refreshing,projection_version,sync_config_id"
+	for _, tc := range []struct {
+		name  string
+		row   *coverageProjection
+		wants [][2]string
+	}{
+		{"pending", nil, [][2]string{
+			{`"sync_coverage_summary_waiting"`, configKeys},
+			{`"sync_coverage_projection_pending"`, configKeys},
+		}},
+		{"completed", &coverageProjection{Payload: coverageMinimal}, [][2]string{
+			{`"sync_coverage_summary_waiting"`, configKeys},
+			{`"sync_coverage_summary_completed"`, completedKeys},
+		}},
+	} {
+		got := infoEvents(tc.row)
+		if len(got) != len(tc.wants) {
+			t.Errorf("%s: %d Info events, want %d", tc.name, len(got), len(tc.wants))
+			continue
+		}
+		for i, want := range tc.wants {
+			if msg, keys := shape(got[i]); msg != want[0] || keys != want[1] {
+				t.Errorf("%s event %d: msg %s keys %s, want msg %s keys %s", tc.name, i, msg, keys, want[0], want[1])
+			}
 		}
 	}
 }

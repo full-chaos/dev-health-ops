@@ -443,6 +443,7 @@ type ComplexityRoot struct {
 		BacklogState           func(childComplexity int) int
 		CompletionDistribution func(childComplexity int) int
 		ComputedAt             func(childComplexity int) int
+		DoublySeen             func(childComplexity int) int
 		ForecastID             func(childComplexity int) int
 		HighVariance           func(childComplexity int) int
 		HistoryDays            func(childComplexity int) int
@@ -654,6 +655,11 @@ type ComplexityRoot struct {
 		IdentityMapping func(childComplexity int) int
 		MappingCoverage func(childComplexity int) int
 		MetricLineage   func(childComplexity int, metricID string) int
+	}
+
+	DoublySeenDay struct {
+		Day   func(childComplexity int) int
+		Items func(childComplexity int) int
 	}
 
 	EventItem struct {
@@ -1556,6 +1562,7 @@ type ComplexityRoot struct {
 		BacklogState            func(childComplexity int) int
 		ComputedAt              func(childComplexity int) int
 		DegradedReason          func(childComplexity int) int
+		DoublySeen              func(childComplexity int) int
 		EstimateCoverage        func(childComplexity int) int
 		ForecastID              func(childComplexity int) int
 		HistoryWeeks            func(childComplexity int) int
@@ -3739,6 +3746,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.CapacityForecast.ComputedAt(childComplexity), true
 
+	case "CapacityForecast.doublySeen":
+		if e.complexity.CapacityForecast.DoublySeen == nil {
+			break
+		}
+
+		return e.complexity.CapacityForecast.DoublySeen(childComplexity), true
+
 	case "CapacityForecast.forecastId":
 		if e.complexity.CapacityForecast.ForecastID == nil {
 			break
@@ -4674,6 +4688,20 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.DataHealth.MetricLineage(childComplexity, args["metricId"].(string)), true
+
+	case "DoublySeenDay.day":
+		if e.complexity.DoublySeenDay.Day == nil {
+			break
+		}
+
+		return e.complexity.DoublySeenDay.Day(childComplexity), true
+
+	case "DoublySeenDay.items":
+		if e.complexity.DoublySeenDay.Items == nil {
+			break
+		}
+
+		return e.complexity.DoublySeenDay.Items(childComplexity), true
 
 	case "EventItem.link":
 		if e.complexity.EventItem.Link == nil {
@@ -9149,6 +9177,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.ThroughputForecast.DegradedReason(childComplexity), true
 
+	case "ThroughputForecast.doublySeen":
+		if e.complexity.ThroughputForecast.DoublySeen == nil {
+			break
+		}
+
+		return e.complexity.ThroughputForecast.DoublySeen(childComplexity), true
+
 	case "ThroughputForecast.estimateCoverage":
 		if e.complexity.ThroughputForecast.EstimateCoverage == nil {
 			break
@@ -10578,6 +10613,14 @@ type CapacityForecast {
   existed, or one where neither mode simulated. Never an object of zero bins.
   """
   completionDistribution: CapacityDistribution
+  "Per day of the throughput history of a team set (two or more teams): the completed items of that day that two or more teams of the set own. The history counts each of them once. A day read before the team-set rows were stored has no entry. Null for one team, for no team and on a stored forecast (capacityForecasts)."
+  doublySeen: [DoublySeenDay!]
+}
+
+"One day of a team set's throughput history: the completed items of the day that two or more teams of the set own."
+type DoublySeenDay {
+  day: Date!
+  items: Int!
 }
 
 """
@@ -12543,6 +12586,8 @@ type ThroughputForecast {
   "How the incident rate of incidentLoad was read: MEASURED (at least one live repository-day in the window) or NO_ROWS (none, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState)."
   incidentLoadState: NewestDayState!
   insufficientHistory: Boolean!
+  "Per day of the throughput history of a team set (two or more teams): the completed items of that day that two or more teams of the set own. The history counts each of them once. A day read before the team-set rows were stored has no entry. Null for one team and for no team."
+  doublySeen: [DoublySeenDay!]
 }
 
 input ThroughputForecastInput {
@@ -29667,6 +29712,53 @@ func (ec *executionContext) fieldContext_CapacityForecast_completionDistribution
 	return fc, nil
 }
 
+func (ec *executionContext) _CapacityForecast_doublySeen(ctx context.Context, field graphql.CollectedField, obj *model.CapacityForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CapacityForecast_doublySeen(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.DoublySeen, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.([]model.DoublySeenDay)
+	fc.Result = res
+	return ec.marshalODoublySeenDay2ᚕgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐDoublySeenDayᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CapacityForecast_doublySeen(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CapacityForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "day":
+				return ec.fieldContext_DoublySeenDay_day(ctx, field)
+			case "items":
+				return ec.fieldContext_DoublySeenDay_items(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type DoublySeenDay", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _CapacityForecastConnection_edges(ctx context.Context, field graphql.CollectedField, obj *model.CapacityForecastConnection) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_CapacityForecastConnection_edges(ctx, field)
 	if err != nil {
@@ -29902,6 +29994,8 @@ func (ec *executionContext) fieldContext_CapacityForecastEdge_node(_ context.Con
 				return ec.fieldContext_CapacityForecast_highVariance(ctx, field)
 			case "completionDistribution":
 				return ec.fieldContext_CapacityForecast_completionDistribution(ctx, field)
+			case "doublySeen":
+				return ec.fieldContext_CapacityForecast_doublySeen(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type CapacityForecast", field.Name)
 		},
@@ -34858,6 +34952,94 @@ func (ec *executionContext) fieldContext_DataHealth_metricLineage(ctx context.Co
 	if fc.Args, err = ec.field_DataHealth_metricLineage_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _DoublySeenDay_day(ctx context.Context, field graphql.CollectedField, obj *model.DoublySeenDay) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_DoublySeenDay_day(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Day, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(graphqldate.Date)
+	fc.Result = res
+	return ec.marshalNDate2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphqldateᚐDate(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_DoublySeenDay_day(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "DoublySeenDay",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Date does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _DoublySeenDay_items(ctx context.Context, field graphql.CollectedField, obj *model.DoublySeenDay) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_DoublySeenDay_items(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Items, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int)
+	fc.Result = res
+	return ec.marshalNInt2int(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_DoublySeenDay_items(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "DoublySeenDay",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
 	}
 	return fc, nil
 }
@@ -51029,6 +51211,8 @@ func (ec *executionContext) fieldContext_Query_capacityForecast(ctx context.Cont
 				return ec.fieldContext_CapacityForecast_highVariance(ctx, field)
 			case "completionDistribution":
 				return ec.fieldContext_CapacityForecast_completionDistribution(ctx, field)
+			case "doublySeen":
+				return ec.fieldContext_CapacityForecast_doublySeen(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type CapacityForecast", field.Name)
 		},
@@ -51196,6 +51380,8 @@ func (ec *executionContext) fieldContext_Query_throughputForecast(ctx context.Co
 				return ec.fieldContext_ThroughputForecast_incidentLoadState(ctx, field)
 			case "insufficientHistory":
 				return ec.fieldContext_ThroughputForecast_insufficientHistory(ctx, field)
+			case "doublySeen":
+				return ec.fieldContext_ThroughputForecast_doublySeen(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ThroughputForecast", field.Name)
 		},
@@ -64468,6 +64654,53 @@ func (ec *executionContext) fieldContext_ThroughputForecast_insufficientHistory(
 	return fc, nil
 }
 
+func (ec *executionContext) _ThroughputForecast_doublySeen(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputForecast) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ThroughputForecast_doublySeen(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.DoublySeen, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.([]model.DoublySeenDay)
+	fc.Result = res
+	return ec.marshalODoublySeenDay2ᚕgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐDoublySeenDayᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ThroughputForecast_doublySeen(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThroughputForecast",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "day":
+				return ec.fieldContext_DoublySeenDay_day(ctx, field)
+			case "items":
+				return ec.fieldContext_DoublySeenDay_items(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type DoublySeenDay", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ThroughputRiskOverlay_kind(ctx context.Context, field graphql.CollectedField, obj *model.ThroughputRiskOverlay) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_ThroughputRiskOverlay_kind(ctx, field)
 	if err != nil {
@@ -74681,6 +74914,8 @@ func (ec *executionContext) _CapacityForecast(ctx context.Context, sel ast.Selec
 			}
 		case "completionDistribution":
 			out.Values[i] = ec._CapacityForecast_completionDistribution(ctx, field, obj)
+		case "doublySeen":
+			out.Values[i] = ec._CapacityForecast_doublySeen(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -76058,6 +76293,50 @@ func (ec *executionContext) _DataHealth(ctx context.Context, sel ast.SelectionSe
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var doublySeenDayImplementors = []string{"DoublySeenDay"}
+
+func (ec *executionContext) _DoublySeenDay(ctx context.Context, sel ast.SelectionSet, obj *model.DoublySeenDay) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, doublySeenDayImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("DoublySeenDay")
+		case "day":
+			out.Values[i] = ec._DoublySeenDay_day(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "items":
+			out.Values[i] = ec._DoublySeenDay_items(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -82882,6 +83161,8 @@ func (ec *executionContext) _ThroughputForecast(ctx context.Context, sel ast.Sel
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "doublySeen":
+			out.Values[i] = ec._ThroughputForecast_doublySeen(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -86138,6 +86419,10 @@ func (ec *executionContext) marshalNDimensionInput2ᚕgithubᚗcomᚋfullᚑchao
 	}
 
 	return ret
+}
+
+func (ec *executionContext) marshalNDoublySeenDay2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐDoublySeenDay(ctx context.Context, sel ast.SelectionSet, v model.DoublySeenDay) graphql.Marshaler {
+	return ec._DoublySeenDay(ctx, sel, &v)
 }
 
 func (ec *executionContext) marshalNEventItem2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐEventItem(ctx context.Context, sel ast.SelectionSet, v model.EventItem) graphql.Marshaler {
@@ -90418,6 +90703,53 @@ func (ec *executionContext) marshalODimensionInput2ᚖgithubᚗcomᚋfullᚑchao
 		return graphql.Null
 	}
 	return v
+}
+
+func (ec *executionContext) marshalODoublySeenDay2ᚕgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐDoublySeenDayᚄ(ctx context.Context, sel ast.SelectionSet, v []model.DoublySeenDay) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNDoublySeenDay2githubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐDoublySeenDay(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) marshalOEvidenceQualityGroup2ᚕgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐEvidenceQualityGroupᚄ(ctx context.Context, sel ast.SelectionSet, v []model.EvidenceQualityGroup) graphql.Marshaler {

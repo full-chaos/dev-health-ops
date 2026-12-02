@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // The packages shards run each integration go test call with -json into GO_INTEGRATION_LEG_JSON_DIR and print the plain
@@ -187,7 +189,7 @@ func runIntegrationLeg(t *testing.T, stream string, goRC int, o legOpts) legRun 
 	cmd := exec.CommandContext(ctx, "bash", "-c", script)
 	// a renderer left running would hold stdout open: bound the wait for it, the run then fails instead of hanging
 	cmd.WaitDelay = 10 * time.Second
-	cmd.Env = inheritedEnv(append(append([]string{}, deadlineEnvNames...), "GO_INTEGRATION_LEG_JSON_DIR"), extra...)
+	cmd.Env = cienv.Scrubbed(extra...)
 	var so, se strings.Builder
 	cmd.Stdout, cmd.Stderr = &so, &se
 	r := legRun{jsonDir: jsonDir, pids: pids}

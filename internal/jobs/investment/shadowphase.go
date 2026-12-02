@@ -614,6 +614,9 @@ func (phase *ShadowPhase) run(ctx context.Context, store shadowStore, cfg Config
 // process.
 func (phase *ShadowPhase) classifyOne(ctx context.Context, ledger *shadowLedger, unit shadowUnit) (result shadowResult) {
 	exchange := &shadowExchange{ledger: ledger}
+	if err := ctx.Err(); err != nil {
+		return shadowResult{unit: unit, exchange: exchange, err: err}
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result = shadowResult{unit: unit, exchange: exchange, panicked: true, classification: decision.Classification{

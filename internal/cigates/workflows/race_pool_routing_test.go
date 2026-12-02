@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 	"gopkg.in/yaml.v3"
 )
 
@@ -64,7 +65,7 @@ func runAssertWithFakeDocker(t *testing.T, fakeDocker string) (string, error) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", filepath.Join(authProofRoot(t), "ci", "assert_no_testcontainers.sh"))
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	cmd.Env = cienv.Scrubbed("PATH=" + dir + ":" + os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

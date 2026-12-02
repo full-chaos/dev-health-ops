@@ -226,7 +226,7 @@ func ResolveForecast(
 		}
 	}
 
-	history, err := loadThroughput(ctx, client, orgID, teamIDs, workScopeID, historyDays, now)
+	history, doublySeen, err := loadThroughput(ctx, client, orgID, teamIDs, workScopeID, historyDays, now)
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +309,9 @@ func ResolveForecast(
 		"duration_ms", time.Since(started).Milliseconds(),
 	)
 
-	return forecastToModel(now, teamID, workScopeID, read, items, targetDate, result), nil
+	forecast := forecastToModel(now, teamID, workScopeID, read, items, targetDate, result)
+	forecast.DoublySeen = doublySeen
+	return forecast, nil
 }
 
 // selectedTeams returns the teams the forecast reads and the single team the

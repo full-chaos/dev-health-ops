@@ -558,6 +558,9 @@ dho admin orgs create \
 | `--description` | Organization description |
 | `--tier` | Subscription tier (default: `community`) |
 | `--owner-email` | Email of initial owner |
+| `--id` | Organization id (a uuid; generated when omitted) |
+
+With `--id` the verb refuses, before it writes anything and with exit 1: a malformed id (`Invalid organization id`), an id that already has an organization (`Organization id already exists`), an id that has a row in `org_deletion_records` (`Organization id was deleted before and cannot be reused`: a deleted organization can still hold analytics rows), and an explicit `--slug` that is taken (`Organization slug already exists`; without `--id` a taken slug gets a random suffix). It still refuses while `AUTH_PROXY_ORG_PROVISIONING` is on.
 
 ### `admin users list`
 

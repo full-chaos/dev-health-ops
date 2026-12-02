@@ -52,8 +52,7 @@ go_api_prove_e2e_pgx_uri() {
 # membership is a raw write: the dho membership verbs go through auth-service), and
 # a plain SELECT for the shape check (e2e_psql of the caller). The users row itself comes from the application schema
 # migration, never from this fixture. E2E_ORG_ID is a fixed uuid. The one raw write left is bump-token-version: no
-# dho verb exists for advancing token_version alone (`users delete` also ends the login, `users update --password`
-# sets a password hash on a service principal).
+# dho verb: a credential revoke goes through auth-service (identity.Store + audit.Commit), a later ticket.
 go_api_prove_e2e_principal() {
   local id="${GO_API_PROVE_E2E_PRINCIPAL_ID}" shape session_id
   case "$1" in

@@ -16,7 +16,8 @@ import (
 // `admin org entitlements list|grant|revoke` manage the per-organization feature
 // overrides through internal/entitlements, the code the admin API also calls.
 // Each action prints one JSON object per line (list: one per override, none when
-// the organization has none); a message that is not JSON goes to stderr.
+// the organization has none; revoke of the retired agent_context_runtime: one for
+// ask_dev, then one for the retired key); a message that is not JSON goes to stderr.
 
 func orgGroup() cli.Command {
 	return cli.Command{
@@ -165,13 +166,24 @@ func runEntitlementsRevoke(ctx context.Context, env cli.Env) int {
 	if code != 0 {
 		return code
 	}
-	removed, err := entitlements.Revoke(ctx, op.Pool, org, nil, featureKey.value)
-	if err != nil {
-		return databaseFailure(env, err)
+	// A grant by the retired key is stored as ask_dev, and a grant made before the key was retired sits on the retired key:
+	// revoking the retired key removes both.
+	keys := []string{licensing.CanonicalFeatureKey(featureKey.value)}
+	if keys[0] != featureKey.value {
+		keys = append(keys, featureKey.value)
 	}
-	result := "not_present"
-	if removed > 0 {
-		result = "removed"
+	for _, key := range keys {
+		removed, err := entitlements.Revoke(ctx, op.Pool, org, nil, key)
+		if err != nil {
+			return databaseFailure(env, err)
+		}
+		result := "not_present"
+		if removed > 0 {
+			result = "removed"
+		}
+		if code := printJSONLine(env, map[string]any{"action": "revoke", "org_id": org.String(), "feature_key": key, "result": result}); code != cli.ExitOK {
+			return code
+		}
 	}
-	return printJSONLine(env, map[string]any{"action": "revoke", "org_id": org.String(), "feature_key": featureKey.value, "result": result})
+	return cli.ExitOK
 }

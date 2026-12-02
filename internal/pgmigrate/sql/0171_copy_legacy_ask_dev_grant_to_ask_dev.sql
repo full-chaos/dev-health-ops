@@ -7,8 +7,13 @@
 -- The set L is every organization whose legacy decision is allowed and whose ask_dev decision is not. The classification
 -- is a port of licensing.Decide for these two keys (both are explicit-purchase features, so there is no tier path): the
 -- feature must be registered and enabled; an active org override wins (enabled = allow, disabled = deny); an expired
--- override falls through; then the license JSON key decides (present and truthy = allow, present and falsy = deny).
--- TestGrantCopyClassificationMatchesDecide holds it to the Go engine.
+-- override falls through; then the license JSON key decides (present and truthy = allow, present and falsy = deny). A JSON
+-- number is truthy as in Go's jsonTruth: when it rounds to a nonzero float64, so its magnitude is above 2^-1075 (1e-400 is
+-- falsy). TestGrantCopyMigrationKeepsEveryDecisionForTheCopyableStates and TestLegacyGrantCensusProofs hold it to the Go engine.
+--
+-- In the license JSON it copies the legacy VALUE (not a literal true) to ask_dev, for every license that holds the legacy key
+-- and no ask_dev key, also a falsy value and also under an active override: Go then decides ask_dev from the license as it
+-- decides the legacy key, also after an override expires.
 --
 -- It also MIRRORS a legacy deny: an organization with an ACTIVE DISABLED legacy override, no ask_dev override row and no
 -- ask_dev allow gets an ask_dev override row copied from it with is_enabled false. Without it the Stripe sync, which stores a
@@ -21,11 +26,14 @@
 --       falls through in Decide, so the copy could not be written (unique key) and a lapsed past decision is the owner's;
 --   (e) an organization holds an ACTIVE DISABLED legacy override and an EXPIRED ask_dev override row and no ask_dev allow: the
 --       deny cannot be mirrored (unique key) and the Stripe sync would then give it ask_dev; a lapsed past decision is the owner's;
+--   (f) the agent_context_runtime feature flag is missing or disabled while a bundle, a license JSON or an override row still
+--       holds the legacy key: the legacy decision is closed, and the copy (or the sync that stores the legacy key as ask_dev)
+--       would open ask_dev past the closed switch;
 --   (c) the ask_dev feature flag is missing or disabled while L is not empty: the copy would not grant;
 --   (d) a features_override or a bundle holds the JSON escape for NUL: a jsonb cast would fail and print row data.
 -- After the writes the same query must find L empty, else the walk fails and rolls back. The walk is one transaction, so
 -- a refusal changes nothing. The four tables are locked first (SHARE ROW EXCLUSIVE): a Stripe sync waits and then reads
--- the copied bundles. A second run finds L empty and every bundle mapped: it writes no row.
+-- the copied bundles. A second run finds L empty and every bundle and license mapped: it writes no row.
 
 DO $$
 DECLARE
@@ -38,6 +46,9 @@ DECLARE
     deny_expired bigint;
     ask_flag uuid;
     ask_usable boolean;
+    legacy_usable boolean;
+    legacy_off_orgs bigint := 0;
+    legacy_off_bundles bigint := 0;
     bundles_changed bigint := 0;
     licenses_changed bigint := 0;
     overrides_written bigint := 0;
@@ -52,6 +63,25 @@ BEGIN
     IF nul_licenses + nul_bundles > 0 THEN
         RAISE EXCEPTION 'cannot copy the legacy ask_dev grant: % org_licenses row(s) and % feature_bundles row(s) hold a NUL escape in their JSON',
             nul_licenses, nul_bundles USING ERRCODE = 'check_violation';
+    END IF;
+
+    SELECT (f.is_enabled AND f.min_tier IN ('community', 'team', 'enterprise')) INTO legacy_usable
+        FROM public.feature_flags f WHERE f.key = 'agent_context_runtime';
+    IF NOT coalesce(legacy_usable, false) THEN
+        SELECT count(*) INTO legacy_off_orgs FROM (
+            SELECT l.org_id FROM public.org_licenses l
+                WHERE json_typeof(l.features_override) = 'object' AND (l.features_override -> 'agent_context_runtime') IS NOT NULL
+            UNION SELECT o.org_id FROM public.org_feature_overrides o JOIN public.feature_flags f ON f.id = o.feature_id
+                WHERE f.key = 'agent_context_runtime') holders;
+        SELECT count(*) INTO legacy_off_bundles FROM public.feature_bundles b
+            WHERE CASE json_typeof(b.features)
+                WHEN 'object' THEN (b.features -> 'agent_context_runtime') IS NOT NULL
+                WHEN 'array' THEN EXISTS (SELECT 1 FROM json_array_elements(b.features) e WHERE e::text = '"agent_context_runtime"')
+                ELSE false END;
+        IF legacy_off_orgs + legacy_off_bundles > 0 THEN
+            RAISE EXCEPTION 'cannot copy the legacy ask_dev grant: % organization(s) and % feature_bundles row(s) hold the legacy key while the agent_context_runtime feature flag is missing or disabled; the copy would open ask_dev past the closed switch',
+                legacy_off_orgs, legacy_off_bundles USING ERRCODE = 'check_violation';
+        END IF;
     END IF;
 
     classes := $cls$
@@ -83,14 +113,23 @@ tr AS (
         (p.l_has AND (p.l_exp IS NULL OR p.l_exp > now())) AS l_active,
         (p.a_has AND (p.a_exp IS NULL OR p.a_exp > now())) AS a_active,
         CASE WHEN p.v_leg IS NULL THEN NULL ELSE NOT (json_typeof(p.v_leg) = 'null' OR p.v_leg::text IN ('false', '""')
-            OR (json_typeof(p.v_leg) = 'number' AND p.v_leg::text ~ '^-?0+(\.0+)?([eE][+-]?[0-9]+)?$')
+            OR (json_typeof(p.v_leg) = 'number' AND NOT z.leg_nonzero)
             OR (json_typeof(p.v_leg) = 'array' AND p.v_leg::text ~ '^\[\s*\]$')
             OR (json_typeof(p.v_leg) = 'object' AND p.v_leg::text ~ '^\{\s*\}$')) END AS t_leg,
         CASE WHEN p.v_ask IS NULL THEN NULL ELSE NOT (json_typeof(p.v_ask) = 'null' OR p.v_ask::text IN ('false', '""')
-            OR (json_typeof(p.v_ask) = 'number' AND p.v_ask::text ~ '^-?0+(\.0+)?([eE][+-]?[0-9]+)?$')
+            OR (json_typeof(p.v_ask) = 'number' AND NOT z.ask_nonzero)
             OR (json_typeof(p.v_ask) = 'array' AND p.v_ask::text ~ '^\[\s*\]$')
             OR (json_typeof(p.v_ask) = 'object' AND p.v_ask::text ~ '^\{\s*\}$')) END AS t_ask
-    FROM per p),
+    FROM per p CROSS JOIN LATERAL (
+        SELECT coalesce(bool_or(n.nonzero) FILTER (WHERE v.k = 'leg'), false) AS leg_nonzero,
+            coalesce(bool_or(n.nonzero) FILTER (WHERE v.k = 'ask'), false) AS ask_nonzero
+        FROM (VALUES ('leg', p.v_leg), ('ask', p.v_ask)) AS v(k, j)
+        CROSS JOIN LATERAL (SELECT coalesce(r.m[1], '') AS ip, coalesce(r.m[2], '') AS fp, coalesce(r.m[3], '0') AS ex
+            FROM (SELECT regexp_match(btrim(v.j::text), '^-?([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$') AS m) r) d
+        CROSS JOIN LATERAL (SELECT ltrim(d.ip || d.fp, '0') AS sig,
+            d.ex::numeric + length(d.ip) - 1 - (length(d.ip || d.fp) - length(ltrim(d.ip || d.fp, '0'))) AS e10) s
+        CROSS JOIN LATERAL (SELECT CASE WHEN s.sig = '' THEN false WHEN s.e10 <> -324 THEN s.e10 > -324
+            ELSE (left(s.sig, 1) || '.' || substr(s.sig, 2) || '0')::numeric > 2.4703282292062327208828439643411068618252990130716238221279284125033775363510437593264991818081799618989828234772285886546332835517796989819938739800539093906315035659515570226392290858392449105184435931802849936536152500319370457678249219365623669863658480757001585769269903706311928279558551332927834338409351978015531246597263579574622766465272827220056374006485499977096599470454020828166226237857393450736339007967761930577506740176324673600968951340535537458516661134223766678604162159680461914467291840300530057530849048765391711386591646239524912623653881879636239373280423891018672348497668235089863388587925628302755995657524455507255189313690836254779186948667994968324049705821028513185451396213837722826145437693412532098591327667236328125 END AS nonzero) n) z),
 cls AS (
     SELECT t.*,
         t.l_usable AND CASE WHEN t.l_active THEN t.l_en WHEN t.t_leg IS NOT NULL THEN t.t_leg ELSE false END AS leg_ok,
@@ -137,10 +176,12 @@ FROM cls$q$ INTO to_copy, denied, expired_row, deny_expired;
             ELSE false END;
     GET DIAGNOSTICS bundles_changed = ROW_COUNT;
 
-    EXECUTE classes || $q$
-UPDATE public.org_licenses l
-    SET features_override = (l.features_override::jsonb || '{"ask_dev": true}'::jsonb)::json, updated_at = now()
-FROM cls WHERE cls.org_id = l.org_id AND cls.leg_ok AND NOT cls.ask_ok AND NOT cls.l_active$q$;
+    UPDATE public.org_licenses l
+        SET features_override = (l.features_override::jsonb
+                || jsonb_build_object('ask_dev', l.features_override::jsonb -> 'agent_context_runtime'))::json,
+            updated_at = now()
+        WHERE json_typeof(l.features_override) = 'object' AND (l.features_override -> 'agent_context_runtime') IS NOT NULL
+            AND (l.features_override -> 'ask_dev') IS NULL;
     GET DIAGNOSTICS licenses_changed = ROW_COUNT;
 
     EXECUTE classes || $q$

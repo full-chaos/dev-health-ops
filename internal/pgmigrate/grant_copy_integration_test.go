@@ -5,6 +5,7 @@ package pgmigrate_test
 import (
 	"context"
 	"encoding/json"
+	"math/big"
 	"reflect"
 	"strings"
 	"testing"
@@ -404,8 +405,8 @@ func TestGrantCopyMigrationSkipsLegacyDisabledOverride(t *testing.T) {
 	if got := f.overrideRows(t, org, legacyKey); got != legacyBefore {
 		t.Fatalf("the legacy deny override changed: got %q want %q", got, legacyBefore)
 	}
-	if got := f.licenseText(t, org); got != licenseBefore {
-		t.Fatalf("the license JSON of a denied organization was changed: got %q want %q", got, licenseBefore)
+	if got := f.licenseText(t, org); !sameJSON(t, got, `{"git_sync": true, "agent_context_runtime": true, "ask_dev": true}`) {
+		t.Fatalf("the license JSON does not carry the legacy value as ask_dev: got %q (was %q)", got, licenseBefore)
 	}
 	if got := f.overrideRows(t, org, askKey); got != legacyBefore {
 		t.Fatalf("the ask_dev row is not a deny copy of the legacy deny: got %q want %q", got, legacyBefore)
@@ -476,9 +477,106 @@ func TestGrantCopyMigrationHandlesHugeNumberJSON(t *testing.T) {
 	if err := f.upgrade(); err != nil {
 		t.Fatalf("the copy: %v", err)
 	}
-	if got := f.licenseText(t, org); !strings.Contains(got, `"ask_dev": true`) {
-		t.Fatalf("features_override %s does not hold ask_dev", got)
+	if !f.askIsLegacyValue(t, org) {
+		t.Fatalf("features_override %s does not hold the legacy value as ask_dev", f.licenseText(t, org))
 	}
+	if now := f.decisions(t, org); !now.ask || !now.legacy {
+		t.Fatalf("a huge legacy number is not an allow on both keys after the copy: %+v", now)
+	}
+}
+
+// askIsLegacyValue reports whether the license JSON of the organization holds ask_dev with the legacy key's value.
+func (f *grantFixture) askIsLegacyValue(t *testing.T, org uuid.UUID) bool {
+	t.Helper()
+	var same bool
+	if err := f.conn.QueryRow(context.Background(), `SELECT coalesce((features_override::jsonb -> 'ask_dev') = (features_override::jsonb -> 'agent_context_runtime'), false)
+FROM public.org_licenses WHERE org_id = $1`, org).Scan(&same); err != nil {
+		t.Fatal(err)
+	}
+	return same
+}
+
+// R-A: the license copy writes the legacy VALUE, so Go decides ask_dev exactly as it decides the legacy key: a value that
+// is false in Go (1e-400 rounds to 0, false, 0) stays a deny, a true stays an allow, and an override with an expiry over a
+// license allow leaves ask_dev allowed from the license after the override lapses.
+func TestGrantCopyMigrationCopiesTheLegacyLicenseValueNotTrue(t *testing.T) {
+	f := newGrantFixture(t)
+	values := []struct {
+		text    string
+		allowed bool
+	}{{"1e-400", false}, {"-1e-400", false}, {"false", false}, {"0", false}, {"true", true}}
+	orgs := make([]uuid.UUID, len(values))
+	for i, value := range values {
+		orgs[i] = f.seed(t, grantOrg{slug: "value", licLegacy: value.text, managedBy: "manual"})
+	}
+	lapse := time.Now().Add(time.Hour)
+	masked := map[bool]uuid.UUID{}
+	for _, enabled := range []bool{true, false} {
+		org := f.seed(t, grantOrg{slug: "masked", licLegacy: "true", managedBy: "manual"})
+		f.exec(t, `INSERT INTO public.org_feature_overrides (id, org_id, feature_id, is_enabled, expires_at, config, reason, created_at, updated_at)
+VALUES (gen_random_uuid(), $1, $2, $3, $4::timestamptz, '{"cell": "grant-copy"}'::json, 'grant copy cell', now(), now())`, org, f.flagID(t, legacyKey), enabled, lapse)
+		masked[enabled] = org
+	}
+	if err := f.upgrade(); err != nil {
+		t.Fatalf("the copy: %v", err)
+	}
+	for i, value := range values {
+		if !f.askIsLegacyValue(t, orgs[i]) {
+			t.Errorf("license %s: ask_dev is not the legacy value: %s", value.text, f.licenseText(t, orgs[i]))
+		}
+		if now := f.decisions(t, orgs[i]); now.ask != value.allowed || now.legacy != value.allowed {
+			t.Errorf("license %s: decisions %+v, want both %v", value.text, now, value.allowed)
+		}
+	}
+	for enabled, org := range masked {
+		if later := f.decisionsAt(t, org, lapse.Add(time.Hour)); !later.ask || !later.legacy {
+			t.Errorf("legacy override enabled=%v over a license allow: after it lapses %+v, want both allowed", enabled, later)
+		}
+	}
+}
+
+// R-B, arm (f): with the agent_context_runtime flag missing or disabled the legacy decision is closed, and copying the key
+// (or the sync storing it as ask_dev) would open ask_dev; the copy refuses while any holder of the legacy key remains.
+func TestGrantCopyMigrationRefusesWhenTheLegacyFlagIsUnusableAndAKeyHolderRemains(t *testing.T) {
+	const (
+		disable = "UPDATE public.feature_flags SET is_enabled = false WHERE key = 'agent_context_runtime'"
+		remove  = "DELETE FROM public.feature_flags WHERE key = 'agent_context_runtime'"
+	)
+	type refusalCase struct {
+		name   string
+		plant  string
+		org    grantOrg
+		bundle string
+		want   string
+	}
+	for _, c := range []refusalCase{
+		{name: "disabled-override", plant: disable, org: grantOrg{slug: "leg-ov", legacy: "on"}, want: "1 organization(s) and 0 feature_bundles row(s)"},
+		{name: "disabled-license", plant: disable, org: grantOrg{slug: "leg-lic", licLegacy: "true"}, want: "1 organization(s) and 0 feature_bundles row(s)"},
+		{name: "disabled-license-false", plant: disable, org: grantOrg{slug: "leg-lic-false", licLegacy: "false"}, want: "1 organization(s) and 0 feature_bundles row(s)"},
+		{name: "disabled-bundle", plant: disable, bundle: `["git_sync", "agent_context_runtime"]`, want: "0 organization(s) and 1 feature_bundles row(s)"},
+		{name: "missing-license", plant: remove, org: grantOrg{slug: "leg-lic", licLegacy: "true"}, want: "1 organization(s) and 0 feature_bundles row(s)"},
+		{name: "missing-bundle", plant: remove, bundle: `{"agent_context_runtime": true}`, want: "0 organization(s) and 1 feature_bundles row(s)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newGrantFixture(t)
+			if c.org.slug != "" {
+				f.seed(t, c.org)
+			}
+			if c.bundle != "" {
+				f.bundle(t, "cell-legacy", c.bundle)
+			}
+			f.exec(t, c.plant)
+			f.requireRefusedWithNothingChanged(t, c.want, "the agent_context_runtime feature flag is missing or disabled")
+		})
+	}
+	t.Run("disabled-no-holder", func(t *testing.T) {
+		f := newGrantFixture(t)
+		f.seed(t, grantOrg{slug: "ask-only", ask: "on"})
+		f.exec(t, disable)
+		if err := f.upgrade(); err != nil {
+			t.Fatalf("the copy refused with no holder of the legacy key: %v", err)
+		}
+	})
 }
 
 func TestGrantCopyMigrationRevisionRefusesToGoDown(t *testing.T) {
@@ -496,6 +594,13 @@ func TestGrantCopyMigrationRevisionRefusesToGoDown(t *testing.T) {
 		t.Fatalf("the refused downgrade changed the schema:\n%s", shapeDiff(before, got))
 	}
 }
+
+// halfMinDenormal is 2^-1075 scaled by 10^324, exactly (5^1075 / 10^751). A license number of that value times 10^-324 ties
+// between 0 and the smallest float64 and rounds to 0 (even), so Go reads it as false; one more digit above it reads as true.
+var halfMinDenormal = func() string {
+	digits := new(big.Int).Exp(big.NewInt(5), big.NewInt(1075), nil).String()
+	return digits[:1] + "." + digits[1:]
+}()
 
 // grantMatrix is the state matrix of both decision cells: every shape of the two keys the engine tells apart.
 var grantMatrix = []grantOrg{
@@ -516,6 +621,13 @@ var grantMatrix = []grantOrg{
 	{slug: "o-empty-object", licLegacy: "{}"},
 	{slug: "p-null", licLegacy: "null"},
 	{slug: "q-small", licLegacy: "1e-5"},
+	{slug: "q2-tiny", licLegacy: "1e-400"},
+	{slug: "q3-denormal", licLegacy: "5e-324"},
+	{slug: "q4-under-half", licLegacy: "2.4e-324", managedBy: "manual"},
+	{slug: "q5-over-half", licLegacy: "2.5e-324"},
+	{slug: "q6-tie", licLegacy: halfMinDenormal + "e-324"},
+	{slug: "q7-above-tie", licLegacy: halfMinDenormal + "1e-324"},
+	{slug: "q8-tiny-ask", licLegacy: "true", licAsk: "1e-400"},
 	{slug: "r-array", licLegacy: "[1]"},
 	{slug: "s-huge", licLegacy: "1e10000"},
 	{slug: "t-ask-only", licAsk: "true"},
@@ -528,7 +640,7 @@ var grantMatrix = []grantOrg{
 }
 
 // refusalSlugs are the matrix organizations the copy refuses; the decision cell seeds the rest.
-var refusalSlugs = map[string]bool{"d-deny-override": true, "e-expired-on": true, "f-expired-off": true, "g-deny-license": true, "zz-legacy-off-ask-expired": true}
+var refusalSlugs = map[string]bool{"d-deny-override": true, "e-expired-on": true, "f-expired-off": true, "g-deny-license": true, "q8-tiny-ask": true, "zz-legacy-off-ask-expired": true}
 
 type decisionPair struct {
 	legacy, ask bool
@@ -536,9 +648,14 @@ type decisionPair struct {
 
 func (f *grantFixture) decisions(t *testing.T, org uuid.UUID) decisionPair {
 	t.Helper()
-	now := time.Now()
+	return f.decisionsAt(t, org, time.Now())
+}
+
+// decisionsAt is both decisions of the organization through the real engine, evaluated at the given time.
+func (f *grantFixture) decisionsAt(t *testing.T, org uuid.UUID, at time.Time) decisionPair {
+	t.Helper()
 	decide := func(key string) licensing.Decision {
-		state, err := licensing.LoadState(context.Background(), f.conn, org.String(), key, now)
+		state, err := licensing.LoadState(context.Background(), f.conn, org.String(), key, at)
 		if err != nil {
 			t.Fatal(err)
 		}

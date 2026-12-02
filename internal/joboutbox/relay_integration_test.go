@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/jobcontract"
+	"github.com/full-chaos/dev-health-ops/internal/jobroute"
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
 	riverstore "github.com/full-chaos/dev-health-ops/internal/storage/river"
@@ -32,6 +33,10 @@ const (
 	outboxDomainPassword = "outbox_domain_password"
 	outboxQueuePassword  = "outbox_queue_password"
 )
+
+type relayRouteNoQuiescer struct{}
+
+func (relayRouteNoQuiescer) Quiesce(context.Context, string) error { return nil }
 
 type failingRiverClient struct {
 	err          error
@@ -647,6 +652,59 @@ INSERT INTO public.worker_job_completion_fences (completion_key) VALUES ($1)`, c
 		}
 		assertOutboxStatus(t, ctx, adminPool, executable.ID, statusDelivered, 1)
 		assertOutboxStatus(t, ctx, adminPool, unknown.ID, statusDead, 1)
+	})
+
+	t.Run("one paused route holds only its own kind while other kinds relay", func(t *testing.T) {
+		resetOutboxTables(t, ctx, adminPool)
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		for _, descriptor := range registry.Descriptors() {
+			if _, err := adminPool.Exec(ctx, `
+				INSERT INTO public.worker_job_routes (job_kind, transport, paused, generation, updated_at)
+				VALUES ($1, $2, FALSE, 1, $3)
+				ON CONFLICT (job_kind) DO UPDATE SET transport = $2, paused = FALSE, generation = 1, updated_at = $3`,
+				descriptor.Kind, descriptor.Route, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() {
+			if _, err := adminPool.Exec(context.Background(),
+				`UPDATE public.worker_job_routes SET paused = FALSE WHERE job_kind = $1`,
+				jobcontract.KindRetentionCleanup); err != nil {
+				t.Errorf("unpause route: %v", err)
+			}
+		})
+		if _, err := adminPool.Exec(ctx,
+			`UPDATE public.worker_job_routes SET paused = TRUE WHERE job_kind = $1`,
+			jobcontract.KindRetentionCleanup); err != nil {
+			t.Fatal(err)
+		}
+		other := normalSeed(85, now)
+		seedOutbox(t, ctx, adminPool, other)
+		held := normalSeed(86, now)
+		held.Kind = jobcontract.KindRetentionCleanup
+		held.Queue = "retention"
+		held.Priority = 3
+		held.MaxAttempts = 3
+		seedOutbox(t, ctx, adminPool, held)
+
+		controller, err := jobroute.NewController(adminPool, registry, relayRouteNoQuiescer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		inserter, err := NewRiverInserter(queuePool, "river", registry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relay, err := NewRelayWithRoutes(repository, inserter, controller, DefaultRelayConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := relay.Step(ctx, now, 10)
+		if err != nil || result.Claimed != 1 || result.Delivered != 1 {
+			t.Fatalf("Step() = %#v, %v; want the unpaused kind relayed in the same step", result, err)
+		}
+		assertOutboxStatus(t, ctx, adminPool, other.ID, statusDelivered, 1)
+		assertOutboxStatus(t, ctx, adminPool, held.ID, statusPending, 0)
 	})
 
 	t.Run("driver error is never persisted or returned", func(t *testing.T) {

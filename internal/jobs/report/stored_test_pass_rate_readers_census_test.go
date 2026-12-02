@@ -61,7 +61,7 @@ var pinnedTableFiles = map[string]censusPin{
 		"not a reader of pass_rate: the pooled sources read stored duration samples or raw rows; the live gate leaves a retired day out of both arms (CHAOS-14595 re-pin: the suite raw arm's legacy set leaves a retired day out; no pass-rate read changed) (CHAOS-14616 re-pin: the live gate keeps a day with any live row at the newest stamp; no pass-rate read changed)"},
 	"internal/queryapi/testopswindow/testopswindow.go": {"aacdf47f6643676d86e5e0261e2fca40da5e61e3b9c440661c9c5cd856d727c6",
 		"reader rule applied: newest-row subquery then the live-row filter, the outer query names the case counts and the report completeness counts (re-pin: only the repository filter of repoIds changed, no reader rule)"},
-	"internal/teamkeytables/teamkeytables.go": {"f42b820d1461322c830939efab4a1701959c262e4afb231bddae17fad9bfa1cd",
+	"internal/teamkeytables/teamkeytables.go": {"fe6331c141c247564ec758ea67efd60da5a8fc5057486132e4f384dbe29c81ee",
 		"not a reader: the registry of the tables, their marker column and carried values"},
 }
 

@@ -966,6 +966,11 @@ const nullableIntoPlainSites = `
 // fetchChangeFailureView 4d82f038760d -> c7fa004bc3ad, fetchMetricDriverDelta c88c5168066e -> 54d4f747bd0b,
 // fetchMetricSeries d8a210c1334a -> 30772b786706, fetchMetricValue 56544cf74e57 -> 25b5beb46682, fetchPRReworkView
 // 792028805d66 -> 169d591d6eba.
+// CHAOS-14789: four Home and explain pins re-pinned by hand, digests copied from the hosted TestScanTypeCensus failure
+// output (Go run 46797941210, job 143177114798, census_integration_test.go:338), not computed. The sites reach the
+// team-set value read (teamSetFromClause, rowview.ServedTeamSetSource; FROM source only); select lists, scan targets and
+// reasons are unchanged: explain fetchMetricValue 0b3346837b29 -> e8a66082f05c; home fetchBlockedHours b0845d98f589 ->
+// f283e31b9656, fetchMetricSeries 30772b786706 -> ae3f31aa5bcd, fetchMetricValue 25b5beb46682 -> 896846ae52c1.
 const unverifiedSites = `
 internal/queryapi/aggflame/clickhouse.go|fetchCycleBreakdown|*string,*float64,*uint64|b8b32f9d95ce|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadClusters|*string,*string,*uint64,*[]string,*string,*uint32|b58eaff2e339|not-describable
@@ -1002,14 +1007,14 @@ internal/queryapi/drilldown/issues.go|buildBlockedIssuesResponse|*string,*string
 internal/queryapi/explain/metrics.go|fetchChangeFailureView|[]any|8c1a78007123|variadic-destinations
 internal/queryapi/explain/metrics.go|fetchMetricContributors|*string,**float64|7a67825ca7f9|spliced-select-list
 internal/queryapi/explain/metrics.go|fetchMetricDriverDelta|*string,**float64,*uint8,*uint8,**float64|bb205771c9cf|not-describable
-internal/queryapi/explain/metrics.go|fetchMetricValue|**float64,*uint64|0b3346837b29|spliced-select-list
+internal/queryapi/explain/metrics.go|fetchMetricValue|**float64,*uint64|e8a66082f05c|spliced-select-list
 internal/queryapi/explain/repositories.go|fetchWorkItemProviders|*string|a8b99433a687|not-describable
 internal/queryapi/home/queries_metric_drivers_batch.go|fetchMetricDriversBatch|*string,*string|b18f7f62fc86|not-describable
-internal/queryapi/home/queries_metrics.go|fetchBlockedHours|*time.Time,*float64|b0845d98f589|not-describable
+internal/queryapi/home/queries_metrics.go|fetchBlockedHours|*time.Time,*float64|f283e31b9656|not-describable
 internal/queryapi/home/queries_metrics.go|fetchChangeFailureView|[]any|c7fa004bc3ad|variadic-destinations
 internal/queryapi/home/queries_metrics.go|fetchMetricDriverDelta|*string,**float64,**float64|54d4f747bd0b|spliced-select-list
-internal/queryapi/home/queries_metrics.go|fetchMetricSeries|*time.Time,**float64|30772b786706|spliced-select-list
-internal/queryapi/home/queries_metrics.go|fetchMetricValue|*int64,**float64|25b5beb46682|spliced-select-list
+internal/queryapi/home/queries_metrics.go|fetchMetricSeries|*time.Time,**float64|ae3f31aa5bcd|spliced-select-list
+internal/queryapi/home/queries_metrics.go|fetchMetricValue|*int64,**float64|896846ae52c1|spliced-select-list
 internal/queryapi/home/queries_metrics.go|fetchPRReworkView|[]any|169d591d6eba|variadic-destinations
 internal/queryapi/home/queries_metrics.go|fetchRateDriverDelta|*string,**float64,**float64|dba20d4ef6dd|spliced-select-list
 internal/queryapi/home/queries_signals.go|fetchRiskSignals|*string,*string,**float64,*string,*time.Time,**float64|40e2414350f4|not-describable

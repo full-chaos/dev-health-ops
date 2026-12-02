@@ -4,6 +4,7 @@ package operatingreview
 
 import (
 	"context"
+	"crypto/sha256"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +76,7 @@ func TestOperatingReviewTeamSetFallsBackToTheOrgForm(t *testing.T) {
 }
 
 // A team-set row (huge values, key "T-A<US>T-B") leaves every read of one team and of no team as it is: the whole
-// served review equals the one without the row.
+// served review equals the one without the row (byte-equal, the organization id replaced).
 func TestOperatingReviewTeamSetRowLeavesOneTeamAndOrgAnswersAsTheyAre(t *testing.T) {
 	ctx, admin, client := startOperatingReviewSchema(t)
 	t1, t2, t3 := orTVVersions()
@@ -90,9 +91,11 @@ func TestOperatingReviewTeamSetRowLeavesOneTeamAndOrgAnswersAsTheyAre(t *testing
 
 func wantEqualServed(ctx context.Context, t *testing.T, client QueryClient, plain, planted string, teams []string) {
 	t.Helper()
-	wantFields, wantDigest, _ := orTVServed(ctx, t, client, plain, nil, teams...)
-	gotFields, gotDigest, _ := orTVServed(ctx, t, client, planted, nil, teams...)
-	if gotFields != wantFields || gotDigest != wantDigest {
-		t.Errorf("teams %v: planted %s (%s), plain %s (%s)", teams, gotFields, gotDigest, wantFields, wantDigest)
+	want, _, wantRaw := orTVServed(ctx, t, client, plain, nil, teams...)
+	got, _, gotRaw := orTVServed(ctx, t, client, planted, nil, teams...)
+	// The served review carries its organization id (computeReview OrgID): the two orgs differ in that id only.
+	gotRaw = strings.ReplaceAll(gotRaw, planted, plain)
+	if got != want || gotRaw != wantRaw {
+		t.Errorf("teams %v: planted %s (sha %x), plain %s (sha %x)", teams, got, sha256.Sum256([]byte(gotRaw)), want, sha256.Sum256([]byte(wantRaw)))
 	}
 }

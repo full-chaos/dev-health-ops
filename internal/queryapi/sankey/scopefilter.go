@@ -113,11 +113,24 @@ func teamScopeFilter(scopeLevel string, scopeIDs []string, teamColumn string) (s
 	return scopeClauseTeam(scopeIDs, teamColumn)
 }
 
-// oneTeamScope reports that the request names exactly one team: its work item
-// reads take that team's view of the stored rows (CHAOS-14379). The ids are a set
-// by then (BuildResponse).
-func oneTeamScope(scopeLevel string, scopeIDs []string) bool {
-	return scopeLevel == "team" && len(scopeIDs) == 1
+// teamRead is the stored rows a work item read takes.
+type teamRead uint8
+
+const (
+	orgRows     teamRead = iota // no team: the org view, each item once
+	oneTeamRows                 // one team: that team's view (CHAOS-14379)
+	teamSetRows                 // a team set: the team-set view, each item once when a team of the set owns it (CHAOS-10665)
+)
+
+// teamReadFor is the rows the work item reads take for the request. The ids are a set by then (BuildResponse).
+func teamReadFor(scopeLevel string, scopeIDs []string) teamRead {
+	switch {
+	case scopeLevel == "team" && len(scopeIDs) == 1:
+		return oneTeamRows
+	case scopeLevel == "team" && len(scopeIDs) > 1:
+		return teamSetRows
+	}
+	return orgRows
 }
 
 // workScopeFilter ports _work_scope_filter (services/sankey.py:219-233):

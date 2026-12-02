@@ -653,7 +653,9 @@ func buildChartWhere(spec ChartSpec, definition metricDefinition) (string, []any
 	switch {
 	case len(spec.FilterTeams) == 0 || !definition.hasDimension("team"):
 	case definition.ownersAsOf == nil:
-		clauses = append(clauses, "team_id IN {filter_teams:Array(String)}")
+		if !teamSetChart(spec, definition) {
+			clauses = append(clauses, "team_id IN {filter_teams:Array(String)}")
+		}
 		parameters = append(parameters, clickhouse.Named("filter_teams", spec.FilterTeams))
 	case spec.GroupBy != "team":
 		// A team group filters its owner join instead (buildChartQuery): the same bindings twice would collide.
@@ -849,6 +851,9 @@ func buildChartQuery(spec ChartSpec, definition metricDefinition) (string, []any
 	if teamChart(spec, definition) {
 		source = teamDedupFromSource(definition.SourceTable)
 	}
+	if teamSetChart(spec, definition) {
+		source = teamSetDedupFromSource(spec, definition)
+	}
 	if wholePersonLandscapeMetric(spec, definition) {
 		// A landscape point holds no repository (its repo_id is a constant
 		// placeholder), so a repository filter selects the person's user rows
@@ -1037,11 +1042,20 @@ func sourceFrom(metric string, definition metricDefinition) string {
 // chart of that team alone), of a table that holds team rows, whose team filter
 // is the stored team_id (no owner join), for one organization, of a metric read
 // straight from the table. A chart of several teams WITHOUT a group by team sums a
-// team set and stays on the org view here (CHAOS-10665). The filter is a set of
+// team set and reads the team-set view (teamSetChart, CHAOS-14800). The filter is a set of
 // distinct ids (decodeReportDefinition, distinctTeamIDs), so a filter that
 // repeats one id asks for one team.
 func teamChart(spec ChartSpec, definition metricDefinition) bool {
 	return (len(spec.FilterTeams) == 1 || spec.GroupBy == "team") && spec.OrganizationID != "" &&
+		rowview.HasTeamRows(definition.SourceTable) && definition.hasDimension("team") &&
+		definition.ownersAsOf == nil && definition.pooled == nil &&
+		definition.Numerator == "" && definition.Denominator == ""
+}
+
+// teamSetChart reports whether a chart reads the team-set view (CHAOS-14800): a chart filtered to SEVERAL teams, not
+// grouped by team, under the conditions of teamChart.
+func teamSetChart(spec ChartSpec, definition metricDefinition) bool {
+	return len(spec.FilterTeams) > 1 && spec.GroupBy != "team" && spec.OrganizationID != "" &&
 		rowview.HasTeamRows(definition.SourceTable) && definition.hasDimension("team") &&
 		definition.ownersAsOf == nil && definition.pooled == nil &&
 		definition.Numerator == "" && definition.Denominator == ""

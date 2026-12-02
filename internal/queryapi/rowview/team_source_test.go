@@ -167,6 +167,38 @@ func TestServedTeamSetSourceChoosesTheFormPerDayAndScope(t *testing.T) {
 	}
 }
 
+// The job form (CHAOS-14800) is the served form over the caller's own org_id filter: the same form choice and rows.
+func TestTeamSetSourceIsTheServedFormOverTheCallersOrgFilter(t *testing.T) {
+	const where = "org_id = {org_id:String} AND day >= {start_day:Date}"
+	for table, order := range testOrders {
+		declared := mustTeamTable(table)
+		source := TeamSetSource(table, where, order, "filter_teams")
+		served := ServedTeamSetSource(table, "day >= {start_day:Date}", order, "filter_teams")
+		if want := strings.Replace(served, servedNewest(declared, "(day >= {start_day:Date}) AND "+viewIn(table), order),
+			orderedNewest(declared, "("+where+") AND "+viewIn(table), order), 1); source != want {
+			t.Errorf("TeamSetSource(%s) is not the served form over the caller's filter:\n%s", table, source)
+		}
+	}
+}
+
+func TestTeamSetSourceRefusesATableWithoutTeamRowsNoOrgFilterNoOrderAndNoSet(t *testing.T) {
+	for _, call := range []struct{ name, table, where, order, set string }{
+		{"person rows", "work_item_user_metrics_daily", "org_id = {org_id:String}", WorkItemMetricsNewestOrder, "filter_teams"},
+		{"no org_id", "work_item_metrics_daily", "day >= {start_day:Date}", WorkItemMetricsNewestOrder, "filter_teams"},
+		{"no order", "work_item_metrics_daily", "org_id = {org_id:String}", " ", "filter_teams"},
+		{"no set parameter", "work_item_metrics_daily", "org_id = {org_id:String}", WorkItemMetricsNewestOrder, ""},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: TeamSetSource did not panic", call.name)
+				}
+			}()
+			_ = TeamSetSource(call.table, call.where, call.order, call.set)
+		}()
+	}
+}
+
 func TestServedTeamSetSourceRefusesATableWithoutTeamRowsAnEmptyFilterAndNoSet(t *testing.T) {
 	for _, call := range []struct{ name, table, where, set string }{
 		{"person rows", "work_item_user_metrics_daily", "1", "scope_ids"},

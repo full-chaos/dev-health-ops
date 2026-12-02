@@ -96,7 +96,7 @@ var viewReaders = map[string][]string{
 	"internal/queryapi/home/queries_metrics.go":                            {"rowview.OrgPredicate(", "rowview.ServedTeamSource(", "rowview.ServedTeamSetSource(", "GROUP BY day, provider, work_scope_id, team_id, status, row_view"},
 	"internal/queryapi/explain/metrics.go":                                 {"rowview.OrgPredicate(", "rowview.ServedTeamSource(", "rowview.ServedTeamSetSource("},
 	"internal/jobs/metrics/daily/icfinalize/executor.go":                   {"rowview.OrgPredicate("},
-	"internal/jobs/report/dedup.go":                                        {"rowview.OrgPredicate("},
+	"internal/jobs/report/dedup.go":                                        {"rowview.OrgPredicate(", "rowview.TeamSetSource("},
 	"internal/queryapi/people/metricconfig.go":                             {"rowview.OrgPredicate("},
 	"internal/queryapi/people/summary.go":                                  {"rowview.OrgPredicate("},
 	"internal/queryapi/operatingreview/operatingreview.go":                 {"rowview.OrgPredicate(", "rowview.ServedTeamSource(", "GROUP BY day, provider, work_scope_id, row_view", "GROUP BY day, provider, work_scope_id, status, row_view"},

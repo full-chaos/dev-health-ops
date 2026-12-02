@@ -201,13 +201,39 @@ func ServedTeamSetSource(table, where, order, setParam string) string {
 	if strings.TrimSpace(where) == "" {
 		panic("rowview: a served team view of " + table + " needs a filter")
 	}
+	return teamSetSource(declared, setParam, servedNewest(declared, "("+where+") AND "+viewIn(table), order))
+}
+
+// TeamSetSource is ServedTeamSetSource for a job reader (CHAOS-14800): the same form choice and rows, but the
+// organization is the caller's: where must hold an org_id predicate (the window that chooses the form has no org_id
+// in its partition, so a read of two organizations would mix their forms). It panics for a table that holds no team
+// rows, for a where with no org_id, for an empty order and for an empty setParam.
+func TeamSetSource(table, where, order, setParam string) string {
+	declared := mustTeamTable(table)
+	switch {
+	case strings.TrimSpace(setParam) == "":
+		panic("rowview: TeamSetSource of " + table + " needs the set parameter")
+	case !strings.Contains(where, "org_id"):
+		panic("rowview: TeamSetSource of " + table + " needs an org_id filter")
+	case strings.TrimSpace(order) == "":
+		panic("rowview: TeamSetSource of " + table + " needs a version order")
+	}
+	return teamSetSource(declared, setParam, orderedNewest(declared, "("+where+") AND "+viewIn(table), order))
+}
+
+// viewIn is the predicate of the three views a team-set read picks from.
+func viewIn(table string) string {
+	return fmt.Sprintf("%s.row_view IN ('%s', '%s', '%s')", table, teamkeytables.LegacyRowView, teamkeytables.OrgRowView, teamkeytables.TeamSetRowView)
+}
+
+// teamSetSource is the form choice over newest, the newest rows of each full key of the three views.
+func teamSetSource(declared teamkeytables.Table, setParam, newest string) string {
+	table := declared.Table
 	view := table + "." + Column
 	partition := []string{table + "." + declared.DayColumn}
 	for _, column := range declared.Scope {
 		partition = append(partition, table+"."+column)
 	}
-	newest := servedNewest(declared, fmt.Sprintf("(%s) AND %s IN ('%s', '%s', '%s')", where, view,
-		teamkeytables.LegacyRowView, teamkeytables.OrgRowView, teamkeytables.TeamSetRowView), order)
 	return fmt.Sprintf(`(
     SELECT * EXCEPT (team_set_form) FROM (
         SELECT *, max(%[1]s = '%[2]s' AND %[3]s) OVER (PARTITION BY %[4]s) AS team_set_form

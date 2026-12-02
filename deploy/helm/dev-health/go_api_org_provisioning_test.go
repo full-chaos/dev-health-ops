@@ -61,11 +61,11 @@ func TestOrgProvisioningOnRendersTheSwitchTrueAndNothingElse(t *testing.T) {
 	t.Parallel()
 
 	for _, phase := range []string{"4"} {
-		_, offOut, err := renderAuth(t, orgProvisioningArgs(phase, membershipRoutesOn...)...)
+		_, offOut, err := renderAuth(t, orgProvisioningArgs(phase, provisioningOn...)...)
 		if err != nil {
 			t.Fatalf("phase %s: render failed: %v\n%.400s", phase, err, offOut)
 		}
-		docs, onOut, err := renderAuth(t, orgProvisioningArgs(phase, append([]string{"--set", "goApi.authProxy.orgProvisioning=true"}, membershipRoutesOn...)...)...)
+		docs, onOut, err := renderAuth(t, orgProvisioningArgs(phase, append([]string{"--set", "goApi.authProxy.orgProvisioning=true"}, provisioningOn...)...)...)
 		if err != nil {
 			t.Fatalf("phase %s, on: render failed: %v\n%.400s", phase, err, onOut)
 		}
@@ -166,7 +166,7 @@ func TestOrgProvisioningNeedsTheAuthMembershipRoutes(t *testing.T) {
 			}
 		})
 	}
-	docs, out, err := renderAuth(t, orgProvisioningArgs("4", append(append([]string{}, on...), membershipRoutesOn...)...)...)
+	docs, out, err := renderAuth(t, orgProvisioningArgs("4", append(append([]string{}, on...), provisioningOn...)...)...)
 	if err != nil {
 		t.Fatalf("the switch on with the routes on: render failed: %v\n%.400s", err, out)
 	}
@@ -176,7 +176,7 @@ func TestOrgProvisioningNeedsTheAuthMembershipRoutes(t *testing.T) {
 	// false then true: the last entry wins, and it is true.
 	lastTrue := append(append([]string{}, on...), "--set", "authService.extraEnv[0].name=AUTH_MEMBERSHIP_ROUTES", "--set-string", "authService.extraEnv[0].value=false",
 		"--set", "authService.extraEnv[1].name=AUTH_MEMBERSHIP_ROUTES", "--set-string", "authService.extraEnv[1].value=true")
-	if _, out, err := renderAuth(t, orgProvisioningArgs("4", lastTrue...)...); err != nil {
+	if _, out, err := renderAuth(t, orgProvisioningArgs("4", append(lastTrue, provisioningInputs...)...)...); err != nil {
 		t.Fatalf("false then true: render failed: %v\n%.400s", err, out)
 	}
 	if docs, out, err := renderAuth(t, orgProvisioningArgs("4", membershipRoutesOn...)...); err != nil || proxyEnv(t, docs)[orgProvisioningEnv] != "false" || strings.Contains(strings.Join(orgProvisioningEntryValues(out), ","), "true") {

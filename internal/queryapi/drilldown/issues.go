@@ -137,54 +137,84 @@ func scopeClauseTeam(scopeLevel string, teamIDs []string) (filterSQL string, bin
 	}
 }
 
-// primaryWorkItemTeamAttributionSource inlines
-// api/queries/investment.py's PRIMARY_WORK_ITEM_TEAM_ATTRIBUTION_SOURCE
-// verbatim (bound-parameter form). This is the THIRD copy in the tree
-// (internal/queryapi/quadrant/quadrant.go,
-// internal/queryapi/investmentexplain/workunitreader.go) -- each a
-// package-local inline, matching this package's own "repeat, don't couple"
-// convention for a narrow, single-caller subquery rather than a shared
-// package. It is already correctly scoped per the class ruling this PR's
-// own read follows: FINAL dedups work_item_team_attributions, is_primary=1
-// and the latest-computed_at subquery pick the precedence-resolved
-// winner, and org_id sits INSIDE this same subquery -- so the LEFT JOIN
-// below can never merge or scan another tenant's attribution rows into this
-// route's result.
+// primaryWorkItemTeamAttributionSource is the one primary team of each work
+// item id (a package-local copy, the "repeat, don't couple" convention of
+// this binary). FINAL dedups work_item_team_attributions, is_primary=1 and
+// the newest-computed_at fence of each (repository, item) pick the
+// precedence-resolved winner, and org_id sits INSIDE this same subquery -- so
+// the LEFT JOIN below can never merge or scan another tenant's attribution
+// rows into this route's result. work_item_cycle_times has no repository, so
+// the join is by the id alone: an id whose primary rows span more than one
+// repository and more than one team has no row (fail closed, as dev-health-go
+// ReadTeamThemeMix); the same team under two repositories is one row; a copy
+// with no team is dropped when another copy names one.
 const primaryWorkItemTeamAttributionSource = `(
     SELECT
         work_item_id,
         team_id,
         team_name
-    FROM work_item_team_attributions FINAL
-    WHERE org_id = {org_id:String}
-      AND is_primary = 1
-      AND (work_item_id, computed_at) IN (
-          SELECT work_item_id, max(computed_at)
-          FROM work_item_team_attributions
-          WHERE org_id = {org_id:String}
-          GROUP BY work_item_id
-      )
+    FROM (
+        SELECT
+            work_item_id,
+            team_id,
+            team_name,
+            minIf(repo_id, is_primary = 1) OVER item != maxIf(repo_id, is_primary = 1) OVER item
+                AND ifNull(minIf(nullIf(team_id, ''), is_primary = 1) OVER item
+                    != maxIf(nullIf(team_id, ''), is_primary = 1) OVER item, 0) AS ambiguous_item,
+            nullIf(team_id, '') IS NULL
+                AND maxIf(nullIf(team_id, ''), is_primary = 1) OVER item IS NOT NULL AS shadowed_unassigned
+        FROM work_item_team_attributions FINAL
+        WHERE org_id = {org_id:String}
+          AND is_primary = 1
+          AND (repo_id, work_item_id, computed_at) IN (
+              SELECT repo_id, work_item_id, max(computed_at)
+              FROM work_item_team_attributions
+              WHERE org_id = {org_id:String}
+              GROUP BY repo_id, work_item_id
+          )
+        WINDOW item AS (PARTITION BY work_item_id)
+    )
+    WHERE NOT ambiguous_item
+      AND NOT shadowed_unassigned
+    LIMIT 1 BY work_item_id, team_id
 )`
 
 // teamScopedWorkItemTeamAttributionSource is the same read for a TEAM-scoped
 // query: it also takes the co-owner rows (is_primary = 2, teamattribution.
 // AttributionCoOwner), so an item of a project with several owning teams is
 // in each of those teams' views. Only a query that filters t.team_id may use
-// it; without a team filter it would count such an item once per team.
+// it; without a team filter it would count such an item once per team. The
+// rule for an id under several repositories is the primary source's, judged
+// on the primary rows.
 const teamScopedWorkItemTeamAttributionSource = `(
     SELECT
         work_item_id,
         team_id,
         team_name
-    FROM work_item_team_attributions FINAL
-    WHERE org_id = {org_id:String}
-      AND is_primary IN (1, 2)
-      AND (work_item_id, computed_at) IN (
-          SELECT work_item_id, max(computed_at)
-          FROM work_item_team_attributions
-          WHERE org_id = {org_id:String}
-          GROUP BY work_item_id
-      )
+    FROM (
+        SELECT
+            work_item_id,
+            team_id,
+            team_name,
+            minIf(repo_id, is_primary = 1) OVER item != maxIf(repo_id, is_primary = 1) OVER item
+                AND ifNull(minIf(nullIf(team_id, ''), is_primary = 1) OVER item
+                    != maxIf(nullIf(team_id, ''), is_primary = 1) OVER item, 0) AS ambiguous_item,
+            nullIf(team_id, '') IS NULL
+                AND maxIf(nullIf(team_id, ''), is_primary = 1) OVER item IS NOT NULL AS shadowed_unassigned
+        FROM work_item_team_attributions FINAL
+        WHERE org_id = {org_id:String}
+          AND is_primary IN (1, 2)
+          AND (repo_id, work_item_id, computed_at) IN (
+              SELECT repo_id, work_item_id, max(computed_at)
+              FROM work_item_team_attributions
+              WHERE org_id = {org_id:String}
+              GROUP BY repo_id, work_item_id
+          )
+        WINDOW item AS (PARTITION BY work_item_id)
+    )
+    WHERE NOT ambiguous_item
+      AND NOT shadowed_unassigned
+    LIMIT 1 BY work_item_id, team_id
 )`
 
 // fetchIssuesQuery is the Go port of fetch_issues' SELECT

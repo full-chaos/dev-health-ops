@@ -91,7 +91,7 @@ var viewReaders = map[string][]string{
 	"internal/queryapi/capacityforecast/clickhouse.go":                     {"rowview.OrgPredicate(", "rowview.ServedTeamSource(", "rowview.ServedTeamPick("},
 	"internal/queryapi/throughputforecast/clickhouse.go":                   {"rowview.OrgPredicate(", "rowview.ServedTeamSource(", "rowview.ServedTeamPick(", "GROUP BY day, provider, work_scope_id, team_id, row_view", "GROUP BY provider, work_scope_id, team_id, row_view", "GROUP BY team_id, work_scope_id, provider, row_view"},
 	"internal/queryapi/aggflame/clickhouse.go":                             {"rowview.OrgPredicate(", "rowview.ServedTeamSource(", "GROUP BY day, provider, work_scope_id, team_id, status, row_view"},
-	"internal/queryapi/aianalytics/flow_opportunities.go":                  {"rowview.OrgPredicate(", "rowview.ServedTeamSource("},
+	"internal/queryapi/aianalytics/flow_opportunities.go":                  {"rowview.ServedTeamSource("},
 	"internal/queryapi/sankey/queries.go":                                  {"rowview.OrgPredicate(", "rowview.ServedTeamSource("},
 	"internal/queryapi/home/queries_metrics.go":                            {"rowview.OrgPredicate(", "rowview.ServedTeamSource(", "GROUP BY day, provider, work_scope_id, team_id, status, row_view"},
 	"internal/queryapi/explain/metrics.go":                                 {"rowview.OrgPredicate(", "rowview.ServedTeamSource("},

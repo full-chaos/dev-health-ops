@@ -1033,14 +1033,15 @@ func sourceFrom(metric string, definition metricDefinition) string {
 }
 
 // teamChart reports whether a chart reads the team view (CHAOS-14353): a chart
-// filtered to exactly ONE team, of a table that holds team rows, whose team filter
+// filtered to exactly ONE team, or grouped by team (CHAOS-14772: each point is the
+// chart of that team alone), of a table that holds team rows, whose team filter
 // is the stored team_id (no owner join), for one organization, of a metric read
-// straight from the table. A chart of several teams sums a team set and a chart
-// grouped by team shows a row per team: both stay on the org view here. The
-// filter is a set of distinct ids (decodeReportDefinition, distinctTeamIDs), so
-// a filter that repeats one id asks for one team.
+// straight from the table. A chart of several teams WITHOUT a group by team sums a
+// team set and stays on the org view here (CHAOS-10665). The filter is a set of
+// distinct ids (decodeReportDefinition, distinctTeamIDs), so a filter that
+// repeats one id asks for one team.
 func teamChart(spec ChartSpec, definition metricDefinition) bool {
-	return len(spec.FilterTeams) == 1 && spec.GroupBy != "team" && spec.OrganizationID != "" &&
+	return (len(spec.FilterTeams) == 1 || spec.GroupBy == "team") && spec.OrganizationID != "" &&
 		rowview.HasTeamRows(definition.SourceTable) && definition.hasDimension("team") &&
 		definition.ownersAsOf == nil && definition.pooled == nil &&
 		definition.Numerator == "" && definition.Denominator == ""

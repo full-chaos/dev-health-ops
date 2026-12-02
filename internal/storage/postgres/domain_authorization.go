@@ -797,6 +797,10 @@ func domainPosture() RolePosture {
 			// organization by foreign key).
 			{"org_activity", true, true, false},
 			{"sync_runs", true, true, false},
+			// CHAOS-10014: the cancel-request worker claims a pending row and closes it
+			// (UPDATE claimed_at, attempts, status, outcome, error_code, completed_at).
+			// The api role inserts the row; nothing on this role inserts or deletes one.
+			{"sync_run_cancel_requests", false, true, false},
 			{"sync_dispatch_transport_routes", false, false, false},
 			{"sync_run_units", true, true, false},
 			// CHAOS-4209, the reference-discovery ledger. SELECT+INSERT+UPDATE

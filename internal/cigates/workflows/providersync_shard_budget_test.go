@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -151,10 +152,7 @@ func integrationTimeoutRows() []integrationTimeoutRow {
 	shard := []integrationTimeoutJob{{"go.yml", "go-storage-integration-shard", "check_go.sh integration-shard"}}
 	return []integrationTimeoutRow{
 		{"packages", "check_go.sh", regexp.MustCompile(`-timeout="\$\{tmo\}" \$\{json_args\[@\]\+"\$\{json_args\[@\]\}"\} "\$@"`), shard},
-		{"daily", "check_go.sh", regexp.MustCompile(`DAILY_INTEGRATION_PACKAGE_KEY`), shard},
-		{"workerservice", "check_go.sh", regexp.MustCompile(`WORKERSERVICE_INTEGRATION_PACKAGE_KEY`), shard},
-		{"queryapiserver", "check_go.sh", regexp.MustCompile(`QAPISERVER_INTEGRATION_PACKAGE_KEY`), shard},
-		{"remaining", "check_go.sh", regexp.MustCompile(`REMAINING_INTEGRATION_PACKAGE_KEY`), shard},
+		{"split-targets", "check_go.sh", regexp.MustCompile(`-timeout="\$\{tmo\}" -run "\$\{test_regex\}" "\./\$\{package_key\}"`), shard},
 		{"providersync", "check_go.sh", regexp.MustCompile(`\./internal/providersync`), shard},
 		{"golden-drift", "check_golden_drift.sh", regexp.MustCompile(`-run "\$\{res\[i\]\}"`), []integrationTimeoutJob{
 			{"go.yml", "go-golden-drift", "check_golden_drift.sh"}}},
@@ -334,6 +332,7 @@ func integrationTimeoutViolations(t *testing.T, root string) []string {
 			}
 		}
 	}
+	out = append(out, splitTargetViolations(scripts["check_go.sh"])...)
 	for i, n := range matched {
 		if n != 1 {
 			out = append(out, fmt.Sprintf("row %s matched %d go test lines, want exactly 1", rows[i].name, n))
@@ -343,6 +342,24 @@ func integrationTimeoutViolations(t *testing.T, root string) []string {
 	out = append(out, authCorpusViolations(t, root)...)
 	out = append(out, gitlabCapViolations(t, root)...)
 	return append(out, jobCapEnvViolations(t, root)...)
+}
+
+// splitTargets are the integration targets that the one shared split go test call (check_split_test_shard) runs; each must
+// have its own prefix row and its own dispatch arm, so the shared timeout row still covers every one of them.
+var splitTargets = []string{"daily", "workerservice", "queryapiserver", "remaining"}
+
+func splitTargetViolations(script string) []string {
+	var out []string
+	dispatch := regexp.MustCompile(`(?m)^\s*([a-z|]+)\) check_split_test_shard "\$\{target\}"`).FindStringSubmatch(script)
+	for _, target := range splitTargets {
+		if dispatch == nil || !slices.Contains(strings.Split(dispatch[1], "|"), target) {
+			out = append(out, fmt.Sprintf("ci/check_go.sh: split target %s has no check_split_test_shard dispatch arm, so its go test call is not covered by the split-targets timeout row", target))
+		}
+		if !regexp.MustCompile(`(?m)^\s*` + target + `\) printf '[A-Z]+\\n' ;;`).MatchString(script) {
+			out = append(out, fmt.Sprintf("ci/check_go.sh: split_target_prefix has no row for the split target %s", target))
+		}
+	}
+	return out
 }
 
 // directWorkflowIntegrationCalls registers the integration go test calls that a workflow run step makes itself, as
@@ -439,6 +456,7 @@ func TestIntegrationTimeoutGuardCoversDirectWorkflowCalls(t *testing.T) {
 		{"a literal -timeout back in the workflow call", mutation{freeze, `-timeout="${tmo}"`, "-timeout=25m"}, "bypasses the job deadline"},
 		{"a workflow call in a job nobody registered", mutation{freeze, "  freeze:\n", "  freeze2:\n"}, "freeze2"},
 		{"the job cap lowered below the timeout", mutation{freeze, "timeout-minutes: 30", "timeout-minutes: 27"}, "27m"},
+		{"a split target with no dispatch arm", mutation{"ci/check_go.sh", "daily|workerservice|queryapiserver|remaining) check_split_test_shard", "daily|workerservice|remaining) check_split_test_shard"}, "split target queryapiserver has no check_split_test_shard dispatch arm"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			expectViolation(t, integrationTimeoutViolations(t, plantTree(t, root, files, c.m)), c.want)

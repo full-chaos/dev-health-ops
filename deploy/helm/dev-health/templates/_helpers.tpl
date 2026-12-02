@@ -746,6 +746,12 @@ public.memberships stay the authority), refuses AUTH_ORGS_OWNED in every extraEn
 {{- if and (hasKey $v.goApi.authProxy "impersonation") (not (kindIs "bool" $v.goApi.authProxy.impersonation)) }}{{- fail "goApi.authProxy.impersonation must be true or false" }}{{- end }}
 {{- if and (hasKey $v.goApi.authProxy "serviceAccountKeys") (not (kindIs "bool" $v.goApi.authProxy.serviceAccountKeys)) }}{{- fail "goApi.authProxy.serviceAccountKeys must be true or false" }}{{- end }}
 {{- end -}}
+{{- /* CHAOS-14700: a switch name in config (the platform ConfigMap) or secrets.data (the chart Secret) would reach go-api through a goApi.envFrom of either, around its value. */ -}}
+{{- range $key, $name := dict "orgProvisioning" "AUTH_PROXY_ORG_PROVISIONING" "impersonation" "AUTH_PROXY_IMPERSONATION" "serviceAccountKeys" "AUTH_PROXY_SERVICE_ACCOUNT_KEYS" }}
+{{- range $source, $data := dict "config" ($v.config | default dict) "secrets.data" ((default dict $v.secrets).data | default dict) }}
+{{- range $k, $_ := $data }}{{- if eq (upper (trim (toString $k))) $name }}{{- fail (printf "%s must not set %s: goApi.authProxy.%s renders it, and a goApi.envFrom of this source would set it around that value" $source $name $key) }}{{- end }}{{- end }}
+{{- end }}
+{{- end -}}
 {{- if hasKey $v.authService "enabled" }}{{- fail "authService.enabled is replaced by authService.phase: enabled=true is phase 1 and enabled=false is phase 0; remove authService.enabled and set authService.phase" }}{{- end -}}
 {{- if hasKey $v.authService "usersOwned" }}{{- fail "authService.usersOwned is replaced by authService.phase: users owned is phase 4; remove authService.usersOwned" }}{{- end -}}
 {{- if hasKey $v.authService "orgsOwned" }}{{- fail "authService.orgsOwned is replaced by authService.phase: orgs owned (phase 5) is cancelled (D6651); remove authService.orgsOwned" }}{{- end -}}
@@ -760,12 +766,12 @@ public.memberships stay the authority), refuses AUTH_ORGS_OWNED in every extraEn
 {{- if and (eq (default false (default dict $v.goApi.authProxy).serviceAccountKeys) true) (not $v.goApi.enabled) }}{{- fail "goApi.authProxy.serviceAccountKeys needs goApi.enabled: the switch is an env entry of the go-api Deployment, and without go-api it would be accepted and absent" }}{{- end -}}
 {{- if and (eq (default false (default dict $v.goApi.authProxy).serviceAccountKeys) true) (lt (int $p) 2) }}{{- fail "goApi.authProxy.serviceAccountKeys needs authService.phase 2 or higher: the chart renders AUTH_PROXY_URL only from phase 2, and go-api does not start with the switch on and no AUTH_PROXY_URL" }}{{- end -}}
 {{- if eq (default false (default dict $v.goApi.authProxy).serviceAccountKeys) true }}
-{{- $routes := false }}{{- range ($v.authService.extraEnv | default list) }}{{- if eq (toString .name) "AUTH_MEMBERSHIP_ROUTES" }}{{- $routes = eq (toString .value) "true" }}{{- end }}{{- end }}
-{{- if not $routes }}{{- fail "goApi.authProxy.serviceAccountKeys needs authService.extraEnv AUTH_MEMBERSHIP_ROUTES=true (the exact name; the last entry with that name must be \"true\"): go-api calls auth-service's service account key routes, which auth-service mounts only with that setting" }}{{- end }}
+{{- $routes := false }}{{- range ($v.authService.extraEnv | default list) }}{{- if eq (toString .name) "AUTH_MEMBERSHIP_ROUTES" }}{{- $routes = and (kindIs "string" .value) (eq .value "true") }}{{- end }}{{- end }}
+{{- if not $routes }}{{- fail "goApi.authProxy.serviceAccountKeys needs authService.extraEnv AUTH_MEMBERSHIP_ROUTES=true (the exact name; the last entry with that name must be the string \"true\", not a YAML boolean): go-api calls auth-service's service account key routes, which auth-service mounts only with that setting" }}{{- end }}
 {{- end -}}
 {{- if eq (default false (default dict $v.goApi.authProxy).orgProvisioning) true }}
-{{- $routes := false }}{{- range ($v.authService.extraEnv | default list) }}{{- if eq (toString .name) "AUTH_MEMBERSHIP_ROUTES" }}{{- $routes = eq (toString .value) "true" }}{{- end }}{{- end }}
-{{- if not $routes }}{{- fail "goApi.authProxy.orgProvisioning needs authService.extraEnv AUTH_MEMBERSHIP_ROUTES=true (the exact name; the last entry with that name must be \"true\"): go-api calls auth-service's provisioning routes, which auth-service mounts only with that setting" }}{{- end }}
+{{- $routes := false }}{{- range ($v.authService.extraEnv | default list) }}{{- if eq (toString .name) "AUTH_MEMBERSHIP_ROUTES" }}{{- $routes = and (kindIs "string" .value) (eq .value "true") }}{{- end }}{{- end }}
+{{- if not $routes }}{{- fail "goApi.authProxy.orgProvisioning needs authService.extraEnv AUTH_MEMBERSHIP_ROUTES=true (the exact name; the last entry with that name must be the string \"true\", not a YAML boolean): go-api calls auth-service's provisioning routes, which auth-service mounts only with that setting" }}{{- end }}
 {{- end -}}
 {{- if ge (int $p) 5 }}{{- fail (printf "authService.phase %d: phase 5 (orgs owned) is cancelled (D6651): public.organizations and public.memberships stay the authority, so phase 4 is the highest phase; set authService.phase to 4 or lower" (int $p)) }}{{- end -}}
 {{- $stage := toString (default "" $v.authService.usersOwnedStage) -}}

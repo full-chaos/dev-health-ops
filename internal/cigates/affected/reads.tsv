@@ -231,6 +231,7 @@ internal/providersync	test	README.md
 internal/providersync	test	contracts
 internal/providersync	test	docs
 internal/queryapi/aggflame	test	README.md
+internal/queryapi/aianalytics	test	docs
 internal/queryapi/graph	code	contracts
 internal/queryapi/graph/model	test	contracts
 internal/queryapi/pdp	test	docs

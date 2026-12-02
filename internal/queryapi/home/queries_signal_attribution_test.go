@@ -58,7 +58,7 @@ func TestFetchSignalAttributionServesCurrentPrimaryDistribution(t *testing.T) {
 		"INNER JOIN work_items AS wi FINAL",
 		"FROM work_item_team_attributions FINAL",
 		teamscope.Marker,
-		"GROUP BY provider, work_item_id",
+		"GROUP BY repo_id, provider, work_item_id",
 		"uniqExact(tuple(wct.provider, wct.work_item_id))",
 	} {
 		if !strings.Contains(captured, marker) {
@@ -70,6 +70,9 @@ func TestFetchSignalAttributionServesCurrentPrimaryDistribution(t *testing.T) {
 	}
 	if !strings.Contains(captured, "wi.provider = wct.provider") || !strings.Contains(captured, "a.provider = wct.provider") {
 		t.Fatalf("signal attribution must join work items and attributions by provider as well as work-item id:\n%s", captured)
+	}
+	if !strings.Contains(captured, "a.repo_id = wi.repo_id") {
+		t.Fatalf("signal attribution must join the attribution of the work item copy's own repository:\n%s", captured)
 	}
 	assertSignalAttributionOrgScope(t, captured, "work_item_cycle_times AS wct FINAL", "wct.org_id = {org_id:String}")
 	assertSignalAttributionOrgScope(t, captured, "work_items AS wi FINAL", "wi.org_id = {org_id:String}")

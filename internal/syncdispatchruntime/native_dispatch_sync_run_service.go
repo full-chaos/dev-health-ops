@@ -766,6 +766,10 @@ func (service *NativeDispatchSyncRunService) terminalizeFeatureDisabled(
 ) error {
 	message := canonicalIncidentFeatureDisabledMessage(reason)
 	transition, err := terminalizeFeatureDisabledRun(ctx, tx, run, message, now)
+	if errors.Is(err, errRunTerminalUnderLock) {
+		// The run ended (a cancel, a finalizer) after this delivery read it: it keeps its own end; Dispatch rolls back.
+		return nil
+	}
 	if err != nil {
 		return err
 	}

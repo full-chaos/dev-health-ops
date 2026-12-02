@@ -194,7 +194,7 @@ func TestCheckGoStaticContract(t *testing.T) {
 		{"ci drops the race detector", "    check_test\n    check_race\n    check_build\n", "    check_test\n    check_build\n", "`ci` case block runs"},
 		{"multi-replica gate loses the cold flag", "-count=1 -timeout=\"${tmo}\" \\\n        -run '^TestExplicitQueueMultiReplica", "-timeout=\"${tmo}\" \\\n        -run '^TestExplicitQueueMultiReplica", "check_multi_replica_workers lacks"},
 		{"multi-replica proof not required", "measured zero jobs", "measured nothing", "check_multi_replica_workers lacks"},
-		{"a single-package call site outside the session wrapper", `run_shard_json "workerservice-${shard}" run_tc_session `, `run_shard_json "workerservice-${shard}" `, "has no session reap"},
+		{"a single-package call site outside the session wrapper", `run_shard_json "${target}-${shard}" run_tc_session `, `run_shard_json "${target}-${shard}" `, "has no session reap"},
 		{"a multi-package call site outside the reap helper", `run_integration_go_test "${module_dir}" "${run_pkgs[@]}"`, `go test -tags=integration "${run_pkgs[@]}"`, "outside run_integration_go_test"},
 	}
 	for _, pl := range plants {

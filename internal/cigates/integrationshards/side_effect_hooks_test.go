@@ -98,7 +98,7 @@ func TestPackageLevelSideEffectsInTaggedFilesKeepThePackageUnfiltered(t *testing
 	got := runDiscoveryFixture(t, files, "run_integration_packages --dry-run . fixture "+strings.Join(pkgs, " ")+`
 for k in b g; do
   DAILY_INTEGRATION_PACKAGE_KEY=${k} DAILY_TEST_SHARD_COUNT=1
-  discover_daily_tests
+  discover_split_tests daily
   printf 'SPLITHOOK %s [%s]\n' "${k}" "${DAILY_UNFILTERED}"
 done
 `)

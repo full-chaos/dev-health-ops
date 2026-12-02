@@ -340,7 +340,11 @@ GROUP BY org_id, id
 }
 
 // FetchWorkItemTeamAssignments ports fetch_work_item_team_assignments
-// (work_unit_investments.py:175-214).
+// (work_unit_investments.py:175-214). An evidence ref names an item by id
+// only, so the primary rows are read per id over the newest snapshot of each
+// (repository, item): an id whose rows span more than one repository and more
+// than one team gets no assignment (fail closed, as dev-health-go
+// ReadTeamThemeMix); a copy with no team gives way to a copy that names one.
 func (reader *Reader) FetchWorkItemTeamAssignments(ctx context.Context, orgID string, workItemIDs []string) (map[string]teamAssignment, error) {
 	if reader == nil || reader.client == nil {
 		return nil, ErrUnavailable
@@ -355,17 +359,31 @@ SELECT
     work_item_id,
     team_id,
     team_name
-FROM work_item_team_attributions FINAL
-WHERE work_item_id IN {work_item_ids:Array(String)}
-  AND org_id = {org_id:String}
-  AND is_primary = 1
-  AND (work_item_id, computed_at) IN (
-      SELECT work_item_id, max(computed_at)
-      FROM work_item_team_attributions
-      WHERE work_item_id IN {work_item_ids:Array(String)}
-        AND org_id = {org_id:String}
-      GROUP BY work_item_id
-  )
+FROM (
+    SELECT
+        work_item_id,
+        team_id,
+        team_name,
+        min(repo_id) OVER item != max(repo_id) OVER item
+            AND ifNull(min(nullIf(team_id, '')) OVER item != max(nullIf(team_id, '')) OVER item, 0) AS ambiguous_item,
+        nullIf(team_id, '') IS NULL
+            AND max(nullIf(team_id, '')) OVER item IS NOT NULL AS shadowed_unassigned
+    FROM work_item_team_attributions FINAL
+    WHERE work_item_id IN {work_item_ids:Array(String)}
+      AND org_id = {org_id:String}
+      AND is_primary = 1
+      AND (repo_id, work_item_id, computed_at) IN (
+          SELECT repo_id, work_item_id, max(computed_at)
+          FROM work_item_team_attributions
+          WHERE work_item_id IN {work_item_ids:Array(String)}
+            AND org_id = {org_id:String}
+          GROUP BY repo_id, work_item_id
+      )
+    WINDOW item AS (PARTITION BY work_item_id)
+)
+WHERE NOT ambiguous_item
+  AND NOT shadowed_unassigned
+LIMIT 1 BY work_item_id
 %s
 `, settingsMaxExecutionTime())
 

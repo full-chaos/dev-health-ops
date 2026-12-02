@@ -90,8 +90,8 @@ func fetchMetricDriversBatch(ctx context.Context, client QueryClient, batch []dr
 func metricDriverSelect(m driverBatchMetric) string {
 	table, column, groupBy := metricTable(m.Metric), metricColumn(m.Metric), metricGroup(m.Metric)
 	scopeFilter := m.ScopeFilter + driverStatusFilter(table, column)
-	currentFrom := metricFromClause(table, column, scopeFilter, "start_day", "end_day", false)
-	previousFrom := metricFromClause(table, column, scopeFilter, "compare_start", "compare_end", false)
+	currentFrom := metricFromClause(table, column, scopeFilter, "start_day", "end_day", groupedByTeam(groupBy))
+	previousFrom := metricFromClause(table, column, scopeFilter, "compare_start", "compare_end", groupedByTeam(groupBy))
 	value, rate := driverValueSQL(table, column, m.ShareSQL)
 	rank, alias, where := driverRank(m.FromZero, driverSums(table, column), rate)
 	return fmt.Sprintf(`            SELECT metric, id, %s AS rank_value FROM (

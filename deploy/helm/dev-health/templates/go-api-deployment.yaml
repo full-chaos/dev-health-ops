@@ -198,6 +198,35 @@ auth-service takes AUTH_WORKLOAD_BOOTSTRAP and AUTH_SESSION_ISSUE_WORKLOAD_SUBJE
 {{- end }}
 {{- end }}
 {{- /*
+CHAOS-14700: go-api's start-up inputs for the provisioning switches (internal/apiservice/provisioning_credential.go,
+internal/auth/workloadinput). With goApi.authProxy.orgProvisioning or serviceAccountKeys on, go-api needs
+AUTH_PROVISIONING_CREDENTIAL empty or workload, exactly one of AUTH_WORKLOAD_SUBJECT_FILE and AUTH_WORKLOAD_BOOTSTRAP_FILE, and an
+https AUTH_WORKLOAD_ISSUER, or it does not start. The render reads them from goApi.extraEnv (literal values, the last entry wins)
+and goApi.sessionIssue.workloadBootstrap; a goApi.envFrom source is not readable here.
+*/}}
+{{- $provOn := list }}
+{{- range $key := list "orgProvisioning" "serviceAccountKeys" }}{{- if eq (default false (index (default dict $.Values.goApi.authProxy) $key)) true }}{{- $provOn = append $provOn (printf "goApi.authProxy.%s" $key) }}{{- end }}{{- end }}
+{{- if $provOn }}
+{{- $who := join " and " $provOn }}
+{{- $in := dict }}
+{{- range .Values.goApi.extraEnv }}
+{{- $n := toString .name }}
+{{- if has $n (list "AUTH_PROVISIONING_CREDENTIAL" "AUTH_WORKLOAD_SUBJECT_FILE" "AUTH_WORKLOAD_BOOTSTRAP_FILE" "AUTH_WORKLOAD_ISSUER") }}
+{{- if not (hasKey . "value") }}{{- fail (printf "%s needs goApi.extraEnv %s as a literal value: the render checks go-api's start-up inputs and cannot read a valueFrom" $who $n) }}{{- end }}
+{{- $_ := set $in $n (ternary "" (trim (toString .value)) (kindIs "invalid" .value)) }}
+{{- end }}
+{{- end }}
+{{- if not (has (index $in "AUTH_PROVISIONING_CREDENTIAL" | default "") (list "" "workload")) }}{{- fail (printf "%s needs AUTH_PROVISIONING_CREDENTIAL empty or workload (goApi.extraEnv): go-api does not start with any other value" $who) }}{{- end }}
+{{- $subject := index $in "AUTH_WORKLOAD_SUBJECT_FILE" | default "" }}
+{{- $bootstrap := index $in "AUTH_WORKLOAD_BOOTSTRAP_FILE" | default "" }}
+{{- $issuer := index $in "AUTH_WORKLOAD_ISSUER" | default "" }}
+{{- if $wb }}{{- $bootstrap = "/run/workload/api.bootstrap" }}{{- $issuer = $wbIssuer }}{{- end }}
+{{- if and $subject $bootstrap }}{{- fail (printf "%s needs only one of AUTH_WORKLOAD_SUBJECT_FILE and AUTH_WORKLOAD_BOOTSTRAP_FILE: go-api does not start with both" $who) }}{{- end }}
+{{- if not (or $subject $bootstrap) }}{{- fail (printf "%s needs AUTH_WORKLOAD_SUBJECT_FILE (goApi.extraEnv) or AUTH_WORKLOAD_BOOTSTRAP_FILE (goApi.sessionIssue.workloadBootstrap): go-api presents its workload token to auth-service and does not start without one" $who) }}{{- end }}
+{{- if not $issuer }}{{- fail (printf "%s needs AUTH_WORKLOAD_ISSUER (goApi.extraEnv, or authService.accessToken.issuerURL with goApi.sessionIssue.workloadBootstrap): go-api does not start without it" $who) }}{{- end }}
+{{- if not (regexMatch "(?i)^https://[^/?#]" $issuer) }}{{- fail (printf "%s needs AUTH_WORKLOAD_ISSUER to be an https URL: go-api does not start with any other issuer" $who) }}{{- end }}
+{{- end }}
+{{- /*
 go-api presents its own workload token on the session issue route: the workload credential is the only mode (go-api reads no
 other session credential). With sessions on the chart renders AUTH_SESSION_ISSUE_CREDENTIAL=workload; goApi.sessionIssue.credential
 ("workload" or "") and goApi.sessionIssue.secretName/secretKey change nothing. goApi.extraEnv cannot set the name, in any case

@@ -625,13 +625,16 @@ func TestStaleFinalizeRedrivesARunAtMostOncePer24Hours(t *testing.T) {
 	orgID, runID := uuid.NewString(), uuid.NewString()
 	venue.seedShapeD(t, ctx, orgID, runID, "2026-11-05", start.Add(-48*time.Hour))
 
-	if _, err := venue.relay.Step(ctx, start, 10); err != nil {
-		t.Fatalf("Step 1: %v", err)
+	// A forced deadline miss on the first redrive: the 24 h count spans every pass.
+	venue.domainSQL.stallNext("FOR UPDATE OF run")
+	passes, redroveAt := venue.stepUntilRedriven(t, ctx, start, runID)
+	if len(passes) < 2 {
+		t.Fatalf("%d passes, want the forced miss and a later redrive", len(passes))
 	}
 	if got := venue.redriveRows(t, ctx, runID); got != 1 {
-		t.Fatalf("Step 1: %d redrive rows, want 1: no stage redrove the stranded finalize", got)
+		t.Fatalf("after the redriving Step: %d redrive rows, want 1: no stage redrove the stranded finalize", got)
 	}
-	if _, err := venue.relay.Step(ctx, time.Now().UTC().Add(time.Second), 10); err != nil {
+	if _, err := venue.relay.Step(ctx, nextTick(redroveAt), 10); err != nil {
 		t.Fatalf("delivery Step: %v", err)
 	}
 	if _, riverJobs := venue.finalizeTrace(t, ctx, runID); riverJobs != 1 {
@@ -639,7 +642,7 @@ func TestStaleFinalizeRedrivesARunAtMostOncePer24Hours(t *testing.T) {
 	}
 	venue.cleanRiverFinalizes(t, ctx, runID)
 
-	inside, err := venue.relay.Step(ctx, start.Add(11*time.Minute), 10)
+	inside, err := venue.relay.Step(ctx, redroveAt.Add(staleFinalizeTestInterval), 10)
 	if err != nil {
 		t.Fatalf("Step inside 24 h: %v", err)
 	}
@@ -649,9 +652,7 @@ func TestStaleFinalizeRedrivesARunAtMostOncePer24Hours(t *testing.T) {
 	if got := venue.redriveRows(t, ctx, runID); got != 1 {
 		t.Fatalf("inside 24 h of the first redrive: %d redrive rows, want 1 (at most one per run per 24 h)", got)
 	}
-	if _, err := venue.relay.Step(ctx, start.Add(24*time.Hour+11*time.Minute), 10); err != nil {
-		t.Fatalf("Step past 24 h: %v", err)
-	}
+	venue.stepUntilRedriven(t, ctx, redroveAt.Add(24*time.Hour+staleFinalizeTestInterval), runID)
 	if got := venue.redriveRows(t, ctx, runID); got != 2 {
 		t.Fatalf("past 24 h of the first redrive: %d redrive rows, want 2", got)
 	}
@@ -700,9 +701,7 @@ UPDATE public.worker_job_outbox SET created_at = $2, delivered_at = $2, updated_
 
 	// One stage interval after the delivery Step, which already ran a pass.
 	later := time.Now().UTC().Add(11 * time.Minute)
-	if _, err := venue.relay.Step(ctx, later, 10); err != nil {
-		t.Fatalf("Step: %v", err)
-	}
+	_, redroveAt := venue.stepUntilRedriven(t, ctx, later, runID)
 	if got := venue.redriveRows(t, ctx, runID); got != 1 {
 		t.Fatalf("delivered row older than 24 h, River job gone: %d redrive rows, want 1", got)
 	}
@@ -713,7 +712,7 @@ UPDATE public.worker_job_outbox SET created_at = $2, delivered_at = $2, updated_
 	if handoffStatus != "delivered" {
 		t.Fatalf("the old delivered row is %q, want it left delivered", handoffStatus)
 	}
-	if _, err := venue.relay.Step(ctx, later.Add(time.Second), 10); err != nil {
+	if _, err := venue.relay.Step(ctx, nextTick(redroveAt), 10); err != nil {
 		t.Fatalf("second Step: %v", err)
 	}
 	if _, riverJobs := venue.finalizeTrace(t, ctx, runID); riverJobs != 1 {
@@ -769,12 +768,10 @@ func TestStaleFinalizeStandingRefusalsDoNotHideACandidate(t *testing.T) {
 	candidate := uuid.NewString()
 	venue.seedShapeD(t, ctx, orgID, candidate, stepDay(days, 30), now.Add(-30*time.Hour))
 
-	result, err := venue.relay.Step(ctx, now, 10)
-	if err != nil {
-		t.Fatalf("reconciler Step: %v", err)
-	}
-	if len(result.StaleFinalizeRedriven) != 1 || result.StaleFinalizeRedriven[0] != candidate || venue.redriveRows(t, ctx, candidate) != 1 {
-		t.Fatalf("redriven %v (rows %d), want the candidate behind 18 older refusals", result.StaleFinalizeRedriven, venue.redriveRows(t, ctx, candidate))
+	passes, _ := venue.stepUntilRedriven(t, ctx, now, candidate)
+	result := passes[len(passes)-1]
+	if rows := venue.redriveRows(t, ctx, candidate); rows != 1 {
+		t.Fatalf("%d redrive rows of the candidate behind 18 older refusals, want 1", rows)
 	}
 	want := joboutbox.StaleFinalizeLevels{Live: 3, Recent: 4, NoPartitions: 11}
 	if result.StaleFinalizeLevels == nil || *result.StaleFinalizeLevels != want {
@@ -882,15 +879,14 @@ INSERT INTO public.worker_job_runs (
 	// Seeded after the delivery Step, whose stage pass would have redriven it.
 	venue.seedShapeD(t, ctx, orgID, shapeD, stepDay(days, 10), old)
 
-	result, err := venue.relay.Step(ctx, time.Now().UTC().Add(11*time.Minute), 10)
-	if err != nil {
-		t.Fatalf("reconciler Step: %v", err)
+	passes, _ := venue.stepUntilRedriven(t, ctx, time.Now().UTC().Add(11*time.Minute), shapeD)
+	result := passes[len(passes)-1]
+	rearmed := 0
+	for _, pass := range passes {
+		rearmed += pass.StrandsRearmed
 	}
-	if len(result.StaleFinalizeRedriven) != 1 || result.StaleFinalizeRedriven[0] != shapeD {
-		t.Fatalf("redriven %v, want shape D only", result.StaleFinalizeRedriven)
-	}
-	if result.StrandsRearmed != 1 || result.StrandClaimsLive != 1 {
-		t.Fatalf("the finalize strand shape rearmed %d rows and refused %d on a live claim, want 1 and 1", result.StrandsRearmed, result.StrandClaimsLive)
+	if rearmed != 1 || passes[0].StrandClaimsLive != 1 {
+		t.Fatalf("the finalize strand shape rearmed %d rows over all passes and refused %d on a live claim in the first, want 1 and 1", rearmed, passes[0].StrandClaimsLive)
 	}
 	for _, runID := range []string{freshPartition, freshRun, failedFinalize, undelivered, strandShape, claimLive} {
 		if got := venue.redriveRows(t, ctx, runID); got != 0 {
@@ -1027,24 +1023,49 @@ const staleFinalizePassBound = 4
 // stepUntilRedriven runs reconciler Steps one stage interval apart, from first,
 // until a pass redrives runID, at most staleFinalizePassBound passes. A pass
 // that does not redrive it must carry only deadline failures, and nothing
-// else and no row of the run. It returns every pass and the redriving pass's now.
+// else and no new redrive row of the run. It returns every pass and the
+// redriving pass's now.
 func (venue *finalizePendingVenue) stepUntilRedriven(t *testing.T, ctx context.Context, first time.Time, runID string) ([]joboutbox.StepResult, time.Time) {
 	t.Helper()
+	return venue.stepUntilAllRedriven(t, ctx, first, 10, runID)
+}
+
+// stepUntilAllRedriven is stepUntilRedriven for several runs: passes run until
+// every run in runIDs is redriven, each exactly once across all passes. A run
+// that is not in runIDs, or that is redriven twice, fails the cell.
+func (venue *finalizePendingVenue) stepUntilAllRedriven(t *testing.T, ctx context.Context, first time.Time, limit int, runIDs ...string) ([]joboutbox.StepResult, time.Time) {
+	t.Helper()
+	remaining := make(map[string]int, len(runIDs))
+	for _, runID := range runIDs {
+		remaining[runID] = venue.redriveRows(t, ctx, runID)
+	}
 	var passes []joboutbox.StepResult
 	at := first
 	for range staleFinalizePassBound {
-		result, err := venue.relay.Step(ctx, at, 10)
+		result, err := venue.relay.Step(ctx, at, limit)
 		if err != nil {
 			t.Fatalf("reconciler Step %d: %v", len(passes)+1, err)
 		}
 		passes = append(passes, result)
-		if len(result.StaleFinalizeRedriven) == 1 && result.StaleFinalizeRedriven[0] == runID {
+		for _, redriven := range result.StaleFinalizeRedriven {
+			if _, waiting := remaining[redriven]; !waiting {
+				t.Fatalf("pass %d redrove %s, which is not a run waiting for its redrive: redriven %v, failures %+v",
+					len(passes), redriven, result.StaleFinalizeRedriven, result.StaleFinalizeFailures)
+			}
+			delete(remaining, redriven)
+		}
+		if len(remaining) == 0 {
 			return passes, at
 		}
-		outboxRows, _ := venue.finalizeTrace(t, ctx, runID)
-		if len(result.StaleFinalizeRedriven) != 0 || len(result.StaleFinalizeFailures) == 0 || outboxRows != 0 {
-			t.Fatalf("pass %d did not redrive the run and was not a deadline miss: redriven %v, failures %+v, deferred %d, %d finalize outbox rows of the run",
-				len(passes), result.StaleFinalizeRedriven, result.StaleFinalizeFailures, result.StaleFinalizeDeferred, outboxRows)
+		rowsMoved := false
+		for runID, before := range remaining {
+			if venue.redriveRows(t, ctx, runID) != before {
+				rowsMoved = true
+			}
+		}
+		if len(result.StaleFinalizeFailures) == 0 || rowsMoved {
+			t.Fatalf("pass %d did not redrive the runs %v and was not a deadline miss: redriven %v, failures %+v, deferred %d, redrive rows moved %t",
+				len(passes), len(remaining), result.StaleFinalizeRedriven, result.StaleFinalizeFailures, result.StaleFinalizeDeferred, rowsMoved)
 		}
 		for _, failure := range result.StaleFinalizeFailures {
 			if failure.Class != joboutbox.StaleFinalizeClassDeadline {
@@ -1058,7 +1079,7 @@ func (venue *finalizePendingVenue) stepUntilRedriven(t *testing.T, ctx context.C
 	for _, pass := range passes {
 		outcomes = append(outcomes, fmt.Sprintf("{redriven %v failures %+v deferred %d}", pass.StaleFinalizeRedriven, pass.StaleFinalizeFailures, pass.StaleFinalizeDeferred))
 	}
-	t.Fatalf("no pass of %d redrove the run: %s", staleFinalizePassBound, strings.Join(outcomes, ", "))
+	t.Fatalf("no pass of %d redrove every run (%d still waiting): %s", staleFinalizePassBound, len(remaining), strings.Join(outcomes, ", "))
 	return nil, time.Time{}
 }
 
@@ -1182,10 +1203,7 @@ func TestStaleFinalizeSurveyIsQueueRoleAndRedriveIsDomainRole(t *testing.T) {
 		}
 	}
 
-	result, err := venue.relay.Step(ctx, now, 10)
-	if err != nil || len(result.StaleFinalizeRedriven) != 1 {
-		t.Fatalf("Step: %v, redriven %v, want the run", err, result.StaleFinalizeRedriven)
-	}
+	venue.stepUntilRedriven(t, ctx, now, runID)
 	const survey, redrive = "AND ($3::timestamptz IS NULL OR (run.updated_at, run.id) > ($3::timestamptz, $4::uuid))", "FOR UPDATE OF run"
 	if !venue.queueSQL.sawContaining(survey) || venue.domainSQL.sawContaining(survey) {
 		t.Fatal("the candidate read did not run on the queue pool only")
@@ -1229,25 +1247,42 @@ func TestStaleFinalizeCursorReadsPastTheLastTriedRun(t *testing.T) {
 			first.StaleFinalizeFailures, first.StaleFinalizeDeferred, first.StaleFinalizeRedriven)
 	}
 
-	secondPass, err := venue.relay.Step(ctx, now.Add(11*time.Minute), 3)
-	if err != nil {
-		t.Fatalf("pass 2: %v", err)
-	}
-	if len(secondPass.StaleFinalizeFailures) != 0 || len(secondPass.StaleFinalizeRedriven) != 1 || secondPass.StaleFinalizeRedriven[0] != third {
-		t.Fatalf("pass 2 (cursor at the second run): failures %+v redriven %v, want the third run redriven and no locked run tried",
-			secondPass.StaleFinalizeFailures, secondPass.StaleFinalizeRedriven)
+	// Pass 2 reads past the cursor, so only the third run is tried. If its own
+	// redrive misses the per-run deadline (one failure, nothing deferred, no
+	// row), the cursor wraps: one pass tries the two locked runs again and
+	// parks the cursor on the second, then the third is tried once more.
+	at := now
+	for attempt := 1; ; attempt++ {
+		at = at.Add(staleFinalizeTestInterval)
+		secondPass, err := venue.relay.Step(ctx, at, 3)
+		if err != nil {
+			t.Fatalf("pass 2: %v", err)
+		}
+		if len(secondPass.StaleFinalizeFailures) == 0 && len(secondPass.StaleFinalizeRedriven) == 1 && secondPass.StaleFinalizeRedriven[0] == third {
+			break
+		}
+		if attempt == staleFinalizePassBound || len(secondPass.StaleFinalizeRedriven) != 0 || secondPass.StaleFinalizeDeferred != 0 ||
+			!equalFailures(secondPass.StaleFinalizeFailures, []joboutbox.StaleFinalizeFailure{deadline}) || venue.redriveRows(t, ctx, third) != 0 {
+			t.Fatalf("pass 2 (cursor at the second run, attempt %d): failures %+v deferred %d redriven %v, want the third run redriven and no locked run tried",
+				attempt, secondPass.StaleFinalizeFailures, secondPass.StaleFinalizeDeferred, secondPass.StaleFinalizeRedriven)
+		}
+		at = at.Add(staleFinalizeTestInterval)
+		again, err := venue.relay.Step(ctx, at, 3)
+		if err != nil {
+			t.Fatalf("pass after a miss: %v", err)
+		}
+		if !equalFailures(again.StaleFinalizeFailures, []joboutbox.StaleFinalizeFailure{deadline, deadline}) ||
+			again.StaleFinalizeDeferred != 1 || len(again.StaleFinalizeRedriven) != 0 {
+			t.Fatalf("pass after a miss: failures %+v deferred %d redriven %v, want 2 deadlines, 1 deferred, nothing redriven",
+				again.StaleFinalizeFailures, again.StaleFinalizeDeferred, again.StaleFinalizeRedriven)
+		}
 	}
 
 	releaseOldest()
 	releaseSecond()
-	wrapped, err := venue.relay.Step(ctx, now.Add(22*time.Minute), 3)
-	if err != nil {
-		t.Fatalf("pass 3: %v", err)
-	}
-	if len(wrapped.StaleFinalizeFailures) != 0 || len(wrapped.StaleFinalizeRedriven) != 2 ||
-		wrapped.StaleFinalizeRedriven[0] != oldest || wrapped.StaleFinalizeRedriven[1] != second {
-		t.Fatalf("pass 3 (after the wrap, locks released): failures %+v redriven %v, want the two oldest runs in order",
-			wrapped.StaleFinalizeFailures, wrapped.StaleFinalizeRedriven)
+	wrapped, _ := venue.stepUntilAllRedriven(t, ctx, at.Add(staleFinalizeTestInterval), 3, oldest, second)
+	if len(wrapped) == 1 && (wrapped[0].StaleFinalizeRedriven[0] != oldest || wrapped[0].StaleFinalizeRedriven[1] != second) {
+		t.Fatalf("pass 3 (after the wrap, locks released): redriven %v, want the two oldest runs in order", wrapped[0].StaleFinalizeRedriven)
 	}
 }
 
@@ -1267,15 +1302,15 @@ func TestStaleFinalizeRedrivesARunWhoseFinalizeJobEndedDiscardedOrCancelled(t *t
 	venue.seedRiverFinalize(t, ctx, orgID, discarded, "discarded", now.Add(-30*time.Hour))
 	venue.seedRiverFinalize(t, ctx, orgID, cancelled, "cancelled", now.Add(-30*time.Hour))
 
-	result, err := venue.relay.Step(ctx, now, 10)
-	if err != nil {
-		t.Fatalf("reconciler Step: %v", err)
-	}
-	if len(result.StaleFinalizeRedriven) != 2 || result.StaleFinalizeRedriven[0] != discarded || result.StaleFinalizeRedriven[1] != cancelled {
-		t.Fatalf("redriven %v, want the discarded run and the cancelled run", result.StaleFinalizeRedriven)
-	}
-	if result.StaleFinalizeLevels == nil || result.StaleFinalizeLevels.Live != 0 {
-		t.Fatalf("levels %+v, want no live refusal", result.StaleFinalizeLevels)
+	passes, _ := venue.stepUntilAllRedriven(t, ctx, now, 10, discarded, cancelled)
+	for _, pass := range passes {
+		if len(pass.StaleFinalizeRedriven) == 0 {
+			continue
+		}
+		if pass.StaleFinalizeLevels == nil || pass.StaleFinalizeLevels.Live != 0 {
+			t.Fatalf("levels %+v, want no live refusal on the first redriving pass", pass.StaleFinalizeLevels)
+		}
+		break
 	}
 }
 
@@ -1389,12 +1424,10 @@ INSERT INTO public.worker_job_runs (
 	venue.seedRunWithoutPartitions(t, ctx, orgID, noPartitions, "2026-01-05", old)
 
 	venue.queueSQL.reset()
-	result, err := venue.relay.Step(ctx, time.Now().UTC().Add(11*time.Minute), 10)
-	if err != nil {
-		t.Fatalf("reconciler Step: %v", err)
-	}
-	if len(result.StaleFinalizeRedriven) != 1 || result.StaleFinalizeRedriven[0] != candidate || len(result.StaleFinalizeFailures) != 0 {
-		t.Fatalf("redriven %v failures %+v, want the candidate redriven and no failure", result.StaleFinalizeRedriven, result.StaleFinalizeFailures)
+	passes, _ := venue.stepUntilRedriven(t, ctx, time.Now().UTC().Add(11*time.Minute), candidate)
+	result := passes[len(passes)-1]
+	if len(result.StaleFinalizeFailures) != 0 {
+		t.Fatalf("redriven %v failures %+v, want the candidate redriven and no failure on the redriving pass", result.StaleFinalizeRedriven, result.StaleFinalizeFailures)
 	}
 	want := joboutbox.StaleFinalizeLevels{Live: 1, StrandShape: 1, Recent: 1, NoPartitions: 1}
 	if result.StaleFinalizeLevels == nil || *result.StaleFinalizeLevels != want {

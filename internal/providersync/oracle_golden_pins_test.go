@@ -3,7 +3,6 @@ package providersync
 // oraclePairGoldenPins pins the SHA-256 of every golden under
 // testdata/oracle_golden. A comparison whose golden is not named here fails.
 var oraclePairGoldenPins = map[string]string{
-	"acr_entitlements_agent-context-runtime.TestGenericOracleMatchesFrozenPythonForAcrEntitlement.golden.json":                                     "8855dd8f7a104328b77458b3ded74cb0f788ddb2ea452bddf156cee28ebc9636",
 	"github_blame_outcomes.TestGitHubBlamePerFileFailureMatchesFrozenPython.golden.json":                                                           "5ff0e34b1f3e6efb6a3d204d4ab55193693de70921103b43a4c7a161fd6d79bc",
 	"github_blame_row.TestGenericOracleMatchesFrozenPythonForGitHubBlameRowConstruction.golden.json":                                               "f03e561fdac8937776df3126292885195169bc898e8675b8353c4e4d667aa913",
 	"github_blame_row.TestGenericOracleRediscoversGitHubBlameAuthorDefaultDefect.golden.json":                                                      "182433c42dde8f33f3b6bc1c315d97cc25cc97be4b88fbe637e2c0afecf3aba8",

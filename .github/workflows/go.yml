@@ -604,25 +604,44 @@ jobs:
           mb="$(git merge-base "${BASE_SHA}" HEAD)"
           git show "${mb}:ci/check_go.sh" > ci/check_go_base_planner.sh
           trap 'rm -f ci/check_go_base_planner.sh' EXIT
-          for side in base new; do
-            script=ci/check_go.sh
-            [ "${side}" != base ] || script=ci/check_go_base_planner.sh
-            : > "${RUNNER_TEMP}/plan-${side}.gho"
-            env -u INTEGRATION_AFFECTED_FILE GITHUB_OUTPUT="${RUNNER_TEMP}/plan-${side}.gho" \
-              bash "${script}" integration-shard-plan > "${RUNNER_TEMP}/plan-${side}.out"
-            cat "${RUNNER_TEMP}/plan-${side}.gho" >> "${RUNNER_TEMP}/plan-${side}.out"
-            echo "plan ${side}: $(wc -l < "${RUNNER_TEMP}/plan-${side}.out") lines, sha256 $(sha256sum "${RUNNER_TEMP}/plan-${side}.out" | cut -d' ' -f1)"
-            for target in DAILY WORKERSERVICE QAPISERVER REMAINING; do
-              echo "plan ${side}: ${target}-SHARD rows $(grep -c "^  ${target}-SHARD " "${RUNNER_TEMP}/plan-${side}.out")"
-              [ "$(grep -c "^  ${target}-SHARD " "${RUNNER_TEMP}/plan-${side}.out")" -gt 0 ] \
-                || { echo "::error title=SHARD PLAN PROOF::the ${side} plan has no ${target}-SHARD row"; exit 1; }
+          tmp="${RUNNER_TEMP}/planproof"
+          mkdir -p "${tmp}"
+          printf 'FULL proof\n' > "${tmp}/in-full"
+          printf 'NONE\n' > "${tmp}/in-none"
+          printf 'AFFECTED 1\ninternal/jobs/metrics/daily\n' > "${tmp}/in-daily"
+          printf 'AFFECTED 1\ninternal/workerservice\n' > "${tmp}/in-workerservice"
+          printf 'AFFECTED 1\ninternal/queryapi/server\n' > "${tmp}/in-queryapiserver"
+          printf 'AFFECTED 1\ninternal/jobs/metrics/remaining\n' > "${tmp}/in-remaining"
+          printf 'AFFECTED 3\ninternal/admincli\ninternal/jobs/metrics/daily\ninternal/workerservice\n' > "${tmp}/in-mixed"
+          failed=0
+          for name in unset full none daily workerservice queryapiserver remaining mixed; do
+            for side in base new; do
+              script=ci/check_go.sh
+              [ "${side}" != base ] || script=ci/check_go_base_planner.sh
+              out="${tmp}/${name}-${side}.out"
+              : > "${tmp}/${name}-${side}.gho"
+              if [ "${name}" = unset ]; then
+                env -u INTEGRATION_AFFECTED_FILE GITHUB_OUTPUT="${tmp}/${name}-${side}.gho" bash "${script}" integration-shard-plan > "${out}"
+              else
+                env INTEGRATION_AFFECTED_FILE="${tmp}/in-${name}" GITHUB_OUTPUT="${tmp}/${name}-${side}.gho" bash "${script}" integration-shard-plan > "${out}"
+              fi
+              cat "${tmp}/${name}-${side}.gho" >> "${out}"
             done
+            b="$(sha256sum "${tmp}/${name}-base.out" | cut -d' ' -f1)"
+            n="$(sha256sum "${tmp}/${name}-new.out" | cut -d' ' -f1)"
+            echo "case ${name}: base sha256 ${b} new sha256 ${n} lines $(wc -l < "${tmp}/${name}-new.out")"
+            if [ "${b}" != "${n}" ]; then
+              diff -u "${tmp}/${name}-base.out" "${tmp}/${name}-new.out" || true
+              echo "::error title=SHARD PLAN CHANGED::case ${name}: the plan of this tree differs from the merge-base plan"
+              failed=1
+            fi
           done
-          if ! diff -u "${RUNNER_TEMP}/plan-base.out" "${RUNNER_TEMP}/plan-new.out"; then
-            echo "::error title=SHARD PLAN CHANGED::the plan of this tree differs from the merge-base plan"
-            exit 1
-          fi
-          echo "SHARD PLAN IDENTICAL (diff empty)"
+          for target in DAILY WORKERSERVICE QAPISERVER REMAINING; do
+            [ "$(grep -c "^  ${target}-SHARD " "${tmp}/unset-base.out")" -gt 0 ] \
+              || { echo "::error title=SHARD PLAN PROOF::the unfiltered plan has no ${target}-SHARD row"; failed=1; }
+          done
+          [ "${failed}" -eq 0 ] || exit 1
+          echo "SHARD PLAN IDENTICAL in 8 cases"
 
       # CHAOS-13075: why a NONE selection runs no shard (docs, queue = a main push the merge queue ran green, planner, draft;
       # empty when no step wrote NONE).

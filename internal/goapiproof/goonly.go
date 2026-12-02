@@ -169,6 +169,8 @@ func ParseGoServedLedger(raw []byte) (*GoServedLedger, error) {
 			}
 		case !hexSHA40.MatchString(entry.TwoPlaneOpsSHA):
 			return nil, fmt.Errorf("goapiproof: go-served ledger %s: two_plane_ops_sha must be 40 lowercase hex characters", entry.Operation)
+		case strings.Trim(entry.TwoPlaneOpsSHA, "0") == "":
+			return nil, fmt.Errorf("goapiproof: go-served ledger %s: two_plane_ops_sha is the all-zero sha, which names no commit", entry.Operation)
 		}
 		if entry.BornInGo && entry.UnprovenReason == "" {
 			return nil, fmt.Errorf("goapiproof: go-served ledger %s: born_in_go needs an unproven_reason", entry.Operation)
@@ -199,6 +201,29 @@ func DefaultGoServedLedger() (*GoServedLedger, error) {
 		defaultLedger, defaultLedgerEr = ParseGoServedLedger(goServedLedgerJSON)
 	})
 	return defaultLedger, defaultLedgerEr
+}
+
+// CheckAncestry reports every proven entry whose two-plane sha isAncestor does
+// not confirm as an ancestor of the candidate build. An unproven entry cites no
+// sha and is skipped.
+func (l *GoServedLedger) CheckAncestry(isAncestor func(sha string) (bool, error)) []error {
+	if l == nil {
+		return []error{errors.New("goapiproof: no go-served ledger")}
+	}
+	var failures []error
+	for _, entry := range l.Entries {
+		if entry.UnprovenReason != "" {
+			continue
+		}
+		ok, err := isAncestor(entry.TwoPlaneOpsSHA)
+		switch {
+		case err != nil:
+			failures = append(failures, fmt.Errorf("goapiproof: go-served ledger %s: ancestry of %s unknown: %w", entry.Operation, entry.TwoPlaneOpsSHA, err))
+		case !ok:
+			failures = append(failures, fmt.Errorf("goapiproof: go-served ledger %s: two_plane_ops_sha %s is not an ancestor of the candidate build", entry.Operation, entry.TwoPlaneOpsSHA))
+		}
+	}
+	return failures
 }
 
 // Entry returns the ledger entry for operation.

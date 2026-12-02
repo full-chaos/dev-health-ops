@@ -31,14 +31,9 @@ import (
 // assumed. paused=TRUE is a real column but is NEVER set by any production
 // jobroute code path for a registry kind (grepped: no match outside test
 // files) -- jobroute.Controller has no Pause() method at all, only
-// syncroute (the four coordinator kinds' separate table) does. It is also
-// a materially different, WORSE case: Resolve() returns ErrPaused for a
-// paused kind, and DeferredKinds() aborts its ENTIRE enumeration on the
-// FIRST kind that errors (control.go:108-121) -- so pausing ANY one
-// registered kind would fail relay.Step() for every kind that relay
-// instance handles, not just the paused one. That is a real, latent
-// fragility in jobroute.Controller worth flagging on its own, but it is
-// not reachable today and is not what this test exists to prove.
+// syncroute (the four coordinator kinds' separate table) does. A paused
+// kind is held on its own (DeferredKinds lists it apart and the relay
+// leaves it unclaimed); that case is not what this test exists to prove.
 const routeHoldTestOutbox = "00000000-0000-4000-8000-0000000000fa"
 
 type routeHoldFixture struct {

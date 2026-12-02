@@ -700,7 +700,7 @@ INSERT INTO public.worker_job_completion_fences (completion_key) VALUES ($1)`, c
 			t.Fatal(err)
 		}
 		result, err := relay.Step(ctx, now, 10)
-		if err != nil || result.Claimed != 1 || result.Delivered != 1 {
+		if err != nil || result.Claimed != 1 || result.Delivered != 1 || result.PausedKinds != 1 {
 			t.Fatalf("Step() = %#v, %v; want the unpaused kind relayed in the same step", result, err)
 		}
 		assertOutboxStatus(t, ctx, adminPool, other.ID, statusDelivered, 1)

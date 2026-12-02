@@ -493,6 +493,7 @@ worker_outbox_reconciler_degraded		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_delivered_total		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_last_success_age_seconds		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_lease_lost_total		code: internal/joboutbox/loop.go
+worker_outbox_reconciler_paused_kinds_skipped_total		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_post_repair_contract_rejections_recovered_total		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_provider_unit_strands_rearmed_total		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_retried_total		code: internal/joboutbox/loop.go

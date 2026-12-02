@@ -128,7 +128,7 @@ func TestMigrateSeedsEveryRiverOnlyRoute(t *testing.T) {
 	}
 	// The failure a missing row causes: one unknown route fails the step for
 	// every kind.
-	if _, err := controller.DeferredKinds(ctx); !errors.Is(err, jobroute.ErrUnknownRoute) {
+	if _, _, err := controller.DeferredKinds(ctx); !errors.Is(err, jobroute.ErrUnknownRoute) {
 		t.Fatalf("DeferredKinds on an empty route table err=%v, want ErrUnknownRoute", err)
 	}
 
@@ -165,9 +165,9 @@ VALUES ($1, 'river', TRUE, 7, $2)`, held, heldAt); err != nil {
 		"UPDATE public.worker_job_routes SET paused = FALSE WHERE job_kind = $1", held); err != nil {
 		t.Fatal(err)
 	}
-	deferred, err := controller.DeferredKinds(ctx)
-	if err != nil || len(deferred) != 0 {
-		t.Fatalf("DeferredKinds after migrate = %v, %v", deferred, err)
+	deferred, paused, err := controller.DeferredKinds(ctx)
+	if err != nil || len(deferred) != 0 || len(paused) != 0 {
+		t.Fatalf("DeferredKinds after migrate = %v, %v, %v", deferred, paused, err)
 	}
 
 	before := readRoutes(t, ctx, pool)

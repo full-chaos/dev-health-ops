@@ -219,6 +219,7 @@ type ReconcilerLoop struct {
 	retried             uint64
 	dead                uint64
 	leaseLost           uint64
+	pausedKindsSkipped  uint64
 	lastOK              time.Time
 	up                  bool
 
@@ -521,6 +522,7 @@ func (loop *ReconcilerLoop) step(ctx context.Context, now time.Time) error {
 	loop.retried += nonNegativeUint(result.Retried)
 	loop.dead += nonNegativeUint(result.Dead)
 	loop.leaseLost += nonNegativeUint(result.LeaseLost)
+	loop.pausedKindsSkipped += nonNegativeUint(result.PausedKinds)
 	// Health state is applied only while the loop is not stopping. A step that
 	// was in flight when Shutdown began and then succeeds finishes AFTER
 	// Shutdown cleared readiness and the up gauge; without this it would set
@@ -793,6 +795,7 @@ func (loop *ReconcilerLoop) WritePrometheus(output io.Writer) error {
 	retried := loop.retried
 	dead := loop.dead
 	leaseLost := loop.leaseLost
+	pausedKindsSkipped := loop.pausedKindsSkipped
 	lastOK := loop.lastOK
 	up := loop.up
 	stepFailures := loop.stepFailures
@@ -864,6 +867,7 @@ func (loop *ReconcilerLoop) WritePrometheus(output io.Writer) error {
 	writeReconcilerCounter(&text, "worker_outbox_reconciler_retried_total", "Outbox rows scheduled for relay retry by the reconciler.", retried)
 	writeReconcilerCounter(&text, "worker_outbox_reconciler_dead_total", "Outbox rows terminalized by the reconciler.", dead)
 	writeReconcilerCounter(&text, "worker_outbox_reconciler_lease_lost_total", "Outbox claims lost before reconciliation completed.", leaseLost)
+	writeReconcilerCounter(&text, "worker_outbox_reconciler_paused_kinds_skipped_total", "Route kinds a relay step left unclaimed because their route is paused, once per kind per step.", pausedKindsSkipped)
 	// CHAOS-4429: the lifetime failure count survives even a streak that
 	// never crossed the degrade threshold below -- an operator alerting on
 	// this sees every absorbed blip, not only the ones that flipped readyz.

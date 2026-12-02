@@ -2037,6 +2037,9 @@ valkey:
   #    release-wide policy (whose in-namespace rule admits every pod). Default false: off renders nothing and Valkey stays under the release-wide policy.
   networkPolicy:
     enabled: false
+    # -- Extra pods (same namespace) admitted at TCP 6379 besides the clients above, for example a metrics collector that scrapes Valkey.
+    #    Each item is {matchLabels: {<label>: <value>}}. Default []: exactly the clients above.
+    extraPeers: []
 
 # =============================================================================
 # In-cluster ClickHouse (optional — disable for managed ClickHouse)

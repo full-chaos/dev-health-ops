@@ -6,8 +6,9 @@ import (
 	"testing"
 )
 
-// CHAOS-13346: with networkPolicy.enabled the in-chart Valkey admits TCP 6379 from its 8 real clients only, sends nothing, and
-// leaves the release-wide policy; no other workload carries a Valkey URL. Every check reads the render.
+// CHAOS-13346: with networkPolicy.enabled the in-chart Valkey admits TCP 6379 from its 8 real clients (plus valkey.networkPolicy.extraPeers,
+// default none), sends nothing, and leaves the release-wide policy. Pods that only envFrom the shared ConfigMap hold a URL but are not admitted.
+// Every check reads the render.
 
 var valkeyURLNames = []string{"VALKEY_URI", "REDIS_URL", "AUTH_VALKEY_URI"}
 
@@ -256,5 +257,35 @@ func TestValkeyGateRendersNetworkPolicyObjectsOnly(t *testing.T) {
 	}
 	if nonPolicy(gateDefault) != nonPolicy(valkeyProdShape) {
 		t.Error("with the gate on a manifest other than a NetworkPolicy differs from the gate-off render")
+	}
+}
+
+func TestValkeyExtraPeersAreAdmittedAndDefaultKeepsTheEight(t *testing.T) {
+	extra := append(append([]string{}, valkeyProdShape...), "--set-json", `valkey.networkPolicy.extraPeers=[{"matchLabels":{"app.kubernetes.io/component":"collector","app.kubernetes.io/name":"otel-collector"}}]`)
+	docs, _ := valkeyRender(t, extra...)
+	policy := valkeyPolicy(docs)
+	if policy == nil {
+		t.Fatal("no Valkey NetworkPolicy rendered")
+	}
+	peers := aList(at(aList(at(policy, "spec", "ingress")), 0, "from"))
+	if len(peers) != len(valkeyClientWorkloads)+1 {
+		t.Fatalf("%d peers, want %d", len(peers), len(valkeyClientWorkloads)+1)
+	}
+	if !peerMatches(peers[len(peers)-1], map[string]string{"app.kubernetes.io/component": "collector", "app.kubernetes.io/name": "otel-collector"}) {
+		t.Errorf("last peer %v is not the extra collector peer", peers[len(peers)-1])
+	}
+	if ports := aList(at(policy, "spec", "ingress", 0, "ports")); len(ports) != 1 {
+		t.Errorf("ports = %v, want TCP 6379 only", ports)
+	}
+	defDocs, _ := valkeyRender(t, valkeyProdShape...)
+	if n := len(aList(at(aList(at(valkeyPolicy(defDocs), "spec", "ingress")), 0, "from"))); n != len(valkeyClientWorkloads) {
+		t.Errorf("default renders %d peers, want %d", n, len(valkeyClientWorkloads))
+	}
+}
+
+func TestValkeyExtraPeerWithoutLabelsIsRefusedBySchema(t *testing.T) {
+	bad := append(append([]string{}, valkeyProdShape...), "--set-json", `valkey.networkPolicy.extraPeers=[{"matchLabels":{}}]`)
+	if _, _, err := renderAuth(t, bad...); err == nil {
+		t.Error("an extra peer with no labels rendered; it would admit every pod")
 	}
 }

@@ -138,7 +138,7 @@ spec:
 {{- if include "dev-health.valkeyOwnNetworkPolicy" . }}
 ---
 {{- /*
-CHAOS-13346: Valkey admits TCP 6379 from its real clients only (dev-health.valkeyClients) and sends nothing. The release-wide policy above
+CHAOS-13346: Valkey admits TCP 6379 from its real clients only (dev-health.valkeyClients) plus valkey.networkPolicy.extraPeers (pods of the same namespace, such as a metrics collector), and sends nothing. The release-wide policy above
 excludes the valkey pods, since its in-namespace rule would otherwise still admit every pod: NetworkPolicies add up. An empty egress list
 under policyTypes Egress is deny-all (Valkey is a leaf; the exclusion would otherwise leave its egress open).
 */}}
@@ -158,7 +158,8 @@ spec:
     - Egress
   egress: []
   {{- $valkeyClients := include "dev-health.valkeyClients" . | fromJsonArray }}
-  {{- if $valkeyClients }}
+  {{- $valkeyExtraPeers := .Values.valkey.networkPolicy.extraPeers | default list }}
+  {{- if or $valkeyClients $valkeyExtraPeers }}
   ingress:
     - from:
         {{- range $client := $valkeyClients }}
@@ -168,6 +169,11 @@ spec:
               {{- if $client.group }}
               dev-health.io/worker-group: {{ $client.group }}
               {{- end }}
+        {{- end }}
+        {{- range $peer := $valkeyExtraPeers }}
+        - podSelector:
+            matchLabels:
+              {{- toYaml $peer.matchLabels | nindent 14 }}
         {{- end }}
       ports:
         - protocol: TCP

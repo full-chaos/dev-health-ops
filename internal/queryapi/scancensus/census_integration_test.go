@@ -116,6 +116,10 @@ func scannable(ctx context.Context, conn driver.Conn, chType, dest string, null 
 		return fmt.Errorf("%s probe of %s returned no row", kind, chType)
 	}
 	target := reflect.New(rt.Elem())
+	if target.Elem().Kind() == reflect.Pointer {
+		// A variable reused across rows already points at the previous row's value.
+		target.Elem().Set(reflect.New(target.Elem().Type().Elem()))
+	}
 	if err := rows.Scan(target.Interface()); err != nil {
 		return fmt.Errorf("%s probe of %s: %w", kind, chType, err)
 	}
@@ -451,6 +455,7 @@ func TestScanTypeCensusProbesNullForANullableColumn(t *testing.T) {
 		plain := reflect.New(rt.Elem())
 		plain.Elem().Set(reflect.ValueOf(sentinel[c.goType]))
 		ptr := reflect.New(reflect.PointerTo(rt.Elem()))
+		ptr.Elem().Set(reflect.New(rt.Elem()))
 		for _, dest := range []reflect.Value{plain, ptr} {
 			rows, err := conn.Query(ctx, "SELECT "+expr)
 			if err != nil || !rows.Next() {

@@ -147,8 +147,8 @@ func TestRateLimitEpisodeWithoutACheckpointKeepsTheCaps(t *testing.T) {
 	t.Parallel()
 	walk := driveRateLimitedWalk(t, time.Minute, 25, noCheckpoint, nil)
 	walk.mustFailRateLimit(t, rateLimitMaxDeferrals+1)
-	if walk.repository.rateLimitProgressMark != nil {
-		t.Fatalf("a unit without a checkpoint stored mark %+v", *walk.repository.rateLimitProgressMark)
+	if mark := walk.repository.rateLimitProgressMark; mark == nil || *mark != (providersync.RateLimitProgressMark{}) {
+		t.Fatalf("a unit without a checkpoint stored mark %v, want the zero mark", mark)
 	}
 }
 

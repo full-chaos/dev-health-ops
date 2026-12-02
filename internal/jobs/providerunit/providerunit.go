@@ -1301,7 +1301,7 @@ func (handler *Handler) Work(
 			// A chunked walk whose checkpoint moved since the last deferral is
 			// making progress under a tight budget: its episode starts again, so
 			// the 10-deferral / 2 h cap only ends a walk that stopped moving.
-			step := providersync.RateLimitEpisodeStep{Mark: episode.Checkpoint}
+			step := providersync.RateLimitEpisodeStep{Mark: episodeMark(episode)}
 			planned := episode
 			if episode.Progressed() {
 				step.Restart = true
@@ -1354,7 +1354,7 @@ func (handler *Handler) Work(
 				return jobruntime.Retryable(jobruntime.WithSafeCauseText(episodeErr,
 					safeCause(retryCauseRateLimitEpisodeFailed, session.Claim, execution, episodeErr)))
 			}
-			step := providersync.RateLimitEpisodeStep{Mark: episode.Checkpoint}
+			step := providersync.RateLimitEpisodeStep{Mark: episodeMark(episode)}
 			planned := episode
 			if episode.Progressed() {
 				step.Restart = true
@@ -1666,4 +1666,13 @@ func gatewayBurstError(err error) bool {
 func descriptorIsChunked(claim providersync.Claim) bool {
 	descriptor, ok := providersync.Descriptor(claim.Provider, claim.Dataset)
 	return ok && descriptor.Chunked
+}
+
+// episodeMark is the mark a deferral stores. A unit with no saved chunk yet stores the zero mark, so its first committed
+// chunk counts as progress and restarts the episode; a nil mark would never be passed.
+func episodeMark(episode providersync.RateLimitEpisode) *providersync.RateLimitProgressMark {
+	if episode.Checkpoint == nil {
+		return &providersync.RateLimitProgressMark{}
+	}
+	return episode.Checkpoint
 }

@@ -1084,6 +1084,9 @@ func runtimeGrantStatements(options MigrationOptions) []string {
 		// table or without pgmigrate 0166 skips it (a ::regclass cast would raise on a missing table).
 		"DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.sync_run_post_dispatches') AND attname = 'post_sync_committed_at' AND NOT attisdropped) THEN GRANT UPDATE (post_sync_outcome, post_sync_committed_at) ON TABLE public.sync_run_post_dispatches TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.sync_compute_checkpoints') IS NOT NULL THEN GRANT SELECT, INSERT ON TABLE public.sync_compute_checkpoints TO " + domainRole + "; END IF; END $$",
+		// CHAOS-10014: the cancel-request worker claims and closes the api's hand-off rows (pgmigrate 0169). No INSERT and
+		// no DELETE: the api role inserts the row and it goes with its organization by foreign key. Matches domainPosture.
+		"DO $$ BEGIN IF to_regclass('public.sync_run_cancel_requests') IS NOT NULL THEN GRANT SELECT, UPDATE ON TABLE public.sync_run_cancel_requests TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.job_runs') IS NOT NULL THEN GRANT SELECT, UPDATE ON TABLE public.job_runs TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.sync_run_unit_chunk_checkpoints') IS NOT NULL THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sync_run_unit_chunk_checkpoints TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.sync_run_unit_effect_chunks') IS NOT NULL THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sync_run_unit_effect_chunks TO " + domainRole + "; END IF; END $$",

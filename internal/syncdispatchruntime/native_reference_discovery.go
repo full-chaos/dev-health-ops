@@ -283,6 +283,10 @@ func (service *NativeReferenceDiscoveryService) claim(
 		}
 		if !allowed {
 			if _, err := terminalizeFeatureDisabledPlan(ctx, tx, run, reason, gateNow); err != nil {
+				if errors.Is(err, errRunTerminalUnderLock) {
+					// The run ended (a cancel, a finalizer) after this delivery read it: it keeps its own end.
+					return false, "", time.Time{}, nil
+				}
 				return false, "", time.Time{}, err
 			}
 			if outcome, err := fence.commit(ctx, tx); err != nil || !outcome.committed {

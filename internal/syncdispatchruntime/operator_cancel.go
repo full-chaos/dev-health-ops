@@ -43,6 +43,10 @@ type CancelSyncRunRequest struct {
 	AllowRunning bool
 	DryRun       bool
 	Now          time.Time
+	// BeforeCommit, when set, runs in the cancel's transaction after every write of a cancelled run and before the
+	// commit, with the outcome; an error rolls the whole cancel back. The admin cancel drain records its request's
+	// outcome here, so the run's end and the request's close commit together.
+	BeforeCommit func(context.Context, pgx.Tx, CancelSyncRunOutcome) error
 }
 
 // CancelSyncRunUnits counts the run's units by status before the cancel.
@@ -150,10 +154,15 @@ func CancelSyncRun(ctx context.Context, pool *pgxpool.Pool, request CancelSyncRu
 	if outcome.ProviderUnitDeliveries, err = cancelledUnitDeliveries(ctx, tx, transition.operatorUnitIDs); err != nil {
 		return CancelSyncRunOutcome{}, ErrSyncRunCancelUnavailable
 	}
+	outcome.Outcome = CancelOutcomeCancelled
+	if request.BeforeCommit != nil {
+		if err := request.BeforeCommit(ctx, tx, outcome); err != nil {
+			return CancelSyncRunOutcome{}, fmt.Errorf("%w: %w", ErrSyncRunCancelUnavailable, err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return CancelSyncRunOutcome{}, ErrSyncRunCancelUnavailable
 	}
-	outcome.Outcome = CancelOutcomeCancelled
 	return outcome, nil
 }
 

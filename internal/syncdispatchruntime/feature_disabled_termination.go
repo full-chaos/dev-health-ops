@@ -139,8 +139,8 @@ type runTermination struct {
 	allowRunning  bool
 }
 
-// errRunTerminalUnderLock is an operator termination that found the run already terminal once it
-// held the run lock: a finalizer committed after the first read. The caller rolls back.
+// errRunTerminalUnderLock is a termination that found the run already terminal once it held the run lock: a cancel or a
+// finalizer committed after the first read. The caller rolls back and writes nothing.
 var errRunTerminalUnderLock = errors.New("sync run was terminal under the run lock")
 
 // operatorReturning is appended to an operator termination's unit writes.
@@ -335,15 +335,15 @@ WHERE id = $1::uuid AND sync_run_id = $6::uuid AND status = 'running'
 	if err := syncrunrollup.LockRun(ctx, tx, run.id); err != nil {
 		return FeatureDisabledRunTransition{}, ErrReferenceDiscoveryUnavailable
 	}
-	if termination.operator {
-		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM public.sync_runs WHERE id = $1::uuid`, run.id).Scan(&status); err != nil {
-			return FeatureDisabledRunTransition{}, ErrReferenceDiscoveryUnavailable
-		}
-		if terminalSyncRunStatus(status) {
-			run.status = status
-			return FeatureDisabledRunTransition{}, errRunTerminalUnderLock
-		}
+	// Every termination reads the run again under the run lock: a run that ended in between (an operator or admin
+	// cancel, a finalizer) keeps its own status, category and reason, and the caller rolls back.
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM public.sync_runs WHERE id = $1::uuid`, run.id).Scan(&status); err != nil {
+		return FeatureDisabledRunTransition{}, ErrReferenceDiscoveryUnavailable
+	}
+	if terminalSyncRunStatus(status) {
+		run.status = status
+		return FeatureDisabledRunTransition{}, errRunTerminalUnderLock
 	}
 
 	statusRows, err := tx.Query(ctx, `SELECT status FROM public.sync_run_units WHERE sync_run_id = $1::uuid`, run.id)

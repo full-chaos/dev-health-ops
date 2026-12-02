@@ -54,8 +54,10 @@ const (
 // counts, a written request that got no response clears it, and a request that failed before it was written keeps the
 // status before it. The wire state belongs to one wire attempt: attempt numbers the watched requests, requests counts
 // the attempt's original request and its redirect hops, writes counts the write reports of this attempt only (a late
-// report of an earlier attempt is dropped). Each request is written at most once, so the latest request was written
-// when writes reaches requests; a late report of an earlier hop of the same attempt cannot reach that count alone. mu
+// report of an earlier attempt is dropped). A request is normally written once, so the latest request was written
+// when writes reaches requests; a late report of an earlier hop of the same attempt cannot reach that count alone. The
+// transport can replay a request on a reused idle connection and then reports its write twice: the count reaches
+// requests early, and the call then has no status, not the 3xx of the hop (pinned by the replay cell). mu
 // guards the wire state: the transport reports writes from its own goroutine.
 type requestProbe struct {
 	span      trace.Span

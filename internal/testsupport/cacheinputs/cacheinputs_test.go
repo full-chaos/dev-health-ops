@@ -14,7 +14,10 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
 )
 
-const childTreeEnv = "CACHEINPUTS_CHILD_TREE"
+const (
+	childTreeEnv    = "CACHEINPUTS_CHILD_TREE"
+	childListingEnv = "CACHEINPUTS_CHILD_LISTING"
+)
 
 // The child half of TestTrackListsEveryFileAndDirectoryUnderTheRoot: it tracks only when that test runs this binary.
 func TestTrackChild(t *testing.T) {
@@ -25,6 +28,55 @@ func TestTrackChild(t *testing.T) {
 	if err := cacheinputs.Track(tree); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The child half of TestTrackListingListsTheDirectoryAndNotItsFiles.
+func TestTrackListingChild(t *testing.T) {
+	dir := os.Getenv(childListingEnv)
+	if dir == "" {
+		t.Skip("run by TestTrackListingListsTheDirectoryAndNotItsFiles")
+	}
+	if err := cacheinputs.TrackListing(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTrackListingListsTheDirectoryAndNotItsFiles(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opened := childOpens(t, "^TestTrackListingChild$", childListingEnv+"="+dir)
+	if !opened[dir] || opened[file] {
+		t.Errorf("TrackListing opened dir %v, file %v; want the directory only", opened[dir], opened[file])
+	}
+	if err := cacheinputs.TrackListing(filepath.Join(dir, "gone")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("TrackListing of a missing directory: err = %v, want not-exist", err)
+	}
+}
+
+func childOpens(t *testing.T, run, env string) map[string]bool {
+	t.Helper()
+	logfile := filepath.Join(t.TempDir(), "testlog")
+	cmd := exec.Command(os.Args[0], "-test.run="+run, "-test.testlogfile="+logfile)
+	cmd.Env = append(os.Environ(), env)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("child: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(logfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := map[string]bool{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if name, ok := strings.CutPrefix(line, "open "); ok {
+			opened[name] = true
+		}
+	}
+	return opened
 }
 
 func TestTrackListsEveryFileAndDirectoryUnderTheRoot(t *testing.T) {
@@ -45,22 +97,7 @@ func TestTrackListsEveryFileAndDirectoryUnderTheRoot(t *testing.T) {
 		want = append(want, filepath.Join(tree, file))
 	}
 
-	logfile := filepath.Join(t.TempDir(), "testlog")
-	cmd := exec.Command(os.Args[0], "-test.run=^TestTrackChild$", "-test.testlogfile="+logfile)
-	cmd.Env = append(os.Environ(), childTreeEnv+"="+tree)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("child: %v\n%s", err, out)
-	}
-	raw, err := os.ReadFile(logfile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opened := map[string]bool{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if name, ok := strings.CutPrefix(line, "open "); ok {
-			opened[name] = true
-		}
-	}
+	opened := childOpens(t, "^TestTrackChild$", childTreeEnv+"="+tree)
 	for _, path := range want {
 		if !opened[path] {
 			t.Errorf("the test log lists no open of %s", path)

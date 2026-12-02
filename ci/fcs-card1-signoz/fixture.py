@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Throwaway fixture for the fcs SigNoz CI cell (SIG-LIVE-5 metric bodies, FORM-LIVE-8). Synthetic values only. Stdlib only.
+# Throwaway fixture for the fcs SigNoz CI cell (SIG-LIVE-6 metric bodies, FORM-LIVE-9). Synthetic values only. Stdlib only.
 # Modes: bodies | arms B | insert B ARM | want B ARM | checksql B FILE | level B ARM | bound B
 import calendar
 import datetime
@@ -196,6 +196,10 @@ def all_arms():
     for d0 in G2_DAYS:
         a["G2_" + ymd8(d0)[4:]] = gate_arms(g2_day(d0), M_G2, d0 * 1000)
     a["G3a"] = gate_arms(g3a(), M_G3A, END_S * 1000)
+    base, want = a["G3a"]["pass"]
+    prev = raw("INSERT INTO signoz_metrics.samples_v4 (env, temporality, metric_name, fingerprint, unix_milli, value) SELECT 'default', 'Unspecified', 'sync_dispatch_backfill_wait_units', 301, %d + number %% 86400000, 7 FROM numbers(%d);" % ((END_S - DAY) * 1000, BULK))
+    a["G3a"]["prev_bulk"] = (base + [prev], want)
+    a["G3a"]["prev_bulk_r8"] = (base + [prev], want)
     a["G3b"] = gate_arms(g3b(), M_G3B, (END_S - DAY) * 1000)
     return a
 
@@ -220,6 +224,8 @@ def bound_sql(b):
 
 
 def level(arm):
+    if arm.endswith("_r8"):
+        return "R8"
     return "L1" if arm in L1 else "L2" if arm in L2 else "L3" if arm in L3 else "RUN"
 
 

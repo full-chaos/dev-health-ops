@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Throwaway: executes the SigNoz metric bodies of form.json (SIG-LIVE-5 CI text, FORM-LIVE-8) on ClickHouse $CH_IMAGE (one-shard cluster 'cluster').
+# Throwaway: executes the SigNoz metric bodies of form.json (SIG-LIVE-6 CI text, FORM-LIVE-9) on ClickHouse $CH_IMAGE (one-shard cluster 'cluster').
 # Per body: the WANT arms, a prune arm, a fire arm per gate cap (literal set to 0) and a data mutant per gate.
 # Each arm also checks the rows the body selected: system.query_log ProfileEvents['SelectedRows'] of its query_id (all scalars incl.),
 # with META rows for the system-table reads (system.parts / system.clusters); mut_k must select >= 3,500,001 (the counter is live on a scalar STOP).
@@ -7,8 +7,11 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${CH_IMAGE:?CH_IMAGE is required}"
 sha12() { sha256sum "$1" | cut -c1-12; }
-[ "$(sha12 "$here/form.json")" = 70efbd565bbc ] || { echo "FAIL: form.json sha12 $(sha12 "$here/form.json")"; exit 1; }
-echo "PASS: form.json 70efbd565bbc"
+[ "$(sha12 "$here/form.json")" = 6dc78384963f ] || { echo "FAIL: form.json sha12 $(sha12 "$here/form.json")"; exit 1; }
+echo "PASS: form.json 6dc78384963f"
+[ "$(sha12 "$here/planted_r8_g3a.sql")" = 033e3245c484 ] || { echo "FAIL: planted_r8_g3a.sql sha12 $(sha12 "$here/planted_r8_g3a.sql")"; exit 1; }
+grep -q 'unix_milli >= if(metric_name' "$here/planted_r8_g3a.sql" || { echo "FAIL: planted_r8_g3a.sql is not the -8 G3a text"; exit 1; }
+echo "PASS: planted_r8_g3a.sql 033e3245c484 (= SIG-LIVE-5.f0 G3a, -8 text)"
 
 # CI clock guard: earliest fixture metric row 2026-11-21T12:00:00Z; metric rows have 30 d TTL (ttl_only_drop_parts).
 now_s=$(date -u +%s)
@@ -70,7 +73,7 @@ for b in $bodies; do
     python3 -I "$here/fixture.py" want "$b" "$arm" > "$work/want.tsv"
     lvl=$(python3 -I "$here/fixture.py" level "$b" "$arm")
     sqlfile="$work/$b.sql"
-    case "$arm" in fire_*) sqlfile="$work/$b.$arm.sql" ;; esac
+    case "$arm" in fire_*) sqlfile="$work/$b.$arm.sql" ;; *_r8) sqlfile="$here/planted_r8_g3a.sql" ;; esac
     tzopt=()
     [ "$arm" = tz ] && tzopt=(--session_timezone=Pacific/Kiritimati)
     docker cp "$sqlfile" ch:/tmp/q.sql
@@ -90,12 +93,17 @@ for b in $bodies; do
       L1) lim=$META ;;
       L2) lim=$(( t_rows + META )) ;;
       L3) lim=$(( 2 * t_rows + k_rows + sl_rows + META )) ;;
-      *) lim=$(( 4 * t_rows + 2 * (k_rows + sl_rows) + META )) ;;
+      *) lim=$(( 4 * t_rows + 2 * (k_rows + sl_rows) + META )) ;;  # RUN and R8
     esac
     [ "$arm" = prune ] && [ $(( 4 * sel )) -gt 1000000 ] && lim=-1
     [ "$arm" = mut_k ] && [ "$sel" -lt 3500001 ] && lim=-1
     info="selected_rows ${sel} <= ${lim} (${lvl} t=${t_rows} e=${e_keys} k=${k_rows} sl=${sl_rows} global_delta=$(( s1 - s0 )))"
-    if [ "$sel" -gt "$lim" ] || [ "$lim" -lt 0 ]; then
+    if [ "$lvl" = R8 ]; then
+      # planted red: the -8 G3a text on prev_bulk data must select >= 1,000,000 rows (over the -9 bound), same out
+      if [ "$rc" -eq 0 ] && diff -q "$work/want.tsv" "$work/out.tsv" >/dev/null && [ "$sel" -ge 1000000 ] && [ "$sel" -gt "$lim" ]; then
+        echo "PASS: $b $arm planted red on the -8 text: selected_rows ${sel} >= 1000000 and > bound ${lim} (t=${t_rows} e=${e_keys} k=${k_rows} sl=${sl_rows})"
+      else echo "FAIL: $b $arm planted red NOT seen: rc=${rc} selected_rows ${sel} bound ${lim} out=$(flat "$work/out.tsv")"; status=1; fi
+    elif [ "$sel" -gt "$lim" ] || [ "$lim" -lt 0 ]; then
       echo "FAIL: $b $arm $info"; status=1
     elif [ "$(head -c 6 "$work/want.tsv")" = "@ERROR" ]; then
       if [ "$rc" -ne 0 ] && grep -q 'STOP-COST-GATE' "$work/err.txt"; then echo "PASS: $b $arm $info"

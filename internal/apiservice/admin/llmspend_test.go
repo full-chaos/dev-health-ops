@@ -121,6 +121,7 @@ func TestStoredFailureClasses(t *testing.T) {
 		{"empty document", "", nil},
 		{"not json", "not json", nil},
 		{"object", "{}", nil},
+		{"out-of-range number beside a class", `["llm_failure_class:auth",1e400]`, []string{"auth"}},
 		{"non-string entries", `[1,null,{"a":1},["llm_failure_class:auth"]]`, nil},
 	} {
 		got := storedFailureClasses(c.errors)

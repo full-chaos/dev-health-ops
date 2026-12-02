@@ -56,7 +56,7 @@ On a team scope (`scope.level = team` with ids) each repository a unit touches i
 teams in view hold (`teamscope.RepoShare`, D5988: the linked share of the main owner, the lesser share of a
 co-owner; the scoped teams that co-own one repository together read it once, never more). The REST routes, the
 explanation and the Investment page (breakdown, timeseries, sankey, flow matrix and coverage) apply this one
-weight (CHAOS-9629). Additive measures (COUNT, ISSUE_SIZE) sum `value x share`; an intensive measure (cycle
+weight (CHAOS-9629). Additive measures (COUNT, THROUGHPUT, ISSUE_SIZE) sum `value x share`; an intensive measure (cycle
 time) is the share-weighted mean `sum(value x share) / sum(share)`, never `value x share` (D5998). The TEAM
 dimension keeps its ownership join and applies the same share once.
 

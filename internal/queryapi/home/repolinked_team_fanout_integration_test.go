@@ -55,8 +55,8 @@ func fanOutItems(coOwners bool) []viewWorldItem {
 // every team that owns a live copy of it, as the team rows of
 // work_item_metrics_daily and work_item_state_durations_daily (blocked_work) do: for t-gamma, gh:fan#1 (a live copy of t-gamma),
 // gh:fan#2 (co-owner) and gh:fan#4, not gh:fan#3 (its copy of t-gamma is live on no
-// day). A team set and the organization count each item once, as their org rows
-// do; one team never counts an item it owns no live copy of; the owner rows of
+// day). The organization counts each item once, as its org rows do (a team set:
+// TestRepoLinkedTeamSetCountsACoOwnedItemOnce); one team never counts an item it owns no live copy of; the owner rows of
 // another organization never count.
 func TestRepoLinkedOneTeamCountsAnItemForEveryLiveCopyTeam(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)

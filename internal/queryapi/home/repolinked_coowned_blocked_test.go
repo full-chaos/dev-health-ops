@@ -55,7 +55,7 @@ func TestCoOwnedBlockedHoursCountForTheTeamOnTheDaysItOwnsALiveCopy(t *testing.T
 		}}, nil
 	}}
 	loader := &repoLinkedLoader{client: client, orgID: "org-1", repoIDs: []string{"r1"}, compareStart: d1, endDay: d2.AddDate(0, 0, 1)}
-	got, err := loader.readCoOwnedBlocked(context.Background(), "\nSETTINGS max_execution_time = 8", team, versions, owners)
+	got, err := loader.readCoOwnedBlocked(context.Background(), "\nSETTINGS max_execution_time = 8", []string{team}, versions, owners)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,15 @@ func TestCoOwnedBlockedHoursCountForTheTeamOnTheDaysItOwnsALiveCopy(t *testing.T
 	if !reflect.DeepEqual(ids, []string{"gh:x#1", "gh:x#2", "gh:x#3", "gh:x#4"}) {
 		t.Errorf("owned item ids = %v, want the team's owned items, sorted", ids)
 	}
-	none, err := loader.readCoOwnedBlocked(context.Background(), "", team, versions, nil)
+	// A set that holds the team of gh:x#1's stored hours leaves them to readBlocked: gh:x#2 alone is co-owned.
+	set, err := loader.readCoOwnedBlocked(context.Background(), "\nSETTINGS max_execution_time = 8", []string{team, "t-alpha"}, versions, owners)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []blockedItemRow{{Day: d1, TeamID: team, Duration: 2, Positive: 1}}; !reflect.DeepEqual(set, want) {
+		t.Errorf("team set co-owned blocked rows = %+v, want %+v", set, want)
+	}
+	none, err := loader.readCoOwnedBlocked(context.Background(), "", []string{team}, versions, nil)
 	if err != nil || none != nil {
 		t.Errorf("a team that owns no item: %+v, %v; want no statement and no row", none, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -203,6 +204,12 @@ func (loader *repoLinkedLoader) read(ctx context.Context) (*repoLinkedView, erro
 	return view, nil
 }
 
+// repoLinkedTeamSet reports a team set (two ids or more; the ids are a set by then, ResolveScope): its items are the
+// ones any team of the set owns a live copy of.
+func repoLinkedTeamSet(f Filters) bool {
+	return !f.Scope.unresolved && f.Scope.Level == "team" && len(f.Scope.IDs) > 1
+}
+
 // repoLinkBoundHit names the state of a read that hit its time bound (ClickHouse
 // code 159) or its row bound (code 396), "" for any other error.
 func repoLinkBoundHit(err error) string {
@@ -243,11 +250,13 @@ func (loader *repoLinkedLoader) readLinked(ctx context.Context, view *repoLinked
 	}
 	// One team reads the team rows of the daily tables (oneTeamScope; the four metrics
 	// are team-scoped): an item counts for every team that owns a live copy of it. A
-	// team set and the organization read the org rows: each item once.
+	// team set counts an item once when any team of the set owns a live copy of it
+	// (CHAOS-10665); the organization reads the org rows: each item once.
 	oneTeam := oneTeamScope("team", loader.f)
+	teamSet := repoLinkedTeamSet(loader.f)
 	var owners map[linkeditems.Address][]workitemmetrics.TeamOwner
-	if oneTeam {
-		if owners, err = loader.items(budget).ReadOwners(ctx, loader.f.Scope.IDs[0]); err != nil {
+	if oneTeam || teamSet {
+		if owners, err = loader.items(budget).ReadOwners(ctx, loader.f.Scope.IDs); err != nil {
 			return nil, err
 		}
 	}
@@ -255,17 +264,21 @@ func (loader *repoLinkedLoader) readLinked(ctx context.Context, view *repoLinked
 	if err != nil {
 		return nil, err
 	}
-	if oneTeam {
-		coOwned, err := loader.readCoOwnedBlocked(ctx, budget, loader.f.Scope.IDs[0], versions, owners)
+	if oneTeam || teamSet {
+		coOwned, err := loader.readCoOwnedBlocked(ctx, budget, loader.f.Scope.IDs, versions, owners)
 		if err != nil {
 			return nil, err
 		}
 		blocked = append(blocked, coOwned...)
 	}
 	view.blocked = blocked
-	if oneTeam {
+	switch {
+	case oneTeam:
 		view.rowsByDay = linkeditems.TeamRowsByDay(loader.compareStart, loader.endDay, versions, attributions, owners)
-	} else {
+	case teamSet:
+		// The set's rows carry its first id as their team: aggregateLinkedWindow keeps them for any id of the set.
+		view.rowsByDay = linkeditems.SetRowsByDay(loader.compareStart, loader.endDay, versions, attributions, owners, loader.f.Scope.IDs[0])
+	default:
 		view.rowsByDay = linkeditems.RowsByDay(loader.compareStart, loader.endDay, versions, attributions)
 	}
 	if len(versions) == 0 && len(blocked) == 0 {
@@ -396,14 +409,14 @@ GROUP BY day, team_id`+budget, loader.bindings())
 	return out, rows.Err()
 }
 
-// readCoOwnedBlocked reads the blocked hours of the items team owns a stored row of
-// (owners: its primary or co-owner rows) that are stored under another team, and
-// keeps an item's hours of a day when the team owns a copy of it that passes the
-// day's predicate (linkeditems.LiveOwners): the full hours, as the stored team rows
-// of the state durations hold them. The hours stored under team itself are
-// readBlocked's. One row per day, for team.
+// readCoOwnedBlocked reads the blocked hours of the items teams own a stored row of
+// (owners: their primary or co-owner rows) that are stored under a team outside
+// teams, and keeps an item's hours of a day when a team of teams owns a copy of it
+// that passes the day's predicate (linkeditems.LiveOwners): the full hours, as the
+// stored team rows of the state durations hold them, once per item. The hours stored
+// under a team of teams are readBlocked's. One row per day, for the first team.
 func (loader *repoLinkedLoader) readCoOwnedBlocked(
-	ctx context.Context, budget, team string, versions []linkeditems.Version, owners map[linkeditems.Address][]workitemmetrics.TeamOwner,
+	ctx context.Context, budget string, teams []string, versions []linkeditems.Version, owners map[linkeditems.Address][]workitemmetrics.TeamOwner,
 ) ([]blockedItemRow, error) {
 	seen := map[string]bool{}
 	var ids []string
@@ -438,7 +451,7 @@ GROUP BY day, provider, work_item_id`+budget, append(loader.bindings(), dhclickh
 		if err := rows.Scan(&day, &id, &stored, &hours); err != nil {
 			return nil, fmt.Errorf("home: repo-linked co-owned blocked scan: %w", err)
 		}
-		if normalizeTeamID(stored) == team {
+		if slices.Contains(teams, normalizeTeamID(stored)) {
 			continue
 		}
 		owned, ok := live[day]
@@ -451,7 +464,7 @@ GROUP BY day, provider, work_item_id`+budget, append(loader.bindings(), dhclickh
 		}
 		row := byDay[day]
 		if row == nil {
-			row = &blockedItemRow{Day: day, TeamID: team}
+			row = &blockedItemRow{Day: day, TeamID: teams[0]}
 			byDay[day] = row
 		}
 		row.Duration += hours

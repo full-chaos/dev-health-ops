@@ -209,12 +209,13 @@ func TestGitLabTestsMemberDroppedLeavesNoSizeMarker(t *testing.T) {
 	}
 }
 
-// A replay (a new pipeline shifts a listing page) re-reads a pipeline whose skip got no marker: one skip is one overflow.
-func TestGitLabTestsReplayOfAnUnsampledRunCountsOnce(t *testing.T) {
+// skipped_items_overflow counts skip observations past the bound, not distinct pipelines: a replay (a new pipeline shifts a
+// listing page) that re-reads a pipeline whose skip got no marker counts that skip again (acp ruling, CHAOS-13790 round 1).
+func TestGitLabTestsReplayOfAnUnsampledRunCountsEachObservation(t *testing.T) {
 	cursor := gitLabRecordSkips(gitLabTestsChunkCursor{Phase: "reports"}, gitLabReportTooLargeComponent, "1001", "1002", "1003", "1004", "1005", "1006")
 	cursor = gitLabRecordSkips(cursor, gitLabReportTooLargeComponent, "1006")
-	if cursor.SkippedItemsOverflow != 1 {
-		t.Fatalf("overflow = %d after one skipped run was read twice, want 1", cursor.SkippedItemsOverflow)
+	if cursor.SkippedItemsOverflow != 2 {
+		t.Fatalf("overflow = %d after one unsampled run was read twice, want 2 (observations)", cursor.SkippedItemsOverflow)
 	}
 }
 

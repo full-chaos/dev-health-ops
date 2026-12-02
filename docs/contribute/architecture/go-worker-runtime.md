@@ -454,7 +454,8 @@ scoped to the affected repo and the marker's run window.
 The GitLab chunked tests route keeps the same kind of marker for its two size skips (a test report over 2 MiB, `report_too_large`;
 an artifact over 100 MiB, `artifact_oversized`): the unit result carries `skipped_items` (pipeline id, component,
 the cap that was exceeded; the observed size is not known because the read stops at the cap) and `skipped_items_overflow`,
-bounded at `gitLabTestsMaxSkippedItems` (5) with one marker per pipeline and component. A unit that began on a binary without
+bounded at `gitLabTestsMaxSkippedItems` (5) with one marker per pipeline and component.
+`skipped_items_overflow` counts skip observations past that bound, not distinct pipelines: a replayed walk can count one skip again. A unit that began on a binary without
 this marker has none for the pipelines it skipped before the roll (the log line still names them).
 
 Two in-archive member skips are recorded the same way: `compression_ratio`

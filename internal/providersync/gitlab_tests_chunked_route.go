@@ -86,7 +86,7 @@ type gitLabTestsChunkCursor struct {
 	// invocation that starts the walk, and never changes. 0 = a cursor an older binary wrote (gitLabTestsWatermark).
 	WindowStart int64 `json:"ws,omitempty"`
 	// SkippedItems is the bounded marker sample of the size skips (gitLabTestsSkippedItem); SkippedItemsOverflow counts the
-	// skips past the bound that got no marker (a lower bound: a replayed walk can count an unrecorded run again).
+	// skip observations past the bound that got no marker: not distinct pipelines, a replayed walk can count one skip again.
 	SkippedItems         []gitLabTestsSkippedItem `json:"si,omitempty"`
 	SkippedItemsOverflow int                      `json:"sio,omitempty"`
 }

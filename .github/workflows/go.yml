@@ -593,6 +593,37 @@ jobs:
         id: plan
         run: bash ci/check_go.sh integration-shard-plan
 
+      # CHAOS-9672 one-shot proof (this branch only; inert on every other ref): the plan printed by the merge-base check_go.sh
+      # and by this tree's check_go.sh, on the same tree and with no affected filter, must be byte for byte the same.
+      - name: Prove the shard plan equals the merge-base plan (CHAOS-9672)
+        if: github.event_name == 'pull_request' && github.head_ref == 'chaos-9672-single-shard-planner'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          mb="$(git merge-base "${BASE_SHA}" HEAD)"
+          git show "${mb}:ci/check_go.sh" > ci/check_go_base_planner.sh
+          trap 'rm -f ci/check_go_base_planner.sh' EXIT
+          for side in base new; do
+            script=ci/check_go.sh
+            [ "${side}" != base ] || script=ci/check_go_base_planner.sh
+            : > "${RUNNER_TEMP}/plan-${side}.gho"
+            env -u INTEGRATION_AFFECTED_FILE GITHUB_OUTPUT="${RUNNER_TEMP}/plan-${side}.gho" \
+              bash "${script}" integration-shard-plan > "${RUNNER_TEMP}/plan-${side}.out"
+            cat "${RUNNER_TEMP}/plan-${side}.gho" >> "${RUNNER_TEMP}/plan-${side}.out"
+            echo "plan ${side}: $(wc -l < "${RUNNER_TEMP}/plan-${side}.out") lines, sha256 $(sha256sum "${RUNNER_TEMP}/plan-${side}.out" | cut -d' ' -f1)"
+            for target in DAILY WORKERSERVICE QAPISERVER REMAINING; do
+              echo "plan ${side}: ${target}-SHARD rows $(grep -c "^  ${target}-SHARD " "${RUNNER_TEMP}/plan-${side}.out")"
+              [ "$(grep -c "^  ${target}-SHARD " "${RUNNER_TEMP}/plan-${side}.out")" -gt 0 ] \
+                || { echo "::error title=SHARD PLAN PROOF::the ${side} plan has no ${target}-SHARD row"; exit 1; }
+            done
+          done
+          if ! diff -u "${RUNNER_TEMP}/plan-base.out" "${RUNNER_TEMP}/plan-new.out"; then
+            echo "::error title=SHARD PLAN CHANGED::the plan of this tree differs from the merge-base plan"
+            exit 1
+          fi
+          echo "SHARD PLAN IDENTICAL (diff empty)"
+
       # CHAOS-13075: why a NONE selection runs no shard (docs, queue = a main push the merge queue ran green, planner, draft;
       # empty when no step wrote NONE).
       # The go-storage-integration aggregate passes a zero-leg plan only for docs, queue and planner.

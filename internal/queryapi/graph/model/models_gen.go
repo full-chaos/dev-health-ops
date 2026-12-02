@@ -522,6 +522,8 @@ type CapacityForecast struct {
 	// histograms (CHAOS-7624). Null = no distribution: a forecast stored before it
 	// existed, or one where neither mode simulated. Never an object of zero bins.
 	CompletionDistribution *CapacityDistribution `json:"completionDistribution,omitempty"`
+	// Per day of the throughput history of a team set (two or more teams): the completed items of that day that two or more teams of the set own. The history counts each of them once. A day read before the team-set rows were stored has no entry. Null for one team, for no team and on a stored forecast (capacityForecasts).
+	DoublySeen []DoublySeenDay `json:"doublySeen,omitempty"`
 }
 
 type CapacityForecastConnection struct {
@@ -798,6 +800,12 @@ type CreateSavedReportInput struct {
 type DateRangeInput struct {
 	StartDate graphqldate.Date `json:"startDate"`
 	EndDate   graphqldate.Date `json:"endDate"`
+}
+
+// One day of a team set's throughput history: the completed items of the day that two or more teams of the set own.
+type DoublySeenDay struct {
+	Day   graphqldate.Date `json:"day"`
+	Items int              `json:"items"`
 }
 
 type EventItem struct {
@@ -1887,6 +1895,8 @@ type ThroughputForecast struct {
 	// How the incident rate of incidentLoad was read: MEASURED (at least one live repository-day in the window) or NO_ROWS (none, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState).
 	IncidentLoadState   NewestDayState `json:"incidentLoadState"`
 	InsufficientHistory bool           `json:"insufficientHistory"`
+	// Per day of the throughput history of a team set (two or more teams): the completed items of that day that two or more teams of the set own. The history counts each of them once. A day read before the team-set rows were stored has no entry. Null for one team and for no team.
+	DoublySeen []DoublySeenDay `json:"doublySeen,omitempty"`
 }
 
 type ThroughputForecastInput struct {

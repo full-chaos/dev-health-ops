@@ -147,6 +147,17 @@ func throughputRows(t *testing.T, counts ...uint64) *fakeRowScanner {
 	return &fakeRowScanner{rows: rows}
 }
 
+// teamSetThroughputRows is the throughput read of a team set: each day also carries its doubly-seen items and its
+// team-set row count (0 and 0: the org form).
+func teamSetThroughputRows(t *testing.T, counts ...uint64) *fakeRowScanner {
+	t.Helper()
+	rows := throughputRows(t, counts...)
+	for index := range rows.rows {
+		rows.rows[index] = append(rows.rows[index], uint64(0), uint64(0))
+	}
+	return rows
+}
+
 func bindingValue(bindings []clickhouse.Binding, name string) (any, bool) {
 	for _, binding := range bindings {
 		if binding.Name == name {

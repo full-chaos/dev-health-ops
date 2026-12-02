@@ -215,3 +215,35 @@ func TestServedTeamSetSourceRefusesATableWithoutTeamRowsAnEmptyFilterAndNoSet(t 
 		}()
 	}
 }
+
+// The newest-day pick of a team set (CHAOS-10665) chooses the form per (provider, work_scope_id), not per day, and runs
+// no live-row rule after the choice; the per-day source is unchanged.
+func TestServedTeamSetPickChoosesTheFormPerScope(t *testing.T) {
+	const where = "day >= {start_day:Date}"
+	for table, order := range testOrders {
+		declared := mustTeamTable(table)
+		pick, source := ServedTeamSetPick(table, where, order, "scope_ids"), ServedTeamSetSource(table, where, order, "scope_ids")
+		if want := "OVER (PARTITION BY " + table + ".provider, " + table + ".work_scope_id) AS team_set_form"; !strings.Contains(pick, want) {
+			t.Errorf("ServedTeamSetPick(%s) lacks %q:\n%s", table, want, pick)
+		}
+		if strings.Contains(pick, declared.LiveRow("team_set_view.")) {
+			t.Errorf("ServedTeamSetPick(%s) applies the live-row rule after the choice:\n%s", table, pick)
+		}
+		if got, want := strings.Replace(pick, "PARTITION BY "+table+".provider", "PARTITION BY "+table+".day, "+table+".provider", 1),
+			strings.Replace(source, "\n      AND "+declared.LiveRow("team_set_view."), "", 1); got != want {
+			t.Errorf("ServedTeamSetPick(%s) differs from the source in more than the partition and the live-row rule:\n%s\n%s", table, got, want)
+		}
+	}
+}
+
+// The doubly-seen aggregate sums a team-set row whose key holds two or more teams of the set.
+func TestTeamSetDoublySeenSumsTheTeamSetRowsOfTwoOrMoreTeams(t *testing.T) {
+	got := TeamSetDoublySeen("work_item_metrics_daily", "newest", "items_completed", "team_ids")
+	const want = "sumIf(newest.items_completed, newest.row_view = 'teamset' AND length(arrayIntersect(splitByChar('\\x1F', toString(newest.team_id)), {team_ids:Array(String)})) >= 2)"
+	if got != want {
+		t.Errorf("TeamSetDoublySeen:\n got  %s\n want %s", got, want)
+	}
+	if got := TeamSetRows("work_item_metrics_daily", ""); got != "countIf(work_item_metrics_daily.row_view = 'teamset')" {
+		t.Errorf("TeamSetRows: %s", got)
+	}
+}

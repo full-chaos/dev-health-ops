@@ -66,7 +66,7 @@ func TestArgMaxTieThroughputForecast14355(t *testing.T) {
 	specs := []tieSpec{
 		{name: "loadThroughputHistory", table: "work_item_metrics_daily", key: workKey, values: workValues, retire: "zeros", filtered: true,
 			read: func(t *testing.T) string {
-				h, err := loadThroughputHistory(ctx, client, org, nil, nil, weeks, today)
+				h, _, err := loadThroughputHistory(ctx, client, org, nil, nil, weeks, today)
 				must(t, err)
 				return fmt.Sprint(h)
 			}},
@@ -353,7 +353,7 @@ func TestArgMaxTieThroughputForecastAndOperatingReviewServeOneVersion14355(t *te
                     SELECT toDate('2026-08-01'), 'github', 'scope-1', 'team-a', %d, %d, '%s', %s`, completed, points, org, at)
 			},
 			func() float64 {
-				h, err := loadThroughputHistory(ctx, client, org, nil, nil, weeks, today)
+				h, _, err := loadThroughputHistory(ctx, client, org, nil, nil, weeks, today)
 				if err != nil || len(h) != 1 {
 					t.Fatalf("history %v %v", h, err)
 				}

@@ -1657,14 +1657,19 @@ project (section 0.1): a native team key gives one team.
   through `rowview.TeamSource`, which prefers a live team row to the org row of the same key. A reader grouped by team
   (one row per team, with no team or a team set: the Home driver rows of the summary sentence and the signal captions,
   the explain contributor and driver rows, the benchmarking job's team series, the flow opportunities of each team with no team named, a report chart grouped by team) reads the same team view, so the row of each team is that team's one-team
-  read. The value of no team keeps the org view (each item once). The value of a team set (Home, explain, the operating review's work items and state durations, the sankey expense and state counts) reads the
+  read. The value of no team keeps the org view (each item once). The value of a team set (Home, explain, the operating review's work items and state durations, the sankey expense and state counts, the capacity
+  and throughput forecasts) reads the
   team-set rows (`row_view = 'teamset'`, key = the sorted owning team ids joined by U+001F) through
   `rowview.ServedTeamSetSource`: an item counts once when any team of the set owns a live copy, also when its primary
   team is outside the set. A (day, provider, work scope) with no live team-set row (a day before the team-set writer,
   or retracted team-set rows) reads the org form, the org rows of the set's teams. A non-additive measure (cycle time
   p50, average WIP) is averaged over the team-set rows, one per owning set: approximate, as over the org rows. A report chart
   filtered to several teams and not grouped by team reads the same rows through `rowview.TeamSetSource` (the job form: the
-  chart's own org_id filter), from the next report run after the team-set writer. So the
+  chart's own org_id filter), from the next report run after the team-set writer. A
+  forecast read of each key's newest day (backlog, current WIP, WIP ages) chooses the form per (provider, work scope)
+  over every row it reads (`rowview.ServedTeamSetPick`), so an org key's day before the team-set writer never adds
+  to a team-set key's newest day. Both forecasts serve `doublySeen` for a team set: per day of the throughput history,
+  the completed items that two or more teams of the set own; a day of the org form has no entry. So the
   per-team rows can sum above the set / org value: a co-owned item counts once in each of its teams' rows. Linked-issue inheritance (section 2) also
   passes the primary team only. One exception holds the team set: the `team_split_*` arrays of a
   `work_item_user_metrics_daily` row, which the work_item family fills from one more read,

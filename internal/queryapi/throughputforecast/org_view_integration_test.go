@@ -45,7 +45,7 @@ func TestThroughputReadsTakeTheOrgViewWithoutADeadKey(t *testing.T) {
 		}
 	}
 
-	history, err := loadThroughputHistory(ctx, client, org, []string{"t1"}, nil, 4, today)
+	history, _, err := loadThroughputHistory(ctx, client, org, []string{"t1"}, nil, 4, today)
 	if err != nil {
 		t.Fatalf("loadThroughputHistory: %v", err)
 	}

@@ -32,7 +32,7 @@ import (
 // more than a call can reach, never less: an N row can only be wrong toward M.
 // A table named at run time (FROM %s) is not seen; a root whose walk holds one
 // lists it under dynamicReads. A call of the served team view helpers
-// (rowview.ServedTeamSource, rowview.ServedTeamPick, rowview.ServedTeamSetSource) reads the table its first
+// (rowview.ServedTeamSource, rowview.ServedTeamPick, rowview.ServedTeamSetSource, rowview.ServedTeamSetPick) reads the table its first
 // argument names, as a FROM does, when that argument is a string literal or a
 // same-package string constant; any other argument fails the census.
 
@@ -382,7 +382,7 @@ func (loader *rootCensusLoader) reads(fn censusFunc) map[string]bool {
 
 // servedTeamViewHelpers are the rowview helpers whose first argument is the table they read FROM (CHAOS-14376): their
 // own SQL names the table at run time, so the census reads the table name from the call.
-var servedTeamViewHelpers = map[string]bool{"ServedTeamSource": true, "ServedTeamPick": true, "ServedTeamSetSource": true}
+var servedTeamViewHelpers = map[string]bool{"ServedTeamSource": true, "ServedTeamPick": true, "ServedTeamSetSource": true, "ServedTeamSetPick": true}
 
 const rowviewPackagePath = "internal/queryapi/rowview"
 

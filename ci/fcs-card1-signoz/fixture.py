@@ -3,6 +3,7 @@
 # Modes: bodies | arms B | insert B ARM | want B ARM | checksql B FILE
 import calendar
 import datetime
+import json
 import sys
 
 ERR = "@ERROR STOP-COST-GATE"
@@ -47,8 +48,9 @@ def num(v):
     return str(int(v)) if float(v) == int(v) else repr(float(v))
 
 
-def lg(svc, body, ts_s, attrs=None, ns=None, pod=None):
-    return ("log", {"svc": svc, "pod": pod, "body": body, "ns": ns if ns is not None else ts_s * 10**9, "attrs": attrs or {}})
+def lg(svc, body, ts_s, attrs=None, ns=None, pod=None, res="map"):
+    # res: which resource column holds service.name / k8s.pod.name: map (resources_string), json (resource), both, none
+    return ("log", {"svc": svc, "pod": pod, "body": body, "ns": ns if ns is not None else ts_s * 10**9, "attrs": attrs or {}, "res": res})
 
 
 def sp(svc, name, ts_s, err=0):
@@ -87,7 +89,9 @@ def g1_day(d0):
     want = lines([mrow(skp, "{}", [0], m), mrow(tot, lab, [0, 2], m + 60000)])
     ne = [ser(tot, 101, lab, m), ser(skp, 102, "{}", m), smp(tot, 101, m, 0), smp(skp, 102, m, 0)] + out
     ne_want = lines([mrow(skp, "{}", [0], m), mrow(tot, lab, [0], m)])
-    return {"pass": (base, want), "not_exercised": (ne, ne_want), "fire": (base, ERR), "empty_day": (out[:4], ERR)}
+    nos = [ser(skp, 102, "{}", m), smp(skp, 102, m, 0)] + out
+    nos_want = lines([mrow(skp, "{}", [0], m)])
+    return {"pass": (base, want), "not_exercised": (ne, ne_want), "no_series": (nos, nos_want), "fire": (base, ERR), "empty_day": (out[:4], ERR)}
 
 
 def g2_day(d0):
@@ -105,7 +109,7 @@ def g2_day(d0):
     fail = base + [ser(ret, 204, loth, m), smp(ret, 204, m, 1)]
     fail_want = lines([mrow(ret, lcap, [2], m), mrow(ret, loth, [1], m), mrow(rev, "{}", [1], m)])
     ne = [ser(ret, 203, lsuite, m), smp(ret, 203, m, 5)] + out
-    return {"pass": (base, want), "fail": (fail, fail_want), "not_exercised": (ne, ""), "fire": (base, ERR), "empty_day": (out[:2], ERR)}
+    return {"pass": (base, want), "fail": (fail, fail_want), "zero_rows": (ne, ""), "fire": (base, ERR), "empty_day": (out[:2], ERR)}
 
 
 def g3a():
@@ -158,16 +162,28 @@ def logpre(rows, sd):
     return rows + [sd]
 
 
+def lw(*v):
+    return "\t".join(str(x) for x in v) + "\n"
+
+
 def g4():
-    L = lambda body, t, svc=Q: lg(svc, body, t, pod=QPOD)
+    L = lambda body, t, svc=Q, res="map", pod=QPOD: lg(svc, body, t, pod=pod, res=res)
     base = [L(CANCEL, T0 + i) for i in range(3)] + [L("query-api: request served", T0 + 3), L("query-api: cache warm", T0 + 4)]
+    rs = lambda res, svc=Q: [L(r[1]["body"], r[1]["ns"] // 10**9, svc, res) for r in base]
     sd = L(CANCEL, G4_S - 600)
-    arms = {"pass": (logpre(base, sd), "5\t5\t5\t3\t0\t0\t%s\n" % DAY0),
-            "fail": (logpre(base + [L(BAD_CANCEL, T0 + 5)], sd), "6\t6\t6\t3\t1\t0\t%s\n" % DAY0),
-            "not_exercised": (logpre(base[3:], sd), "2\t2\t2\t0\t0\t0\t%s\n" % DAY0),
-            "wrong_name": (logpre([L(r[1]["body"], r[1]["ns"] // 10**9, "query-api") for r in base], sd), "5\t0\t5\t3\t0\t0\t%s\n" % DAY0),
-            "mut_svc": (logpre(base + [lg("other-svc", BAD_CANCEL, T0 + 5, pod="other-pod-1")], sd), "5\t5\t5\t3\t0\t0\t%s\n" % DAY0),
-            "mut_end": (logpre(base + [lg(Q, BAD_CANCEL, 0, ns=END_S * 10**9, pod=QPOD)], sd), "5\t5\t5\t3\t0\t0\t%s\n" % DAY0),
+    ok = lw(5, 5, 0, 5, 0, 3, 0, 0, DAY0)
+    arms = {"pass": (logpre(base, sd), ok),
+            "fail": (logpre(base + [L(BAD_CANCEL, T0 + 5)], sd), lw(6, 6, 0, 6, 0, 3, 1, 0, DAY0)),
+            "not_exercised": (logpre(base[3:], sd), lw(2, 2, 0, 2, 0, 0, 0, 0, DAY0)),
+            "wrong_name": (logpre(rs("map", "query-api"), sd), lw(5, 0, 0, 5, 0, 3, 0, 0, DAY0)),
+            "mut_svc": (logpre(base + [lg("other-svc", BAD_CANCEL, T0 + 5, pod="other-pod-1")], sd), ok),
+            "mut_end": (logpre(base + [lg(Q, BAD_CANCEL, 0, ns=END_S * 10**9, pod=QPOD)], sd), ok),
+            "json_only": (logpre(rs("json"), sd), lw(5, 0, 5, 0, 5, 3, 0, 0, DAY0)),
+            "json_fail": (logpre(base + [L(BAD_CANCEL, T0 + 5, res="json")], sd), lw(6, 5, 1, 5, 1, 3, 1, 0, DAY0)),
+            "json_wrong_name": (logpre(rs("json", "query-api"), sd), lw(5, 0, 0, 0, 5, 3, 0, 0, DAY0)),
+            "both_cols": (logpre(rs("both"), sd), lw(5, 5, 5, 5, 5, 3, 0, 0, DAY0)),
+            "no_res": (logpre(rs("none"), sd), lw(0, 0, 0, 0, 0, 0, 0, 0, "1970-01-01")),
+            "mut_svc_json": (logpre(base + [lg("other-svc", BAD_CANCEL, T0 + 5, pod="other-pod-1", res="json")], sd), ok),
             "fire": (logpre(base, sd), ERR), "pre_ttl": (base, ERR)}
     return arms
 
@@ -184,26 +200,39 @@ def g5():
 
 
 def g6():
-    L = lambda body, t, svc=Q: lg(svc, body, t, pod=QPOD)
+    L = lambda body, t, svc=Q, res="map": lg(svc, body, t, pod=QPOD, res=res)
     base = [L("query-api: request served %d" % i, T0 + i) for i in range(4)]
+    rs = lambda res, svc=Q: [L(r[1]["body"], r[1]["ns"] // 10**9, svc, res) for r in base]
     sd = L("query-api: home resolver error unwrap chain: pre", G5_S - 600)
-    return {"pass": (logpre(base, sd), "4\t4\t4\t0\t%s\n" % DAY0),
-            "fail": (logpre(base + [L("query-api: home resolver error unwrap chain: x", T0 + 5)], sd), "5\t5\t5\t1\t%s\n" % DAY0),
-            "wrong_name": (logpre([L(r[1]["body"], r[1]["ns"] // 10**9, "query-api") for r in base], sd), "4\t0\t4\t0\t%s\n" % DAY0),
+    bad = "query-api: home resolver error unwrap chain: x"
+    return {"pass": (logpre(base, sd), lw(4, 4, 0, 4, 0, 0, DAY0)),
+            "fail": (logpre(base + [L(bad, T0 + 5)], sd), lw(5, 5, 0, 5, 0, 1, DAY0)),
+            "wrong_name": (logpre(rs("map", "query-api"), sd), lw(4, 0, 0, 4, 0, 0, DAY0)),
+            "json_only": (logpre(rs("json"), sd), lw(4, 0, 4, 0, 4, 0, DAY0)),
+            "json_fail": (logpre(base + [L(bad, T0 + 5, res="json")], sd), lw(5, 4, 1, 4, 1, 1, DAY0)),
+            "json_wrong_name": (logpre(rs("json", "query-api"), sd), lw(4, 0, 0, 0, 4, 0, DAY0)),
+            "both_cols": (logpre(rs("both"), sd), lw(4, 4, 4, 4, 4, 0, DAY0)),
+            "no_res": (logpre(rs("none"), sd), lw(0, 0, 0, 0, 0, 0, "1970-01-01")),
             "fire": (logpre(base, sd), ERR), "pre_ttl": (base, ERR)}
 
 
 def g7():
     base = [lg(v, "stream: ok", T0 + i, pod=SPOD[v]) for i, v in enumerate(STREAM)]
+    rs = lambda res: [lg(v, "stream: ok", T0 + i, pod=SPOD[v], res=res) for i, v in enumerate(STREAM)]
     sd = lg(STREAM[1], CLOSED, G7_S - 600, pod=SPOD[STREAM[1]])
-    ok = lines(["%s\t1\t1\t0" % v for v in STREAM])
-    fail_want = lines(["%s\t1\t1\t0" % STREAM[0], "%s\t2\t2\t1" % STREAM[1], "%s\t1\t1\t0" % STREAM[2]])
-    return {"pass": (logpre(base, sd), ok),
+    per = lambda *r: lines(["%s\t%s" % (v, "\t".join(str(x) for x in c)) for v, c in zip(STREAM, r)])
+    m1, z = (1, 0, 1, 0, 0), (0, 0, 0, 0, 0)
+    fail_want = per(m1, (2, 0, 2, 0, 1), m1)
+    return {"pass": (logpre(base, sd), per(m1, m1, m1)),
             "fail": (logpre(base + [lg(STREAM[1], CLOSED, T0 + 10, pod=SPOD[STREAM[1]])], sd), fail_want),
             "fail_attr": (logpre(base + [lg(STREAM[1], "stream: ok", T0 + 10, attrs={"error": CLOSED}, pod=SPOD[STREAM[1]])], sd), fail_want),
-            "not_exercised": (logpre(base[:2], sd), lines(["%s\t1\t1\t0" % STREAM[0], "%s\t1\t1\t0" % STREAM[1], "%s\t0\t0\t0" % STREAM[2]])),
-            "wrong_name": (logpre(base[:2] + [lg("dev-health-ops", "stream: ok", T0 + 2, pod=SPOD[STREAM[2]])], sd),
-                           lines(["%s\t1\t1\t0" % STREAM[0], "%s\t1\t1\t0" % STREAM[1], "%s\t0\t1\t0" % STREAM[2]])),
+            "not_exercised": (logpre(base[:2], sd), per(m1, m1, z)),
+            "wrong_name": (logpre(base[:2] + [lg("dev-health-ops", "stream: ok", T0 + 2, pod=SPOD[STREAM[2]])], sd), per(m1, m1, (0, 0, 1, 0, 0))),
+            "json_only": (logpre(rs("json"), sd), per(*[(0, 1, 0, 1, 0)] * 3)),
+            "json_fail": (logpre(base + [lg(STREAM[1], CLOSED, T0 + 10, pod=SPOD[STREAM[1]], res="json")], sd), per(m1, (1, 1, 1, 1, 1), m1)),
+            "json_wrong_name": (logpre(base[:2] + [lg("dev-health-ops", "stream: ok", T0 + 2, pod=SPOD[STREAM[2]], res="json")], sd), per(m1, m1, (0, 0, 0, 1, 0))),
+            "both_cols": (logpre(rs("both"), sd), per(*[(1, 1, 1, 1, 0)] * 3)),
+            "no_res": (logpre(rs("none"), sd), per(z, z, z)),
             "fire": (logpre(base, sd), ERR), "pre_ttl": (base, ERR)}
 
 
@@ -244,9 +273,14 @@ def inserts(rows):
             d = r[1]
             sec = d["ns"] // 10**9
             attrs = "map(" + ", ".join("%s, %s" % (q(a), q(b)) for a, b in d["attrs"].items()) + ")"
-            res = "map('service.name', %s)" % q(d["svc"]) if d["pod"] is None else "map('service.name', %s, 'k8s.pod.name', %s)" % (q(d["svc"]), q(d["pod"]))
-            out.append("INSERT INTO signoz_logs.logs_v2 (ts_bucket_start, resource_fingerprint, timestamp, observed_timestamp, id, body, severity_text, attributes_string, resources_string) VALUES (%d, %s, %d, %d, %s, %s, 'INFO', %s, %s);" % (
-                sec // 1800 * 1800, q("fp-" + d["svc"]), d["ns"], d["ns"], q("id-%d-%d" % (d["ns"], len(out))), q(d["body"]), attrs, res))
+            kv = {"service.name": d["svc"]}
+            if d["pod"] is not None:
+                kv["k8s.pod.name"] = d["pod"]
+            in_map, in_json = d["res"] in ("map", "both"), d["res"] in ("json", "both")
+            res = "map(" + ", ".join("%s, %s" % (q(a), q(b)) for a, b in kv.items()) + ")" if in_map else "map()"
+            rjson = q(json.dumps(kv if in_json else {}))
+            out.append("INSERT INTO signoz_logs.logs_v2 (ts_bucket_start, resource_fingerprint, timestamp, observed_timestamp, id, body, severity_text, attributes_string, resources_string, resource) VALUES (%d, %s, %d, %d, %s, %s, 'INFO', %s, %s, %s);" % (
+                sec // 1800 * 1800, q("fp-" + d["svc"]), d["ns"], d["ns"], q("id-%d-%d" % (d["ns"], len(out))), q(d["body"]), attrs, res, rjson))
         elif k == "span":
             d = r[1]
             ts = datetime.datetime.fromtimestamp(d["ts"], datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S") + ".000000000"

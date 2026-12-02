@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Throwaway: executes the SigNoz ClickHouse bodies of form.json (SIG-LIVE-3 CI text) on ClickHouse $CH_IMAGE (one-shard cluster 'cluster'):
+# Throwaway: executes the SigNoz ClickHouse bodies of form.json (SIG-LIVE-4 CI text) on ClickHouse $CH_IMAGE (one-shard cluster 'cluster'):
 # per body: the fixture arms (pass / fail / not_exercised / wrong_name / mutants), the cost-gate fire, the empty-day and PRE-TTL arms.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${CH_IMAGE:?CH_IMAGE is required}"
 sha12() { sha256sum "$1" | cut -c1-12; }
-[ "$(sha12 "$here/form.json")" = 3a459f1509ea ] || { echo "FAIL: form.json sha12 $(sha12 "$here/form.json")"; exit 1; }
-echo "PASS: form.json 3a459f1509ea"
+[ "$(sha12 "$here/form.json")" = 0e3e62f76108 ] || { echo "FAIL: form.json sha12 $(sha12 "$here/form.json")"; exit 1; }
+echo "PASS: form.json 0e3e62f76108"
 
 # CI clock guard: earliest log window start (G5/G6) 2026-11-21T05:00:00Z + 14 d; log rows have 15 d TTL.
 earliest_start_s=1795237200
@@ -67,7 +67,7 @@ for b in $bodies; do
     sqlfile="$work/$b.sql"; [ "$arm" = fire ] && sqlfile="$work/$b.fire.sql"
     docker cp "$sqlfile" ch:/tmp/q.sql
     rc=0
-    ch --query_id "fcs-sig3-${b}-${arm}-$(date +%s)-$RANDOM" --format TSV --queries-file /tmp/q.sql > "$work/out.tsv" 2> "$work/err.txt" || rc=$?
+    ch --query_id "fcs-sig4-${b}-${arm}-$(date +%s)-$RANDOM" --format TSV --queries-file /tmp/q.sql > "$work/out.tsv" 2> "$work/err.txt" || rc=$?
     if [ "$(head -c 6 "$work/want.tsv")" = "@ERROR" ]; then
       if [ "$rc" -ne 0 ] && grep -q 'STOP-COST-GATE' "$work/err.txt"; then echo "PASS: $b $arm"
       else echo "FAIL: $b $arm got=rc=${rc} out=$(flat "$work/out.tsv") err=$(head -c 300 "$work/err.txt" | tr '\n' ' ') want=STOP-COST-GATE"; status=1; fi

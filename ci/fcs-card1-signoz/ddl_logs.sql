@@ -28,3 +28,7 @@ TTL toDateTime(timestamp / 1000000000) + toIntervalSecond(1296000)
 SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
 CREATE TABLE signoz_logs.distributed_logs_v2 AS signoz_logs.logs_v2
 ENGINE = Distributed('cluster', 'signoz_logs', 'logs_v2', cityHash64(id));
+-- resource column: MigrationID 1004 (logs_migrations.go:202-222, v0.144.19) adds it to logs_v2 and distributed_logs_v2 as
+-- JSONColumnType{MaxDynamicPaths: 100}, Codec ZSTD(1); type text = JSONColumnType.String() (schema_migrator/column.go:134) = JSON(max_dynamic_paths=100).
+ALTER TABLE signoz_logs.logs_v2 ADD COLUMN IF NOT EXISTS resource JSON(max_dynamic_paths=100) CODEC(ZSTD(1));
+ALTER TABLE signoz_logs.distributed_logs_v2 ADD COLUMN IF NOT EXISTS resource JSON(max_dynamic_paths=100) CODEC(ZSTD(1));

@@ -928,9 +928,11 @@ func TestNoUnitReachesTheClassifierAfterADeterministicStop(t *testing.T) {
 	entries := shadowTestEntries(t, "u1", "u2", "u3", "u4", "u5", "u6")
 	const rounds = 200
 	for round := 0; round < rounds; round++ {
-		summary := phase.run(context.Background(), &memoryShadowStore{}, shadowTestConfig(), entries)
-		if summary.StopReason != ShadowStopDeterministicFailure {
-			t.Fatalf("round %d: summary = %+v", round, summary)
+		store := &memoryShadowStore{}
+		summary := phase.run(context.Background(), store, shadowTestConfig(), entries)
+		// The skipped units are neither counted nor written.
+		if summary.StopReason != ShadowStopDeterministicFailure || summary.Attempted != 1 || len(store.records) != 1 {
+			t.Fatalf("round %d: summary = %+v, rows = %d", round, summary, len(store.records))
 		}
 	}
 	if classifier.calls < rounds {

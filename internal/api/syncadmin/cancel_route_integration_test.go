@@ -7,15 +7,12 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/policy"
-	envsecrets "github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/edtokens"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 )
@@ -51,39 +48,6 @@ func (v *cascadeVenue) runState(id string) string {
 		v.t.Fatal(err)
 	}
 	return state
-}
-
-// startCancelVenue is the cascade venue with its server serving the two cancel routes, mounted here as Routes will mount
-// them (behind policy.AdminOrg) until they join Routes with their endpoint-profile rows.
-func startCancelVenue(t *testing.T) *cascadeVenue {
-	t.Helper()
-	v := startCascadeVenue(t, false)
-	h := &handlers{
-		store: store{pool: v.pool}, writes: store{pool: v.pool}, logger: quiet(), lookupEnv: envsecrets.ProcessLookup,
-		pool: v.pool, clock: time.Now,
-	}
-	guard := testGuard(t)
-	mux := http.NewServeMux()
-	for _, route := range h.cancelRoutes(func(handler http.HandlerFunc) http.Handler { return guard.Wrap(policy.AdminOrg, handler) }) {
-		mux.Handle(route.Method+" "+route.Pattern, cancelAccessRow(route.Handler))
-	}
-	v.server = httptest.NewServer(mux)
-	t.Cleanup(v.server.Close)
-	return v
-}
-
-// cancelAccessRowPattern is the endpoint-profile row the access check judges the unmounted cancel routes under: the
-// sync configuration trigger, the same class (AdminOrg, a user access token). The routes' own rows land when they
-// are mounted, and this stand-in goes with them.
-const cancelAccessRowPattern = "POST /api/v1/admin/sync-configs/{config_id}/trigger"
-
-// cancelAccessRow serves handler with the request's route row set to cancelAccessRowPattern (the access check reads
-// the mux pattern; the path values stay the cancel route's own).
-func cancelAccessRow(handler http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Pattern = cancelAccessRowPattern
-		handler.ServeHTTP(w, r)
-	})
 }
 
 func runCancelPath(id string) string { return "/api/v1/admin/sync-runs/" + id + "/cancel" }
@@ -137,7 +101,7 @@ func (v *cascadeVenue) cancel(path string) cancelAnswer {
 
 // A member, and an admin without an organization, are refused by the guard before anything is read or written.
 func TestAdminSyncRunCancelRouteRequiresAdminOrg(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	run := v.seedCancelRun(v.org, "dispatching")
 	before := v.runState(run)
 	for _, path := range []string{runCancelPath(run), jobCancelPath(uuid.NewString())} {
@@ -162,7 +126,7 @@ func TestAdminSyncRunCancelRouteRequiresAdminOrg(t *testing.T) {
 // Another organization's run, a missing run and a malformed id all answer 404 with nothing written; the other
 // organization's run is untouched.
 func TestAdminSyncRunCancelRouteHidesAnotherOrgsRun(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	orgB := uuid.NewString()
 	pgseed.Org(context.Background(), t, v.pool, orgB, "enterprise")
 	other := v.seedCancelRun(orgB, "dispatching")
@@ -185,7 +149,7 @@ func TestAdminSyncRunCancelRouteHidesAnotherOrgsRun(t *testing.T) {
 
 // A run that has already finished answers 409 with nothing written and keeps its own state.
 func TestAdminSyncRunCancelRouteOnAFinishedRunIs409(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	for _, status := range []string{"success", "partial_failed", "failed"} {
 		run := v.seedCancelRun(v.org, status)
 		before := v.runState(run)
@@ -207,7 +171,7 @@ func TestAdminSyncRunCancelRouteOnAFinishedRunIs409(t *testing.T) {
 // With no worker running, the route writes one pending request and one audit row naming the run and the admin, leaves
 // the run alone and answers 202 pending once its wait runs out.
 func TestAdminSyncRunCancelRouteWritesOneRequestAndAnswersPending(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	run := v.seedCancelRun(v.org, "dispatching")
 	before := v.runState(run)
 	answer := v.cancel(runCancelPath(run))
@@ -243,7 +207,7 @@ WHERE action = $1 AND org_id = $2::uuid`, cancelAuditActionText, v.org).Scan(&au
 
 // The route answers what the worker wrote once it closes the request inside the wait.
 func TestAdminSyncRunCancelRouteAnswersTheWorkersOutcome(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	t.Setenv("SYNC_MANUAL_TRIGGER_AWAIT_SECONDS", "10")
 	run := v.seedCancelRun(v.org, "running")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -272,7 +236,7 @@ WHERE sync_run_id = $1 AND status = 'pending'`, run)
 
 // A second cancel while the first is pending joins it: one pending row, the same request id, one audit row per call.
 func TestAdminSyncRunCancelRouteSecondCancelJoinsThePendingRequest(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	run := v.seedCancelRun(v.org, "planned")
 	first := v.cancel(runCancelPath(run))
 	second := v.cancel(runCancelPath(run))
@@ -296,7 +260,7 @@ func TestAdminSyncRunCancelRouteSecondCancelJoinsThePendingRequest(t *testing.T)
 // The request row and its audit row commit together: a failed audit insert leaves no request row, and a failed request
 // insert leaves no audit row.
 func TestAdminSyncRunCancelRouteAuditAndRequestCommitTogether(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	run := v.seedCancelRun(v.org, "dispatching")
 	v.exec(`CREATE FUNCTION refuse_cancel_test_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$`)
 	for _, table := range []string{"audit_logs", "sync_run_cancel_requests"} {
@@ -329,7 +293,7 @@ VALUES ($1, $2, $3, $4, 'running', '2026-01-01', '2026-01-02')`, id, org, config
 
 // A backfill job with no run to cancel yet answers 409, an unknown or another org's job 404, both with nothing written.
 func TestAdminBackfillJobCancelRouteWithoutRunAnswers409(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	one := v.seed("github", `["git"]`, []string{"commits"})
 	occurrence := "occurrence:" + uuid.NewString()
 	missingRun := "sync_run:" + uuid.NewString()
@@ -359,7 +323,7 @@ func TestAdminBackfillJobCancelRouteWithoutRunAnswers409(t *testing.T) {
 // A backfill job's cancel hands off its run, named by the job's "sync_run:" marker, and records the job on the request;
 // the run's own cancel then joins that pending request.
 func TestAdminBackfillJobCancelRouteCancelsItsRun(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	one := v.seed("github", `["git"]`, []string{"commits"})
 	run := v.seedCancelRun(v.org, "dispatching")
 	task := "sync_run:" + run
@@ -380,7 +344,7 @@ func TestAdminBackfillJobCancelRouteCancelsItsRun(t *testing.T) {
 // Two cancels of one backfill job give one pending request: the request carries the job's resolved run in sync_run_id
 // (NOT NULL), so the pending index on sync_run_id bounds the backfill route as it bounds the run route.
 func TestAdminBackfillJobCancelRouteSecondCancelJoinsThePendingRequest(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	one := v.seed("github", `["git"]`, []string{"commits"})
 	run := v.seedCancelRun(v.org, "dispatching")
 	task := "sync_run:" + run
@@ -405,7 +369,7 @@ func TestAdminBackfillJobCancelRouteSecondCancelJoinsThePendingRequest(t *testin
 // run before the repeat reads it, reads the run again: the run has finished, so the repeat answers 409 and writes
 // nothing (no second request, no audit row). Codex round 1, opinion 2.
 func TestAdminSyncRunCancelRouteRepeatAfterTheJoinedRequestClosedRereadsTheRun(t *testing.T) {
-	v := startCancelVenue(t)
+	v := startCascadeVenue(t, false)
 	run := v.seedCancelRun(v.org, "dispatching")
 	first := uuid.NewString()
 	v.exec(`INSERT INTO sync_run_cancel_requests (id, org_id, sync_run_id, requested_at, status) VALUES ($1, $2, $3, now(), 'pending')`,
@@ -453,7 +417,7 @@ func TestAdminCancelRouteRunEndedBeforeTheHandOffWritesNothing(t *testing.T) {
 		{name: "run route, pending request to join", keepPending: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v := startCancelVenue(t)
+			v := startCascadeVenue(t, false)
 			run := v.seedCancelRun(v.org, "dispatching")
 			path := runCancelPath(run)
 			if tc.backfill {

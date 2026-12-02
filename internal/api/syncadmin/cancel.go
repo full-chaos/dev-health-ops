@@ -40,8 +40,8 @@ const (
 
 var cancelAuditDescription = "Sync run cancel requested by an org admin"
 
-// cancelRoutes are the two admin cancel routes, each behind wrap (policy.AdminOrg in Routes). Routes does not mount them
-// yet: a new go-api route lands unmounted first and is mounted with its endpoint-profile row by a second change (D6617).
+// cancelRoutes are the two admin cancel routes, each behind wrap (policy.AdminOrg in Routes, which appends them to the
+// sync admin routes).
 func (h *handlers) cancelRoutes(wrap func(http.HandlerFunc) http.Handler) []httpapi.Route {
 	return []httpapi.Route{
 		{Method: http.MethodPost, Pattern: prefix + "/sync-runs/{run_id}/cancel", Handler: wrap(h.cancelSyncRun)},
@@ -178,7 +178,7 @@ func (h *handlers) cancelRun(w http.ResponseWriter, r *http.Request, runID uuid.
 	if code != "" {
 		body.Set("error_code", code)
 	}
-	policy.WriteModel(w, http.StatusAccepted, body, nil)
+	policy.WriteJSON(w, http.StatusAccepted, body, nil)
 }
 
 // handOffCancel writes the request row (or joins the run's pending one) and its audit row in one transaction.

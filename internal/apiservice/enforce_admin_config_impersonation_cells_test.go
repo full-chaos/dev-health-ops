@@ -12,7 +12,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/sessionid"
 )
 
-// The as-built impersonation answers on the 61 settings, integrations, sync and teams rows (leaf 6.8). They pin what
+// The as-built impersonation answers on the 63 settings, integrations, sync and teams rows (leaf 6.8). They pin what
 // ships, not what is wanted: impersonation is read-only and narrower than legacy, a documented flaw (CHAOS-13211,
 // D6778); the proxy-off write refusal is its item 6. A change to these answers is a product change, not a test fix.
 
@@ -64,8 +64,8 @@ func TestAdminConfigCellsRefuseTheDelegatedBearerOnBothPaths(t *testing.T) {
 					t.Errorf("proxy=%v %s %s the same caller without act: %d %s, want the 200 echo", proxy, name, key, control.status, control.body)
 				}
 			}
-			if rows != 61 {
-				t.Errorf("proxy=%v %s: %d rows, want 61", proxy, name, rows)
+			if rows != 63 {
+				t.Errorf("proxy=%v %s: %d rows, want 63", proxy, name, rows)
 			}
 		}
 	}
@@ -92,8 +92,8 @@ func TestAdminConfigCellsRefuseTheLegacyImpersonationCallerAtTheScopeWithTheProx
 				t.Errorf("%s %s: %d decision point calls, want 0", name, key, len(calls))
 			}
 		}
-		if rows != 61 {
-			t.Errorf("%s: %d rows, want 61", name, rows)
+		if rows != 63 {
+			t.Errorf("%s: %d rows, want 63", name, rows)
 		}
 	}
 }
@@ -136,7 +136,7 @@ func TestAdminConfigCellsAnswerTheLegacyImpersonationCallerAsBuiltWithTheProxyOf
 			t.Errorf("%s: %d decision point calls, want 0", key, len(calls))
 		}
 	}
-	if reads != 24 || writes != 37 {
-		t.Errorf("%d reads and %d writes, want 24 and 37", reads, writes)
+	if reads != 24 || writes != 39 {
+		t.Errorf("%d reads and %d writes, want 24 and 39", reads, writes)
 	}
 }

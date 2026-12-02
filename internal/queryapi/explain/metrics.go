@@ -174,6 +174,33 @@ func teamViewSource(table, where string) (source string, ok bool) {
 	return "", false
 }
 
+// teamSetFromClause is the deduplicated source of a team-keyed value of a team set (CHAOS-10665): the served team-set
+// view (rowview.ServedTeamSetSource), each item once when any team of the set owns a live copy, one row per key, and
+// the argMax/GROUP BY of metricFromClause over that row. keyFilter is the reader's filter of key columns other than
+// team_id (the metric's status): the set is the helper's own predicate on scope_ids.
+func teamSetFromClause(table, column, keyFilter, startParam, endParam string) string {
+	where := fmt.Sprintf("day >= {%s:Date} AND day < {%s:Date}%s", startParam, endParam, keyFilter)
+	var source string
+	switch table {
+	case "work_item_metrics_daily":
+		source = rowview.ServedTeamSetSource("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder, "scope_ids") + " AS work_item_metrics_daily"
+	case "work_item_state_durations_daily":
+		source = rowview.ServedTeamSetSource("work_item_state_durations_daily", where, rowview.StateDurationsNewestOrder, "scope_ids") + " AS work_item_state_durations_daily"
+	default:
+		panic("explain: no team-set view of " + table)
+	}
+	return newestVersionSource(table, sourceColumns(table, column), source, "WHERE "+where, "GROUP BY "+strings.Join(dedupNaturalKeys[table], ", "))
+}
+
+// teamRead is the stored rows a team-keyed value reads.
+type teamRead uint8
+
+const (
+	orgRows     teamRead = iota // no team: the org view, each item once
+	oneTeamRows                 // one team: the team view (CHAOS-14379)
+	teamSetRows                 // a team set: the team-set view (teamSetFromClause, CHAOS-10665)
+)
+
 // fetchMetricValue ports fetch_metric_value (api/queries/metrics.py:
 // 155-198), restricted to the dedup branch (see metricFromClause's own
 // doc comment). Returns float(value or 0.0) already applied -- the
@@ -181,12 +208,17 @@ func teamViewSource(table, where string) (source string, ok bool) {
 // two-layer None-then-NaN/Inf handling (fetch_metric_value's inner
 // `float(value or 0.0)`, then build_explain_response's own outer
 // safe_float call).
-func (reader *Reader) fetchMetricValue(ctx context.Context, table, column, aggregator string, startDay, endDay time.Time, scopeFilterSQL string, scopeBindings []dhclickhouse.Binding, orgID, shareSQL string, oneTeam bool) (float64, bool, error) {
+//
+// read is the rows of the value; for teamSetRows scopeFilterSQL is the key filter without team_id (teamSetFromClause).
+func (reader *Reader) fetchMetricValue(ctx context.Context, table, column, aggregator string, startDay, endDay time.Time, scopeFilterSQL string, scopeBindings []dhclickhouse.Binding, orgID, shareSQL string, read teamRead) (float64, bool, error) {
 	if reader == nil || reader.client == nil {
 		return 0, false, ErrUnavailable
 	}
 
-	fromClause := metricFromClause(table, column, scopeFilterSQL, "start_day", "end_day", oneTeam)
+	fromClause := metricFromClause(table, column, scopeFilterSQL, "start_day", "end_day", read == oneTeamRows)
+	if read == teamSetRows {
+		fromClause = teamSetFromClause(table, column, scopeFilterSQL, "start_day", "end_day")
+	}
 	// toFloat64(...) around the outer aggregator: a
 	// sum-aggregator metric over an integer column (deploy_freq's
 	// deployments_count, churn's total_loc_touched) makes ClickHouse's

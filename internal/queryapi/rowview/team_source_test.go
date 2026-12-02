@@ -138,3 +138,48 @@ func TestServedTeamViewsRefuseATableWithoutTeamRowsAndAnEmptyFilter(t *testing.T
 		}()
 	}
 }
+
+// The team-set source (CHAOS-10665) reads the organization's newest rows of the legacy, org and team-set views and
+// chooses the form per (day, provider, work_scope_id): the team-set rows whose key holds a team of the set where a live
+// team-set row exists, else the legacy and org rows of the set's teams. The live-row rule follows the choice.
+func TestServedTeamSetSourceChoosesTheFormPerDayAndScope(t *testing.T) {
+	const where = "day >= {start_day:Date}"
+	for table, order := range testOrders {
+		declared := mustTeamTable(table)
+		source := ServedTeamSetSource(table, where, order, "scope_ids")
+		for _, want := range []string{
+			servedNewest(declared, "("+where+") AND "+table+".row_view IN ('', 'org', 'teamset')", order),
+			"max(" + table + ".row_view = 'teamset' AND " + declared.LiveRow(table+".") + ") OVER (PARTITION BY " +
+				table + ".day, " + table + ".provider, " + table + ".work_scope_id) AS team_set_form",
+			"WHERE if(team_set_view.team_set_form = 1,",
+			"team_set_view.row_view = 'teamset' AND hasAny(splitByChar('\\x1F', toString(team_set_view.team_id)), {scope_ids:Array(String)}),",
+			"team_set_view.row_view IN ('', 'org') AND team_set_view.team_id IN {scope_ids:Array(String)})",
+			"AND " + declared.LiveRow("team_set_view.") + "\n)",
+			table + ".org_id = {org_id:String}",
+		} {
+			if !strings.Contains(source, want) {
+				t.Errorf("ServedTeamSetSource(%s) lacks %q:\n%s", table, want, source)
+			}
+		}
+		if strings.Contains(source, "'team'") || strings.Contains(source, "'scope'") {
+			t.Errorf("ServedTeamSetSource(%s) reads the team or the scope view:\n%s", table, source)
+		}
+	}
+}
+
+func TestServedTeamSetSourceRefusesATableWithoutTeamRowsAnEmptyFilterAndNoSet(t *testing.T) {
+	for _, call := range []struct{ name, table, where, set string }{
+		{"person rows", "work_item_user_metrics_daily", "1", "scope_ids"},
+		{"empty filter", "work_item_metrics_daily", " ", "scope_ids"},
+		{"no set parameter", "work_item_metrics_daily", "1", ""},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: ServedTeamSetSource did not panic", call.name)
+				}
+			}()
+			_ = ServedTeamSetSource(call.table, call.where, WorkItemMetricsNewestOrder, call.set)
+		}()
+	}
+}

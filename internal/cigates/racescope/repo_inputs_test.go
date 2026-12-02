@@ -61,6 +61,35 @@ func trackTracked(root string) error {
 	return cacheinputs.Track(files...)
 }
 
+// moduleRootHere is the directory of the nearest go.mod at or above the working directory (the package directory under
+// go test).
+func moduleRootHere(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("go.mod not found above the test directory")
+		}
+		dir = parent
+	}
+}
+
+// trackRepoHere is trackRepo of the module that holds the working directory: call it before a child (go build, go list,
+// go run, a binary built from the module) reads the module.
+func trackRepoHere(t *testing.T) {
+	t.Helper()
+	if err := trackRepo(moduleRootHere(t)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // testLogOpens runs this test binary again with args (for example "-test.run=^TestX$") and a test log, as go test runs it,
 // and returns the absolute paths the run opened: the files go test keys a cached result on.
 func testLogOpens(t *testing.T, args ...string) map[string]bool {

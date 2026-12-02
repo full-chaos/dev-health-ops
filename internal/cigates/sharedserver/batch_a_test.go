@@ -34,6 +34,26 @@ var batchB = []string{
 	"internal/teamownership",
 }
 
+// batchC lists the packages of the third batch of the adoption (small packages,
+// one to six start sites each), under the same rule as batchA.
+var batchC = []string{
+	"internal/jobs/metrics/changefailure",
+	"internal/jobs/pagerduty",
+	"internal/jobs/repair",
+	"internal/queryapi/aianalytics",
+	"internal/queryapi/busfactor",
+	"internal/queryapi/capacityforecast",
+	"internal/queryapi/explain",
+	"internal/queryapi/featureflags",
+	"internal/queryapi/filteroptions",
+	"internal/queryapi/hotspots",
+	"internal/queryapi/producttelemetry",
+	"internal/queryapi/reviewedges",
+	"internal/queryapi/sankey",
+	"internal/queryapi/testopsrisk",
+	"internal/syncbudget",
+}
+
 // repoScan walks the module's internal tree once for every test of this
 // package that needs the real tree; the walk is most of the package's run time.
 var (
@@ -64,6 +84,13 @@ func TestBatchAPackagesRunOnSharedServers(t *testing.T) {
 func TestBatchBPackagesRunOnSharedServers(t *testing.T) {
 	optedIn, _ := repoScan(t)
 	for _, pkg := range missingFromBatch(optedIn, batchB) {
+		t.Errorf("%s: no TestMain calls %s; wrap its run in containers.RunWithSharedServers", pkg, optInCall)
+	}
+}
+
+func TestBatchCPackagesRunOnSharedServers(t *testing.T) {
+	optedIn, _ := repoScan(t)
+	for _, pkg := range missingFromBatch(optedIn, batchC) {
 		t.Errorf("%s: no TestMain calls %s; wrap its run in containers.RunWithSharedServers", pkg, optInCall)
 	}
 }

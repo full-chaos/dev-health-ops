@@ -10,11 +10,17 @@
 -- override falls through; then the license JSON key decides (present and truthy = allow, present and falsy = deny).
 -- TestGrantCopyClassificationMatchesDecide holds it to the Go engine.
 --
+-- It also MIRRORS a legacy deny: an organization with an ACTIVE DISABLED legacy override, no ask_dev override row and no
+-- ask_dev allow gets an ask_dev override row copied from it with is_enabled false. Without it the Stripe sync, which stores a
+-- plan bundle's legacy key as ask_dev, would give that organization ask_dev and open ACR where an admin had denied it.
+--
 -- The walk REFUSES, writes nothing, and says counts only (never an organization id) when:
 --   (a) an organization in L holds an explicit ask_dev deny (an active disabled override, or a falsy license key): an admin's
 --       deny is never flipped, so the case is reported to the owner first;
 --   (b) an organization in L holds the legacy grant on an override and an EXPIRED ask_dev override row: the expired row
 --       falls through in Decide, so the copy could not be written (unique key) and a lapsed past decision is the owner's;
+--   (e) an organization holds an ACTIVE DISABLED legacy override and an EXPIRED ask_dev override row and no ask_dev allow: the
+--       deny cannot be mirrored (unique key) and the Stripe sync would then give it ask_dev; a lapsed past decision is the owner's;
 --   (c) the ask_dev feature flag is missing or disabled while L is not empty: the copy would not grant;
 --   (d) a features_override or a bundle holds the JSON escape for NUL: a jsonb cast would fail and print row data.
 -- After the writes the same query must find L empty, else the walk fails and rolls back. The walk is one transaction, so
@@ -29,11 +35,13 @@ DECLARE
     to_copy bigint;
     denied bigint;
     expired_row bigint;
+    deny_expired bigint;
     ask_flag uuid;
     ask_usable boolean;
     bundles_changed bigint := 0;
     licenses_changed bigint := 0;
     overrides_written bigint := 0;
+    deny_mirrors bigint := 0;
     left_over bigint;
 BEGIN
     LOCK TABLE public.feature_flags, public.org_feature_overrides, public.org_licenses, public.feature_bundles
@@ -94,8 +102,9 @@ $cls$;
     EXECUTE classes || $q$
 SELECT count(*) FILTER (WHERE leg_ok AND NOT ask_ok),
        count(*) FILTER (WHERE leg_ok AND NOT ask_ok AND ask_deny),
-       count(*) FILTER (WHERE leg_ok AND NOT ask_ok AND NOT ask_deny AND l_active AND a_has AND NOT a_active)
-FROM cls$q$ INTO to_copy, denied, expired_row;
+       count(*) FILTER (WHERE leg_ok AND NOT ask_ok AND NOT ask_deny AND l_active AND a_has AND NOT a_active),
+       count(*) FILTER (WHERE l_active AND NOT l_en AND a_has AND NOT a_active AND NOT ask_ok)
+FROM cls$q$ INTO to_copy, denied, expired_row, deny_expired;
 
     IF denied > 0 THEN
         RAISE EXCEPTION 'cannot copy the legacy ask_dev grant: % organization(s) hold the legacy grant and an explicit ask_dev deny; an explicit deny is never flipped, report them first', denied
@@ -103,6 +112,10 @@ FROM cls$q$ INTO to_copy, denied, expired_row;
     END IF;
     IF expired_row > 0 THEN
         RAISE EXCEPTION 'cannot copy the legacy ask_dev grant: % organization(s) hold the legacy grant on an override and an expired ask_dev override row; a lapsed past decision is reported first', expired_row
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF deny_expired > 0 THEN
+        RAISE EXCEPTION 'cannot copy the legacy ask_dev grant: % organization(s) hold a legacy deny override and an expired ask_dev override row; a lapsed past decision is reported first', deny_expired
             USING ERRCODE = 'check_violation';
     END IF;
     SELECT f.id, (f.is_enabled AND f.min_tier IN ('community', 'team', 'enterprise')) INTO ask_flag, ask_usable
@@ -140,12 +153,24 @@ WHERE cls.leg_ok AND NOT cls.ask_ok AND cls.l_active
 ON CONFLICT (org_id, feature_id) DO NOTHING$q$;
     GET DIAGNOSTICS overrides_written = ROW_COUNT;
 
+    IF ask_flag IS NOT NULL THEN
+        EXECUTE classes || $q$
+INSERT INTO public.org_feature_overrides (id, org_id, feature_id, is_enabled, expires_at, config, reason, created_by, updated_by, created_at, updated_at)
+SELECT gen_random_uuid(), o.org_id, (SELECT id FROM flags WHERE key = 'ask_dev'), false, o.expires_at, o.config, o.reason,
+       o.created_by, o.updated_by, o.created_at, o.updated_at
+FROM cls JOIN public.org_feature_overrides o
+  ON o.org_id = cls.org_id AND o.feature_id = (SELECT id FROM flags WHERE key = 'agent_context_runtime')
+WHERE cls.l_active AND NOT cls.l_en AND NOT cls.a_has AND NOT cls.ask_ok
+ON CONFLICT (org_id, feature_id) DO NOTHING$q$;
+        GET DIAGNOSTICS deny_mirrors = ROW_COUNT;
+    END IF;
+
     EXECUTE classes || $q$SELECT count(*) FROM cls WHERE leg_ok AND NOT ask_ok$q$ INTO left_over;
     IF left_over > 0 THEN
         RAISE EXCEPTION 'the legacy ask_dev grant copy did not complete: % organization(s) still hold the legacy grant without ask_dev', left_over
             USING ERRCODE = 'check_violation';
     END IF;
 
-    RAISE NOTICE 'legacy ask_dev grant copy: % override row(s), % license JSON row(s), % bundle(s) written', overrides_written, licenses_changed, bundles_changed;
+    RAISE NOTICE 'legacy ask_dev grant copy: % override row(s), % license JSON row(s), % bundle(s) written; % deny mirror(s) written', overrides_written, licenses_changed, bundles_changed, deny_mirrors;
 END
 $$;

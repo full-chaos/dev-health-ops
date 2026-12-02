@@ -117,7 +117,7 @@ func sameRow(a, b map[string]any) bool {
 }
 
 type censusWant struct {
-	cand, c1, c1Override, c1License, c1Stripe, c1Other, c2, c7, c5, c6On, c6Off, c6Expired int64
+	cand, c1, c1Override, c1License, c1Stripe, c1Other, c2, c7, c5, c8, c9, c6On, c6Off, c6Expired int64
 }
 
 // expectedCensus is the matrix counted through the real engine, apart from the organization with the NUL escape.
@@ -166,6 +166,12 @@ func (f *grantFixture) expectedCensus(t *testing.T, matrix []grantOrg, orgs map[
 			}
 		case ask.Allowed && !legacy.Allowed:
 			want.c5++
+		}
+		if spec.legacy == "off" && spec.ask == "" && !ask.Allowed {
+			want.c8++
+		}
+		if spec.legacy == "off" && strings.HasPrefix(spec.ask, "expired") && !ask.Allowed {
+			want.c9++
 		}
 		switch {
 		case spec.legacy == "on":
@@ -245,7 +251,7 @@ func TestLegacyGrantCensusProofs(t *testing.T) {
 	for key, expected := range map[string]int64{
 		"cand_orgs": want.cand, "c1_total": want.c1, "c1_override": want.c1Override, "c1_license": want.c1License,
 		"c1_stripe": want.c1Stripe, "c1_other": want.c1Other, "c2_explicit_deny": want.c2, "c7_expired_ask_row": want.c7,
-		"c5_ask_only": want.c5, "c6_active_enabled": want.c6On, "c6_active_disabled": want.c6Off, "c6_expired": want.c6Expired,
+		"c5_ask_only": want.c5, "c8_deny_mirror": want.c8, "c9_deny_expired_ask_row": want.c9, "c6_active_enabled": want.c6On, "c6_active_disabled": want.c6Off, "c6_expired": want.c6Expired,
 	} {
 		if got := asInt(t, clean, key); got != expected {
 			t.Errorf("stmt3 %s = %d, the engine says %d", key, got, expected)
@@ -257,11 +263,11 @@ func TestLegacyGrantCensusProofs(t *testing.T) {
 	if !asBool(t, clean, "want_org_once") || !asBool(t, clean, "want_split_sums") {
 		t.Errorf("stmt3 control WANTs: %v", clean)
 	}
-	if want.c1 == 0 || want.c2 == 0 || want.c7 == 0 || want.c5 == 0 {
+	if want.c1 == 0 || want.c2 == 0 || want.c7 == 0 || want.c5 == 0 || want.c8 == 0 || want.c9 == 0 {
 		t.Fatalf("the matrix leaves a class empty: %+v", want)
 	}
-	record("stmt3 counts equal the engine: c1=%d (override %d, license %d, stripe %d, other %d) c2=%d c7=%d c5=%d c6=%d/%d/%d nul=1 dup=0",
-		want.c1, want.c1Override, want.c1License, want.c1Stripe, want.c1Other, want.c2, want.c7, want.c5, want.c6On, want.c6Off, want.c6Expired)
+	record("stmt3 counts equal the engine: c1=%d (override %d, license %d, stripe %d, other %d) c2=%d c7=%d c5=%d c8=%d c9=%d c6=%d/%d/%d nul=1 dup=0",
+		want.c1, want.c1Override, want.c1License, want.c1Stripe, want.c1Other, want.c2, want.c7, want.c5, want.c8, want.c9, want.c6On, want.c6Off, want.c6Expired)
 	record("control stmt3 each organization counted once and the path split sums to c1")
 
 	bundles, err := f.census(statements["stmt4"])
@@ -278,6 +284,8 @@ func TestLegacyGrantCensusProofs(t *testing.T) {
 		{"drop the legacy zero rule", "stmt3", "p.v_leg::text ~ '^-?0+(" + "\\" + ".0+)?([eE][+-]?[0-9]+)?$'", "false", ""},
 		{"drop the NUL guard", "stmt3", "strpos(l.features_override::text, '" + "\\" + "u0000') > 0", "false", "unsupported Unicode escape sequence"},
 		{"count an organization once per source", "stmt3", "UNION SELECT org_id FROM lic", "UNION ALL SELECT org_id FROM lic", ""},
+		{"drop the no-ask-row condition of the deny mirror", "stmt3", "AND NOT a_has AND NOT ask_ok) AS c8_deny_mirror", ") AS c8_deny_mirror", ""},
+		{"drop the expired-row condition of the deny arm", "stmt3", "AND a_has AND NOT a_active AND NOT ask_ok) AS c9_deny_expired_ask_row", "AND NOT ask_ok) AS c9_deny_expired_ask_row", ""},
 		{"miss the array form of a bundle", "stmt4", "e::text = '\"agent_context_runtime\"'", "e::text = '\"agent_context_runtime_x\"'", ""},
 	}
 	for _, plant := range plants {
@@ -306,7 +314,7 @@ func TestLegacyGrantCensusProofs(t *testing.T) {
 	for _, expected := range []string{"gate stmt0", "gate stmt1", "gate stmt2", "gate stmt3", "gate stmt4", "control stmt1", "control stmt2",
 		"stmt3 counts equal the engine", "control stmt3", "stmt4 bundles_total", "plant \"drop the ask_dev expiry test\"",
 		"plant \"drop the legacy zero rule\"", "plant \"drop the NUL guard\"", "plant \"count an organization once per source\"",
-		"plant \"miss the array form of a bundle\""} {
+		"plant \"miss the array form of a bundle\"", "plant \"drop the no-ask-row condition of the deny mirror\"", "plant \"drop the expired-row condition of the deny arm\""} {
 		found := false
 		for _, line := range proof {
 			if strings.Contains(line, expected) {

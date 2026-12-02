@@ -513,9 +513,7 @@ func (h handlers) syncOrgLicense(ctx context.Context, tx pgx.Tx, org uuid.UUID, 
 		if err != nil {
 			return err
 		}
-		for _, key := range keys {
-			flags.Set(key, true)
-		}
+		setPlanFeatureFlags(flags, keys)
 		expires = &row.periodEnd
 	}
 	var licenseID uuid.UUID
@@ -574,6 +572,13 @@ func (h handlers) syncOrgLicense(ctx context.Context, tx pgx.Tx, org uuid.UUID, 
 	h.logger.InfoContext(ctx, "OrgLicense synced", "org_id", org.String(), "tier", tier,
 		"features", flags.Len(), "cancelled", cancelled)
 	return nil
+}
+
+// setPlanFeatureFlags is the license override the sync writes: every feature key of the plan set to true.
+func setPlanFeatureFlags(flags *pyjson.Object, keys []string) {
+	for _, key := range keys {
+		flags.Set(key, true)
+	}
 }
 
 // addBundleFeatureKeys adds one bundle's features (a dict's keys, a list's

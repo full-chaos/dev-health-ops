@@ -339,6 +339,18 @@ func TestGrantCopyMigrationRefusesExpiredAskDevRowOnOverridePath(t *testing.T) {
 	}
 }
 
+// Arm (e): a legacy deny with an expired ask_dev row cannot be mirrored (unique key) and a sync would then give ask_dev.
+func TestGrantCopyMigrationRefusesADenyOverrideWithAnExpiredAskDevRow(t *testing.T) {
+	for _, state := range []string{"expired-on", "expired-off"} {
+		t.Run(state, func(t *testing.T) {
+			f := newGrantFixture(t)
+			f.seed(t, grantOrg{slug: "ok", legacy: "on"})
+			f.seed(t, grantOrg{slug: "lapsed-deny", legacy: "off", licLegacy: "true", ask: state})
+			f.requireRefusedWithNothingChanged(t, "1 organization(s) hold a legacy deny override and an expired ask_dev override row")
+		})
+	}
+}
+
 func TestGrantCopyMigrationRefusesWhenAskDevFlagMissingOrDisabled(t *testing.T) {
 	for name, plant := range map[string]string{
 		"disabled": "UPDATE public.feature_flags SET is_enabled = false WHERE key = 'ask_dev'",
@@ -384,13 +396,42 @@ func TestGrantCopyMigrationSkipsExpiredLegacyOverride(t *testing.T) {
 
 func TestGrantCopyMigrationSkipsLegacyDisabledOverride(t *testing.T) {
 	f := newGrantFixture(t)
-	f.seed(t, grantOrg{slug: "off", legacy: "off", licLegacy: "true"})
-	before := f.snapshot(t)
+	org := f.seed(t, grantOrg{slug: "off", legacy: "off", licLegacy: "true"})
+	legacyBefore, licenseBefore := f.overrideRows(t, org, legacyKey), f.licenseText(t, org)
 	if err := f.upgrade(); err != nil {
 		t.Fatalf("the copy: %v", err)
 	}
-	if got := f.snapshot(t); got != before {
-		t.Fatalf("a disabled legacy override was copied:\n got %s\nwant %s", got, before)
+	if got := f.overrideRows(t, org, legacyKey); got != legacyBefore {
+		t.Fatalf("the legacy deny override changed: got %q want %q", got, legacyBefore)
+	}
+	if got := f.licenseText(t, org); got != licenseBefore {
+		t.Fatalf("the license JSON of a denied organization was changed: got %q want %q", got, licenseBefore)
+	}
+	if got := f.overrideRows(t, org, askKey); got != legacyBefore {
+		t.Fatalf("the ask_dev row is not a deny copy of the legacy deny: got %q want %q", got, legacyBefore)
+	}
+	if now := f.decisions(t, org); now.ask || now.legacy {
+		t.Fatalf("a legacy deny opened after the copy: %+v", now)
+	}
+}
+
+// A Stripe sync stores a plan bundle's legacy key as ask_dev in org_licenses.features_override. An organization whose admin
+// denied the legacy grant on an override must stay denied after the copy and that sync. The rewrite here is a stand-in
+// UPDATE: the real rewrite functions are unexported in internal/api/billing, where TestSyncRewriteKeepsAMirroredLegacyDenyDenied
+// runs them (addBundleFeatureKeys, setPlanFeatureFlags) through the real licensing.LoadState and Decide.
+func TestGrantCopyMigrationKeepsALegacyDenyOverrideDeniedAfterASync(t *testing.T) {
+	f := newGrantFixture(t)
+	org := f.seed(t, grantOrg{slug: "deny", legacy: "off", licLegacy: "true", managedBy: "stripe"})
+	f.bundle(t, "cell-plan", `["git_sync", "agent_context_runtime"]`)
+	if was := f.decisions(t, org); was.ask || was.legacy {
+		t.Fatalf("setup: the organization is not denied today: %+v", was)
+	}
+	if err := f.upgrade(); err != nil {
+		t.Fatalf("the copy: %v", err)
+	}
+	f.exec(t, `UPDATE public.org_licenses SET features_override = '{"git_sync": true, "ask_dev": true}'::json, updated_at = now() WHERE org_id = $1`, org)
+	if now := f.decisions(t, org); now.ask || now.legacy {
+		t.Fatalf("the sync opened a denied organization: %+v", now)
 	}
 }
 
@@ -482,10 +523,12 @@ var grantMatrix = []grantOrg{
 	{slug: "v-expired-license", legacy: "expired-on", licLegacy: "true", ask: "expired-on"},
 	{slug: "w-array-license", license: "[]"},
 	{slug: "x-scalar-license", license: "\"x\""},
+	{slug: "z-legacy-off-ask-row", legacy: "off", ask: "on"},
+	{slug: "zz-legacy-off-ask-expired", legacy: "off", ask: "expired-on"},
 }
 
 // refusalSlugs are the matrix organizations the copy refuses; the decision cell seeds the rest.
-var refusalSlugs = map[string]bool{"d-deny-override": true, "e-expired-on": true, "f-expired-off": true, "g-deny-license": true}
+var refusalSlugs = map[string]bool{"d-deny-override": true, "e-expired-on": true, "f-expired-off": true, "g-deny-license": true, "zz-legacy-off-ask-expired": true}
 
 type decisionPair struct {
 	legacy, ask bool

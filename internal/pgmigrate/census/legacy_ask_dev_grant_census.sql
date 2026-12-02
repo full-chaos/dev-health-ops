@@ -12,6 +12,9 @@
 -- once, stmt3 feature_flags + org_feature_overrides + org_licenses once each (every CTE is MATERIALIZED), stmt4 feature_bundles
 -- once; at 4096 pages per table the dearest statement reads at most 12288 pages (96 MiB).
 --
+-- Card note: nul_guarded_orgs above 0 is a STOP (the copy refuses a NUL escape); c2_explicit_deny, c7_expired_ask_row or c9_deny_expired_ask_row above 0 is a
+-- STOP to the owner. c8_deny_mirror is INFO: the number of legacy deny overrides the copy mirrors into an ask_dev deny.
+--
 -- The classification is licensing.Decide for agent_context_runtime and ask_dev (both explicit-purchase), the same text as the
 -- migration that copies the grant. The license JSON is read as type json, never cast to jsonb: json_typeof guards every -> and a
 -- stored NUL escape is counted, not parsed.
@@ -91,6 +94,8 @@ SELECT count(*) AS cand_orgs,
   count(*) FILTER (WHERE leg_ok AND NOT ask_ok AND ask_deny) AS c2_explicit_deny,
   count(*) FILTER (WHERE leg_ok AND NOT ask_ok AND NOT ask_deny AND l_active AND a_has AND NOT a_active) AS c7_expired_ask_row,
   count(*) FILTER (WHERE ask_ok AND NOT leg_ok) AS c5_ask_only,
+  count(*) FILTER (WHERE l_active AND NOT l_en AND NOT a_has AND NOT ask_ok) AS c8_deny_mirror,
+  count(*) FILTER (WHERE l_active AND NOT l_en AND a_has AND NOT a_active AND NOT ask_ok) AS c9_deny_expired_ask_row,
   count(*) FILTER (WHERE l_active AND l_en) AS c6_active_enabled,
   count(*) FILTER (WHERE l_active AND NOT l_en) AS c6_active_disabled,
   count(*) FILTER (WHERE l_has AND NOT l_active) AS c6_expired,

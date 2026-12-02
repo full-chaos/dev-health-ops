@@ -5,6 +5,7 @@ package reconcilerservice
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -56,13 +57,29 @@ type finalizePendingVenue struct {
 type sqlRecorder struct {
 	mu         sync.Mutex
 	statements []string
+	// stall, when set, holds the next statement that contains it until the
+	// statement's context ends: a redrive slower than its per-run deadline.
+	stall string
 }
 
 func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	recorder.mu.Lock()
 	recorder.statements = append(recorder.statements, data.SQL)
+	stall := recorder.stall != "" && strings.Contains(data.SQL, recorder.stall)
+	if stall {
+		recorder.stall = ""
+	}
 	recorder.mu.Unlock()
+	if stall {
+		<-ctx.Done()
+	}
 	return ctx
+}
+
+func (recorder *sqlRecorder) stallNext(fragment string) {
+	recorder.mu.Lock()
+	recorder.stall = fragment
+	recorder.mu.Unlock()
 }
 
 func (*sqlRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
@@ -383,8 +400,9 @@ ORDER BY id`, runID)
 
 // RED on main (CHAOS-14090): a run in shape D -- finalize pending for more than
 // 24 h, its River job cleaned and its outbox row pruned -- is reached by no
-// reconciler stage. One Step of the production reconciler step list must
-// publish exactly one finalize redrive and deliver it; working it computes the
+// reconciler stage. The production reconciler step list must publish exactly
+// one finalize redrive (within staleFinalizePassBound passes, deadline misses
+// only before it) and deliver it; working it computes the
 // finalize once and the run leaves 'running'.
 func TestReconcilerRedrivesAFinalizePendingRunWithNoJobAndNoOutboxRow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
@@ -397,28 +415,14 @@ func TestReconcilerRedrivesAFinalizePendingRunWithNoJobAndNoOutboxRow(t *testing
 		t.Fatalf("fixture: %d outbox rows and %d River jobs, want none", outboxRows, riverJobs)
 	}
 
-	stepStart := time.Now()
-	result, err := venue.relay.Step(ctx, now, 10)
-	stepTook := time.Since(stepStart)
-	if err != nil {
-		t.Fatalf("reconciler Step: %v", err)
-	}
-
-	// The stage is fail-open: a deadline is a counted failure, not a Step error, so name it on a miss.
+	_, redroveAt := venue.stepUntilRedriven(t, ctx, now, runID)
 	if outboxRows, _ := venue.finalizeTrace(t, ctx, runID); outboxRows != 1 {
-		var levels joboutbox.StaleFinalizeLevels
-		if result.StaleFinalizeLevels != nil {
-			levels = *result.StaleFinalizeLevels
-		}
-		t.Fatalf("after one reconciler Step the shape-D run has %d finalize outbox rows, want 1: "+
-			"no stage redrove the stranded finalize (stage redriven %v, failures %+v, deferred %d, levels read %t %+v; Step took %s)",
-			outboxRows, result.StaleFinalizeRedriven, result.StaleFinalizeFailures, result.StaleFinalizeDeferred,
-			result.StaleFinalizeLevels != nil, levels, stepTook)
+		t.Fatalf("after the redriving Step the shape-D run has %d finalize outbox rows, want 1", outboxRows)
 	}
 	// The redrive is stamped with the publisher's own clock, after the Step's
 	// now, so the relay delivers it on the next tick. That tick must deliver it
 	// and must not publish a second one.
-	if _, err := venue.relay.Step(ctx, time.Now().UTC().Add(time.Second), 10); err != nil {
+	if _, err := venue.relay.Step(ctx, nextTick(redroveAt), 10); err != nil {
 		t.Fatalf("second reconciler Step: %v", err)
 	}
 	if outboxRows, riverJobs := venue.finalizeTrace(t, ctx, runID); outboxRows != 1 || riverJobs != 1 {
@@ -944,7 +948,8 @@ func (venue *finalizePendingVenue) publishOrdinaryFinalize(t *testing.T, ctx con
 // deadline. The Step returns while the lock is STILL held (so the deadline,
 // not the lock release, ended the wait), with no error, one {redrive, deadline}
 // failure, the newer candidate redriven in the same Step and the ordinary due
-// row delivered. After the lock is gone, the next pass redrives the run.
+// row delivered. After the lock is gone, a later pass redrives the run
+// (within staleFinalizePassBound passes, deadline misses only before it).
 func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -1006,13 +1011,92 @@ func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
 		t.Fatalf("the locked run got %d redrive rows during the lock, want 0", got)
 	}
 
-	next, err := venue.relay.Step(ctx, time.Now().UTC().Add(11*time.Minute), 10)
-	if err != nil {
-		t.Fatalf("next Step: %v", err)
+	venue.stepUntilRedriven(t, ctx, time.Now().UTC().Add(11*time.Minute), locked)
+	if rows := venue.redriveRows(t, ctx, locked); rows != 1 {
+		t.Fatalf("after the lock: %d redrive rows of the formerly locked run, want 1", rows)
 	}
-	if rows := venue.redriveRows(t, ctx, locked); len(next.StaleFinalizeRedriven) != 1 || next.StaleFinalizeRedriven[0] != locked || rows != 1 {
-		t.Fatalf("after the lock: redriven %v, failures %+v, deferred %d, %d redrive rows of the run; want the formerly locked run",
-			next.StaleFinalizeRedriven, next.StaleFinalizeFailures, next.StaleFinalizeDeferred, rows)
+}
+
+// staleFinalizePassBound is how many stage passes a cell gives one run. The
+// per-run deadline (200 ms) is a wall-clock budget: a cold domain backend on
+// a busy CI host can miss it, and the stage counts the miss and redrives on
+// the next pass (CHAOS-14784, main run 46780527521). The bound is passes, not
+// time.
+const staleFinalizePassBound = 4
+
+// stepUntilRedriven runs reconciler Steps one stage interval apart, from first,
+// until a pass redrives runID, at most staleFinalizePassBound passes. A pass
+// that does not redrive it must carry only deadline failures, and nothing
+// else and no row of the run. It returns every pass and the redriving pass's now.
+func (venue *finalizePendingVenue) stepUntilRedriven(t *testing.T, ctx context.Context, first time.Time, runID string) ([]joboutbox.StepResult, time.Time) {
+	t.Helper()
+	var passes []joboutbox.StepResult
+	at := first
+	for range staleFinalizePassBound {
+		result, err := venue.relay.Step(ctx, at, 10)
+		if err != nil {
+			t.Fatalf("reconciler Step %d: %v", len(passes)+1, err)
+		}
+		passes = append(passes, result)
+		if len(result.StaleFinalizeRedriven) == 1 && result.StaleFinalizeRedriven[0] == runID {
+			return passes, at
+		}
+		outboxRows, _ := venue.finalizeTrace(t, ctx, runID)
+		if len(result.StaleFinalizeRedriven) != 0 || len(result.StaleFinalizeFailures) == 0 || outboxRows != 0 {
+			t.Fatalf("pass %d did not redrive the run and was not a deadline miss: redriven %v, failures %+v, deferred %d, %d finalize outbox rows of the run",
+				len(passes), result.StaleFinalizeRedriven, result.StaleFinalizeFailures, result.StaleFinalizeDeferred, outboxRows)
+		}
+		for _, failure := range result.StaleFinalizeFailures {
+			if failure.Class != joboutbox.StaleFinalizeClassDeadline {
+				t.Fatalf("pass %d failed with %+v, want deadline failures only (all failures %+v)",
+					len(passes), failure, result.StaleFinalizeFailures)
+			}
+		}
+		at = at.Add(staleFinalizeTestInterval)
+	}
+	outcomes := make([]string, 0, len(passes))
+	for _, pass := range passes {
+		outcomes = append(outcomes, fmt.Sprintf("{redriven %v failures %+v deferred %d}", pass.StaleFinalizeRedriven, pass.StaleFinalizeFailures, pass.StaleFinalizeDeferred))
+	}
+	t.Fatalf("no pass of %d redrove the run: %s", staleFinalizePassBound, strings.Join(outcomes, ", "))
+	return nil, time.Time{}
+}
+
+// staleFinalizeTestInterval is one stage interval (10 min) and a minute, so
+// every pass of stepUntilRedriven runs the stage.
+const staleFinalizeTestInterval = 11 * time.Minute
+
+// nextTick is a relay tick after a redrive: past the publisher's own clock
+// stamp, and inside the stage interval of the pass at redroveAt, so the
+// stage does not run again.
+func nextTick(redroveAt time.Time) time.Time {
+	tick := time.Now().UTC().Add(time.Second)
+	if redroveAt.After(tick) {
+		return redroveAt.Add(time.Second)
+	}
+	return tick
+}
+
+// The pass bound, proven with a forced miss: the first redrive stalls past its
+// per-run deadline, that pass counts one {redrive, deadline} failure and
+// publishes nothing, and the next pass redrives the run once.
+func TestReconcilerRedrivesAShapeDRunOnTheNextPassAfterADeadlineMiss(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	venue := startFinalizePendingVenue(t, ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	orgID, runID := uuid.NewString(), uuid.NewString()
+	venue.seedShapeD(t, ctx, orgID, runID, "2026-11-02", now.Add(-48*time.Hour))
+
+	venue.domainSQL.stallNext("FOR UPDATE OF run")
+	passes, _ := venue.stepUntilRedriven(t, ctx, now, runID)
+	wantFailures := []joboutbox.StaleFinalizeFailure{{Step: joboutbox.StaleFinalizeStepRedrive, Class: joboutbox.StaleFinalizeClassDeadline}}
+	if len(passes) < 2 || !equalFailures(passes[0].StaleFinalizeFailures, wantFailures) {
+		t.Fatalf("%d passes, first pass failures %+v; want the forced miss %+v and a later redrive",
+			len(passes), passes[0].StaleFinalizeFailures, wantFailures)
+	}
+	if rows := venue.redriveRows(t, ctx, runID); rows != 1 {
+		t.Fatalf("%d redrive rows of the run, want 1", rows)
 	}
 }
 

@@ -182,10 +182,17 @@ func declaresNil(function *ast.FuncDecl) bool {
 					found = true
 				}
 			}
-		case *ast.Field:
-			for _, ident := range value.Names {
-				if ident.Name == "nil" {
-					found = true
+		case *ast.FuncType:
+			for _, list := range []*ast.FieldList{value.Params, value.Results} {
+				if list == nil {
+					continue
+				}
+				for _, field := range list.List {
+					for _, ident := range field.Names {
+						if ident.Name == "nil" {
+							found = true
+						}
+					}
 				}
 			}
 		case *ast.RangeStmt:
@@ -213,6 +220,8 @@ func TestGuardBypassCensusFindsEveryWayToReachTheConstructor(t *testing.T) {
 		"a transport argument":              {"providerkind.go", header + `func NewProviderFromCredentials() { newProviderFromCredentialsWithTransport(1, http.DefaultTransport) }`, true},
 		"a shadowed nil":                    {"providerkind.go", header + `func NewProviderFromCredentials() { nil := http.DefaultTransport; newProviderFromCredentialsWithTransport(1, nil) }`, true},
 		"a nil parameter":                   {"providerkind.go", header + `func NewProviderFromCredentials(nil http.RoundTripper) { newProviderFromCredentialsWithTransport(1, nil) }`, true},
+		"a nil range variable":              {"providerkind.go", header + `func NewProviderFromCredentials() { for nil := range []int{1} { _ = nil }; newProviderFromCredentialsWithTransport(1, nil) }`, true},
+		"a struct field named nil":          {"providerkind.go", header + `func NewProviderFromCredentials() { _ = struct{ nil int }{}; newProviderFromCredentialsWithTransport(1, nil) }`, false},
 		"the constructor references itself": {"providerkind.go", header + `func newProviderFromCredentialsWithTransport() { _ = newProviderFromCredentialsWithTransport }`, true},
 	} {
 		t.Run(name, func(t *testing.T) {

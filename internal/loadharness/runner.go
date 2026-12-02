@@ -55,7 +55,9 @@ type outcome struct {
 // Run drives the profile against the config. Requests are scheduled at a
 // fixed rate (open loop) and latency is measured from the scheduled send
 // time, so a saturated server shows queueing delay instead of hiding it. A
-// request that finds the queue full is dropped and counts as a failure.
+// request that finds its target's queue full is dropped and counts as a
+// failure. Each target has its own queue and its own share of the profile's
+// concurrency, so a hung target cannot hold the workers of another.
 func Run(ctx context.Context, cfg Config, opt Options) (Report, error) {
 	if err := CheckHost(cfg.BaseURL, opt.AllowHosts); err != nil {
 		return Report{}, err
@@ -87,41 +89,54 @@ func Run(ctx context.Context, cfg Config, opt Options) (Report, error) {
 		return Report{}, errors.New("rate x duration schedules no request")
 	}
 	interval := time.Duration(float64(time.Second) / p.Rate)
-	jobs := make(chan job, max(p.Concurrency*4, 64))
+	sumWeight := 0
+	for _, t := range cfg.Targets {
+		sumWeight += t.Weight
+	}
+	jobs := make([]chan job, len(cfg.Targets))
+	workers := make([]int, len(cfg.Targets))
+	for i, t := range cfg.Targets {
+		if t.Weight > 0 {
+			workers[i] = max(p.Concurrency*t.Weight/sumWeight, 1)
+		}
+		jobs[i] = make(chan job, max(workers[i]*4, 64))
+	}
 	results := make([]acc, len(cfg.Targets))
 	var mu sync.Mutex
 	timeline := map[int]*bucketAcc{}
 
 	start := time.Now()
 	var wg sync.WaitGroup
-	for w := 0; w < p.Concurrency; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := range jobs {
-				tg := cfg.Targets[j.target]
-				o := send(ctx, client, base, tg, j.seq, getenv)
-				lat := time.Since(j.scheduled)
-				mu.Lock()
-				a := &results[j.target]
-				a.lat = append(a.lat, lat)
-				if o.failed {
-					a.errs++
+	for ti := range cfg.Targets {
+		for w := 0; w < workers[ti]; w++ {
+			wg.Add(1)
+			go func(queue <-chan job) {
+				defer wg.Done()
+				for j := range queue {
+					tg := cfg.Targets[j.target]
+					o := send(ctx, client, base, tg, j.seq, getenv)
+					lat := time.Since(j.scheduled)
+					mu.Lock()
+					a := &results[j.target]
+					a.lat = append(a.lat, lat)
+					if o.failed {
+						a.errs++
+					}
+					a.record(o.status, tg, j.scheduled.Sub(start))
+					sec := int(j.scheduled.Sub(start) / time.Second)
+					b := timeline[sec]
+					if b == nil {
+						b = &bucketAcc{}
+						timeline[sec] = b
+					}
+					b.lat = append(b.lat, lat)
+					if o.failed {
+						b.errors++
+					}
+					mu.Unlock()
 				}
-				a.record(o.status, tg, j.scheduled.Sub(start))
-				sec := int(j.scheduled.Sub(start) / time.Second)
-				b := timeline[sec]
-				if b == nil {
-					b = &bucketAcc{}
-					timeline[sec] = b
-				}
-				b.lat = append(b.lat, lat)
-				if o.failed {
-					b.errors++
-				}
-				mu.Unlock()
-			}
-		}()
+			}(jobs[ti])
+		}
 	}
 
 	for i := 0; i < total && ctx.Err() == nil; i++ {
@@ -134,7 +149,7 @@ func Run(ctx context.Context, cfg Config, opt Options) (Report, error) {
 		}
 		j := job{target: wheel[i%len(wheel)], seq: i, scheduled: at}
 		select {
-		case jobs <- j:
+		case jobs[j.target] <- j:
 		default:
 			mu.Lock()
 			results[j.target].dropped++
@@ -148,7 +163,9 @@ func Run(ctx context.Context, cfg Config, opt Options) (Report, error) {
 			mu.Unlock()
 		}
 	}
-	close(jobs)
+	for _, q := range jobs {
+		close(q)
+	}
 	wg.Wait()
 
 	in := ReportInput{

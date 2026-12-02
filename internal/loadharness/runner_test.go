@@ -79,6 +79,34 @@ func TestRunMeasuresFromScheduledTime(t *testing.T) {
 	}
 }
 
+func TestRunHungTargetDoesNotQueueFastTarget(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/hung" {
+			<-r.Context().Done()
+			return
+		}
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+	cfg := Config{BaseURL: srv.URL, Targets: []Target{
+		{Name: "hung", Method: "GET", Path: "/hung", Weight: 1, ExpectStatus: []int{200}},
+		{Name: "fast", Method: "GET", Path: "/fast", Weight: 1, ExpectStatus: []int{200}},
+	}}
+	rep, err := Run(context.Background(), cfg, Options{
+		Profile: Profile{Name: "iso", Rate: 40, Duration: 500 * time.Millisecond, Concurrency: 4},
+		Client:  &http.Client{Timeout: 300 * time.Millisecond},
+		Getenv:  func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range rep.Paths {
+		if p.Name == "fast" && (p.Count == 0 || p.P99Ms >= 150 || p.Errors != 0) {
+			t.Fatalf("hung target queued the fast target: %+v", p)
+		}
+	}
+}
+
 func TestRunNeverLeaksSecrets(t *testing.T) {
 	const secret = "s3cr3t-token-value"
 	var gotAuth, gotBody atomic.Value

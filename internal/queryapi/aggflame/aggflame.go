@@ -63,11 +63,10 @@
 //     (001_metrics_v2.sql), and Python's own fetch_throughput/
 //     fetch_throughput_by_type already read it `AS wct FINAL` -- this
 //     port matches that, no divergence.
-//   - work_item_team_attributions: this port's own copy of
-//     PRIMARY_WORK_ITEM_TEAM_ATTRIBUTION_SOURCE (api/queries/
-//     investment.py) is a verbatim, byte-for-byte port -- the same copy
-//     internal/quadrant already carries independently (this binary's
-//     established "own copy per file" convention, not a shared package).
+//   - work_item_team_attributions: read FINAL, newest snapshot per
+//     (repository, item), joined by the work item id alone; an id whose
+//     primary rows under several repositories name several teams has no
+//     team (primaryWorkItemTeamAttributionSource, clickhouse.go).
 //
 // CONFIRMED PYTHON DEAD-PARAMETER QUIRKS (ported verbatim, not fixed --
 // these are output-contract behaviours, not an RMT-dedup class issue this

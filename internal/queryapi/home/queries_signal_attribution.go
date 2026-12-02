@@ -12,7 +12,10 @@ import (
 // signalAttributionSQL counts the latest primary attribution for each
 // in-window work item. The work_items join supplies repository scope because
 // work_item_cycle_times is not repository keyed. It joins on provider too:
-// two providers may both use the same external work-item identifier.
+// two providers may both use the same external work-item identifier. Each
+// repository's copy of an item (work_items) takes the attribution of its own
+// repository (the table is keyed by repo_id and work_item_id), so a team scope
+// reads the copy in the team's repositories, never a newer copy elsewhere.
 //
 // The attribution subquery determines the latest record before its primary
 // flag is applied. A later non-primary record therefore truthfully leaves the
@@ -30,6 +33,7 @@ const signalAttributionSQL = `
      AND wi.provider = wct.provider
     INNER JOIN (
         SELECT
+            repo_id,
             provider,
             work_item_id,
             source,
@@ -37,17 +41,19 @@ const signalAttributionSQL = `
         FROM work_item_team_attributions FINAL
         WHERE org_id = {org_id:String}
           AND is_primary = 1
-          AND (provider, work_item_id, computed_at) IN (
+          AND (repo_id, provider, work_item_id, computed_at) IN (
               SELECT
+                  repo_id,
                   provider,
                   work_item_id,
                   max(computed_at)
               FROM work_item_team_attributions FINAL
               WHERE org_id = {org_id:String}
-              GROUP BY provider, work_item_id
+              GROUP BY repo_id, provider, work_item_id
           )
     ) AS a
-      ON a.work_item_id = wct.work_item_id
+      ON a.repo_id = wi.repo_id
+     AND a.work_item_id = wct.work_item_id
      AND a.provider = wct.provider
     WHERE wct.org_id = {org_id:String}
       AND wi.org_id = {org_id:String}

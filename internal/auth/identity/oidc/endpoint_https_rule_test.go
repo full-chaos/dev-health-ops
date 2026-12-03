@@ -16,7 +16,7 @@ func TestEndpointHTTPSRule(t *testing.T) {
 		"http://[::1]:9000/token":                 false,
 		"http://localhost:9000/token":             false,
 		"http://idp.example/token":                false,
-		"http://10.0.0.5/token":                   false,
+		"http://198.51.100.5/token":               false,
 		"http://192.0.2.1/token":                  false,
 		"http://[fe80::1%25lo]/token":             false,
 		"http://127.0.0.1.example/token":          false,

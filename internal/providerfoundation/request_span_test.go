@@ -506,6 +506,21 @@ func spanTestLateWrite(status int, retry bool) *http.Client {
 	return &http.Client{Transport: transport}
 }
 
+// spanTestReplayedWrite answers the first request with a same-origin 302 after its write was reported twice, as the
+// transport does when it replays a GET on a reused idle connection; the hop then fails before it is written.
+func spanTestReplayedWrite() *http.Client {
+	return &http.Client{Transport: spanTestTransport(func(request *http.Request) (*http.Response, error) {
+		if request.Response == nil {
+			if trace := httptrace.ContextClientTrace(request.Context()); trace != nil && trace.WroteRequest != nil {
+				trace.WroteRequest(httptrace.WroteRequestInfo{})
+				trace.WroteRequest(httptrace.WroteRequestInfo{})
+			}
+			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"/hop"}}, Body: io.NopCloser(strings.NewReader("")), Request: request}, nil
+		}
+		return nil, errors.New("aaaa")
+	})}
+}
+
 func spanTestStatusDoer(status int, header http.Header) HTTPDoerFunc {
 	return func(request *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(`{}`)), Request: request}, nil
@@ -637,6 +652,12 @@ func TestProviderRequestSpanKeepsTheStatusOfTheLastAttempt(t *testing.T) {
 			closeBody(response)
 			return err
 		}, status: http.StatusFound, attempts: 1, outcome: "failed", errorType: "transient"},
+		{name: "a replayed GET writes the first request twice, then the hop fails before it is written (no status)", call: func(t *testing.T, ctx context.Context) error {
+			client := spanTestClient(t, "https://api.example.test", spanTestReplayedWrite(), oneAttempt())
+			response, err := client.Do(ctx, http.MethodGet, "/repos/"+spanTestOwner+"/"+spanTestRepo, nil)
+			closeBody(response)
+			return err
+		}, attempts: 1, outcome: "failed", errorType: "transient"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

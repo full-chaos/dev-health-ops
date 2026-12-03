@@ -15,7 +15,8 @@ import (
 // The spans of the GitHub tests artifact steps and of the shared chunked executor. Each starts only under a recording
 // parent (never a new root) and carries counts and a fixed outcome word only: no artifact, run, owner or repository
 // id, no URL and no error text. A routine end (a continuation, an artifact that is gone, oversized or unreadable, a
-// contended budget, a cancellation) is an outcome word with no Error status; only a failure goes to EndWorkSpan.
+// contended budget, a cancellation) is an outcome word with no Error status. No step span ends through EndWorkSpan:
+// endStepSpan ends each one and, for a failure, sets the same exception event and Error status itself.
 const (
 	providerSyncTracerName = "github.com/full-chaos/dev-health-ops/internal/providersync"
 

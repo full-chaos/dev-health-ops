@@ -87,7 +87,8 @@ The platform is not starting from zero. Two independent JWT verification
 implementations already exist and one of them is materially better than the
 other:
 
-* `internal/queryapi/principal/verifier.go:62-109` uses
+* The query-api envelope verifier in `internal/queryapi/principal` (since
+  deleted; this ADR read it at lines 62-109 of its file) used
   `github.com/golang-jwt/jwt/v5` and pins issuer, audience, `exp` (via
   `WithExpirationRequired`, so an `exp`-less token is rejected rather than
   treated as non-expiring), the algorithm set (`WithValidMethods(["EdDSA"])`,
@@ -110,7 +111,7 @@ at the tag its consumer pins.
 Select, and record here as pinned versions at the start of the build:
 
 1. **JOSE/JWT: `github.com/golang-jwt/jwt/v5`**, with
-   `internal/queryapi/principal/verifier.go` promoted to the **canonical
+   the envelope verifier of `internal/queryapi/principal` (since deleted) promoted to the **canonical
    verification pattern** — every field it pins is mandatory for every platform
    token verifier, and the empty-issuer construction guard is mandatory.
 2. **JWKS: `dev-health-go/authverify`**, extended rather than re-implemented.

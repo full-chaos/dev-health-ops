@@ -94,7 +94,6 @@ internal/testsupport/venueoracle	golden.go	internal/pythonparity/pyidna
 internal/testsupport/venueoracle	golden.go	internal/pythonparity/pyunicodedata
 internal/testsupport/venueoracle	golden.go	internal/queryapi/graph
 internal/testsupport/venueoracle	golden.go	internal/queryapi/people/summaryvenue
-internal/testsupport/venueoracle	golden.go	internal/queryapi/principal
 internal/testsupport/venueoracle	golden.go	internal/queryapi/recommendations
 internal/testsupport/venueoracle	golden.go	internal/queryapi/server
 internal/testsupport/venueoracle	golden.go	internal/queryapi/timewindow
@@ -178,7 +177,6 @@ internal/testsupport/venueoracle	golden_walk.go	internal/providersync
 internal/testsupport/venueoracle	golden_walk.go	internal/pushcli
 internal/testsupport/venueoracle	golden_walk.go	internal/queryapi/graph
 internal/testsupport/venueoracle	golden_walk.go	internal/queryapi/people/summaryvenue
-internal/testsupport/venueoracle	golden_walk.go	internal/queryapi/principal
 internal/testsupport/venueoracle	golden_walk.go	internal/queryapi/recommendations
 internal/testsupport/venueoracle	golden_walk.go	internal/queryapi/server
 internal/testsupport/venueoracle	golden_walk.go	internal/queryapi/timewindow
@@ -292,7 +290,6 @@ internal/testsupport/venueoracle	opened.go	internal/pythonparity/pyidna
 internal/testsupport/venueoracle	opened.go	internal/pythonparity/pyunicodedata
 internal/testsupport/venueoracle	opened.go	internal/queryapi/graph
 internal/testsupport/venueoracle	opened.go	internal/queryapi/people/summaryvenue
-internal/testsupport/venueoracle	opened.go	internal/queryapi/principal
 internal/testsupport/venueoracle	opened.go	internal/queryapi/recommendations
 internal/testsupport/venueoracle	opened.go	internal/queryapi/server
 internal/testsupport/venueoracle	opened.go	internal/queryapi/timewindow

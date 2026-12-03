@@ -62,7 +62,7 @@ func Resolve(
 		resultTeamID = &teamID
 	}
 
-	history, err := loadThroughputHistory(
+	history, doublySeen, err := loadThroughputHistory(
 		ctx, client, orgID, input.TeamIds, input.WorkScopeID, input.HistoryWeeks, now,
 	)
 	if err != nil {
@@ -138,9 +138,11 @@ func Resolve(
 		// rather than merely empty.
 		// No current WIP is read on this path either: the overlay is computed from zeros, so it is NO_ROWS.
 		// Nor is a review or incident read: those two are NO_ROWS as well.
-		return toModel(noHistoryForecastID, now, empty, backlog, newestDayRead{state: model.NewestDayStateNoRows},
+		forecast := toModel(noHistoryForecastID, now, empty, backlog, newestDayRead{state: model.NewestDayStateNoRows},
 			nil, nil, newestDayRead{}, coverage,
-			overlayRead{state: model.NewestDayStateNoRows}, overlayRead{state: model.NewestDayStateNoRows}), nil
+			overlayRead{state: model.NewestDayStateNoRows}, overlayRead{state: model.NewestDayStateNoRows})
+		forecast.DoublySeen = doublySeen
+		return forecast, nil
 	}
 
 	currentWIP, averageWIP, current, err := loadWorkItemOverlay(
@@ -202,7 +204,9 @@ func Resolve(
 		"duration_ms", time.Since(started).Milliseconds(),
 	)
 
-	return toModel(uuid.NewString(), now, result, backlog, current, staleP50, staleP90, stale, coverage, review, incident), nil
+	forecast := toModel(uuid.NewString(), now, result, backlog, current, staleP50, staleP90, stale, coverage, review, incident)
+	forecast.DoublySeen = doublySeen
+	return forecast, nil
 }
 
 // distinctTeamIDs is a team selection as a set: each id once, in the order of its first use.

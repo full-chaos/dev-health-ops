@@ -335,6 +335,26 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
           overwrite: true
+      - name: Reduce the leg's go test -json to per-test timings
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true
+        # CHAOS-13716: as go-quality.yml (CHAOS-11684): one row per finished test, package<TAB>test<TAB>action<TAB>elapsed seconds, gzipped; no test
+        # output leaves the runner. Main and merge_group runs only. The leg's pass or fail is decided by the test step, never by this one.
+        run: |
+          mkdir -p go-test-timings
+          for f in "${RUNNER_TEMP}"/go-test-leg-json/*.json; do
+            [ -f "${f}" ] || continue
+            jq -R -r 'fromjson? | select(type == "object" and ((.Test // "") != "") and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | [.Package, .Test, .Action, (.Elapsed // 0)] | @tsv' "${f}"
+          done | gzip -9 > "go-test-timings/auth-race-${{ matrix.leg }}.tsv.gz"
+      - name: Upload the leg's per-test timings
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-test-timings-auth-race-${{ matrix.leg }}
+          path: go-test-timings/
+          retention-days: 14
+          if-no-files-found: warn
       - name: Save the Go module and build caches (main pushes and the merge queue only)
         if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -431,6 +451,26 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
           overwrite: true
+      - name: Reduce the leg's go test -json to per-test timings
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true
+        # CHAOS-13716: as go-quality.yml (CHAOS-11684): one row per finished test, package<TAB>test<TAB>action<TAB>elapsed seconds, gzipped; no test
+        # output leaves the runner. Main and merge_group runs only. The leg's pass or fail is decided by the test step, never by this one.
+        run: |
+          mkdir -p go-test-timings
+          for f in "${RUNNER_TEMP}"/go-test-leg-json/*.json; do
+            [ -f "${f}" ] || continue
+            jq -R -r 'fromjson? | select(type == "object" and ((.Test // "") != "") and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | [.Package, .Test, .Action, (.Elapsed // 0)] | @tsv' "${f}"
+          done | gzip -9 > "go-test-timings/auth-race-integration-${{ matrix.leg }}.tsv.gz"
+      - name: Upload the leg's per-test timings
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: go-test-timings-auth-race-integration-${{ matrix.leg }}
+          path: go-test-timings/
+          retention-days: 14
+          if-no-files-found: warn
       - name: Save the Go module and build caches (main pushes and the merge queue only)
         if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

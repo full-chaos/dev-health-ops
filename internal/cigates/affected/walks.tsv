@@ -7,6 +7,7 @@ deploy/helm/dev-health	auth_orgs_owned_removed_test.go	deploy/helm/dev-health/te
 deploy/helm/dev-health	auth_session_secret_script_test.go	unexpressed	-	-
 deploy/helm/dev-health	auth_sso_jit_test.go	deploy/helm/dev-health/templates	dir	*
 deploy/helm/dev-health	auth_switch_strict_test.go	deploy/helm/dev-health/templates	dir	*
+deploy/helm/dev-health	chart_test_inputs_test.go	deploy/helm/dev-health/templates	tree	*
 deploy/helm/dev-health	helm_namespace_test.go	deploy/helm/dev-health	dir	*
 deploy/helm/dev-health	render_cache_test.go	deploy/helm/dev-health	tree	*
 deploy/helm/dev-health	render_cache_test.go	unexpressed	-	-
@@ -179,7 +180,6 @@ internal/auth/writerinventory	scan_test.go	internal/storage/postgres/authschema/
 internal/auth/writerinventory	session_revoke_census_test.go	internal	tree	*.go
 internal/auth/writerinventory	users_guard_census_test.go	.	tree	*.sql
 internal/auth/writerinventory	users_guard_census_test.go	unexpressed	-	-
-internal/bigboycompose	billing_edge_override_test.go	unexpressed	-	-
 internal/chmigrate	archive_test.go	internal/chmigrate	dir	*
 internal/chmigrate	archive_test.go	internal/chmigrate/archive/sql	dir	*
 internal/chmigrate	rollback_version_row_test.go	internal/chmigrate/rollback	dir	*
@@ -189,17 +189,6 @@ internal/cigates/affected	reach.go	unexpressed	-	-
 internal/cigates/affected	reachcache.go	unexpressed	-	-
 internal/cigates/affected	scan.go	unexpressed	-	*.go
 internal/cigates/affected	scan.go	unexpressed	-	-
-internal/cigates/bigboy	compose_ch_users_test.go	unexpressed	-	-
-internal/cigates/bigboy	compose_one_file_test.go	unexpressed	-	-
-internal/cigates/bigboy	composecfg_misc_test.go	unexpressed	-	-
-internal/cigates/bigboy	cut_compose_chain_test.go	unexpressed	-	-
-internal/cigates/bigboy	cut_harness_test.go	unexpressed	-	-
-internal/cigates/bigboy	harness_test.go	unexpressed	-	-
-internal/cigates/bigboy	repin_old8_guard_test.go	unexpressed	-	-
-internal/cigates/bigboy	repin_support_test.go	unexpressed	-	-
-internal/cigates/bigboyrender	guards_test.go	unexpressed	-	-
-internal/cigates/bigboyrender	parity_test.go	internal/cigates/bigboyrender/testdata/parity	dir	*
-internal/cigates/bigboyrender	parity_test.go	unexpressed	-	-
 internal/cigates/cachepoison	cachepoison_test.go	.github/workflows	dir	*
 internal/cigates/chartgates	dashboard_authslo_test.go	unexpressed	-	-
 internal/cigates/chartgates	dashboard_onequery_test.go	unexpressed	-	-
@@ -252,7 +241,6 @@ internal/cigates/raceunweighted	raceunweighted_test.go	unexpressed	-	-
 internal/cigates/releasetag	parity_test.go	internal/cigates/releasetag/testdata/parity	dir	*
 internal/cigates/releasetag	parity_test.go	unexpressed	-	-
 internal/cigates/releasetag	refusals_test.go	internal/cigates/releasetag	dir	*
-internal/cigates/routing	chart_test.go	unexpressed	-	-
 internal/cigates/scripts	auth_queue_relevance_test.go	ci/lib	dir	*
 internal/cigates/scripts	census_ops_script_test.go	unexpressed	-	-
 internal/cigates/scripts	chmigrate_archive_frozen_test.go	internal/chmigrate/archive	tree	*
@@ -271,6 +259,7 @@ internal/cigates/scripts	tmp_dirs_removed_test.go	unexpressed	-	-
 internal/cigates/scripts	toolchain_paths_test.go	.	tree	*_test.go
 internal/cigates/scripts	toolchain_paths_test.go	unexpressed	-	-
 internal/cigates/sharedserver	batch_a_test.go	unexpressed	-	-
+internal/cigates/sharedserver	isolated_scope_test.go	unexpressed	-	*_test.go
 internal/cigates/sharedserver	optin_test.go	internal	tree	*_test.go
 internal/cigates/sharedserver	sharedserver_test.go	internal	tree	*_test.go
 internal/cigates/sharedserver	template_schema_test.go	unexpressed	-	-
@@ -295,7 +284,6 @@ internal/cigates/workflows	live_e2e_auth_stack_test.go	*.md	dir	*
 internal/cigates/workflows	live_e2e_auth_stack_test.go	.github/docs-legacy	tree	*
 internal/cigates/workflows	live_e2e_auth_stack_test.go	.github/workflows/*.yml	dir	*
 internal/cigates/workflows	live_e2e_auth_stack_test.go	ci/*.sh	dir	*
-internal/cigates/workflows	live_e2e_auth_stack_test.go	ci/bigboy/*.yml	dir	*
 internal/cigates/workflows	live_e2e_auth_stack_test.go	compose.yml	dir	*
 internal/cigates/workflows	live_e2e_auth_stack_test.go	deploy	tree	*.yaml
 internal/cigates/workflows	live_e2e_auth_stack_test.go	docs	tree	*
@@ -320,6 +308,7 @@ internal/cigates/workflows	workflows_venue_shards_test.go	ci/venue_oracle_weight
 internal/cigates/workflows	workflows_venue_shards_test.go	unexpressed	-	-
 internal/clicredentials	opensites_test.go	cmd	tree	*.go
 internal/clicredentials	opensites_test.go	internal	tree	*.go
+internal/clicredentials	rawcause_consumers_test.go	internal/synccli	dir	*
 internal/deploy/gitgate	gitgate.go	unexpressed	-	-
 internal/deploy/inputs	hookrender_test.go	unexpressed	-	-
 internal/deploy/renderdiff	gaps_test.go	unexpressed	-	-
@@ -333,7 +322,6 @@ internal/fixturescli	dropped_columns_census_test.go	internal/chmigrate/sql	dir	*
 internal/fixturescli	generate_test.go	internal/fixturescli/testdata/generate	dir	*
 internal/fixturescli	synthetic_test.go	internal/fixturescli/testdata/synthetic	dir	*
 internal/goapicli/prove	runbook_flags_test.go	docs	tree	*
-internal/goapicli/restprove	runbook_flags_test.go	docs	tree	*
 internal/goapicli/routing	docs_guards_test.go	ci	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	docs_guards_test.go	cmd	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	docs_guards_test.go	docs	tree	*.go|*.md|*.py|*.sh
@@ -341,9 +329,7 @@ internal/goapicli/routing	docs_guards_test.go	docs	tree	*.md
 internal/goapicli/routing	docs_guards_test.go	internal	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	docs_guards_test.go	src	tree	*.go|*.md|*.py|*.sh
 internal/goapicli/routing	sinks_test.go	internal/goapicli/routing	dir	*
-internal/goapiproof	catalog_path_wiring_test.go	unexpressed	-	-
 internal/goapiproof	edge_bearer_env_var_absence_test.go	unexpressed	-	*.go
-internal/goapiproof	writeskew_inventory_test.go	unexpressed	-	-
 internal/gqlgenguard	confinement_test.go	unexpressed	-	-
 internal/gqlgenguard	copyandwrite_test.go	unexpressed	-	-
 internal/gqlgenguard	guard.go	unexpressed	-	-
@@ -486,6 +472,7 @@ internal/pythonparity	jsonsorted_golden_test.go	internal/pythonparity/testdata	d
 internal/pythonparity/pyunicodedata	import_guard_test.go	.	tree	*.go
 internal/queryapi/activeteams	census_test.go	internal/queryapi	tree	*.go
 internal/queryapi/aianalytics	pr_root_id_census_test.go	internal/queryapi/aianalytics	dir	*
+internal/queryapi/aianalytics	team_scope_rule_doc_14690_test.go	internal/queryapi/aianalytics	dir	*
 internal/queryapi/aianalytics	umd_team_scope_census_14101_test.go	unexpressed	-	-
 internal/queryapi/analytics	analytics_settings_gate_test.go	internal/queryapi/analytics	dir	*
 internal/queryapi/analytics	canonical_only_census_test.go	internal/queryapi/analytics	dir	*
@@ -595,6 +582,7 @@ internal/teamcreated	census_test.go	cmd	tree	*
 internal/teamcreated	census_test.go	internal	tree	*
 internal/teamprovider	census_test.go	cmd	tree	*
 internal/teamprovider	census_test.go	internal	tree	*
+internal/testsupport/cacheinputs	cacheinputs.go	unexpressed	-	-
 internal/testsupport/chschema	contract1_squash_integration_test.go	internal/chmigrate/archive/sql	dir	*
 internal/testsupport/chschema	contract_test.go	internal/testsupport/chschema	dir	*
 internal/testsupport/chschema	contract_test.go	unexpressed	-	-

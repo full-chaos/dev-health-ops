@@ -54,8 +54,14 @@ func TestLiveE2EAuthFlagsEqualPhase4Chart(t *testing.T) {
 			env, _ := at(container, "env").([]any)
 			for _, entry := range env {
 				name, _ := at(entry, "name").(string)
+				value := strings.TrimPrefix(envEntryValue(entry), "value:")
+				// go-api names the provisioning switch in every render ("false" by default, CHAOS-10867); the live e2e runs it off, which the
+				// table states by leaving it out.
+				if name == "AUTH_PROXY_ORG_PROVISIONING" && value == "false" {
+					continue
+				}
 				if strings.HasPrefix(name, "AUTH_PROXY_") && name != "AUTH_PROXY_URL" {
-					want[name] = strings.TrimPrefix(envEntryValue(entry), "value:")
+					want[name] = value
 				}
 			}
 		}

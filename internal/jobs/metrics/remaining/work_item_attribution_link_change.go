@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/remaining/stepcause"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/workgraph/linktier"
 	"github.com/full-chaos/dev-health-ops/internal/teamattribution"
@@ -162,7 +164,7 @@ func (executor *WorkItemAttributionExecutor) loadLinkChangedIssues(
 		}
 		for _, id := range chunk {
 			subject, known := subjects[id]
-			row, rowed := stored[id]
+			row, rowed := stored[linkChangeStoredKey(id, subject.RepoID)]
 			if !known || !rowed {
 				continue
 			}
@@ -266,20 +268,33 @@ ORDER BY work_item_id`, orgID, orgID)
 	return ids, stepcause.Failure(stepcause.IterateLinkChangeCandidates, rows.Err())
 }
 
-// loadLinkChangeStoredRows reads the newest row set of each item of ids: its
-// primary row and its link-derived repo_ownership rows.
+// linkChangeStoredKey keys the stored row set of one copy of an item: an id
+// can be stored under more than one repository (a GitHub issue on a Projects
+// v2 board is also written under the zero repository), and each copy's rows
+// are its own.
+func linkChangeStoredKey(workItemID string, repoID *string) string {
+	repo := uuid.Nil.String()
+	if repoID != nil && *repoID != "" {
+		repo = *repoID
+	}
+	return workItemID + "\x00" + repo
+}
+
+// loadLinkChangeStoredRows reads the newest row set of each copy of each item
+// of ids, keyed by linkChangeStoredKey: its primary row and its link-derived
+// repo_ownership rows.
 func (executor *WorkItemAttributionExecutor) loadLinkChangeStoredRows(
 	ctx context.Context, orgID string, ids []string,
 ) (map[string]linkChangeStored, error) {
 	rows, err := executor.conn.Query(ctx, `
-SELECT work_item_id, toString(source), ifNull(team_id, ''), is_primary = 1, evidence, computed_at
+SELECT work_item_id, toString(repo_id), toString(source), ifNull(team_id, ''), is_primary = 1, evidence, computed_at
 FROM work_item_team_attributions FINAL
 WHERE org_id = ? AND has(?, work_item_id)
-  AND (work_item_id, computed_at) IN (
-      SELECT work_item_id, max(computed_at)
+  AND (repo_id, work_item_id, computed_at) IN (
+      SELECT repo_id, work_item_id, max(computed_at)
       FROM work_item_team_attributions
       WHERE org_id = ? AND has(?, work_item_id)
-      GROUP BY work_item_id)
+      GROUP BY repo_id, work_item_id)
   AND (is_primary = 1 OR (source = 'repo_ownership' AND position(evidence, '`+linkChangeEvidenceIn+`') > 0))`,
 		orgID, ids, orgID, ids)
 	if err != nil {
@@ -288,13 +303,14 @@ WHERE org_id = ? AND has(?, work_item_id)
 	defer func() { _ = rows.Close() }()
 	result := map[string]linkChangeStored{}
 	for rows.Next() {
-		var id, source, team, evidence string
+		var id, repo, source, team, evidence string
 		var primary bool
 		var computedAt time.Time
-		if err := rows.Scan(&id, &source, &team, &primary, &evidence, &computedAt); err != nil {
+		if err := rows.Scan(&id, &repo, &source, &team, &primary, &evidence, &computedAt); err != nil {
 			return nil, stepcause.Failure(stepcause.ScanNewestRowLinkChange, err)
 		}
-		row := result[id]
+		key := linkChangeStoredKey(id, &repo)
+		row := result[key]
 		row.ComputedAt = computedAt
 		if primary {
 			row.PrimarySource, row.PrimaryTeam = source, team
@@ -304,7 +320,7 @@ WHERE org_id = ? AND has(?, work_item_id)
 				row.Named = append(row.Named, link)
 			}
 		}
-		result[id] = row
+		result[key] = row
 	}
 	return result, stepcause.Failure(stepcause.IterateNewestRowsLinkChange, rows.Err())
 }

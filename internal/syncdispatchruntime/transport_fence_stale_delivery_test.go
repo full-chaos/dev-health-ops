@@ -304,6 +304,9 @@ func (s *fenceServer) domainQuery(backend *pgproto3.Backend, sql string) bool {
 		fenceCommand(backend, "UPDATE 1")
 	case strings.HasPrefix(sql, "SELECT 1 FROM public.sync_runs WHERE id ="):
 		fenceRows(backend, []uint32{23}, []string{"1"})
+	case strings.HasPrefix(sql, "SELECT status FROM public.sync_runs WHERE id ="):
+		// The run status every termination reads again under the run lock (CHAOS-10014).
+		fenceRows(backend, []uint32{25}, []string{s.runStatus()})
 	case strings.HasPrefix(sql, "SELECT status FROM public.sync_run_units"):
 		rows := [][]string{{s.unitStatus()}}
 		if s.finishedUnit {

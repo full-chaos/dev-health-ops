@@ -309,7 +309,7 @@ func TestNewHeatmapWorkHandlerServesTheSelectedFilterKeysLast(t *testing.T) {
 	for target, want := range map[string]string{
 		"/api/v1/heatmap?type=context_switch&metric=repo_touchpoints":                       `"evidence":null,"repo_filter_applied":null,"filter_empty_reason":null}`,
 		"/api/v1/heatmap?type=context_switch&metric=repo_touchpoints&repo_ids=acme/missing": `"repo_filter_applied":true,"filter_empty_reason":"repository_not_found"}`,
-		"/api/v1/heatmap?type=context_switch&metric=repo_touchpoints&repo_ids=&team_ids=t1": `"repo_filter_applied":null,"filter_empty_reason":null}`,
+		"/api/v1/heatmap?type=context_switch&metric=repo_touchpoints&repo_ids=&team_ids=t1": `"repo_filter_applied":null,"filter_empty_reason":"team_owns_no_repository"}`,
 	} {
 		req := httptest.NewRequest(http.MethodGet, target, nil)
 		req = req.WithContext(authctx.WithClaims(req.Context(), authctx.Claims{OrgID: "org-1", Scope: pepgate.Legacy("org-1")}))

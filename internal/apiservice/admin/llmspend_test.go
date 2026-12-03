@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
 )
 
@@ -97,5 +98,58 @@ func TestSpendWindowStartNaiveIsLocalTime(t *testing.T) {
 	aware, err := spendWindowStart(pytime.DateTime{Time: time.Date(2026, 9, 25, 5, 0, 0, 0, time.UTC), Aware: true})
 	if err != nil || !aware.Equal(time.Date(2026, 9, 25, 5, 0, 0, 0, time.UTC)) {
 		t.Errorf("aware value moved by the local zone: %v, %v", aware, err)
+	}
+}
+
+// TestStoredFailureClasses pins what the spend reader takes from a unit's
+// errors document: each distinct stored llm_failure_class once, a class
+// outside the closed set as "other", and nothing from a document that is not
+// a list of strings.
+func TestStoredFailureClasses(t *testing.T) {
+	for _, c := range []struct {
+		name, errors string
+		want         []string
+	}{
+		{"one class", `["llm_task_failed","llm_failure_class:rate_limit"]`, []string{"rate_limit"}},
+		{"same class twice counts once", `["llm_failure_class:auth","llm_task_failed","llm_failure_class:auth"]`, []string{"auth"}},
+		{"two classes in order", `["llm_failure_class:auth","llm_failure_class:rate_limit"]`, []string{"auth", "rate_limit"}},
+		{"unknown class is other", `["llm_failure_class:boom-secret"]`, []string{"other"}},
+		{"unknown classes count other once", `["llm_failure_class:a","llm_failure_class:b"]`, []string{"other"}},
+		{"empty class is other", `["llm_failure_class:"]`, []string{"other"}},
+		{"no tag", `["llm_task_failed"]`, nil},
+		{"near prefix", `["llm_failure_classx:auth"]`, nil},
+		{"empty document", "", nil},
+		{"not json", "not json", nil},
+		{"object", "{}", nil},
+		{"out-of-range number beside a class", `["llm_failure_class:auth",1e400]`, []string{"auth"}},
+		{"non-string entries", `[1,null,{"a":1},["llm_failure_class:auth"]]`, nil},
+	} {
+		got := storedFailureClasses(c.errors)
+		if len(got) != len(c.want) {
+			t.Errorf("%s: %q = %v, want %v", c.name, c.errors, got, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("%s: %q = %v, want %v", c.name, c.errors, got, c.want)
+				break
+			}
+		}
+	}
+}
+
+// TestSpendRunItemLLMFailureClassesKey pins the served key beside the
+// unchanged failures_by_class.
+func TestSpendRunItemLLMFailureClassesKey(t *testing.T) {
+	classes := pyjson.NewObject()
+	classes.Set("auth", pyjson.IntOf(2))
+	failures := pyjson.NewObject()
+	failures.Set("llm_task_failed", pyjson.IntOf(2))
+	body, err := pyjson.Marshal(spendRunItem(spendRun{runID: "run-1", failures: failures, llmFailureClasses: classes}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(body), `"failures_by_class":{"llm_task_failed":2},"llm_failure_classes":{"auth":2}}`) {
+		t.Errorf("item = %s", body)
 	}
 }

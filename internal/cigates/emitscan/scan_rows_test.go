@@ -345,15 +345,22 @@ func TestMetricFunctionMarkingIsLinearAndKeepsItsScope(t *testing.T) {
 		return "func f(c metric.Int64Counter, v string) {\n\t_ = " + strings.Repeat("g(func() { _ = metric.WithAttributes() }, ", n) + "0" + strings.Repeat(")", n) + "\n}\n"
 	})
 
-	// The same 24000 closures, in chains of depth n (the parser stops near depth 1000): work that is linear in the closures costs the same at any depth, a
-	// scan of the open functions at every metric call costs more as the chains deepen.
-	costRatio(t, "24000 closures in chains of depth n", 25, 800, 1.6, func(n int) string {
+	// The same 24000 closures, in chains of depth n (the parser stops near depth 1000): work that is linear in the closures charges the same steps at
+	// any depth, a scan of the open functions at every metric call charges more as the chains deepen. Steps, not time: a ratio of times is noisy under race.
+	stepsAt := func(n int) int {
 		var b strings.Builder
 		for i := 0; i < 24000/n; i++ {
 			fmt.Fprintf(&b, "func f%d(c metric.Int64Counter) {\n%s%s}\n", i, strings.Repeat("func() {\n\t_ = metric.WithAttributes()\n", n), strings.Repeat("}()\n", n))
 		}
-		return b.String()
-	})
+		steps, over, err := emitscan.ScanSteps(header + b.String())
+		if err != nil || over {
+			t.Fatalf("24000 closures in chains of depth %d: scan did not finish (over %v, err %v)", n, over, err)
+		}
+		return steps
+	}
+	if shallow, deep := stepsAt(25), stepsAt(800); float64(deep) > 1.25*float64(shallow) {
+		t.Errorf("24000 closures in chains of depth 800 charged %d steps, depth 25 charged %d, want at most 1.25x (work must not grow with depth)", deep, shallow)
+	}
 
 	closure := "func f(c metric.Int64Counter, v string) {\n\tx := attribute.String(\"user_id\", v)\n\t_ = x\n\tfunc() {\n\t\t_ = metric.WithAttributes()\n\t}()\n}\n"
 	if got := scanSource(t, header+closure); !hasFinding(got, "R2", "user_id") {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 	"gopkg.in/yaml.v3"
 )
 
@@ -258,6 +259,7 @@ func (r *gitRepo) classify(base, head string) string {
 	r.t.Helper()
 	cmd := exec.Command("bash", filepath.Join(repoRoot(r.t), "ci", "codeql_docs_only.sh"), base, head)
 	cmd.Dir = r.dir
+	cmd.Env = cienv.Scrubbed()
 	out, err := cmd.Output()
 	if err != nil {
 		r.t.Fatalf("classifier failed: %v", err)
@@ -266,8 +268,8 @@ func (r *gitRepo) classify(base, head string) string {
 }
 
 // seedGoYml is the smallest base go.yml the classifier parses: its on.push.paths are the Go test inputs that are never
-// docs-only. ci/bigboy/** stands in for the real list's Go-read docs paths.
-const seedGoYml = "name: Go\non:\n  push:\n    branches: [main]\n    paths:\n      # a comment line is skipped\n      - '**/*.go'\n      - 'ci/bigboy/**'\n      - 'docs/go-*.md'\n  pull_request:\n    paths:\n      - 'docs/**'\n"
+// docs-only. ci/gate-inputs/** stands in for the real list's Go-read docs paths.
+const seedGoYml = "name: Go\non:\n  push:\n    branches: [main]\n    paths:\n      # a comment line is skipped\n      - '**/*.go'\n      - 'ci/gate-inputs/**'\n      - 'docs/go-*.md'\n  pull_request:\n    paths:\n      - 'docs/**'\n"
 
 func seedFiles() map[string]string {
 	return map[string]string{"seed.txt": "s", ".github/workflows/go.yml": seedGoYml}
@@ -281,7 +283,7 @@ func TestCodeQLDocsOnlyClassifier(t *testing.T) {
 		want  string
 	}{
 		{"markdown in a directory (the 10950 shape)", map[string]string{"ci/other/README.md": "a"}, map[string]string{"ci/other/README.md": "b"}, "true"},
-		{"a docs path the base go.yml lists as a Go input (the 10950 file: ci/bigboy/**)", map[string]string{"ci/bigboy/README.md": "a"}, map[string]string{"ci/bigboy/README.md": "b"}, "false"},
+		{"a docs path the base go.yml lists as a Go input (the 10950 file: ci/gate-inputs/**)", map[string]string{"ci/gate-inputs/README.md": "a"}, map[string]string{"ci/gate-inputs/README.md": "b"}, "false"},
 		{"a docs/ file a single-star Go input glob matches", nil, map[string]string{"docs/go-migration-matrix.md": "x"}, "false"},
 		{"a single star does not cross a directory", nil, map[string]string{"docs/go-x/a.md": "x"}, "true"},
 		{"pull_request paths are not read (push paths are the Go inputs)", nil, map[string]string{"docs/a.md": "x"}, "true"},
@@ -339,7 +341,7 @@ func TestCodeQLDocsOnlyClassifierFailsClosedWhenGitFailsAfterOutput(t *testing.T
 	}
 	cmd := exec.Command("bash", filepath.Join(repoRoot(t), "ci", "codeql_docs_only.sh"), base, head)
 	cmd.Dir = r.dir
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = cienv.Scrubbed("PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"))
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("classifier failed: %v", err)
@@ -349,6 +351,7 @@ func TestCodeQLDocsOnlyClassifierFailsClosedWhenGitFailsAfterOutput(t *testing.T
 	}
 	cmd = exec.Command("bash", filepath.Join(repoRoot(t), "ci", "codeql_docs_only.sh"), base, head)
 	cmd.Dir = r.dir
+	cmd.Env = cienv.Scrubbed()
 	if out, _ := cmd.Output(); strings.TrimSpace(string(out)) != "true" {
 		t.Errorf("control: the real git on the same input = %q, want true", out)
 	}
@@ -371,6 +374,7 @@ func TestCodeQLDocsOnlyClassifierFailsClosedOnBadInput(t *testing.T) {
 	} {
 		cmd := exec.Command("bash", append([]string{filepath.Join(repoRoot(t), "ci", "codeql_docs_only.sh")}, args...)...)
 		cmd.Dir = r.dir
+		cmd.Env = cienv.Scrubbed()
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("%s: classifier failed: %v", name, err)

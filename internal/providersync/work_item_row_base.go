@@ -119,19 +119,14 @@ const (
 // pair must be proven to fill the field by TestWorkItemHierarchyMatrix.
 var workItemHierarchyExceptions = map[string]map[string]workItemFieldException{
 	githubIssueSourceKind: {
-		workItemFieldParentID: {Ticket: "CHAOS-9856", Reason: "the GitHub sub-issue parent is not collected yet (GraphQL Issue.parent)"},
-		workItemFieldEpicID:   {Ticket: "CHAOS-9852", Reason: "GitHub has no epic object"},
+		workItemFieldEpicID: {Ticket: "CHAOS-9852", Reason: "GitHub has no epic object"},
 	},
 	githubPullRequestSourceKind: {
 		workItemFieldParentID: {Ticket: "CHAOS-9852", Reason: "a GitHub pull request has no parent work item"},
 		workItemFieldEpicID:   {Ticket: "CHAOS-9852", Reason: "GitHub has no epic object"},
 	},
 	githubProjectV2ItemSourceKind: {
-		workItemFieldParentID: {Ticket: "CHAOS-9856", Reason: "the GitHub sub-issue parent is not collected yet (GraphQL Issue.parent)"},
-		workItemFieldEpicID:   {Ticket: "CHAOS-9852", Reason: "GitHub has no epic object"},
-	},
-	gitlabIssueSourceKind: {
-		workItemFieldParentID: {Ticket: "CHAOS-9858", Reason: "the GitLab work-item hierarchy parent is not collected yet"},
+		workItemFieldEpicID: {Ticket: "CHAOS-9852", Reason: "GitHub has no epic object"},
 	},
 	gitlabMergeRequestSourceKind: {
 		workItemFieldParentID: {Ticket: "CHAOS-9852", Reason: "a GitLab merge request has no parent work item"},

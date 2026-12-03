@@ -34,6 +34,70 @@ var batchB = []string{
 	"internal/teamownership",
 }
 
+// batchC lists the packages of the third batch of the adoption (small packages,
+// one to six start sites each), under the same rule as batchA.
+var batchC = []string{
+	"internal/aicli",
+	"internal/api/audit",
+	"internal/api/licensing",
+	"internal/api/policy",
+	"internal/atlassianteams",
+	"internal/goapicli/routing",
+	"internal/goapiproof/writeproof",
+	"internal/jobrescue",
+	"internal/jobs/investment/categorize",
+	"internal/jobs/investment/chquery",
+	"internal/jobs/investment/chwrite",
+	"internal/jobs/metrics/changefailure",
+	"internal/jobs/metrics/daily/repouser",
+	"internal/jobs/pagerduty",
+	"internal/jobs/repair",
+	"internal/jobs/system",
+	"internal/jobs/workgraph",
+	"internal/jobs/workgraph/edges",
+	"internal/jobs/workgraph/issuecommitedges",
+	"internal/jobs/workgraph/issuepredges",
+	"internal/jobs/workgraph/issueprlinks",
+	"internal/jobs/workgraph/operationaledges",
+	"internal/jobs/workgraph/prcommit",
+	"internal/llmorgsettings",
+	"internal/metricscli",
+	"internal/operationalbackfill",
+	"internal/orgactivity/refresh",
+	"internal/platform/selfprobe",
+	"internal/queryapi/aianalytics",
+	"internal/queryapi/busfactor",
+	"internal/queryapi/capacityforecast",
+	"internal/queryapi/cognitiveload",
+	"internal/queryapi/complexitytimeseries",
+	"internal/queryapi/datahealth",
+	"internal/queryapi/explain",
+	"internal/queryapi/featureflags",
+	"internal/queryapi/filteroptions",
+	"internal/queryapi/hotspots",
+	"internal/queryapi/investmentexplain",
+	"internal/queryapi/operatingreview",
+	"internal/queryapi/producttelemetry",
+	"internal/queryapi/quadrant",
+	"internal/queryapi/reviewedges",
+	"internal/queryapi/rowview",
+	"internal/queryapi/sankey",
+	"internal/queryapi/scopelabel",
+	"internal/queryapi/security",
+	"internal/queryapi/testopsrisk",
+	"internal/queryapi/testopswindow",
+	"internal/queryapi/throughputforecast",
+	"internal/queryapiservice",
+	"internal/scheduler/fixed",
+	"internal/schedulerservice",
+	"internal/storage/clickhouse/liverow",
+	"internal/storedversion",
+	"internal/streamhandlers",
+	"internal/syncbudget",
+	"internal/synccoverage",
+	"internal/teamprovider",
+}
+
 // repoScan walks the module's internal tree once for every test of this
 // package that needs the real tree; the walk is most of the package's run time.
 var (
@@ -64,6 +128,13 @@ func TestBatchAPackagesRunOnSharedServers(t *testing.T) {
 func TestBatchBPackagesRunOnSharedServers(t *testing.T) {
 	optedIn, _ := repoScan(t)
 	for _, pkg := range missingFromBatch(optedIn, batchB) {
+		t.Errorf("%s: no TestMain calls %s; wrap its run in containers.RunWithSharedServers", pkg, optInCall)
+	}
+}
+
+func TestBatchCPackagesRunOnSharedServers(t *testing.T) {
+	optedIn, _ := repoScan(t)
+	for _, pkg := range missingFromBatch(optedIn, batchC) {
 		t.Errorf("%s: no TestMain calls %s; wrap its run in containers.RunWithSharedServers", pkg, optInCall)
 	}
 }

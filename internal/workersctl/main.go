@@ -3720,8 +3720,11 @@ func orgStdinVerb(args []string) (hasFlag, hasOrg bool) {
 		switch {
 		case arg == "--":
 			return hasFlag, hasOrg
-		case arg == "--org-stdin" || arg == "-org-stdin" || arg == "--org-stdin=true" || arg == "-org-stdin=true":
+		case arg == "--org-stdin" || arg == "-org-stdin":
 			hasFlag = true
+		case strings.HasPrefix(arg, "--org-stdin=") || strings.HasPrefix(arg, "-org-stdin="):
+			value, _ := strconv.ParseBool(arg[strings.IndexByte(arg, '=')+1:])
+			hasFlag = value
 		case arg == "--org" || arg == "-org" || strings.HasPrefix(arg, "--org=") || strings.HasPrefix(arg, "-org="):
 			hasOrg = true
 		}

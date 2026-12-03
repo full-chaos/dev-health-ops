@@ -12,24 +12,10 @@
 #     --profile go-api up -d --build
 #
 # The root compose.yml MUST be the first -f (compose resolves every
-# relative path — including the volume mount below — against the first
-# file's directory, i.e. the dev-health root).
+# relative path against the first file's directory, i.e. the dev-health root).
 #
-# LANE-4460-L3 (CHAOS-4460 precondition 6 / CHAOS-4654): this is no longer
-# Wave-0 shape. internal/queryapi/server/query_route.go's loadQueryRouteConfig()
-# requires ALL FIVE of the env vars below together; if any one is unset,
-# /query is never mounted (main.go's documented "stay Wave-0 empty"
-# fallback) -- see that file's doc comment. Getting five-of-five set is a
-# NECESSARY condition for traffic: query-api serves every registered operation
-# with no routing row (CHAOS-8702); only MCP class roots need a decision in
-# go_api_class_decision.
-#
-# Key material is environment-specific and is NEVER committed here:
-#   - GO_API_ENVELOPE_JWKS_PATH points at a JWKS file (public key only)
-#     produced by principal_envelope.build_envelope_jwks() and mounted
-#     read-only below. The matching PRIVATE key lives only on the Python
-#     edge (api service's GO_API_ENVELOPE_PRIVATE_KEY) -- query-api must
-#     never hold a key capable of forging a user session.
+# query-api serves every registered operation with no routing row
+# (CHAOS-8702); only MCP class roots need a decision in go_api_class_decision.
 #
 # CHAOS-5013 removed GO_API_SCHEMA_DIGEST and the startup verification
 # that used to gate on it (chris: "you version a schema, but to start
@@ -75,13 +61,6 @@ services:
       # devhealth role owns these tables (no dedicated grant exists, same
       # as every other alembic-created table).
       GO_API_REGISTRY_POSTGRES_URI: postgresql://${POSTGRES_USER:-devhealth}:${POSTGRES_PASSWORD:-devhealth}@pgbouncer:6432/${POSTGRES_DB:-devhealth}
-      # Public-key JWKS document, mounted read-only below. Must agree with
-      # the api service's GO_API_ENVELOPE_PRIVATE_KEY (same key pair) and
-      # its GO_API_ENVELOPE_ISSUER/AUDIENCE (same issuer/audience strings)
-      # or every envelope this route verifies is rejected.
-      GO_API_ENVELOPE_JWKS_PATH: /secrets/envelope-jwks.json
-      GO_API_ENVELOPE_ISSUER: ${GO_API_ENVELOPE_ISSUER:-dev-health-ops-edge}
-      GO_API_ENVELOPE_AUDIENCE: ${GO_API_ENVELOPE_AUDIENCE:-query-api}
     # CHAOS-4654: query-api had no declared container memory budget --
     # queryRouteMaxResultRows (500,000, query_route.go) is a WORKLOAD
     # derivation that this ticket's own comment says is "still
@@ -106,8 +85,6 @@ services:
     mem_limit: 2g
     ports:
       - "${QUERY_API_PORT:-8091}:8090"
-    volumes:
-      - ./.go-api-dev/envelope-jwks.json:/secrets/envelope-jwks.json:ro
     depends_on:
       clickhouse:
         condition: service_healthy

@@ -22,6 +22,9 @@ query CompoundingRisk($orgId: String!, $filter: CompoundingRiskFilterInput = nul
         ownershipGini
         singleOwnerRatio
         reviewLatencyP90h
+        mergedPrs30d
+        reviewedPrs30d
+        reviewShare30d
         __typename
       }
       weights {

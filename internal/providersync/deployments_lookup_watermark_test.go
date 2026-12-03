@@ -132,10 +132,10 @@ func TestDeploymentsLookupFailureHoldsTheWatermark(t *testing.T) {
 // deploymentsLookupRowsAtMain is the effect rows a lookup that answers gives, as ops main 9c3e2a074c5a writes them
 // (recorded with this cell's fixtures).
 var deploymentsLookupRowsAtMain = map[string]string{
-	"github/" + string(deploymentsLookupNoPR):  `[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","deployment_id":"101","status":null,"environment":"production","started_at":null,"finished_at":null,"deployed_at":"2026-07-22T10:00:00Z","merged_at":null,"pull_request_number":null,"release_ref":"101","release_ref_confidence":0.3,"org_id":"org-acme","last_synced":"2026-07-23T12:30:00Z"}]`,
-	"github/" + string(deploymentsLookupHappy): `[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","deployment_id":"101","status":null,"environment":"production","started_at":null,"finished_at":null,"deployed_at":"2026-07-22T10:00:00Z","merged_at":"2026-07-21T10:00:00Z","pull_request_number":42,"pull_request_tier":"exact_merge_sha","release_ref":"101","release_ref_confidence":0.3,"org_id":"org-acme","last_synced":"2026-07-23T12:30:00Z"}]`,
-	"gitlab/" + string(deploymentsLookupNoPR):  `[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","deployment_id":"501","status":"success","environment":"production","started_at":null,"finished_at":null,"deployed_at":"2026-07-22T10:00:00Z","merged_at":null,"pull_request_number":null,"release_ref":"7","release_ref_confidence":0.3,"org_id":"org-acme","last_synced":"2026-07-23T12:30:00Z"}]`,
-	"gitlab/" + string(deploymentsLookupHappy): `[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","deployment_id":"501","status":"success","environment":"production","started_at":null,"finished_at":null,"deployed_at":"2026-07-22T10:00:00Z","merged_at":"2026-07-21T10:00:00Z","pull_request_number":45,"pull_request_tier":"merged_pr","release_ref":"7","release_ref_confidence":0.3,"org_id":"org-acme","last_synced":"2026-07-23T12:30:00Z"}]`,
+	"github/" + string(deploymentsLookupNoPR):  `[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","deployment_id":"101","status":null,"environment":"production","started_at":null,"finished_at":null,"deployed_at":"2026-07-22T10:00:00Z","merged_at":null,"pull_request_number":null,"commit_sha":"abc","release_ref":"101","release_ref_confidence":0.3,"org_id":"org-acme","last_synced":"2026-07-23T12:30:00Z"}]`,
+	"github/" + string(deploymentsLookupHappy): `[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","deployment_id":"101","status":null,"environment":"production","started_at":null,"finished_at":null,"deployed_at":"2026-07-22T10:00:00Z","merged_at":"2026-07-21T10:00:00Z","pull_request_number":42,"pull_request_tier":"exact_merge_sha","commit_sha":"abc","release_ref":"101","release_ref_confidence":0.3,"org_id":"org-acme","last_synced":"2026-07-23T12:30:00Z"}]`,
+	"gitlab/" + string(deploymentsLookupNoPR):  `[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","deployment_id":"501","status":"success","environment":"production","started_at":null,"finished_at":null,"deployed_at":"2026-07-22T10:00:00Z","merged_at":null,"pull_request_number":null,"commit_sha":"abc","release_ref":"7","release_ref_confidence":0.3,"org_id":"org-acme","last_synced":"2026-07-23T12:30:00Z"}]`,
+	"gitlab/" + string(deploymentsLookupHappy): `[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","deployment_id":"501","status":"success","environment":"production","started_at":null,"finished_at":null,"deployed_at":"2026-07-22T10:00:00Z","merged_at":"2026-07-21T10:00:00Z","pull_request_number":45,"pull_request_tier":"merged_pr","commit_sha":"abc","release_ref":"7","release_ref_confidence":0.3,"org_id":"org-acme","last_synced":"2026-07-23T12:30:00Z"}]`,
 }
 
 // A lookup that answers acknowledges the window exactly as main: the watermark is the claim's end and the effect rows
@@ -201,10 +201,8 @@ func (d deploymentsLookupDoer) reply(request *http.Request, body string) (*http.
 		Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
-// Only a deployment this batch keeps can stop it: every listed deployment is still looked up (as Python does), but a
-// failed lookup (503, rate limit spent, transport) of a deployment outside the claim window (newer than its end, older
-// than its start) does not stop the unit, and the in-window deployment's row and the watermark are main's. RED for
-// GitLab at 8ff06bc47bad. (GitHub filters by the window before its lookup, so it never looks such a deployment up.)
+// A deployment outside the claim window (newer than its end, older than its start) is not looked up, so a failing
+// lookup cannot stop the unit, and the in-window deployment's row and the watermark are main's.
 func TestDeploymentsLookupOutsideTheWindowDoesNotBlock(t *testing.T) {
 	for _, provider := range []string{"gitlab"} {
 		for _, failure := range []deploymentsLookupCase{deploymentsLookup503, deploymentsLookup429Exhausted, "transport failure"} {

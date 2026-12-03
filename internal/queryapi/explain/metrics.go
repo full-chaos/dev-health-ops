@@ -99,13 +99,14 @@ func aggregateSQL(aggregator, column, shareSQL string) (value, known string) {
 // (compare_start/compare_end), matching Python's own start_param/
 // end_param default-override parameters.
 //
-// oneTeam is a read for exactly one team: a table with team rows is then read
-// through the served team view (CHAOS-14379), one row per key, and the
-// argMax/GROUP BY below runs over that row.
-func metricFromClause(table, column, scopeFilterSQL, startParam, endParam string, oneTeam bool) string {
+// teamRows reads a table with team rows through the served team view, one row
+// per key, and the argMax/GROUP BY below runs over that row: a read for exactly
+// one team (CHAOS-14379), or a read grouped by team (groupedByTeam,
+// CHAOS-14771), whose row of each team is then that team's one-team read.
+func metricFromClause(table, column, scopeFilterSQL, startParam, endParam string, teamRows bool) string {
 	keys := dedupNaturalKeys[table]
 	source, teamView := "", false
-	if oneTeam {
+	if teamRows {
 		source, teamView = teamViewSource(table, fmt.Sprintf("day >= {%s:Date} AND day < {%s:Date}%s", startParam, endParam, scopeFilterSQL))
 	}
 	if !teamView {
@@ -152,6 +153,14 @@ func newestVersionSource(table string, valueColumns []string, source, where, gro
 )`, strings.ReplaceAll(key, ", ", ",\n            "), rowview.VersionPick(table, columns), source, where, groupBy, live)
 }
 
+// groupedByTeam says that a contributor or driver read has one row per team: each row is that team's one-team read,
+// the served team view (CHAOS-14771), with no team and with a team set alike. A co-owned item counts once in each of
+// its teams' rows, so the rows can sum above the value of no team or of a team set, which keeps the org view
+// (CHAOS-10665).
+func groupedByTeam(groupBy string) bool {
+	return groupBy == "team_id"
+}
+
 // teamViewSource is the served team view of a table with team rows (CHAOS-14379), aliased as the table: one row per
 // key, the newest row of each view of the key, a live row first, then team, org, legacy (rowview.ServedTeamSource). ok
 // is false for a table without team rows. Each call names its table as a literal, so a census reads the table.
@@ -165,6 +174,33 @@ func teamViewSource(table, where string) (source string, ok bool) {
 	return "", false
 }
 
+// teamSetFromClause is the deduplicated source of a team-keyed value of a team set (CHAOS-10665): the served team-set
+// view (rowview.ServedTeamSetSource), each item once when any team of the set owns a live copy, one row per key, and
+// the argMax/GROUP BY of metricFromClause over that row. keyFilter is the reader's filter of key columns other than
+// team_id (the metric's status): the set is the helper's own predicate on scope_ids.
+func teamSetFromClause(table, column, keyFilter, startParam, endParam string) string {
+	where := fmt.Sprintf("day >= {%s:Date} AND day < {%s:Date}%s", startParam, endParam, keyFilter)
+	var source string
+	switch table {
+	case "work_item_metrics_daily":
+		source = rowview.ServedTeamSetSource("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder, "scope_ids") + " AS work_item_metrics_daily"
+	case "work_item_state_durations_daily":
+		source = rowview.ServedTeamSetSource("work_item_state_durations_daily", where, rowview.StateDurationsNewestOrder, "scope_ids") + " AS work_item_state_durations_daily"
+	default:
+		panic("explain: no team-set view of " + table)
+	}
+	return newestVersionSource(table, sourceColumns(table, column), source, "WHERE "+where, "GROUP BY "+strings.Join(dedupNaturalKeys[table], ", "))
+}
+
+// teamRead is the stored rows a team-keyed value reads.
+type teamRead uint8
+
+const (
+	orgRows     teamRead = iota // no team: the org view, each item once
+	oneTeamRows                 // one team: the team view (CHAOS-14379)
+	teamSetRows                 // a team set: the team-set view (teamSetFromClause, CHAOS-10665)
+)
+
 // fetchMetricValue ports fetch_metric_value (api/queries/metrics.py:
 // 155-198), restricted to the dedup branch (see metricFromClause's own
 // doc comment). Returns float(value or 0.0) already applied -- the
@@ -172,12 +208,17 @@ func teamViewSource(table, where string) (source string, ok bool) {
 // two-layer None-then-NaN/Inf handling (fetch_metric_value's inner
 // `float(value or 0.0)`, then build_explain_response's own outer
 // safe_float call).
-func (reader *Reader) fetchMetricValue(ctx context.Context, table, column, aggregator string, startDay, endDay time.Time, scopeFilterSQL string, scopeBindings []dhclickhouse.Binding, orgID, shareSQL string, oneTeam bool) (float64, bool, error) {
+//
+// read is the rows of the value; for teamSetRows scopeFilterSQL is the key filter without team_id (teamSetFromClause).
+func (reader *Reader) fetchMetricValue(ctx context.Context, table, column, aggregator string, startDay, endDay time.Time, scopeFilterSQL string, scopeBindings []dhclickhouse.Binding, orgID, shareSQL string, read teamRead) (float64, bool, error) {
 	if reader == nil || reader.client == nil {
 		return 0, false, ErrUnavailable
 	}
 
-	fromClause := metricFromClause(table, column, scopeFilterSQL, "start_day", "end_day", oneTeam)
+	fromClause := metricFromClause(table, column, scopeFilterSQL, "start_day", "end_day", read == oneTeamRows)
+	if read == teamSetRows {
+		fromClause = teamSetFromClause(table, column, scopeFilterSQL, "start_day", "end_day")
+	}
 	// toFloat64(...) around the outer aggregator: a
 	// sum-aggregator metric over an integer column (deploy_freq's
 	// deployments_count, churn's total_loc_touched) makes ClickHouse's
@@ -300,7 +341,7 @@ func (reader *Reader) fetchMetricContributors(ctx context.Context, table, column
 	}
 	const limit = 6
 
-	fromClause := metricFromClause(table, column, scopeFilterSQL, "start_day", "end_day", oneTeam)
+	fromClause := metricFromClause(table, column, scopeFilterSQL, "start_day", "end_day", oneTeam || groupedByTeam(groupBy))
 	// toFloat64(...) around the outer aggregator: same fix as
 	// fetchMetricValue's own doc comment -- a sum-aggregated integer
 	// column returns UInt64, which this binary's native driver refuses to
@@ -365,8 +406,8 @@ func (reader *Reader) fetchMetricDriverDelta(ctx context.Context, table, column,
 	}
 	const limit = 3
 
-	currentFrom := metricFromClause(table, column, scopeFilterSQL, "start_day", "end_day", oneTeam)
-	previousFrom := metricFromClause(table, column, scopeFilterSQL, "compare_start", "compare_end", oneTeam)
+	currentFrom := metricFromClause(table, column, scopeFilterSQL, "start_day", "end_day", oneTeam || groupedByTeam(groupBy))
+	previousFrom := metricFromClause(table, column, scopeFilterSQL, "compare_start", "compare_end", oneTeam || groupedByTeam(groupBy))
 	valueSQL, _ := aggregateSQL(aggregator, column, shareSQL)
 	// current/previous were a `WITH current AS (...), previous AS (...)`
 	// CTE pair until this fix: dev-health-go's client-side read-only

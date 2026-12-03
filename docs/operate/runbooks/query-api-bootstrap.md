@@ -14,7 +14,7 @@ Query-api provides the schema digest, the MCP class decision table, and the proo
 ## Prerequisites
 
 - **Prod k3s cluster running**.
-- **Go API binary and class decisions** — the `dho` operator binary (`goapi routing` and `goapi prove`/`goapi rest-prove`) available.
+- **Go API binary and class decisions** — the `dho` operator binary (`goapi routing` and `goapi prove`) available.
 - **Image registry credentials** — `ghcr-pull` Secret with `write:packages` scope.
 - **PostgreSQL query role** — `devhealth` user via pgbouncer-transaction (not direct `:5432` in this design, though current prod still uses direct due to chart limitations — see section **"Registry DSN"** below).
 
@@ -104,7 +104,7 @@ Manifest applies with:
 - `imagePullSecrets: ghcr-pull`
 - Environment from `dev-health-query-api-envelope` Secret by `secretKeyRef` (never flags/argv).
 - Registry PostgreSQL DSN: **currently direct `:5432` form** (see section below).
-- `GO_API_QUERY_API_URL`: the Service DNS name (e.g., `http://dev-health-query-api:8000`).
+- `GO_API_QUERY_API_URL`: the Service DNS name (e.g., `http://dev-health-query-api:8090`).
 
 ## Step 5: Wire the API side
 
@@ -112,7 +112,7 @@ On the prod API pod, add environment variables:
 
 ```bash
 kubectl patch deployment dev-health-ops -p '{"spec":{"template":{"spec":{"containers":[{"name":"api","env":[
-  {"name":"GO_API_QUERY_API_URL","value":"http://dev-health-query-api:8000"},
+  {"name":"GO_API_QUERY_API_URL","value":"http://dev-health-query-api:8090"},
   {"name":"PLANE_HEADER_ENABLED","value":"true"}
 ]}}]}}'
 ```
@@ -161,7 +161,7 @@ Seat note: the principal then shows as a `viewer` member of that org
 toward the org's seats. Remove the membership to revoke it for that org, or
 set `users.is_active = false` to revoke it everywhere.
 
-> **Not runnable now:** the two proofs below, `dho goapi prove -edge-url` and `dho goapi rest-prove -python-api-url`, compare against a Python api, and the Python api was removed. There is no Python edge to point them at, so these steps cannot run. The tools are unchanged.
+> **Not runnable now:** the proof below, `dho goapi prove -edge-url`, compares against a Python api, and the Python api was removed. There is no Python edge to point it at, so this step cannot run. The `dho goapi rest-prove` verb is retired and no longer exists.
 
 Real proof run after the metrics drain completes. Tools image carries the `dho` operator binary built from the same `dev-health-api` digest.
 
@@ -173,8 +173,8 @@ Real proof run after the metrics drain completes. Tools image carries the `dho` 
 # the proof service principal is minted in process (internal/mintcli/edgetoken).
 dho goapi prove \
   -proof-access-token-file=/run/proof/access-token \
-  -registry-url=http://dev-health-query-api:8000/registry \
-  -buildinfo-url=http://dev-health-query-api:8000/buildinfo \
+  -registry-url=http://dev-health-query-api:8090/registry \
+  -buildinfo-url=http://dev-health-query-api:8090/buildinfo \
   -edge-url=http://dev-health-ops.default.svc.cluster.local:8000/graphql \
   -documents=/app/go-api/documents.json \
   -artifact-dir=/tmp/proof/artifacts \
@@ -185,22 +185,7 @@ dho goapi prove \
 
 The edge credential is minted in process; the proof credential is read from the file, never from argv. `-documents` is the registry dump baked into the tools image at the same commit as the binary.
 
-The REST routes are proven the same way from the same Pod:
-
-```bash
-dho goapi rest-prove \
-  -query-api-url=http://dev-health-query-api:8000 \
-  -python-api-url=http://dev-health-ops.default.svc.cluster.local:8000 \
-  -candidate-access-token-file=/run/proof/access-token \
-  -baseline-bearer-exec='["mint-edge-token","-org","c6a38355-dad6-42e4-8cc9-4c712450827d"]' \
-  -org=c6a38355-dad6-42e4-8cc9-4c712450827d \
-  -recorded-by=<operator> -review-evidence="<why this run>" \
-  -artifact-dir=/tmp/proof/artifacts -report=/tmp/proof/rest-report.json
-```
-
-`dho goapi rest-prove` reads the query-api candidate with the platform admin's user access token of `-candidate-access-token-file`. `-baseline-bearer-exec` (and `-candidate-bearer-exec` under `-service=dho-api`) names the ALLOWLISTED HELPER `mint-edge-token`, never a path; it mints IN PROCESS, so no secret crosses a process boundary.
-
-**Prover build.** `dho goapi prove` and `dho goapi rest-prove` carry every declaration, shape and corpus entry they apply compiled in, so both print `prover_build=<own commit> ... candidate_build=<commit /buildinfo names> prover_build_skew=<bool>` first and refuse to measure when the two commits differ or the prover carries no commit. A released image is built with `-buildvcs=false` and takes its commit from `-ldflags`, so it reports `prover_build_modified=false`; the modified arm names a locally built, VCS-stamped prover, and the commit comparison is what guards a released one. Run the tools image tagged with the candidate's own commit (`sha-<first 7>`). `-allow-prover-build-skew` measures anyway; the report then records `prover_build_skew_allowed: true` beside both commits.
+**Prover build.** `dho goapi prove` carries every declaration, shape and corpus entry it applies compiled in, so it prints `prover_build=<own commit> ... candidate_build=<commit /buildinfo names> prover_build_skew=<bool>` first and refuses to measure when the two commits differ or the prover carries no commit. A released image is built with `-buildvcs=false` and takes its commit from `-ldflags`, so it reports `prover_build_modified=false`; the modified arm names a locally built, VCS-stamped prover, and the commit comparison is what guards a released one. Run the tools image tagged with the candidate's own commit (`sha-<first 7>`). `-allow-prover-build-skew` measures anyway; the report then records `prover_build_skew_allowed: true` beside both commits.
 
 Proof runs against the 12 canary operations (shadow set is empty by design, not deferred). Compare baseline and candidate legs; `-proof-url` left empty (`/query/proof` cannot mount on prod). Result: `{12 total, 11 match, 1 mismatch}` or better.
 
@@ -254,8 +239,8 @@ Only an MCP class operation (`mcp:<root>`) is enabled, with no proof run in fron
 
 ```bash
 GO_API_ROUTING_ACCESS_TOKEN_FILE=<path of a 0600 platform-admin token file> dho goapi routing enable \
-  -registry-url  http://dev-health-query-api:8000/registry \
-  -buildinfo-url http://dev-health-query-api:8000/buildinfo \
+  -registry-url  http://dev-health-query-api:8090/registry \
+  -buildinfo-url http://dev-health-query-api:8090/buildinfo \
   -operations mcp:<root1>,mcp:<root2> \
   -mode canary \
   -recorded-by <operator> \

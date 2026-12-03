@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // The docs-only verdict has ONE definition (ci/codeql_docs_only.sh) and one workflow step that runs it from the base
@@ -269,6 +271,7 @@ func TestDocsOnlyStepBehaviour(t *testing.T) {
 	if got := strings.TrimSpace(func() string {
 		cmd := exec.Command("bash", filepath.Join(repoRoot(t), "ci", "codeql_docs_only.sh"), entry1, entry2)
 		cmd.Dir = g.src
+		cmd.Env = cienv.Scrubbed()
 		out, _ := cmd.Output()
 		return string(out)
 	}()); got != "true" {

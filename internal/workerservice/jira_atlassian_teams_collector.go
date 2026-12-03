@@ -247,9 +247,9 @@ type redactedLegError struct {
 func (e *redactedLegError) Error() string { return e.text }
 func (e *redactedLegError) Unwrap() error { return e.cause }
 
-// legCredentialValues are the token, the email and the Basic payload spellings the leg authenticates with.
+// legCredentialValues are the token, the email (each also right-trimmed) and the Basic payload spellings the leg authenticates with.
 func legCredentialValues(token, email string) []string {
-	return append([]string{token, email}, secrets.BasicAuthSpellings(email, token)...)
+	return append(secrets.TrimmedSpellings(token, email), secrets.BasicAuthSpellings(email, token)...)
 }
 
 func redactLegError(err error, values ...string) error {

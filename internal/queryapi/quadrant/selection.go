@@ -78,16 +78,24 @@ func resolveSelection(ctx context.Context, client QueryClient, orgID, scope stri
 			explicitSQL = " AND repos.id IN {scope_repo_ids:Array(String)}"
 			explicitBindings = []dhclickhouse.Binding{{Name: "scope_repo_ids", Value: filter.RepoIDs}}
 		}
+		asOf := time.Now().UTC()
 		var teamCondition string
 		var teamBindings []dhclickhouse.Binding
 		if len(filter.TeamIDs) > 0 {
-			teamCondition, teamBindings = teamscope.RepoCondition(orgID, "repos.id", filter.TeamIDs, time.Now().UTC())
+			teamCondition, teamBindings = teamscope.RepoCondition(orgID, "repos.id", filter.TeamIDs, asOf)
 		}
 		sql, bindings := teamscope.NarrowRepoScope(filter.Named, explicitSQL, explicitBindings, teamCondition, teamBindings)
 		if sql != "" {
 			out.scope = extraScope{SQL: "\n" + sql, Bindings: bindings}
 		}
-		out.emptyReason = teamscope.EmptyReasonText(filter.EmptyReason)
+		reason := filter.EmptyReason
+		if !filter.Named {
+			// The points are the repositories the selected teams own (CHAOS-13870).
+			if reason, err = teamscope.TeamOwnsNoRepository(ctx, client, orgID, filter.TeamIDs, asOf); err != nil {
+				return selection{}, err
+			}
+		}
+		out.emptyReason = teamscope.EmptyReasonText(reason)
 	}
 	return out, nil
 }

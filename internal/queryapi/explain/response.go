@@ -148,10 +148,19 @@ func BuildExplainResponse(ctx context.Context, reader *Reader, orgID string, par
 		scopeBindings = append(scopeBindings, shareBindings...)
 	}
 	scopeFilterSQL += metricStatusFilterSQL(config.StatusFilter)
-	// A team metric of exactly one team reads that team's view of the stored rows (CHAOS-14379). No team and a team
-	// set read the org view (a team set is CHAOS-10665's). The driver and contributor rows of one team read the same
-	// view, so the value, the contributor row and the driver row of that team are one answer.
-	oneTeam := !unresolved && config.Scope == "team" && params.ScopeLevel == "team" && len(params.ScopeIDs) == 1
+	// A team metric of exactly one team reads that team's view of the stored rows (CHAOS-14379). The value of no team
+	// reads the org view; the value of a team set reads the team-set view, each item once when a team of the set owns
+	// it (CHAOS-10665), with the status filter only (the set is the view's own predicate). The driver and contributor
+	// rows, one per team, read each team's view (CHAOS-14771), so the row of a team and the one-team answer of that
+	// team are one answer.
+	teamMetric := !unresolved && config.Scope == "team" && params.ScopeLevel == "team"
+	oneTeam := teamMetric && len(params.ScopeIDs) == 1
+	valueRead, valueFilterSQL := orgRows, scopeFilterSQL
+	if oneTeam {
+		valueRead = oneTeamRows
+	} else if teamMetric && len(params.ScopeIDs) > 1 {
+		valueRead, valueFilterSQL = teamSetRows, metricStatusFilterSQL(config.StatusFilter)
+	}
 
 	var (
 		currentRaw, previousRaw float64
@@ -180,11 +189,11 @@ func BuildExplainResponse(ctx context.Context, reader *Reader, orgID string, par
 		evidenceBasis = currentOutcome.BasisOrNil()
 	} else {
 		var err error
-		currentRaw, hasData, err = reader.fetchMetricValue(ctx, config.Table, config.Column, config.Aggregator, params.StartDay, params.EndDay, scopeFilterSQL, scopeBindings, orgID, shareSQL, oneTeam)
+		currentRaw, hasData, err = reader.fetchMetricValue(ctx, config.Table, config.Column, config.Aggregator, params.StartDay, params.EndDay, valueFilterSQL, scopeBindings, orgID, shareSQL, valueRead)
 		if err != nil {
 			return nil, err
 		}
-		previousRaw, hasPriorData, err = reader.fetchMetricValue(ctx, config.Table, config.Column, config.Aggregator, params.CompareStart, params.CompareEnd, scopeFilterSQL, scopeBindings, orgID, shareSQL, oneTeam)
+		previousRaw, hasPriorData, err = reader.fetchMetricValue(ctx, config.Table, config.Column, config.Aggregator, params.CompareStart, params.CompareEnd, valueFilterSQL, scopeBindings, orgID, shareSQL, valueRead)
 		if err != nil {
 			return nil, err
 		}

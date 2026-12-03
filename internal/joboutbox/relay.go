@@ -79,10 +79,13 @@ type StepResult struct {
 	DeadDeliveries []DeadDelivery
 	Claimed        int
 	Deferred       int
-	Delivered      int
-	Retried        int
-	Dead           int
-	LeaseLost      int
+	// PausedKinds counts the route kinds this step left unclaimed because
+	// their route is paused.
+	PausedKinds int
+	Delivered   int
+	Retried     int
+	Dead        int
+	LeaseLost   int
 }
 
 // DeadDelivery is one outbox row the relay terminalized. Reason is the
@@ -108,7 +111,7 @@ type Relay struct {
 }
 
 type RouteResolver interface {
-	DeferredKinds(context.Context) ([]string, error)
+	DeferredKinds(context.Context) (deferred []string, paused []string, err error)
 	Resolve(context.Context, string) (string, error)
 }
 
@@ -304,8 +307,9 @@ func (relay *Relay) Step(ctx context.Context, now time.Time, limit int) (StepRes
 	}
 	deferred := relay.deferredKinds
 	if relay.routes != nil {
+		var paused []string
 		var err error
-		deferred, err = relay.routes.DeferredKinds(ctx)
+		deferred, paused, err = relay.routes.DeferredKinds(ctx)
 		if err != nil {
 			// CHAOS-4993: preserve the real cause (jobroute.DeferredKinds
 			// already names the offending kind) while keeping
@@ -313,6 +317,8 @@ func (relay *Relay) Step(ctx context.Context, now time.Time, limit int) (StepRes
 			// that classifies on the sentinel alone.
 			return result, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
+		result.PausedKinds = len(paused)
+		deferred = append(deferred, paused...)
 		if len(deferred) > maxRelayPolicyKinds {
 			return result, ErrInvalidConfiguration
 		}

@@ -137,6 +137,21 @@ func checkGoStaticDefects(src string) []string {
 			d = append(d, "a multi-package integration `go test` outside run_integration_go_test has no session reap: "+strings.TrimSpace(line))
 		}
 	}
+	// CHAOS-11460: no other `go test ... -tags=integration` call: each runs through run_tc_session (or sets its own session id)
+	helperBody := strings.SplitN(strings.SplitN(src, "run_integration_go_test() {", 2)[len(strings.SplitN(src, "run_integration_go_test() {", 2))-1], "\n}\n", 2)[0]
+	for _, line := range strings.Split(regexp.MustCompile(`\\\n\s*`).ReplaceAllString(strings.Replace(src, helperBody, "", 1), " "), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "printf ") || strings.HasPrefix(trimmed, "echo ") {
+			continue
+		}
+		if !strings.Contains(line, "-tags=integration") || !(strings.Contains(line, "go test") || strings.Contains(line, "auth_go test")) {
+			continue
+		}
+		if strings.Contains(line, "run_tc_session") || strings.Contains(line, "TESTCONTAINERS_SESSION_ID=") {
+			continue
+		}
+		d = append(d, "a direct integration `go test` outside run_integration_go_test and run_tc_session has no session reap: "+trimmed)
+	}
 	if helper := strings.SplitN(strings.SplitN(src, "run_integration_go_test() {", 2)[len(strings.SplitN(src, "run_integration_go_test() {", 2))-1], "\n}\n", 2)[0]; !strings.Contains(helper, "INTEGRATION_TEST_ENV") {
 		d = append(d, "run_integration_go_test lacks INTEGRATION_TEST_ENV")
 	}
@@ -179,6 +194,7 @@ func TestCheckGoStaticContract(t *testing.T) {
 		{"ci drops the race detector", "    check_test\n    check_race\n    check_build\n", "    check_test\n    check_build\n", "`ci` case block runs"},
 		{"multi-replica gate loses the cold flag", "-count=1 -timeout=\"${tmo}\" \\\n        -run '^TestExplicitQueueMultiReplica", "-timeout=\"${tmo}\" \\\n        -run '^TestExplicitQueueMultiReplica", "check_multi_replica_workers lacks"},
 		{"multi-replica proof not required", "measured zero jobs", "measured nothing", "check_multi_replica_workers lacks"},
+		{"a single-package call site outside the session wrapper", `run_shard_json "${target}-${shard}" run_tc_session `, `run_shard_json "${target}-${shard}" `, "has no session reap"},
 		{"a multi-package call site outside the reap helper", `run_integration_go_test "${module_dir}" "${run_pkgs[@]}"`, `go test -tags=integration "${run_pkgs[@]}"`, "outside run_integration_go_test"},
 	}
 	for _, pl := range plants {

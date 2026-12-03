@@ -38,6 +38,7 @@ var adminConfigRoute = regexp.MustCompile(`^/api/v1/admin/(settings|integrations
 var adminConfigActions = map[string]string{
 	"GET /api/v1/admin/backfill-jobs":                                                  "integrations.read",
 	"GET /api/v1/admin/backfill-jobs/{job_id}":                                         "integrations.read",
+	"POST /api/v1/admin/backfill-jobs/{job_id}/cancel":                                 "integrations.write",
 	"GET /api/v1/admin/integrations":                                                   "integrations.read",
 	"POST /api/v1/admin/integrations":                                                  "integrations.write",
 	"POST /api/v1/admin/integrations/github/install-callback":                          "integrations.write",
@@ -83,6 +84,7 @@ var adminConfigActions = map[string]string{
 	"PUT /api/v1/admin/sync-configs/{config_id}/repositories":                          "integrations.write",
 	"POST /api/v1/admin/sync-configs/{config_id}/trigger":                              "integrations.write",
 	"GET /api/v1/admin/sync-runs/{run_id}":                                             "integrations.read",
+	"POST /api/v1/admin/sync-runs/{run_id}/cancel":                                     "integrations.write",
 	"GET /api/v1/admin/sync-runs/{run_id}/units":                                       "integrations.read",
 	"GET /api/v1/admin/sync-targets":                                                   "integrations.read",
 	"GET /api/v1/admin/teams":                                                          "teams.write",
@@ -153,8 +155,9 @@ func TestAdminConfigRowsMatchTheProfile(t *testing.T) {
 			unmapped++
 		}
 	}
-	if len(adminConfigActions) != 61 || unmapped != 0 {
-		t.Errorf("table has %d rows, %d without an action; want 61 and 0", len(adminConfigActions), unmapped)
+	// CHAOS-10014 added the two admin cancel rows (61 before).
+	if len(adminConfigActions) != 63 || unmapped != 0 {
+		t.Errorf("table has %d rows, %d without an action; want 63 and 0", len(adminConfigActions), unmapped)
 	}
 	rows, err := policy.ParseShadowRows(authv1.GoAPIEndpointProfiles, goAPIAccessService)
 	if err != nil {
@@ -436,8 +439,8 @@ func adminConfigEchoServerScoped(t *testing.T, enforcer func(*testing.T) *policy
 		}
 		return built
 	}, scoped)
-	if routes != 61 {
-		t.Fatalf("%d echo routes, want 61", routes)
+	if routes != 63 {
+		t.Fatalf("%d echo routes, want 63", routes)
 	}
 	return handler, minter
 }
@@ -753,8 +756,8 @@ func TestAdminConfigCellsOnPlatformAdminIsDecidedByTheEvaluator(t *testing.T) {
 			}
 		}
 	}
-	if rows != 61 {
-		t.Errorf("%d rows, want 61", rows)
+	if rows != 63 {
+		t.Errorf("%d rows, want 63", rows)
 	}
 }
 
@@ -834,8 +837,8 @@ func echoParityWithLegacy(t *testing.T, user uuid.UUID, caller string) {
 				t.Errorf("on=%v %s: %d %s, want the legacy answer 200 %s (D6773)", on, key, got.status, got.body, want)
 			}
 		}
-		if rows != 61 {
-			t.Errorf("on=%v: %d rows, want 61", on, rows)
+		if rows != 63 {
+			t.Errorf("on=%v: %d rows, want 63", on, rows)
 		}
 	}
 }
@@ -865,8 +868,8 @@ func TestAdminConfigCellsRefuseTheRetiredHS256Token(t *testing.T) {
 				t.Errorf("on=%v %s: %d decision point calls, want 0", on, key, len(calls))
 			}
 		}
-		if rows != 61 {
-			t.Errorf("on=%v: %d rows, want 61", on, rows)
+		if rows != 63 {
+			t.Errorf("on=%v: %d rows, want 63", on, rows)
 		}
 	}
 }
@@ -911,8 +914,8 @@ func TestAdminConfigCellsOffPlatformAdminKeepsTheLegacyAnswer(t *testing.T) {
 			t.Errorf("%s / no-membership platform admin, user access token: %d %s vs %d %s, want byte-equal handler answers", key, a.status, a.body, b.status, b.body)
 		}
 	}
-	if rows != 61 {
-		t.Errorf("%d rows, want 61", rows)
+	if rows != 63 {
+		t.Errorf("%d rows, want 63", rows)
 	}
 	if calls := pdp.calls(); len(calls) != 0 {
 		t.Errorf("%d decision point calls with the cells off", len(calls))

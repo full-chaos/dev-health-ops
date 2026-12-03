@@ -49,8 +49,9 @@ func orgWriteRows(t *testing.T) []liveRowRow {
 		out = append(out, liveRowRow{key: key, level: level, action: row.Action, namespace: row.Namespace})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].key < out[j].key })
-	if len(out) != 79 {
-		t.Fatalf("%d mounted organization write rows, want the go-api profile's 79", len(out))
+	// CHAOS-10014 added the two admin cancel rows (79 before).
+	if len(out) != 81 {
+		t.Fatalf("%d mounted organization write rows, want the go-api profile's 81", len(out))
 	}
 	return out
 }
@@ -131,8 +132,8 @@ func TestADemotedCallerWithALiveRowGetsTheCellOffAnswerOnEveryOrganizationWriteR
 			}
 		}
 	}
-	if d6833 != 136 {
-		t.Errorf("%d D6833 cells, want 136 (owner and admin, 68 rows each, where the cell-off guard admits)", d6833)
+	if d6833 != 140 {
+		t.Errorf("%d D6833 cells, want 140 (owner and admin, 70 rows each, where the cell-off guard admits)", d6833)
 	}
 	if rig != 8 {
 		t.Errorf("%d rig-only cells, want 8 (member and viewer: 3 SSO provider writes, PATCH /orgs/me)", rig)
@@ -198,8 +199,8 @@ func TestAnOrganizationWriteLiveRowAsksExactlyTheNoRowQuestion(t *testing.T) {
 			asked += len(got)
 		}
 	}
-	if asked != 337 || highRisk != 333 {
-		t.Errorf("asked %d requests, %d high risk; want 337 and 333", asked, highRisk)
+	if asked != 345 || highRisk != 341 {
+		t.Errorf("asked %d requests, %d high risk; want 345 and 341", asked, highRisk)
 	}
 	t.Logf("ASKED requests=%d high_risk=%d unasked_cells=%d", asked, highRisk, unasked)
 }

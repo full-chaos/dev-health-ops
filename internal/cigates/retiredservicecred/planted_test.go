@@ -109,7 +109,7 @@ func TestStaleAllowlistEntriesAreNamed(t *testing.T) {
 	dir := plantedRepo(t, files, "docs/kept.md", "docs/gone.md", "docs/stage.md")
 	allow := map[string]allowance{
 		"docs/kept.md":    {[]string{nameTable}, history},
-		"docs/gone.md":    {[]string{nameTable}, untilDrop},
+		"docs/gone.md":    {[]string{nameTable}, posture},
 		"docs/stage.md":   {[]string{nameTable, "tables"}, "later"},
 		"docs/loose.md":   {[]string{nameTable}, history},
 		"docs/missing.md": {[]string{nameTable}, history},

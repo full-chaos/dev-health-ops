@@ -85,19 +85,16 @@ func TestArtifactExcludesVerbsDialAPIDatabaseOverPostgresURI(t *testing.T) {
 	}
 }
 
-// MIGRATION_DATABASE_URI, when set, still wins over API_DATABASE_URI, as for the users and orgs verbs.
-func TestArtifactExcludesVerbsDialMigrationDatabaseFirst(t *testing.T) {
+// With API_DATABASE_URI configured, the artifact-excludes verbs refuse a MIGRATION_* setting beside it, as the users
+// and orgs verbs do.
+func TestArtifactExcludesVerbsRefuseMigrationNamesBesideAPIDatabase(t *testing.T) {
 	for _, verb := range artifactExcludesVerbs {
-		migration := fakepg.StartEchoing(t)
-		api := fakepg.StartRefusing(t)
-		values := map[string]string{"MIGRATION_DATABASE_URI": migration.URI, "API_DATABASE_URI": api.URI, "POSTGRES_URI": api.URI}
-		lookup := func(key string) (string, bool) { value, ok := values[key]; return value, ok }
-		var stdout, stderr bytes.Buffer
-		verb.run(context.Background(), cli.Env{Args: verb.args, Lookup: lookup, Stdout: &stdout, Stderr: &stderr})
-		migration.RequireConnected(t)
-		if api.Connections() != 0 {
-			t.Fatalf("%s dialed API_DATABASE_URI although MIGRATION_DATABASE_URI is set; output %q", verb.name, stdout.String()+stderr.String())
-		}
+		t.Run(verb.name, func(t *testing.T) {
+			requireMigrationBesideAPIRefused(t, verb.name, func(env cli.Env) int {
+				env.Args = verb.args
+				return verb.run(context.Background(), env)
+			})
+		})
 	}
 }
 

@@ -47,11 +47,11 @@ func TestServiceAccountKeysOnRendersTheSwitchTrueAndNothingElse(t *testing.T) {
 	t.Parallel()
 
 	for _, phase := range []string{"2", "3", "4"} {
-		_, offOut, err := renderAuth(t, serviceAccountKeysArgs(phase, membershipRoutesOn...)...)
+		_, offOut, err := renderAuth(t, serviceAccountKeysArgs(phase, provisioningOn...)...)
 		if err != nil {
 			t.Fatalf("phase %s: render failed: %v\n%.400s", phase, err, offOut)
 		}
-		docs, onOut, err := renderAuth(t, serviceAccountKeysArgs(phase, append([]string{"--set", "goApi.authProxy.serviceAccountKeys=true"}, membershipRoutesOn...)...)...)
+		docs, onOut, err := renderAuth(t, serviceAccountKeysArgs(phase, append([]string{"--set", "goApi.authProxy.serviceAccountKeys=true"}, provisioningOn...)...)...)
 		if err != nil {
 			t.Fatalf("phase %s, on: render failed: %v\n%.400s", phase, err, onOut)
 		}
@@ -140,7 +140,7 @@ func TestServiceAccountKeysBesideTheOtherAuthProxyKeys(t *testing.T) {
 	t.Parallel()
 
 	docs, out, err := renderAuth(t, serviceAccountKeysArgs("4", append([]string{"--set", "goApi.authProxy.serviceAccountKeys=true",
-		"--set", "goApi.authProxy.impersonation=true", "--set", "goApi.authProxy.orgProvisioning=true"}, membershipRoutesOn...)...)...)
+		"--set", "goApi.authProxy.impersonation=true", "--set", "goApi.authProxy.orgProvisioning=true"}, provisioningOn...)...)...)
 	if err != nil {
 		t.Fatalf("all keys on: render failed: %v\n%.400s", err, out)
 	}

@@ -526,7 +526,16 @@ func TestBuildFinalizeOutboxIndexHasItsOwnBuildLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uri := d.at(t, len(chain)-1)
+	below := -1 // the chain position of the revision that builds the index; the database sits just below it
+	for i, file := range chain {
+		if strings.Contains(file.SQL, pgmigrate.FinalizeOutboxIndexName) {
+			below = i
+		}
+	}
+	if below < 0 {
+		t.Fatalf("no chain revision builds %s", pgmigrate.FinalizeOutboxIndexName)
+	}
+	uri := d.at(t, below)
 	holder := connect(t, uri)
 	const openUnitsLockKey = int64(0x64686f5f6979)
 	var locked bool

@@ -116,7 +116,7 @@ const dbEnvHelp = "\nEnvironment:\n" +
 	"  POSTGRES_URI (or _FILE)   used when MIGRATION_DATABASE_URI is not configured\n"
 
 const accountDBEnvHelp = "\nEnvironment (the first one configured is the database):\n" +
-	"  MIGRATION_DATABASE_URI (or _FILE, or the DEV_HEALTH_MIGRATION_PG_* component form)\n" +
+	"  MIGRATION_DATABASE_URI (or _FILE, or the DEV_HEALTH_MIGRATION_PG_* component form)   refused where API_DATABASE_URI is configured\n" +
 	"  API_DATABASE_URI (or _FILE, or the DEV_HEALTH_PG_API_* component form)   the api role; set in the go-api pod: run this verb there\n" +
 	"  POSTGRES_URI (or _FILE)   in a worker pod this is the domain role, which cannot write users\n"
 
@@ -162,7 +162,8 @@ func migrationDSN(lookup secrets.LookupEnv, stderr io.Writer) (secrets.Value, bo
 }
 
 // accountDSN is the users and orgs verbs' database: MIGRATION_DATABASE_URI, then
-// API_DATABASE_URI, then POSTGRES_URI (config.ResolveAdminDatabase).
+// API_DATABASE_URI, then POSTGRES_URI; MIGRATION_* beside API_DATABASE_URI is
+// refused (config.ResolveAdminDatabase).
 func accountDSN(lookup secrets.LookupEnv, stderr io.Writer) (secrets.Value, bool) {
 	dsn, _, ok := config.ResolveAdminDatabase(lookup, stderr)
 	return dsn, ok
@@ -597,9 +598,10 @@ func sortedKeys(m map[string]int64) []string {
 
 func runOrgsCreate(ctx context.Context, env cli.Env) int {
 	flags := newAccountFlags(env, "dho admin orgs create")
-	var name, slug, description, ownerEmail optString
+	var id, name, slug, description, ownerEmail optString
+	flags.Var(&id, "id", "organization id (a uuid; generated when omitted)")
 	flags.Var(&name, "name", "organization name (required)")
-	flags.Var(&slug, "slug", "URL-safe slug (generated when omitted)")
+	flags.Var(&slug, "slug", "URL-safe slug (generated when omitted; with --id a taken slug is refused)")
 	flags.Var(&description, "description", "organization description")
 	tier := flags.String("tier", "community", "subscription tier")
 	flags.Var(&ownerEmail, "owner-email", "email of the initial owner")
@@ -615,11 +617,13 @@ func runOrgsCreate(ctx context.Context, env cli.Env) int {
 	if code != 0 {
 		return code
 	}
-	result, err := op.CreateOrg(ctx, admin.CreateOrgInput{Name: name.value, Slug: slug.ptr(), Description: description.ptr(),
+	result, err := op.CreateOrg(ctx, admin.CreateOrgInput{ID: id.ptr(), Name: name.value, Slug: slug.ptr(), Description: description.ptr(),
 		Tier: *tier, OwnerEmail: ownerEmail.ptr()})
 	if err != nil {
 		return report(env, accountRedactor(env), err)
 	}
+	logging.NewJSON(env.Stderr, slog.LevelInfo).InfoContext(ctx, "admin: org create by the operator CLI",
+		"org_id", result.Org.ID.String(), "tier", result.Org.Tier, "id_given", id.set)
 	fmt.Fprintf(env.Stdout, "Created organization: %s (slug: %s, id: %s)\n", result.Org.Name, result.Org.Slug, result.Org.ID)
 	if result.OwnerEmail != "" {
 		fmt.Fprintf(env.Stdout, "  Owner: %s\n", result.OwnerEmail)

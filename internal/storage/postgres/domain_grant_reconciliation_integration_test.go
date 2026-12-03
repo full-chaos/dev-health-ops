@@ -139,6 +139,19 @@ func reconciliationTables() []domainTable {
 			},
 		},
 		{
+			// The admin cancel hand-off (migration 0169): the worker reads and claims a pending request and closes it
+			// (UPDATE); the api role inserts it, so the domain role holds no INSERT and no DELETE.
+			name: "sync_run_cancel_requests",
+			ddl: `CREATE TABLE public.sync_run_cancel_requests (
+				id uuid PRIMARY KEY, org_id uuid NOT NULL, sync_run_id uuid NOT NULL, backfill_job_id uuid, requested_by uuid,
+				requested_at timestamptz NOT NULL, status text NOT NULL DEFAULT 'pending', claimed_at timestamptz,
+				attempts integer NOT NULL DEFAULT 0, outcome text, error_code text, completed_at timestamptz)`,
+			exercise: []string{
+				"SELECT id FROM public.sync_run_cancel_requests WHERE status = 'pending' FOR UPDATE SKIP LOCKED",
+				"UPDATE public.sync_run_cancel_requests SET claimed_at = now(), attempts = attempts + 1 WHERE id = gen_random_uuid()",
+			},
+		},
+		{
 			name: "backfill_jobs",
 			ddl: `CREATE TABLE public.backfill_jobs (
 				id uuid PRIMARY KEY, org_id text NOT NULL, sync_config_id uuid NOT NULL,

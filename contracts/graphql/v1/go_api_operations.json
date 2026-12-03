@@ -134,11 +134,16 @@
   },
   {
     "operation": "compoundingRisk",
-    "digest": "6bb6a6de9cc77faa27f47c2646436f67cfbd0558f3deded569e44f77689bc460"
+    "digest": "a1d32505ceafeb0f1a8c66306591b7fd60d0830bc945ac81ea7df44af8ed8665"
   },
   {
     "operation": "compoundingRisk",
     "digest": "2b50958a4670a434bbfe46be7344486488d3a278e62b09b257252441e962bb67",
+    "legacy": true
+  },
+  {
+    "operation": "compoundingRisk",
+    "digest": "6bb6a6de9cc77faa27f47c2646436f67cfbd0558f3deded569e44f77689bc460",
     "legacy": true
   },
   {
@@ -477,7 +482,7 @@
   },
   {
     "operation": "testopsRisk",
-    "digest": "a4821707fd5bb38f6a4250b093963768a1f72ec8b41983f1bfec66493415a1a9"
+    "digest": "2c2f2fa956a1783c07519c1e6cc1bb553ff7b4867b135e1d2885682f32ee8e97"
   },
   {
     "operation": "testopsRisk",
@@ -487,6 +492,11 @@
   {
     "operation": "testopsRisk",
     "digest": "72c3e61ea17ba9550d5ab96ae298879f4559e08de8c0d6742c394b9a7b93d13e",
+    "legacy": true
+  },
+  {
+    "operation": "testopsRisk",
+    "digest": "a4821707fd5bb38f6a4250b093963768a1f72ec8b41983f1bfec66493415a1a9",
     "legacy": true
   },
   {

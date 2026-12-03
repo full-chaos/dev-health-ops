@@ -13,6 +13,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/httpguard"
 	"io"
 	"math"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -537,14 +538,14 @@ func (h *handlers) pagerDutyGET(ctx context.Context, client providerfoundation.H
 		}
 		if pagerDutyRetryable[status] && attempt < pagerDutyMaxAttempts-1 {
 			wait := delay
-			if seconds, ok := resolveRetryAfter(response.Header, h.store.now().UTC()); ok && seconds > 0 {
+			if seconds, ok := resolveRetryAfter(response.Header, h.store.now().UTC()); ok && seconds.Sign() > 0 {
 				// A provider wait that is not honoured ends the call at once with the terminal failure of this
-				// response (CHAOS-14621); the comparison is made in seconds so a huge value never reaches the
-				// Duration conversion.
+				// response (CHAOS-14621); the comparison is exact, so a huge or finely written value never reaches
+				// the Duration conversion.
 				if !pagerDutyWaitHonourable(ctx, seconds) {
 					return nil, classifyPagerDutyTerminal(status, response.Header, h.store.now().UTC())
 				}
-				wait = time.Duration(seconds * float64(time.Second))
+				wait = retryAfterDuration(seconds)
 			}
 			if !sleep(wait) {
 				return nil, servicesInternal("pagerduty request cancelled", ctx.Err())
@@ -566,14 +567,24 @@ const (
 
 // pagerDutyWaitHonourable is whether a provider wait of seconds is slept: at most pagerDutyMaxHonouredWait and, when the
 // context has a deadline, short enough that pagerDutyHonourMargin is still left after it.
-func pagerDutyWaitHonourable(ctx context.Context, seconds float64) bool {
-	if seconds > pagerDutyMaxHonouredWait.Seconds() {
+func pagerDutyWaitHonourable(ctx context.Context, seconds *big.Rat) bool {
+	if seconds.Cmp(durationSeconds(pagerDutyMaxHonouredWait)) > 0 {
 		return false
 	}
-	if deadline, ok := ctx.Deadline(); ok && seconds >= (time.Until(deadline)-pagerDutyHonourMargin).Seconds() {
+	if deadline, ok := ctx.Deadline(); ok && seconds.Cmp(durationSeconds(time.Until(deadline)-pagerDutyHonourMargin)) >= 0 {
 		return false
 	}
 	return true
+}
+
+func durationSeconds(d time.Duration) *big.Rat {
+	return big.NewRat(int64(d), int64(time.Second))
+}
+
+// retryAfterDuration is an accepted wait (at most pagerDutyMaxHonouredWait) in whole nanoseconds, rounded down.
+func retryAfterDuration(seconds *big.Rat) time.Duration {
+	nanos := new(big.Rat).Mul(seconds, big.NewRat(int64(time.Second), 1))
+	return time.Duration(new(big.Int).Quo(nanos.Num(), nanos.Denom()).Int64())
 }
 
 func sleepUntilTimerOrDone(ctx context.Context, d time.Duration) error {
@@ -625,31 +636,72 @@ func classifyPagerDutyTerminal(status int, header http.Header, now time.Time) *s
 }
 
 // retryAfterHeaderSeconds is the whole seconds of a Retry-After header: rounded up, never negative, and saturated at the
-// largest int64 for a value (or +Inf) the conversion cannot hold, the same on every architecture.
-func retryAfterHeaderSeconds(seconds float64) int64 {
-	rounded := math.Ceil(math.Max(0, seconds))
-	if rounded >= 1<<63 {
+// largest int64 for a value the conversion cannot hold, the same on every architecture.
+func retryAfterHeaderSeconds(seconds *big.Rat) int64 {
+	if seconds.Sign() <= 0 {
+		return 0
+	}
+	ceil := new(big.Int).Quo(seconds.Num(), seconds.Denom())
+	if new(big.Rat).SetInt(ceil).Cmp(seconds) < 0 {
+		ceil.Add(ceil, big.NewInt(1))
+	}
+	if !ceil.IsInt64() {
 		return math.MaxInt64
 	}
-	return int64(rounded)
+	return ceil.Int64()
+}
+
+// retryAfterInfinite stands for a wait no int64 holds (+Inf or a float overflow); it is refused and saturates the header.
+var retryAfterInfinite = new(big.Rat).SetInt(new(big.Int).Lsh(big.NewInt(1), 64))
+
+// parseRetryAfterNumber is a numeric wait kept exact (never rounded through float64). ok is false for text that is not a
+// number or is NaN.
+func parseRetryAfterNumber(raw string) (*big.Rat, bool) {
+	f, err := strconv.ParseFloat(raw, 64)
+	var numErr *strconv.NumError
+	if err != nil && !(errors.As(err, &numErr) && numErr.Err == strconv.ErrRange) {
+		return nil, false
+	}
+	if math.IsNaN(f) {
+		return nil, false
+	}
+	if math.IsInf(f, 0) {
+		if f < 0 {
+			return new(big.Rat), true
+		}
+		return retryAfterInfinite, true
+	}
+	if r, ok := new(big.Rat).SetString(raw); ok && !strings.Contains(raw, "/") {
+		return r, true
+	}
+	return new(big.Rat).SetFloat64(f), true
 }
 
 // resolveRetryAfter is resolve_retry_after_seconds with PagerDuty's reset
 // header (ratelimit-reset): Retry-After as delta seconds or an HTTP date
 // (negative results clamped to 0), else the epoch-seconds reset header.
-func resolveRetryAfter(header http.Header, now time.Time) (float64, bool) {
+// The wait is exact seconds; it becomes a Duration only once it is accepted.
+func resolveRetryAfter(header http.Header, now time.Time) (*big.Rat, bool) {
+	clamp := func(r *big.Rat) *big.Rat {
+		if r.Sign() < 0 {
+			return new(big.Rat)
+		}
+		return r
+	}
+	nowSeconds := new(big.Rat).Add(big.NewRat(now.Unix(), 1), big.NewRat(int64(now.Nanosecond()), int64(time.Second)))
 	if raw := strings.TrimSpace(header.Get("Retry-After")); raw != "" {
-		if seconds, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(seconds) {
-			return math.Max(0, seconds), true
+		if seconds, ok := parseRetryAfterNumber(raw); ok {
+			return clamp(seconds), true
 		}
 		if when, err := http.ParseTime(raw); err == nil {
-			return math.Max(0, when.Sub(now).Seconds()), true
+			whenSeconds := new(big.Rat).Add(big.NewRat(when.Unix(), 1), big.NewRat(int64(when.Nanosecond()), int64(time.Second)))
+			return clamp(whenSeconds.Sub(whenSeconds, nowSeconds)), true
 		}
 	}
 	if raw := header.Get("Ratelimit-Reset"); raw != "" {
-		if epoch, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil && !math.IsNaN(epoch) {
-			return math.Max(0, epoch-float64(now.UnixNano())/1e9), true
+		if epoch, ok := parseRetryAfterNumber(strings.TrimSpace(raw)); ok {
+			return clamp(epoch.Sub(epoch, nowSeconds)), true
 		}
 	}
-	return 0, false
+	return new(big.Rat), false
 }

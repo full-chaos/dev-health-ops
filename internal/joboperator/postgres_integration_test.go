@@ -380,18 +380,9 @@ func createOperatorIntegrationSchema(
 		// order: provision roles (scripts/worker/provision_river_roles.sql),
 		// then migrate.
 		"CREATE ROLE " + coordinatorRole + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '" + operatorIntegrationCoordinatorPass + "'",
-		`CREATE TABLE public.internal_service_credentials (
-			id uuid PRIMARY KEY,
-			service_name text NOT NULL,
-			token_hash text NOT NULL UNIQUE,
-			scopes jsonb NOT NULL,
-			revoked_at timestamptz,
-			expires_at timestamptz,
-			last_used_at timestamptz
-		)`,
 		`CREATE TABLE public.worker_operator_audits (
 			id bigserial PRIMARY KEY,
-			credential_id uuid REFERENCES public.internal_service_credentials(id) ON DELETE SET NULL,
+			credential_id uuid,
 			principal_type varchar(32) NOT NULL,
 			principal_id varchar(128) NOT NULL,
 			action varchar(32) NOT NULL,
@@ -560,6 +551,7 @@ func createOperatorIntegrationSchema(
 		"CREATE TABLE public.sync_run_reference_discoveries (id uuid PRIMARY KEY)",
 		"CREATE TABLE public.sync_run_post_dispatches (id uuid PRIMARY KEY, post_sync_outcome text NULL, post_sync_committed_at timestamptz NULL)",
 		"CREATE TABLE public.org_activity (org_id uuid PRIMARY KEY, has_data boolean NOT NULL, computed_at timestamptz, refreshed_at timestamptz NOT NULL)",
+		"CREATE TABLE public.sync_run_cancel_requests (id uuid PRIMARY KEY, org_id uuid NOT NULL, sync_run_id uuid NOT NULL, backfill_job_id uuid, requested_by uuid, requested_at timestamptz NOT NULL, status text NOT NULL DEFAULT 'pending', claimed_at timestamptz, attempts integer NOT NULL DEFAULT 0, outcome text, error_code text, completed_at timestamptz)",
 		"CREATE TABLE public.scheduled_sync_occurrences (id uuid PRIMARY KEY)",
 		"CREATE TABLE public.fixed_schedule_occurrences (id uuid PRIMARY KEY)",
 		"CREATE TABLE public.tier_limits (id bigint PRIMARY KEY)",

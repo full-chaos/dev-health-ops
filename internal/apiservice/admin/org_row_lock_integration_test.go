@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,11 @@ func apiManifestPool(ctx context.Context, t *testing.T, admin *pgxpool.Pool) *pg
 	role := "api_org_locks_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	password := uuid.NewString()
 	statements := []string{fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '%s'`, role, password)}
-	for _, table := range postgres.APIPosture(true).RequiredTables {
+	posture := postgres.APIPosture(true)
+	for _, table := range posture.RequiredTables {
+		if slices.Contains(posture.RetiredTables, table.TableName) {
+			continue // dropped table: nothing to grant on
+		}
 		privileges := []string{"SELECT"}
 		if table.AllowInsert {
 			privileges = append(privileges, "INSERT")

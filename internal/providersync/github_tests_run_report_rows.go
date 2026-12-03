@@ -557,7 +557,7 @@ func githubTestsMinimalRetractionRowsListing(retirement githubTestsRetirement, e
 		}
 		row := suites[0]
 		row.SuiteID = githubTestsRetiredSlotKey(row.ReportSlot, row.RunAttempt)
-		row.SuiteName, row.Framework, row.Environment, row.TeamID, row.ServiceID = "", nil, nil, nil, nil
+		row.SuiteName, row.Framework, row.Environment, row.TeamID, row.ServiceID, row.ReportMemberPath = "", nil, nil, nil, nil, ""
 		if !every {
 			rows = append(rows, row)
 			continue
@@ -950,7 +950,7 @@ func githubTestsReportLossless(
 // the multiset of the stored content of the case rows under that suite, so a case moved between two same-named suites changes it.
 // Stored content is the row as the writer appends it (github_tests_effects_clickhouse.go) without the fields that are per artifact
 // by construction: a suite's suite_id (it hashes the report slot, the artifact name), report_slot (the artifact name) and
-// legacy_suite_ids (they hash the artifact id); a case's suite_id and case_id (they hash the suite_id). Case rows under no suite row
+// legacy_suite_ids (they hash the artifact id) and report_member_path (the file's place in its artifact); a case's suite_id and case_id (they hash the suite_id). Case rows under no suite row
 // of the report keep their suite_id, so they never equal another artifact's. Coverage rows are not listed: a report with any is
 // never dropped.
 func githubTestsReportContent(report githubTestsParsedReport) (githubTestsCaseCounts, error) {
@@ -976,7 +976,7 @@ func githubTestsReportContent(report githubTestsParsedReport) (githubTestsCaseCo
 	for _, suite := range report.Suites {
 		cases := members[suite.SuiteID]
 		delete(members, suite.SuiteID)
-		suite.SuiteID, suite.ReportSlot, suite.LegacySuiteIDs = "", "", nil
+		suite.SuiteID, suite.ReportSlot, suite.LegacySuiteIDs, suite.ReportMemberPath = "", "", nil, ""
 		encoded, err := json.Marshal(suite)
 		if err != nil {
 			return nil, err

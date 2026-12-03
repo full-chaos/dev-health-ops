@@ -161,14 +161,14 @@ func workItemUInt32s(table, subject string, counters []workItemCounter) ([]uint3
 	return checked, nil
 }
 
-// WriteWorkItemMetricsDaily writes orgRows under row_view 'org' and scopeRows
-// under 'scope' (see workItemViews). The count is the keys of either view plus
-// the rows of zeros.
+// WriteWorkItemMetricsDaily writes orgRows under row_view 'org', scopeRows
+// under 'scope', teamRows under 'team' and teamSetRows under 'teamset' (see workItemViews). The count is the
+// keys of any view plus the rows of zeros.
 func WriteWorkItemMetricsDaily(
 	ctx context.Context, conn workItemBatchConn, organizationID string, day time.Time,
-	orgRows, scopeRows []workitemmetrics.MetricsDailyRow, computedAt time.Time,
+	orgRows, scopeRows, teamRows, teamSetRows []workitemmetrics.MetricsDailyRow, computedAt time.Time,
 ) (int, error) {
-	if len(orgRows) == 0 && len(scopeRows) == 0 {
+	if len(orgRows) == 0 && len(scopeRows) == 0 && len(teamRows) == 0 && len(teamSetRows) == 0 {
 		return 0, nil
 	}
 	if conn == nil || strings.TrimSpace(organizationID) == "" {
@@ -176,7 +176,7 @@ func WriteWorkItemMetricsDaily(
 	}
 	dayValue := workitemmetrics.UTCDay(day)
 	computedAtUTC := computedAt.UTC()
-	viewRows, keys, firsts := workItemViews(orgRows, scopeRows, metricsDailyKey)
+	viewRows, keys, firsts := workItemViews(orgRows, scopeRows, teamRows, teamSetRows, metricsDailyKey)
 	legacy, err := legacyRetractionVersions(ctx, conn, teamkeytables.WorkItemMetricsDaily, organizationID, dayValue, keys, computedAtUTC)
 	if err != nil {
 		return 0, err
@@ -271,7 +271,7 @@ func WriteWorkItemUserMetricsDaily(
 	}
 	dayValue := workitemmetrics.UTCDay(day)
 	computedAtUTC := computedAt.UTC()
-	viewRows, keys, firsts := workItemViews(orgRows, scopeRows, userMetricsDailyKey)
+	viewRows, keys, firsts := workItemViews(orgRows, scopeRows, nil, nil, userMetricsDailyKey)
 	legacy, err := legacyRetractionVersions(ctx, conn, teamkeytables.WorkItemUserMetricsDaily, organizationID, dayValue, keys, computedAtUTC)
 	if err != nil {
 		return 0, err
@@ -504,15 +504,17 @@ type workItemViewRow[T any] struct {
 	view string
 }
 
-// workItemViews lays out the rows of the two views for one insert block: the
-// org rows under row_view 'org', then the scope rows under 'scope' (CHAOS-10797:
-// each view from its own item set; a legacy row is never written again). keys
-// are the union of the two views' keys without row_view, in the order first
-// seen, and firsts the first row of each key: the row a legacy row of zeros
-// takes its values from.
-func workItemViews[T any](orgRows, scopeRows []T, key func(T) staleKey) (rows []workItemViewRow[T], keys []staleKey, firsts []T) {
-	rows = make([]workItemViewRow[T], 0, len(orgRows)+len(scopeRows))
-	seen := make(map[string]struct{}, len(orgRows)+len(scopeRows))
+// workItemViews lays out the rows of the views for one insert block: the org
+// rows under row_view 'org', then the scope rows under 'scope' (CHAOS-10797:
+// each view from its own item set; a legacy row is never written again), then
+// the team rows under 'team', then the team-set rows under 'teamset' (CHAOS-10665;
+// work_item_metrics_daily has them, work_item_state_durations_daily not yet). keys are
+// the union of the views' keys without row_view, in the order first seen, and
+// firsts the first row of each key: the row a legacy row of zeros takes its
+// values from.
+func workItemViews[T any](orgRows, scopeRows, teamRows, teamSetRows []T, key func(T) staleKey) (rows []workItemViewRow[T], keys []staleKey, firsts []T) {
+	rows = make([]workItemViewRow[T], 0, len(orgRows)+len(scopeRows)+len(teamRows)+len(teamSetRows))
+	seen := make(map[string]struct{}, len(orgRows)+len(scopeRows)+len(teamRows)+len(teamSetRows))
 	add := func(row T, view string) {
 		rows = append(rows, workItemViewRow[T]{row, view})
 		rowKey := key(row)
@@ -529,14 +531,20 @@ func workItemViews[T any](orgRows, scopeRows []T, key func(T) staleKey) (rows []
 	for _, row := range scopeRows {
 		add(row, teamkeytables.ScopeRowView)
 	}
+	for _, row := range teamRows {
+		add(row, teamkeytables.TeamRowView)
+	}
+	for _, row := range teamSetRows {
+		add(row, teamkeytables.TeamSetRowView)
+	}
 	return rows, keys, firsts
 }
 
-// workItemViewKeys are the keys of the two views' rows with row_view: the
-// run-level retraction decides a key per view, so a key that one view does not
-// produce is stale in that view.
-func workItemViewKeys[T any](orgRows, scopeRows []T, key func(T) staleKey) []staleKey {
-	viewRows, _, _ := workItemViews(orgRows, scopeRows, key)
+// workItemViewKeys are the keys of the views' rows with row_view: the run-level
+// retraction decides a key per view, so a key that one view does not produce is
+// stale in that view.
+func workItemViewKeys[T any](orgRows, scopeRows, teamRows, teamSetRows []T, key func(T) staleKey) []staleKey {
+	viewRows, _, _ := workItemViews(orgRows, scopeRows, teamRows, teamSetRows, key)
 	keys := make([]staleKey, 0, len(viewRows))
 	for _, viewRow := range viewRows {
 		keys = append(keys, append(key(viewRow.row), viewRow.view))

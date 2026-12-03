@@ -217,7 +217,7 @@ func TestFetchMetricValueBindsDateAsString(t *testing.T) {
 	}
 	start := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2024, 3, 15, 0, 0, 0, 0, time.UTC)
-	if _, _, err := reader.fetchMetricValue(context.Background(), "repo_metrics_daily", "total_loc_touched", "sum", start, end, "", nil, "org-1", "", false); err != nil {
+	if _, _, err := reader.fetchMetricValue(context.Background(), "repo_metrics_daily", "total_loc_touched", "sum", start, end, "", nil, "org-1", "", orgRows); err != nil {
 		t.Fatalf("fetchMetricValue: %v", err)
 	}
 	if v, _ := bindingValue(client.lastBindings, "start_day"); v != "2024-03-01" {
@@ -361,6 +361,12 @@ func TestBuildExplainResponseBlockedWorkAppliesStatusFilterEverywhere(t *testing
 	for _, query := range client.queries {
 		if !strings.Contains(query, "status = 'blocked'") {
 			t.Fatalf("query missing blocked_work's status filter:\n%s", query)
+		}
+		if at := strings.LastIndex(query, "AS team_view"); at >= 0 {
+			// The driver and contributor rows, one per team, read each team's view (CHAOS-14771): the status filter is
+			// in the view's own filter of key columns and again in the read of the picked rows, beside org_id.
+			assertSameDepth(t, query[at:], "status = 'blocked'", "org_id = {org_id:String}")
+			continue
 		}
 		assertSameDepth(t, query, "status = 'blocked'", "org_id = {org_id:String}")
 	}

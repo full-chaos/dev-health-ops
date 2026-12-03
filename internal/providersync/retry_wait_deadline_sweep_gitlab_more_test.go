@@ -218,9 +218,7 @@ func init() {
 			{"id":502,"iid":8,"status":"success","environment":{"name":"production"},"created_at":"2026-07-22T10:00:00Z","deployable":{"started_at":"2026-07-22T09:58:00Z","finished_at":"2026-07-22T10:05:00Z","status":"success"},"sha":"main","ref":"v1.2.3"},
 			{"id":503,"iid":9,"status":"success","environment":{"name":"old"},"created_at":"2026-06-30T10:00:00Z","deployable":{"started_at":"2026-06-30T09:58:00Z","finished_at":"2026-06-30T10:05:00Z","status":"success"},"sha":"old","ref":"old"}
 		]`, header: sweepG3Next("2")},
-			{body: `[{"iid":11,"state":"merged","merged_at":"2026-08-01T09:00:00Z"}]`},
 			{body: `[{"iid":44,"state":"opened","merged_at":""},{"iid":45,"state":"merged","merged_at":"2026-07-21T10:00:00Z"}]`},
-			{body: `[{"iid":99,"state":"merged","merged_at":"2026-06-30T09:00:00Z"}]`},
 		}
 	}), func(ctx context.Context, claim Claim, client *providerfoundation.HTTPClient) (CompleteRouteBatch, error) {
 		return (GitLabDeploymentsRouteHandler{}).Collect(ctx, claim, providerfoundation.Credential{}, client, sweepG3Now())

@@ -52,7 +52,6 @@ var verbServices = map[string]string{
 	"go-river-provision":               "`dho migrate roles`: opens the database at once; only the DSN groups are checked",
 	"go-river-migrate":                 "`dho migrate river`: opens the database at once; only the DSN groups are checked",
 	"go-contractcheck":                 "`dho contracts validate`: reads contract files, no DSN; only the DSN groups are checked",
-	"envelope-keys-init":               "`dho mint envelope-keys`: writes key files; only the DSN groups are checked",
 	"auth-keys-init":                   "`dho mint envelope-keys`: writes the auth signing key files; only the DSN groups are checked",
 	"auth-migrate":                     "`auth-migrate`: a standalone one-shot binary that opens the database at once; its own DSN and role settings are not measured here",
 	"auth-grants":                      "`auth-migrate grants`: the same standalone binary with the grants verb; opens the database at once; its own DSN and role settings are not measured here",

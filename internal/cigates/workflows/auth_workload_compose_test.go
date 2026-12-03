@@ -395,3 +395,40 @@ func TestComposeWorkloadVolumeOneShotIsIdempotent(t *testing.T) {
 		t.Errorf("the second run changed the directory again: calls %q", got)
 	}
 }
+
+// CHAOS-10867: AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED decide whether the River step revokes the api role's direct writes on
+// memberships, org_invites and organizations, and go-api reads the same pair (readiness, the admin routes). The compose stack passes
+// all three River-step services (go-api, migrate, go-river-migrate) the same values, by default and in the workload proof, where the provisioning switch is on.
+func TestComposeGoAPIAndTheRiverStepCarryTheSameAuthTableSwitches(t *testing.T) {
+	base := readComposeFile(t, "compose.yml")
+	proof := readComposeFile(t, "ci/auth_session_issue_workload.override.yml")
+	resolve := func(layers []composeFile, service, env string) string {
+		value := ""
+		for _, layer := range layers {
+			if svc, ok := layer.Services[service]; ok {
+				if v, set := envString(t, svc, env); set {
+					value = expandDefaults(v, nil)
+				}
+			}
+		}
+		return value
+	}
+	for name, layers := range map[string][]composeFile{"compose.yml": {base}, "the workload proof": {base, proof}} {
+		for _, env := range []string{"AUTH_PROXY_ORG_PROVISIONING", "AUTH_USERS_OWNED"} {
+			goAPI := resolve(layers, "go-api", env)
+			for _, service := range []string{"migrate", "go-river-migrate"} {
+				if got := resolve(layers, service, env); goAPI == "" || got != goAPI {
+					t.Errorf("%s: %s is %q on go-api and %q on %s, want one set value on all three", name, env, goAPI, got, service)
+				}
+			}
+		}
+	}
+	for _, service := range []string{"go-api", "migrate", "go-river-migrate"} {
+		if got := resolve([]composeFile{base, proof}, service, "AUTH_PROXY_ORG_PROVISIONING"); got != "true" {
+			t.Errorf("the workload proof turns the provisioning switch on, and %s has %q", service, got)
+		}
+		if got := resolve([]composeFile{base}, service, "AUTH_PROXY_ORG_PROVISIONING"); got != "false" {
+			t.Errorf("compose.yml's default provisioning switch on %s is %q, want false", service, got)
+		}
+	}
+}

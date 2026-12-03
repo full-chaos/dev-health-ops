@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// ReferencePlaneServer is the Server header value the Python app's uvicorn process stamps on every response.
+const ReferencePlaneServer = "uvicorn"
+
 // ReferencePrincipalPath is the Python app's own "who am I" route: it
 // answers with the org its authentication resolved the credential to.
 const ReferencePrincipalPath = "/api/v1/auth/me"

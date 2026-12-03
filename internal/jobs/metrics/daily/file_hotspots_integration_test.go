@@ -8,6 +8,7 @@ import (
 	"time"
 
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -51,6 +52,7 @@ func TestFileHotspotsFamiliesWriteRealOrgIDAndIsolateTenants(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "deployments")
 	for _, statement := range []string{
 		`CREATE TABLE git_commits (
     repo_id UUID, hash String, author_name Nullable(String), author_email Nullable(String),
@@ -74,9 +76,6 @@ func TestFileHotspotsFamiliesWriteRealOrgIDAndIsolateTenants(t *testing.T) {
 		`CREATE TABLE ci_pipeline_runs (
     repo_id UUID, finished_at DateTime, org_id String
 ) ENGINE = MergeTree ORDER BY (repo_id, finished_at)`,
-		`CREATE TABLE deployments (
-    repo_id UUID, deployed_at DateTime, org_id String
-) ENGINE = MergeTree ORDER BY (repo_id, deployed_at)`,
 		`CREATE TABLE file_complexity_snapshots (
     repo_id UUID, as_of_day Date, file_path String, language String, loc UInt32,
     functions_count UInt32, cyclomatic_total UInt32, cyclomatic_avg Float64,

@@ -579,8 +579,9 @@ authService:
     # -- The logins of the services that end an access token when its
     #    auth-service session is revoked (go-api's API_DATABASE_ROLE and
     #    query-api's registry login). auth-migrate grants each exactly SELECT on
-    #    sessions(id, principal_id, revoked_at, legacy_token_version) in the auth schema
-    #    (AUTH_SESSION_READER_ROLES). Each must already exist. Empty grants none:
+    #    sessions(id, principal_id, revoked_at, legacy_token_version, created_at, web_session_id)
+    #    and users(principal_id, password_updated_at) in the auth schema (the session
+    #    rule's revoke; AUTH_SESSION_READER_ROLES). Each must already exist. Empty grants none:
     #    a token auth-service issued is then refused by go-api and query-api.
     sessionReaderRoles: []
     # -- CHAOS-13063: the logins granted SELECT on the External Push credential projection (auth.credential_projection:
@@ -1253,6 +1254,8 @@ goWorkers:
       queues: [sync]
       queueConcurrency: {sync: 4}
       replicas: 1
+      # CHAOS-13346: opens a Valkey client; admitted by the Valkey NetworkPolicy.
+      valkey: true
       terminationGracePeriodSeconds: 960
       resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
       # CHAOS-5594: single queue, concurrency 4 -- queueDepthPerReplica 5
@@ -1283,6 +1286,8 @@ goWorkers:
     # cannot start while provider routes are default-off: selected queues must
     # equal constructed queues, and no provider handler is built (CHAOS-3926).
     - name: sync-provider
+      # CHAOS-13346: opens a Valkey client; admitted by the Valkey NetworkPolicy.
+      valkey: true
       subcommand: worker
       queues: [sync_provider]
       queueConcurrency: {sync_provider: 2}
@@ -1313,6 +1318,8 @@ goWorkers:
     # group with no stream profile omits `runtimeProfile` (never `""`, which the
     # values schema refuses).
     - name: stream-external
+      # CHAOS-13346: opens a Valkey client; admitted by the Valkey NetworkPolicy.
+      valkey: true
       subcommand: stream-runner
       runtimeProfile: external
       replicas: 1
@@ -1320,6 +1327,8 @@ goWorkers:
       resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
       autoscaling: {enabled: false}
     - name: stream-ingest
+      # CHAOS-13346: opens a Valkey client; admitted by the Valkey NetworkPolicy.
+      valkey: true
       subcommand: stream-runner
       runtimeProfile: ingest
       replicas: 1
@@ -1329,6 +1338,8 @@ goWorkers:
     # Not a singleton: PagerDuty entries are exclusive per consumer through the
     # group PEL and duplicates are fenced by the receipt claim token.
     - name: stream-pagerduty
+      # CHAOS-13346: opens a Valkey client; admitted by the Valkey NetworkPolicy.
+      valkey: true
       subcommand: stream-runner
       runtimeProfile: pagerduty
       replicas: 1
@@ -1637,8 +1648,8 @@ migrations:
     #    SHARE lock on sync_run_units). OFF = no such Job in the render; turn it
     #    on for the roll that carries revision 0159 on a database with a large
     #    sync_run_units. The Job fails, and so does the release before the
-    #    migrate Job, unless the index ends present and valid. With
-    #    localBundledPostgres the Job runs on pre-upgrade only. Pass a helm --timeout above activeDeadlineSeconds.
+    #    migrate Job, unless the index ends present and valid. The Job runs on
+    #    pre-upgrade only (a fresh install has no table when pre-install hooks run; the revision builds the index on the empty table). Pass a helm --timeout above activeDeadlineSeconds.
     streakIndex:
       enabled: false
       # -- 1700 since revision 0167's finalize-outbox hook Job joined the budget: ix_sync_run_units_failure_streak is
@@ -1660,8 +1671,8 @@ migrations:
     #    SHARE lock on sync_run_units). OFF = no such Job in the render; turn it
     #    on for the roll that carries revision 0161 on a database with a large
     #    sync_run_units. The Job fails, and so does the release before the
-    #    migrate Job, unless the index ends present and valid. With
-    #    localBundledPostgres the Job runs on pre-upgrade only. Pass a helm --timeout above activeDeadlineSeconds.
+    #    migrate Job, unless the index ends present and valid. The Job runs on
+    #    pre-upgrade only (a fresh install has no table when pre-install hooks run; the revision builds the index on the empty table). Pass a helm --timeout above activeDeadlineSeconds.
     openUnitsIndex:
       enabled: false
       # -- The index is small (about 2 MiB at 830k units), so the Job is short. The hook budget is
@@ -1685,8 +1696,8 @@ migrations:
     #    such Job in the render; turn it on for the roll that carries revision
     #    0167 on a database with a large worker_job_outbox. The Job fails, and
     #    so does the release before the migrate Job, unless the index ends
-    #    present and valid. With localBundledPostgres the Job runs on
-    #    pre-upgrade only. Pass a helm --timeout above activeDeadlineSeconds.
+    #    present and valid. The Job runs on pre-upgrade only (a fresh
+    #    install has no table when pre-install hooks run; the revision builds the index on the empty table). Pass a helm --timeout above activeDeadlineSeconds.
     finalizeOutboxIndex:
       enabled: false
       # -- The index holds only the metrics.daily_finalize rows (about 49k of 482k outbox rows), so the Job is short.
@@ -2021,6 +2032,14 @@ valkey:
     enabled: false
     secretName: ""
     secretKey: users.acl
+  # -- CHAOS-13346: with networkPolicy.enabled, the in-chart Valkey gets its own NetworkPolicy: TCP 6379 from its real clients only
+  #    (dev-health.valkeyClients: go-api, web, auth-service, and each goWorkers group with `valkey: true`), no egress, and it leaves the
+  #    release-wide policy (whose in-namespace rule admits every pod). Default false: off renders nothing and Valkey stays under the release-wide policy.
+  networkPolicy:
+    enabled: false
+    # -- Extra pods (same namespace) admitted at TCP 6379 besides the clients above, for example a metrics collector that scrapes Valkey.
+    #    Each item is {matchLabels: {<label>: <value>}}. Default []: exactly the clients above.
+    extraPeers: []
 
 # =============================================================================
 # In-cluster ClickHouse (optional — disable for managed ClickHouse)

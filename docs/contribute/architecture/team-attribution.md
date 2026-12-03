@@ -311,6 +311,12 @@ flowchart TD
 > `TestAPullRequestKeepsItsLinkedIssueDonor`, `TestAMemberFallbackRuleIsProvenanceOnly` and
 > `TestAWorkItemTeamIsReachedThroughOwnershipOnlyInEveryDailyTable` (every daily table) pin it.
 
+> **One copy per item in a run.** The compute keys an item by `work_item_id`. A GitHub issue on a Projects v2
+> board can be stored twice: by the repository sync under its repository, and by a run with a board target under
+> the zero repository. A run that loads both copies (the backstop's subject and donor loads) keeps one by a fixed
+> rule, never by the order ClickHouse returns the rows: the copy under a repository, then the lower repository id
+> (`keepWorkItemSubjectCopy`). The daily partition of a repository loads only that repository's copy.
+
 > **An issue takes no `repo_ownership` from its own `repo_id`.** An issue's repositories are the
 > repositories of its linked pull requests (`work_graph_issue_pr`), never its own `work_items.repo_id`
 > (data-and-storage, entity tree). Only a pull or merge request (`type` `pr` on GitHub,
@@ -337,7 +343,7 @@ flowchart TD
 > (`LoadIssueLinkedPullRequests`), and a backstop run of a repository whose ownership changed re-derives the
 > issues linked to it. **A link change re-derives the issue:** each backstop run reads the stored rows (no
 > watermark, like a changed donor row) and re-derives an issue (not a pull / merge request) when a link its
-> newest rows name (`repo_ownership` evidence, any `is_primary`) is gone, has another tier or is below its best
+> newest rows (those of the issue's own copy: the rows under the repository of the `work_items` row the run reads) name (`repo_ownership` evidence, any `is_primary`) is gone, has another tier or is below its best
 > tier now; when a best-tier link was written after its newest rows; or when its primary is `unassigned` or
 > `manual_fallback`, it has a best-tier link, and the cascade on the facts of its day (the re-derive's own) gives
 > another primary. The re-derive writes the cascade's full new row set (another owner, a project or fallback
@@ -433,7 +439,9 @@ donor id order and the evidence names no tier. Pinned by `TestLinkedIssueDonorNa
 that run computes for it with the facts of the linked item's day (a daily partition's day; the backstop's
 day of each linked item; a provider sync for the items it syncs); any other donor gives its stored newest
 primary row in `work_item_team_attributions` (`ClickHouseFactSource.LoadDonorRows`), with that row's team
-and source, never a resolution of it. A donor with no row of its own gives nothing (the item falls
+and source, never a resolution of it. A donor id stored under more than one repository (a GitHub issue on a
+Projects v2 board is also written under the zero repository) whose copies' newest primary rows name more than one
+team gives no row, whichever copy is newer; the donor-change trigger reads it the same way. A donor with no row of its own gives nothing (the item falls
 through) until it is attributed; a later run then copies its row. **A later change of the donor's row
 re-derives the items that copy it:** each backstop run reads the stored rows and re-derives an
 item that inherits through an inheritable edge when one of its donors has a primary row newer than the
@@ -489,7 +497,7 @@ means the ClickHouse `teams` dimension is empty.
 > Neither rule changes the 9-value `_SOURCE_ORDER`
 > ladder or any rank — they change what gets *recorded* (rule 1) and what gets *resolved at all*
 > (rule 2), not precedence. Confirmed serving-path scope while implementing: both the flow-matrix
-> Team node (`primaryWorkItemTeamAttributionSource`, `internal/queryapi/analytics/flowmatrix.go`)
+> Team node (then a primary source in `internal/queryapi/analytics/flowmatrix.go`; it now reads the team-scoped source, §0.4d)
 > and the work-unit team list's per-unit team vote (`resolveWorkUnitTeamAttributions`,
 > `internal/queryapi/workgraph/teamattribution.go`) read
 > the SAME `is_primary = 1`, latest-`computed_at` source — there is no separate path joining
@@ -665,8 +673,25 @@ means the ClickHouse `teams` dimension is empty.
 > `teamscope.OwnerShares`: the scoped team when it is an owner, else the owner with the largest
 > linked share, the lowest team id on a tie; an unowned repository has no team. `teams.repo_patterns`
 > is not read. A team that owns no repository answers empty on these reads, and they say nothing more: the analytics
-> answer, `testopsTestWindow` and `testopsJobFailures` carry the reason `team_owns_no_repository` (see "A team that owns no
+> answer, `testopsTestWindow`, `testopsJobFailures` and `testopsRisk` carry the reason `team_owns_no_repository` (see "A team that owns no
 > repository" in the owner-shares section).
+>
+> Every team-scoped AI analytics read and its rule. Rule O: the repositories the team owns through
+> `teamscope.HeldRepoIDs`, as of the request. Rule L: the stored per-owner-team row of a daily table, whose
+> `team_id` is the team of the compute moment (the owner shares of "A team-scoped read has two parts").
+>
+> - `ReviewLoad` (aiReviewLoad): mixed. Its daily rows are rule L; its engagement and reviewer concentration are rule O.
+> - `RiskBreakdown` (aiRiskBreakdown): rule O.
+> - `AttributedPrs` (aiAttributedPrs): rule O.
+> - `AttributionOverview` (aiAttributionOverview): rule O.
+> - `ImpactSummary` (aiImpactSummary): rule L, from `ai_impact_metrics_daily`.
+> - `Comparison` (aiComparison): rule L, from `ai_impact_metrics_daily`.
+> - `GovernanceSummary` (aiGovernanceSummary): rule L, from `ai_governance_coverage_daily` and `ai_policy_events`.
+> - `AiOpportunities` (aiOpportunities): rule L, from `ai_impact_metrics_daily`.
+> - `FlowOpportunities` (improve opportunities): rule L, from `work_item_metrics_daily`; its team is the work-item team, not a repository set.
+>
+> One rule for all these reads is a named limit: after an ownership change, a rule L read keeps the owner of the compute
+> moment and a rule O read uses the owner now. A single rule needs a reader table first.
 
 > **`team_cognitive_load_daily` — an
 > append-only, ownership-scoped table.** The `resolveCognitiveLoad` GraphQL resolver's single-team
@@ -1474,7 +1499,7 @@ controls: a link that is gone and an explicit empty list are closed).
 > divided by the sum over all owners; equal where any owner has no measure; no rounding, threshold or cap in the reader; the writer's co-owner floor above decides which rows exist).
 > `AuthoritativeOwnersByRepo` is the same read cut to the main owners. A caller picks its rule by the kind of measure:
 > - **A TestOps rate and the counts beside it** (the pipeline, test and coverage measures of the analytics series, breakdown and sankey, and the scoped TestOps tiles, including the release confidence, quality drag, pipeline stability and quadrant reads of `testopsRisk`) read the owners at the request, by the same ownership rule as every team scope (`teamscope.RepoCondition`), and take a co-owned repository IN FULL for each owner team, never at its share: a team's rate is the sum of the numerators over the sum of the denominators of its owned repositories, and the case and run counts shown beside a rate are sums over the same owned repositories, taken unscaled, so the count always describes the repositories the rate describes. The series of a team and its scoped tile are therefore one number. The organization series counts each repository once, never the sum of the team series. Every day of a window is attributed to the owners as of the request: a repository that changed owner reads under its owner today for the whole window.
-> - **A team that owns no repository** answers empty with a reason of its own, `filterEmptyReason` = `team_owns_no_repository`, on the analytics answer, `testopsTestWindow` and `testopsJobFailures`. The server sets it when the selected teams (a team scope, `scope.level` TEAM or `teamIds`) hold no repository of the organization as of the request, by the same ownership rule (`teamscope.RepoCondition`); several teams count together, so one owning team clears it. It is one value for the whole answer and a client never derives it. A team with one or more owned repositories and no rows in the window gets no reason: that stays the empty-window state. A request with no team scope gets none, and the organization series is read as before (under a team scope it reads that team filter, so it is empty too). A series is never zero-filled and a window rate stays null: the reason says why, it does not replace the missing value with 0. The statement behind it is sent only when the operation selects `filterEmptyReason`. The analytics reason is set only when every sub-request of the batch reads repository ownership (a TestOps measure off the investment path, or an investment-path read); a batch that holds a read of the stored team column, a sankey or a flow matrix gets no reason (a named limit, pinned by `TestResolveSelected_MixedBatchWithAStoredTeamColumnReadHasNoReason`). Asserted on real ClickHouse by `TestTeamOwnsNoRepositoryOnARealClickHouse`.
+> - **A team that owns no repository** answers empty with a reason of its own, `filterEmptyReason` = `team_owns_no_repository`, on the analytics answer, `testopsTestWindow`, `testopsJobFailures` and `testopsRisk`. The server sets it when the selected teams (a team scope, `scope.level` TEAM or `teamIds`) hold no repository of the organization as of the request, by the same ownership rule (`teamscope.RepoCondition`); several teams count together, so one owning team clears it. It is one value for the whole answer and a client never derives it. A team with one or more owned repositories and no rows in the window gets no reason: that stays the empty-window state. A request with no team scope gets none, and the organization series is read as before (under a team scope it reads that team filter, so it is empty too). A series is never zero-filled and a window rate stays null: the reason says why, it does not replace the missing value with 0. The statement behind it is sent only when the operation selects `filterEmptyReason`. The analytics reason is set only when every sub-request of the batch reads repository ownership (a TestOps measure off the investment path, or an investment-path read); a batch that holds a read of the stored team column, a sankey or a flow matrix gets no reason (a named limit, pinned by `TestResolveSelected_MixedBatchWithAStoredTeamColumnReadHasNoReason`). Asserted on real ClickHouse by `TestTeamOwnsNoRepositoryOnARealClickHouse`.
 > - **A TestOps P95 duration or the queue time** (PIPELINE_DURATION_P95, TEST_SUITE_DURATION_P95, PIPELINE_QUEUE_TIME of the analytics series, breakdown and sankey) is pooled over the raw runs (`ci_pipeline_runs`) or suites (`test_suite_results`) of the repository-days the daily writer computed, never a mean of the stored per-repository-day values: a P95 is one 95th percentile over every run of the team, repository or organization in the bucket, and the queue time is the mean of the queue samples (their total seconds divided by the number of runs with a queue sample). The owners are read at the request by the same rule as the rates, and a co-owned repository counts WHOLE for each owner team: all its runs are in each owner's pool, never a share. The organization series pools each run once, under the request's repository and team filters, never a mean of the team series. A pooled read is bounded (`analytics.TestopsPooledMaxRowsToRead`); past the bound the answer is unavailable (code `UNAVAILABLE`, reason `testops_pooled_read_bound`), never a partial value.
 > - **An additive measure** (a sum over repositories) takes each owner at its share. `team_cognitive_load_daily`
 >   does so: the pull-request interruption load, the review request load and the context-spread count are the sums
@@ -1609,14 +1634,14 @@ project (section 0.1): a native team key gives one team.
 - **A team that moves between 1 and 2.** The table is `ReplacingMergeTree(computed_at)` ordered by
   `(org_id, repo_id, work_item_id, ifNull(team_id, ''), source)`; `is_primary` is not in the key. A team whose
   row goes from `1` to `2` (a new team ranks first) keeps the same key, and the newer `computed_at` replaces the
-  row. The readers in this repository also fence the item to its newest `computed_at`; the context-fabric
+  row. The readers in this repository also fence each (repository, item) to its newest `computed_at` (§0.8); the context-fabric
   readers read `FINAL` with `is_primary = 1` and rely on that key replacement only (a `2` row never reaches
   them). Before a merge both versions are stored; `FINAL` and the fence read the new one.
 - **A team that leaves the project.** Its old co-owner row keeps its own key `(…, team, source)`, so no newer
   row replaces it and it stays stored. The next attribution run of the item (the daily run, or the remaining
   backstop that re-attributes the scope on a `team_project_ownership` change and the organization on a
   `teams` change) writes the item's rows with a newer `computed_at` and without that team. The team-scoped
-  readers fence the item to its newest `computed_at`, so from that run on the old row is not read. Until that
+  readers fence each (repository, item) to its newest `computed_at`, so from that run on the old row is not read. Until that
   run the team still shows the item; the organization total is not changed at any time (the old row is a `2`).
 - **Known limit: the daily rollups show the item under one team.** The rollup tables
   (`work_item_metrics_daily`, `work_item_state_durations_daily`, `work_item_cycle_times`,
@@ -1624,7 +1649,31 @@ project (section 0.1): a native team key gives one team.
   `team_id`. Their writers keep the primary team (`Resolve()` and the `is_primary = 1` loaders
   `LoadWorkItemPrimaryTeamAttributions` / `loadWorkItemScopeAttributions`), so organization totals do not
   change. A rollup-based team view shows a co-owned item under its primary team only, until the rollup rows
-  carry the team set with one organization-counted row per set. Linked-issue inheritance (section 2) also
+  carry the team set with one organization-counted row per set. `work_item_metrics_daily` and
+  `work_item_state_durations_daily` carry it: their team rows (`row_view = 'team'`) count each item of the org set once for its primary team
+  (unassigned too) and once for every other team of any live copy of the item (a copy that passes the day predicate of the org winner read)
+  (`workitemmetrics.FanOutToOwningTeams`), under the work scope of the item's org row; a state-duration team row holds the
+  full hours and items of each item its team owns (an item is not split between its teams); a team reader takes them
+  through `rowview.TeamSource`, which prefers a live team row to the org row of the same key. A reader grouped by team
+  (one row per team, with no team or a team set: the Home driver rows of the summary sentence and the signal captions,
+  the explain contributor and driver rows, the benchmarking job's team series, the flow opportunities of each team with no team named, a report chart grouped by team) reads the same team view, so the row of each team is that team's one-team
+  read. The value of no team keeps the org view (each item once). The `work_item_metrics_daily` writer stores the team-set rows
+  (`workitemmetrics.KeyByOwningTeamSet`, same compute as the org view over the same items, same insert block and stale-key
+  retraction): each item of the org set once, under the set of its owning teams (an unassigned primary team is left out of a set
+  that has another owner), forward only from the day it is computed. The value of a team set (Home, explain, the operating review's work items and state durations, the sankey expense and state counts, the capacity
+  and throughput forecasts) reads the
+  team-set rows (`row_view = 'teamset'`, key = the sorted owning team ids joined by U+001F) through
+  `rowview.ServedTeamSetSource`: an item counts once when any team of the set owns a live copy, also when its primary
+  team is outside the set. A (day, provider, work scope) with no live team-set row (a day before the team-set writer,
+  or retracted team-set rows) reads the org form, the org rows of the set's teams. A non-additive measure (cycle time
+  p50, average WIP) is averaged over the team-set rows, one per owning set: approximate, as over the org rows. A report chart
+  filtered to several teams and not grouped by team reads the same rows through `rowview.TeamSetSource` (the job form: the
+  chart's own org_id filter), from the next report run after the team-set writer. A
+  forecast read of each key's newest day (backlog, current WIP, WIP ages) chooses the form per (provider, work scope)
+  over every row it reads (`rowview.ServedTeamSetPick`), so an org key's day before the team-set writer never adds
+  to a team-set key's newest day. Both forecasts serve `doublySeen` for a team set: per day of the throughput history,
+  the completed items that two or more teams of the set own; a day of the org form has no entry. So the
+  per-team rows can sum above the set / org value: a co-owned item counts once in each of its teams' rows. Linked-issue inheritance (section 2) also
   passes the primary team only. One exception holds the team set: the `team_split_*` arrays of a
   `work_item_user_metrics_daily` row, which the work_item family fills from one more read,
   `loadWorkItemScopeTeamSets` (`is_primary IN (1, 2)`, one row per item and team), for the landscape only; the row's
@@ -3107,6 +3156,56 @@ directory's README.md. `resolve_team_attribution` itself (the precedence-ladder 
 describes) is UNCHANGED and still Python — only the two wrapper functions that packaged its output
 into `work_item_metrics_daily`/`work_item_team_attributions`/`work_item_state_durations_daily`
 records are gone.
+
+### 0.8 Readers fail closed on an identity they cannot resolve
+
+Two readers outside this repository pick a team from rows that can disagree. Both fail closed:
+when the rows name different answers, the reader gives none, and never picks a winner.
+
+- **A work item id under two repositories (the team vote).** `work_item_team_attributions` is
+  keyed by (`repo_id`, `work_item_id`), but an evidence ref in
+  `work_unit_investments.structural_evidence_json` carries the id only, and a jira or linear id
+  has no repository part. When the latest primary rows of one id sit under more than one
+  repository AND name more than one team, the id gives no vote. The same team under two
+  repositories still votes once. Several primary teams on one repository's item keep the vote's
+  tie-break (larger team id). Readers: dev-health-go `readers.ReadTeamThemeMix`, and acr's
+  owning-team evidence vote (`devhealthfacts`, the project roll-up's work units without a repo
+  link).
+- **An ownership row whose two columns name two projects.** `team_project_ownership` names a
+  project by `project_id` and by `project_key`. When the two resolve to different projects,
+  the row gives the team neither project. A clean row for the same team and project still
+  counts. Readers: dev-health-go `readers.ProjectOwnershipJoinSQL` and
+  `ProjectOwnershipCatalogJoinSQL` (from v0.50.0), so the project rollups, the work-item
+  authorization relation and acr's team project reach. acr's graph producer applies the same
+  rule to its team-project edges.
+
+**The served readers in this repository.** Every reader fences the snapshot to the
+newest `computed_at` of each (`repo_id`, `work_item_id`), never of the id alone, so a copy written
+earlier under another repository is still read. Then:
+
+- **The other side carries the repository: join on it.** The flow-matrix REPO dimension
+  (`internal/queryapi/analytics/flowmatrix.go`, `teamScopedRepoWorkItemTeamAttributionSource`) and
+  the Home signal attribution (`internal/queryapi/home/queries_signal_attribution.go`) join each
+  `work_items` copy to the rows of its own repository. A team's view reads the copy in the team's
+  repositories, never a newer copy elsewhere.
+- **The other side has no repository: fail closed, by the rule above.** `work_item_cycle_times`,
+  a membership `node_id` and an evidence ref name the item by id only. An id whose primary rows
+  span more than one repository and more than one team gives no team; the same team under two
+  repositories is one row; a copy with no team gives way to a copy that names one. Readers: the
+  flow-matrix TEAM dimension, the issues drilldown (`internal/queryapi/drilldown/issues.go`), a
+  person's issues (`internal/queryapi/people/drilldownissues.go`), the team cycle / throughput
+  quadrant (`internal/queryapi/quadrant/quadrant.go`), the throughput flames
+  (`internal/queryapi/aggflame/clickhouse.go`), the explain page's evidence team
+  (`internal/queryapi/investmentexplain/workunitreader.go`) and the work-unit team vote
+  (`internal/queryapi/workgraph/teamattribution.go`). The team-scoped sources judge the rule on the
+  primary rows and then take the co-owner rows of the ids that pass.
+- **Already keyed by repository:** `internal/queryapi/linkeditems`, and the daily readers
+  (`work_item_scope_read.go`, `work_item_team_view.go`, `work_item_state_native_clickhouse.go`,
+  `ai_impact_incident_team_clickhouse.go` in `internal/jobs/metrics/daily`).
+
+Each reader has a real-ClickHouse cell on one fixture (`crossorg.SeedAmbiguousItemIDs`): an id per
+provider with two teams at one `computed_at`, two teams with one copy newer, one team twice, and a
+team plus an unassigned copy.
 
 ---
 

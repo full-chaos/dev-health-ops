@@ -52,7 +52,8 @@ var metricDefinitions = map[string]MetricDefinition{
 		ScopeSupport:      map[string]bool{ScopeTeam: true, ScopeGlobal: true},
 		InnerGroupColumns: []string{"team_id", "work_scope_id", "provider", "row_view"},
 		// Each item once in the organization (CHAOS-8863): legacy rows and the org view.
-		ExtraFilters: []string{rowview.OrgPredicate("work_item_metrics_daily", "")},
+		ExtraFilters:  []string{rowview.OrgPredicate("work_item_metrics_daily", "")},
+		TeamViewOrder: rowview.WorkItemMetricsNewestOrder,
 	},
 	// The stored rate is new_bugs_count / new_items_count, 0 when there is no new item, and is not read. A row with no
 	// new item adds 0 to both sums, so a point with none has no value, never 0.
@@ -61,7 +62,8 @@ var metricDefinitions = map[string]MetricDefinition{
 		ScopeSupport:      map[string]bool{ScopeTeam: true, ScopeGlobal: true},
 		InnerGroupColumns: []string{"team_id", "work_scope_id", "provider", "row_view"},
 		// Each item once in the organization (CHAOS-8863): legacy rows and the org view.
-		ExtraFilters: []string{rowview.OrgPredicate("work_item_metrics_daily", "")},
+		ExtraFilters:  []string{rowview.OrgPredicate("work_item_metrics_daily", "")},
+		TeamViewOrder: rowview.WorkItemMetricsNewestOrder,
 	}, "new_bugs_count", "new_items_count"),
 	"deployment_frequency": {
 		Table:             "dora_metrics_daily",
@@ -238,7 +240,16 @@ func (loader *ClickHouseLoader) FetchMetricSeriesByScope(
 	}
 
 	filters := []string{"day >= {start_day:Date}", "day <= {end_day:Date}", "org_id = {org_id:String}"}
-	filters = append(filters, definition.ExtraFilters...)
+	// A team series of a work-item metric reads each team's own view (CHAOS-14773): the team row, else the org row, else
+	// the legacy row, live first, so a co-owner team has the series of its team rows. The global series keeps the org
+	// form. The org_id filter above is the helper's where: the helper does not scope the read.
+	source, having := definition.Table, liveRowHaving(definition.Table)
+	if scopeType == ScopeTeam && definition.TeamViewOrder != "" {
+		source = rowview.TeamSource(definition.Table, strings.Join(filters, " AND "), definition.TeamViewOrder)
+		having = ""
+	} else {
+		filters = append(filters, definition.ExtraFilters...)
+	}
 
 	// The team of a work-item key is the team of its NEWEST row. A blank
 	// scope_key is dropped below, as Python drops a blank scope_key. A TestOps
@@ -281,8 +292,8 @@ func (loader *ClickHouseLoader) FetchMetricSeriesByScope(
     FROM %s
     WHERE %s
     GROUP BY %s%s`,
-		scopeExpression, keyAlias, valueSelect, definition.Table,
-		strings.Join(filters, " AND "), strings.Join(innerGroup, ", "), liveRowHaving(definition.Table),
+		scopeExpression, keyAlias, valueSelect, source,
+		strings.Join(filters, " AND "), strings.Join(innerGroup, ", "), having,
 	)
 	query := fmt.Sprintf(`
 SELECT scope_key, day, %s AS value

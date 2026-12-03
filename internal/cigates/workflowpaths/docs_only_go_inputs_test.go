@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // ci/codeql_docs_only.sh is the one docs-only definition (CodeQL on pull requests, go.yml, docker-images, live-e2e). A docs path that a Go test reads is not docs-only: the base commit's go.yml on.push.paths lists the Go test
@@ -21,6 +23,7 @@ func runClassifier(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("bash", append([]string{classifierScript(t)}, args...)...)
 	cmd.Dir = dir
+	cmd.Env = cienv.Scrubbed()
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("classifier %v failed: %v", args, err)

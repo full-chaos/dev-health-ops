@@ -11,12 +11,13 @@ import (
 
 type fakeRouteResolver struct {
 	deferred []string
+	paused   []string
 	route    string
 	err      error
 }
 
-func (resolver fakeRouteResolver) DeferredKinds(context.Context) ([]string, error) {
-	return append([]string(nil), resolver.deferred...), resolver.err
+func (resolver fakeRouteResolver) DeferredKinds(context.Context) ([]string, []string, error) {
+	return append([]string(nil), resolver.deferred...), append([]string(nil), resolver.paused...), resolver.err
 }
 
 func (resolver fakeRouteResolver) Resolve(context.Context, string) (string, error) {

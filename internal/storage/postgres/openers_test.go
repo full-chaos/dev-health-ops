@@ -75,7 +75,6 @@ var openers = map[string]struct {
 	"internal/pushlifecyclecli/command.go":                      {kindDiscarded, "push-lifecycle backfill-created: a failed pool open prints a fixed line naming only the variable; the driver error text is dropped"},
 	"internal/synccli/jira_stored_credential.go":                {kindBoundary, "sync teams --provider jira: resolves the org's stored jira credential from Postgres, the pool and the error redactor"},
 	"tools/record-provider-answers/main.go":                     {kindBoundary, "the one-off recorder of provider answers (CHAOS-9124): resolves an integration credential from Postgres, the pool and the error redactor"},
-	"internal/goapicli/restprove/main.go":                       {kindGeneric, "a failed connect is the fixed message"},
 	"internal/migrationmatrix/restproven.go":                    {kindGeneric, "a failed connect is the fixed message"},
 	"internal/storage/postgres/factory.go":                      {kindHelper, "Open and New: WithRedactedCauseAlso with the resolved credentials"},
 	"internal/storage/postgres/first_connect.go":                {kindHelper, "OpenWaiting: WithRedactedCauseAlso with the resolved credentials; ConnectWaiting returns pgx's error unchanged and each caller is scanned as an opener"},

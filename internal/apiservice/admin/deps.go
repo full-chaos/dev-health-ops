@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	valkeygo "github.com/valkey-io/valkey-go"
 
@@ -163,6 +164,7 @@ func Routes(deps Deps) []httpapi.Route {
 		invites:            deps.Invites,
 		orgReactivator:     deps.OrgReactivator,
 		orgProvision:       deps.OrgProvisioner,
+		authTablesReduced:  deps.OrgProvisioner != nil && deps.UsersOwned,
 		orgDeletionAuth:    deps.OrgDeletionAuth,
 		orgDeprovision:     deps.OrgDeprovisioner,
 		acrOrgRevoker:      deps.ACROrgRevoker,
@@ -249,9 +251,17 @@ type handlers struct {
 	// orgProvision is Deps.OrgProvisioner: when set, the member, invite and
 	// delete routes ask auth-service and write nothing of their own.
 	orgProvision authprovision.Provisioner
+	// authTablesReduced is AUTH_PROXY_ORG_PROVISIONING with AUTH_USERS_OWNED: the River step then grants the api role no write on
+	// memberships, no INSERT or UPDATE on org_invites and only column UPDATE on organizations (postgres.ReducedOrgAuthPosture),
+	// so the org purge takes no row lock on the two child tables and never deletes memberships.
+	authTablesReduced bool
 	// orgDeletionAuth and orgDeprovision are Deps.OrgDeletionAuth and Deps.OrgDeprovisioner.
 	orgDeletionAuth bool
 	orgDeprovision  OrgDeprovisioner
+	// orgDeletionSource and orgDeletionActor are the source and actor of an org_deletion_records row: empty is the route
+	// (its actor is the acting user); the operator verb sets "cli" and the --actor id its deprovision call resolves.
+	orgDeletionSource string
+	orgDeletionActor  *uuid.UUID
 	// acrOrgRevoker is Deps.ACROrgRevoker.
 	acrOrgRevoker OrgCredentialRevoker
 	// openOrgDeletionClickHouse replaces the org deletion's ClickHouse preflight in tests; nil is the preflight.

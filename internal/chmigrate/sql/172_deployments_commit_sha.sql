@@ -1,0 +1,11 @@
+-- The commit sha a deployment deployed (deployments.commit_sha).
+--
+--   deployments.commit_sha  String DEFAULT ''  the full sha the provider reports for the deployment; '' when none is stated
+--
+-- Until now a deployment stored only the number of the pull request whose merge commit is that sha, so a deployment of a
+-- commit with no pull request named no change. A row stored before this migration reads '' (the sha is unknown); a
+-- recompute of the deployment rewrites it with the sha. '' is the same as no sha, never a sha.
+--
+-- The column is not in the sorting key, the partition key or the version column. ADD COLUMN with a constant default changes
+-- the table metadata only: no part is rewritten and no mutation is queued. Every statement can run again.
+ALTER TABLE deployments ADD COLUMN IF NOT EXISTS commit_sha String DEFAULT '';

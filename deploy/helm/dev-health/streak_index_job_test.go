@@ -30,8 +30,8 @@ func TestStreakIndexJobIsOffByDefaultAndOrderedBeforeTheMigrateJob(t *testing.T)
 		t.Fatal("no streak index Job with the flag on")
 	}
 	annotations := job["metadata"].(map[string]any)["annotations"].(map[string]any)
-	if annotations["helm.sh/hook"] != "pre-install,pre-upgrade" || annotations["helm.sh/hook-weight"] != "-2" {
-		t.Fatalf("hook annotations = %v, want pre-install,pre-upgrade at weight -2", annotations)
+	if annotations["helm.sh/hook"] != "pre-upgrade" || annotations["helm.sh/hook-weight"] != "-2" {
+		t.Fatalf("hook annotations = %v, want pre-upgrade at weight -2", annotations)
 	}
 	spec := job["spec"].(map[string]any)
 	if spec["backoffLimit"] != 0 || spec["activeDeadlineSeconds"] != 1700 {

@@ -327,7 +327,8 @@ func (c *sweepStore) latestRows(st string, b []clickhouse.Binding) (clickhouse.R
 	for _, r := range picked {
 		rows.rows = append(rows.rows, []any{r.scopeID, r.score, r.severity, r.churn, r.complexity, r.ownership, r.review,
 			(*float64)(nil), (*float64)(nil), (*float64)(nil), (*float64)(nil), (*float64)(nil), (*float64)(nil),
-			r.wChurn, r.wComplexity, r.wOwnership, r.wReview, r.thresholdElevated, r.thresholdHigh, r.computedAt})
+			r.wChurn, r.wComplexity, r.wOwnership, r.wReview, r.thresholdElevated, r.thresholdHigh, r.computedAt,
+			(*float64)(nil), (*float64)(nil), (*float64)(nil)})
 	}
 	return rows, nil
 }

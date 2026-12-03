@@ -3,6 +3,7 @@ package egressguard
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -120,9 +121,45 @@ func TestWrapRefusesANonPublicStoredURL(t *testing.T) {
 	}
 	_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
 	for _, leak := range []string{"127.0.0.1", "localhost", port, "secret-token"} {
-		if strings.Contains(logs.String(), leak) {
+		if logFieldsCarry(t, logs.String(), leak) {
 			t.Fatalf("the refusal log carries %q: %s", leak, logs.String())
 		}
+	}
+}
+
+// logFieldsCarry reports whether a parsed log line holds the text in any field but the time stamp.
+func logFieldsCarry(t *testing.T, logs, text string) bool {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if line == "" {
+			continue
+		}
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(line), &fields); err != nil {
+			t.Fatalf("log line is not JSON: %v: %s", err, line)
+		}
+		delete(fields, "time")
+		rest, _ := json.Marshal(fields)
+		if strings.Contains(string(rest), text) {
+			return true
+		}
+	}
+	return false
+}
+
+// The port check ignores a time stamp whose digits hold the port, and still fails when a field carries it.
+func TestLogFieldsCarryIgnoresTheTimeStamp(t *testing.T) {
+	timeOnly := `{"time":"2026-12-01T10:00:00.07037035Z","level":"WARN","msg":"egress refused","class":"loopback"}`
+	if logFieldsCarry(t, timeOnly, "37035") {
+		t.Fatalf("a port inside the time stamp counted as a leak")
+	}
+	inAttr := `{"time":"2026-12-01T10:00:00.07037035Z","level":"WARN","msg":"egress refused","class":"loopback","addr":"x:37035"}`
+	if !logFieldsCarry(t, inAttr, "37035") {
+		t.Fatalf("a port inside an attr was not found")
+	}
+	inMsg := `{"time":"2026-12-01T10:00:00Z","level":"WARN","msg":"dial 37035 refused"}`
+	if !logFieldsCarry(t, inMsg, "37035") {
+		t.Fatalf("a port inside msg was not found")
 	}
 }
 

@@ -61,6 +61,18 @@ type EffectBatch struct {
 	MembershipRejections []json.RawMessage
 }
 
+// reportMemberPathSuffix opens the last field of a suite row (testSuiteResultRow.ReportMemberPath, CHAOS-14084). The digest leaves it
+// out, so a chunk a build without the field prepared and a build with it prepares again share one digest across a workers roll.
+const reportMemberPathSuffix = `,"report_member_path":"`
+
+func withoutReportMemberPath(row json.RawMessage) json.RawMessage {
+	at := bytes.LastIndex(row, []byte(reportMemberPathSuffix))
+	if at < 0 || !bytes.HasSuffix(row, []byte(`"}`)) {
+		return row
+	}
+	return append(append(json.RawMessage(nil), row[:at]...), '}')
+}
+
 func BuildEffectBatch(
 	destination string,
 	recovery EffectRecoveryPolicy,
@@ -96,10 +108,20 @@ func BuildEffectBatch(
 	sort.Slice(canonical, func(left, right int) bool {
 		return bytes.Compare(canonical[left], canonical[right]) < 0
 	})
+	digested := canonical
+	if destination == "test_suite_results" {
+		digested = make([]json.RawMessage, len(canonical))
+		for index, row := range canonical {
+			digested[index] = withoutReportMemberPath(row)
+		}
+		sort.Slice(digested, func(left, right int) bool {
+			return bytes.Compare(digested[left], digested[right]) < 0
+		})
+	}
 	hash := sha256.New()
 	hash.Write([]byte(destination))
 	hash.Write([]byte{0})
-	for _, row := range canonical {
+	for _, row := range digested {
 		hash.Write(row)
 		hash.Write([]byte{'\n'})
 	}

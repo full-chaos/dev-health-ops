@@ -32,12 +32,12 @@ func TestWorkItemsReadTakesTheSharedVersionOrder(t *testing.T) {
 	for _, c := range []struct {
 		teams teamSelection
 		want  int
-	}{{nil, 1}, {teamSelection{"P", "Q"}, 1}, {teamSelection{"P"}, 2}} {
+	}{{nil, 1}, {teamSelection{"P", "Q"}, 2}, {teamSelection{"P"}, 2}} {
 		client := &fakeClient{responses: []*fakeRowScanner{{}}}
 		if _, err := fetchWorkItems(context.Background(), client, "org-1", c.teams, start, start.AddDate(0, 0, 7)); err != nil {
 			t.Fatalf("%v: %v", c.teams, err)
 		}
-		// The org form's argMax takes the order once; one team's served source takes it once more.
+		// The org form's argMax takes the order once; the served source of one team or of a team set takes it once more.
 		if got := strings.Count(client.statements[0], rowview.WorkItemMetricsNewestOrder); got != c.want {
 			t.Errorf("%v: the work_items statement holds the shared order %d times, want %d:\n%s", c.teams, got, c.want, client.statements[0])
 		}

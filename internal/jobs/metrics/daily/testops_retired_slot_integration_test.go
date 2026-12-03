@@ -638,7 +638,7 @@ func readRetiredOffDefault(t *testing.T, stack attemptsStack, client *dhclickhou
 	if err != nil {
 		t.Fatal(err)
 	}
-	risk, err := testopsrisk.Resolve(ctx, client, org, model.TestOpsRiskInput{StartDate: graphqldate.New(day), EndDate: graphqldate.New(day.Add(24 * time.Hour))})
+	risk, err := testopsrisk.Resolve(ctx, client, org, model.TestOpsRiskInput{StartDate: graphqldate.New(day), EndDate: graphqldate.New(day.Add(24 * time.Hour))}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1572,13 +1572,15 @@ func TestTestopsRevivedSlotReadCost(t *testing.T) {
 	if err := stack.conn.QueryRow(ctx, "SELECT count() FROM test_suite_results").Scan(&suites); err != nil {
 		t.Fatal(err)
 	}
+	// The read runs several statements on one context: a shared query id makes ClickHouse refuse a statement while the previous
+	// one still holds the id (code 216). A log comment tags the statements and each keeps its own generated query id.
 	id, alone := "chaos14555-read-cost-"+uuid.NewString(), "chaos14555-revived-alone-"+uuid.NewString()
 	day := retiredDay()
-	if err := loadNativeTestopsRevivedSlots(clickhouse.Context(ctx, clickhouse.WithQueryID(alone)), stack.conn, org, stack.repoID(t, org),
+	if err := loadNativeTestopsRevivedSlots(clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"log_comment": alone})), stack.conn, org, stack.repoID(t, org),
 		day, day.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := computeTestopsTestMetricsWithoutTeams(clickhouse.Context(ctx, clickhouse.WithQueryID(id)), stack.conn, org, stack.repoID(t, org),
+	if _, err := computeTestopsTestMetricsWithoutTeams(clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"log_comment": id})), stack.conn, org, stack.repoID(t, org),
 		day.AddDate(0, 0, -29), day, day.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -1590,8 +1592,8 @@ func TestTestopsRevivedSlotReadCost(t *testing.T) {
 	if err := stack.conn.QueryRow(ctx, `SELECT
   sumIf(read_rows, NOT revived), sum(read_rows), toUInt64(maxIf(memory_usage, NOT revived)), toUInt64(max(memory_usage)), count(), countIf(revived)
 FROM (SELECT read_rows, memory_usage, normalized_query_hash IN (
-        SELECT normalized_query_hash FROM system.query_log WHERE query_id = ? AND type = 'QueryFinish') AS revived
-      FROM system.query_log WHERE query_id = ? AND type = 'QueryFinish')`, alone, id).
+        SELECT normalized_query_hash FROM system.query_log WHERE log_comment = ? AND type = 'QueryFinish') AS revived
+      FROM system.query_log WHERE log_comment = ? AND type = 'QueryFinish')`, alone, id).
 		Scan(&beforeRows, &afterRows, &beforeMemory, &afterMemory, &statements, &revived); err != nil {
 		t.Fatal(err)
 	}

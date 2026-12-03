@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -871,8 +872,16 @@ type teamRepoOwnershipRowSignature struct {
 	Specificity  uint16
 	Priority     int32
 	MatchType    string
-	HasShare     bool
-	Share        float64
+}
+
+// teamRepoOwnershipShareEpsilon is the share drift below which two shares are
+// the same fact: recomputing a share in float64 can differ in the last digits
+// from the stored value.
+const teamRepoOwnershipShareEpsilon = 1e-6
+
+type teamRepoOwnershipOpenRow struct {
+	validFrom time.Time
+	share     *float64
 }
 
 // filterUnchangedTeamRepoOwnershipRows returns the subset of derived that
@@ -903,7 +912,7 @@ func filterUnchangedTeamRepoOwnershipRows(
 	repos map[uuid.UUID]teamRepoOwnershipRepoInfo,
 	activeRows []teamRepoOwnershipActiveRow,
 ) []DerivedTeamRepoOwnershipRow {
-	unchanged := make(map[teamRepoOwnershipRowSignature][]time.Time, len(activeRows))
+	unchanged := make(map[teamRepoOwnershipRowSignature][]teamRepoOwnershipOpenRow, len(activeRows))
 	for _, row := range activeRows {
 		key := teamRepoOwnershipRowSignature{
 			TeamID:       row.TeamID,
@@ -915,10 +924,9 @@ func filterUnchangedTeamRepoOwnershipRows(
 			Priority:     row.Priority,
 			MatchType:    row.MatchType,
 		}
-		if row.Share != nil {
-			key.HasShare, key.Share = true, *row.Share
-		}
-		unchanged[key] = append(unchanged[key], row.ValidFrom.UTC().Truncate(time.Millisecond))
+		unchanged[key] = append(unchanged[key], teamRepoOwnershipOpenRow{
+			validFrom: row.ValidFrom.UTC().Truncate(time.Millisecond), share: row.Share,
+		})
 	}
 	toWrite := make([]DerivedTeamRepoOwnershipRow, 0, len(derived))
 	for _, row := range derived {
@@ -946,8 +954,6 @@ func filterUnchangedTeamRepoOwnershipRows(
 			Specificity:  row.Specificity,
 			Priority:     teamRepoOwnershipPrecedence[teamRepoOwnershipSourceKindInferred].Priority,
 			MatchType:    "exact", // writeTeamRepoOwnershipRows always writes match_type="exact"
-			HasShare:     true,
-			Share:        row.Share,
 		}
 		if openRowMatches(unchanged[signature], row) {
 			continue
@@ -963,7 +969,13 @@ func filterUnchangedTeamRepoOwnershipRows(
 // evidence time. An open row that started at an earlier derive run is then
 // not the claim: the claim gets a row at its evidence time and that open row
 // is superseded (supersededTeamRepoOwnershipRows).
-func openRowMatches(validFroms []time.Time, row DerivedTeamRepoOwnershipRow) bool {
+func openRowMatches(openRows []teamRepoOwnershipOpenRow, row DerivedTeamRepoOwnershipRow) bool {
+	var validFroms []time.Time
+	for _, open := range openRows {
+		if open.share != nil && math.Abs(*open.share-row.Share) < teamRepoOwnershipShareEpsilon {
+			validFroms = append(validFroms, open.validFrom)
+		}
+	}
 	if len(validFroms) == 0 {
 		return false
 	}

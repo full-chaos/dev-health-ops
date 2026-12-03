@@ -39,6 +39,7 @@ query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
       __typename
     }
     stabilityDelta
+    filterEmptyReason
     __typename
   }
 }

@@ -17,7 +17,8 @@
 // A reader that sums across work scopes (an organization total, a team set, a
 // person) takes OrgPredicate. A reader that reads one work scope, or lists the
 // scopes, takes ScopePredicate. A reader that answers for one team takes
-// TeamSource. While no writer stores an org, a scope or a team row, each form
+// TeamSource. A served reader of one value for a team set takes ServedTeamSetSource
+// (the teamset rows, CHAOS-10665). While no writer stores an org, a scope or a team row, each form
 // reads what the legacy rows hold.
 //
 // The package holds SQL text only. It imports no store and no job package.
@@ -177,6 +178,121 @@ func ServedTeamSource(table, where, order string) string {
 // does). It panics as ServedTeamSource does. order is as for servedNewest.
 func ServedTeamPick(table, where, order string) string {
 	return TeamPick(table, servedNewest(mustTeamTable(table), where, order))
+}
+
+// teamSetSourceAlias is the alias of the rows inside ServedTeamSetSource.
+const teamSetSourceAlias = "team_set_view"
+
+// ServedTeamSetSource is the FROM source of a served reader of ONE value for a team set (CHAOS-10665): each item once
+// when any team of the set owns a live copy of it. setParam names the bound Array(String) of the set's team ids. Of the
+// newest row of each full key in the organization (as servedNewest: org_id = {org_id:String} is in this text), a (day,
+// provider, work_scope_id) that holds a live team-set row reads its team-set rows whose key holds a team of the set;
+// any other reads the org form, the legacy and org rows of the set's teams. So a day before the team-set writer reads
+// what the org form reads, and a retracted team-set row never hides a live org row. The live-row rule runs after the
+// form is chosen. The key string of a team-set row is not a team id: a reader of this source sums measures only.
+//
+// where is the reader's filter of key columns other than team_id (the set is the helper's own predicate); order is as
+// for servedNewest. It panics for a table that holds no team rows, for an empty filter and for an empty setParam.
+func ServedTeamSetSource(table, where, order, setParam string) string {
+	declared := mustTeamTable(table)
+	if strings.TrimSpace(setParam) == "" {
+		panic("rowview: ServedTeamSetSource of " + table + " needs the set parameter")
+	}
+	if strings.TrimSpace(where) == "" {
+		panic("rowview: a served team view of " + table + " needs a filter")
+	}
+	return teamSetSource(declared, setParam, servedNewest(declared, "("+where+") AND "+viewIn(table), order), true)
+}
+
+// ServedTeamSetPick is ServedTeamSetSource for a served reader of each key's newest day. The form is chosen per
+// (provider, work_scope_id) over every row the filter reads, not per day: an org key whose newest day is before the
+// team-set writer would else add to a team-set key's newest day after it, and read an item twice. As ServedTeamPick,
+// no live-row rule runs after the choice, so a key whose newest row is retracted keeps it as its newest day (it adds 0).
+// It panics as ServedTeamSetSource does.
+func ServedTeamSetPick(table, where, order, setParam string) string {
+	declared := mustTeamTable(table)
+	if strings.TrimSpace(setParam) == "" {
+		panic("rowview: ServedTeamSetPick of " + table + " needs the set parameter")
+	}
+	if strings.TrimSpace(where) == "" {
+		panic("rowview: a served team view of " + table + " needs a filter")
+	}
+	return teamSetSource(declared, setParam, servedNewest(declared, "("+where+") AND "+viewIn(table), order), false)
+}
+
+// TeamSetSource is ServedTeamSetSource for a job reader (CHAOS-14800): the same form choice and rows, but the
+// organization is the caller's: where must hold an org_id predicate (the window that chooses the form has no org_id
+// in its partition, so a read of two organizations would mix their forms). It panics for a table that holds no team
+// rows, for a where with no org_id, for an empty order and for an empty setParam.
+func TeamSetSource(table, where, order, setParam string) string {
+	declared := mustTeamTable(table)
+	switch {
+	case strings.TrimSpace(setParam) == "":
+		panic("rowview: TeamSetSource of " + table + " needs the set parameter")
+	case !strings.Contains(where, "org_id"):
+		panic("rowview: TeamSetSource of " + table + " needs an org_id filter")
+	case strings.TrimSpace(order) == "":
+		panic("rowview: TeamSetSource of " + table + " needs a version order")
+	}
+	return teamSetSource(declared, setParam, orderedNewest(declared, "("+where+") AND "+viewIn(table), order), true)
+}
+
+// viewIn is the predicate of the three views a team-set read picks from.
+func viewIn(table string) string {
+	return fmt.Sprintf("%s.row_view IN ('%s', '%s', '%s')", table, teamkeytables.LegacyRowView, teamkeytables.OrgRowView, teamkeytables.TeamSetRowView)
+}
+
+// teamSetSource is the form choice over newest, the newest rows of each full key of the three views: per (day,
+// provider, work_scope_id) with the live-row rule after the choice (perDay), else per (provider, work_scope_id) with no
+// live-row rule after it (a newest-day read).
+func teamSetSource(declared teamkeytables.Table, setParam, newest string, perDay bool) string {
+	table := declared.Table
+	view := table + "." + Column
+	var partition []string
+	live := ""
+	if perDay {
+		partition = append(partition, table+"."+declared.DayColumn)
+		live = "\n      AND " + declared.LiveRow(teamSetSourceAlias+".")
+	}
+	for _, column := range declared.Scope {
+		partition = append(partition, table+"."+column)
+	}
+	return fmt.Sprintf(`(
+    SELECT * EXCEPT (team_set_form) FROM (
+        SELECT *, max(%[1]s = '%[2]s' AND %[3]s) OVER (PARTITION BY %[4]s) AS team_set_form
+        FROM %[5]s
+    ) AS %[6]s
+    WHERE if(%[6]s.team_set_form = 1,
+        %[6]s.%[7]s = '%[2]s' AND hasAny(splitByChar(%[13]s, toString(%[6]s.%[8]s)), {%[9]s:Array(String)}),
+        %[6]s.%[7]s IN ('%[10]s', '%[11]s') AND %[6]s.%[8]s IN {%[9]s:Array(String)})%[12]s
+)`, view, teamkeytables.TeamSetRowView, declared.LiveRow(table+"."), strings.Join(partition, ", "), newest,
+		teamSetSourceAlias, Column, declared.TeamColumn, setParam, teamkeytables.LegacyRowView, teamkeytables.OrgRowView,
+		live, teamSetSeparatorLiteral)
+}
+
+// teamSetSeparatorLiteral is TeamSetSeparator as a ClickHouse string literal.
+var teamSetSeparatorLiteral = fmt.Sprintf("'\\x%02X'", teamkeytables.TeamSetSeparator[0])
+
+// TeamSetDoublySeen is the aggregate, over the rows of a team-set source (ServedTeamSetSource), of column on the
+// team-set rows whose owning set holds two or more teams of the set: the items a team set counts once that two or more
+// of its teams own. qualifier is as for OrgPredicate; setParam names the bound Array(String) of the set.
+func TeamSetDoublySeen(table, qualifier, column, setParam string) string {
+	declared := mustTeamTable(table)
+	if qualifier == "" {
+		qualifier = table
+	}
+	return fmt.Sprintf("sumIf(%[1]s.%[2]s, %[1]s.%[3]s = '%[4]s' AND length(arrayIntersect(splitByChar(%[5]s, toString(%[1]s.%[6]s)), {%[7]s:Array(String)})) >= 2)",
+		qualifier, column, Column, teamkeytables.TeamSetRowView, teamSetSeparatorLiteral, declared.TeamColumn, setParam)
+}
+
+// TeamSetRows is the aggregate that counts the team-set rows among the rows of a team-set source: a group of rows
+// (a day) with none read the org form. qualifier is as for OrgPredicate.
+func TeamSetRows(table, qualifier string) string {
+	mustTeamTable(table)
+	if qualifier == "" {
+		qualifier = table
+	}
+	return fmt.Sprintf("countIf(%s.%s = '%s')", qualifier, Column, teamkeytables.TeamSetRowView)
 }
 
 // servedNewest is the newest row of each full key of the table in the organization,

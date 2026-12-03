@@ -82,7 +82,7 @@ const resolvedEvidenceWorkItemIDExpr = `multiIf(
 // (investment.py:23-58, e9ea257ff), restructured from `WITH ... AS (...)`
 // into an inlined derived-table subquery (no trailing alias -- callers
 // append their own, exactly like this package's existing
-// primaryWorkItemTeamAttributionSource convention in flowmatrix.go).
+// teamScopedWorkItemTeamAttributionSource convention in flowmatrix.go).
 // The membership-scope gate this CTE chained by name
 // (INVESTMENT_MEMBERSHIP_SCOPE_CTES/_FILTER) is inlined via
 // investmentMembershipScopeFilter() (investmentmembershipscope.go).

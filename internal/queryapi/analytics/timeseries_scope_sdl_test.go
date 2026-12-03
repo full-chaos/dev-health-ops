@@ -10,7 +10,8 @@ import (
 )
 
 // The SDL description of TimeseriesScope names the measures that carry an ORG series. It is pinned to the served set: a
-// measure for which CompileOrgTimeseries has terms (orgRateTerms, orgPooledTerms) is named there, and no other measure is.
+// measure for which CompileOrgTimeseries has terms (orgRateTerms, orgPooledTerms, pipelineRunCountSum) is named there, and
+// no other measure is.
 func TestTimeseriesScopeSDLNamesExactlyTheMeasuresWithAnOrgSeries(t *testing.T) {
 	sdl := string(schemav1.SDL)
 	const lead = "The measures with an ORG series are "
@@ -32,7 +33,8 @@ func TestTimeseriesScopeSDLNamesExactlyTheMeasuresWithAnOrgSeries(t *testing.T) 
 		}
 		_, _, _, rate := orgRateTerms(measure)
 		_, _, pooled := orgPooledTerms(measure)
-		if rate || pooled {
+		_, counted := pipelineRunCountSum(measure)
+		if rate || pooled || counted {
 			served[string(input)] = true
 		}
 	}

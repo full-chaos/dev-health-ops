@@ -351,13 +351,14 @@ type workItemStateBatchConn interface {
 // plain MergeTree (no ReplacingMergeTree/dedup key), matching Python's
 // existing insert-only, no-idempotency contract for this table exactly: a
 // partition recompute duplicates rows here today (in both languages) rather
-// than replacing them, which is out of this port's scope to fix. The views and
-// the count are those of WriteWorkItemMetricsDaily.
+// than replacing them, which is out of this port's scope to fix. The views
+// (org, scope and team rows) and the count are those of
+// WriteWorkItemMetricsDaily.
 func WriteWorkItemStateDurationsDaily(
 	ctx context.Context, conn workItemStateBatchConn, organizationID string, day time.Time,
-	orgRows, scopeRows []workItemStateDailyRow, computedAt time.Time,
+	orgRows, scopeRows, teamRows []workItemStateDailyRow, computedAt time.Time,
 ) (int, error) {
-	if len(orgRows) == 0 && len(scopeRows) == 0 {
+	if len(orgRows) == 0 && len(scopeRows) == 0 && len(teamRows) == 0 {
 		return 0, nil
 	}
 	if conn == nil || strings.TrimSpace(organizationID) == "" {
@@ -365,7 +366,7 @@ func WriteWorkItemStateDurationsDaily(
 	}
 	dayValue := time.Date(day.UTC().Year(), day.UTC().Month(), day.UTC().Day(), 0, 0, 0, 0, time.UTC)
 	computedAtUTC := computedAt.UTC()
-	viewRows, keys, firsts := workItemViews(orgRows, scopeRows, stateDurationsDailyKey)
+	viewRows, keys, firsts := workItemViews(orgRows, scopeRows, teamRows, nil, stateDurationsDailyKey)
 	legacy, err := legacyRetractionVersions(ctx, conn, teamkeytables.WorkItemStateDurationsDaily, organizationID, dayValue, keys, computedAtUTC)
 	if err != nil {
 		return 0, err

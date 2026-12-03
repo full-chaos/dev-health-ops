@@ -7,7 +7,7 @@
 # Rows: every package of warm median or cold value >= 20 s, every package of >= 20 s in go-quality test leg 1 of pull request run 43558584492 (its `ok`
 # value), and every package that already had a row (a row of a package with no uncached line in those
 # runs keeps its earlier value), among them the packages the unweighted-slow guard flagged on a starved shard (internal/auth/identity/saml,
-# internal/cigates/bigboyrender, internal/auth/identity; CHAOS-13422). A package with no row weighs 1.
+# internal/auth/identity; CHAOS-13422). A package with no row weighs 1.
 # internal/cigates/testshard (CHAOS-13800): the larger of the warm median of push runs 43604205978, 43605920383, 43606101382, 43615706484 and cold push run 43554424993.
 # Measured-median raise (CHAOS-13800, 12 test legs): a row more than 10 % under its measured value (the larger of the median `ok` time
 #   over push runs 43604205978, 43605920383, 43606101382, 43615706484, 43639842320 and the cold push run 43554424993) is raised to that value; a package of 20 s or more with no row gets one.
@@ -47,8 +47,6 @@ internal/cigates/affected	495
 internal/cigates/affectedmatrix	55
 internal/cigates/affectedmodule	59
 internal/cigates/affectedreject	134
-internal/cigates/bigboy	90
-internal/cigates/bigboyrender	12
 internal/cigates/chartgates	570
 internal/cigates/checkgo	629
 internal/cigates/checkgoshards	177
@@ -74,7 +72,6 @@ internal/cigates/workflowpaths	31
 internal/cigates/workflows	91
 internal/cli	78
 internal/fixturescli	13
-internal/goapicli/restprove	17
 internal/goapiproof	37
 internal/gqlgenguard	376
 internal/httpguard	298

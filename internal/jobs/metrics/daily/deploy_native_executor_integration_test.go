@@ -45,21 +45,7 @@ func TestDeployComputeFamilyWritesRealOrgIDAndIsolatesTenants(t *testing.T) {
 	// Real production DDL: internal/chmigrate/history/000_raw_tables.sql:108-122
 	// (deployments) and 004_quality_delivery_metrics.sql:35-45
 	// (deploy_metrics_daily), plus 024_add_org_id.sql's org_id ALTER.
-	chschema.CreateTables(ctx, t, conn, "deploy_metrics_daily")
-	for _, statement := range []string{
-		`CREATE TABLE deployments (
-    repo_id UUID, deployment_id String, status Nullable(String), environment Nullable(String),
-    started_at Nullable(DateTime64(3, 'UTC')), finished_at Nullable(DateTime64(3, 'UTC')),
-    deployed_at Nullable(DateTime64(3, 'UTC')), merged_at Nullable(DateTime64(3, 'UTC')),
-    pull_request_number Nullable(UInt32), release_ref String DEFAULT '',
-    release_ref_confidence Float64 DEFAULT 0.0, org_id String DEFAULT 'default',
-    last_synced DateTime64(3, 'UTC')
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (repo_id, deployment_id)`,
-	} {
-		if err := conn.Exec(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
+	chschema.CreateTables(ctx, t, conn, "deploy_metrics_daily", "deployments")
 
 	const (
 		orgA = "00000000-0000-4000-8000-0000000000a0"

@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // CHAOS-10376: guards ported from tests/test_local_validate_credential_exposure.py and
@@ -74,7 +76,7 @@ func lvRunGate(script, dir string, env map[string]string, unset []string, args .
 		skip[u] = true
 	}
 	var out []string
-	for _, e := range os.Environ() {
+	for _, e := range cienv.Scrubbed() {
 		k := strings.SplitN(e, "=", 2)[0]
 		if _, overridden := env[k]; overridden || skip[k] || k == "CH_HTTP_SCHEME" || k == "CH_PASS" || k == "CH_USER" {
 			continue

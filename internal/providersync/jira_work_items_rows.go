@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -566,6 +567,8 @@ func normalizeJiraDependencies(
 				relationship := jiraRelationship(outwardRaw)
 				if relationship == "blocked_by" {
 					source, destination, relationship = destination, source, "blocks"
+				} else if relationship == "caused_by" && !jiraSubjectIsEffect(outwardRaw) {
+					source, destination = destination, source
 				}
 				row := jiraDependencyRow(claim, source, destination, relationship, outwardRaw, normalizedAt)
 				row.RelationStartedAt = linkStart(linkedAt, target, outwardRaw, normalizedAt)
@@ -578,7 +581,7 @@ func normalizeJiraDependencies(
 				relationship := jiraRelationship(inwardRaw)
 				if relationship == "blocked_by" {
 					relationship = "blocks"
-				} else if relationship == "blocks" {
+				} else if relationship == "blocks" || (relationship == "caused_by" && jiraSubjectIsEffect(inwardRaw)) {
 					source, destination = destination, source
 				}
 				row := jiraDependencyRow(claim, source, destination, relationship, inwardRaw, normalizedAt)
@@ -789,8 +792,18 @@ func jiraDependencyRow(
 	}
 }
 
+var jiraCausedByNames = []string{"is caused by", "causes"}
+
+// jiraSubjectIsEffect reports whether the link wording names the issue it is read from as the effect.
+func jiraSubjectIsEffect(value string) bool {
+	return strings.ToLower(strings.TrimSpace(value)) == "is caused by"
+}
+
 func jiraRelationship(value string) string {
 	normalized := strings.ToLower(strings.TrimSpace(value))
+	if slices.Contains(jiraCausedByNames, normalized) {
+		return "caused_by"
+	}
 	if jiraBlockedByPattern.MatchString(normalized) {
 		return "blocked_by"
 	}

@@ -85,7 +85,7 @@ func seedCapacityTeamView(ctx context.Context, t *testing.T, admin stdclickhouse
 func capacityReads(ctx context.Context, t *testing.T, client QueryClient, org string, teams ...string) string {
 	t.Helper()
 	teamIDs, _ := selectedTeams(&model.CapacityForecastInput{TeamIds: teams})
-	history, err := loadThroughput(ctx, client, org, teamIDs, nil, 10, capacityTeamViewToday())
+	history, _, err := loadThroughput(ctx, client, org, teamIDs, nil, 10, capacityTeamViewToday())
 	if err != nil {
 		t.Fatalf("%v throughput: %v", teams, err)
 	}
@@ -128,7 +128,7 @@ func capacityServed(ctx context.Context, t *testing.T, client QueryClient, org s
 			resolved.InsufficientHistory, resolved.HighVariance)
 	}
 	teamIDs, teamID := selectedTeams(input)
-	history, err := loadThroughput(ctx, client, org, teamIDs, nil, input.HistoryDays, now)
+	history, _, err := loadThroughput(ctx, client, org, teamIDs, nil, input.HistoryDays, now)
 	if err != nil {
 		t.Fatal(err)
 	}

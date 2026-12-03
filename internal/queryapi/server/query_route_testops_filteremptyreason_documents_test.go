@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// CHAOS-13868: the web TestOps documents select `filterEmptyReason`. query-api matches a request to its operation by the
+// CHAOS-13868 (testopsRisk: CHAOS-14502): the web TestOps documents select `filterEmptyReason`. query-api matches a request to its operation by the
 // digest of the EXACT text, so every text a web build sent before keeps routing to the same operation (a legacy digest),
 // and the new text is registered before any web selects the field. An unregistered text is a 404 before GraphQL runs.
 func TestTestOpsFilterEmptyReasonDocuments_OldTextsStayAcceptedAndTheNewOneIsRegistered(t *testing.T) {
@@ -30,6 +30,10 @@ func TestTestOpsFilterEmptyReasonDocuments_OldTextsStayAcceptedAndTheNewOneIsReg
 			[]string{registeredTestopsJobFailuresV1Document},
 			"testdata/wire_capture/testopsjobfailures_captured.graphql",
 			[]string{"testdata/wire_capture/testopsjobfailures_v1_captured.graphql"}},
+		{"testopsRisk", registeredTestopsRiskDocument,
+			[]string{registeredTestopsRiskV1Document, registeredTestopsRiskV2Document, registeredTestopsRiskV3Document},
+			"testdata/wire_capture/testopsrisk_captured.graphql",
+			[]string{"testdata/wire_capture/testopsrisk_v1_captured.graphql", "testdata/wire_capture/testopsrisk_v2_captured.graphql", "testdata/wire_capture/testopsrisk_v3_captured.graphql"}},
 	} {
 		if !strings.Contains(c.current, line) {
 			t.Errorf("%s: the current text does not select filterEmptyReason", c.op)

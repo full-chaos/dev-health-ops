@@ -38,7 +38,10 @@ the window), `reviewed_prs_30d` (of them, with a first review) and `review_share
 is not a share of zero. A repository with merges and no review has a share of `0.0`
 and no review latency: few reviews is a signal, not missing data. The three columns
 are `NULL` on rows written before migration 121 and on rows of zeros of the stale-key
-rule. The complexity delta uses the first-half-versus-second-half
+rule. GraphQL `compoundingRisk` serves them on each point's components as
+`mergedPrs30d`, `reviewedPrs30d` and `reviewShare30d` (CHAOS-9400): as stored, null
+for null; a team point derived from repository rows adds the counts of the rows that
+hold a window and takes the share of the sums. The complexity delta uses the first-half-versus-second-half
 average so a recent rise in complexity is captured even when absolute values are small.
 
 Inputs come from the current `(org_id, repo_id, day)` compute row. The score is the

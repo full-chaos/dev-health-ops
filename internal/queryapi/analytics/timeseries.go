@@ -462,7 +462,8 @@ func orgRateTerms(measure Measure) (numerator, denominator string, scale float64
 }
 
 // CompileOrgTimeseries compiles the org-level series of a measure that has one: one row per bucket with the
-// org's numerator and denominator (for a pooled measure, its value and its sample count). ok is false when the measure
+// org's numerator and denominator (for a pooled measure, its value and its sample count; for a pipeline run count, its
+// sum and 1). ok is false when the measure
 // has no org series or the request is on the investment path. The request's own repository/team filters and date range
 // apply; the dimension does not.
 func CompileOrgTimeseries(req TimeseriesRequest, orgID string, timeoutSeconds int, investmentPath bool, filters *model.FilterInput) (q compiledQuery, ok bool, err error) {
@@ -472,7 +473,10 @@ func CompileOrgTimeseries(req TimeseriesRequest, orgID string, timeoutSeconds in
 	numerator, denominator, _, has := orgRateTerms(req.Measure)
 	if !has {
 		if numerator, denominator, has = orgPooledTerms(req.Measure); !has {
-			return compiledQuery{}, false, nil
+			if numerator, has = pipelineRunCountSum(req.Measure); !has {
+				return compiledQuery{}, false, nil
+			}
+			denominator = "1"
 		}
 		if numerator, err = exactSums(numerator); err != nil {
 			return compiledQuery{}, false, err
@@ -526,16 +530,21 @@ func orgMeasureLabel(measure Measure) string {
 		return "pipeline_queue_time"
 	case MeasureTestSuiteDurationP95:
 		return "test_suite_duration_p95"
+	case MeasurePipelineCompletedRuns, MeasurePipelineCancelledRuns, MeasurePipelineSkippedRuns,
+		MeasurePipelineUnfinishedRuns, MeasurePipelineUnfinishedStaleRuns:
+		return string(measure)
 	}
 	return "pipeline_success_rate"
 }
 
 // ExecuteOrgTimeseries runs the compiled org query into the one ORG result. A bucket with no denominator (no
 // stored count, or a sum of 0) has a nil value, never a 0: no measurement is not a rate of 0. A pooled measure's
-// bucket is its value when it holds a sample, nil otherwise.
+// bucket is its value when it holds a sample, nil otherwise. A pipeline run count's bucket is its sum: nil when a row
+// of the bucket was stored without the count, and a stored 0 stays 0.
 func ExecuteOrgTimeseries(ctx context.Context, client QueryClient, q compiledQuery, dimensionName, measureName string, measure Measure) (model.TimeseriesResult, error) {
 	_, _, scale, _ := orgRateTerms(measure)
 	_, _, pooled := orgPooledTerms(measure)
+	_, counted := pipelineRunCountSum(measure)
 	rows, err := client.Query(ctx, q.sql, q.bindings)
 	if err != nil {
 		return model.TimeseriesResult{}, fmt.Errorf("query: %w", err)
@@ -555,6 +564,9 @@ func ExecuteOrgTimeseries(ctx context.Context, client QueryClient, q compiledQue
 		}
 		var value *float64
 		switch {
+		case counted && num != nil:
+			v := *num
+			value = &v
 		case pooled && num != nil && den != nil && *den > 0:
 			v := *num
 			value = &v

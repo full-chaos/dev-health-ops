@@ -131,6 +131,7 @@ Each profile row (`contracts/auth/v1/endpoint-profile.schema.json`) has an `acti
 | `integrations.read` | `GET /api/v1/admin/sync-runs/{run_id}` | AdminOrg | `org_scoped` |
 | `integrations.read` | `GET /api/v1/admin/sync-runs/{run_id}/units` | AdminOrg | `org_scoped` |
 | `integrations.read` | `GET /api/v1/admin/sync-targets` | AdminOrg | `org_scoped` |
+| `integrations.write` | `POST /api/v1/admin/backfill-jobs/{job_id}/cancel` | AdminOrg | `org_scoped` |
 | `integrations.write` | `POST /api/v1/admin/credentials` | AdminOrg | `org_scoped` |
 | `integrations.write` | `POST /api/v1/admin/credentials/test` | AdminOrg | `org_scoped` |
 | `integrations.write` | `DELETE /api/v1/admin/credentials/{provider}/{name}` | Admin | `org_scoped` |
@@ -167,6 +168,7 @@ Each profile row (`contracts/auth/v1/endpoint-profile.schema.json`) has an `acti
 | `integrations.write` | `POST /api/v1/admin/sync-configs/{config_id}/backfill` | AdminOrg | `org_scoped` |
 | `integrations.write` | `PUT /api/v1/admin/sync-configs/{config_id}/repositories` | AdminOrg | `org_scoped` |
 | `integrations.write` | `POST /api/v1/admin/sync-configs/{config_id}/trigger` | AdminOrg | `org_scoped` |
+| `integrations.write` | `POST /api/v1/admin/sync-runs/{run_id}/cancel` | AdminOrg | `org_scoped` |
 | `members.invite` | `POST /api/v1/admin/orgs/{org_id}/invites` | Admin | `org_scoped` |
 | `members.manage` | `GET /api/v1/admin/orgs/{org_id}/members` | Admin | `org_scoped` |
 | `members.manage` | `POST /api/v1/admin/orgs/{org_id}/members` | Admin | `org_scoped` |

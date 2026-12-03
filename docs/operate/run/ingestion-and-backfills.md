@@ -189,3 +189,21 @@ therefore expected to be expensive, and where it exceeds the provider budget it
 terminalizes visibly and names the remedy rather than silently under-reading. To
 rebuild deep history for a heavy family, use bounded backfills for the period
 instead of a full resynchronization.
+
+## GitLab work-item worker flags
+
+The GitLab work-item sync reads five worker environment flags. Each flag is on
+by default. Only `0`, `false`, `no` or `off` (trimmed, any case) turns a flag
+off. `1`, `true`, `yes` and `on` keep it on. An unset flag, or any other value,
+keeps the default and logs `providersync.env_flag_ignored` for the other values.
+
+| Flag | Effect when off |
+| --- | --- |
+| `GITLAB_FETCH_EPICS` | No issue is linked to its epic. |
+| `GITLAB_INCLUDE_MRS` | The merge request pass is skipped. |
+| `GITLAB_FETCH_NOTES` | Issue and merge request notes (comments) are not fetched. |
+| `GITLAB_FETCH_LINKS` | Issue-to-issue links are not fetched. |
+| `GITLAB_FETCH_MILESTONES` | Milestones are not fetched. |
+
+`GITLAB_FETCH_LINKS` gates issue-to-issue links only. The `closed_by` fetch
+(issue to merge request) is never gated by a flag.

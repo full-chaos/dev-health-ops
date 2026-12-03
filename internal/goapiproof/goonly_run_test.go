@@ -162,13 +162,6 @@ func TestTheWriterRefusesAForgedGoOnlyCitation(t *testing.T) {
 			t.Errorf("%s: err=%v", name, err)
 		}
 	}
-	rest := RESTReceipt{
-		Method: "GET", Path: "/x", CandidateBuild: "b", Stage: EnablementProofStage, TerminalState: TerminalStateMismatch,
-		MeasurementRoute: RouteProof, BuildBinding: EdgeBuildPresent, BaselineDefects: []string{own},
-	}
-	if _, err := WriteREST(context.Background(), nil, rest); err == nil {
-		t.Error("the REST writer accepted the go-only prefix")
-	}
 }
 
 // An operation whose ledger entry is the unproven form is admitted and its

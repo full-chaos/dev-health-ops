@@ -269,6 +269,8 @@ func Compute(
 	repoLargePRs := map[uuid.UUID]int{}
 	repoReworkPRs := map[uuid.UUID]int{}
 	repoRevertPRs := map[uuid.UUID]int{}
+	repoBodyTextPRs := map[uuid.UUID]int{}
+	repoBodyRevertPRs := map[uuid.UUID]int{}
 	repoPRsWithFirstReview := map[uuid.UUID]int{}
 	repoPRSizes := map[uuid.UUID][]float64{}
 	repoPRLOCTotals := map[uuid.UUID]int{}
@@ -323,6 +325,12 @@ func Compute(
 
 		if isRevertTitle(pr.Title) {
 			repoRevertPRs[pr.RepoID]++
+		}
+		if pr.HasText {
+			repoBodyTextPRs[pr.RepoID]++
+		}
+		if pr.RevertsPR {
+			repoBodyRevertPRs[pr.RepoID]++
 		}
 
 		if pr.FirstReviewAt != nil {
@@ -546,8 +554,13 @@ func Compute(
 		// reverted / merged pull requests with the denominator forced to 1, for
 		// older readers. The reverted count needs the pull request title,
 		// which the loader never reads (PullRequestRow.Title), so the stored
-		// ratio is 0 for every row. It is therefore not a measured revert rate,
-		// and RevertRate stays nil: unknown is not 0 (CHAOS-8981).
+		// ratio is 0 for every row. RevertRate is a different value
+		// (RevertRateTier): reverting bodies / all merged pull requests, nil
+		// when no merged pull request has body text (unknown is not 0).
+		var revertRate *float64
+		if prsMerged > 0 && repoBodyTextPRs[repoID] > 0 {
+			revertRate = ptr(float64(repoBodyRevertPRs[repoID]) / float64(prsMerged))
+		}
 		totalPRsMerged := prsMerged
 		if totalPRsMerged == 0 {
 			totalPRsMerged = 1
@@ -637,6 +650,7 @@ func Compute(
 			CodeOwnershipGini:          gini,
 			MTTRHours:                  mttrHours,
 			ChangeFailureRate:          legacyRevertRatio,
+			RevertRate:                 revertRate,
 			ComputedAt:                 computedAtUTC,
 			PRSizeLOCSamples:           append([]float64{}, repoSizes...),
 		})

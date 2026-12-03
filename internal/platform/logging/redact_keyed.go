@@ -47,6 +47,10 @@ func KeyProtected(key string) bool { return protectedKeyCached(key) }
 // reach a log line or a span stays bounded.
 const RedactedKeyName = "redacted.key"
 
+// RedactedGroupName names a group whose name would be RedactedKeyName while a leaf placeholder holds that name at the
+// same level. Reserved like RedactedKeyName.
+const RedactedGroupName = "redacted.group"
+
 var (
 	cleanKeys     sync.Map
 	cleanKeyCount atomic.Int64
@@ -61,7 +65,7 @@ func KeyClean(key string) bool {
 	if key == "" {
 		return true
 	}
-	if key == RedactedKeyName {
+	if key == RedactedKeyName || key == RedactedGroupName {
 		return false
 	}
 	if _, ok := cleanKeys.Load(key); ok {

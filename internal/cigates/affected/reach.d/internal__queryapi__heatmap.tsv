@@ -2,7 +2,6 @@
 internal/queryapi/heatmap	identity.go	cmd/dev-health-migration-matrix
 internal/queryapi/heatmap	identity.go	cmd/dho
 internal/queryapi/heatmap	identity.go	internal/auth/authruntime
-internal/queryapi/heatmap	identity.go	internal/goapicli/restprove
 internal/queryapi/heatmap	identity.go	internal/migrationmatrix
 internal/queryapi/heatmap	identity.go	internal/queryapi/heatmap
 internal/queryapi/heatmap	identity.go	internal/queryapi/server

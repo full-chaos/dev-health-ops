@@ -34,11 +34,12 @@ import (
 const gitLabTestsPerRunJobPages = githubTestsMaxJobsPerRun/nativePerPage + 1
 
 // gitLabTestsCursorNonRepoMaxBytes is the widest GitLab cursor without Repo: every counter at its type's maximum, the
-// whole truncation vocabulary, LastID, ProjectID and WindowStart at MaxInt64 encode in 666 bytes (a cell pins it).
-const gitLabTestsCursorNonRepoMaxBytes = 666
+// whole truncation vocabulary, LastID, ProjectID and WindowStart at MaxInt64, and the full set of size-skip markers (CHAOS-13790)
+// encode in 1084 bytes (a cell pins it).
+const gitLabTestsCursorNonRepoMaxBytes = 1084
 
 // gitLabTestsCursorRepoMaxBytes is the longest repository path the done cursor keeps: an eighth of the checkpoint budget
-// (maxChunkCursorBytes), so the widest done cursor is 1183 bytes (666 + 512 + the "repo" key) and keeps a margin of 2913 bytes of the
+// (maxChunkCursorBytes), so the widest done cursor is 1601 bytes (1084 + 512 + the "repo" key) and keeps a margin of 2495 bytes of the
 // budget whatever the path length (GitLab allows deep groups). A longer path is dropped and the done resume reads the
 // project again.
 const gitLabTestsCursorRepoMaxBytes = maxChunkCursorBytes / 8
@@ -84,6 +85,64 @@ type gitLabTestsChunkCursor struct {
 	// Date of the project read, which comes before any listing) minus gitLabTestsWindowStartMargin. It is set once, by the
 	// invocation that starts the walk, and never changes. 0 = a cursor an older binary wrote (gitLabTestsWatermark).
 	WindowStart int64 `json:"ws,omitempty"`
+	// SkippedItems is the bounded marker sample of the size skips (gitLabTestsSkippedItem); SkippedItemsOverflow counts the
+	// skip observations past the bound that got no marker: not distinct pipelines, a replayed walk can count one skip again.
+	SkippedItems         []gitLabTestsSkippedItem `json:"si,omitempty"`
+	SkippedItemsOverflow int                      `json:"sio,omitempty"`
+}
+
+// gitLabTestsMaxSkippedItems bounds the markers one unit's cursor carries, as githubTestsMaxSkippedArtifactRecords does.
+const gitLabTestsMaxSkippedItems = 5
+
+// gitLabTestsSkippedItem is the durable marker of ONE size skip (CHAOS-13790): the pipeline id, the skipped component
+// (report_too_large or artifact_oversized) and the cap that was exceeded. The readers stop at the cap, so the observed size is
+// not known and is not recorded.
+type gitLabTestsSkippedItem struct {
+	RunID     string `json:"r"`
+	Component string `json:"c"`
+	CapBytes  int64  `json:"b"`
+}
+
+// gitLabTestsSkippedItemsWellFormed accepts only skip evidence the writer can have written: no null value for a present key, a
+// canonical positive pipeline id, a positive cap, one marker per (run, component), each marker's component in the truncated
+// set (a skip always adds it, so reports_complete is false), and an overflow only behind a full sample.
+func gitLabTestsSkippedItemsWellFormed(raw string, cursor gitLabTestsChunkCursor, truncated map[string]bool) bool {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &keys) != nil {
+		return false
+	}
+	for _, key := range []string{"si", "sio"} {
+		if value, present := keys[key]; present && strings.TrimSpace(string(value)) == "null" {
+			return false
+		}
+	}
+	if cursor.SkippedItemsOverflow > 0 && len(cursor.SkippedItems) != gitLabTestsMaxSkippedItems {
+		return false
+	}
+	markers := map[gitLabTestsSkippedItem]bool{}
+	for _, item := range cursor.SkippedItems {
+		id, err := strconv.ParseInt(item.RunID, 10, 64)
+		key := gitLabTestsSkippedItem{RunID: item.RunID, Component: item.Component}
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != item.RunID || !gitLabTestsSizeSkipComponent(item.Component) ||
+			!truncated[item.Component] || item.CapBytes <= 0 || markers[key] {
+			return false
+		}
+		markers[key] = true
+	}
+	return true
+}
+
+func gitLabTestsSizeSkipComponent(component string) bool {
+	return component == gitLabReportTooLargeComponent || component == gitLabArtifactOversizedComponent
+}
+
+// gitLabTestsSkippedItemsResult is the unit result's list of markers; empty is [], never null.
+func gitLabTestsSkippedItemsResult(items []gitLabTestsSkippedItem) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		out = append(out, map[string]any{"run_id": item.RunID, "component": item.Component, "cap_bytes": item.CapBytes})
+	}
+	return out
 }
 
 const (
@@ -231,6 +290,9 @@ func recordGitLabTestsSkippedItem(
 	if !present {
 		cursor.Truncated = append(cursor.Truncated, component)
 	}
+	if gitLabTestsSizeSkipComponent(component) {
+		cursor = appendGitLabTestsSkippedItem(cursor, gitLabTestsSkippedItem{RunID: runID, Component: component, CapBytes: int64(capBytes)})
+	}
 	if client != nil {
 		client.Metrics.RecordArtifactSkipped(claim.Provider, claim.Dataset, component)
 	}
@@ -239,6 +301,22 @@ func recordGitLabTestsSkippedItem(
 		"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
 		"repository", logging.ProviderText(cursor.Repo), "component", component, logging.ProviderIDAttr("run", runID), "cap_bytes", capBytes,
 	)
+	return cursor
+}
+
+// appendGitLabTestsSkippedItem keeps one marker per (run, component): a replayed walk of the same run adds none. Past the
+// bound the skip is counted in SkippedItemsOverflow.
+func appendGitLabTestsSkippedItem(cursor gitLabTestsChunkCursor, item gitLabTestsSkippedItem) gitLabTestsChunkCursor {
+	for _, existing := range cursor.SkippedItems {
+		if existing.RunID == item.RunID && existing.Component == item.Component {
+			return cursor
+		}
+	}
+	if len(cursor.SkippedItems) >= gitLabTestsMaxSkippedItems {
+		cursor.SkippedItemsOverflow++
+		return cursor
+	}
+	cursor.SkippedItems = append(append([]gitLabTestsSkippedItem(nil), cursor.SkippedItems...), item)
 	return cursor
 }
 
@@ -332,7 +410,8 @@ func decodeGitLabTestsChunkCursor(raw string) (gitLabTestsChunkCursor, error) {
 		(cursor.Phase != "pipelines" && cursor.Phase != "reports" && cursor.Phase != "done") ||
 		cursor.Page < 0 || cursor.Index < 0 || cursor.LastID < 0 || cursor.WindowStart < 0 ||
 		cursor.PipelinePages < 0 || cursor.ReportPages < 0 ||
-		len(cursor.Truncated) > len(gitLabTestsTruncationComponents) {
+		len(cursor.Truncated) > len(gitLabTestsTruncationComponents) ||
+		len(cursor.SkippedItems) > gitLabTestsMaxSkippedItems || cursor.SkippedItemsOverflow < 0 {
 		return gitLabTestsChunkCursor{}, ErrChunkCheckpointConflict
 	}
 	seen := map[string]bool{}
@@ -341,6 +420,9 @@ func decodeGitLabTestsChunkCursor(raw string) (gitLabTestsChunkCursor, error) {
 			return gitLabTestsChunkCursor{}, ErrChunkCheckpointConflict
 		}
 		seen[component] = true
+	}
+	if !gitLabTestsSkippedItemsWellFormed(raw, cursor, seen) {
+		return gitLabTestsChunkCursor{}, ErrChunkCheckpointConflict
 	}
 	return cursor, nil
 }
@@ -693,7 +775,9 @@ func (handler GitLabTestsRouteHandler) CollectChunks(
 				"reports_complete": len(cursor.Truncated) == 0,
 				"inventory_truncated": append(
 					make([]string, 0, len(cursor.Truncated)), cursor.Truncated...),
-				"actual_route_family": gitLabTestsActualRouteFamily(claim.Dataset),
+				"skipped_items":          gitLabTestsSkippedItemsResult(cursor.SkippedItems),
+				"skipped_items_overflow": cursor.SkippedItemsOverflow,
+				"actual_route_family":    gitLabTestsActualRouteFamily(claim.Dataset),
 				"observations": map[string]any{"provider_usage": []any{map[string]any{
 					"transport": "rest", "route_family": gitLabTestsActualRouteFamily(claim.Dataset),
 					"dimension": "rest_core", "request_count": cursor.Requests,
@@ -1012,6 +1096,7 @@ func (handler GitLabTestsRouteHandler) CollectChunks(
 						summary = nil
 					}
 				}
+				client.Metrics.RecordArtifactRead(claim.Provider, claim.Dataset)
 				report, present, reportErr := fetchGitLabTestsReport(ctx, &counted, root, runID)
 				if errors.Is(reportErr, errGitLabTestsReportTooLarge) {
 					cursor = recordGitLabTestsSkippedItem(
@@ -1073,6 +1158,7 @@ func (handler GitLabTestsRouteHandler) CollectChunks(
 						runReport.lose(githubTestsPerRunCapCause)
 					}
 					for _, job := range artifactJobs {
+						client.Metrics.RecordArtifactRead(claim.Provider, claim.Dataset)
 						archive, found, downloadErr := downloadGitLabTestsArtifactFound(ctx, &counted, root, stringValue(job.ID))
 						if errors.Is(downloadErr, errGitLabTestsArtifactTooLarge) {
 							cursor = recordGitLabTestsSkippedItem(

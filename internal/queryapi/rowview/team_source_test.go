@@ -138,3 +138,112 @@ func TestServedTeamViewsRefuseATableWithoutTeamRowsAndAnEmptyFilter(t *testing.T
 		}()
 	}
 }
+
+// The team-set source (CHAOS-10665) reads the organization's newest rows of the legacy, org and team-set views and
+// chooses the form per (day, provider, work_scope_id): the team-set rows whose key holds a team of the set where a live
+// team-set row exists, else the legacy and org rows of the set's teams. The live-row rule follows the choice.
+func TestServedTeamSetSourceChoosesTheFormPerDayAndScope(t *testing.T) {
+	const where = "day >= {start_day:Date}"
+	for table, order := range testOrders {
+		declared := mustTeamTable(table)
+		source := ServedTeamSetSource(table, where, order, "scope_ids")
+		for _, want := range []string{
+			servedNewest(declared, "("+where+") AND "+table+".row_view IN ('', 'org', 'teamset')", order),
+			"max(" + table + ".row_view = 'teamset' AND " + declared.LiveRow(table+".") + ") OVER (PARTITION BY " +
+				table + ".day, " + table + ".provider, " + table + ".work_scope_id) AS team_set_form",
+			"WHERE if(team_set_view.team_set_form = 1,",
+			"team_set_view.row_view = 'teamset' AND hasAny(splitByChar('\\x1F', toString(team_set_view.team_id)), {scope_ids:Array(String)}),",
+			"team_set_view.row_view IN ('', 'org') AND team_set_view.team_id IN {scope_ids:Array(String)})",
+			"AND " + declared.LiveRow("team_set_view.") + "\n)",
+			table + ".org_id = {org_id:String}",
+		} {
+			if !strings.Contains(source, want) {
+				t.Errorf("ServedTeamSetSource(%s) lacks %q:\n%s", table, want, source)
+			}
+		}
+		if strings.Contains(source, "'team'") || strings.Contains(source, "'scope'") {
+			t.Errorf("ServedTeamSetSource(%s) reads the team or the scope view:\n%s", table, source)
+		}
+	}
+}
+
+// The job form (CHAOS-14800) is the served form over the caller's own org_id filter: the same form choice and rows.
+func TestTeamSetSourceIsTheServedFormOverTheCallersOrgFilter(t *testing.T) {
+	const where = "org_id = {org_id:String} AND day >= {start_day:Date}"
+	for table, order := range testOrders {
+		declared := mustTeamTable(table)
+		source := TeamSetSource(table, where, order, "filter_teams")
+		served := ServedTeamSetSource(table, "day >= {start_day:Date}", order, "filter_teams")
+		if want := strings.Replace(served, servedNewest(declared, "(day >= {start_day:Date}) AND "+viewIn(table), order),
+			orderedNewest(declared, "("+where+") AND "+viewIn(table), order), 1); source != want {
+			t.Errorf("TeamSetSource(%s) is not the served form over the caller's filter:\n%s", table, source)
+		}
+	}
+}
+
+func TestTeamSetSourceRefusesATableWithoutTeamRowsNoOrgFilterNoOrderAndNoSet(t *testing.T) {
+	for _, call := range []struct{ name, table, where, order, set string }{
+		{"person rows", "work_item_user_metrics_daily", "org_id = {org_id:String}", WorkItemMetricsNewestOrder, "filter_teams"},
+		{"no org_id", "work_item_metrics_daily", "day >= {start_day:Date}", WorkItemMetricsNewestOrder, "filter_teams"},
+		{"no order", "work_item_metrics_daily", "org_id = {org_id:String}", " ", "filter_teams"},
+		{"no set parameter", "work_item_metrics_daily", "org_id = {org_id:String}", WorkItemMetricsNewestOrder, ""},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: TeamSetSource did not panic", call.name)
+				}
+			}()
+			_ = TeamSetSource(call.table, call.where, call.order, call.set)
+		}()
+	}
+}
+
+func TestServedTeamSetSourceRefusesATableWithoutTeamRowsAnEmptyFilterAndNoSet(t *testing.T) {
+	for _, call := range []struct{ name, table, where, set string }{
+		{"person rows", "work_item_user_metrics_daily", "1", "scope_ids"},
+		{"empty filter", "work_item_metrics_daily", " ", "scope_ids"},
+		{"no set parameter", "work_item_metrics_daily", "1", ""},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: ServedTeamSetSource did not panic", call.name)
+				}
+			}()
+			_ = ServedTeamSetSource(call.table, call.where, WorkItemMetricsNewestOrder, call.set)
+		}()
+	}
+}
+
+// The newest-day pick of a team set (CHAOS-10665) chooses the form per (provider, work_scope_id), not per day, and runs
+// no live-row rule after the choice; the per-day source is unchanged.
+func TestServedTeamSetPickChoosesTheFormPerScope(t *testing.T) {
+	const where = "day >= {start_day:Date}"
+	for table, order := range testOrders {
+		declared := mustTeamTable(table)
+		pick, source := ServedTeamSetPick(table, where, order, "scope_ids"), ServedTeamSetSource(table, where, order, "scope_ids")
+		if want := "OVER (PARTITION BY " + table + ".provider, " + table + ".work_scope_id) AS team_set_form"; !strings.Contains(pick, want) {
+			t.Errorf("ServedTeamSetPick(%s) lacks %q:\n%s", table, want, pick)
+		}
+		if strings.Contains(pick, declared.LiveRow("team_set_view.")) {
+			t.Errorf("ServedTeamSetPick(%s) applies the live-row rule after the choice:\n%s", table, pick)
+		}
+		if got, want := strings.Replace(pick, "PARTITION BY "+table+".provider", "PARTITION BY "+table+".day, "+table+".provider", 1),
+			strings.Replace(source, "\n      AND "+declared.LiveRow("team_set_view."), "", 1); got != want {
+			t.Errorf("ServedTeamSetPick(%s) differs from the source in more than the partition and the live-row rule:\n%s\n%s", table, got, want)
+		}
+	}
+}
+
+// The doubly-seen aggregate sums a team-set row whose key holds two or more teams of the set.
+func TestTeamSetDoublySeenSumsTheTeamSetRowsOfTwoOrMoreTeams(t *testing.T) {
+	got := TeamSetDoublySeen("work_item_metrics_daily", "newest", "items_completed", "team_ids")
+	const want = "sumIf(newest.items_completed, newest.row_view = 'teamset' AND length(arrayIntersect(splitByChar('\\x1F', toString(newest.team_id)), {team_ids:Array(String)})) >= 2)"
+	if got != want {
+		t.Errorf("TeamSetDoublySeen:\n got  %s\n want %s", got, want)
+	}
+	if got := TeamSetRows("work_item_metrics_daily", ""); got != "countIf(work_item_metrics_daily.row_view = 'teamset')" {
+		t.Errorf("TeamSetRows: %s", got)
+	}
+}

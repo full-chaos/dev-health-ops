@@ -12,6 +12,7 @@ import (
 	"go/types"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -29,7 +30,7 @@ type Site struct {
 	// Statements holds every maximal constant SQL string of the enclosing
 	// function that holds a SELECT.
 	Statements []string
-	// Source is the enclosing function and every SQL string constant of its file.
+	// Source is the enclosing function, the SQL string constants it names and the same-package functions it reaches.
 	Source string
 }
 
@@ -116,7 +117,7 @@ func LoadSites(moduleRoot, pattern string) ([]Site, error) {
 					if !scansRows(p, sel.X) {
 						return true
 					}
-					site := Site{Func: fd.Name.Name, Source: siteSource(p, f, fd)}
+					site := Site{Func: fd.Name.Name, Source: siteSource(p, fd)}
 					pos := p.Fset.Position(call.Pos())
 					site.File, site.Line = pos.Filename, pos.Line
 					for _, a := range call.Args {
@@ -681,30 +682,73 @@ func hasScanMethod(t types.Type, pkg *types.Package) bool {
 	return sig.Results().At(0).Type().String() == "error"
 }
 
-// siteSource is the text of fd and every maximal SQL string constant of its
-// file: the statement a pinned site reads is usually a constant beside it, and
-// an edit elsewhere in the file leaves the pin alone.
-func siteSource(p *packages.Package, f *ast.File, fd *ast.FuncDecl) string {
-	var b strings.Builder
-	start, end := p.Fset.Position(fd.Pos()), p.Fset.Position(fd.End())
-	if data, err := os.ReadFile(start.Filename); err == nil && end.Offset <= len(data) {
-		b.Write(data[start.Offset:end.Offset])
+// siteSource is the text of fd, the SQL string constants it names and the
+// same-package functions it reaches, with the constants they name: the
+// statement a pinned site reads is usually a constant beside it, and an edit to
+// an unrelated constant of the same file leaves the pin alone.
+func siteSource(p *packages.Package, fd *ast.FuncDecl) string {
+	decls := map[types.Object]*ast.FuncDecl{}
+	for _, f := range p.Syntax {
+		for _, d := range f.Decls {
+			if d, ok := d.(*ast.FuncDecl); ok && d.Body != nil {
+				decls[p.TypesInfo.Defs[d.Name]] = d
+			}
+		}
 	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		e, ok := n.(ast.Expr)
+	files := map[string][]byte{}
+	text := func(d *ast.FuncDecl) string {
+		start, end := p.Fset.Position(d.Pos()), p.Fset.Position(d.End())
+		data, ok := files[start.Filename]
 		if !ok {
+			data, _ = os.ReadFile(start.Filename)
+			files[start.Filename] = data
+		}
+		if end.Offset > len(data) {
+			return ""
+		}
+		return string(data[start.Offset:end.Offset])
+	}
+	var parts []string
+	seen := map[*ast.FuncDecl]bool{fd: true}
+	consts := map[string]bool{}
+	queue := []*ast.FuncDecl{fd}
+	for len(queue) > 0 {
+		d := queue[0]
+		queue = queue[1:]
+		parts = append(parts, text(d))
+		ast.Inspect(d, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			switch o := p.TypesInfo.Uses[id].(type) {
+			case *types.Const:
+				if o.Val().Kind() == constant.String {
+					if v := constant.StringVal(o.Val()); strings.Contains(strings.ToUpper(v), "SELECT") {
+						consts[v] = true
+					}
+				}
+			case *types.Func:
+				if next := decls[o]; next != nil && !seen[next] {
+					seen[next] = true
+					queue = append(queue, next)
+				}
+			}
 			return true
-		}
-		tv, ok := p.TypesInfo.Types[e]
-		if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
-			return true
-		}
-		if v := constant.StringVal(tv.Value); strings.Contains(strings.ToUpper(v), "SELECT") {
-			b.WriteString("\x00")
-			b.WriteString(v)
-		}
-		return false
-	})
+		})
+	}
+	sort.Strings(parts[1:])
+	var b strings.Builder
+	b.WriteString(strings.Join(parts, "\x01"))
+	var vals []string
+	for v := range consts {
+		vals = append(vals, v)
+	}
+	sort.Strings(vals)
+	for _, v := range vals {
+		b.WriteString("\x00")
+		b.WriteString(v)
+	}
 	return b.String()
 }
 

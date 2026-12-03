@@ -421,6 +421,28 @@ on the same run reports `already_terminal`, changes no sync row, and writes its
 own audit row. To sync the window again, submit a new backfill with a new
 idempotency key or with none.
 
+An org admin can cancel through the admin API instead:
+
+```text
+POST /api/v1/admin/sync-runs/{run_id}/cancel
+POST /api/v1/admin/backfill-jobs/{job_id}/cancel
+```
+
+The api writes one cancel request and an `audit_logs` row
+(`sync_run_cancel_requested`) in one transaction. A worker runs the same cancel
+as the verb with `--allow-running` and the reason code `admin_api`, so a
+running unit is failed and its worker stops at its next lease check. Rows the
+run already wrote stay, and spent provider budget is not refunded.
+
+- `202` with `status` `cancelled`, `already_terminal` or `failed` (with
+  `error_code`) when a worker closes the request within the route's wait
+  (`SYNC_MANUAL_TRIGGER_AWAIT_SECONDS`, 10 s by default), else `pending`. A
+  pending request stays queued and a worker closes it when one runs.
+- `404` for an unknown run or job, or one of another organization; `409` for a
+  run that has already finished, or a backfill job with no run yet. Neither
+  writes a row.
+- A second cancel while a request of the run is pending joins that request.
+
 ## Schedules
 
 **The Go scheduler (`dev-health-scheduler`) is the sole production owner of

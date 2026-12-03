@@ -10,6 +10,7 @@ import (
 	"time"
 
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -42,6 +43,7 @@ func TestAIImpactIncidentTeamScopingAgainstRealClickHouse(t *testing.T) {
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)
 		}
 	}
+	chschema.CreateTables(ctx, t, conn, "deployments")
 
 	const (
 		orgID = "00000000-0000-4000-8000-0000000000d0"

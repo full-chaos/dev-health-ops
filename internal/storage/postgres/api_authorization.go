@@ -245,6 +245,16 @@ func apiPosture() RolePosture {
 			// SELECT is implicit). The scheduler owns every later write.
 			{"scheduled_sync_occurrences", true, false, false},
 			{"sync_manual_triggers", true, false, false},
+			// CHAOS-10014: the admin cancel routes hand a cancel to the worker: one
+			// pending request row (INSERT ... ON CONFLICT DO NOTHING), read back while
+			// the route waits (the SELECT is implicit). The worker closes the row on the
+			// domain role; the row goes with its organization by foreign key, so the
+			// org purge needs no DELETE.
+			{"sync_run_cancel_requests", true, false, false},
+			// CHAOS-11730: the org delete writes its durable record (one row in the purge's
+			// transaction, one after the ClickHouse purge). INSERT only: go-api cannot change or
+			// remove a record. The table is no purge target and has no foreign key.
+			{"org_deletion_records", true, false, false},
 			// CHAOS-6871: the sync configuration's backfill POST records its
 			// history row (INSERT) once the scheduler has planned the run; the
 			// list and detail reads are the implicit SELECT, and the org

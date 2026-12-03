@@ -110,14 +110,20 @@ func scopeFilterForMetric(ctx context.Context, client QueryClient, metricScope, 
 // (CHAOS-9159).
 type selectedFilter struct {
 	filter teamscope.RouteFilter
+	// teamOwnsNoRepository is set when no repository is named and the selected teams own none (CHAOS-13870).
+	teamOwnsNoRepository *teamscope.EmptyReason
 }
 
 // served is the two facts the response carries: repo_filter_applied (null when no
 // repository is named, false when the metric is not repository-keyed) and the empty
-// reason (only when the filter applied and nothing matched).
+// reason (only when the filter applied and nothing matched, or when a repository-keyed
+// metric is read for selected teams that own no repository).
 func (selected selectedFilter) served(repositoryKeyed bool) (applied *bool, reason *string) {
 	if !selected.filter.Named {
-		return nil, nil
+		if !repositoryKeyed {
+			return nil, nil
+		}
+		return nil, teamscope.EmptyReasonText(selected.teamOwnsNoRepository)
 	}
 	applied = &repositoryKeyed
 	if !repositoryKeyed {
@@ -158,5 +164,11 @@ func selectedScopeFilter(ctx context.Context, client QueryClient, orgID, scopeTy
 		teamCondition, teamBindings = teamscope.RepoCondition(orgID, "repo_id", conditionTeams, asOf)
 	}
 	filterSQL, bindings = teamscope.NarrowRepoScope(filter.Named, explicitSQL, explicitBindings, teamCondition, teamBindings)
-	return filterSQL, bindings, selectedFilter{filter: filter}, nil
+	selected = selectedFilter{filter: filter}
+	if !filter.Named {
+		if selected.teamOwnsNoRepository, err = teamscope.TeamOwnsNoRepository(ctx, client, orgID, filter.TeamIDs, asOf); err != nil {
+			return "", nil, selectedFilter{}, err
+		}
+	}
+	return filterSQL, bindings, selected, nil
 }

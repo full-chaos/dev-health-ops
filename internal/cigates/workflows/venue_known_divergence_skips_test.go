@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 // The venue-oracles verb refuses every skip of a venue oracle test except a known divergence of product rule 1: the
@@ -63,6 +65,7 @@ func runVenueSkips(t *testing.T, log, ledger string, names ...string) (string, s
 	}
 	cmd := exec.Command("bash", append([]string{"ci/check_go.sh", "venue-oracle-skips", logPath, ledgerPath}, names...)...)
 	cmd.Dir = repoRoot(t)
+	cmd.Env = cienv.Scrubbed()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

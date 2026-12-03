@@ -32,7 +32,7 @@ func TestOldStabilityRowOfADayWithNoCompletedRunReadsAbsent(t *testing.T) {
 	pipelineDay(t, ctx, conn, org, rA, "2026-11-02", 0, 0, "2026-11-03 00:00:00")
 	stab(t, ctx, conn, org, rC, "2026-11-03", 0.7, "2026-11-04 00:00:00")
 
-	got, err := Resolve(ctx, client, org, model.TestOpsRiskInput{StartDate: date("2026-11-01"), EndDate: date("2026-11-03")})
+	got, err := Resolve(ctx, client, org, model.TestOpsRiskInput{StartDate: date("2026-11-01"), EndDate: date("2026-11-03")}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

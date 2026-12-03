@@ -81,6 +81,11 @@ func (err *OperatorError) Error() string { return err.Message }
 // only and leave auth-service's apart.
 var ErrOrgProvisioningOn = &OperatorError{Message: "AUTH_PROXY_ORG_PROVISIONING is on: organization creates go through the admin API, which sends them to the authentication service; this command would change go-api's rows only."}
 
+var (
+	errOrgIDExists     = &OperatorError{Message: "Organization id already exists"}
+	errOrgIDWasDeleted = &OperatorError{Message: "Organization id was deleted before and cannot be reused"}
+)
+
 func refuse(format string, args ...any) error {
 	return &OperatorError{Message: fmt.Sprintf(format, args...)}
 }
@@ -568,6 +573,7 @@ func (o Operator) UpdateUser(ctx context.Context, in UpdateUserInput) (*UpdateUs
 
 // CreateOrgInput is `admin orgs create`.
 type CreateOrgInput struct {
+	ID          *string // a chosen id; nil mints one
 	Name        string
 	Slug        *string
 	Description *string
@@ -600,6 +606,14 @@ func (o Operator) CreateOrg(ctx context.Context, in CreateOrgInput) (*CreateOrgR
 	if o.OrgProvisioning {
 		return nil, ErrOrgProvisioningOn
 	}
+	orgID := uuid.New()
+	if in.ID != nil {
+		given, err := pyUUID(*in.ID)
+		if err != nil {
+			return nil, refuse("Invalid organization id")
+		}
+		orgID = given
+	}
 	var result *CreateOrgResult
 	err := o.inTransaction(ctx, func(store pgStore) error {
 		var ownerID *uuid.UUID
@@ -618,16 +632,32 @@ func (o Operator) CreateOrg(ctx context.Context, in CreateOrgInput) (*CreateOrgR
 		if err != nil {
 			return err
 		}
+		if in.ID != nil {
+			if existing, err := store.orgByID(ctx, orgID); err != nil {
+				return err
+			} else if existing != nil {
+				return errOrgIDExists
+			}
+			if deleted, err := store.orgIDWasDeleted(ctx, orgID); err != nil {
+				return err
+			} else if deleted {
+				return errOrgIDWasDeleted
+			}
+		}
 		slug := ""
 		if in.Slug != nil {
 			slug = *in.Slug
 		}
+		explicitSlug := slug != ""
 		if slug == "" {
 			slug = slugify(name)
 		}
 		if existing, err := store.orgBySlug(ctx, slug); err != nil {
 			return err
 		} else if existing != nil {
+			if in.ID != nil && explicitSlug {
+				return refuse("Organization slug already exists")
+			}
 			suffix := make([]byte, 4)
 			if _, err := rand.Read(suffix); err != nil {
 				return err
@@ -638,9 +668,12 @@ func (o Operator) CreateOrg(ctx context.Context, in CreateOrgInput) (*CreateOrgR
 		if in.Tier != "community" {
 			managedBy = "manual"
 		}
-		org := &organization{ID: uuid.New(), Slug: slug, Name: name, Description: in.Description,
+		org := &organization{ID: orgID, Slug: slug, Name: name, Description: in.Description,
 			Settings: []byte("{}"), Tier: in.Tier, ManagedBy: managedBy, IsActive: true}
 		if err := store.insertOrganizationTx(ctx, store.Pool, org); err != nil {
+			if in.ID != nil && isOrganizationPKViolation(err) {
+				return errOrgIDExists
+			}
 			return err
 		}
 		if ownerID != nil {
@@ -707,9 +740,12 @@ func (o Operator) orgDeleteHandlers(config DeleteOrgConfig, httpDoer providerfou
 		readGrants:        o.readGrants,
 		readRefreshStates: o.readRefreshStates,
 		acrOrgRevoker:     config.ACROrgRevoker,
+		authTablesReduced: o.OrgProvisioning && o.UsersOwned,
 	}
 	if !dryRun {
-		h.orgProvision = actorProvisioner{Provisioner: o.Provisioner, actor: config.Actor, resolve: o.resolveActor}
+		h.orgDeletionSource = orgDeletionSourceCLI
+		h.orgDeletionActor = new(uuid.UUID)
+		h.orgProvision = actorProvisioner{Provisioner: o.Provisioner, actor: config.Actor, resolve: o.resolveActor, resolved: h.orgDeletionActor}
 	}
 	return h
 }
@@ -749,6 +785,9 @@ func (o Operator) DeleteOrg(ctx context.Context, orgID string, dryRun bool, conf
 		}
 		if errors.Is(err, errOrgDeletionRevocationInFlight) {
 			return nil, refuse("%s", orgDeletionRevocationInFlightDetail)
+		}
+		if errors.Is(err, errOrgDeletionMembershipsRemain) {
+			return nil, refuse("%s", orgDeletionMembershipsRemainDetail)
 		}
 		if errors.Is(err, errOrgDeletionACRRevoke) {
 			return nil, refuse("%s", orgDeletionACRRevokeAnswer(err))

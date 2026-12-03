@@ -51,6 +51,12 @@ func (s pgStore) orgByID(ctx context.Context, id uuid.UUID) (*organization, erro
 	return scanOrganization(s.Pool.QueryRow(ctx, `SELECT `+orgColumns+` FROM organizations WHERE id = $1`, id))
 }
 
+// isOrganizationPKViolation is a duplicate id on the organizations primary key (SQLSTATE 23505).
+func isOrganizationPKViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "organizations_pkey"
+}
+
 // orgBySlug is OrganizationService.get_by_slug (case-insensitive).
 func (s pgStore) orgBySlug(ctx context.Context, slug string) (*organization, error) {
 	return scanOrganization(s.Pool.QueryRow(ctx,

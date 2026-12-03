@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 	"gopkg.in/yaml.v3"
 )
 
@@ -504,7 +505,9 @@ func TestPlantedFaults(t *testing.T) {
 	})
 }
 
+// A leg exports GO_QUALITY_SELECTION_FILE to every process of the leg; the wrapper and its suite must not see it.
 func TestRunShellTestsForwardsArgumentsToANamedSuite(t *testing.T) {
+	t.Setenv("GO_QUALITY_SELECTION_FILE", "/nonexistent/job-selection")
 	root := t.TempDir()
 	for _, d := range []string{"ci", "scripts"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
@@ -520,19 +523,24 @@ func TestRunShellTestsForwardsArgumentsToANamedSuite(t *testing.T) {
 	files := map[string]string{
 		"ci/run_shell_tests.sh": string(real),
 		"ci/suites.tsv":         cat,
-		"scripts/probe_test.sh": "#!/usr/bin/env bash\necho \"args=$*\"\n",
+		"scripts/probe_test.sh": "#!/usr/bin/env bash\necho \"args=$*\"\necho \"selection=${GO_QUALITY_SELECTION_FILE:-unset}\"\n",
 	}
 	for p, c := range files {
 		if err := os.WriteFile(filepath.Join(root, p), []byte(c), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	out, err := exec.Command("bash", filepath.Join(root, "ci", "run_shell_tests.sh"), "probe", "wrapper-path", "second").CombinedOutput()
+	cmd := exec.Command("bash", filepath.Join(root, "ci", "run_shell_tests.sh"), "probe", "wrapper-path", "second")
+	cmd.Env = cienv.Scrubbed()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("named suite failed: %v\n%s", err, out)
 	}
 	if !strings.Contains(string(out), "args=wrapper-path second") {
 		t.Fatalf("arguments were not forwarded:\n%s", out)
+	}
+	if !strings.Contains(string(out), "selection=unset") {
+		t.Errorf("the suite inherited the job selection:\n%s", out)
 	}
 }
 

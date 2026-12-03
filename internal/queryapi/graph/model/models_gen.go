@@ -522,6 +522,8 @@ type CapacityForecast struct {
 	// histograms (CHAOS-7624). Null = no distribution: a forecast stored before it
 	// existed, or one where neither mode simulated. Never an object of zero bins.
 	CompletionDistribution *CapacityDistribution `json:"completionDistribution,omitempty"`
+	// Per day of the throughput history of a team set (two or more teams): the completed items of that day that two or more teams of the set own. The history counts each of them once. A day read before the team-set rows were stored has no entry. Null for one team, for no team and on a stored forecast (capacityForecasts).
+	DoublySeen []DoublySeenDay `json:"doublySeen,omitempty"`
 }
 
 type CapacityForecastConnection struct {
@@ -669,6 +671,17 @@ type CompoundingRiskComponents struct {
 	OwnershipGini     *float64 `json:"ownershipGini,omitempty"`
 	SingleOwnerRatio  *float64 `json:"singleOwnerRatio,omitempty"`
 	ReviewLatencyP90h *float64 `json:"reviewLatencyP90h,omitempty"`
+	// The pull requests merged in the 30 days that end on the row's day: the window
+	// behind reviewLatencyP90h. A team row adds the counts of its repositories, each
+	// at the team's ownership share of the repository, so it can hold a fraction.
+	// Null when the row holds no window (a row written before the window was stored).
+	MergedPrs30d *float64 `json:"mergedPrs30d,omitempty"`
+	// Of mergedPrs30d, the pull requests that had a first review (same window, same
+	// team rule). Null when the row holds no window.
+	ReviewedPrs30d *float64 `json:"reviewedPrs30d,omitempty"`
+	// reviewedPrs30d over mergedPrs30d, from 0 to 1. Null when no pull request merged
+	// in the window (no merge is not a share of 0) and when the row holds no window.
+	ReviewShare30d *float64 `json:"reviewShare30d,omitempty"`
 }
 
 type CompoundingRiskFilterInput struct {
@@ -787,6 +800,12 @@ type CreateSavedReportInput struct {
 type DateRangeInput struct {
 	StartDate graphqldate.Date `json:"startDate"`
 	EndDate   graphqldate.Date `json:"endDate"`
+}
+
+// One day of a team set's throughput history: the completed items of the day that two or more teams of the set own.
+type DoublySeenDay struct {
+	Day   graphqldate.Date `json:"day"`
+	Items int              `json:"items"`
 }
 
 type EventItem struct {
@@ -955,7 +974,7 @@ type HomeResult struct {
 	DataConfidence *HomeDataConfidence `json:"dataConfidence"`
 	// Coverage and ingestion quality for the selected repository scope; distinct from org-wide dataConfidence.
 	ScopeDataConfidence *HomeScopeDataConfidence `json:"scopeDataConfidence"`
-	// Why the repositories the request names (a repo-level scope's ids, or what.repos) matched nothing, one value for the whole answer (CHAOS-9098). repository_not_in_team: every named repository exists and none is held by the selected teams. repository_not_found: a named repository resolved to nothing and no named repository matched. Null when the request names no repository and whenever something matched: also when only part of the named repositories is in the team or resolves (the value covers the part that matched), and when the scope resolved and the window has no rows. Filters AND and never widen. An unresolved service or developer scope (its ids name nothing) answers no rows and says service_not_found or developer_not_found (CHAOS-13707).
+	// Why the repositories the request names (a repo-level scope's ids, or what.repos) matched nothing, one value for the whole answer (CHAOS-9098). repository_not_in_team: every named repository exists and none is held by the selected teams. repository_not_found: a named repository resolved to nothing and no named repository matched. team_owns_no_repository: the request names no repository and its team scope selects teams that together own no repository (team_repo_ownership, as of now), so every repository metric is empty; the work-item metrics read the stored team column and are not changed by it (CHAOS-13870). Null when the request names no repository and has no team scope or one whose teams own a repository, and whenever something matched: also when only part of the named repositories is in the team or resolves (the value covers the part that matched), and when the scope resolved and the window has no rows. Filters AND and never widen. An unresolved service or developer scope (its ids name nothing) answers no rows and says service_not_found or developer_not_found (CHAOS-13707).
 	FilterEmptyReason *string `json:"filterEmptyReason,omitempty"`
 }
 
@@ -1765,6 +1784,8 @@ type TestOpsRiskResult struct {
 	DragDelta          *float64                   `json:"dragDelta,omitempty"`
 	StabilitySpark     []TestOpsRiskSparkPoint    `json:"stabilitySpark"`
 	StabilityDelta     *float64                   `json:"stabilityDelta,omitempty"`
+	// Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ``teamIds`` selects teams that together own no repository (team_repo_ownership, as of now). Null when ``teamIds`` is not set, and when the selected teams own one or more repositories, also when the window has no rows.
+	FilterEmptyReason *string `json:"filterEmptyReason,omitempty"`
 }
 
 type TestOpsRiskSparkPoint struct {
@@ -1874,6 +1895,8 @@ type ThroughputForecast struct {
 	// How the incident rate of incidentLoad was read: MEASURED (at least one live repository-day in the window) or NO_ROWS (none, or no throughput history, so the value 0 is not a measurement). Never STALE: the read keeps no newest day (see NewestDayState).
 	IncidentLoadState   NewestDayState `json:"incidentLoadState"`
 	InsufficientHistory bool           `json:"insufficientHistory"`
+	// Per day of the throughput history of a team set (two or more teams): the completed items of that day that two or more teams of the set own. The history counts each of them once. A day read before the team-set rows were stored has no entry. Null for one team and for no team.
+	DoublySeen []DoublySeenDay `json:"doublySeen,omitempty"`
 }
 
 type ThroughputForecastInput struct {
@@ -2578,28 +2601,38 @@ func (e ImproveOpportunityUnit) MarshalGQL(w io.Writer) {
 type MeasureInput string
 
 const (
-	MeasureInputCount                MeasureInput = "COUNT"
-	MeasureInputIssueSize            MeasureInput = "ISSUE_SIZE"
-	MeasureInputChurnLoc             MeasureInput = "CHURN_LOC"
-	MeasureInputPrReworkRatio        MeasureInput = "PR_REWORK_RATIO"
-	MeasureInputCycleTimeHours       MeasureInput = "CYCLE_TIME_HOURS"
-	MeasureInputThroughput           MeasureInput = "THROUGHPUT"
-	MeasureInputPipelineSuccessRate  MeasureInput = "PIPELINE_SUCCESS_RATE"
-	MeasureInputPipelineFailureRate  MeasureInput = "PIPELINE_FAILURE_RATE"
-	MeasureInputPipelineDurationP95  MeasureInput = "PIPELINE_DURATION_P95"
-	MeasureInputPipelineQueueTime    MeasureInput = "PIPELINE_QUEUE_TIME"
-	MeasureInputPipelineRerunRate    MeasureInput = "PIPELINE_RERUN_RATE"
-	MeasureInputTestPassRate         MeasureInput = "TEST_PASS_RATE"
-	MeasureInputTestFailureRate      MeasureInput = "TEST_FAILURE_RATE"
-	MeasureInputTestFlakeRate        MeasureInput = "TEST_FLAKE_RATE"
-	MeasureInputTestSuiteDurationP95 MeasureInput = "TEST_SUITE_DURATION_P95"
-	MeasureInputCoverageLinePct      MeasureInput = "COVERAGE_LINE_PCT"
-	MeasureInputCoverageBranchPct    MeasureInput = "COVERAGE_BRANCH_PCT"
-	MeasureInputCoverageDeltaPct     MeasureInput = "COVERAGE_DELTA_PCT"
-	MeasureInputFlagFrictionDelta    MeasureInput = "FLAG_FRICTION_DELTA"
-	MeasureInputFlagErrorRateDelta   MeasureInput = "FLAG_ERROR_RATE_DELTA"
-	MeasureInputFlagCoverageRatio    MeasureInput = "FLAG_COVERAGE_RATIO"
-	MeasureInputFlagActivationRate   MeasureInput = "FLAG_ACTIVATION_RATE"
+	MeasureInputCount               MeasureInput = "COUNT"
+	MeasureInputIssueSize           MeasureInput = "ISSUE_SIZE"
+	MeasureInputChurnLoc            MeasureInput = "CHURN_LOC"
+	MeasureInputPrReworkRatio       MeasureInput = "PR_REWORK_RATIO"
+	MeasureInputCycleTimeHours      MeasureInput = "CYCLE_TIME_HOURS"
+	MeasureInputThroughput          MeasureInput = "THROUGHPUT"
+	MeasureInputPipelineSuccessRate MeasureInput = "PIPELINE_SUCCESS_RATE"
+	MeasureInputPipelineFailureRate MeasureInput = "PIPELINE_FAILURE_RATE"
+	MeasureInputPipelineDurationP95 MeasureInput = "PIPELINE_DURATION_P95"
+	MeasureInputPipelineQueueTime   MeasureInput = "PIPELINE_QUEUE_TIME"
+	MeasureInputPipelineRerunRate   MeasureInput = "PIPELINE_RERUN_RATE"
+	// Completed pipeline runs (succeeded or failed): the sum over the newest daily row of each repository-day.
+	MeasureInputPipelineCompletedRuns MeasureInput = "PIPELINE_COMPLETED_RUNS"
+	// Cancelled pipeline runs: the sum over the newest daily row of each repository-day.
+	MeasureInputPipelineCancelledRuns MeasureInput = "PIPELINE_CANCELLED_RUNS"
+	// Skipped pipeline runs: the sum over the newest daily row of each repository-day. Null for a bucket that holds a row stored without the count; never 0 for a count not reported.
+	MeasureInputPipelineSkippedRuns MeasureInput = "PIPELINE_SKIPPED_RUNS"
+	// Pipeline runs that had not finished (running or queued) when the day was computed: the sum over the newest daily row of each repository-day. Null for a bucket that holds a row stored without the count.
+	MeasureInputPipelineUnfinishedRuns MeasureInput = "PIPELINE_UNFINISHED_RUNS"
+	// The unfinished pipeline runs that were not re-read in 6 hours before the day was computed, so they may be finished: part of PIPELINE_UNFINISHED_RUNS. Null for a bucket that holds a row stored without the count.
+	MeasureInputPipelineUnfinishedStaleRuns MeasureInput = "PIPELINE_UNFINISHED_STALE_RUNS"
+	MeasureInputTestPassRate                MeasureInput = "TEST_PASS_RATE"
+	MeasureInputTestFailureRate             MeasureInput = "TEST_FAILURE_RATE"
+	MeasureInputTestFlakeRate               MeasureInput = "TEST_FLAKE_RATE"
+	MeasureInputTestSuiteDurationP95        MeasureInput = "TEST_SUITE_DURATION_P95"
+	MeasureInputCoverageLinePct             MeasureInput = "COVERAGE_LINE_PCT"
+	MeasureInputCoverageBranchPct           MeasureInput = "COVERAGE_BRANCH_PCT"
+	MeasureInputCoverageDeltaPct            MeasureInput = "COVERAGE_DELTA_PCT"
+	MeasureInputFlagFrictionDelta           MeasureInput = "FLAG_FRICTION_DELTA"
+	MeasureInputFlagErrorRateDelta          MeasureInput = "FLAG_ERROR_RATE_DELTA"
+	MeasureInputFlagCoverageRatio           MeasureInput = "FLAG_COVERAGE_RATIO"
+	MeasureInputFlagActivationRate          MeasureInput = "FLAG_ACTIVATION_RATE"
 )
 
 var AllMeasureInput = []MeasureInput{
@@ -2614,6 +2647,11 @@ var AllMeasureInput = []MeasureInput{
 	MeasureInputPipelineDurationP95,
 	MeasureInputPipelineQueueTime,
 	MeasureInputPipelineRerunRate,
+	MeasureInputPipelineCompletedRuns,
+	MeasureInputPipelineCancelledRuns,
+	MeasureInputPipelineSkippedRuns,
+	MeasureInputPipelineUnfinishedRuns,
+	MeasureInputPipelineUnfinishedStaleRuns,
 	MeasureInputTestPassRate,
 	MeasureInputTestFailureRate,
 	MeasureInputTestFlakeRate,
@@ -2629,7 +2667,7 @@ var AllMeasureInput = []MeasureInput{
 
 func (e MeasureInput) IsValid() bool {
 	switch e {
-	case MeasureInputCount, MeasureInputIssueSize, MeasureInputChurnLoc, MeasureInputPrReworkRatio, MeasureInputCycleTimeHours, MeasureInputThroughput, MeasureInputPipelineSuccessRate, MeasureInputPipelineFailureRate, MeasureInputPipelineDurationP95, MeasureInputPipelineQueueTime, MeasureInputPipelineRerunRate, MeasureInputTestPassRate, MeasureInputTestFailureRate, MeasureInputTestFlakeRate, MeasureInputTestSuiteDurationP95, MeasureInputCoverageLinePct, MeasureInputCoverageBranchPct, MeasureInputCoverageDeltaPct, MeasureInputFlagFrictionDelta, MeasureInputFlagErrorRateDelta, MeasureInputFlagCoverageRatio, MeasureInputFlagActivationRate:
+	case MeasureInputCount, MeasureInputIssueSize, MeasureInputChurnLoc, MeasureInputPrReworkRatio, MeasureInputCycleTimeHours, MeasureInputThroughput, MeasureInputPipelineSuccessRate, MeasureInputPipelineFailureRate, MeasureInputPipelineDurationP95, MeasureInputPipelineQueueTime, MeasureInputPipelineRerunRate, MeasureInputPipelineCompletedRuns, MeasureInputPipelineCancelledRuns, MeasureInputPipelineSkippedRuns, MeasureInputPipelineUnfinishedRuns, MeasureInputPipelineUnfinishedStaleRuns, MeasureInputTestPassRate, MeasureInputTestFailureRate, MeasureInputTestFlakeRate, MeasureInputTestSuiteDurationP95, MeasureInputCoverageLinePct, MeasureInputCoverageBranchPct, MeasureInputCoverageDeltaPct, MeasureInputFlagFrictionDelta, MeasureInputFlagErrorRateDelta, MeasureInputFlagCoverageRatio, MeasureInputFlagActivationRate:
 		return true
 	}
 	return false
@@ -3245,7 +3283,7 @@ func (e TimeGranularity) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
-// Which series a TimeseriesResult is. DIMENSION is one series per value of the requested dimension (a team, a repository). ORG is the one org-level series of a measure that has one: a true org rate, the org's numerator summed over the org's denominator per bucket, never a mean of the dimension series (CHAOS-9736). The measures with an ORG series are PIPELINE_SUCCESS_RATE, PIPELINE_FAILURE_RATE, PIPELINE_RERUN_RATE, PIPELINE_DURATION_P95, PIPELINE_QUEUE_TIME, TEST_PASS_RATE, TEST_FAILURE_RATE, TEST_FLAKE_RATE, TEST_SUITE_DURATION_P95 and COVERAGE_LINE_PCT, on the non-investment path; every other measure carries DIMENSION series only. A P95 duration and the queue time are pooled over the raw runs (never a mean of the dimension series), and past the pooled row bound the answer is unavailable.
+// Which series a TimeseriesResult is. DIMENSION is one series per value of the requested dimension (a team, a repository). ORG is the one org-level series of a measure that has one: a true org rate, the org's numerator summed over the org's denominator per bucket, never a mean of the dimension series (CHAOS-9736); for a pipeline run count, the org's sum per bucket. The measures with an ORG series are PIPELINE_SUCCESS_RATE, PIPELINE_FAILURE_RATE, PIPELINE_RERUN_RATE, PIPELINE_DURATION_P95, PIPELINE_QUEUE_TIME, PIPELINE_COMPLETED_RUNS, PIPELINE_CANCELLED_RUNS, PIPELINE_SKIPPED_RUNS, PIPELINE_UNFINISHED_RUNS, PIPELINE_UNFINISHED_STALE_RUNS, TEST_PASS_RATE, TEST_FAILURE_RATE, TEST_FLAKE_RATE, TEST_SUITE_DURATION_P95 and COVERAGE_LINE_PCT, on the non-investment path; every other measure carries DIMENSION series only. A P95 duration and the queue time are pooled over the raw runs (never a mean of the dimension series), and past the pooled row bound the answer is unavailable.
 type TimeseriesScope string
 
 const (

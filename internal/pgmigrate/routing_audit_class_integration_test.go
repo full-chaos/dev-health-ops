@@ -102,7 +102,8 @@ func TestTheRoutingAuditWideningKeepsEveryEarlierRowValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pgmigrate.Upgrade(ctx, conn, baseline, chain); err != nil {
+	// Through the widening only: a forward-only revision above it would refuse the downgrade below.
+	if _, err := pgmigrate.Upgrade(ctx, conn, baseline, chain[:widening+1]); err != nil {
 		t.Fatalf("upgrade over the earlier rows: %v", err)
 	}
 	for _, check := range []string{"ck_go_api_routing_audits_credential_class", "ck_go_api_routing_audits_principal_pairing"} {
@@ -162,7 +163,7 @@ func TestTheRoutingAuditWideningDownRestoresTheEarlierChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pgmigrate.Upgrade(context.Background(), conn, baseline, chain); err != nil {
+	if _, err := pgmigrate.Upgrade(context.Background(), conn, baseline, chain[:widening+1]); err != nil {
 		t.Fatal(err)
 	}
 	if got := routingAuditChecks(t, conn); got["ck_go_api_routing_audits_credential_class"] == want["ck_go_api_routing_audits_credential_class"] {

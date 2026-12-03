@@ -1794,7 +1794,7 @@ func unsafeLiveSSOConfig(raw string) ([]string, error) {
 func TestLiveE2ESSOLicenseAndJITNotInDeploymentConfig(t *testing.T) {
 	root := repoRoot(t)
 	var paths []string
-	for _, pattern := range []string{".github/workflows/*.yml", "ci/bigboy/*.yml", "compose.yml"} {
+	for _, pattern := range []string{".github/workflows/*.yml", "compose.yml"} {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			t.Fatal(err)

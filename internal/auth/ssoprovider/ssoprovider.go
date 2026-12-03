@@ -23,6 +23,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/audit"
+	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 )
 
@@ -45,6 +46,18 @@ var ErrNotFound = errors.New("ssoprovider: provider not found")
 // ErrNameTaken is a create or rename to a name another provider of the organization holds: the unique key
 // uq_sso_provider_org_name on (org_id, name).
 var ErrNameTaken = errors.New("ssoprovider: provider name taken in the organization")
+
+// ErrDefaultRoleRefused is a create or update naming a default_role that sign-in refuses (identity.SignInRole): the
+// same vocabulary, so a saved provider never holds a role its own sign-in would reject. Nothing is written.
+var ErrDefaultRoleRefused = errors.New("ssoprovider: default_role is not one a sign-in grants")
+
+// checkDefaultRole refuses exactly what a sign-in refuses: both read identity.SignInRole.
+func checkDefaultRole(raw string) error {
+	if _, ok := identity.SignInRole(raw); !ok {
+		return ErrDefaultRoleRefused
+	}
+	return nil
+}
 
 // nameKey is the unique constraint of a provider name in its organization (public.sso_providers).
 const nameKey = "uq_sso_provider_org_name"
@@ -276,6 +289,9 @@ func marshalConfig(config *pyjson.Object) (string, error) {
 
 // Create is the legacy create_provider: a pending_setup provider; a default one clears the others' flag first.
 func (s Store) Create(ctx context.Context, org uuid.UUID, in CreateInput, a Actor) (*Provider, error) {
+	if err := checkDefaultRole(in.DefaultRole); err != nil {
+		return nil, err
+	}
 	id := uuid.New()
 	now := s.now()
 	config, err := marshalConfig(in.Config.JSON)
@@ -312,6 +328,11 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::json, $11::json, $12::json, $13
 
 // Update is the legacy update_provider: only the named fields change, updated_at moves, a default flag clears the others'.
 func (s Store) Update(ctx context.Context, org, id uuid.UUID, in UpdateInput, a Actor) (*Provider, error) {
+	if in.DefaultRole != nil {
+		if err := checkDefaultRole(*in.DefaultRole); err != nil {
+			return nil, err
+		}
+	}
 	now := s.now()
 	err := audit.CommitPublicProjectionWith(ctx, s.Pool, s.Schema,
 		s.auditEvent(audit.EventSSOProviderUpdated, org, id, a, map[string]any{"reason_code": "sso_provider_updated"}),

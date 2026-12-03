@@ -1,3 +1,5 @@
+{{- /* CHAOS-10867: checked whether or not the hook renders: the names are reserved. */}}
+{{- include "dev-health.refuseAuthTableSwitchEnv" . }}
 {{- if .Values.migrations.hook.enabled }}
 {{- $hookEvents := .Values.migrations.hook.events }}
 {{- $localBundledPostgres := .Values.migrations.hook.localBundledPostgres }}
@@ -249,6 +251,8 @@ spec:
             - name: AUTH_PLATFORM_ROLES_OWNED
               value: "true"
             {{- end }}
+            {{- /* CHAOS-10867: both names always, with go-api's values: the River step's api role loses its direct writes on memberships, org_invites and organizations only with both on (postgres.ReducedOrgAuthPosture). */}}
+            {{- include "dev-health.authTableSwitchEnv" . | trim | nindent 12 }}
             {{- if $chCloud.enabled }}
             {{- /*
             CHAOS-10754 / CHAOS-11995: the Cloud login for the DDL this Job
@@ -301,8 +305,8 @@ inside the Job's activeDeadlineSeconds, or Kubernetes kills the pod mid-build an
 {{- fail "migrations.hook.streakIndex.deadlineSeconds + 360 (startup and cleanup) must not exceed migrations.hook.streakIndex.activeDeadlineSeconds" }}
 {{- end }}
 {{- /*
-With localBundledPostgres the Job runs on pre-upgrade only: the bundled database exists on an upgrade, and a fresh
-install builds the index in revision 0159 on an empty table.
+The Job runs on pre-upgrade only, whatever migrations.hook.events says: a fresh install has no table yet when pre-install
+hooks run (the verb refuses), and it builds the index in revision 0159 on an empty table.
 */}}
 ---
 apiVersion: batch/v1
@@ -313,7 +317,7 @@ metadata:
   labels:
     {{- include "dev-health.componentLabels" (dict "component" "migrate" "context" $) | nindent 4 }}
   annotations:
-    helm.sh/hook: {{ if $localBundledPostgres }}pre-upgrade{{ else }}{{ join "," $hookEvents }}{{ end }}
+    helm.sh/hook: pre-upgrade
     helm.sh/hook-weight: "-2"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
@@ -406,8 +410,8 @@ The verb's whole run is the first-connect wait (60 s budget + a 10 s last attemp
 {{- fail "migrations.hook.openUnitsIndex.deadlineSeconds + 430 (first-connect wait, startup and cleanup) must not exceed migrations.hook.openUnitsIndex.activeDeadlineSeconds" }}
 {{- end }}
 {{- /*
-With localBundledPostgres the Job runs on pre-upgrade only: the bundled database exists on an upgrade, and a fresh
-install builds the index in revision 0161 on an empty table.
+The Job runs on pre-upgrade only, whatever migrations.hook.events says: a fresh install has no table yet when pre-install
+hooks run (the verb refuses), and it builds the index in revision 0161 on an empty table.
 */}}
 ---
 apiVersion: batch/v1
@@ -418,7 +422,7 @@ metadata:
   labels:
     {{- include "dev-health.componentLabels" (dict "component" "migrate" "context" $) | nindent 4 }}
   annotations:
-    helm.sh/hook: {{ if $localBundledPostgres }}pre-upgrade{{ else }}{{ join "," $hookEvents }}{{ end }}
+    helm.sh/hook: pre-upgrade
     helm.sh/hook-weight: "-2"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
@@ -512,8 +516,8 @@ The verb's whole run is the first-connect wait (60 s budget + a 10 s last attemp
 {{- fail "migrations.hook.finalizeOutboxIndex.deadlineSeconds + 430 (first-connect wait, startup and cleanup) must not exceed migrations.hook.finalizeOutboxIndex.activeDeadlineSeconds" }}
 {{- end }}
 {{- /*
-With localBundledPostgres the Job runs on pre-upgrade only: the bundled database exists on an upgrade, and a fresh
-install builds the index in revision 0167 on an empty table.
+The Job runs on pre-upgrade only, whatever migrations.hook.events says: a fresh install has no table yet when pre-install
+hooks run (the verb refuses), and it builds the index in revision 0167 on an empty table.
 */}}
 ---
 apiVersion: batch/v1
@@ -524,7 +528,7 @@ metadata:
   labels:
     {{- include "dev-health.componentLabels" (dict "component" "migrate" "context" $) | nindent 4 }}
   annotations:
-    helm.sh/hook: {{ if $localBundledPostgres }}pre-upgrade{{ else }}{{ join "," $hookEvents }}{{ end }}
+    helm.sh/hook: pre-upgrade
     helm.sh/hook-weight: "-2"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:

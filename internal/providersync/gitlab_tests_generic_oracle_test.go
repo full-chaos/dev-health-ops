@@ -34,11 +34,12 @@ var gitLabTestsSlotGoOnlyFields = map[string]string{
 
 // gitLabTestsSuiteGoOnlyFields and gitLabTestsCoverageGoOnlyFields add the pre-slot keys a retry row lists (CHAOS-13925).
 var gitLabTestsSuiteGoOnlyFields = map[string]string{
-	"last_synced":      gitLabTestsSlotGoOnlyFields["last_synced"],
-	"report_slot":      gitLabTestsSlotGoOnlyFields["report_slot"],
-	"run_attempt":      gitLabTestsSlotGoOnlyFields["run_attempt"],
-	"legacy_suite_ids": "CHAOS-13925: Go-only columns, Python writer frozen: the pre-slot suite key a GitLab retry row replaces",
-	"retracted":        "CHAOS-14259: Go-only column, Python writer frozen: a zero-measure row retiring a dropped report's slot (GitLab writes none)",
+	"last_synced":        gitLabTestsSlotGoOnlyFields["last_synced"],
+	"report_slot":        gitLabTestsSlotGoOnlyFields["report_slot"],
+	"run_attempt":        gitLabTestsSlotGoOnlyFields["run_attempt"],
+	"legacy_suite_ids":   "CHAOS-13925: Go-only columns, Python writer frozen: the pre-slot suite key a GitLab retry row replaces",
+	"retracted":          "CHAOS-14259: Go-only column, Python writer frozen: a zero-measure row retiring a dropped report's slot (GitLab writes none)",
+	"report_member_path": "CHAOS-14084: GitHub-only report file path; GitLab rows keep the empty default",
 }
 
 var gitLabTestsCoverageGoOnlyFields = map[string]string{

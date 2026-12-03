@@ -34,11 +34,8 @@ GO_API_PROVE_E2E_OPERATION="featureFlags"
 # Must match internal/edgetokenmint.ProvePrincipalID.
 GO_API_PROVE_E2E_PRINCIPAL_ID="00000000-0000-4000-8000-00000000e0e1"
 
-# Set by query_api_e2e_start; read by it and by run_go_api_prove_e2e. The envelope key pair stays only because
-# query-api still checks its JWKS at start; the prove tools present no envelope.
+# Set by query_api_e2e_start; read by it and by run_go_api_prove_e2e.
 GO_API_PROVE_E2E_DIR=""
-GO_API_PROVE_E2E_ENVELOPE_PEM=""
-GO_API_PROVE_E2E_JWKS=""
 
 go_api_prove_e2e_fail() {
   echo "ERROR: go-api-prove e2e: $1"
@@ -55,8 +52,7 @@ go_api_prove_e2e_pgx_uri() {
 # membership is a raw write: the dho membership verbs go through auth-service), and
 # a plain SELECT for the shape check (e2e_psql of the caller). The users row itself comes from the application schema
 # migration, never from this fixture. E2E_ORG_ID is a fixed uuid. The one raw write left is bump-token-version: no
-# dho verb exists for advancing token_version alone (`users delete` also ends the login, `users update --password`
-# sets a password hash on a service principal).
+# dho verb: a credential revoke goes through auth-service (identity.Store + audit.Commit), a later ticket.
 go_api_prove_e2e_principal() {
   local id="${GO_API_PROVE_E2E_PRINCIPAL_ID}" shape session_id
   case "$1" in
@@ -150,9 +146,8 @@ go_api_prove_e2e_mint_edge_token() {
 # CHAOS-6241 REST checks (below) and run_go_api_prove_e2e's own GraphQL proof
 # share -- one build, one process, one port, rather than each starting its
 # own. Sets the caller-declared QUERY_API_PID global (read by cleanup(),
-# stopped with stop_service) and the module globals GO_API_PROVE_E2E_DIR /
-# GO_API_PROVE_E2E_ENVELOPE_PEM other functions in this file and the caller
-# reuse.
+# stopped with stop_service) and the module global GO_API_PROVE_E2E_DIR, which
+# other functions in this file and the caller reuse.
 #
 # GO_API_HOME_ENABLED/GO_API_META_ENABLED (both default OFF in production --
 # see internal/queryapi/server/home_route.go / meta_route.go) are turned on here: these
@@ -168,16 +163,13 @@ query_api_e2e_start() {
   GO_API_PROVE_E2E_DIR="${dir}"
   mkdir -p "${dir}/artifacts"
   chmod 700 "${dir}"
-  GO_API_PROVE_E2E_ENVELOPE_PEM="${dir}/envelope-keys/private/envelope-private-key.pem"
-  GO_API_PROVE_E2E_JWKS="${dir}/envelope-keys/public/envelope-jwks.json"
 
-  echo "==> [query-api] building dho (query-api, goapi prove, mint envelope-keys, mint edge-token)"
+  echo "==> [query-api] building dho (query-api, goapi prove, mint edge-token)"
   # query-api refuses to identify an unstamped or modified build, and
   # `dho goapi prove` refuses to measure a candidate built from another
   # commit than its own, so dho is stamped the way the image build stamps
   # it: -buildvcs=false and the commit through -ldflags. The one dho build
-  # serves `dho query-api` and covers mint envelope-keys (needed immediately
-  # below), go-api-prove and mint-edge-token too, so the candidate and the
+  # serves `dho query-api`, go-api-prove and mint-edge-token, so the candidate and the
   # prover are the same build and run_go_api_prove_e2e (below) builds
   # nothing of its own.
   commit="${GITHUB_SHA:-$(git -C "${ROOT_DIR}" rev-parse HEAD)}"
@@ -185,17 +177,11 @@ query_api_e2e_start() {
     -o "${BIN_DIR}/dho" ./cmd/dho
   go run -trimpath ./cmd/registrydump -file internal/queryapi/server/query_route.go > "${dir}/documents.json"
 
-  echo "==> [query-api] generating a throwaway envelope key pair"
-  "${BIN_DIR}/dho" mint envelope-keys -dir "${dir}/envelope-keys" > /dev/null
-
   echo "==> [query-api] starting query-api on :${QUERY_API_PORT} (REST + measurement route)"
   set -m
   (
     export CLICKHOUSE_URI="${CLICKHOUSE_URI_NATIVE}"
     export GO_API_REGISTRY_POSTGRES_URI="${pgx_uri}"
-    export GO_API_ENVELOPE_JWKS_PATH="${GO_API_PROVE_E2E_JWKS}"
-    export GO_API_ENVELOPE_ISSUER="dev-health-ops-edge"
-    export GO_API_ENVELOPE_AUDIENCE="query-api"
     export QUERY_API_ADDR="127.0.0.1:${QUERY_API_PORT}"
     export DEV_HEALTH_HTTP_ADDR="127.0.0.1:${QUERY_API_OPERATOR_PORT}"
     # /graphql verifies the edge access token against the CI issuer stub (ci/run_live_backend_e2e.sh), as the
@@ -326,6 +312,6 @@ run_go_api_prove_e2e() {
     go_api_prove_e2e_fail "mint-edge-token minted for an inactive principal"
   fi
   grep -q "not active" "${dir}/mint-inactive.err" || go_api_prove_e2e_fail "mint-edge-token did not refuse the inactive principal by name"
-  rm -f "${dir}"/token-* "${dir}/envelope.pem"
+  rm -f "${dir}"/token-*
   echo "go-api-prove e2e checks passed."
 }

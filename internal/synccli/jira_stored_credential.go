@@ -258,6 +258,6 @@ func discoveryFailureValues(email, token string, overrides envOverrides) []strin
 // escaped spellings a Boundary derives) removed from its text. The result is text only: no
 // later Unwrap reaches the unredacted failure.
 func redactCredentialError(failure error, values ...string) error {
-	boundary := secrets.NewBoundaryWith("", credentialSpellings(values...)...)
+	boundary := secrets.NewBoundaryWith("", secrets.TrimmedSpellings(values...)...)
 	return redactedError{text: boundary.RedactText(failure.Error())}
 }

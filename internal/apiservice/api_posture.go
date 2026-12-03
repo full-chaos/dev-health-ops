@@ -7,11 +7,18 @@ import (
 
 // apiPostureFor is the manifest go-api's readiness check holds the api role
 // to: the same two switches the River migrate step reads. A malformed
-// AUTH_PLATFORM_ROLES_OWNED is a configuration error, not a guess.
+// AUTH_PLATFORM_ROLES_OWNED is a configuration error, not a guess. While
+// AUTH_PROXY_ORG_PROVISIONING is on it also accepts the reduced grant of the
+// auth tables (CHAOS-10867), so the River migrate step that applies it and the
+// go-api roll can happen in either order.
 func apiPostureFor(proxy AuthProxyConfig, lookup func(string) (string, bool)) (postgres.RolePosture, error) {
 	platformRolesOwned, err := rule.OwnedFromLookup(lookup)
 	if err != nil {
 		return postgres.RolePosture{}, err
 	}
-	return postgres.APIPostureFor(proxy.Enabled(AuthSessions), platformRolesOwned), nil
+	posture := postgres.APIPostureFor(proxy.Enabled(AuthSessions), platformRolesOwned)
+	if proxy.OrgProvisioningOn() {
+		posture = postgres.AcceptReducedOrgAuthGrant(posture)
+	}
+	return posture, nil
 }

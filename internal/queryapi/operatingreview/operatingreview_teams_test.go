@@ -160,7 +160,15 @@ func TestResolveInput_SeveralTeamsBindTheSelectionOnTheTeamReadsOnly(t *testing.
 			}
 			continue
 		}
-		if !strings.Contains(statement, "AND team_id IN {team_ids:Array(String)}") || !bound || !reflect.DeepEqual(ids, []string{"team-a", "team-b"}) {
+		// The work item reads take the set as the team-set view's own predicate (CHAOS-10665); the others as a filter.
+		predicate := "AND team_id IN {team_ids:Array(String)}"
+		if table == "work_items" || table == "state_durations" {
+			predicate = "hasAny(splitByChar("
+			if !strings.Contains(statement, "{team_ids:Array(String)}") {
+				t.Errorf("call %d (%s): the set is not a parameter of the team-set view", call, table)
+			}
+		}
+		if !strings.Contains(statement, predicate) || !bound || !reflect.DeepEqual(ids, []string{"team-a", "team-b"}) {
 			t.Errorf("call %d (%s): the selection is not bound (team_ids = %v)", call, table, ids)
 		}
 		if strings.Contains(statement, "team_id = {team_id:String}") {

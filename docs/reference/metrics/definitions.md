@@ -240,12 +240,23 @@ Do not read it for change failure rate. It is planned for removal.
 
 ### Revert rate
 
-Revert rate is reverted pull requests divided by merged pull requests. It is
-**not measured yet**: no writer detects a reverted pull request (the loader does
-not read the pull request title), so `repo_metrics_daily.revert_rate` is empty
-(`NULL`) on every row and every surface shows no data, never 0%. The deprecated
-`change_failure_rate` column is not copied into it: the reverted count behind
-that column was always 0. A real detector is a follow-up.
+Revert rate is merged pull requests whose own body says they revert another
+pull request, divided by all merged pull requests of the repository and day.
+This is the `explicit_text` tier, the only one that feeds the value. A body
+line must start with `Reverts owner/repo#N` (GitHub revert button),
+`This reverts merge request !N` (GitLab) or `This reverts pull request #N`
+(also `PR`), in any letter case. The target number follows on the same line, is
+above 0 and ends at a word boundary. A line that names the pull request's own
+number does not count. `This reverts commit <sha>` names a commit and does not
+count. A title never counts. ClickHouse classifies the body when the
+daily job loads the pull requests.
+
+`repo_metrics_daily.revert_rate` is empty (`NULL`) when the day has no merged
+pull request with body text, so a surface shows no data, never 0%. With body
+text and no revert it is a measured `0`. The window value is total reverted /
+total merged. A stored day gets a value when the daily job recomputes it. The
+deprecated `change_failure_rate` column is not copied into it: the reverted
+count behind that column was always 0.
 
 ### Deployment failure rate
 
@@ -543,6 +554,24 @@ A report chart of `cancel_rate` or `rerun_rate` is the sum of the numerator over
 - The denominator is every run counted, the same as the stored rate. Cancelled, skipped and unfinished runs are in it.
 - No column stores the rerun count. The stored `rerun_rate` is reruns over `pipelines_count`, so the product is the count.
 - A bucket with no run has no point, never 0.
+
+## TestOps pipeline run counts
+
+The analytics timeseries and breakdown measures below are sums over the newest row of each repository-day of
+`testops_pipeline_metrics_daily` in the bucket. The ORG series is the same sum over every repository of
+the org, with no divide.
+
+| Measure | Sum |
+| --- | --- |
+| `PIPELINE_COMPLETED_RUNS` | `SUM(success_count) + SUM(failure_count)` |
+| `PIPELINE_CANCELLED_RUNS` | `SUM(cancelled_count)` |
+| `PIPELINE_SKIPPED_RUNS` | `SUM(skipped_count)` |
+| `PIPELINE_UNFINISHED_RUNS` | `SUM(unfinished_count)`: runs running or queued when the day was computed |
+| `PIPELINE_UNFINISHED_STALE_RUNS` | `SUM(unfinished_stale_count)`: the unfinished runs not re-read in 6 hours, so they may be finished |
+
+- The skipped, unfinished and stale counts are Nullable (ClickHouse migration 155). A bucket that holds one row stored
+  without the count (before the migration, not yet recomputed) is NULL for that count, never 0. A stored 0 stays 0.
+- A bucket with no row has no point.
 
 ## TestOps release confidence and quality drag: flake and recurrence
 

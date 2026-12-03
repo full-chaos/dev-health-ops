@@ -138,7 +138,9 @@ func TestFeatureDisabledTerminationSendsTheStatementsOfMain(t *testing.T) {
 }
 
 // featureDisabledStatementsOfMain is the statement list the feature-disabled terminator sent on
-// main 70817a1ff0ef (Run then Graph), recorded by this cell there for seedFeatureDisabledStatementFixture, whitespace-collapsed, in order.
+// main 70817a1ff0ef (Run then Graph), recorded by this cell there for seedFeatureDisabledStatementFixture, whitespace-collapsed, in order,
+// plus the run status read under the run lock that every termination makes since CHAOS-10014 (a run that ended in
+// between keeps its own end).
 func featureDisabledStatementsOfMain() []string {
 	return []string{
 		"begin",
@@ -149,6 +151,7 @@ func featureDisabledStatementsOfMain() []string {
 		"UPDATE public.sync_run_units SET status = $2, available_at = NULL, error = $3, result = $4::json, lease_owner = NULL, lease_expires_at = NULL, updated_at = $5 WHERE sync_run_id = $1::uuid AND status IN ('planned', 'retrying', 'dispatching')",
 		"UPDATE public.sync_run_units SET status = $2, available_at = NULL, error = $3, result = $4::json, lease_owner = NULL, lease_expires_at = NULL, updated_at = $5 WHERE id = $1::uuid AND sync_run_id = $6::uuid AND status = 'running' AND lease_owner IS NOT DISTINCT FROM $7",
 		"SELECT 1 FROM public.sync_runs WHERE id = $1 FOR UPDATE",
+		"SELECT status FROM public.sync_runs WHERE id = $1::uuid",
 		"SELECT status FROM public.sync_run_units WHERE sync_run_id = $1::uuid",
 		"UPDATE public.sync_runs SET failed_units = $2, completed_units = $3, error = $4, result = (CASE WHEN (result::jsonb)->'skipped_datasets' IS NOT NULL THEN (($5::json)::jsonb || jsonb_build_object('skipped_datasets', (result::jsonb)->'skipped_datasets'))::json ELSE $5::json END), status = $6, completed_at = $7 WHERE id = $1::uuid",
 		"UPDATE public.sync_run_reference_discoveries SET status = $2, lease_owner = NULL, lease_expires_at = NULL, last_heartbeat_at = $3, completed_at = $3, error = $4, result = $5::json, updated_at = $3 WHERE sync_run_id = $1::uuid AND status IN ($6, $7, $8)",

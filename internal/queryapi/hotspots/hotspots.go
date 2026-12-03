@@ -83,6 +83,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/vektah/gqlparser/v2/gqlerror"
+
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
@@ -98,13 +100,9 @@ const MaxHotspotsRows = 500
 // caller does not supply one.
 const DefaultLimit = 50
 
-// MaxRepoIDsBound mirrors Python's MAX_ROWS (complexity.py's shared
-// module-level constant) as used specifically inside _fetch_hotspot_rows
-// to bound the repoIds array -- a DIFFERENT constant than the row LIMIT
-// (MaxHotspotsRows/DefaultLimit above), confirmed by reading the source:
-// `bounded = list(repo_ids)[:MAX_ROWS]` uses the same MAX_ROWS=1000 the
-// complexityTimeseries resolvers use for their own repoIds truncation,
-// not MAX_HOTSPOTS_ROWS.
+// MaxRepoIDsBound is the most entries a caller repoIds list may hold. Python
+// cut a longer list to this size; ResolveScoped refuses it instead (CHAOS-14550).
+// It is a DIFFERENT constant than the row LIMIT (MaxHotspotsRows/DefaultLimit).
 const MaxRepoIDsBound = 1000
 
 // QueryClient is the read-only ClickHouse query boundary this package
@@ -147,15 +145,6 @@ func effectiveLimit(rawLimit *int) int {
 func dateFromInput(t time.Time) string {
 	year, month, day := t.Date()
 	return fmt.Sprintf("%04d-%02d-%02d", year, int(month), day)
-}
-
-// boundRepoIDs mirrors Python's `list(repo_ids)[:MAX_ROWS]` inside
-// _fetch_hotspot_rows -- bounded to MaxRepoIDsBound, NOT the row limit.
-func boundRepoIDs(repoIDs []string) []string {
-	if len(repoIDs) <= MaxRepoIDsBound {
-		return repoIDs
-	}
-	return repoIDs[:MaxRepoIDsBound]
 }
 
 // hotspotRow is one row of _fetch_hotspot_rows's result set, in SELECT
@@ -270,7 +259,7 @@ func queryHotspotRows(ctx context.Context, client QueryClient, orgID, sinceDay, 
 	}
 
 	if len(scope.repoIDs) > 0 {
-		bounded := boundRepoIDs(scope.repoIDs)
+		bounded := scope.repoIDs
 		query += `
               AND repo_id IN (
                   SELECT id FROM repos
@@ -390,6 +379,16 @@ type Scope struct {
 func ResolveScoped(ctx context.Context, client QueryClient, orgID string, sinceUtc, untilUtc time.Time, scope Scope, limit *int) (*model.HotspotsResult, error) {
 	if client == nil {
 		return nil, errors.New("hotspots: clickhouse client is required")
+	}
+	if len(scope.RepoIDs) > MaxRepoIDsBound {
+		return nil, &gqlerror.Error{
+			Message: fmt.Sprintf("hotspots: repoIds holds %d entries; the limit is %d", len(scope.RepoIDs), MaxRepoIDsBound),
+			Extensions: map[string]any{
+				"code":  "BAD_USER_INPUT",
+				"field": "repoIds",
+				"cap":   MaxRepoIDsBound,
+			},
+		}
 	}
 
 	effLimit := effectiveLimit(limit)

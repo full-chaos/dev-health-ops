@@ -83,7 +83,7 @@ type overlayTeamScopeStatement struct {
 
 func overlayTeamScopeReadsFor(t *testing.T, teamIDs []string) map[string]overlayTeamScopeStatement {
 	t.Helper()
-	client := &fakeClient{responses: fullResponseSet(t, 120, 7)}
+	client := &fakeClient{responses: responsesFor(t, teamIDs, 120, 7)}
 	if _, err := Resolve(context.Background(), client, "org-synthetic-1",
 		model.ThroughputForecastInput{TeamIds: teamIDs, HistoryWeeks: 12}, mustDay(t, "2026-09-01"),
 	); err != nil {

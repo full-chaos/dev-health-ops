@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/newestrow"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/rowview"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
@@ -147,7 +149,7 @@ func scopeFilter(orgID string, teamIDs []string, workScopeID *string) ([]string,
 		conditions = append(conditions, "team_id = {team_id:String}")
 		bindings = append(bindings, clickhouse.Binding{Name: "team_id", Value: teamIDs[0]})
 	case len(teamIDs) > 1:
-		conditions = append(conditions, "team_id IN {team_ids:Array(String)}")
+		conditions = append(conditions, teamSetCondition)
 		bindings = append(bindings, clickhouse.Binding{Name: "team_ids", Value: teamIDs})
 	}
 
@@ -161,20 +163,30 @@ func scopeFilter(orgID string, teamIDs []string, workScopeID *string) ([]string,
 	return conditions, bindings
 }
 
-// workItemScopeFilter is scopeFilter for a read of work_item_metrics_daily: it adds the view predicate, so every
+// teamSetCondition is the team predicate of a team set in scopeFilter.
+const teamSetCondition = "team_id IN {team_ids:Array(String)}"
+
+// workItemScopeFilter is scopeFilter for a read of work_item_metrics_daily: no team adds the view predicate, so every
 // item counts once in the organization (legacy rows and the org view, CHAOS-8863). estimate_coverage_metrics_daily has
 // no view column and keeps scopeFilter.
 func workItemScopeFilter(orgID string, teamIDs []string, workScopeID *string) ([]string, []clickhouse.Binding) {
 	conditions, bindings := scopeFilter(orgID, teamIDs, workScopeID)
-	if len(teamIDs) == 1 {
+	switch {
+	case len(teamIDs) == 1:
 		// One team reads the team view (CHAOS-14376): every view stays in the filter, workItemSource picks one per key.
 		return conditions, bindings
+	case len(teamIDs) > 1:
+		// A team set reads the team-set view (CHAOS-10665): the set is workItemSource's own predicate on the bound
+		// team_ids, so the filter keeps every view and no team_id clause.
+		return slices.DeleteFunc(conditions, func(condition string) bool { return condition == teamSetCondition }), bindings
 	}
 	return append(conditions, rowview.OrgPredicate("work_item_metrics_daily", "")), bindings
 }
 
-// workItemSource is the FROM source of a read of work_item_metrics_daily. No team or a team set reads the table (the
-// org view is in the where of workItemScopeFilter). One team reads the team view of the organization (CHAOS-14376):
+// workItemSource is the FROM source of a read of work_item_metrics_daily. No team reads the table (the org view is in
+// the where of workItemScopeFilter). A team set reads the team-set view of the organization (CHAOS-10665): each item
+// once when a team of the set owns it (rowview.ServedTeamSetSource); a read of each key's newest day chooses the form
+// per work scope (rowview.ServedTeamSetPick). One team reads the team view of the organization (CHAOS-14376):
 // of the newest row of each view of a key, a live row first, then team, org, legacy (rowview.ServedTeamSource); a read
 // of each key's newest day takes the pick with no live-row rule after it (rowview.ServedTeamPick), so a retracted key
 // stays its key's newest row there, as in the org form (see measuredWorkItem). Each view of a key takes its version by
@@ -183,8 +195,12 @@ func workItemScopeFilter(orgID string, teamIDs []string, workScopeID *string) ([
 // The source is aliased as the table.
 func workItemSource(teamIDs []string, where string, newestDay bool) string {
 	switch {
-	case len(teamIDs) != 1:
+	case len(teamIDs) == 0:
 		return "work_item_metrics_daily"
+	case len(teamIDs) > 1 && newestDay:
+		return rowview.ServedTeamSetPick("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder, "team_ids") + " AS work_item_metrics_daily"
+	case len(teamIDs) > 1:
+		return rowview.ServedTeamSetSource("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder, "team_ids") + " AS work_item_metrics_daily"
 	case newestDay:
 		return rowview.ServedTeamPick("work_item_metrics_daily", where, rowview.WorkItemMetricsNewestOrder) + " AS work_item_metrics_daily"
 	default:
@@ -222,25 +238,36 @@ func countFromAggregate(column string, value uint64) (int, error) {
 // ThroughputHistory from the same rows and every consumer reads only
 // items_completed, so the sample's day/team/scope fields are informational
 // there and are not carried here.
+//
+// For a team set the same statement reads doublySeen (CHAOS-10665): per day, the completed items that two or more
+// teams of the set own. A day that reads the org form (no team-set row) has no entry. One team and no team read none
+// (nil); a team set reads a list, empty when no day holds a team-set row.
 func loadThroughputHistory(
 	ctx context.Context, client QueryClient, orgID string,
 	teamIDs []string, workScopeID *string, historyWeeks int, today time.Time,
-) ([]int, error) {
+) ([]int, []model.DoublySeenDay, error) {
 	conditions, bindings := workItemScopeFilter(orgID, teamIDs, workScopeID)
 	conditions = append([]string{"day >= {start_date:Date}"}, conditions...)
 	bindings = append(bindings, clickhouse.Binding{
 		Name: "start_date", Value: startDate(today, historyWeeks),
 	})
 
+	teamSet := len(teamIDs) > 1
+	marks, view := "", ""
+	if teamSet {
+		marks = ",\n            " + rowview.TeamSetDoublySeen("work_item_metrics_daily", "newest", "items_completed", "team_ids") +
+			" AS doubly_seen,\n            " + rowview.TeamSetRows("work_item_metrics_daily", "newest") + " AS team_set_rows"
+		view = "row_view,\n                "
+	}
 	query := fmt.Sprintf(`
-        SELECT day, sum(items_completed) AS items_completed
+        SELECT day, sum(items_completed) AS items_completed%s
         FROM (
             SELECT
                 day,
                 provider,
                 work_scope_id,
                 team_id,
-                `+workItemNewestColumns+`
+                %s`+workItemNewestColumns+`
             FROM %s
             WHERE %s
             GROUP BY day, provider, work_scope_id, team_id, row_view
@@ -248,31 +275,46 @@ func loadThroughputHistory(
         WHERE %s
         GROUP BY day
         ORDER BY day
-    `, workItemSource(teamIDs, strings.Join(conditions, " AND "), false), strings.Join(conditions, " AND "), measuredWorkItem)
+    `, marks, view, workItemSource(teamIDs, strings.Join(conditions, " AND "), false), strings.Join(conditions, " AND "), measuredWorkItem)
 
 	rows, err := client.Query(ctx, query, bindings)
 	if err != nil {
-		return nil, fmt.Errorf("throughputForecast: throughput history query: %w", err)
+		return nil, nil, fmt.Errorf("throughputForecast: throughput history query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	var history []int
+	var doublySeen []model.DoublySeenDay
+	if teamSet {
+		doublySeen = []model.DoublySeenDay{}
+	}
 	for rows.Next() {
 		var day time.Time
-		var completed uint64
-		if scanErr := rows.Scan(&day, &completed); scanErr != nil {
-			return nil, fmt.Errorf("throughputForecast: throughput history scan: %w", scanErr)
+		var completed, doubly, teamSetRows uint64
+		destinations := []any{&day, &completed}
+		if teamSet {
+			destinations = append(destinations, &doubly, &teamSetRows)
+		}
+		if scanErr := rows.Scan(destinations...); scanErr != nil {
+			return nil, nil, fmt.Errorf("throughputForecast: throughput history scan: %w", scanErr)
 		}
 		count, convErr := countFromAggregate("items_completed", completed)
 		if convErr != nil {
-			return nil, convErr
+			return nil, nil, convErr
 		}
 		history = append(history, count)
+		if teamSetRows > 0 {
+			items, convErr := countFromAggregate("doubly_seen", doubly)
+			if convErr != nil {
+				return nil, nil, convErr
+			}
+			doublySeen = append(doublySeen, model.DoublySeenDay{Day: graphqldate.New(day), Items: items})
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("throughputForecast: throughput history rows: %w", err)
+		return nil, nil, fmt.Errorf("throughputForecast: throughput history rows: %w", err)
 	}
-	return history, nil
+	return history, doublySeen, nil
 }
 
 // loadWorkItemOverlay ports _load_work_item_overlay, returning

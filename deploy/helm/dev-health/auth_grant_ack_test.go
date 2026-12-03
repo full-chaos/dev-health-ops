@@ -99,8 +99,8 @@ func TestPhase4RollbackCarriesTheGrantAcknowledgement(t *testing.T) {
 		{"Deployment", "a-dev-health-auth-service"}, {"Deployment", "a-dev-health-go-api"},
 		{"Job", "a-dev-health-auth-migrate"}, {"Job", "a-dev-health-auth-grants"},
 	} {
-		if value, set := containerEnvValue(t, authDoc(docs, target.kind, target.name), "AUTH_USERS_OWNED"); set {
-			t.Errorf("phase 3 rollback: %s sets AUTH_USERS_OWNED=%q", target.name, value)
+		if value, set := containerEnvValue(t, authDoc(docs, target.kind, target.name), "AUTH_USERS_OWNED"); set && !(target.name == "a-dev-health-go-api" && value == "false") {
+			t.Errorf("phase 3 rollback: %s sets AUTH_USERS_OWNED=%q (only go-api's explicit \"false\" is allowed)", target.name, value)
 		}
 	}
 }

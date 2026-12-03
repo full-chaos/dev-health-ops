@@ -451,6 +451,14 @@ and retry it with a bounded backfill (`POST
 `sync_watermarks`, see [ingestion-and-backfills](../../operate/run/ingestion-and-backfills.md))
 scoped to the affected repo and the marker's run window.
 
+The GitLab chunked tests route keeps the same kind of marker for its two size skips (a test report over 2 MiB, `report_too_large`;
+an artifact over 100 MiB, `artifact_oversized`): the unit result carries `skipped_items` (pipeline id, component,
+the cap that was exceeded; the observed size is not known because the read stops at the cap) and `skipped_items_overflow`,
+bounded at `gitLabTestsMaxSkippedItems` (5) with one marker per pipeline and component.
+`skipped_items_overflow` counts skip observations past that bound, not distinct pipelines: a replayed walk can count one skip again. A unit that began on a binary without
+this marker has none for the pipelines it skipped before the roll (the log line still names them), and a unit that finished on
+the old binary and published after the roll lacks both keys (absent, not `[]` / `0`).
+
 Two in-archive member skips are recorded the same way: `compression_ratio`
 (a report member over the compression-ratio guard) and `archive_entry_cap`
 (report members past the per-archive entry cap). Both are non-blocking
@@ -480,6 +488,11 @@ The GitLab route shares that archive parse but fails on any other member skip, s
 as its own chunked truncation component `report_member_dropped` (coverage_complete is false; the component advances the
 watermark). The same string is a `dev_health_provider_artifact_skipped_total{reason}` label value. The GitLab direct route
 does not record them.
+
+`dev_health_provider_artifact_reads_total{provider,dataset}` counts every artifact read attempt, healthy or skipped,
+at the same places that can record a skip: the GitHub chunked and direct tests routes (one per listed artifact, plus one per
+committed expired artifact in providerunit), and the GitLab chunked tests route (one per test_report fetch and one per job
+artifact). It is the denominator of the `ProviderArtifactSkipsSustained` ratio. The GitLab direct route records neither series.
 
 `dev_health_cicd_partial_success_total{reason}` counts, at
 unit-completion time, every cicd/tests unit that advanced its watermark while

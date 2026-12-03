@@ -277,7 +277,8 @@ func TestObserveGitHubTestsExpiredArtifactsCountsTheCommittedObservationOnce(t *
 			t.Fatalf("WritePrometheus: %v", err)
 		}
 		want := `dev_health_provider_artifact_skipped_total{provider="github",dataset="` + dataset + `",reason="artifact_expired"} 2`
-		return strings.Contains(buffer.String(), want)
+		reads := `dev_health_provider_artifact_reads_total{provider="github",dataset="` + dataset + `"} 2`
+		return strings.Contains(buffer.String(), want) && strings.Contains(buffer.String(), reads)
 	}
 	if !count("github", "cicd", map[string]any{"incomplete": expired}) {
 		t.Error("cicd: want the committed expired count (2) charged once")

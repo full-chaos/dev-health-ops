@@ -111,7 +111,8 @@ func (executor *WorkItemExecutor) ComputeFamily(
 	// so the count is added before the error check. Each view's rows are
 	// written under that view; cycle times are per item, from the org set.
 	total, err := WriteWorkItemMetricsDaily(
-		ctx, executor.conn, run.OrganizationID, scope.day, views.Org.MetricsDaily, views.Scope.MetricsDaily, computedAt,
+		ctx, executor.conn, run.OrganizationID, scope.day,
+		views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, views.TeamSet.MetricsDaily, computedAt,
 	)
 	if err != nil {
 		return wrapWorkItemScopePartialWrite("work_item", total, partition, err)
@@ -139,9 +140,12 @@ func (executor *WorkItemExecutor) ComputeFamily(
 }
 
 // workItemTripletViews are the work_item rows of the day of each view: Org
-// from the org set, Scope from the scope set (see workItemScopeRead).
+// from the org set, Scope from the scope set (see workItemScopeRead), Team from
+// the org set fanned out to every team that owns an item, TeamSet from the org set
+// keyed by the set of the teams that own an item (only their MetricsDaily rows are
+// written).
 type workItemTripletViews struct {
-	Org, Scope workitemmetrics.Triplet
+	Org, Scope, Team, TeamSet workitemmetrics.Triplet
 }
 
 // computeWorkItemTriplet reads the work scopes of the partition's repositories
@@ -163,6 +167,12 @@ func computeWorkItemTriplet(
 	var views workItemTripletViews
 	if len(read.Items) > 0 {
 		views.Org = tripletFromWorkItemRows(scope.day, read.Items, read.Transitions, read.Attributions)
+		owners, err := loadWorkItemTeamOwners(ctx, conn, run.OrganizationID, read.Items, scope.start, scope.end)
+		if err != nil {
+			return workItemScopeRead{}, workItemTripletViews{}, err
+		}
+		views.Team = teamTripletFromWorkItemRows(scope.day, read.Items, read.Transitions, read.Attributions, owners)
+		views.TeamSet = teamSetTripletFromWorkItemRows(scope.day, read.Items, read.Transitions, read.Attributions, owners)
 	}
 	if len(read.ScopeItems) > 0 {
 		views.Scope = tripletFromWorkItemRows(scope.day, read.ScopeItems, read.Transitions, read.ScopeAttributions)

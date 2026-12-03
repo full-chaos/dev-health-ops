@@ -167,12 +167,23 @@ func resolveWorkUnitTeamAttributions(ctx context.Context, client QueryClient, or
                     ) AS m
                     INNER JOIN (
                         SELECT work_item_id, team_id, team_name, source, confidence
-                        FROM work_item_team_attributions FINAL
-                        WHERE org_id = {org_id:String} AND is_primary = 1
-                          AND (work_item_id, computed_at) IN (
-                              SELECT work_item_id, max(computed_at) FROM work_item_team_attributions
-                              WHERE org_id = {org_id:String} GROUP BY work_item_id
-                          )
+                        FROM (
+                            SELECT work_item_id, team_id, team_name, source, confidence, repo_id,
+                                min(repo_id) OVER item != max(repo_id) OVER item
+                                    AND ifNull(min(nullIf(team_id, '')) OVER item != max(nullIf(team_id, '')) OVER item, 0) AS ambiguous_item,
+                                nullIf(team_id, '') IS NULL
+                                    AND max(nullIf(team_id, '')) OVER item IS NOT NULL AS shadowed_unassigned
+                            FROM work_item_team_attributions FINAL
+                            WHERE org_id = {org_id:String} AND is_primary = 1
+                              AND (repo_id, work_item_id, computed_at) IN (
+                                  SELECT repo_id, work_item_id, max(computed_at) FROM work_item_team_attributions
+                                  WHERE org_id = {org_id:String} GROUP BY repo_id, work_item_id
+                              )
+                            WINDOW item AS (PARTITION BY work_item_id)
+                        )
+                        WHERE NOT ambiguous_item AND NOT shadowed_unassigned
+                        ORDER BY work_item_id, team_id, repo_id
+                        LIMIT 1 BY work_item_id, team_id
                     ) AS a
                     ON m.node_id = a.work_item_id
                 )

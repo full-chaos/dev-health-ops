@@ -12,49 +12,66 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
 )
 
-// primaryWorkItemTeamAttributionSource ports investment.py's
-// PRIMARY_WORK_ITEM_TEAM_ATTRIBUTION_SOURCE (ops/src/dev_health_ops/api/
-// queries/investment.py:271-285) verbatim -- the source of the one team per
-// item that the work-unit team vote (investment.go) reads
-// (work_item_team_attributions FINAL, is_primary = 1, latest snapshot by
-// computed_at per work_item_id). Self-contained (no other investment.py
-// CTE dependency), which is why the TEAM/REPO/WORK_TYPE flow-matrix path
-// -- unlike timeseries/breakdown/sankey's investment path -- does not
-// need the much larger latest_work_unit_investments CTE family.
-const primaryWorkItemTeamAttributionSource = `(
+// teamScopedWorkItemTeamAttributionSource is the team set of each work item id
+// for the TEAM flow-matrix dimension, which gives each team its own node: the
+// primary row (is_primary = 1) and the co-owner rows (is_primary = 2,
+// teamattribution.AttributionCoOwner), so an item of a project with several
+// owning teams is each of those teams' activity. work_item_cycle_times has no
+// repository, so the join is by the id alone. The rows are the newest snapshot
+// of each (repository, item); an id whose primary rows span more than one
+// repository and more than one team has no row (fail closed, as dev-health-go
+// ReadTeamThemeMix); the same team under two repositories is one row; a copy
+// with no team is dropped when another copy names one.
+const teamScopedWorkItemTeamAttributionSource = `(
     SELECT
         work_item_id,
         team_id,
         team_name
-    FROM work_item_team_attributions FINAL
-    WHERE org_id = {org_id:String}
-      AND is_primary = 1
-      AND (work_item_id, computed_at) IN (
-          SELECT work_item_id, max(computed_at)
-          FROM work_item_team_attributions
-          WHERE org_id = {org_id:String}
-          GROUP BY work_item_id
-      )
+    FROM (
+        SELECT
+            work_item_id,
+            team_id,
+            team_name,
+            minIf(repo_id, is_primary = 1) OVER item != maxIf(repo_id, is_primary = 1) OVER item
+                AND ifNull(minIf(nullIf(team_id, ''), is_primary = 1) OVER item
+                    != maxIf(nullIf(team_id, ''), is_primary = 1) OVER item, 0) AS ambiguous_item,
+            nullIf(team_id, '') IS NULL
+                AND maxIf(nullIf(team_id, ''), is_primary = 1) OVER item IS NOT NULL AS shadowed_unassigned
+        FROM work_item_team_attributions FINAL
+        WHERE org_id = {org_id:String}
+          AND is_primary IN (1, 2)
+          AND (repo_id, work_item_id, computed_at) IN (
+              SELECT repo_id, work_item_id, max(computed_at)
+              FROM work_item_team_attributions
+              WHERE org_id = {org_id:String}
+              GROUP BY repo_id, work_item_id
+          )
+        WINDOW item AS (PARTITION BY work_item_id)
+    )
+    WHERE NOT ambiguous_item
+      AND NOT shadowed_unassigned
+    LIMIT 1 BY work_item_id, team_id
 )`
 
-// teamScopedWorkItemTeamAttributionSource is the same read for the TEAM and
-// REPO flow-matrix dimensions, which give each team its own node or join
-// through the team: it also takes the co-owner rows (is_primary = 2,
-// teamattribution.AttributionCoOwner), so an item of a project with several
-// owning teams is each of those teams' activity.
-const teamScopedWorkItemTeamAttributionSource = `(
+// teamScopedRepoWorkItemTeamAttributionSource is the team set of each
+// (repository, item) for the REPO flow-matrix dimension, which joins a
+// repository's own copy of the item (work_items) on (repo_id, work_item_id):
+// the copy takes the attribution of its own repository, never another
+// repository's copy of the same id.
+const teamScopedRepoWorkItemTeamAttributionSource = `(
     SELECT
+        repo_id,
         work_item_id,
         team_id,
         team_name
     FROM work_item_team_attributions FINAL
     WHERE org_id = {org_id:String}
       AND is_primary IN (1, 2)
-      AND (work_item_id, computed_at) IN (
-          SELECT work_item_id, max(computed_at)
+      AND (repo_id, work_item_id, computed_at) IN (
+          SELECT repo_id, work_item_id, max(computed_at)
           FROM work_item_team_attributions
           WHERE org_id = {org_id:String}
-          GROUP BY work_item_id
+          GROUP BY repo_id, work_item_id
       )
 )`
 
@@ -152,6 +169,16 @@ func measureFromInput(m model.MeasureInput) (Measure, error) {
 		return MeasurePipelineQueueTime, nil
 	case model.MeasureInputPipelineRerunRate:
 		return MeasurePipelineRerunRate, nil
+	case model.MeasureInputPipelineCompletedRuns:
+		return MeasurePipelineCompletedRuns, nil
+	case model.MeasureInputPipelineCancelledRuns:
+		return MeasurePipelineCancelledRuns, nil
+	case model.MeasureInputPipelineSkippedRuns:
+		return MeasurePipelineSkippedRuns, nil
+	case model.MeasureInputPipelineUnfinishedRuns:
+		return MeasurePipelineUnfinishedRuns, nil
+	case model.MeasureInputPipelineUnfinishedStaleRuns:
+		return MeasurePipelineUnfinishedStaleRuns, nil
 	case model.MeasureInputTestPassRate:
 		return MeasureTestPassRate, nil
 	case model.MeasureInputTestFailureRate:
@@ -752,9 +779,10 @@ const flowMatrixRepoEnrichedSelect = `
         wi.repo_id AS repo_id,
         wi.type AS work_item_type
     FROM work_item_cycle_times AS wct FINAL
-    INNER JOIN ` + teamScopedWorkItemTeamAttributionSource + ` AS t
-      ON t.work_item_id = wct.work_item_id
     INNER JOIN work_items AS wi FINAL ON wct.work_item_id = wi.work_item_id
+    INNER JOIN ` + teamScopedRepoWorkItemTeamAttributionSource + ` AS t
+      ON t.repo_id = wi.repo_id
+     AND t.work_item_id = wi.work_item_id
     WHERE wct.org_id = {org_id:String}
       AND wct.day >= {start_date:Date} AND wct.day < {end_date:Date}
       AND wct.completed_at IS NOT NULL

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
 func repoRoot(t *testing.T) string {
@@ -49,7 +51,7 @@ func selectedFrom(t *testing.T, root, file string) ([]string, error, string) {
 	t.Helper()
 	command := exec.Command("bash", filepath.Join(root, "ci", "check_go.sh"), "venue-oracles", "--changed", file, "--list")
 	command.Dir = root
-	command.Env = append(os.Environ(), "VENUE_CLOSURE_DIR="+derivedClosureDir(t))
+	command.Env = cienv.Scrubbed("VENUE_CLOSURE_DIR=" + derivedClosureDir(t))
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err := command.Run()

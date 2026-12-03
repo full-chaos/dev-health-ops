@@ -516,6 +516,33 @@ row synced after the daily job ran counts at once and the chart can differ from 
 - The chart range includes its last day. A bucket with no sample has no point, never 0. The read has the same row bound
   as the TestOps pooled read.
 
+### AI report charts of work item cycle and lead time percentiles
+
+An AI report chart of `cycle_time_p50_hours`, `cycle_time_p90_hours`, `lead_time_p50_hours` or `lead_time_p90_hours`
+with no team filter and no team group is taken over the window's completed work items. It is never a mean of the stored
+per-day percentiles of `work_item_metrics_daily`: a day of 2 items would weigh the same as a day of 8.
+
+| Report metric | Value of a bucket | Sample |
+| --- | --- | --- |
+| `cycle_time_p50_hours` | median | a completed item with a start time: completed at minus started at, in hours |
+| `cycle_time_p90_hours` | 90th percentile | a completed item with a start time, as above |
+| `lead_time_p50_hours` | median | a completed item: completed at minus created at, in hours |
+| `lead_time_p90_hours` | 90th percentile | a completed item, as above |
+
+- A percentile is linear between the closest ranks, as the daily job computes it (so a median of an even count is the
+  mean of the two middle samples).
+- The samples are the daily job's completion rows (`work_item_cycle_times`), the newest row of each item. An item counts
+  on the UTC day of its completion row, and only when its current copy (the newest synced copy of the item, on a tie the
+  copy of the lower repository id) is done or canceled with a completion time inside that UTC day. An item that was
+  reopened, or whose completion moved to another day, counts on no day until the daily job recomputes the day. Until
+  then the chart can differ from the stored day row.
+- An item with no start time is a lead time sample and no cycle time sample.
+- The chart range includes its last day. A bucket with no sample has no point, never 0. The read has the same row bound
+  as the TestOps pooled read.
+- A chart with a team filter or a team group reads the stored team rows of `work_item_metrics_daily`, as before: the
+  completion rows hold the main team of an item only, so a pool of them would leave out the items a team co-owns. The
+  `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
+
 ## TestOps flake rate and retry dependency rate in report charts
 
 A report chart of `flake_rate` or `retry_dependency_rate` is the sum of the numerator over the sum of the denominator of

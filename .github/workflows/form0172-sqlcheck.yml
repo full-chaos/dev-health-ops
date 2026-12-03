@@ -1,4 +1,4 @@
-# Throwaway (never merged): train44 post-roll read-back of pgmigrate 0172: FORM-0172-64-1.pg.sql on shape A (the dho of
+# Throwaway (never merged): train44 post-roll read-back of pgmigrate 0172: FORM-0172-64-2.pg.sql on shape A (the dho of
 # 148457f1, chain to 0171) and shape B (the dho of the #7308 merge 980d4fb7 applies 0172), plus mutants. Delete with the draft PR.
 name: form0172-sqlcheck
 

@@ -1,4 +1,5 @@
 -- FORM-0172-64-1 (acp-train43, 2026-12-03, PRE; NEEDS ACP READ before any run) = the train44 post-roll read-back of pgmigrate 0172
+-- -2 = -1 736852481307 + the ROWS line is INFO, not a WANT (acp); comments only, the SQL is unchanged.
 --   (ops #7308 head fb34288d8b0b, CHAOS-9966: internal/pgmigrate/sql/0172_add_scheduled_sync_occurrence_reconcile_error_detail.sql:9-12
 --   ALTER TABLE public.scheduled_sync_occurrences ADD COLUMN reconcile_error_detail varchar(256) NULL, ADD CONSTRAINT
 --   ck_scheduled_sync_occurrence_reconcile_error_detail CHECK (reconcile_error_detail IS NULL OR reconcile_error_code IS NOT NULL);
@@ -17,7 +18,8 @@
 --   "G0|0"
 --   "COL|scheduled_sync_occurrences|reconcile_error_detail|present=1|data_type=character varying|character_maximum_length=256|is_nullable=YES|column_default=none"
 --   "CHK|ck_scheduled_sync_occurrence_reconcile_error_detail|present=1|type=c|validated=true|def=CHECK (((reconcile_error_detail IS NULL) OR (reconcile_error_code IS NOT NULL)))"
---   "ROWS|scheduled_sync_occurrences|detail_not_null=0"
+--   "ROWS|scheduled_sync_occurrences|detail_not_null=<n>" = INFO, not a WANT: after the hook the new scheduler may already quarantine an
+--   occurrence with a detail before the read. The CHK line (validated=true) proves no detail stands without a code.
 --   (def = pg_get_constraintdef, PostgreSQL's own deparse of the migration's CHECK text; checked against the real printed out in CI.)
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 
@@ -88,8 +90,8 @@ FROM gm CROSS JOIN LATERAL (SELECT k.oid, k.contype, k.convalidated FROM pg_cata
     AND k.conname = 'ck_scheduled_sync_occurrence_reconcile_error_detail') k
 WHERE gm.ok = 0;
 
--- stmt3 ROWS: rows with a stored detail (none at KP: the column is new and the reconciler has not yet written one). WANT exactly
---   "ROWS|scheduled_sync_occurrences|detail_not_null=0". Reads the table once (seq scan; bound by the gate).
+-- stmt3 ROWS: rows with a stored detail. INFO (prints the count; no exact WANT: the new scheduler may write a detail before the read).
+--   Reads the table once (seq scan; bound by the gate).
 WITH g AS MATERIALIZED (
   SELECT CASE WHEN pg_total_relation_size('public.dho_chain_applied'::regclass) <= 33554432
               AND pg_relation_size('public.scheduled_sync_occurrences'::regclass) <= 536870912

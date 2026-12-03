@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Throwaway (never merged): train44 post-roll read-back of pgmigrate 0172. Executes FORM-0172-64-1.pg.sql (a byte copy of the lane
+# Throwaway (never merged): train44 post-roll read-back of pgmigrate 0172. Executes FORM-0172-64-2.pg.sql (a byte copy of the lane
 # file, no literal swap) in the pm venue's psql form on one PostgreSQL database, migrated by the REAL dho binaries:
 #   shape A = pre-roll: the dho of P = 148457f1d202 (main before #7308, chain tail 0171);
 #   shape B = the roll: the dho of this tree (980d4fb748cc = the #7308 merge, checked below) upgrades A, which applies 0172.
@@ -10,8 +10,8 @@ root=$(cd "$here/../.." && pwd)
 CELL=form0172
 PIN_P=148457f1d20203663cba149c15695bd3e7954042
 PIN_N=980d4fb748cc36ad71c4bf7858cdf3391aa0c0f7
-FORM_SHA12=736852481307
-FORM="$here/FORM-0172-64-1.pg.sql"
+FORM_SHA12=4626897d493e
+FORM="$here/FORM-0172-64-2.pg.sql"
 work=$(mktemp -d)
 status=0
 say() { echo "[$CELL] $*"; }
@@ -19,8 +19,8 @@ fail() { echo "[$CELL] FAIL: $*"; status=1; }
 die() { echo "[$CELL] FAIL: $*"; echo "[$CELL] RESULT FAIL"; exit 1; }
 
 # --- 0. inputs
-[ "$(sha256sum "$FORM" | cut -c1-12)" = "$FORM_SHA12" ] || die "FORM-0172-64-1 sha12 is not $FORM_SHA12"
-say "FORM-0172-64-1.pg.sql sha256 $(sha256sum "$FORM" | cut -c1-64)"
+[ "$(sha256sum "$FORM" | cut -c1-12)" = "$FORM_SHA12" ] || die "FORM-0172-64-2 sha12 is not $FORM_SHA12"
+say "FORM-0172-64-2.pg.sql sha256 $(sha256sum "$FORM" | cut -c1-64)"
 git -C "$root" fetch -q --no-tags --depth=1 origin "$PIN_N" "$PIN_P"
 changed=$(git -C "$root" diff --name-only "$PIN_N" HEAD)
 say "HEAD $(git -C "$root" rev-parse HEAD); files that differ from N:"
@@ -101,6 +101,12 @@ check_lines() {
   footers=$(grep -E '^\([0-9]+ rows?\)$' "$f" | paste -sd, -)
   [ "$footers" = '(1 row),(1 row),(1 row),(1 row)' ] || { fail "$label: footers '$footers'"; ok=0; }
   { grep -vxE 'line|\([0-9]+ rows?\)' "$f" || true; } > "$work/$label.got"
+  # ROWS is INFO in FORM -2 (acp): a want line "ROWS-INFO" accepts any count and prints it; a mutant's want names the count.
+  if grep -qx 'ROWS-INFO' "$want"; then
+    grep -E '^ROWS\|scheduled_sync_occurrences\|detail_not_null=[0-9]+$' "$work/$label.got" | sed "s/^/[$CELL $label INFO] /" || true
+    sed -E 's/^ROWS\|scheduled_sync_occurrences\|detail_not_null=[0-9]+$/ROWS-INFO/' "$work/$label.got" > "$work/$label.got2"
+    mv "$work/$label.got2" "$work/$label.got"
+  fi
   if ! diff "$want" "$work/$label.got" > "$work/$label.diff"; then
     sed "s/^/[$CELL $label want-vs-got] /" "$work/$label.diff"
     fail "$label: the result lines differ from the WANT"; ok=0
@@ -118,8 +124,7 @@ check_stop() {
 }
 COL_WANT='COL|scheduled_sync_occurrences|reconcile_error_detail|present=1|data_type=character varying|character_maximum_length=256|is_nullable=YES|column_default=none'
 CHK_WANT='CHK|ck_scheduled_sync_occurrence_reconcile_error_detail|present=1|type=c|validated=true|def=CHECK (((reconcile_error_detail IS NULL) OR (reconcile_error_code IS NOT NULL)))'
-ROWS_WANT='ROWS|scheduled_sync_occurrences|detail_not_null=0'
-printf '%s\n' 'G0|0' "$COL_WANT" "$CHK_WANT" "$ROWS_WANT" > "$work/want-B"
+printf '%s\n' 'G0|0' "$COL_WANT" "$CHK_WANT" 'ROWS-INFO' > "$work/want-B"
 
 # --- 3. SHAPE A: P's dho (chain to 0171)
 hook P A-migrate-postgres-0171 "$work/bin-P/dho" migrate postgres upgrade
@@ -153,7 +158,7 @@ check_lines k2-wrong-length "$work/want-k2"
 sed 's/^CHK|.*$/CHK|ck_scheduled_sync_occurrence_reconcile_error_detail|present=0|type=none|validated=none|def=none/' "$work/want-B" > "$work/want-k3"
 run k3-check-missing fg_k3
 check_lines k3-check-missing "$work/want-k3"
-sed 's/^ROWS|scheduled_sync_occurrences|detail_not_null=0$/ROWS|scheduled_sync_occurrences|detail_not_null=1/' "$work/want-B" > "$work/want-k4"
+sed 's/^ROWS-INFO$/ROWS|scheduled_sync_occurrences|detail_not_null=1/' "$work/want-B" > "$work/want-k4"
 run k4-detail-row fg_k4
 check_lines k4-detail-row "$work/want-k4"
 run k5-no-0172-ledger-row fg_k5

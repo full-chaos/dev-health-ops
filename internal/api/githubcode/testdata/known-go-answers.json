@@ -1,4 +1,10 @@
 {
+  "installation base=\"\" org=\"\" search=\"\" pattern=\"\" max=\u003cnone\u003e #98641a146a01": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories\"",
+    "requests": "[[https://api.github.com/installation/repositories?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://api.github.com/installation/repositories?per_page=100\"",
+    "python_requests": "[[https://api.github.com/installation/repositories?per_page=100 token tok]]"
+  },
   "installation base=\"//ghe.test/api/v3\" org=\"\" search=\"\" pattern=\"\" max=\u003cnone\u003e #de1d05b49363": {
     "result": "\"APIException: github request failed on repo:GET /installation/repositories: invalid request URL\"",
     "requests": "[]",
@@ -24,7 +30,7 @@
     "python_requests": "[[https://ghe.test/api/v3/installation/repositories?per_page=100# token tok]]"
   },
   "installation base=\"https://ghe.test/api/v3;access_token=plantedbasepathmarker8034\" org=\"\" search=\"\" pattern=\"\" max=\u003cnone\u003e #e0511fddf983": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/api/v3;access_token=[REDACTED]/installation/repositories?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories\"",
     "requests": "[[https://ghe.test/api/v3;access_token=plantedbasepathmarker8034/installation/repositories?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/api/v3;access_token=plantedbasepathmarker8034/installation/repositories?per_page=100\"",
     "python_requests": "[[https://ghe.test/api/v3;access_token=plantedbasepathmarker8034/installation/repositories?per_page=100 token tok]]"
@@ -36,25 +42,25 @@
     "python_requests": "[[https://ghe.test/api/v3?per_page=100# token tok]]"
   },
   "installation base=\"https://ghe.test/plantedbasepathmarker8034-secret/api/v3\" org=\"\" search=\"\" pattern=\"\" max=\u003cnone\u003e #06742b536d1f": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/[REDACTED]/api/v3/installation/repositories?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories\"",
     "requests": "[[https://ghe.test/plantedbasepathmarker8034-secret/api/v3/installation/repositories?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/plantedbasepathmarker8034-secret/api/v3/installation/repositories?per_page=100\"",
     "python_requests": "[[https://ghe.test/plantedbasepathmarker8034-secret/api/v3/installation/repositories?per_page=100 token tok]]"
   },
   "installation base=\"https://ghe.test/token%2Fplantedbasepathmarker8034/api/v3\" org=\"\" search=\"\" pattern=\"\" max=\u003cnone\u003e #d5dbe2222d16": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/[REDACTED]/api/v3/installation/repositories?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories\"",
     "requests": "[[https://ghe.test/token%2Fplantedbasepathmarker8034/api/v3/installation/repositories?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/token%2Fplantedbasepathmarker8034/api/v3/installation/repositories?per_page=100\"",
     "python_requests": "[[https://ghe.test/token%2Fplantedbasepathmarker8034/api/v3/installation/repositories?per_page=100 token tok]]"
   },
   "installation base=\"https://ghe.test/token-plantedbasepathmarker8034/api/v3\" org=\"\" search=\"\" pattern=\"\" max=\u003cnone\u003e #cd68d95ecaf0": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/[REDACTED]/api/v3/installation/repositories?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories\"",
     "requests": "[[https://ghe.test/token-plantedbasepathmarker8034/api/v3/installation/repositories?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/token-plantedbasepathmarker8034/api/v3/installation/repositories?per_page=100\"",
     "python_requests": "[[https://ghe.test/token-plantedbasepathmarker8034/api/v3/installation/repositories?per_page=100 token tok]]"
   },
   "installation base=\"https://ghe.test/token/plantedbasepathmarker8034/api/v3\" org=\"\" search=\"\" pattern=\"\" max=\u003cnone\u003e #a1d5efaf83ac": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/token/[REDACTED]/api/v3/installation/repositories?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories\"",
     "requests": "[[https://ghe.test/token/plantedbasepathmarker8034/api/v3/installation/repositories?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /installation/repositories: https://ghe.test/token/plantedbasepathmarker8034/api/v3/installation/repositories?per_page=100\"",
     "python_requests": "[[https://ghe.test/token/plantedbasepathmarker8034/api/v3/installation/repositories?per_page=100 token tok]]"
@@ -77,11 +83,35 @@
     "python_result": "[]",
     "python_requests": "[[https://user:pw@ghe.test/api/v3/installation/repositories?per_page=100 Basic dXNlcjpwdw==]]"
   },
+  "repos base=\"\" org=\"a b\" search=\"\" pattern=\"\" max=\u003cnone\u003e #7f53a2e8fb98": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/a b/repos\"",
+    "requests": "[[https://api.github.com/orgs/a%20b/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/a b/repos: https://api.github.com/orgs/a%20b/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/a%20b/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"a%b\" search=\"\" pattern=\"\" max=\u003cnone\u003e #9d31bec0d8f7": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/a%b/repos\"",
+    "requests": "[[https://api.github.com/orgs/a%25b/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/a%b/repos: https://api.github.com/orgs/a%25b/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/a%25b/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"a/b c\" search=\"\" pattern=\"\" max=\u003cnone\u003e #a4fa7b6181d4": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/a/b c/repos\"",
+    "requests": "[[https://api.github.com/orgs/a%2Fb%20c/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/a/b c/repos: https://api.github.com/orgs/a%2Fb%20c/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/a%2Fb%20c/repos?per_page=100 token tok]]"
+  },
   "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #09cda5e6f03d": {
     "result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/x? token tok]]",
     "python_result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/x?# token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #11a2fdd04f79": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
   },
   "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #126a30f6c7a4": {
     "result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
@@ -95,6 +125,18 @@
     "python_result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [ftp://x.test/y token tok]]",
     "not_measured": true
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #28482656ac43": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #3210292fe315": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
   },
   "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #32b6e12df6bb": {
     "result": "\"link_cross_origin_refused: refused a next page link on another origin\"",
@@ -115,6 +157,12 @@
     "python_result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://u:p@other.test:99/x?q=1 Basic dTpw]]"
   },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #3ed3a3fddbe9": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
   "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #41c88621a517": {
     "result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/ token tok]]",
@@ -126,6 +174,12 @@
     "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
     "python_result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [http://api.github.com/x token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #75f827a5fe78": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
   },
   "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #7e3ecaa9dfe6": {
     "result": "\"link_cross_origin_refused: refused a next page link on another origin\"",
@@ -140,6 +194,24 @@
     "python_result": "\"InvalidURL: Invalid non-printable ASCII character in URL, '\\\\t' at position 2.\"",
     "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
   },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #8323d79ad1b7": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #87c3d3ed4f8f": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #8f87508c055e": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
   "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #91589aec1665": {
     "result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/? token tok]]",
@@ -152,17 +224,77 @@
     "python_result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/a@b token tok]]"
   },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #a2e50aa345bd": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #a532409b57ed": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #b07a6f4ae81b": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
   "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #b0867c396345": {
     "result": "\"link_cross_origin_refused: refused a next page link on another origin\"",
     "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
     "python_result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/x token tok]]"
   },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #b12975662e16": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #b1d832d678e7": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #b620b36ea8f7": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/x?page=2 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/x?page=2\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/x?page=2 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #c76722c8cd51": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
   "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #c9e88d0a880b": {
     "result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/x token tok]]",
     "python_result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://api.github.com/x# token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #d16e34afd9dc": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #d1ae48999528": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #d4e4772bc928": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
   },
   "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #d662d44106c8": {
     "result": "\"link_cross_origin_refused: refused a next page link on another origin\"",
@@ -175,6 +307,54 @@
     "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
     "python_result": "[[\"api\",\"Org/api\",\"about api\",\"https://github.example.test/Org/api\"],[\"web\",\"Org/web\",\"about web\",\"https://github.example.test/Org/web\"],[\"docs\",\"Org/docs\",\"about docs\",\"https://github.example.test/Org/docs\"]]",
     "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok] [https://u@other.test/x Basic dTo=]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #e63c8398aedb": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #ee0f31c57e0e": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #f5db05152181": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
+    "requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://api.github.com/orgs/acme/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/acme/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"grüppe?\u0026#\" search=\"\" pattern=\"\" max=\u003cnone\u003e #50936b69a07d": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/grüppe?\\u0026#/repos\"",
+    "requests": "[[https://api.github.com/orgs/gr%C3%BCppe%3F%26%23/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/grüppe?\\u0026#/repos: https://api.github.com/orgs/gr%C3%BCppe%3F%26%23/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/gr%C3%BCppe%3F%26%23/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"it's\" search=\"\" pattern=\"\" max=\u003cnone\u003e #2fbf95aabba5": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/it's/repos\"",
+    "requests": "[[https://api.github.com/orgs/it%27s/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/it's/repos: https://api.github.com/orgs/it%27s/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/it%27s/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"q\\\"uote\" search=\"\" pattern=\"\" max=\u003cnone\u003e #6a9ab2882273": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/q\\\"uote/repos\"",
+    "requests": "[[https://api.github.com/orgs/q%22uote/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/q\\\"uote/repos: https://api.github.com/orgs/q%22uote/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/q%22uote/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"tab\\there\" search=\"\" pattern=\"\" max=\u003cnone\u003e #87e9322d810b": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/tab\\there/repos\"",
+    "requests": "[[https://api.github.com/orgs/tab%09here/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/tab\\there/repos: https://api.github.com/orgs/tab%09here/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/tab%09here/repos?per_page=100 token tok]]"
+  },
+  "repos base=\"\" org=\"x\\\\y\" search=\"\" pattern=\"\" max=\u003cnone\u003e #064a9ded11fe": {
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/x\\\\y/repos\"",
+    "requests": "[[https://api.github.com/orgs/x%5Cy/repos?per_page=100 token tok]]",
+    "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/x\\\\y/repos: https://api.github.com/orgs/x%5Cy/repos?per_page=100\"",
+    "python_requests": "[[https://api.github.com/orgs/x%5Cy/repos?per_page=100 token tok]]"
   },
   "repos base=\"//ghe.test/api/v3\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #a99da6ee3d48": {
     "result": "\"APIException: github request failed on repo:GET /orgs/acme/repos: invalid request URL\"",
@@ -396,7 +576,7 @@
     "python_requests": "[[https://ghe.test/api/v3/orgs/acme/repos?per_page=100# token tok] [https://ghe.test/api/v3/orgs/acme/repos?page=2# token tok]]"
   },
   "repos base=\"https://ghe.test/api/v3;access_token=plantedbasepathmarker8034\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #bed0c326e279": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/api/v3;access_token=[REDACTED]/orgs/acme/repos?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
     "requests": "[[https://ghe.test/api/v3;access_token=plantedbasepathmarker8034/orgs/acme/repos?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/api/v3;access_token=plantedbasepathmarker8034/orgs/acme/repos?per_page=100\"",
     "python_requests": "[[https://ghe.test/api/v3;access_token=plantedbasepathmarker8034/orgs/acme/repos?per_page=100 token tok]]"
@@ -414,25 +594,25 @@
     "python_requests": "[[https://ghe.test/api/v3?per_page=100# token tok]]"
   },
   "repos base=\"https://ghe.test/plantedbasepathmarker8034-secret/api/v3\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #a8420b9abd09": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/[REDACTED]/api/v3/orgs/acme/repos?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
     "requests": "[[https://ghe.test/plantedbasepathmarker8034-secret/api/v3/orgs/acme/repos?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/plantedbasepathmarker8034-secret/api/v3/orgs/acme/repos?per_page=100\"",
     "python_requests": "[[https://ghe.test/plantedbasepathmarker8034-secret/api/v3/orgs/acme/repos?per_page=100 token tok]]"
   },
   "repos base=\"https://ghe.test/token%2Fplantedbasepathmarker8034/api/v3\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #ee3645220f38": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/[REDACTED]/api/v3/orgs/acme/repos?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
     "requests": "[[https://ghe.test/token%2Fplantedbasepathmarker8034/api/v3/orgs/acme/repos?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/token%2Fplantedbasepathmarker8034/api/v3/orgs/acme/repos?per_page=100\"",
     "python_requests": "[[https://ghe.test/token%2Fplantedbasepathmarker8034/api/v3/orgs/acme/repos?per_page=100 token tok]]"
   },
   "repos base=\"https://ghe.test/token-plantedbasepathmarker8034/api/v3\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #aea8def9c757": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/[REDACTED]/api/v3/orgs/acme/repos?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
     "requests": "[[https://ghe.test/token-plantedbasepathmarker8034/api/v3/orgs/acme/repos?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/token-plantedbasepathmarker8034/api/v3/orgs/acme/repos?per_page=100\"",
     "python_requests": "[[https://ghe.test/token-plantedbasepathmarker8034/api/v3/orgs/acme/repos?per_page=100 token tok]]"
   },
   "repos base=\"https://ghe.test/token/plantedbasepathmarker8034/api/v3\" org=\"acme\" search=\"\" pattern=\"\" max=\u003cnone\u003e #e74605547878": {
-    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/token/[REDACTED]/api/v3/orgs/acme/repos?per_page=100\"",
+    "result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos\"",
     "requests": "[[https://ghe.test/token/plantedbasepathmarker8034/api/v3/orgs/acme/repos?per_page=100 token tok]]",
     "python_result": "\"NotFoundException: github resource not found on repo:GET /orgs/acme/repos: https://ghe.test/token/plantedbasepathmarker8034/api/v3/orgs/acme/repos?per_page=100\"",
     "python_requests": "[[https://ghe.test/token/plantedbasepathmarker8034/api/v3/orgs/acme/repos?per_page=100 token tok]]"

@@ -85,7 +85,7 @@ func newAccessStackRefusing(t *testing.T, store queryAPIUserStore, setup *access
 		}
 		return ""
 	})
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	auth := ecEdgeAuth(t, store)
 	var reader *accessReader
 	if setup != nil {
@@ -101,13 +101,13 @@ func newAccessStackRefusing(t *testing.T, store queryAPIUserStore, setup *access
 		*seen = append(*seen, claims)
 		w.WriteHeader(http.StatusOK)
 	}))
-	query := newDocumentDispatchHandler(getenv, mux, map[string]string{digestHex(iaDocument): "probe", digestHex(legacyMutationDocument): "probe", digestHex(legacyNotedQueryDocument): "probe", digestHex(legacyNotedMutationDocument): "probe", digestHex(legacyHolderSubscriptionDocument): "probe", digestHex(nonHolderUnparsableDocument): "probe"}, verifier, auth, store, "", nil)
+	query := newDocumentDispatchHandler(getenv, mux, map[string]string{digestHex(iaDocument): "probe", digestHex(legacyMutationDocument): "probe", digestHex(legacyNotedQueryDocument): "probe", digestHex(legacyNotedMutationDocument): "probe", digestHex(legacyHolderSubscriptionDocument): "probe", digestHex(nonHolderUnparsableDocument): "probe"}, auth, store, "", nil)
 
 	publicMux, internalMux, mcpMux := http.NewServeMux(), http.NewServeMux(), http.NewServeMux()
 	mountQueryRouteSets(getenv, publicMux, internalMux, mcpMux, queryRouteHandlers{
 		Query:        query,
 		Registry:     newRegistryHandler("digest", map[string]string{"probe": digestHex(iaDocument)}),
-		BuildInfo:    newBuildInfoHandler(verifier, auth, store),
+		BuildInfo:    newBuildInfoHandler(auth, store),
 		Proof:        query,
 		ProofWrite:   query,
 		RunOperation: query,

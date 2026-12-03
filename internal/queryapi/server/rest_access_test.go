@@ -40,7 +40,7 @@ func newRESTFixture(t *testing.T, store *accessStore, setup *accessSetup) *restF
 // POST), which runs with the verified claims on the request context.
 func newRESTFixtureServing(t *testing.T, store *accessStore, setup *accessSetup, serve http.HandlerFunc) *restFixture {
 	t.Helper()
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(store))
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func newRESTFixtureServing(t *testing.T, store *accessStore, setup *accessSetup,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/home", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edge, "home")
+		claims, ok := authenticateRESTRequest(w, r, edge, "home")
 		if !ok {
 			return
 		}

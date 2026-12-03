@@ -43,8 +43,7 @@ func paCarriers(store *fakeEdgeStore) []paCarrier {
 				w.WriteHeader(http.StatusOK)
 			}))
 			auth := ecEdgeAuth(t, store)
-			verifier, _ := iaVerifier(t)
-			dispatch := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, verifier, auth, store, "", nil)
+			dispatch := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, auth, store, "", nil)
 			path, handler := "/query", onPattern("/query", dispatch)
 			if graphql {
 				path = "/graphql"

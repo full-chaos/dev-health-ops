@@ -24,7 +24,6 @@ import (
 	"github.com/full-chaos/dev-health-go/clickhouse"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/workgraph"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
@@ -364,17 +363,7 @@ func postGraphQLWithVariables(t *testing.T, handler http.HandlerFunc, query stri
 func TestFeatureFlagsRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -437,17 +426,7 @@ func reviewEdgesVariables() map[string]any {
 func TestReviewEdgesRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeReviewEdgesCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeReviewEdgesCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -516,17 +495,7 @@ func cognitiveLoadVariables() map[string]any {
 func TestCognitiveLoadRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeCognitiveLoadCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeCognitiveLoadCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -586,17 +555,7 @@ func complexityTimeseriesVariables() map[string]any {
 func TestComplexityTimeseriesRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeComplexityTimeseriesCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeComplexityTimeseriesCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -661,17 +620,7 @@ func hotspotsVariables() map[string]any {
 func TestHotspotsRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeHotspotsCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeHotspotsCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -769,17 +718,7 @@ func operatingReviewTeamID(t *testing.T, rec *httptest.ResponseRecorder) string 
 func TestOperatingReviewRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeOperatingReviewCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeOperatingReviewCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -828,17 +767,7 @@ func TestOperatingReviewRoute_IsServedByTheCatalog(t *testing.T) {
 func TestOperatingReviewRoute_CurrentTeamIDsPreservesLegacyOneTeam(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeOperatingReviewCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeOperatingReviewCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	legacy := postGraphQLWithVariables(t, handler, registeredOperatingReviewV2Document, token, operatingReviewTeamVariables("team-a", false))
@@ -896,17 +825,7 @@ func (emptyHomeCHClient) Query(_ context.Context, query string, _ []clickhouse.B
 func TestHomeRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(emptyHomeCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(emptyHomeCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -1080,17 +999,7 @@ func flowMatrixVariables() map[string]any {
 func TestFlowMatrixRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeFlowMatrixCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeFlowMatrixCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -1173,15 +1082,7 @@ func investmentEvidenceQualityVariables() map[string]any {
 func TestInvestmentEvidenceQualityRoute_IsServedByTheCatalogAndPreservesNullZero(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, _, _, _, _ := newQueryHandler(fakeInvestmentEvidenceQualityCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(fakeInvestmentEvidenceQualityCHClient{}, pool, itTestSchemaDigest, withIssuer)
 
 	rec := postGraphQLWithVariables(t, handler, registeredInvestmentEvidenceQualityDocument, iaHeaders("org-1", "member", false, false), investmentEvidenceQualityVariables())
 	if rec.Code != http.StatusOK {

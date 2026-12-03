@@ -153,8 +153,7 @@ func buildHomeRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.Ha
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, fmt.Errorf("home: build envelope verifier: %w", err)
 	}
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
@@ -183,7 +182,7 @@ func buildHomeRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.Ha
 	routeMux.Register(homePostOperation, newHomePostHandler(readClient, registryPool))
 
 	entryHandler := func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "home")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "home")
 		if !ok {
 			return
 		}

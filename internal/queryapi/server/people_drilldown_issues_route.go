@@ -65,8 +65,7 @@ func buildPeopleDrilldownIssuesRoute(getenv getenvFunc, edgeUsers edgeUserStore)
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -99,7 +98,7 @@ func buildPeopleDrilldownIssuesRoute(getenv getenvFunc, edgeUsers edgeUserStore)
 			writeRESTMethodNotAllowed(w, r, "people_drilldown_issues")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "people_drilldown_issues")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "people_drilldown_issues")
 		if !ok {
 			return
 		}

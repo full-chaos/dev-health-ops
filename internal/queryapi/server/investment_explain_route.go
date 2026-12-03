@@ -133,8 +133,7 @@ func buildInvestmentExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (ha
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, fmt.Errorf("investment/explain: build envelope verifier: %w", err)
 	}
 
@@ -241,7 +240,7 @@ func buildInvestmentExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (ha
 			writeRESTMethodNotAllowed(w, r, "investment_explain")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "investment_explain")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "investment_explain")
 		if !ok {
 			return
 		}

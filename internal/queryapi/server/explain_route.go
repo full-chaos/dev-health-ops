@@ -97,8 +97,7 @@ func buildExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -150,7 +149,7 @@ func buildExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http
 			return
 		}
 
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "explain")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "explain")
 		if !ok {
 			return
 		}

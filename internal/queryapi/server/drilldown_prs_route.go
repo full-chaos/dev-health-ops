@@ -85,8 +85,7 @@ func buildDrilldownPRsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -128,7 +127,7 @@ func buildDrilldownPRsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler
 			writeRESTMethodNotAllowed(w, r, "drilldown_prs")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "drilldown_prs")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "drilldown_prs")
 		if !ok {
 			return
 		}

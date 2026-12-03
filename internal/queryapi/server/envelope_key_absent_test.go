@@ -152,7 +152,7 @@ func TestReadinessProbesWithoutEnvelopeKey(t *testing.T) {
 // bytes an unaccepted bearer gets: 401 and restRefusal. The meta row reads no bearer.
 func TestRESTRowsRefuseTheEnvelopeWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
-	_, priv := iaVerifier(t)
+	priv := iaKey(t)
 	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})
 	getenv := absentKeyEnv(nil)
 	refusal := answer{http.StatusUnauthorized, restRefusal}
@@ -187,9 +187,8 @@ func TestRESTRowsRefuseTheEnvelopeWithoutEnvelopeKey(t *testing.T) {
 	}
 }
 
-// absentKeyRESTMux is authenticateRESTRequest on /api/v1/home over verifier (nil = no envelope key) and an edge
-// verifier routed for the user access token.
-func absentKeyRESTMux(t *testing.T, verifier *principal.Verifier, setup *accessSetup) http.Handler {
+// absentKeyRESTMux is authenticateRESTRequest on /api/v1/home over an edge verifier routed for the user access token.
+func absentKeyRESTMux(t *testing.T, setup *accessSetup) http.Handler {
 	t.Helper()
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(newAccessStore()))
 	if err != nil {
@@ -200,7 +199,7 @@ func absentKeyRESTMux(t *testing.T, verifier *principal.Verifier, setup *accessS
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/home", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edge, "home")
+		claims, ok := authenticateRESTRequest(w, r, edge, "home")
 		if !ok {
 			return
 		}
@@ -215,10 +214,10 @@ func absentKeyRESTMux(t *testing.T, verifier *principal.Verifier, setup *accessS
 func TestRESTCarrierWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
 	m := newAccessMinter(t)
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})
-	without := absentKeyRESTMux(t, nil, testAccess(m.keys, nil, accessTestNow))
-	with := absentKeyRESTMux(t, verifier, testAccess(m.keys, nil, accessTestNow))
+	without := absentKeyRESTMux(t, testAccess(m.keys, nil, accessTestNow))
+	with := absentKeyRESTMux(t, testAccess(m.keys, nil, accessTestNow))
 	send := func(handler http.Handler, bearer string) answer {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/home", nil)
 		req.Header.Set("Authorization", "Bearer "+bearer)
@@ -245,9 +244,9 @@ func TestRESTCarrierWithoutEnvelopeKey(t *testing.T) {
 // With no envelope key the /query carrier refuses the envelope with the bare 401 an unaccepted bearer gets.
 func TestQueryCarrierRefusesTheEnvelopeWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
-	_, priv := iaVerifier(t)
+	priv := iaKey(t)
 	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "admin"})
-	handler, seen := iaDispatch(t, nil)
+	handler, seen := iaDispatch(t)
 	send := func(bearer string) answer {
 		body, err := json.Marshal(map[string]string{"query": iaDocument})
 		if err != nil {

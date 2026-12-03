@@ -80,8 +80,7 @@ func buildSankeyRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -115,7 +114,7 @@ func buildSankeyRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.
 			writeRESTMethodNotAllowed(w, r, "sankey")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "sankey")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "sankey")
 		if !ok {
 			return
 		}

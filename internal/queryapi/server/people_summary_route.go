@@ -87,8 +87,7 @@ func buildPeopleSummaryRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -121,7 +120,7 @@ func buildPeopleSummaryRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 			writeRESTMethodNotAllowed(w, r, "people_summary")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "people_summary")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "people_summary")
 		if !ok {
 			return
 		}

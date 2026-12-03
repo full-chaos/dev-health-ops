@@ -107,8 +107,7 @@ func buildInvestmentRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler h
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -148,7 +147,7 @@ func buildInvestmentRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler h
 			writeRESTMethodNotAllowed(w, r, "investment")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "investment")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "investment")
 		if !ok {
 			return
 		}
@@ -175,8 +174,7 @@ func buildInvestmentSunburstRoute(getenv getenvFunc, edgeUsers edgeUserStore) (h
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -209,7 +207,7 @@ func buildInvestmentSunburstRoute(getenv getenvFunc, edgeUsers edgeUserStore) (h
 			writeRESTMethodNotAllowed(w, r, "investment_sunburst")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "investment_sunburst")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "investment_sunburst")
 		if !ok {
 			return
 		}

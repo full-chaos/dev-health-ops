@@ -11,13 +11,11 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/mcpclass"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 )
 
@@ -25,16 +23,8 @@ const catalogRuleOlderSchemaDigest = "sha256:an-older-schema-digest"
 
 func TestCatalogRuleServesAnOperationWithNoRowAndLeavesTheClassRowsAlone(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Only hotspots requests reach this handler's resolver (its ClickHouse double answers hotspots).
-	handler, proof, _, _, _ := newQueryHandler(&fakeHotspotsCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, proof, _, _, _ := newQueryHandler(&fakeHotspotsCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	runOperation := markClassGated(handler) // what buildQueryRoute mounts at /query/run-operation
 	token := iaHeaders("org-1", "member", false, false)
 	securityAlertsVariables := map[string]any{"orgId": "org-1"}
@@ -60,7 +50,7 @@ func TestCatalogRuleServesAnOperationWithNoRowAndLeavesTheClassRowsAlone(t *test
 	})
 
 	t.Run("empty table: the securityAlerts DOCUMENT is served to the web caller, as its canary row serves it on production", func(t *testing.T) {
-		web, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+		web, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, itTestSchemaDigest, withIssuer)
 		// /query refuses with a 404 and nothing else does, so any other status is the executor's own
 		// answer: the request was dispatched. (This handler's ClickHouse double holds no data, so the
 		// answer itself is not asserted.)

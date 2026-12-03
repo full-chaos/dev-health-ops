@@ -202,7 +202,7 @@ func TestEdgeCarrier_AcceptedMemberIsServedAndScoped(t *testing.T) {
 		members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -230,7 +230,7 @@ func TestEdgeCarrier_RevokedTokenVersionIsRefused(t *testing.T) {
 		found:  map[uuid.UUID]bool{ecUser: true},
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -250,7 +250,7 @@ func TestEdgeCarrier_InactiveUserIsRefused(t *testing.T) {
 		found:  map[uuid.UUID]bool{ecUser: true},
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -275,7 +275,7 @@ func TestEdgeCarrier_MembershipRemovedIsRefused(t *testing.T) {
 		members: map[[2]uuid.UUID]bool{}, // no membership row for (ecUser, ecOrg)
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -301,7 +301,7 @@ func TestEdgeCarrier_SuperuserFlagClearedInDatabaseOverridesAStaleToken(t *testi
 		members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -328,7 +328,7 @@ func TestEdgeCarrier_ImpersonatingSuperuserSetsImpersonationActive(t *testing.T)
 		sessions: map[uuid.UUID]*policy.Impersonation{ecUser: {TargetUserID: ecTarget, TargetOrgID: ecOrg, TargetRole: "viewer"}},
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: "99999999-9999-9999-9999-999999999999", tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -360,7 +360,7 @@ func TestEdgeCarrier_ImpersonatingSuperuserWhoIsAMemberSetsImpersonationActive(t
 		sessions: map[uuid.UUID]*policy.Impersonation{ecUser: {TargetUserID: ecTarget, TargetOrgID: ecOrg, TargetRole: "viewer"}},
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: "99999999-9999-9999-9999-999999999999", tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -395,7 +395,7 @@ func TestEdgeCarrier_SessionOfAUserTheRowSaysIsNotASuperuserIsIgnored(t *testing
 		sessions: map[uuid.UUID]*policy.Impersonation{ecUser: {TargetUserID: ecTarget, TargetOrgID: uuid.MustParse("44444444-4444-4444-4444-444444444444"), TargetRole: "viewer"}},
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -416,7 +416,7 @@ func TestEdgeCarrier_TwoAuthorizationHeadersAreAmbiguous(t *testing.T) {
 		members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	req := httptest.NewRequest(http.MethodPost, "/query", strings.NewReader(`{"query":"`+iaDocument+`"}`))
@@ -440,7 +440,7 @@ func TestEdgeCarrier_TwoAuthorizationHeadersAreAmbiguous(t *testing.T) {
 func TestEdgeCarrier_StoreUnavailableIsRefused(t *testing.T) {
 	store := &fakeEdgeStore{errUserState: errors.Join(policy.ErrUnavailable, errors.New("connection reset"))}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -469,7 +469,7 @@ func TestEdgeCarrier_ImpersonationLookupFailureFailsClosed(t *testing.T) {
 		errSession: errors.New("session store timeout"),
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -492,7 +492,7 @@ func TestEdgeCarrier_PlatformWideOrgSkipsMembershipCheck(t *testing.T) {
 		// members intentionally nil/empty: IsMember must never be asked.
 	}
 	auth := ecEdgeAuth(t, store)
-	handler, seen := iaDispatchWithEdge(t, nil, auth, store)
+	handler, seen := iaDispatchWithEdge(t, auth, store)
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: "", tokenVersion: 5})
 
 	rec := ecPost(handler, token)
@@ -510,8 +510,7 @@ func TestEdgeCarrier_PlatformWideOrgSkipsMembershipCheck(t *testing.T) {
 // and the edge path (policy.Authenticator) must produce byte-identical
 // authctx.Claims.
 func TestEdgeCarrier_ClaimsMatchTheHeaderCarrierForTheSameIdentity(t *testing.T) {
-	verifier, _ := iaVerifier(t)
-	headerHandler, headerSeen := iaDispatch(t, verifier)
+	headerHandler, headerSeen := iaDispatch(t)
 	// A member: the header carrier refuses a superuser or an operator role (CHAOS-13950), the edge path does not.
 	if code := iaPost(t, headerHandler, iaHeaders(ecOrg.String(), "member", false, false)); code != http.StatusOK {
 		t.Fatalf("header carrier: %d", code)
@@ -524,7 +523,7 @@ func TestEdgeCarrier_ClaimsMatchTheHeaderCarrierForTheSameIdentity(t *testing.T)
 		roles:   map[[2]uuid.UUID]string{{ecUser, ecOrg}: "member"},
 	}
 	auth := ecEdgeAuth(t, store)
-	edgeHandler, edgeSeen := iaDispatchWithEdge(t, nil, auth, store)
+	edgeHandler, edgeSeen := iaDispatchWithEdge(t, auth, store)
 	edgeToken := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 	if rec := ecPost(edgeHandler, edgeToken); rec.Code != http.StatusOK {
 		t.Fatalf("edge carrier: %d, body=%s", rec.Code, rec.Body.String())
@@ -556,7 +555,7 @@ func TestEdgeCarrier_OrglessTokenNeedsALiveSuperuserRow(t *testing.T) {
 				found:   map[uuid.UUID]bool{ecUser: true},
 				members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 			}
-			handler, seen := iaDispatchWithEdge(t, nil, ecEdgeAuth(t, store), store)
+			handler, seen := iaDispatchWithEdge(t, ecEdgeAuth(t, store), store)
 			token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: tc.org, tokenVersion: 5})
 			rec := ecPost(handler, token)
 			if rec.Code != tc.code || len(*seen) != tc.ran {

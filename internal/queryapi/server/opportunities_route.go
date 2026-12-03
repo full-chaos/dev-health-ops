@@ -69,8 +69,7 @@ func buildOpportunitiesRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, fmt.Errorf("opportunities: build envelope verifier: %w", err)
 	}
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
@@ -88,7 +87,7 @@ func buildOpportunitiesRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 	routeMux.Register(opportunitiesPostOperation, newOpportunitiesPostHandler(readClient))
 
 	entryHandler := func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "opportunities")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "opportunities")
 		if !ok {
 			return
 		}

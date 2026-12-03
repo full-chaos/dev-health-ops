@@ -95,8 +95,7 @@ func buildFlameAggregatedRoute(getenv getenvFunc, edgeUsers edgeUserStore) (hand
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -125,7 +124,7 @@ func buildFlameAggregatedRoute(getenv getenvFunc, edgeUsers edgeUserStore) (hand
 			writeRESTMethodNotAllowed(w, r, "flame_aggregated")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "flame_aggregated")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "flame_aggregated")
 		if !ok {
 			return
 		}

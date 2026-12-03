@@ -91,7 +91,7 @@ func newSeamStack(t *testing.T, route seamRoute) *seamStack {
 	t.Helper()
 	quietStdLog(t)
 	minter := newAccessMinter(t)
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(newAccessStore()))
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func newSeamStack(t *testing.T, route seamRoute) *seamStack {
 		envelope: iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})}
 	inner := route.handler(t, s.client)
 	s.mux.HandleFunc(route.pattern, func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edge, route.name)
+		claims, ok := authenticateRESTRequest(w, r, edge, route.name)
 		if !ok {
 			return
 		}

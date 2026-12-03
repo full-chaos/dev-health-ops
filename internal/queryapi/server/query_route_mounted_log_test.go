@@ -14,8 +14,6 @@ import (
 
 	dhclickhouse "github.com/full-chaos/dev-health-go/clickhouse"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // ---------------------------------------------------------------------------
@@ -148,11 +146,6 @@ func TestNewQueryHandler_LoggedOperationSetMatchesCheckedInCatalog(t *testing.T)
 	}
 	defer pgPool.Close()
 
-	verifier, err := principal.NewVerifier(writeMountedLogTestJWKS(t), "dev-health-ops-edge", "query-api")
-	if err != nil {
-		t.Fatalf("principal.NewVerifier: %v", err)
-	}
-
 	var logBuf strings.Builder
 	prevOutput := log.Writer()
 	prevFlags := log.Flags()
@@ -163,7 +156,7 @@ func TestNewQueryHandler_LoggedOperationSetMatchesCheckedInCatalog(t *testing.T)
 		log.SetFlags(prevFlags)
 	}()
 
-	_, _, _, _, _ = newQueryHandler(nopQueryClient{}, pgPool, verifier, "sha256:test-schema-digest", withIssuer)
+	_, _, _, _, _ = newQueryHandler(nopQueryClient{}, pgPool, "sha256:test-schema-digest", withIssuer)
 
 	logged := logBuf.String()
 	const marker = "query-api: /query route mounted ("

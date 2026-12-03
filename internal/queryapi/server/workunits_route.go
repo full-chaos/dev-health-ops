@@ -112,8 +112,7 @@ func buildWorkUnitsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler ht
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -153,7 +152,7 @@ func buildWorkUnitsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler ht
 			writeRESTMethodNotAllowed(w, r, "work_units")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "work_units")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "work_units")
 		if !ok {
 			return
 		}

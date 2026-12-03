@@ -69,8 +69,7 @@ func buildPeopleMetricRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -103,7 +102,7 @@ func buildPeopleMetricRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler
 			writeRESTMethodNotAllowed(w, r, "people_metric")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "people_metric")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "people_metric")
 		if !ok {
 			return
 		}

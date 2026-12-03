@@ -10,7 +10,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/internalidentity"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // authenticateInternalRequest authenticates a request on an INTERNAL-ONLY
@@ -37,10 +36,9 @@ import (
 // reaches: a browser could set the identity headers itself. Those routes
 // keep authenticateRESTRequest.
 //
-// verifier is not read: the envelope class is retired. edgeAuth/edgeStore
-// are nil for /buildinfo (this credential is /query-only, per D2898/D2905)
+// edgeAuth/edgeStore are nil for /buildinfo (this credential is /query-only, per D2898/D2905)
 // and for a pod with no AUTH_ACCESS_TOKEN_ISSUER configured.
-func authenticateInternalRequest(w http.ResponseWriter, r *http.Request, verifier *principal.Verifier, edgeAuth *policy.Authenticator, edgeStore policy.Store) (authctx.Claims, bool) {
+func authenticateInternalRequest(w http.ResponseWriter, r *http.Request, edgeAuth *policy.Authenticator, edgeStore policy.Store) (authctx.Claims, bool) {
 	if refuseAmbiguousCarrier(w, r) {
 		return authctx.Claims{}, false
 	}

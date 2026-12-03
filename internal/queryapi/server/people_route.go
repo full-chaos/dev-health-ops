@@ -91,8 +91,7 @@ func buildPeopleSearchRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -129,7 +128,7 @@ func buildPeopleSearchRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler
 			writeRESTMethodNotAllowed(w, r, "people")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "people")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "people")
 		if !ok {
 			return
 		}

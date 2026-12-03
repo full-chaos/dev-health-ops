@@ -49,7 +49,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/digest"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/featureflags"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/routeswitch"
 	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 )
@@ -6954,7 +6953,7 @@ type queryRouteHandlers struct {
 	// Registry is GET /registry.
 	Registry http.HandlerFunc
 	// BuildInfo is GET /buildinfo -- which build this process is,
-	// authenticated with the same envelope verifier /query uses.
+	// authenticated by authenticateBuildInfo.
 	BuildInfo http.HandlerFunc
 	// MCP is POST /query of the MCP caller class (CHAOS-7085): its own gate,
 	// gqlgen server, ClickHouse client and routing rows. Mounted only on
@@ -7029,7 +7028,6 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 		pgPool.Close()
 		return queryRouteHandlers{}, nil, nil, err
 	}
-	verifier := envelope.verifier
 
 	// One posture check per process: it proves the role in the background from here
 	// on, and both the combined check and the per-class probes read its last answer.
@@ -7054,7 +7052,7 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 		closeRoute()
 		return queryRouteHandlers{}, nil, nil, fmt.Errorf("query-api: edge authenticator: %w", err)
 	}
-	handler, proofHandler, proofWriteHandler, registryHandler, err := newQueryHandlerWithEdge(analytics.PinInvestmentMembershipScope(chClient), pgPool, verifier, schemaDigest, getenv, edgeAuth, edgeStore, classSwitch)
+	handler, proofHandler, proofWriteHandler, registryHandler, err := newQueryHandlerWithEdge(analytics.PinInvestmentMembershipScope(chClient), pgPool, schemaDigest, getenv, edgeAuth, edgeStore, classSwitch)
 	if err != nil {
 		closeRoute()
 		return queryRouteHandlers{}, nil, nil, err
@@ -7073,7 +7071,7 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 		Proof:      proofHandler,
 		ProofWrite: proofWriteHandler,
 		Registry:   registryHandler,
-		BuildInfo:  newBuildInfoHandler(verifier, edgeAuth, edgeStore),
+		BuildInfo:  newBuildInfoHandler(edgeAuth, edgeStore),
 		MCP:        mcpHandler,
 		Probes:     readinessProbes(chClient, pgPool, envelope.jwksProbe(), posture),
 	}
@@ -7430,7 +7428,7 @@ func mountedRouteLogMessage(digestByOperation map[string]string) string {
 
 // newQueryHandlerWithEdge builds the /query, proof, proof-write and registry handlers over the edge carrier the caller
 // built (buildQueryEdgeAuthenticatorFromEnv), so /buildinfo shares the same one.
-func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.Pool, verifier *principal.Verifier, schemaDigest string, getenv getenvFunc, edgeAuth *policy.Authenticator, edgeStore policy.Store, classSwitches ...routeswitch.Switch) (http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, error) {
+func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.Pool, schemaDigest string, getenv getenvFunc, edgeAuth *policy.Authenticator, edgeStore policy.Store, classSwitches ...routeswitch.Switch) (http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, error) {
 	// digestByOperation is this route's registered-document inventory:
 	// operation name -> the sha256 digest of that operation's registered
 	// document text. CHAOS-4369 Wave 3 generalizes what Wave 1/2 hardcoded
@@ -7596,9 +7594,9 @@ func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.
 		classSwitch = classSwitches[0]
 	}
 	classGate := newClassRowGate(classSwitch)
-	return newDocumentDispatchHandler(getenv, routeMux, operationByDigest, verifier, edgeAuth, edgeStore, "", nil, classGate),
-		newDocumentDispatchHandler(getenv, proofMux, operationByDigest, verifier, edgeAuth, edgeStore, digest.KindQuery, nil),
-		newDocumentDispatchHandler(getenv, proofWriteMux, operationByDigest, verifier, edgeAuth, edgeStore, digest.KindMutation, orgAllowed),
+	return newDocumentDispatchHandler(getenv, routeMux, operationByDigest, edgeAuth, edgeStore, "", nil, classGate),
+		newDocumentDispatchHandler(getenv, proofMux, operationByDigest, edgeAuth, edgeStore, digest.KindQuery, nil),
+		newDocumentDispatchHandler(getenv, proofWriteMux, operationByDigest, edgeAuth, edgeStore, digest.KindMutation, orgAllowed),
 		registryHandler, nil
 }
 
@@ -7741,7 +7739,7 @@ func withMutationLocation(ctx context.Context, presented *gqlerror.Error) *gqler
 // OrgID or a "cannot decide" answer from the caller is a refusal, never a
 // fall-through, because a write door is the one place "the check could not
 // run" must never read as "the check passed."
-func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, operationByDigest map[string]string, verifier *principal.Verifier, edgeAuth *policy.Authenticator, edgeStore policy.Store, requireKind string, orgAllowed proofOrgCheck, gates ...documentGate) http.HandlerFunc {
+func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, operationByDigest map[string]string, edgeAuth *policy.Authenticator, edgeStore policy.Store, requireKind string, orgAllowed proofOrgCheck, gates ...documentGate) http.HandlerFunc {
 	// An AUTH_PROXY_IMPERSONATION that does not parse fails closed (one WARN at Build).
 	refuseLegacy, refuseErr := refusesLegacyImpersonation(getenv)
 	refuseLegacy = refuseLegacy || refuseErr != nil
@@ -7781,7 +7779,7 @@ func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, op
 			if refuseLegacy {
 				r = r.WithContext(withLegacyImpersonationRefused(r.Context()))
 			}
-			authenticated, ok := authenticateInternalRequest(w, r, verifier, edgeAuth, edgeStore)
+			authenticated, ok := authenticateInternalRequest(w, r, edgeAuth, edgeStore)
 			if !ok {
 				return
 			}

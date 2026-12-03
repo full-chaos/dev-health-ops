@@ -328,7 +328,6 @@ func startGoMutationServer(t *testing.T, ctx context.Context, venue *venueoracle
 	}
 	gql := newGraphQLServer(&graph.Resolver{Postgres: pool, ReportWriter: writer})
 
-	verifier, _ := iaVerifier(t)
 	byDigest := map[string]string{}
 	static := routeswitch.StaticSwitch{}
 	for op, doc := range oracleDocuments() {
@@ -339,7 +338,7 @@ func startGoMutationServer(t *testing.T, ctx context.Context, venue *venueoracle
 	for op := range oracleDocuments() {
 		mux.Register(op, gql)
 	}
-	handler := newDocumentDispatchHandler(os.Getenv, mux, byDigest, verifier, nil, nil, "", nil)
+	handler := newDocumentDispatchHandler(os.Getenv, mux, byDigest, nil, nil, "", nil)
 	return handler, func() {}
 }
 

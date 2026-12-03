@@ -5,8 +5,8 @@
 // investmentExplainOperation's doc comment: a REST route has no GraphQL
 // document to digest, so it is not PostgresSwitch-backed).
 //
-// Auth: the same bearer-envelope verifier /query and /api/v1/investment/
-// explain use (principal.Verifier, authctx.Claims carrying OrgID) --
+// Auth: the same REST carrier /api/v1/investment/explain uses
+// (authenticateRESTRequest, authctx.Claims carrying OrgID) --
 // never a hand-rolled claims check, per this repo's established
 // chokepoint. Python's route additionally rate-limits ("60/minute", main.py
 // :881); this port carries no rate limiter, the same documented gap
@@ -79,8 +79,7 @@ func buildQuadrantRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler htt
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, fmt.Errorf("quadrant: build envelope verifier: %w", err)
 	}
 
@@ -111,7 +110,7 @@ func buildQuadrantRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler htt
 			writeRESTMethodNotAllowed(w, r, "quadrant")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "quadrant")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "quadrant")
 		if !ok {
 			return
 		}

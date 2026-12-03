@@ -92,8 +92,7 @@ func buildFlameRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.H
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, err
 	}
 
@@ -122,7 +121,7 @@ func buildFlameRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.H
 			writeRESTMethodNotAllowed(w, r, "flame")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "flame")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "flame")
 		if !ok {
 			return
 		}

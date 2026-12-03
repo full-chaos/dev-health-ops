@@ -152,10 +152,9 @@ VALUES ($1, $2, $3, 'viewer', now(), now(), now())`, uuid.New(), edgeUsersOrg, s
 	if err := routeEdgeVerifier(edge, testAccess(m.keys, nil, accessTestNow).opts); err != nil {
 		t.Fatal(err)
 	}
-	envelope, _ := iaVerifier(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/home", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := authenticateRESTRequest(w, r, envelope, edge, "home"); ok {
+		if _, ok := authenticateRESTRequest(w, r, edge, "home"); ok {
 			_, _ = w.Write([]byte("served"))
 		}
 	})

@@ -75,8 +75,7 @@ func buildHeatmapRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
+	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
 		return nil, nil, false, fmt.Errorf("heatmap: build envelope verifier: %w", err)
 	}
 
@@ -103,7 +102,7 @@ func buildHeatmapRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http
 			writeRESTMethodNotAllowed(w, r, "heatmap")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "heatmap")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "heatmap")
 		if !ok {
 			return
 		}

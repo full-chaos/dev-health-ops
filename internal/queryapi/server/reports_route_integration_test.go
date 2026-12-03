@@ -3,13 +3,10 @@
 package server
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // The saved-report reads, exercised through the real /query handler against a
@@ -43,15 +40,7 @@ func TestSavedReportRoutes_ThroughTheSignedEnvelope(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), savedReportsPostgresDDL); err != nil {
 		t.Fatal(err)
 	}
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := func(org string) func(*http.Request) {
 		return iaHeaders(org, "member", false, false)
 	}

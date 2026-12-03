@@ -84,7 +84,7 @@ SELECT '`+org+`', toDate('`+day+`'), 'repo', '`+row.id+`', `+row.score+`, 'eleva
 		served++
 		gqlServer.ServeHTTP(w, r.WithContext(authctx.WithClaims(r.Context(), authctx.Claims{OrgID: org, Scope: pepgate.Legacy(org)})))
 	}))
-	dispatch := newDocumentDispatchHandler(func(string) string { return "" }, mux, byDigest, nil, nil, nil, "", nil)
+	dispatch := newDocumentDispatchHandler(func(string) string { return "" }, mux, byDigest, nil, nil, "", nil)
 
 	run := func(t *testing.T, document string) []map[string]any {
 		t.Helper()

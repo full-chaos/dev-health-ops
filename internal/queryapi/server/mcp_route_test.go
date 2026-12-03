@@ -90,7 +90,7 @@ func newMCPTestListeners(t *testing.T, ch *countingMCPClient, sw routeswitch.Swi
 
 	routeMux := routeswitch.NewMux(routeswitch.StaticSwitch{"hotspots": true})
 	routeMux.Register("hotspots", newGraphQLServer(&graph.Resolver{ClickHouse: ch}))
-	registered := newDocumentDispatchHandler(getenv, routeMux, map[string]string{digestHex(registeredHotspotsDocument): "hotspots"}, nil, nil, nil, "", nil)
+	registered := newDocumentDispatchHandler(getenv, routeMux, map[string]string{digestHex(registeredHotspotsDocument): "hotspots"}, nil, nil, "", nil)
 
 	stub := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }
 	mux, internalMux, mcpMux := http.NewServeMux(), http.NewServeMux(), http.NewServeMux()

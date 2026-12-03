@@ -654,13 +654,16 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 		if len(st.rows) != 1 || f13296Int(t, st, 0, "h_head_rows") < 1 || f13296Int(t, st, 0, "h_rows") < 1 || f13296Int(t, st, 0, "w_rows") < 1 {
 			t.Errorf("stmtT = %v, want 1 row, h_head_rows, h_rows, w_rows > 0", st.rows)
 		}
+		// The bound is read right before QB: the log grows with every statement this test runs.
+		s0b, _ := h.run(t, "arm_PASS_bound", "S0", h.text(t, "S0", h.tokens))
 		qb, readRows := h.run(t, "arm_PASS", "QB", h.text(t, "QB", h.tokens))
 		f13296WantQB(t, "arm_PASS", qb, want)
 		if got := f13296Col(t, qb, 0, "max_code"); got != strconv.Itoa(failCode) || failCode == 0 {
 			t.Errorf("QB H/BF max_code = %s, want the refused statement's code %d (non-zero)", got, failCode)
 		}
-		// PASS-path work: the scan reads at most the query_log part rows S0 counts, plus the gate's system.parts and system.one rows.
-		bound := uint64(f13296Int(t, s0, 0, "ql_rows")+2*f13296Int(t, s0, 0, "all_active_parts")) + 64
+		// PASS-path work: the scan reads at most the query_log part rows S0 counts, plus the gate's system.parts and system.one
+		// rows (the gate is referenced twice: 2 x (2 parts reads + system.one)), plus the rows logged between the two reads.
+		bound := uint64(f13296Int(t, s0b, 0, "ql_rows")+4*f13296Int(t, s0b, 0, "all_active_parts")) + 256
 		t.Logf("F13296 QB read_rows %d bound %d", readRows, bound)
 		if readRows > bound {
 			t.Errorf("QB read_rows %d > bound %d", readRows, bound)

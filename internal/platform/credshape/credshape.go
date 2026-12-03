@@ -277,6 +277,31 @@ func (scanner *Scanner) Probes() ([]string, error) {
 	return probes, nil
 }
 
+// PEMBodyLines is the body lines of every complete PEM block in value, each
+// trimmed: the lines after a line that starts with a BEGIN armor and before the
+// next line that starts with an END armor. Header lines (Proc-Type: ...) and blank
+// lines are skipped, and text outside the blocks or in an unclosed block is not
+// returned.
+func PEMBodyLines(value string) []string {
+	var lines, block []string
+	inside := false
+	for _, line := range strings.Split(value, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "-----BEGIN "):
+			inside, block = true, nil
+		case strings.HasPrefix(line, "-----END "):
+			if inside {
+				lines = append(lines, block...)
+			}
+			inside, block = false, nil
+		case inside && line != "" && !strings.Contains(line, ":"):
+			block = append(block, line)
+		}
+	}
+	return lines
+}
+
 // AnyCredentialShaped reports whether any value has a credential shape. It
 // fails closed: when the default scanner cannot load, every value counts.
 func AnyCredentialShaped(values ...string) bool {

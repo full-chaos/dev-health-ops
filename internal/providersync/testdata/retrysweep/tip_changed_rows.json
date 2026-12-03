@@ -78,7 +78,7 @@
  },
  "jira/atlassian|req07|429": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "GET /rest/api/3/issue/OPS-201/comment",
   "watermark": false

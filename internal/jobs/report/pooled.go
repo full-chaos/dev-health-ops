@@ -26,9 +26,9 @@ type pooledChart struct {
 	// bind returns the parameters the source binds beyond the organization and the dates.
 	bind func(asOf time.Time) []any
 	asOf time.Time
-	// orgOnly: the source keys no team, so a chart with a team filter or a team group keeps the stored definition
-	// (withoutOrgOnlyPool).
-	orgOnly bool
+	// teamArray names the source's Array(String) column of the teams of a sample. A source with one keys a team filter
+	// and a team group by it, not by the owners of a repository (repositoryOwnerJoin).
+	teamArray string
 }
 
 // pooledCharts maps a registry metric to its pooled definition. The registry keeps naming the daily table the metric is
@@ -49,10 +49,10 @@ var pooledCharts = map[string]pooledChart{
 	"mttr_hours":                 {table: "repo_metrics_daily", source: bugRepairsSource, expression: deliveryHoursMean},
 	"mttr_p50_hours":             {table: "incident_metrics_daily", source: incidentRepairsSource, expression: deliveryHoursMedian, bind: bindMappingAsOf},
 	"mttr_p90_hours":             {table: "incident_metrics_daily", source: incidentRepairsSource, expression: deliveryHoursP90, bind: bindMappingAsOf},
-	"cycle_time_p50_hours":       {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemCycleP50, orgOnly: true},
-	"cycle_time_p90_hours":       {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemCycleP90, orgOnly: true},
-	"lead_time_p50_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP50, orgOnly: true},
-	"lead_time_p90_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP90, orgOnly: true},
+	"cycle_time_p50_hours":       {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemCycleP50, teamArray: workItemOwnerTeams},
+	"cycle_time_p90_hours":       {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemCycleP90, teamArray: workItemOwnerTeams},
+	"lead_time_p50_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP50, teamArray: workItemOwnerTeams},
+	"lead_time_p90_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP90, teamArray: workItemOwnerTeams},
 }
 
 // The CI/CD pooled source holds the samples the cicd daily writer (internal/jobs/metrics/daily/cicd) stored with the
@@ -176,6 +176,14 @@ func buildPooledChartQuery(spec ChartSpec, definition metricDefinition) (string,
 			xExpression = "toString(repo_id)"
 		case spec.GroupBy == "service":
 			xExpression = "ifNull(service_id, '')"
+		case pooled.teamArray != "":
+			// Each sample once in the bucket of each team that owns it; a team filter keeps the filtered buckets.
+			join = "\n    ARRAY JOIN " + pooled.teamArray + " AS owner_team_id"
+			xExpression = "owner_team_id"
+			if len(spec.FilterTeams) > 0 {
+				where = append(where, "owner_team_id IN {filter_teams:Array(String)}")
+				parameters = append(parameters, clickhouse.Named("filter_teams", spec.FilterTeams))
+			}
 		default:
 			ownerJoin, named, err := repositoryOwnerJoin(spec.OrganizationID, spec.FilterTeams, pooled.asOf)
 			if err != nil {
@@ -189,11 +197,17 @@ func buildPooledChartQuery(spec ChartSpec, definition metricDefinition) (string,
 	if spec.GroupBy == "" && (spec.ChartType == "line" || spec.ChartType == "heatmap") {
 		xExpression, xType, temporal = "toDate(day)", "Date", true
 	}
-	if len(spec.FilterTeams) > 0 && definition.hasDimension("team") && spec.GroupBy != "team" {
+	switch {
+	case len(spec.FilterTeams) == 0 || !definition.hasDimension("team") || spec.GroupBy == "team":
+	case pooled.teamArray != "" && len(spec.FilterTeams) == 1:
+		where = append(where, "has("+pooled.teamArray+", {filter_team:String})")
+		parameters = append(parameters, clickhouse.Named("filter_team", spec.FilterTeams[0]))
+	case pooled.teamArray != "":
+		// Several teams with no team group: a sample once when any of them owns it.
+		where = append(where, "hasAny("+pooled.teamArray+", {filter_teams:Array(String)})")
+		parameters = append(parameters, clickhouse.Named("filter_teams", spec.FilterTeams))
+	default:
 		condition, bindings := teamscope.RepoCondition(spec.OrganizationID, "toString(repo_id)", spec.FilterTeams, pooled.asOf)
-		if condition == "" {
-			condition = "0"
-		}
 		named, err := pooledNamedArguments(bindings)
 		if err != nil {
 			return "", nil, err

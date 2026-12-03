@@ -88,9 +88,9 @@ func TestHotspots_PassesTheScopeArgumentsToTheRead(t *testing.T) {
 	}
 }
 
-// CHAOS-14642: a blank team id is no team scope (teamscope.RepoCondition drops it): teamIds [""] sends the same
-// statements and bindings as a request with no teamIds, so it reads the org's rows and never widens past them.
-func TestHotspots_BlankTeamIDIsTheOrgScope(t *testing.T) {
+// CHAOS-14660: teamIds [""] names teams and holds no usable id: it matches nothing, it never reads the org's rows. The
+// statements carry the no-match condition and no ownership subquery, and the bindings are the request's own.
+func TestHotspots_BlankTeamIDMatchesNothing(t *testing.T) {
 	const query = `query($input: HotspotsInput!) { hotspots(input: $input) { rows { repoId } repos { repoId } } }`
 	run := func(t *testing.T, input map[string]any) *statementRecordingClient {
 		t.Helper()
@@ -113,15 +113,22 @@ func TestHotspots_BlankTeamIDIsTheOrgScope(t *testing.T) {
 	}
 	reference := run(t, map[string]any{})
 	got := run(t, map[string]any{"teamIds": []string{""}})
-	if !reflect.DeepEqual(got.statements, reference.statements) {
-		t.Errorf("teamIds [\"\"] statements differ from the request with no teamIds:\n%v\nwant\n%v", got.statements, reference.statements)
+	if reflect.DeepEqual(got.statements, reference.statements) {
+		t.Error("teamIds [\"\"] sent the statements of a request with no teamIds: it widened to the org")
 	}
 	if !reflect.DeepEqual(got.bindings, reference.bindings) {
 		t.Errorf("teamIds [\"\"] bindings differ from the request with no teamIds:\n%v\nwant\n%v", got.bindings, reference.bindings)
 	}
+	noMatch := 0
 	for i, s := range got.statements {
 		if strings.Contains(s, teamscope.Marker) {
 			t.Errorf("statement %d carries the team ownership condition for a blank team id", i)
 		}
+		if strings.Contains(s, teamscope.NoMatchCondition) {
+			noMatch++
+		}
+	}
+	if noMatch == 0 {
+		t.Error("no statement carries the no-match condition")
 	}
 }

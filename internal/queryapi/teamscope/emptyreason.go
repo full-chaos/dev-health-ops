@@ -140,8 +140,12 @@ SETTINGS max_execution_time = 30
 
 // TeamOwnsNoRepository is the reason of a team scope that owns nothing: ReasonTeamOwnsNoRepository when the
 // selected teams together hold no repository of the organization at asOf, by the one ownership rule of
-// RepoCondition, else nil. No team id (empty strings dropped) is no team scope and costs no statement.
+// RepoCondition, else nil. No team id (an absent list) is no team scope and costs no statement; a list of only blank ids owns nothing, with no statement.
 func TeamOwnsNoRepository(ctx context.Context, client QueryClient, orgID string, teamIDs []string, asOf time.Time) (*EmptyReason, error) {
+	if BlankOnly(teamIDs) {
+		reason := ReasonTeamOwnsNoRepository
+		return &reason, nil
+	}
 	condition, bindings := RepoCondition(orgID, "toString(id)", teamIDs, asOf)
 	if condition == "" {
 		return nil, nil

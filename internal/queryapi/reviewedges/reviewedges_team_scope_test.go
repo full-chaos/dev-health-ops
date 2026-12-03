@@ -96,7 +96,6 @@ func TestResolveScoped_NoTeamScopeIsByteEqualToResolve(t *testing.T) {
 	for name, scope := range map[string]Scope{
 		"nil team ids":    {RepoIDs: []string{"repo-a"}},
 		"empty team ids":  {RepoIDs: []string{"repo-a"}, TeamIDs: []string{}},
-		"blank team ids":  {RepoIDs: []string{"repo-a"}, TeamIDs: []string{"", ""}},
 		"asOf alone only": {RepoIDs: []string{"repo-a"}, AsOf: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)},
 	} {
 		statement, bindings := scopedStatement(t, scope, 500)
@@ -125,5 +124,15 @@ func TestResolveScoped_OwnershipIsReadAtOneBoundInstant(t *testing.T) {
 	got, ok = bindingValues(bindings)[teamscope.BindingAsOf].(time.Time)
 	if !ok || got.Before(before) || got.After(time.Now().UTC().Add(time.Second)) {
 		t.Errorf("a zero AsOf must mean now, got %v", got)
+	}
+}
+
+// CHAOS-14660: a blank-only team list narrows to nothing; it never reads as the statement of no team scope.
+func TestResolveScoped_BlankOnlyTeamIDsMatchNothing(t *testing.T) {
+	for _, ids := range [][]string{{""}, {"", " "}} {
+		statement, _ := scopedStatement(t, Scope{RepoIDs: []string{"repo-a"}, TeamIDs: ids}, 500)
+		if strings.Contains(statement, teamscope.Marker) || !strings.Contains(statement, teamscope.NoMatchCondition) {
+			t.Errorf("ids %q: want the no-match condition and no ownership subquery:\n%s", ids, statement)
+		}
 	}
 }

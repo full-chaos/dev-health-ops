@@ -110,11 +110,11 @@ func jiraAtlassianCompleteHandler(t *testing.T) JiraAtlassianRouteHandler {
 }
 
 // jiraAtlassianRawOnlyDestinations is the effect set of one Jira work-items
-// unit: the six canonical facts, worklogs, the two project-membership tables
-// and the evaluated-empty ai_attribution effect.
+// unit: the six canonical facts, worklogs, the two project-membership tables,
+// the dev-status read markers and the evaluated-empty ai_attribution effect.
 var jiraAtlassianRawOnlyDestinations = []string{
 	"ai_attribution", "project_membership_transitions", "projects", "sprints",
-	"work_item_dependencies", "work_item_interactions", "work_item_reopen_events",
+	"work_item_dependencies", "work_item_interactions", "work_item_link_reads", "work_item_reopen_events",
 	"work_item_transitions", "work_items", "worklogs",
 }
 

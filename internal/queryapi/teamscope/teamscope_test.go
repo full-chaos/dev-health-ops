@@ -65,7 +65,7 @@ func TestRepoConditionBindsOrgTeamsAndInstant(t *testing.T) {
 // team ids means the CALLER has no team scope to apply. It never means "this
 // team owns nothing", which is a real answer the condition itself returns.
 func TestRepoConditionEmptyTeamsIsNoCondition(t *testing.T) {
-	for _, teamIDs := range [][]string{nil, {}, {""}, {"", ""}} {
+	for _, teamIDs := range [][]string{nil, {}} {
 		condition, bindings := RepoCondition("org-1", "repo_id", teamIDs, asOf)
 		if condition != "" || bindings != nil {
 			t.Fatalf("RepoCondition(%q) = (%q, %+v), want no condition and no bindings", teamIDs, condition, bindings)
@@ -518,7 +518,7 @@ func TestNarrowRepoScopeTextColumnStaysText(t *testing.T) {
 // RepoShare is a lookup in one constant map under its own binding names; no team id = no expression.
 func TestRepoShareIsAMapLookupUnderItsOwnBindings(t *testing.T) {
 	asOf := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)
-	if expr, bindings := RepoShare("org", "repo_id", []string{"", ""}, asOf); expr != "" || bindings != nil {
+	if expr, bindings := RepoShare("org", "repo_id", nil, asOf); expr != "" || bindings != nil {
 		t.Fatalf("RepoShare(no team) = (%q, %v), want none", expr, bindings)
 	}
 	expr, bindings := RepoShare("org", "pr.repo_id", []string{"", "team-a"}, asOf)

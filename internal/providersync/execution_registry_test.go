@@ -33,11 +33,11 @@ func TestAggregateProviderDescriptorsAreNativeReadyAndPlannableMatchesTopology(t
 		{"gitlab", "work-item-projects", false, workItemRouteDestinations()},
 		{"gitlab", "work-item-history", false, workItemRouteDestinations()},
 		{"gitlab", "work-item-comments", false, workItemRouteDestinations()},
-		{"jira", "work-items", true, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects")},
-		{"jira", "work-item-labels", false, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects")},
-		{"jira", "work-item-projects", false, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects")},
-		{"jira", "work-item-history", false, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects")},
-		{"jira", "work-item-comments", false, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects")},
+		{"jira", "work-items", true, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects", "work_item_link_reads")},
+		{"jira", "work-item-labels", false, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects", "work_item_link_reads")},
+		{"jira", "work-item-projects", false, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects", "work_item_link_reads")},
+		{"jira", "work-item-history", false, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects", "work_item_link_reads")},
+		{"jira", "work-item-comments", false, append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects", "work_item_link_reads")},
 		{"linear", "work-items", true, append(workItemRouteDestinations(), "project_membership_transitions", "projects")},
 		{"linear", "work-item-labels", false, append(workItemRouteDestinations(), "project_membership_transitions", "projects")},
 		{"linear", "work-item-projects", false, append(workItemRouteDestinations(), "project_membership_transitions", "projects")},
@@ -269,7 +269,7 @@ func TestGitHubWorkItemFamilyIsAtomicAndCanonicalClaimOnly(t *testing.T) {
 		wantDestinations := workItemRouteDestinations()
 		switch provider {
 		case "jira":
-			wantDestinations = append(wantDestinations, "worklogs", "project_membership_transitions", "projects")
+			wantDestinations = append(wantDestinations, "worklogs", "project_membership_transitions", "projects", "work_item_link_reads")
 		case "linear":
 			wantDestinations = append(wantDestinations, "project_membership_transitions", "projects")
 		}

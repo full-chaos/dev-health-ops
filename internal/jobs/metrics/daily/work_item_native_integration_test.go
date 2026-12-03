@@ -233,15 +233,6 @@ func TestWorkItemExecutorsRoundTripAgainstRealClickHouse(t *testing.T) {
 	// story_points and assignees carry their REAL types -- that is the point of
 	// item (2) above.
 	for _, statement := range []string{
-		`CREATE TABLE work_items (
-    repo_id UUID, work_item_id String, provider String, status String,
-    project_key String, project_id String, native_team_key String, project_name String,
-    type String, assignees Array(String),
-    created_at DateTime64(3, 'UTC'), started_at Nullable(DateTime64(3, 'UTC')),
-    completed_at Nullable(DateTime64(3, 'UTC')), closed_at Nullable(DateTime64(3, 'UTC')),
-    story_points Nullable(Float64),
-    org_id String, last_synced DateTime64(3, 'UTC')
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, work_item_id)`,
 		`CREATE TABLE work_item_team_attributions (
     org_id String, repo_id UUID, work_item_id String, provider String,
     team_id Nullable(String), team_name Nullable(String),
@@ -285,7 +276,7 @@ ORDER BY (org_id, day, provider, work_scope_id, ifNull(team_id, ''))`,
 			t.Fatal(err)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_item_transitions", "work_item_user_metrics_daily")
+	chschema.CreateTables(ctx, t, conn, "work_items", "work_item_transitions", "work_item_user_metrics_daily")
 
 	assertFixtureSchemaMatchesProduction(ctx, t, conn)
 

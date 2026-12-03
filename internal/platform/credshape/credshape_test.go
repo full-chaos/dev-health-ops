@@ -210,3 +210,20 @@ func TestAnyCredentialShaped(t *testing.T) {
 		t.Fatal("an unavailable scanner must count every value as credential-shaped")
 	}
 }
+
+func TestPEMBodyLinesTakeOnlyTheLinesInsideABlock(t *testing.T) {
+	begin, end := "-----BEGIN SYN KEY-----", "-----END SYN KEY-----"
+	cases := map[string][]string{
+		"Bag Attributes\n    localKeyID: 01 02\n" + begin + "\nProc-Type: 4,ENCRYPTED\nDEK-Info: SYN,00\n\nSYNBODY1\r\n  SYNBODY2  \n" + end + "\nCertificate chain\n" +
+			"-----BEGIN SYN CERT-----\nSYNCERT1\n-----END SYN CERT-----\nKey export complete\n": {"SYNBODY1", "SYNBODY2", "SYNCERT1"},
+		begin + "\nSYNBODY1\n":                               nil,
+		"SYNBODY1\n" + end + "\n":                            nil,
+		"see " + begin + " and " + end + " here\nSYNBODY1\n": nil,
+		"syn-line-one-aaaa\nsyn-line-two-bbbb":               nil,
+	}
+	for value, want := range cases {
+		if got := PEMBodyLines(value); strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("PEMBodyLines(%q) = %q, want %q", value, got, want)
+		}
+	}
+}

@@ -678,9 +678,9 @@ func configureWithRoutes(
 // Close until its own timeout.
 type keyStatesComponent struct{ states *token.KeyStates }
 
-func (keyStatesComponent) Name() string                     { return "auth-key-states" }
-func (keyStatesComponent) Start(context.Context) error      { return nil }
-func (k keyStatesComponent) Shutdown(context.Context) error { k.states.Close(); return nil }
+func (keyStatesComponent) Name() string                         { return "auth-key-states" }
+func (keyStatesComponent) Start(context.Context) error          { return nil }
+func (k keyStatesComponent) Shutdown(ctx context.Context) error { k.states.Close(ctx); return nil }
 
 // listener is the surface a socket-binding component exposes: its lifecycle,
 // the errors it can raise after a successful bind, and the address it bound.

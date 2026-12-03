@@ -64,11 +64,11 @@ var frozenWorldDigests = map[string]string{
 	"testdata/generate/synthetic_ci-metrics-executed-proof__repo_r1_7d_c5_p20_t1_s4276_raw.json.gz": "8470b539f55e1ecd22b8ba9b52dd0921a9b51222dfd6a7d5a8050139e9f2abd8",
 	// The provider worlds (producedWorlds).
 	"testdata/generate/linear_chaos-fx__ENG_r2_160d_c0_p4_t4_s1_raw.json.gz":                "219dced9247a0e0ba6e7b39de93b97cb1413c2f7f2881636a65f7efcd3963d6a",
-	"testdata/generate/jira_chaos-fx__PAY_r2_180d_c0_p4_t4_s1_raw.json.gz":                  "f79dbafb467011274a0d39155883a26705580cdc1c2e605b500e6d961e871a25",
+	"testdata/generate/jira_chaos-fx__PAY_r2_180d_c0_p4_t4_s1_raw.json.gz":                  "1a5983cbd6c62eeede1214b2373de2310209e30e55aa7683cba15a896b3a0af8",
 	"testdata/generate/gitlab_chaos-gl__billing-service_r2_160d_c0_p3_t4_s1_raw.json.gz":    "f752cb05e95a420f2b262e82bc7a90bc33ffb48c6d2efe4832b8386e072b5013",
 	"testdata/generate/github_chaos-fixtures__payments-api_r2_120d_c0_p6_t4_s1_raw.json.gz": "d9ce40df709e516c8285dbbdeb27f24c16a3e5ea55ec71d077aa2e5a5d0cbcb4",
 	// The mixed-provider demo world (provider_worlds_demo_*).
-	"testdata/generate/mixed_chaos-fixtures__shared-api_r18_180d_c0_p189_t8_s9440_raw.json.gz": "51c75ee2b82d98108898e2257b22aca17f45f0518737aa2157da731cb2c66478",
+	"testdata/generate/mixed_chaos-fixtures__shared-api_r18_180d_c0_p189_t8_s9440_raw.json.gz": "f0764ed1f7b783f769cb646dbb2e8ee836343bd5b17865afa60de78391cd182e",
 }
 
 // producedWorlds are the provider worlds (github of the real shape, gitlab, jira, linear): written by the

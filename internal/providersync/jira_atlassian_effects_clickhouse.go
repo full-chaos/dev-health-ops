@@ -26,6 +26,8 @@ var jiraAtlassianEffectDestinations = []string{
 	// claim.
 	"project_membership_transitions",
 	"projects",
+	// CHAOS-14835: the issues whose dev-status links were read in full.
+	"work_item_link_reads",
 }
 
 func JiraAtlassianEffectDestinations() []string {
@@ -44,7 +46,8 @@ func BuildJiraAtlassianEffects(rows jiraAtlassianRows) ([]EffectBatch, error) {
 		"project_membership_transitions": func(value jiraAtlassianRows) []json.RawMessage {
 			return marshalJiraRows(value.ProjectMemberships)
 		},
-		"projects": func(value jiraAtlassianRows) []json.RawMessage { return marshalJiraRows(value.Projects) },
+		"projects":             func(value jiraAtlassianRows) []json.RawMessage { return marshalJiraRows(value.Projects) },
+		"work_item_link_reads": func(value jiraAtlassianRows) []json.RawMessage { return marshalJiraRows(value.LinkReads) },
 	}
 	if len(projections) != len(jiraAtlassianEffectDestinations) {
 		return nil, ErrInvalidConfiguration
@@ -99,6 +102,7 @@ type JiraAtlassianClickHouseEffects struct {
 	Worklogs           JiraAtlassianWorklogEffectAdapter
 	ProjectMemberships JiraWorkItemEffectAdapter
 	Projects           JiraWorkItemEffectAdapter
+	LinkReads          jiraAtlassianEffectAdapter
 }
 
 func NewJiraAtlassianClickHouseEffects(conn driver.Conn, lease providerfoundation.LeaseGuard) JiraAtlassianClickHouseEffects {
@@ -113,6 +117,7 @@ func NewJiraAtlassianClickHouseEffects(conn driver.Conn, lease providerfoundatio
 		Worklogs:           JiraWorklogsClickHouseAdapter{Conn: conn},
 		ProjectMemberships: GitHubProjectMembershipClickHouseAdapter{Conn: conn},
 		Projects:           JiraProjectCatalogClickHouseAdapter{Delegate: GitHubProjectCatalogClickHouseAdapter{Conn: conn}},
+		LinkReads:          JiraLinkReadsClickHouseAdapter{Conn: conn},
 	}
 }
 
@@ -228,6 +233,11 @@ func (sink JiraAtlassianClickHouseEffects) adapterForDestination(destination str
 			return nil, false
 		}
 		return jiraAtlassianGitHubAdapter{sink.Projects}, true
+	case "work_item_link_reads":
+		if sink.LinkReads == nil {
+			return nil, false
+		}
+		return sink.LinkReads, true
 	default:
 		return nil, false
 	}
@@ -365,7 +375,112 @@ func jiraWorklogValues(row jiraWorklogRow) []any {
 
 func clickHouseMicros(value time.Time) time.Time { return value.UTC().Truncate(time.Microsecond) }
 
+// JiraLinkReadsClickHouseAdapter writes and reads back the work_item_link_reads markers (CHAOS-14835).
+type JiraLinkReadsClickHouseAdapter struct{ Conn driver.Conn }
+
+const jiraLinkReadsInsert = `INSERT INTO work_item_link_reads (org_id, provider, work_item_id, link_kind, read_at)`
+const jiraLinkReadsSelect = `SELECT org_id, provider, work_item_id, link_kind, read_at FROM work_item_link_reads FINAL WHERE org_id = ? AND link_kind = ? AND work_item_id = ?`
+
+// jiraLinkReadEffectRows decodes and fences one work_item_link_reads effect: every row of the identity's organization
+// and well formed, deduplicated by the table's sorting key as the engine keeps them.
+func jiraLinkReadEffectRows(conn driver.Conn, identity JiraWorkItemEffectIdentity, effect EffectBatch) ([]jiraWorkItemLinkReadRow, error) {
+	rows, err := decodeEffectRows[jiraWorkItemLinkReadRow](effect)
+	if err != nil {
+		return nil, err
+	}
+	if effect.Destination != "work_item_link_reads" || identity.Destination != "work_item_link_reads" || identity.OrgID == "" || identity.RowCount != len(effect.Rows) || (len(rows) > 0 && conn == nil) {
+		return nil, ErrInvalidConfiguration
+	}
+	for _, row := range rows {
+		if row.OrgID != identity.OrgID || !validJiraLinkRead(row) {
+			return nil, ErrInvalidConfiguration
+		}
+	}
+	return dedupeBySortingKey(rows, jiraLinkReadSortingKey), nil
+}
+
+func (adapter JiraLinkReadsClickHouseAdapter) WriteJiraAtlassianEffect(ctx context.Context, identity JiraWorkItemEffectIdentity, effect EffectBatch) error {
+	if ctx == nil {
+		return ErrInvalidConfiguration
+	}
+	rows, err := jiraLinkReadEffectRows(adapter.Conn, identity, effect)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	batch, err := adapter.Conn.PrepareBatch(ctx, jiraLinkReadsInsert)
+	if err != nil {
+		return err
+	}
+	defer batch.Abort()
+	for _, row := range rows {
+		if err := batch.Append(row.OrgID, row.Provider, row.WorkItemID, row.LinkKind, clickHouseMillis(row.ReadAt)); err != nil {
+			return err
+		}
+	}
+	return batch.Send()
+}
+
+func (adapter JiraLinkReadsClickHouseAdapter) InspectJiraAtlassianEffect(ctx context.Context, identity JiraWorkItemEffectIdentity, effect EffectBatch) (EffectInspection, error) {
+	if ctx == nil {
+		return EffectConflict, ErrInvalidConfiguration
+	}
+	rows, err := jiraLinkReadEffectRows(adapter.Conn, identity, effect)
+	if err != nil {
+		return EffectConflict, err
+	}
+	if len(rows) == 0 {
+		return EffectAbsent, nil
+	}
+	return foldWorkItemInspections(rows, func(row jiraWorkItemLinkReadRow) (EffectInspection, error) {
+		result, err := adapter.Conn.Query(ctx, jiraLinkReadsSelect, row.OrgID, row.LinkKind, row.WorkItemID)
+		if err != nil {
+			return EffectConflict, err
+		}
+		defer result.Close()
+		var actual jiraWorkItemLinkReadRow
+		found := 0
+		for result.Next() {
+			if err := result.Scan(&actual.OrgID, &actual.Provider, &actual.WorkItemID, &actual.LinkKind, &actual.ReadAt); err != nil {
+				return EffectConflict, err
+			}
+			found++
+		}
+		if err := result.Err(); err != nil {
+			return EffectConflict, err
+		}
+		if verdict, final := workItemReadbackVerdict(found); final {
+			return verdict, nil
+		}
+		if verdict, final := workItemVersionVerdict(actual.ReadAt, clickHouseMillis(row.ReadAt)); final {
+			return verdict, nil
+		}
+		if actual.OrgID != row.OrgID || actual.Provider != row.Provider || actual.WorkItemID != row.WorkItemID || actual.LinkKind != row.LinkKind {
+			return EffectConflict, nil
+		}
+		return EffectExact, nil
+	})
+}
+
+func validJiraLinkRead(row jiraWorkItemLinkReadRow) bool {
+	return row.Provider == "jira" && row.OrgID != "" && row.WorkItemID != "" && row.LinkKind == jiraDevStatusLinkKind && !row.ReadAt.IsZero()
+}
+
+func validateJiraLinkRead(row jiraWorkItemLinkReadRow, claim Claim) error {
+	if row.OrgID != claim.OrgID || !validJiraLinkRead(row) {
+		return providerfoundation.ErrInvalidScope
+	}
+	return nil
+}
+
+func jiraLinkReadSortingKey(row jiraWorkItemLinkReadRow) string {
+	return row.OrgID + "\x00" + row.LinkKind + "\x00" + row.WorkItemID
+}
+
 // Compile-time proof that the new adapter is accepted by the route sink.
 var _ JiraAtlassianWorklogEffectAdapter = JiraWorklogsClickHouseAdapter{}
+var _ jiraAtlassianEffectAdapter = JiraLinkReadsClickHouseAdapter{}
 var _ EffectSink = JiraAtlassianClickHouseEffects{}
 var _ EffectReadback = JiraAtlassianClickHouseEffects{}

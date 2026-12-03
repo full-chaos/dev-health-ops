@@ -88,7 +88,7 @@ type storedRefund struct {
 	invoice                                      *uuid.UUID
 	charge, intent, reason, description, failure *string
 	currency, status                             string
-	amount                                       int32
+	amount                                       int64
 	stripeRefundID                               *string
 }
 
@@ -163,8 +163,8 @@ func (h handlers) upsertStripeRefund(ctx context.Context, tx pgx.Tx, event pyjso
 	}
 	var amount *int64
 	if number, isInt := attr(event, "amount", nil).(pyjson.Int); isInt {
-		if !fitsInt4(number) {
-			h.logger.ErrorContext(ctx, "Refusing refund webhook event: the amount exceeds the stored integer range",
+		if !number.IsInt64() {
+			h.logger.ErrorContext(ctx, "Refusing refund webhook event: the amount exceeds the stored bigint range",
 				"stripe_refund_id", stripeRefundID)
 			countRefundDecision(ctx, skipAmount)
 			return nil
@@ -319,7 +319,7 @@ func (h handlers) upsertStripeRefund(ctx context.Context, tx pgx.Tx, event pyjso
 	newIntent := refundRef(event, "payment_intent", stored.intent)
 	newAmount := stored.amount
 	if amount != nil {
-		newAmount = int32(*amount)
+		newAmount = *amount
 	}
 	newCurrency := stored.currency
 	if currency != "" {

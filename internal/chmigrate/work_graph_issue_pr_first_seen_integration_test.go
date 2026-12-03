@@ -135,3 +135,45 @@ WHERE org_id = ? AND repo_id = toUUID(?) AND work_item_id = ? AND pr_number = ?`
 		t.Fatalf("after the fill statement: first seen %q of the new link, want the one stored sync", got)
 	}
 }
+
+// INVARIANT (CHAOS-14851): the view keeps the EARLIEST last_synced of a link
+// within one insert block, not the latest. Two rows of one link in one INSERT
+// reach the view as one block, which it groups by the link key; a view that
+// takes max(last_synced) there stores the later time, and the reader's
+// min() cannot undo it. (Two separate inserts hide that plant: each stores
+// its own row and min() over the rows still finds the earlier one.)
+func TestIssuePRLinkFirstSeenViewKeepsTheEarlierRowOfOneInsertBlock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	instance, err := containers.StartClickHouse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer closeCancel()
+		_ = instance.Close(closeCtx)
+	})
+	chschema.Apply(ctx, t, instance)
+	conn, err := clickhousestore.Open(ctx, clickhousestore.DefaultConfig(instance.URI))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := conn.Exec(ctx, `INSERT INTO work_graph_issue_pr (repo_id, work_item_id, pr_number, confidence, provenance, evidence, last_synced, org_id) VALUES
+('00000000-0000-0000-0000-00000000000c', 'jira:B-1', 3, 1.0, 'native', 'e', '2026-08-05 10:00:00.000', 'org-a'),
+('00000000-0000-0000-0000-00000000000c', 'jira:B-1', 3, 1.0, 'native', 'e', '2026-08-01 10:00:00.000', 'org-a')`); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	var rows uint64
+	if err := conn.QueryRow(ctx, `
+SELECT toString(min(first_seen_at)), count()
+FROM work_graph_issue_pr_first_seen
+WHERE org_id = 'org-a' AND work_item_id = 'jira:B-1' AND pr_number = 3`).Scan(&stored, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 || stored != "2026-08-01 10:00:00.000" {
+		t.Fatalf("one insert block of two rows of one link: %d stored row(s), first seen %q, want 1 row holding the earlier time 2026-08-01 10:00:00.000", rows, stored)
+	}
+}

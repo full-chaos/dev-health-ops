@@ -98,10 +98,6 @@ func (executor *WorkItemExecutor) ComputeFamily(
 		}
 		return retracted, nil
 	}
-	cycleTimes, err := keepCycleTimesOfCurrentCopies(ctx, executor.conn, run.OrganizationID, read.OrgWinnerRepos, views.Org.CycleTimes)
-	if err != nil {
-		return 0, err
-	}
 	slog.Default().DebugContext(ctx, "work_item_user_metrics_rows",
 		"org_id", run.OrganizationID, "day", scope.day.Format("2006-01-02"),
 		"user_rows", len(views.Org.UserMetricsDaily), "persons_spanning_teams", views.Org.UserRowsSpanningTeams)
@@ -110,6 +106,10 @@ func (executor *WorkItemExecutor) ComputeFamily(
 	// Each Write* call reports its true row count on an ambiguous Send error,
 	// so the count is added before the error check. Each view's rows are
 	// written under that view; cycle times are per item, from the org set.
+	// The cycle rows are not decided on a second read of the item copies: they
+	// come from the same copy snapshot as the daily rows (keepCurrentCopiesOfDay),
+	// so a sync that lands during the compute cannot put them under another key
+	// (CHAOS-13916). A reopen that lands meanwhile is retracted below.
 	total, err := WriteWorkItemMetricsDaily(
 		ctx, executor.conn, run.OrganizationID, scope.day,
 		views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, views.TeamSet.MetricsDaily, computedAt,
@@ -125,7 +125,7 @@ func (executor *WorkItemExecutor) ComputeFamily(
 		return wrapWorkItemScopePartialWrite("work_item", total, partition, err)
 	}
 	written, err = WriteWorkItemCycleTimes(
-		ctx, executor.conn, run.OrganizationID, cycleTimes, computedAt,
+		ctx, executor.conn, run.OrganizationID, views.Org.CycleTimes, computedAt,
 	)
 	total += written
 	if err != nil {

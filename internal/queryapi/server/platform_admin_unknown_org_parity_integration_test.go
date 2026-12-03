@@ -189,7 +189,6 @@ func (p *msqPDP) take() []string {
 
 func msqHandler(t *testing.T, store queryAPIUserStore, m *accessMinter, gate *pdp.Gate) http.Handler {
 	t.Helper()
-	verifier, _ := iaVerifier(t)
 	edge, err := principal.NewEdgeVerifier(store)
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +200,7 @@ func msqHandler(t *testing.T, store queryAPIUserStore, m *accessMinter, gate *pd
 	mux := http.NewServeMux()
 	for _, row := range msqRows {
 		mux.HandleFunc(row, func(w http.ResponseWriter, r *http.Request) {
-			claims, ok := authenticateRESTRequest(w, r, verifier, edge, "platform-admin-unknown-org-measure")
+			claims, ok := authenticateRESTRequest(w, r, edge, "platform-admin-unknown-org-measure")
 			if !ok {
 				return
 			}

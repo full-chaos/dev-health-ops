@@ -259,7 +259,6 @@ internal/queryapi/pdp	repo_inputs_test.go	unexpressed
 internal/queryapi/pepgate	census_test.go	unexpressed
 internal/queryapi/pepgate	legacy_site_census_test.go	unexpressed
 internal/queryapi/pepgate	repo_inputs_test.go	unexpressed
-internal/queryapi/principal	verifier.go	unexpressed
 internal/queryapi/rowview	census_types_test.go	...
 internal/queryapi/rowview	census_types_test.go	unexpressed
 internal/queryapi/scancensus	census_test.go	internal/queryapi/...

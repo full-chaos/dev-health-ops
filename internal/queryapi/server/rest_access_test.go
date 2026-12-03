@@ -22,8 +22,8 @@ import (
 )
 
 // restFixture is one REST route (GET and POST /api/v1/home, the real mux
-// pattern) behind authenticateRESTRequest, with the envelope verifier and the
-// edge verifier as the route builders make them; routed when keys is set.
+// pattern) behind authenticateRESTRequest, with the edge verifier as the route
+// builders make it; routed when keys is set.
 type restFixture struct {
 	handler  http.Handler
 	reader   *accessReader
@@ -40,7 +40,7 @@ func newRESTFixture(t *testing.T, store *accessStore, setup *accessSetup) *restF
 // POST), which runs with the verified claims on the request context.
 func newRESTFixtureServing(t *testing.T, store *accessStore, setup *accessSetup, serve http.HandlerFunc) *restFixture {
 	t.Helper()
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(store))
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func newRESTFixtureServing(t *testing.T, store *accessStore, setup *accessSetup,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/home", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edge, "home")
+		claims, ok := authenticateRESTRequest(w, r, edge, "home")
 		if !ok {
 			return
 		}

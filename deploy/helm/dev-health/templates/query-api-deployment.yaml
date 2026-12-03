@@ -272,8 +272,8 @@ spec:
               valueFrom: {secretKeyRef: {name: {{ include "dev-health.secretName" . }}, key: GO_API_REGISTRY_POSTGRES_URI}}
             {{- /*
             No GO_API_ENVELOPE_* env and no envelope JWKS volume (CHAOS-13539): the effective-principal envelope is
-            retired, and query-api with no envelope key mounts every route, refuses the envelope class and has no
-            query_jwks readiness dependency (internal/queryapi/server/envelope_key.go).
+            retired: query-api reads no envelope key (CHAOS-6759), refuses the envelope class and has no query_jwks
+            readiness dependency.
             */}}
             {{- /*
             /graphql answers a browser with the Python api's CORS middleware and

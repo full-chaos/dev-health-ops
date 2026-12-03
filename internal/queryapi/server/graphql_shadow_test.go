@@ -230,12 +230,12 @@ func TestGraphQLShadowSubjectReachesTheOperation(t *testing.T) {
 		members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 		roles:   map[[2]uuid.UUID]string{{ecUser, ecOrg}: "owner"},
 	}
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	probe := &subjectProbe{}
 	mux := probe.handler()
 	auth := ecEdgeAuth(t, store)
 	byDigest := map[string]string{digestHex(iaDocument): "probe"}
-	edge := internalidentity.Public(onPattern("/graphql", withRouteProfile(graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, byDigest, verifier, auth, store, "", nil),
+	edge := internalidentity.Public(onPattern("/graphql", withRouteProfile(graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, byDigest, auth, store, "", nil),
 		graphQLEdgeDeps{auth: auth, maxBytes: defaultGraphQLMaxQueryBytes}))))
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 	request := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(`{"query": `+jsonQuote(t, iaDocument)+`}`))
@@ -252,7 +252,7 @@ func TestGraphQLShadowSubjectReachesTheOperation(t *testing.T) {
 
 	probe = &subjectProbe{}
 	mux = probe.handler()
-	query := newDocumentDispatchHandler(os.Getenv, mux, byDigest, verifier, nil, nil, "", nil)
+	query := newDocumentDispatchHandler(os.Getenv, mux, byDigest, nil, nil, "", nil)
 	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "admin"})
 	request = httptest.NewRequest(http.MethodPost, "/query", strings.NewReader(`{"query": `+jsonQuote(t, iaDocument)+`}`))
 	request.Header.Set("Authorization", "Bearer "+envelope)

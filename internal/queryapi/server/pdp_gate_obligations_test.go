@@ -31,7 +31,6 @@ func enforceAllowlistRunsNoOrgWideRead(t *testing.T, allowlist []string) {
 	quietStdLog(t)
 	m := newAccessMinter(t)
 	setup := testAccess(m.keys, nil, accessTestNow)
-	verifier, _ := iaVerifier(t)
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(newAccessStore()))
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +46,7 @@ func enforceAllowlistRunsNoOrgWideRead(t *testing.T, allowlist []string) {
 	get := newDrilldownPRsGetHandler(reader)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/drilldown/prs", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edge, "drilldown_prs")
+		claims, ok := authenticateRESTRequest(w, r, edge, "drilldown_prs")
 		if !ok {
 			return
 		}

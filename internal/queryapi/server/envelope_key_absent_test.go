@@ -19,13 +19,11 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
-// A pod with no envelope key (GO_API_ENVELOPE_JWKS_PATH, _ISSUER, _AUDIENCE unset) keeps every route mounted and
-// starts; the envelope class is refused with the bytes an unaccepted bearer gets.
+// query-api reads no envelope key (CHAOS-6759): with GO_API_ENVELOPE_JWKS_PATH, _ISSUER, _AUDIENCE unset or set, every
+// route mounts and the process starts the same way; the envelope is refused with the bytes an unaccepted bearer gets.
 
 // absentKeyBearer has no class query-api accepts: three segments, no readable JOSE header.
 const absentKeyBearer = "bm90.YSB0b2tlbg.c2ln"
-
-var envelopeKeyNames = []string{"GO_API_ENVELOPE_JWKS_PATH", "GO_API_ENVELOPE_ISSUER", "GO_API_ENVELOPE_AUDIENCE"}
 
 // absentKeyEnv turns every REST route on and gives the builders ClickHouse and registry Postgres URIs (nothing is
 // dialled by construction) and no envelope key. set adds or overrides names.
@@ -66,13 +64,13 @@ func serveRecovered(handler http.Handler, req *http.Request) (got answer) {
 
 func TestRESTRowsMountWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
-	for _, partial := range []map[string]string{nil, {"GO_API_ENVELOPE_ISSUER": iaIssuer}} {
-		getenv := absentKeyEnv(partial)
+	for _, set := range []map[string]string{nil, {"GO_API_ENVELOPE_ISSUER": iaIssuer}, fullKeyEnv("/nonexistent/jwks.json")} {
+		getenv := absentKeyEnv(set)
 		for _, group := range restGroups {
 			if needsLiveWriteConnection[group.Builder] {
 				continue
 			}
-			t.Run(fmt.Sprintf("%s/partial=%t", group.Builder, partial != nil), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/envelope_env=%d", group.Builder, len(set)), func(t *testing.T) {
 				handlers, cleanup, ok, err := group.Build(getenv, nil)
 				if cleanup != nil {
 					defer cleanup()
@@ -116,7 +114,7 @@ func TestQueryRouteConfigWithoutEnvelopeKey(t *testing.T) {
 		"no ClickHouse":         {map[string]string{"CLICKHOUSE_URI": ""}, false},
 		"no registry Postgres":  {map[string]string{"GO_API_REGISTRY_POSTGRES_URI": ""}, false},
 		"neither data store":    {map[string]string{"CLICKHOUSE_URI": "", "GO_API_REGISTRY_POSTGRES_URI": ""}, false},
-		"full envelope key set": {map[string]string{"GO_API_ENVELOPE_JWKS_PATH": "/x", "GO_API_ENVELOPE_ISSUER": "i", "GO_API_ENVELOPE_AUDIENCE": "a"}, true},
+		"full envelope key set": {fullKeyEnv("/x"), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, ok := loadQueryRouteConfig(absentKeyEnv(tc.set)); ok != tc.want {
@@ -134,17 +132,14 @@ func TestReadinessProbesWithoutEnvelopeKey(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	without := readinessProbes(fakePinger{}, fakePinger{}, nil, nil)
-	if got, want := names(without), "query_clickhouse,query_postgres"; got != want {
-		t.Fatalf("probes without an envelope key = %s, want %s", got, want)
+	probes := readinessProbes(fakePinger{}, fakePinger{}, nil)
+	if got, want := names(probes), "query_clickhouse,query_postgres"; got != want {
+		t.Fatalf("probes = %s, want %s: query-api has no envelope key dependency", got, want)
 	}
-	for _, probe := range without {
+	for _, probe := range probes {
 		if err := probe.Check(t.Context()); err != nil {
 			t.Fatalf("probe %s: %v", probe.Name, err)
 		}
-	}
-	if got, want := names(readinessProbes(fakePinger{}, fakePinger{}, fakeJWKS{}, nil)), "query_clickhouse,query_postgres,query_jwks"; got != want {
-		t.Fatalf("probes with an envelope key = %s, want %s", got, want)
 	}
 }
 
@@ -152,44 +147,45 @@ func TestReadinessProbesWithoutEnvelopeKey(t *testing.T) {
 // bytes an unaccepted bearer gets: 401 and restRefusal. The meta row reads no bearer.
 func TestRESTRowsRefuseTheEnvelopeWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
-	_, priv := iaVerifier(t)
+	priv := iaKey(t)
 	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})
-	getenv := absentKeyEnv(nil)
 	refusal := answer{http.StatusUnauthorized, restRefusal}
-	for _, group := range restGroups {
-		if needsLiveWriteConnection[group.Builder] || group.Builder == "buildMetaRoute" {
-			continue
+	for _, set := range []map[string]string{nil, fullKeyEnv(writeAbsentKeyJWKS(t, true))} {
+		getenv := absentKeyEnv(set)
+		for _, group := range restGroups {
+			if needsLiveWriteConnection[group.Builder] || group.Builder == "buildMetaRoute" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/envelope_env=%d", group.Builder, len(set)), func(t *testing.T) {
+				handlers, cleanup, ok, err := group.Build(getenv, nil)
+				if cleanup != nil {
+					defer cleanup()
+				}
+				if err != nil || !ok {
+					t.Fatalf("Build ok=%v err=%v without the envelope key", ok, err)
+				}
+				for i, mount := range group.Mounts {
+					path := pathParameter.ReplaceAllString(mount.Pattern, "x")
+					send := func(bearer string) answer {
+						req := httptest.NewRequest(mount.Methods[0], path, nil)
+						req.Header.Set("Authorization", "Bearer "+bearer)
+						return serveRecovered(handlers[i], req)
+					}
+					unaccepted := send(absentKeyBearer)
+					if unaccepted != refusal {
+						t.Errorf("%s %s unaccepted bearer: got %+v, want %+v", mount.Methods[0], mount.Pattern, unaccepted, refusal)
+					}
+					if got := send(envelope); got != unaccepted {
+						t.Errorf("%s %s envelope: got %+v, want the unaccepted bearer's %+v", mount.Methods[0], mount.Pattern, got, unaccepted)
+					}
+				}
+			})
 		}
-		t.Run(group.Builder, func(t *testing.T) {
-			handlers, cleanup, ok, err := group.Build(getenv, nil)
-			if cleanup != nil {
-				defer cleanup()
-			}
-			if err != nil || !ok {
-				t.Fatalf("Build ok=%v err=%v without the envelope key", ok, err)
-			}
-			for i, mount := range group.Mounts {
-				path := pathParameter.ReplaceAllString(mount.Pattern, "x")
-				send := func(bearer string) answer {
-					req := httptest.NewRequest(mount.Methods[0], path, nil)
-					req.Header.Set("Authorization", "Bearer "+bearer)
-					return serveRecovered(handlers[i], req)
-				}
-				unaccepted := send(absentKeyBearer)
-				if unaccepted != refusal {
-					t.Errorf("%s %s unaccepted bearer: got %+v, want %+v", mount.Methods[0], mount.Pattern, unaccepted, refusal)
-				}
-				if got := send(envelope); got != unaccepted {
-					t.Errorf("%s %s envelope: got %+v, want the unaccepted bearer's %+v", mount.Methods[0], mount.Pattern, got, unaccepted)
-				}
-			}
-		})
 	}
 }
 
-// absentKeyRESTMux is authenticateRESTRequest on /api/v1/home over verifier (nil = no envelope key) and an edge
-// verifier routed for the user access token.
-func absentKeyRESTMux(t *testing.T, verifier *principal.Verifier, setup *accessSetup) http.Handler {
+// absentKeyRESTMux is authenticateRESTRequest on /api/v1/home over an edge verifier routed for the user access token.
+func absentKeyRESTMux(t *testing.T, setup *accessSetup) http.Handler {
 	t.Helper()
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(newAccessStore()))
 	if err != nil {
@@ -200,7 +196,7 @@ func absentKeyRESTMux(t *testing.T, verifier *principal.Verifier, setup *accessS
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/home", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edge, "home")
+		claims, ok := authenticateRESTRequest(w, r, edge, "home")
 		if !ok {
 			return
 		}
@@ -210,15 +206,13 @@ func absentKeyRESTMux(t *testing.T, verifier *principal.Verifier, setup *accessS
 	return mux
 }
 
-// With no envelope key the REST carrier refuses the envelope as an unaccepted bearer, and answers the user access
-// token exactly as a pod with the key does.
+// The REST carrier refuses the envelope as an unaccepted bearer and serves the user access token.
 func TestRESTCarrierWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
 	m := newAccessMinter(t)
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})
-	without := absentKeyRESTMux(t, nil, testAccess(m.keys, nil, accessTestNow))
-	with := absentKeyRESTMux(t, verifier, testAccess(m.keys, nil, accessTestNow))
+	without := absentKeyRESTMux(t, testAccess(m.keys, nil, accessTestNow))
 	send := func(handler http.Handler, bearer string) answer {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/home", nil)
 		req.Header.Set("Authorization", "Bearer "+bearer)
@@ -233,21 +227,17 @@ func TestRESTCarrierWithoutEnvelopeKey(t *testing.T) {
 	}
 	member := m.mint(ecUser, nil, nil)
 	served := answer{http.StatusOK, `{"org":"` + ecOrg.String() + `"}`}
-	if got, before := send(without, member), send(with, member); got != before || got != served {
-		t.Errorf("user access token without the key: got %+v, with the key %+v, want both %+v", got, before, served)
-	}
-	orgless := m.mint(ecUser, map[string]any{"org_id": nil}, nil)
-	if got, before := send(without, orgless), send(with, orgless); got != before {
-		t.Errorf("org-less user access token without the key: got %+v, with the key %+v", got, before)
+	if got := send(without, member); got != served {
+		t.Errorf("user access token: got %+v, want %+v", got, served)
 	}
 }
 
 // With no envelope key the /query carrier refuses the envelope with the bare 401 an unaccepted bearer gets.
 func TestQueryCarrierRefusesTheEnvelopeWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
-	_, priv := iaVerifier(t)
+	priv := iaKey(t)
 	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "admin"})
-	handler, seen := iaDispatch(t, nil)
+	handler, seen := iaDispatch(t)
 	send := func(bearer string) answer {
 		body, err := json.Marshal(map[string]string{"query": iaDocument})
 		if err != nil {
@@ -316,43 +306,20 @@ func buildLog(t *testing.T, env map[string]string) string {
 	return buf.String()
 }
 
-// The process says once, at start, that the envelope class is retired, and names the unset keys (names only).
-func TestEnvelopeRetiredLineAtStart(t *testing.T) {
+// A pod that still sets the envelope key starts as one without it: no envelope line, no value in the log.
+func TestEnvelopeEnvIsIgnoredAtStart(t *testing.T) {
 	plantRows(t)
-	const line = "envelope class retired: no envelope key configured"
 	const pathValue = "/secret-looking/path/jwks.json"
-	for name, tc := range map[string]struct {
-		env     map[string]string
-		lines   int
-		names   []string
-		unnamed []string
-	}{
-		"no key":                            {nil, 1, envelopeKeyNames, nil},
-		"path only":                         {map[string]string{"GO_API_ENVELOPE_JWKS_PATH": pathValue}, 1, envelopeKeyNames[1:], envelopeKeyNames[:1]},
-		"issuer only":                       {map[string]string{"GO_API_ENVELOPE_ISSUER": iaIssuer}, 1, []string{envelopeKeyNames[0], envelopeKeyNames[2]}, envelopeKeyNames[1:2]},
-		"key set":                           {fullKeyEnv(writeAbsentKeyJWKS(t, true)), 0, nil, nil},
-		"key set, JWKS holds no usable key": {fullKeyEnv(writeAbsentKeyJWKS(t, false)), 1, envelopeKeyNames[:1], envelopeKeyNames[1:]},
+	for name, env := range map[string]map[string]string{
+		"no key":    nil,
+		"path only": {"GO_API_ENVELOPE_JWKS_PATH": pathValue},
+		"key set":   fullKeyEnv(writeAbsentKeyJWKS(t, true)),
+		"no usable": fullKeyEnv(writeAbsentKeyJWKS(t, false)),
 	} {
 		t.Run(name, func(t *testing.T) {
-			out := buildLog(t, tc.env)
-			if got := strings.Count(out, line); got != tc.lines {
-				t.Fatalf("%q lines = %d, want %d; log:\n%s", line, got, tc.lines, out)
-			}
-			var retired string
-			for _, l := range strings.Split(out, "\n") {
-				if strings.Contains(l, line) {
-					retired = l
-				}
-			}
-			for _, n := range tc.names {
-				if !strings.Contains(retired, n) {
-					t.Errorf("line %q does not name unset %s", retired, n)
-				}
-			}
-			for _, n := range tc.unnamed {
-				if strings.Contains(retired, n) {
-					t.Errorf("line %q names %s, which is set", retired, n)
-				}
+			out := buildLog(t, env)
+			if strings.Contains(out, "envelope") {
+				t.Errorf("the start log names the envelope: %s", out)
 			}
 			if strings.Contains(out, pathValue) || strings.Contains(out, iaIssuer) {
 				t.Errorf("the log carries a value: %s", out)

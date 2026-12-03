@@ -72,7 +72,6 @@ func (c *recordingClickHouse) boundOrgs(orgs ...uuid.UUID) map[string]bool {
 // identityResolutionHarness is /graphql over the real chain and executor.
 func identityResolutionHarness(t *testing.T, store policy.Store) (http.Handler, *recordingClickHouse) {
 	t.Helper()
-	verifier, _ := iaVerifier(t)
 	clickHouse := &recordingClickHouse{}
 	executor := newGraphQLServer(&graph.Resolver{ClickHouse: clickHouse})
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"busFactor": true, "dataHealth": true})
@@ -80,7 +79,7 @@ func identityResolutionHarness(t *testing.T, store policy.Store) (http.Handler, 
 	mux.Register("dataHealth", executor)
 	byDigest := map[string]string{digestHex(irBusFactorDocument): "busFactor", digestHex(irDataHealthDocument): "dataHealth"}
 	auth := ecEdgeAuth(t, store)
-	pipeline := newDocumentDispatchHandler(os.Getenv, mux, byDigest, verifier, auth, store, "", nil)
+	pipeline := newDocumentDispatchHandler(os.Getenv, mux, byDigest, auth, store, "", nil)
 	return internalidentity.Public(onPattern("/graphql", graphQLEdgeChain(pipeline, graphQLEdgeDeps{auth: auth, maxBytes: defaultGraphQLMaxQueryBytes}))), clickHouse
 }
 
@@ -258,7 +257,7 @@ func TestQueryEdgeCarrierStatesTheMembershipRole(t *testing.T) {
 		members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 		roles:   map[[2]uuid.UUID]string{{ecUser, ecOrg}: "viewer"},
 	}
-	handler, seen := iaDispatchWithEdge(t, nil, ecEdgeAuth(t, store), store)
+	handler, seen := iaDispatchWithEdge(t, ecEdgeAuth(t, store), store)
 	rec := ecPost(handler, ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5}))
 	if rec.Code != http.StatusOK || len(*seen) != 1 || (*seen)[0].Role != "viewer" || (*seen)[0].OrgID != ecOrg.String() {
 		t.Fatalf("got %d claims=%+v, want role viewer (the membership's) in the token's org", rec.Code, *seen)
@@ -342,7 +341,7 @@ func TestAMissingGrantRefusesAndIsNamed(t *testing.T) {
 		// /query, the edge token carrier: go-api's 503, nothing runs, the grant named.
 		logged.Reset()
 		store := newStore()
-		handler, seen := iaDispatchWithEdge(t, nil, ecEdgeAuth(t, store), store)
+		handler, seen := iaDispatchWithEdge(t, ecEdgeAuth(t, store), store)
 		rec := ecPost(handler, token)
 		if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != restUnavailable || len(*seen) != 0 ||
 			!strings.Contains(logged.String(), "reason=edge_grant_missing") || !strings.Contains(logged.String(), grant) {

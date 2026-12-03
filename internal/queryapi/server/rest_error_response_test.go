@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // TestWriteRESTErrorBodyShapes pins the exact status/Content-Type/body
@@ -116,7 +114,7 @@ func TestAuthenticateRESTRequestMissingHeader(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
 	rec := httptest.NewRecorder()
 
-	_, ok := authenticateRESTRequest(rec, req, nil, nil, "test")
+	_, ok := authenticateRESTRequest(rec, req, nil, "test")
 	if ok {
 		t.Fatal("authenticateRESTRequest: ok = true, want false for a missing Authorization header")
 	}
@@ -140,7 +138,7 @@ func TestAuthenticateRESTRequestMalformedHeader(t *testing.T) {
 		req.Header.Set("Authorization", header)
 		rec := httptest.NewRecorder()
 
-		_, ok := authenticateRESTRequest(rec, req, nil, nil, "test")
+		_, ok := authenticateRESTRequest(rec, req, nil, "test")
 		if ok {
 			t.Fatalf("authenticateRESTRequest(%q): ok = true, want false", header)
 		}
@@ -158,21 +156,14 @@ func TestAuthenticateRESTRequestMalformedHeader(t *testing.T) {
 // verification -> 401 {"detail":{"message":"Invalid or expired token"}}
 // -- confirmed live against a stubbed auth service (a real Postgres-backed
 // AuthService is out of reach in this environment; see TEST-EVIDENCE).
-// principal.NewVerifier never touches its JWKS path at construction time
-// (that file is read lazily, per Verify -- see that function's own doc
-// comment), so a nonexistent path here is enough to force Verify to fail
-// on any token without any real key material.
+// No route verifies the envelope, so a bearer that is not an access token
+// is refused with that body.
 func TestAuthenticateRESTRequestVerifyFailure(t *testing.T) {
-	verifier, err := principal.NewVerifier(t.TempDir()+"/missing-jwks.json", "test-issuer", "test-audience")
-	if err != nil {
-		t.Fatalf("principal.NewVerifier: %v", err)
-	}
-
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
 	req.Header.Set("Authorization", "Bearer not-a-real-token")
 	rec := httptest.NewRecorder()
 
-	_, ok := authenticateRESTRequest(rec, req, verifier, nil, "test")
+	_, ok := authenticateRESTRequest(rec, req, nil, "test")
 	if ok {
 		t.Fatal("authenticateRESTRequest: ok = true, want false for a token that fails verification")
 	}
@@ -218,22 +209,17 @@ func validTestEdgeClaims(orgID string) jwt.MapClaims {
 }
 
 // TestAuthenticateRESTRequestNilEdgeVerifierUnchanged pins the answer of a
-// pod without AUTH_ACCESS_TOKEN_ISSUER (edgeVerifier nil): an HS256 token goes
-// to the envelope verifier and is refused with the generic 401 body.
+// pod without AUTH_ACCESS_TOKEN_ISSUER (edgeVerifier nil): an HS256 token is
+// an unaccepted bearer and is refused with the generic 401 body.
 func TestAuthenticateRESTRequestNilEdgeVerifierUnchanged(t *testing.T) {
-	envelopeVerifier, err := principal.NewVerifier(t.TempDir()+"/missing-jwks.json", "test-issuer", "test-audience")
-	if err != nil {
-		t.Fatalf("principal.NewVerifier: %v", err)
-	}
-
 	token := signTestEdgeToken(t, validTestEdgeClaims("22222222-2222-2222-2222-222222222222"))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 
-	_, ok := authenticateRESTRequest(rec, req, envelopeVerifier, nil, "test")
+	_, ok := authenticateRESTRequest(rec, req, nil, "test")
 	if ok {
-		t.Fatal("authenticateRESTRequest: ok = true, want false -- edgeVerifier is nil, so an HS256 token must fall through to (and be refused by) the envelope verifier")
+		t.Fatal("authenticateRESTRequest: ok = true, want false -- edgeVerifier is nil, so an HS256 token is an unaccepted bearer")
 	}
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)

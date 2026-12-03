@@ -32,14 +32,13 @@ func TestProverGoEdgeModeProvesTheRealGraphQLEdge(t *testing.T) {
 		members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 		roles:   map[[2]uuid.UUID]string{{ecUser, ecOrg}: "viewer"},
 	}
-	verifier, _ := iaVerifier(t)
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"featureFlags": true})
 	mux.Register("featureFlags", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"data":{"featureFlags":[{"key":"a"}]}}`)
 	}))
 	auth := ecEdgeAuth(t, store)
-	pipeline := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(document): "featureFlags"}, verifier, auth, store, "", nil)
+	pipeline := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(document): "featureFlags"}, auth, store, "", nil)
 	edge := httptest.NewServer(internalidentity.Public(onPattern("/graphql", graphQLEdgeChain(pipeline, graphQLEdgeDeps{auth: auth, maxBytes: defaultGraphQLMaxQueryBytes}))))
 	t.Cleanup(edge.Close)
 

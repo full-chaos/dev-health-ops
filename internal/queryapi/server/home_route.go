@@ -2,7 +2,7 @@
 // quadrant_route.go/sankey_route.go's shape: one mux path, one
 // routeswitch operation PER METHOD, one handler registering both.
 //
-// Auth: the same bearer-envelope verifier every other REST route in
+// Auth: the same REST bearer check every other REST route in
 // this binary uses. Python's routes additionally rate-limit
 // ("60/minute" on both, main.py:470/490); this port carries no rate
 // limiter, the documented gap every other ported REST route in this
@@ -152,11 +152,6 @@ func buildHomeRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.Ha
 	if !cfgOK {
 		return nil, nil, false, nil
 	}
-
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
-		return nil, nil, false, fmt.Errorf("home: build envelope verifier: %w", err)
-	}
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
 	if err != nil {
 		return nil, nil, false, err
@@ -183,7 +178,7 @@ func buildHomeRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.Ha
 	routeMux.Register(homePostOperation, newHomePostHandler(readClient, registryPool))
 
 	entryHandler := func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "home")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "home")
 		if !ok {
 			return
 		}

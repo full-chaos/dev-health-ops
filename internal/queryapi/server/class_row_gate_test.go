@@ -140,7 +140,7 @@ func newGateServer(t *testing.T) *gateServer {
 			w.WriteHeader(http.StatusOK)
 		}))
 	}
-	server.handler = newDocumentDispatchHandler(os.Getenv, mux, byDigest, nil, nil, nil, "", nil, newClassRowGate(server.classes))
+	server.handler = newDocumentDispatchHandler(os.Getenv, mux, byDigest, nil, nil, "", nil, newClassRowGate(server.classes))
 	server.runOperation = markClassGated(server.handler)
 	return server
 }

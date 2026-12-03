@@ -3,7 +3,6 @@
 package server
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/internalidentity"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // Free text that must never reach the served field: it sits in every error
@@ -470,15 +468,7 @@ func TestSourceHealthRoute_FailedReadFailsLoudly(t *testing.T) {
 
 func sourceHealthHandler(t *testing.T, pool *pgxpool.Pool) http.HandlerFunc {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	return handler
 }
 

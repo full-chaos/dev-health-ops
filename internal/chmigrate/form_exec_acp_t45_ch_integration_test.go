@@ -464,16 +464,20 @@ func TestFormExecAcpT45ClickHouse(t *testing.T) {
 		t.Fatalf("upgrade %s to 173: %v", database, err)
 	}
 
-	// Fixtures: merges stopped so the part counts hold; three work_items parts, two work_graph_issue_pr parts
-	// (1200 rows over 600 link keys of the org, 500 rows over 100 keys of another org), one test_case_results part.
+	// Fixtures: merges stopped so the part counts hold; three work_items parts, three work_graph_issue_pr parts
+	// (1200 rows over 600 link keys of the org, 100 rows over 100 keys of another org), one test_case_results part.
 	for _, table := range []string{"work_items", "work_graph_issue_pr", "test_case_results"} {
 		h.exec(t, "SYSTEM STOP MERGES "+table)
 	}
 	h.exec(t, fmt.Sprintf("INSERT INTO work_items (org_id, repo_id, work_item_id, project_id) SELECT '%s', toUUID('%s'), concat('wi-', toString(number)), concat('proj-', toString(number %% 7)) FROM numbers(1000)", t45Org, t45Repo))
 	h.exec(t, fmt.Sprintf("INSERT INTO work_items (org_id, repo_id, work_item_id, project_id) SELECT '%s', toUUID('%s'), concat('wi-', toString(number)), concat('proj-', toString(number %% 5)) FROM numbers(1000, 1000)", t45OrgOther, t45Repo))
 	h.exec(t, fmt.Sprintf("INSERT INTO work_items (org_id, repo_id, work_item_id, project_id) SELECT '%s', toUUID('%s'), concat('wi-', toString(number)), '' FROM numbers(2000, 500)", t45Org, t45Repo))
-	h.exec(t, fmt.Sprintf("INSERT INTO work_graph_issue_pr (org_id, repo_id, work_item_id, pr_number, last_synced) SELECT '%s', toUUID('%s'), concat('wi-', toString(number %% 300)), toUInt32(number %% 40), toDateTime64('%s', 3, 'UTC') + toIntervalSecond(number) FROM numbers(1200)", t45Org, t45Repo, t45Base))
-	h.exec(t, fmt.Sprintf("INSERT INTO work_graph_issue_pr (org_id, repo_id, work_item_id, pr_number, last_synced) SELECT '%s', toUUID('%s'), concat('wi-', toString(number %% 100)), toUInt32(number %% 25), toDateTime64('%s', 3, 'UTC') + toIntervalSecond(number) FROM numbers(500)", t45OrgOther, t45Repo, t45Base))
+	// One INSERT block collapses equal keys of a ReplacingMergeTree (optimize_on_insert), so each copy of a key is its
+	// own INSERT: the org's 600 keys twice (a later last_synced the second time), then 100 keys of another org.
+	for _, from := range []int{0, 600} {
+		h.exec(t, fmt.Sprintf("INSERT INTO work_graph_issue_pr (org_id, repo_id, work_item_id, pr_number, last_synced) SELECT '%s', toUUID('%s'), concat('wi-', toString(number %% 300)), toUInt32(number %% 40), toDateTime64('%s', 3, 'UTC') + toIntervalSecond(number) FROM numbers(%d, 600)", t45Org, t45Repo, t45Base, from))
+	}
+	h.exec(t, fmt.Sprintf("INSERT INTO work_graph_issue_pr (org_id, repo_id, work_item_id, pr_number, last_synced) SELECT '%s', toUUID('%s'), concat('wi-', toString(number %% 100)), toUInt32(number %% 25), toDateTime64('%s', 3, 'UTC') + toIntervalSecond(number) FROM numbers(100)", t45OrgOther, t45Repo, t45Base))
 	h.exec(t, fmt.Sprintf("INSERT INTO test_case_results (org_id, repo_id, run_id, suite_id, case_id, case_name) SELECT '%s', toUUID('%s'), 'run-1', 'suite-1', concat('case-', toString(number)), concat('name-', toString(number)) FROM numbers(300)", t45Org, t45Repo))
 
 	parts := func(table string) string {
@@ -482,7 +486,7 @@ func TestFormExecAcpT45ClickHouse(t *testing.T) {
 	wiRows := h.count(t, "SELECT count() FROM work_items")
 	prRows := h.count(t, "SELECT count() FROM work_graph_issue_pr")
 	keys := h.count(t, "SELECT count() FROM (SELECT DISTINCT org_id, repo_id, work_item_id, pr_number FROM work_graph_issue_pr)")
-	if wiRows != 2500 || prRows != 1700 || keys != 700 || parts("work_items") != "3" || parts("work_graph_issue_pr") != "2" {
+	if wiRows != 2500 || prRows != 1300 || keys != 700 || parts("work_items") != "3" || parts("work_graph_issue_pr") != "3" {
 		t.Fatalf("fixture: work_items %d rows %s parts, work_graph_issue_pr %d rows %s parts, %d keys", wiRows, parts("work_items"), prRows, parts("work_graph_issue_pr"), keys)
 	}
 
@@ -516,7 +520,7 @@ func TestFormExecAcpT45ClickHouse(t *testing.T) {
 	if len(r.rows) != 1 {
 		t.Fatalf("S2 rows = %d, want 1", len(r.rows))
 	}
-	for column, want := range map[string]string{"parts": "2", "rows": "1700", "max_part_rows": "1200", "first_seen_table": "0", "first_seen_mv": "0", "verdict": "OK"} {
+	for column, want := range map[string]string{"parts": "3", "rows": "1300", "max_part_rows": "600", "first_seen_table": "0", "first_seen_mv": "0", "verdict": "OK"} {
 		h.want(t, "pre S2", r, 0, column, want)
 	}
 	if r.num(t, 0, "read_cols_bytes") <= 0 {
@@ -531,7 +535,7 @@ func TestFormExecAcpT45ClickHouse(t *testing.T) {
 	}
 	allParts := h.count(t, "SELECT count() FROM system.parts")
 	r, readRows := h.run(t, "pre", "S4", h.text(t, "S4"))
-	for column, want := range map[string]string{"rows_read": "1700", "link_keys_est": "700", "orgs": "1", "org_rows": "1200", "verdict": "OK"} {
+	for column, want := range map[string]string{"rows_read": "1300", "link_keys_est": "700", "orgs": "1", "org_rows": "1200", "verdict": "OK"} {
 		h.want(t, "pre S4", r, 0, column, want)
 	}
 	// PASS-path work: one scan of work_graph_issue_pr plus the gate's two system.parts reads.

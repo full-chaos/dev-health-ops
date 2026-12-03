@@ -50,7 +50,7 @@ func TestRiverMigrationRolesRetentionGrowthAndRestore(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

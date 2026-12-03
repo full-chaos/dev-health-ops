@@ -187,18 +187,6 @@ var isolatedTests = map[string][]string{
 // with containers.StartPostgres, directly or through a helper. A row leaves
 // when its test takes a private server; none is added.
 var sharedPathDebt = map[string][]string{
-	"internal/rivermigrate": {
-		"TestMigrateRiverAppliesTheQueryAPILegOnlyWhenNamed",
-		"TestMigrateRiverAsThePinnedNosuperuserDatabaseOwner",
-		"TestMigrateRiverAuthTableGrantsFollowOrgProvisioningAndUsersOwned",
-		"TestMigrateRiverRefreshTokensGrantsFollowAuthProxySessions",
-		"TestMigrateRiverUsersGrantsFollowPlatformRolesOwned",
-		"TestMigrateRolesFailsWhenAnExistingLoginHasADifferentPasswordAndChangesNothing",
-		"TestMigrateRolesFailureNeverPrintsAConfiguredRoleNameOrPassword",
-		"TestMigrateRolesMonitorLoginIsPgMonitorOnly",
-		"TestMigrateRolesRefusesAnOverPrivilegedPreExistingRoleBeforeChangingAnything",
-		"TestUpgradeRunsTheJobEndToEnd",
-	},
 	"internal/storage/postgres": {
 		"TestCheckQueryAPIAuthorizationIgnoresExtensionOwnedObjectsButNotTheApplicationsOwn",
 		"TestCheckQueryAPIAuthorizationRefusesAGrantOnAnObjectInAnotherDatabase",
@@ -230,10 +218,5 @@ var sharedPathDebt = map[string][]string{
 		"TestPinCallsOnlyPgCatalogFunctions",
 		"TestPlanReadsOnlyAndPredictsTheApply",
 		"TestRestoreBringsBackEveryACLByteForByteAndAMoveWorksAgain",
-	},
-	"internal/storage/river": {
-		"TestMigrateMovesOnlyTheRetiredCelerySyncRoutes",
-		"TestPostSyncOutcomeGrantAsTheNosuperuserOwner",
-		"TestRiverMigrationRolesRetentionGrowthAndRestore",
 	},
 }

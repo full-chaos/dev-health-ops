@@ -75,6 +75,13 @@ type StrandRepairResult struct {
 	// and the contention is invisible, breaking the same "counted, not
 	// filtered" rule the other refusals follow.
 	SkippedRaceLost int
+	// SkippedJobIdentity counts delivered outbox rows whose domain row is
+	// unfinished but whose River job's args do not name that domain row (an id
+	// reused after a partial restore, a job edited by hand). The shape surveys
+	// bind job.args to the domain row, so they never select such a row; this
+	// count is the only trace of it. JobIdentityMismatches names the rows.
+	SkippedJobIdentity    int
+	JobIdentityMismatches []JobIdentityMismatch
 	// RetiredKindObservations (r1 finding F1, codex, CHAOS-4438): rows in
 	// worker_job_outbox whose job_kind names a Go kind that has since been
 	// deleted outright (investment.dispatch/chunk/finalize -- registered
@@ -146,6 +153,14 @@ type StrandRepairResult struct {
 	// StaleFinalizeLevels is a LEVEL: the standing refusals of the last pass
 	// that read them, nil when this pass did not.
 	StaleFinalizeLevels *StaleFinalizeLevels
+}
+
+// JobIdentityMismatch names one delivered outbox row and the River job it
+// points at. Neither value is read from the row's args.
+type JobIdentityMismatch struct {
+	OutboxID   string
+	RiverJobID int64
+	JobKind    string
 }
 
 // retiredKindsObservationCap is deliberately independent of the reconciler's

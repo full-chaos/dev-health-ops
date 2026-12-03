@@ -975,6 +975,15 @@ A Linear or Jira work-items unit names every project it saw by an ensure row in 
 
 ## Completed work items
 
+The provider sync sets `completed_at` of a work item as follows. An item that is done on one day and canceled on a later day keeps its done time, so it completes on its done day, with cycle status `canceled`, on every provider.
+
+| Provider | `completed_at` |
+| --- | --- |
+| GitHub issue | the first status change to `done` or `canceled`; else `closed_at` |
+| GitLab issue | the first status label added that maps to `done` or `canceled`; else `closed_at` |
+| Jira | the first status change to `done` or `canceled`; else, for a done or canceled item, the resolution date (else `updated`) |
+| Linear | the issue's `completedAt` (Linear clears it on a reopen). Linear also clears it when a done issue is canceled: a canceled issue then takes the time it moved into done, from its history, when the cancel ended that done run with no open status between. A canceled issue that was never done, was reopened before the cancel, or has no such history entry has no `completed_at` and completes on no day. |
+
 `items_completed` (and the other completion columns of `work_item_metrics_daily` and `work_item_user_metrics_daily`: unassigned completions, story points, bug ratio, cycle and lead time) counts an item on a day only when its status is terminal (`done` or `canceled`) and its `completed_at` is on that day. `work_items_completed` of `work_item_completion_daily` (and its `delivery_units`, `churn_loc` and `cycle_p50_hours`, which come from the same items) follows the same rule. This is the rule of `work_item_cycle_times`. A provider can reopen an item and keep its `completed_at`: that open item completes on no day.
 
 `completed_count`, `cycle_p50_hours`, `cycle_p90_hours` and `lead_p50_hours` of `issue_type_metrics_daily` follow the same rule. An item is active on a day from its creation until it ends; it ends on its `completed_at` only when its status is `done` or `canceled`, so an open item whose `completed_at` is before the day is active.

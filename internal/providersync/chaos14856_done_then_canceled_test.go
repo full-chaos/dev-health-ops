@@ -177,3 +177,48 @@ func TestChaos14856DoneThenCanceledCountsOnTheDoneDayPerProvider(t *testing.T) {
 		})
 	}
 }
+
+// The Linear done time of a canceled item is the start of its last done run that the cancel ended.
+func TestChaos14856LinearCanceledItemTakesTheDoneRunTheCancelEnded(t *testing.T) {
+	cases := []struct {
+		name    string
+		history string
+		want    *time.Time
+	}{
+		{"reopened_before_cancel_counts_on_no_day", `[
+			{"id":"h1","createdAt":"2026-03-02T10:00:00Z","fromState":{"name":"In Progress","type":"started"},"toState":{"name":"Done","type":"completed"}},
+			{"id":"h2","createdAt":"2026-03-04T10:00:00Z","fromState":{"name":"Done","type":"completed"},"toState":{"name":"In Progress","type":"started"}},
+			{"id":"h3","createdAt":"2026-03-06T10:00:00Z","fromState":{"name":"In Progress","type":"started"},"toState":{"name":"Canceled","type":"canceled"}}]`, nil},
+		{"done_to_done_keeps_the_first_done", `[
+			{"id":"h1","createdAt":"2026-03-02T10:00:00Z","fromState":{"name":"In Progress","type":"started"},"toState":{"name":"Done","type":"completed"}},
+			{"id":"h2","createdAt":"2026-03-03T10:00:00Z","fromState":{"name":"Done","type":"completed"},"toState":{"name":"Shipped","type":"completed"}},
+			{"id":"h3","createdAt":"2026-03-06T10:00:00Z","fromState":{"name":"Shipped","type":"completed"},"toState":{"name":"Canceled","type":"canceled"}}]`, &chaos14856DoneAt},
+		{"done_again_after_a_cancel_takes_the_later_done", `[
+			{"id":"h1","createdAt":"2026-02-28T12:00:00Z","fromState":{"name":"In Progress","type":"started"},"toState":{"name":"Done","type":"completed"}},
+			{"id":"h2","createdAt":"2026-03-01T10:00:00Z","fromState":{"name":"Done","type":"completed"},"toState":{"name":"Canceled","type":"canceled"}},
+			{"id":"h3","createdAt":"2026-03-02T10:00:00Z","fromState":{"name":"Canceled","type":"canceled"},"toState":{"name":"Done","type":"completed"}},
+			{"id":"h4","createdAt":"2026-03-06T10:00:00Z","fromState":{"name":"Done","type":"completed"},"toState":{"name":"Canceled","type":"canceled"}}]`, &chaos14856DoneAt},
+		{"canceled_never_done_counts_on_no_day", `[
+			{"id":"h1","createdAt":"2026-03-06T10:00:00Z","fromState":{"name":"In Progress","type":"started"},"toState":{"name":"Canceled","type":"canceled"}}]`, nil},
+		{"no_history_counts_on_no_day", `[]`, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := chaos14856Linear(t, tc.history)
+			if (row.completedAt == nil) != (tc.want == nil) || (row.completedAt != nil && !row.completedAt.Equal(*tc.want)) {
+				t.Fatalf("completed_at=%v, want %v", row.completedAt, tc.want)
+			}
+			if row.closedAt == nil || !row.closedAt.Equal(chaos14856CanceledAt) {
+				t.Fatalf("closed_at=%v, want canceledAt %v", row.closedAt, chaos14856CanceledAt)
+			}
+			wantDone := 0
+			if tc.want != nil {
+				wantDone = 1
+			}
+			doneCount, cancelCount, _, _ := chaos14856Served(t, "linear", row)
+			if doneCount != wantDone || cancelCount != 0 {
+				t.Fatalf("served items_completed: done day %d, cancel day %d; want %d and 0", doneCount, cancelCount, wantDone)
+			}
+		})
+	}
+}

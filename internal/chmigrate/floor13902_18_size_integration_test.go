@@ -19,20 +19,21 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/chmigrate"
 )
 
-// Throwaway exec proof of SIZE-13902-11 call S (CHAOS-13902 method (B); PLAN-13902-38-15 s2 / s4, PLAN-13902-38-16 (ii)): not for merge.
-// f18Size = SIZE-13902-11 (12 statements: depth 1..4 of the sets run / stmt2 / stmt6) with the org prefix swapped (sha256 pinned).
+// Throwaway exec proof of SIZE-13902-12 call S (CHAOS-13902 method (B); PLAN-13902-38-15 s2 / s4, PLAN-13902-38-16 (ii)): not for merge.
+// f18Size = SIZE-13902-12 (12 statements: depth 1..4 of the sets run / stmt2 / stmt6) with the org prefix swapped (sha256 pinned).
 // The Go side builds every cell constant itself (the same arithmetic) and lets ClickHouse only compare UUIDs, so the cells of the
 // SQL text are checked against an independent derivation.
-const f18SizeSHA256 = "f72704f5da84f9f6711728cad6b8dfb0522fe738054d5e96d1b69a0e8797d09f"
+const f18SizeSHA256 = "c471235699a7282021e05046cf9bc74108699e7ed54e7925909988eed55555ad"
 
-const f18Size = `-- SIZE-13902-11: call S of CHAOS-13902 method (B) (PLAN-13902-38-15 s2 / s4, PLAN-13902-38-16 (ii)). ClickHouse, SELECT only, numbers
+const f18Size = `-- SIZE-13902-12: call S of CHAOS-13902 method (B) (PLAN-13902-38-15 s2 / s4, PLAN-13902-38-16 (ii)). ClickHouse, SELECT only, numbers
 --   only (cell indices of OUR constants, counts, bytes; no repo id, no run id, no hash of an id). Lane l13902-39 (lead fcsup),
---   2026-12-03. Prod: NOT EXECUTED.
+--   2026-12-03. Prod: NOT EXECUTED. = SIZE-13902-12 74469b24988e with the mark counts in ifNull(..., 0)
+--   (CI push 8a: arraySum of the Nullable scalar values was code 43).
 -- TWELVE statements, one per connector call (cut marker '-- stmtN ' with the space), each <= 14,000 chars: stmt1-3 = depth D 1 of
 --   the sets run / stmt2 / stmt6, stmt4-6 = D 2, stmt7-9 = D 3, stmt10-12 = D 4. pm runs stmt1-3 first; a deeper call of a set only
---   when the hand-off rule (CALLS-HANDOFF-13902-11) names it. Each call's out goes to its own 0600 file.
+--   when the hand-off rule (CALLS-HANDOFF-13902-12) names it. Each call's out goes to its own 0600 file.
 
--- stmt1 SIZE-13902-11 call S, set run, depth D 1: one statement, no SET, numbers only.
+-- stmt1 SIZE-13902-12 call S, set run, depth D 1: one statement, no SET, numbers only.
 --   Tables: test_suite_results, testops_test_metrics_daily (raw: test_suite_results). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -52,7 +53,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -91,7 +92,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt2 SIZE-13902-11 call S, set stmt2, depth D 1: one statement, no SET, numbers only.
+-- stmt2 SIZE-13902-12 call S, set stmt2, depth D 1: one statement, no SET, numbers only.
 --   Tables: ci_pipeline_runs, cicd_metrics_daily, testops_pipeline_metrics_daily, testops_pipeline_stability, testops_quality_drag, testops_release_confidence (raw: ci_pipeline_runs). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -111,7 +112,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -166,7 +167,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt3 SIZE-13902-11 call S, set stmt6, depth D 1: one statement, no SET, numbers only.
+-- stmt3 SIZE-13902-12 call S, set stmt6, depth D 1: one statement, no SET, numbers only.
 --   Tables: ci_pipeline_runs, coverage_snapshots, testops_coverage_metrics_daily (raw: ci_pipeline_runs, coverage_snapshots). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -186,8 +187,8 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0),
-   (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0),
+   ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -233,7 +234,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt4 SIZE-13902-11 call S, set run, depth D 2: one statement, no SET, numbers only.
+-- stmt4 SIZE-13902-12 call S, set run, depth D 2: one statement, no SET, numbers only.
 --   Tables: test_suite_results, testops_test_metrics_daily (raw: test_suite_results). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -253,7 +254,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -299,7 +300,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt5 SIZE-13902-11 call S, set stmt2, depth D 2: one statement, no SET, numbers only.
+-- stmt5 SIZE-13902-12 call S, set stmt2, depth D 2: one statement, no SET, numbers only.
 --   Tables: ci_pipeline_runs, cicd_metrics_daily, testops_pipeline_metrics_daily, testops_pipeline_stability, testops_quality_drag, testops_release_confidence (raw: ci_pipeline_runs). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -319,7 +320,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -381,7 +382,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt6 SIZE-13902-11 call S, set stmt6, depth D 2: one statement, no SET, numbers only.
+-- stmt6 SIZE-13902-12 call S, set stmt6, depth D 2: one statement, no SET, numbers only.
 --   Tables: ci_pipeline_runs, coverage_snapshots, testops_coverage_metrics_daily (raw: ci_pipeline_runs, coverage_snapshots). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -401,8 +402,8 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0),
-   (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0),
+   ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -455,7 +456,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt7 SIZE-13902-11 call S, set run, depth D 3: one statement, no SET, numbers only.
+-- stmt7 SIZE-13902-12 call S, set run, depth D 3: one statement, no SET, numbers only.
 --   Tables: test_suite_results, testops_test_metrics_daily (raw: test_suite_results). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -475,7 +476,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -528,7 +529,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt8 SIZE-13902-11 call S, set stmt2, depth D 3: one statement, no SET, numbers only.
+-- stmt8 SIZE-13902-12 call S, set stmt2, depth D 3: one statement, no SET, numbers only.
 --   Tables: ci_pipeline_runs, cicd_metrics_daily, testops_pipeline_metrics_daily, testops_pipeline_stability, testops_quality_drag, testops_release_confidence (raw: ci_pipeline_runs). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -548,7 +549,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -617,7 +618,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt9 SIZE-13902-11 call S, set stmt6, depth D 3: one statement, no SET, numbers only.
+-- stmt9 SIZE-13902-12 call S, set stmt6, depth D 3: one statement, no SET, numbers only.
 --   Tables: ci_pipeline_runs, coverage_snapshots, testops_coverage_metrics_daily (raw: ci_pipeline_runs, coverage_snapshots). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -637,8 +638,8 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0),
-   (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0),
+   ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -698,7 +699,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt10 SIZE-13902-11 call S, set run, depth D 4: one statement, no SET, numbers only.
+-- stmt10 SIZE-13902-12 call S, set run, depth D 4: one statement, no SET, numbers only.
 --   Tables: test_suite_results, testops_test_metrics_daily (raw: test_suite_results). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -718,7 +719,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -778,7 +779,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt11 SIZE-13902-11 call S, set stmt2, depth D 4: one statement, no SET, numbers only.
+-- stmt11 SIZE-13902-12 call S, set stmt2, depth D 4: one statement, no SET, numbers only.
 --   Tables: ci_pipeline_runs, cicd_metrics_daily, testops_pipeline_metrics_daily, testops_pipeline_stability, testops_quality_drag, testops_release_confidence (raw: ci_pipeline_runs). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -798,7 +799,7 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -874,7 +875,7 @@ WHERE cost_gate = 0 AND org_gate = 0 AND mem_gate = 0
 ORDER BY cell
 SETTINGS max_threads = 1, max_rows_to_group_by = 100000, group_by_overflow_mode = 'throw';
 
--- stmt12 SIZE-13902-11 call S, set stmt6, depth D 4: one statement, no SET, numbers only.
+-- stmt12 SIZE-13902-12 call S, set stmt6, depth D 4: one statement, no SET, numbers only.
 --   Tables: ci_pipeline_runs, coverage_snapshots, testops_coverage_metrics_daily (raw: ci_pipeline_runs, coverage_snapshots). Every version, no FINAL. Out: one row per non-empty cell.
 --   Cells: depth 1 = the 16 intervals of the C_h (rc) in ClickHouse UUID order; depth i + 1 = the 16 intervals of the 15
 --   constants that cut the depth-i cell in equal steps of BOTH UUID halves; cell = the sum of a_i x 16^(D - i).
@@ -894,8 +895,8 @@ WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
      FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS pm,
   tupleElement(pm, 1) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  [(SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0),
-   (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0)] AS om,
+  [ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0),
+   ifNull((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0), 0)] AS om,
   (SELECT throwIf(arrayExists(x -> x != 1, om), 'STOP-ORG-MARKS')) AS org_gate,
   (SELECT throwIf(org_gate = 0 AND (512 * getSetting('max_rows_to_group_by') + 402653184 >= 1073741824 OR getSetting('max_rows_to_group_by') = 0
      OR getSetting('group_by_overflow_mode') != 'throw' OR getSetting('max_threads') != 1), 'STOP-MEM-GATE')) AS mem_gate,
@@ -996,7 +997,7 @@ func f18Tables() map[string]bool {
 	return out
 }
 
-// f18Call = the SIZE-13902-11 statement of a set at depth d (1..4), no ';'.
+// f18Call = the SIZE-13902-12 statement of a set at depth d (1..4), no ';'.
 func f18Call(t *testing.T, set string, d int) string {
 	t.Helper()
 	idx := map[string]int{"run": 1, "stmt2": 2, "stmt6": 3}[set] + 3*(d-1)
@@ -1005,7 +1006,7 @@ func f18Call(t *testing.T, set string, d int) string {
 			return st.text
 		}
 	}
-	t.Fatalf("SIZE-13902-11: no stmt%d", idx)
+	t.Fatalf("SIZE-13902-12: no stmt%d", idx)
 	return ""
 }
 
@@ -1269,7 +1270,7 @@ func f18Compare(t *testing.T, rows []map[string]string, s f18Set, d int, kc uint
 	return nil
 }
 
-// f18Decide = the hand-off rule (CALLS-HANDOFF-13902-11) on one call-S out of set s at depth d: "OK", "DEEPEN" or "STOP ...".
+// f18Decide = the hand-off rule (CALLS-HANDOFF-13902-12) on one call-S out of set s at depth d: "OK", "DEEPEN" or "STOP ...".
 func f18Decide(t *testing.T, rows []map[string]string, s f18Set, d int) string {
 	t.Helper()
 	if len(rows) == 0 {
@@ -1357,7 +1358,7 @@ func f18Keys(data map[string]*f18Repo) []string {
 	return out
 }
 
-// TestFloor13902v18SizeCallS (PLAN-13902-38-16 (ii)): the 12 SIZE-13902-11 calls on CI data (5 repos in 5 depth-1 cells, 3 data parts per
+// TestFloor13902v18SizeCallS (PLAN-13902-38-16 (ii)): the 12 SIZE-13902-12 calls on CI data (5 repos in 5 depth-1 cells, 3 data parts per
 // table, every table of the 3 sets) with the client at max_threads 16. WANT per call: QueryFinish, read_rows <= its read_rows_cap, the
 // query ran with max_threads 1 (the SETTINGS clause), peak <= 512 x 100,000 + B, and every out row = the Go cells (rows, bytes, marks,
 // repos, max_repo_bytes, heavy_n, flags, cover_rows = org_rows, the coverage_snapshots sums, org_marks_n, kc, budget). Fires at depth 1 of
@@ -1365,7 +1366,7 @@ func f18Keys(data map[string]*f18Repo) []string {
 func TestFloor13902v18SizeCallS(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	f3Pin(t, "SIZE-13902-11", f18Size, f18SizeSHA256)
+	f3Pin(t, "SIZE-13902-12", f18Size, f18SizeSHA256)
 	tables := f18Tables()
 	conn := f3Schema(t, ctx, tables)
 	run := &f6Run{t: t, ctx: ctx, conn: conn}
@@ -1436,7 +1437,7 @@ func f18Probes(salt int) []string {
 func TestFloor13902v18SizeCoverCells(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	f3Pin(t, "SIZE-13902-11", f18Size, f18SizeSHA256)
+	f3Pin(t, "SIZE-13902-12", f18Size, f18SizeSHA256)
 	tables := f18Tables()
 	conn := f3Schema(t, ctx, tables)
 	run := &f6Run{t: t, ctx: ctx, conn: conn}
@@ -1519,7 +1520,7 @@ func f18KcFor(b uint64) uint64 { return 67108863900 * 8 / 15 / b }
 func TestFloor13902v18SizeSkewDeepenOrgMarks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	f3Pin(t, "SIZE-13902-11", f18Size, f18SizeSHA256)
+	f3Pin(t, "SIZE-13902-12", f18Size, f18SizeSHA256)
 	s := f18SetByName("run")
 	arm := func(name string, rows map[string]int, frac func(data map[string]*f18Repo) uint64, want []string) {
 		conn, run := f18Fixture(t, ctx, rows)
@@ -1598,27 +1599,27 @@ func f18HashesWrapped(text string) error {
 	return nil
 }
 
-// TestFloor13902v18SizeLenAndOutHashesAreStrings (no ClickHouse; PLAN-13902-38-15 s7): every SIZE-13902-11 call, cut by the card rule, is
+// TestFloor13902v18SizeLenAndOutHashesAreStrings (no ClickHouse; PLAN-13902-38-15 s7): every SIZE-13902-12 call, cut by the card rule, is
 // ONE statement of <= 14,000 chars, and every hash in its out is a string; the mutant without the toString fails the hash check.
 func TestFloor13902v18SizeLenAndOutHashesAreStrings(t *testing.T) {
 	const limit = 14000
-	f3Pin(t, "SIZE-13902-11", f18Size, f18SizeSHA256)
+	f3Pin(t, "SIZE-13902-12", f18Size, f18SizeSHA256)
 	var lens []string
 	most := 0
 	for i := 1; i <= 12; i++ {
-		cut := f10CardCut(t, "SIZE-13902-11", f18Size, fmt.Sprintf("-- stmt%d ", i))
+		cut := f10CardCut(t, "SIZE-13902-12", f18Size, fmt.Sprintf("-- stmt%d ", i))
 		if len(cut) > limit || !f10OneStatement(cut) {
-			t.Errorf("LEN SIZE-13902-11 stmt%d: %d chars, one statement %v (want <= %d, true)", i, len(cut), f10OneStatement(cut), limit)
+			t.Errorf("LEN SIZE-13902-12 stmt%d: %d chars, one statement %v (want <= %d, true)", i, len(cut), f10OneStatement(cut), limit)
 		}
 		most = max(most, len(cut))
 		lens = append(lens, fmt.Sprintf("stmt%d %d", i, len(cut)))
 		if err := f18HashesWrapped(cut); err != nil {
-			t.Errorf("HASH SIZE-13902-11 stmt%d: %v", i, err)
+			t.Errorf("HASH SIZE-13902-12 stmt%d: %v", i, err)
 		}
 		mut := strings.Replace(cut, "toString(cityHash64(", "(cityHash64(", 1)
 		if mut == cut || f18HashesWrapped(mut) == nil {
-			t.Errorf("HASH SIZE-13902-11 stmt%d: the mutant without toString passes the check (want a miss)", i)
+			t.Errorf("HASH SIZE-13902-12 stmt%d: the mutant without toString passes the check (want a miss)", i)
 		}
 	}
-	t.Logf("LEN SIZE-13902-11 (chars sent, limit %d): %s; max %d. HASH: every hash call inside toString(, the mutant fails", limit, strings.Join(lens, ", "), most)
+	t.Logf("LEN SIZE-13902-12 (chars sent, limit %d): %s; max %d. HASH: every hash call inside toString(, the mutant fails", limit, strings.Join(lens, ", "), most)
 }

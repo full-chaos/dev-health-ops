@@ -1384,8 +1384,8 @@ func f17Expr(t *testing.T, d int) (string, string) {
 
 func f17RCSQL() string { return "[toUUID('" + strings.Join(f17RC[:], "'), toUUID('") + "')]" }
 
-// TestFloor13902v17AtomsGolden (no ClickHouse): the part atoms of one fixed tiling (depth 3, starts 0, (1, 5), (3, 0), (15, ':'), N 4 of
-// 5) = the text whose sha256 HARNESS-25 pins for f1-fill.sh (the same atoms in the lane fill and in this CI copy).
+// TestFloor13902v17AtomsGolden (no ClickHouse): the part atoms of one fixed tiling (depth 3, starts 0, (1, 5), (3, 0), (15, ':'),
+// N 4 of 5) = the text whose sha256 HARNESS-25 pins for f1-fill.sh (the same atoms in the lane fill and in this CI copy).
 func TestFloor13902v17AtomsGolden(t *testing.T) {
 	m := f17M(3)
 	starts := []uint64{0, 1*m + 5, 3 * m, 15*m + 1001}

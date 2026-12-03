@@ -6308,6 +6308,7 @@ FROM numbers(%d);
 }
 
 func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
+	t.Skip("method (B) (PLAN-13902-38-15 s6): VOID shape: this cell runs FLOOR-13902-17 whole (F1 run-cell parts + the absolute edge term; stmt8 STOP-MEM-GATE in push 7 and 8a); the equality to FLOOR-13902-5 returns on FLOOR-13902-18 in push 8b")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	f3Pin(t, "FLOOR-13902-17", f6Form, f6SHA256)

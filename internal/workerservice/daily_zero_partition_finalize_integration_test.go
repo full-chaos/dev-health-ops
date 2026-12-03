@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -16,12 +17,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 	valkeygo "github.com/valkey-io/valkey-go"
 
 	"github.com/full-chaos/dev-health-ops/internal/cacheinvalidation"
 	"github.com/full-chaos/dev-health-ops/internal/jobcontract"
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/daily"
+	"github.com/full-chaos/dev-health-ops/internal/platform/config"
+	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 	valkeystore "github.com/full-chaos/dev-health-ops/internal/storage/valkey"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
@@ -605,16 +610,51 @@ func TestFinalizeOfADailyRunBumpsTheCoverageCacheEpochAfterItsCommit(t *testing.
 	}
 	t.Cleanup(func() { _ = clickhouse.Close(context.Background()) })
 	chschema.Apply(ctx, t, clickhouse)
+	domain, err := pgxpool.New(ctx, postgres.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(domain.Close)
+	queue, err := pgxpool.New(ctx, postgres.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(queue.Close)
+	database := &postgresWorkerDatabase{pools: &postgresstore.RuntimePools{Domain: domain, QueueControl: queue}}
+	registry, err := jobruntime.Load(filepath.Join("contracts", "jobs", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	valkey, err := containers.StartValkey(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = valkey.Close(context.Background()) })
-
-	family, err := bootQueueSelection(t, ctx, postgres.URI, clickhouse.URI, valkey.URI, []string{"metrics"})
-	if err != nil {
-		t.Fatalf("the metrics queue did not compose: %v", err)
+	cfg := config.Config{
+		Service:                  "dev-health-worker",
+		Queues:                   []string{metricsQueue},
+		RiverDatabaseSchema:      "river",
+		OperationalBridgeTimeout: 20 * time.Second,
+		ClickHouseURI:            secrets.NewValue(clickhouse.URI),
+		ValkeyURI:                secrets.NewValue(valkey.URI),
+		WorkerRemainingComplexityConfigPath: filepath.Join(
+			"src", "dev_health_ops", "config", "complexity.yaml",
+		),
 	}
+	collector, err := jobruntime.NewMetricsCollector(jobruntime.MetricDimensions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	family, err := buildDailyWorker(
+		cfg, database, registry, collector, slog.New(slog.NewTextHandler(io.Discard, nil)), river.NewWorkers())
+	if err != nil {
+		t.Fatalf("the daily family did not build: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, cleanup := range family.cleanups {
+			_ = cleanup()
+		}
+	})
 	finalize := family.dailyDrainTriggers.finalize
 	if finalize == nil {
 		t.Fatal("the production daily family registered no finalize handler")

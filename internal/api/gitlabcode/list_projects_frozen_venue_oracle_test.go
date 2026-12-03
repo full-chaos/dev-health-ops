@@ -323,6 +323,11 @@ func TestListProjectsVenueOracleMatchesFrozenPython(t *testing.T) {
 		if text, ok := pythonResult.(string); ok {
 			pythonResult = strings.Replace(text, "/prefix/api/v4/", "/[REDACTED]/api/v4/", 1)
 		}
+		// CHAOS-7948: Go's 404 text names the provider and the operation only; the recorded Python text ends with the request
+		// URL. Only that tail (after the last ": ") is cut from the recorded text; the rest is still compared byte for byte.
+		if text, ok := pythonResult.(string); ok && strings.HasPrefix(text, "NotFoundException: ") && strings.Contains(text, " resource not found on ") {
+			pythonResult = text[:strings.LastIndex(text, ": ")]
+		}
 		if s.Loose {
 			if text, ok := got.(string); ok {
 				got, _, _ = strings.Cut(text, ": ")

@@ -55,26 +55,8 @@ func TestANotFoundErrorCarriesNoCredentialFromTheBaseURLPath(t *testing.T) {
 			if strings.Contains(message, plantedBasePathMarker) {
 				t.Fatalf("the error text carries the credential of the base URL path: %s", message)
 			}
-			if !strings.HasPrefix(message, "github resource not found on GET "+row.apiPath+": http://") {
+			if message != "github resource not found on GET "+row.apiPath {
 				t.Fatalf("the error text lost its shape: %s", message)
-			}
-		})
-	}
-}
-
-func TestANotFoundErrorKeepsAPlainBaseURLPathByteForByte(t *testing.T) {
-	for _, row := range []struct {
-		name, basePath, apiPath string
-	}{
-		{"GitHub Enterprise root", "/api/v3", "/orgs/acme/repos?per_page=100"},
-		{"GitLab root", "/api/v4", "/projects?page=1&per_page=100"},
-		{"GitLab under a sub-path", "/gitlab/api/v4", "/groups/acme/projects"},
-		{"no base path", "", "/orgs/acme/repos?per_page=100"},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			message := notFoundText(t, row.basePath, row.apiPath)
-			if !strings.HasSuffix(message, row.basePath+row.apiPath) {
-				t.Fatalf("the plain URL changed: %s", message)
 			}
 		})
 	}

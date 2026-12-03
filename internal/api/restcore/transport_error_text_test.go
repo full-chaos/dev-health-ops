@@ -156,15 +156,9 @@ func TestNoErrorTextOfAStatusPathHoldsAMarkerOfTheRequestURL(t *testing.T) {
 		}
 		text := err.Error()
 		if status == 404 {
-			// the ONE named row: the text keeps scheme, host and path (byte parity with the frozen recorded Python answer of the
-			// sync admin venue oracles) and takes out the userinfo, the credential-named query values and the fragment.
-			for _, leak := range []string{"planteduser", "plantedsecret", plantedTransportMarker, "planted-fragment"} {
-				if strings.Contains(text, leak) {
-					t.Fatalf("the NotFound text carries %q: %s", leak, text)
-				}
-			}
-			if !strings.Contains(text, "internal-host-7935.example.test/orgs/42/repos?access_token=[REDACTED]") {
-				t.Fatalf("the NotFound text lost its host, path or query shape: %s", text)
+			// the ONE named row: the text names the provider and the operation and holds no part of the request URL (CHAOS-7948).
+			if text != "github resource not found on GET /probe" {
+				t.Fatalf("the NotFound text = %q, want the provider and the operation only", text)
 			}
 			continue
 		}

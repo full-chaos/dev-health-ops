@@ -133,6 +133,14 @@ var sqlOperandExemptions = []sqlOperandExemption{
 		reason: "selectColumns holds only quoteIdentifier results of the validated UserEraseNullColumns names",
 	},
 	{
+		file: "orgwrite_grants.go", fn: "organizationWriteStatements", operand: `strings.Join(update, ", ")`,
+		reason: "update holds only quoteIdentifier results of the validated OrganizationWriteGrants names",
+	},
+	{
+		file: "orgwrite_grants.go", fn: "organizationWriteStatements", operand: `strings.Join(read, ", ")`,
+		reason: "read holds only quoteIdentifier results of the validated OrganizationWriteGrants names",
+	},
+	{
 		file: "session_readers.go", fn: "readerStatements", operand: `strings.Join(columns, ", ")`,
 		reason: "columns holds only quoteIdentifier results of the validated SessionReaderReads names",
 	},

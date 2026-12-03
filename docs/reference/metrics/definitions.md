@@ -549,6 +549,26 @@ the stored per-day percentiles of `work_item_metrics_daily`: a day of 2 items wo
   until the daily job recomputes it.
 - The `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
 
+### AI report charts of the issue type lead time median
+
+`lead_p50_hours` of `issue_type_metrics_daily` (the stored day value and the AI report chart) is the **upper median**:
+the samples sorted, the one at index floor(n / 2), so with an even count the higher of the two middle samples. An AI
+report chart of `lead_p50_hours` takes it over the window's completed work items of each bucket, with or without a team
+or repository filter or group. It is never a mean of the stored day values. The work item `lead_time_p50_hours` is a
+linear median (the mean of the two middle samples): another name, another rule.
+
+- A sample is a stored copy of a work item: an item stored under two repositories is a sample of each, as the daily
+  job counts it. It counts on the UTC day of its completion when its status is `done` or `canceled`.
+- The lead sample is completed at minus created at, in hours. An item with no creation time, or created at or after its
+  completion, has no sample.
+- The team of a sample is the primary team of its copy (`unassigned` when it has none), the stored `team_id`; a
+  co-owner team does not get the item. The repository is the copy's.
+- Only a repository and day that the daily job computed has samples. The copies and teams are read when the chart runs,
+  not as of the day: a copy that changed after the daily job computed its day can make the chart differ from the stored
+  row until the daily job recomputes it. A chart of one day is the stored row.
+- The chart range includes its last day. A bucket with no sample has no point, never 0. The read has the same row bound
+  as the TestOps pooled read.
+
 ## TestOps flake rate and retry dependency rate in report charts
 
 A report chart of `flake_rate` or `retry_dependency_rate` is the sum of the numerator over the sum of the denominator of

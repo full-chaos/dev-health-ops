@@ -206,8 +206,12 @@ func (f *fixtureClientD) Query(_ context.Context, st string, b []clickhouse.Bind
 		return &scriptedRows{rows: rows}, nil
 	case strings.Contains(st, "testops_test_metrics_daily"):
 		var rows [][]any
+		// The Python producer has no report completeness columns: the four counts are served as 0 (no partial run, no
+		// unmarked run, no day without a record), so the recorded rationale stays the compare target. The completeness
+		// sentence is pinned by its own cell (TestFlakyTriageTextNamesPartialAndUnmarkedRuns).
 		for _, m := range c.Flaky {
-			rows = append(rows, []any{m["repo_id"].(string), uint64(m["cases_total"].(float64)), m["weighted_flake_rate"].(float64)})
+			rows = append(rows, []any{m["repo_id"].(string), uint64(m["cases_total"].(float64)), m["weighted_flake_rate"].(float64),
+				uint64(0), uint64(0), uint64(0), uint64(0)})
 		}
 		return &scriptedRows{rows: rows}, nil
 	case strings.Contains(st, "FROM repo_metrics_daily") || strings.Contains(st, "AS repo_metrics_daily"):

@@ -477,11 +477,18 @@ LIMIT 100`
 // with a day that has no counts (rows written before they were stored) has NO rate, like the series: all or
 // nothing, never a rate over a subset of its days. cases_total is the executions of the days that measured cases.
 // A day whose newest row retires it (package liverow) is not a day of the window: its NULL counts would blank the rate.
+// The report completeness counts of the same days name the partial and unmarked runs; a day with any NULL count has no
+// completeness record and adds nothing to the sums. The sums carry aliases of their own: ClickHouse resolves a column
+// name to a same-named alias, so sum(report_runs) AS report_runs is an aggregate inside an aggregate.
 var flakyStatement = `SELECT
     toString(repo_id) AS repo_id,
     sumIf(total_cases, distinct_cases > 0) AS cases_total,
     if(countIf(flake_cases IS NULL OR distinct_cases IS NULL) > 0, NULL,
-       toFloat64(sum(flake_cases)) / nullIf(sum(distinct_cases), 0)) AS flake_share
+       toFloat64(sum(flake_cases)) / nullIf(sum(distinct_cases), 0)) AS flake_share,
+    toUInt64(ifNull(sum(report_runs), 0)) AS runs_sum,
+    toUInt64(ifNull(sum(partial_report_runs), 0)) AS partial_runs_sum,
+    toUInt64(ifNull(sum(unmarked_report_runs), 0)) AS unmarked_runs_sum,
+    toUInt64(countIf(report_runs IS NULL OR partial_report_runs IS NULL OR unmarked_report_runs IS NULL)) AS unmeasured_days
 FROM (
     SELECT *
     FROM testops_test_metrics_daily
@@ -767,6 +774,31 @@ func loadDocDrift(ctx context.Context, client QueryClient, orgID, repoID string)
 	return out, nil
 }
 
+// reportCompletenessSentence names the partial runs, the unmarked runs and the repository days with no completeness
+// record, with a leading space. It is empty when every counted run is complete on a measured day: missing is not complete.
+func reportCompletenessSentence(runs, partial, unmarked, unmeasuredDays uint64) string {
+	var parts []string
+	if partial > 0 {
+		parts = append(parts, fmt.Sprintf(
+			"%d of %d counted runs partial (a test report was lost, so some cases are not counted)", partial, runs))
+	}
+	if unmarked > 0 {
+		parts = append(parts, fmt.Sprintf("%d of %d counted runs unmarked (not known to be complete)", unmarked, runs))
+	}
+	if unmeasuredDays > 0 {
+		noun := "repository days"
+		if unmeasuredDays == 1 {
+			noun = "repository day"
+		}
+		parts = append(parts, fmt.Sprintf(
+			"%d %s with no completeness record (not measured, not complete)", unmeasuredDays, noun))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " Report completeness: " + strings.Join(parts, "; ") + "."
+}
+
 func loadFlaky(ctx context.Context, client QueryClient, orgID, repoID string) ([]opportunity, error) {
 	rs, err := client.Query(ctx, withRepo(flakyStatement, repoFilter(repoID, "testops_test_metrics_daily.repo_id")),
 		opportunityBindings(orgID, repoID,
@@ -779,12 +811,12 @@ func loadFlaky(ctx context.Context, client QueryClient, orgID, repoID string) ([
 	var out []opportunity
 	for rs.Next() {
 		var (
-			id    string
-			cases uint64
-			rate  *float64
+			id                                         string
+			cases, runs, partial, unmarked, unmeasured uint64
+			rate                                       *float64
 		)
 		// flake_share is Nullable: a repository with a day without counts, or without a distinct case, has no rate.
-		if err := rs.Scan(&id, &cases, &rate); err != nil {
+		if err := rs.Scan(&id, &cases, &rate, &runs, &partial, &unmarked, &unmeasured); err != nil {
 			return nil, fmt.Errorf("aianalytics: flaky test scan: %w", err)
 		}
 		repo, ok := canonicalRepo(id)
@@ -793,7 +825,8 @@ func loadFlaky(ctx context.Context, client QueryClient, orgID, repoID string) ([
 		}
 		out = append(out, newOpportunity(model.AIOpportunityKindFlakyTestTriage, repo, nil,
 			"Flaky test triage candidate in "+repo,
-			"Test cases appear to flake at "+pct(*rate, 1)+" of distinct cases across "+strconv.FormatUint(cases, 10)+" executions over the last 30 days.",
+			"Test cases appear to flake at "+pct(*rate, 1)+" of distinct cases across "+strconv.FormatUint(cases, 10)+" executions over the last 30 days."+
+				reportCompletenessSentence(runs, partial, unmarked, unmeasured),
 			scoreDeltaRaw(*rate, flakyRateThreshold),
 			[]string{"testops_test_metrics_daily:flake_rate:" + repo}).
 			sortedBy(*rate))

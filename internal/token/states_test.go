@@ -922,3 +922,62 @@ func TestKeyStatesRowsAfterCloseStartNoRead(t *testing.T) {
 		t.Fatal("a read is in flight after Close")
 	}
 }
+
+// landingClock answers its armed calls with early until call land; that call
+// first runs onLand and then answers late.
+type landingClock struct {
+	mu          sync.Mutex
+	base        time.Time
+	armed       bool
+	calls, land int
+	early, late time.Duration
+	onLand      func()
+}
+
+func (c *landingClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.armed {
+		return c.base
+	}
+	c.calls++
+	if c.calls < c.land {
+		return c.base.Add(c.early)
+	}
+	if c.calls == c.land && c.onLand != nil {
+		c.onLand()
+	}
+	return c.base.Add(c.late)
+}
+
+// override judges the age of the rows it applied, not of a newer snapshot
+// that lands before its return: rows read at t0 are past the bound at
+// t0+110ms even when a read from t0+50ms has landed in the meantime.
+func TestKeyStatesOverrideJudgesTheAgeOfTheAppliedRows(t *testing.T) {
+	pa := ed25519.PublicKey(make32(1))
+	source := &fakeStates{rows: []KeyStateRow{{KeyID: "a", State: StateActive, PublicKey: pa}}}
+	clock := &landingClock{base: time.Unix(0, 0), land: 3, early: 90 * time.Millisecond, late: 110 * time.Millisecond}
+	states := NewKeyStates(KeyStatesConfig{Source: source, RefreshEvery: time.Hour, MaxStale: 100 * time.Millisecond, Now: clock.Now})
+	if _, err := states.Rows(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Call 3 is the last clock read of override. The newer snapshot is set as
+	// read() sets it, on the caller's goroutine: no read is in flight.
+	clock.onLand = func() {
+		states.rows = []KeyStateRow{{KeyID: "a", State: StateActive, PublicKey: pa}}
+		states.readAt = clock.base.Add(50 * time.Millisecond)
+	}
+	clock.mu.Lock()
+	clock.armed = true
+	clock.mu.Unlock()
+	custody := []keystore.Key{{KeyID: "a", State: StateActive, Algorithm: keystore.Algorithm, PublicKey: pa}}
+	out, err := states.override(context.Background(), custody)
+	if !reasonIs(err, ReasonKeyStatesUnavailable) || out != nil {
+		t.Fatalf("override = %v, %v; want %s: the applied rows are 110ms old, past MaxStale 100ms", out, err, ReasonKeyStatesUnavailable)
+	}
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	if clock.calls != 3 {
+		t.Fatalf("override read the clock %d times, want 3 (the landing is on its last read)", clock.calls)
+	}
+}

@@ -355,6 +355,20 @@ range. The stored `team_id` (the main owner at the end of the day) is not read:
   are nullable.
 - A service group reads the stored service.
 
+The report charts of `line_coverage_pct`, `branch_coverage_pct`, `coverage_delta_pct`, `lines_total`, `lines_covered`,
+`uncovered_files_count` and `coverage_regression_count` read the stored coverage rows of each repository-day. For these
+seven metrics, a team is the owner of the repository when the report runs, for every day of the range. The stored
+`team_id` (the main owner at the end of the day) is not read:
+
+- A team filter keeps the repositories the filtered teams own. Two filtered teams that share a repository read it once.
+- A team group gives one bucket per owner team. A co-owned repository counts whole in each owner's bucket, so the buckets
+  can add up to more than the organization. A repository with no owner is in no team bucket.
+- A team that owns no repository has a count of 0 (`uncovered_files_count`, `coverage_regression_count`) and no point for
+  the other five metrics, which are a mean of the stored values.
+- A chart with no team filter and no team group is the organization, each repository once, as before.
+- A mean with no row in its bucket has no point, never NaN. This holds for the organization too.
+- A service group reads the stored service.
+
 The report charts of the 32 per-person metrics of `user_metrics_daily` (one row per person, repository and day: for
 example `commits_count`, `loc_added`, `prs_merged`, `reviews_given`, `pr_cycle_p90_hours`) take the team from the
 repository of each row. A team is the owner of that repository when the report runs, for every day of the range. The

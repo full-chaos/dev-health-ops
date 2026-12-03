@@ -126,7 +126,7 @@ VALUES ($1, 'venue-chdel-super@example.com', true, true, true, 0, now(), now())`
 		// view writes the one state row counted here.
 		"git_pull_request_kept": `INSERT INTO git_pull_requests (repo_id, number, created_at, merged_at, last_synced, org_id) VALUES (generateUUIDv4(), 1, now64(3), now64(3), now64(3), ?)`,
 		"deployment_kept":       `INSERT INTO deployments (repo_id, deployment_id, merged_at, last_synced, org_id) VALUES (generateUUIDv4(), 'deployment-1', now64(3), now64(3), ?)`,
-		// The first time each issue <-> pull request link was written (CHAOS-9333, migration 174) is fed only by its view: the
+		// The first time each issue <-> pull request link was written (CHAOS-9333, migration 175) is fed only by its view: the
 		// row goes into the link table, and the view writes the one row counted here.
 		"work_graph_issue_pr_first_seen": `INSERT INTO work_graph_issue_pr (repo_id, work_item_id, pr_number, confidence, provenance, evidence, last_synced, org_id) VALUES (generateUUIDv4(), 'jira:A-1', 1, 1.0, 'native', 'e', now64(3), ?)`,
 	}

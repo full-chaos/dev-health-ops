@@ -113,7 +113,7 @@ var viewFilledAfterTheCapture = map[string]viewFilledTable{
 	// one row per link, first_seen_at = the smallest last_synced of the link.
 	"work_graph_issue_pr_first_seen": {
 		View: "work_graph_issue_pr_first_seen_mv", Source: "work_graph_issue_pr",
-		Migration:  "174_work_graph_issue_pr_first_seen.sql",
+		Migration:  "175_work_graph_issue_pr_first_seen.sql",
 		Key:        []string{"org_id", "repo_id", "work_item_id", "pr_number"},
 		Column:     "first_seen_at",
 		SourceRule: "min(last_synced)",

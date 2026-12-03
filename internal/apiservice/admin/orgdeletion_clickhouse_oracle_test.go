@@ -219,5 +219,5 @@ var clickHouseOrgTablesAfterThePythonFreeze = map[string]string{
 	"deployment_kept":       "166_stored_version_kept_groups.sql",
 	// The first time a sync wrote each issue <-> pull request link (CHAOS-9333). Keyed by org_id and fed by a view from
 	// work_graph_issue_pr, so an organization's rows must go when the organization is deleted.
-	"work_graph_issue_pr_first_seen": "174_work_graph_issue_pr_first_seen.sql",
+	"work_graph_issue_pr_first_seen": "175_work_graph_issue_pr_first_seen.sql",
 }

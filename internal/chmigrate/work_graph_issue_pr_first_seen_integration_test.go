@@ -19,7 +19,7 @@ import (
 // number), min(first_seen_at) in work_graph_issue_pr_first_seen is the
 // earliest last_synced any insert of that link carried, and a later sync, a
 // rewrite of the link at a higher provenance tier, or a merge does not move
-// it. A link stored before migration 174 gets its first time from the
+// it. A link stored before migration 175 gets its first time from the
 // migration's own fill statement.
 func TestIssuePRLinkFirstSeenKeepsTheFirstSyncTimeOfEveryLink(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -116,7 +116,7 @@ WHERE org_id = ? AND repo_id = toUUID(?) AND work_item_id = ? AND pr_number = ?`
 	// the link's stored versions are collapsed, so the fill yields the
 	// smallest last_synced still stored: later than the true first time, never
 	// earlier. A second run moves nothing.
-	body, err := os.ReadFile("sql/174_work_graph_issue_pr_first_seen.sql")
+	body, err := os.ReadFile("sql/175_work_graph_issue_pr_first_seen.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

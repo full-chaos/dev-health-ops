@@ -365,8 +365,8 @@ func TestRefundEventOwnershipGrid(t *testing.T) {
 		}
 	}
 	edge("no refund id", "refund.updated.json", "refund.updated", func(_, object map[string]any) { delete(object, "id") }, "no_refund_id")
-	edge("amount past int4", "refund.updated.json", "refund.updated", func(_, object map[string]any) {
-		object["id"], object["amount"] = "re_edge_big", json.Number("9007199254740993")
+	edge("amount past int64", "refund.updated.json", "refund.updated", func(_, object map[string]any) {
+		object["id"], object["amount"] = "re_edge_big", json.Number("9223372036854775808")
 	}, "amount_not_storable")
 	edge("amount a string", "refund.updated.json", "refund.updated", func(_, object map[string]any) { object["id"], object["amount"] = "re_edge_str", "100" }, "amount_not_storable")
 	edge("no data object", "refund.updated.json", "refund.updated", func(value, _ map[string]any) { value["data"] = map[string]any{"object": nil} }, "no_data_object")

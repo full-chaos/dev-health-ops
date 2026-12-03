@@ -41,7 +41,7 @@ func TestReportCompletenessAppliesToTheDailyTestRateCharts(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s is not a supported report metric", metric)
 		}
-		definition = withRepositoryOwners(withPooledChart(withChartRule(definition), asOf), asOf)
+		definition = chartDefinition(ChartSpec{Metric: metric}, definition, asOf)
 		if got := reportCompletenessApplies(definition); got != want {
 			t.Errorf("%s: applies = %v, want %v (table %q, pooled %v)", metric, got, want, definition.SourceTable, definition.pooled != nil)
 		}
@@ -51,7 +51,7 @@ func TestReportCompletenessAppliesToTheDailyTestRateCharts(t *testing.T) {
 // The completeness read takes the chart's own source and WHERE, and counts each repository day once.
 func TestReportCompletenessQueryReadsTheChartRows(t *testing.T) {
 	asOf := time.Date(2026, 2, 20, 0, 0, 0, 0, time.UTC)
-	definition := withRepositoryOwners(withPooledChart(withChartRule(supportedMetrics["pass_rate"]), asOf), asOf)
+	definition := chartDefinition(ChartSpec{Metric: "pass_rate"}, supportedMetrics["pass_rate"], asOf)
 	for _, spec := range []ChartSpec{
 		{Metric: "pass_rate", ChartType: "line", GroupBy: "day", OrganizationID: "org-1", TimeRangeStart: "2026-02-01", TimeRangeEnd: "2026-02-03"},
 		{Metric: "pass_rate", ChartType: "bar", GroupBy: "team", OrganizationID: "org-1", FilterTeams: []string{"team-1"}},

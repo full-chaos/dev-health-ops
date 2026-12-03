@@ -2,7 +2,7 @@
 // people_route.go/quadrant_route.go's shape for a REST route mounted on
 // query-api's mux, gated by its own routeswitch DynamicSwitch entry.
 //
-// Auth: the same bearer-envelope verifier every other REST route in this
+// Auth: the same REST bearer check every other REST route in this
 // binary uses. Python's route additionally rate-limits ("20/minute",
 // main.py:784), and its meta response lists /api/v1/flame among
 // supported_endpoints (main.py:789) -- this port carries no rate limiter,
@@ -70,7 +70,7 @@ func flameSwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitch {
 }
 
 // loadFlameRouteConfig reads this route's own dependency set -- ClickHouse
-// only; the envelope key is optional. Deliberately NOT loadQueryRouteConfig,
+// only. Deliberately NOT loadQueryRouteConfig,
 // same reasoning as quadrant_route.go/people_route.go's own doc comments:
 // this route never touches registry Postgres.
 func loadFlameRouteConfig(getenv getenvFunc) (clickHouseURI string, ok bool) {
@@ -92,13 +92,9 @@ func buildFlameRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.H
 		return nil, nil, false, nil
 	}
 
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)

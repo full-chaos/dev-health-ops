@@ -2,7 +2,7 @@
 // (one mux path, one routeswitch operation PER METHOD, one handler
 // registering both).
 //
-// Auth: the same bearer-envelope verifier every other REST route in
+// Auth: the same REST bearer check every other REST route in
 // this binary uses. Python's routes additionally rate-limit
 // ("60/minute" on both, main.py:1182/1212), same documented gap every
 // other ported REST route in this binary already carries.
@@ -67,10 +67,6 @@ func buildOpportunitiesRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 	cfg, cfgOK := loadQueryRouteConfig(getenv)
 	if !cfgOK {
 		return nil, nil, false, nil
-	}
-
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, fmt.Errorf("opportunities: build envelope verifier: %w", err)
 	}
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
 	if err != nil {

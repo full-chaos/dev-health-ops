@@ -3,7 +3,7 @@
 // route mounted on query-api's mux, gated by its own routeswitch entries
 // (one per method+path, same convention as this route's siblings).
 //
-// Auth: the same bearer-envelope verifier every other REST route in this
+// Auth: the same REST bearer check every other REST route in this
 // binary uses. Python's GET route additionally rate-limits
 // ("20/minute", main.py:538); POST carries NO rate limiter in Python
 // either (no @limiter.limit above explain_post, main.py:521-522). This
@@ -74,7 +74,7 @@ func explainSwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitch {
 }
 
 // loadExplainRouteConfig reads this route's own dependency set --
-// ClickHouse only; the envelope key is optional. Deliberately NOT
+// ClickHouse only. Deliberately NOT
 // loadQueryRouteConfig, same reasoning as quadrant_route.go/
 // drilldown_prs_route.go's own doc comments: this route never touches
 // registry Postgres.
@@ -97,13 +97,9 @@ func buildExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http
 		return nil, nil, false, nil
 	}
 
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)

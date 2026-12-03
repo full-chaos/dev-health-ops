@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log"
@@ -108,35 +106,6 @@ type nopQueryClient struct{}
 
 func (nopQueryClient) Query(ctx context.Context, statement string, bindings []dhclickhouse.Binding) (dhclickhouse.RowScanner, error) {
 	return nil, errors.New("nopQueryClient: construction-only fixture, never queried by this test")
-}
-
-func writeMountedLogTestJWKS(t *testing.T) string {
-	t.Helper()
-	_, pub, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("generate ed25519 key: %v", err)
-	}
-	doc := map[string]any{
-		"keys": []map[string]any{
-			{
-				"kty": "OKP",
-				"crv": "Ed25519",
-				"x":   base64.RawURLEncoding.EncodeToString(pub),
-				"kid": "test-key",
-				"use": "sig",
-				"alg": "EdDSA",
-			},
-		},
-	}
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatalf("marshal jwks: %v", err)
-	}
-	path := filepath.Join(t.TempDir(), "jwks.json")
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		t.Fatalf("write jwks: %v", err)
-	}
-	return path
 }
 
 func TestNewQueryHandler_LoggedOperationSetMatchesCheckedInCatalog(t *testing.T) {

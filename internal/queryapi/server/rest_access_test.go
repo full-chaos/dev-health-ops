@@ -22,8 +22,8 @@ import (
 )
 
 // restFixture is one REST route (GET and POST /api/v1/home, the real mux
-// pattern) behind authenticateRESTRequest, with the envelope verifier and the
-// edge verifier as the route builders make them; routed when keys is set.
+// pattern) behind authenticateRESTRequest, with the edge verifier as the route
+// builders make it; routed when keys is set.
 type restFixture struct {
 	handler  http.Handler
 	reader   *accessReader

@@ -98,15 +98,15 @@ func TestOperatorReadyz_UnhealthyBodyNeverLeaksDependencyDetail(t *testing.T) {
 	}
 }
 
-// TestReadyzDependencyClass_PinsAllThreeClassesAndFallback pins
-// readyzDependencyClass's full contract: each of the probes' three
+// TestReadyzDependencyClass_PinsEachClassAndFallback pins
+// readyzDependencyClass's full contract: each of the probes'
 // wrapped classes maps to exactly that class name, an error wrapped
 // further (e.g. by a future caller's own fmt.Errorf("...: %w", depErr))
 // still resolves via errors.As, and anything that is not a
 // *readyzDependencyError at all -- a caller that forgot to wrap --
 // degrades to the generic "dependency" label rather than ever falling
 // through to that error's own, potentially detailed, Error() text.
-func TestReadyzDependencyClass_PinsAllThreeClassesAndFallback(t *testing.T) {
+func TestReadyzDependencyClass_PinsEachClassAndFallback(t *testing.T) {
 	cases := []struct {
 		name string
 		err  error
@@ -114,8 +114,7 @@ func TestReadyzDependencyClass_PinsAllThreeClassesAndFallback(t *testing.T) {
 	}{
 		{"clickhouse", &readyzDependencyError{Class: readyzClassClickHouse, Cause: errors.New("dial tcp 10.0.0.1:9000: i/o timeout")}, "clickhouse"},
 		{"postgres", &readyzDependencyError{Class: readyzClassPostgres, Cause: errors.New("dial tcp 10.0.0.1:5432: connect: connection refused")}, "postgres"},
-		{"jwks", &readyzDependencyError{Class: readyzClassJWKS, Cause: errors.New("jwks document at /var/run/secrets/jwks.json is empty")}, "jwks"},
-		{"further-wrapped still resolves via errors.As", fmt.Errorf("readinessCheck: %w", &readyzDependencyError{Class: readyzClassJWKS, Cause: errors.New("boom")}), "jwks"},
+		{"further-wrapped still resolves via errors.As", fmt.Errorf("readinessCheck: %w", &readyzDependencyError{Class: readyzClassPostgres, Cause: errors.New("boom")}), "postgres"},
 		{"unwrapped error falls back safely", errors.New("dial tcp 10.0.0.1:5432: connect: connection refused"), "dependency"},
 	}
 	for _, tc := range cases {
@@ -143,11 +142,10 @@ func TestOperatorReadyz_PinnedResponseBodies(t *testing.T) {
 		{"healthy", []ReadinessProbe{{Name: "query_postgres", Check: func(context.Context) error { return nil }}}, `{"status":"ok"}`},
 		{"unhealthy clickhouse", []ReadinessProbe{{Name: "query_clickhouse", Check: fail(readyzClassClickHouse)}}, `{"failed_checks":["query_clickhouse"],"status":"not_ready"}`},
 		{"unhealthy postgres", []ReadinessProbe{{Name: "query_postgres", Check: fail(readyzClassPostgres)}}, `{"failed_checks":["query_postgres"],"status":"not_ready"}`},
-		{"unhealthy jwks", []ReadinessProbe{{Name: "query_jwks", Check: fail(readyzClassJWKS)}}, `{"failed_checks":["query_jwks"],"status":"not_ready"}`},
 		{"several fail: sorted, each named", []ReadinessProbe{
 			{Name: "query_postgres", Check: fail(readyzClassPostgres)},
 			{Name: "query_clickhouse", Check: fail(readyzClassClickHouse)},
-			{Name: "query_jwks", Check: func(context.Context) error { return nil }},
+			{Name: "query_role_posture", Check: func(context.Context) error { return nil }},
 		}, `{"failed_checks":["query_clickhouse","query_postgres"],"status":"not_ready"}`},
 	}
 	for _, tc := range cases {

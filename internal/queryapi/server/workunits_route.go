@@ -4,7 +4,7 @@
 // (one per method+path, same convention as every sibling REST route in
 // this binary).
 //
-// Auth: the same bearer-envelope verifier every other REST route in this
+// Auth: the same REST bearer check every other REST route in this
 // binary uses. Python's work_units/work_units_post carry no rate limiter
 // (grepped api/main.py -- no @limiter.limit decorator on either), so
 // this port needs no documented rate-limiting gap, unlike investment/
@@ -89,7 +89,7 @@ func boundedWorkUnitsLimit(limit int) int {
 }
 
 // loadWorkUnitsRouteConfig reads this route's own dependency set --
-// ClickHouse only; the envelope key is optional. Deliberately NOT
+// ClickHouse only. Deliberately NOT
 // loadQueryRouteConfig, same reasoning as drilldown_prs_route.go's own
 // loadDrilldownPRsRouteConfig doc comment: this route never touches
 // registry Postgres.
@@ -112,13 +112,9 @@ func buildWorkUnitsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler ht
 		return nil, nil, false, nil
 	}
 
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour.
+	// accepts no bearer.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
 	if err != nil {
 		return nil, nil, false, err

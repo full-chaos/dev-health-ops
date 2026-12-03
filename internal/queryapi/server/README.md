@@ -37,21 +37,22 @@ port reproduces that "authorized org always wins" behavior exactly (see
 `schema.resolvers.go`'s `ReviewEdges` doc comment) rather than reusing
 `featureFlags`'s stricter equality check.
 
-`main.go` mounts `/query` when `CLICKHOUSE_URI`,
-`GO_API_REGISTRY_POSTGRES_URI`, `GO_API_ENVELOPE_JWKS_PATH`,
-`GO_API_ENVELOPE_ISSUER`, and `GO_API_ENVELOPE_AUDIENCE` are all set —
-otherwise it stays Wave-0-empty (only `/healthz`/`/readyz`). `/query`
+`main.go` mounts `/query` when `CLICKHOUSE_URI` and
+`GO_API_REGISTRY_POSTGRES_URI` are both set — otherwise it stays
+Wave-0-empty (only `/healthz`/`/readyz`). `/query`
 requests are dispatched by `routeswitch.Mux` +
 the catalog switch (every operation in the process's registered-document
 inventory is served; no routing row decides it, CHAOS-8702) and
 authenticated by `authenticateInternalRequest` (`internal_auth.go`,
 CHAOS-6144): the four `X-DH-Internal-*` identity headers an in-cluster
-caller sends with no token, OR the `principal.Verifier` effective-principal
-envelope (Bearer token) during the migration; both at once is a 401. The
+caller sends with no token, OR (with `AUTH_ACCESS_TOKEN_ISSUER` set) the
+caller's own user access token; both at once is a 401. The effective-principal
+envelope is retired: query-api has no verifier for it and refuses it like any
+unaccepted bearer (CHAOS-6759). The
 headers are trusted only on `/query`, `/query/proof` (the same dispatch
 handler, differing only in reachability and the shadow-inclusive switch) and
 `/buildinfo`, which no Ingress reaches, and only while the Ingress strips those four names on every host;
-REST routes never read them (`_records/6144/invariant.md`). CHAOS-6780: the headers are honoured only for a request that arrived on the INTERNAL listener, `QUERY_API_INTERNAL_ADDR` (a second `http.Server` over the same handlers, on a port no Ingress routes to; unset = no internal listener = honoured nowhere). The public listener (`QUERY_API_ADDR`) deletes the four headers in its outermost middleware before any handler runs, and says so: a log line (path class and header names, never a value; at most one per second) and `devhealth_query_api_internal_headers_dropped_total{path_class}`; `/query` keeps working there through the envelope bearer. A handler reached without either listener middleware refuses the headers (`headers_off_internal_listener`). The internal listener refuses a claim of superuser, impersonation or an operator role (admin/owner/operator) with 403 `elevated_claim`, by the MCP listener's one rule (`carrierElevatedClaims`, `carrier_claims.go`), and counts it in `devhealth_query_api_internal_elevated_claims_total{claim}`. Both listeners record the carrier's claims on the request span as bounded attributes: `dev_health.internal.role` (viewer, member, admin, owner, operator, `none` or `other`), `dev_health.internal.superuser` and `dev_health.internal.impersonation` (`true`/`false`); never the org. GraphQL eligibility is
+REST routes never read them (`_records/6144/invariant.md`). CHAOS-6780: the headers are honoured only for a request that arrived on the INTERNAL listener, `QUERY_API_INTERNAL_ADDR` (a second `http.Server` over the same handlers, on a port no Ingress routes to; unset = no internal listener = honoured nowhere). The public listener (`QUERY_API_ADDR`) deletes the four headers in its outermost middleware before any handler runs, and says so: a log line (path class and header names, never a value; at most one per second) and `devhealth_query_api_internal_headers_dropped_total{path_class}`; `/query` keeps working there through the user access token. A handler reached without either listener middleware refuses the headers (`headers_off_internal_listener`). The internal listener refuses a claim of superuser, impersonation or an operator role (admin/owner/operator) with 403 `elevated_claim`, by the MCP listener's one rule (`carrierElevatedClaims`, `carrier_claims.go`), and counts it in `devhealth_query_api_internal_elevated_claims_total{claim}`. Both listeners record the carrier's claims on the request span as bounded attributes: `dev_health.internal.role` (viewer, member, admin, owner, operator, `none` or `other`), `dev_health.internal.superuser` and `dev_health.internal.impersonation` (`true`/`false`); never the org. GraphQL eligibility is
 registered-documents-only (`query_route.go`'s
 `registeredFeatureFlagsDocument` / `registeredReviewEdgesDocument` /
 `registeredCognitiveLoadDocument` / `registeredComplexityTimeseriesDocument` /
@@ -82,7 +83,7 @@ own route set; a route mounted on one is unreachable from another.
 
 | Listener | Setting | Route set | Identity |
 | -- | -- | -- | -- |
-| public (`query-http`) | `QUERY_API_ADDR` | `Plane.Handler`: `/query`, `/query/proof`, `/registry`, `/buildinfo`, `/api/v1/*` | deletes the `X-DH-Internal-*` headers; envelope or edge bearer only |
+| public (`query-http`) | `QUERY_API_ADDR` | `Plane.Handler`: `/query`, `/query/proof`, `/registry`, `/buildinfo`, `/api/v1/*` | deletes the `X-DH-Internal-*` headers; user access token only |
 | internal (`query-internal-http`) | `QUERY_API_INTERNAL_ADDR` | `Plane.InternalHandler`: the public set plus `/query/proof-write` and `/metrics` | honours the four headers (`internalidentity.Internal`) |
 | MCP caller class (`query-mcp-http`) | `QUERY_API_MCP_ADDR` (refuses boot without `QUERY_API_MCP_BOUNDARY`: `networkpolicy`, set by the chart beside the MCP NetworkPolicy, or `allowed-cidrs` with `QUERY_API_MCP_ALLOWED_CIDRS`), `QUERY_API_MCP_ALLOWED_CIDRS` | `Plane.MCPHandler`: POST `/query` of the MCP class ONLY, no fallthrough | the four headers only (`internalidentity.MCP`); any `Authorization` header is refused |
 | operator | `DEV_HEALTH_HTTP_ADDR` | `/healthz`, `/readyz`, `/metrics` | none |
@@ -282,12 +283,9 @@ is enabled." What exists in this Wave:
   (`postgres_switch.go`) is the `go_api_registry`-backed implementation of
   the same `Switch` interface, proven against a real Postgres testcontainer
   (`postgres_switch_integration_test.go`, `go test -tags integration`).
-- `internal/principal` — the Go VERIFIER half of the effective-principal
-  envelope (CHAOS-4377): verifies the Python edge's EdDSA-signed envelope
-  via `dev-health-go`'s `authverify.Ed25519JWKSVerifier`, checks
-  issuer/audience/expiry and alg (rejecting alg-confusion), and enforces
-  the claim-schema-version contract. Not wired into a request path yet —
-  Wave 0 proves the mechanism, not a live auth flow.
+- `internal/principal` — the edge verifier for user access tokens. The
+  effective-principal envelope verifier it once held (CHAOS-4377) is deleted
+  (CHAOS-6759).
 - The gqlgen-generated executable schema (`internal/graph/`), constructed
   in `main.go` to prove it builds and links against the canonical SDL, but
   **not mounted on any route**.

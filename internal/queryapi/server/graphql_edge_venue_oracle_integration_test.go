@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"embed"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -16,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -179,28 +177,6 @@ func registeredEdgeDocuments(t *testing.T, root string) []registeredEdgeDocument
 	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].Operation < docs[j].Operation })
 	return docs
-}
-
-// edgeOracleJWKS writes an Ed25519 JWKS for the envelope verifier Build
-// requires and returns its path and the private key.
-func edgeOracleJWKS(t *testing.T) (string, ed25519.PrivateKey) {
-	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub),
-		"kid": "edge-oracle", "use": "sig", "alg": "EdDSA",
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "jwks.json")
-	if err := os.WriteFile(path, doc, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path, priv
 }
 
 // edgeIssuer is an in-test HTTPS access-token issuer (issuerstub): its URL is the iss of the tokens it mints, and
@@ -454,13 +430,9 @@ func startEdgePlane(t *testing.T, ctx context.Context, venue *venueoracle.Venue,
 	t.Helper()
 	// query-api: the real Build over the real settings, the real Listeners. Its access tokens are the live class:
 	// user access tokens of the issuer at issuerURL (startEdgeIssuer).
-	jwksPath, _ := edgeOracleJWKS(t)
 	settings := map[string]string{
 		"CLICKHOUSE_URI":               venue.AdminClickHouseURI(t, venue.GoClickHouseDB),
 		"GO_API_REGISTRY_POSTGRES_URI": venue.AdminURI(t, venue.GoDB),
-		"GO_API_ENVELOPE_JWKS_PATH":    jwksPath,
-		"GO_API_ENVELOPE_ISSUER":       "edge-oracle-issuer",
-		"GO_API_ENVELOPE_AUDIENCE":     "edge-oracle-audience",
 		accessTokenIssuerEnvVar:        issuerURL,
 		"CORS_ALLOWED_ORIGINS":         edgeOracleOrigin,
 	}

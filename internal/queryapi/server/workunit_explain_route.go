@@ -85,10 +85,6 @@ func buildWorkUnitExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (hand
 		return nil, nil, false, nil
 	}
 
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, fmt.Errorf("work-unit explain: build envelope verifier: %w", err)
-	}
-
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
 	if err != nil {
 		return nil, nil, false, err

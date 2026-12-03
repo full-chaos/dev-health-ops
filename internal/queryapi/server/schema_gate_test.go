@@ -62,7 +62,7 @@ func TestQueryAPISkipsTheGateOnAReadError(t *testing.T) {
 }
 
 // buildQueryRoute needs a live ClickHouse, so the order is pinned at the call site: the gate runs
-// after the registry pool opens and before the verifier, the posture check and readiness exist.
+// after the registry pool opens and before the posture check and readiness exist.
 func TestBuildQueryRouteRunsTheSchemaGateAfterThePoolAndBeforeReadiness(t *testing.T) {
 	src, err := os.ReadFile("query_route.go")
 	if err != nil {
@@ -72,9 +72,8 @@ func TestBuildQueryRouteRunsTheSchemaGateAfterThePoolAndBeforeReadiness(t *testi
 	calls := []string{
 		"postgresstore.NewTracedPool(context.Background(), cfg.RegistryPostgresURI)",
 		"enforceQueryAPISchemaGate(context.Background(), slog.Default(), pgPool)",
-		"loadEnvelopeKey(cfg.EnvelopeJWKSPath",
 		"posture, stopPosture := queryAPIPostureCheck(getenv, pgPool)",
-		"ready := readinessCheck(chClient, pgPool, envelope.jwksProbe(), posture)",
+		"ready := readinessCheck(chClient, pgPool, posture)",
 	}
 	last := -1
 	for _, call := range calls {

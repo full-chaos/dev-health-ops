@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -154,9 +153,6 @@ func TestNewPeopleDrilldownIssuesHandlerValidationErrorsMatchPython(t *testing.T
 // entryHandler's own method guard.
 func TestBuildPeopleDrilldownIssuesRouteEntryHandlerRejectsNonGET(t *testing.T) {
 	t.Setenv("CLICKHOUSE_URI", "clickhouse://localhost:8123/default")
-	t.Setenv("GO_API_ENVELOPE_JWKS_PATH", filepath.Join(t.TempDir(), "missing-jwks.json"))
-	t.Setenv("GO_API_ENVELOPE_ISSUER", "test-issuer")
-	t.Setenv("GO_API_ENVELOPE_AUDIENCE", "test-audience")
 
 	handler, cleanup, ok, err := buildPeopleDrilldownIssuesRoute(os.Getenv, nil)
 	if err != nil {

@@ -68,9 +68,8 @@ func edgeExpect(c edgeCell) (int, bool) {
 }
 
 // edgeHarness is /graphql over the real pipeline, with a store where ecUser is
-// a member of ecOrg and nothing else, and an envelope verifier so the
-// envelope is a VALID credential for /query -- which /graphql must still
-// refuse.
+// a member of ecOrg and nothing else, and a signed envelope, which /graphql
+// must refuse.
 func edgeHarness(t *testing.T) (http.HandlerFunc, *[]string, string, string, string) {
 	t.Helper()
 	return edgeHarnessWith(t, &fakeEdgeStore{

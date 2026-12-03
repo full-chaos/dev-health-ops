@@ -13,9 +13,9 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// With real data stores and every route switch on, a plane with no usable envelope key (the key unset, or set over a
-// JWKS with no usable key) mounts every declared route, /query on the MCP listener included, offers no query_jwks
-// probe, and is ready.
+// With real data stores and every route switch on, a plane mounts every declared route, /query on the MCP listener
+// included, offers no query_jwks probe, and is ready, whether the retired envelope key settings are unset or set:
+// query-api reads none of them.
 func TestBuildWithoutTheEnvelopeKeyMountsEveryDeclaredRoute(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -39,6 +39,7 @@ func TestBuildWithoutTheEnvelopeKeyMountsEveryDeclaredRoute(t *testing.T) {
 	})
 	for name, key := range map[string]map[string]string{
 		"key unset":                         nil,
+		"key set, JWKS holds a usable key":  fullKeyEnv(writeAbsentKeyJWKS(t, true)),
 		"key set, JWKS holds no usable key": fullKeyEnv(writeAbsentKeyJWKS(t, false)),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -66,7 +67,7 @@ func TestBuildWithoutTheEnvelopeKeyMountsEveryDeclaredRoute(t *testing.T) {
 			}
 			for _, probe := range plane.Probes {
 				if probe.Name == "query_jwks" {
-					t.Errorf("a query_jwks probe without a usable envelope key")
+					t.Errorf("a query_jwks probe: query-api reads no envelope key")
 				}
 				if err := probe.Check(ctx); err != nil {
 					t.Errorf("probe %s failed against real dependencies: %v", probe.Name, err)

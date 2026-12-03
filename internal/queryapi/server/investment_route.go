@@ -3,7 +3,7 @@
 // shape for REST routes mounted on query-api's mux, each gated by its
 // own routeswitch entries.
 //
-// Auth: the same bearer-envelope verifier every other REST route in this
+// Auth: the same REST bearer check every other REST route in this
 // binary uses. Python's three routes additionally rate-limit
 // ("60/minute" on both /investment methods, main.py:1229,1259; the
 // sunburst GET carries no rate limiter in Python either); this port
@@ -83,7 +83,7 @@ func investmentSunburstSwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwit
 }
 
 // loadInvestmentRouteConfig reads this route family's own dependency set
-// -- ClickHouse only; the envelope key is optional. Deliberately NOT
+// -- ClickHouse only. Deliberately NOT
 // loadQueryRouteConfig, same reasoning as quadrant_route.go's own
 // loadQuadrantRouteConfig doc comment: none of these three routes touch
 // registry Postgres.
@@ -107,13 +107,9 @@ func buildInvestmentRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler h
 		return nil, nil, false, nil
 	}
 
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
@@ -174,13 +170,9 @@ func buildInvestmentSunburstRoute(getenv getenvFunc, edgeUsers edgeUserStore) (h
 		return nil, nil, false, nil
 	}
 
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)

@@ -55,7 +55,7 @@ func filterOptionsSwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitch {
 }
 
 // loadFilterOptionsRouteConfig reads this route's own dependency set --
-// ClickHouse only; the envelope key is optional. Deliberately NOT
+// ClickHouse only. Deliberately NOT
 // loadQueryRouteConfig: like quadrant, this route never touches registry
 // Postgres, so requiring GO_API_REGISTRY_POSTGRES_URI just to mount a pure
 // ClickHouse read route would be an unrelated-dependency coupling.
@@ -78,13 +78,9 @@ func buildFilterOptionsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 		return nil, nil, false, nil
 	}
 
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, fmt.Errorf("filteroptions: build envelope verifier: %w", err)
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)

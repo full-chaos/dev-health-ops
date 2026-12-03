@@ -2,7 +2,7 @@
 // drilldown_prs_route.go/heatmap_route.go's shape for a REST route pair
 // mounted on query-api's mux, one routeswitch operation per method+path.
 //
-// Auth: the same bearer-envelope verifier every REST route in this
+// Auth: the same REST bearer check every REST route in this
 // binary uses. Python's routes additionally rate-limit ("60/minute",
 // main.py:1397,1432); this port carries no rate limiter, the same
 // documented gap every sibling REST route in this binary already carries.
@@ -62,7 +62,7 @@ func sankeySwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitch {
 }
 
 // loadSankeyRouteConfig reads this route's own dependency set --
-// ClickHouse only; the envelope key is optional. Deliberately NOT
+// ClickHouse only. Deliberately NOT
 // loadQueryRouteConfig, same reasoning as quadrant_route.go's own
 // loadQuadrantRouteConfig doc comment: this route never touches registry
 // Postgres.
@@ -80,13 +80,9 @@ func buildSankeyRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http.
 		return nil, nil, false, nil
 	}
 
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)

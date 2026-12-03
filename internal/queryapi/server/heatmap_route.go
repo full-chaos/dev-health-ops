@@ -3,7 +3,7 @@
 // mounted on query-api's mux, gated by its own routeswitch DynamicSwitch
 // entry.
 //
-// Auth: the same bearer-envelope verifier every REST route in this
+// Auth: the same REST bearer check every REST route in this
 // binary uses. Python's route additionally rate-limits ("20/minute",
 // main.py:570) and rejects a handful of comparative query-param keys via
 // _reject_comparative_params (main.py:202-208, peopleForbiddenQueryParams
@@ -52,7 +52,7 @@ func heatmapSwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitch {
 }
 
 // loadHeatmapRouteConfig reads this route's own dependency set --
-// ClickHouse only; the envelope key is optional. Deliberately NOT
+// ClickHouse only. Deliberately NOT
 // loadQueryRouteConfig, same reasoning as quadrant_route.go's own
 // loadQuadrantRouteConfig doc comment: this route never touches registry
 // Postgres.
@@ -75,13 +75,9 @@ func buildHeatmapRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler http
 		return nil, nil, false, nil
 	}
 
-	if _, err := envelopeVerifierFromEnv(getenv); err != nil {
-		return nil, nil, false, fmt.Errorf("heatmap: build envelope verifier: %w", err)
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)

@@ -10,7 +10,7 @@ import (
 )
 
 // The saved-report reads, exercised through the real /query handler against a
-// real Postgres: a signed envelope is verified by the real principal.Verifier,
+// real Postgres: the internal identity carrier states the caller,
 // its claims reach the resolvers through the real middleware, and every
 // statement runs on the production pgx pool.
 

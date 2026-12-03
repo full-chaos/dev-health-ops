@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -158,27 +157,9 @@ func TestNoAPIV1RegistrationOutsideTheTable(t *testing.T) {
 // the routed verifier refuses it before the handler. The HS256 token and the envelope are retired classes.
 func restTestEnv(t *testing.T) (getenv getenvFunc, bearer string, users edgeUserStore) {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub),
-		"kid": iaKID, "use": "sig", "alg": "EdDSA",
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := filepath.Join(t.TempDir(), "jwks.json")
-	if err := os.WriteFile(jwksPath, doc, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	env := map[string]string{
 		"CLICKHOUSE_URI":               "clickhouse://default:@127.0.0.1:1/default",
 		"GO_API_REGISTRY_POSTGRES_URI": "postgres://u:p@127.0.0.1:1/db?sslmode=disable",
-		"GO_API_ENVELOPE_JWKS_PATH":    jwksPath,
-		"GO_API_ENVELOPE_ISSUER":       iaIssuer,
-		"GO_API_ENVELOPE_AUDIENCE":     iaAudience,
 	}
 	for _, name := range []string{
 		"GO_API_DRILLDOWN_ISSUES_ENABLED", "GO_API_DRILLDOWN_PRS_ENABLED", "GO_API_EXPLAIN_ENABLED", "GO_API_FILTER_OPTIONS_ENABLED",

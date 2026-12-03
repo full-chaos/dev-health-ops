@@ -4,7 +4,7 @@
 // entry. See people_summary_route.go's own package doc comment for the
 // path-parameter mechanism (r.PathValue) -- it applies identically here.
 //
-// Auth: the same bearer-envelope verifier every other REST route in this
+// Auth: the same REST bearer check every other REST route in this
 // binary uses. Python's route additionally rate-limits ("60/minute",
 // main.py:1127); this port carries no rate limiter, the same documented
 // gap every sibling REST route in this binary already carries.
@@ -67,14 +67,9 @@ func buildPeopleDrilldownPRsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (h
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
@@ -101,7 +96,7 @@ func buildPeopleDrilldownPRsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (h
 			writeRESTMethodNotAllowed(w, r, "people_drilldown_prs")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "people_drilldown_prs")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "people_drilldown_prs")
 		if !ok {
 			return
 		}

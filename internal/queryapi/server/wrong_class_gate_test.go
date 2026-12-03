@@ -243,19 +243,18 @@ func newRigB(t *testing.T, restB []string) *qGateRig {
 		}
 		return ""
 	})
-	verifier, _ := iaVerifier(t)
 	auth := ecEdgeAuth(t, store)
 	if err := routeAuthenticator(auth, setup.opts); err != nil {
 		t.Fatal(err)
 	}
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"probe": true})
 	mux.Register("probe", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	query := newDocumentDispatchHandler(getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, verifier, auth, store, "", nil)
+	query := newDocumentDispatchHandler(getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, auth, store, "", nil)
 	publicMux, internalMux, mcpMux := http.NewServeMux(), http.NewServeMux(), http.NewServeMux()
 	mountQueryRouteSets(getenv, publicMux, internalMux, mcpMux, queryRouteHandlers{
 		Query:        query,
 		Registry:     newRegistryHandler("digest", map[string]string{"probe": digestHex(iaDocument)}),
-		BuildInfo:    newBuildInfoHandler(verifier, auth, store),
+		BuildInfo:    newBuildInfoHandler(auth, store),
 		Proof:        query,
 		ProofWrite:   query,
 		RunOperation: query,
@@ -268,10 +267,9 @@ func newRigB(t *testing.T, restB []string) *qGateRig {
 	if err := routeEdgeVerifier(edge, setup.opts); err != nil {
 		t.Fatal(err)
 	}
-	restVerifier, _ := iaVerifier(t)
 	for _, pattern := range restB {
 		publicMux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			if _, ok := authenticateRESTRequest(w, r, restVerifier, edge, "wrong-class-gate"); ok {
+			if _, ok := authenticateRESTRequest(w, r, edge, "wrong-class-gate"); ok {
 				w.WriteHeader(http.StatusOK)
 			}
 		})

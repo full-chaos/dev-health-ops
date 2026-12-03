@@ -79,21 +79,6 @@ var queryAPIOptions = func() []Option {
 			Usage: "largest accepted GraphQL query document, in bytes (the service default applies when unset)",
 		},
 		{
-			Flag: "envelope-jwks-path", Env: "GO_API_ENVELOPE_JWKS_PATH", Kind: KindString,
-			Services: q, Group: GroupRoutes,
-			Usage: "file path of the JWKS the edge envelope is verified against; every route needs it, with the issuer and audience",
-		},
-		{
-			Flag: "envelope-issuer", Env: "GO_API_ENVELOPE_ISSUER", Kind: KindString,
-			Services: q, Group: GroupRoutes,
-			Usage: "issuer the edge envelope must carry",
-		},
-		{
-			Flag: "envelope-audience", Env: "GO_API_ENVELOPE_AUDIENCE", Kind: KindString,
-			Services: q, Group: GroupRoutes,
-			Usage: "audience the edge envelope must carry",
-		},
-		{
 			Flag: "access-token-issuer", Env: "AUTH_ACCESS_TOKEN_ISSUER", Kind: KindString,
 			Services: q, Group: GroupRoutes,
 			Usage: "https issuer of EdDSA user access tokens (go-api's value): set, the REST, /query and /graphql routes validate the edge and user access tokens by their endpoint-profile row against its JWKS; unset, they do not",

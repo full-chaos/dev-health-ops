@@ -23,7 +23,6 @@ import (
 // legacy cell and the flag.
 func TestBuildInfoNeverAsksThePDP(t *testing.T) {
 	quietStdLog(t)
-	verifier, _ := iaVerifier(t)
 	carrier := iaHeaders(ecOrg.String(), "viewer", false, false)
 	srv := pdptest.New(t)
 	srv.Deny("no_membership")
@@ -37,7 +36,7 @@ func TestBuildInfoNeverAsksThePDP(t *testing.T) {
 		cfg.Decider = client
 		gate := pdp.New(cfg)
 		mux := http.NewServeMux()
-		mux.HandleFunc("/buildinfo", newBuildInfoHandler(verifier, nil, nil))
+		mux.HandleFunc("/buildinfo", newBuildInfoHandler(nil, nil))
 		req := httptest.NewRequest(http.MethodGet, "/buildinfo", nil)
 		carrier(req)
 		rec := httptest.NewRecorder()

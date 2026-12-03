@@ -9,7 +9,6 @@ import (
 	"github.com/vektah/gqlparser/v2"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // The web InvestmentBreakdown document asks for uncategorizedCount on evidenceQualityStats (the work units the theme
@@ -131,11 +130,7 @@ func TestInvestmentBreakdownScopedDocuments_RegistryServesEachNameWithItsOwnDige
 		t.Fatalf("pgxpool.New: unexpected error (pgxpool.New must not dial eagerly): %v", err)
 	}
 	defer pgPool.Close()
-	verifier, err := principal.NewVerifier(writeMountedLogTestJWKS(t), "dev-health-ops-edge", "query-api")
-	if err != nil {
-		t.Fatalf("principal.NewVerifier: %v", err)
-	}
-	_, _, _, registry, err := newQueryHandler(nopQueryClient{}, pgPool, verifier, "sha256:test-schema-digest", withIssuer)
+	_, _, _, registry, err := newQueryHandler(nopQueryClient{}, pgPool, "sha256:test-schema-digest", withIssuer)
 	if err != nil {
 		t.Fatalf("newQueryHandler: %v", err)
 	}

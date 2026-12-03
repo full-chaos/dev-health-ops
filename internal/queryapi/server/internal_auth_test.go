@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -39,28 +38,13 @@ const (
 	iaDocument = "query InternalAuthProbe { probe }"
 )
 
-func iaVerifier(t *testing.T) (*principal.Verifier, ed25519.PrivateKey) {
+func iaKey(t *testing.T) ed25519.PrivateKey {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(nil)
+	_, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub),
-		"kid": iaKID, "use": "sig", "alg": "EdDSA",
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "jwks.json")
-	if err := os.WriteFile(path, doc, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(path, iaIssuer, iaAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return verifier, priv
+	return priv
 }
 
 func iaEnvelope(t *testing.T, priv ed25519.PrivateKey, claims principal.Claims) string {
@@ -81,15 +65,15 @@ func iaEnvelope(t *testing.T, priv ed25519.PrivateKey, claims principal.Claims) 
 
 // iaDispatch builds the real /query dispatch handler around a probe that
 // records the claims the resolver would see.
-func iaDispatch(t *testing.T, verifier *principal.Verifier) (http.HandlerFunc, *[]authctx.Claims) {
+func iaDispatch(t *testing.T) (http.HandlerFunc, *[]authctx.Claims) {
 	t.Helper()
-	return iaDispatchWithEdge(t, verifier, nil, nil)
+	return iaDispatchWithEdge(t, nil, nil)
 }
 
 // iaDispatchWithEdge is iaDispatch generalized over the edge-carrier
 // dependencies (CHAOS-6263 PR (a)) -- nil, nil reproduces iaDispatch's own
 // "edge carrier not configured" posture exactly.
-func iaDispatchWithEdge(t *testing.T, verifier *principal.Verifier, edgeAuth *policy.Authenticator, edgeStore policy.Store) (http.HandlerFunc, *[]authctx.Claims) {
+func iaDispatchWithEdge(t *testing.T, edgeAuth *policy.Authenticator, edgeStore policy.Store) (http.HandlerFunc, *[]authctx.Claims) {
 	t.Helper()
 	seen := &[]authctx.Claims{}
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"probe": true})
@@ -98,7 +82,7 @@ func iaDispatchWithEdge(t *testing.T, verifier *principal.Verifier, edgeAuth *po
 		*seen = append(*seen, claims)
 		w.WriteHeader(http.StatusOK)
 	}))
-	handler := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, verifier, edgeAuth, edgeStore, "", nil)
+	handler := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, edgeAuth, edgeStore, "", nil)
 	return onQueryPattern(handler), seen
 }
 
@@ -151,7 +135,7 @@ func iaHeaders(orgID, role string, superuser, impersonating bool) func(*http.Req
 }
 
 func TestQueryAnswersTheHeaderClaimsAndRefusesTheEnvelope(t *testing.T) {
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	for _, identity := range []struct {
 		name       string
 		org, role  string
@@ -162,7 +146,7 @@ func TestQueryAnswersTheHeaderClaimsAndRefusesTheEnvelope(t *testing.T) {
 		{"another role", "org-3", "billing", false, false},
 	} {
 		t.Run(identity.name, func(t *testing.T) {
-			handler, seen := iaDispatch(t, verifier)
+			handler, seen := iaDispatch(t)
 			envelope := iaEnvelope(t, priv, principal.Claims{
 				OrgID: identity.org, Role: identity.role, IsSuperuser: identity.super, IsSuperuserVerified: identity.super, ImpersonationActive: identity.imp,
 			})
@@ -187,7 +171,6 @@ func TestQueryAnswersTheHeaderClaimsAndRefusesTheEnvelope(t *testing.T) {
 // CHAOS-13950: the header carrier never states superuser, impersonation or an operator role; each is refused 403
 // before the document runs, as on the MCP listener.
 func TestQueryRefusesTheHeaderCarriersElevatedClaims(t *testing.T) {
-	verifier, _ := iaVerifier(t)
 	for _, identity := range []struct {
 		name       string
 		org, role  string
@@ -200,7 +183,7 @@ func TestQueryRefusesTheHeaderCarriersElevatedClaims(t *testing.T) {
 		{"impersonating", "org-4", "viewer", false, true},
 	} {
 		t.Run(identity.name, func(t *testing.T) {
-			handler, seen := iaDispatch(t, verifier)
+			handler, seen := iaDispatch(t)
 			if code := iaPost(t, handler, iaHeaders(identity.org, identity.role, identity.super, identity.imp)); code != http.StatusForbidden {
 				t.Fatalf("header carrier: %d, want 403", code)
 			}
@@ -212,7 +195,7 @@ func TestQueryRefusesTheHeaderCarriersElevatedClaims(t *testing.T) {
 }
 
 func TestQueryRefusesEveryAmbiguousOrMalformedCarrier(t *testing.T) {
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "admin"})
 	bearer := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+envelope) }
 
@@ -245,7 +228,7 @@ func TestQueryRefusesEveryAmbiguousOrMalformedCarrier(t *testing.T) {
 		{"basic scheme", func(r *http.Request) { r.Header.Set("Authorization", "Basic abc") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			handler, seen := iaDispatch(t, verifier)
+			handler, seen := iaDispatch(t)
 			if code := iaPost(t, handler, tc.mutate); code != http.StatusUnauthorized {
 				t.Fatalf("got %d, want 401", code)
 			}
@@ -257,8 +240,8 @@ func TestQueryRefusesEveryAmbiguousOrMalformedCarrier(t *testing.T) {
 }
 
 func TestBuildInfoTakesTheHeaderCarrierAndRefusesTheEnvelopeAndBoth(t *testing.T) {
-	verifier, priv := iaVerifier(t)
-	handler := newBuildInfoHandler(verifier, nil, nil)
+	priv := iaKey(t)
+	handler := newBuildInfoHandler(nil, nil)
 	get := func(mutate func(*http.Request)) int {
 		req := httptest.NewRequest(http.MethodGet, "/buildinfo", nil)
 		mutate(req)
@@ -289,7 +272,6 @@ func TestBuildInfoTakesTheHeaderCarrierAndRefusesTheEnvelopeAndBoth(t *testing.T
 // route shares; a full header set with no bearer, and with a valid bearer
 // naming another org, must not change what it answers.
 func TestBrowserReachableRESTAuthIgnoresTheInternalHeaders(t *testing.T) {
-	verifier, _ := iaVerifier(t)
 	m := newAccessMinter(t)
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(newAccessStore()))
 	if err != nil {
@@ -303,7 +285,7 @@ func TestBrowserReachableRESTAuthIgnoresTheInternalHeaders(t *testing.T) {
 		req.Pattern = "/api/v1/home"
 		mutate(req)
 		rec := httptest.NewRecorder()
-		claims, ok := authenticateRESTRequest(rec, req, verifier, edge, "test")
+		claims, ok := authenticateRESTRequest(rec, req, edge, "test")
 		if !ok {
 			return rec.Code, authctx.Claims{}
 		}
@@ -385,8 +367,8 @@ func sameSet(a, b map[string]bool) bool {
 // 404 (unregistered). Before the fix the lookup ran first: both carriers, no
 // carrier or an invalid envelope plus an unregistered document answered 404.
 func TestQueryDecidesTheCarrierBeforeTheDocumentLookup(t *testing.T) {
-	verifier, priv := iaVerifier(t)
-	handler, seen := iaDispatch(t, verifier)
+	priv := iaKey(t)
+	handler, seen := iaDispatch(t)
 	token := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "member"})
 	carriers := map[string]func(*http.Request){
 		"both": func(r *http.Request) {
@@ -422,8 +404,7 @@ func TestQueryDecidesTheCarrierBeforeTheDocumentLookup(t *testing.T) {
 
 // An accepted request for an unregistered document is still the 404 it was.
 func TestQueryStillAnswers404ForAnUnregisteredDocumentOnceAuthenticated(t *testing.T) {
-	verifier, _ := iaVerifier(t)
-	handler, _ := iaDispatch(t, verifier)
+	handler, _ := iaDispatch(t)
 	body, err := json.Marshal(map[string]string{"query": "query { notRegistered { id } }"})
 	if err != nil {
 		t.Fatal(err)
@@ -450,14 +431,13 @@ func iaInternalCtx(ctx context.Context) context.Context {
 // listener. The same forged four headers that grant an identity there are
 // deleted, logged and counted on the public one.
 func TestIdentityHeadersAreHonouredOnlyOnTheInternalListener(t *testing.T) {
-	verifier, _ := iaVerifier(t)
 	m := newAccessMinter(t)
 	store := newQueryAPIUserStoreFrom(newAccessStore())
 	auth := ecEdgeAuth(t, store)
 	if err := routeAuthenticator(auth, testAccess(m.keys, nil, accessTestNow).opts); err != nil {
 		t.Fatal(err)
 	}
-	dispatch, seen := iaDispatchWithEdge(t, verifier, auth, store)
+	dispatch, seen := iaDispatchWithEdge(t, auth, store)
 	// Served through a mux: a routed token is judged by the row of the pattern the mux recorded.
 	handler := http.NewServeMux()
 	handler.Handle("/query", dispatch)
@@ -542,8 +522,7 @@ func TestNoInternalListenerWhenTheAddressIsUnset(t *testing.T) {
 // A handler wired without the listener middleware refuses the headers rather
 // than trusting them.
 func TestHeadersOffTheInternalListenerAreRefusedAtTheHandler(t *testing.T) {
-	verifier, _ := iaVerifier(t)
-	handler, seen := iaDispatch(t, verifier)
+	handler, seen := iaDispatch(t)
 	code := iaPost(t, handler, func(r *http.Request) {
 		r.Header.Set(internalidentity.HeaderOrgID, "org-1")
 		r.Header.Set(internalidentity.HeaderRole, "admin")

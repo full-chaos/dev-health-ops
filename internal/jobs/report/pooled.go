@@ -16,7 +16,8 @@ import (
 // pooledChart is the definition of a pooled chart metric: the value of a bucket is taken over the raw samples of its rows
 // (for TestOps the shared package testopspooled, the very text the TestOps tiles read; for CI/CD the cicd daily writer's
 // rules below; for the deploy time, pull request size and MTTR metrics the writers' rules of delivery_pooled.go; for the
-// work item cycle and lead time percentiles the completed items of workitem_pooled.go), never as
+// work item cycle and lead time percentiles the completed items of workitem_pooled.go; for the issue type lead median the
+// completed copies of issuetype_pooled.go), never as
 // the mean of the stored per-repository-day values: a percentile or a mean of a pool cannot be made from the values of
 // its parts.
 type pooledChart struct {
@@ -53,6 +54,7 @@ var pooledCharts = map[string]pooledChart{
 	"cycle_time_p90_hours":       {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemCycleP90, teamArray: workItemOwnerTeams},
 	"lead_time_p50_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP50, teamArray: workItemOwnerTeams},
 	"lead_time_p90_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP90, teamArray: workItemOwnerTeams},
+	"lead_p50_hours":             {table: "issue_type_metrics_daily", source: issueTypeLeadSource, expression: issueTypeLeadUpperMedian, teamArray: workItemOwnerTeams},
 }
 
 // The CI/CD pooled source holds the samples the cicd daily writer (internal/jobs/metrics/daily/cicd) stored with the

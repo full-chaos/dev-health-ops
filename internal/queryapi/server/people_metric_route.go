@@ -5,7 +5,7 @@
 // parameter mechanism (r.PathValue) and the migration-matrix matcher
 // note -- both apply identically here.
 //
-// Auth: the same bearer-envelope verifier every other REST route in this
+// Auth: the same REST bearer check every other REST route in this
 // binary uses. Unlike EVERY sibling REST route in this file's family,
 // Python's people_metric carries NO `@limiter.limit(...)` decorator at
 // all (main.py:1092-1093, confirmed by its absence) -- so there is no
@@ -69,14 +69,9 @@ func buildPeopleMetricRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
@@ -103,7 +98,7 @@ func buildPeopleMetricRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler
 			writeRESTMethodNotAllowed(w, r, "people_metric")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "people_metric")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "people_metric")
 		if !ok {
 			return
 		}

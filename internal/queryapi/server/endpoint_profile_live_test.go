@@ -337,7 +337,7 @@ func newLiveREST(t *testing.T, pattern string, shape func(*accessStore)) *liveRE
 		shape(store)
 	}
 	setup := testAccess(minter.keys, nil, accessTestNow)
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(store))
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func newLiveREST(t *testing.T, pattern string, shape func(*accessStore)) *liveRE
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edge, "live")
+		claims, ok := authenticateRESTRequest(w, r, edge, "live")
 		if !ok {
 			return
 		}
@@ -716,11 +716,10 @@ func proofWriteCells(t *testing.T, o *liveObs) {
 		{"not on the list", false, nil, http.StatusForbidden, 0},
 		{"allowlist read fails", true, errors.New("allowlist read failed"), http.StatusServiceUnavailable, 0},
 	} {
-		verifier, _ := iaVerifier(t)
 		ran := 0
 		mux := routeswitch.NewMux(routeswitch.StaticSwitch{"m": true})
 		mux.Register("m", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ran++ }))
-		handler := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(mutation): "m"}, verifier, nil, nil, digest.KindMutation,
+		handler := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(mutation): "m"}, nil, nil, digest.KindMutation,
 			func(_ context.Context, org string) (bool, error) {
 				return cell.allowed && org == ecOrg.String(), cell.readErr
 			})

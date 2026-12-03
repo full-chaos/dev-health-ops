@@ -5,7 +5,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -86,16 +85,9 @@ VALUES ($1, $2, $3, 'viewer', now(), now(), now())`, uuid.New(), edgeUsersOrg, i
 	}
 	nonMember := addUser(true, 0)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	settings := map[string]string{
 		"CLICKHOUSE_URI":               ch.URI,
 		"GO_API_REGISTRY_POSTGRES_URI": pg.URI,
-		"GO_API_ENVELOPE_JWKS_PATH":    writeTestJWKS(t, pub),
-		"GO_API_ENVELOPE_ISSUER":       itTestIssuer,
-		"GO_API_ENVELOPE_AUDIENCE":     itTestAudience,
 		"DEV_HEALTH_ENV":               "ci",
 		accessTokenIssuerEnvVar:        accessTestIssuer,
 		edgeJWTSecretEnvVar:            edgeTestSecret,
@@ -152,10 +144,9 @@ VALUES ($1, $2, $3, 'viewer', now(), now(), now())`, uuid.New(), edgeUsersOrg, s
 	if err := routeEdgeVerifier(edge, testAccess(m.keys, nil, accessTestNow).opts); err != nil {
 		t.Fatal(err)
 	}
-	envelope, _ := iaVerifier(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/home", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := authenticateRESTRequest(w, r, envelope, edge, "home"); ok {
+		if _, ok := authenticateRESTRequest(w, r, edge, "home"); ok {
 			_, _ = w.Write([]byte("served"))
 		}
 	})

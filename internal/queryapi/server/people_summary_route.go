@@ -12,7 +12,7 @@
 // row's Pattern, the registration string itself) -- no matcher change
 // was needed for this route to render "ported" on the migration matrix.
 //
-// Auth: the same bearer-envelope verifier every other REST route in this
+// Auth: the same REST bearer check every other REST route in this
 // binary uses. Python's route additionally rate-limits ("60/minute",
 // main.py:1069); this port carries no rate limiter, the same documented
 // gap every sibling REST route in this binary already carries.
@@ -65,7 +65,7 @@ func peopleSummarySwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitch {
 }
 
 // loadPeopleSummaryRouteConfig reads this route's own dependency set --
-// ClickHouse only; the envelope key is optional. Deliberately NOT
+// ClickHouse only. Deliberately NOT
 // loadQueryRouteConfig: this route never touches registry Postgres,
 // same reasoning as peopleSearchRoute's own doc comment.
 func loadPeopleSummaryRouteConfig(getenv getenvFunc) (clickHouseURI string, ok bool) {
@@ -87,14 +87,9 @@ func buildPeopleSummaryRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
@@ -121,7 +116,7 @@ func buildPeopleSummaryRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 			writeRESTMethodNotAllowed(w, r, "people_summary")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "people_summary")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "people_summary")
 		if !ok {
 			return
 		}

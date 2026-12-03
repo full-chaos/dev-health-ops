@@ -286,7 +286,7 @@ func TestHelpListsTheServicesOptions(t *testing.T) {
 		t.Fatal("did not return")
 	}
 	help := r.stdout.String()
-	for _, want := range []string{"--query-addr", "--internal-addr", "--http-addr", "QUERY_API_ADDR", "GO_API_ENVELOPE_JWKS_PATH", "--drilldown-prs-enabled", "IDENTITY_MAPPING_PATH"} {
+	for _, want := range []string{"--query-addr", "--internal-addr", "--http-addr", "QUERY_API_ADDR", "--drilldown-prs-enabled", "IDENTITY_MAPPING_PATH"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("--help does not mention %s:\n%s", want, help)
 		}

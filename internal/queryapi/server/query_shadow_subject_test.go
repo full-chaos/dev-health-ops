@@ -20,7 +20,6 @@ func TestQueryHandsTheOperationItsBearer(t *testing.T) {
 	if err := routeAuthenticator(auth, setup.opts); err != nil {
 		t.Fatal(err)
 	}
-	verifier, _ := iaVerifier(t)
 	type seen struct {
 		subject graph.ShadowSubject
 		has     bool
@@ -34,7 +33,7 @@ func TestQueryHandsTheOperationItsBearer(t *testing.T) {
 	}))
 	// Served through a mux: a routed token is judged by the row of the pattern the mux recorded.
 	routes := http.NewServeMux()
-	routes.Handle("/query", newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, verifier, auth, newQueryAPIUserStoreFrom(store), "", nil))
+	routes.Handle("/query", newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, auth, newQueryAPIUserStoreFrom(store), "", nil))
 	routed := routes.ServeHTTP
 
 	user := m.mint(ecUser, nil, nil)
@@ -70,7 +69,6 @@ func TestQueryRoutedHS256EdgeTokenIsTheRetiredClass(t *testing.T) {
 	if err := routeAuthenticator(auth, testAccess(m.keys, nil, accessTestNow).opts); err != nil {
 		t.Fatal(err)
 	}
-	verifier, _ := iaVerifier(t)
 	ran := 0
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"probe": true})
 	mux.Register("probe", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -78,7 +76,7 @@ func TestQueryRoutedHS256EdgeTokenIsTheRetiredClass(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	routes := http.NewServeMux()
-	routes.Handle("/query", newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, verifier, auth, newQueryAPIUserStoreFrom(store), "", nil))
+	routes.Handle("/query", newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, auth, newQueryAPIUserStoreFrom(store), "", nil))
 	hs256 := ecMintHS256Token(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 	if code := iaPost(t, routes.ServeHTTP, irBearer(hs256)); code != http.StatusUnauthorized || ran != 0 {
 		t.Fatalf("HS256 edge token on /query: %d, operation ran %d times; want 401 and none", code, ran)

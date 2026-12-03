@@ -549,6 +549,26 @@ the stored per-day percentiles of `work_item_metrics_daily`: a day of 2 items wo
   until the daily job recomputes it.
 - The `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
 
+### AI report charts of the issue type lead time median
+
+`lead_p50_hours` of `issue_type_metrics_daily` (the stored day value and the AI report chart) is the **upper median**:
+the samples sorted, the one at index floor(n / 2), so with an even count the higher of the two middle samples. An AI
+report chart of `lead_p50_hours` takes it over the window's completed work items of each bucket, with or without a team
+or repository filter or group. It is never a mean of the stored day values. The work item `lead_time_p50_hours` is a
+linear median (the mean of the two middle samples): another name, another rule.
+
+- A sample is a stored copy of a work item: an item stored under two repositories is a sample of each, as the daily
+  job counts it. It counts on the UTC day of its completion when its status is `done` or `canceled`.
+- The lead sample is completed at minus created at, in hours. An item with no creation time, or created at or after its
+  completion, has no sample.
+- The team of a sample is the primary team of its copy (`unassigned` when it has none), the stored `team_id`; a
+  co-owner team does not get the item. The repository is the copy's.
+- Only a repository and day that the daily job computed has samples. The copies and teams are read when the chart runs,
+  not as of the day: a copy that changed after the daily job computed its day can make the chart differ from the stored
+  row until the daily job recomputes it. A chart of one day is the stored row.
+- The chart range includes its last day. A bucket with no sample has no point, never 0. The read has the same row bound
+  as the TestOps pooled read.
+
 ## TestOps flake rate and retry dependency rate in report charts
 
 A report chart of `flake_rate` or `retry_dependency_rate` is the sum of the numerator over the sum of the denominator of
@@ -980,6 +1000,15 @@ A Linear or Jira work-items unit names every project it saw by an ensure row in 
 `wip_congestion_ratio` of `work_item_metrics_daily` is `wip_count_end_of_day` divided by the weekly throughput of the day (at least 1). The weekly throughput counts an item of the day (created, started or completed on the day, or in progress at its end) only when its status is terminal (`done` or `canceled`) and its `completed_at` is in the 7 days that end with the day. A provider can reopen an item and keep its `completed_at`: that open item is no throughput.
 
 ## Completed work items
+
+The provider sync sets `completed_at` of a work item as follows. An item that is done on one day and canceled on a later day keeps its done time, so it completes on its done day, with cycle status `canceled`, on every provider.
+
+| Provider | `completed_at` |
+| --- | --- |
+| GitHub issue | the first status change to `done` or `canceled`; else `closed_at` |
+| GitLab issue | the first status label added that maps to `done` or `canceled`; else `closed_at` |
+| Jira | the first status change to `done` or `canceled`; else, for a done or canceled item, the resolution date (else `updated`) |
+| Linear | the issue's `completedAt` (Linear clears it on a reopen). Linear also clears it when a done issue is canceled: a canceled issue then takes the time it moved into done, from its history, when the cancel ended that done run with no open status between. A canceled issue that was never done, was reopened before the cancel, or has no such history entry has no `completed_at` and completes on no day. |
 
 `items_completed` (and the other completion columns of `work_item_metrics_daily` and `work_item_user_metrics_daily`: unassigned completions, story points, bug ratio, cycle and lead time) counts an item on a day only when its status is terminal (`done` or `canceled`) and its `completed_at` is on that day. `work_items_completed` of `work_item_completion_daily` (and its `delivery_units`, `churn_loc` and `cycle_p50_hours`, which come from the same items) follows the same rule. This is the rule of `work_item_cycle_times`. A provider can reopen an item and keep its `completed_at`: that open item completes on no day.
 

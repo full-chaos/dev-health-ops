@@ -4,8 +4,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,7 +21,6 @@ import (
 	"github.com/full-chaos/dev-health-go/clickhouse"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/workgraph"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
@@ -270,28 +266,6 @@ func (c *fakeOperatingReviewCHClient) Query(_ context.Context, _ string, _ []cli
 	return &fakeRows{}, nil
 }
 
-func writeTestJWKS(t *testing.T, pub ed25519.PublicKey) string {
-	t.Helper()
-	doc := map[string]any{
-		"keys": []map[string]any{
-			{
-				"kty": "OKP", "crv": "Ed25519",
-				"x":   base64.RawURLEncoding.EncodeToString(pub),
-				"kid": itTestKID, "use": "sig", "alg": "EdDSA",
-			},
-		},
-	}
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "jwks.json")
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
 func startTestRegistryPostgres(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -357,24 +331,14 @@ func postGraphQLWithVariables(t *testing.T, handler http.HandlerFunc, query stri
 // Wave-1-specific extension of routeswitch's generic table-driven
 // reachability test: it exercises the REAL HTTP handler this wave mounts
 // (newQueryHandler: real Mux, real PostgresSwitch reading a real Postgres
-// table, real gqlgen server, real principal.Verifier), not a fake
+// table, real gqlgen server, real internal identity carrier), not a fake
 // handlerNamed stand-in -- proving the featureFlags route in query-api is
 // served by the catalog (no routing row exists or is read), end to end through the
 // actual HTTP entry point.
 func TestFeatureFlagsRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -431,23 +395,13 @@ func reviewEdgesVariables() map[string]any {
 // 2's extension of TestFeatureFlagsRoute_IsServedByTheCatalog to
 // the SECOND operation this route now mounts: it exercises the same real
 // HTTP handler (newQueryHandler: real Mux, real PostgresSwitch reading a
-// real Postgres table, real gqlgen server, real principal.Verifier), this
+// real Postgres table, real gqlgen server, real internal identity carrier), this
 // time dispatching reviewEdges, proving it is served by the catalog
 // with no routing row of its own.
 func TestReviewEdgesRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeReviewEdgesCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeReviewEdgesCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -510,23 +464,13 @@ func cognitiveLoadVariables() map[string]any {
 // 3's extension of TestFeatureFlagsRoute_IsServedByTheCatalog to
 // the THIRD operation this route now mounts: it exercises the same real
 // HTTP handler (newQueryHandler: real Mux, real PostgresSwitch reading a
-// real Postgres table, real gqlgen server, real principal.Verifier), this
+// real Postgres table, real gqlgen server, real internal identity carrier), this
 // time dispatching cognitiveLoad, proving it is served by the catalog
 // with no routing row of its own.
 func TestCognitiveLoadRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeCognitiveLoadCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeCognitiveLoadCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -581,22 +525,12 @@ func complexityTimeseriesVariables() map[string]any {
 // TestComplexityTimeseriesRoute_IsServedByTheCatalog is CHAOS-4369
 // Wave 3's extension of the same reachability contract to a THIRD operation
 // this route now mounts: real Mux, real PostgresSwitch reading a real
-// Postgres table, real gqlgen server, real principal.Verifier -- proving
+// Postgres table, real gqlgen server, real internal identity carrier -- proving
 // complexityTimeseries is served by the catalog with no routing row of its own.
 func TestComplexityTimeseriesRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeComplexityTimeseriesCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeComplexityTimeseriesCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -656,22 +590,12 @@ func hotspotsVariables() map[string]any {
 // extension of the same reachability contract to hotspots, the second
 // Wave 3 operation (after complexityTimeseries): real Mux, real
 // PostgresSwitch reading a real Postgres table, real gqlgen server, real
-// principal.Verifier -- proving hotspots is served by the catalog
+// internal identity carrier -- proving hotspots is served by the catalog
 // with no routing row of its own.
 func TestHotspotsRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeHotspotsCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeHotspotsCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -759,7 +683,7 @@ func operatingReviewTeamID(t *testing.T, rec *httptest.ResponseRecorder) string 
 // TestOperatingReviewRoute_IsServedByTheCatalog is CHAOS-4352
 // Wave 4 Lane B's (CHAOS-4505) extension of the same reachability
 // contract to operatingReview: real Mux, real PostgresSwitch reading a
-// real Postgres table, real gqlgen server, real principal.Verifier --
+// real Postgres table, real gqlgen server, real internal identity carrier --
 // proving operatingReview is served by the catalog with no routing row
 // of its own. Unlike every other operation registered
 // in this file, operatingReview's registered document carries BOTH
@@ -769,17 +693,7 @@ func operatingReviewTeamID(t *testing.T, rec *httptest.ResponseRecorder) string 
 func TestOperatingReviewRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeOperatingReviewCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeOperatingReviewCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -828,17 +742,7 @@ func TestOperatingReviewRoute_IsServedByTheCatalog(t *testing.T) {
 func TestOperatingReviewRoute_CurrentTeamIDsPreservesLegacyOneTeam(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeOperatingReviewCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeOperatingReviewCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	legacy := postGraphQLWithVariables(t, handler, registeredOperatingReviewV2Document, token, operatingReviewTeamVariables("team-a", false))
@@ -883,7 +787,7 @@ func (emptyHomeCHClient) Query(_ context.Context, query string, _ []clickhouse.B
 // TestHomeRoute_IsServedByTheCatalog is CHAOS-6084/CHAOS-7042's
 // extension of the same reachability contract to home: real Mux, real
 // PostgresSwitch reading a real (migrated, testcontainer) Postgres
-// table, real gqlgen server, real principal.Verifier, and -- unlike
+// table, real gqlgen server, real internal identity carrier, and -- unlike
 // every sibling test above -- Postgres is ALSO home.PGQueryClient's own
 // dependency (FetchLatestSuccessfulSyncAt), so this test exercises that
 // real pool too, not a fake; an empty, migrated table answers
@@ -896,17 +800,7 @@ func (emptyHomeCHClient) Query(_ context.Context, query string, _ []clickhouse.B
 func TestHomeRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(emptyHomeCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(emptyHomeCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -977,9 +871,6 @@ func TestBuildQueryRoute_FailsFastOnWrongClickHouseProtocol(t *testing.T) {
 	cfg := queryRouteConfig{
 		ClickHouseURI:       "clickhouse://" + notClickHouse.Listener.Addr().String() + "/default",
 		RegistryPostgresURI: "postgres://unused:unused@127.0.0.1:1/unused",
-		EnvelopeJWKSPath:    "/dev/null",
-		EnvelopeIssuer:      "issuer",
-		EnvelopeAudience:    "audience",
 	}
 
 	_, _, _, err := buildQueryRoute(os.Getenv, cfg)
@@ -1072,7 +963,7 @@ func flowMatrixVariables() map[string]any {
 
 // TestFlowMatrixRoute_IsServedByTheCatalog is CHAOS-4506's
 // extension of the same reachability contract (real Mux, real
-// PostgresSwitch, real gqlgen server, real principal.Verifier) to the
+// PostgresSwitch, real gqlgen server, real internal identity carrier) to the
 // flowMatrix operation -- the ONLY analytics-touching document this PR
 // registers; see registeredFlowMatrixDocument's doc comment in
 // query_route.go for why INVESTMENT_BREAKDOWN_QUERY/INVESTMENT_FULL_QUERY
@@ -1080,17 +971,7 @@ func flowMatrixVariables() map[string]any {
 func TestFlowMatrixRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	handler, _, _, _, _ := newQueryHandler(&fakeFlowMatrixCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeFlowMatrixCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	// CHAOS-8517: this subtest was "disabled_by_default" and pinned 404 for an operation with no
@@ -1173,15 +1054,7 @@ func investmentEvidenceQualityVariables() map[string]any {
 func TestInvestmentEvidenceQualityRoute_IsServedByTheCatalogAndPreservesNullZero(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, _, _, _, _ := newQueryHandler(fakeInvestmentEvidenceQualityCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(fakeInvestmentEvidenceQualityCHClient{}, pool, itTestSchemaDigest, withIssuer)
 
 	rec := postGraphQLWithVariables(t, handler, registeredInvestmentEvidenceQualityDocument, iaHeaders("org-1", "member", false, false), investmentEvidenceQualityVariables())
 	if rec.Code != http.StatusOK {

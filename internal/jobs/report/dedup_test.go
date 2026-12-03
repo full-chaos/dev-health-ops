@@ -174,10 +174,9 @@ func TestBuildChartQueryReadsTheWorkItemDailyTablesByNewestRow(t *testing.T) {
 	}
 }
 
-// TestBuildChartQueryAveragesLeadTimeAsAPlainMean holds the mean of lead_p50_hours: the column is Nullable and a row
-// with no lead time stores NULL (CHAOS-9920), which avg() leaves out, so the reader has no rule of its own. A count
-// metric of the same table stays a plain sum.
-func TestBuildChartQueryAveragesLeadTimeAsAPlainMean(t *testing.T) {
+// TestBuildChartQueryPoolsLeadTimeAndSumsCounts: a chart of lead_p50_hours is the upper median of the completed copies
+// (issuetype_pooled.go), never a mean of the stored medians; a count metric of the same table stays a plain sum.
+func TestBuildChartQueryPoolsLeadTimeAndSumsCounts(t *testing.T) {
 	t.Parallel()
 	build := func(metric string) string {
 		t.Helper()
@@ -185,17 +184,19 @@ func TestBuildChartQueryAveragesLeadTimeAsAPlainMean(t *testing.T) {
 		if !ok || definition.SourceTable != "issue_type_metrics_daily" {
 			t.Fatalf("fixture drift: %s no longer maps to issue_type_metrics_daily (got %+v)", metric, definition)
 		}
-		query, _, err := buildChartQuery(ChartSpec{
+		spec := ChartSpec{
 			ChartID: "chart-1", PlanID: "plan-1", ChartType: "line", Metric: metric, GroupBy: "day",
 			TimeRangeStart: "2026-01-01", TimeRangeEnd: "2026-01-07", OrganizationID: "org-1",
-		}, definition)
+		}
+		query, _, err := buildChartQuery(spec, chartDefinition(spec, definition, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return strings.Join(strings.Fields(query), " ")
 	}
-	if query := build("lead_p50_hours"); !strings.Contains(query, "avg(lead_p50_hours) AS y") || strings.Contains(query, "lead_p50_hours > 0") {
-		t.Fatalf("lead_p50_hours is not a plain mean (a stored 0 is data):\n%s", query)
+	if query := build("lead_p50_hours"); !strings.Contains(query, "quantileExactHigh(0.5)(issue_type_lead_hours)") ||
+		strings.Contains(query, "avg(lead_p50_hours)") {
+		t.Fatalf("lead_p50_hours is not the upper median of the completed copies:\n%s", query)
 	}
 	if query := build("completed_count"); !strings.Contains(query, "toFloat64(sum(completed_count)) AS y") {
 		t.Fatalf("completed_count is not a plain sum:\n%s", query)

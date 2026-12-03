@@ -125,7 +125,7 @@ type buildInfoResponse = version.Info
 // settings. So this route reports what was actually built; it does not
 // take the answer from the environment at run time, where a wrong value
 // would be indistinguishable from a right one.
-func newBuildInfoHandler(verifier *principal.Verifier, edgeAuth *policy.Authenticator, edgeStore policy.Store) http.HandlerFunc {
+func newBuildInfoHandler(edgeAuth *policy.Authenticator, edgeStore policy.Store) http.HandlerFunc {
 	info := version.Current("query-api")
 	body, err := buildstamp.Body(info)
 	if err != nil {
@@ -142,7 +142,7 @@ func newBuildInfoHandler(verifier *principal.Verifier, edgeAuth *policy.Authenti
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if !authenticateBuildInfo(w, r, verifier, edgeAuth, edgeStore) {
+		if !authenticateBuildInfo(w, r, edgeAuth, edgeStore) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -165,10 +165,10 @@ func newBuildInfoHandler(verifier *principal.Verifier, edgeAuth *policy.Authenti
 // no active impersonation session, not a delegated token. An HS256 edge token
 // is never a /buildinfo carrier. Any other user access token gets the bare 401
 // an unaccepted class gets.
-func authenticateBuildInfo(w http.ResponseWriter, r *http.Request, verifier *principal.Verifier, edgeAuth *policy.Authenticator, edgeStore policy.Store) bool {
+func authenticateBuildInfo(w http.ResponseWriter, r *http.Request, edgeAuth *policy.Authenticator, edgeStore policy.Store) bool {
 	token, bearer := bearerToken(r.Header.Get("Authorization"))
 	if !bearer || principal.AccessClassOf(token) != principal.AccessClassUser || !edgeCarrierToken(edgeAuth, token) {
-		_, ok := authenticateInternalRequest(w, r, verifier, nil, nil)
+		_, ok := authenticateInternalRequest(w, r, nil, nil)
 		return ok
 	}
 	if refuseAmbiguousCarrier(w, r) {

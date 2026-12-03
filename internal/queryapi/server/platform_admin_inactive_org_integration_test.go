@@ -75,7 +75,6 @@ VALUES ($1, $2, $3, 'viewer', now(), now(), now())`, uuid.New(), org, viewer); e
 
 	rig := pinrig.NewPinRig(t, ctx, pool, pg)
 	sessionOf := map[uuid.UUID]uuid.UUID{superuser: rig.SignIn(t, ctx, superuser), viewer: rig.SignIn(t, ctx, viewer)}
-	verifier, _ := iaVerifier(t)
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStore(policy.PGStore{Pool: pool}))
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +86,7 @@ VALUES ($1, $2, $3, 'viewer', now(), now(), now())`, uuid.New(), org, viewer); e
 	mux := http.NewServeMux()
 	for _, row := range paRows {
 		mux.HandleFunc(row, func(w http.ResponseWriter, r *http.Request) {
-			claims, ok := authenticateRESTRequest(w, r, verifier, edge, "inactive-org")
+			claims, ok := authenticateRESTRequest(w, r, edge, "inactive-org")
 			if !ok {
 				return
 			}

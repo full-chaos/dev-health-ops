@@ -1,6 +1,6 @@
 ---
 page_id: ref-auth-principal-envelope
-summary: The signed effective-principal envelope that query-api verifies - claim schema, verification rules, signing-key management and key-file custody.
+summary: The retired effective-principal envelope - claim schema, what query-api answers it with, signing-key management and key-file custody.
 content_type: reference
 owner: engineering
 source_of_truth:
@@ -12,23 +12,14 @@ lifecycle: active
 
 # Effective-principal envelope reference
 
-The envelope class is retired: no `query-api` route accepts it, and a validly signed envelope gets the answer of an unaccepted bearer. This page describes the claim schema, the verifier and the signing keys that remain until their removal.
+The envelope class is retired: no `query-api` route accepts it, and a validly signed envelope gets the answer of an unaccepted bearer. query-api has no verifier for it. This page describes the claim schema and the signing keys that remain until their removal.
 
 `query-api` does not re-derive auth state from Postgres or Valkey. The edge issues a short-lived, audience-bound, signed envelope that carries the effective principal for one request. Disabled-user and token-version revocation, org-switch membership, active impersonation and tier fallback are all part of it. It is not a bare JWT signature check.
 {: .fc-page-lede }
 
 ## Verification
 
-`internal/queryapi/principal` (`Verifier`, `Claims`) verifies the envelope. The verifier looks up the `kid` in a JWKS and allows only the `EdDSA` algorithm. It checks `iss`, `aud`, `exp` (required) and `v`.
-
-The verifier rejects:
-
-- a wrong audience or issuer;
-- an expired envelope, or one with no `exp`;
-- an unknown `kid`;
-- a signature from a key that is not in the JWKS;
-- an `alg` other than `EdDSA` (algorithm confusion);
-- a `v` that the verifier does not handle (`ErrUnsupportedSchemaVersion`).
+None. The query-api envelope verifier, its JWKS readiness check and its `GO_API_ENVELOPE_JWKS_PATH`, `GO_API_ENVELOPE_ISSUER` and `GO_API_ENVELOPE_AUDIENCE` settings are removed. A validly signed envelope gets the answer of an unaccepted bearer on every route, and a pod that still sets those settings starts and answers the same way.
 
 ## Claim schema
 
@@ -59,9 +50,9 @@ There is no `disabled` claim. A disabled or deactivated user is treated as unaut
 
 ## Key management
 
-The envelope uses EdDSA (Ed25519), an asymmetric algorithm. The signing key is separate from auth-service's access-token signing key. The envelope crosses a process and language boundary, so verification uses a JWKS. `query-api` holds only the public key. It cannot forge a user session token.
+The envelope uses EdDSA (Ed25519), an asymmetric algorithm. The signing key is separate from auth-service's access-token signing key. `query-api` holds no key for it.
 
-The key pair is generated as two files by `dho mint envelope-keys` (a PKCS#8 Ed25519 PEM and the public JWKS). No Go tool mints the envelope any more. The JWKS verifier accepts Ed25519 keys only.
+The key pair is generated as two files by `dho mint envelope-keys` (a PKCS#8 Ed25519 PEM and the public JWKS). No Go tool mints the envelope any more, and no Go service verifies it.
 
 ## Signing key custody
 

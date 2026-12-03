@@ -37,7 +37,6 @@ const (
 // by the SWITCH clause also refusing.
 func pwHandler(t *testing.T, orgAllowed proofOrgCheck) (http.HandlerFunc, *int) {
 	t.Helper()
-	verifier, _ := iaVerifier(t)
 	executed := new(int)
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"m": true})
 	mux.Register("m", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +44,7 @@ func pwHandler(t *testing.T, orgAllowed proofOrgCheck) (http.HandlerFunc, *int) 
 		w.WriteHeader(http.StatusOK)
 	}))
 	byDigest := map[string]string{digestHex(pwMutation): "m", digestHex(pwQuery): "m"}
-	return newDocumentDispatchHandler(os.Getenv, mux, byDigest, verifier, nil, nil, digest.KindMutation, orgAllowed), executed
+	return newDocumentDispatchHandler(os.Getenv, mux, byDigest, nil, nil, digest.KindMutation, orgAllowed), executed
 }
 
 func pwPost(handler http.HandlerFunc, document, orgID string) *httptest.ResponseRecorder {
@@ -195,7 +194,6 @@ func TestProofWriteServesAnAllowedOrgsMutation(t *testing.T) {
 // which all use a Switch that is already enabled for "m".
 func TestProofWriteRefusesWhenTheSwitchIsOff(t *testing.T) {
 	t.Helper()
-	verifier, _ := iaVerifier(t)
 	executed := new(int)
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{}) // off for every operation
 	mux.Register("m", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +201,7 @@ func TestProofWriteRefusesWhenTheSwitchIsOff(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	byDigest := map[string]string{digestHex(pwMutation): "m"}
-	handler := newDocumentDispatchHandler(os.Getenv, mux, byDigest, verifier, nil, nil, digest.KindMutation, func(context.Context, string) (bool, error) { return true, nil })
+	handler := newDocumentDispatchHandler(os.Getenv, mux, byDigest, nil, nil, digest.KindMutation, func(context.Context, string) (bool, error) { return true, nil })
 
 	rec := pwPost(handler, pwMutation, "org-1")
 	if rec.Code != http.StatusNotFound {
@@ -257,7 +255,6 @@ func TestNewProofOrgAllowedFailsClosedOnARealStoreError(t *testing.T) {
 // carrier=edge, whereas a handler wired without the authenticator treats the
 // HS256 token as a malformed envelope and never reaches that branch.
 func TestNewQueryHandlerWiresTheEdgeAuthenticatorIntoEveryRoute(t *testing.T) {
-	verifier, _ := iaVerifier(t)
 	pool, err := pgxpool.New(context.Background(), "postgres://nobody:none@127.0.0.1:1/none?connect_timeout=1")
 	if err != nil {
 		t.Fatal(err)
@@ -269,7 +266,7 @@ func TestNewQueryHandlerWiresTheEdgeAuthenticatorIntoEveryRoute(t *testing.T) {
 		}
 		return ""
 	}
-	serve, proof, proofWrite, _, err := newQueryHandler(nil, pool, verifier, "schema-digest", getenv)
+	serve, proof, proofWrite, _, err := newQueryHandler(nil, pool, "schema-digest", getenv)
 	if err != nil {
 		t.Fatal(err)
 	}

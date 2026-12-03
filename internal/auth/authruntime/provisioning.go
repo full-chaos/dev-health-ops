@@ -143,7 +143,11 @@ func goAPIInternalRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpo
 	if err != nil {
 		return nil, err
 	}
-	return append(append(provisioning, users...), sso...), nil
+	orgWrites, err := orgWriteRoutes(cfg, logger, pool, schema, identities, workload)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(append(provisioning, users...), sso...), orgWrites...), nil
 }
 
 // cipherSealer seals a provider secret with the SSO cipher, the one the sign-in routes open it with.

@@ -31,7 +31,6 @@ const (
 
 func mdHandler(t *testing.T, requireKind string) (http.HandlerFunc, *int) {
 	t.Helper()
-	verifier, _ := iaVerifier(t)
 	executed := new(int)
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"q": true, "m": true, "s": true, "u": true})
 	for _, operation := range []string{"q", "m", "s", "u"} {
@@ -44,7 +43,7 @@ func mdHandler(t *testing.T, requireKind string) (http.HandlerFunc, *int) {
 		digestHex(mdQuery): "q", digestHex(mdMutation): "m",
 		digestHex(mdSubscription): "s", digestHex(mdUnparseable): "u",
 	}
-	return newDocumentDispatchHandler(os.Getenv, mux, byDigest, verifier, nil, nil, requireKind, nil), executed
+	return newDocumentDispatchHandler(os.Getenv, mux, byDigest, nil, nil, requireKind, nil), executed
 }
 
 func mdPost(t *testing.T, handler http.HandlerFunc, document string, authenticated bool) int {
@@ -110,7 +109,6 @@ func TestProofRouteRefusesAMutationOnlyAfterAuthentication(t *testing.T) {
 // that serve, not on a copy of their wiring.
 func TestNewQueryHandlerPairTreatsARegisteredMutationDifferently(t *testing.T) {
 	t.Parallel()
-	verifier, _ := iaVerifier(t)
 	// A lazy pool pointed nowhere: the switch reads its registry through it,
 	// cannot, and so answers "not enabled", which is a 404.
 	pool, err := pgxpool.New(context.Background(), "postgres://nobody:none@127.0.0.1:1/none?connect_timeout=1")
@@ -118,7 +116,7 @@ func TestNewQueryHandlerPairTreatsARegisteredMutationDifferently(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	serve, proof, _, _, _ := newQueryHandler(nil, pool, verifier, "schema-digest", withIssuer)
+	serve, proof, _, _, _ := newQueryHandler(nil, pool, "schema-digest", withIssuer)
 
 	for _, tc := range []struct {
 		name         string

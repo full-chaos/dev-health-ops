@@ -73,7 +73,7 @@ func TestSSOProviderOwnIsInThePrivilegeSetOnlyWithTheSwitch(t *testing.T) {
 		}
 		return false
 	}
-	on, off := publicPrivilegeSetFor(false, true), publicPrivilegeSetFor(false, false)
+	on, off := publicPrivilegeSetFor(false, true, false), publicPrivilegeSetFor(false, false, false)
 	for _, privilege := range []string{"INSERT", "DELETE"} {
 		if !has(on, privilege) || has(off, privilege) {
 			t.Errorf("%s on sso_providers: on=%v off=%v, want on only", privilege, has(on, privilege), has(off, privilege))

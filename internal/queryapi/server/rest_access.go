@@ -29,8 +29,7 @@ func legacyClaims(orgID string) authctx.Claims {
 // validator accepts no other class: an HS256 edge token is refused
 // alg_not_allowed.
 func authenticateRESTRouted(w http.ResponseWriter, r *http.Request, edgeVerifier *principal.EdgeVerifier, token, component string) (authctx.Claims, bool) {
-	ctx := principal.WithRequestMeta(r.Context(), r.RemoteAddr, envelopeRequestID(r))
-	claims, err := edgeVerifier.VerifyRouted(ctx, routeProfile(r), token)
+	claims, err := edgeVerifier.VerifyRouted(r.Context(), routeProfile(r), token)
 	if err == nil {
 		gate := pdp.FromContext(r.Context())
 		scope, denied := gate.Authorize(r.Context(), routeProfile(r), token, claims.OrgID)

@@ -30,8 +30,8 @@ func mustReadyzOutcomeCounter() metric.Int64Counter {
 		metric.WithDescription("query-api /readyz checks, by outcome"),
 	)
 	if err != nil {
-		// Same otel guarantee internal/graph/telemetry.go and
-		// internal/principal/telemetry.go rely on: Int64Counter never
+		// Same otel guarantee internal/graph/telemetry.go relies
+		// on: Int64Counter never
 		// returns a nil counter even on error, so a broken meter
 		// provider must not panic the handler it instruments.
 		counter, _ = otel.GetMeterProvider().Meter("noop").Int64Counter("devhealth_query_api_readyz_total")

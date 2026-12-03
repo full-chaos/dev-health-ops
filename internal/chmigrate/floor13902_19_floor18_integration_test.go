@@ -2421,9 +2421,11 @@ func TestFloor13902v19FiresAndPin(t *testing.T) {
 	}
 }
 
-// TestFloor13902v19SplitEqualFloor5 (SPLIT-EQUAL; the EqualsFloor5 cell on FLOOR-13902-18): on the FLOOR-13902-5 fixture, every family row
-// of FLOOR-13902-18 (Q0 aside; 3 run ranges cut at C_8 and C_12, the 5 other run slots empty; the lib MIN merge of the run ranges)
-// = the FLOOR-13902-5 stmt1-4 rows, for the windows PASS, QF1 and ZERO; each statement holds one control row and orgs 1.
+// TestFloor13902v19SplitEqualFloor5 (SPLIT-EQUAL; the EqualsFloor5 cell on FLOOR-13902-18): on the FLOOR-13902-5 fixture, for the windows
+// PASS, QF1 and ZERO, the family rows of FLOOR-13902-18 (Q0 aside) merged as the lib merges them (the split sets by f11Merge: stmt1 +
+// stmt20..stmt22, stmt2, stmt6; then the MIN merge of the run ranges by f6Merge) = the FLOOR-13902-5 stmt1-4 rows; each statement holds one
+// control row and orgs 1. Two arms: P (option P, the shipped card: every run slot '0'; testops_test_metrics_daily is dropped from BOTH sides)
+// and R (CI only, the run ranges cut at C_8 and C_12, all families: the run-range MIN merge is right if the run set is ever un-parked).
 func TestFloor13902v19SplitEqualFloor5(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
@@ -2437,8 +2439,7 @@ func TestFloor13902v19SplitEqualFloor5(t *testing.T) {
 	for i, st := range floor2Split(f3Form) {
 		old[fmt.Sprintf("stmt%d", i+1)] = st.text
 	}
-	atoms := f19Ranges([]string{f17RC[7], f17RC[11]})
-	equal := func(phase, from, to string) {
+	equal := func(phase, from, to string, atoms map[string]string, parked bool) {
 		var r5 []map[string]string
 		for _, label := range []string{"stmt1", "stmt2", "stmt3", "stmt4"} {
 			got, err := run.query(phase+"-F5", "old-"+label, f6Fill(t, old[label], from, to), 0, nil)
@@ -2486,15 +2487,30 @@ func TestFloor13902v19SplitEqualFloor5(t *testing.T) {
 			}
 		}
 		a, b := f6Family(r5), f6Merge(all)
+		if parked {
+			drop := func(rows []string) []string {
+				var out []string
+				for _, r := range rows {
+					if !strings.HasPrefix(r, "testops_test_metrics_daily ") {
+						out = append(out, r)
+					}
+				}
+				return out
+			}
+			a, b = drop(a), drop(b)
+		}
 		if strings.Join(a, "\n") != strings.Join(b, "\n") {
 			t.Errorf("%s [%s, %s]: FLOOR-13902-18 family rows != FLOOR-13902-5:\n FLOOR-5  %s\n FLOOR-18 %s", phase, from, to, strings.Join(a, "\n          "), strings.Join(b, "\n          "))
 		} else {
-			t.Logf("SPLIT-EQUAL %s [%s, %s]: %d family rows, FLOOR-13902-18 (3 run ranges MIN-merged, stmt2 / stmt6 at N 1) = FLOOR-13902-5 stmt1-4", phase, from, to, len(a))
+			t.Logf("SPLIT-EQUAL %s [%s, %s]: %d family rows, FLOOR-13902-18 (split sets merged, run ranges MIN-merged; parked %v) = FLOOR-13902-5 stmt1-4", phase, from, to, len(a), parked)
 		}
 	}
-	equal("PASS", f3RunDay1, f3RunDayN)
-	equal("QF1", "2020-01-01", f3RunDayN)
-	equal("ZERO", "2026-04-17", "2026-04-19")
+	rArm := f19Ranges([]string{f17RC[7], f17RC[11]})
+	for _, w := range [][2]string{{f3RunDay1, f3RunDayN}, {"2020-01-01", f3RunDayN}, {"2026-04-17", "2026-04-19"}} {
+		name := map[string]string{f3RunDay1: "PASS", "2020-01-01": "QF1", "2026-04-17": "ZERO"}[w[0]]
+		equal("P-"+name, w[0], w[1], nil, true)
+		equal("R-"+name, w[0], w[1], rArm, false)
+	}
 	run.checkLog("")
 }
 

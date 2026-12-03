@@ -184,3 +184,44 @@ func TestUnparsableURLDSNShortComponentIsNotAValue(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// Text before, between or after the armored blocks of a configured key file (an
+// export preamble, a chain note) is not a secret; the body lines inside are.
+func TestPEMTextOutsideTheBlocksIsNotASecret(t *testing.T) {
+	const value = "Bag Attributes\n    localKeyID: 01 02\n" + synPEM + "Certificate chain\n" +
+		"-----BEGIN SYN CERT-----\nSYNCERTLINECCCC3333\n-----END SYN CERT-----\nKey export complete\n"
+	const text = "x Bag Attributes y Certificate chain z Key export complete w SYNBODYLINEAAAA1111 v SYNCERTLINECCCC3333"
+	const want = "x Bag Attributes y Certificate chain z Key export complete w [REDACTED] v [REDACTED]"
+	if got := NewBoundaryWith("", value).RedactText(text); got != want {
+		t.Errorf("boundary: got %q", got)
+	}
+	ResetRegistered()
+	t.Cleanup(ResetRegistered)
+	Register("SYN_APP_KEY", value)
+	if got := RedactRegistered(text); got != want {
+		t.Errorf("registry: got %q", got)
+	}
+}
+
+// A fallback login or password whose escapes decode to invalid UTF-8 keeps its escaped
+// spelling: registering it does not panic, and the escaped text is still redacted.
+func TestUnparsableURLDSNInvalidUTF8ComponentKeepsItsEscapedSpelling(t *testing.T) {
+	const dsn = "postgres://syn-%FF:syn-pass-123@host:abc/db"
+	t.Cleanup(ResetRegistered)
+	ResetRegistered()
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("RegisterDSN panicked: %v", r)
+			}
+		}()
+		RegisterDSN("SYN_URI", dsn)
+		RegisterDSN("SYN_SHORT_URI", "postgres://syn-user:pw%FF@host:abc/db")
+	}()
+	if got := RedactRegistered("rejected for user syn-%FF"); got != "rejected for user [REDACTED]" {
+		t.Errorf("registry: got %q", got)
+	}
+	if got := NewBoundary(dsn).RedactText("login syn-%FF password syn-pass-123"); got != "login [REDACTED] password [REDACTED]" {
+		t.Errorf("boundary: got %q", got)
+	}
+}

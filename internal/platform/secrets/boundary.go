@@ -117,7 +117,8 @@ func credentialSplit(dsn string) (decoded, literal []string) {
 // net/url refuses (a host list with IPv6 brackets or a non-numeric port, which
 // the drivers accept): the text between "scheme://" and the last '@' before the
 // first '/', '?' or '#', split at its first ':'. ok is false when dsn has no
-// scheme or no userinfo. A component that does not unescape is kept as written.
+// scheme or no userinfo. A component that does not unescape to valid UTF-8 is
+// kept as written.
 func unparsedUserinfo(dsn string) (login, password string, ok bool) {
 	scheme, rest, found := strings.Cut(dsn, "://")
 	if !found || !validScheme(scheme) {
@@ -146,8 +147,11 @@ func validScheme(scheme string) bool {
 	return scheme != ""
 }
 
+// unescapedOrRaw is value unescaped, or value as written when it does not unescape
+// or unescapes to invalid UTF-8 (a %FF byte): the registry compiles a login or short
+// password into a regexp, which refuses invalid UTF-8.
 func unescapedOrRaw(value string) string {
-	if unescaped, err := url.PathUnescape(value); err == nil {
+	if unescaped, err := url.PathUnescape(value); err == nil && utf8.ValidString(unescaped) {
 		return unescaped
 	}
 	return value
@@ -253,19 +257,15 @@ func boundaryValues(dsn string, resolved ...string) (plain, escaped []string) {
 	return plain, escaped
 }
 
-// pemBodyLines is each body line of a PEM-armored value, trimmed, of at least
+// pemBodyLines is each body line of the PEM blocks in value, trimmed, of at least
 // MinRegisteredLength bytes: an echo that re-indents the key, converts its line
-// ends or prints part of it holds them though not the whole value. The armor and
-// header lines (Proc-Type: ...) are not secret, and a value without armor is not
-// split: the lines of other multi-line text can be ordinary.
+// ends or prints part of it holds them though not the whole value. Text outside
+// the blocks and header lines are not secret (credshape.PEMBodyLines), and a value
+// without a block is not split: the lines of other multi-line text can be ordinary.
 func pemBodyLines(value string) []string {
-	if !credshape.PEMArmored(value) {
-		return nil
-	}
 	var lines []string
-	for _, line := range strings.Split(value, "\n") {
-		line = strings.TrimSpace(line)
-		if len(line) >= MinRegisteredLength && !strings.HasPrefix(line, "-----") && !strings.Contains(line, ":") {
+	for _, line := range credshape.PEMBodyLines(value) {
+		if len(line) >= MinRegisteredLength {
 			lines = append(lines, line)
 		}
 	}

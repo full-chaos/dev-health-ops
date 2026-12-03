@@ -277,10 +277,29 @@ func (scanner *Scanner) Probes() ([]string, error) {
 	return probes, nil
 }
 
-// PEMArmored reports whether value holds both PEM armor lines, a BEGIN and an END
-// line, so its body lines can be told from its armor.
-func PEMArmored(value string) bool {
-	return strings.Contains(value, "-----BEGIN ") && strings.Contains(value, "-----END ")
+// PEMBodyLines is the body lines of every complete PEM block in value, each
+// trimmed: the lines after a line that starts with a BEGIN armor and before the
+// next line that starts with an END armor. Header lines (Proc-Type: ...) and blank
+// lines are skipped, and text outside the blocks or in an unclosed block is not
+// returned.
+func PEMBodyLines(value string) []string {
+	var lines, block []string
+	inside := false
+	for _, line := range strings.Split(value, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "-----BEGIN "):
+			inside, block = true, nil
+		case strings.HasPrefix(line, "-----END "):
+			if inside {
+				lines = append(lines, block...)
+			}
+			inside, block = false, nil
+		case inside && line != "" && !strings.Contains(line, ":"):
+			block = append(block, line)
+		}
+	}
+	return lines
 }
 
 // AnyCredentialShaped reports whether any value has a credential shape. It

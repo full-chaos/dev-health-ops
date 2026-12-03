@@ -479,3 +479,37 @@ func TestRunUnitsPagedExtras(t *testing.T) {
 func (u *unitsReader) unitsSnapshot(_ context.Context, fn func(unitsSnapshotReads) error) error {
 	return fn(u)
 }
+
+// A unit's stored result keeps the budget key and the bucket's credential
+// fingerprint for the dispatcher; the route sends neither, at any depth,
+// and keeps every other result field.
+func TestRunUnitsResultSendsNoBudgetKeyOrCredentialFingerprint(t *testing.T) {
+	unsetForTest(t, "SYNC_INCREMENTAL_HEAVY_MAX_WINDOW_DAYS")
+	unsetForTest(t, "SYNC_WATERMARK_OVERLAP")
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	str := func(text string) *string { return &text }
+	result := `{"error_category": "budget_deferral_exhausted", "budget_key": "github:org:key-marker-7944:rest_core:work-items",` +
+		` "budget_guard": [{"decision": "would_defer", "budget_key": "github:org:key-marker-7944:rest_core:work-items",` +
+		` "bucket": {"provider": "github", "credential_fingerprint": "fingerprint-marker-7944", "dimension": "rest_core"}}]}`
+	unit := runUnit{ID: uuid.New(), SyncRunID: faultRunID, SourceID: uuid.MustParse("00000000-0000-0000-0000-00000000000a"),
+		OrgID: "org", Provider: "github", DatasetKey: "commits", CostClass: "medium", Mode: "incremental", Status: "failed",
+		Result: str(result), CreatedAt: now, UpdatedAt: now, HasSource: true,
+		SourceName: str("a"), SourceFullName: str("a"), SourceExternalID: str("a")}
+	_, status, body := serveUnits(t, &unitsReader{faultReader: &faultReader{}, units: []runUnit{unit}}, "", now)
+	if status != http.StatusOK {
+		t.Fatalf("%d %s", status, body)
+	}
+	for _, marker := range []string{`"budget_key"`, `"credential_fingerprint"`, "key-marker-7944", "fingerprint-marker-7944"} {
+		if strings.Contains(body, marker) {
+			t.Errorf("body holds %s:\n%s", marker, body)
+		}
+	}
+	for _, kept := range []string{
+		`"result":{"error_category":"budget_deferral_exhausted","budget_guard":[{"decision":"would_defer","bucket":{"provider":"github","dimension":"rest_core"}}]}`,
+		`"error_category":"budget_deferral_exhausted"`,
+	} {
+		if !strings.Contains(body, kept) {
+			t.Errorf("body lacks %s:\n%s", kept, body)
+		}
+	}
+}

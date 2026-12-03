@@ -522,7 +522,7 @@ func unitResponse(unit decodedUnit) (pyjson.Value, error) {
 	}
 	set("error_category", get("error_category"), optionalStr)
 	out.Set("last_heartbeat_at", pyTimeOrNone(unit.LastHeartbeatAt))
-	out.Set("result", unit.result)
+	out.Set("result", dropDispatcherOnlyKeys(unit.result))
 	set("retry_count", get("retry_count"), optionalInt)
 	set("retry_reason", get("retry_reason"), optionalStr)
 	set("last_lease_expired_at", get("last_lease_expired_at"), optionalDatetime)
@@ -542,6 +542,30 @@ func unitResponse(unit decodedUnit) (pyjson.Value, error) {
 		return nil, fmt.Errorf("%w: SyncRunUnitResponse %v", errUnrenderable, err)
 	}
 	return out, nil
+}
+
+// dispatcherOnlyResultKeys are stored for the budget dispatcher only: the
+// budget key holds the org id, host and credential fingerprint.
+var dispatcherOnlyResultKeys = []string{"budget_key", "credential_fingerprint"}
+
+// dropDispatcherOnlyKeys removes dispatcherOnlyResultKeys at every depth of a
+// decoded result, in place; every other key keeps its order.
+func dropDispatcherOnlyKeys(value pyjson.Value) pyjson.Value {
+	switch typed := value.(type) {
+	case *pyjson.Object:
+		for _, key := range dispatcherOnlyResultKeys {
+			typed.Delete(key)
+		}
+		for _, key := range typed.Keys() {
+			child, _ := typed.Get(key)
+			dropDispatcherOnlyKeys(child)
+		}
+	case []pyjson.Value:
+		for _, item := range typed {
+			dropDispatcherOnlyKeys(item)
+		}
+	}
+	return value
 }
 
 func optionalStr(value pyjson.Value) (pyjson.Value, error) {

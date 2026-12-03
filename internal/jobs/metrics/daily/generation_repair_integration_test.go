@@ -202,3 +202,57 @@ VALUES ($1::uuid,$2::uuid,$3,$4,'succeeded','succeeded',$5,$5,false)`,
 		t.Fatalf("check after resume = %+v, want nothing left", check)
 	}
 }
+
+// CHAOS-10106: a post-sync run is restored only when a real sync_runs row of
+// its organization hashes to the run id; the row is read from Postgres.
+func TestRepairLegacyRedriveGenerationsRestoresPostSyncRunFromSyncRunsRow(t *testing.T) {
+	ctx := context.Background()
+	pool, store, _ := newFinalizeRedriveTestStack(t)
+
+	const syncRunID = "5a1f3d52-7a2f-4a53-9b0e-5d3c3a8b6b11"
+	const unrelatedSyncRunID = "6b2e4e63-8b30-4b64-8c1f-6e4d4b9c7c22"
+	day := time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)
+	syncCreated := time.Date(2026, 10, 2, 1, 0, 0, 0, time.UTC)
+	runCreated := syncCreated.Add(10 * time.Minute)
+
+	var integrationID string
+	if err := pool.QueryRow(ctx, `
+INSERT INTO integrations (id, org_id, provider, name, config, is_active, created_at, updated_at)
+VALUES (gen_random_uuid(), $1, 'github', 'repair cell', '{}'::json, TRUE, now(), now()) RETURNING id::text`,
+		repairTestOrg).Scan(&integrationID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{syncRunID, unrelatedSyncRunID} {
+		if _, err := pool.Exec(ctx, `
+INSERT INTO sync_runs (id, org_id, integration_id, triggered_by, mode, status, total_units, completed_units, failed_units, created_at)
+VALUES ($1::uuid, $2, $3::uuid, 'schedule', 'incremental', 'completed', 0, 0, 0, $4)`,
+			id, repairTestOrg, integrationID, syncCreated); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := postSyncGenerationPrefix + syncRunID
+	run := newRun(repairTestOrg, day, want)
+	if _, err := pool.Exec(ctx, `
+INSERT INTO daily_metrics_runs (id,org_id,target_day,generation,status,finalization_status,created_at,updated_at,full_org)
+VALUES ($1::uuid,$2::uuid,$3,'redrive:n1','succeeded','succeeded',$4,$4,false)`,
+		run.ID, repairTestOrg, day, runCreated); err != nil {
+		t.Fatal(err)
+	}
+
+	outcome, err := store.RepairLegacyRedriveGenerations(ctx, repairTestOrg, day, day, false, "CHAOS-10106 test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Examined != 1 || outcome.Repaired != 1 || outcome.NotProvable != 0 || outcome.FullOrgFlipped != 0 || outcome.ByFamily["post-sync"] != 1 {
+		t.Fatalf("repair = %+v, want one post-sync run repaired and no full_org flip", outcome)
+	}
+	var generation string
+	var fullOrg bool
+	if err := pool.QueryRow(ctx, `SELECT generation, full_org FROM daily_metrics_runs WHERE id = $1::uuid`, run.ID).Scan(&generation, &fullOrg); err != nil {
+		t.Fatal(err)
+	}
+	if generation != want || fullOrg {
+		t.Fatalf("post-sync run = %q full_org=%v, want %q false", generation, fullOrg, want)
+	}
+}

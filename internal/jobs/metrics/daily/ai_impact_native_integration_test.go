@@ -15,6 +15,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/aiimpact"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -54,6 +55,7 @@ func TestAIImpactComputeFamilyAgainstRealClickHouse(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "work_items")
 	for _, statement := range []string{
 		// Production shapes. reviews_count / changes_requested_count are
 		// non-nullable UInt32 with DEFAULT 0; additions/deletions/changed_files
@@ -99,10 +101,6 @@ QUALIFY ROW_NUMBER() OVER (
     repo_id UUID, pr_number UInt32, work_item_id String, provenance String DEFAULT 'native',
     last_synced DateTime64(3, 'UTC'), org_id String
 ) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (repo_id, pr_number, work_item_id)`,
-		`CREATE TABLE work_items (
-    repo_id UUID, work_item_id String, type Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (repo_id, work_item_id)`,
 		`CREATE TABLE work_graph_pr_commit (
     repo_id UUID, pr_number UInt32, commit_hash String, evidence String,
     last_synced DateTime64(3, 'UTC'), org_id String
@@ -645,6 +643,7 @@ func TestAIImpactAttributionTenantIsolation(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "work_items")
 	for _, statement := range []string{
 		`CREATE TABLE git_pull_requests (
     repo_id UUID, number UInt32, created_at DateTime64(3, 'UTC'),
@@ -682,10 +681,6 @@ QUALIFY ROW_NUMBER() OVER (
     repo_id UUID, pr_number UInt32, work_item_id String, provenance String DEFAULT 'native',
     last_synced DateTime64(3, 'UTC'), org_id String
 ) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, pr_number, work_item_id)`,
-		`CREATE TABLE work_items (
-    repo_id UUID, work_item_id String, type Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, work_item_id)`,
 	} {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)
@@ -868,6 +863,7 @@ func TestAIImpactLinkageQueryFailureIsObservable(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "work_items")
 	for _, statement := range []string{
 		`CREATE TABLE git_pull_requests (
     repo_id UUID, number UInt32, title Nullable(String), body Nullable(String),
@@ -909,10 +905,6 @@ QUALIFY ROW_NUMBER() OVER (
     repo_id UUID, pr_number UInt32, work_item_id String, provenance String DEFAULT 'native',
     last_synced DateTime64(3, 'UTC'), org_id String
 ) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, pr_number, work_item_id)`,
-		`CREATE TABLE work_items (
-    repo_id UUID, work_item_id String, type Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, work_item_id)`,
 		// `evidence` DELIBERATELY OMITTED -- LoadAIImpactPRCommitLinkage selects
 		// it, so this table shape makes that query fail real schema validation.
 		`CREATE TABLE work_graph_pr_commit (
@@ -1081,10 +1073,6 @@ QUALIFY ROW_NUMBER() OVER (
     repo_id UUID, pr_number UInt32, work_item_id String, provenance String DEFAULT 'native',
     last_synced DateTime64(3, 'UTC'), org_id String
 ) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (repo_id, pr_number, work_item_id)`,
-	`CREATE TABLE work_items (
-    repo_id UUID, work_item_id String, type Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (repo_id, work_item_id)`,
 	`CREATE TABLE work_graph_pr_commit (
     repo_id UUID, pr_number UInt32, commit_hash String, evidence String,
     last_synced DateTime64(3, 'UTC'), org_id String
@@ -1177,6 +1165,7 @@ func TestAIImpactComputeFamilyResolvesAnOwnershipOnlyRepo(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "work_items")
 	for _, statement := range aiImpactOwnershipSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)
@@ -1277,6 +1266,7 @@ func TestAIImpactComputeFamilyTakesCountsAtEachOwnersShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	chschema.CreateTables(ctx, t, conn, "work_items")
 	for _, statement := range aiImpactOwnershipSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)

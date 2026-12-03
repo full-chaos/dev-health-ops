@@ -103,9 +103,6 @@ ORDER BY (org_id, id, source_revision, source_conflict_key)`,
     incident_id String, user_id Nullable(String), assigned_at Nullable(DateTime64(6, 'UTC'))
 ) ENGINE = ReplacingMergeTree(ingest_revision)
 ORDER BY (org_id, id, source_revision, source_conflict_key)`,
-	`CREATE TABLE work_items (
-    org_id String, work_item_id String, title Nullable(String), description Nullable(String)
-) ENGINE = ReplacingMergeTree() ORDER BY (org_id, work_item_id)`,
 	`CREATE TABLE repos (
     org_id String, id UUID, repo String
 ) ENGINE = ReplacingMergeTree() ORDER BY (org_id, id)`,
@@ -307,7 +304,7 @@ func newSchemaConn(t *testing.T, ctx context.Context) driver.Conn {
 			t.Fatalf("apply schema statement: %v\nstatement: %s", err, statement)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "deployments")
+	chschema.CreateTables(ctx, t, conn, "work_items", "deployments")
 	return conn
 }
 

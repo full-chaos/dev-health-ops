@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/storage/roleacl"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
@@ -141,7 +142,11 @@ func (s *side) runScriptOnly(t *testing.T, options Options) {
 		args = append(args, "--set=keda_role="+options.Keda.Name, "--set=keda_password="+options.Keda.Password,
 			"--set=river_schema="+options.schema())
 	}
-	args = append(args, "--file="+scriptPath(t))
+	script := scriptPath(t)
+	if err := cacheinputs.Track(script); err != nil {
+		t.Fatal(err)
+	}
+	args = append(args, "--file="+script)
 	if output, err := exec.Command("psql", args...).CombinedOutput(); err != nil {
 		t.Fatalf("psql provision_river_roles.sql: %v\n%s", err, output)
 	}

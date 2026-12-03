@@ -3,7 +3,6 @@ package inputs
 import (
 	"bytes"
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
 )
 
 // chartRender is a real client-only `helm template` of deploy/helm/dev-health
@@ -63,14 +64,9 @@ func chartRenderBytes(t *testing.T, release string) []byte {
 		root = parent
 	}
 	chart := filepath.Join(root, "deploy", "helm", "dev-health")
-	// helm reads the chart in its own process; read it here too, so a chart-only
+	// helm reads the chart in its own process; track it here too, so a chart-only
 	// change invalidates the go test result cache.
-	if err := filepath.WalkDir(chart, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			_, _ = os.ReadFile(p)
-		}
-		return err
-	}); err != nil {
+	if err := cacheinputs.Track(chart); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(helm, "template", release, chart,

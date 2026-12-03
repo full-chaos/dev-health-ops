@@ -146,6 +146,7 @@ func archivedEmbeds(t *testing.T, dir string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trackRepoHere(t)
 	cmd := exec.Command(tool, "list", "-json", ".")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=")

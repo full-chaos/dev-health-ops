@@ -59,6 +59,7 @@ func TestAuthWebProxyProofStackHasNoHostGlobalName(t *testing.T) {
 		args = append(args, "-f", filepath.Join(base, m[2]))
 	}
 	args = append(args, "--profile", "auth", "config", "--format", "json")
+	trackRepoHere(t)
 	cmd := exec.Command("docker", args...)
 	cmd.Env = append(os.Environ(), "BUGSINK_SECRET_KEY=x", "POSTGRES_PASSWORD=x", "AUTH_RUNTIME_DATABASE_PASSWORD=x", "AUTH_SESSION_SUCCESSOR_KEY=x", "AUTH_PROOF_SMTP_PORT=2525")
 	out, err := cmd.Output()

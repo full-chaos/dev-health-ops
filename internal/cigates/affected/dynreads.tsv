@@ -75,6 +75,7 @@ internal/auth/authapi	hung_read_test.go
 internal/auth/authapi	issuer_eddsa_test.go
 internal/auth/authconfig	config_test.go
 internal/auth/authorization	golden_decision_test.go
+internal/auth/authorization	repo_inputs_test.go
 internal/auth/authruntime	audit_request_id_scan_test.go
 internal/auth/authruntime	authorize_corpus_test.go
 internal/auth/authruntime	endpoint_profile_rows_test.go
@@ -340,6 +341,7 @@ internal/cigates/testshard	trimpath_test.go
 internal/cigates/testshard	weightscensus_test.go
 internal/cigates/ttlclock	ttlclock_test.go
 internal/cigates/webproxyproof	proof_test.go
+internal/cigates/webproxyproof	repo_inputs_test.go
 internal/cigates/weightsfiles	ci_script_helpers_test.go
 internal/cigates/weightsfiles	race_weights_files_test.go
 internal/cigates/workflowpaths	repo_inputs_test.go
@@ -381,7 +383,6 @@ internal/clicredentials	rawcause_consumers_test.go
 internal/deploy/gitgate	gitgate.go
 internal/deploy/gitgate	gitgate_test.go
 internal/deploy/inputs	classcensus_test.go
-internal/deploy/inputs	hookrender_test.go
 internal/deploy/renderdiff	depth_test.go
 internal/deploy/renderdiff	gaps_test.go
 internal/deploy/renderdiff	golden_test.go
@@ -501,6 +502,7 @@ internal/operationalordering	finalreads_test.go
 internal/pgmigrate	archive_fixture_integration_test.go
 internal/pgmigrate	archive_test.go
 internal/pgmigrate	indexbuild_test.go
+internal/pgmigrate	repo_inputs_test.go
 internal/pgmigrate	squash_test.go
 internal/platform/config	route_switch_absence_test.go
 internal/platform/credshape	census_test.go

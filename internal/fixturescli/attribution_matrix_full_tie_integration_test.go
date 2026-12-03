@@ -42,6 +42,8 @@ type matrixFullTie struct {
 	Providers []string
 	// Grants marks a grant tie: the tied teams own the repository by provider grants of equal rank.
 	Grants bool
+	// Issues are the tie's issues, one per team.
+	Issues []string
 }
 
 func (tie matrixFullTie) counts(provider string) bool {
@@ -196,6 +198,7 @@ FROM (SELECT * FROM git_pull_requests FINAL WHERE org_id = %s AND state = 'merge
 	tie := matrixFullTie{RepoID: seed.RepoID, RepoName: seed.RepoName, Providers: []string{seed.RepoProvider, provider}, Grants: seed.GrantClone != ""}
 	for index, leg := range seed.Legs {
 		tie.Teams = append(tie.Teams, leg.Team)
+		tie.Issues = append(tie.Issues, leg.Issue)
 		if seed.GrantClone != "" {
 			grants := fmt.Sprintf(`FROM team_repo_ownership FINAL WHERE org_id = %s AND provider = %s AND team_id = %s AND repo_full_name = %s AND source = 'provider_access'`,
 				orgLit, sqlQuote(seed.RepoProvider), sqlQuote(leg.Team), sqlQuote(seed.GrantClone))
@@ -558,6 +561,34 @@ func rediscoverFullTieDefects(t *testing.T, facts map[string]matrixFacts, reader
 			planted[provider] = f
 			if result := judge(provider, planted, readers); len(result.Violations) == 0 {
 				t.Fatal("a tied grant of a higher rank is not found")
+			}
+		})
+		t.Run(provider+" grant tie issue left unassigned", func(t *testing.T) {
+			// A cascade that leaves a done issue linked to the grant tie unassigned: owned_history_is_attributed
+			// judges it through the owners of its linked repository.
+			const history = "owned_history_is_attributed"
+			issue := tie.Issues[0]
+			if _, ok := facts[provider].attribution[issue]; !ok {
+				t.Fatalf("%s: the tie issue %s holds no attribution row to plant on", provider, issue)
+			}
+			planted := map[string]matrixFacts{}
+			for key, value := range facts {
+				planted[key] = value
+			}
+			f := facts[provider]
+			attribution := map[string][]attributionRow{}
+			for key, value := range f.attribution {
+				attribution[key] = value
+			}
+			attribution[issue] = []attributionRow{{Source: "unassigned", Evidence: "planted", IsPrimary: 1}}
+			f.attribution = attribution
+			planted[provider] = f
+			result, err := evaluateCell(matrixCell{Provider: provider, Entity: matrixChecks[history].Entity, Check: history}, planted, readers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Violations) == 0 {
+				t.Fatal("a grant tie issue left unassigned is not found")
 			}
 		})
 	}

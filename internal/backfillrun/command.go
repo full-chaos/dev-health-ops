@@ -198,7 +198,11 @@ func report(stdout io.Writer, logger *slog.Logger, trigger Trigger, outcome Outc
 		fmt.Fprintf(stdout, "Backfill materialized: %d unit(s) planned for sync_run_id=%s\n", outcome.TotalUnits, outcome.SyncRunID)
 		return cli.ExitOK
 	case StateQuarantined:
-		logger.Error("backfill failed", "error", "scheduled sync occurrence quarantined: "+outcome.ErrorCode, "occurrence_id", trigger.OccurrenceID)
+		attrs := []any{"error", "scheduled sync occurrence quarantined: " + outcome.ErrorCode, "occurrence_id", trigger.OccurrenceID}
+		if outcome.ErrorDetail != "" {
+			attrs = append(attrs, "reason", outcome.ErrorDetail)
+		}
+		logger.Error("backfill failed", attrs...)
 		return cli.ExitFailure
 	case StateTerminal:
 		logger.Error("backfill failed", "error", outcome.Reason, "sync_run_id", outcome.SyncRunID)

@@ -3,9 +3,12 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -384,6 +387,97 @@ func TestOccurrenceReconcilerQuarantinesInvalidPlanWithoutRetrying(t *testing.T)
 	}
 	if after.Scanned != 0 {
 		t.Fatalf("quarantined occurrence was re-claimed: %+v", after)
+	}
+}
+
+func (fixture occurrenceFixture) errorDetail(t *testing.T, occurrenceID string) *string {
+	t.Helper()
+	var detail *string
+	if err := fixture.pool.QueryRow(context.Background(), `
+SELECT reconcile_error_detail
+FROM public.scheduled_sync_occurrences
+WHERE occurrence_id = $1`, occurrenceID).Scan(&detail); err != nil {
+		t.Fatal(err)
+	}
+	return detail
+}
+
+func TestOccurrenceReconcilerInvalidPlanStoresAndLogsTheReason(t *testing.T) {
+	ctx := context.Background()
+	fixture := startOccurrencePostgres(t)
+	materializer := &countingMaterializer{
+		err: fmt.Errorf("%w: plan has %d units over cap %d", ErrInvalidPlan, 7, 5),
+	}
+	reconciler, err := NewOccurrenceReconciler(fixture.pool, materializer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	result, err := reconciler.Reconcile(ctx, at("2026-07-24T01:05:00Z"), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Quarantined != 1 {
+		t.Fatalf("Reconcile() = %+v, want quarantined on the first pass", result)
+	}
+	const wantReason = "plan has 7 units over cap 5"
+	detail := fixture.errorDetail(t, fixture.occurrence.ID)
+	if detail == nil || *detail != wantReason {
+		t.Fatalf("stored reason = %v, want %q", detail, wantReason)
+	}
+	var warns []string
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "sync.occurrence.quarantined") {
+			warns = append(warns, line)
+		}
+	}
+	if len(warns) != 1 {
+		t.Fatalf("quarantine WARN lines = %d, want exactly one: %q", len(warns), warns)
+	}
+	if !strings.Contains(warns[0], "level=WARN") || !strings.Contains(warns[0], `reason="`+wantReason+`"`) {
+		t.Fatalf("quarantine WARN line = %q, want level WARN and the reason", warns[0])
+	}
+}
+
+func TestOccurrenceReconcilerDeferralStoresClassTextNotErrorText(t *testing.T) {
+	ctx := context.Background()
+	fixture := startOccurrencePostgres(t)
+	materializer := &countingMaterializer{err: errors.New("planner exploded: dial tcp 192.0.2.7:5432")}
+	reconciler, err := NewOccurrenceReconciler(fixture.pool, materializer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconciler.Reconcile(ctx, at("2026-07-24T01:05:00Z"), 10); err != nil {
+		t.Fatal(err)
+	}
+	detail := fixture.errorDetail(t, fixture.occurrence.ID)
+	if detail == nil || *detail != "planner error" {
+		t.Fatalf("stored reason = %v, want the fixed class text \"planner error\"", detail)
+	}
+
+	// A later successful plan clears the reason with the code.
+	materializer.mu.Lock()
+	materializer.err = nil
+	materializer.jobRunID = "00000000-0000-4000-8000-00000000b001"
+	materializer.syncRunID = "00000000-0000-4000-8000-00000000b002"
+	materializer.mu.Unlock()
+	state := fixture.state(t, fixture.occurrence.ID)
+	if state.NextAttempt == nil {
+		t.Fatalf("deferral recorded no next attempt: %+v", state)
+	}
+	if _, err := reconciler.Reconcile(ctx, state.NextAttempt.Add(time.Second), 10); err != nil {
+		t.Fatal(err)
+	}
+	state = fixture.state(t, fixture.occurrence.ID)
+	if state.Status != OccurrenceReconcileCompleted || state.ErrorCode != nil {
+		t.Fatalf("state = %+v, want completed with no code", state)
+	}
+	if detail := fixture.errorDetail(t, fixture.occurrence.ID); detail != nil {
+		t.Fatalf("completed occurrence kept reason %q", *detail)
 	}
 }
 

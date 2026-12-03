@@ -358,7 +358,7 @@ func TestPrivilegedPredefinedRoleMembershipIsReported(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	env := newAuthFixture(t, ctx)
+	env := newAuthFixtureIsolated(t, ctx)
 	conn, err := env.migration.Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
@@ -438,7 +438,7 @@ func TestPredefinedRoleReachableThroughAnIntermediaryIsDetected(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	env := newAuthFixture(t, ctx)
+	env := newAuthFixtureIsolated(t, ctx)
 	conn, err := env.migration.Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
@@ -589,7 +589,7 @@ func TestSuperuserRuntimeRoleIsReportedAsSuperuserNotAsFifteenMemberships(t *tes
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	env := newAuthFixture(t, ctx)
+	env := newAuthFixtureIsolated(t, ctx)
 	conn, err := env.migration.Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)

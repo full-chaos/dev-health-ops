@@ -69,9 +69,9 @@ func TestGitHubPullRequestReviewsInvalidResponseKeepsTodaysAnswer(t *testing.T) 
 }
 
 // prReviewsAnsweredAtMain is the effect rows of an answered reviews read as ops main 289d2716f6eb writes them (recorded
-// with this cell's fixtures).
-const prReviewsAnsweredAtMain = `git_pull_requests=[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","number":42,"title":"Add widget support","body":"This PR adds widget support.","state":"merged","author_name":"octocat","author_email":null,"created_at":"2026-07-10T09:00:00Z","merged_at":"2026-07-21T15:30:00Z","closed_at":"2026-07-21T15:30:00Z","head_branch":"feature/widgets","base_branch":"main","additions":120,"deletions":30,"changed_files":5,"first_review_at":"2026-07-11T10:30:00Z","first_comment_at":null,"changes_requested_count":0,"reviews_count":1,"comments_count":3,"last_synced":"2026-08-04T12:00:00Z","source_id":null,"org_id":"org-acme"}]
-git_pull_request_reviews=[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","number":42,"review_id":"7001","reviewer":"octocat","state":"APPROVED","submitted_at":"2026-07-11T10:30:00Z","last_synced":"2026-08-04T12:00:00Z","source_id":null,"org_id":"org-acme"}]
+// with this cell's fixtures), plus the CHAOS-7987 actor types: empty, as the fixtures state no account kind.
+const prReviewsAnsweredAtMain = `git_pull_requests=[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","number":42,"title":"Add widget support","body":"This PR adds widget support.","state":"merged","author_name":"octocat","author_email":null,"created_at":"2026-07-10T09:00:00Z","merged_at":"2026-07-21T15:30:00Z","closed_at":"2026-07-21T15:30:00Z","head_branch":"feature/widgets","base_branch":"main","additions":120,"deletions":30,"changed_files":5,"first_review_at":"2026-07-11T10:30:00Z","first_comment_at":null,"changes_requested_count":0,"reviews_count":1,"comments_count":3,"last_synced":"2026-08-04T12:00:00Z","source_id":null,"org_id":"org-acme","author_type":""}]
+git_pull_request_reviews=[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","number":42,"review_id":"7001","reviewer":"octocat","state":"APPROVED","submitted_at":"2026-07-11T10:30:00Z","last_synced":"2026-08-04T12:00:00Z","source_id":null,"org_id":"org-acme","reviewer_type":""}]
 ai_attribution=[]`
 
 // Control: an answered reviews read acknowledges the window and writes the rows byte-equal to main.

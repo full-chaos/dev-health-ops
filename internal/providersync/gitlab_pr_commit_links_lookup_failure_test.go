@@ -58,8 +58,9 @@ func TestGitLabCommitListingMalformedItemKeepsTodaysAnswer(t *testing.T) {
 }
 
 // gitLabCommitListingAnsweredAtMain is the effect rows of an answered commits listing as ops main 289d2716f6eb writes
-// them (recorded with this cell's fixtures).
-const gitLabCommitListingAnsweredAtMain = `git_pull_requests=[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","number":7,"title":"Add API","body":null,"state":"open","author_name":"author","author_email":null,"created_at":"2026-07-15T10:00:00Z","merged_at":null,"closed_at":null,"head_branch":null,"base_branch":null,"additions":0,"deletions":0,"changed_files":0,"first_review_at":null,"first_comment_at":null,"changes_requested_count":0,"reviews_count":0,"comments_count":0,"last_synced":"2026-08-09T12:00:00Z","source_id":null,"org_id":"org-acme"}]
+// them (recorded with this cell's fixtures), plus the CHAOS-7987 author actor type: empty, as the fixture author states no
+// bot flag.
+const gitLabCommitListingAnsweredAtMain = `git_pull_requests=[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","number":7,"title":"Add API","body":null,"state":"open","author_name":"author","author_email":null,"created_at":"2026-07-15T10:00:00Z","merged_at":null,"closed_at":null,"head_branch":null,"base_branch":null,"additions":0,"deletions":0,"changed_files":0,"first_review_at":null,"first_comment_at":null,"changes_requested_count":0,"reviews_count":0,"comments_count":0,"last_synced":"2026-08-09T12:00:00Z","source_id":null,"org_id":"org-acme","author_type":""}]
 git_pull_request_reviews=[]
 ai_attribution=[]
 work_graph_pr_commit=[{"repo_id":"c7198fbc-1945-3717-05d8-eb78866b4e79","pr_number":7,"commit_hash":"0123456789abcdef0123456789abcdef01234567","confidence":1,"provenance":"native","evidence":"api_pr_commits","last_synced":"2026-08-09T12:00:00Z","org_id":"org-acme"}]`

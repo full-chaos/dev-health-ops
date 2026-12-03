@@ -177,6 +177,9 @@ var emptyColumnsAfterTheCapture = map[string]map[string]string{
 	// The report slot of a GitHub test-report row (CHAOS-13873): a captured row predates it.
 	"test_suite_results": {"report_slot": "151_testops_report_slot_attempt.sql", "report_member_path": "173_test_suite_results_report_member_path.sql"},
 	"coverage_snapshots": {"report_slot": "151_testops_report_slot_attempt.sql"},
+	// The provider's actor type of a reviewer and of a pull request author (CHAOS-7987): a captured row predates it.
+	"git_pull_request_reviews": {"reviewer_type": "176_review_actor_types.sql"},
+	"git_pull_requests":        {"author_type": "176_review_actor_types.sql"},
 	// The provider's own id and name of a team (CHAOS-9432): the frozen worlds'
 	// team rows were written before them and carry none.
 	"teams": {

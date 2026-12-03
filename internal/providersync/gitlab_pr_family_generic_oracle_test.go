@@ -13,6 +13,14 @@ var oracleGitLabPullRequestGoOnlyFields = map[string]string{
 	"last_synced": "stamped from the Go collection instant, not the Python builder",
 	"source_id":   "native provider effects always write null source_id",
 	"org_id":      "stamped from the authoritative tenant claim",
+	"author_type": "the author's actor type (CHAOS-7987): Go only, Python never stored it",
+}
+
+var oracleGitLabPullRequestReviewGoOnlyFields = map[string]string{
+	"last_synced":   oracleGitLabPullRequestGoOnlyFields["last_synced"],
+	"source_id":     oracleGitLabPullRequestGoOnlyFields["source_id"],
+	"org_id":        oracleGitLabPullRequestGoOnlyFields["org_id"],
+	"reviewer_type": "the reviewer's actor type (CHAOS-7987): Go only, Python never stored it",
 }
 
 func oracleGitLabPullRequestCases() []oracleCase {
@@ -182,5 +190,5 @@ func TestGitLabPullRequestReviewRowsMatchFrozenPython(t *testing.T) {
 	for index := range cases {
 		cases[index].Input["review_index"] = 0
 	}
-	compareRowsAgainstPythonOracle(t, "gitlab/pr-reviews/row", cases, buildGitLabPullRequestReviewForOracle, oracleGitLabPullRequestGoOnlyFields)
+	compareRowsAgainstPythonOracle(t, "gitlab/pr-reviews/row", cases, buildGitLabPullRequestReviewForOracle, oracleGitLabPullRequestReviewGoOnlyFields)
 }

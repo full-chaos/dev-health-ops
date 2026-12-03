@@ -2249,11 +2249,12 @@ func loadWorkItemsReplay(
 const committedUnitsRunSQL = `SELECT 1 FROM public.sync_runs WHERE id = $1::uuid`
 
 const committedUnitsSQL = `
-SELECT COALESCE(source_id::text, ''), dataset_key
+SELECT COALESCE(source_id::text, ''), dataset_key, since_at, COALESCE(processor_flags::jsonb, '{}'::jsonb)
 FROM public.sync_run_units
 WHERE sync_run_id = $1::uuid`
 
-// loadCommittedUnits reads the units an earlier attempt of this occurrence committed (CHAOS-14113). nil means a first
+// loadCommittedUnits reads the units an earlier attempt of this occurrence committed (CHAOS-14113), with the window
+// start and the flags of each (CHAOS-14114). nil means a first
 // attempt: no sync run row exists for the occurrence. A failed read fails this attempt (it is retried); it never
 // plans without knowing what was committed.
 func loadCommittedUnits(ctx context.Context, reader testOpsReplayReader, syncRunID string) (*CommittedUnits, error) {
@@ -2277,10 +2278,20 @@ func loadCommittedUnits(ctx context.Context, reader testOpsReplayReader, syncRun
 	committed := &CommittedUnits{}
 	for rows.Next() {
 		var sourceID, dataset string
-		if err := rows.Scan(&sourceID, &dataset); err != nil {
+		var start *time.Time
+		var rawFlags []byte
+		if err := rows.Scan(&sourceID, &dataset, &start, &rawFlags); err != nil {
 			return nil, fmt.Errorf("scan a committed unit of the occurrence: %w", err)
 		}
-		committed.add(sourceID, dataset)
+		var flags map[string]bool
+		if err := json.Unmarshal(rawFlags, &flags); err != nil {
+			return nil, fmt.Errorf("decode the flags of a committed unit of the occurrence: %w", err)
+		}
+		if start != nil {
+			utc := start.UTC()
+			start = &utc
+		}
+		committed.addUnit(sourceID, dataset, start, flags)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read the committed units of the occurrence: %w", err)

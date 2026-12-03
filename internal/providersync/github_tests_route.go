@@ -325,8 +325,8 @@ type GitHubTestsRouteHandler struct {
 	OpenRuns GitHubOpenRunsReader
 	// CoalesceRuns marks each runs-phase run emission coalescable, so the
 	// executor may commit several runs in one chunk group, and fences the open
-	// phase with a barrier. False (the default, and the production wiring in
-	// git_family_route.go) keeps one chunk group per run: coalescing ships dark.
+	// phase with a barrier. The production wiring (git_family_route.go) sets it;
+	// false (the zero value) keeps one chunk group per run.
 	CoalesceRuns bool
 	// RefreshLookback is how far before the window the runs phase lists; zero
 	// keeps githubTestsRefreshLookbackDefault.

@@ -130,11 +130,14 @@ func TestRecordMaterializeFailureRealPlannerErrorCountsAttemptEvenWhenStepContex
 	if err != nil || outcome != OccurrenceReconcileRetry {
 		t.Fatalf("outcome=%q err=%v", outcome, err)
 	}
-	if b.tx.commits != 1 || len(b.tx.execArgs) != 7 || b.tx.execArgs[0] != 2 {
+	if b.tx.commits != 1 || len(b.tx.execArgs) != 8 || b.tx.execArgs[0] != 2 {
 		t.Fatalf("commits=%d args=%v; attempt must be counted to 2", b.tx.commits, b.tx.execArgs)
 	}
 	if b.tx.execArgs[2] != OccurrenceErrorPlannerError {
 		t.Fatalf("code = %v", b.tx.execArgs[2])
+	}
+	if b.tx.execArgs[7] != "planner error" {
+		t.Fatalf("detail = %v, want the fixed class text", b.tx.execArgs[7])
 	}
 }
 

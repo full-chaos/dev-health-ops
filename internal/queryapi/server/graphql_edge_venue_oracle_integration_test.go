@@ -150,14 +150,14 @@ func registeredEdgeDocuments(t *testing.T, root string) []registeredEdgeDocument
 		if !registered {
 			t.Fatalf("removedFirstTexts names %q, which registrydump does not list: remove the stale entry", operation)
 		}
-		if held.Legacy {
-			t.Fatalf("removedFirstTexts names %q, which still has a legacy text: the first text is not removed", operation)
-		}
 		data, err := os.ReadFile(filepath.Join(root, "internal", "queryapi", "server", "testdata", fixture))
 		if err != nil {
 			t.Fatal(err)
 		}
 		text := string(data)
+		if digest.Document(text) == held.Digest {
+			t.Fatalf("removedFirstTexts names %q, whose fixture is still the registered text: the first text is not removed", operation)
+		}
 		measured[operation] = registeredEdgeDocument{Operation: operation, Document: text, Digest: digest.Document(text), Kind: held.Kind, Legacy: true}
 	}
 	// An operation registered after the freeze has no Python answer and the recordings are stopped, so it cannot be in the golden. Its

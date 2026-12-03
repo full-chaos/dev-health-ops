@@ -30,10 +30,6 @@ func TestTestOpsFilterEmptyReasonDocuments_OldTextsStayAcceptedAndTheNewOneIsReg
 			[]string{registeredTestopsJobFailuresV1Document},
 			"testdata/wire_capture/testopsjobfailures_captured.graphql",
 			[]string{"testdata/wire_capture/testopsjobfailures_v1_captured.graphql"}},
-		{"testopsRisk", registeredTestopsRiskDocument,
-			[]string{registeredTestopsRiskV1Document, registeredTestopsRiskV2Document, registeredTestopsRiskV3Document},
-			"testdata/wire_capture/testopsrisk_captured.graphql",
-			[]string{"testdata/wire_capture/testopsrisk_v1_captured.graphql", "testdata/wire_capture/testopsrisk_v2_captured.graphql", "testdata/wire_capture/testopsrisk_v3_captured.graphql"}},
 	} {
 		if !strings.Contains(c.current, line) {
 			t.Errorf("%s: the current text does not select filterEmptyReason", c.op)

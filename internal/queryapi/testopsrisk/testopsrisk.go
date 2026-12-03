@@ -47,6 +47,11 @@ type dailyRow struct {
 	retryOverheadHours      *float64
 	partialRows             *uint64
 	pipelineStability       *float64
+	// Repository rows of the day (release confidence) whose factor is unknown: NULL in factors_json, or no key.
+	unknownPipelineRows *uint64
+	unknownTestsRows    *uint64
+	unknownCoverageRows *uint64
+	unknownFlakeRows    *uint64
 }
 
 // stabilityLiveRows is the one read of stability values. The statement builder names it through this variable:
@@ -72,16 +77,28 @@ func dailyStatement(scope scopeFilter) string {
     queue_wait_hours,
     retry_overhead_hours,
     partial_rows,
-    pipeline_stability
+    pipeline_stability,
+    unknown_pipeline_rows,
+    unknown_tests_rows,
+    unknown_coverage_rows,
+    unknown_flake_rows
 FROM (
     SELECT
         day,
-        avg(confidence_score) AS release_confidence
+        avg(confidence_score) AS release_confidence,
+        toUInt64(countIf(f_pipeline IS NULL)) AS unknown_pipeline_rows,
+        toUInt64(countIf(f_tests IS NULL)) AS unknown_tests_rows,
+        toUInt64(countIf(f_coverage IS NULL)) AS unknown_coverage_rows,
+        toUInt64(countIf(f_flake IS NULL)) AS unknown_flake_rows
     FROM (
         SELECT
             day,
             repo_id,
-            argMax(confidence_score, computed_at) AS confidence_score
+            argMax(confidence_score, computed_at) AS confidence_score,
+            tupleElement(argMax(tuple(JSONExtract(factors_json, 'pipeline_success_rate', 'Nullable(Float64)')), computed_at), 1) AS f_pipeline,
+            tupleElement(argMax(tuple(JSONExtract(factors_json, 'test_pass_rate', 'Nullable(Float64)')), computed_at), 1) AS f_tests,
+            tupleElement(argMax(tuple(JSONExtract(factors_json, 'coverage_pct', 'Nullable(Float64)')), computed_at), 1) AS f_coverage,
+            tupleElement(argMax(tuple(JSONExtract(factors_json, 'flake_rate', 'Nullable(Float64)')), computed_at), 1) AS f_flake
         FROM testops_release_confidence
         WHERE org_id = {org_id:String}
           AND day >= {start:Date}
@@ -247,7 +264,8 @@ func readDaily(ctx context.Context, client QueryClient, scope scopeFilter, bindi
 		var r dailyRow
 		var day *time.Time
 		if err := rs.Scan(&day, &r.releaseConfidence, &r.qualityDragHours, &r.failureReworkHours,
-			&r.flakeInvestigationHours, &r.queueWaitHours, &r.retryOverheadHours, &r.partialRows, &r.pipelineStability); err != nil {
+			&r.flakeInvestigationHours, &r.queueWaitHours, &r.retryOverheadHours, &r.partialRows, &r.pipelineStability,
+			&r.unknownPipelineRows, &r.unknownTestsRows, &r.unknownCoverageRows, &r.unknownFlakeRows); err != nil {
 			return nil, fmt.Errorf("testopsrisk: daily scan: %w", err)
 		}
 		if day == nil {
@@ -328,6 +346,26 @@ func delta(points []model.TestOpsRiskSparkPoint) *float64 {
 	return &d
 }
 
+// unknownFactors names the release-confidence factors that are unknown in at least one repository row of the day, from the
+// closed set coverage, flake, pipeline, tests, in that sorted order.
+func unknownFactors(r *dailyRow) []string {
+	out := []string{}
+	for _, f := range []struct {
+		name string
+		rows *uint64
+	}{
+		{"coverage", r.unknownCoverageRows},
+		{"flake", r.unknownFlakeRows},
+		{"pipeline", r.unknownPipelineRows},
+		{"tests", r.unknownTestsRows},
+	} {
+		if f.rows != nil && *f.rows > 0 {
+			out = append(out, f.name)
+		}
+	}
+	return out
+}
+
 // latestWith is the newest row for which pick yields a value.
 func latestWith(rows []dailyRow, pick func(dailyRow) *float64) *dailyRow {
 	for i := len(rows) - 1; i >= 0; i-- {
@@ -402,19 +440,22 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, input model.
 	}
 
 	out := &model.TestOpsRiskResult{
-		OrgID:                orgID,
-		Timeseries:           timeseries,
-		QualityDragBreakdown: []model.TestOpsRiskBreakdownItem{},
-		QuadrantData:         quadrant,
-		ConfidenceSpark:      confidenceSpark,
-		ConfidenceDelta:      delta(confidenceSpark),
-		DragSpark:            dragSpark,
-		DragDelta:            delta(dragSpark),
-		StabilitySpark:       stabilitySpark,
-		StabilityDelta:       delta(stabilitySpark),
+		OrgID:                           orgID,
+		ReleaseConfidenceUnknownFactors: []string{},
+		Timeseries:                      timeseries,
+		QualityDragBreakdown:            []model.TestOpsRiskBreakdownItem{},
+		QuadrantData:                    quadrant,
+		ConfidenceSpark:                 confidenceSpark,
+		ConfidenceDelta:                 delta(confidenceSpark),
+		DragSpark:                       dragSpark,
+		DragDelta:                       delta(dragSpark),
+		StabilitySpark:                  stabilitySpark,
+		StabilityDelta:                  delta(stabilitySpark),
 	}
 	if r := latestWith(rows, confidence); r != nil {
 		out.ReleaseConfidence = r.releaseConfidence
+		out.ReleaseConfidenceUnknownFactors = unknownFactors(r)
+		out.ReleaseConfidencePartial = len(out.ReleaseConfidenceUnknownFactors) > 0
 	}
 	if r := latestWith(rows, stability); r != nil {
 		out.PipelineStability = r.pipelineStability

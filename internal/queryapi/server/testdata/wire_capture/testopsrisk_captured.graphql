@@ -1,6 +1,8 @@
 query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
   testopsRisk(orgId: $orgId, input: $input) {
     releaseConfidence
+    releaseConfidencePartial
+    releaseConfidenceUnknownFactors
     qualityDragHours
     pipelineStability
     timeseries {

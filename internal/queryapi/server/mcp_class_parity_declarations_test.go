@@ -42,17 +42,7 @@ type mcpParityTolerance struct {
 }
 
 func mcpParityTolerances() []mcpParityTolerance {
-	return []mcpParityTolerance{{
-		operation: "flowMatrix",
-		variants:  []string{"TEAM", "REPO", "THEME"},
-		floats:    []string{"data.analytics.flowMatrix.nodes.value", "data.analytics.flowMatrix.edges.value"},
-		lists: []goapiproof.OrderInsensitiveList{
-			{Path: "data.analytics.flowMatrix.nodes", KeyFields: []string{"id"}},
-			{Path: "data.analytics.flowMatrix.edges", KeyFields: []string{"source", "target"}},
-		},
-		reason: "CHAOS-5451 class: the sums are a parallel Float64 merge in no fixed order, so values differ in the last bits and near ties flip the row order; WORK_TYPE counts are integers and stay exact",
-		ticket: "CHAOS-9803",
-	}}
+	return nil
 }
 
 // mcpParityExtraVariants adds the served shapes the proof corpus does not hold yet: flowMatrix over THEME.

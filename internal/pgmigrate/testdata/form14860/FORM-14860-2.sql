@@ -1,10 +1,11 @@
--- FORM-14860-1 (acp-14860form, 2026-12-03). CHAOS-14860: is the web ask_dev gate (web #2128, live since STEP 363) safe for every org?
+-- FORM-14860-2 (acp-14860form, 2026-12-03; = -1 01917bcce535 + stmt4). CHAOS-14860: is the web ask_dev gate (web #2128, live since STEP 363) safe for every org?
 -- Web refuses ACR unless features.ask_dev is true (web 0d4eb6b9 src/lib/acr/ops.ts:189-193). Ops fills features.ask_dev from
 -- licensing.Decide(ask_dev) (ops 47a9664c internal/api/orgs/entitlements_data.go:255; route orgs.go:34). L = orgs whose legacy
 -- decision allows ACR and whose ask_dev decision does not: they got 403 not_entitled in web since STEP 363.
 -- The L classification is the census text verbatim (internal/pgmigrate/census/legacy_ask_dev_grant_census.sql:44-100 at 47a9664c).
 -- All-organization read: no org-prefix filter and no ORG-1 (same exception as the census, acp ruling). Output = counts, booleans,
--- the revision number, and 8-hex org cuts of L only (s3). READ ONLY, ends ROLLBACK, no SET.
+-- the revision number, and 8-hex org cuts of L only (s3). READ ONLY, ends ROLLBACK, no SET. s4 is last: it reads the migrator
+-- ledger dho_chain_applied (0163), and its gate STOPs (priv=f) when the session role cannot read it, after s0-s3 printed.
 -- Cost gate in EVERY statement: the tables it reads must all exist (n) and each be at most 32 MiB by pg_total_relation_size
 -- (file size of heap + TOAST + indexes; reads no row), else a cast of a text that reads the sz columns aborts the transaction.
 -- Data is read only inside a LATERAL under the gate row. Work: every table is read once per statement (MATERIALIZED CTEs);
@@ -214,4 +215,27 @@ SELECT org8, n FROM (
   SELECT 'TOTAL' AS org8, count(*) AS n FROM l
   UNION ALL SELECT org8, count(*) FROM l GROUP BY org8) r
 ORDER BY (org8 = 'TOTAL') DESC, org8 LIMIT 51;
+-- stmt4 legacy-key override rows created after the 0171 apply time (CHAOS-14861). WANT apply_rows = 1 (control).
+-- n / n_orgs = legacy-key override rows / orgs created after 0171 was applied (0 = no data fix). n_before, n_before_updated_after: INFO.
+WITH sz AS MATERIALIZED (
+  SELECT count(*) AS n, coalesce(max(pg_total_relation_size(c.oid)), 0) AS big,
+    coalesce(bool_and(has_table_privilege(c.oid, 'SELECT')), false) AS priv
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+  WHERE s.nspname = 'public' AND c.relkind = 'r' AND c.relname IN ('dho_chain_applied', 'feature_flags', 'org_feature_overrides')),
+gate AS MATERIALIZED (
+  SELECT CASE WHEN sz.n = 3 AND sz.big <= 33554432 AND sz.priv THEN 0
+    ELSE ('STOP-COST-GATE s4 n=' || sz.n || ' bytes=' || sz.big || ' priv=' || sz.priv)::int END AS ok FROM sz),
+ap AS MATERIALIZED (
+  SELECT a.applied_at FROM gate CROSS JOIN LATERAL (SELECT x.applied_at FROM public.dho_chain_applied x WHERE gate.ok = 0 AND x.revision = '0171') a),
+lf AS MATERIALIZED (
+  SELECT f.id FROM gate CROSS JOIN LATERAL (SELECT f.id FROM public.feature_flags f WHERE gate.ok = 0 AND f.key = 'agent_context_runtime') f),
+ov AS MATERIALIZED (
+  SELECT o.org_id, o.created_at, o.updated_at
+  FROM gate CROSS JOIN LATERAL (SELECT o.* FROM public.org_feature_overrides o WHERE gate.ok = 0) o JOIN lf ON lf.id = o.feature_id)
+SELECT (SELECT count(*) FROM ap) AS apply_rows,
+  count(*) FILTER (WHERE ov.created_at > t.t) AS n,
+  count(DISTINCT ov.org_id) FILTER (WHERE ov.created_at > t.t) AS n_orgs,
+  count(*) FILTER (WHERE ov.created_at <= t.t) AS n_before,
+  count(*) FILTER (WHERE ov.created_at <= t.t AND ov.updated_at > t.t) AS n_before_updated_after
+FROM (SELECT max(applied_at) AS t FROM ap) t LEFT JOIN ov ON true;
 ROLLBACK;

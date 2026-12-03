@@ -22,11 +22,11 @@ func TestAPIPostureFollowsPlatformRolesOwned(t *testing.T) {
 		owned string
 		want  postgres.RolePosture
 	}{
-		{AuthProxyConfig{}, "", postgres.AcceptMintTriggerFunctionGrant(postgres.APIPostureFor(false, false))},
-		{AuthProxyConfig{}, "true", postgres.AcceptMintTriggerFunctionGrant(postgres.APIPostureFor(false, true))},
-		{sessions, "true", postgres.AcceptMintTriggerFunctionGrant(postgres.APIPostureFor(true, true))},
-		{sessions, "false", postgres.AcceptMintTriggerFunctionGrant(postgres.APIPostureFor(true, false))},
-		{sessions, "", postgres.AcceptMintTriggerFunctionGrant(postgres.APIPostureFor(true, false))},
+		{AuthProxyConfig{}, "", postgres.APIPostureFor(false, false)},
+		{AuthProxyConfig{}, "true", postgres.APIPostureFor(false, true)},
+		{sessions, "true", postgres.APIPostureFor(true, true)},
+		{sessions, "false", postgres.APIPostureFor(true, false)},
+		{sessions, "", postgres.APIPostureFor(true, false)},
 	} {
 		got, err := apiPostureFor(c.proxy, envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": c.owned}))
 		if err != nil {
@@ -39,7 +39,7 @@ func TestAPIPostureFollowsPlatformRolesOwned(t *testing.T) {
 }
 
 // CHAOS-10867: with the org provisioning switch on, readiness accepts the main manifest or the reduced grant of the auth
-// tables; with it off, the main manifest only. Each is also accepted with the manual-trigger function's EXECUTE.
+// tables; with it off, the main manifest only.
 func TestAPIPostureAcceptsTheReducedAuthGrantOnlyWhileOrgProvisioningIsOn(t *testing.T) {
 	upstream := &url.URL{Scheme: "http", Host: "auth-service:8095"}
 	for _, owned := range []string{"", "true"} {
@@ -48,22 +48,21 @@ func TestAPIPostureAcceptsTheReducedAuthGrantOnlyWhileOrgProvisioningIsOn(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(off, postgres.AcceptMintTriggerFunctionGrant(base)) {
+		if !reflect.DeepEqual(off, base) {
 			t.Errorf("owned=%q switch off: the manifest is not main's", owned)
 		}
 		on, err := apiPostureFor(AuthProxyConfig{Upstream: upstream, OrgProvisioning: true}, envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": owned}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := postgres.AcceptMintTriggerFunctionGrant(postgres.AcceptReducedOrgAuthGrant(base))
-		if !reflect.DeepEqual(on, want) || len(on.AlsoAccepted) != 3 {
-			t.Errorf("owned=%q switch on: AlsoAccepted = %d manifests, want the reduced grant and each with the function", owned, len(on.AlsoAccepted))
+		if !reflect.DeepEqual(on, postgres.AcceptReducedOrgAuthGrant(base)) || len(on.AlsoAccepted) != 1 {
+			t.Errorf("owned=%q switch on: AlsoAccepted = %d manifests, want the reduced grant", owned, len(on.AlsoAccepted))
 		}
 		noUpstream, err := apiPostureFor(AuthProxyConfig{OrgProvisioning: true}, envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": owned}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(noUpstream, postgres.AcceptMintTriggerFunctionGrant(base)) {
+		if len(noUpstream.AlsoAccepted) != 0 {
 			t.Errorf("owned=%q: a switch with no upstream is off, but the reduced grant is accepted", owned)
 		}
 	}

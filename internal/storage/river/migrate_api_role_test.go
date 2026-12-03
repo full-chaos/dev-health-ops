@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,6 +52,14 @@ func TestMigrationOptionsValidateTheAPIRoleLeg(t *testing.T) {
 			o.APIColumnGrants = []ColumnGrant{{TableName: "users", ColumnName: "c", Privilege: "SELECT"}}
 		},
 		"unsafe sequence": func(o *MigrationOptions) { o.APISequences = []string{"s; x"} },
+		"functions without role": func(o *MigrationOptions) {
+			o.APIRole, o.APIGrants = "", nil
+			o.APIFunctions = []string{"f(text)"}
+		},
+		"unsafe function":    func(o *MigrationOptions) { o.APIFunctions = []string{"f(text); DROP TABLE x"} },
+		"quoted function":    func(o *MigrationOptions) { o.APIFunctions = []string{"f(text')"} },
+		"unqualified schema": func(o *MigrationOptions) { o.APIFunctions = []string{"other.f(text)"} },
+		"duplicate function": func(o *MigrationOptions) { o.APIFunctions = []string{"f(text[])", "f(text[])"} },
 	}
 	for name, mutate := range cases {
 		options := apiOptions()
@@ -82,6 +91,17 @@ func TestAPIGrantStatementsDeriveFromTheInjectedPosture(t *testing.T) {
 	if strings.Index(joined, "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public") > strings.Index(joined, "GRANT SELECT ON TABLE") {
 		t.Fatalf("REVOKE ALL must precede the grants:\n%s", joined)
 	}
+	withFunction := apiOptions()
+	withFunction.APIFunctions = []string{"mint(text, text[])"}
+	if err := ValidateMigrationOptions(withFunction); err != nil {
+		t.Fatalf("a valid function signature was refused: %v", err)
+	}
+	functionLeg := apiGrantStatements(withFunction)
+	grant := "DO $$ BEGIN IF to_regprocedure('public.mint(text, text[])') IS NOT NULL THEN GRANT EXECUTE ON FUNCTION public.mint(text, text[]) TO \"dev_health_api\"; END IF; END $$"
+	grantAt, revokeAt := slices.Index(functionLeg, grant), slices.Index(functionLeg, "REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM \"dev_health_api\"")
+	if grantAt < 0 || revokeAt < 0 || grantAt < revokeAt {
+		t.Fatalf("the function grant must follow the revoke of every public function (grant %d, revoke %d):\n%s", grantAt, revokeAt, strings.Join(functionLeg, "\n"))
+	}
 	// The api leg rides after the coordinator leg in the same transaction.
 	all := strings.Join(runtimeGrantStatements(apiOptions()), "\n")
 	if !strings.HasSuffix(all, joined) {
@@ -90,7 +110,7 @@ func TestAPIGrantStatementsDeriveFromTheInjectedPosture(t *testing.T) {
 	// The coordinator leg is unchanged by the shared builder.
 	coordinator := apiOptions()
 	if !reflect.DeepEqual(coordinatorGrantStatements(coordinator),
-		postureGrantStatements(coordinator.CoordinatorRole, "river", coordinator.CoordinatorGrants, nil, nil)) {
+		postureGrantStatements(coordinator.CoordinatorRole, "river", coordinator.CoordinatorGrants, nil, nil, nil)) {
 		t.Fatal("coordinator statements differ from the shared builder")
 	}
 }

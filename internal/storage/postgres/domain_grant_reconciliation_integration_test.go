@@ -781,7 +781,7 @@ func startGrantHarnessOn(t *testing.T, ctx context.Context, instance *containers
 	}
 	setup = append(setup, coordinatorExclusiveDDL()...)
 	// coordinatorPosture's RequiredFunctions (the manual-trigger function,
-	// pgmigrate 0172), created before the grants for the same to_regprocedure
+	// pgmigrate 0173), created before the grants for the same to_regprocedure
 	// reason the tables are.
 	setup = append(setup, definerShellStatements(CoordinatorPosture())...)
 	for _, statement := range setup {
@@ -831,6 +831,7 @@ func grantHarnessOptions(roles grantRoleNames) riverstore.MigrationOptions {
 		CoordinatorGrants:       coordinatorGrants,
 		CoordinatorColumnGrants: coordinatorColumnGrants,
 		CoordinatorSequences:    append([]string(nil), coordinatorPosture.RequiredSequences...),
+		CoordinatorFunctions:    append([]string(nil), coordinatorPosture.RequiredFunctions...),
 	}
 }
 

@@ -30,6 +30,7 @@ func mintTriggerHookOptions(roles grantRoleNames, apiRole string) riverstore.Mig
 		})
 	}
 	options.APISequences = append([]string(nil), api.RequiredSequences...)
+	options.APIFunctions = append([]string(nil), api.RequiredFunctions...)
 	return options
 }
 

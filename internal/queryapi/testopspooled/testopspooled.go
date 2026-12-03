@@ -145,31 +145,42 @@ var SuiteRunsSource = `(
         WHERE day >= {start_date:Date} AND day < {end_date:Date}
           AND (repo_id, day) IN (` + LiveLegacyRepoDays("testops_test_metrics_daily") + `)
           AND ((report_slot != '' AND run_attempt = newest_attempt AND retracted = 0 AND slot_retired = 0)
-            OR (report_slot = '' AND NOT has(newest_legacy_ids, suite_id) AND NOT has(retired_legacy_ids, suite_id)))
+            OR (report_slot = '' AND listed_newest = 0 AND listed_retired = 0))
     )
     WHERE ` + LiveRepoDays("testops_test_metrics_daily") + `
 ) AS testops_suite_runs`
 
 // suiteRawRowsRuled is every suite row of the repositories with a repository-day without stored samples, read ONCE (FINAL),
 // with what SuiteRowsNewestAttempt decides per run: the newest attempt of the row's slot, whether the slot is retired (its
-// newest row of its newest attempt is a retraction row), and the legacy ids listed by the newest attempt of every slot of
-// the run and by every row of a retired slot. The table has no day key, so a select per rule part reads the repositories'
-// whole history once each; the window functions read it once. An empty repository set reads nothing.
+// newest row of its newest attempt is a retraction row), and whether the row's suite id is listed by the newest attempt of a
+// slot of the run (listed_newest) or by a row of a retired slot (listed_retired). Each row is array-joined into itself and one
+// listing entry per id in its legacy_suite_ids, and the listed flags are windows per (run, listed id): memory is linear in
+// the rows and the listed ids (a run-wide id array on each row is rows x ids, CHAOS-14832). The table has no day key, so the
+// read covers the repositories' whole history; the window functions read it once. An empty repository set reads nothing.
 var suiteRawRowsRuled = `(
             SELECT org_id, repo_id, service_id, day, duration_sample, suite_id, report_slot, retracted, run_attempt, newest_attempt,
-                slot_retired,
-                groupUniqArrayArrayIf(legacy_suite_ids, report_slot != '' AND run_attempt = newest_attempt) OVER (PARTITION BY repo_id, run_id) AS newest_legacy_ids,
-                groupUniqArrayArrayIf(legacy_suite_ids, report_slot != '' AND slot_retired = 1) OVER (PARTITION BY repo_id, run_id) AS retired_legacy_ids
+                slot_retired, listed_newest, listed_retired
             FROM (
-                SELECT org_id, repo_id, run_id, service_id, suite_id, report_slot, retracted, run_attempt, legacy_suite_ids,
-                    toDate(coalesce(started_at, finished_at)) AS day,
-                    if(duration_seconds >= 0, duration_seconds, NULL) AS duration_sample,
-                    max(run_attempt) OVER (PARTITION BY repo_id, run_id, report_slot) AS newest_attempt,
-                    argMax(retracted, (run_attempt, last_synced, retracted)) OVER (PARTITION BY repo_id, run_id, report_slot) AS slot_retired
-                FROM test_suite_results FINAL
-                WHERE org_id = {org_id:String}
-                  AND repo_id IN (SELECT repo_id FROM (` + LiveLegacyRepoDays("testops_test_metrics_daily") + `))
+                SELECT *,
+                    max(toUInt8(is_row = 0 AND report_slot != '' AND run_attempt = newest_attempt)) OVER (PARTITION BY repo_id, run_id, entry_key) AS listed_newest,
+                    max(toUInt8(is_row = 0 AND report_slot != '' AND slot_retired = 1)) OVER (PARTITION BY repo_id, run_id, entry_key) AS listed_retired
+                FROM (
+                    SELECT org_id, repo_id, run_id, service_id, day, duration_sample, suite_id, report_slot, retracted, run_attempt,
+                        newest_attempt, slot_retired, entry.1 AS entry_key, entry.2 AS is_row
+                    FROM (
+                        SELECT org_id, repo_id, run_id, service_id, suite_id, report_slot, retracted, run_attempt, legacy_suite_ids,
+                            toDate(coalesce(started_at, finished_at)) AS day,
+                            if(duration_seconds >= 0, duration_seconds, NULL) AS duration_sample,
+                            max(run_attempt) OVER (PARTITION BY repo_id, run_id, report_slot) AS newest_attempt,
+                            argMax(retracted, (run_attempt, last_synced, retracted)) OVER (PARTITION BY repo_id, run_id, report_slot) AS slot_retired
+                        FROM test_suite_results FINAL
+                        WHERE org_id = {org_id:String}
+                          AND repo_id IN (SELECT repo_id FROM (` + LiveLegacyRepoDays("testops_test_metrics_daily") + `))
+                    )
+                    ARRAY JOIN arrayConcat([tuple(suite_id, toUInt8(1))], arrayMap(id -> tuple(id, toUInt8(0)), legacy_suite_ids)) AS entry
+                )
             )
+            WHERE is_row = 1
         )`
 
 // P95 is the 95th percentile of a group's duration samples, NULL for a group with none.

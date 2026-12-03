@@ -124,7 +124,7 @@ FROM system.query_log WHERE log_comment = ? AND type = 'QueryFinish' AND positio
 	return readRows, memory
 }
 
-// The case reads after CHAOS-13930 read no more rows than the reads they replace, and peak at most 25 % above them, on one
+// The case reads after CHAOS-13930 read no more rows than the reads they replace, and peak at most 25 % + 4 MiB above them, on one
 // fixture (one container, merges stopped) at the same max_threads. The base statements are the base source's own text.
 func TestTestopsCaseDayReadCostAgainstThePin(t *testing.T) {
 	e := f3Start(t)
@@ -198,8 +198,9 @@ func TestTestopsCaseDayReadCostAgainstThePin(t *testing.T) {
 		if headRows > baseRows {
 			t.Errorf("%s: head reads %d rows, the base %d; want no more", cell.name, headRows, baseRows)
 		}
-		if headMemory*4 > baseMemory*5 {
-			t.Errorf("%s: head peak %d bytes, the base %d; want at most 125 %%", cell.name, headMemory, baseMemory)
+		// The fixed per-query allocation dominates at this 17-row fixture; scaling is guarded by the 2 x 16,385-suite cell.
+		if limit := baseMemory + baseMemory/4 + 4<<20; headMemory > limit {
+			t.Errorf("%s: head peak %d bytes, the base %d; want at most 125 %% + 4 MiB", cell.name, headMemory, baseMemory)
 		}
 	}
 }

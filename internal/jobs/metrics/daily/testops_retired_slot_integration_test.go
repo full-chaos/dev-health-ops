@@ -1660,7 +1660,7 @@ func TestTestopsRetiredSlotOldReaderCountsOneMarkerPerDroppedSlot(t *testing.T) 
 		t.Errorf("old reader counts %d suites, want the parts' 32,770 + one marker per dropped slot (32,772)", rows)
 	}
 	// CHAOS-13930: this run's minimal rows list ~32k legacy ids, the memory proof of the case-day read (one listing entry per id,
-	// no run-wide array per row). The read runs at max_threads 4 and prints its case statement's peak.
+	// no run-wide array per row). The read runs at max_threads 4; its case statement's peak is capped at 256 MiB.
 	comment := "chaos13930-one-marker-" + uuid.NewString()[:8]
 	measured := stack
 	measured.ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"max_threads": 4, "log_comment": comment}))
@@ -1679,6 +1679,9 @@ WHERE log_comment = ? AND type = 'QueryFinish' AND position(query, 'FROM test_ca
 	t.Logf("F13930MEMORY case aggregate over 2 x 16,385 suites: %d statements, read_rows=%d, peak memory_usage=%d bytes", statements, readRows, peak)
 	if statements != 1 {
 		t.Errorf("query_log holds %d case aggregate statements under %s, want 1", statements, comment)
+	}
+	if peak > 256<<20 {
+		t.Errorf("the case aggregate peaked at %d bytes over 2 x 16,385 suites, want at most 256 MiB (a run-wide id array per row needed 15.61 GiB)", peak)
 	}
 }
 

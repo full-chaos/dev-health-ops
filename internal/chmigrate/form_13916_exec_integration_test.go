@@ -172,7 +172,7 @@ func TestForm13916Exec(t *testing.T) {
 				}
 				switch v := value.(type) {
 				case time.Time:
-					if strings.HasPrefix(types[i].DatabaseTypeName(), "DateTime") {
+					if strings.Contains(types[i].DatabaseTypeName(), "DateTime") {
 						item[name] = v.UTC().Format("2006-01-02 15:04:05")
 					} else {
 						item[name] = v.Format("2006-01-02")

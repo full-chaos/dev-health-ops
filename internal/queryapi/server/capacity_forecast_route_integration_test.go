@@ -3,13 +3,10 @@
 package server
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // TestCapacityForecastRoute_IsServedByTheCatalog proves capacityForecast reaches the Go resolver through
@@ -18,16 +15,6 @@ import (
 func TestCapacityForecastRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := writeTestJWKS(t, pub)
-	verifier, err := principal.NewVerifier(jwksPath, itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	base := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -10)
 	var throughput [][]any
 	for i, n := range []uint64{2, 4, 6, 8, 10} {
@@ -35,7 +22,7 @@ func TestCapacityForecastRoute_IsServedByTheCatalog(t *testing.T) {
 	}
 	client := &cdClient{responses: []*cdScanner{{rows: throughput}, {rows: [][]any{{uint64(30), uint64(1), uint64(0), base}}}}}
 
-	handler, _, _, _, _ := newQueryHandler(client, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(client, pool, itTestSchemaDigest, withIssuer)
 	token := iaHeaders("org-1", "member", false, false)
 
 	t.Run("no_routing_row_is_served_by_the_catalog_rule", func(t *testing.T) {

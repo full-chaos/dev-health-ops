@@ -4,7 +4,7 @@
 // entry (a path-keyed operation, same reasoning as quadrantOperation's
 // doc comment: a REST route has no GraphQL document to digest).
 //
-// Auth: the same bearer-envelope verifier every other REST route in this
+// Auth: the same REST bearer check every other REST route in this
 // binary uses. Python's route additionally rate-limits ("20/minute",
 // main.py:806); this port carries no rate limiter, the same documented
 // gap every sibling REST route in this binary already carries (this
@@ -72,7 +72,7 @@ func flameAggregatedSwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitch 
 }
 
 // loadFlameAggregatedRouteConfig reads this route's own dependency set --
-// ClickHouse only; the envelope key is optional. Deliberately NOT
+// ClickHouse only. Deliberately NOT
 // loadQueryRouteConfig, same reasoning as quadrant_route.go/
 // flame_route.go's own doc comments: this route never touches registry
 // Postgres.
@@ -95,14 +95,9 @@ func buildFlameAggregatedRoute(getenv getenvFunc, edgeUsers edgeUserStore) (hand
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
-		return nil, nil, false, err
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
@@ -125,7 +120,7 @@ func buildFlameAggregatedRoute(getenv getenvFunc, edgeUsers edgeUserStore) (hand
 			writeRESTMethodNotAllowed(w, r, "flame_aggregated")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "flame_aggregated")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "flame_aggregated")
 		if !ok {
 			return
 		}

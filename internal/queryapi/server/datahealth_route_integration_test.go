@@ -47,15 +47,11 @@ func TestDataHealthRoute_OperatorGateThroughTheInternalIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pub, priv, err := ed25519.GenerateKey(nil)
+	_, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, itTestSchemaDigest, withIssuer)
 
 	post := func(carrier func(*http.Request)) (int, string) {
 		rec := postGraphQLWithVariables(t, handler, registeredConnectorsDataHealthDocument, carrier, map[string]any{"teamId": "ALL"})

@@ -3,13 +3,11 @@
 package server
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/goapiproof"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // The write-proof route end to end against a real Postgres: the allowlist row
@@ -20,15 +18,7 @@ import (
 // allowlist lookup that always denies, or an org check that is skipped each fail here.
 func TestProofWriteRunsARegisteredMutationForAnAllowlistedOrgOnly(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _, proofWrite, _, err := newQueryHandler(emptyCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	_, _, proofWrite, _, err := newQueryHandler(emptyCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	if err != nil {
 		t.Fatal(err)
 	}

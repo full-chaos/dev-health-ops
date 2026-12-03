@@ -150,14 +150,13 @@ func TestIngressScopeHelpersScopeTheClaimsOwnOrg(t *testing.T) {
 
 // Each carrier of /query, and the MCP carrier, reaches the resolvers with the legacy scope of the org it acts in.
 func TestGraphQLIngressCarriersServeTheLegacyScope(t *testing.T) {
-	verifier, _ := iaVerifier(t)
-	handler, seen := iaDispatch(t, verifier)
+	handler, seen := iaDispatch(t)
 	if code := iaPost(t, handler, iaHeaders("org-hdr", "member", false, false)); code != http.StatusOK {
 		t.Fatalf("header carrier: %d", code)
 	}
 
 	store := ecMemberStore()
-	edgeHandler, edgeSeen := iaDispatchWithEdge(t, nil, ecEdgeAuth(t, store), store)
+	edgeHandler, edgeSeen := iaDispatchWithEdge(t, ecEdgeAuth(t, store), store)
 	edge := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 	if rec := ecPost(edgeHandler, edge); rec.Code != http.StatusOK {
 		t.Fatalf("edge carrier: %d %s", rec.Code, rec.Body.String())

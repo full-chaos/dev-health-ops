@@ -60,7 +60,6 @@ internal/queryapi/graph/schema.resolvers.go	queryResolver.DataHealth	1
 internal/queryapi/graph/schema.resolvers.go	queryResolver.ProductTelemetryPlatformDashboard	1
 internal/queryapi/producttelemetry/platform.go	Principal.Holds	1
 internal/queryapi/principal/edge_access.go	EdgeVerifier.VerifyRouted	1
-internal/queryapi/principal/verifier.go	enforceSuperuserDiscipline	2
 internal/queryapi/server/carrier_claims.go	annotateCarrierSpan	1
 internal/queryapi/server/carrier_claims.go	carrierElevatedClaims	1
 internal/queryapi/server/graphql_edge_route.go	authenticateGraphQLEdge	1

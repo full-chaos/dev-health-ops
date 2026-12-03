@@ -54,9 +54,8 @@ func serveServedOrgShadow(t *testing.T, memberOfB bool, header string) (int, []s
 		ctx := graph.WithShadowSubject(pdp.WithGate(r.Context(), gate), graph.ShadowSubject{Bearer: "user-bearer", UserAccessToken: true})
 		server.ServeHTTP(w, r.WithContext(ctx))
 	}))
-	verifier, _ := iaVerifier(t)
 	auth := ecEdgeAuth(t, store)
-	chain := graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(servedOrgShadowDocument): "gql"}, verifier, auth, store, "", nil),
+	chain := graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(servedOrgShadowDocument): "gql"}, auth, store, "", nil),
 		graphQLEdgeDeps{auth: auth, maxBytes: defaultGraphQLMaxQueryBytes})
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 	request := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(`{"query": `+jsonQuote(t, servedOrgShadowDocument)+`}`))

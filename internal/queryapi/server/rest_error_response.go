@@ -224,9 +224,9 @@ func restBoundDetail(bound chclient.Bound) string {
 // alg_not_allowed. Every other bearer, the retired effective-principal
 // envelope included, is an unaccepted class. Each refusal answers the
 // identical "Invalid or expired token" body: get_current_user never
-// distinguishes WHY a token was rejected, only THAT it was. verifier is not
-// read: the envelope class is retired and no route verifies it any more.
-func authenticateRESTRequest(w http.ResponseWriter, r *http.Request, verifier *principal.Verifier, edgeVerifier *principal.EdgeVerifier, component string) (authctx.Claims, bool) {
+// distinguishes WHY a token was rejected, only THAT it was. No route verifies
+// the envelope any more.
+func authenticateRESTRequest(w http.ResponseWriter, r *http.Request, edgeVerifier *principal.EdgeVerifier, component string) (authctx.Claims, bool) {
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
 		writeRESTUnauthorized(w, r, component, "Not authenticated")

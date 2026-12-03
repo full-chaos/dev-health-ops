@@ -86,7 +86,6 @@ internal/signingkey	keygen.go	internal/migrationmatrix
 internal/signingkey	keygen.go	internal/mintcli/edgetoken
 internal/signingkey	keygen.go	internal/mintcli/envelopekeys
 internal/signingkey	keygen.go	internal/queryapi/investment
-internal/signingkey	keygen.go	internal/queryapi/principal
 internal/signingkey	keygen.go	internal/queryapi/reports/writeproofcases
 internal/signingkey	keygen.go	internal/queryapi/server
 internal/signingkey	keygen.go	internal/queryapi/workgraph

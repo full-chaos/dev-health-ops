@@ -185,7 +185,7 @@ func newQPVenue(t *testing.T, ctx context.Context) *qpVenue {
 	for _, root := range mcpclass.SortedRoots() {
 		pgseed.ClassDecision(ctx, t, az.admin, mcpclass.Operation(root), "primary")
 	}
-	jwksPath := v.envelopeJWKS(t)
+	v.envelopeJWKS(t)
 
 	ch, err := containers.StartClickHouse(ctx)
 	if err != nil {
@@ -201,9 +201,6 @@ func newQPVenue(t *testing.T, ctx context.Context) *qpVenue {
 	base := map[string]string{
 		"CLICKHOUSE_URI":               ch.URI,
 		"GO_API_REGISTRY_POSTGRES_URI": az.admin.Config().ConnString(),
-		"GO_API_ENVELOPE_JWKS_PATH":    jwksPath,
-		"GO_API_ENVELOPE_ISSUER":       qpEnvelopeIssuer,
-		"GO_API_ENVELOPE_AUDIENCE":     qpEnvelopeAudience,
 		"DEV_HEALTH_ENV":               "ci",
 		"AUTH_ACCESS_TOKEN_ISSUER":     issuer,
 		workloadinput.EnvIssuer:        issuer,
@@ -285,7 +282,8 @@ func (v *qpVenue) seedWorkload(t *testing.T, ctx context.Context, id uuid.UUID) 
 	return path
 }
 
-// envelopeJWKS writes the envelope verifier's key set and keeps its private key for the envelope class.
+// envelopeJWKS writes a key set for the retired envelope class and keeps its private key, so a cell can present an
+// envelope that query-api refuses.
 func (v *qpVenue) envelopeJWKS(t *testing.T) string {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

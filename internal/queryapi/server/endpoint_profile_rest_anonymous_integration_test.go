@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,16 +52,9 @@ func TestEndpointProfileRESTAnonymousClaimsMatchRealPlane(t *testing.T) {
 		defer closeCancel()
 		_ = pg.Close(closeCtx)
 	})
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	settings := map[string]string{
 		"CLICKHOUSE_URI":               ch.URI,
 		"GO_API_REGISTRY_POSTGRES_URI": pg.URI,
-		"GO_API_ENVELOPE_JWKS_PATH":    writeTestJWKS(t, pub),
-		"GO_API_ENVELOPE_ISSUER":       itTestIssuer,
-		"GO_API_ENVELOPE_AUDIENCE":     itTestAudience,
 		accessTokenIssuerEnvVar:        accessTestIssuer,
 		"DEV_HEALTH_ENV":               "ci",
 		"GO_API_PROOF_ROUTE_ENABLED":   "true",

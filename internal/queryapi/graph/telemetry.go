@@ -4,9 +4,7 @@ package graph
 // order): this is query-api's first live resolver, so without this file
 // an operator would have zero signal that the featureFlags route is
 // receiving traffic at all, let alone whether it is degrading (missing
-// ClickHouse table) or erroring -- the same "invisible fallback" risk
-// principal/telemetry.go's doc comment calls out for the envelope
-// verifier, one layer up the request path.
+// ClickHouse table) or erroring -- the "invisible fallback" risk.
 
 import (
 	"context"
@@ -66,7 +64,7 @@ func mustCounter(name, description string) metric.Int64Counter {
 	meter := otel.Meter("github.com/full-chaos/dev-health-ops/internal/queryapi/graph")
 	counter, err := meter.Int64Counter(name, metric.WithDescription(description))
 	if err != nil {
-		// Same otel guarantee principal/telemetry.go relies on:
+		// The otel guarantee this relies on:
 		// Int64Counter never returns a nil counter even on error, so a
 		// broken meter provider must not panic the resolver it instruments.
 		counter, _ = otel.GetMeterProvider().Meter("noop").Int64Counter(name)

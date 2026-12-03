@@ -81,8 +81,8 @@ func TestBuildQueryRouteWiresThePostureCheckIntoReadiness(t *testing.T) {
 	// query-api registers.
 	for _, call := range []string{
 		"posture, stopPosture := queryAPIPostureCheck(getenv, pgPool)",
-		"readinessCheck(chClient, pgPool, envelope.jwksProbe(), posture)",
-		"Probes:     readinessProbes(chClient, pgPool, envelope.jwksProbe(), posture),",
+		"readinessCheck(chClient, pgPool, posture)",
+		"Probes:     readinessProbes(chClient, pgPool, posture),",
 	} {
 		if strings.Count(string(src), call) != 1 {
 			t.Fatalf("query_route.go must contain %q exactly once", call)
@@ -91,7 +91,7 @@ func TestBuildQueryRouteWiresThePostureCheckIntoReadiness(t *testing.T) {
 }
 
 // The per-class probes dho query-api registers (one required readiness check each) are
-// the checks readinessCheck runs, in its order: clickhouse, postgres, jwks, and the
+// the checks readinessCheck runs, in its order: clickhouse, postgres, and the
 // role-posture one only when the deployment named a role. Their names are the only thing
 // an unauthenticated /readyz says about a failure.
 func TestReadinessProbesAreTheCheckedDependenciesByClass(t *testing.T) {
@@ -103,20 +103,20 @@ func TestReadinessProbesAreTheCheckedDependenciesByClass(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got, want := names(readinessProbes(fakePinger{}, fakePinger{}, fakeJWKS{}, nil)), "query_clickhouse,query_postgres,query_jwks"; got != want {
+	if got, want := names(readinessProbes(fakePinger{}, fakePinger{}, nil)), "query_clickhouse,query_postgres"; got != want {
 		t.Fatalf("probes = %s, want %s", got, want)
 	}
 	posture := errors.New("saved_reports: missing [INSERT] for role")
-	withPosture := readinessProbes(fakePinger{}, fakePinger{}, fakeJWKS{}, func(context.Context) error { return posture })
-	if got, want := names(withPosture), "query_clickhouse,query_postgres,query_jwks,query_role_posture"; got != want {
+	withPosture := readinessProbes(fakePinger{}, fakePinger{}, func(context.Context) error { return posture })
+	if got, want := names(withPosture), "query_clickhouse,query_postgres,query_role_posture"; got != want {
 		t.Fatalf("probes with a role posture check = %s, want %s", got, want)
 	}
-	if err := withPosture[3].Check(context.Background()); err == nil || readyzDependencyClass(err) != readyzClassPosture {
+	if err := withPosture[2].Check(context.Background()); err == nil || readyzDependencyClass(err) != readyzClassPosture {
 		t.Fatalf("role-posture probe error = %v, class %q", err, readyzDependencyClass(err))
 	}
 	// Each probe fails with its own class when its dependency does.
-	failing := readinessProbes(fakePinger{errors.New("ch")}, fakePinger{errors.New("pg")}, fakeJWKS{errors.New("jwks")}, nil)
-	for i, want := range []string{readyzClassClickHouse, readyzClassPostgres, readyzClassJWKS} {
+	failing := readinessProbes(fakePinger{errors.New("ch")}, fakePinger{errors.New("pg")}, nil)
+	for i, want := range []string{readyzClassClickHouse, readyzClassPostgres} {
 		if err := failing[i].Check(context.Background()); err == nil || readyzDependencyClass(err) != want {
 			t.Errorf("probe %s: error %v, class %q, want %q", failing[i].Name, err, readyzDependencyClass(err), want)
 		}
@@ -127,10 +127,6 @@ type fakePinger struct{ err error }
 
 func (f fakePinger) Ping(context.Context) error { return f.err }
 
-type fakeJWKS struct{ err error }
-
-func (f fakeJWKS) CheckJWKS() error { return f.err }
-
 // readinessCheck's composition, by behaviour: the posture check is a real part
 // of it (a failing posture makes /readyz fail with its own class, a passing or
 // absent one does not), and an earlier dependency's failure keeps its own class.
@@ -140,7 +136,6 @@ func TestReadinessCheckComposesThePostureCheck(t *testing.T) {
 	cases := []struct {
 		name      string
 		ch, pg    error
-		jwks      error
 		posture   func(context.Context) error
 		wantClass string
 	}{
@@ -149,10 +144,9 @@ func TestReadinessCheckComposesThePostureCheck(t *testing.T) {
 		{name: "posture fails", posture: func(context.Context) error { return posture }, wantClass: readyzClassPosture},
 		{name: "clickhouse wins over posture", ch: errors.New("ch"), posture: func(context.Context) error { return posture }, wantClass: readyzClassClickHouse},
 		{name: "postgres wins over posture", pg: errors.New("pg"), posture: func(context.Context) error { return posture }, wantClass: readyzClassPostgres},
-		{name: "jwks wins over posture", jwks: errors.New("jwks"), posture: func(context.Context) error { return posture }, wantClass: readyzClassJWKS},
 	}
 	for _, test := range cases {
-		check := readinessCheck(fakePinger{test.ch}, fakePinger{test.pg}, fakeJWKS{test.jwks}, test.posture)
+		check := readinessCheck(fakePinger{test.ch}, fakePinger{test.pg}, test.posture)
 		err := check(context.Background())
 		if test.wantClass == "" {
 			if err != nil {
@@ -231,7 +225,7 @@ func TestReadyzAnswersWithinTheProbeBudgetWhileThePostureQueryIsSlow(t *testing.
 	}
 	probeCheck, stopProbeCheck := queryAPIPostureCheck(env, pool)
 	defer stopProbeCheck()
-	probes := readinessProbes(fakePinger{}, fakePinger{}, fakeJWKS{}, probeCheck)
+	probes := readinessProbes(fakePinger{}, fakePinger{}, probeCheck)
 
 	// A probe that does not wait on the live posture check answers at once from the background run's state ("not yet
 	// proven"). One that waits stays on the context handed to it: the check is called directly with a 30 s context, far

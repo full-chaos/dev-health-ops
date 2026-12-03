@@ -677,6 +677,16 @@ coverage is not 0:
 
 The pipeline, test and flake factors keep their own rule: an absent pipeline or test rate and an unknown flake rate add 0.
 
+## TestOps release confidence: the runs behind the test pass rate
+
+A run whose test reports were partly lost (partial) or that has no completeness mark (unmarked) still adds its cases to the
+test pass rate. The stored `factors_json` names them: `report_runs`, `partial_report_runs` and `unmarked_report_runs`, the
+counts of the runs with a kept suite on the day (same read as `testops_test_metrics_daily`: FINAL, newest attempt per run).
+The score is unchanged. A day with no test row, or stored before these counts, has no such key: an absent key means not
+measured, never 0. `testopsRisk.testReportCompleteness` sums the counts over the live repository rows of the latest day that
+has a release confidence, and `unmeasuredDays` counts the rows of that day that have a test pass rate and no counts. Past days
+read as not measured until their day is recomputed.
+
 ## Pull request rework ratio
 
 The pull request rework ratio is, of the merged pull requests that have
@@ -1000,6 +1010,15 @@ A Linear or Jira work-items unit names every project it saw by an ensure row in 
 `wip_congestion_ratio` of `work_item_metrics_daily` is `wip_count_end_of_day` divided by the weekly throughput of the day (at least 1). The weekly throughput counts an item of the day (created, started or completed on the day, or in progress at its end) only when its status is terminal (`done` or `canceled`) and its `completed_at` is in the 7 days that end with the day. A provider can reopen an item and keep its `completed_at`: that open item is no throughput.
 
 ## Completed work items
+
+The provider sync sets `completed_at` of a work item as follows. An item that is done on one day and canceled on a later day keeps its done time, so it completes on its done day, with cycle status `canceled`, on every provider.
+
+| Provider | `completed_at` |
+| --- | --- |
+| GitHub issue | the first status change to `done` or `canceled`; else `closed_at` |
+| GitLab issue | the first status label added that maps to `done` or `canceled`; else `closed_at` |
+| Jira | the first status change to `done` or `canceled`; else, for a done or canceled item, the resolution date (else `updated`) |
+| Linear | the issue's `completedAt` (Linear clears it on a reopen). Linear also clears it when a done issue is canceled: a canceled issue then takes the time it moved into done, from its history, when the cancel ended that done run with no open status between. A canceled issue that was never done, was reopened before the cancel, or has no such history entry has no `completed_at` and completes on no day. |
 
 `items_completed` (and the other completion columns of `work_item_metrics_daily` and `work_item_user_metrics_daily`: unassigned completions, story points, bug ratio, cycle and lead time) counts an item on a day only when its status is terminal (`done` or `canceled`) and its `completed_at` is on that day. `work_items_completed` of `work_item_completion_daily` (and its `delivery_units`, `churn_loc` and `cycle_p50_hours`, which come from the same items) follows the same rule. This is the rule of `work_item_cycle_times`. A provider can reopen an item and keep its `completed_at`: that open item completes on no day.
 

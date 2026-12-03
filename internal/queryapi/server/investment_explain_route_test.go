@@ -95,13 +95,11 @@ func TestInvestmentExplainRouteReachableWhenSwitchEnabled(t *testing.T) {
 // contract loadQueryRouteConfig's own doc comment establishes for
 // /query -- this route reuses that exact config gate
 // (loadInvestmentExplainRouteConfig), so it must behave the same way
-// when CLICKHOUSE_URI/GO_API_ENVELOPE_* are unset: ok=false, err=nil,
-// no live ClickHouse/JWKS dependency required for this test to run.
+// when CLICKHOUSE_URI/GO_API_REGISTRY_POSTGRES_URI are unset: ok=false, err=nil,
+// no live ClickHouse dependency required for this test to run.
 func TestBuildInvestmentExplainRouteStaysUnmountedWithoutConfig(t *testing.T) {
 	for _, name := range []string{
 		"CLICKHOUSE_URI", "GO_API_REGISTRY_POSTGRES_URI",
-		"GO_API_ENVELOPE_JWKS_PATH", "GO_API_ENVELOPE_ISSUER",
-		"GO_API_ENVELOPE_AUDIENCE",
 	} {
 		t.Setenv(name, "")
 	}

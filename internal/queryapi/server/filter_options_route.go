@@ -5,8 +5,8 @@
 // route has no GraphQL document to digest, so it is not
 // PostgresSwitch-backed).
 //
-// Auth: the same bearer-envelope verifier /query, /api/v1/investment/
-// explain and /api/v1/quadrant use (principal.Verifier, authctx.Claims
+// Auth: the same REST carrier /api/v1/investment/explain and
+// /api/v1/quadrant use (authenticateRESTRequest, authctx.Claims
 // carrying OrgID). Python's route additionally rate-limits
 // ("60/minute", main.py:1456); this port carries no rate limiter, the
 // same documented gap every other ported route in this binary carries
@@ -55,7 +55,7 @@ func filterOptionsSwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitch {
 }
 
 // loadFilterOptionsRouteConfig reads this route's own dependency set --
-// ClickHouse only; the envelope key is optional. Deliberately NOT
+// ClickHouse only. Deliberately NOT
 // loadQueryRouteConfig: like quadrant, this route never touches registry
 // Postgres, so requiring GO_API_REGISTRY_POSTGRES_URI just to mount a pure
 // ClickHouse read route would be an unrelated-dependency coupling.
@@ -78,14 +78,9 @@ func buildFilterOptionsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
-		return nil, nil, false, fmt.Errorf("filteroptions: build envelope verifier: %w", err)
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
@@ -109,7 +104,7 @@ func buildFilterOptionsRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handle
 			writeRESTMethodNotAllowed(w, r, "filteroptions")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "filteroptions")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "filteroptions")
 		if !ok {
 			return
 		}

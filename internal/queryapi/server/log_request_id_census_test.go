@@ -24,15 +24,14 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp"
 )
 
-// requestIDExemptions are the raw request id reads that reach no log call. Each one is a response value, a
-// principal request meta, or a guarded local that the log call then wraps; a new raw read needs a reason here.
+// requestIDExemptions are the raw request id reads that reach no log call. Each one is a response value or a
+// guarded local that the log call then wraps; a new raw read needs a reason here.
 // requestIDExemptions: one row per raw read outside a log call, keyed file#function#ordinal (the read's order in
 // that function). A further read needs its own row; a row no read uses fails.
 var requestIDExemptions = map[string]string{
 	"query_route.go#envelopeRequestID#1":                     "the one raw read of the header",
 	"rest_scope.go#restScopeOrg#1":                           "local is checked, then wrapped by logSafeRequestID at the log",
-	"rest_access.go#authenticateRESTRouted#1":                "principal.WithRequestMeta, not a log",
-	"rest_access.go#authenticateRESTRouted#2":                "principal.WithRequestMeta, not a log",
+	"rest_access.go#authenticateRESTRouted#1":                "local is checked, then wrapped by logSafeRequestID at the log",
 	"pdp_gate.go#writePDPDenied#1":                           "local is checked and stripped of CR and LF before the log",
 	"explain_route.go#newExplainGetHandler#1":                "argument to writeExplainResponse, which wraps the id at its log",
 	"explain_route.go#newExplainPostHandler#1":               "argument to writeExplainResponse, which wraps the id at its log",
@@ -47,14 +46,13 @@ var requestIDExemptions = map[string]string{
 
 // requestIDForwardAllowed are the callees a raw request id may be passed to: none of them logs its argument.
 var requestIDForwardAllowed = map[string]string{
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal.WithRequestMeta": "principal request meta; not a log",
-	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.WithRequestID":         "request context value",
-	"local.acceptableCorrelationID": "predicate",
-	"local.writeExplainResponse":    "logs its id argument through logSafeRequestID",
-	"local.withRequestID":           "client response extension",
-	"net/http.Header.Set":           "response header",
-	"net/http.Header.Add":           "response header",
-	"builtin.len":                   "length only",
+	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.WithRequestID": "request context value",
+	"local.acceptableCorrelationID":                                            "predicate",
+	"local.writeExplainResponse":                                               "logs its id argument through logSafeRequestID",
+	"local.withRequestID":                                                      "client response extension",
+	"net/http.Header.Set":                                                      "response header",
+	"net/http.Header.Add":                                                      "response header",
+	"builtin.len":                                                              "length only",
 }
 
 // isRequestIDName compares a header name by its canonical form: X-Request-Id and X-Request-ID are one name.
@@ -640,7 +638,6 @@ func TestEveryRequestIDLogUseIsLogSafe(t *testing.T) {
 	}
 	for _, anchor := range []string{
 		"net/http.Header.Set",
-		"github.com/full-chaos/dev-health-ops/internal/queryapi/principal.WithRequestMeta",
 		"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.WithRequestID",
 	} {
 		if !seen[anchor] {

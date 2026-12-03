@@ -236,20 +236,4 @@ var sharedPathDebt = map[string][]string{
 		"TestPostSyncOutcomeGrantAsTheNosuperuserOwner",
 		"TestRiverMigrationRolesRetentionGrowthAndRestore",
 	},
-	"internal/storage/roleacl": {
-		"TestIdentityPredicateAcceptsOnlyAPoolAuthenticatedAsAnUnprivilegedMembershipFreeLogin",
-		"TestIdentityPredicateMutantsAreEachCaughtByTheMatrix",
-		"TestRevokeStatementsRefuseARoleWithAnUnexplainedACLDependency",
-		"TestSelfCheckExplainsEveryACLDependencyAndCatchesAMissingBranch",
-	},
-	"internal/storage/roleprovision": {
-		"TestApplyCreatesTheMigratorLoginWithConnectOnly",
-		"TestApplyRefusesAnIneligiblePreExistingRoleBeforeChangingAnything",
-		"TestGoLegRefusesAnOverPrivilegedPreExistingRoleWhereTheScriptLeavesItAlone",
-		"TestVerifyNamesEachBrokenPostconditionAndSeparatesThePublicCreateWarning",
-		"TestVerifyRefusesAKedaRoleThatCanWriteThroughPublicOrAMembership",
-		"TestVerifyRefusesRuntimeRolesThatOwnObjectsOrHaveMemberships",
-		"TestVerifyReportsMembershipAndOwnershipForEveryConfiguredRole",
-		"TestVerifyRuntimeRolesHoldOnlyWhatRolesAndRiverGrantOfAnyCatalogClass",
-	},
 }

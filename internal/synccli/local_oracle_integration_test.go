@@ -657,7 +657,7 @@ func localScenarios() []localScenario {
 // localColumnsAfterTheGolden were added after the Python answers were frozen, so
 // the golden has no value for them: repos.provider_repo_id (migration 134) and
 // repos.identity_path (migration 138), as a local repository has no provider id
-// and no provider minting path; git_pull_requests.author_type (migration 176), as
+// and no provider minting path; git_pull_requests.author_type (migration 178), as
 // a local source states no author actor type. Every row must hold the empty
 // default, and only then is the column left out of the comparison.
 var localColumnsAfterTheGolden = map[string]map[string]bool{

@@ -8,7 +8,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/chmigrate"
 )
 
-const reviewActorTypesVersion = "176_review_actor_types.sql"
+const reviewActorTypesVersion = "178_review_actor_types.sql"
 
 // The migration adds exactly the two defaulted actor type columns (reviewer of a review, author of a pull request), and nothing else: no key change.
 func TestMigrationReviewActorTypesAddsTheTwoDefaultedColumns(t *testing.T) {

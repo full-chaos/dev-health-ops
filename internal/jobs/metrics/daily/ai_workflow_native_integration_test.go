@@ -13,6 +13,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/aiworkflow"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -125,9 +126,9 @@ SELECT toUUID(?), ?, toUInt32(101), toFloat32(0.8), ?, 'fixture',
 }
 
 // TestAIWorkflowPullRequestsIgnoresImpoverishedColumns proves astra finding
-// 2 against a real server: the physical git_pull_requests table (as
-// production actually defines it) carries labels/author_login/
-// author_user_type, but LoadAIWorkflowPullRequests' SELECT list omits them
+// 2 against a real server: the physical git_pull_requests table (built by
+// chschema.CreateTables, plus fixture-added columns) carries labels/author_login/
+// author_user_type (added by the test), but LoadAIWorkflowPullRequests' SELECT list omits them
 // on purpose (to match production's live query byte-for-byte) -- so the
 // returned PullRequestRow must come back with those fields at their zero
 // value even though the database genuinely holds non-empty data for them.
@@ -140,13 +141,14 @@ func TestAIWorkflowPullRequestsIgnoresImpoverishedColumns(t *testing.T) {
 	defer cancel()
 	conn := awfClickHouse(ctx, t)
 
-	if err := conn.Exec(ctx, `CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, title Nullable(String), body Nullable(String),
-    head_branch Nullable(String), author_name Nullable(String), author_email Nullable(String),
-    author_login Nullable(String), author_user_type Nullable(String), labels Array(String),
-    created_at DateTime64(3,'UTC'), merged_at Nullable(DateTime64(3,'UTC')),
-    closed_at Nullable(DateTime64(3,'UTC')), last_synced DateTime64(3,'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`); err != nil {
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests")
+	// The loader's SELECT omits these three columns on purpose; add them so
+	// the table holds non-empty data the loader must ignore. The live chain
+	// does not define them, so they are the only fixture-only columns.
+	if err := conn.Exec(ctx, `ALTER TABLE git_pull_requests
+    ADD COLUMN author_login Nullable(String),
+    ADD COLUMN author_user_type Nullable(String),
+    ADD COLUMN labels Array(String)`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -220,14 +222,7 @@ func TestAIWorkflowDecodesInvalidUTF8LikePython(t *testing.T) {
 ORDER BY (org_id, repo_id, work_item_id, pr_number)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.Exec(ctx, `CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, title Nullable(String), body Nullable(String),
-    head_branch Nullable(String), author_name Nullable(String), author_email Nullable(String),
-    created_at DateTime64(3,'UTC'), merged_at Nullable(DateTime64(3,'UTC')),
-    closed_at Nullable(DateTime64(3,'UTC')), last_synced DateTime64(3,'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests")
 
 	if err := conn.Exec(ctx, `
 INSERT INTO work_graph_issue_pr

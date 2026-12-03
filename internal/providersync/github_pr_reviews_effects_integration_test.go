@@ -17,8 +17,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const gitPullRequestReviewsDDL = `CREATE TABLE git_pull_request_reviews (org_id String, repo_id UUID, number UInt32, review_id String, reviewer String, state String, submitted_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), source_id Nullable(UUID), reviewer_type String DEFAULT '') ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number, review_id)`
-
 func TestGitHubPullRequestReviewEffectsAreNonEmptyTenantFencedAndLeaseGuarded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -32,9 +30,7 @@ func TestGitHubPullRequestReviewEffectsAreNonEmptyTenantFencedAndLeaseGuarded(t 
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := conn.Exec(ctx, gitPullRequestReviewsDDL); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "git_pull_request_reviews")
 	claim := nativeTestClaim("github", "pr-reviews")
 	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
 	row := pullRequestReviewRow{
@@ -252,13 +248,9 @@ WHERE id = $1`, firstUnitID); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if err := conn.Exec(ctx, gitPullRequestsDDL); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests")
 	chschema.CreateChainObjects(ctx, t, conn, keptGroupsMigration, "git_pull_request_kept", "git_pull_request_kept_mv")
-	if err := conn.Exec(ctx, gitPullRequestReviewsDDL); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "git_pull_request_reviews")
 	repository, err := NewPostgresRepository(pool)
 	if err != nil {
 		t.Fatal(err)
@@ -294,9 +286,7 @@ func TestGitHubPullRequestReviewEffectStoresTheReviewerType(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := conn.Exec(ctx, gitPullRequestReviewsDDL); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "git_pull_request_reviews")
 	claim := nativeTestClaim("github", "pr-reviews")
 	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
 	row := pullRequestReviewRow{

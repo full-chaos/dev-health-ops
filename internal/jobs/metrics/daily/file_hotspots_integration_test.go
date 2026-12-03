@@ -52,7 +52,7 @@ func TestFileHotspotsFamiliesWriteRealOrgIDAndIsolateTenants(t *testing.T) {
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "deployments")
+	chschema.CreateTables(ctx, t, conn, "deployments", "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range []string{
 		`CREATE TABLE git_commits (
     repo_id UUID, hash String, author_name Nullable(String), author_email Nullable(String),
@@ -62,17 +62,6 @@ func TestFileHotspotsFamiliesWriteRealOrgIDAndIsolateTenants(t *testing.T) {
     repo_id UUID, commit_hash String, file_path String, additions Int32, deletions Int32,
     org_id String, last_synced DateTime64(3, 'UTC') DEFAULT now64(3)
 ) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, commit_hash, file_path)`,
-		`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, author_email Nullable(String), author_name Nullable(String),
-    created_at DateTime, merged_at Nullable(DateTime), first_review_at Nullable(DateTime),
-    first_comment_at Nullable(DateTime), changes_requested_count UInt32, reviews_count UInt32,
-    comments_count UInt32, additions Nullable(UInt32), deletions Nullable(UInt32),
-    changed_files Nullable(UInt32), org_id String
-) ENGINE = MergeTree ORDER BY (repo_id, number)`,
-		`CREATE TABLE git_pull_request_reviews (
-    repo_id UUID, number UInt32, reviewer String, submitted_at DateTime, state String,
-    org_id String
-) ENGINE = MergeTree ORDER BY (repo_id, number, reviewer)`,
 		`CREATE TABLE ci_pipeline_runs (
     repo_id UUID, finished_at DateTime, org_id String
 ) ENGINE = MergeTree ORDER BY (repo_id, finished_at)`,

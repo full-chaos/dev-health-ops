@@ -50,14 +50,6 @@ var compoundingRiskSchema = []string{
     review_share_30d Nullable(Float64)
 ) ENGINE = MergeTree PARTITION BY toYYYYMM(day)
   ORDER BY (org_id, scope, scope_id, day, computed_at)`,
-	// The git_pull_requests columns the review window reads (000_raw_tables.sql,
-	// 001_metrics_v2.sql's first_review_at, migration 027's sorting key).
-	`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32,
-    created_at DateTime64(3, 'UTC'), merged_at Nullable(DateTime64(3, 'UTC')),
-    first_review_at Nullable(DateTime64(3, 'UTC')),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`,
 }
 
 // TestCompoundingRiskComputeFamilyAgainstRealClickHouse is
@@ -97,7 +89,7 @@ func TestCompoundingRiskComputeFamilyAgainstRealClickHouse(t *testing.T) {
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "repo_metrics_daily")
+	chschema.CreateTables(ctx, t, conn, "repo_metrics_daily", "git_pull_requests")
 	for _, statement := range compoundingRiskSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -391,7 +383,7 @@ func TestCompoundingRiskComplexityWindowOneSidedScoresFromTheOtherInputs(t *test
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "repo_metrics_daily")
+	chschema.CreateTables(ctx, t, conn, "repo_metrics_daily", "git_pull_requests")
 	for _, statement := range compoundingRiskSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)

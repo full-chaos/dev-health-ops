@@ -1,0 +1,13 @@
+# Every file under internal/queryapi/rowview/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
+# python-recorded set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
+# header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
+a81d6f288301385afb0b5a4a56db49175bf7d012e6fbb020cf1305537586336b	hand-written	census/constant-table/a/a.go
+40b45e23bbe08b5c1cde1798078e40e2f601da60167d78bc22501dee813b71b0	hand-written	census/dot-import/a/a.go
+55195cec882cd27070be977685ed5f019b88e936d36fccf6cb4a7d4890939cb3	hand-written	census/func-value/a/a.go
+7ccab6cc13163c8bd71ba14f3fd6a96d427592163886feb75904b4b41b210192	hand-written	census/renamed-import/a/a.go
+5cbd77abffcc9f10afb290022a897ff8a530da390f5f4e5c0896a139e0724341	hand-written	census/second-read/a/a.go
+07302882bce5de3f7bbb47d75e8b7144916b0eef65462a6dbe80e8f986355f1b	hand-written	census/shadowed-name/a/a.go
+d96793707241090a359625f83c803cbf2f8705801cb9c7499d8489b761921566	hand-written	census/stub/rowview/rowview.go
+b97a50e95f9493d802144e495c9d2f58477b753419a03acbad88bac0a4f92ed2	hand-written	census/tag-and-test/a/a.go
+ba715b82b1513c53c1e8037ffd352c92a89e0e246cf8a87d64020a3e68373022	hand-written	census/tag-and-test/a/a_test.go
+a9fbf3b41e9fabe561498f0f726c4f1c7991dde1bf56c78b17083fd2ef8d1eab	hand-written	census/text-only/a/a.go

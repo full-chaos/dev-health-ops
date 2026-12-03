@@ -13,6 +13,9 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/contracts/provisioning"
 )
 
+// ErrProfileEmpty refuses a profile write that names no field.
+var ErrProfileEmpty = errors.New("org: the profile write names no field")
+
 // ErrProfileNameInvalid refuses a profile name outside go-api's organization name rule (1 to 255 characters, as given).
 var ErrProfileNameInvalid = errors.New("org: the profile name is empty or longer than 255 characters")
 
@@ -45,7 +48,10 @@ type StoredProfile struct {
 // nothing answers changed false and writes nothing. ErrNotFound is an organization with no auth row or no public row.
 func (s *Store) UpdateProfileAuthorized(ctx context.Context, id uuid.UUID, p Profile, ifRevision *int64, a Actor, authz Authorize) (StoredProfile, bool, error) {
 	var err error
-	if p.Name != nil {
+	switch {
+	case p.Name == nil && p.Description == nil:
+		err = ErrProfileEmpty
+	case p.Name != nil:
 		err = ValidateProfileName(*p.Name)
 	}
 	if err == nil && authz == nil {

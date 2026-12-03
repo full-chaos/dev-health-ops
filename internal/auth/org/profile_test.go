@@ -44,6 +44,9 @@ func TestProfileWritesRefuseBeforeTheCommit(t *testing.T) {
 	if _, _, err := s.UpdateProfileAuthorized(context.Background(), uuid.New(), Profile{Name: &name}, nil, Actor{}, nil); !errors.Is(err, ErrDenied) {
 		t.Errorf("nil authz: %v", err)
 	}
+	if _, _, err := s.UpdateProfileAuthorized(context.Background(), uuid.New(), Profile{}, nil, Actor{}, allowAll); !errors.Is(err, ErrProfileEmpty) {
+		t.Errorf("no field: %v", err)
+	}
 	if _, _, err := s.SkipOnboardingIntegrationAuthorized(context.Background(), uuid.New(), Actor{}, nil); !errors.Is(err, ErrDenied) {
 		t.Errorf("skip, nil authz: %v", err)
 	}
@@ -59,7 +62,8 @@ func TestProfileWritesCommitTheirAuditRowAndEvent(t *testing.T) {
 	})
 	id := uuid.New()
 	description := "d"
-	if _, changed, err := s.UpdateProfileAuthorized(context.Background(), id, Profile{Description: &description}, nil, Actor{}, allowAll); err != nil || changed {
+	name := "n"
+	if _, changed, err := s.UpdateProfileAuthorized(context.Background(), id, Profile{Name: &name, Description: &description}, nil, Actor{}, allowAll); err != nil || changed {
 		t.Fatalf("profile: %v, %v", changed, err)
 	}
 	if _, _, err := s.SkipOnboardingIntegrationAuthorized(context.Background(), id, Actor{}, allowAll); !errors.Is(err, ErrNotFound) {
@@ -80,9 +84,13 @@ func TestProfileWritesCommitTheirAuditRowAndEvent(t *testing.T) {
 		if m.Audit.OrganizationID == nil || *m.Audit.OrganizationID != id.String() {
 			t.Errorf("commit %d: organization %v", i, m.Audit.OrganizationID)
 		}
+		// The audit attributes pass the closed vocabulary audit.Commit applies (changed_fields included).
+		if err := audit.ValidateAttributes(m.Audit.Attributes); err != nil {
+			t.Errorf("commit %d: %v", i, err)
+		}
 	}
-	if fields, _ := got[0].Audit.Attributes["changed_fields"].([]string); !slices.Equal(fields, []string{"description"}) {
-		t.Errorf("profile changed_fields = %v, want [description]", got[0].Audit.Attributes["changed_fields"])
+	if fields, _ := got[0].Audit.Attributes["changed_fields"].([]string); !slices.Equal(fields, []string{"display_name", "description"}) {
+		t.Errorf("profile changed_fields = %v, want [display_name description]", got[0].Audit.Attributes["changed_fields"])
 	}
 }
 

@@ -127,7 +127,7 @@ func (h orgWriteHandlers) orgProfile(w http.ResponseWriter, r *http.Request) {
 	name, err3 := body.optionalAnyText("name", maxOrgWriteBody)
 	description, err4 := body.optionalAnyText("description", maxOrgWriteBody)
 	ifRevision, err5 := body.optionalInt("if_revision", 0, maxIfRevision)
-	if errors.Join(err1, err2, err3, err4, err5) != nil {
+	if errors.Join(err1, err2, err3, err4, err5) != nil || (name == nil && description == nil) {
 		h.rec.refuse(w, r, opOrgProfile, refusal{http.StatusBadRequest, reasonMalformed}, nil)
 		return
 	}
@@ -235,6 +235,8 @@ func orgWriteRefusal(err error, denied string) refusal {
 		return refusal{http.StatusConflict, reasonStateChanged}
 	case errors.Is(err, org.ErrProfileNameInvalid):
 		return refusal{http.StatusUnprocessableEntity, reasonNameInvalid}
+	case errors.Is(err, org.ErrProfileEmpty):
+		return refusal{http.StatusBadRequest, reasonMalformed}
 	}
 	return unavailable(reasonStoreUnavailable)
 }

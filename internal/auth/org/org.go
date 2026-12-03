@@ -197,7 +197,7 @@ func outcomeLabel(err error) string {
 		return "slug_taken"
 	case errors.Is(err, ErrRevisionConflict):
 		return "conflict"
-	case errors.Is(err, ErrSlugInvalid), errors.Is(err, ErrNameInvalid), errors.Is(err, ErrProfileNameInvalid):
+	case errors.Is(err, ErrSlugInvalid), errors.Is(err, ErrNameInvalid), errors.Is(err, ErrProfileNameInvalid), errors.Is(err, ErrProfileEmpty):
 		return "invalid"
 	case errors.Is(err, ErrSuspended):
 		return "suspended"

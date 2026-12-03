@@ -231,6 +231,8 @@ func TestOrgProfileRefusesABadBodyBeforeAnyRead(t *testing.T) {
 	expectRefusal(t, f.post(PatternOrgProfile, with("name", 7), nil), http.StatusBadRequest, reasonMalformed)
 	expectRefusal(t, f.post(PatternOrgProfile, with("tier", "enterprise"), nil), http.StatusBadRequest, reasonMalformed)
 	expectRefusal(t, f.post(PatternOrgProfile, with("if_revision", -1), nil), http.StatusBadRequest, reasonMalformed)
+	expectRefusal(t, f.post(PatternOrgProfile, encode(base), nil), http.StatusBadRequest, reasonMalformed)
+	expectRefusal(t, f.post(PatternOrgProfile, with("name", nil), nil), http.StatusBadRequest, reasonMalformed)
 	if f.orgWriter.calls() != 0 || f.users.reads != 0 {
 		t.Fatalf("a refused body reached the store (%d) or an actor (%d)", f.orgWriter.calls(), f.users.reads)
 	}
@@ -296,6 +298,7 @@ func TestOrgWriteRoutesMapStoreErrors(t *testing.T) {
 		{org.ErrNotFound, http.StatusNotFound, reasonOrganizationNotFound},
 		{org.ErrRevisionConflict, http.StatusConflict, reasonStateChanged},
 		{org.ErrProfileNameInvalid, http.StatusUnprocessableEntity, reasonNameInvalid},
+		{org.ErrProfileEmpty, http.StatusBadRequest, reasonMalformed},
 		{org.ErrStore, http.StatusServiceUnavailable, reasonStoreUnavailable},
 		{errors.New("boom"), http.StatusServiceUnavailable, reasonStoreUnavailable},
 	} {

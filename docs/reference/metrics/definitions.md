@@ -519,8 +519,8 @@ row synced after the daily job ran counts at once and the chart can differ from 
 ### AI report charts of work item cycle and lead time percentiles
 
 An AI report chart of `cycle_time_p50_hours`, `cycle_time_p90_hours`, `lead_time_p50_hours` or `lead_time_p90_hours`
-with no team filter and no team group is taken over the window's completed work items. It is never a mean of the stored
-per-day percentiles of `work_item_metrics_daily`: a day of 2 items would weigh the same as a day of 8.
+is taken over the window's completed work items, with or without a team filter or a team group. It is never a mean of
+the stored per-day percentiles of `work_item_metrics_daily`: a day of 2 items would weigh the same as a day of 8.
 
 | Report metric | Value of a bucket | Sample |
 | --- | --- | --- |
@@ -539,9 +539,15 @@ per-day percentiles of `work_item_metrics_daily`: a day of 2 items would weigh t
 - An item with no start time is a lead time sample and no cycle time sample.
 - The chart range includes its last day. A bucket with no sample has no point, never 0. The read has the same row bound
   as the TestOps pooled read.
-- A chart with a team filter or a team group reads the stored team rows of `work_item_metrics_daily`, as before: the
-  completion rows hold the main team of an item only, so a pool of them would leave out the items a team co-owns. The
-  `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
+- The teams of an item are the teams of the stored team rows: the primary team of its current copy (`unassigned` when it
+  has none) and every primary or co-owner team of each copy of the item that is live on the day of the sample (created
+  before the day ends, and not done before it starts). A chart filtered to one team takes the items that team owns. A
+  chart filtered to several teams, with no team group, takes each item once when any of those teams owns it. A team
+  group puts an item whole in the bucket of each team that owns it. So a one-day team chart is the stored team row.
+- The teams are read when the chart runs (the current attribution of each item), not as of the day of the sample: when
+  an item's teams changed after the daily job computed a day, the chart can differ from the stored team row of that day
+  until the daily job recomputes it.
+- The `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
 
 ## TestOps flake rate and retry dependency rate in report charts
 
@@ -1001,6 +1007,8 @@ A finished item (`done` or `canceled`) with no `completed_at` and no `closed_at`
 One work item (provider and id) can be stored under two repository ids. Example: a GitHub issue that the repository sync stores under its repository and that the Projects v2 board sync stores under no repository. Each stored row is a copy. The current copy is the copy with the newest `last_synced`; on a tie, the copy of the lower repository id.
 
 `work_item_cycle_times`, `work_item_metrics_daily`, `work_item_user_metrics_daily`, `work_item_state_durations_daily`, `work_item_blocked_durations_daily` and `estimate_coverage_metrics_daily` decide on the current copy. An item counts on a day only when its current copy belongs to that day: created before the day ends, and not done before the day starts. An older copy never makes the item count. So an item whose current copy is done with no completion time counts on no day, and an item completes once, on its current copy's completion day. The request-time read of the work items linked to a repository (Home and Quadrant under a repository filter) decides on the same current copy. The provider sync work item writer counts each row it stores with status `done` and no `completed_at` in `dev_health_work_item_done_without_completed_at_total{provider}`, so the first such item is seen. Work items from external ingest are not counted.
+
+One compute of a day reads the copies of its items once. Its `work_item_cycle_times` rows and its `work_item_metrics_daily` rows come from that one read, so a sync that lands while the compute runs cannot write the cycle row of an item under another work scope or team than the daily rows. A sync that reopens the item meanwhile is still retracted by the same compute, which reads the copies again after its cycle insert.
 
 The scope view (`row_view = 'scope'`) applies the same rule inside each work scope: the current copy of the item in that scope. An item with copies in two scopes still counts in each scope (the sum over scopes can be more than the organization total). So the older copy's scope can count a completion that the organization view and `work_item_cycle_times` do not count.
 

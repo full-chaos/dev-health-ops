@@ -106,10 +106,6 @@ func intField(value pyjson.Value, name string, fallback int64) int64 {
 	return number.Int64()
 }
 
-func fitsInt4(number pyjson.Int) bool {
-	return number.IsInt64() && number.Int64() <= 1<<31-1 && number.Int64() >= -1<<31
-}
-
 // invoiceAmountsFit reports the first invoice or line amount a bigint
 // column cannot hold ("" when all fit).
 func invoiceAmountsFit(invoice pyjson.Value, lines []pyjson.Value) string {

@@ -198,7 +198,9 @@ type PlannerInput struct {
 	// makes it attempted; another replica may hold a degraded snapshot), and a
 	// replay that planned another unit set would be quarantined by the verifier
 	// (CHAOS-14113). Every other gate still applies, so a committed unit no other
-	// gate admits is still refused.
+	// gate admits is still refused. In incremental mode a replay also keeps the
+	// committed window start when a watermark that moved since can have given it
+	// (CHAOS-14114, resolveWindowStart).
 	CommittedUnits *CommittedUnits
 	// PlannerManagedParent is true only for a planner-managed parent config
 	// planned by a scheduled occurrence with no explicit dataset selector
@@ -398,7 +400,7 @@ func BuildScheduledPlan(input PlannerInput) ([]PlannedUnit, error) {
 				replayNoUnit || !input.executedProofSatisfied(descriptor) {
 				continue
 			}
-			start, end, ok := resolveWindow(input, source, dataset, spec, now, before)
+			start, end, ok := resolveWindow(input, source, dataset, spec, now, before, dataset.Key)
 			if !ok {
 				// Already synced past the requested end (or a corrupt,
 				// unrecoverable window): plan NO unit for this dataset rather
@@ -647,7 +649,7 @@ func buildWorkItemFamilyUnit(
 		if !ok {
 			continue
 		}
-		start, end, ok := resolveWindow(input, source, dataset, spec, now, before)
+		start, end, ok := resolveWindow(input, source, dataset, spec, now, before, canonicalWorkItemsDataset)
 		if !ok {
 			continue
 		}
@@ -806,7 +808,7 @@ func foldContributingFamilyUnit(
 		if !ok {
 			continue
 		}
-		start, end, ok := resolveWindow(input, source, dataset, spec, now, before)
+		start, end, ok := resolveWindow(input, source, dataset, spec, now, before, canonicalDataset)
 		if !ok {
 			continue
 		}
@@ -929,9 +931,9 @@ func narrowTestOpsWindow(
 // watermark-stamping postcondition. ok=false means "plan no unit".
 func resolveWindow(
 	input PlannerInput, source PlanSource, dataset PlanDataset, spec datasetSpec,
-	now, before time.Time,
+	now, before time.Time, unitDataset string,
 ) (*time.Time, time.Time, bool) {
-	start := resolveWindowStart(input, source, dataset, spec, now)
+	start := resolveWindowStart(input, source, dataset, spec, now, unitDataset)
 	class := PlannedWindowClass(source.Provider, dataset.Key, spec.CostClass, dataset.FullQuery)
 	end := applyHeavyWindowRatchet(input.Mode, class, start, before, input.WatermarkOverlap)
 	return normalizeStampingWindow(start, end, now, input.WatermarkOverlap)
@@ -981,19 +983,28 @@ func PlannedWindowClass(provider, dataset, costClass string, fullQuery bool) str
 // (CHAOS-8805, and no open-issue clause). All four providers of the family.
 var workItemWindowBoundedProviders = setOf("github", "linear", "gitlab", "jira")
 
-func resolveWindowStart(input PlannerInput, source PlanSource, dataset PlanDataset, spec datasetSpec, now time.Time) *time.Time {
-	if input.Mode == SyncModeIncremental {
-		if !spec.Incremental {
-			return nil
-		}
-		if watermark, ok := input.Watermarks[WatermarkKey{SourceID: source.ExternalID, Dataset: dataset.Key}]; ok {
-			value := watermark.UTC().Add(-max(input.WatermarkOverlap, 0))
-			return &value
-		}
-	}
+func resolveWindowStart(input PlannerInput, source PlanSource, dataset PlanDataset, spec datasetSpec, now time.Time, unitDataset string) *time.Time {
 	depth := resolveInitialSyncDepth(dataset.InitialDepthDays, input.IntegrationDepthDays, input.TierBackfillDaysCap)
-	value := now.AddDate(0, 0, -depth)
-	return &value
+	depthStart := now.AddDate(0, 0, -depth)
+	if input.Mode != SyncModeIncremental {
+		return &depthStart
+	}
+	if !spec.Incremental {
+		return nil
+	}
+	start := depthStart
+	if watermark, ok := input.Watermarks[WatermarkKey{SourceID: source.ExternalID, Dataset: dataset.Key}]; ok {
+		start = watermark.UTC().Add(-max(input.WatermarkOverlap, 0))
+	}
+	// Another unit of the source can move the watermark while the occurrence waits for its replay (CHAOS-14114). A
+	// watermark only moves forward, so a committed start at or before this one is one an earlier watermark gave, or
+	// the depth start; the replay keeps it and plans the committed window. A later one is not kept, so the verifier
+	// still refuses it.
+	if committed, ok := input.replayStart(source.ID, unitDataset, dataset.Key); ok &&
+		(!committed.After(start) || committed.Equal(depthStart)) {
+		return &committed
+	}
+	return &start
 }
 
 // incrementalHeavyMaxWindowDays is the configured HEAVY incremental window cap
@@ -1321,9 +1332,63 @@ func replayedWorkItemsEnd(start *time.Time, end time.Time, committed *time.Time)
 }
 
 // CommittedUnits is the set of (PlanSource.ID, dataset key) pairs the committed domain graph of an occurrence holds a
-// unit for.
+// unit for, with the window start and the processor flags of each unit.
 type CommittedUnits struct {
-	pairs map[[2]string]bool
+	pairs  map[[2]string]bool
+	starts map[[2]string]committedUnitStart
+}
+
+// committedUnitStart is the window start (nil is open) and the processor flags of the committed unit of a pair. many
+// marks a pair with more than one unit: it gives no single start.
+type committedUnitStart struct {
+	at    *time.Time
+	flags map[string]bool
+	many  bool
+}
+
+func (committed *CommittedUnits) addUnit(sourceID, dataset string, start *time.Time, flags map[string]bool) {
+	committed.add(sourceID, dataset)
+	if committed.starts == nil {
+		committed.starts = make(map[[2]string]committedUnitStart)
+	}
+	key := [2]string{sourceID, dataset}
+	if _, seen := committed.starts[key]; seen {
+		committed.starts[key] = committedUnitStart{many: true}
+		return
+	}
+	committed.starts[key] = committedUnitStart{at: start, flags: flags}
+}
+
+func (committed *CommittedUnits) start(sourceID, dataset string) (committedUnitStart, bool) {
+	if committed == nil {
+		return committedUnitStart{}, false
+	}
+	unit, ok := committed.starts[[2]string{sourceID, dataset}]
+	if !ok || unit.many {
+		return committedUnitStart{}, false
+	}
+	return unit, true
+}
+
+// replayStart is the window start of the committed unit (unitDataset) that dataset contributed to on an earlier
+// attempt of the occurrence: the unit's own dataset, or a family member its flags name. ok is false on a first
+// attempt, outside incremental mode (no watermark is read) and for an open start.
+func (input PlannerInput) replayStart(sourceID, unitDataset, dataset string) (time.Time, bool) {
+	if input.Mode != SyncModeIncremental {
+		return time.Time{}, false
+	}
+	unit, ok := input.CommittedUnits.start(sourceID, unitDataset)
+	if !ok || unit.at == nil {
+		return time.Time{}, false
+	}
+	family := false
+	for flag := range unit.flags {
+		family = family || strings.HasPrefix(flag, familyDatasetFlagPrefix)
+	}
+	if family && !unit.flags[familyDatasetFlag(dataset)] || !family && dataset != unitDataset {
+		return time.Time{}, false
+	}
+	return unit.at.UTC(), true
 }
 
 func (committed *CommittedUnits) add(sourceID, dataset string) {

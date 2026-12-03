@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,19 +12,29 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/providersync"
 )
 
+type committedUnitRow struct {
+	source, dataset string
+	start           *time.Time
+	flags           []byte
+}
+
 type committedUnitRows struct {
 	pgx.Rows
-	rows [][2]string
+	rows []committedUnitRow
 	next int
 }
 
 func (rows *committedUnitRows) Next() bool { rows.next++; return rows.next <= len(rows.rows) }
 func (rows *committedUnitRows) Scan(dest ...any) error {
 	row := rows.rows[rows.next-1]
-	if len(dest) == 2 {
-		*dest[0].(*string) = row[0]
-		*dest[1].(*string) = row[1]
+	*dest[0].(*string) = row.source
+	*dest[1].(*string) = row.dataset
+	*dest[2].(**time.Time) = row.start
+	flags := row.flags
+	if flags == nil {
+		flags = []byte(`{}`)
 	}
+	*dest[3].(*[]byte) = flags
 	return nil
 }
 func (rows *committedUnitRows) Err() error { return nil }
@@ -32,6 +43,7 @@ func (rows *committedUnitRows) Close()     {}
 type committedUnitReader struct {
 	runExists bool
 	units     [][2]string
+	starts    []committedUnitRow
 	errOn     string
 	queries   []string
 }
@@ -43,11 +55,15 @@ func (reader *committedUnitReader) Query(_ context.Context, sql string, _ ...any
 	}
 	if sql == committedUnitsRunSQL {
 		if reader.runExists {
-			return &committedUnitRows{rows: [][2]string{{}}}, nil
+			return &committedUnitRows{rows: []committedUnitRow{{}}}, nil
 		}
 		return &committedUnitRows{}, nil
 	}
-	return &committedUnitRows{rows: reader.units}, nil
+	rows := slices.Clone(reader.starts)
+	for _, unit := range reader.units {
+		rows = append(rows, committedUnitRow{source: unit[0], dataset: unit[1]})
+	}
+	return &committedUnitRows{rows: rows}, nil
 }
 
 func TestLoadCommittedUnitsReadsTheUnitsOfTheRun(t *testing.T) {

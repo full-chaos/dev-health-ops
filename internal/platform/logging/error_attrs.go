@@ -37,21 +37,22 @@ func ErrorClass(err error) string {
 	if err == nil {
 		return "none"
 	}
-	chain := boundedChain(err)
+	g := newGuard()
+	chain := g.chain(err)
 	var state sqlStater
 	var syntaxErr *json.SyntaxError
 	var typeErr *json.UnmarshalTypeError
 	switch {
-	case chainIs(chain, context.Canceled):
+	case g.chainIs(chain, context.Canceled):
 		return ErrorClassCanceled
-	case chainIs(chain, context.DeadlineExceeded):
+	case g.chainIs(chain, context.DeadlineExceeded):
 		return ErrorClassDeadline
-	case chainAs(chain, &state):
+	case g.chainAs(chain, &state):
 		return ErrorClassPostgres
-	case chainAs(chain, &syntaxErr), chainAs(chain, &typeErr):
+	case g.chainAs(chain, &syntaxErr), g.chainAs(chain, &typeErr):
 		return ErrorClassDecode
 	}
-	if class := TransportClass(err); class != "protocol" {
+	if class := transportClass(g, err); class != "protocol" {
 		return class
 	}
 	return ErrorClassOther
@@ -63,7 +64,7 @@ func ErrorType(err error) string {
 	if err == nil {
 		return "none"
 	}
-	return fmt.Sprintf("%T", innermost(err))
+	return fmt.Sprintf("%T", newGuard().innermost(err))
 }
 
 // ErrorAttrs is the attributes of a failed operation for a log line: error_class, error_type and, for a PostgreSQL error,
@@ -75,7 +76,8 @@ func ErrorAttrs(err error) []slog.Attr {
 		return attrs
 	}
 	var state sqlStater
-	if chainAs(boundedChain(err), &state) {
+	g := newGuard()
+	if g.chainAs(g.chain(err), &state) {
 		if code := safeSQLState(state); sqlStatePattern.MatchString(code) {
 			attrs = append(attrs, slog.String("error_code", code))
 		}

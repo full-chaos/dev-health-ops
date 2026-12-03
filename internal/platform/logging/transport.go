@@ -32,8 +32,10 @@ func TransportFailure(err error) error {
 
 // TransportClass names the class of a transport failure from the error's
 // type and identity, never from its text.
-func TransportClass(err error) string {
-	chain := boundedChain(err)
+func TransportClass(err error) string { return transportClass(newGuard(), err) }
+
+func transportClass(g *guard, err error) string {
+	chain := g.chain(err)
 	var dnsErr *net.DNSError
 	var recordErr tls.RecordHeaderError
 	var alertErr tls.AlertError
@@ -44,24 +46,24 @@ func TransportClass(err error) string {
 	var timeout interface{ Timeout() bool }
 	var egressRefused interface{ EgressRefusedClass() string }
 	switch {
-	case chainAs(chain, &egressRefused):
+	case g.chainAs(chain, &egressRefused):
 		return "egress_refused"
-	case chainIs(chain, context.Canceled):
+	case g.chainIs(chain, context.Canceled):
 		return "canceled"
-	case chainIs(chain, context.DeadlineExceeded):
+	case g.chainIs(chain, context.DeadlineExceeded):
 		return "deadline"
-	case chainAs(chain, &dnsErr):
+	case g.chainAs(chain, &dnsErr):
 		return "dns"
-	case chainAs(chain, &timeout) && safeTimeout(timeout):
+	case g.chainAs(chain, &timeout) && safeTimeout(timeout):
 		return "timeout"
-	case chainIs(chain, syscall.ECONNREFUSED):
+	case g.chainIs(chain, syscall.ECONNREFUSED):
 		return "refused"
-	case chainIs(chain, syscall.ECONNRESET), chainIs(chain, syscall.EPIPE), chainIs(chain, net.ErrClosed):
+	case g.chainIs(chain, syscall.ECONNRESET), g.chainIs(chain, syscall.EPIPE), g.chainIs(chain, net.ErrClosed):
 		return "reset"
-	case chainAs(chain, &recordErr), chainAs(chain, &alertErr), chainAs(chain, &verifyErr),
-		chainAs(chain, &unknownAuthority), chainAs(chain, &hostnameErr), chainAs(chain, &certificateErr):
+	case g.chainAs(chain, &recordErr), g.chainAs(chain, &alertErr), g.chainAs(chain, &verifyErr),
+		g.chainAs(chain, &unknownAuthority), g.chainAs(chain, &hostnameErr), g.chainAs(chain, &certificateErr):
 		return "tls"
-	case chainIs(chain, io.EOF), chainIs(chain, io.ErrUnexpectedEOF):
+	case g.chainIs(chain, io.EOF), g.chainIs(chain, io.ErrUnexpectedEOF):
 		return "eof"
 	}
 	return "protocol"
@@ -121,15 +123,16 @@ func DecodeFailure(err error) error {
 }
 
 func decodeClass(err error) string {
-	chain := boundedChain(err)
+	g := newGuard()
+	chain := g.chain(err)
 	var syntaxErr *json.SyntaxError
 	var typeErr *json.UnmarshalTypeError
 	switch {
-	case chainAs(chain, &syntaxErr):
+	case g.chainAs(chain, &syntaxErr):
 		return "syntax"
-	case chainAs(chain, &typeErr):
+	case g.chainAs(chain, &typeErr):
 		return "type"
-	case chainIs(chain, io.EOF), chainIs(chain, io.ErrUnexpectedEOF):
+	case g.chainIs(chain, io.EOF), g.chainIs(chain, io.ErrUnexpectedEOF):
 		return "eof"
 	}
 	return "invalid"
@@ -149,5 +152,6 @@ func (e *classifiedError) Unwrap() error { return e.cause }
 // Timeout reports whether the original failure was a timeout.
 func (e *classifiedError) Timeout() bool {
 	var timeout interface{ Timeout() bool }
-	return chainAs(boundedChain(e.cause), &timeout) && safeTimeout(timeout)
+	g := newGuard()
+	return g.chainAs(g.chain(e.cause), &timeout) && safeTimeout(timeout)
 }

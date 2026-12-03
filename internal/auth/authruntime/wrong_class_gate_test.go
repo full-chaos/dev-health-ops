@@ -522,6 +522,9 @@ func runAuthServiceGate(t *testing.T, rig *authGateRig, errorf func(format strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := wrongclass.CarriesTheDeletedClasses(classes); err != nil {
+		t.Fatal(err)
+	}
 	census := wrongclass.Census{Service: "auth-service", Rows: len(rows), Classes: len(classes)}
 	perListener := map[string]*listenerCensus{}
 	var carriers []wrongclass.Carrier

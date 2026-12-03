@@ -55,8 +55,31 @@ func (c Class) names(kind string) []string {
 	return out
 }
 
-// LoadClasses parses credential-classes.json. It fails on an empty registry, on a marker kind outside the
-// vocabulary, on a vocabulary kind with no carrier or qualifier rule, and on a class with no marker and no reason.
+// DeletedCarrierClasses are classes deleted from credential-classes.json whose credential a caller can still present.
+// LoadClasses appends them, so every wrong-class gate keeps sending each one to every row (CHAOS-13297).
+var DeletedCarrierClasses = []Class{
+	{ID: "effective_principal_envelope", Status: "deleted", Markers: []Marker{
+		{Kind: "authorization_scheme", Name: "Bearer"}, {Kind: "jwt_header_alg", Name: "EdDSA"}, {Kind: "jwt_header_typ", Name: "jwt"},
+	}},
+}
+
+// CarriesTheDeletedClasses reports a gate class list that lost a deleted class: each gate calls it, so a gate that
+// stops sending a deleted credential fails instead of shrinking.
+func CarriesTheDeletedClasses(classes []Class) error {
+	if len(DeletedCarrierClasses) == 0 {
+		return fmt.Errorf("wrongclass: no deleted carrier class is listed")
+	}
+	for _, deleted := range DeletedCarrierClasses {
+		if !slices.ContainsFunc(classes, func(c Class) bool { return c.ID == deleted.ID }) {
+			return fmt.Errorf("wrongclass: the gate classes lack the deleted class %s", deleted.ID)
+		}
+	}
+	return nil
+}
+
+// LoadClasses parses credential-classes.json and appends DeletedCarrierClasses. It fails on an empty registry, on a
+// marker kind outside the vocabulary, on a vocabulary kind with no carrier or qualifier rule, on a class with no marker
+// and no reason, and on a deleted class the registry names again.
 func LoadClasses(raw []byte) ([]Class, error) {
 	known := append(slices.Clone(carrierKinds), qualifierKinds...)
 	vocabulary := contracts.SelectorKinds()
@@ -86,8 +109,11 @@ func LoadClasses(raw []byte) ([]Class, error) {
 				return nil, fmt.Errorf("wrongclass: class %s: marker kind %q has no carrier rule", class.ID, marker.Kind)
 			}
 		}
+		if slices.ContainsFunc(DeletedCarrierClasses, func(deleted Class) bool { return deleted.ID == class.ID }) {
+			return nil, fmt.Errorf("wrongclass: class %s is deleted but the registry names it", class.ID)
+		}
 	}
-	return document.Classes, nil
+	return append(document.Classes, DeletedCarrierClasses...), nil
 }
 
 // Mint signs a JWT with the given protected-header alg and typ ("" for none) for the service's live probe

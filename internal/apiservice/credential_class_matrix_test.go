@@ -146,21 +146,16 @@ func (c matrixClass) has(kind, name string) bool { return slices.Contains(c.mark
 
 func loadMatrixClasses(t *testing.T) []matrixClass {
 	t.Helper()
-	var document struct {
-		Classes []struct {
-			ClassID string `json:"class_id"`
-			Markers []struct {
-				Kind string `json:"kind"`
-				Name string `json:"name"`
-			} `json:"markers"`
-		} `json:"classes"`
+	classes, err := wrongclass.LoadClasses(authv1.CredentialClasses)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(authv1.CredentialClasses, &document); err != nil {
+	if err := wrongclass.CarriesTheDeletedClasses(classes); err != nil {
 		t.Fatal(err)
 	}
 	var out []matrixClass
-	for _, entry := range document.Classes {
-		class := matrixClass{id: entry.ClassID, markers: map[string][]string{}}
+	for _, entry := range classes {
+		class := matrixClass{id: entry.ID, markers: map[string][]string{}}
 		for _, marker := range entry.Markers {
 			class.markers[marker.Kind] = append(class.markers[marker.Kind], marker.Name)
 		}

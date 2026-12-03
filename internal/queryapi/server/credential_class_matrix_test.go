@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -88,34 +87,23 @@ func (c matrixClassDef) has(kind, name string) bool { return slices.Contains(c.m
 
 func loadQueryMatrixClasses(t *testing.T) []matrixClassDef {
 	t.Helper()
-	var document struct {
-		Classes []struct {
-			ClassID string `json:"class_id"`
-			Markers []struct {
-				Kind string `json:"kind"`
-				Name string `json:"name"`
-			} `json:"markers"`
-		} `json:"classes"`
+	classes, err := wrongclass.LoadClasses(authv1.CredentialClasses)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(authv1.CredentialClasses, &document); err != nil {
+	if err := wrongclass.CarriesTheDeletedClasses(classes); err != nil {
 		t.Fatal(err)
 	}
 	var out []matrixClassDef
-	for _, entry := range document.Classes {
-		class := matrixClassDef{id: entry.ClassID, markers: map[string][]string{}}
+	for _, entry := range classes {
+		class := matrixClassDef{id: entry.ID, markers: map[string][]string{}}
 		for _, marker := range entry.Markers {
 			class.markers[marker.Kind] = append(class.markers[marker.Kind], marker.Name)
 		}
 		out = append(out, class)
 	}
-	return append(out, deletedEnvelopeClass)
+	return out
 }
-
-// deletedEnvelopeClass is the effective-principal envelope, deleted from credential-classes.json (CHAOS-13297). Its
-// markers stay here so the matrix still sends a validly signed envelope to every row and holds it to no key or store read.
-var deletedEnvelopeClass = matrixClassDef{id: "effective_principal_envelope", markers: map[string][]string{
-	"authorization_scheme": {"Bearer"}, "jwt_header_alg": {"EdDSA"}, "jwt_header_typ": {"jwt"},
-}}
 
 // queryMatrixNotDriven are the classes the matrix sends no request head for: wrongclass derives the carrier of each
 // class from its credential-classes.json markers, and a class with no carrier, or one carried in a body, has no head.

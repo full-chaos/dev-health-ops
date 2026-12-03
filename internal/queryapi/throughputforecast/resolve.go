@@ -307,17 +307,15 @@ func toModel(
 	}
 
 	// Absent when BOTH ages are null, exactly as _load_stale_wip returns None
-	// there. An object carrying two nulls is a different answer from no object.
-	if staleP50 != nil || staleP90 != nil {
+	// there. An object carrying two nulls is a different answer from no object. asOfDay is Date!, so a read with
+	// no oldest newest day serves no object either, never a zero Date.
+	if (staleP50 != nil || staleP90 != nil) && stale.asOfDay != nil {
 		forecast.StaleWip = &model.ThroughputStaleWip{
 			P50AgeHours: staleP50,
 			P90AgeHours: staleP90,
 			State:       stale.state,
+			AsOfDay:     graphqldate.New(*stale.asOfDay),
 			GrainCount:  stale.grains,
-		}
-		// An age comes from at least one key, so the read always has an oldest newest day here.
-		if stale.asOfDay != nil {
-			forecast.StaleWip.AsOfDay = graphqldate.New(*stale.asOfDay)
 		}
 	}
 	if coverage != nil {

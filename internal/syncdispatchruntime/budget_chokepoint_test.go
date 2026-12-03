@@ -182,3 +182,42 @@ func TestBlockingBudgetObservation(t *testing.T) {
 		t.Fatalf("got=%+v want the largest would_defer entry (50 units), ignoring the non-blocking 999-unit entry", got)
 	}
 }
+
+// plantedBucketMarkers are the budget-key parts a stored error text must
+// never hold: the org id, the host and the credential fingerprint.
+var plantedBucketMarkers = []string{"org-marker-7944", "host-marker-7944.example.test", "fingerprint-marker-7944"}
+
+func plantedBucketUnfitness(t *testing.T) budgetUnfitness {
+	t.Helper()
+	bucket := budgetEstimateBucket{
+		Provider: "github", OrgID: plantedBucketMarkers[0], Host: plantedBucketMarkers[1],
+		CredentialFingerprint: plantedBucketMarkers[2], Dimension: "rest_core",
+	}
+	got := baselineUnfitness([]budgetEstimate{{Bucket: bucket, RouteFamily: "work-items", EstimatedUnits: 500}}, map[string]int{}, map[string]int{}, 100)
+	if got == nil {
+		t.Fatal("baselineUnfitness = nil, want the 500-unit permanent misfit")
+	}
+	return *got
+}
+
+func assertNoBucketMarker(t *testing.T, sink, text string) {
+	t.Helper()
+	for _, marker := range plantedBucketMarkers {
+		if strings.Contains(text, marker) {
+			t.Errorf("%s=%q holds the planted budget-key part %q", sink, text, marker)
+		}
+	}
+}
+
+func TestBudgetExhaustionErrorTextNamesTheBucketWithoutItsKey(t *testing.T) {
+	unit := budgetUnit{datasetKey: "commits"}
+	unfitness := plantedBucketUnfitness(t)
+	for _, permanent := range []bool{true, false} {
+		unfitness.permanent = permanent
+		text := budgetExhaustionErrorText(unit, 10, unfitness)
+		assertNoBucketMarker(t, "error text", text)
+		if !strings.Contains(text, "bucket 'github:rest_core:work-items'") {
+			t.Errorf("error text=%q, want the bucket named by its provider:dimension:route_family label", text)
+		}
+	}
+}

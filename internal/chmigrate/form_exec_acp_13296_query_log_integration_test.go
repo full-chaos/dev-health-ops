@@ -32,13 +32,13 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// DO NOT MERGE. Executes the query_log read FORM-13296-1: each statement byte for byte as the FORM text from its stmtR line
+// DO NOT MERGE. Executes the query_log read FORM-13296-2: each statement byte for byte as the FORM text from its stmtR line
 // to its end, with the one org prefix swapped to the synthetic f0f0f0f0 (sha256 below = the sha256 of that text). The four
 // window tokens are filled per arm from this server's own clock. The query-api statements the FORM counts are produced by the
 // real resolvers of this tree (their source files are pinned by sha256 below), so the markers are checked against the text
 // ClickHouse logs for them. Each arm checks the out rows, each gate is fired once (cap literal -> 0), and each marker,
 // window, threshold and org rule has a mutant.
-const f13296SHA256 = "b9356eee0512dbc742e3b268de73b0b57bd77b566495650d2e2468edd06cd6eb"
+const f13296SHA256 = "56c64b590e50ab031b5bea7adc2a3f872e0f9d238dd890ad77f136606b200e0f"
 
 const f13296SQL = `-- stmtR (replicas). WANT >= 1 row, one_rows = 1 on every row, one server_version on all rows. N = the row count.
 WITH (SELECT throwIf((SELECT count() FROM clusterAllReplicas('default', system.one)) > 16, 'STOP-COST-GATE')) AS cost_gate
@@ -120,13 +120,14 @@ LEFT JOIN (
                        event_time >= toDateTime('<W_START>', 'UTC') AND event_time < toDateTime('<W_END>', 'UTC'), 'W', '') AS arm,
                multiIf(position(query, concat('SELECT maxOrNull(computed_at) AS last_', 'ingested_at')) > 0, 'HC',
                        position(query, concat('FROM git_commit_', 'stats AS gcs FINAL')) > 0, 'BF',
-                       position(query, concat('FROM security_', 'alerts sa FINAL')) > 0 AND position(query, concat('OFFSET {offset_', 'n:Int64}')) > 0, 'SA',
-                       position(query, concat('FROM security_', 'alerts sa FINAL')) > 0, 'SO',
+                       sec = 1 AND position(query, concat('sa.descr', 'iption')) > 0, 'SA',
+                       sec = 1, 'SO',
                        position(query, concat('argMax(tuple(compounding_', 'risk), computed_at)')) > 0
                          OR position(query, concat('tupleElement(latest_row, 19) AS latest_', 'computed_at')) > 0, 'CR',
                        position(query, concat('SELECT toString(id) AS ', 'hit')) > 0, 'RX',
                        position(query, concat('SELECT author_email AS ', 'hit')) > 0, 'DX', '') AS class,
-               toUInt8(position(query, concat('SELECT toString(id) FROM repos', ' FINAL')) > 0) AS repos_final
+               toUInt8(position(query, concat('SELECT toString(id) FROM repos', ' FINAL')) > 0) AS repos_final,
+               toUInt8(position(query, concat('FROM security_', 'alerts sa FINAL')) > 0 OR position(query, concat('FROM security_', 'alerts AS sa FINAL')) > 0) AS sec
         FROM clusterAllReplicas('default', system.query_log)
         WHERE event_date >= toDate(toDateTime('<H_START>', 'UTC')) - 1
           AND event_time >= toDateTime('<H_START>', 'UTC') AND event_time < toDateTime('<W_END>', 'UTC')
@@ -637,30 +638,6 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 	t.Logf("F13296 want %v", want)
 	failCode := h.oracleCode(t, hc["bffail"])
 
-	// DIAG (CI only, prints with t.Errorf): where the security statements' logged text differs from the markers.
-	// Positions and lengths only; no query text is printed.
-	t.Run("diag_security", func(t *testing.T) {
-		for _, name := range []string{"bf", "alerts", "overview"} {
-			statement := "SELECT toString(type) AS typ, toUInt8(is_initial_query) AS initial, toString(event_time, 'UTC') AS at, length(query) AS len, " +
-				"position(query, 'FROM security_alerts sa FINAL') AS p_from_sa_final, position(query, 'security_alerts sa') AS p_sa, " +
-				"position(query, 'security_alerts') AS p_table, position(query, 'sa FINAL') AS p_sa_final, " +
-				"position(query, 'INNER JOIN repos r FINAL ON sa.repo_id = r.id') AS p_join, position(query, 'OFFSET {offset_n:Int64}') AS p_offset_param, " +
-				"position(query, 'OFFSET') AS p_offset, position(query, 'FROM git_commit_stats AS gcs FINAL') AS p_bf, " +
-				"countSubstrings(query, '\\n') AS newlines, countSubstrings(query, '\\r') AS crs, arrayStringConcat(tables, ',') AS tbls, " +
-				"position(normalizeQuery(query), 'security_alerts sa FINAL') AS pn_sa_final, position(normalizeQuery(query), 'FROM git_commit_stats AS gcs FINAL') AS pn_bf, " +
-				"toUInt8(normalized_query_hash = normalizedQueryHash(query)) AS nqh_self " +
-				"FROM system.query_log WHERE log_comment = '" + hc[name] + "' AND type != 'QueryStart' ORDER BY event_time_microseconds"
-			r, err := f13296Query(h.ctx, h.conn, statement)
-			if err != nil {
-				t.Errorf("DIAG %s: %v", name, err)
-				continue
-			}
-			for index, row := range r.rows {
-				t.Errorf("DIAG %s row %d %v = %v (tokens %v)", name, index, r.columns, row, h.tokens)
-			}
-		}
-	})
-
 	t.Run("arm_PASS", func(t *testing.T) {
 		r, _ := h.run(t, "arm_PASS", "stmtR", h.text(t, "stmtR", h.tokens))
 		if len(r.rows) != 1 || f13296Col(t, r, 0, "one_rows") != "1" || f13296Col(t, r, 0, "server_version") != f13296Version(t, h) {
@@ -739,7 +716,10 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 		}{
 			{"mut_hc", "'ingested_at')", "'ingested_ax')", zero("HC")},
 			{"mut_bf", "'stats AS gcs FINAL')", "'stats AS gcs FINAX')", zero("BF")},
-			{"mut_so", "concat('FROM security_', 'alerts sa FINAL')) > 0, 'SO'", "concat('FROM security_', 'alerts sa FINAX')) > 0, 'SO'", zero("SO")},
+			{"mut_so", "sec = 1, 'SO'", "sec = 2, 'SO'", zero("SO")},
+			// CI logs the re-serialized form (AS sa): the AS arm kills SA and SO, the code-form arm changes nothing here.
+			{"mut_sec_as", "'alerts AS sa FINAL')", "'alerts AS sa FINAX')", zero("SA", "SO")},
+			{"mut_sec_code_form", "'alerts sa FINAL')", "'alerts sa FINAX')", want},
 			{"mut_rx", "concat('SELECT toString(id) AS ', 'hit')", "concat('SELECT toString(id) AS ', 'hix')", zero("RX")},
 			{"mut_dx", "concat('SELECT author_email AS ', 'hit')", "concat('SELECT author_email AS ', 'hix')", zero("DX")},
 		}
@@ -748,7 +728,7 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 		cases = append(cases, struct {
 			label, old, next string
 			want             map[string]f13296Count
-		}{"mut_sa_offset", "'n:Int64}')", "'n:Int65}')", sa})
+		}{"mut_sa_description", "concat('sa.descr', 'iption')", "concat('sa.descr', 'iptiox')", sa})
 		crArgMax := zero()
 		crArgMax["H/CR"] = f13296Count{finished: 1, reposFinal: 1}
 		cases = append(cases, struct {

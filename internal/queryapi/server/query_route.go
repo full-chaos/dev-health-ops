@@ -4851,8 +4851,68 @@ const registeredTestopsTestWindowV1Document = `query TestOpsTestWindow($orgId: S
 // `testopsRisk` operation, the exact wire-form text a real web client
 // sends (testdata/wire_capture/testopsrisk_captured.graphql).
 // CHAOS-14387: it also selects `releaseConfidencePartial` and `releaseConfidenceUnknownFactors`, right after `releaseConfidence`: which
-// factors the score stood on. The text before stays accepted as a legacy text.
+// factors the score stood on.
+// CHAOS-14847: it also selects `testReportCompleteness`, right after `filterEmptyReason`: the partial and unmarked runs behind the test pass
+// rate. The text before (V5) stays accepted as a legacy text.
 const registeredTestopsRiskDocument = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
+  testopsRisk(orgId: $orgId, input: $input) {
+    releaseConfidence
+    releaseConfidencePartial
+    releaseConfidenceUnknownFactors
+    qualityDragHours
+    pipelineStability
+    timeseries {
+      date
+      riskScore
+      __typename
+    }
+    qualityDragBreakdown {
+      category
+      hours
+      __typename
+    }
+    qualityDragPartial
+    quadrantData {
+      id
+      name
+      pipelineSuccessRate
+      testPassRate
+      __typename
+    }
+    confidenceSpark {
+      ts
+      value
+      __typename
+    }
+    confidenceDelta
+    dragSpark {
+      ts
+      value
+      __typename
+    }
+    dragDelta
+    stabilitySpark {
+      ts
+      value
+      __typename
+    }
+    stabilityDelta
+    filterEmptyReason
+    testReportCompleteness {
+      reportRuns
+      partialRuns
+      unmarkedRuns
+      unmeasuredDays
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredTestopsRiskV5Document is the text of `testopsRisk` BEFORE the web selected `testReportCompleteness` (CHAOS-14847;
+// testdata/wire_capture/testopsrisk_v5_captured.graphql). It stays a legacy text (see legacyDigestsByOperation) so a web build
+// still sending it keeps working while the new web rolls out.
+const registeredTestopsRiskV5Document = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
   testopsRisk(orgId: $orgId, input: $input) {
     releaseConfidence
     releaseConfidencePartial
@@ -7963,7 +8023,7 @@ var legacyDigestsByOperation = map[string][]string{
 	"testOpsCoverage":       {digestHex(registeredTestOpsCoverageV1Document), digestHex(registeredTestOpsCoverageV2Document)},
 	"testopsJobFailures":    {digestHex(registeredTestopsJobFailuresV1Document)},
 	"testopsTestWindow":     {digestHex(registeredTestopsTestWindowV1Document), digestHex(registeredTestopsTestWindowV2Document)},
-	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document), digestHex(registeredTestopsRiskV3Document), digestHex(registeredTestopsRiskV4Document)},
+	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document), digestHex(registeredTestopsRiskV3Document), digestHex(registeredTestopsRiskV4Document), digestHex(registeredTestopsRiskV5Document)},
 	"dataHealthIdentity":    {digestHex(registeredDataHealthIdentityV1Document), digestHex(registeredDataHealthIdentityV2Document)},
 	"connectorsDataHealth":  {digestHex(registeredConnectorsDataHealthV1Document)},
 	"metricLineage":         {digestHex(registeredMetricLineageV1Document)},

@@ -18,15 +18,11 @@ import (
 // effective-principal envelope is a retired class: refused before any read.
 func TestProductTelemetryRoute_GatesThroughTheInternalIdentity(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
-	pub, priv, err := ed25519.GenerateKey(nil)
+	_, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(emptyCHClient{}, pool, itTestSchemaDigest, withIssuer)
 
 	input := map[string]any{"startDate": "2026-01-01", "endDate": "2026-01-08"}
 	platform := func(carrier func(*http.Request)) (int, string) {

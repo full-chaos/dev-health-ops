@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
+	"sort"
 	"strings"
 	"time"
 
@@ -118,8 +119,32 @@ type WorkUnitInvestmentsFilter struct {
 // FROM %s AS work_unit_investments convention (reader.go) rather than
 // Python's WITH-clause form -- same reasoning, same source.
 func (reader *Reader) FetchWorkUnitInvestments(ctx context.Context, filter WorkUnitInvestmentsFilter) ([]WorkUnitInvestmentRow, error) {
+	rows, _, err := reader.fetchWorkUnitInvestmentsPage(ctx, filter)
+	return rows, err
+}
+
+// cutOnUnitBoundary cuts rows, read one past limit and ordered so that the rows of one unit are adjacent, to at most
+// limit rows without splitting a unit: the unit the cap falls inside is left out whole (CHAOS-9257). A first unit that
+// alone holds more rows than the cap is kept cut to the cap, so a read of one unit at Limit 1 still answers.
+func cutOnUnitBoundary(rows []WorkUnitInvestmentRow, limit int) ([]WorkUnitInvestmentRow, bool) {
+	if len(rows) <= limit {
+		return rows, false
+	}
+	kept := rows[:limit]
+	end := len(kept)
+	for end > 0 && kept[end-1].WorkUnitID == rows[limit].WorkUnitID {
+		end--
+	}
+	if end == 0 {
+		end = limit
+	}
+	return kept[:end], true
+}
+
+// fetchWorkUnitInvestmentsPage is FetchWorkUnitInvestments plus whether the cap left rows out.
+func (reader *Reader) fetchWorkUnitInvestmentsPage(ctx context.Context, filter WorkUnitInvestmentsFilter) ([]WorkUnitInvestmentRow, bool, error) {
 	if reader == nil || reader.client == nil {
-		return nil, ErrUnavailable
+		return nil, false, ErrUnavailable
 	}
 
 	var scopeSQL string
@@ -143,9 +168,12 @@ func (reader *Reader) FetchWorkUnitInvestments(ctx context.Context, filter WorkU
 	// The row's work-unit count (CHAOS-9695, D5999): 1 for a whole unit, its allocation_weight (its share of the unit)
 	// in a repository scope, so the rows of a repository scope sum to the COUNT of that scope.
 	countSQL := "1.0"
+	orderSQL := "work_unit_count DESC, to_ts DESC, work_unit_id ASC"
 	if len(filter.RepoIDs) > 0 {
 		source = analytics.RepoAllocationInvestmentSource()
 		countSQL = "allocation_weight"
+		// The cap cuts whole units: a unit's rows sort together, by its total share in the scope (CHAOS-9257).
+		orderSQL = "sum(allocation_weight) OVER (PARTITION BY work_unit_id) DESC, to_ts DESC, work_unit_id ASC, work_unit_count DESC, repo_id ASC"
 	} else {
 		scopeSQL = teamscope.UnitScope(scopeSQL, analytics.LatestWorkUnitRepoEffortSource())
 	}
@@ -164,7 +192,7 @@ func (reader *Reader) FetchWorkUnitInvestments(ctx context.Context, filter WorkU
 		{Name: "start_date", Value: dateBindingValue(filter.StartTS)},
 		{Name: "end_date", Value: dateBindingValue(filter.EndTS)},
 		{Name: "org_id", Value: filter.OrgID},
-		{Name: "limit_n", Value: uint64(limit)},
+		{Name: "limit_n", Value: uint64(limit) + 1},
 	}
 	bindings = append(bindings, scopeBindings...)
 
@@ -197,14 +225,14 @@ WHERE work_unit_investments.to_ts >= {start_date:Date}
   AND work_unit_investments.org_id = {org_id:String}
 %s
 %s
-ORDER BY work_unit_count DESC, to_ts DESC, work_unit_id ASC
+ORDER BY %s
 LIMIT {limit_n:UInt64}
 %s
-`, countSQL, source, aliasIfPlain(source), scopeSQL, workUnitSQL, settingsMaxExecutionTime())
+`, countSQL, source, aliasIfPlain(source), scopeSQL, workUnitSQL, orderSQL, settingsMaxExecutionTime())
 
 	rows, err := reader.client.Query(ctx, query, bindings)
 	if err != nil {
-		return nil, fmt.Errorf("query work unit investments: %w", err)
+		return nil, false, fmt.Errorf("query work unit investments: %w", err)
 	}
 	defer rows.Close()
 
@@ -222,14 +250,27 @@ LIMIT {limit_n:UInt64}
 			&row.CategorizationStatus, &row.CategorizationModelVersion, &row.CategorizationRunID,
 			&row.ComputedAt,
 		); err != nil {
-			return nil, fmt.Errorf("scan work unit investment row: %w", err)
+			return nil, false, fmt.Errorf("scan work unit investment row: %w", err)
 		}
 		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate work unit investment rows: %w", err)
+		return nil, false, fmt.Errorf("iterate work unit investment rows: %w", err)
 	}
-	return results, nil
+	results, truncated := cutOnUnitBoundary(results, limit)
+	if len(filter.RepoIDs) > 0 {
+		// Back to the order the list always had; only the cut above needed the unit-adjacent order.
+		sort.SliceStable(results, func(i, j int) bool {
+			if results[i].WorkUnitCount != results[j].WorkUnitCount {
+				return results[i].WorkUnitCount > results[j].WorkUnitCount
+			}
+			if !results[i].ToTS.Equal(results[j].ToTS) {
+				return results[i].ToTS.After(results[j].ToTS)
+			}
+			return results[i].WorkUnitID < results[j].WorkUnitID
+		})
+	}
+	return results, truncated, nil
 }
 
 // FetchRepoScopes ports fetch_repo_scopes (work_unit_investments.py:82-108).

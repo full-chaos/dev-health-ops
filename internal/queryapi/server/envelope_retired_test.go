@@ -153,7 +153,6 @@ func roleRun(t *testing.T, m *accessMinter, route seamRoute, c roleCase, gate *p
 	t.Helper()
 	store := newAccessStore()
 	c.store(store)
-	verifier, _ := iaVerifier(t)
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(store))
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +163,7 @@ func roleRun(t *testing.T, m *accessMinter, route seamRoute, c roleCase, gate *p
 	s := &seamStack{t: t, route: route, mux: http.NewServeMux(), client: &teamScopeReachClient{}, user: c.token(m)}
 	inner := route.handler(t, s.client)
 	s.mux.HandleFunc(route.pattern, func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := authenticateRESTRequest(w, r, verifier, edge, route.name)
+		claims, ok := authenticateRESTRequest(w, r, edge, route.name)
 		if !ok {
 			return
 		}

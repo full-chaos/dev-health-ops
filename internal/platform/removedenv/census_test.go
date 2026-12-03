@@ -13,11 +13,12 @@ import (
 )
 
 // The removed switch has one reader, ObserveOrgsOwned. This census holds every other non-test Go file clear of the
-// key and of the names its readers and grants had.
-var removedNames = regexp.MustCompile(`AUTH_ORGS_OWNED|\bOrgsOwned|\bOwnsOrgs|\bownsOrgs|\bOrgsOn\b|\bOrgsEnv|\bEnvOrgsOwned|\borgsOwned|\bOrganizationWriteGrant|\borganizationWriteStatements|\borganizationWriteMissing|\bisOrganizationWriteColumn`)
+// key and of the names its readers had. The OrganizationWriteGrant names are not in it: they name the grant of
+// AUTH_ORG_WRITES_OWNED (CHAOS-14763), a switch of its own, and authschema's tests pin that grant's columns.
+var removedNames = regexp.MustCompile(`AUTH_ORGS_OWNED|\bOrgsOwned|\bOwnsOrgs|\bownsOrgs|\bOrgsOn\b|\bOrgsEnv|\bEnvOrgsOwned|\borgsOwned`)
 
 // prefilter keeps the regular expression off the thousands of files that hold none of the stems.
-var prefilter = [][]byte{[]byte("ORGS_OWNED"), []byte("rgsOwned"), []byte("OwnsOrgs"), []byte("ownsOrgs"), []byte("OrgsOn"), []byte("OrgsEnv"), []byte("rganizationWrite")}
+var prefilter = [][]byte{[]byte("ORGS_OWNED"), []byte("rgsOwned"), []byte("OwnsOrgs"), []byte("ownsOrgs"), []byte("OrgsOn"), []byte("OrgsEnv")}
 
 func mayName(body []byte) bool {
 	for _, stem := range prefilter {

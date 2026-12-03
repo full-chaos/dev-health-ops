@@ -164,46 +164,10 @@ func loadWorkItemCopies(ctx context.Context, conn repositoryRows, organizationID
 	return copies, nil
 }
 
-// keepCycleTimesOfCurrentCopies keeps a completion row only when the item's current copy is completed and is the copy
-// the day's compute read (winners: the org winner's repository of each item). The day predicate never loads a done
-// copy with no completed_at, so the day's winner can be an older copy that still holds a completion.
-func keepCycleTimesOfCurrentCopies(
-	ctx context.Context, conn repositoryRows, organizationID string, winners map[workItemIdentity]uuid.UUID,
-	records []workitemmetrics.CycleTimeRecord,
-) ([]workitemmetrics.CycleTimeRecord, error) {
-	if len(records) == 0 {
-		return records, nil
-	}
-	seen := make(map[string]struct{}, len(records))
-	ids := make([]string, 0, len(records))
-	for _, record := range records {
-		if _, duplicate := seen[record.WorkItemID]; !duplicate {
-			seen[record.WorkItemID] = struct{}{}
-			ids = append(ids, record.WorkItemID)
-		}
-	}
-	sort.Strings(ids)
-	copies, err := loadWorkItemCopies(ctx, conn, organizationID, ids)
-	if err != nil {
-		return nil, err
-	}
-	current := currentWorkItemCopies(copies)
-	kept := make([]workitemmetrics.CycleTimeRecord, 0, len(records))
-	for _, record := range records {
-		identity := workItemIdentity{record.Provider, record.WorkItemID}
-		stored, found := current[identity]
-		winner, read := winners[identity]
-		if found && read && stored.completed() && stored.repoID == winner {
-			kept = append(kept, record)
-		}
-	}
-	return kept, nil
-}
-
 // workItemCycleRetractionReadSQL is the newest completed cycle row of each month partition (FINAL replaces within a
-// partition only) of every item that has an open copy, joined to every copy of that item. "Has an open copy" is a
-// superset of "the current copy is open"; the current copy is decided in Go. Its arguments are the organization
-// three times.
+// partition only) of every item that has an open copy or a copy completed on another day than one of its completed
+// cycle rows, joined to every copy of that item. Those two sets are a superset of "the current copy is open or is
+// completed on another day"; the current copy is decided in Go. Its arguments are the organization five times.
 const workItemCycleRetractionReadSQL = `
 SELECT c.work_item_id, c.provider, c.day, c.work_scope_id, c.team_id, c.team_name, c.assignee, c.type,
        c.created_at, c.started_at, c.computed_at,
@@ -215,13 +179,21 @@ INNER JOIN (
   SELECT repo_id, last_synced, provider, work_item_id, status, completed_at,
          project_key, project_id, native_team_key, project_name
   FROM work_items FINAL
-  WHERE org_id = ? AND (provider, work_item_id) IN (
+  WHERE org_id = ? AND ((provider, work_item_id) IN (
     SELECT provider, work_item_id FROM work_items FINAL
     WHERE org_id = ? AND (status NOT IN ('done', 'canceled') OR completed_at IS NULL))
+  OR (provider, work_item_id) IN (
+    SELECT m.provider, m.work_item_id
+    FROM (SELECT provider, work_item_id, completed_at FROM work_items FINAL WHERE org_id = ? AND completed_at IS NOT NULL) AS m
+    INNER JOIN (
+      SELECT provider, work_item_id, day FROM work_item_cycle_times FINAL WHERE org_id = ? AND completed_at IS NOT NULL
+    ) AS d ON d.provider = m.provider AND d.work_item_id = m.work_item_id
+    WHERE toDate(m.completed_at, 'UTC') != d.day))
 ) AS w ON c.provider = w.provider AND c.work_item_id = w.work_item_id`
 
-// retractReopenedCycleRows writes, for each item whose current copy is not completed but that has a completed
-// work_item_cycle_times row, a newer row of the same key and day with no completed_at, cycle time or lead time. The
+// retractReopenedCycleRows writes, for each completed work_item_cycle_times row whose item's current copy is not
+// completed, or is completed on another UTC day than the row's day, a newer row of the same key and day with no
+// completed_at, cycle time or lead time. The
 // table is ReplacingMergeTree(computed_at) keyed (org_id, provider, work_item_id) and partitioned by month of day, so
 // the daily writer, which only writes completed items, cannot replace the row of a reopened item. The day stays the
 // old row's day: it is the partition key, and a reader's day filter prunes by it before FINAL.
@@ -247,7 +219,8 @@ func retractReopenedCycleRows(
 	cycleRows := make(map[cycleRowKey]cycleRow)
 	copiesSeen := make(map[workItemIdentity]map[uuid.UUID]struct{})
 	var copies []workItemCopy
-	rows, err := conn.Query(ctx, workItemCycleRetractionReadSQL, organizationID, organizationID, organizationID)
+	rows, err := conn.Query(ctx, workItemCycleRetractionReadSQL,
+		organizationID, organizationID, organizationID, organizationID, organizationID)
 	if err != nil {
 		return 0, fmt.Errorf("read work_item_cycle_times of open items: %w", err)
 	}
@@ -303,7 +276,11 @@ func retractReopenedCycleRows(
 	var found []retraction
 	for key, row := range cycleRows {
 		stored, ok := current[key.identity]
-		if !ok || stored.completed() || !partitionOwns(key.identity, stored) {
+		if !ok || !partitionOwns(key.identity, stored) {
+			continue
+		}
+		// The recompute of the row's day no longer counts an item whose current copy completes on another day.
+		if stored.completed() && stored.completedAt.UTC().Format(time.DateOnly) == row.day.Format(time.DateOnly) {
 			continue
 		}
 		found = append(found, retraction{row: row, status: stored.status})

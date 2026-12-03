@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -561,63 +563,51 @@ func fetchGitHubTestsRun(
 	return run, true, nil
 }
 
-// collectGitHubTestsRunsPeeled lists every run of a created range for the
-// non-chunked route, peeling a saturated range exactly as the chunked route
-// does and keeping each run once by id. over is true when the page budget ran
-// out or a range made no progress: the listing is then incomplete and the
-// caller fails closed.
-func collectGitHubTestsRunsPeeled(
-	ctx context.Context, client *providerfoundation.HTTPClient, root string, pageBudget int,
-	queryFor func(peeledHi string) url.Values,
-) (items []json.RawMessage, pages int, over bool, err error) {
-	return collectGitHubTestsRunsPeeledBy(ctx, client, root, pageBudget, queryFor, githubTestsPeel, nil, false)
-}
-
-// collectGitHubTestsRunsPeeledBy is collectGitHubTestsRunsPeeled with the peel rule given (an artifacts-phase range peels
-// inside its created interval). A non-nil admit keeps a listed run only when it admits the run's created time under the
-// ceiling of the response that supplied it (the chunked route's rule); a refused run is not kept and not marked seen.
-// stuckAtCap is the runs phase's rule of the chunked route (CHAOS-14321): a range whose cap of results all share its
-// oldest second is stuck at once, with no second listing that ends at that second.
+// collectGitHubTestsRunsPeeledBy walks every range of one created listing for the oracle (Collect) in the chunked route's
+// order: it peels a saturated range exactly as the chunked route does, and it calls visit for each listed record as its page
+// arrives, with the end of the range that listed it (CHAOS-14361). A run listed again (at a cut second, or inside one range
+// after an offset shift) is visited again. endRange is called once per range; peeled says the next range ends at this
+// range's cut second. stuckAtCap is the runs phase's rule of the chunked route (CHAOS-14321): a range whose cap of results
+// all share its oldest second is stuck at once, with no second listing that ends at that second. over is true when the page
+// budget ran out or a range made no progress: the listing is then incomplete and the caller fails closed.
 func collectGitHubTestsRunsPeeledBy(
 	ctx context.Context, client *providerfoundation.HTTPClient, root string, pageBudget int,
-	queryFor func(peeledHi string) url.Values, peel func(items int, oldest, rangeHi string) (string, bool, bool),
-	admit func(created *time.Time, rangeHi string) bool, stuckAtCap bool,
-) (items []json.RawMessage, pages int, over bool, err error) {
-	seen := map[string]struct{}{}
+	queryFor func(peeledHi string) url.Values, peel func(items int, oldest, rangeHi string) (string, bool, bool), stuckAtCap bool,
+	visit func(raw json.RawMessage, rangeHi string) error, endRange func(peeled bool),
+) (pages int, over bool, err error) {
 	hi := ""
 	for {
-		page, collectErr := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
+		oldest, count, oldestCount := "", 0, 0
+		page, visitErr := providerfoundation.VisitGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
 			Path: root + "/actions/runs", Route: githubRunsRoute, Query: queryFor(hi), DataKey: "workflow_runs",
 			MaxPages: pageBudget - pages,
+		}, func(visited providerfoundation.PageVisit) error {
+			for _, raw := range visited.Items {
+				run, err := decodeGitHubWorkflowRunListItem(raw)
+				if err != nil {
+					return providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
+				}
+				count++
+				created := parseGitHubWorkflowTime(run.CreatedAt)
+				if next := githubTestsOlderCreated(oldest, created); next != oldest {
+					oldest, oldestCount = next, 0
+				}
+				if created != nil && created.UTC().Format(time.RFC3339) == oldest {
+					oldestCount++
+				}
+				if err := visit(raw, hi); err != nil {
+					return err
+				}
+			}
+			return nil
 		})
-		if collectErr != nil {
-			return nil, pages, false, collectErr
-		}
 		pages += page.Pages
-		oldest, count, oldestCount := "", 0, 0
-		for _, raw := range page.Items {
-			run, err := decodeGitHubWorkflowRunListItem(raw)
-			if err != nil {
-				return nil, pages, false, providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
-			}
-			count++
-			created := parseGitHubWorkflowTime(run.CreatedAt)
-			if next := githubTestsOlderCreated(oldest, created); next != oldest {
-				oldest, oldestCount = next, 0
-			}
-			if created != nil && created.UTC().Format(time.RFC3339) == oldest {
-				oldestCount++
-			}
-			if admit != nil && !admit(parseGitHubWorkflowTime(run.CreatedAt), hi) {
-				continue
-			}
-			if _, duplicate := seen[run.ID.String()]; !duplicate {
-				seen[run.ID.String()] = struct{}{}
-				items = append(items, raw)
-			}
+		if visitErr != nil {
+			return pages, false, visitErr
 		}
 		if page.PageBudgetExhausted {
-			return items, pages, true, nil
+			endRange(false)
+			return pages, true, nil
 		}
 		nextHi, saturated, stuck := peel(count, oldest, hi)
 		if stuckAtCap && saturated && oldestCount >= githubTestsSearchResultCap {
@@ -625,12 +615,75 @@ func collectGitHubTestsRunsPeeledBy(
 		}
 		switch {
 		case !saturated:
-			return items, pages, false, nil
+			endRange(false)
+			return pages, false, nil
 		case stuck || pages >= pageBudget:
-			return items, pages, true, nil
+			endRange(false)
+			return pages, true, nil
 		}
+		endRange(true)
 		hi = nextHi
 	}
+}
+
+// githubTestsOracleCutKeys is the oracle's own record of the cut-second runs of one listing, kept apart from the chunked
+// cursor's lists (github_tests_cut_runs.go) so that the oracle checks them. active holds the runs of the range's oldest
+// second read whole; carried is the active list frozen at the peel, the only skip source. A list longer than capBytes
+// (the cursor's byte cap of the phase, keys joined by commas) overflows and carries nothing.
+type githubTestsOracleCutKeys struct {
+	capBytes int
+	oldest   string
+	active   []string
+	overflow bool
+	carried  map[string]struct{}
+}
+
+// see moves the range's oldest second; the runs of a newer second can no longer be listed again by the next range.
+func (keys *githubTestsOracleCutKeys) see(created *time.Time) {
+	if oldest := githubTestsOlderCreated(keys.oldest, created); oldest != keys.oldest {
+		keys.oldest, keys.active, keys.overflow = oldest, nil, false
+	}
+}
+
+// skip reports a run the previous range read whole at its cut second, the end (rangeHi) of this range.
+func (keys *githubTestsOracleCutKeys) skip(second int64, key, rangeHi string) bool {
+	cut, err := time.Parse(time.RFC3339, rangeHi)
+	_, carried := keys.carried[key]
+	return err == nil && key != "" && carried && second == cut.UTC().Unix()
+}
+
+// read records a whole read of a run of the oldest second and forgets the key of a read that was not whole.
+func (keys *githubTestsOracleCutKeys) read(second int64, key string, whole bool) {
+	if key == "" || keys.overflow {
+		return
+	}
+	index := slices.Index(keys.active, key)
+	if !whole {
+		if index >= 0 {
+			keys.active = slices.Delete(keys.active, index, index+1)
+		}
+		return
+	}
+	oldest, err := time.Parse(time.RFC3339, keys.oldest)
+	if err != nil || second != oldest.UTC().Unix() || index >= 0 {
+		return
+	}
+	if len(strings.Join(append(slices.Clone(keys.active), key), ",")) > keys.capBytes {
+		keys.active, keys.overflow = nil, true
+		return
+	}
+	keys.active = append(keys.active, key)
+}
+
+func (keys *githubTestsOracleCutKeys) endRange(peeled bool) {
+	keys.carried = nil
+	if peeled && !keys.overflow {
+		keys.carried = map[string]struct{}{}
+		for _, key := range keys.active {
+			keys.carried[key] = struct{}{}
+		}
+	}
+	keys.oldest, keys.active, keys.overflow = "", nil, false
 }
 
 // githubTestsRateObserver keeps the latest rate-limit headers seen on this

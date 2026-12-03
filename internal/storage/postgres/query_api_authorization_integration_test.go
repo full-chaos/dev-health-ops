@@ -84,6 +84,23 @@ func startQueryAPIFixture(t *testing.T) *queryAPIFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closePostgresInstanceInternal(t, instance) })
+	return startQueryAPIFixtureOn(t, ctx, instance)
+}
+
+func startQueryAPIFixtureIsolated(t *testing.T) *queryAPIFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	instance, err := containers.StartPostgresIsolated(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closePostgresInstanceInternal(t, instance) })
+	return startQueryAPIFixtureOn(t, ctx, instance)
+}
+
+func startQueryAPIFixtureOn(t *testing.T, ctx context.Context, instance *containers.Instance) *queryAPIFixture {
+	t.Helper()
 	dbName, err := containers.DatabaseName(instance.URI)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +188,7 @@ func TestCheckQueryAPIAuthorizationRefusesEveryWayOfHoldingMore(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	fixture := startQueryAPIFixture(t)
+	fixture := startQueryAPIFixtureIsolated(t)
 	cases := []struct {
 		name      string
 		plant     func(role string) []string
@@ -455,7 +472,7 @@ func TestQueryAPIRoleEndToEndThroughTheMigrateLeg(t *testing.T) {
 func TestQueryAPILegRefusesARoleItMustNeverRevoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	admin, uri, roles := startGrantHarness(t, ctx)
+	admin, uri, roles := startGrantHarnessIsolated(t, ctx)
 	dbName, err := containers.DatabaseName(uri)
 	if err != nil {
 		t.Fatal(err)

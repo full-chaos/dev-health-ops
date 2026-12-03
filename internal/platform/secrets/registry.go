@@ -44,7 +44,8 @@ import (
 // that is not a common word: raw; percent-encoded (query and path forms);
 // percent-decoded (RedactText redacts again after decoding); JSON-escaped (with
 // and without HTML escaping) and JSON-in-JSON; double-quoted with Go escapes;
-// base64 (standard and URL alphabets, padded and not); hex (lower and upper).
+// base64 (standard and URL alphabets, padded and not); hex (lower and upper);
+// each body line of a PEM-armored value on its own (pemBodyLines).
 // NOT covered: HTML entities, a value split across fields or lines, reversed or
 // otherwise transformed text, and base64 of a composite such as "user:password"
 // (a Basic header is redacted by its header name by logging.RedactText).
@@ -120,8 +121,10 @@ func registerField(setting, field, value string) {
 	}
 	registry.Lock()
 	defer registry.Unlock()
-	for _, form := range encodedForms(value) {
-		insertSecretLocked(form)
+	for _, part := range append([]string{value}, pemBodyLines(value)...) {
+		for _, form := range encodedForms(part) {
+			insertSecretLocked(form)
+		}
 	}
 	if len(registry.secrets) >= warnRegisteredAt && !registry.dropped {
 		registry.dropped = true
@@ -384,6 +387,9 @@ func RegisterDSN(name, dsn string) {
 				logins = append(logins, values...)
 			}
 		}
+	} else if login, password, ok := unparsedUserinfo(dsn); ok {
+		passwords = append(passwords, password)
+		logins = append(logins, login)
 	}
 	for _, m := range keywordPasswordPattern.FindAllStringSubmatch(dsn, -1) {
 		passwords = appendKeywordValue(passwords, m[1])

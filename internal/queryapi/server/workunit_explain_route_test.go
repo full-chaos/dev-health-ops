@@ -587,7 +587,7 @@ func (s *ollamaFixtureRowScanner) Close() error { return nil }
 type ollamaSingleWorkUnitClient struct{}
 
 func (ollamaSingleWorkUnitClient) Query(_ context.Context, statement string, _ []dhclickhouse.Binding) (dhclickhouse.RowScanner, error) {
-	if strings.Contains(statement, "ORDER BY work_unit_count DESC, to_ts DESC, work_unit_id ASC") {
+	if strings.Contains(statement, "LIMIT {limit_n:UInt64}") {
 		fromTS := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		toTS := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
 		return &ollamaFixtureRowScanner{rows: [][]any{

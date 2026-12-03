@@ -413,8 +413,9 @@ func rows(t *testing.T, uri string) map[string][]string {
 	}
 	defer conn.Close(ctx)
 	out := map[string][]string{}
+	// reconcile_error_detail is Go-only: the frozen Python rows have no such column.
 	for _, table := range []string{"scheduled_jobs", "scheduled_sync_occurrences", "sync_manual_triggers"} {
-		result, err := conn.Query(ctx, fmt.Sprintf(`SELECT to_jsonb(t)::text FROM public.%s t`, table))
+		result, err := conn.Query(ctx, fmt.Sprintf(`SELECT (to_jsonb(t) - 'reconcile_error_detail')::text FROM public.%s t`, table))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -673,7 +674,7 @@ VALUES ($1::uuid, $2, $3::uuid, 'backfill', 'backfill', 'planned', $4, 0, 0, now
 		}
 	}
 	quarantine = func(code string) {
-		if _, err := pool.Exec(context.Background(), `UPDATE scheduled_sync_occurrences SET reconcile_status = 'quarantined', reconcile_error_code = $2, reconcile_error_at = now() WHERE occurrence_id = $1`, trigger.OccurrenceID, code); err != nil {
+		if _, err := pool.Exec(context.Background(), `UPDATE scheduled_sync_occurrences SET reconcile_status = 'quarantined', reconcile_error_code = $2, reconcile_error_detail = $3, reconcile_error_at = now() WHERE occurrence_id = $1`, trigger.OccurrenceID, code, "reason of "+code); err != nil {
 			t.Error(err)
 		}
 	}
@@ -696,11 +697,11 @@ func TestWaitFollowsTheSchedulerToTheOutcome(t *testing.T) {
 
 	go func() { time.Sleep(300 * time.Millisecond); quarantine("ineligible") }()
 	quarantined, err := Wait(ctx, pool, occurrenceID, 10*time.Second, 50*time.Millisecond)
-	if err != nil || quarantined.State != StateQuarantined || quarantined.ErrorCode != "ineligible" {
+	if err != nil || quarantined.State != StateQuarantined || quarantined.ErrorCode != "ineligible" || quarantined.ErrorDetail != "reason of ineligible" {
 		t.Fatalf("a quarantined occurrence: %+v, %v", quarantined, err)
 	}
 
-	if _, err := pool.Exec(ctx, `UPDATE scheduled_sync_occurrences SET reconcile_status = 'pending', reconcile_error_code = NULL, reconcile_error_at = NULL WHERE occurrence_id = $1`, occurrenceID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE scheduled_sync_occurrences SET reconcile_status = 'pending', reconcile_error_code = NULL, reconcile_error_detail = NULL, reconcile_error_at = NULL WHERE occurrence_id = $1`, occurrenceID); err != nil {
 		t.Fatal(err)
 	}
 	go func() { time.Sleep(300 * time.Millisecond); plan(42) }()

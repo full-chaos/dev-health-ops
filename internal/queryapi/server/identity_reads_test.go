@@ -200,7 +200,6 @@ func TestQueryReadsEachIdentityFactOncePerRequest(t *testing.T) {
 	session := &policy.Impersonation{AdminUserID: ecUser, TargetUserID: ecTarget, TargetOrgID: irTargetOrg, TargetRole: "viewer"}
 	plain := policy.UserState{IsActive: true, TokenVersion: 5}
 	super := policy.UserState{IsActive: true, IsSuperuser: true, TokenVersion: 5}
-	verifier, _ := iaVerifier(t)
 	for name, tc := range map[string]struct {
 		state    policy.UserState
 		sessions map[uuid.UUID]*policy.Impersonation
@@ -216,7 +215,7 @@ func TestQueryReadsEachIdentityFactOncePerRequest(t *testing.T) {
 			members:  map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 			sessions: tc.sessions,
 		})
-		handler, seen := iaDispatchWithEdge(t, verifier, ecEdgeAuth(t, store), store)
+		handler, seen := iaDispatchWithEdge(t, ecEdgeAuth(t, store), store)
 		if code := iaPost(t, handler, tc.carrier); code != http.StatusOK || len(*seen) != 1 {
 			t.Errorf("%s: %d ran=%v, want 200 and one run", name, code, *seen)
 			continue
@@ -235,7 +234,6 @@ func TestQueryReadsEachIdentityFactOncePerRequest(t *testing.T) {
 func TestQueryReadsTheTokenOrgMembershipTwiceAndBothFailClosed(t *testing.T) {
 	plain := policy.UserState{IsActive: true, TokenVersion: 5}
 	super := policy.UserState{IsActive: true, IsSuperuser: true, TokenVersion: 5}
-	verifier, _ := iaVerifier(t)
 	var logged strings.Builder
 	previous := log.Writer()
 	log.SetOutput(&logged)
@@ -255,7 +253,7 @@ func TestQueryReadsTheTokenOrgMembershipTwiceAndBothFailClosed(t *testing.T) {
 				members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 			})
 			store.failMemberAt = failAt
-			handler, seen := iaDispatchWithEdge(t, verifier, ecEdgeAuth(t, store), store)
+			handler, seen := iaDispatchWithEdge(t, ecEdgeAuth(t, store), store)
 			code := iaPost(t, handler, irBearer(irToken(t, false)))
 			if failAt == 0 {
 				if code != http.StatusOK || len(*seen) != 1 {
@@ -280,12 +278,11 @@ func irBearer(token string) func(*http.Request) {
 // TestQueryProofWriteReadsTheOrgAllowlistOncePerRequest: the proof-write
 // route's org allowlist is a per-request fact of the caller's org, read once.
 func TestQueryProofWriteReadsTheOrgAllowlistOncePerRequest(t *testing.T) {
-	verifier, _ := iaVerifier(t)
 	ran, asked := 0, 0
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"probeWrite": true})
 	mux.Register("probeWrite", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ran++ }))
 	allowed := func(context.Context, string) (bool, error) { asked++; return true, nil }
-	handler := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(edgeWriteDocument): "probeWrite"}, verifier, nil, nil, digest.KindMutation, allowed)
+	handler := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(edgeWriteDocument): "probeWrite"}, nil, nil, digest.KindMutation, allowed)
 	request := httptest.NewRequest(http.MethodPost, "/query/proof-write", strings.NewReader(`{"query": `+jsonQuote(t, edgeWriteDocument)+`}`))
 	request.Header.Set("Content-Type", "application/json")
 	iaHeaders(ecOrg.String(), "member", false, false)(request)

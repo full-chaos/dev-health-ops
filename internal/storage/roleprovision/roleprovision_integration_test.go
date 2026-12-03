@@ -66,6 +66,27 @@ func startSide(t *testing.T) *side {
 		defer closeCancel()
 		_ = instance.Close(closeCtx)
 	})
+	return prepareSide(ctx, t, instance)
+}
+
+func startSideIsolated(t *testing.T) *side {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	t.Cleanup(cancel)
+	instance, err := containers.StartPostgresIsolated(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer closeCancel()
+		_ = instance.Close(closeCtx)
+	})
+	return prepareSide(ctx, t, instance)
+}
+
+func prepareSide(ctx context.Context, t *testing.T, instance *containers.Instance) *side {
+	t.Helper()
 	admin, err := pgxpool.New(ctx, instance.URI)
 	if err != nil {
 		t.Fatal(err)
@@ -332,7 +353,7 @@ func TestGoLegIsIdempotentAndRotatesOnlyTheKedaPassword(t *testing.T) {
 func TestGoLegRefusesAnOverPrivilegedPreExistingRoleWhereTheScriptLeavesItAlone(t *testing.T) {
 	t.Parallel()
 	options := testOptions(false)
-	script, golang := startSide(t), startSide(t)
+	script, golang := startSideIsolated(t), startSideIsolated(t)
 	for _, s := range []*side{script, golang} {
 		// An operator pre-created the domain role with extra privilege and another
 		// password. The script leaves it alone (and the migrate preflight refuses it
@@ -412,7 +433,7 @@ func TestApplyDoesNotGrantTablePrivilegesAndNeverDropsOwned(t *testing.T) {
 // cases break PUBLIC's grant as well as the role's.
 func TestVerifyNamesEachBrokenPostconditionAndSeparatesThePublicCreateWarning(t *testing.T) {
 	t.Parallel()
-	s := startSide(t)
+	s := startSideIsolated(t)
 	options := testOptions(true)
 	s.runGo(t, options)
 	ctx := context.Background()
@@ -542,7 +563,7 @@ func TestGoLegRevokesTheSameStrayGrantsAsTheScript(t *testing.T) {
 // refuse for owning an object or being a member of another role.
 func TestVerifyRefusesRuntimeRolesThatOwnObjectsOrHaveMemberships(t *testing.T) {
 	t.Parallel()
-	s := startSide(t)
+	s := startSideIsolated(t)
 	options := testOptions(true)
 	s.runGo(t, options)
 	ctx := context.Background()
@@ -648,7 +669,7 @@ func TestVerifyRefusesAKedaRoleThatHoldsAnythingBeyondItsReadOnlyGrants(t *testi
 // readiness check, which the end-to-end test runs.
 func TestVerifyRuntimeRolesHoldOnlyWhatRolesAndRiverGrantOfAnyCatalogClass(t *testing.T) {
 	t.Parallel()
-	s := startSide(t)
+	s := startSideIsolated(t)
 	options := testOptions(true)
 	s.runGo(t, options)
 	ctx := context.Background()
@@ -716,7 +737,7 @@ func TestVerifyRuntimeRolesHoldOnlyWhatRolesAndRiverGrantOfAnyCatalogClass(t *te
 // through a role membership is as bad as one granted to it directly.
 func TestVerifyRefusesAKedaRoleThatCanWriteThroughPublicOrAMembership(t *testing.T) {
 	t.Parallel()
-	s := startSide(t)
+	s := startSideIsolated(t)
 	options := testOptions(true)
 	s.runGo(t, options)
 	ctx := context.Background()
@@ -878,7 +899,7 @@ func TestVerifyRunsTheRoleaclClosureForEveryConfiguredRole(t *testing.T) {
 // of another role or owns an object: the verdict, not just the query, applies to all.
 func TestVerifyReportsMembershipAndOwnershipForEveryConfiguredRole(t *testing.T) {
 	t.Parallel()
-	s := startSide(t)
+	s := startSideIsolated(t)
 	options := testOptions(true)
 	s.runGo(t, options)
 	ctx := context.Background()
@@ -922,7 +943,7 @@ func TestVerifyReportsMembershipAndOwnershipForEveryConfiguredRole(t *testing.T)
 // member of an existing NOLOGIN group named like the KEDA login gains no access.
 func TestApplyRefusesAnIneligiblePreExistingRoleBeforeChangingAnything(t *testing.T) {
 	t.Parallel()
-	s := startSide(t)
+	s := startSideIsolated(t)
 	options := testOptions(true)
 	ctx := context.Background()
 	for _, statement := range []string{

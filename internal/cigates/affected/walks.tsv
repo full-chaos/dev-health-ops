@@ -499,6 +499,7 @@ internal/queryapi/investmentexplain	resolve_model_name_golden_test.go	internal/q
 internal/queryapi/pepgate	census_test.go	internal/queryapi/pepgate	dir	*
 internal/queryapi/rowview	census_test.go	cmd	tree	*.go
 internal/queryapi/rowview	census_test.go	internal	tree	*.go
+internal/queryapi/rowview	census_types_test.go	unexpressed	-	-
 internal/queryapi/rowview	team_census_test.go	cmd	tree	*.go
 internal/queryapi/rowview	team_census_test.go	internal	tree	*.go
 internal/queryapi/server	build_routes_integration_test.go	unexpressed	-	-
@@ -507,6 +508,8 @@ internal/queryapi/server	edge_users_test.go	unexpressed	-	-
 internal/queryapi/server	endpoint_profile_action_fields_test.go	unexpressed	-	-
 internal/queryapi/server	endpoint_profile_rows_test.go	unexpressed	-	-
 internal/queryapi/server	endpoint_profile_same_line_test.go	unexpressed	-	-
+internal/queryapi/server	envelope_verifier_deleted_test.go	unexpressed	-	*.go
+internal/queryapi/server	envelope_verifier_deleted_test.go	unexpressed	-	-
 internal/queryapi/server	graphql_shadow_test.go	unexpressed	-	-
 internal/queryapi/server	internal_auth_test.go	unexpressed	-	*.go
 internal/queryapi/server	internal_auth_test.go	unexpressed	-	-

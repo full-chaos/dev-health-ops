@@ -677,6 +677,10 @@ const nullableIntoPlainSites = `
 // name another table's marker columns are refused by the server. Read by hand: the select list, the column types and the
 // nine scan targets are unchanged (day Date into **time.Time, the Float64 means and Nullable(Float64) sums into **float64,
 // partial_rows UInt64 into **uint64); only a WHERE line and two HAVING clauses were added.
+// CHAOS-14387: the readDaily pin is re-pinned by hand, digest copied from the hosted TestScanTypeCensus failure output (not computed):
+// the release-confidence subquery also counts, per day, the repository rows whose factor is unknown (countIf of a Nullable(Float64)
+// read of factors_json, wrapped in toUInt64). The four new columns are UInt64 (Nullable after the FULL OUTER JOIN, join_use_nulls = 1),
+// scanned into **uint64 like partial_rows; the nine earlier columns and their targets are unchanged.
 // CHAOS-14008: two pins re-pinned by hand after reading the moved statement, digests copied from the local TestScanTypeCensus
 // failure output (not computed). The testops_coverage_metrics_daily row that retires a day carries the new UInt8 column retracted
 // (not Nullable); dedupFromMeasureSource wraps its SELECT * in a WHERE (liverow predicate); scan targets and types are unchanged:
@@ -984,12 +988,16 @@ const nullableIntoPlainSites = `
 // and throughput loadThroughputHistory now scan a destination list (variadic-destinations): (day Date -> *time.Time,
 // sum(items_completed) UInt64 -> *uint64) and, for a team set only, doubly_seen = sumIf(items_completed UInt32) UInt64
 // -> *uint64 and team_set_rows = countIf UInt64 -> *uint64.
+// CHAOS-14844: loadFlaky re-pinned by hand, digest copied from the hosted TestScanTypeCensus failure output (Go run
+// 47159559936, job 144444184228, census_integration_test.go:345/348), not computed. flakyStatement selects four more
+// columns, the report completeness sums of the same days (toUInt64 of ifNull(sum(...), 0) three times and toUInt64 of a
+// countIf: UInt64, never NULL), scanned into *uint64: loadFlaky 30a056d1bfa6 -> f33c24f2e38b, scan +*uint64 x4.
 const unverifiedSites = `
 internal/queryapi/aggflame/clickhouse.go|fetchCycleBreakdown|*string,*float64,*uint64|b8b32f9d95ce|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadClusters|*string,*string,*uint64,*[]string,*string,*uint32|b58eaff2e339|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadClusters|*string,*uint64,*[]string|b58eaff2e339|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadDocDrift|*string,*uint64,*uint64|b9af3899a8aa|not-describable
-internal/queryapi/aianalytics/ai_opportunities.go|loadFlaky|*string,*uint64,**float64|30a056d1bfa6|not-describable
+internal/queryapi/aianalytics/ai_opportunities.go|loadFlaky|*string,*uint64,**float64,*uint64,*uint64,*uint64,*uint64|f33c24f2e38b|not-describable
 internal/queryapi/aianalytics/flow_opportunities.go|loadRepoFlowRows|*string,*uint64,**float64,**float64,**float64,**float64|ef00bca3cfd0|not-describable
 internal/queryapi/aianalytics/flow_opportunities.go|loadTeamFlowRows|*string,*uint64,**float64,**float64,**float64|d367281f4246|not-describable
 internal/queryapi/aianalytics/loaders.go|loadLabels|*string,*string|6fd7dd825355|spliced-select-list
@@ -1035,10 +1043,10 @@ internal/queryapi/home/queries_sync.go|FetchLatestSuccessfulSyncAt|**time.Time|d
 internal/queryapi/home/repolinked.go|readBasis|*string,*string,*uint8|bec283b1dd8b|spliced-select-list
 internal/queryapi/hotspots/hotspots.go|queryHotspotRows|*string,*string,*uint64,*uint32,*uint32,*float64,**float64,*float64|837ac7d59944|not-describable
 internal/queryapi/investment/qualitystats.go|FetchInvestmentQualityStats|*uint64,*uint64,*float64,*float64,*uint64,*uint64,*uint64,*uint64,*uint64,*uint64,*uint64|5e6e950d6208|not-describable
-internal/queryapi/investment/sunburst.go|FetchInvestmentSunburst|*string,*string,*string,*float64|9529e54bcb74|spliced-select-list
+internal/queryapi/investment/sunburst.go|FetchInvestmentSunburst|*string,*string,*string,*float64|912a79b71758|spliced-select-list
 internal/queryapi/investmentexplain/reader.go|FetchInvestmentBreakdown|*string,*string,*float64|3203de4e94e6|spliced-select-list
 internal/queryapi/investmentexplain/reader.go|FetchInvestmentThemeEffort|*string,*float64,*float64,*float64|84aa6b292d6b|spliced-select-list
-internal/queryapi/investmentexplain/workunitreader.go|FetchWorkUnitInvestments|*string,**string,**string,*time.Time,*time.Time,**string,**string,**string,**float64,*float64,*[]string,*[]float64,*[]string,*[]float64,**string,**float64,**string,**string,**string,**string,*time.Time|b07124d3fe2e|spliced-select-list
+internal/queryapi/investmentexplain/workunitreader.go|fetchWorkUnitInvestmentsPage|*string,**string,**string,*time.Time,*time.Time,**string,**string,**string,**float64,*float64,*[]string,*[]float64,*[]string,*[]float64,**string,**float64,**string,**string,**string,**string,*time.Time|570d1afdd9ce|spliced-select-list
 internal/queryapi/operatingreview/operatingreview.go|fetchChangeFailureAgg|[]any|aad205e1a63c|variadic-destinations
 internal/queryapi/people/metricqueries.go|fetchPersonBreakdown|*string,*float64|47087aebeb8d|spliced-select-list
 internal/queryapi/people/metricqueries.go|fetchPersonMetricSeries|*time.Time,*float64|246c8d13498d|spliced-select-list
@@ -1058,7 +1066,7 @@ internal/queryapi/routeswitch/class_decision_switch.go|Enabled|*string|8149f326d
 internal/queryapi/sankey/queries.go|fetchExpenseCounts|*float64,*float64,*float64|ac8f72260b87|not-describable
 internal/queryapi/sankey/queries.go|fetchStateStatusCounts|*string,*float64|f8e8e662bfe4|not-describable
 internal/queryapi/server/mcp_route.go|Scan|[]any|1e279b7ab0b3|variadic-destinations
-internal/queryapi/testopsrisk/testopsrisk.go|readDaily|**time.Time,**float64,**float64,**float64,**float64,**float64,**float64,**uint64,**float64|71a554202eff|not-describable
+internal/queryapi/testopsrisk/testopsrisk.go|readDaily|**time.Time,**float64,**float64,**float64,**float64,**float64,**float64,**uint64,**float64,**uint64,**uint64,**uint64,**uint64|1dc522742bcf|not-describable
 internal/queryapi/throughputforecast/clickhouse.go|loadBacklog|*uint64,*uint64,*uint64,*time.Time|3b5624d422db|not-describable
 internal/queryapi/throughputforecast/clickhouse.go|loadStaleWIP|**float64,**float64,*uint64,*uint64,*time.Time|489a3c40fec3|not-describable
 internal/queryapi/throughputforecast/clickhouse.go|loadThroughputHistory|[]any|60c44c98cbac|variadic-destinations

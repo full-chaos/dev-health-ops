@@ -107,11 +107,10 @@ func TestUnregisteredDocumentLiteralReachesNoLogOutput(t *testing.T) {
 // CHAOS-9779: /query shares the dispatch handler, so a refusal before the
 // document is resolved carries the same not_resolved fields.
 func TestQueryEarlyRefusalCarriesTheNotResolvedFields(t *testing.T) {
-	verifier, _ := iaVerifier(t)
 	store := &fakeEdgeStore{}
 	auth := ecEdgeAuth(t, store)
 	mux := http.NewServeMux()
-	mux.Handle("/query", newDocumentDispatchHandler(os.Getenv, routeswitch.NewMux(routeswitch.StaticSwitch{}), map[string]string{}, verifier, auth, store, "", nil))
+	mux.Handle("/query", newDocumentDispatchHandler(os.Getenv, routeswitch.NewMux(routeswitch.StaticSwitch{}), map[string]string{}, auth, store, "", nil))
 	logs := &bytes.Buffer{}
 	traced := httpapi.TraceHandler(mux, httpapi.TraceOptions{Listener: "query-internal", Logger: slog.New(slog.NewJSONHandler(logs, nil))})
 	recorder := httptest.NewRecorder()

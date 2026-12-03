@@ -35,8 +35,8 @@ import (
 //   - An invoice with more lines than the event carries (lines.has_more)
 //     has its full line list read from Stripe; a failed read answers 500 so
 //     Stripe retries, never a partial list.
-//   - An amount the int4 columns cannot hold is refused with an error log,
-//     never stored as another number.
+//   - An amount the bigint columns cannot hold (past int64) is refused
+//     with an error log, never stored as another number.
 //   - The org is the first of: the invoice's metadata.org_id, the
 //     subscription's metadata.org_id (parent.subscription_details), the local
 //     subscription row for the Stripe subscription id, the license whose
@@ -96,31 +96,27 @@ func stripeRef(value pyjson.Value) string {
 }
 
 // intField is an integer field (fallback when absent, null or not an
-// integer). invoiceAmountsFit has refused any amount outside int32, the
-// column type, before a value reaches here.
+// integer). invoiceAmountsFit has refused any amount outside int64, the
+// bigint column type, before a value reaches here.
 func intField(value pyjson.Value, name string, fallback int64) int64 {
 	number, isInt := attr(value, name, nil).(pyjson.Int)
-	if !isInt || !fitsInt4(number) {
+	if !isInt || !number.IsInt64() {
 		return fallback
 	}
 	return number.Int64()
 }
 
-func fitsInt4(number pyjson.Int) bool {
-	return number.IsInt64() && number.Int64() <= 1<<31-1 && number.Int64() >= -1<<31
-}
-
-// invoiceAmountsFit reports the first invoice or line amount an int4
+// invoiceAmountsFit reports the first invoice or line amount a bigint
 // column cannot hold ("" when all fit).
 func invoiceAmountsFit(invoice pyjson.Value, lines []pyjson.Value) string {
 	for _, name := range []string{"amount_due", "amount_paid", "amount_remaining", "attempt_count"} {
-		if number, isInt := attr(invoice, name, nil).(pyjson.Int); isInt && !fitsInt4(number) {
+		if number, isInt := attr(invoice, name, nil).(pyjson.Int); isInt && !number.IsInt64() {
 			return name
 		}
 	}
 	for _, line := range lines {
 		for _, name := range []string{"amount", "quantity"} {
-			if number, isInt := attr(line, name, nil).(pyjson.Int); isInt && !fitsInt4(number) {
+			if number, isInt := attr(line, name, nil).(pyjson.Int); isInt && !number.IsInt64() {
 				return "lines." + name
 			}
 		}

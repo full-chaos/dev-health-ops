@@ -1493,21 +1493,23 @@ type ComplexityRoot struct {
 	}
 
 	TestOpsRiskResult struct {
-		ConfidenceDelta      func(childComplexity int) int
-		ConfidenceSpark      func(childComplexity int) int
-		DragDelta            func(childComplexity int) int
-		DragSpark            func(childComplexity int) int
-		FilterEmptyReason    func(childComplexity int) int
-		OrgID                func(childComplexity int) int
-		PipelineStability    func(childComplexity int) int
-		QuadrantData         func(childComplexity int) int
-		QualityDragBreakdown func(childComplexity int) int
-		QualityDragHours     func(childComplexity int) int
-		QualityDragPartial   func(childComplexity int) int
-		ReleaseConfidence    func(childComplexity int) int
-		StabilityDelta       func(childComplexity int) int
-		StabilitySpark       func(childComplexity int) int
-		Timeseries           func(childComplexity int) int
+		ConfidenceDelta                 func(childComplexity int) int
+		ConfidenceSpark                 func(childComplexity int) int
+		DragDelta                       func(childComplexity int) int
+		DragSpark                       func(childComplexity int) int
+		FilterEmptyReason               func(childComplexity int) int
+		OrgID                           func(childComplexity int) int
+		PipelineStability               func(childComplexity int) int
+		QuadrantData                    func(childComplexity int) int
+		QualityDragBreakdown            func(childComplexity int) int
+		QualityDragHours                func(childComplexity int) int
+		QualityDragPartial              func(childComplexity int) int
+		ReleaseConfidence               func(childComplexity int) int
+		ReleaseConfidencePartial        func(childComplexity int) int
+		ReleaseConfidenceUnknownFactors func(childComplexity int) int
+		StabilityDelta                  func(childComplexity int) int
+		StabilitySpark                  func(childComplexity int) int
+		Timeseries                      func(childComplexity int) int
 	}
 
 	TestOpsRiskSparkPoint struct {
@@ -8925,6 +8927,20 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.TestOpsRiskResult.ReleaseConfidence(childComplexity), true
 
+	case "TestOpsRiskResult.releaseConfidencePartial":
+		if e.complexity.TestOpsRiskResult.ReleaseConfidencePartial == nil {
+			break
+		}
+
+		return e.complexity.TestOpsRiskResult.ReleaseConfidencePartial(childComplexity), true
+
+	case "TestOpsRiskResult.releaseConfidenceUnknownFactors":
+		if e.complexity.TestOpsRiskResult.ReleaseConfidenceUnknownFactors == nil {
+			break
+		}
+
+		return e.complexity.TestOpsRiskResult.ReleaseConfidenceUnknownFactors(childComplexity), true
+
 	case "TestOpsRiskResult.stabilityDelta":
 		if e.complexity.TestOpsRiskResult.StabilityDelta == nil {
 			break
@@ -12491,6 +12507,14 @@ type TestOpsRiskQuadrantPoint {
 type TestOpsRiskResult {
   orgId: String!
   releaseConfidence: Float
+  """
+  True when any repository row of the latest day that has a releaseConfidence left a factor unknown (null in the stored breakdown, or not stored); releaseConfidence is then built from fewer than all four factors: an unknown coverage is left out and the other weights are renormalized, an unknown pipeline, tests or flake factor adds 0. A measured 0 is known. False when there is no releaseConfidence.
+  """
+  releaseConfidencePartial: Boolean!
+  """
+  The factors left unknown in releaseConfidence (see releaseConfidencePartial), each of coverage, flake, pipeline, tests, in that sorted order. Empty when every factor was known, and when there is no releaseConfidence. No other value is served.
+  """
+  releaseConfidenceUnknownFactors: [String!]!
   qualityDragHours: Float
   pipelineStability: Float
   timeseries: [TestOpsRiskTrendPoint!]!
@@ -51780,6 +51804,10 @@ func (ec *executionContext) fieldContext_Query_testopsRisk(ctx context.Context, 
 				return ec.fieldContext_TestOpsRiskResult_orgId(ctx, field)
 			case "releaseConfidence":
 				return ec.fieldContext_TestOpsRiskResult_releaseConfidence(ctx, field)
+			case "releaseConfidencePartial":
+				return ec.fieldContext_TestOpsRiskResult_releaseConfidencePartial(ctx, field)
+			case "releaseConfidenceUnknownFactors":
+				return ec.fieldContext_TestOpsRiskResult_releaseConfidenceUnknownFactors(ctx, field)
 			case "qualityDragHours":
 				return ec.fieldContext_TestOpsRiskResult_qualityDragHours(ctx, field)
 			case "pipelineStability":
@@ -61650,6 +61678,94 @@ func (ec *executionContext) fieldContext_TestOpsRiskResult_releaseConfidence(_ c
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsRiskResult_releaseConfidencePartial(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsRiskResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsRiskResult_releaseConfidencePartial(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ReleaseConfidencePartial, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsRiskResult_releaseConfidencePartial(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsRiskResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestOpsRiskResult_releaseConfidenceUnknownFactors(ctx context.Context, field graphql.CollectedField, obj *model.TestOpsRiskResult) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_TestOpsRiskResult_releaseConfidenceUnknownFactors(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ReleaseConfidenceUnknownFactors, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]string)
+	fc.Result = res
+	return ec.marshalNString2ᚕstringᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_TestOpsRiskResult_releaseConfidenceUnknownFactors(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestOpsRiskResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -82662,6 +82778,16 @@ func (ec *executionContext) _TestOpsRiskResult(ctx context.Context, sel ast.Sele
 			}
 		case "releaseConfidence":
 			out.Values[i] = ec._TestOpsRiskResult_releaseConfidence(ctx, field, obj)
+		case "releaseConfidencePartial":
+			out.Values[i] = ec._TestOpsRiskResult_releaseConfidencePartial(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "releaseConfidenceUnknownFactors":
+			out.Values[i] = ec._TestOpsRiskResult_releaseConfidenceUnknownFactors(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "qualityDragHours":
 			out.Values[i] = ec._TestOpsRiskResult_qualityDragHours(ctx, field, obj)
 		case "pipelineStability":

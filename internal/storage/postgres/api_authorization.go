@@ -361,6 +361,10 @@ func apiPosture() RolePosture {
 		// RequiredTables flags, which still grant it, until a later change
 		// drops it.
 		RetiredTableUpdates: []string{"sso_providers"},
+		// The integration sync and backfill triggers mint through the definer
+		// function (pgmigrate 0173), the one write path of sync_manual_triggers
+		// (CHAOS-10161).
+		RequiredFunctions: []string{MintSyncManualTriggerFunction},
 	}
 }
 

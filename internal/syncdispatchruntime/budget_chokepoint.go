@@ -37,7 +37,11 @@ type terminalDecision struct {
 // of other work finishing can ever make room; only that case may claim
 // "can never be admitted".
 type budgetUnfitness struct {
-	budgetKey      string
+	budgetKey string
+	// limitLabel is provider:dimension:route_family: it names the bucket in
+	// stored error text without the org id, host or credential fingerprint
+	// the budget key carries, and is itself a SYNC_BUDGET_BUCKET_LIMITS key.
+	limitLabel     string
 	estimatedUnits int
 	budgetLimit    int
 	durableUnits   int
@@ -310,15 +314,18 @@ func estimatedUnitsOf(entry map[string]any) int {
 	}
 }
 
-// budgetExhaustionErrorText ports _budget_exhaustion_error_text verbatim:
+// budgetExhaustionErrorText ports _budget_exhaustion_error_text:
 // operator-actionable failure text naming WHAT could not fit, BY HOW MUCH,
 // over WHAT window -- the "can never be admitted" claim appears only when
-// it is literally true (unfitness.permanent).
+// it is literally true (unfitness.permanent). One named difference: the
+// bucket is its limitLabel, never the budget key, because this text is
+// served to org admins and copied into the run, config and backfill error
+// columns (CHAOS-7944).
 func budgetExhaustionErrorText(unit budgetUnit, deferrals int, unfitness budgetUnfitness) string {
 	spanDays := unit.windowSpanDays()
 	head := fmt.Sprintf(
 		"sync budget deferral exhausted after %d deferrals: dataset '%s' estimates %d units against bucket '%s' whose cap is %d, over a %d-day window",
-		deferrals, unit.datasetKey, unfitness.estimatedUnits, unfitness.budgetKey, unfitness.budgetLimit, spanDays)
+		deferrals, unit.datasetKey, unfitness.estimatedUnits, unfitness.limitLabel, unfitness.budgetLimit, spanDays)
 	if unfitness.permanent {
 		return head + ", so it can never be admitted and was re-deferred instead of running"
 	}
@@ -379,6 +386,7 @@ func baselineUnfitness(estimates []budgetEstimate, baselineConsumption map[strin
 		}
 		candidate := budgetUnfitness{
 			budgetKey:      key,
+			limitLabel:     estimate.Bucket.Provider + ":" + estimate.Bucket.Dimension + ":" + estimate.RouteFamily,
 			estimatedUnits: estimate.EstimatedUnits,
 			budgetLimit:    limit,
 			durableUnits:   durable,

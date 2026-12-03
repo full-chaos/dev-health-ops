@@ -14,7 +14,7 @@ import (
 // changes nothing and Verify still passes it.
 func TestApplyCreatesTheMigratorLoginWithConnectOnly(t *testing.T) {
 	t.Parallel()
-	s := startSide(t)
+	s := startSideIsolated(t)
 	ctx := context.Background()
 	options := testOptions(false)
 	options.Migrator = Role{"parity_migrator", "parity-migrator-pass"}

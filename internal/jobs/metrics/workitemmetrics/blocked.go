@@ -195,6 +195,9 @@ func blockingEnds(sourceID, targetID, relationshipType, semanticsVersion string,
 //     store the keyword behind the text tier ("explicit_text:blocked by"; rows
 //     stored before CHAOS-8736 hold the bare keyword, read the same):
 //     "blocked by" is in the target's text, "blocking" in the source's.
+//   - A provider-attached PR to issue link (github_closing_reference,
+//     linear_attachment, jira_dev_status, gitlab_closing_reference) is on one side only: the pull request
+//     for a closing reference, the issue for the other two.
 //   - NOT DERIVABLE: gitlab's raw value "blocks" is both the native link
 //     type and a description keyword, and a row of unknown shape says
 //     nothing. Both items are then taken as writers. That ends the relation
@@ -203,6 +206,15 @@ func blockingEnds(sourceID, targetID, relationshipType, semanticsVersion string,
 func RelationWriters(sourceID, targetID, raw string) (source, target bool) {
 	if strings.HasPrefix(targetID, ExternalKeyPrefix) {
 		return true, false
+	}
+	// Provider-attached PR to issue links (CHAOS-10166): the source is the pull request, the target the tracker issue.
+	// A closing reference is read from the pull request alone. A Linear attachment, a Jira dev-status panel and a
+	// GitLab closed_by answer are read from the issue alone. A sync of the other side says nothing about the link.
+	switch raw {
+	case "github_closing_reference":
+		return true, false
+	case "linear_attachment", "jira_dev_status", "gitlab_closing_reference":
+		return false, true
 	}
 	provider := textRelationProvider(sourceID)
 	if provider != textRelationProvider(targetID) {

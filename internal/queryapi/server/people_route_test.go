@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -273,9 +272,6 @@ func TestNewPeopleSearchHandlerNonNumericLimitValidationError(t *testing.T) {
 // before Dispatch).
 func TestBuildPeopleSearchRouteEntryHandlerRejectsNonGET(t *testing.T) {
 	t.Setenv("CLICKHOUSE_URI", "clickhouse://localhost:8123/default")
-	t.Setenv("GO_API_ENVELOPE_JWKS_PATH", filepath.Join(t.TempDir(), "missing-jwks.json"))
-	t.Setenv("GO_API_ENVELOPE_ISSUER", "test-issuer")
-	t.Setenv("GO_API_ENVELOPE_AUDIENCE", "test-audience")
 
 	handler, cleanup, ok, err := buildPeopleSearchRoute(os.Getenv, nil)
 	if err != nil {

@@ -49,7 +49,7 @@ func TestSignerCompromisedReadsTheKeyStatesLatch(t *testing.T) {
 		{KeyID: "auth-c", State: StateCompromised, PublicKey: revoked},
 	}}
 	states := NewKeyStates(KeyStatesConfig{Source: source})
-	t.Cleanup(states.Close)
+	t.Cleanup(func() { states.Close(context.Background()) })
 	signer := NewFileSigner(FileConfig{KeyPath: dir + "/auth-a.pem", KeyID: "auth-a", States: states})
 	if _, err := signer.KeySet(context.Background()); err != nil {
 		t.Fatalf("key set: %v", err)

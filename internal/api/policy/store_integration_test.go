@@ -99,7 +99,8 @@ func migrate(t *testing.T, ctx context.Context, admin *pgxpool.Pool, roles map[s
 	options := riverstore.MigrationOptions{
 		Schema: "river", DomainRole: roles["domain"], QueueRole: roles["queue"],
 		APIRole: roles["api"], APIGrants: grants, APIColumnGrants: columns,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		APIFunctions: posture.RequiredFunctions,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if _, err := riverstore.ApplyPinnedMigrations(ctx, admin, options); err != nil {
 		t.Fatalf("ApplyPinnedMigrations: %v", err)
@@ -179,6 +180,18 @@ func TestAPIRoleEndToEnd(t *testing.T) {
 	for _, column := range postgres.APIPosture(false).ColumnScoped {
 		if _, err := admin.Exec(ctx, "ALTER TABLE public."+column.TableName+" ADD COLUMN IF NOT EXISTS "+column.ColumnName+" uuid"); err != nil {
 			t.Fatalf("stand-in column %s.%s: %v", column.TableName, column.ColumnName, err)
+		}
+	}
+	// The api posture's RequiredFunctions: a SECURITY DEFINER stand-in with
+	// EXECUTE revoked from PUBLIC, as its migration creates it.
+	for _, function := range postgres.APIPosture(false).RequiredFunctions {
+		for _, statement := range []string{
+			"CREATE FUNCTION public." + function + " RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'SELECT false'",
+			"REVOKE ALL ON FUNCTION public." + function + " FROM PUBLIC",
+		} {
+			if _, err := admin.Exec(ctx, statement); err != nil {
+				t.Fatalf("stand-in %s: %v", function, err)
+			}
 		}
 	}
 	for _, column := range postgres.DomainPosture().ColumnScoped {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -30,6 +31,10 @@ type stageCase struct {
 	late          time.Duration
 	cookie        string
 	consumed      bool
+	// logger receives the service log; nil discards it.
+	logger *slog.Logger
+	// subject is the Google account id the provider returns; empty is the default control-character id.
+	subject string
 }
 
 type consumedFlows struct{ scriptedFlows }
@@ -76,7 +81,11 @@ func runStage(t *testing.T, c stageCase, denials DenialAudit) (refusal, StoredPr
 	if c.noID {
 		delete(user, "id")
 	}
-	server := fakeGitLabUser(t, user, "g-1\x01")
+	googleSub := c.subject
+	if googleSub == "" {
+		googleSub = "g-1\x01"
+	}
+	server := fakeGitLabUser(t, user, googleSub)
 	var secret contracts.SecretString
 	raw, _ := json.Marshal(uuid.NewString())
 	if err := json.Unmarshal(raw, &secret); err != nil {
@@ -92,13 +101,17 @@ func runStage(t *testing.T, c stageCase, denials DenialAudit) (refusal, StoredPr
 	if c.consumed {
 		flows = &consumedFlows{}
 	}
+	logger := c.logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	svc, err := New(Config{
 		Providers: &fakeProviders{}, Flows: flows, Identities: ids,
 		Memberships: resolveMembers{found: true, role: "member"}, Entitlements: &countingEntitlements{allowed: true},
 		Sessions: &resolveSessions{}, StateSecret: secret, AppBaseURL: "https://app.example",
 		HTTPClient: server.Client(), OAuthEndpoints: &OAuthEndpoints{GoogleToken: server.URL + "/google/token",
 			Social: social.Endpoints{GitLabBase: server.URL, GoogleTokenInfo: server.URL + "/google/tokeninfo", GoogleUserInfo: server.URL + "/google/userinfo"}},
-		DenialAudit: denials, SignInRecord: noSignInRecord{}, Now: func() time.Time { return now },
+		DenialAudit: denials, SignInRecord: noSignInRecord{}, Now: func() time.Time { return now }, Logger: logger,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,8 +138,10 @@ func runStage(t *testing.T, c stageCase, denials DenialAudit) (refusal, StoredPr
 		cookie = "cookie-1"
 	}
 	cookieName := oauthLoginNonceCookieName(state.ID)
-	_, _, failure := svc.callbackOAuth(context.Background(), row, CallbackInput{Code: "c", State: token,
+	_, _, err = svc.callbackOAuthAdmitted(context.Background(), row, CallbackInput{Code: "c", State: token,
 		Cookie: func(name string) (string, bool) { return cookie, name == cookieName }})
+	var failure *Error
+	errors.As(err, &failure)
 	return refusalOf(t, failure), row, failure
 }
 

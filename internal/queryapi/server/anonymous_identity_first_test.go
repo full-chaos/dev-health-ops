@@ -16,16 +16,15 @@ import (
 // an oracle on body validity and opens the parser to anonymous input.
 func TestAnonymousDocumentRoutesRefuseBeforeReadingTheBody(t *testing.T) {
 	getenv := getenvFunc(func(string) string { return "" })
-	verifier, _ := iaVerifier(t)
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"probe": true})
 	mux.Register("probe", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	byDigest := map[string]string{digestHex(iaDocument): "probe"}
 	allow := func(context.Context, string) (bool, error) { return true, nil }
 	routes := map[string]http.Handler{
-		"/query":               newDocumentDispatchHandler(getenv, mux, byDigest, verifier, nil, nil, "", nil),
-		"/query/proof":         newDocumentDispatchHandler(getenv, mux, byDigest, verifier, nil, nil, digest.KindQuery, nil),
-		"/query/proof-write":   newDocumentDispatchHandler(getenv, mux, byDigest, verifier, nil, nil, digest.KindMutation, allow),
-		"/query/run-operation": newDocumentDispatchHandler(getenv, mux, byDigest, verifier, nil, nil, "", nil),
+		"/query":               newDocumentDispatchHandler(getenv, mux, byDigest, nil, nil, "", nil),
+		"/query/proof":         newDocumentDispatchHandler(getenv, mux, byDigest, nil, nil, digest.KindQuery, nil),
+		"/query/proof-write":   newDocumentDispatchHandler(getenv, mux, byDigest, nil, nil, digest.KindMutation, allow),
+		"/query/run-operation": newDocumentDispatchHandler(getenv, mux, byDigest, nil, nil, "", nil),
 	}
 	bodies := map[string]string{
 		"empty":       "",

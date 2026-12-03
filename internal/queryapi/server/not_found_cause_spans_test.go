@@ -113,8 +113,7 @@ func spanFieldTextForServer(span *tracepb.Span) string {
 // same cause for an unregistered document; the edge is not the only door.
 func TestInternalQueryUnregisteredDocument404SpanSaysUnregisteredDocument(t *testing.T) {
 	read := installSpanTracing(t, "1")
-	verifier, _ := iaVerifier(t)
-	handler, _ := iaDispatch(t, verifier)
+	handler, _ := iaDispatch(t)
 	traced := httpapi.TraceHandler(handler, httpapi.TraceOptions{Listener: "internal", TrustRemoteSampling: true, ProbePaths: queryProbePaths})
 	body := strings.NewReader(`{"query":"query { notRegistered { id } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/query", body)

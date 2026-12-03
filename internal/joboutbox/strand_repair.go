@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,6 +76,13 @@ type StrandRepairResult struct {
 	// and the contention is invisible, breaking the same "counted, not
 	// filtered" rule the other refusals follow.
 	SkippedRaceLost int
+	// SkippedJobIdentity counts delivered outbox rows whose domain row is
+	// unfinished but whose River job's args do not name that domain row (an id
+	// reused after a partial restore, a job edited by hand). The shape surveys
+	// bind job.args to the domain row, so they never select such a row; this
+	// count is the only trace of it. JobIdentityMismatches names the rows.
+	SkippedJobIdentity    int
+	JobIdentityMismatches []JobIdentityMismatch
 	// RetiredKindObservations (r1 finding F1, codex, CHAOS-4438): rows in
 	// worker_job_outbox whose job_kind names a Go kind that has since been
 	// deleted outright (investment.dispatch/chunk/finalize -- registered
@@ -146,6 +154,14 @@ type StrandRepairResult struct {
 	// StaleFinalizeLevels is a LEVEL: the standing refusals of the last pass
 	// that read them, nil when this pass did not.
 	StaleFinalizeLevels *StaleFinalizeLevels
+}
+
+// JobIdentityMismatch names one delivered outbox row and the River job it
+// points at. Neither value is read from the row's args.
+type JobIdentityMismatch struct {
+	OutboxID   string
+	RiverJobID int64
+	JobKind    string
 }
 
 // retiredKindsObservationCap is deliberately independent of the reconciler's
@@ -231,7 +247,18 @@ type StrandRepair struct {
 	// staleFinalize is the stale-finalize stage (stale_finalize_repair.go);
 	// nil until SetStaleFinalizeRedriver enables it.
 	staleFinalize *staleFinalizeStage
+	// identityInterval is the least time between two job-identity surveys. Zero
+	// disables the survey.
+	identityInterval time.Duration
+	identityMu       sync.Mutex
+	identityLast     time.Time
 }
+
+// defaultIdentitySurveyInterval spaces the job-identity survey. That survey
+// cannot use River's args index (a mismatched job is by definition not
+// reachable through it), so it walks delivered outbox rows of the shape's
+// kind; CHAOS-8421 removed exactly such a walk from the every-second pass.
+const defaultIdentitySurveyInterval = 10 * time.Minute
 
 // strandShape is one domain's predicate in both the forms a pass needs: an
 // unlocked survey that gathers candidates for the execution-state check, and a
@@ -242,12 +269,30 @@ type strandShape struct {
 	name   string
 	survey string
 	lock   string
+	// identity is the survey with the River job's domain binding negated: the
+	// delivered rows the shape survey cannot reach because their job's args do
+	// not name the row's domain row. Empty for a shape that does not bind
+	// job.args.
+	identity string
+}
+
+const jobArgsDomainBinding = "AND job.args @> jsonb_build_object"
+
+// identitySurveyFor derives the identity survey from the shape's own template,
+// so the two cannot disagree about which domain rows are unfinished.
+func identitySurveyFor(template, jobTable string) string {
+	if strings.Count(template, jobArgsDomainBinding) != 1 {
+		return ""
+	}
+	negated := strings.Replace(template, jobArgsDomainBinding, "AND NOT job.args @> jsonb_build_object", 1)
+	return fmt.Sprintf(negated, jobTable, "", "")
 }
 
 func newStrandShape(name, template, jobTable string) strandShape {
 	return strandShape{
-		name:   name,
-		survey: fmt.Sprintf(template, jobTable, "", ""),
+		name:     name,
+		survey:   fmt.Sprintf(template, jobTable, "", ""),
+		identity: identitySurveyFor(template, jobTable),
 		// Phase 3 matches the surveyed (outbox id, river_job_id) PAIR, not the
 		// id alone. Matching on the id would be an ABA hole: between the survey
 		// and the lock another replica can rearm the row and the relay can mint
@@ -290,6 +335,7 @@ func NewStrandRepair(
 		},
 		undeliveredCeiling: DefaultUndeliveredCeiling,
 		riverJobTable:      jobTable,
+		identityInterval:   defaultIdentitySurveyInterval,
 	}, nil
 }
 
@@ -382,7 +428,51 @@ func (repair *StrandRepair) Step(
 	}
 	result.RetiredKindObservations = observed
 	result.RetiredKindObservationsTruncated = retiredKindObservationsLikelyTruncated(len(observed))
+	mismatches, err := repair.surveyJobIdentity(ctx, now, limit)
+	result.SkippedJobIdentity = len(mismatches)
+	result.JobIdentityMismatches = mismatches
+	if err != nil {
+		return result, fmt.Errorf("job identity survey: %w", err)
+	}
 	return result, nil
+}
+
+// surveyJobIdentity counts delivered rows whose River job does not name the
+// row's domain row. It is read-only: nothing here can rearm such a row, since
+// the job it points at belongs to something else.
+func (repair *StrandRepair) surveyJobIdentity(
+	ctx context.Context,
+	now time.Time,
+	limit int,
+) ([]JobIdentityMismatch, error) {
+	if repair.identityInterval <= 0 {
+		return nil, nil
+	}
+	repair.identityMu.Lock()
+	due := repair.identityLast.IsZero() || !now.Before(repair.identityLast.Add(repair.identityInterval))
+	if due {
+		repair.identityLast = now
+	}
+	repair.identityMu.Unlock()
+	if !due {
+		return nil, nil
+	}
+	var mismatches []JobIdentityMismatch
+	for _, shape := range repair.shapes {
+		if shape.identity == "" {
+			continue
+		}
+		found, err := repair.survey(ctx, shape.identity, now, limit)
+		if err != nil {
+			return mismatches, fmt.Errorf("shape %q: %w", shape.name, err)
+		}
+		for _, candidate := range found {
+			mismatches = append(mismatches, JobIdentityMismatch{
+				OutboxID: candidate.outboxID, RiverJobID: candidate.riverJobID, JobKind: candidate.jobKind,
+			})
+		}
+	}
+	return mismatches, nil
 }
 
 // observeRetiredKinds surveys for any worker_job_outbox row naming a kind

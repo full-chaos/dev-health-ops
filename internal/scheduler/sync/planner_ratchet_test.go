@@ -50,7 +50,7 @@ func TestHeavyRatchetOpenStartSurvivesTheWholePlanner(t *testing.T) {
 	}
 	source := PlanSource{ID: "source", ExternalID: "owner/repo", Provider: "github"}
 
-	start, end, ok := resolveWindow(input, source, PlanDataset{Key: "forced-heavy-none"}, spec, now, now)
+	start, end, ok := resolveWindow(input, source, PlanDataset{Key: "forced-heavy-none"}, spec, now, now, "forced-heavy-none")
 
 	if !ok {
 		t.Fatal("resolveWindow planned no unit for a HEAVY open-start dataset")

@@ -71,11 +71,14 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 			result.Effects.ResetForReplay += commitResult.ResetForReplay
 			result.Effects.IdempotentReplay += commitResult.IdempotentReplay
 			if commitErr != nil {
+				logChunkGroupFlush(session.Claim, flushReasonDrain, chunkRunRows(chunk), commitErr)
 				return commitErr
 			}
 			if _, err := executor.markChunkCommitted(workContext, session.Claim, store, observer, ordinal, chunk); err != nil {
+				logChunkGroupFlush(session.Claim, flushReasonDrain, chunkRunRows(chunk), err)
 				return err
 			}
+			logChunkGroupFlush(session.Claim, flushReasonDrain, chunkRunRows(chunk), nil)
 			committedThisAttempt++
 			if (committedThisAttempt >= policy.MaxChunksPerAttempt || attemptElapsed() >= policy.MaxWallTime) && ordinal+1 < checkpoint.PreparedChunks {
 				return newChunkContinuation(policy, executor.now().Add(time.Second), committedThisAttempt, attemptElapsed())
@@ -272,11 +275,15 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 		}
 		// commitGroup is commitPrepared inside its chunk_commit span; the span counts the chunks this call confirmed (a
 		// prefix of the group: the chunks commit in order and the first error ends the call).
-		commitGroup := func(emission ChunkRouteEmission, preparedGroup []PreparedProviderChunk) error {
+		// The span and the Info line also name why the group was committed (flushReason*) and how many runs it holds
+		// (the ci_pipeline_runs rows of the whole prepared group, whatever this call confirmed).
+		commitGroup := func(emission ChunkRouteEmission, preparedGroup []PreparedProviderChunk, reason string) error {
 			span := startChunkCommitSpan(workContext)
 			before := confirmedThisAttempt
 			err := commitPrepared(emission, preparedGroup)
-			endChunkCommitSpan(workContext, span, preparedGroup[:confirmedThisAttempt-before], err)
+			runs := groupRunRows(preparedGroup)
+			endChunkCommitSpan(workContext, span, preparedGroup[:confirmedThisAttempt-before], reason, runs, err)
+			logChunkGroupFlush(session.Claim, reason, runs, err)
 			return err
 		}
 		prepareAndCommit := func(emission ChunkRouteEmission) error {
@@ -284,7 +291,7 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 			if err != nil {
 				return err
 			}
-			return commitGroup(emission, preparedGroup)
+			return commitGroup(emission, preparedGroup, flushReasonDirect)
 		}
 		// pending is a coalesced group of contiguous coalescable emissions that is
 		// not durable yet. It is committed (flushed) before any emission that
@@ -293,9 +300,9 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 		// CursorBefore, so a restart re-reads it: nothing is skipped or written twice.
 		var pending *ChunkRouteEmission
 		heldEmissions := 0
-		// flush commits the held group; prepared says the group became durable at its ordinals (its prepare succeeded),
-		// whatever the commit then did.
-		flush := func() (prepared bool, err error) {
+		// flush commits the held group, for reason; prepared says the group became durable at its ordinals (its prepare
+		// succeeded), whatever the commit then did.
+		flush := func(reason string) (prepared bool, err error) {
 			if pending == nil {
 				return false, nil
 			}
@@ -305,7 +312,7 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 			if err != nil {
 				return false, err
 			}
-			return true, commitGroup(group, preparedGroup)
+			return true, commitGroup(group, preparedGroup, reason)
 		}
 		// stageAfterFlush keeps the emission whose arrival ended a durable held group: when that flush stops the attempt
 		// (continuation) or fails after its prepare, the emission is prepared as its own group, not dropped, and the next
@@ -323,7 +330,7 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 			pending = &group
 			heldEmissions++
 			if attemptElapsed() >= policy.MaxWallTime {
-				_, err := flush()
+				_, err := flush(flushReasonWallBound)
 				return err
 			}
 			return nil
@@ -335,7 +342,7 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 					return err
 				}
 				if emission.Barrier {
-					_, err := flush()
+					_, err := flush(flushReasonBarrier)
 					return err
 				}
 				if err := emission.Batch.validate(descriptor); err != nil {
@@ -345,7 +352,7 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 					if merged, ok := coalesceChunkEmissions(session.Claim, policy, *pending, emission, nextOrdinal, executor.now()); ok {
 						return hold(merged)
 					}
-					if prepared, err := flush(); err != nil {
+					if prepared, err := flush(flushReasonNonJoinable); err != nil {
 						if !prepared {
 							return err
 						}
@@ -369,7 +376,7 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 					"provider", session.Claim.Provider, "dataset", session.Claim.Dataset, "unit", session.Claim.ID,
 					"held_emissions", heldEmissions)
 				pending, heldEmissions = nil, 0
-			} else if _, flushErr := flush(); flushErr != nil && !errors.As(flushErr, new(ChunkContinuationError)) {
+			} else if _, flushErr := flush(flushReasonSourceError); flushErr != nil && !errors.As(flushErr, new(ChunkContinuationError)) {
 				// A continuation here means the group committed and reached a bound: the source error stays the result.
 				streamErr = errors.Join(streamErr, flushErr)
 			}
@@ -394,6 +401,40 @@ func (executor CompleteRouteExecutor) executeChunkedStreaming(
 		return loadChunkedFinalResult(workContext, session.Claim, store, rule, checkpoint.TotalChunks, &result, executor.now())
 	})
 	return result, err
+}
+
+// chunkRunRows is the runs of a chunk: its ci_pipeline_runs rows, one per run of the runs phase. It is the one meaning of
+// runs_in_group on every path, so the runs of all committed lines add up to the rows the sink received (an emission with no
+// run row, such as a report page or an open-phase skip, holds 0 runs; a chunk of another route has none).
+func chunkRunRows(chunk PreparedProviderChunk) int {
+	runs := 0
+	for _, effect := range chunk.Effects {
+		if effect.Destination == "ci_pipeline_runs" {
+			runs += len(effect.Rows)
+		}
+	}
+	return runs
+}
+
+func groupRunRows(group []PreparedProviderChunk) int {
+	runs := 0
+	for _, chunk := range group {
+		runs += chunkRunRows(chunk)
+	}
+	return runs
+}
+
+// logChunkGroupFlush writes the one Info line of a commitGroup call (counts and tokens only, the correlation keys of the
+// lease-lost warning of the held group): why the group was committed, how many runs it holds, and whether it committed.
+// A group that reached an attempt bound is committed.
+func logChunkGroupFlush(claim Claim, reason string, runs int, err error) {
+	outcome := "committed"
+	if err != nil && !errors.Is(err, ErrChunkContinuation) {
+		outcome = "failed"
+	}
+	slog.Info("sync_provider_chunk_group_flush",
+		"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
+		"flush_reason", reason, "runs_in_group", runs, "outcome", outcome)
 }
 
 // markChunkCommitted marks one prepared chunk committed and tells the route's

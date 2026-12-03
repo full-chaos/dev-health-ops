@@ -107,6 +107,17 @@ func gitLabRequestPlan(dataset string, spanDays int) []RequestEstimate {
 			{BudgetRESTCore, max(6, 6*spanDays), "low", "pipelines"},
 			{BudgetRESTCore, gitLabDeploymentsMaximumPerPage, "low", "pipelines"},
 		}
+	case "prs":
+		// gitlab/prs is a dispatched, plannable route. Python's own estimate
+		// (gitlab/budget.py) has no per-request terms for it; every input
+		// Collect does not bound is a NAMED assumption (gitlab_prs_plan.go).
+		// The second term is the per-MR commit listing
+		// (GET /merge_requests/:iid/commits), which Collect sends for every
+		// in-window MR and no earlier plan counted.
+		return []RequestEstimate{
+			{BudgetRESTCore, gitLabPRsRESTUnits(spanDays), "medium", "merge_requests"},
+			{BudgetRESTCore, gitLabPRsCommitFanOutUnits(spanDays), "low", "merge_requests"},
+		}
 	case "incidents":
 		return []RequestEstimate{
 			{Dimension: BudgetRESTCore, Units: max(1, spanDays), Confidence: "medium", RouteFamily: "issues"},

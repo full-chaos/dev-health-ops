@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"embed"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -27,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/full-chaos/dev-health-ops/internal/goapiproof"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/digest"
 	"github.com/full-chaos/dev-health-ops/internal/signingkey"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/edtokens"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/issuerstub"
@@ -103,6 +103,14 @@ type registeredEdgeDocument struct {
 // postFreezeOperations are registered operations with no frozen Python answer (CHAOS-8598: capacityCompletionDistribution, an MCP-only read).
 var postFreezeOperations = map[string]bool{"capacityCompletionDistribution": true}
 
+// removedFirstTexts are the operations whose first registered text CHAOS-8001 removed, with the fixture that keeps
+// its bytes. The frozen golden holds Python's answer to that text; query-api now refuses it.
+var removedFirstTexts = map[string]string{
+	"aiAttributedPrs":  "wire_capture/aiattributedprs_v1_captured.graphql",
+	"aiImpactSummary":  "wire_capture/aiimpactsummary_v1_captured.graphql",
+	"capacityForecast": "wire_form/capacityForecast.v1.graphql",
+}
+
 func registeredEdgeDocuments(t *testing.T, root string) []registeredEdgeDocument {
 	t.Helper()
 	trackRepoHere(t)
@@ -124,7 +132,8 @@ func registeredEdgeDocuments(t *testing.T, root string) []registeredEdgeDocument
 	// the current text has no frozen answer. So an operation with a legacy text is measured on its OLDEST legacy
 	// text (the one the golden saw), one document per operation as before. The recordings are stopped, so the
 	// golden is not recorded again: the current text of such an operation is pinned by the Go tests of its
-	// registered document, and this selection goes away when the legacy text is removed (CHAOS-8001).
+	// registered document. CHAOS-8001 removed the first text of the operations in removedFirstTexts: it is no
+	// longer registered, so it is read from its fixture (the bytes the golden holds) and declared refused.
 	measured := map[string]registeredEdgeDocument{}
 	for _, doc := range docs {
 		held, seen := measured[doc.Operation]
@@ -134,6 +143,21 @@ func registeredEdgeDocuments(t *testing.T, root string) []registeredEdgeDocument
 		case doc.Legacy && !held.Legacy:
 			measured[doc.Operation] = doc
 		}
+	}
+	for operation, fixture := range removedFirstTexts {
+		held, registered := measured[operation]
+		if !registered {
+			t.Fatalf("removedFirstTexts names %q, which registrydump does not list: remove the stale entry", operation)
+		}
+		data, err := os.ReadFile(filepath.Join(root, "internal", "queryapi", "server", "testdata", fixture))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(data)
+		if digest.Document(text) == held.Digest {
+			t.Fatalf("removedFirstTexts names %q, whose fixture is still the registered text: the first text is not removed", operation)
+		}
+		measured[operation] = registeredEdgeDocument{Operation: operation, Document: text, Digest: digest.Document(text), Kind: held.Kind, Legacy: true}
 	}
 	// An operation registered after the freeze has no Python answer and the recordings are stopped, so it cannot be in the golden. Its
 	// document is pinned by the Go tests of the operation itself. A name here that is not registered is stale and fails the run.
@@ -154,28 +178,6 @@ func registeredEdgeDocuments(t *testing.T, root string) []registeredEdgeDocument
 	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].Operation < docs[j].Operation })
 	return docs
-}
-
-// edgeOracleJWKS writes an Ed25519 JWKS for the envelope verifier Build
-// requires and returns its path and the private key.
-func edgeOracleJWKS(t *testing.T) (string, ed25519.PrivateKey) {
-	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub),
-		"kid": "edge-oracle", "use": "sig", "alg": "EdDSA",
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "jwks.json")
-	if err := os.WriteFile(path, doc, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path, priv
 }
 
 // edgeIssuer is an in-test HTTPS access-token issuer (issuerstub): its URL is the iss of the tokens it mints, and
@@ -429,13 +431,9 @@ func startEdgePlane(t *testing.T, ctx context.Context, venue *venueoracle.Venue,
 	t.Helper()
 	// query-api: the real Build over the real settings, the real Listeners. Its access tokens are the live class:
 	// user access tokens of the issuer at issuerURL (startEdgeIssuer).
-	jwksPath, _ := edgeOracleJWKS(t)
 	settings := map[string]string{
 		"CLICKHOUSE_URI":               venue.AdminClickHouseURI(t, venue.GoClickHouseDB),
 		"GO_API_REGISTRY_POSTGRES_URI": venue.AdminURI(t, venue.GoDB),
-		"GO_API_ENVELOPE_JWKS_PATH":    jwksPath,
-		"GO_API_ENVELOPE_ISSUER":       "edge-oracle-issuer",
-		"GO_API_ENVELOPE_AUDIENCE":     "edge-oracle-audience",
 		accessTokenIssuerEnvVar:        issuerURL,
 		"CORS_ALLOWED_ORIGINS":         edgeOracleOrigin,
 	}
@@ -506,6 +504,13 @@ func edgeOracleCases(t *testing.T, docs []registeredEdgeDocument, venue *venueor
 		if doc.Operation == "createSavedReport" {
 			writes = append(writes, post)
 			continue
+		}
+		if _, removed := removedFirstTexts[doc.Operation]; removed {
+			for _, c := range []*edgeCase{&post, &get} {
+				c.declared = "removed first text (CHAOS-8001): Python answered it, query-api no longer registers it and refuses it"
+				c.pyWant = edgeAnswer{status: 200, body: `{"data":{"` + doc.Operation + `"`}
+				c.goWant = edgeAnswer{status: 404}
+			}
 		}
 		cases = append(cases, post)
 		// A mutation as GET too: both planes must refuse it, never run it.

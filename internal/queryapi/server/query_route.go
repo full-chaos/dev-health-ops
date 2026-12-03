@@ -3,7 +3,7 @@
 // enabling a document, it describes the history before that change.
 //
 // CHAOS-4367 Wave 1: wires the ONE live route this binary now serves --
-// featureFlags -- behind routeswitch.Mux, gated by a verified effective-principal envelope. See
+// featureFlags -- behind routeswitch.Mux, gated by the internal identity carrier. See
 // main.go's package doc for what Wave 0 left empty; this file is what
 // Wave 1 adds on top of it.
 //
@@ -49,7 +49,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/digest"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/featureflags"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/routeswitch"
 	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 )
@@ -3579,7 +3578,7 @@ const registeredCapacityCompletionDistributionDocument = `query CapacityCompleti
 
 // registeredCapacityForecastV3Document is the text capacityForecast accepted BEFORE it asked how its backlogSize was
 // found (backlogState, backlogAsOfDay, CHAOS-7508): the text CHAOS-8477 registered. It stays a legacy text (see
-// legacyDigestsByOperation), beside V2 and V1 below, so a web build still sending it keeps working while the new web
+// legacyDigestsByOperation), beside V2 below, so a web build still sending it keeps working while the new web
 // rolls out; the operation's ONE current document is registeredCapacityForecastDocument above. Wire form, same
 // provenance: testdata/wire_form/capacityForecast.v3.graphql.
 const registeredCapacityForecastV3Document = `query CapacityForecast($orgId: String!, $input: CapacityForecastInput) {
@@ -3629,7 +3628,7 @@ const registeredCapacityForecastV3Document = `query CapacityForecast($orgId: Str
 
 // registeredCapacityForecastV2Document is the text capacityForecast accepted BEFORE it asked for `runs` and for
 // `cumulativeShare` on the bins of completionDistribution (CHAOS-8477): the text CHAOS-7994 registered. It stays a
-// legacy text (see legacyDigestsByOperation), beside V1 below, so a web build still sending it keeps working
+// legacy text (see legacyDigestsByOperation), beside V3 above, so a web build still sending it keeps working
 // while the new web rolls out; the operation's ONE current document is registeredCapacityForecastDocument above.
 // Wire form, same provenance: testdata/wire_form/capacityForecast.v2.graphql.
 const registeredCapacityForecastV2Document = `query CapacityForecast($orgId: String!, $input: CapacityForecastInput) {
@@ -3668,38 +3667,6 @@ const registeredCapacityForecastV2Document = `query CapacityForecast($orgId: Str
       }
       __typename
     }
-    __typename
-  }
-}`
-
-// registeredCapacityForecastV1Document is the text capacityForecast accepted BEFORE it asked for
-// completionDistribution (CHAOS-7994, CHAOS-8000 dual accept). It stays a legacy text (see
-// legacyDigestsByOperation) so a web build still sending it keeps working while the new web rolls out; the
-// operation's ONE current document is registeredCapacityForecastDocument above. Wire form, same provenance:
-// testdata/wire_form/capacityForecast.v1.graphql.
-const registeredCapacityForecastV1Document = `query CapacityForecast($orgId: String!, $input: CapacityForecastInput) {
-  capacityForecast(orgId: $orgId, input: $input) {
-    forecastId
-    computedAt
-    teamId
-    workScopeId
-    backlogSize
-    targetItems
-    targetDate
-    p50Date
-    p85Date
-    p95Date
-    p50Days
-    p85Days
-    p95Days
-    p50Items
-    p85Items
-    p95Items
-    throughputMean
-    throughputStddev
-    historyDays
-    insufficientHistory
-    highVariance
     __typename
   }
 }`
@@ -4883,9 +4850,60 @@ const registeredTestopsTestWindowV1Document = `query TestOpsTestWindow($orgId: S
 // registeredTestopsRiskDocument is the registered document for the
 // `testopsRisk` operation, the exact wire-form text a real web client
 // sends (testdata/wire_capture/testopsrisk_captured.graphql).
-// CHAOS-14502: it also selects `filterEmptyReason`, the server's reason for an empty team-scoped answer; the text before stays accepted
-// as a legacy text.
+// CHAOS-14387: it also selects `releaseConfidencePartial` and `releaseConfidenceUnknownFactors`, right after `releaseConfidence`: which
+// factors the score stood on. The text before stays accepted as a legacy text.
 const registeredTestopsRiskDocument = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
+  testopsRisk(orgId: $orgId, input: $input) {
+    releaseConfidence
+    releaseConfidencePartial
+    releaseConfidenceUnknownFactors
+    qualityDragHours
+    pipelineStability
+    timeseries {
+      date
+      riskScore
+      __typename
+    }
+    qualityDragBreakdown {
+      category
+      hours
+      __typename
+    }
+    qualityDragPartial
+    quadrantData {
+      id
+      name
+      pipelineSuccessRate
+      testPassRate
+      __typename
+    }
+    confidenceSpark {
+      ts
+      value
+      __typename
+    }
+    confidenceDelta
+    dragSpark {
+      ts
+      value
+      __typename
+    }
+    dragDelta
+    stabilitySpark {
+      ts
+      value
+      __typename
+    }
+    stabilityDelta
+    filterEmptyReason
+    __typename
+  }
+}`
+
+// registeredTestopsRiskV4Document is the text of `testopsRisk` BEFORE the web selected the release-confidence completeness fields
+// (CHAOS-14387; testdata/wire_capture/testopsrisk_v4_captured.graphql). It stays a legacy text (see legacyDigestsByOperation) so a web build
+// still sending it keeps working while the new web rolls out.
+const registeredTestopsRiskV4Document = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
   testopsRisk(orgId: $orgId, input: $input) {
     releaseConfidence
     qualityDragHours
@@ -5161,84 +5179,6 @@ const registeredAiImpactSummaryDocument = `query AIImpactSummary($orgId: String!
       testGapPrs
       testGapRate
       day
-      __typename
-    }
-    repoBreakdown {
-      scopeId
-      scopeLabel
-      aiPrsTotal
-      aiAssistedPrRatio
-      reworkRateDelta
-      __typename
-    }
-    teamBreakdown {
-      scopeId
-      scopeLabel
-      aiPrsTotal
-      aiAssistedPrRatio
-      reworkRateDelta
-      __typename
-    }
-    __typename
-  }
-}`
-
-// registeredAiImpactSummaryV1Document is the text of `aiImpactSummary` BEFORE the Impact page asked for `daily.day`
-// (CHAOS-7992, CHAOS-8000 dual accept): a web build still on the old text keeps working while the new one rolls out.
-// Listed in legacyDigestsByOperation; remove it with the cleanup ticket once no client sends it
-// (testdata/wire_capture/aiimpactsummary_v1_captured.graphql).
-const registeredAiImpactSummaryV1Document = `query AIImpactSummary($orgId: String!, $dateRange: AIDateRangeInput!, $scope: AIScopeInput) {
-  aiImpactSummary(orgId: $orgId, dateRange: $dateRange, scope: $scope) {
-    orgId
-    startDate
-    endDate
-    totalPrs
-    aiAssistedPrs
-    agentCreatedPrs
-    humanPrs
-    unknownPrs
-    aiAssistedPrRatio
-    dataAvailable
-    computedAt
-    byBucket {
-      bucket
-      prsTotal
-      prsMerged
-      aiAssistedPrRatio
-      agentCreatedPrCount
-      cycleTimeAvgHours
-      aiCycleTimeDeltaHours
-      aiReviewAmplification
-      reworkDragRate
-      revertRate
-      incidentDragRate
-      testGapRate
-      leverage {
-        prsComponent
-        cycleTimeComponent
-        reviewComponent
-        reworkComponent
-        testComponent
-        incidentComponent
-        __typename
-      }
-      __typename
-    }
-    daily {
-      bucket
-      prsTotal
-      prsMerged
-      cycleTimeAvgHours
-      reviewsPerPr
-      changesRequestedPerPr
-      reworkPrs
-      reworkRate
-      revertPrs
-      revertRate
-      incidentsCount
-      incidentRate
-      testGapPrs
-      testGapRate
       __typename
     }
     repoBreakdown {
@@ -5885,38 +5825,6 @@ const registeredAiAttributedPrsDocument = `query AIAttributedPrs($orgId: String!
     rows {
       repoId
       repoName
-      number
-      title
-      kind
-      workType
-      teamId
-      mergedAt
-      __typename
-    }
-    __typename
-  }
-}`
-
-// registeredAiAttributedPrsV1Document is the text of `aiAttributedPrs` BEFORE the PR Evidence list asked for
-// `repoName` (CHAOS-7991, CHAOS-8000 dual accept): a web build still on the old text keeps working while the new
-// one rolls out. Listed in legacyDigestsByOperation; remove it with the cleanup ticket once no client sends it
-// (testdata/wire_capture/aiattributedprs_v1_captured.graphql).
-const registeredAiAttributedPrsV1Document = `query AIAttributedPrs($orgId: String!, $dateRange: AIDateRangeInput!, $scope: AIScopeInput, $limit: Int! = 50, $offset: Int! = 0) {
-  aiAttributedPrs(
-    orgId: $orgId
-    dateRange: $dateRange
-    scope: $scope
-    limit: $limit
-    offset: $offset
-  ) {
-    orgId
-    startDate
-    endDate
-    total
-    hasMore
-    dataAvailable
-    rows {
-      repoId
       number
       title
       kind
@@ -6821,7 +6729,7 @@ func digestHex(document string) string {
 
 // queryRouteConfig is env-sourced configuration for the live /query
 // route. The two data stores are required together -- see
-// loadQueryRouteConfig; the envelope key is optional (envelope_key.go).
+// loadQueryRouteConfig.
 //
 // There is deliberately no operator-supplied schema-digest field here
 // (CHAOS-5013 removed GO_API_SCHEMA_DIGEST and the startup gate that
@@ -6833,24 +6741,17 @@ func digestHex(document string) string {
 type queryRouteConfig struct {
 	ClickHouseURI       string
 	RegistryPostgresURI string
-	EnvelopeJWKSPath    string
-	EnvelopeIssuer      string
-	EnvelopeAudience    string
 }
 
 // loadQueryRouteConfig reads the /query route's configuration from the
 // environment. ok is false when ClickHouse or registry Postgres is unset --
 // Wave 0's default ("nothing mounted, only /healthz and /readyz live") is
 // preserved for any caller that does not set these, rather than the
-// process failing to start. The envelope key does not gate the mount: a
-// pod without it serves every route and refuses the envelope class.
+// process failing to start.
 func loadQueryRouteConfig(getenv getenvFunc) (queryRouteConfig, bool) {
 	cfg := queryRouteConfig{
 		ClickHouseURI:       getenv("CLICKHOUSE_URI"),
 		RegistryPostgresURI: getenv("GO_API_REGISTRY_POSTGRES_URI"),
-		EnvelopeJWKSPath:    getenv("GO_API_ENVELOPE_JWKS_PATH"),
-		EnvelopeIssuer:      getenv("GO_API_ENVELOPE_ISSUER"),
-		EnvelopeAudience:    getenv("GO_API_ENVELOPE_AUDIENCE"),
 	}
 	if cfg.ClickHouseURI == "" || cfg.RegistryPostgresURI == "" {
 		return cfg, false
@@ -6999,20 +6900,15 @@ func newQueryRouteClickHouseClient(dsn string) (*dhclickhouse.Client, error) {
 
 // buildQueryRoute wires the real featureFlags path from env-sourced
 // config: the shared dev-health-go ClickHouse client, a real Postgres
-// pool, and the effective-principal verifier, then hands them to
-// newQueryHandler. The returned cleanup func closes the Postgres pool;
-// call it on shutdown. The returned ready func is CHAOS-4512's fix,
-// extended by CHAOS-4708: a live liveness check of the THREE dependencies
-// /query actually reads (ClickHouse via chClient.Ping, the registry
-// Postgres pool via pgPool.Ping, the envelope JWKS via
-// verifier.CheckJWKS), for main.go's readyzHandler to call on every
-// /readyz request -- co-located here, not in main.go, because these are
-// the only places this route's live dependency handles exist. See
-// readyzHandler's doc comment in main.go for the full contract this
-// closes over. CHAOS-4708 also adds an EAGER JWKS check below, matching
-// the ClickHouse Ping's fail-fast-at-boot discipline -- see that check's
-// own comment for why it does not substitute for the live one in
-// readinessCheck.
+// pool and the edge carrier, then hands them to newQueryHandler. The
+// returned cleanup func closes the Postgres pool; call it on shutdown. The
+// returned ready func is CHAOS-4512's fix: a live liveness check of the
+// dependencies /query actually reads (ClickHouse via chClient.Ping, the
+// registry Postgres pool via pgPool.Ping), for main.go's readyzHandler to
+// call on every /readyz request -- co-located here, not in main.go,
+// because these are the only places this route's live dependency handles
+// exist. See readyzHandler's doc comment in main.go for the full contract
+// this closes over.
 // queryRouteHandlers groups what buildQueryRoute mounts.
 //
 // A struct rather than a longer positional return list: CHAOS-5425 added
@@ -7045,7 +6941,7 @@ type queryRouteHandlers struct {
 	// Registry is GET /registry.
 	Registry http.HandlerFunc
 	// BuildInfo is GET /buildinfo -- which build this process is,
-	// authenticated with the same envelope verifier /query uses.
+	// authenticated by authenticateBuildInfo.
 	BuildInfo http.HandlerFunc
 	// MCP is POST /query of the MCP caller class (CHAOS-7085): its own gate,
 	// gqlgen server, ClickHouse client and routing rows. Mounted only on
@@ -7112,16 +7008,6 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 		return queryRouteHandlers{}, nil, nil, err
 	}
 
-	// The envelope key is optional and never fails start on its own (D6465): without a usable one the verifier is
-	// nil, the envelope class is refused, and readiness has no query_jwks probe. A key that goes bad after start
-	// still fails query_jwks.
-	envelope, err := loadEnvelopeKey(cfg.EnvelopeJWKSPath, cfg.EnvelopeIssuer, cfg.EnvelopeAudience)
-	if err != nil {
-		pgPool.Close()
-		return queryRouteHandlers{}, nil, nil, err
-	}
-	verifier := envelope.verifier
-
 	// One posture check per process: it proves the role in the background from here
 	// on, and both the combined check and the per-class probes read its last answer.
 	posture, stopPosture := queryAPIPostureCheck(getenv, pgPool)
@@ -7138,14 +7024,13 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 	// is unset and /query has no pool -- same opt-out contract as
 	// buildEdgeVerifierFromEnv; an error here (the pool without the issuer, or
 	// a malformed issuer config) is a required-config failure this function
-	// refuses to start behind, same discipline as the envelope verifier's own
-	// JWKS check in buildQueryRoute.
+	// refuses to start behind.
 	edgeAuth, edgeStore, err := buildQueryEdgeAuthenticatorFromEnv(getenv, pgPool)
 	if err != nil {
 		closeRoute()
 		return queryRouteHandlers{}, nil, nil, fmt.Errorf("query-api: edge authenticator: %w", err)
 	}
-	handler, proofHandler, proofWriteHandler, registryHandler, err := newQueryHandlerWithEdge(analytics.PinInvestmentMembershipScope(chClient), pgPool, verifier, schemaDigest, getenv, edgeAuth, edgeStore, classSwitch)
+	handler, proofHandler, proofWriteHandler, registryHandler, err := newQueryHandlerWithEdge(analytics.PinInvestmentMembershipScope(chClient), pgPool, schemaDigest, getenv, edgeAuth, edgeStore, classSwitch)
 	if err != nil {
 		closeRoute()
 		return queryRouteHandlers{}, nil, nil, err
@@ -7164,9 +7049,9 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 		Proof:      proofHandler,
 		ProofWrite: proofWriteHandler,
 		Registry:   registryHandler,
-		BuildInfo:  newBuildInfoHandler(verifier, edgeAuth, edgeStore),
+		BuildInfo:  newBuildInfoHandler(edgeAuth, edgeStore),
 		MCP:        mcpHandler,
-		Probes:     readinessProbes(chClient, pgPool, envelope.jwksProbe(), posture),
+		Probes:     readinessProbes(chClient, pgPool, posture),
 	}
 	// The one registry pool, for Build's edge users check (CHAOS-6290). Set outside the
 	// literal above so that literal keeps the shape posture_readiness_test pins.
@@ -7180,26 +7065,21 @@ func buildQueryRoute(getenv getenvFunc, cfg queryRouteConfig) (queryRouteHandler
 	// applies (postgres.QueryAPIPosture): the read plane, the saved-report
 	// writes, and nothing else. A deployment that names none has not opted in
 	// and is checked for nothing extra.
-	ready := readinessCheck(chClient, pgPool, envelope.jwksProbe(), posture)
+	ready := readinessCheck(chClient, pgPool, posture)
 	return handlers, ready, cleanup, nil
 }
 
-// readinessPinger and jwksChecker are the narrow surfaces readinessCheck needs
-// from ClickHouse, the Postgres pool and the envelope verifier
-// (*dhclickhouse.Client, *pgxpool.Pool and *principal.Verifier satisfy them),
+// readinessPinger is the narrow surface readinessCheck needs from ClickHouse
+// and the Postgres pool (*dhclickhouse.Client and *pgxpool.Pool satisfy it),
 // so the composition -- which dependency's failure wins, and that the posture
 // check is really part of it -- is testable without a live ClickHouse.
 type readinessPinger interface {
 	Ping(context.Context) error
 }
 
-type jwksChecker interface {
-	CheckJWKS() error
-}
-
-// readinessCheck returns a func that checks ALL THREE of /query's live
-// dependencies -- ClickHouse, the registry Postgres pool, and (CHAOS-4708)
-// the envelope JWKS -- and returns the first error any of them reports.
+// readinessCheck returns a func that checks /query's live dependencies --
+// ClickHouse and the registry Postgres pool (and the role posture when one
+// is named) -- and returns the first error any of them reports.
 // This is CHAOS-4512's actual fix: buildQueryRoute above already pings
 // ClickHouse ONCE, eagerly, at startup (so a ClickHouse that is down at
 // boot refuses to start the process at all -- "measurement that did not
@@ -7214,20 +7094,8 @@ type jwksChecker interface {
 // by the caller) is what closes that gap: readiness now reflects the
 // CURRENT reachability of both dependencies, not their state at process
 // start.
-//
-// CHAOS-4708 closes the same gap for the third dependency /query reads:
-// principal.NewVerifier loads its JWKS lazily, per Verify call, by
-// deliberate design (a rotated key is picked up without a restart -- see
-// that constructor's doc comment) -- which means a missing, unreadable,
-// empty, or malformed GO_API_ENVELOPE_JWKS_PATH was, before this fix,
-// invisible to BOTH startup (buildQueryRoute never read the file) AND
-// readiness (nothing here checked it): the process would start, mount
-// /query, and answer /readyz with exactly "ready", while every
-// authenticated request 401'd. verifier.CheckJWKS() closes that -- see
-// its own doc comment for why calling it here, uncached, on every probe,
-// preserves the no-restart rotation contract rather than defeating it.
-func readinessCheck(chClient readinessPinger, pgPool readinessPinger, verifier jwksChecker, posture func(context.Context) error) func(context.Context) error {
-	probes := readinessProbes(chClient, pgPool, verifier, posture)
+func readinessCheck(chClient readinessPinger, pgPool readinessPinger, posture func(context.Context) error) func(context.Context) error {
+	probes := readinessProbes(chClient, pgPool, posture)
 	return func(ctx context.Context) error {
 		for _, probe := range probes {
 			if err := probe.Check(ctx); err != nil {
@@ -7239,9 +7107,8 @@ func readinessCheck(chClient readinessPinger, pgPool readinessPinger, verifier j
 }
 
 // readinessProbes are the checks readinessCheck runs, one per dependency class and in
-// that order (the JWKS one only when the process holds an envelope key, a nil verifier;
-// the role-posture one only when the deployment named a query-api role).
-func readinessProbes(chClient readinessPinger, pgPool readinessPinger, verifier jwksChecker, posture func(context.Context) error) []ReadinessProbe {
+// that order (the role-posture one only when the deployment named a query-api role).
+func readinessProbes(chClient readinessPinger, pgPool readinessPinger, posture func(context.Context) error) []ReadinessProbe {
 	probes := []ReadinessProbe{
 		{Name: "query_clickhouse", Check: func(ctx context.Context) error {
 			if err := chClient.Ping(ctx); err != nil {
@@ -7255,14 +7122,6 @@ func readinessProbes(chClient readinessPinger, pgPool readinessPinger, verifier 
 			}
 			return nil
 		}},
-	}
-	if verifier != nil {
-		probes = append(probes, ReadinessProbe{Name: "query_jwks", Check: func(context.Context) error {
-			if err := verifier.CheckJWKS(); err != nil {
-				return &readyzDependencyError{Class: readyzClassJWKS, Cause: err}
-			}
-			return nil
-		}})
 	}
 	if posture != nil {
 		probes = append(probes, ReadinessProbe{Name: "query_role_posture", Check: func(ctx context.Context) error {
@@ -7384,26 +7243,24 @@ func queryAPIPostureReadiness(ctx context.Context, posture func(context.Context)
 	return nil
 }
 
-// The three dependency classes readinessCheck can fail on. These are the
+// The dependency classes readinessCheck can fail on. These are the
 // ONLY strings readyzHandler (main.go) is ever allowed to put in a
 // /readyz response body for an unhealthy check -- see
 // readyzDependencyError's doc comment for why.
 const (
 	readyzClassClickHouse = "clickhouse"
 	readyzClassPostgres   = "postgres"
-	readyzClassJWKS       = "jwks"
 	// readyzClassPosture: the pool does not log in as the named query-api role,
 	// or that role does not hold exactly the query-api manifest (CHAOS-6803,
 	// CHAOS-6804). Only checked when QUERY_API_DATABASE_ROLE names a role.
 	readyzClassPosture = "postgres_posture"
 )
 
-// readyzDependencyError names WHICH of /query's three live dependencies
-// (ClickHouse, the registry Postgres pool, or the envelope JWKS) failed a
+// readyzDependencyError names WHICH of /query's live dependencies
+// (ClickHouse, the registry Postgres pool, the role posture) failed a
 // readiness check, while keeping the underlying error -- which can carry
-// a ClickHouse/Postgres host:port (pgx and clickhouse-go dial errors) or
-// a filesystem path (principal.Verifier.CheckJWKS's errors name
-// GO_API_ENVELOPE_JWKS_PATH directly) -- separate from that class name.
+// a ClickHouse/Postgres host:port (pgx and clickhouse-go dial errors) --
+// separate from that class name.
 //
 // CHAOS-4724: /readyz is UNAUTHENTICATED. Before this type existed,
 // readyzHandler wrote err.Error() straight into the response body, so
@@ -7521,7 +7378,7 @@ func mountedRouteLogMessage(digestByOperation map[string]string) string {
 
 // newQueryHandlerWithEdge builds the /query, proof, proof-write and registry handlers over the edge carrier the caller
 // built (buildQueryEdgeAuthenticatorFromEnv), so /buildinfo shares the same one.
-func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.Pool, verifier *principal.Verifier, schemaDigest string, getenv getenvFunc, edgeAuth *policy.Authenticator, edgeStore policy.Store, classSwitches ...routeswitch.Switch) (http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, error) {
+func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.Pool, schemaDigest string, getenv getenvFunc, edgeAuth *policy.Authenticator, edgeStore policy.Store, classSwitches ...routeswitch.Switch) (http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, error) {
 	// digestByOperation is this route's registered-document inventory:
 	// operation name -> the sha256 digest of that operation's registered
 	// document text. CHAOS-4369 Wave 3 generalizes what Wave 1/2 hardcoded
@@ -7687,9 +7544,9 @@ func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.
 		classSwitch = classSwitches[0]
 	}
 	classGate := newClassRowGate(classSwitch)
-	return newDocumentDispatchHandler(getenv, routeMux, operationByDigest, verifier, edgeAuth, edgeStore, "", nil, classGate),
-		newDocumentDispatchHandler(getenv, proofMux, operationByDigest, verifier, edgeAuth, edgeStore, digest.KindQuery, nil),
-		newDocumentDispatchHandler(getenv, proofWriteMux, operationByDigest, verifier, edgeAuth, edgeStore, digest.KindMutation, orgAllowed),
+	return newDocumentDispatchHandler(getenv, routeMux, operationByDigest, edgeAuth, edgeStore, "", nil, classGate),
+		newDocumentDispatchHandler(getenv, proofMux, operationByDigest, edgeAuth, edgeStore, digest.KindQuery, nil),
+		newDocumentDispatchHandler(getenv, proofWriteMux, operationByDigest, edgeAuth, edgeStore, digest.KindMutation, orgAllowed),
 		registryHandler, nil
 }
 
@@ -7832,7 +7689,7 @@ func withMutationLocation(ctx context.Context, presented *gqlerror.Error) *gqler
 // OrgID or a "cannot decide" answer from the caller is a refusal, never a
 // fall-through, because a write door is the one place "the check could not
 // run" must never read as "the check passed."
-func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, operationByDigest map[string]string, verifier *principal.Verifier, edgeAuth *policy.Authenticator, edgeStore policy.Store, requireKind string, orgAllowed proofOrgCheck, gates ...documentGate) http.HandlerFunc {
+func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, operationByDigest map[string]string, edgeAuth *policy.Authenticator, edgeStore policy.Store, requireKind string, orgAllowed proofOrgCheck, gates ...documentGate) http.HandlerFunc {
 	// An AUTH_PROXY_IMPERSONATION that does not parse fails closed (one WARN at Build).
 	refuseLegacy, refuseErr := refusesLegacyImpersonation(getenv)
 	refuseLegacy = refuseLegacy || refuseErr != nil
@@ -7872,7 +7729,7 @@ func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, op
 			if refuseLegacy {
 				r = r.WithContext(withLegacyImpersonationRefused(r.Context()))
 			}
-			authenticated, ok := authenticateInternalRequest(w, r, verifier, edgeAuth, edgeStore)
+			authenticated, ok := authenticateInternalRequest(w, r, edgeAuth, edgeStore)
 			if !ok {
 				return
 			}
@@ -8106,19 +7963,17 @@ var legacyDigestsByOperation = map[string][]string{
 	"testOpsCoverage":       {digestHex(registeredTestOpsCoverageV1Document), digestHex(registeredTestOpsCoverageV2Document)},
 	"testopsJobFailures":    {digestHex(registeredTestopsJobFailuresV1Document)},
 	"testopsTestWindow":     {digestHex(registeredTestopsTestWindowV1Document), digestHex(registeredTestopsTestWindowV2Document)},
-	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document), digestHex(registeredTestopsRiskV3Document)},
+	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document), digestHex(registeredTestopsRiskV3Document), digestHex(registeredTestopsRiskV4Document)},
 	"dataHealthIdentity":    {digestHex(registeredDataHealthIdentityV1Document), digestHex(registeredDataHealthIdentityV2Document)},
 	"connectorsDataHealth":  {digestHex(registeredConnectorsDataHealthV1Document)},
 	"metricLineage":         {digestHex(registeredMetricLineageV1Document)},
 	"mappingCoverageHealth": {digestHex(registeredMappingCoverageHealthV1Document)},
 	"aiGovernanceSummary":   {digestHex(registeredAiGovernanceSummaryV1Document)},
 	"aiAttributionOverview": {digestHex(registeredAiAttributionOverviewV1Document)},
-	"aiAttributedPrs":       {digestHex(registeredAiAttributedPrsV1Document)},
-	"aiImpactSummary":       {digestHex(registeredAiImpactSummaryV1Document)},
 	"aiReviewLoad":          {digestHex(registeredAiReviewLoadV1Document)},
 	"aiOpportunities":       {digestHex(registeredAiOpportunitiesV1Document)},
 	"aiWorkflowDrilldown":   {digestHex(registeredAiWorkflowDrilldownV1Document)},
-	"capacityForecast":      {digestHex(registeredCapacityForecastV1Document), digestHex(registeredCapacityForecastV2Document), digestHex(registeredCapacityForecastV3Document)},
+	"capacityForecast":      {digestHex(registeredCapacityForecastV2Document), digestHex(registeredCapacityForecastV3Document)},
 	"capacityForecasts":     {digestHex(registeredCapacityForecastsV1Document)},
 	"cognitiveLoad":         {digestHex(registeredCognitiveLoadV1Document)},
 	"compoundingRisk":       {digestHex(registeredCompoundingRiskV1Document), digestHex(registeredCompoundingRiskV2Document)},

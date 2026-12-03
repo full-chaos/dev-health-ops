@@ -124,16 +124,24 @@ const Marker = "FROM team_repo_ownership AS o FINAL"
 // that crosses back to the client: a team's ownership rows number in the tens
 // of thousands where its repositories number in the tens.
 func RepoCondition(orgID, repoColumn string, teamIDs []string, asOf time.Time) (condition string, bindings []dhclickhouse.Binding) {
-	var teamList []string
-	for _, id := range teamIDs {
-		if id != "" {
-			teamList = append(teamList, id)
-		}
-	}
+	teamList := nonEmpty(teamIDs)
 	if len(teamList) == 0 {
+		if len(teamIDs) > 0 {
+			return NoMatchCondition, nil
+		}
 		return "", nil
 	}
 	return ownedRepoCondition(orgID, repoColumn, teamList, asOf)
+}
+
+// NoMatchCondition is what a request that NAMES team ids and names no usable one is scoped to: no repository. A blank
+// or whitespace-only id is not a team, so a list of only such ids never widens to the whole organization (CHAOS-14660).
+// Only an absent list (nil or empty) is "no team scope".
+const NoMatchCondition = "1 = 0"
+
+// BlankOnly reports a list that names ids and holds no usable one: every entry is empty or whitespace-only.
+func BlankOnly(ids []string) bool {
+	return len(ids) > 0 && len(nonEmpty(ids)) == 0
 }
 
 // AnyTeamRepoCondition is RepoCondition without the team filter: repoColumn is owned by SOME team as of asOf. It is
@@ -251,6 +259,8 @@ func ownerShares(names bindingNames, orgID string, teamIDs []string, asOf time.T
 	narrow := ""
 	if teamList != nil {
 		narrow = "\nWHERE owner_team_id IN {" + names.teams + ":Array(String)}"
+	} else if BlankOnly(teamIDs) {
+		narrow = "\nWHERE " + NoMatchCondition
 	}
 	// The window functions run over every owner of the repository (the unfiltered ownership statement); the team
 	// narrowing is the outer WHERE, so it removes rows and never re-weighs the ones that stay.
@@ -299,6 +309,9 @@ FROM (
 func RepoShare(orgID, repoColumn string, teamIDs []string, asOf time.Time) (expr string, bindings []dhclickhouse.Binding) {
 	teamList := nonEmpty(teamIDs)
 	if len(teamList) == 0 {
+		if len(teamIDs) > 0 {
+			return "0.0", nil
+		}
 		return "", nil
 	}
 	slog.Debug("team scope weighs a summed read by the owners' share", "org_id", orgID, "repo_column", repoColumn, "teams", len(teamList), "as_of", asOf)
@@ -317,7 +330,7 @@ func RepoShare(orgID, repoColumn string, teamIDs []string, asOf time.Time) (expr
 func nonEmpty(ids []string) []string {
 	var out []string
 	for _, id := range ids {
-		if id != "" {
+		if strings.TrimSpace(id) != "" {
 			out = append(out, id)
 		}
 	}

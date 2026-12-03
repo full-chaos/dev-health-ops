@@ -25,6 +25,11 @@ var pooledMetricExpressions = map[string]struct{ source, expression string }{
 	"mttr_hours":                 {bugRepairsSource, deliveryHoursMean},
 	"mttr_p50_hours":             {incidentRepairsSource, deliveryHoursMedian},
 	"mttr_p90_hours":             {incidentRepairsSource, deliveryHoursP90},
+	"cycle_time_p50_hours":       {workItemCompletionsSource, workItemCycleP50},
+	"cycle_time_p90_hours":       {workItemCompletionsSource, workItemCycleP90},
+	"lead_time_p50_hours":        {workItemCompletionsSource, workItemLeadP50},
+	"lead_time_p90_hours":        {workItemCompletionsSource, workItemLeadP90},
+	"lead_p50_hours":             {issueTypeLeadSource, issueTypeLeadUpperMedian},
 }
 
 func pooledDefinition(t *testing.T, metric string) metricDefinition {

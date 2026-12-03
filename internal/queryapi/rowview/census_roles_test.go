@@ -37,6 +37,7 @@ var readerRoles = map[string]struct{ role, why string }{
 	"internal/jobs/report/dedup.go":                                        {"reader-sum", "sums rows of several work scopes: takes the org predicate; picks a version of work_item_metrics_daily by its one version order"},
 	"internal/jobs/report/query.go":                                        {"reader-sum", "sums rows of several work scopes: takes the org predicate (CHAOS-8863 PR2)"},
 	"internal/jobs/report/tablereads.go":                                   {"names", "guard, spec, grant, doc comment or fixture: no row read of its own"},
+	"internal/jobs/report/workitem_pooled.go":                              {"names", "the registry table of the pooled work item percentiles: the pool reads work_item_cycle_times, work_items and work_item_team_attributions (the team set of each item), no row of the named table"},
 	"internal/migrationmatrix/curated.go":                                  {"names", "guard, spec, grant, doc comment or fixture: no row read of its own"},
 	"internal/providersync/github_work_items_route.go":                     {"writer", "writes the table or builds its rows"},
 	"internal/providersync/prepared_retired_work_item_effects.go":          {"writer", "writes the table or builds its rows"},

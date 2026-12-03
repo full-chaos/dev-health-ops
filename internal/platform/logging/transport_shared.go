@@ -10,7 +10,8 @@ import (
 // match with a nil target for a typed-nil pointer, and reading a field of it (or walking its Unwrap) panics. The walk is the
 // bounded one: a self-unwrapping, cyclic or panicking error cannot stall or crash the caller (CHAOS-8127).
 func URLError(err error) *url.Error {
-	chain := boundedChain(err)
+	g := newGuard()
+	chain := g.chain(err)
 	// The first REAL *url.Error of the chain, in any branch of a multi-error: a typed-nil one before it must not hide it
 	// (CHAOS-8127 r2).
 	for _, link := range chain {
@@ -19,7 +20,7 @@ func URLError(err error) *url.Error {
 		}
 	}
 	var found *url.Error
-	if chainAs(chain, &found) {
+	if g.chainAs(chain, &found) {
 		return found // an As method's match; a typed-nil match is the nil pointer: callers test for nil
 	}
 	return nil
@@ -31,19 +32,18 @@ func URLError(err error) *url.Error {
 func RetryableTransport(err error) bool {
 	// Every link of every branch is read: a typed-nil or non-matching link must not hide a real dial or timeout in another
 	// branch, whatever the order of a multi-error (CHAOS-8271). An As method's match counts as the parent's errors.As did.
-	for _, link := range boundedChainBounds(err, maxChainDepth, retryChainNodes) {
+	g := newGuard()
+	for _, link := range g.chainBounds(err, maxChainDepth, retryChainNodes) {
 		if retryableLink(link) {
 			return true
 		}
-		if as, ok := link.(interface{ As(any) bool }); ok {
-			var operation *net.OpError
-			if callAs(as, &operation) && dialOp(operation) {
-				return true
-			}
-			var timeout interface{ Timeout() bool }
-			if callAs(as, &timeout) && safeTimeout(timeout) {
-				return true
-			}
+		var operation *net.OpError
+		if g.callAs(link, &operation) && dialOp(operation) {
+			return true
+		}
+		var timeout interface{ Timeout() bool }
+		if g.callAs(link, &timeout) && safeTimeout(timeout) {
+			return true
 		}
 	}
 	return false
@@ -70,7 +70,7 @@ func IsLocationParseRefusal(err error) (refusal bool) {
 		}
 	}()
 	urlErr := URLError(err)
-	if urlErr == nil || urlErr.Err == nil || !isLeaf(urlErr.Err) {
+	if urlErr == nil || urlErr.Err == nil || !newGuard().isLeaf(urlErr.Err) {
 		return false
 	}
 	return strings.HasPrefix(urlErr.Err.Error(), "failed to parse Location header ")

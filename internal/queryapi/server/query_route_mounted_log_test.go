@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log"
@@ -14,8 +12,6 @@ import (
 
 	dhclickhouse "github.com/full-chaos/dev-health-go/clickhouse"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // ---------------------------------------------------------------------------
@@ -112,46 +108,12 @@ func (nopQueryClient) Query(ctx context.Context, statement string, bindings []dh
 	return nil, errors.New("nopQueryClient: construction-only fixture, never queried by this test")
 }
 
-func writeMountedLogTestJWKS(t *testing.T) string {
-	t.Helper()
-	_, pub, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("generate ed25519 key: %v", err)
-	}
-	doc := map[string]any{
-		"keys": []map[string]any{
-			{
-				"kty": "OKP",
-				"crv": "Ed25519",
-				"x":   base64.RawURLEncoding.EncodeToString(pub),
-				"kid": "test-key",
-				"use": "sig",
-				"alg": "EdDSA",
-			},
-		},
-	}
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatalf("marshal jwks: %v", err)
-	}
-	path := filepath.Join(t.TempDir(), "jwks.json")
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		t.Fatalf("write jwks: %v", err)
-	}
-	return path
-}
-
 func TestNewQueryHandler_LoggedOperationSetMatchesCheckedInCatalog(t *testing.T) {
 	pgPool, err := pgxpool.New(context.Background(), "postgres://nobody:nobody@127.0.0.1:1/nonexistent")
 	if err != nil {
 		t.Fatalf("pgxpool.New: unexpected error (pgxpool.New must not dial eagerly): %v", err)
 	}
 	defer pgPool.Close()
-
-	verifier, err := principal.NewVerifier(writeMountedLogTestJWKS(t), "dev-health-ops-edge", "query-api")
-	if err != nil {
-		t.Fatalf("principal.NewVerifier: %v", err)
-	}
 
 	var logBuf strings.Builder
 	prevOutput := log.Writer()
@@ -163,7 +125,7 @@ func TestNewQueryHandler_LoggedOperationSetMatchesCheckedInCatalog(t *testing.T)
 		log.SetFlags(prevFlags)
 	}()
 
-	_, _, _, _, _ = newQueryHandler(nopQueryClient{}, pgPool, verifier, "sha256:test-schema-digest", withIssuer)
+	_, _, _, _, _ = newQueryHandler(nopQueryClient{}, pgPool, "sha256:test-schema-digest", withIssuer)
 
 	logged := logBuf.String()
 	const marker = "query-api: /query route mounted ("

@@ -257,8 +257,8 @@ func TestTestopsPooledSuiteSourceServesTheRowsOfTheOrganizationWideRead(t *testi
 	mutants("every day without samples", whole, []suiteSourceMutant{
 		{"newest-attempt", "report_slot != '' AND run_attempt = newest_attempt AND", "report_slot != '' AND"},
 		{"slot-retired", " AND slot_retired = 0)", ")"},
-		{"retired-slot-legacy-ids", " AND NOT has(retired_legacy_ids, suite_id)", ""},
-		{"newest-attempt-legacy-ids", "AND NOT has(newest_legacy_ids, suite_id) ", ""},
+		{"retired-slot-legacy-ids", " AND listed_retired = 0", ""},
+		{"newest-attempt-legacy-ids", "AND listed_newest = 0 ", ""},
 		{"suite-row-retracted", "AND retracted = 0 AND slot_retired", "AND slot_retired"},
 	})
 	// The other organization's day without samples changes neither the first organization's rows nor its read.

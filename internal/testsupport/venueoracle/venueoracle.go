@@ -423,7 +423,8 @@ func (v *Venue) migrate(t *testing.T, ctx context.Context, logger *slog.Logger) 
 	}
 	if _, err := riverstore.ApplyPinnedMigrations(ctx, pool, riverstore.MigrationOptions{
 		Schema: "river", DomainRole: v.Roles["domain"], QueueRole: v.Roles["queue"],
-		APIRole: v.Roles["api"], APIGrants: grants, APIColumnGrants: columnGrants, Logger: logger,
+		APIRole: v.Roles["api"], APIGrants: grants, APIColumnGrants: columnGrants,
+		APIFunctions: postgres.APIPosture(false).RequiredFunctions, Logger: logger,
 	}); err != nil {
 		t.Fatalf("River migration: %v", err)
 	}

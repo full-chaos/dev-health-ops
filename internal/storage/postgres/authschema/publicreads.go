@@ -218,8 +218,9 @@ type InsertGrant struct {
 // go-api's membership row in the transaction of its auth membership
 // (AUTH_USERS_OWNED).
 // INSERT on exactly these columns of these two tables: no UPDATE, no DELETE,
-// no TRUNCATE, and no SELECT beyond PublicReadColumns. go-api keeps every
-// update of an organization or a membership.
+// no TRUNCATE, and no SELECT beyond PublicReadColumns. The updates are other
+// grants' (MembershipWriteGrants; OrganizationWriteGrants under
+// AUTH_ORG_WRITES_OWNED); go-api keeps every other update of an organization.
 func RegisterOrganizationGrants() []InsertGrant {
 	return []InsertGrant{
 		{Table: "organizations", Columns: []string{"id", "slug", "name", "description", "settings", "tier", "managed_by", "is_active", "created_at", "updated_at"}},
@@ -737,6 +738,9 @@ func publicReadViolations(ctx context.Context, conn *pgx.Conn, options Options) 
 		if options.UsersOwned && schema == publicSchema && (kind == "r" || kind == "p") && isUserEraseColumn(table, privilege, column) {
 			continue
 		}
+		if options.OrgWritesOwned && schema == publicSchema && (kind == "r" || kind == "p") && isOrganizationWriteColumn(table, privilege, column) {
+			continue
+		}
 		violations = append(violations, Violation{
 			Kind: "column", Schema: schema, Object: table + "." + column, Privilege: privilege,
 			Detail: "not declared in PublicReadColumns",
@@ -773,6 +777,10 @@ func publicReadViolations(ctx context.Context, conn *pgx.Conn, options Options) 
 	if err != nil {
 		return nil, err
 	}
-	return append(append(append(append(append(append(append(violations, missing...), inviteMissing...), auditMissing...), providerWriteMissing...),
-		impersonationMissing...), providerOwnMissing...), eraseMissing...), nil
+	organizationMissing, err := organizationWriteMissing(ctx, conn, options)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(append(append(append(append(append(append(violations, missing...), inviteMissing...), auditMissing...), providerWriteMissing...),
+		impersonationMissing...), providerOwnMissing...), eraseMissing...), organizationMissing...), nil
 }

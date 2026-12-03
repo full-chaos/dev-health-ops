@@ -11,8 +11,7 @@ import (
 // repository-day (the main owner at the end of the day), each with the ticket that moves it to repository ownership.
 // Remove a table here when it joins repositoryOwnedTables.
 var storedTeamPending = map[string]string{
-	"testops_coverage_metrics_daily": "CHAOS-14107",
-	"work_item_cycle_times":          "CHAOS-13917",
+	"work_item_cycle_times": "CHAOS-13917",
 }
 
 // storedTeamProblems lists every chartable report key with the team dimension whose table is neither team-keyed (team_id
@@ -31,8 +30,8 @@ func storedTeamProblems(metrics map[string]metricDefinition, reads map[string]ta
 		if !declared {
 			continue // validateChartMetrics refuses it: never charted
 		}
-		if _, pooled := pooledCharts[definition.CanonicalName]; pooled && withPooledChart(definition, at).pooled != nil {
-			continue // a pooled chart reads the owners at the run (repositoryOwnerJoin)
+		if withPooledChart(definition, at).pooled != nil {
+			continue // a pooled chart reads the owners at the run (repositoryOwnerJoin) or the team set of each sample (teamArray)
 		}
 		teamKeyed := false
 		for _, column := range read.Key {

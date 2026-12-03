@@ -538,8 +538,7 @@ func (adapter *ClickHouseQueryAdapter) executeChart(ctx context.Context, spec Ch
 	if !ok || !identifier.MatchString(spec.Metric) || !identifier.MatchString(definition.SourceTable) {
 		return ChartResult{}, fmt.Errorf("unsupported chart metric %q", spec.Metric)
 	}
-	asOf := adapter.asOf()
-	definition = withRepositoryOwners(withPooledChart(withChartRule(definition), asOf), asOf)
+	definition = chartDefinition(spec, definition, adapter.asOf())
 	result := ChartResult{
 		Spec: spec, Title: spec.Title, SourceTable: definition.SourceTable, Unit: definition.Unit,
 	}
@@ -599,6 +598,9 @@ func (adapter *ClickHouseQueryAdapter) executeChart(ctx context.Context, spec Ch
 		logChartFailure(ctx, spec, definition, "iterate", err)
 		return ChartResult{}, fmt.Errorf("iterate report chart: %w", ErrDependencyUnavailable)
 	}
+	if err := adapter.addReportCompletenessNote(ctx, spec, definition, &result); err != nil {
+		return ChartResult{}, err
+	}
 	// CHAOS-4140: best-effort telemetry for the dedup guard buildChartQuery
 	// just applied (or, for a source with no re-drive risk, did not need
 	// to). A telemetry fault here must never fail a chart that itself
@@ -606,6 +608,12 @@ func (adapter *ClickHouseQueryAdapter) executeChart(ctx context.Context, spec Ch
 	// callers ignoring its error.
 	adapter.observeDedupGuard(ctx, spec, definition)
 	return result, nil
+}
+
+// chartDefinition is the definition a chart of the registry definition is built from: its rule, its pooled source, and
+// the owners instant of a repository-owned table. asOf is the instant the team owners are read at.
+func chartDefinition(spec ChartSpec, definition metricDefinition, asOf time.Time) metricDefinition {
+	return withRepositoryOwners(withPooledChart(withChartRule(definition), asOf), asOf)
 }
 
 // logChartFailure records the real cause of a failed chart read. The error
@@ -660,9 +668,6 @@ func buildChartWhere(spec ChartSpec, definition metricDefinition) (string, []any
 	case spec.GroupBy != "team":
 		// A team group filters its owner join instead (buildChartQuery): the same bindings twice would collide.
 		condition, bindings := teamscope.RepoCondition(spec.OrganizationID, "toString(repo_id)", spec.FilterTeams, *definition.ownersAsOf)
-		if condition == "" {
-			condition = "0"
-		}
 		named, err := pooledNamedArguments(bindings)
 		if err != nil {
 			return "", nil, err
@@ -839,46 +844,9 @@ func buildChartQuery(spec ChartSpec, definition metricDefinition) (string, []any
 	// scope, not just a team's own repos, silently changing an org-wide
 	// chart's existing equal-weighted "avg across teams" semantics into a
 	// commit-weighted ratio across the whole org.
-	where, parameters, err := buildChartWhere(spec, definition)
+	source, where, parameters, err := chartSource(spec, definition)
 	if err != nil {
 		return "", nil, err
-	}
-	// CHAOS-4246: dedupFromSource wraps a re-run-affected table in its
-	// latest-generation source (see dedup.go) so a re-drive is never summed
-	// alongside its earlier generation. A table with no known re-drive risk
-	// passes through unchanged.
-	source := sourceFrom(spec.Metric, definition)
-	if teamChart(spec, definition) {
-		source = teamDedupFromSource(definition.SourceTable)
-	}
-	if teamSetChart(spec, definition) {
-		source = teamSetDedupFromSource(spec, definition)
-	}
-	if wholePersonLandscapeMetric(spec, definition) {
-		// A landscape point holds no repository (its repo_id is a constant
-		// placeholder), so a repository filter selects the person's user rows
-		// of those repositories, not points.
-		pointSpec := spec
-		pointSpec.FilterRepos = nil
-		pointWhere, pointParameters, err := buildChartWhere(pointSpec, definition)
-		if err != nil {
-			return "", nil, err
-		}
-		repoFilter := ""
-		if len(spec.FilterRepos) > 0 {
-			repoFilter = " AND toString(person_rows.repo_id) IN {filter_repos:Array(String)}"
-			pointParameters = append(pointParameters, clickhouse.Named("filter_repos", spec.FilterRepos))
-		}
-		source = wholePersonLandscapeSource(spec.Metric, source, pointWhere, repoFilter)
-		where, parameters = "1", pointParameters
-	}
-	if spec.GroupBy == "team" && definition.ownersAsOf != nil {
-		ownerJoin, named, err := repositoryOwnerJoin(spec.OrganizationID, spec.FilterTeams, *definition.ownersAsOf)
-		if err != nil {
-			return "", nil, err
-		}
-		source += ownerJoin
-		parameters = append(parameters, named...)
 	}
 	if spec.GroupBy == "" && (spec.ChartType == "scorecard" || spec.ChartType == "trend_delta" || spec.ChartType == "table") {
 		return fmt.Sprintf(`SELECT
@@ -902,6 +870,53 @@ func buildChartQuery(spec ChartSpec, definition metricDefinition) (string, []any
         %s
     GROUP BY x
     ORDER BY %s`, xExpression, yExpression, source, where, order), parameters, nil
+}
+
+// chartSource returns the FROM source, the WHERE clause and the bound parameters of a non-pooled chart: the rows the
+// chart aggregates. A companion read of the same rows (reportCompletenessQuery) takes them from here.
+func chartSource(spec ChartSpec, definition metricDefinition) (string, string, []any, error) {
+	where, parameters, err := buildChartWhere(spec, definition)
+	if err != nil {
+		return "", "", nil, err
+	}
+	// CHAOS-4246: dedupFromSource wraps a re-run-affected table in its
+	// latest-generation source (see dedup.go) so a re-drive is never summed
+	// alongside its earlier generation. A table with no known re-drive risk
+	// passes through unchanged.
+	source := sourceFrom(spec.Metric, definition)
+	if teamChart(spec, definition) {
+		source = teamDedupFromSource(definition.SourceTable)
+	}
+	if teamSetChart(spec, definition) {
+		source = teamSetDedupFromSource(spec, definition)
+	}
+	if wholePersonLandscapeMetric(spec, definition) {
+		// A landscape point holds no repository (its repo_id is a constant
+		// placeholder), so a repository filter selects the person's user rows
+		// of those repositories, not points.
+		pointSpec := spec
+		pointSpec.FilterRepos = nil
+		pointWhere, pointParameters, err := buildChartWhere(pointSpec, definition)
+		if err != nil {
+			return "", "", nil, err
+		}
+		repoFilter := ""
+		if len(spec.FilterRepos) > 0 {
+			repoFilter = " AND toString(person_rows.repo_id) IN {filter_repos:Array(String)}"
+			pointParameters = append(pointParameters, clickhouse.Named("filter_repos", spec.FilterRepos))
+		}
+		source = wholePersonLandscapeSource(spec.Metric, source, pointWhere, repoFilter)
+		where, parameters = "1", pointParameters
+	}
+	if spec.GroupBy == "team" && definition.ownersAsOf != nil {
+		ownerJoin, named, err := repositoryOwnerJoin(spec.OrganizationID, spec.FilterTeams, *definition.ownersAsOf)
+		if err != nil {
+			return "", "", nil, err
+		}
+		source += ownerJoin
+		parameters = append(parameters, named...)
+	}
+	return source, where, parameters, nil
 }
 
 // wholePersonLandscapeColumns maps each person metric of ic_landscape_rolling_30d

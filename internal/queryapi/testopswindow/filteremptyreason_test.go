@@ -87,7 +87,6 @@ func TestResolve_ReasonDoesNotDependOnNamedRepositories(t *testing.T) {
 func TestResolve_NoTeamScopeOrFieldNotSelectedSendsNoOwnershipStatement(t *testing.T) {
 	for name, scope := range map[string]Scope{
 		"no team ids":            {FilterEmptyReason: true},
-		"blank team id":          {TeamIDs: []string{""}, FilterEmptyReason: true},
 		"field not selected":     {TeamIDs: []string{"t0"}},
 		"neither team nor field": {},
 	} {
@@ -105,5 +104,16 @@ func TestResolve_OwnershipReadFailureFailsTheField(t *testing.T) {
 	_, err := Resolve(context.Background(), client, "org-1", date(t, "2026-10-31"), date(t, "2026-11-13"), Scope{TeamIDs: []string{"t0"}, FilterEmptyReason: true})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the read error", err)
+	}
+}
+
+// CHAOS-14660: a team list of only blank ids owns nothing: the reason, with no ownership statement.
+func TestResolve_BlankOnlyTeamIDsOwnNothingAndSendNoOwnershipStatement(t *testing.T) {
+	for _, ids := range [][]string{{""}, {"", " "}} {
+		client := &ownedClient{fakeClient: emptyWindow(), owned: 5}
+		reason, _ := reasonOf(t, client, Scope{TeamIDs: ids, FilterEmptyReason: true})
+		if reason == nil || *reason != "team_owns_no_repository" || client.ownedCalls != 0 {
+			t.Errorf("ids %q: reason = %v, ownership statements = %d; want team_owns_no_repository, 0", ids, reason, client.ownedCalls)
+		}
 	}
 }

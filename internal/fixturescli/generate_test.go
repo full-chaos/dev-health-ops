@@ -100,9 +100,9 @@ func TestFrozenWorldFilesAreTheFilesTheDigestsPin(t *testing.T) {
 		}
 		if producedWorlds[path] {
 			// A provider world holds what one first sync of its integrations writes: the team catalog,
-			// repositories, pull requests, work items and their links, and the two tables a view fills
-			// from the work item dependencies.
-			minTables, minRows, wantDerived = 10, 50, 2
+			// repositories, pull requests, work items and their links, and the three tables a view fills
+			// (two from the work item dependencies, one from the issue-pull request links).
+			minTables, minRows, wantDerived = 10, 50, 3
 			for _, name := range []string{"teams", "team_memberships", "work_items", "work_item_dependencies", "work_graph_issue_pr"} {
 				if !worldHoldsTable(world, name) {
 					t.Fatalf("%s: a provider world without %s", path, name)

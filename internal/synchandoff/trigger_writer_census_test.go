@@ -42,18 +42,26 @@ const (
 	modulePath   = "github.com/full-chaos/dev-health-ops/"
 	handoffDir   = "internal/synchandoff"
 	triggerTable = "sync_manual_triggers"
-	callerLabelP = `^[a-z0-9_.:]+$`
+	// triggerFunction is the definer function that writes the table (pgmigrate
+	// 0173): calling it is a write, and only Mint may.
+	triggerFunction = "mint_sync_manual_trigger"
+	callerLabelP    = `^[a-z0-9_.:]+$`
 )
 
 var (
 	// triggerTableWrite matches a normalized statement (sqlText) that writes
-	// the table: INSERT INTO, UPDATE [ONLY], MERGE INTO, or COPY ... FROM.
-	triggerTableWrite = regexp.MustCompile(`\b(insert into|update( only)?|merge into) (public\.)?sync_manual_triggers\b|\bcopy (public\.)?sync_manual_triggers\b( ?\([^)]*\))? from\b`)
-	sqlComment        = regexp.MustCompile(`(?s)/\*.*?\*/|--[^\n]*`)
-	sqlSpace          = regexp.MustCompile(`\s+`)
-	sqlDot            = regexp.MustCompile(` ?\. ?`)
-	callerLabel       = regexp.MustCompile(callerLabelP)
-	pgxImport         = regexp.MustCompile(`^github\.com/jackc/pgx/v[0-9]+$`)
+	// the table: INSERT INTO, UPDATE [ONLY], MERGE INTO, COPY ... FROM, or a
+	// call of the definer function that writes it.
+	triggerTableWrite = regexp.MustCompile(`\b(insert into|update( only)?|merge into) (public\.)?sync_manual_triggers\b|\bcopy (public\.)?sync_manual_triggers\b( ?\([^)]*\))? from\b|\b(public\.)?mint_sync_manual_trigger ?\(`)
+	// triggerFunctionSignature is the start of the function's regprocedure
+	// signature (the role postures' RequiredFunctions entry, its first argument
+	// type is text): it names the function, it does not call it.
+	triggerFunctionSignature = regexp.MustCompile(`\bmint_sync_manual_trigger ?\(text,`)
+	sqlComment               = regexp.MustCompile(`(?s)/\*.*?\*/|--[^\n]*`)
+	sqlSpace                 = regexp.MustCompile(`\s+`)
+	sqlDot                   = regexp.MustCompile(` ?\. ?`)
+	callerLabel              = regexp.MustCompile(callerLabelP)
+	pgxImport                = regexp.MustCompile(`^github\.com/jackc/pgx/v[0-9]+$`)
 )
 
 // sqlText is a statement as Postgres reads it, for matching: comments are
@@ -70,10 +78,10 @@ func sqlText(value string) string {
 // writesTable reports a statement that writes the table. Valid SQL spells the
 // table name as one unbroken token, so a value without it is not normalized.
 func writesTable(value string) bool {
-	if !strings.Contains(strings.ToLower(value), triggerTable) {
+	if lower := strings.ToLower(value); !strings.Contains(lower, triggerTable) && !strings.Contains(lower, triggerFunction) {
 		return false
 	}
-	return triggerTableWrite.MatchString(sqlText(value))
+	return triggerTableWrite.MatchString(triggerFunctionSignature.ReplaceAllString(sqlText(value), " "))
 }
 
 type censusFile struct {
@@ -835,6 +843,24 @@ func sneak(ctx context.Context, tx pgx.Tx) error {
 		"a second writing function in handoff.go": {
 			"internal/synchandoff/handoff.go": string(censusTree()["internal/synchandoff/handoff.go"].Data) +
 				strings.TrimPrefix(strings.Replace(sneak, "%s", "`INSERT INTO public.sync_manual_triggers (occurrence_id) VALUES ($1)`, 1", 1), "package synchandoff\n"),
+		},
+		"the definer function called outside Mint": {
+			"internal/scheduler/sync/sneak.go": `package sync
+
+func sneak(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT public.mint_sync_manual_trigger($1, $2)", 1, 2)
+	return err
+}
+`,
+		},
+		"the definer function called unqualified outside Mint": {
+			"internal/scheduler/sync/sneak.go": `package sync
+
+func sneak(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT mint_sync_manual_trigger ($1)", 1)
+	return err
+}
+`,
 		},
 		"a split literal in package synchandoff": {
 			"internal/synchandoff/sneak.go": strings.Replace(sneak, "%s", `"INSERT INTO public.sync_manual" + "_triggers (occurrence_id) VALUES ($1)", 1`, 1),

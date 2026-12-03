@@ -88,7 +88,7 @@ func TestMigrateRolesRefusesWhatWouldBeAmbiguousBeforeTouchingTheDatabase(t *tes
 // P1), naming the label; --check on roles that do not exist yet fails and changes nothing.
 func TestMigrateRolesRefusesAnOverPrivilegedPreExistingRoleBeforeChangingAnything(t *testing.T) {
 	ctx := context.Background()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestMigrateRolesUsesRoleNamesExactlyAsConfiguredAndRefusesWhatRiverWouldRef
 // the output when provisioning fails.
 func TestMigrateRolesFailureNeverPrintsAConfiguredRoleNameOrPassword(t *testing.T) {
 	ctx := context.Background()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestMigrateRolesFailureNeverPrintsAConfiguredRoleNameOrPassword(t *testing.
 // password that does not authenticate fails the command, naming the role label.
 func TestMigrateRolesFailsWhenAnExistingLoginHasADifferentPasswordAndChangesNothing(t *testing.T) {
 	ctx := context.Background()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestMigrateRolesFailsWhenAnExistingLoginHasADifferentPasswordAndChangesNoth
 // Verify, and without the env no monitor role exists.
 func TestMigrateRolesMonitorLoginIsPgMonitorOnly(t *testing.T) {
 	ctx := context.Background()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

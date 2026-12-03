@@ -293,3 +293,40 @@ func TestTerminalizeUnitLosesTheRaceWhenTheUnitAlreadyMovedOn(t *testing.T) {
 		}
 	})
 }
+
+// TestTerminalizeBudgetExhaustedStoresNoBucketKey plants an org id, a host
+// and a credential fingerprint in the misfit bucket: the stored error column,
+// which org admins read and finalize copies into the run, config and
+// backfill error columns, must hold none of them.
+func TestTerminalizeBudgetExhaustedStoresNoBucketKey(t *testing.T) {
+	withChokepointPool(t, func(ctx context.Context, pool *pgxpool.Pool) {
+		insertChokepointUnit(t, ctx, pool, syncRunUnitStatusPlanned, `{"error_category":"budget_deferred"}`)
+		unit := budgetUnit{
+			id: chokepointTestUnit, syncRunID: chokepointTestRunID, datasetKey: "commits", budgetDeferrals: 10,
+			result: map[string]any{"error_category": budgetDeferredCategory},
+		}
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		decision, err := terminalizeBudgetExhausted(ctx, tx, nil, unit, pgNow(), nil, plantedBucketUnfitness(t))
+		if err != nil {
+			t.Fatalf("terminalizeBudgetExhausted: %v", err)
+		}
+		if decision.outcome != terminalOutcomeTerminalized {
+			t.Fatalf("outcome=%v want=%v", decision.outcome, terminalOutcomeTerminalized)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var status, stored string
+		if err := pool.QueryRow(ctx, `SELECT status, error FROM sync_run_units WHERE id=$1`, chokepointTestUnit).Scan(&status, &stored); err != nil {
+			t.Fatal(err)
+		}
+		if status != syncRunUnitStatusFailed {
+			t.Fatalf("status=%q want %q", status, syncRunUnitStatusFailed)
+		}
+		assertNoBucketMarker(t, "sync_run_units.error", stored)
+	})
+}

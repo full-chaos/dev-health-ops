@@ -15,24 +15,27 @@ const (
 	maxTimeoutHops = 1 << 16
 )
 
-// boundedChain lists the errors reachable from err by Unwrap (single or multiple), outermost first, at most maxChainNodes of them,
-// each at most once; a panicking Unwrap ends that branch.
-func boundedChain(err error) []error { return boundedChainTo(err, maxChainDepth) }
+// boundedChain is chain with a guard of its own; a classifier that calls more than one method of the guard shares one.
+func boundedChain(err error) []error { return newGuard().chain(err) }
 
-// boundedChainTo is boundedChain with its own depth bound: ErrorAs reaches as deep as the node bound, every classifier keeps maxChainDepth.
-func boundedChainTo(err error, depthBound int) []error {
-	return boundedChainBounds(err, depthBound, maxChainNodes)
+// chain lists the errors reachable from err by Unwrap (single or multiple), outermost first, at most maxChainNodes of them,
+// each at most once; a panicking, blocking or skipped Unwrap ends that branch.
+func (g *guard) chain(err error) []error { return g.chainTo(err, maxChainDepth) }
+
+// chainTo is chain with its own depth bound: ErrorAs reaches as deep as the node bound, every classifier keeps maxChainDepth.
+func (g *guard) chainTo(err error, depthBound int) []error {
+	return g.chainBounds(err, depthBound, maxChainNodes)
 }
 
-// boundedChainBounds is boundedChain with its own depth and node bounds.
-func boundedChainBounds(err error, depthBound, nodeBound int) []error {
-	chain, _ := boundedChainWalk(err, depthBound, nodeBound)
+// chainBounds is chain with its own depth and node bounds.
+func (g *guard) chainBounds(err error, depthBound, nodeBound int) []error {
+	chain, _ := g.walk(err, depthBound, nodeBound)
 	return chain
 }
 
-// boundedChainWalk is the walk of boundedChainBounds; truncated is true when a bound or a panicking Unwrap left an error of the tree
-// out of the chain.
-func boundedChainWalk(err error, depthBound, nodeBound int) (chain []error, truncated bool) {
+// walk is the walk of chainBounds; truncated is true when a bound or a panicking, blocking or skipped Unwrap left an error of the
+// tree out of the chain.
+func (g *guard) walk(err error, depthBound, nodeBound int) (chain []error, truncated bool) {
 	if err == nil {
 		return nil, false
 	}
@@ -59,10 +62,10 @@ func boundedChainWalk(err error, depthBound, nodeBound int) (chain []error, trun
 				continue
 			}
 			chain = append(chain, candidate)
-			children := unwrapped(candidate)
+			children := g.unwrapped(candidate)
 			if len(children) > 0 {
 				groups = append(groups, group{children, current.depth + 1})
-			} else if !isLeaf(candidate) {
+			} else if !g.isLeaf(candidate) {
 				truncated = true
 			}
 		}
@@ -93,8 +96,16 @@ func seen(chain []error, err error) (found bool) {
 	return false
 }
 
-// unwrapped calls err's Unwrap method (either form) under recover.
-func unwrapped(err error) (next []error) {
+// unwrapped calls err's Unwrap method (either form) under recover and the guard.
+func (g *guard) unwrapped(err error) []error {
+	switch err.(type) {
+	case interface{ Unwrap() error }, interface{ Unwrap() []error }:
+		return guarded(g, err, func() []error { return unwrappedNow(err) })
+	}
+	return nil
+}
+
+func unwrappedNow(err error) (next []error) {
 	defer func() {
 		if recover() != nil {
 			next = nil
@@ -111,18 +122,20 @@ func unwrapped(err error) (next []error) {
 	return nil
 }
 
+func chainIs(chain []error, target error) bool { return newGuard().chainIs(chain, target) }
+
 // chainIs is errors.Is over a bounded chain: each element is compared directly and through its own Is method, never through
 // its Unwrap.
-func chainIs(chain []error, target error) bool {
+func (g *guard) chainIs(chain []error, target error) bool {
 	for _, err := range chain {
-		if directIs(err, target) {
+		if g.directIs(err, target) {
 			return true
 		}
 	}
 	return false
 }
 
-func directIs(err, target error) (matched bool) {
+func (g *guard) directIs(err, target error) (matched bool) {
 	defer func() {
 		if recover() != nil {
 			matched = false
@@ -131,15 +144,16 @@ func directIs(err, target error) (matched bool) {
 	if err == target {
 		return true
 	}
-	if is, ok := err.(interface{ Is(error) bool }); ok {
-		return is.Is(target)
+	if _, ok := err.(interface{ Is(error) bool }); ok {
+		return guarded(g, err, func() bool { return err.(interface{ Is(error) bool }).Is(target) })
 	}
 	return false
 }
 
 // chainAs is errors.As over a bounded chain: target is a non-nil pointer to an interface or to a type implementing error; the
-// first element assignable to it is stored.
-func chainAs(chain []error, target any) bool {
+// first element assignable to it is stored. An As method gets a private pointer, copied to target only on a match in time: a
+// call abandoned at the deadline must not write into the caller's variable later.
+func (g *guard) chainAs(chain []error, target any) bool {
 	value := reflect.ValueOf(target)
 	if value.Kind() != reflect.Pointer || value.IsNil() {
 		return false
@@ -150,20 +164,23 @@ func chainAs(chain []error, target any) bool {
 			value.Elem().Set(reflect.ValueOf(err))
 			return true
 		}
-		if as, ok := err.(interface{ As(any) bool }); ok && callAs(as, target) {
-			return true
+		if _, ok := err.(interface{ As(any) bool }); ok {
+			private := reflect.New(want)
+			if g.callAs(err, private.Interface()) {
+				value.Elem().Set(private.Elem())
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func callAs(as interface{ As(any) bool }, target any) (matched bool) {
-	defer func() {
-		if recover() != nil {
-			matched = false
-		}
-	}()
-	return as.As(target)
+// callAs calls err's As method with target, which the caller owns alone.
+func (g *guard) callAs(err error, target any) bool {
+	if _, ok := err.(interface{ As(any) bool }); !ok {
+		return false
+	}
+	return guarded(g, err, func() bool { return err.(interface{ As(any) bool }).As(target) })
 }
 
 // safeSQLState reads a SQLSTATE under recover.
@@ -177,9 +194,9 @@ func safeSQLState(state sqlStater) (code string) {
 }
 
 // innermost is the last element of the first chain of single Unwraps: the Go type that names the failure.
-func innermost(err error) error {
+func (g *guard) innermost(err error) error {
 	for depth := 0; depth < maxChainDepth; depth++ {
-		next := unwrappedOne(err)
+		next := g.unwrappedOne(err)
 		if next == nil {
 			break
 		}
@@ -188,7 +205,14 @@ func innermost(err error) error {
 	return err
 }
 
-func unwrappedOne(err error) (next error) {
+func (g *guard) unwrappedOne(err error) error {
+	if _, ok := err.(interface{ Unwrap() error }); !ok {
+		return nil
+	}
+	return guarded(g, err, func() error { return unwrappedOneNow(err) })
+}
+
+func unwrappedOneNow(err error) (next error) {
 	defer func() {
 		if recover() != nil {
 			next = nil
@@ -203,7 +227,15 @@ func unwrappedOne(err error) (next error) {
 // isLeaf reports whether err unwraps to nothing in either form: its Unwrap() error answers nil (or it has none) and its
 // Unwrap() []error holds no non-nil element (or it has none). errors.Unwrap alone answers nil for every multi-error
 // (errors.Join, fmt.Errorf with two %w), so it cannot decide this. A panicking Unwrap is not a leaf (CHAOS-8127 r2).
-func isLeaf(err error) (leaf bool) {
+func (g *guard) isLeaf(err error) bool {
+	switch err.(type) {
+	case interface{ Unwrap() error }, interface{ Unwrap() []error }:
+		return guarded(g, err, func() bool { return isLeafNow(err) })
+	}
+	return true
+}
+
+func isLeafNow(err error) (leaf bool) {
 	defer func() {
 		if recover() != nil {
 			leaf = false
@@ -225,9 +257,10 @@ func isLeaf(err error) (leaf bool) {
 // ErrorLeaves lists the leaves (isLeaf) of the bounded chain of err, outermost first. A join of several errors has one leaf for each.
 // complete is false when a bound or a panicking Unwrap left part of the tree out: the leaves are then not all of them.
 func ErrorLeaves(err error) (leaves []error, complete bool) {
-	chain, truncated := boundedChainWalk(err, maxChainDepth, maxChainNodes)
+	g := newGuard()
+	chain, truncated := g.walk(err, maxChainDepth, maxChainNodes)
 	for _, node := range chain {
-		if isLeaf(node) {
+		if g.isLeaf(node) {
 			leaves = append(leaves, node)
 		}
 	}
@@ -237,4 +270,7 @@ func ErrorLeaves(err error) (leaves []error, complete bool) {
 // ErrorAs is errors.As over a BOUNDED chain with the As methods under recover: a self-returning or panicking Unwrap, a cycle or a
 // panicking As cannot stall or crash the caller (CHAOS-7933). target is a non-nil pointer to an interface or to a type that
 // implements error. It takes an error, never text.
-func ErrorAs(err error, target any) bool { return chainAs(boundedChainTo(err, maxChainNodes), target) }
+func ErrorAs(err error, target any) bool {
+	g := newGuard()
+	return g.chainAs(g.chainTo(err, maxChainNodes), target)
+}

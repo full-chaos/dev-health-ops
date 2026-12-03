@@ -9,7 +9,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/mcpclass"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/internalidentity"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 func postAsRunOperation(t *testing.T, handler http.HandlerFunc, document string, variables map[string]any) *httptest.ResponseRecorder {
@@ -51,15 +49,7 @@ func setClassRowMode(t *testing.T, pool *pgxpool.Pool, operation, mode string) {
 
 func TestRunOperationRouteFollowsTheClassRowOfItsRoot(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, _, _, _, _ := newQueryHandler(&fakeHotspotsCHClient{}, pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, _ := newQueryHandler(&fakeHotspotsCHClient{}, pool, itTestSchemaDigest, withIssuer)
 	runOperation := markClassGated(handler) // what buildQueryRoute mounts at /query/run-operation
 	hotspots := mcpclass.Operation("hotspots")
 

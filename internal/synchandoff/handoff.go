@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
@@ -138,10 +139,11 @@ type MintInput struct {
 
 // Mint writes the occurrence and its manual trigger in the transaction.
 //
-// It is the only writer of sync_manual_triggers, and so the one place the scope
-// rule is enforced: a source list that names an enabled source the
+// It is the only caller of public.mint_sync_manual_trigger, the one write path of
+// sync_manual_triggers. A source list that names an enabled source the
 // configuration does not select is refused with UnselectedSourcesError before
-// anything is written (checkSelectedSources).
+// anything is written: here first (checkSelectedSources), and again by the
+// function, which re-reads the configuration by id and organization.
 //
 // The occurrence is written once per identity: when an occurrence with this
 // identity already exists (a replayed webhook request), neither it nor its
@@ -151,12 +153,7 @@ type MintInput struct {
 // written: every trigger path names itself.
 func Mint(ctx context.Context, tx pgx.Tx, config *Config, input MintInput, now time.Time) (Trigger, error) {
 	if input.Caller == "" {
-		synclog.Default().Warn(ctx, synclog.MsgSyncTriggerRefusedUnnamedCaller,
-			synclog.SyncConfig(synclog.ParseID(config.ID)),
-			synclog.Text(synclog.KeyTriggeredBy, synclog.ParseLabel(input.TriggeredBy)),
-			synclog.Text(synclog.KeyTriggerMode, synclog.ParseLabel(input.Mode)))
-		processRefusalMetrics.observe(refusalUnnamedCaller)
-		return Trigger{}, ErrUnnamedCaller
+		return Trigger{}, refuseUnnamedCaller(ctx, config, input)
 	}
 	if err := checkSelectedSources(ctx, tx, config, input); err != nil {
 		return Trigger{}, err
@@ -170,30 +167,27 @@ func Mint(ctx context.Context, tx pgx.Tx, config *Config, input MintInput, now t
 	if err != nil {
 		return Trigger{}, err
 	}
-	tag, err := tx.Exec(ctx, `
-INSERT INTO public.scheduled_sync_occurrences
-	(occurrence_id, identity_version, org_id, sync_config_id, scheduled_job_id, scheduled_for)
-VALUES ($1, $2, $3, $4::uuid, $5::uuid, $6)
-ON CONFLICT (occurrence_id) DO NOTHING`,
-		occurrenceID, occurrenceIdentityVersion, config.OrgID, config.ID, jobID, scheduledFor)
-	if err != nil {
-		return Trigger{}, fmt.Errorf("write the scheduled occurrence: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return Trigger{OccurrenceID: occurrenceID, ScheduledFor: scheduledFor, JobID: jobID, Provider: config.Provider,
-			OrgID: config.OrgID, SyncConfigID: config.ID, SyncTargets: config.SyncTargets, Existing: true}, nil
-	}
 	// nil is NULL (the scheduler's default selection); an empty, non-nil list
 	// is an explicit empty selection, which plans nothing.
 	var keys any
 	if input.DatasetKeys != nil {
 		keys = input.DatasetKeys
 	}
-	if _, err := tx.Exec(ctx, `
-INSERT INTO public.sync_manual_triggers (occurrence_id, mode, since, before, source_ids, dataset_keys, triggered_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		occurrenceID, input.Mode, input.Since, input.Before, input.SourceIDs, keys, input.TriggeredBy); err != nil {
-		return Trigger{}, fmt.Errorf("write the manual trigger: %w", err)
+	// The definer function (pgmigrate 0173) is the one write path of
+	// sync_manual_triggers: it re-checks the caller, the organization and the
+	// scope, then writes the occurrence (once per occurrence_id) and its trigger.
+	var written bool
+	err = tx.QueryRow(ctx, `
+SELECT public.mint_sync_manual_trigger($1, $2::uuid, $3::uuid, $4, $5, $6::timestamptz, $7, $8::timestamptz,
+	$9::timestamptz, $10::text[], $11::text[], $12, $13)`,
+		config.OrgID, config.ID, jobID, occurrenceID, occurrenceIdentityVersion, scheduledFor, input.Mode, input.Since,
+		input.Before, input.SourceIDs, keys, input.TriggeredBy, input.Caller).Scan(&written)
+	if err != nil {
+		return Trigger{}, mintRefusal(ctx, config, input, err)
+	}
+	if !written {
+		return Trigger{OccurrenceID: occurrenceID, ScheduledFor: scheduledFor, JobID: jobID, Provider: config.Provider,
+			OrgID: config.OrgID, SyncConfigID: config.ID, SyncTargets: config.SyncTargets, Existing: true}, nil
 	}
 	trigger := Trigger{
 		OccurrenceID: occurrenceID, ScheduledFor: scheduledFor, JobID: jobID, DatasetKeys: input.DatasetKeys,
@@ -207,6 +201,44 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		trigger.BeforeInstant = *input.Before
 	}
 	return trigger, nil
+}
+
+// The refusal codes of public.mint_sync_manual_trigger (pgmigrate 0173).
+const (
+	sqlStateUnselectedSources = "DHS01"
+	sqlStateUnnamedCaller     = "DHS02"
+	sqlStateNotInOrganization = "DHS03"
+)
+
+// ErrNotInOrganization refuses a trigger whose configuration or sync job the
+// database does not find in the configuration's organization.
+var ErrNotInOrganization = errors.New("the sync configuration or its sync job is not in the organization")
+
+// mintRefusal maps a refusal of the database function to the error Mint
+// returns for the same refusal in Go, by its exact SQLSTATE; any other error
+// is a failed write.
+func mintRefusal(ctx context.Context, config *Config, input MintInput, err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case sqlStateUnselectedSources:
+			return refuseUnselectedSources(ctx, config, input, strings.Split(pgErr.Detail, ", "))
+		case sqlStateUnnamedCaller:
+			return refuseUnnamedCaller(ctx, config, input)
+		case sqlStateNotInOrganization:
+			return ErrNotInOrganization
+		}
+	}
+	return fmt.Errorf("write the manual trigger: %w", err)
+}
+
+func refuseUnnamedCaller(ctx context.Context, config *Config, input MintInput) error {
+	synclog.Default().Warn(ctx, synclog.MsgSyncTriggerRefusedUnnamedCaller,
+		synclog.SyncConfig(synclog.ParseID(config.ID)),
+		synclog.Text(synclog.KeyTriggeredBy, synclog.ParseLabel(input.TriggeredBy)),
+		synclog.Text(synclog.KeyTriggerMode, synclog.ParseLabel(input.Mode)))
+	processRefusalMetrics.observe(refusalUnnamedCaller)
+	return ErrUnnamedCaller
 }
 
 // ensureScheduledJob is _ensure_scheduled_job_for_config: the sync job marker
@@ -315,7 +347,9 @@ type Outcome struct {
 	SyncRunID  string
 	TotalUnits int
 	ErrorCode  string
-	Reason     string
+	// ErrorDetail is the reason stored with a quarantine (counts and caps, no ids); empty when none is on record.
+	ErrorDetail string
+	Reason      string
 }
 
 // Wait polls the occurrence until the scheduler has planned it, quarantined it,
@@ -335,10 +369,10 @@ func waitForOccurrence(ctx context.Context, pool *pgxpool.Pool, occurrenceID str
 	deadline := time.Now().Add(wait)
 	for {
 		var status string
-		var syncRunID, jobRunID, errorCode *string
+		var syncRunID, jobRunID, errorCode, errorDetail *string
 		err := pool.QueryRow(ctx, `
-SELECT reconcile_status, sync_run_id::text, job_run_id::text, reconcile_error_code
-FROM public.scheduled_sync_occurrences WHERE occurrence_id = $1`, occurrenceID).Scan(&status, &syncRunID, &jobRunID, &errorCode)
+SELECT reconcile_status, sync_run_id::text, job_run_id::text, reconcile_error_code, reconcile_error_detail
+FROM public.scheduled_sync_occurrences WHERE occurrence_id = $1`, occurrenceID).Scan(&status, &syncRunID, &jobRunID, &errorCode, &errorDetail)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return Outcome{}, fmt.Errorf("read the occurrence: %w", err)
 		}
@@ -357,7 +391,11 @@ FROM public.scheduled_sync_occurrences WHERE occurrence_id = $1`, occurrenceID).
 				if errorCode != nil && *errorCode != "" {
 					code = *errorCode
 				}
-				return Outcome{State: StateQuarantined, ErrorCode: code}, nil
+				outcome := Outcome{State: StateQuarantined, ErrorCode: code}
+				if errorDetail != nil {
+					outcome.ErrorDetail = *errorDetail
+				}
+				return outcome, nil
 			}
 		}
 		remaining := time.Until(deadline)

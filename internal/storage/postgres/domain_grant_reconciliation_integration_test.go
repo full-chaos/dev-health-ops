@@ -81,9 +81,13 @@ func reconciliationTables() []domainTable {
 			name: "sync_configurations",
 			ddl: `CREATE TABLE public.sync_configurations (
 				id uuid PRIMARY KEY, org_id text NOT NULL, is_active boolean NOT NULL,
-				sync_options jsonb NOT NULL, last_sync_at timestamptz, created_at timestamptz NOT NULL)`,
+				sync_options jsonb NOT NULL, last_sync_at timestamptz, created_at timestamptz NOT NULL,
+				last_sync_success boolean, last_sync_error text, last_sync_stats json)`,
 			exercise: []string{
 				"SELECT id FROM public.sync_configurations WHERE is_active",
+				// stampCanonicalSyncConfig's stamp: the column-scoped UPDATE (CHAOS-4215).
+				"UPDATE public.sync_configurations SET last_sync_at = now(), last_sync_success = true, " +
+					"last_sync_error = NULL, last_sync_stats = '{}'::json WHERE id = gen_random_uuid()",
 			},
 		},
 		{
@@ -486,6 +490,27 @@ func startGrantHarness(t *testing.T, ctx context.Context) (*pgxpool.Pool, string
 			t.Errorf("terminate PostgreSQL: %v", err)
 		}
 	})
+	return startGrantHarnessOn(t, ctx, instance)
+}
+
+func startGrantHarnessIsolated(t *testing.T, ctx context.Context) (*pgxpool.Pool, string, grantRoleNames) {
+	t.Helper()
+	instance, err := containers.StartPostgresIsolated(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := instance.Close(closeCtx); err != nil {
+			t.Errorf("terminate PostgreSQL: %v", err)
+		}
+	})
+	return startGrantHarnessOn(t, ctx, instance)
+}
+
+func startGrantHarnessOn(t *testing.T, ctx context.Context, instance *containers.Instance) (*pgxpool.Pool, string, grantRoleNames) {
+	t.Helper()
 	admin, err := pgxpool.New(ctx, instance.URI)
 	if err != nil {
 		t.Fatal(err)
@@ -759,16 +784,31 @@ func startGrantHarness(t *testing.T, ctx context.Context) (*pgxpool.Pool, string
 		setup = append(setup, ddl)
 	}
 	setup = append(setup, coordinatorExclusiveDDL()...)
+	// coordinatorPosture's RequiredFunctions (the manual-trigger function,
+	// pgmigrate 0173), created before the grants for the same to_regprocedure
+	// reason the tables are.
+	setup = append(setup, definerShellStatements(CoordinatorPosture())...)
 	for _, statement := range setup {
 		if _, err := admin.Exec(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	// Apply the REAL production grants, not a copy of them — for all three
-	// roles. CoordinatorGrants is derived from CoordinatorPosture() exactly the
-	// way internal/rivermigrate derives it, so the coordinator
-	// privileges these tests observe are the ones a real migration produces,
-	// not a posture-shaped stand-in for them.
+	if _, err := riverstore.ApplyPinnedMigrations(ctx, admin, grantHarnessOptions(roles)); err != nil {
+		t.Fatal(err)
+	}
+	return admin, instance.URI, roles
+}
+
+// grantHarnessOptions applies the REAL production grants, not a copy of them —
+// for all three roles. CoordinatorGrants is derived from CoordinatorPosture()
+// exactly the way internal/rivermigrate derives it, so the coordinator
+// privileges these tests observe are the ones a real migration produces, not a
+// posture-shaped stand-in for them. The column-scoped half is derived the same
+// way, for the same reason: the coordinator posture gained
+// worker_job_completion_fences.completion_key with CHAOS-3114, and a harness
+// that granted only the table half would test a privilege set no real
+// migration produces. So are the sequences and the definer functions.
+func grantHarnessOptions(roles grantRoleNames) riverstore.MigrationOptions {
 	coordinatorPosture := CoordinatorPosture()
 	coordinatorGrants := make([]riverstore.TableGrant, 0, len(coordinatorPosture.RequiredTables))
 	for _, table := range coordinatorPosture.RequiredTables {
@@ -779,10 +819,6 @@ func startGrantHarness(t *testing.T, ctx context.Context) (*pgxpool.Pool, string
 			AllowDelete: table.AllowDelete,
 		})
 	}
-	// The column-scoped half is derived the same way, for the same reason: the
-	// coordinator posture gained worker_job_completion_fences.completion_key
-	// with CHAOS-3114, and a harness that granted only the table half would
-	// test a privilege set no real migration produces.
 	coordinatorColumnGrants := make([]riverstore.ColumnGrant, 0, len(coordinatorPosture.ColumnScoped))
 	for _, column := range coordinatorPosture.ColumnScoped {
 		coordinatorColumnGrants = append(coordinatorColumnGrants, riverstore.ColumnGrant{
@@ -791,19 +827,16 @@ func startGrantHarness(t *testing.T, ctx context.Context) (*pgxpool.Pool, string
 			Privilege:  column.Privilege,
 		})
 	}
-	coordinatorSequences := append([]string(nil), coordinatorPosture.RequiredSequences...)
-	if _, err := riverstore.ApplyPinnedMigrations(ctx, admin, riverstore.MigrationOptions{
+	return riverstore.MigrationOptions{
 		Schema:                  grantSchema,
 		DomainRole:              roles.domain,
 		QueueRole:               roles.queue,
 		CoordinatorRole:         roles.coordinator,
 		CoordinatorGrants:       coordinatorGrants,
 		CoordinatorColumnGrants: coordinatorColumnGrants,
-		CoordinatorSequences:    coordinatorSequences,
-	}); err != nil {
-		t.Fatal(err)
+		CoordinatorSequences:    append([]string(nil), coordinatorPosture.RequiredSequences...),
+		CoordinatorFunctions:    append([]string(nil), coordinatorPosture.RequiredFunctions...),
 	}
-	return admin, instance.URI, roles
 }
 
 func connectAs(t *testing.T, ctx context.Context, rawURI, role, password string) *pgxpool.Pool {

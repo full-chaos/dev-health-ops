@@ -311,7 +311,9 @@
               "joined_at",
               "owner_principal_id",
               "username",
-              "avatar_url"
+              "avatar_url",
+              "description",
+              "onboarding_integration_skipped_at"
             ]
           }
         },

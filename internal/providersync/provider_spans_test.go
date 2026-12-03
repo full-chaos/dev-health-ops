@@ -44,6 +44,7 @@ var (
 	spanDownloadKeys     = []string{"dev_health.artifact.bytes", "dev_health.artifact.listed_bytes", "dev_health.provider.requests", "outcome"}
 	spanDownloadOutcomes = []string{"read", "range_read", "not_found", "oversized", "failed", "budget_contended", "cancelled"}
 	spanChunkKeys        = []string{"dev_health.chunk.count", "dev_health.chunk.effects", "dev_health.chunk.payload_bytes", "outcome"}
+	spanCommitKeys       = append(append([]string(nil), spanChunkKeys...), "dev_health.chunk.flush_reason", "dev_health.chunk.runs_in_group")
 	spanPrepareOutcomes  = []string{"prepared", "failed", "cancelled"}
 	spanCommitOutcomes   = []string{"committed", "continued", "failed", "cancelled"}
 )
@@ -221,7 +222,11 @@ func TestChunkPrepareAndCommitSpansEqualThePreparedGroup(t *testing.T) {
 	for index, group := range store.groups {
 		count, payload, effects := spanChunkTotals(group)
 		for _, pair := range []spantest.Pair{prepares[index], commits[index]} {
-			spantest.Check(t, pair, spanChunkKeys, "fixture-token", "ci_pipeline_runs")
+			keys := spanChunkKeys
+			if pair.Raw.Name() == spanCommitName {
+				keys = spanCommitKeys
+			}
+			spantest.Check(t, pair, keys, "fixture-token", "ci_pipeline_runs")
 			for key, want := range map[string]int64{"dev_health.chunk.count": count, "dev_health.chunk.payload_bytes": payload, "dev_health.chunk.effects": effects} {
 				if got := spanInt(t, pair, key); got != want {
 					t.Errorf("%s group %d %s = %d, want %d", pair.Raw.Name(), index, key, got, want)
@@ -250,7 +255,7 @@ func TestChunkCommitSpanOfAContinuationIsNotAnError(t *testing.T) {
 		t.Fatalf("commit spans = %d groups = %d, want 1 and 1", len(commits), len(store.groups))
 	}
 	pair := commits[0]
-	spantest.Check(t, pair, spanChunkKeys)
+	spantest.Check(t, pair, spanCommitKeys)
 	if got := spanOutcome(t, pair, spanCommitOutcomes); got != "continued" {
 		t.Errorf("outcome = %q, want continued", got)
 	}
@@ -374,7 +379,7 @@ func TestStepSpansNeedARecordingParent(t *testing.T) {
 		t.Fatal("chunk span start with a nil context made a span")
 	}
 	endChunkPrepareSpan(nilCtx, nil, nil, nil)
-	endChunkCommitSpan(nilCtx, nil, nil, nil)
+	endChunkCommitSpan(nilCtx, nil, nil, flushReasonDirect, 0, nil)
 	if spans := pipeline.Ended(); len(spans) != 0 {
 		t.Fatalf("spans = %d (first %q), want 0", len(spans), spans[0].Name())
 	}
@@ -649,7 +654,7 @@ func TestChunkCommitSpanCountsAChunkTheReadbackConfirmed(t *testing.T) {
 				t.Fatalf("commit spans = %d, want 1", len(commits))
 			}
 			pair := commits[0]
-			spantest.Check(t, pair, spanChunkKeys)
+			spantest.Check(t, pair, spanCommitKeys)
 			if got := spanOutcome(t, pair, spanCommitOutcomes); got != spanOutcomeFailed {
 				t.Errorf("outcome = %q, want failed", got)
 			}
@@ -740,7 +745,7 @@ var spanCensusAllowList = map[string][]string{
 	spanDownloadName: spanDownloadKeys,
 	spanParseName:    {"dev_health.artifact.bytes", "dev_health.tests.cases", "dev_health.tests.reports", "dev_health.tests.suites", "outcome"},
 	spanPrepareName:  spanChunkKeys,
-	spanCommitName:   spanChunkKeys,
+	spanCommitName:   spanCommitKeys,
 }
 
 // The key census: every request, credential-step, download, parse, prepare and commit path of the cells (each outcome,

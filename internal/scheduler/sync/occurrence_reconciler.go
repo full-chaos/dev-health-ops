@@ -463,7 +463,7 @@ func (reconciler *OccurrenceReconciler) reconcileOne(
 	}
 
 	if !occurrenceIdentityIsValid(occurrence) {
-		applied, err := quarantineOccurrence(ctx, tx, occurrence, now, OccurrenceErrorIdentityConflict)
+		applied, err := quarantineOccurrence(ctx, tx, occurrence, now, OccurrenceErrorIdentityConflict, "")
 		if err != nil {
 			return "", err
 		}
@@ -553,7 +553,7 @@ func (reconciler *OccurrenceReconciler) recordMaterializeFailure(
 	// attempt fails identically; retry-with-backoff only delays the terminal
 	// state. Quarantine immediately.
 	if errors.Is(materializeErr, ErrInvalidPlan) {
-		return reconciler.quarantineInvalidPlan(ctx, now, occurrence)
+		return reconciler.quarantineInvalidPlan(ctx, now, occurrence, invalidPlanReason(materializeErr))
 	}
 	code := OccurrenceErrorPlannerError
 	if errors.Is(materializeErr, ErrOccurrenceIneligible) {
@@ -583,9 +583,11 @@ func (reconciler *OccurrenceReconciler) deferOccurrence(
 	attempt := occurrence.AttemptCount + 1
 	exhausted := attempt >= occurrenceReconcileMaxAttempts
 	status, recordedCode := OccurrenceReconcileRetry, code
+	recordedDetail := occurrenceClassText(code)
 	var nextAttempt *time.Time
 	if exhausted {
 		status, recordedCode = OccurrenceReconcileQuarantined, OccurrenceErrorRetryExhausted
+		recordedDetail = occurrenceClassText(OccurrenceErrorRetryExhausted)
 	} else {
 		next := now.Add(occurrenceBackoff(attempt))
 		nextAttempt = &next
@@ -615,6 +617,7 @@ func (reconciler *OccurrenceReconciler) deferOccurrence(
 		status,
 		occurrence.ID,
 		occurrence.AttemptCount,
+		recordedDetail,
 	)
 	if err != nil {
 		return "", fmt.Errorf("defer scheduled sync occurrence: %w", err)
@@ -650,7 +653,7 @@ func (reconciler *OccurrenceReconciler) deferOccurrence(
 // reproduces identically on every future attempt, so there is nothing a
 // retry could accomplish.
 func (reconciler *OccurrenceReconciler) quarantineInvalidPlan(
-	ctx context.Context, now time.Time, occurrence PendingOccurrence,
+	ctx context.Context, now time.Time, occurrence PendingOccurrence, reason string,
 ) (_ string, writeErr error) {
 	defer func() { writeErr = markRecordWrite(writeErr) }()
 	ctx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), failureWriteTimeout)
@@ -668,7 +671,7 @@ func (reconciler *OccurrenceReconciler) quarantineInvalidPlan(
 		defer cancel()
 		_ = tx.Rollback(rollbackCtx)
 	}()
-	applied, err := quarantineOccurrence(ctx, tx, occurrence, now, OccurrenceErrorInvalidPlan)
+	applied, err := quarantineOccurrence(ctx, tx, occurrence, now, OccurrenceErrorInvalidPlan, reason)
 	if err != nil {
 		return "", err
 	}
@@ -681,6 +684,12 @@ func (reconciler *OccurrenceReconciler) quarantineInvalidPlan(
 		// same reasoning as deferOccurrence's own check.
 		return "", nil
 	}
+	slog.WarnContext(ctx, "sync.occurrence.quarantined",
+		slog.String("org_id", occurrence.OrgID),
+		slog.String("integration_id", occurrence.ConfigIntegrationID),
+		slog.String("occurrence_id", occurrence.ID),
+		slog.String("failure_class", OccurrenceErrorInvalidPlan),
+		slog.String("reason", reason))
 	return OccurrenceReconcileQuarantined, nil
 }
 
@@ -786,8 +795,13 @@ func quarantineOccurrence(
 	occurrence PendingOccurrence,
 	now time.Time,
 	code string,
+	detail string,
 ) (bool, error) {
-	command, err := tx.Exec(ctx, quarantineOccurrenceSQL, code, now, occurrence.ID, occurrence.AttemptCount)
+	var storedDetail *string
+	if detail != "" {
+		storedDetail = &detail
+	}
+	command, err := tx.Exec(ctx, quarantineOccurrenceSQL, code, now, occurrence.ID, occurrence.AttemptCount, storedDetail)
 	if err != nil {
 		return false, fmt.Errorf("quarantine scheduled sync occurrence: %w", err)
 	}
@@ -852,6 +866,7 @@ SET job_run_id = $1::uuid,
     reconcile_attempt_count = 0,
     reconcile_next_attempt_at = NULL,
     reconcile_error_code = NULL,
+    reconcile_error_detail = NULL,
     reconcile_error_at = NULL,
     reconcile_status = 'completed'
 WHERE occurrence_id = $3
@@ -868,7 +883,8 @@ SET reconcile_attempt_count = $1,
     reconcile_next_attempt_at = $2,
     reconcile_error_code = $3,
     reconcile_error_at = $4,
-    reconcile_status = $5
+    reconcile_status = $5,
+    reconcile_error_detail = $8
 WHERE occurrence_id = $6
   AND reconcile_attempt_count = $7
   AND reconcile_status IN ('pending', 'retry')
@@ -884,6 +900,7 @@ UPDATE public.scheduled_sync_occurrences
 SET reconcile_next_attempt_at = NULL,
     reconcile_error_code = $1,
     reconcile_error_at = $2,
+    reconcile_error_detail = $5,
     reconcile_status = 'quarantined'
 WHERE occurrence_id = $3
   AND reconcile_attempt_count = $4

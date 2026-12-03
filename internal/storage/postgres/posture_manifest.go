@@ -14,13 +14,13 @@ import (
 )
 
 // PostureManifestAppliedTable is the Go-migrate-owned public-schema table
-// go-worker-migrate stamps every run with the exact posture manifest it just
-// applied (CHAOS-5437). It is deliberately NOT an Alembic table: nothing
-// outside go-worker-migrate ever creates or writes it, so its DDL lives in
-// ApplyPinnedMigrations itself (internal/storage/river/migrate.go), the same
-// place River's own pinned schema and the runtime GRANT statements are
-// applied, in the SAME transaction -- either the whole migration lands or
-// none of it does.
+// go-worker-migrate stamps with the exact posture manifest it just applied
+// (CHAOS-5437). It is deliberately NOT an Alembic table: nothing outside
+// go-worker-migrate ever creates or writes it. ApplyPinnedMigrations
+// (internal/storage/river/migrate.go) creates it in the same transaction as
+// the runtime GRANT statements; StampPostureManifestApplied writes the row
+// only after go-river-migrate's executed posture check has passed, so a hook
+// whose grants fall short never turns the running fleet stale.
 const PostureManifestAppliedTable = "worker_posture_manifest_applied"
 
 // ErrPostureManifestStale is returned by CheckPostureManifestLockstep when a

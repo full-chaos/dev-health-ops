@@ -530,7 +530,7 @@ func (adapter GitHubWorkItemDependenciesClickHouseAdapter) WriteGitHubWorkItemEf
 			return ErrInvalidConfiguration
 		}
 	}
-	rows = dedupeBySortingKey(rows, workItemDependencySortingKey)
+	rows = dedupeWorkItemDependencies(rows)
 	if len(rows) == 0 {
 		return nil
 	}
@@ -566,7 +566,7 @@ func (adapter GitHubWorkItemDependenciesClickHouseAdapter) InspectGitHubWorkItem
 			return EffectConflict, ErrInvalidConfiguration
 		}
 	}
-	rows = dedupeBySortingKey(rows, workItemDependencySortingKey)
+	rows = dedupeWorkItemDependencies(rows)
 	if len(rows) == 0 {
 		return emptyEffectInspection(), nil
 	}
@@ -1363,6 +1363,46 @@ func transitionTieOrder(row workItemTransitionStoredRow) string {
 	return strings.Join([]string{
 		row.ToStatusRaw, row.FromStatusRaw, row.Actor, row.ToStatus, row.FromStatus,
 	}, workItemKeySeparator)
+}
+
+// nativeIssuePRLinkRawKinds are the provider's own issue-PR link kinds, the raw kinds of
+// issueprlinks.DefaultAdmissions (pinned equal by TestNativeIssuePRLinkRawKindsAreTheAdmissions).
+var nativeIssuePRLinkRawKinds = map[string]struct{}{
+	"linear_attachment":        {},
+	"github_closing_reference": {},
+	"jira_dev_status":          {},
+	"gitlab_closing_reference": {},
+}
+
+// dedupeWorkItemDependencies keeps one row per sorting key. The rows of one key share
+// last_synced, so the kept row is the survivor: a native issue-PR link row wins over any
+// other kind (native > explicit_text, CHAOS-9821), whatever the batch order, which is the
+// byte order of the rows (BuildEffectBatch), not the producer's. Between rows of one tier
+// the last row of the batch wins, as the engine keeps it (CHAOS-14833).
+func dedupeWorkItemDependencies(rows []githubWorkItemDependencyRow) []githubWorkItemDependencyRow {
+	if len(rows) < 2 {
+		return rows
+	}
+	position := make(map[string]int, len(rows))
+	deduped := make([]githubWorkItemDependencyRow, 0, len(rows))
+	for _, row := range rows {
+		identity := workItemDependencySortingKey(row)
+		index, seen := position[identity]
+		if !seen {
+			position[identity] = len(deduped)
+			deduped = append(deduped, row)
+			continue
+		}
+		if !isNativeIssuePRLinkRow(deduped[index]) || isNativeIssuePRLinkRow(row) {
+			deduped[index] = row
+		}
+	}
+	return deduped
+}
+
+func isNativeIssuePRLinkRow(row githubWorkItemDependencyRow) bool {
+	_, native := nativeIssuePRLinkRawKinds[row.RelationshipTypeRaw]
+	return native
 }
 
 func workItemDependencySortingKey(row githubWorkItemDependencyRow) string {

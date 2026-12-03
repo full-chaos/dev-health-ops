@@ -123,6 +123,10 @@ type MigrationOptions struct {
 	// coordinator may use. Each receives USAGE only; all other sequence
 	// privileges remain revoked.
 	CoordinatorSequences []string
+	// CoordinatorFunctions are the public SECURITY DEFINER functions the
+	// coordinator may execute, by regprocedure signature ("name(text, uuid)").
+	// Each receives EXECUTE after the leg's REVOKE, guarded by to_regprocedure.
+	CoordinatorFunctions []string
 	// APIRole is the dho api Service's Postgres role (API_DATABASE_ROLE).
 	// Optional, and applied only when the role exists: it is provisioned
 	// once by an operator (scripts/worker/provision_river_roles.sql with
@@ -137,6 +141,8 @@ type MigrationOptions struct {
 	APIGrants       []TableGrant
 	APIColumnGrants []ColumnGrant
 	APISequences    []string
+	// APIFunctions is the api role's twin of CoordinatorFunctions.
+	APIFunctions []string
 	// QueryAPIRole is the query-api service's Postgres role
 	// (QUERY_API_DATABASE_ROLE). Optional, and applied only when the role
 	// exists: an empty name, or a role not yet provisioned, skips the leg.
@@ -174,7 +180,8 @@ type MigrationOptions struct {
 	// the session read to auth-grants (sessionReaders) and revokes nothing in that schema (resolveAuthLeg).
 	AuthSchema string
 	// PostureManifestDigest is the sha256 hex digest CHAOS-5437's lockstep
-	// guard stamps into worker_posture_manifest_applied on every run
+	// guard records in worker_posture_manifest_applied: ApplyPinnedMigrations
+	// creates the table, StampPostureManifestApplied writes the row
 	// (postgres.PostureManifestDigest() -- injected the same way
 	// CoordinatorGrants is, since this package cannot import
 	// internal/storage/postgres). Optional: empty skips the table entirely,
@@ -214,6 +221,34 @@ type MigrationOptions struct {
 
 	// revokeSkipSchema is set by resolveAuthLeg: the query-api role's grants in it are not revoked.
 	revokeSkipSchema string
+}
+
+// StampPostureManifestApplied records options.PostureManifestDigest as the most recently applied posture manifest.
+// It is not part of ApplyPinnedMigrations: go-river-migrate calls it only after its executed grant posture check
+// passes, because the stamp is what turns every runtime binary on the previous manifest stale (not ready). A hook
+// whose grants did not reach the declared posture must leave the previous stamp current. Empty digest: no-op.
+func StampPostureManifestApplied(ctx context.Context, pool *pgxpool.Pool, options MigrationOptions) error {
+	if options.PostureManifestDigest == "" {
+		return nil
+	}
+	if pool == nil {
+		return ErrMigrationConfiguration
+	}
+	buildID := options.PostureManifestBuildID
+	if buildID == "" {
+		buildID = options.PostureManifestDigest
+	}
+	if _, err := pool.Exec(
+		ctx,
+		`INSERT INTO public.`+postureManifestAppliedTable+` (manifest_digest, applied_at, migrate_build)
+		VALUES ($1, now(), $2)
+		ON CONFLICT (manifest_digest) DO UPDATE SET applied_at = EXCLUDED.applied_at, migrate_build = EXCLUDED.migrate_build`,
+		options.PostureManifestDigest, buildID,
+	); err != nil {
+		logMigrationStageFailure(ctx, options.Logger, "stamp posture manifest applied", err)
+		return migrationStageError("stamp posture manifest applied")
+	}
+	return nil
 }
 
 // postureManifestAppliedTable mirrors postgres.PostureManifestAppliedTable's
@@ -415,7 +450,8 @@ func ApplyPinnedMigrations(
 	// grant in this file) sees the table as already existing on the very
 	// first run -- DDL is visible to later statements in the same
 	// transaction. This table is Go-migrate's own schema, never Alembic's:
-	// nothing outside ApplyPinnedMigrations creates or writes it.
+	// only ApplyPinnedMigrations creates it and only StampPostureManifestApplied
+	// writes it.
 	if options.PostureManifestDigest != "" {
 		if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS public.`+postureManifestAppliedTable+` (
 			manifest_digest text PRIMARY KEY,
@@ -468,22 +504,6 @@ func ApplyPinnedMigrations(
 	if err != nil {
 		logMigrationStageFailure(ctx, options.Logger, "move retired sync dispatch routes", err)
 		return MigrationResult{}, migrationStageError("move retired sync dispatch routes")
-	}
-	if options.PostureManifestDigest != "" {
-		buildID := options.PostureManifestBuildID
-		if buildID == "" {
-			buildID = options.PostureManifestDigest
-		}
-		if _, err := tx.Exec(
-			ctx,
-			`INSERT INTO public.`+postureManifestAppliedTable+` (manifest_digest, applied_at, migrate_build)
-			VALUES ($1, now(), $2)
-			ON CONFLICT (manifest_digest) DO UPDATE SET applied_at = EXCLUDED.applied_at, migrate_build = EXCLUDED.migrate_build`,
-			options.PostureManifestDigest, buildID,
-		); err != nil {
-			logMigrationStageFailure(ctx, options.Logger, "stamp posture manifest applied", err)
-			return MigrationResult{}, migrationStageError("stamp posture manifest applied")
-		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return MigrationResult{}, migrationStageError("commit transaction")
@@ -748,7 +768,8 @@ func validateCoordinatorOptions(options MigrationOptions) error {
 		// No coordinator provisioning requested. Grants supplied without a role
 		// are a caller bug, not a no-op: it would silently skip the grants the
 		// caller believed it was applying.
-		if len(options.CoordinatorGrants) != 0 || len(options.CoordinatorColumnGrants) != 0 || len(options.CoordinatorSequences) != 0 {
+		if len(options.CoordinatorGrants) != 0 || len(options.CoordinatorColumnGrants) != 0 || len(options.CoordinatorSequences) != 0 ||
+			len(options.CoordinatorFunctions) != 0 {
 			return ErrMigrationConfiguration
 		}
 		return nil
@@ -761,14 +782,18 @@ func validateCoordinatorOptions(options MigrationOptions) error {
 	if len(options.CoordinatorGrants) == 0 {
 		return ErrMigrationConfiguration
 	}
-	return validateGrantSet(options.CoordinatorGrants, options.CoordinatorColumnGrants, options.CoordinatorSequences)
+	if err := validateGrantSet(options.CoordinatorGrants, options.CoordinatorColumnGrants, options.CoordinatorSequences); err != nil {
+		return err
+	}
+	return validateFunctionSignatures(options.CoordinatorFunctions)
 }
 
 // validateAPIOptions checks the optional api role leg. Grants without a role
 // are a caller bug, as for the coordinator.
 func validateAPIOptions(options MigrationOptions) error {
 	if options.APIRole == "" {
-		if len(options.APIGrants) != 0 || len(options.APIColumnGrants) != 0 || len(options.APISequences) != 0 {
+		if len(options.APIGrants) != 0 || len(options.APIColumnGrants) != 0 || len(options.APISequences) != 0 ||
+			len(options.APIFunctions) != 0 {
 			return ErrMigrationConfiguration
 		}
 		return nil
@@ -779,7 +804,30 @@ func validateAPIOptions(options MigrationOptions) error {
 		options.APIRole == options.CoordinatorRole {
 		return ErrMigrationConfiguration
 	}
-	return validateGrantSet(options.APIGrants, options.APIColumnGrants, options.APISequences)
+	if err := validateGrantSet(options.APIGrants, options.APIColumnGrants, options.APISequences); err != nil {
+		return err
+	}
+	return validateFunctionSignatures(options.APIFunctions)
+}
+
+// functionSignature is a lowercase regprocedure signature: a name, then argument
+// type names (letters, digits, "_", spaces, an optional "[]") joined by ", ".
+var functionSignature = regexp.MustCompile(`^[a-z_][a-z0-9_]*\((?:[a-z][a-z0-9_ ]*(?:\[\])?(?:, [a-z][a-z0-9_ ]*(?:\[\])?)*)?\)$`)
+
+// validateFunctionSignatures refuses a malformed or repeated signature: each is
+// spliced into a GRANT statement and a to_regprocedure literal.
+func validateFunctionSignatures(signatures []string) error {
+	seen := make(map[string]struct{}, len(signatures))
+	for _, signature := range signatures {
+		if len(signature) > 512 || !functionSignature.MatchString(signature) {
+			return ErrMigrationConfiguration
+		}
+		if _, duplicate := seen[signature]; duplicate {
+			return ErrMigrationConfiguration
+		}
+		seen[signature] = struct{}{}
+	}
+	return nil
 }
 
 // validateGrantSet checks one role's injected posture: valid identifiers, no
@@ -856,7 +904,7 @@ func resolveAPIRole(
 				"api_role", options.APIRole)
 		}
 		options.APIRole = ""
-		options.APIGrants, options.APIColumnGrants, options.APISequences = nil, nil, nil
+		options.APIGrants, options.APIColumnGrants, options.APISequences, options.APIFunctions = nil, nil, nil, nil
 		return options, nil
 	}
 	if !eligible || migrationRole == options.APIRole {
@@ -1059,9 +1107,10 @@ func runtimeGrantStatements(options MigrationOptions) []string {
 		// immutable scheduled occurrence whenever a run terminalizes so the fixed
 		// scheduler recomputes the next cron instant. That repair also reads the
 		// scheduled_report_occurrences link; it never mutates the occurrence row.
-		// sync_configurations is SELECT-only for the domain role: its
-		// coordinator-side FOR UPDATE row-locking use does not make the
-		// domain role's own posture require UPDATE. sync_runs, by contrast,
+		// sync_configurations' coordinator-side FOR UPDATE row locking does not
+		// make the domain role's posture require a table-wide UPDATE: the
+		// domain holds SELECT and the four last_sync_* columns finalize stamps
+		// (see its grant below). sync_runs, by contrast,
 		// is one of the six dual-grant ("both") tables and genuinely needs
 		// UPDATE on the domain side (Fanout's FOR SHARE + the providersync
 		// hot path). CHAOS-3145 adds INSERT on sync_runs and sync_run_units
@@ -1107,9 +1156,9 @@ func runtimeGrantStatements(options MigrationOptions) []string {
 		"DO $$ BEGIN IF to_regclass('public.sync_watermarks') IS NOT NULL THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sync_watermarks TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.sync_dispatch_outbox') IS NOT NULL THEN GRANT SELECT, INSERT, UPDATE ON TABLE public.sync_dispatch_outbox TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.worker_job_outbox') IS NOT NULL THEN GRANT SELECT, INSERT ON TABLE public.worker_job_outbox TO " + domainRole + "; END IF; END $$",
-		// UPDATE added by CHAOS-4209 for stampCanonicalSyncConfig's last_sync_*
-		// write on the domain transaction.
-		"DO $$ BEGIN IF to_regclass('public.sync_configurations') IS NOT NULL THEN GRANT SELECT, UPDATE ON TABLE public.sync_configurations TO " + domainRole + "; END IF; END $$",
+		// stampCanonicalSyncConfig's last_sync_* stamp on the domain transaction: UPDATE on those four columns only
+		// (domainPosture's ColumnScoped, CHAOS-4215), so sync_targets, sync_options and is_active stay unwritable.
+		"DO $$ BEGIN IF to_regclass('public.sync_configurations') IS NOT NULL THEN GRANT SELECT ON TABLE public.sync_configurations TO " + domainRole + "; GRANT UPDATE (last_sync_at, last_sync_success, last_sync_error, last_sync_stats) ON TABLE public.sync_configurations TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.scheduled_jobs') IS NOT NULL THEN GRANT SELECT, UPDATE ON TABLE public.scheduled_jobs TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.scheduled_report_occurrences') IS NOT NULL THEN GRANT SELECT ON TABLE public.scheduled_report_occurrences TO " + domainRole + "; END IF; END $$",
 		// UPDATE added by CHAOS-4209 for observeTerminalSyncRun's backfill
@@ -1322,7 +1371,7 @@ func coordinatorGrantStatements(options MigrationOptions) []string {
 		return nil
 	}
 	return postureGrantStatements(options.CoordinatorRole, options.Schema,
-		options.CoordinatorGrants, options.CoordinatorColumnGrants, options.CoordinatorSequences)
+		options.CoordinatorGrants, options.CoordinatorColumnGrants, options.CoordinatorSequences, options.CoordinatorFunctions)
 }
 
 // apiGrantStatements is the api role's privilege policy, built exactly as
@@ -1333,12 +1382,15 @@ func apiGrantStatements(options MigrationOptions) []string {
 		return nil
 	}
 	return postureGrantStatements(options.APIRole, options.Schema,
-		options.APIGrants, options.APIColumnGrants, options.APISequences)
+		options.APIGrants, options.APIColumnGrants, options.APISequences, options.APIFunctions)
 }
 
 // postureGrantStatements emits one role's policy: REVOKE ALL on the public
-// and River schemas, then each injected grant guarded by to_regclass.
-func postureGrantStatements(roleName, riverSchema string, tables []TableGrant, columns []ColumnGrant, sequences []string) []string {
+// and River schemas, then each injected grant guarded by to_regclass, and
+// EXECUTE on each injected function guarded by to_regprocedure. The function
+// grants come after the REVOKE EXECUTE on every public function, so every run
+// ends with exactly the declared EXECUTE.
+func postureGrantStatements(roleName, riverSchema string, tables []TableGrant, columns []ColumnGrant, sequences, functions []string) []string {
 	role := pgx.Identifier{roleName}.Sanitize()
 	statements := []string{
 		"DO $$ BEGIN EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM %I', current_database(), '" + roleName + "'); END $$",
@@ -1394,6 +1446,13 @@ func postureGrantStatements(roleName, riverSchema string, tables []TableGrant, c
 		statements = append(statements,
 			"DO $$ BEGIN IF to_regclass('"+qualified+"') IS NOT NULL THEN GRANT USAGE ON SEQUENCE "+
 				pgx.Identifier{"public", sequence}.Sanitize()+" TO "+role+"; END IF; END $$",
+		)
+	}
+	for _, function := range functions {
+		qualified := "public." + function
+		statements = append(statements,
+			"DO $$ BEGIN IF to_regprocedure('"+qualified+"') IS NOT NULL THEN GRANT EXECUTE ON FUNCTION "+
+				qualified+" TO "+role+"; END IF; END $$",
 		)
 	}
 	return statements

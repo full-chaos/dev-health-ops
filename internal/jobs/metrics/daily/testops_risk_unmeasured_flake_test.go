@@ -47,9 +47,9 @@ func TestReleaseConfidenceUnmeasuredDayLeavesFlakeFactorsOut(t *testing.T) {
 	if !strings.Contains(measured.FactorsJSON, `"flake_rate": 0.25`) {
 		t.Errorf("measured factors: %s", measured.FactorsJSON)
 	}
-	// unmeasured: flake term left out (adds 0), no penalties: (0.4+0.225)/0.8 = 0.78125 -> 0.7812, never 0.725/0.8
-	if !approx(unmeasured.ConfidenceScore, 0.7812) || unmeasured.FlakePenalty != 0 || unmeasured.RegressionPenalty != 0 {
-		t.Errorf("unmeasured day: score=%v flake_penalty=%v regression=%v want 0.7812/0/0", unmeasured.ConfidenceScore, unmeasured.FlakePenalty, unmeasured.RegressionPenalty)
+	// unmeasured: flake term left out and its weight renormalized away, no penalties: (0.4+0.225)/0.7 = 0.892857 -> 0.8929
+	if !approx(unmeasured.ConfidenceScore, 0.8929) || unmeasured.FlakePenalty != 0 || unmeasured.RegressionPenalty != 0 {
+		t.Errorf("unmeasured day: score=%v flake_penalty=%v regression=%v want 0.8929/0/0", unmeasured.ConfidenceScore, unmeasured.FlakePenalty, unmeasured.RegressionPenalty)
 	}
 	for _, want := range []string{`"flake_rate": null`, `"failure_recurrence": null`} {
 		if !strings.Contains(unmeasured.FactorsJSON, want) {
@@ -68,7 +68,7 @@ func TestReleaseConfidenceAllUnmeasuredHasNoFlakeFactor(t *testing.T) {
 	if strings.Contains(row.FactorsJSON, `"flake_rate": 0`) || !strings.Contains(row.FactorsJSON, `"flake_rate": null`) {
 		t.Errorf("factors: %s", row.FactorsJSON)
 	}
-	if !strings.Contains(row.FactorsJSON, `"base_score": 0.7812`) {
+	if !strings.Contains(row.FactorsJSON, `"base_score": 0.8929`) {
 		t.Errorf("base_score must carry no flake credit: %s", row.FactorsJSON)
 	}
 }
@@ -84,12 +84,15 @@ func TestReleaseConfidenceMeasuredZeroFlakeKeepsCredit(t *testing.T) {
 	}
 }
 
-func TestReleaseConfidenceNoTestRowUnchanged(t *testing.T) {
+func TestReleaseConfidenceNoTestRowIsNotApplicableAndKeepsKnownZeroFlake(t *testing.T) {
 	day := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
 	repo := uuid.New()
-	row := computeReleaseConfidence(repo, day, unmeasuredPipe(repo), nil, nil, day)
-	if row == nil || !approx(row.ConfidenceScore, 0.625) || !strings.Contains(row.FactorsJSON, `"flake_rate": 0.0`) {
-		t.Errorf("test==nil keeps its flake credit ((0.4+0.1)/0.8, coverage unknown): %+v", row)
+	pipe := unmeasuredPipe(repo)
+	pipe.SuccessCount, pipe.FailureCount = 3, 1
+	row := computeReleaseConfidence(repo, day, pipe, nil, nil, day)
+	// Pass rate and coverage are unknown and left out; flake 0.0 is a known value: (0.4*0.75+0.1)/0.5 = 0.8.
+	if row == nil || !approx(row.ConfidenceScore, 0.8) || !strings.Contains(row.FactorsJSON, `"flake_rate": 0.0`) {
+		t.Errorf("test==nil is not applicable, flake 0.0 stays known: %+v", row)
 	}
 }
 

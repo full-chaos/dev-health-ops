@@ -4,12 +4,7 @@ package queryapiservice
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
-	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -48,38 +43,22 @@ func TestConfiguredServiceReportsItsDependenciesOnTheOperatorListener(t *testing
 		defer closeCancel()
 		_ = pg.Close(closeCtx)
 	})
-	public, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwks, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "OKP", "crv": "Ed25519", "kid": "k1", "alg": "EdDSA", "use": "sig",
-		"x": base64.RawURLEncoding.EncodeToString(public),
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksPath := filepath.Join(t.TempDir(), "jwks.json")
-	if err := os.WriteFile(jwksPath, jwks, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	r, addrs := startBound(t, []string{"--query-addr", anyPort, "--http-addr", anyPort}, map[string]string{
 		"CLICKHOUSE_URI":               ch.URI,
 		"GO_API_REGISTRY_POSTGRES_URI": pg.URI,
-		"GO_API_ENVELOPE_JWKS_PATH":    jwksPath,
-		"GO_API_ENVELOPE_ISSUER":       "dev-health-ops-edge",
-		"GO_API_ENVELOPE_AUDIENCE":     "query-api",
 		"GO_API_META_ENABLED":          "true",
 		"AUTH_ACCESS_TOKEN_ISSUER":     "https://auth.query.test",
 	}, queryComponent, operatorComponent)
 	query, operator := addrs[queryComponent], addrs[operatorComponent]
 	waitFor(t, r, "http://"+operator+"/readyz", http.StatusOK)
 	metrics := waitFor(t, r, "http://"+operator+"/metrics", http.StatusOK)
-	for _, check := range []string{"query_clickhouse", "query_postgres", "query_jwks", "query_listener"} {
+	for _, check := range []string{"query_clickhouse", "query_postgres", "query_listener"} {
 		if !strings.Contains(metrics, `dev_health_runtime_check_failed{check="`+check+`"} 0`) {
 			t.Errorf("/metrics lacks a passing %s check:\n%s", check, metrics)
 		}
+	}
+	if strings.Contains(metrics, `check="query_jwks"`) {
+		t.Errorf("/metrics reports an envelope JWKS check; query-api reads no envelope key")
 	}
 	if strings.Contains(metrics, `check="query_routes"`) {
 		t.Errorf("/metrics reports the not-configured check although /query is configured")

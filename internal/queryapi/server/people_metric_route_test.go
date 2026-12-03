@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
@@ -182,9 +181,6 @@ func TestNewPeopleMetricHandlerMissingMetricBeatsComparativeParamRejection(t *te
 // entryHandler's own method guard.
 func TestBuildPeopleMetricRouteEntryHandlerRejectsNonGET(t *testing.T) {
 	t.Setenv("CLICKHOUSE_URI", "clickhouse://localhost:8123/default")
-	t.Setenv("GO_API_ENVELOPE_JWKS_PATH", filepath.Join(t.TempDir(), "missing-jwks.json"))
-	t.Setenv("GO_API_ENVELOPE_ISSUER", "test-issuer")
-	t.Setenv("GO_API_ENVELOPE_AUDIENCE", "test-audience")
 
 	handler, cleanup, ok, err := buildPeopleMetricRoute(os.Getenv, nil)
 	if err != nil {

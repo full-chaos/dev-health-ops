@@ -22,7 +22,7 @@ func TestRuntimeAuthorizationBindsSeparateLeastPrivilegeRolePools(t *testing.T) 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestRuntimeAuthorizationBindsSeparateLeastPrivilegeRolePools(t *testing.T) 
 		"CREATE TABLE public.worker_job_outbox (id uuid PRIMARY KEY, state text NOT NULL)",
 		"CREATE TABLE public.worker_job_delivery_abandonments (dedupe_key text PRIMARY KEY)",
 		"CREATE TABLE public.worker_job_completion_fences (completion_key text PRIMARY KEY)",
-		"CREATE TABLE public.sync_configurations (id bigint PRIMARY KEY)",
+		"CREATE TABLE public.sync_configurations (id bigint PRIMARY KEY, last_sync_at timestamptz, last_sync_success boolean, last_sync_error text, last_sync_stats json)",
 		"CREATE TABLE public.scheduled_jobs (id bigint PRIMARY KEY)",
 		"CREATE TABLE public.scheduled_report_occurrences (occurrence_id text PRIMARY KEY)",
 		// CHAOS-4209: the CHAOS-4175 native reference-discovery and
@@ -222,12 +222,14 @@ func TestRuntimeAuthorizationBindsSeparateLeastPrivilegeRolePools(t *testing.T) 
 		"GRANT SELECT, INSERT ON TABLE public.dev_conversation_tombstones TO " + runtimeAuthorizationDomainRole,
 		"GRANT SELECT, UPDATE, DELETE ON TABLE public.dev_conversations, public.external_ingest_batches, public.provider_rate_limit_observations TO " + runtimeAuthorizationDomainRole,
 		"GRANT INSERT ON TABLE public.provider_rate_limit_observations TO " + runtimeAuthorizationDomainRole,
-		// CHAOS-4209. sync_configurations gains UPDATE (stampCanonicalSyncConfig
-		// writes last_sync_*), the discovery ledger gains INSERT+UPDATE, and the
-		// post-dispatch and compute-checkpoint ledgers gain INSERT. Each set is
-		// exactly what domainPosture() declares -- a venue granting more or less
-		// than the manifest fails CheckDomainAuthorization in both directions.
-		"GRANT SELECT, UPDATE ON TABLE public.sync_configurations TO " + runtimeAuthorizationDomainRole,
+		// CHAOS-4209 and CHAOS-4215. sync_configurations: SELECT plus UPDATE of the
+		// four last_sync_* columns stampCanonicalSyncConfig writes; the discovery
+		// ledger gains INSERT+UPDATE; the post-dispatch and compute-checkpoint
+		// ledgers gain INSERT. Each set is exactly what domainPosture() declares --
+		// a venue granting more or less than the manifest fails
+		// CheckDomainAuthorization in both directions.
+		"GRANT SELECT ON TABLE public.sync_configurations TO " + runtimeAuthorizationDomainRole,
+		"GRANT UPDATE (last_sync_at, last_sync_success, last_sync_error, last_sync_stats) ON TABLE public.sync_configurations TO " + runtimeAuthorizationDomainRole,
 		"GRANT SELECT, INSERT, UPDATE ON TABLE public.sync_run_reference_discoveries TO " + runtimeAuthorizationDomainRole,
 		"GRANT SELECT, INSERT ON TABLE public.sync_run_post_dispatches, public.sync_compute_checkpoints TO " + runtimeAuthorizationDomainRole,
 		"GRANT UPDATE (post_sync_outcome, post_sync_committed_at) ON TABLE public.sync_run_post_dispatches TO " + runtimeAuthorizationDomainRole,

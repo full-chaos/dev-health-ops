@@ -6,7 +6,7 @@
 // PostgresSwitch-backed).
 //
 // Auth: NONE. Every other REST route ported into this binary so far
-// carries the bearer-envelope verifier this file's siblings use -- meta is
+// carries the REST bearer check this file's siblings use -- meta is
 // the first one that does not, because the Python route itself has none.
 // main.py's meta() is a bare `@app.get("/api/v1/meta", ...)` with no
 // `Depends(get_current_user)`, confirmed public by a committed test
@@ -50,9 +50,8 @@ func metaSwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitch {
 }
 
 // loadMetaRouteConfig reads this route's own, single dependency --
-// ClickHouse. No envelope verifier trio (unlike loadFilterOptionsRouteConfig):
-// this route carries no auth, so there is nothing to verify a token
-// against. Deliberately NOT loadQueryRouteConfig: like quadrant and
+// ClickHouse. This route carries no auth, so there is nothing to verify a
+// token against. Deliberately NOT loadQueryRouteConfig: like quadrant and
 // filter-options, this route never touches registry Postgres.
 func loadMetaRouteConfig(getenv getenvFunc) (clickHouseURI string, ok bool) {
 	clickHouseURI = getenv("CLICKHOUSE_URI")

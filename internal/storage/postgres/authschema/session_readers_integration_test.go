@@ -178,7 +178,7 @@ func TestSessionReaderRolesAreRefusedWhenUnusable(t *testing.T) {
 func TestSessionReaderPostureNamesSetOnlyMembershipsAndRiskyAttributes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	env := newAuthFixture(t, ctx)
+	env := newAuthFixtureIsolated(t, ctx)
 	member, _ := newSessionReader(t, ctx, env, "rdr_setonly")
 	if _, err := env.admin.Exec(ctx, fmt.Sprintf("GRANT %s TO %s WITH INHERIT FALSE, SET TRUE",
 		Quote(mustValidatedIdentifier(env.runtimeRole)), Quote(mustValidatedIdentifier(member)))); err != nil {

@@ -95,6 +95,7 @@ func TestAPIRoleHoldsNoSAMLGrantAfterTheMigration(t *testing.T) {
 		})
 	}
 	options.APISequences = append(options.APISequences, posture.RequiredSequences...)
+	options.APIFunctions = append(options.APIFunctions, posture.RequiredFunctions...)
 	// The step-1 grants first (today's prod state), then the migration with this posture: what the drop's migrate hook does.
 	stepOne := stepOnePosture(posture)
 	first := options

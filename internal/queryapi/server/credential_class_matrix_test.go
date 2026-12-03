@@ -159,7 +159,7 @@ func TestCredentialClassMatrixQueryAPI(t *testing.T) {
 	// real plane is an integration test), so the REST rows are driven through
 	// the real REST authenticator over the production route table
 	// (RESTRoutes), mounted on a mux with the same patterns.
-	restVerifier, restPriv := iaVerifier(t)
+	restPriv := iaKey(t)
 	edge, err := principal.NewEdgeVerifier(queryAPIUserStore{queryAPIStoreBase: base})
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestCredentialClassMatrixQueryAPI(t *testing.T) {
 		}
 		restPaths[route.Pattern] = true
 		restMux.HandleFunc(route.Pattern, func(w http.ResponseWriter, r *http.Request) {
-			if _, ok := authenticateRESTRequest(w, r, restVerifier, edge, "matrix"); ok {
+			if _, ok := authenticateRESTRequest(w, r, edge, "matrix"); ok {
 				w.WriteHeader(http.StatusOK)
 			}
 		})

@@ -715,8 +715,8 @@ func TestTestopsRetiredSlotReadsStayInTheirScans(t *testing.T) {
 	// the window source + SuiteRowsNewestAttempt with a window: newest x2, legacy-id, retired, retired legacy-id + its retired,
 	// each + its window run set
 	const keptToday = 1 + 12
-	const notRetired = 6 // retired, retired legacy-id + its retired; each + its window run set
 	const offDefault = 2 // one reference to off_default: window_runs twice (and one ci_pipeline_runs scan)
+	const caseDays = 2   // CaseSuiteDays: one read of the suite rows + its window run set
 	statements := []struct {
 		name                                             string
 		suiteScans, caseScans, pipeScans, mks, repoScans uint64
@@ -726,11 +726,13 @@ func TestTestopsRetiredSlotReadsStayInTheirScans(t *testing.T) {
 			return loadNativeTestopsSuites(ctx, stack.conn, accumulator, org, repoID, start, end)
 		}},
 		// The case aggregate reads the default branch first (repos), under the same query id.
-		{"case aggregate", keptToday + (1 + notRetired) + (1 + notRetired) + 2*offDefault, 1, 2, 0, 1, func(ctx context.Context) error {
+		// CHAOS-13930: the case reads read the suite table once (CaseSuiteDays: the read and its window run set), the aggregate
+		// bounds its case scan by the window run set, and off_default is referenced once.
+		{"case aggregate", caseDays + 1 + offDefault, 1, 1, 0, 1, func(ctx context.Context) error {
 			_, err := loadNativeTestopsCaseAggregate(ctx, stack.conn, accumulator, org, repoID, historyStart, start, end)
 			return err
 		}},
-		{"off-default check", offDefault + keptToday + (1 + notRetired), 1, 1, 0, 0, func(ctx context.Context) error {
+		{"off-default check", offDefault + caseDays, 1, 1, 0, 0, func(ctx context.Context) error {
 			_, err := hasNativeTestopsOffDefaultCaseToday(ctx, stack.conn, org, repoID, "main", historyStart, start, end)
 			return err
 		}},
@@ -806,21 +808,27 @@ func retiredBaseCaseAggregateSQL(t *testing.T) string {
 // retiredBaseReaderSQL is the SQL of the first conn.Query call of function in the base reader source.
 func retiredBaseReaderSQL(t *testing.T, function string) string {
 	t.Helper()
-	source, err := os.ReadFile(filepath.Join("testdata", retiredBaseReaderFile))
+	return pinnedReaderSQL(t, retiredBaseReaderFile, retiredBaseReaderSHA256, function, map[string]string{
+		"offDefaultCTE":          "",
+		"offDefaultExclusion":    "",
+		"testopsKeptSuitesToday": testopsSuiteResultsSource + "\n  AND " + retiredBaseRule(t, "window"),
+	})
+}
+
+// pinnedReaderSQL is the SQL of the first conn.Query call of function in a pinned copy of a reader source (testdata/name, pinned by
+// its sha256), its concatenation evaluated with values for the identifiers it names.
+func pinnedReaderSQL(t *testing.T, name, sha256Hex, function string, values map[string]string) string {
+	t.Helper()
+	source, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum := sha256.Sum256(source); hex.EncodeToString(sum[:]) != retiredBaseReaderSHA256 {
-		t.Fatalf("%s sha256 %x, pinned %s: the base reader source was edited", retiredBaseReaderFile, sum, retiredBaseReaderSHA256)
+	if sum := sha256.Sum256(source); hex.EncodeToString(sum[:]) != sha256Hex {
+		t.Fatalf("%s sha256 %x, pinned %s: the base reader source was edited", name, sum, sha256Hex)
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), "testops_native_clickhouse.go", source, 0)
 	if err != nil {
 		t.Fatal(err)
-	}
-	values := map[string]string{
-		"offDefaultCTE":          "",
-		"offDefaultExclusion":    "",
-		"testopsKeptSuitesToday": testopsSuiteResultsSource + "\n  AND " + retiredBaseRule(t, "window"),
 	}
 	var evaluate func(ast.Expr) string
 	evaluate = func(expression ast.Expr) string {
@@ -1651,8 +1659,29 @@ func TestTestopsRetiredSlotOldReaderCountsOneMarkerPerDroppedSlot(t *testing.T) 
 	if rows != 32_770+2 {
 		t.Errorf("old reader counts %d suites, want the parts' 32,770 + one marker per dropped slot (32,772)", rows)
 	}
-	if got := retiredMetricOf(t, stack, org, retiredDay()); got.suites != 32_770 || got.total != 32_770 {
+	// CHAOS-13930: this run's minimal rows list ~32k legacy ids, the memory proof of the case-day read (one listing entry per id,
+	// no run-wide array per row). The read runs at max_threads 4; its case statement's peak is capped at 256 MiB.
+	comment := "chaos13930-one-marker-" + uuid.NewString()[:8]
+	measured := stack
+	measured.ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"max_threads": 4, "log_comment": comment}))
+	if got := retiredMetricOf(t, measured, org, retiredDay()); got.suites != 32_770 || got.total != 32_770 {
 		t.Errorf("new readers serve %d suites, %d cases, want CONTROL 32,770 and 32,770", got.suites, got.total)
+	}
+	if err := stack.conn.Exec(ctx, "SYSTEM FLUSH LOGS"); err != nil {
+		t.Fatal(err)
+	}
+	var statements, readRows, peak uint64
+	if err := stack.conn.QueryRow(ctx, `SELECT count(), sum(read_rows), toUInt64(max(memory_usage)) FROM system.query_log
+WHERE log_comment = ? AND type = 'QueryFinish' AND position(query, 'FROM test_case_results AS c FINAL') > 0`, comment).
+		Scan(&statements, &readRows, &peak); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("F13930MEMORY case aggregate over 2 x 16,385 suites: %d statements, read_rows=%d, peak memory_usage=%d bytes", statements, readRows, peak)
+	if statements != 1 {
+		t.Errorf("query_log holds %d case aggregate statements under %s, want 1", statements, comment)
+	}
+	if peak > 256<<20 {
+		t.Errorf("the case aggregate peaked at %d bytes over 2 x 16,385 suites, want at most 256 MiB (a run-wide id array per row needed 15.61 GiB)", peak)
 	}
 }
 

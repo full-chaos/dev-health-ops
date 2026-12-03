@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
@@ -59,16 +58,9 @@ func TestBuildWithEverythingConfiguredMountsEveryDeclaredRoute(t *testing.T) {
 	issuer := startEdgeIssuer(t)
 	bearer := issuer.tokens.MustMint(t, edtokens.Claims{UserID: member, OrgID: edgeUsersOrg})
 	seedBuildRoutesSessions(ctx, t, pg, issuer.tokens)
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	settings := map[string]string{
 		"CLICKHOUSE_URI":               ch.URI,
 		"GO_API_REGISTRY_POSTGRES_URI": pg.URI,
-		"GO_API_ENVELOPE_JWKS_PATH":    writeTestJWKS(t, pub),
-		"GO_API_ENVELOPE_ISSUER":       itTestIssuer,
-		"GO_API_ENVELOPE_AUDIENCE":     itTestAudience,
 		accessTokenIssuerEnvVar:        issuer.url,
 		"DEV_HEALTH_ENV":               "ci",
 		"GO_API_PROOF_ROUTE_ENABLED":   "true",
@@ -82,7 +74,7 @@ func TestBuildWithEverythingConfiguredMountsEveryDeclaredRoute(t *testing.T) {
 		t.Fatalf("Build with every dependency present: %v", err)
 	}
 	defer plane.Close()
-	if plane.Ready == nil || len(plane.Probes) < 3 {
+	if plane.Ready == nil || len(plane.Probes) < 2 {
 		t.Fatalf("a configured plane offers no readiness: ready=%v probes=%d", plane.Ready != nil, len(plane.Probes))
 	}
 	names := map[string]bool{}
@@ -92,10 +84,13 @@ func TestBuildWithEverythingConfiguredMountsEveryDeclaredRoute(t *testing.T) {
 			t.Errorf("probe %s failed against real dependencies: %v", probe.Name, err)
 		}
 	}
-	for _, want := range []string{"query_clickhouse", "query_postgres", "query_jwks"} {
+	for _, want := range []string{"query_clickhouse", "query_postgres"} {
 		if !names[want] {
 			t.Errorf("no %s probe: %v", want, names)
 		}
+	}
+	if names["query_jwks"] {
+		t.Errorf("a query_jwks probe: query-api reads no envelope key: %v", names)
 	}
 	if err := plane.Ready(ctx); err != nil {
 		t.Errorf("the combined readiness check fails against real dependencies: %v", err)

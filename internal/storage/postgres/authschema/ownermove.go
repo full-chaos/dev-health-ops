@@ -30,12 +30,12 @@ type PublicPrivilege struct {
 // the one list the migrator's own authority there is cut from. A unit test holds it equal to what the grant builders
 // emit, both ways.
 func PublicPrivilegeSet() []PublicPrivilege {
-	return publicPrivilegeSetFor(true, true)
+	return publicPrivilegeSetFor(true, true, true)
 }
 
-// publicPrivilegeSetFor is the part of PublicPrivilegeSet the grants pass gives under the users-owned switch: with it
-// off, only the grants no switch gates remain.
-func publicPrivilegeSetFor(usersOwned, ssoProvidersOwned bool) []PublicPrivilege {
+// publicPrivilegeSetFor is the part of PublicPrivilegeSet the grants pass gives under the users-owned, SSO providers and
+// organization writes switches: with them off, only the grants no switch gates remain.
+func publicPrivilegeSetFor(usersOwned, ssoProvidersOwned, orgWritesOwned bool) []PublicPrivilege {
 	type key struct{ table, privilege string }
 	columns := map[key][]string{}
 	tableLevel := map[key]bool{}
@@ -85,6 +85,11 @@ func publicPrivilegeSetFor(usersOwned, ssoProvidersOwned bool) []PublicPrivilege
 		if own.Delete {
 			tableLevel[key{ssoProvidersTable, "DELETE"}] = true
 		}
+	}
+	if orgWritesOwned {
+		org := OrganizationWriteGrants()
+		add(org.Table, "UPDATE", org.Update)
+		add(org.Table, "SELECT", org.Select)
 	}
 	add(impersonationTable, "UPDATE", ImpersonationEndColumns())
 	if usersOwned {

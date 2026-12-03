@@ -42,6 +42,10 @@ func newAuthFixture(t *testing.T, ctx context.Context) *authFixture {
 	return newAuthFixtureWith(t, ctx, nil)
 }
 
+func newAuthFixtureIsolated(t *testing.T, ctx context.Context) *authFixture {
+	return newAuthFixtureWithIsolated(t, ctx, nil)
+}
+
 // newAuthFixtureWith runs prepare, when set, after the roles exist and before
 // the auth schema is applied: a test that needs the ops schema in the same
 // database loads it there, because the ops migrator refuses a database that
@@ -61,6 +65,29 @@ func newAuthFixtureWith(t *testing.T, ctx context.Context, prepare func(context.
 		}
 	})
 
+	return newAuthFixtureWithOn(t, ctx, prepare, instance)
+}
+
+func newAuthFixtureWithIsolated(t *testing.T, ctx context.Context, prepare func(context.Context, *containers.Instance, string)) *authFixture {
+	t.Helper()
+
+	instance, err := containers.StartPostgresIsolated(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := instance.Close(closeCtx); err != nil {
+			t.Errorf("terminate PostgreSQL: %v", err)
+		}
+	})
+
+	return newAuthFixtureWithOn(t, ctx, prepare, instance)
+}
+
+func newAuthFixtureWithOn(t *testing.T, ctx context.Context, prepare func(context.Context, *containers.Instance, string), instance *containers.Instance) *authFixture {
+	t.Helper()
 	admin, err := pgxpool.New(ctx, instance.URI)
 	if err != nil {
 		t.Fatalf("admin pool: %v", err)

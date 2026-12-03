@@ -519,3 +519,151 @@ func TestGitHubPRsOutsideStatedDomainOvershootsWithNoReconciliation(t *testing.T
 		})
 	}
 }
+
+// --- gitlab/prs ---------------------------------------------------------
+
+// gitLabPRsWorkload is the grid's unbounded inputs for gitlab/prs.
+type gitLabPRsWorkload struct {
+	inWindow     int // MRs updated inside the window (approvals + notes + commits requests each)
+	newerThanWin int // MRs updated after the window, listed before the in-window ones
+	notesPerMR   int // notes on every in-window MR
+	commitsPerMR int // commits on every in-window MR
+}
+
+func gitLabPRsPagedResponse(request *http.Request, items []string) *http.Response {
+	page := 1
+	if value := request.URL.Query().Get("page"); value != "" {
+		page, _ = strconv.Atoi(value)
+	}
+	start := min((page-1)*gitLabPullRequestDefaultPerPage, len(items))
+	end := min(start+gitLabPullRequestDefaultPerPage, len(items))
+	response := jsonFixtureResponse(request, "["+strings.Join(items[start:end], ",")+"]")
+	if end < len(items) {
+		response.Header.Set("X-Next-Page", strconv.Itoa(page+1))
+	}
+	return response
+}
+
+func gitLabPRsFixture(w gitLabPRsWorkload) func(*http.Request) (*http.Response, error) {
+	return func(request *http.Request) (*http.Response, error) {
+		path := request.URL.Path
+		switch {
+		case path == "/api/v4/projects/123":
+			return jsonFixtureResponse(request, gitLabRepositoryFixture), nil
+		case path == "/api/v4/projects/123/merge_requests":
+			items := make([]string, 0, w.newerThanWin+w.inWindow+1)
+			for i := 0; i < w.newerThanWin; i++ {
+				items = append(items, fmt.Sprintf(`{"iid":%d,"state":"opened","updated_at":"2026-08-05T15:00:00Z"}`, 5000+i))
+			}
+			for i := 0; i < w.inWindow; i++ {
+				items = append(items, fmt.Sprintf(`{"iid":%d,"title":"t","state":"opened","author":{"username":"author"},"created_at":"2026-07-21T09:00:00Z","updated_at":"2026-07-21T15:00:00Z"}`, 100+i))
+			}
+			items = append(items, `{"iid":1,"state":"closed","updated_at":"2026-06-01T00:00:00Z"}`)
+			return gitLabPRsPagedResponse(request, items), nil
+		case strings.HasSuffix(path, "/approvals"):
+			return jsonFixtureResponse(request, `{"approved_by":[]}`), nil
+		case strings.HasSuffix(path, "/notes"):
+			items := make([]string, w.notesPerMR)
+			for i := range items {
+				items[i] = fmt.Sprintf(`{"id":%d,"system":false,"type":"DiscussionNote","body":"x","author":{"username":"u"},"created_at":"2026-07-21T10:00:00Z"}`, i+1)
+			}
+			return gitLabPRsPagedResponse(request, items), nil
+		case strings.HasSuffix(path, "/commits"):
+			items := make([]string, w.commitsPerMR)
+			for i := range items {
+				items[i] = fmt.Sprintf(`{"id":"%040x"}`, i+1)
+			}
+			return gitLabPRsPagedResponse(request, items), nil
+		}
+		return jsonFixtureResponse(request, "{}"), nil
+	}
+}
+
+func runGitLabPRs(t *testing.T, w gitLabPRsWorkload) *kindCountingDoer {
+	t.Helper()
+	doer := &kindCountingDoer{respond: gitLabPRsFixture(w), kinds: map[string]int{}}
+	client := gitLabRepositoryClient(t, fakehttp.Client(doer), "https://gitlab.example.com")
+	claim := nativeTestClaim("gitlab", "prs")
+	if _, err := (GitLabPullRequestRouteHandler{}).Collect(
+		context.Background(), claim, providerfoundation.Credential{}, client, time.Date(2026, 7, 23, 12, 30, 0, 0, time.UTC),
+	); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	return doer
+}
+
+var gitLabPRsDeclaredKinds = map[string]planTerm{
+	"GET /api/v4/projects/{id}":                               {BudgetRESTCore, "merge_requests"},
+	"GET /api/v4/projects/{id}/merge_requests":                {BudgetRESTCore, "merge_requests"},
+	"GET /api/v4/projects/{id}/merge_requests/{id}/approvals": {BudgetRESTCore, "merge_requests"},
+	"GET /api/v4/projects/{id}/merge_requests/{id}/notes":     {BudgetRESTCore, "merge_requests"},
+	"GET /api/v4/projects/{id}/merge_requests/{id}/commits":   {BudgetRESTCore, "merge_requests"},
+}
+
+func gitLabPRsInsideDomain() gitLabPRsWorkload {
+	return gitLabPRsWorkload{
+		inWindow:     gitLabPRsAssumedInWindow(1),
+		newerThanWin: gitLabPRsAssumedNewerThanWindow,
+		notesPerMR:   gitLabPRsAssumedMaxNotesPerMR,
+		commitsPerMR: gitLabPRsAssumedMaxCommitsPerMR,
+	}
+}
+
+func TestGitLabPRsRequestKindsAllCoveredByAPlanTerm(t *testing.T) {
+	t.Parallel()
+	doer := runGitLabPRs(t, gitLabPRsWorkload{inWindow: 2, notesPerMR: 1, commitsPerMR: 1})
+	assertKindsCoveredByPlan(t, "gitlab", "prs", doer.kinds, gitLabPRsDeclaredKinds)
+}
+
+// TestGitLabPRsPlannedCoversCountedInsideStatedDomain runs AT every stated
+// range at once and holds the per-MR commit fan-out to its own plan term.
+func TestGitLabPRsPlannedCoversCountedInsideStatedDomain(t *testing.T) {
+	t.Parallel()
+	w := gitLabPRsInsideDomain()
+	doer := runGitLabPRs(t, w)
+	commitKind := "GET /api/v4/projects/{id}/merge_requests/{id}/commits"
+	if doer.kinds[commitKind] != w.inWindow {
+		t.Fatalf("commit listing requests = %d, want %d (one per in-window MR)", doer.kinds[commitKind], w.inWindow)
+	}
+	planned := restCorePlanned("gitlab", "prs", 1, "merge_requests")
+	if planned < doer.total {
+		t.Fatalf("planned REST_CORE units for merge_requests = %d, UNDER the real cost at the domain boundary (%d)", planned, doer.total)
+	}
+	const maxOverReserveFactor = 2
+	if planned > doer.total*maxOverReserveFactor {
+		t.Fatalf("planned REST_CORE units for merge_requests = %d, more than %dx the real cost (%d)", planned, maxOverReserveFactor, doer.total)
+	}
+	withoutCommits := planned - w.inWindow*gitLabPRsAssumedCommitPagesPerMR
+	if withoutCommits >= doer.total {
+		t.Fatalf("plan without the commit term (%d) already covers the real cost (%d): the commit fan-out term is not load-bearing", withoutCommits, doer.total)
+	}
+}
+
+// TestGitLabPRsOutsideStatedDomainOvershootsWithNoReconciliation executes one
+// cell past each stated range and proves each is a real boundary. Named
+// limits: nothing in Collect bounds these inputs and no production caller of
+// ProviderRequestPlan reconciles spend against the reservation.
+func TestGitLabPRsOutsideStatedDomainOvershootsWithNoReconciliation(t *testing.T) {
+	t.Parallel()
+	for _, cell := range []struct {
+		name   string
+		mutate func(*gitLabPRsWorkload)
+	}{
+		{"in-window MRs past gitLabPRsAssumedInWindow", func(w *gitLabPRsWorkload) { w.inWindow++ }},
+		{"newer-than-window MRs past gitLabPRsAssumedNewerThanWindow", func(w *gitLabPRsWorkload) { w.newerThanWin += gitLabPullRequestDefaultPerPage }},
+		{"notes per MR past gitLabPRsAssumedMaxNotesPerMR", func(w *gitLabPRsWorkload) { w.notesPerMR++ }},
+		{"commits per MR past gitLabPRsAssumedMaxCommitsPerMR", func(w *gitLabPRsWorkload) { w.commitsPerMR++ }},
+	} {
+		t.Run(cell.name, func(t *testing.T) {
+			t.Parallel()
+			w := gitLabPRsInsideDomain()
+			cell.mutate(&w)
+			counted := runGitLabPRs(t, w).total
+			planned := restCorePlanned("gitlab", "prs", 1, "merge_requests")
+			if planned >= counted {
+				t.Fatalf("expected this cell to fall OUTSIDE the stated domain (planned=%d, counted=%d)", planned, counted)
+			}
+			t.Logf("outside stated domain (%s): planned=%d counted=%d deficit=%d (named limit)", cell.name, planned, counted, counted-planned)
+		})
+	}
+}

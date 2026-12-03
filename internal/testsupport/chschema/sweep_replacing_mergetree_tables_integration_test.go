@@ -231,8 +231,12 @@ func sweepReplacingMergeTreeTables(t *testing.T) []replacingMergeTreeTable {
 // repo_full_name, team_id, input, input_key) -- CHAOS-9349. A reader takes the
 // newest version of each key (argMax over (seen_at, is_deleted)), then
 // is_deleted = 0.
+// 125 -> 126: 177_work_item_link_reads.sql adds `work_item_link_reads`
+// (version read_at), keyed on (org_id, link_kind, work_item_id) --
+// CHAOS-14835. A reader takes max(read_at) per key; an item with no row is
+// unknown.
 func TestSweepReplacingMergeTreeTablesMatchesTheAuthoritativeCount(t *testing.T) {
-	const wantCount = 125
+	const wantCount = 126
 
 	tables := sweepReplacingMergeTreeTables(t)
 	if len(tables) != wantCount {

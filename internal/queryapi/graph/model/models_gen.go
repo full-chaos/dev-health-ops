@@ -1769,12 +1769,16 @@ type TestOpsRiskQuadrantPoint struct {
 }
 
 type TestOpsRiskResult struct {
-	OrgID                string                     `json:"orgId"`
-	ReleaseConfidence    *float64                   `json:"releaseConfidence,omitempty"`
-	QualityDragHours     *float64                   `json:"qualityDragHours,omitempty"`
-	PipelineStability    *float64                   `json:"pipelineStability,omitempty"`
-	Timeseries           []TestOpsRiskTrendPoint    `json:"timeseries"`
-	QualityDragBreakdown []TestOpsRiskBreakdownItem `json:"qualityDragBreakdown"`
+	OrgID             string   `json:"orgId"`
+	ReleaseConfidence *float64 `json:"releaseConfidence,omitempty"`
+	// True when any repository row of the latest day that has a releaseConfidence left a factor unknown (null in the stored breakdown, or not stored); releaseConfidence is then built from fewer than all four factors: an unknown coverage is left out and the other weights are renormalized, an unknown pipeline, tests or flake factor adds 0. A measured 0 is known. False when there is no releaseConfidence.
+	ReleaseConfidencePartial bool `json:"releaseConfidencePartial"`
+	// The factors left unknown in releaseConfidence (see releaseConfidencePartial), each of coverage, flake, pipeline, tests, in that sorted order. Empty when every factor was known, and when there is no releaseConfidence. No other value is served.
+	ReleaseConfidenceUnknownFactors []string                   `json:"releaseConfidenceUnknownFactors"`
+	QualityDragHours                *float64                   `json:"qualityDragHours,omitempty"`
+	PipelineStability               *float64                   `json:"pipelineStability,omitempty"`
+	Timeseries                      []TestOpsRiskTrendPoint    `json:"timeseries"`
+	QualityDragBreakdown            []TestOpsRiskBreakdownItem `json:"qualityDragBreakdown"`
 	// True when any repository row of the latest quality-drag day has a failure-rework, flake-investigation, queue-wait or retry-overhead part that was not measured; qualityDragHours and the breakdown then sum only the known parts.
 	QualityDragPartial bool                       `json:"qualityDragPartial"`
 	QuadrantData       []TestOpsRiskQuadrantPoint `json:"quadrantData"`

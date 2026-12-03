@@ -139,14 +139,21 @@ var testopsSuiteResultsSource = testopspooled.SuiteWindowSource("repo_ids", "sta
 // whose counted suite moved to a later day by a re-run then leaves no case on this day, so the day gets no row instead of 0.
 var testopsKeptSuitesToday = testopsSuiteResultsSource + "\n  AND " + testopspooled.SuiteRowsNewestAttempt("", testopsRuleScope)
 
-// testopsCaseSuitesNotRetired and testopsHistorySuitesNotRetired keep the case reads' own-suite sets off a retired report slot
-// and its retraction rows (CHAOS-14259), at every attempt: a slot whose rows a later sync retracted holds no case of the run. The
-// today set is bound like the kept suites (a case counts only in a run of today's kept suites); the history set by its own
-// window [history_start, start), the window of the suites it tests.
-var (
-	testopsCaseSuitesNotRetired    = testopspooled.SuiteRowsNotRetired("", testopsRuleScope)
-	testopsHistorySuitesNotRetired = testopspooled.SuiteRowsNotRetired("", testopspooled.Scope{RepoIDsParam: "repo_ids", WindowStartParam: "history_start", WindowEndParam: "start"})
-)
+// testopsCaseSuitesNotRetired keeps the raw reference case read's own-suite set off a retired report slot and its retraction
+// rows (CHAOS-14259), at every attempt: a slot whose rows a later sync retracted holds no case of the run.
+var testopsCaseSuitesNotRetired = testopspooled.SuiteRowsNotRetired("", testopsRuleScope)
+
+// testopsCaseDays and testopsCaseDaysToday are the case reads' one suite read (CHAOS-13930): the day of each key a case row
+// names. The aggregate reads the runs with a suite in [history_start, end), so one read answers today and history; the
+// off-default check reads today's runs only.
+var testopsCaseDays = testopspooled.CaseSuiteDays(testopspooled.CaseDays{RepoIDsParam: "repo_ids", RunsFromParam: "history_start",
+	StartParam: "start", EndParam: "end", HistoryStartParam: "history_start"})
+
+var testopsCaseDaysToday = testopspooled.CaseSuiteDays(testopspooled.CaseDays{RepoIDsParam: "repo_ids", RunsFromParam: "start",
+	StartParam: "start", EndParam: "end", HistoryStartParam: "history_start"})
+
+// testopsCaseWindowRuns bounds the case scan to the runs testopsCaseDays reads, so the run_id key column limits the read.
+var testopsCaseWindowRuns = "SELECT run_id" + testopspooled.SuiteWindowSource("repo_ids", "history_start", "end")
 
 // testopsFailureStatuses is FAILURE_STATUSES (compute_testops.py:54), bound as {failure_statuses:Array(String)}.
 var testopsFailureStatuses = []string{"failure", "failed", "error", "errors", "timeout", "timed_out"}
@@ -328,12 +335,9 @@ func loadNativeTestopsCaseAggregate(
 	// failure counts come from suite rows (loadNativeTestopsSuites) and are not
 	// narrowed here.
 	//
-	// The exclusion sits INSIDE the two suite sets that name the runs a case row
-	// can belong to (today's runs, history runs), not on the case rows: a case
-	// row of an excluded run is then never in either set, and the run_id IN
-	// semi-joins keep ClickHouse from reading it at all, instead of reading it
-	// and dropping it. (The third set, suites before `end`, is only ever ANDed
-	// with the today set, so it needs no exclusion of its own.)
+	// The exclusion is one run_id NOT IN on the case rows, next to the run_id IN
+	// of the window's runs: both sit on the case table's run_id key column, so
+	// ClickHouse can skip the rows of an excluded run instead of reading them.
 	//
 	// A run with suite rows but no ci_pipeline_runs row is left out too: its
 	// branch cannot be shown to be the default. A run whose recorded branch is
@@ -341,16 +345,16 @@ func loadNativeTestopsCaseAggregate(
 	// default branch is not recorded. The off-default set is limited to the
 	// runs with a suite in [historyStart, end), the only runs the sets can name.
 	//
-	// Today's run set takes the kept suites (testopsKeptSuitesToday), and so does the history arm through NOT run_in_today. The
-	// own-suite tests (in_today, and the history arm's suite set) keep the suite rows of every attempt, except a retired slot's
-	// (testopsCaseSuitesNotRetired, CHAOS-14259): a re-run's attempt-1 case rows still join
-	// on the newest attempt's day, so a test that failed on attempt 1 and passed on attempt 2 stays a flake there, and an
-	// attempt-1 failure stays history for a later day.
+	// The day of a case row is its suite key's (testopsCaseDays, CHAOS-13930), read once and joined once: a slotted row of any
+	// live attempt counts on its slot's day, the first day of the slot's kept suites, so a test that failed on attempt 1 and
+	// passed on attempt 2 is a flake on that one day; a pre-slot copy a kept row lists counts there too; an unlisted legacy row
+	// keeps the run-level rule. The history arm keeps the run-level exclusion (NOT run_on_day) over the key's own live suite.
+	// An off-default run is left out once, on the case rows, which leaves it out of both arms.
 	offDefaultCTE := ""
 	offDefaultExclusion := ""
 	if defaultBranch != "" {
 		offDefaultCTE = offDefaultRunsCTE
-		offDefaultExclusion = "\n        AND run_id NOT IN (SELECT run_id FROM off_default)"
+		offDefaultExclusion = "\n    AND c.run_id NOT IN (SELECT run_id FROM off_default)"
 	}
 	args := append(testopsCaseArgs(orgID, repoID, defaultBranch, historyStart, start, end),
 		clickhouse.Named("failure_statuses", testopsFailureStatuses))
@@ -363,29 +367,15 @@ SELECT
   max(failed_in_history) AS failed_before
 FROM (
   SELECT
-    case_name,
-    status,
-    retry_attempt,
-    run_id IN (
-      SELECT run_id`+testopsKeptSuitesToday+offDefaultExclusion+`
-    ) AS run_in_today,
-    run_in_today AND (run_id, suite_id) IN (
-      SELECT run_id, suite_id FROM test_suite_results FINAL
-      WHERE org_id = {org_id:String} AND repo_id IN {repo_ids:Array(UUID)}
-        AND coalesce(started_at, finished_at) < {end:DateTime64(3, 'UTC')}
-        AND `+testopsCaseSuitesNotRetired+`
-    ) AS in_today,
-    NOT run_in_today
-      AND lower(trim(status)) IN {failure_statuses:Array(String)}
-      AND (run_id, suite_id) IN (
-        SELECT run_id, suite_id FROM test_suite_results FINAL
-        WHERE org_id = {org_id:String} AND repo_id IN {repo_ids:Array(UUID)}
-          AND coalesce(started_at, finished_at) >= {history_start:DateTime64(3, 'UTC')}
-          AND coalesce(started_at, finished_at) < {start:DateTime64(3, 'UTC')}`+offDefaultExclusion+`
-          AND `+testopsHistorySuitesNotRetired+`
-      ) AS failed_in_history
-  FROM test_case_results FINAL
-  WHERE org_id = {org_id:String} AND repo_id IN {repo_ids:Array(UUID)} AND case_name != ''
+    c.case_name AS case_name,
+    c.status AS status,
+    c.retry_attempt AS retry_attempt,
+    d.on_day AS in_today,
+    toUInt8(d.run_on_day = 0 AND d.own_history = 1 AND lower(trim(c.status)) IN {failure_statuses:Array(String)}) AS failed_in_history
+  FROM test_case_results AS c FINAL
+  INNER JOIN `+testopsCaseDays+` AS d ON d.repo_id = c.repo_id AND d.run_id = c.run_id AND d.suite_id = c.suite_id
+  WHERE c.org_id = {org_id:String} AND c.repo_id IN {repo_ids:Array(UUID)} AND c.case_name != ''
+    AND c.run_id IN (`+testopsCaseWindowRuns+`)`+offDefaultExclusion+`
 )
 WHERE in_today OR failed_in_history
 GROUP BY case_name
@@ -466,15 +456,7 @@ SELECT count() FROM (
   SELECT 1 FROM test_case_results FINAL
   WHERE case_name != ''
     AND run_id IN (SELECT run_id FROM off_default)
-    AND run_id IN (
-      SELECT run_id`+testopsKeptSuitesToday+`
-    )
-    AND (run_id, suite_id) IN (
-      SELECT run_id, suite_id FROM test_suite_results FINAL
-      WHERE org_id = {org_id:String} AND repo_id IN {repo_ids:Array(UUID)}
-        AND coalesce(started_at, finished_at) < {end:DateTime64(3, 'UTC')}
-        AND `+testopsCaseSuitesNotRetired+`
-    )
+    AND (repo_id, run_id, suite_id) IN (SELECT repo_id, run_id, suite_id FROM `+testopsCaseDaysToday+` WHERE on_day = 1)
     AND org_id = {org_id:String} AND repo_id IN {repo_ids:Array(UUID)}
   LIMIT 1
 )`, testopsCaseArgs(orgID, repoID, defaultBranch, historyStart, start, end)...)

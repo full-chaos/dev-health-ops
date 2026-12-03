@@ -87,8 +87,8 @@ func TestResolve_ScopeIsInEveryRead(t *testing.T) {
 // With no scope the request carries the three bindings it always did and the two statements are the base text.
 func TestResolve_NoScopeSendsTheBaseStatementsAndBindings(t *testing.T) {
 	for name, in := range map[string]model.TestOpsRiskInput{
-		"absent":     {StartDate: date("2026-01-01"), EndDate: date("2026-01-31")},
-		"empty":      {StartDate: date("2026-01-01"), EndDate: date("2026-01-31"), RepoIds: []string{}, TeamIds: []string{}},
+		"absent": {StartDate: date("2026-01-01"), EndDate: date("2026-01-31")},
+		"empty":  {StartDate: date("2026-01-01"), EndDate: date("2026-01-31"), RepoIds: []string{}, TeamIds: []string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cl := &fakeClient{}

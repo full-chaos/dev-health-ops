@@ -215,10 +215,10 @@ func TestResolve_ScopeFilters(t *testing.T) {
 		scope      Scope
 		repo, team bool
 	}{
-		"no scope":       {Scope{AsOf: asOf}, false, false},
-		"repositories":   {Scope{RepoIDs: []string{"acme/alpha"}, AsOf: asOf}, true, false},
-		"teams":          {Scope{TeamIDs: []string{"team-a"}, AsOf: asOf}, false, true},
-		"both":           {Scope{RepoIDs: []string{"acme/alpha"}, TeamIDs: []string{"team-a"}, AsOf: asOf}, true, true},
+		"no scope":     {Scope{AsOf: asOf}, false, false},
+		"repositories": {Scope{RepoIDs: []string{"acme/alpha"}, AsOf: asOf}, true, false},
+		"teams":        {Scope{TeamIDs: []string{"team-a"}, AsOf: asOf}, false, true},
+		"both":         {Scope{RepoIDs: []string{"acme/alpha"}, TeamIDs: []string{"team-a"}, AsOf: asOf}, true, true},
 	} {
 		client := &fakeClient{}
 		if _, err := Resolve(context.Background(), client, "org-1", endDay(), tc.scope); err != nil {

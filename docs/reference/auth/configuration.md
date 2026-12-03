@@ -181,6 +181,17 @@ With `AUTH_MEMBERSHIP_ROUTES=true` and `AUTH_SSO_PROVIDERS_OWNED=true`, auth-ser
 - Each route has a row in `contracts/auth/v1/endpoint-profiles.auth-service.json` that admits the go-api workload token (`workload_token`) only. The seven routes mount together or not at all. They also need a provider secret key that opens (`SETTINGS_ENCRYPTION_KEY`). A missing gate is no start refusal.
 - At start, auth-service logs one line `sso provider routes` with `mounted` (`7/7` or `0/7`). With `0/7` it adds `reason`: `membership_routes_off`, `sso_providers_not_owned`, `sso_cipher_unusable` (a WARN line; every other form is INFO), or `auth_provisioning_profile_row_missing` with the `route` that has no row.
 
+### Organization write routes
+
+With `AUTH_MEMBERSHIP_ROUTES=true` and `AUTH_ORG_WRITES_OWNED=true`, auth-service writes go-api's `public.organizations` profile and onboarding stamp: `POST /internal/v1/organizations/profile` (name and description, go-api's `PATCH /api/v1/orgs/me`) and `POST /internal/v1/organizations/onboarding/skip-integration` (go-api's `POST /api/v1/auth/onboarding/skip-integration`).
+
+- `AUTH_ORG_WRITES_OWNED` is `true` or `false` (unset or empty is `false`; any other value refuses the start). auth-service and auth-migrate read it. On, the grants pass gives the runtime login column `UPDATE` of `name`, `description`, `onboarding_integration_skipped_at` and `updated_at` on `public.organizations`, and column `SELECT` of `description` and `onboarding_integration_skipped_at`; off, it gives none of them. `tier`, `managed_by`, `settings` and `is_active` stay go-api's.
+- The migration login must hold those privileges `WITH GRANT OPTION` before the first migrate with the switch on: run `auth-migrate owner-move -grants-only` (dry run, then `-apply`) with the table owner's DSN. Without them the migrate refuses and grants nothing.
+- Each route has a row in `contracts/auth/v1/endpoint-profiles.auth-service.json` that admits the go-api workload token (`workload_token`) only. The two routes mount together or not at all. A missing gate is no start refusal.
+- At start, auth-service logs one INFO line `organization write routes` with `mounted` (`2/2` or `0/2`). With `0/2` it adds `reason`: `membership_routes_off`, `org_writes_not_owned`, or `auth_provisioning_profile_row_missing` with the `route` that has no row.
+- The profile route takes go-api's name rule (1 to 255 characters, not stripped) and writes a suspended organization, as go-api does. The onboarding route takes go-api's rule: an active member of the organization, any role. A write that changes nothing answers `changed: false` and writes nothing.
+- go-api does not call these routes yet.
+
 ### Delegated impersonation (go-api)
 
 - `AUTH_PROXY_IMPERSONATION` (go-api; chart value `goApi.authProxy.impersonation`, default off; `true` or `false`, or any other value `strconv.ParseBool` reads (`1`, `t`, `T`, `TRUE`, `True`; `0`, `f`, `F`, `FALSE`, `False`), as for every `AUTH_PROXY_*` flag; any other value leaves the switch off and go-api starts, with one WARN line that names the variable and the value's length, never the value). On, go-api's `POST /api/v1/admin/impersonate` asks auth-service to start a [delegated session](delegated-sessions.md) of the caller's own session, and `POST /api/v1/admin/impersonate/stop` ends it there. auth-service writes go-api's impersonation row and its audit rows; go-api writes neither. Off (or unset), go-api starts and ends its own impersonation row as before.

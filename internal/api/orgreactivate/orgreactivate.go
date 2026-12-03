@@ -64,9 +64,9 @@ func (e *RateLimited) Error() string {
 
 func (e *RateLimited) Is(target error) bool { return target == ErrRateLimited || target == ErrRefused }
 
-// Renamer renames an organization in auth-service. While auth-service owns
-// organizations its commit also writes go-api's organizations.name. A nil
-// error means the organization carries the name there (a no-op included).
+// Renamer renames an organization in auth-service: its commit writes
+// auth.organizations only, never go-api's organizations.name. A nil error
+// means the auth row carries the name (a no-op included).
 type Renamer interface {
 	Rename(ctx context.Context, orgID, actor uuid.UUID, name string) error
 }

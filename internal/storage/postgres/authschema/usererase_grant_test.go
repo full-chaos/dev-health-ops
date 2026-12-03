@@ -97,7 +97,7 @@ func TestUserEraseGrantWhileOwned(t *testing.T) {
 	}
 	erase := []string{"users|DELETE|", "impersonation_sessions|UPDATE|admin_user_id", "impersonation_sessions|UPDATE|target_user_id",
 		"billing_audit_log|UPDATE|actor_id", "billing_audit_log|SELECT|actor_id", "refunds|UPDATE|initiated_by", "refunds|SELECT|initiated_by"}
-	owned, unowned := keys(publicPrivilegeSetFor(true, false)), keys(publicPrivilegeSetFor(false, false))
+	owned, unowned := keys(publicPrivilegeSetFor(true, false, false)), keys(publicPrivilegeSetFor(false, false, false))
 	for _, k := range erase {
 		if !owned[k] || unowned[k] {
 			t.Errorf("%s: in the owned privilege set %v, in the not-owned set %v; want true, false", k, owned[k], unowned[k])

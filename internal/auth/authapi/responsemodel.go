@@ -91,6 +91,10 @@ var responseModelRoutes = map[string]bool{
 	"HEAD /.well-known/jwks.json":                        false,
 	"GET /.well-known/openid-configuration":              false,
 	"HEAD /.well-known/openid-configuration":             false,
+
+	// The organization write routes (AUTH_ORG_WRITES_OWNED).
+	"POST /internal/v1/organizations/profile":                     false,
+	"POST /internal/v1/organizations/onboarding/skip-integration": false,
 }
 
 // ResponseModelRoutes returns a copy of the flag table.

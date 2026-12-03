@@ -302,6 +302,7 @@ type provFixture struct {
 	grantReads                                  *fakeGrantReads
 	usersAdmin                                  *fakeUsersAdmin
 	sso                                         *fakeSSOProviders
+	orgWriter                                   *fakeOrgWriter
 	roles                                       *fakePlatformRoles
 	reader                                      *sdkmetric.ManualReader
 	usersReader                                 *sdkmetric.ManualReader // a reader binds to one provider: the user-admin routes' own
@@ -416,8 +417,15 @@ func buildProvFixture(t *testing.T, profileRows []byte, w *workloadIssueFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.orgWriter = &fakeOrgWriter{}
+	orgWriteRoutes, err := OrgWriteRoutes(ProvisioningDeps{Users: f.users, Reader: noRows{}, Organizations: f.orgs, ProfileRows: profileRows,
+		Workload: workload, Logger: slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader())).Meter("test")}, f.orgWriter)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.mux = http.NewServeMux()
-	for _, route := range append(append(append(routes, readRoutes...), usersRoutes...), ssoRoutes...) {
+	for _, route := range append(append(append(append(routes, readRoutes...), usersRoutes...), ssoRoutes...), orgWriteRoutes...) {
 		f.mux.Handle(route.Method+" "+route.Pattern, requestid.Middleware(route.Handler))
 	}
 	return f

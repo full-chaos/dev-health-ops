@@ -97,6 +97,9 @@ type Options struct {
 	// SSOProvidersOwned is the SSO providers switch (AUTH_SSO_PROVIDERS_OWNED): the runtime role holds SSOProviderOwn on
 	// public.sso_providers. Off, it holds none of it, and the grants pass revokes any it held.
 	SSOProvidersOwned bool
+	// OrgWritesOwned is the organization writes switch (AUTH_ORG_WRITES_OWNED): the runtime role holds
+	// OrganizationWriteGrants on public.organizations. Off, it holds none of it, and the grants pass revokes any it held.
+	OrgWritesOwned bool
 	// DeferNarrowing keeps, with the acknowledgement, every lost grant the
 	// users-owned switch gives (the 4->3 flip-back release, whose old owned
 	// pods still serve); the rest narrows. See defer_narrowing.go.

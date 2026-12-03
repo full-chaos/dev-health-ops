@@ -4883,9 +4883,60 @@ const registeredTestopsTestWindowV1Document = `query TestOpsTestWindow($orgId: S
 // registeredTestopsRiskDocument is the registered document for the
 // `testopsRisk` operation, the exact wire-form text a real web client
 // sends (testdata/wire_capture/testopsrisk_captured.graphql).
-// CHAOS-14502: it also selects `filterEmptyReason`, the server's reason for an empty team-scoped answer; the text before stays accepted
-// as a legacy text.
+// CHAOS-14387: it also selects `releaseConfidencePartial` and `releaseConfidenceUnknownFactors`, right after `releaseConfidence`: which
+// factors the score stood on. The text before stays accepted as a legacy text.
 const registeredTestopsRiskDocument = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
+  testopsRisk(orgId: $orgId, input: $input) {
+    releaseConfidence
+    releaseConfidencePartial
+    releaseConfidenceUnknownFactors
+    qualityDragHours
+    pipelineStability
+    timeseries {
+      date
+      riskScore
+      __typename
+    }
+    qualityDragBreakdown {
+      category
+      hours
+      __typename
+    }
+    qualityDragPartial
+    quadrantData {
+      id
+      name
+      pipelineSuccessRate
+      testPassRate
+      __typename
+    }
+    confidenceSpark {
+      ts
+      value
+      __typename
+    }
+    confidenceDelta
+    dragSpark {
+      ts
+      value
+      __typename
+    }
+    dragDelta
+    stabilitySpark {
+      ts
+      value
+      __typename
+    }
+    stabilityDelta
+    filterEmptyReason
+    __typename
+  }
+}`
+
+// registeredTestopsRiskV4Document is the text of `testopsRisk` BEFORE the web selected the release-confidence completeness fields
+// (CHAOS-14387; testdata/wire_capture/testopsrisk_v4_captured.graphql). It stays a legacy text (see legacyDigestsByOperation) so a web build
+// still sending it keeps working while the new web rolls out.
+const registeredTestopsRiskV4Document = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
   testopsRisk(orgId: $orgId, input: $input) {
     releaseConfidence
     qualityDragHours
@@ -8106,7 +8157,7 @@ var legacyDigestsByOperation = map[string][]string{
 	"testOpsCoverage":       {digestHex(registeredTestOpsCoverageV1Document), digestHex(registeredTestOpsCoverageV2Document)},
 	"testopsJobFailures":    {digestHex(registeredTestopsJobFailuresV1Document)},
 	"testopsTestWindow":     {digestHex(registeredTestopsTestWindowV1Document), digestHex(registeredTestopsTestWindowV2Document)},
-	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document), digestHex(registeredTestopsRiskV3Document)},
+	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document), digestHex(registeredTestopsRiskV3Document), digestHex(registeredTestopsRiskV4Document)},
 	"dataHealthIdentity":    {digestHex(registeredDataHealthIdentityV1Document), digestHex(registeredDataHealthIdentityV2Document)},
 	"connectorsDataHealth":  {digestHex(registeredConnectorsDataHealthV1Document)},
 	"metricLineage":         {digestHex(registeredMetricLineageV1Document)},

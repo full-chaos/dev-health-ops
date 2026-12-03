@@ -131,4 +131,6 @@ VALUES ($1, $2, $3, true, '{}'::json, now(), now())`, uuid.New(), orgDup, askFla
 			t.Fatalf("stored keys=%v, want none", keys)
 		}
 	})
+
+	venueoracle.WriteGoOnlyProof(t, "CHAOS-14861 admin feature-override create stores the canonical ask_dev flag for the retired agent_context_runtime flag")
 }

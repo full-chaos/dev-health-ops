@@ -299,7 +299,7 @@ func isolationExec(t *testing.T, ctx context.Context, admin *pgxpool.Pool, list 
 func TestRuntimeLoginIsolationMatrix(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
-	admin, uri, roles := startGrantHarness(t, ctx)
+	admin, uri, roles := startGrantHarnessIsolated(t, ctx)
 
 	logins := map[string]isolationLogin{
 		"domain": {class: "domain", name: roles.domain, pool: connectAs(t, ctx, uri, roles.domain, grantDomainPass),

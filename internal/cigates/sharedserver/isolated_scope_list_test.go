@@ -187,28 +187,6 @@ var isolatedTests = map[string][]string{
 // with containers.StartPostgres, directly or through a helper. A row leaves
 // when its test takes a private server; none is added.
 var sharedPathDebt = map[string][]string{
-	"internal/storage/postgres": {
-		"TestCheckQueryAPIAuthorizationIgnoresExtensionOwnedObjectsButNotTheApplicationsOwn",
-		"TestCheckQueryAPIAuthorizationRefusesAGrantOnAnObjectInAnotherDatabase",
-		"TestCheckQueryAPIAuthorizationRefusesAnAttributeThatMakesTheRolePrivileged",
-		"TestCheckQueryAPIAuthorizationRefusesAnExplicitGrantOnAnotherDatabase",
-		"TestCheckQueryAPIAuthorizationRefusesAnExtensionObjectGrantInAnotherDatabaseByDesign",
-		"TestCheckQueryAPIAuthorizationRefusesEveryEffectiveGrantOutsideTheManifest",
-		"TestCheckQueryAPIAuthorizationRefusesEveryWayOfHoldingMore",
-		"TestQueryAPILegRefusesARoleItMustNeverRevoke",
-		"TestQueryAPIMigrateLegLeavesTheRoleExactlyOnTheManifest",
-		"TestRuntimeAuthorizationBindsSeparateLeastPrivilegeRolePools",
-		"TestRuntimeLoginIsolationMatrix",
-	},
-	"internal/storage/postgres/authschema": {
-		"TestOwnerMoveRefusals",
-		"TestPredefinedRoleReachableThroughAnIntermediaryIsDetected",
-		"TestPrivilegedPredefinedRoleMembershipIsReported",
-		"TestPushLifecycleWriterProvisioningWithANonSuperuserMigrator",
-		"TestSchemaOwnerPin",
-		"TestSessionReaderPostureNamesSetOnlyMembershipsAndRiskyAttributes",
-		"TestSuperuserRuntimeRoleIsReportedAsSuperuserNotAsFifteenMemberships",
-	},
 	"internal/storage/postgres/ownermove": {
 		"TestALockWaitPastTheTimeoutRollsBack",
 		"TestDryRunChangesNothing",

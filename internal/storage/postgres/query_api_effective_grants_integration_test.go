@@ -50,7 +50,7 @@ func TestCheckQueryAPIAuthorizationRefusesEveryEffectiveGrantOutsideTheManifest(
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	fixture := startQueryAPIFixture(t)
+	fixture := startQueryAPIFixtureIsolated(t)
 	for _, statement := range []string{
 		"CREATE SCHEMA third_party",
 		"CREATE TABLE third_party.secrets (id int, note text)",
@@ -171,7 +171,7 @@ func TestCheckQueryAPIAuthorizationIgnoresExtensionOwnedObjectsButNotTheApplicat
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	fixture := startQueryAPIFixture(t)
+	fixture := startQueryAPIFixtureIsolated(t)
 	for _, statement := range []string{
 		"CREATE SCHEMA ext_schema",
 		"CREATE EXTENSION pgcrypto SCHEMA ext_schema",
@@ -252,7 +252,7 @@ func TestCheckQueryAPIAuthorizationRefusesAConnectionWhoseSearchPathBreaksTheMan
 func TestQueryAPIMigrateLegLeavesTheRoleExactlyOnTheManifest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	admin, uri, roles := startGrantHarness(t, ctx)
+	admin, uri, roles := startGrantHarnessIsolated(t, ctx)
 	_ = uri
 	for _, table := range QueryAPIPosture().RequiredTables {
 		if _, err := admin.Exec(ctx, "CREATE TABLE IF NOT EXISTS public."+table.TableName+" (id uuid PRIMARY KEY)"); err != nil {
@@ -413,7 +413,7 @@ func TestCheckQueryAPIAuthorizationRefusesAnAttributeThatMakesTheRolePrivileged(
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	fixture := startQueryAPIFixture(t)
+	fixture := startQueryAPIFixtureIsolated(t)
 	for index, attribute := range []string{"CREATEDB", "CREATEROLE", "REPLICATION", "BYPASSRLS", "SUPERUSER", "NOLOGIN"} {
 		role := fixture.newRole(t, ctx, fmt.Sprintf("_at%d", index))
 		grantQueryAPIManifest(t, ctx, fixture.admin, role, nil)
@@ -561,7 +561,7 @@ func TestCheckQueryAPIAuthorizationRefusesAnExplicitGrantOnAnotherDatabase(t *te
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	fixture := startQueryAPIFixture(t)
+	fixture := startQueryAPIFixtureIsolated(t)
 	role := fixture.newRole(t, ctx, "_odb")
 	grantQueryAPIManifest(t, ctx, fixture.admin, role, nil)
 	other := "qapi_other_" + role[len(role)-8:]
@@ -600,7 +600,7 @@ func TestCheckQueryAPIAuthorizationRefusesAGrantOnAnObjectInAnotherDatabase(t *t
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	fixture := startQueryAPIFixture(t)
+	fixture := startQueryAPIFixtureIsolated(t)
 	role := fixture.newRole(t, ctx, "_odbobj")
 	grantQueryAPIManifest(t, ctx, fixture.admin, role, nil)
 	other := "qapi_objdb_" + role[len(role)-8:]
@@ -643,7 +643,7 @@ func TestCheckQueryAPIAuthorizationRefusesAnExtensionObjectGrantInAnotherDatabas
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	fixture := startQueryAPIFixture(t)
+	fixture := startQueryAPIFixtureIsolated(t)
 	role := fixture.newRole(t, ctx, "_extodb")
 	grantQueryAPIManifest(t, ctx, fixture.admin, role, nil)
 	other := "qapi_extdb_" + role[len(role)-8:]

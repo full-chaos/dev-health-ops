@@ -116,6 +116,27 @@ func newOwnerMoveEnv(t *testing.T, ctx context.Context, kinds bool) *ownerMoveEn
 			t.Errorf("terminate PostgreSQL: %v", err)
 		}
 	})
+	return newOwnerMoveEnvOn(t, ctx, kinds, instance)
+}
+
+func newOwnerMoveEnvIsolated(t *testing.T, ctx context.Context, kinds bool) *ownerMoveEnv {
+	t.Helper()
+	instance, err := containers.StartPostgresIsolated(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := instance.Close(closeCtx); err != nil {
+			t.Errorf("terminate PostgreSQL: %v", err)
+		}
+	})
+	return newOwnerMoveEnvOn(t, ctx, kinds, instance)
+}
+
+func newOwnerMoveEnvOn(t *testing.T, ctx context.Context, kinds bool, instance *containers.Instance) *ownerMoveEnv {
+	t.Helper()
 	admin, err := pgxpool.New(ctx, instance.URI)
 	if err != nil {
 		t.Fatalf("admin pool: %v", err)
@@ -587,7 +608,7 @@ func TestOwnerMoveLeavesNoGapForARuntimeReader(t *testing.T) {
 func TestOwnerMoveRefusals(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	env := newOwnerMoveEnv(t, ctx, false)
+	env := newOwnerMoveEnvIsolated(t, ctx, false)
 	ownersBefore, aclBefore := env.owners(t, ctx), env.aclSnapshot(t, ctx)
 	unchanged := func(t *testing.T) {
 		t.Helper()
@@ -668,7 +689,7 @@ func TestOwnerMoveRefusals(t *testing.T) {
 func TestSchemaOwnerPin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	env := newOwnerMoveEnv(t, ctx, true)
+	env := newOwnerMoveEnvIsolated(t, ctx, true)
 	// The definer function of the writer is not under test here; hand it to the owner so the pin has one rule.
 	if _, err := env.admin.Exec(ctx, fmt.Sprintf(`ALTER FUNCTION auth.zz_definer() OWNER TO %s`, Quote(mustValidatedIdentifier(env.oldRole)))); err != nil {
 		t.Fatal(err)

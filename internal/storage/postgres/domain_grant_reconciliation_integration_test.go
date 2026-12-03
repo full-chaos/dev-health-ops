@@ -486,6 +486,27 @@ func startGrantHarness(t *testing.T, ctx context.Context) (*pgxpool.Pool, string
 			t.Errorf("terminate PostgreSQL: %v", err)
 		}
 	})
+	return startGrantHarnessOn(t, ctx, instance)
+}
+
+func startGrantHarnessIsolated(t *testing.T, ctx context.Context) (*pgxpool.Pool, string, grantRoleNames) {
+	t.Helper()
+	instance, err := containers.StartPostgresIsolated(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := instance.Close(closeCtx); err != nil {
+			t.Errorf("terminate PostgreSQL: %v", err)
+		}
+	})
+	return startGrantHarnessOn(t, ctx, instance)
+}
+
+func startGrantHarnessOn(t *testing.T, ctx context.Context, instance *containers.Instance) (*pgxpool.Pool, string, grantRoleNames) {
+	t.Helper()
 	admin, err := pgxpool.New(ctx, instance.URI)
 	if err != nil {
 		t.Fatal(err)

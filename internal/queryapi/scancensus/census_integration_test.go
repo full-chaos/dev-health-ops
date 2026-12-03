@@ -1039,7 +1039,7 @@ internal/queryapi/home/queries_sync.go|FetchLatestSuccessfulSyncAt|**time.Time|d
 internal/queryapi/home/repolinked.go|readBasis|*string,*string,*uint8|bec283b1dd8b|spliced-select-list
 internal/queryapi/hotspots/hotspots.go|queryHotspotRows|*string,*string,*uint64,*uint32,*uint32,*float64,**float64,*float64|837ac7d59944|not-describable
 internal/queryapi/investment/qualitystats.go|FetchInvestmentQualityStats|*uint64,*uint64,*float64,*float64,*uint64,*uint64,*uint64,*uint64,*uint64,*uint64,*uint64|5e6e950d6208|not-describable
-internal/queryapi/investment/sunburst.go|FetchInvestmentSunburst|*string,*string,*string,*float64|9529e54bcb74|spliced-select-list
+internal/queryapi/investment/sunburst.go|FetchInvestmentSunburst|*string,*string,*string,*float64|912a79b71758|spliced-select-list
 internal/queryapi/investmentexplain/reader.go|FetchInvestmentBreakdown|*string,*string,*float64|3203de4e94e6|spliced-select-list
 internal/queryapi/investmentexplain/reader.go|FetchInvestmentThemeEffort|*string,*float64,*float64,*float64|84aa6b292d6b|spliced-select-list
 internal/queryapi/investmentexplain/workunitreader.go|fetchWorkUnitInvestmentsPage|*string,**string,**string,*time.Time,*time.Time,**string,**string,**string,**float64,*float64,*[]string,*[]float64,*[]string,*[]float64,**string,**float64,**string,**string,**string,**string,*time.Time|570d1afdd9ce|spliced-select-list

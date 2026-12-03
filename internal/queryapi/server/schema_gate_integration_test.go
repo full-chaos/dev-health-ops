@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"os"
 	"testing"
@@ -29,16 +28,9 @@ func TestBuildQueryRouteRefusesToStartOnADatabaseOneMigrationBehind(t *testing.T
 		defer closeCancel()
 		_ = ch.Close(closeCtx)
 	})
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	cfg := queryRouteConfig{
 		ClickHouseURI:       ch.URI,
 		RegistryPostgresURI: "postgres://unused:unused@127.0.0.1:1/unused",
-		EnvelopeJWKSPath:    writeTestJWKS(t, pub),
-		EnvelopeIssuer:      itTestIssuer,
-		EnvelopeAudience:    itTestAudience,
 	}
 	saved := queryAPISchemaRecorder
 	queryAPISchemaRecorder = func(*pgxpool.Pool) schemagate.Recorder { return schemagatetest.OneBehind(t) }

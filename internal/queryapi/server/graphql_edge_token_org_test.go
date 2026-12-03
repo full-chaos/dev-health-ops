@@ -42,12 +42,11 @@ func TestGraphQLEdgeAnswersARemovedMembersTokenAsOnMain(t *testing.T) {
 		found:   map[uuid.UUID]bool{ecUser: true},
 		members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 	}, reads: map[[2]uuid.UUID]int{}}
-	verifier, _ := iaVerifier(t)
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"probe": true})
 	ran := 0
 	mux.Register("probe", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ran++; w.WriteHeader(http.StatusOK) }))
 	auth := ecEdgeAuth(t, store)
-	handler := onPattern("/graphql", graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, verifier, auth, store, "", nil),
+	handler := onPattern("/graphql", graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, auth, store, "", nil),
 		graphQLEdgeDeps{auth: auth, corsOrigins: []string{"https://app.example"}, maxBytes: defaultGraphQLMaxQueryBytes})).ServeHTTP
 	removed := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: removedOrg.String(), tokenVersion: 5})
 	var logged bytes.Buffer

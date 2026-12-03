@@ -59,7 +59,7 @@ const (
 const (
 	// CredentialClassEnvelope is `enable` and `repoint`. Both read the
 	// deployed process's authenticated /buildinfo, which VERIFIES the
-	// envelope (internal/queryapi/principal/verifier.go) -- so by the
+	// envelope (the query-api verifier, since removed by CHAOS-6759) -- so by the
 	// time a row is written the credential has been checked by the
 	// verifier that owns it. This process never verifies it itself: one
 	// validator per class is the ACP's rule, and this is not that

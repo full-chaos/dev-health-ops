@@ -20,11 +20,10 @@ func TestProofWriteAnswersUnavailableWhenTheAllowlistReadFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	verifier, _ := iaVerifier(t)
 	executed := 0
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"m": true})
 	mux.Register("m", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { executed++ }))
-	handler := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(pwMutation): "m"}, verifier, nil, nil, digest.KindMutation, newProofOrgAllowed(pool))
+	handler := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(pwMutation): "m"}, nil, nil, digest.KindMutation, newProofOrgAllowed(pool))
 
 	rec := pwPost(handler, pwMutation, "org-1")
 	got := faultAnswer{rec.Code, rec.Body.String(), rec.Header()}

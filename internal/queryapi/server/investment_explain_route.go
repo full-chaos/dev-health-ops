@@ -99,8 +99,7 @@ func investmentExplainSwitchFromEnv(getenv getenvFunc) *routeswitch.DynamicSwitc
 }
 
 // loadInvestmentExplainRouteConfig reuses loadQueryRouteConfig's env vars
-// (CLICKHOUSE_URI + GO_API_REGISTRY_POSTGRES_URI; the envelope key is
-// optional) rather than inventing a second set: both routes need the same
+// (CLICKHOUSE_URI + GO_API_REGISTRY_POSTGRES_URI) rather than inventing a second set: both routes need the same
 // ClickHouse/registry-Postgres dependencies in the same
 // deployment (deploy/go-api/compose-query-api.yml declares them once for
 // the whole service).
@@ -133,14 +132,9 @@ func buildInvestmentExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (ha
 		return nil, nil, false, nil
 	}
 
-	verifier, err := envelopeVerifierFromEnv(getenv)
-	if err != nil {
-		return nil, nil, false, fmt.Errorf("investment/explain: build envelope verifier: %w", err)
-	}
-
 	// Optional -- nil whenever the pod has not been given the edge
 	// credential's key material, in which case authenticateRESTRequest
-	// falls back to its pre-existing envelope-only behaviour. See
+	// accepts no bearer. See
 	// buildEdgeVerifierFromEnv's own doc comment for the pod env
 	// contract this reads.
 	edgeVerifier, err := buildEdgeVerifierFromEnv(getenv, edgeUsers)
@@ -241,7 +235,7 @@ func buildInvestmentExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (ha
 			writeRESTMethodNotAllowed(w, r, "investment_explain")
 			return
 		}
-		claims, ok := authenticateRESTRequest(w, r, verifier, edgeVerifier, "investment_explain")
+		claims, ok := authenticateRESTRequest(w, r, edgeVerifier, "investment_explain")
 		if !ok {
 			return
 		}

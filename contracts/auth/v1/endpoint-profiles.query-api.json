@@ -1,6 +1,14 @@
 {
   "credential_class_source": "contracts/auth/v1/credential-classes.json",
   "generated_at": "2026-10-17T00:00:00Z",
+  "rewritten_anchors": [
+    {
+      "file": "internal/queryapi/server/internal_auth.go",
+      "line": 41,
+      "now": "func authenticateInternalRequest(w http.ResponseWriter, r *http.Request, edgeAuth *policy.Authenticator, edgeStore policy.Store) (authctx.Claims, bool) {",
+      "was": "func authenticateInternalRequest(w http.ResponseWriter, r *http.Request, verifier *principal.Verifier, edgeAuth *policy.Authenticator, edgeStore policy.Store) (authctx.Claims, bool) {"
+    }
+  ],
   "rows": [
     {
       "accepted_credential_classes": [],
@@ -14,7 +22,7 @@
       "service": "dev-health-query-api",
       "source": {
         "file": "internal/queryapi/server/server.go",
-        "line": 474
+        "line": 469
       },
       "surface_kind": "rest"
     },
@@ -1302,7 +1310,7 @@
       "method": "GET",
       "primary_validator": {
         "anchor": {
-          "line": 43,
+          "line": 41,
           "note": "func authenticateInternalRequest",
           "path": "internal/queryapi/server/internal_auth.go"
         },
@@ -1467,7 +1475,7 @@
       "method": "POST",
       "primary_validator": {
         "anchor": {
-          "line": 43,
+          "line": 41,
           "note": "func authenticateInternalRequest",
           "path": "internal/queryapi/server/internal_auth.go"
         },
@@ -1546,7 +1554,7 @@
       "method": "POST",
       "primary_validator": {
         "anchor": {
-          "line": 43,
+          "line": 41,
           "note": "func authenticateInternalRequest",
           "path": "internal/queryapi/server/internal_auth.go"
         },
@@ -1591,7 +1599,7 @@
       "method": "POST",
       "primary_validator": {
         "anchor": {
-          "line": 43,
+          "line": 41,
           "note": "func authenticateInternalRequest",
           "path": "internal/queryapi/server/internal_auth.go"
         },
@@ -1636,7 +1644,7 @@
       "method": "POST",
       "primary_validator": {
         "anchor": {
-          "line": 43,
+          "line": 41,
           "note": "func authenticateInternalRequest",
           "path": "internal/queryapi/server/internal_auth.go"
         },

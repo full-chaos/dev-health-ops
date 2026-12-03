@@ -13,8 +13,10 @@ import (
 )
 
 // TestClickHouseQueryAdapterChartsKeepEachRepositoryOfOneDay holds the report
-// charts of issue_type_metrics_daily and work_item_completion_daily against
-// three repository partitions of one day whose other key columns are equal:
+// chart of work_item_completion_daily against three repository partitions of
+// one day whose other key columns are equal (lead_p50_hours of
+// issue_type_metrics_daily is pooled over the completed copies of each
+// repository: issuetype_pooled_registry_integration_test.go):
 // two repositories and the nil repository. The daily job computes a day one
 // repository partition at a time (CHAOS-8813), so each partition has its own
 // newest row and none of them replaces another.
@@ -23,7 +25,7 @@ import (
 //	repository B    10:00 200   11:06  20
 //	nil repository  10:00 400   11:07 300
 //
-// Both charts are a mean: 107 is the newest row of each repository (1, 20,
+// The chart is a mean: 107 is the newest row of each repository (1, 20,
 // 300), 300 is a key with no repo_id, 170.17 is every row.
 func TestClickHouseQueryAdapterChartsKeepEachRepositoryOfOneDay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -59,13 +61,6 @@ func TestClickHouseQueryAdapterChartsKeepEachRepositoryOfOneDay(t *testing.T) {
 	}
 	for _, row := range versions {
 		if err := conn.Exec(ctx, `
-INSERT INTO issue_type_metrics_daily
-(repo_id, day, provider, team_id, issue_type_norm, created_count, completed_count, active_count,
- cycle_p50_hours, cycle_p90_hours, lead_p50_hours, computed_at, org_id)
-VALUES (?, '2026-01-03', 'github', '', 'bug', 0, 1, 0, 0, 0, ?, ?, 'org-1')`, row.repo, row.value, row.computedAt); err != nil {
-			t.Fatal(err)
-		}
-		if err := conn.Exec(ctx, `
 INSERT INTO work_item_completion_daily
 (repo_id, day, team_id, delivery_units,
  work_items_completed, prs_merged, churn_loc, cycle_p50_hours, computed_at, org_id)
@@ -98,9 +93,6 @@ VALUES (?, '2026-01-03', '', 0, 0, 0, ?, 0, ?, 'org-1')`, row.repo, row.value, r
 			t.Fatalf("%s chart result = %#v, want one data point", metric, result.Charts)
 		}
 		return result.Charts[0].DataPoints[0].Y
-	}
-	if got := chart("lead_p50_hours"); got != 107 {
-		t.Errorf("lead_p50_hours = %v, want 107: the mean of the newest row of each repository (1, 20, 300)", got)
 	}
 	if got := chart("churn_loc"); got != 107 {
 		t.Errorf("churn_loc = %v, want 107: the mean of the newest row of each repository (1, 20, 300)", got)

@@ -68,9 +68,8 @@ func edgeExpect(c edgeCell) (int, bool) {
 }
 
 // edgeHarness is /graphql over the real pipeline, with a store where ecUser is
-// a member of ecOrg and nothing else, and an envelope verifier so the
-// envelope is a VALID credential for /query -- which /graphql must still
-// refuse.
+// a member of ecOrg and nothing else, and a signed envelope, which /graphql
+// must refuse.
 func edgeHarness(t *testing.T) (http.HandlerFunc, *[]string, string, string, string) {
 	t.Helper()
 	return edgeHarnessWith(t, &fakeEdgeStore{
@@ -83,7 +82,7 @@ func edgeHarness(t *testing.T) (http.HandlerFunc, *[]string, string, string, str
 // edgeHarnessWith is edgeHarness over a given store and routing switch.
 func edgeHarnessWith(t *testing.T, store *fakeEdgeStore, sw routeswitch.Switch) (http.HandlerFunc, *[]string, string, string, string) {
 	t.Helper()
-	verifier, priv := iaVerifier(t)
+	priv := iaKey(t)
 	ran := &[]string{}
 	mux := routeswitch.NewMux(sw)
 	for _, op := range []string{"probe", "probeWrite"} {
@@ -97,7 +96,7 @@ func edgeHarnessWith(t *testing.T, store *fakeEdgeStore, sw routeswitch.Switch) 
 	}
 	byDigest := map[string]string{digestHex(iaDocument): "probe", digestHex(edgeWriteDocument): "probeWrite"}
 	auth := ecEdgeAuth(t, store)
-	chain := onPattern("/graphql", graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, byDigest, verifier, auth, store, "", nil),
+	chain := onPattern("/graphql", graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, byDigest, auth, store, "", nil),
 		graphQLEdgeDeps{auth: auth, corsOrigins: []string{"https://app.example"}, maxBytes: defaultGraphQLMaxQueryBytes}))
 	handler := chain.ServeHTTP
 	member := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
@@ -515,7 +514,7 @@ func TestGraphQLEdgeRefusesARequestNoChainPrepared(t *testing.T) {
 		if auth != nil {
 			nilStore = store
 		}
-		handler, seen := iaDispatchWithEdge(t, nil, auth, nilStore)
+		handler, seen := iaDispatchWithEdge(t, auth, nilStore)
 		member := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 		recorder := edgePostAs(t, newGraphQLEdgeHandler(handler), member)
 		if recorder.Code != http.StatusInternalServerError || len(*seen) != 0 || !strings.Contains(logged.String(), "reason=edge_not_bound") {
@@ -527,7 +526,7 @@ func TestGraphQLEdgeRefusesARequestNoChainPrepared(t *testing.T) {
 // TestQueryStaysWhatItWas: /query, which the internal callers and the proof
 // routes use, gains none of /graphql's behaviour -- no GET, the bare 401.
 func TestQueryStaysWhatItWas(t *testing.T) {
-	handler, seen := iaDispatch(t, nil)
+	handler, seen := iaDispatch(t)
 	get := httptest.NewRecorder()
 	handler(get, httptest.NewRequest(http.MethodGet, "/query?query="+url.QueryEscape(iaDocument), nil))
 	if get.Code != http.StatusMethodNotAllowed {
@@ -679,7 +678,7 @@ func TestGraphQLEdgeAnswersAnOperationThatIsNotEnabledAsAGraphQLError(t *testing
 	}
 	queryMux := routeswitch.NewMux(routeswitch.StaticSwitch{"probe": false})
 	queryMux.Register("probe", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	queryHandler := newDocumentDispatchHandler(os.Getenv, queryMux, map[string]string{digestHex(iaDocument): "probe"}, nil, ecEdgeAuth(t, store), store, "", nil)
+	queryHandler := newDocumentDispatchHandler(os.Getenv, queryMux, map[string]string{digestHex(iaDocument): "probe"}, ecEdgeAuth(t, store), store, "", nil)
 	request := httptest.NewRequest(http.MethodPost, "/query", strings.NewReader(`{"query": `+jsonQuote(t, iaDocument)+`}`))
 	request.Header.Set("Authorization", "Bearer "+member)
 	recorder := httptest.NewRecorder()
@@ -707,7 +706,7 @@ func TestGraphQLEdgeAnswersAStoreItCannotReadAsTheUnhandled500(t *testing.T) {
 			recorder.Header().Get("X-Frame-Options") != "" || len(*ran) != 0 {
 			t.Errorf("%s: %d %q headers=%v ran=%v, want the bare unhandled 500", name, recorder.Code, recorder.Body.String(), recorder.Header(), *ran)
 		}
-		query, seen := iaDispatchWithEdge(t, nil, ecEdgeAuth(t, store), store)
+		query, seen := iaDispatchWithEdge(t, ecEdgeAuth(t, store), store)
 		request := httptest.NewRequest(http.MethodPost, "/query", strings.NewReader(`{"query": `+jsonQuote(t, iaDocument)+`}`))
 		request.Header.Set("Authorization", "Bearer "+member)
 		queryRecorder := httptest.NewRecorder()
@@ -787,7 +786,6 @@ func (s *sequencedSessionStore) ActiveImpersonation(_ context.Context, _ uuid.UU
 // executor that records the identity it was handed.
 func edgeClaimsHarness(t *testing.T, store policy.Store) (http.Handler, *[]authctx.Claims) {
 	t.Helper()
-	verifier, _ := iaVerifier(t)
 	seen := &[]authctx.Claims{}
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"probe": true})
 	mux.Register("probe", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -796,7 +794,7 @@ func edgeClaimsHarness(t *testing.T, store policy.Store) (http.Handler, *[]authc
 		w.WriteHeader(http.StatusOK)
 	}))
 	auth := ecEdgeAuth(t, store)
-	pipeline := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, verifier, auth, store, "", nil)
+	pipeline := newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, auth, store, "", nil)
 	return internalidentity.Public(onPattern("/graphql", graphQLEdgeChain(pipeline, graphQLEdgeDeps{auth: auth, maxBytes: defaultGraphQLMaxQueryBytes}))), seen
 }
 
@@ -867,12 +865,11 @@ func TestGraphQLEdgeRefusesARequestNoMiddlewareDecided(t *testing.T) {
 		members:  map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 		sessions: map[uuid.UUID]*policy.Impersonation{ecUser: {AdminUserID: ecUser, TargetUserID: ecTarget, TargetOrgID: ecOrg, TargetRole: "viewer"}},
 	}
-	verifier, _ := iaVerifier(t)
 	ran := 0
 	mux := routeswitch.NewMux(routeswitch.StaticSwitch{"probe": true})
 	mux.Register("probe", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ran++ }))
 	auth := ecEdgeAuth(t, store)
-	pipeline := newGraphQLEdgeHandler(newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, verifier, auth, store, "", nil))
+	pipeline := newGraphQLEdgeHandler(newDocumentDispatchHandler(os.Getenv, mux, map[string]string{digestHex(iaDocument): "probe"}, auth, store, "", nil))
 	scope := policy.NewScope(auth, nil)
 	var logged strings.Builder
 	previous := log.Writer()

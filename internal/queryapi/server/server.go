@@ -130,8 +130,7 @@ const readyzTimeout = 3 * time.Second
 // the operator /readyz names the failing CHECK ("query_postgres", ...) and nothing
 // else, so the class is the whole disclosure and the underlying error never reaches
 // the wire (CHAOS-4724: /readyz is UNAUTHENTICATED, pgx/clickhouse-go dial errors
-// render a host:port and CheckJWKS's errors name GO_API_ENVELOPE_JWKS_PATH's
-// filesystem path). The full error still goes to the log (the shell's logger
+// render a host:port). The full error still goes to the log (the shell's logger
 // redacts credentials), so an operator can diagnose without shell access.
 //
 // The probe runs LIVE on every readiness request under a bounded timeout, never a
@@ -371,11 +370,7 @@ func BuildWithLookup(lookup func(string) (string, bool)) (*Plane, error) {
 	mcpMux := http.NewServeMux()
 
 	// Mount /query and its routes when their data stores are configured
-	// (loadQueryRouteConfig); without them, Wave 0's "nothing mounted". The
-	// envelope key is optional: one start line says when the class is retired.
-	if envelope, err := envelopeKeyFromEnv(getenv); err == nil {
-		envelope.logRetired()
-	}
+	// (loadQueryRouteConfig); without them, Wave 0's "nothing mounted".
 	//
 	// ready is CHAOS-4512's fix: nil until (and unless) /query mounts
 	// successfully, matching readyzHandler's documented "nothing

@@ -1,6 +1,6 @@
 ---
 page_id: op-rb-query-api-bootstrap
-summary: First-time bootstrap of the Go query-api on prod k3s — image build, envelope key generation, digest pairing, and MCP class-decision enablement.
+summary: First-time bootstrap of the Go query-api on prod k3s — image build, digest pairing, and MCP class-decision enablement.
 content_type: runbook
 owner: platform-operations
 applicability: current
@@ -58,40 +58,9 @@ The schema digest must match between the API instance and the query-api image. T
 
 All three must be identical before a class root is enabled. If they diverge, a mismatch is caught immediately at step 6.
 
-### Generate the envelope Ed25519 keypair and JWKS
+## Step 3: Settings
 
-No standalone CLI exists for this. Use the library:
-
-```go
-// pseudocode; see internal/middleware/envelope/keypair_test.go for the real implementation
-import "full-chaos/go-api/internal/middleware/envelope"
-
-func main() {
-    sk, err := envelope.GenerateKeyPair()
-    if err != nil { panic(err) }
-    
-    jwks := envelope.ToJWKS(sk)
-    // Write jwks (public keys only) to a JSON file
-    // Keep sk private; write to a Kubernetes Secret
-}
-```
-
-Record the JWKS (public keys only, safe to commit) and the private key (SECRET, never committed).
-
-## Step 3: Create the Kubernetes Secret
-
-The JWKS and private key are created as separate Secrets:
-
-```bash
-kubectl create secret generic dev-health-query-api-jwks \
-  --from-literal=envelope-jwks.json='{"keys": [...]}'  # public only
-
-kubectl create secret generic dev-health-query-api-envelope \
-  --from-literal=GO_API_ENVELOPE_PRIVATE_KEY='...' \
-  --from-literal=GO_API_ENVELOPE_KEY_ID='<key-id>' \
-  --from-literal=GO_API_ENVELOPE_ISSUER='query-api' \
-  --from-literal=GO_API_ENVELOPE_AUDIENCE='go-api'
-```
+query-api needs no envelope key and no JWKS Secret: the effective-principal envelope is retired, and query-api reads no `GO_API_ENVELOPE_*` setting. Its settings (the ClickHouse URI and the registry PostgreSQL DSN) come from the release Secret by `secretKeyRef`.
 
 ## Step 4: Apply the query-api Deployment and Service
 
@@ -102,7 +71,7 @@ Digest pairing is verified automatically when a class root is enabled (end of st
 Manifest applies with:
 - Image: `ghcr.io/full-chaos/dev-health-go-dho:<sha-COMMIT>@sha256:<manifest-list-sha>`, with `args: [query-api]`
 - `imagePullSecrets: ghcr-pull`
-- Environment from `dev-health-query-api-envelope` Secret by `secretKeyRef` (never flags/argv).
+- Environment from the release Secret by `secretKeyRef` (never flags/argv).
 - Registry PostgreSQL DSN: **currently direct `:5432` form** (see section below).
 - `GO_API_QUERY_API_URL`: the Service DNS name (e.g., `http://dev-health-query-api:8090`).
 

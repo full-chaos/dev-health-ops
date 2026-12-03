@@ -287,9 +287,6 @@ func TestNewWorkUnitsPostHandlerHappyPathShape(t *testing.T) {
 // entryHandler's own method guard for a method neither GET nor POST.
 func TestBuildWorkUnitsRouteEntryHandlerRejectsUnsupportedMethod(t *testing.T) {
 	t.Setenv("CLICKHOUSE_URI", "clickhouse://localhost:8123/default")
-	t.Setenv("GO_API_ENVELOPE_JWKS_PATH", t.TempDir()+"/missing-jwks.json")
-	t.Setenv("GO_API_ENVELOPE_ISSUER", "test-issuer")
-	t.Setenv("GO_API_ENVELOPE_AUDIENCE", "test-audience")
 
 	handler, cleanup, ok, err := buildWorkUnitsRoute(os.Getenv, nil)
 	if err != nil {

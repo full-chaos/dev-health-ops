@@ -22,6 +22,7 @@ import (
 )
 
 type env struct {
+	admin   *pgxpool.Pool
 	runtime *pgxpool.Pool
 	store   *Store
 }
@@ -96,7 +97,7 @@ func newEnv(t *testing.T) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &env{runtime: runtime, store: store}, nil
+	return &env{admin: admin, runtime: runtime, store: store}, nil
 }
 
 func (e *env) count(t *testing.T, ctx context.Context, sql string, args ...any) int {

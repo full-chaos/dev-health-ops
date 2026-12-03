@@ -460,13 +460,9 @@ func mcpParityValue(name, typ, org, repo, teamArray string) (string, bool) {
 // its own port, and returns the bases of the public and the MCP listener.
 func mcpParityStartPlane(t *testing.T, ctx context.Context, venue *venueoracle.Venue, root, chURI, issuerURL string) (map[string]string, string, string, func()) {
 	t.Helper()
-	jwksPath, _ := edgeOracleJWKS(t)
 	settings := map[string]string{
 		"CLICKHOUSE_URI":               chURI,
 		"GO_API_REGISTRY_POSTGRES_URI": venue.AdminURI(t, venue.GoDB),
-		"GO_API_ENVELOPE_JWKS_PATH":    jwksPath,
-		"GO_API_ENVELOPE_ISSUER":       "mcp-parity-issuer",
-		"GO_API_ENVELOPE_AUDIENCE":     "mcp-parity-audience",
 		accessTokenIssuerEnvVar:        issuerURL,
 	}
 	leave := enterRepositoryRoot(t, root)

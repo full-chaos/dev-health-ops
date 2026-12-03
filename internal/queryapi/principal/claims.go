@@ -1,13 +1,13 @@
-// Package principal is the Go VERIFIER half of the effective-principal
-// envelope contract (CHAOS-4366 Wave 0, plan §3/§7 open decision 1).
+// Package principal holds query-api's edge verifier for user access tokens
+// and the v1 claim schema of the retired effective-principal envelope
+// (CHAOS-4366 Wave 0). query-api has no envelope verifier (CHAOS-6759): it
+// refuses the envelope like any unaccepted bearer, and tests use Claims to
+// present one.
 //
 // The Python edge (src/dev_health_ops/api/graphql/principal_envelope.py)
-// mints a short-lived, audience-bound, EdDSA-signed JWT reproducing the
-// graphql/authz.py + graphql/app.py + services/auth.py auth contract:
-// user identity, org, permissions, superuser state, active impersonation,
-// licensed features/tier, and token_version. query-api trusts this
-// envelope rather than independently re-deriving auth state from
-// Postgres/Valkey (plan §3's "auth stays put initially").
+// minted a short-lived, audience-bound, EdDSA-signed JWT carrying user
+// identity, org, permissions, superuser state, active impersonation,
+// licensed features/tier, and token_version.
 //
 // Claims mirrors that envelope's v1 claim schema field-for-field. See
 // SupportedSchemaVersion's doc comment for the versioning contract.
@@ -16,10 +16,10 @@ package principal
 import "github.com/golang-jwt/jwt/v5"
 
 // SupportedSchemaVersion is the only envelope claim-schema version (`v`)
-// this verifier accepts. The issuer bumps `v` whenever a claim is added,
-// removed, or its meaning changes (principal_envelope.py's module
-// docstring); a verifier that didn't check `v` would silently accept a
-// schema it wasn't written against. Verify rejects any other value.
+// the issuer minted. The issuer bumped `v` whenever a claim was added,
+// removed, or its meaning changed (principal_envelope.py's module
+// docstring); a verifier that did not check `v` would silently accept a
+// schema it was not written against.
 const SupportedSchemaVersion = 1
 
 // Claims is the effective-principal envelope's v1 claim schema. Field
@@ -45,10 +45,8 @@ type Claims struct {
 // G-14 position (CHAOS-4738): Permissions, Tier and LicensedFeatures stay on
 // the wire. The envelope lives 60 seconds and is minted per request, so stale
 // entitlement rides along for at most that long; it is an authorization input
-// the issuer computed, not a session credential. The superuser flags are the
-// exception that matters: Verify clears them unless both are present and no
-// impersonation is active (see enforceSuperuserDiscipline), so no consumer
-// reads an unproven grant.
+// the issuer computed, not a session credential. No consumer reads them: query-api
+// has no envelope verifier.
 
 // UserID returns the envelope subject -- the authenticated user's id.
 // Exists so callers read "user id" as a named concept rather than

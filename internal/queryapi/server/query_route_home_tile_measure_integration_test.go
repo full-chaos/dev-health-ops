@@ -4,15 +4,12 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
-
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 type statementRecordingHomeCH struct {
@@ -43,14 +40,6 @@ func (c *statementRecordingHomeCH) readsIssueSize() bool {
 // is still read in COUNT.
 func TestHomeInvestmentTileIsIssueSizeOnlyForADocumentThatAsksForItsCoverage(t *testing.T) {
 	pool := startTestRegistryPostgres(t)
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
 	token := iaHeaders("org-1", "member", false, false)
 
 	for name, tc := range map[string]struct {
@@ -63,7 +52,7 @@ func TestHomeInvestmentTileIsIssueSizeOnlyForADocumentThatAsksForItsCoverage(t *
 	} {
 		t.Run(name, func(t *testing.T) {
 			ch := &statementRecordingHomeCH{}
-			handler, _, _, _, _ := newQueryHandler(ch, pool, verifier, itTestSchemaDigest, withIssuer)
+			handler, _, _, _, _ := newQueryHandler(ch, pool, itTestSchemaDigest, withIssuer)
 			rec := postGraphQLWithVariables(t, handler, tc.document, token, homeVariables())
 			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"errors"`) {
 				t.Fatalf("got %d %s", rec.Code, rec.Body.String())

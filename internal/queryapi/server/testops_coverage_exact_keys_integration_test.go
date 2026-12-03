@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/analytics"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
@@ -93,15 +91,7 @@ func TestTestOpsCoverageRoute_ExactRepoKeysReturnBranchCoverageOutsideIndependen
 	}
 
 	pool := startTestRegistryPostgres(t)
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := principal.NewVerifier(writeTestJWKS(t, pub), itTestIssuer, itTestAudience)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, _, _, _, err := newQueryHandler(analytics.PinInvestmentMembershipScope(queryClient), pool, verifier, itTestSchemaDigest, withIssuer)
+	handler, _, _, _, err := newQueryHandler(analytics.PinInvestmentMembershipScope(queryClient), pool, itTestSchemaDigest, withIssuer)
 	if err != nil {
 		t.Fatalf("build TestOps Coverage handler: %v", err)
 	}

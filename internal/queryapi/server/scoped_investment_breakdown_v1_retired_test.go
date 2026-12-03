@@ -13,7 +13,6 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/internalidentity"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/routeswitch"
 )
 
@@ -59,11 +58,7 @@ func servedRegistryDigests(t *testing.T) map[string]string {
 		t.Fatalf("pgxpool.New: %v", err)
 	}
 	t.Cleanup(pgPool.Close)
-	verifier, err := principal.NewVerifier(writeMountedLogTestJWKS(t), "dev-health-ops-edge", "query-api")
-	if err != nil {
-		t.Fatalf("principal.NewVerifier: %v", err)
-	}
-	_, _, _, registry, err := newQueryHandler(nopQueryClient{}, pgPool, verifier, "sha256:test-schema-digest", withIssuer)
+	_, _, _, registry, err := newQueryHandler(nopQueryClient{}, pgPool, "sha256:test-schema-digest", withIssuer)
 	if err != nil {
 		t.Fatalf("newQueryHandler: %v", err)
 	}
@@ -120,9 +115,8 @@ func TestScopedInvestmentBreakdownV1TextsAreRefused(t *testing.T) {
 		found:   map[uuid.UUID]bool{ecUser: true},
 		members: map[[2]uuid.UUID]bool{{ecUser, ecOrg}: true},
 	}
-	verifier, _ := iaVerifier(t)
 	auth := ecEdgeAuth(t, store)
-	chain := onPattern("/graphql", graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, byDigest, verifier, auth, store, "", nil),
+	chain := onPattern("/graphql", graphQLEdgeChain(newDocumentDispatchHandler(os.Getenv, mux, byDigest, auth, store, "", nil),
 		graphQLEdgeDeps{auth: auth, corsOrigins: []string{"https://app.example"}, maxBytes: defaultGraphQLMaxQueryBytes}))
 	member := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 	post := func(text string) *httptest.ResponseRecorder {

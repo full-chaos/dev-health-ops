@@ -47,7 +47,7 @@ func newQMPlane(t *testing.T, env map[string]string, documents ...string) *qmPla
 	if err := routeAuthenticator(auth, testAccess(m.keys, nil, accessTestNow).opts); err != nil {
 		t.Fatal(err)
 	}
-	verifier, envelopeKey := iaVerifier(t)
+	envelopeKey := iaKey(t)
 	getenv := getenvFunc(func(string) string { return "" })
 
 	client := &teamScopeReachClient{}
@@ -63,7 +63,7 @@ func newQMPlane(t *testing.T, env map[string]string, documents ...string) *qmPla
 	for _, document := range documents {
 		byDigest[digestHex(document)] = "gql"
 	}
-	query := newDocumentDispatchHandler(getenv, routeMux, byDigest, verifier, auth, store, "", nil, newClassRowGate(allMCPRootsEnabled()))
+	query := newDocumentDispatchHandler(getenv, routeMux, byDigest, auth, store, "", nil, newClassRowGate(allMCPRootsEnabled()))
 	mcpCH := &countingMCPClient{}
 	stub := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }
 	mux, internalMux, mcpMux := http.NewServeMux(), http.NewServeMux(), http.NewServeMux()

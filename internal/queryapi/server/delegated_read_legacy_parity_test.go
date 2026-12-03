@@ -170,7 +170,6 @@ func dlpHandler(t *testing.T, store *accessStore, m *accessMinter, gate *pdp.Gat
 // dlpHandlerFor is dlpHandler over the route patterns routes.
 func dlpHandlerFor(t *testing.T, store *accessStore, m *accessMinter, gate *pdp.Gate, routes []string) http.Handler {
 	t.Helper()
-	verifier, _ := iaVerifier(t)
 	edge, err := principal.NewEdgeVerifier(newQueryAPIUserStoreFrom(store))
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +181,7 @@ func dlpHandlerFor(t *testing.T, store *accessStore, m *accessMinter, gate *pdp.
 	mux := http.NewServeMux()
 	for _, row := range routes {
 		mux.HandleFunc(row, func(w http.ResponseWriter, r *http.Request) {
-			claims, ok := authenticateRESTRequest(w, r, verifier, edge, "parity")
+			claims, ok := authenticateRESTRequest(w, r, edge, "parity")
 			if !ok {
 				return
 			}

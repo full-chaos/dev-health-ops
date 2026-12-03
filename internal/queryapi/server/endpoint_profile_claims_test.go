@@ -182,14 +182,14 @@ var rowClaims = map[string]map[string]rowClaim{
 	"build": {
 		"current_state_cache_behavior": {value: "none: per-request read: a user access token's users row, session, token version and organization membership, and the impersonation session, are read on every request and nothing is cached between requests (a change between two requests answers the second); the internal identity headers read no state; their claims are not read", proofs: []claimProof{
 			stateCellsProof,
-			{file: "buildinfo_route.go", decl: "authenticateBuildInfo", needles: []string{"authenticateInternalRequest(w, r, verifier, nil, nil)", "authenticateEdgeCarrier(w, r, edgeAuth, edgeStore, token)"}},
+			{file: "buildinfo_route.go", decl: "authenticateBuildInfo", needles: []string{"authenticateInternalRequest(w, r, nil, nil)", "authenticateEdgeCarrier(w, r, edgeAuth, edgeStore, token)"}},
 			{file: "endpoint_profile_live_test.go", decl: "driveBuildInfo", needles: []string{"range []func(*accessStore){nil, noStateRead}", "got.body != identity", "stackStateCellsAs(t, o, listener+\": platform admin, \", q, asSuperuser)"}},
 		}},
 		"resource_resolver": {value: "none: the response is the process's build identity; the credential's organization is not read", proofs: []claimProof{
-			{file: "buildinfo_route.go", decl: "newBuildInfoHandler", needles: []string{"if !authenticateBuildInfo(w, r, verifier, edgeAuth, edgeStore) {", "json.NewEncoder(w).Encode(json.RawMessage(body))"}, anyOf: []string{}},
+			{file: "buildinfo_route.go", decl: "newBuildInfoHandler", needles: []string{"if !authenticateBuildInfo(w, r, edgeAuth, edgeStore) {", "json.NewEncoder(w).Encode(json.RawMessage(body))"}, anyOf: []string{}},
 		}},
 		"impersonation_policy": {value: "exempt_no_org_context", proofs: []claimProof{
-			{file: "buildinfo_route.go", decl: "newBuildInfoHandler", needles: []string{"if !authenticateBuildInfo(w, r, verifier, edgeAuth, edgeStore) {"}, anyOf: []string{}},
+			{file: "buildinfo_route.go", decl: "newBuildInfoHandler", needles: []string{"if !authenticateBuildInfo(w, r, edgeAuth, edgeStore) {"}, anyOf: []string{}},
 			{file: "buildinfo_route.go", decl: "authenticateBuildInfo", needles: []string{"claims.ImpersonationActive || claims.Delegated"}},
 		}},
 		"disclosure_behavior": {value: "401 for a missing or refused credential (authenticateInternalRequest), and for a user access token whose live users row is not a platform admin (admin.orgs), that has an active impersonation session or that is delegated (authenticateBuildInfo); 503 Database temporarily unavailable when a live identity read of a user access token cannot be made, for any store error (authenticateEdgeCarrier -> policy.WriteAuthFailure(w, \"\", policy.ErrUnavailable)); 403 for internal identity headers that claim superuser, impersonation or an operator role (admin, owner or operator), the MCP listener's rule (carrierElevatedClaims); any accepted credential receives the same process build identity", proofs: []claimProof{
@@ -200,7 +200,7 @@ var rowClaims = map[string]map[string]rowClaim{
 			{file: "internal_auth.go", decl: "authenticateInternalRequest", needles: []string{"carrierElevatedClaims(claims)", "http.Error(w, \"forbidden\", http.StatusForbidden)"}, anyOf: []string{}},
 			{file: "buildinfo_route.go", decl: "authenticateBuildInfo", needles: []string{"!claims.Holds(rule.ActionAdminOrgs) || claims.ImpersonationActive || claims.Delegated", "refuseInternal(w, r, \"buildinfo_not_platform_admin\", \"edge\")"}},
 			{file: "endpoint_profile_live_test.go", decl: "buildInfoUserTokenCells", needles: []string{"\"platform-admin user token\"", "\"delegated platform-admin user token\"", "\"viewer\", \"member\", \"admin\", \"owner\""}},
-			{file: "buildinfo_route.go", decl: "newBuildInfoHandler", needles: []string{"if !authenticateBuildInfo(w, r, verifier, edgeAuth, edgeStore) {", "json.NewEncoder(w).Encode(json.RawMessage(body))"}, anyOf: []string{}},
+			{file: "buildinfo_route.go", decl: "newBuildInfoHandler", needles: []string{"if !authenticateBuildInfo(w, r, edgeAuth, edgeStore) {", "json.NewEncoder(w).Encode(json.RawMessage(body))"}, anyOf: []string{}},
 		}},
 	},
 	"mcp": {

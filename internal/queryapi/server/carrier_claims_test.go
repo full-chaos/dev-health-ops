@@ -62,7 +62,7 @@ func TestInternalCarrierRefusesElevatedClaims(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			before := shadowCounters(t)
 			w := httptest.NewRecorder()
-			claims, ok := authenticateInternalRequest(w, internalCarrierRequest(row.role, row.superuser, row.impersonation), nil, nil, nil)
+			claims, ok := authenticateInternalRequest(w, internalCarrierRequest(row.role, row.superuser, row.impersonation), nil, nil)
 			delta := elevatedClaimDelta(before, shadowCounters(t))
 			if row.claims == nil {
 				if !ok || claims.OrgID != mcpTestOrg || len(delta) != 0 {
@@ -93,7 +93,7 @@ func TestInternalCarrierRefusesElevatedClaims(t *testing.T) {
 func TestBothListenersShareTheElevatedClaimRule(t *testing.T) {
 	for _, row := range carrierRows {
 		w := httptest.NewRecorder()
-		_, internalOK := authenticateInternalRequest(w, internalCarrierRequest(row.role, row.superuser, row.impersonation), nil, nil, nil)
+		_, internalOK := authenticateInternalRequest(w, internalCarrierRequest(row.role, row.superuser, row.impersonation), nil, nil)
 		mcp := httptest.NewRequest(http.MethodPost, "/query", nil)
 		mcp.Header = mcpHeaders(mcpTestOrg, row.role, row.superuser, row.impersonation)
 		_, status, reason := mcpAuthenticate(mcp)
@@ -139,7 +139,7 @@ func TestCarrierClaimsAreBoundedSpanAttributes(t *testing.T) {
 		sites := map[string]func(ctx context.Context){
 			"internal": func(ctx context.Context) {
 				authenticateInternalRequest(httptest.NewRecorder(), internalCarrierRequest(c.role, c.superuser, c.impersonation).WithContext(
-					contextWithInternal(ctx)), nil, nil, nil)
+					contextWithInternal(ctx)), nil, nil)
 			},
 			"mcp": func(ctx context.Context) {
 				r := httptest.NewRequest(http.MethodPost, "/query", nil).WithContext(ctx)

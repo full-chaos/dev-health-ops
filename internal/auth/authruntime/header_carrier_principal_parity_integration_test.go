@@ -1028,7 +1028,7 @@ func newHPVenue(t *testing.T, ctx context.Context, now time.Time) *hpVenue {
 	for _, root := range mcpclass.SortedRoots() {
 		pgseed.ClassDecision(ctx, t, az.admin, mcpclass.Operation(root), "primary")
 	}
-	jwksPath := v.envelopeJWKS(t)
+	v.envelopeJWKS(t)
 	ch, err := containers.StartClickHouse(ctx)
 	if err != nil {
 		t.Fatalf("start ClickHouse: %v", err)
@@ -1048,9 +1048,6 @@ func newHPVenue(t *testing.T, ctx context.Context, now time.Time) *hpVenue {
 	hpSeedPostgres(t, ctx, v.az, v.orgA.String(), now, false)
 	settings := map[string]string{
 		"CLICKHOUSE_URI":               ch.URI,
-		"GO_API_ENVELOPE_JWKS_PATH":    jwksPath,
-		"GO_API_ENVELOPE_ISSUER":       qpEnvelopeIssuer,
-		"GO_API_ENVELOPE_AUDIENCE":     qpEnvelopeAudience,
 		"DEV_HEALTH_ENV":               "ci",
 		"AUTH_ACCESS_TOKEN_ISSUER":     issuer,
 		workloadinput.EnvIssuer:        issuer,

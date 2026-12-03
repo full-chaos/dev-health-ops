@@ -28,8 +28,7 @@ func TestMCPRefusesUserTokensAsAuthorization(t *testing.T) {
 // bearer is refused 401, and the control shows the headers are accepted by the same handler.
 func TestBuildInfoRefusesUserTokens(t *testing.T) {
 	tokens := withissuer.All(t)
-	verifier, _ := iaVerifier(t)
-	handler := newBuildInfoHandler(verifier, nil, nil)
+	handler := newBuildInfoHandler(nil, nil)
 	for _, tok := range tokens {
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/buildinfo", nil)

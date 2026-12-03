@@ -25,7 +25,10 @@ import (
 //	  11:05  0 completed, lead p50 0 h    the daily job: the completion left this key
 //
 // One item is completed, with a lead time of 34 hours. A raw read gives a
-// lead time of 18 (the mean of 34, 20 and 0).
+// lead time of 18 (the mean of 34, 20 and 0). The chart is the upper median of
+// the completed copies (issuetype_pooled.go): work_items holds that item and the
+// two items of team-y, created after they completed (no lead time); the stored
+// rows make the repository-day a live key.
 func TestClickHouseQueryAdapterChartsLeadTimeByNewestRowAndSample(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -54,6 +57,13 @@ INSERT INTO issue_type_metrics_daily
 ('`+repoID+`', '2026-01-03', 'github', 'team-x', 'bug', 0, 1, 0, 0, 0, 20, '2026-01-03 10:00:00', 'org-1'),
 ('`+repoID+`', '2026-01-03', 'github', 'team-x', 'bug', 0, 0, 0, 0, 0, NULL,  '2026-01-03 11:05:00', 'org-1'),
 ('`+repoID+`', '2026-01-03', 'github', 'team-y', 'bug', 0, 2, 0, 0, 0, NULL,  '2026-01-03 10:00:00', 'org-1')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Exec(ctx, `
+INSERT INTO work_items (repo_id, work_item_id, provider, title, type, status, created_at, completed_at, org_id, last_synced) VALUES
+('`+repoID+`', 'lead-34', 'github', 'Item lead-34', 'bug', 'done', '2026-01-02 00:00:00.000', '2026-01-03 10:00:00.000', 'org-1', '2026-01-04 00:00:00.000'),
+('`+repoID+`', 'late-1',  'github', 'Item late-1',  'bug', 'done', '2026-01-03 12:00:00.000', '2026-01-03 10:00:00.000', 'org-1', '2026-01-04 00:00:00.000'),
+('`+repoID+`', 'late-2',  'github', 'Item late-2',  'bug', 'done', '2026-01-03 12:00:00.000', '2026-01-03 10:00:00.000', 'org-1', '2026-01-04 00:00:00.000')`); err != nil {
 		t.Fatal(err)
 	}
 	chart := func(metric string) float64 {

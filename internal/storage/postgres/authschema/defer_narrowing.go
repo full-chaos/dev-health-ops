@@ -24,7 +24,8 @@ import (
 // usersOwnedPublicGrant reports whether g, a direct grant of the runtime role
 // on a public table (g.Object is the bare table name), is one the users-owned
 // switch gives: UsersWriteGrant, RegisterOrganizationGrants or the delegated
-// Start's; or one the SSO providers switch gives: SSOProviderOwn. A grant held
+// Start's; or one the SSO providers switch gives: SSOProviderOwn; or one the
+// organization writes switch gives: OrganizationWriteGrants. A grant held
 // WITH GRANT OPTION never is.
 func usersOwnedPublicGrant(g GrantRecord) bool {
 	if g.Grantable {
@@ -36,7 +37,7 @@ func usersOwnedPublicGrant(g GrantRecord) bool {
 	case "column":
 		if isMembershipWriteColumn(g.Object, g.Privilege, g.Column) || isInviteWriteColumn(g.Object, g.Privilege, g.Column) ||
 			isImpersonationStartColumn(g.Object, g.Privilege, g.Column) || isSSOProviderOwnColumn(g.Object, g.Privilege, g.Column) ||
-			isUserEraseColumn(g.Object, g.Privilege, g.Column) {
+			isUserEraseColumn(g.Object, g.Privilege, g.Column) || isOrganizationWriteColumn(g.Object, g.Privilege, g.Column) {
 			return true
 		}
 		if g.Object == "users" {

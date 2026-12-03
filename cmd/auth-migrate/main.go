@@ -242,6 +242,11 @@ func execute(
 		fmt.Fprintf(stderr, "configuration error: %v\n", err)
 		return 1
 	}
+	orgWritesOwned, err := authconfig.OrgWritesOwnedFromLookup(lookup)
+	if err != nil {
+		fmt.Fprintf(stderr, "configuration error: %v\n", err)
+		return 1
+	}
 	platformRolesOwned, err := rule.OwnedFromLookup(lookup)
 	if err != nil {
 		fmt.Fprintf(stderr, "configuration error: %v\n", err)
@@ -305,6 +310,7 @@ func execute(
 			UsersOwned:               usersOwned,
 			PlatformRolesOwned:       platformRolesOwned,
 			SSOProvidersOwned:        ssoProvidersOwned,
+			OrgWritesOwned:           orgWritesOwned,
 			SchemaOwnerRole:          ownerRole,
 			AcknowledgeNarrowing:     strings.TrimSpace(*ackNarrowing),
 			DeferNarrowing:           *deferNarrowing,
@@ -331,6 +337,7 @@ func execute(
 		UsersOwned:               usersOwned,
 		PlatformRolesOwned:       platformRolesOwned,
 		SSOProvidersOwned:        ssoProvidersOwned,
+		OrgWritesOwned:           orgWritesOwned,
 		SchemaOwnerRole:          ownerRole,
 
 		AcknowledgeNarrowing: strings.TrimSpace(*ackNarrowing),

@@ -13,7 +13,7 @@ import (
 // exactly these and nothing else: this is the ONE list.
 var workItemDependencyColumnsAfterThePythonFreeze = map[string]string{
 	"relation_started_at": "migration 102 (CHAOS-8574): the provider's own time of the link, written by the Go normalizers that read one (gitlab, linear; CHAOS-8578); the Python producers were frozen before the column existed",
-	"relation_writer":     "migration 103 (CHAOS-8578): which items of the row write it, written by the Go gitlab normalizer; the Python producers were frozen before the column existed",
+	"relation_writer":     "migration 103 (CHAOS-8578): which items of the row write it, written by the Go gitlab normalizer and by the jira_dev_status, linear_attachment and github_closing_reference producers (CHAOS-10166); the Python producers were frozen before the column existed",
 }
 
 // withoutDependencyColumnsAfterThePythonFreeze returns the Go insert's columns

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/workitemmetrics"
 	"github.com/full-chaos/dev-health-ops/internal/projectmembership"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	"github.com/google/uuid"
@@ -1089,7 +1090,7 @@ func normalizeLinearDependencies(
 ) []linearWorkItemDependencyRow {
 	rows := make([]linearWorkItemDependencyRow, 0)
 	seen := make(map[string]struct{})
-	appendRow := func(source, target, relationType, relationRaw string, startedAt *time.Time) {
+	appendRow := func(source, target, relationType, relationRaw string, startedAt *time.Time, writer *string) {
 		if source == "" || target == "" || relationType == "" {
 			return
 		}
@@ -1103,7 +1104,7 @@ func normalizeLinearDependencies(
 			RelationshipType: relationType, RelationshipTypeRaw: relationRaw,
 			RelationshipSemanticsVersion: "canonical-blocks.v2",
 			LastSynced:                   normalizedAt.UTC(), OrgID: claim.OrgID,
-			RelationStartedAt: startedAt,
+			RelationStartedAt: startedAt, RelationWriter: writer,
 		})
 	}
 	for _, attachment := range payload.Attachments.Nodes {
@@ -1113,7 +1114,9 @@ func normalizeLinearDependencies(
 			continue
 		}
 		if source != "" {
-			appendRow(source, workItemID, "relates_to", "linear_attachment", nil)
+			// The attachment is on the Linear issue (the target): only its sync reads it, never the PR's.
+			attachmentWriter := workitemmetrics.RelationWriterTarget
+			appendRow(source, workItemID, "relates_to", "linear_attachment", nil, &attachmentWriter)
 		}
 	}
 	for _, relations := range []linearRelationsPayload{payload.Relations, payload.InverseRelations} {
@@ -1137,7 +1140,7 @@ func normalizeLinearDependencies(
 				continue
 			}
 			// The provider's own time of the link (CHAOS-8578).
-			appendRow(source, target, relationType, "linear_relation:"+strings.ToLower(strings.TrimSpace(relation.Type)), parseLinearTimePtr(relation.CreatedAt))
+			appendRow(source, target, relationType, "linear_relation:"+strings.ToLower(strings.TrimSpace(relation.Type)), parseLinearTimePtr(relation.CreatedAt), nil)
 		}
 	}
 	return rows

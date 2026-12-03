@@ -106,7 +106,11 @@ func TestRelationWritersComeFromTheStoredRow(t *testing.T) {
 		// Not derivable: both items are taken as writers.
 		"gitlab: blocks is a link type and a keyword": {"gitlab:acme/api#5", "gitlab:acme/api#7", "blocks", true, true},
 		"gitlab: an unknown raw value":                {"gitlab:acme/api#5", "gitlab:acme/api#7", "description_reference", true, true},
-		"github: an unknown raw value":                {"gh:acme/api#12", "gh:acme/api#7", "github_closing_reference", true, true},
+		"github: an unknown raw value":                {"gh:acme/api#12", "gh:acme/api#7", "closing", true, true},
+		// Provider-attached PR to issue links (CHAOS-10166): one side writes.
+		"github closing reference: the pull request":  {"ghpr:acme/api#7", "gh:acme/api#12", "github_closing_reference", true, false},
+		"linear attachment: the issue":                {"ghpr:acme/api#7", "linear:ENG-1", "linear_attachment", false, true},
+		"jira dev status: the issue":                  {"ghpr:acme/api#7", "jira:OPS-1", "jira_dev_status", false, true},
 		"github: no raw value":                        {"gh:acme/api#12", "gh:acme/api#7", "", true, true},
 		"github: the keyword is not at the start":     {"gh:acme/api#12", "gh:acme/api#7", "not blocked by #12", true, true},
 		"the two ids are of two providers":            {"gh:acme/api#12", "gitlab:acme/api#7", "blocked by #12", true, true},

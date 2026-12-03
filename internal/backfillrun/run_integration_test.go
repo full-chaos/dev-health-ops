@@ -674,7 +674,7 @@ VALUES ($1::uuid, $2, $3::uuid, 'backfill', 'backfill', 'planned', $4, 0, 0, now
 		}
 	}
 	quarantine = func(code string) {
-		if _, err := pool.Exec(context.Background(), `UPDATE scheduled_sync_occurrences SET reconcile_status = 'quarantined', reconcile_error_code = $2, reconcile_error_detail = 'reason of ' || $2::text, reconcile_error_at = now() WHERE occurrence_id = $1`, trigger.OccurrenceID, code); err != nil {
+		if _, err := pool.Exec(context.Background(), `UPDATE scheduled_sync_occurrences SET reconcile_status = 'quarantined', reconcile_error_code = $2, reconcile_error_detail = $3, reconcile_error_at = now() WHERE occurrence_id = $1`, trigger.OccurrenceID, code, "reason of "+code); err != nil {
 			t.Error(err)
 		}
 	}

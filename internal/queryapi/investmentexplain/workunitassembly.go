@@ -134,7 +134,22 @@ func pythonIsoFormat(t time.Time) string {
 // runs at once, and so the most pool connections one call takes after the unit rows.
 const workUnitLookupChains = 3
 
-// BuildWorkUnitInvestments ports build_work_unit_investments
+// WorkUnitInvestmentsPage is the work-unit list and whether the cap left rows (whole units) out of it.
+type WorkUnitInvestmentsPage struct {
+	Units     []WorkUnitInvestment
+	Truncated bool
+}
+
+// BuildWorkUnitInvestments is BuildWorkUnitInvestmentsPage without the cut mark.
+func (reader *Reader) BuildWorkUnitInvestments(ctx context.Context, opts BuildWorkUnitInvestmentsOptions) ([]WorkUnitInvestment, error) {
+	page, err := reader.BuildWorkUnitInvestmentsPage(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return page.Units, nil
+}
+
+// BuildWorkUnitInvestmentsPage ports build_work_unit_investments
 // (work_units.py:234-460) exactly, including its two attribution passes
 // (a flat batch fetch across all rows, then a per-row recomputation for
 // the actual team assigned to each unit -- see the Python source's own
@@ -145,9 +160,9 @@ const workUnitLookupChains = 3
 // pure provenance telemetry with no effect on the returned rows, same
 // treatment as record_stale_investment_membership_scope elsewhere in this
 // package.
-func (reader *Reader) BuildWorkUnitInvestments(ctx context.Context, opts BuildWorkUnitInvestmentsOptions) ([]WorkUnitInvestment, error) {
+func (reader *Reader) BuildWorkUnitInvestmentsPage(ctx context.Context, opts BuildWorkUnitInvestmentsOptions) (WorkUnitInvestmentsPage, error) {
 	if reader == nil || reader.client == nil {
-		return nil, ErrUnavailable
+		return WorkUnitInvestmentsPage{}, ErrUnavailable
 	}
 
 	limit := opts.Limit
@@ -155,7 +170,7 @@ func (reader *Reader) BuildWorkUnitInvestments(ctx context.Context, opts BuildWo
 		limit = 1
 	}
 
-	rows, err := reader.FetchWorkUnitInvestments(ctx, WorkUnitInvestmentsFilter{
+	rows, truncated, err := reader.fetchWorkUnitInvestmentsPage(ctx, WorkUnitInvestmentsFilter{
 		OrgID:              opts.OrgID,
 		StartTS:            opts.StartTS,
 		EndTS:              opts.EndTS,
@@ -167,10 +182,10 @@ func (reader *Reader) BuildWorkUnitInvestments(ctx context.Context, opts BuildWo
 		WorkUnitID:         opts.WorkUnitID,
 	})
 	if err != nil {
-		return nil, err
+		return WorkUnitInvestmentsPage{}, err
 	}
 	if len(rows) == 0 {
-		return []WorkUnitInvestment{}, nil
+		return WorkUnitInvestmentsPage{Units: []WorkUnitInvestment{}, Truncated: truncated}, nil
 	}
 
 	if len(opts.ThemeFilters) > 0 || len(opts.SubcategoryFilters) > 0 {
@@ -260,7 +275,7 @@ func (reader *Reader) BuildWorkUnitInvestments(ctx context.Context, opts BuildWo
 		return err
 	})
 	if err := group.Wait(); err != nil {
-		return nil, err
+		return WorkUnitInvestmentsPage{}, err
 	}
 
 	quotesByUnit := map[string][]WorkUnitInvestmentQuoteRow{}
@@ -428,7 +443,7 @@ func (reader *Reader) BuildWorkUnitInvestments(ctx context.Context, opts BuildWo
 	if len(results) > limit {
 		results = results[:limit]
 	}
-	return results, nil
+	return WorkUnitInvestmentsPage{Units: results, Truncated: truncated}, nil
 }
 
 func derefString(s *string) string {

@@ -373,6 +373,17 @@ func writeWorkUnitsResponse(w http.ResponseWriter, r *http.Request, orgID string
 	}
 }
 
+// workUnitsTruncatedHeader marks a list the cap left units out of; absent when the list is whole (CHAOS-9257).
+// The body stays the bare array.
+const workUnitsTruncatedHeader = "X-DevHealth-Work-Units-Truncated"
+
+func writeWorkUnitsPage(w http.ResponseWriter, r *http.Request, orgID string, page investmentexplain.WorkUnitInvestmentsPage) {
+	if page.Truncated {
+		w.Header().Set(workUnitsTruncatedHeader, "true")
+	}
+	writeWorkUnitsResponse(w, r, orgID, page.Units)
+}
+
 // newWorkUnitsGetHandler is the routeswitch-registered handler for
 // GET /api/v1/work-units -- the Go port of work_units (api/main.py:
 // 643-685). Reached only after buildWorkUnitsRoute's entryHandler has
@@ -505,7 +516,7 @@ func newWorkUnitsGetHandler(reader *investmentexplain.Reader) http.HandlerFunc {
 			teamCondition, teamBindings = teamscope.RepoCondition(org, repoScopeColumn, scopeIDs, time.Now().UTC())
 		}
 
-		investments, err := reader.BuildWorkUnitInvestments(r.Context(), investmentexplain.BuildWorkUnitInvestmentsOptions{
+		page, err := reader.BuildWorkUnitInvestmentsPage(r.Context(), investmentexplain.BuildWorkUnitInvestmentsOptions{
 			OrgID:              org,
 			StartTS:            startTS,
 			EndTS:              endTS,
@@ -532,7 +543,7 @@ func newWorkUnitsGetHandler(reader *investmentexplain.Reader) http.HandlerFunc {
 		// 680-681), steering callers toward POST with an explicit filters
 		// body.
 		w.Header().Set("X-DevHealth-Deprecated", "use POST with filters")
-		writeWorkUnitsResponse(w, r, org, investments)
+		writeWorkUnitsPage(w, r, org, page)
 	}
 }
 
@@ -669,7 +680,7 @@ func newWorkUnitsPostHandler(reader *investmentexplain.Reader) http.HandlerFunc 
 
 		themeFilters, subcategoryFilters := investmentexplain.SplitCategoryFilters(workCategoryFromFilters(filters))
 
-		investments, err := reader.BuildWorkUnitInvestments(r.Context(), investmentexplain.BuildWorkUnitInvestmentsOptions{
+		page, err := reader.BuildWorkUnitInvestmentsPage(r.Context(), investmentexplain.BuildWorkUnitInvestmentsOptions{
 			OrgID:              org,
 			StartTS:            startTS,
 			EndTS:              endTS,
@@ -689,6 +700,6 @@ func newWorkUnitsPostHandler(reader *investmentexplain.Reader) http.HandlerFunc 
 			return
 		}
 
-		writeWorkUnitsResponse(w, r, org, investments)
+		writeWorkUnitsPage(w, r, org, page)
 	}
 }

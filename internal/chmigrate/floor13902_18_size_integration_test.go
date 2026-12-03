@@ -1680,7 +1680,7 @@ func f18CapGo(t *testing.T, ctx context.Context, conn driver.Conn, s f18Set) (ui
 }
 
 // TestFloor13902v18SizeCapOtherOrgLarge (acp read-size-13902-12-acp-1 C1): the cost cap counts the org marks of the raw tables, not the
-// whole tables. A second org (e0) holds 8.5 M test_suite_results rows and 4.5 M ci_pipeline_runs / coverage_snapshots rows; the f0 org is
+// whole tables. A second org (e0) holds 8.5 M test_suite_results rows and 6 M ci_pipeline_runs / coverage_snapshots rows; the f0 org is
 // small (60,000 rows per raw table, 4,000 per stored table). WANT per set at depth 1: the call runs (QueryFinish), its read_rows_cap = the Go
 // derivation, cap < 20 M, query_log read_rows <= cap, the out = the Go cells; and the -12 cap (whole-table marks) is >= 20 M for the
 // run and stmt6 sets on this data (it would have been a false STOP-COST-GATE).
@@ -1695,8 +1695,8 @@ func TestFloor13902v18SizeCapOtherOrgLarge(t *testing.T) {
 	runID := "toString(rand(19) % 200000)"
 	other := map[string]string{"org_id": "'" + eOrg + "'", "run_id": runID}
 	f6Scale(t, ctx, conn, "test_suite_results", 8500000, 5, 5600, repos, other, "")
-	f6Scale(t, ctx, conn, "ci_pipeline_runs", 4500000, 3, 5610, repos, other, "")
-	f6Scale(t, ctx, conn, "coverage_snapshots", 4500000, 3, 5620, repos, other, "")
+	f6Scale(t, ctx, conn, "ci_pipeline_runs", 6000000, 3, 5610, repos, other, "")
+	f6Scale(t, ctx, conn, "coverage_snapshots", 6000000, 3, 5620, repos, other, "")
 	for table := range tables {
 		n := 4000
 		if table == "test_suite_results" || table == "ci_pipeline_runs" || table == "coverage_snapshots" {

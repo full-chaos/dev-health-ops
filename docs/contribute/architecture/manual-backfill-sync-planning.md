@@ -127,7 +127,7 @@ integration sync and backfill routes use: `internal/synchandoff` writes the
 transaction (with the config's sync job marker and the coverage projection
 invalidation) and waits a bounded time for the scheduler's plan. The two rows
 are written by the database function `public.mint_sync_manual_trigger`
-(migration 0172), the one write path of `sync_manual_triggers`: it re-reads the
+(migration 0173), the one write path of `sync_manual_triggers`: it re-reads the
 configuration and its sync job by id and organization and applies the same
 source-scope rule as the Go guard before it writes. The guards run
 in Python's order: the config (404), the canonical-incident gate (403), paused

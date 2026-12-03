@@ -116,7 +116,6 @@ func TestResolveSelected_NoTeamScopeHasNoReasonAndNoStatement(t *testing.T) {
 	for name, filters := range map[string]*model.FilterInput{
 		"no filters":         nil,
 		"empty team ids":     teamScopeFilter(),
-		"blank team id":      teamScopeFilter(""),
 		"a repository scope": {Scope: &model.ScopeFilterInput{Level: model.ScopeLevelInputRepo, Ids: []string{"00000000-0000-0000-0000-000000000001"}}},
 	} {
 		client := (&routingFakeClient{}).
@@ -249,4 +248,18 @@ type statementCapture struct{ onQuery func(string) }
 func (c *statementCapture) Query(_ context.Context, statement string, _ []clickhouse.Binding) (clickhouse.RowScanner, error) {
 	c.onQuery(statement)
 	return &fakeRowScanner{rows: [][]any{{uint64(0)}}}, nil
+}
+
+// CHAOS-14660: a team scope of only blank ids owns nothing: the reason, with no ownership statement.
+func TestResolveSelected_BlankOnlyTeamIDsOwnNothingAndSendNoOwnershipStatement(t *testing.T) {
+	client := (&routingFakeClient{}).
+		on(ownedCountMatch, ownedCount(5)).
+		on("AS dimension_value", &fakeRowScanner{})
+	got, err := ResolveSelected(context.Background(), client, "org-1", teamBatch(teamScopeFilter(""), model.MeasureInputTestPassRate), reasonSelected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reasonText(got) != "team_owns_no_repository" || countCalls(client, ownedCountMatch) != 0 {
+		t.Fatalf("reason = %s, ownership statements = %d; want team_owns_no_repository, 0", reasonText(got), countCalls(client, ownedCountMatch))
+	}
 }

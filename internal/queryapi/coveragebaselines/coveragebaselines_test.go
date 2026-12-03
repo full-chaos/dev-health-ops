@@ -219,7 +219,6 @@ func TestResolve_ScopeFilters(t *testing.T) {
 		"repositories":   {Scope{RepoIDs: []string{"acme/alpha"}, AsOf: asOf}, true, false},
 		"teams":          {Scope{TeamIDs: []string{"team-a"}, AsOf: asOf}, false, true},
 		"both":           {Scope{RepoIDs: []string{"acme/alpha"}, TeamIDs: []string{"team-a"}, AsOf: asOf}, true, true},
-		"blank team ids": {Scope{TeamIDs: []string{""}, AsOf: asOf}, false, false},
 	} {
 		client := &fakeClient{}
 		if _, err := Resolve(context.Background(), client, "org-1", endDay(), tc.scope); err != nil {

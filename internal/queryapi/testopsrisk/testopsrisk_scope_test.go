@@ -89,7 +89,6 @@ func TestResolve_NoScopeSendsTheBaseStatementsAndBindings(t *testing.T) {
 	for name, in := range map[string]model.TestOpsRiskInput{
 		"absent":     {StartDate: date("2026-01-01"), EndDate: date("2026-01-31")},
 		"empty":      {StartDate: date("2026-01-01"), EndDate: date("2026-01-31"), RepoIds: []string{}, TeamIds: []string{}},
-		"blank team": {StartDate: date("2026-01-01"), EndDate: date("2026-01-31"), TeamIds: []string{"", ""}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cl := &fakeClient{}
@@ -105,5 +104,21 @@ func TestResolve_NoScopeSendsTheBaseStatementsAndBindings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// CHAOS-14660: a blank-only team list narrows to nothing: both statements carry the no-match condition and no ownership subquery.
+func TestResolve_BlankOnlyTeamIDsMatchNothing(t *testing.T) {
+	for _, ids := range [][]string{{""}, {"", " "}} {
+		cl := &fakeClient{}
+		in := model.TestOpsRiskInput{StartDate: date("2026-01-01"), EndDate: date("2026-01-31"), TeamIds: ids}
+		if _, err := Resolve(context.Background(), cl, "org-1", in, false); err != nil {
+			t.Fatal(err)
+		}
+		for i, statement := range cl.statements {
+			if strings.Contains(statement, teamscope.Marker) || !strings.Contains(statement, teamscope.NoMatchCondition) {
+				t.Errorf("ids %q, statement %d: want the no-match condition and no ownership subquery", ids, i)
+			}
+		}
 	}
 }

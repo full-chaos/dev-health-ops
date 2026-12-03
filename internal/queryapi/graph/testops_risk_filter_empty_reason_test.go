@@ -102,7 +102,6 @@ func TestTestopsRisk_ReasonIsNullForAnOwningTeamOrNoTeamScope(t *testing.T) {
 	}{
 		"a team that owns a repository": {[]string{"t1"}, 2, 1},
 		"no team scope":                 {nil, 0, 0},
-		"a blank team id":               {[]string{""}, 0, 0},
 	} {
 		ch := &riskOwnershipClient{owned: tc.owned}
 		got := runTestopsRisk(t, ch, "filterEmptyReason", tc.teams)
@@ -141,5 +140,17 @@ func TestTestopsRisk_OwnershipReadFailureIsAnError(t *testing.T) {
 		if m, _ := e.(map[string]any); m != nil && strings.Contains(m["message"].(string), "Cannot query field") {
 			t.Fatalf("the field is not in the schema: %v", e)
 		}
+	}
+}
+
+// CHAOS-14660: a team list of only blank ids owns nothing: the reason, with no ownership statement.
+func TestTestopsRisk_BlankOnlyTeamIDsOwnNothing(t *testing.T) {
+	ch := &riskOwnershipClient{owned: 5}
+	got := runTestopsRisk(t, ch, "filterEmptyReason", []string{""})
+	if len(got.Errors) != 0 {
+		t.Fatalf("errors: %v", got.Errors)
+	}
+	if reason := got.Data.TestopsRisk["filterEmptyReason"]; reason != "team_owns_no_repository" || ch.ownershipReads != 0 {
+		t.Fatalf("filterEmptyReason = %v, ownership reads = %d; want team_owns_no_repository, 0", reason, ch.ownershipReads)
 	}
 }

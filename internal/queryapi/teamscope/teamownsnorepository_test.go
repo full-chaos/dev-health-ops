@@ -80,7 +80,7 @@ func TestTeamOwnsNoRepositoryOneOwnedRepositoryIsNoReason(t *testing.T) {
 }
 
 func TestTeamOwnsNoRepositoryNoTeamScopeCostsNothing(t *testing.T) {
-	for _, ids := range [][]string{nil, {}, {""}, {"", ""}} {
+	for _, ids := range [][]string{nil, {}} {
 		client := &ownedCountClient{owned: 0}
 		got, err := TeamOwnsNoRepository(context.Background(), client, "org-1", ids, asOf)
 		if err != nil || got != nil || len(client.statements) != 0 {

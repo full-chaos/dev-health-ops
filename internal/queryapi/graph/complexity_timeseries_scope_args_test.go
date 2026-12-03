@@ -121,8 +121,8 @@ func complexityTimeseriesScopeDigest(c *statementRecordingClient) string {
 	return fmt.Sprintf("%x", h.Sum(nil))[:12]
 }
 
-// CHAOS-14674: the team scope only narrows. No teamIds sends main's statements and bindings; a blank team id is no team
-// scope (teamscope.RepoCondition drops it), as for hotspots (TestHotspots_BlankTeamIDIsTheOrgScope).
+// CHAOS-14674: the team scope only narrows. No teamIds sends main's statements and bindings; a blank-only teamIds list matches
+// nothing (CHAOS-14660), as for hotspots (TestHotspots_BlankTeamIDMatchesNothing).
 func TestComplexityTimeseriesTeamScopeEqualitySweep(t *testing.T) {
 	for key, want := range complexityTimeseriesScopeStatementsAtMain {
 		scope, repos, _ := strings.Cut(key, "/")
@@ -140,8 +140,16 @@ func TestComplexityTimeseriesTeamScopeEqualitySweep(t *testing.T) {
 				withBlank[k] = v
 			}
 			got := complexityTimeseriesScopeRun(t, scope, withBlank)
-			if !reflect.DeepEqual(got.statements, reference.statements) || !reflect.DeepEqual(got.bindings, reference.bindings) {
-				t.Errorf("%s, teamIds %q: statements or bindings differ from the request with no teamIds", key, blank)
+			if reflect.DeepEqual(got.statements, reference.statements) {
+				t.Errorf("%s, teamIds %q: the statements of a request with no teamIds: the blank list widened to the org", key, blank)
+			}
+			if !reflect.DeepEqual(got.bindings, reference.bindings) {
+				t.Errorf("%s, teamIds %q: bindings differ from the request with no teamIds", key, blank)
+			}
+			for i, statement := range got.statements {
+				if strings.Contains(statement, teamscope.Marker) {
+					t.Errorf("%s, teamIds %q: statement %d carries the ownership condition", key, blank, i)
+				}
 			}
 		}
 	}

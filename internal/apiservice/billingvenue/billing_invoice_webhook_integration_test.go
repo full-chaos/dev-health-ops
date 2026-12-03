@@ -281,7 +281,7 @@ func TestInvoiceWebhookAppliesTestModeEvents(t *testing.T) {
 			"in_line_quantity=1000/1000/0/1/1000/2147483648",
 		}, ","))
 	expect("in_fp: failed, then paid", row(`SELECT status FROM invoices WHERE stripe_invoice_id = 'in_fp'`), "paid")
-	expect("in_more: every line read from Stripe", row(`SELECT count(*), sum(l.amount), sum(l.quantity), min(l.stripe_price_id), count(l.period_start)
+	expect("in_more: every line read from Stripe", row(`SELECT count(*), sum(l.amount)::bigint, sum(l.quantity)::bigint, min(l.stripe_price_id), count(l.period_start)
 		FROM invoice_line_items l JOIN invoices i ON i.id = l.invoice_id WHERE i.stripe_invoice_id = 'in_more'`), "5 1500 15 price_more 5")
 	expect("in_more_fail: nothing written", row(`SELECT count(*) FROM invoices WHERE stripe_invoice_id = 'in_more_fail'`), "0")
 	expect("no org, org not a uuid: nothing written", row(`SELECT count(*) FROM invoices WHERE stripe_invoice_id IN ('in_none', 'in_bad')`), "0")

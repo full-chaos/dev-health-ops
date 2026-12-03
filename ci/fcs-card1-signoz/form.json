@@ -1,12 +1,12 @@
 {
- "form": "SIG-LIVE-6.f0 (CI text of SIG-LIVE-6: synthetic window literals)",
+ "form": "SIG-LIVE-7 CI text (CARD-LIVE-5, lane fcs-card6); synthetic window literals",
  "bodies": {
-  "G1_1122": {
-   "row": "CHAOS-14115",
+  "M_1202": {
+   "row": "CHAOS-4240 + CHAOS-8453 metrics day 20261202",
    "body": {
     "schemaVersion": "v1",
-    "start": 1795338000000,
-    "end": 1795392000000,
+    "start": 1796241600000,
+    "end": 1796256000000,
     "requestType": "scalar",
     "compositeQuery": {
      "queries": [
@@ -14,7 +14,7 @@
        "type": "clickhouse_sql",
        "spec": {
         "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795305600000 / 1000)) != 20261122 OR toYYYYMMDD(toDate(1795391999999 / 1000)) != 20261122 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261122') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261122') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795305600000 AND unix_milli < 1795392000000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261122') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795305600000 AND unix_milli < 1795392000000 AND gate_slack = 0) AND unix_milli >= 1795305600000 AND unix_milli < 1795392000000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795305600000 AND unix_milli < 1795392000000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795305600000 AND unix_milli < 1795392000000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795338000000 AND unix_milli < 1795392000000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1796169600000 / 1000)) != 20261202 OR toYYYYMMDD(toDate(1796255999999 / 1000)) != 20261202 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261202') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261202') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796169600000 AND unix_milli < 1796256000000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261202') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796169600000 AND unix_milli < 1796256000000 AND gate_slack = 0) AND unix_milli >= 1796169600000 AND unix_milli < 1796256000000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796169600000 AND unix_milli < 1796256000000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796169600000 AND unix_milli < 1796256000000 AND cost_gate = 0) AND metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796241600000 AND unix_milli < 1796256000000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
         "disabled": false
        }
       }
@@ -22,12 +22,12 @@
     }
    }
   },
-  "G1_1123": {
-   "row": "CHAOS-14115",
+  "M_1203": {
+   "row": "CHAOS-4240 + CHAOS-8453 metrics day 20261203",
    "body": {
     "schemaVersion": "v1",
-    "start": 1795392000000,
-    "end": 1795478400000,
+    "start": 1796256000000,
+    "end": 1796295600000,
     "requestType": "scalar",
     "compositeQuery": {
      "queries": [
@@ -35,7 +35,7 @@
        "type": "clickhouse_sql",
        "spec": {
         "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795392000000 / 1000)) != 20261123 OR toYYYYMMDD(toDate(1795478399999 / 1000)) != 20261123 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261123') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261123') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795392000000 AND unix_milli < 1795478400000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261123') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795392000000 AND unix_milli < 1795478400000 AND gate_slack = 0) AND unix_milli >= 1795392000000 AND unix_milli < 1795478400000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795392000000 AND unix_milli < 1795478400000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795392000000 AND unix_milli < 1795478400000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795392000000 AND unix_milli < 1795478400000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1796256000000 / 1000)) != 20261203 OR toYYYYMMDD(toDate(1796342399999 / 1000)) != 20261203 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261203') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261203') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796256000000 AND unix_milli < 1796342400000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261203') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796256000000 AND unix_milli < 1796342400000 AND gate_slack = 0) AND unix_milli >= 1796256000000 AND unix_milli < 1796342400000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796256000000 AND unix_milli < 1796342400000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796256000000 AND unix_milli < 1796342400000 AND cost_gate = 0) AND metric_name IN ('dev_health_provider_artifact_reads_total', 'worker_outbox_reconciler_river_job_args_index_ok') AND unix_milli >= 1796256000000 AND unix_milli < 1796295600000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
         "disabled": false
        }
       }
@@ -43,12 +43,12 @@
     }
    }
   },
-  "G1_1124": {
-   "row": "CHAOS-14115",
+  "L_REC": {
+   "row": "CHAOS-8453 reconciler WARN lines",
    "body": {
     "schemaVersion": "v1",
-    "start": 1795478400000,
-    "end": 1795564800000,
+    "start": 1796241600000,
+    "end": 1796295600000,
     "requestType": "scalar",
     "compositeQuery": {
      "queries": [
@@ -56,322 +56,7 @@
        "type": "clickhouse_sql",
        "spec": {
         "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795478400000 / 1000)) != 20261124 OR toYYYYMMDD(toDate(1795564799999 / 1000)) != 20261124 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261124') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261124') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261124') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND gate_slack = 0) AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G1_1125": {
-   "row": "CHAOS-14115",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795564800000,
-    "end": 1795651200000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795564800000 / 1000)) != 20261125 OR toYYYYMMDD(toDate(1795651199999 / 1000)) != 20261125 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261125') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261125') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261125') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND gate_slack = 0) AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G1_1126": {
-   "row": "CHAOS-14115",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795651200000,
-    "end": 1795737600000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795651200000 / 1000)) != 20261126 OR toYYYYMMDD(toDate(1795737599999 / 1000)) != 20261126 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261126') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261126') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261126') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND gate_slack = 0) AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G1_1127": {
-   "row": "CHAOS-14115",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795737600000,
-    "end": 1795824000000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795737600000 / 1000)) != 20261127 OR toYYYYMMDD(toDate(1795823999999 / 1000)) != 20261127 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261127') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261127') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261127') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND gate_slack = 0) AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G1_1128": {
-   "row": "CHAOS-14115",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795824000000,
-    "end": 1795910400000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795824000000 / 1000)) != 20261128 OR toYYYYMMDD(toDate(1795910399999 / 1000)) != 20261128 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261128') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261128') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261128') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND gate_slack = 0) AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G1_1129": {
-   "row": "CHAOS-14115",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795910400000,
-    "end": 1795996800000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795910400000 / 1000)) != 20261129 OR toYYYYMMDD(toDate(1795996799999 / 1000)) != 20261129 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261129') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261129') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261129') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND gate_slack = 0) AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G1_1130": {
-   "row": "CHAOS-14115",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795996800000,
-    "end": 1796083200000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795996800000 / 1000)) != 20261130 OR toYYYYMMDD(toDate(1796083199999 / 1000)) != 20261130 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261130') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261130') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261130') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND gate_slack = 0) AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_post_sync_redrive_total', 'sync_dispatch_post_sync_redrive_skipped_window') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G2_1124": {
-   "row": "CHAOS-14555",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795510800000,
-    "end": 1795564800000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795478400000 / 1000)) != 20261124 OR toYYYYMMDD(toDate(1795564799999 / 1000)) != 20261124 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261124') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261124') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261124') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND gate_slack = 0) AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND cost_gate = 0 AND (metric_name = 'dev_health_testops_report_slots_revived_total' OR JSONExtractString(labels, 'reason') IN ('legacy_case_rows_skipped', 'legacy_ids_capped', 'other')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795478400000 AND unix_milli < 1795564800000 AND cost_gate = 0) AND metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795510800000 AND unix_milli < 1795564800000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G2_1125": {
-   "row": "CHAOS-14555",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795564800000,
-    "end": 1795651200000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795564800000 / 1000)) != 20261125 OR toYYYYMMDD(toDate(1795651199999 / 1000)) != 20261125 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261125') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261125') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261125') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND gate_slack = 0) AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND cost_gate = 0 AND (metric_name = 'dev_health_testops_report_slots_revived_total' OR JSONExtractString(labels, 'reason') IN ('legacy_case_rows_skipped', 'legacy_ids_capped', 'other')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND cost_gate = 0) AND metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795564800000 AND unix_milli < 1795651200000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G2_1126": {
-   "row": "CHAOS-14555",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795651200000,
-    "end": 1795737600000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795651200000 / 1000)) != 20261126 OR toYYYYMMDD(toDate(1795737599999 / 1000)) != 20261126 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261126') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261126') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261126') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND gate_slack = 0) AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND cost_gate = 0 AND (metric_name = 'dev_health_testops_report_slots_revived_total' OR JSONExtractString(labels, 'reason') IN ('legacy_case_rows_skipped', 'legacy_ids_capped', 'other')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND cost_gate = 0) AND metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795651200000 AND unix_milli < 1795737600000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G2_1127": {
-   "row": "CHAOS-14555",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795737600000,
-    "end": 1795824000000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795737600000 / 1000)) != 20261127 OR toYYYYMMDD(toDate(1795823999999 / 1000)) != 20261127 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261127') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261127') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261127') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND gate_slack = 0) AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND cost_gate = 0 AND (metric_name = 'dev_health_testops_report_slots_revived_total' OR JSONExtractString(labels, 'reason') IN ('legacy_case_rows_skipped', 'legacy_ids_capped', 'other')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND cost_gate = 0) AND metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795737600000 AND unix_milli < 1795824000000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G2_1128": {
-   "row": "CHAOS-14555",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795824000000,
-    "end": 1795910400000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795824000000 / 1000)) != 20261128 OR toYYYYMMDD(toDate(1795910399999 / 1000)) != 20261128 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261128') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261128') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261128') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND gate_slack = 0) AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND cost_gate = 0 AND (metric_name = 'dev_health_testops_report_slots_revived_total' OR JSONExtractString(labels, 'reason') IN ('legacy_case_rows_skipped', 'legacy_ids_capped', 'other')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND cost_gate = 0) AND metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795824000000 AND unix_milli < 1795910400000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G2_1129": {
-   "row": "CHAOS-14555",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795910400000,
-    "end": 1795996800000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795910400000 / 1000)) != 20261129 OR toYYYYMMDD(toDate(1795996799999 / 1000)) != 20261129 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261129') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261129') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261129') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND gate_slack = 0) AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND cost_gate = 0 AND (metric_name = 'dev_health_testops_report_slots_revived_total' OR JSONExtractString(labels, 'reason') IN ('legacy_case_rows_skipped', 'legacy_ids_capped', 'other')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND cost_gate = 0) AND metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795910400000 AND unix_milli < 1795996800000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G2_1130": {
-   "row": "CHAOS-14555",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1795996800000,
-    "end": 1796083200000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795996800000 / 1000)) != 20261130 OR toYYYYMMDD(toDate(1796083199999 / 1000)) != 20261130 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261130') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261130') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261130') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND gate_slack = 0) AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND cost_gate = 0 AND (metric_name = 'dev_health_testops_report_slots_revived_total' OR JSONExtractString(labels, 'reason') IN ('legacy_case_rows_skipped', 'legacy_ids_capped', 'other')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND cost_gate = 0) AND metric_name IN ('dev_health_testops_report_slots_revived_total', 'dev_health_provider_report_retraction_limited_total') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G3a": {
-   "row": "CHAOS-14304",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1796083200000,
-    "end": 1796119332000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1796083200000 / 1000)) != 20261201 OR toYYYYMMDD(toDate(1796169599999 / 1000)) != 20261201 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261201') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261201') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok', 'sync_dispatch_backfill_open_runs', 'sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1796083200000 AND unix_milli < 1796169600000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261201') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok', 'sync_dispatch_backfill_open_runs', 'sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1796083200000 AND unix_milli < 1796169600000 AND gate_slack = 0) AND unix_milli >= 1796083200000 AND unix_milli < 1796169600000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok', 'sync_dispatch_backfill_open_runs', 'sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1796083200000 AND unix_milli < 1796169600000 AND cost_gate = 0 AND (metric_name IN ('sync_dispatch_backfill_wait_read_ok', 'sync_dispatch_backfill_open_runs', 'sync_dispatch_backfill_wait_truncated_total') OR (JSONExtractString(labels, 'provider') = 'github' AND JSONExtractString(labels, 'cost_class') = 'medium')) GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok', 'sync_dispatch_backfill_open_runs', 'sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1796083200000 AND unix_milli < 1796169600000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_backfill_wait_units', 'sync_dispatch_backfill_wait_held_back_units', 'sync_dispatch_backfill_wait_read_ok', 'sync_dispatch_backfill_open_runs', 'sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1796083200000 AND (metric_name = 'sync_dispatch_backfill_wait_truncated_total' OR unix_milli >= 1796119200000) AND unix_milli < 1796119332000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
-        "disabled": false
-       }
-      }
-     ]
-    }
-   }
-  },
-  "G3b": {
-   "row": "CHAOS-14304",
-   "body": {
-    "schemaVersion": "v1",
-    "start": 1796032800000,
-    "end": 1796083200000,
-    "requestType": "scalar",
-    "compositeQuery": {
-     "queries": [
-      {
-       "type": "clickhouse_sql",
-       "spec": {
-        "name": "F",
-        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') NOT BETWEEN 1 AND 1 OR toYYYYMMDD(toDate(1795996800000 / 1000)) != 20261130 OR toYYYYMMDD(toDate(1796083199999 / 1000)) != 20261130 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261130') = 0 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'time_series_v4_1day' AND partition_id = '20261130') NOT BETWEEN 1 AND 500000, 'STOP-COST-GATE')) AS gate_meta, (SELECT count() FROM (SELECT DISTINCT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND gate_meta = 0)) AS n_key, (SELECT throwIf(n_key NOT BETWEEN 0 AND 64 OR (SELECT sum(least(rows, 16384 * n_key)) FROM system.parts WHERE active AND database = 'signoz_metrics' AND table = 'samples_v4' AND partition_id = '20261130') > 4500000, 'STOP-COST-GATE')) AS gate_slack, (SELECT throwIf((SELECT count() FROM (SELECT 1 FROM signoz_metrics.samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND gate_slack = 0) AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND gate_slack = 0 LIMIT 3500001)) > 3500000, 'STOP-COST-GATE')) AS cost_gate SELECT m.metric_name AS metric, m.lbl AS lbl, count() AS n_samples, max(s.value) AS max_v, min(s.value) AS min_v, countIf(s.value > 0) AS n_pos, toString(toDate(fromUnixTimestamp64Milli(max(s.unix_milli)), 'UTC')) AS last_day FROM (SELECT fingerprint, metric_name, any(labels) AS lbl FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN ('sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND cost_gate = 0 GROUP BY fingerprint, metric_name) AS m INNER JOIN (SELECT fingerprint, metric_name, unix_milli, value FROM signoz_metrics.distributed_samples_v4 WHERE (env, temporality, metric_name) IN (SELECT env, temporality, metric_name FROM signoz_metrics.time_series_v4_1day WHERE metric_name IN ('sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1795996800000 AND unix_milli < 1796083200000 AND cost_gate = 0) AND metric_name IN ('sync_dispatch_backfill_wait_truncated_total') AND unix_milli >= 1796032800000 AND unix_milli < 1796083200000 AND cost_gate = 0) AS s ON s.fingerprint = m.fingerprint AND s.metric_name = m.metric_name WHERE cost_gate = 0 GROUP BY metric, lbl ORDER BY metric, lbl LIMIT 200",
+        "query": "WITH (SELECT throwIf((SELECT count() FROM system.clusters WHERE cluster = 'cluster') != 1 OR (SELECT sum(rows) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2') AND partition_id >= '20261202' AND partition_id <= '20261203') NOT BETWEEN 1 AND 19000000 OR (SELECT min(partition_id) FROM system.parts WHERE active AND database = 'signoz_logs' AND table IN ('logs_v2')) > '20261202', 'STOP-COST-GATE')) AS cost_gate SELECT count() AS n_total, countIf(sm = 'dev-health-go-reconciler') AS n_svc_map, countIf(sj = 'dev-health-go-reconciler') AS n_svc_json, countIf(startsWith(pm, 'dev-health-ops-go-reconciler-')) AS n_pod_map, countIf(startsWith(pj, 'dev-health-ops-go-reconciler-')) AS n_pod_json, countIf(position(body, 'river job args index') > 0) AS idx_lines, toString(toDate(fromUnixTimestamp(toUInt32(intDiv(max(timestamp), 1000000000))), 'UTC')) AS last_day FROM (SELECT resources_string['service.name'] AS sm, ifNull(CAST(resource.`service.name`, 'Nullable(String)'), '') AS sj, resources_string['k8s.pod.name'] AS pm, ifNull(CAST(resource.`k8s.pod.name`, 'Nullable(String)'), '') AS pj, body, timestamp FROM signoz_logs.distributed_logs_v2 WHERE ts_bucket_start >= 1796239800 AND ts_bucket_start <= 1796295600 AND timestamp >= 1796241600000000000 AND timestamp < 1796295600000000000 AND (sm = 'dev-health-go-reconciler' OR sj = 'dev-health-go-reconciler' OR startsWith(pm, 'dev-health-ops-go-reconciler-') OR startsWith(pj, 'dev-health-ops-go-reconciler-')) AND cost_gate = 0) AS x",
         "disabled": false
        }
       }

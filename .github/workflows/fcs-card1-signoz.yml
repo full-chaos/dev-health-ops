@@ -1,4 +1,4 @@
-# Throwaway (never merged): executes SIG-LIVE-1 (lane fcs-card1) in CI. Delete with the draft PR.
+# Throwaway (never merged): executes SIG-LIVE-7 (lane fcs-card6, CARD-LIVE-5) in CI. Delete with the draft PR.
 name: fcs-card1-signoz
 
 on:

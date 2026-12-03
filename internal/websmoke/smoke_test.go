@@ -257,7 +257,7 @@ func (f *fake) graphql(w http.ResponseWriter, r *http.Request, writeJSON func(ht
 			resp["data"] = map[string]any{op: []any{map[string]any{"id": "x"}}}
 		}
 	case "testopsRisk":
-		resp["data"] = map[string]any{op: map[string]any{}}
+		resp["data"] = map[string]any{op: map[string]any{"orgId": "org-x", "timeseries": []any{map[string]any{"date": "2026-01-01", "riskScore": 1.5}}}}
 	}
 	if v, ok := f.gqlShape[op]; ok {
 		resp["data"] = map[string]any{op: v}
@@ -759,6 +759,8 @@ func TestGuardsFailClosed(t *testing.T) {
 		{"distribution of empty entries", "rest:align", "rest_align_zero_rows", func(h *harness) { h.fake.knob["align_distribution_empties"] = true }},
 		{"unknown response shape", "rest:understand", "rest_understand_unknown_response_shape keys=weird", func(h *harness) { h.fake.knob["understand_unknown_shape"] = true }},
 		{"no PR row in 14 or 90 days", "rest:drilldown_prs", "drilldown_prs_no_pr_row_for_flame", func(h *harness) { h.fake.knob["drilldown_empty"] = true }},
+		{"testopsRisk as a list", "graphql:testopsRisk", "testops_risk_data_shape", func(h *harness) { h.fake.gqlShape["testopsRisk"] = []any{} }},
+		{"testopsRisk without orgId", "graphql:testopsRisk", "testops_risk_field_missing=orgId", func(h *harness) { h.fake.gqlShape["testopsRisk"] = map[string]any{} }},
 		{"testopsRisk without the go plane", "graphql:testopsRisk", "testops_risk status=200 plane=missing errors=false", func(h *harness) { h.fake.noPlaneOp["testopsRisk"] = true }},
 	}
 	for _, c := range cases {
@@ -769,6 +771,14 @@ func TestGuardsFailClosed(t *testing.T) {
 				t.Fatalf("reason=%q, want prefix %q", got, c.reason)
 			}
 		})
+	}
+}
+
+func TestTestopsRiskReportsTimeseriesRows(t *testing.T) {
+	h := newHarness(t, "")
+	out := Run(h.cfg)
+	if c := out.check("graphql:testopsRisk"); out.ExitCode() != ExitPass || c["row_count"] != 1 {
+		t.Fatalf("exit=%d check=%v", out.ExitCode(), c)
 	}
 }
 

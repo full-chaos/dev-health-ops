@@ -1000,6 +1000,11 @@ func dispatchMetricsDailyStart(ctx context.Context, runtime *operatorRuntime, ar
 	var repoIDs stringList
 	flags.Var(&repoIDs, "repo-id", "repository uuid to scope this run to (repeatable); omit for every org repository (deferred discovery, same as the fixed-schedule fanout)")
 	rerunTag := flags.String("rerun-tag", "", "optional tag (1-32 characters of A-Z a-z 0-9 . _ -) that is part of the run generation: the same tag for the same org, day and repository set starts nothing a second time, a new tag starts a new run for a day that already has one (a recompute after a data repair)")
+	var excludeFamilies []string
+	flags.Func("exclude-family", "optional family the run leaves out; the only value is testops_test: the run computes every other family and leaves the stored rows of testops_test as they are (the scope is part of the run generation)", func(value string) error {
+		excludeFamilies = append(excludeFamilies, value)
+		return nil
+	})
 	mutation := addMutationFlags(flags)
 	if flags.Parse(args) != nil || flags.NArg() != 0 || !mutation.valid(false) {
 		return writeError(stderr, "invalid_request")
@@ -1011,6 +1016,10 @@ func dispatchMetricsDailyStart(ctx context.Context, runtime *operatorRuntime, ar
 		}
 	})
 	if rerunTagSet && !daily.ValidRerunTag(*rerunTag) {
+		return writeError(stderr, "invalid_request")
+	}
+	excludeTestopsTest := len(excludeFamilies) == 1
+	if len(excludeFamilies) > 1 || (excludeTestopsTest && excludeFamilies[0] != daily.ExcludeTestopsTestFamily) {
 		return writeError(stderr, "invalid_request")
 	}
 	canonicalOrg, code := resolveOrgFlag(runtime, *org, *orgStdin, stderr)
@@ -1053,7 +1062,7 @@ func dispatchMetricsDailyStart(ctx context.Context, runtime *operatorRuntime, ar
 		if err != nil {
 			return writeError(stderr, "operator_backend_unavailable")
 		}
-		results, err := startDailyDays(ctx, store, publisher, *org, fromDay, toDay, repositoryIDs, *rerunTag, rerunTagSet)
+		results, err := startDailyDaysExcluding(ctx, store, publisher, *org, fromDay, toDay, repositoryIDs, *rerunTag, rerunTagSet, excludeTestopsTest)
 		if errors.Is(err, daily.ErrDayAlreadyCovered) {
 			// A clean, distinguishable code (codex adversarial review round
 			// 2, P1) rather than the generic operator_request_failed
@@ -1066,7 +1075,11 @@ func dispatchMetricsDailyStart(ctx context.Context, runtime *operatorRuntime, ar
 		if err != nil {
 			return writeServiceError(stderr, err)
 		}
-		return writeResult(stdout, stderr, dailyStartResult(*rerunTag, rerunTagSet, results, len(repositoryIDs) == 0))
+		result := dailyStartResult(*rerunTag, rerunTagSet, results, len(repositoryIDs) == 0)
+		if excludeTestopsTest {
+			result["exclude_family"] = daily.ExcludeTestopsTestFamily
+		}
+		return writeResult(stdout, stderr, result)
 	}
 	return auditedWriteWith(ctx, runtime, stderr, mutation, joboperator.ActionMetricsDailyStart, "organization", *org, !*orgStdin, perform)
 }
@@ -1091,10 +1104,22 @@ func startDailyDays(
 	ctx context.Context, starter manualDailyStarter, publisher daily.RunPublisher, org string,
 	fromDay, toDay time.Time, repositoryIDs []daily.RepositoryID, rerunTag string, rerunTagSet bool,
 ) ([]daily.ManualDailyRunOutcome, error) {
+	return startDailyDaysExcluding(ctx, starter, publisher, org, fromDay, toDay, repositoryIDs, rerunTag, rerunTagSet, false)
+}
+
+// startDailyDaysExcluding is startDailyDays for a call that may leave testops_test out: the exclusion is part of every day's
+// generation (daily.ManualDailyExcludeTestopsTestGeneration).
+func startDailyDaysExcluding(
+	ctx context.Context, starter manualDailyStarter, publisher daily.RunPublisher, org string,
+	fromDay, toDay time.Time, repositoryIDs []daily.RepositoryID, rerunTag string, rerunTagSet, excludeTestopsTest bool,
+) ([]daily.ManualDailyRunOutcome, error) {
 	var results []daily.ManualDailyRunOutcome
 	for cursor := fromDay; !cursor.After(toDay); cursor = cursor.AddDate(0, 0, 1) {
 		dayString := cursor.Format("2006-01-02")
 		generation := daily.ManualDailyRerunGeneration(org, dayString, repositoryIDs, rerunTag)
+		if excludeTestopsTest {
+			generation = daily.ManualDailyExcludeTestopsTestGeneration(org, dayString, repositoryIDs, rerunTag)
+		}
 		var (
 			outcome daily.ManualDailyRunOutcome
 			err     error

@@ -16,34 +16,27 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 )
 
-// documentWithOrgWriteRows is the embedded endpoint-profile document with rows planted for the two organization write
-// routes, copies of the rename row: the embedded document has none yet (they ship with the rows PR).
-func documentWithOrgWriteRows(t *testing.T) []byte {
+// documentWithoutOrgWriteRows is the embedded endpoint-profile document without the two organization write rows.
+func documentWithoutOrgWriteRows(t *testing.T) []byte {
 	t.Helper()
 	var document map[string]any
 	if err := json.Unmarshal(authv1.AuthServiceEndpointProfiles, &document); err != nil {
 		t.Fatal(err)
 	}
-	rows := document["rows"].([]any)
-	var base map[string]any
-	for _, item := range rows {
-		if row := item.(map[string]any); row["route"] == authapi.PatternOrgRename {
-			base = row
-		}
-	}
-	if base == nil {
-		t.Fatal("no rename row in the embedded document")
-	}
+	drop := map[string]bool{}
 	for _, route := range authapi.OrgWritePatterns() {
-		clone := map[string]any{}
-		for k, v := range base {
-			clone[k] = v
-		}
-		clone["route"] = route
-		clone["id"] = "POST " + route + " [dev-health-auth-service @api]"
-		rows = append(rows, clone)
+		drop[route] = true
 	}
-	document["rows"] = rows
+	var kept []any
+	for _, item := range document["rows"].([]any) {
+		if route, _ := item.(map[string]any)["route"].(string); !drop[route] {
+			kept = append(kept, item)
+		}
+	}
+	if len(kept) != len(document["rows"].([]any))-authapi.OrgWriteRouteCount() {
+		t.Fatalf("the embedded document does not hold exactly one row per organization write route")
+	}
+	document["rows"] = kept
 	raw, err := json.Marshal(document)
 	if err != nil {
 		t.Fatal(err)
@@ -52,8 +45,8 @@ func documentWithOrgWriteRows(t *testing.T) []byte {
 }
 
 // The organization write routes mount only with AUTH_MEMBERSHIP_ROUTES, AUTH_ORG_WRITES_OWNED and their endpoint-profile
-// rows: with any one missing they are not mounted, with no error, and the start line names why. The last case proves the
-// cell can see them.
+// rows: with any one missing they are not mounted, with no error, and the start line names why. The embedded document
+// holds the rows, so the switch alone keeps them dark; the positive control proves the cell can see them.
 func TestOrgWriteRoutesMountOnlyWithBothSwitchesAndTheirRows(t *testing.T) {
 	previous := provisioningProfileRows
 	t.Cleanup(func() { provisioningProfileRows = previous })
@@ -77,24 +70,50 @@ func TestOrgWriteRoutesMountOnlyWithBothSwitchesAndTheirRows(t *testing.T) {
 		}
 		return len(routes), logs.String()
 	}
-	provisioningProfileRows = documentWithOrgWriteRows(t)
+	provisioningProfileRows = nil
+	if err := authapi.OrgWriteRowsError(nil); err != nil {
+		t.Fatalf("the embedded document lacks an organization write row: %v", err)
+	}
 	for name, c := range map[string]struct {
 		membershipRoutes, orgWritesOwned bool
 		want                             int
 		reason                           string
 	}{
-		"AUTH_ORG_WRITES_OWNED off":      {true, false, 0, "reason=org_writes_not_owned"},
-		"AUTH_MEMBERSHIP_ROUTES off":     {false, true, 0, "reason=membership_routes_off"},
-		"both on (the positive control)": {true, true, authapi.OrgWriteRouteCount(), "mounted=2/2"},
+		"embedded rows, AUTH_ORG_WRITES_OWNED off": {true, false, 0, "reason=org_writes_not_owned"},
+		"AUTH_MEMBERSHIP_ROUTES off":               {false, true, 0, "reason=membership_routes_off"},
+		"both on (the positive control)":           {true, true, authapi.OrgWriteRouteCount(), "mounted=2/2"},
 	} {
 		n, logs := mount(c.membershipRoutes, c.orgWritesOwned)
 		if n != c.want || !strings.Contains(logs, "organization write routes") || !strings.Contains(logs, c.reason) {
 			t.Errorf("%s: %d routes, log %q; want %d and %q", name, n, logs, c.want, c.reason)
 		}
 	}
-	// The embedded document has no row for them yet: both switches on still mount nothing, and the start line says why.
-	provisioningProfileRows = nil
+	// Both switches on and the rows removed: nothing is mounted, and the start line says why.
+	provisioningProfileRows = documentWithoutOrgWriteRows(t)
 	if n, logs := mount(true, true); n != 0 || !strings.Contains(logs, authapi.ProvisioningRowReason) {
-		t.Errorf("both switches on, the embedded document: %d routes, log %q; want none and the row reason", n, logs)
+		t.Errorf("both switches on, no rows: %d routes, log %q; want none and the row reason", n, logs)
+	}
+}
+
+// The switch alone keeps the routes dark: the embedded document holds both rows and AUTH_MEMBERSHIP_ROUTES is on, but
+// with AUTH_ORG_WRITES_OWNED off no organization write route is mounted, and the start line names the switch.
+func TestOrgWriteRoutesStayDarkWithTheirRowsWhileTheSwitchIsOff(t *testing.T) {
+	previous := provisioningProfileRows
+	t.Cleanup(func() { provisioningProfileRows = previous })
+	provisioningProfileRows = nil
+	if err := authapi.OrgWriteRowsError(nil); err != nil {
+		t.Fatalf("the embedded document lacks an organization write row: %v", err)
+	}
+	cfg := authconfig.Config{}
+	cfg.Provisioning.Routes = true
+	cfg.OrgWritesOwned = false
+	var logs bytes.Buffer
+	routes, err := orgWriteRoutes(cfg, slog.New(slog.NewTextHandler(&logs, nil)), nil, authschema.ValidatedIdentifier{}, nil, nil)
+	if err != nil || len(routes) != 0 {
+		t.Fatalf("rows present, AUTH_ORG_WRITES_OWNED off: %d routes, err %v; want none and no error", len(routes), err)
+	}
+	if !strings.Contains(logs.String(), "organization write routes") || !strings.Contains(logs.String(), "mounted=0/2") ||
+		!strings.Contains(logs.String(), "reason="+orgWriteReasonNotOwned) {
+		t.Fatalf("start line %q, want mounted=0/2 and reason=%s", logs.String(), orgWriteReasonNotOwned)
 	}
 }

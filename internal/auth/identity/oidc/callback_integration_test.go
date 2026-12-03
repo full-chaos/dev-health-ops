@@ -636,7 +636,7 @@ VALUES ($1, $2, 'enterprise', now(), now())`, uuid.New(), org); err != nil {
 func TestRefusedLogLineCarriesNoURLQuery(t *testing.T) {
 	h := newHarness(t, harnessOpts{signup: true})
 	secret := "q" + uuid.NewString()
-	tokenURL := "http://" + refusedaddr.Addr(t) + "/token?client_secret=" + secret
+	tokenURL := "https://" + refusedaddr.Addr(t) + "/token?client_secret=" + secret
 	provider := h.seedProvider(t, h.orgID, map[string]any{"client_id": h.clientID, "issuer": h.issuer,
 		"token_endpoint": tokenURL, "jwks_uri": h.idp.server.URL + "/jwks"}, true, nil)
 	var logged bytes.Buffer

@@ -677,6 +677,16 @@ coverage is not 0:
 
 The pipeline, test and flake factors keep their own rule: an absent pipeline or test rate and an unknown flake rate add 0.
 
+## TestOps release confidence: the runs behind the test pass rate
+
+A run whose test reports were partly lost (partial) or that has no completeness mark (unmarked) still adds its cases to the
+test pass rate. The stored `factors_json` names them: `report_runs`, `partial_report_runs` and `unmarked_report_runs`, the
+counts of the runs with a kept suite on the day (same read as `testops_test_metrics_daily`: FINAL, newest attempt per run).
+The score is unchanged. A day with no test row, or stored before these counts, has no such key: an absent key means not
+measured, never 0. `testopsRisk.testReportCompleteness` sums the counts over the live repository rows of the latest day that
+has a release confidence, and `unmeasuredDays` counts the rows of that day that have a test pass rate and no counts. Past days
+read as not measured until their day is recomputed.
+
 ## Pull request rework ratio
 
 The pull request rework ratio is, of the merged pull requests that have

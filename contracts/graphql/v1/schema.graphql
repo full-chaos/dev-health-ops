@@ -2439,6 +2439,10 @@ type TestOpsRiskResult {
   stabilityDelta: Float
   "Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ``teamIds`` selects teams that together own no repository (team_repo_ownership, as of now). Null when ``teamIds`` is not set, and when the selected teams own one or more repositories, also when the window has no rows."
   filterEmptyReason: String
+  """
+  Report completeness of the runs behind the test pass rate of releaseConfidence: summed over the live repository rows of the latest day that has a releaseConfidence. partialRuns and unmarkedRuns are of reportRuns. unmeasuredDays counts the repository rows of that day with a test pass rate and no completeness counts (stored before the counts): missing, not zero and not complete. All 0 when there is no releaseConfidence.
+  """
+  testReportCompleteness: TestOpsReportCompleteness!
 }
 
 type TestOpsRiskSparkPoint {

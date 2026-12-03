@@ -96,7 +96,7 @@ type identityCase struct {
 func runIdentityCases(t *testing.T, predicate string) []identityCase {
 	t.Helper()
 	ctx := context.Background()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

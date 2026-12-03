@@ -1666,6 +1666,8 @@ func normalizeLinearWorkItem(
 		}
 	}
 	description := statedWorkItemDescription(payload.Description, payload.DescriptionStated)
+	workItemID := "linear:" + payload.Identifier
+	transitions := normalizeLinearTransitions(claim, workItemID, payload.History.Nodes, normalizedAt)
 	completedAt := parseLinearTimePtr(payload.CompletedAt)
 	var closedAt *time.Time
 	if completedAt != nil {
@@ -1675,8 +1677,12 @@ func normalizeLinearWorkItem(
 	if closedAt == nil && payload.CanceledAt != nil {
 		closedAt = parseLinearTime(*payload.CanceledAt)
 	}
+	// Linear clears completedAt when a done item is canceled; it counts on its done day, as on the other providers.
+	if completedAt == nil && status == "canceled" {
+		completedAt = linearDoneAtBeforeCancel(transitions)
+	}
 	row, err := buildWorkItemRow(claim, linearIssueSource{
-		payload: payload, workItemID: "linear:" + payload.Identifier, typeName: itemType,
+		payload: payload, workItemID: workItemID, typeName: itemType,
 		status: status, statusRaw: nullableLinearString(stateName), description: description,
 		nativeTeamKey: nativeTeamKey, projectID: projectID, projectName: projectName,
 		assignees: assignees, reporter: reporter, createdAt: createdAt.UTC(),
@@ -1688,11 +1694,26 @@ func normalizeLinearWorkItem(
 	if err != nil {
 		return linearWorkItemRow{}, nil, err
 	}
-	item := linearWorkItemRowFromBase(row)
-	transitions := normalizeLinearTransitions(
-		claim, item.WorkItemID, payload.History.Nodes, normalizedAt,
-	)
-	return item, transitions, nil
+	return linearWorkItemRowFromBase(row), transitions, nil
+}
+
+// linearDoneAtBeforeCancel is the time of the move into done that the item's last done run started, when the
+// run ends in canceled with no open status in between; a reopen before the cancel gives nil.
+func linearDoneAtBeforeCancel(transitions []linearWorkItemTransitionRow) *time.Time {
+	var doneAt *time.Time
+	for _, transition := range transitions {
+		switch transition.ToStatus {
+		case "done":
+			if doneAt == nil || transition.FromStatus != "done" {
+				at := transition.OccurredAt.UTC()
+				doneAt = &at
+			}
+		case "canceled":
+		default:
+			doneAt = nil
+		}
+	}
+	return doneAt
 }
 
 func (row linearWorkItemRow) validate(claim Claim) error {

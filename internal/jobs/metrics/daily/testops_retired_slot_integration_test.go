@@ -1659,8 +1659,26 @@ func TestTestopsRetiredSlotOldReaderCountsOneMarkerPerDroppedSlot(t *testing.T) 
 	if rows != 32_770+2 {
 		t.Errorf("old reader counts %d suites, want the parts' 32,770 + one marker per dropped slot (32,772)", rows)
 	}
-	if got := retiredMetricOf(t, stack, org, retiredDay()); got.suites != 32_770 || got.total != 32_770 {
+	// CHAOS-13930: this run's minimal rows list ~32k legacy ids, the memory proof of the case-day read (one listing entry per id,
+	// no run-wide array per row). The read runs at max_threads 4 and prints its case statement's peak.
+	comment := "chaos13930-one-marker-" + uuid.NewString()[:8]
+	measured := stack
+	measured.ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"max_threads": 4, "log_comment": comment}))
+	if got := retiredMetricOf(t, measured, org, retiredDay()); got.suites != 32_770 || got.total != 32_770 {
 		t.Errorf("new readers serve %d suites, %d cases, want CONTROL 32,770 and 32,770", got.suites, got.total)
+	}
+	if err := stack.conn.Exec(ctx, "SYSTEM FLUSH LOGS"); err != nil {
+		t.Fatal(err)
+	}
+	var statements, readRows, peak uint64
+	if err := stack.conn.QueryRow(ctx, `SELECT count(), sum(read_rows), toUInt64(max(memory_usage)) FROM system.query_log
+WHERE log_comment = ? AND type = 'QueryFinish' AND position(query, 'FROM test_case_results AS c FINAL') > 0`, comment).
+		Scan(&statements, &readRows, &peak); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("F13930MEMORY case aggregate over 2 x 16,385 suites: %d statements, read_rows=%d, peak memory_usage=%d bytes", statements, readRows, peak)
+	if statements != 1 {
+		t.Errorf("query_log holds %d case aggregate statements under %s, want 1", statements, comment)
 	}
 }
 

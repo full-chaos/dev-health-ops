@@ -1,6 +1,8 @@
 package repouser
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,4 +64,69 @@ func TestReworkChurnRatioIsUnknownWithoutFileStats(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A window whose churned lines each sit on a file one commit touched has a
+// measured ratio of 0: it stays 0, not unknown.
+func TestReworkChurnRatioKeepsAMeasuredZero(t *testing.T) {
+	at := time.Date(2026, 7, 20, 9, 0, 0, 0, time.UTC)
+	stats := []CommitStatRow{
+		{RepoID: repoA, CommitHash: "c1", CommitterWhen: at, FilePath: "a.py", Additions: 3, Deletions: 1},
+		{RepoID: repoA, CommitHash: "c2", CommitterWhen: at, FilePath: "b.py", Additions: 2},
+		{RepoID: repoA, CommitHash: "c3", CommitterWhen: at, FilePath: "c.bin"},
+	}
+	ratio := ReworkChurnRatio(repoA, stats)
+	if ratio == nil || *ratio != 0 {
+		t.Fatalf("ReworkChurnRatio = %v, want a measured 0", ratio)
+	}
+
+	commits := []CommitStatRow{{RepoID: repoA, CommitHash: "c1", AuthorEmail: "alice@example.com", CommitterWhen: at}}
+	result := Compute(day, commits, nil, nil, at, DefaultNormalizeIdentity, 1000,
+		nil, map[uuid.UUID]float64{repoA: *ratio}, nil, nil, nil)
+	if len(result.RepoMetrics) != 1 {
+		t.Fatalf("%d repo rows, want 1", len(result.RepoMetrics))
+	}
+	if got := result.RepoMetrics[0].ReworkChurnRatio30d; got == nil || *got != 0 {
+		t.Errorf("ReworkChurnRatio30d = %v, want a measured 0", got)
+	}
+}
+
+// The writer appends an unknown ratio as a nil *float64 (NULL in the Nullable
+// column) and a measured one as its value.
+func TestWriteRepoMetricsStoresAnUnknownReworkChurnRatioAsNull(t *testing.T) {
+	conn := &orgIDRecordingConn{}
+	writer, err := NewWriter(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	measured := 0.25
+	now := time.Date(2026, 7, 21, 0, 0, 0, 0, time.UTC)
+	result := Result{RepoMetrics: []RepoMetric{
+		{RepoID: repoA, Day: day, ComputedAt: now},
+		{RepoID: repoB, Day: day, ComputedAt: now, ReworkChurnRatio30d: &measured},
+	}}
+	if _, _, _, err := writer.WriteResult(context.Background(), result, "00000000-0000-4000-8000-0000000000c1"); err != nil {
+		t.Fatal(err)
+	}
+	if conn.repoBatch == nil || len(conn.repoBatch.appended) != 2 {
+		t.Fatalf("repo_metrics_daily: want 2 appended rows, got %v", conn.repoBatch)
+	}
+	open, close := strings.Index(conn.repoQuery, "("), strings.Index(conn.repoQuery, ")")
+	index := -1
+	for i, name := range strings.Split(conn.repoQuery[open+1:close], ",") {
+		if strings.TrimSpace(name) == "rework_churn_ratio_30d" {
+			index = i
+		}
+	}
+	if index < 0 {
+		t.Fatalf("rework_churn_ratio_30d is not in the insert column list: %s", conn.repoQuery)
+	}
+	unknown, ok := conn.repoBatch.appended[0][index].(*float64)
+	if !ok || unknown != nil {
+		t.Errorf("unknown ratio appended as %#v, want a nil *float64 (NULL)", conn.repoBatch.appended[0][index])
+	}
+	value, ok := conn.repoBatch.appended[1][index].(*float64)
+	if !ok || value == nil || *value != measured {
+		t.Errorf("measured ratio appended as %#v, want *float64 %v", conn.repoBatch.appended[1][index], measured)
+	}
 }

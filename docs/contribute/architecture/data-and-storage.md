@@ -135,6 +135,15 @@ The pull request rework ratio counts reviewed pull requests only: a pull request
 - **Reader contract.** Keep the newest `computed_at` per `(org_id, repo_id, day)` as a WHOLE row, sum the counts over the view's window and repositories, then apply the rule (`prrework.ViewSumsSQL` and `prrework.Evaluate`, or `prrework.WindowRateSQL`). The counts are Nullable and `argMax` skips a `NULL` argument, so a reader that takes each column with its own `argMax` would mix the counts of two versions of a day: take the row with `LIMIT 1 BY`, or `argMax(tuple(column), computed_at)`.
 - **DEPRECATED: `repo_metrics_daily.pr_rework_ratio`.** It stays `Float64`, not nullable, with its old meaning (changes requested / ALL merged pull requests, `0` when nothing merged). The writer keeps writing it. No reader of this release reads it.
 
+### Rework churn ratio on `repo_metrics_daily`
+
+`rework_churn_ratio_30d` is the share of the 30-day window's changed lines on files that more than one commit touched. A window with no changed line of the repository has no ratio: the column is `NULL`, never `0` (CHAOS-9889). Definition: [metric definitions](../../reference/metrics/definitions.md#rework-churn-ratio).
+
+- **Column.** `Nullable(Float64)` since migration `179_repo_metrics_rework_churn_nullable.sql` (before it: `Float64`). The migration converts each stored value and writes no `NULL`; a stored `0` stays `0` until its day is recomputed. Hand-run rollback: `internal/chmigrate/rollback/179_repo_metrics_rework_churn_nullable.down.sql` (each `NULL` becomes `0`, the column is `Float64` again).
+- **Writer.** The daily metrics job, family `repo_user_commit`: `repouser.ReworkChurnRatio` gives no value when the window holds no churned line, and the writer appends `NULL`. Roll order: the migration before the worker image; the new worker writes `NULL` and fails its insert on a column that is not yet `Nullable`.
+- **Reader contract.** Keep the newest `computed_at` per `(org_id, repo_id, day)` with `argMax(tuple(...), computed_at)` or `LIMIT 1 BY`: a bare `argMax(rework_churn_ratio_30d, computed_at)` skips a `NULL` and returns an older version's value. Scan into a nullable destination (`*float64` in Go); `avg()` skips `NULL`. A `NULL` is a missing value, never `0`, and a reader never fills it.
+- **Readers.** Compounding risk (`compoundingrisk.LoadRepoMetrics`, `LoadRepoMetricsForOrgDay`: a missing churn input), Home `rework_ratio` (`avg`, a day with no value is left out of the series), the flow opportunity for high rework churn (`avg` over the newest rows; no value, no opportunity), and report charts (`avg`).
+
 ## Project membership: provider event to graph edge
 
 A work item's project used to be a plain overwrite column on `work_items`. That

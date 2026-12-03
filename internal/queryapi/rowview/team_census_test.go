@@ -16,17 +16,17 @@ import (
 // one team does not keep reading the org view (a co-owner team would read none of its items), and a reader that sums
 // several teams does not take the team form (an item of two teams of the set would count twice).
 //
-// What it checks: the TEXT of each non-test file, per file. A file is a reader when it contains the name of one of
-// the two tables and is a reader in readerRoles or is listed in teamReaderRoles, when it contains the direct spelling
-// "rowview.OrgPredicate(" or "rowview.ScopePredicate(" and no table name of the view column, or when it contains
-// "rowview.TeamSource(", "rowview.TeamPick(", "rowview.ServedTeamSource(" or "rowview.ServedTeamPick(". The form of a
-// file must match whether it contains one of those four.
+// What it checks: the table names come from the TEXT of each non-test file; the helper uses come from go/types
+// (helperSites, CHAOS-14348), so a call through a renamed or dot import and a helper stored as a func value are seen,
+// and a helper name in a comment or a string is not a use. A file is a reader when it contains the name of one of
+// the two tables and is a reader in readerRoles or is listed in teamReaderRoles, when it uses OrgPredicate or
+// ScopePredicate and has no table name of the view column, or when it uses TeamSource, TeamPick, ServedTeamSource or
+// ServedTeamPick. The form of a file must match whether it uses one of those four. Each use has its own label
+// (TestHelperSitesAreLabelled).
 //
-// NOT pinned (the census does not bind Go references; ticket 14348 does): a helper call through a renamed or dot
-// import of rowview; a helper stored as a func value and called later; a registry read of a team table in a file that
-// also names a table of the view column (a person query), and a direct read added to a file that readerRoles lists as
-// writer or names. A helper name in a comment or a string counts as a call. A file that reaches the table only
-// through a parameter (explain/repositories.go: a DISTINCT provider listing, view-invariant) is not seen.
+// NOT pinned: a registry read of a team table in a file that also names a table of the view column (a person
+// query), and a direct read added to a file that readerRoles lists as writer or names. A file that reaches the table
+// only through a parameter (explain/repositories.go: a DISTINCT provider listing, view-invariant) is not seen.
 //
 // Forms:
 //
@@ -152,9 +152,6 @@ func scanTeamCensusFiles(t *testing.T) map[string]teamCensusFile {
 			for _, table := range Tables() {
 				file.namesViewTable = file.namesViewTable || strings.Contains(text, table)
 			}
-			file.callsPredicate = strings.Contains(text, "rowview.OrgPredicate(") || strings.Contains(text, "rowview.ScopePredicate(")
-			file.callsTeam = strings.Contains(text, "rowview.TeamSource(") || strings.Contains(text, "rowview.TeamPick(") ||
-				strings.Contains(text, "rowview.ServedTeamSource(") || strings.Contains(text, "rowview.ServedTeamPick(")
 			if file != (teamCensusFile{}) {
 				relative, _ := filepath.Rel(root, path)
 				files[filepath.ToSlash(relative)] = file
@@ -164,6 +161,16 @@ func scanTeamCensusFiles(t *testing.T) map[string]teamCensusFile {
 		if walkErr != nil {
 			t.Fatal(walkErr)
 		}
+	}
+	for _, site := range repoHelperSites(t) {
+		file := files[site.file]
+		switch censusHelpers[site.object] {
+		case "predicate":
+			file.callsPredicate = true
+		case "team":
+			file.callsTeam = true
+		}
+		files[site.file] = file
 	}
 	return files
 }

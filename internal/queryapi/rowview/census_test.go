@@ -103,10 +103,25 @@ var viewReaders = map[string][]string{
 	"internal/queryapi/quadrant/quadrant.go":                               {"rowview.OrgPredicate(", "rowview.ScopePredicate("},
 }
 
+// helperNeedle returns the helper that a viewReaders needle of the form "rowview.Name(" names. The call is then
+// checked through go/types (helperSites), not through the text of the file; any other needle stays a text needle (a
+// SQL fragment).
+func helperNeedle(needle string) (string, bool) {
+	name, ok := strings.CutSuffix(strings.TrimPrefix(needle, "rowview."), "(")
+	if !ok || !strings.HasPrefix(needle, "rowview.") || censusHelpers[name] == "" {
+		return "", false
+	}
+	return name, true
+}
+
 func TestEveryViewReaderCallsTheHelper(t *testing.T) {
 	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
+	}
+	called := map[string]bool{}
+	for _, site := range repoHelperSites(t) {
+		called[site.file+" "+site.object] = true
 	}
 	for file, needles := range viewReaders {
 		body, readErr := os.ReadFile(filepath.Join(root, file))
@@ -119,6 +134,12 @@ func TestEveryViewReaderCallsTheHelper(t *testing.T) {
 			t.Errorf("%s is a view reader and must be a reader-sum file in readerRoles", file)
 		}
 		for _, needle := range needles {
+			if name, isHelper := helperNeedle(needle); isHelper {
+				if !called[file+" "+name] {
+					t.Errorf("%s lost a use of rowview.%s: the reader no longer takes its view of the table", file, name)
+				}
+				continue
+			}
 			if !strings.Contains(string(body), needle) {
 				t.Errorf("%s lost %q: the reader no longer takes its view of the table", file, needle)
 			}

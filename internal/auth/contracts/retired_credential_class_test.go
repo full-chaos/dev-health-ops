@@ -10,9 +10,10 @@ import (
 // retiredCredentialClasses are classes with no minter, verifier or reader
 // left in code (worker_operational_bridge_token: CHAOS-6761; the legacy ingest
 // API key and HMAC signature: their routes were retired by CHAOS-11813 and the
-// classes deleted by CHAOS-11820). None may reappear in the registry, a wire
+// classes deleted by CHAOS-11820; the effective-principal envelope: query-api
+// refuses it and its minter and verifier are gone, CHAOS-13297). None may reappear in the registry, a wire
 // schema, an endpoint profile or example, or the credential-classes docs table.
-var retiredCredentialClasses = []string{"worker_operational_bridge_token", "legacy_ingest_api_key", "legacy_ingest_hmac_signature"}
+var retiredCredentialClasses = []string{"worker_operational_bridge_token", "legacy_ingest_api_key", "legacy_ingest_hmac_signature", "effective_principal_envelope"}
 
 func TestRetiredCredentialClassesAreGoneFromEveryContractSurface(t *testing.T) {
 	root := testRoot(t)

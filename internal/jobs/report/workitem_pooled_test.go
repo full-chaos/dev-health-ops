@@ -83,3 +83,38 @@ func TestWorkItemPoolSourceHoldsTheRuledFilter(t *testing.T) {
 		}
 	}
 }
+
+// A chart with a team filter or a team group reads the completed items of the team set of each item (the primary team
+// and the co-owner teams, the team view's rule): one team keeps the items it owns, several teams with no group keep each
+// item once when any of them owns it, a team group puts an item whole in the bucket of each team that owns it.
+func TestWorkItemPercentilesPoolTeamCharts(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	for _, metric := range workItemPooledKeys {
+		registered := supportedMetrics[metric]
+		for _, cell := range []struct {
+			spec ChartSpec
+			want string
+		}{
+			{ChartSpec{ChartType: "scorecard", FilterTeams: []string{"team-1"}}, "has(owner_team_ids, "},
+			{ChartSpec{ChartType: "scorecard", FilterTeams: []string{"team-1", "team-2"}}, "hasAny(owner_team_ids, "},
+			{ChartSpec{ChartType: "bar", GroupBy: "team"}, "ARRAY JOIN owner_team_ids AS owner_team_id"},
+			{ChartSpec{ChartType: "bar", GroupBy: "team", FilterTeams: []string{"team-1"}}, "ARRAY JOIN owner_team_ids AS owner_team_id"},
+		} {
+			spec := cell.spec
+			spec.Metric, spec.OrganizationID, spec.TimeRangeStart, spec.TimeRangeEnd = metric, "org-1", "2026-01-01", "2026-01-31"
+			definition := chartDefinition(spec, registered, at)
+			if definition.pooled == nil {
+				t.Errorf("%s %+v: the team chart is not pooled: it reads the mean of the stored per-day team rows", metric, spec)
+				continue
+			}
+			statement, _, err := buildChartQuery(spec, definition)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(statement, cell.want) || strings.Contains(statement, "avg("+metric+")") {
+				t.Errorf("%s %+v: the statement is not the team pool (%q):\n%s", metric, spec, cell.want, statement)
+			}
+		}
+	}
+}

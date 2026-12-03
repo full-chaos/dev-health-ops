@@ -1664,10 +1664,10 @@ func retiredTableUpdateFlags(posture RolePosture) ([]bool, error) {
 	return flags, nil
 }
 
-var functionSignaturePattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*\((?:[a-z][a-z0-9_ ]*(?:, [a-z][a-z0-9_ ]*)*)?\)$`)
+var functionSignaturePattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*\((?:[a-z][a-z0-9_ ]*(?:\[\])?(?:, [a-z][a-z0-9_ ]*(?:\[\])?)*)?\)$`)
 
 // validFunctionSignature accepts a lowercase regprocedure signature such as
-// "name(text)" or "name(text, uuid)".
+// "name(text)", "name(text, uuid)" or "name(text[])".
 func validFunctionSignature(signature string) bool {
 	return functionSignaturePattern.MatchString(signature)
 }
@@ -1822,6 +1822,8 @@ func CheckDomainAuthorization(ctx context.Context, pool *pgxpool.Pool, expectedR
 // scheduler) gate their own readiness on this at startup — see
 // CheckRolePosture's doc comment for why the cross-role attribution property
 // depends on every role checking itself this way, not on either check alone.
+// It also accepts the coordinator posture plus EXECUTE on the manual-trigger
+// function (AcceptMintTriggerFunctionGrant).
 func CheckCoordinatorAuthorization(ctx context.Context, pool *pgxpool.Pool, expectedRole, riverSchema string) error {
-	return CheckRolePosture(ctx, pool, expectedRole, riverSchema, coordinatorPosture())
+	return CheckRolePosture(ctx, pool, expectedRole, riverSchema, AcceptMintTriggerFunctionGrant(coordinatorPosture()))
 }

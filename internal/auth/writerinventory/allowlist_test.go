@@ -277,7 +277,7 @@ var Allowlist = []Entry{
 	{File: "internal/auth/workload/bootstrap_lifecycle.go", Func: "Store.RotateBootstrap", Table: "auth.credential_registry", Verb: "UPDATE"},
 	{File: "internal/auth/org/store.go", Func: "Store.Create", Table: "auth.organizations", Verb: "INSERT"},
 	{File: "internal/auth/org/store.go", Func: "Store.mutateOnce", Table: "auth.organizations", Verb: "UPDATE"},
-	// AUTH_ORG_WRITES_OWNED (CHAOS-14763, acp Q2 2026-12-01): auth-service writes go-api's organization profile and onboarding stamp in the verb's commit; touch stamps the auth row so the commit counts the change.
+	// AUTH_ORG_WRITES_OWNED (owner decision 2026-12-03 on CHAOS-14763): auth-service writes go-api's organization profile and onboarding stamp in the verb's commit; touch stamps the auth row so the commit counts the change.
 	{File: "internal/auth/org/profile.go", Func: "Store.SkipOnboardingIntegrationAuthorized", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/profile.go", Func: "Store.UpdateProfileAuthorized", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/profile.go", Func: "Store.touch", Table: "auth.organizations", Verb: "UPDATE"},

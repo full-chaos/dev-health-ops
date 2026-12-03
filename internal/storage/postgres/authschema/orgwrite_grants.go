@@ -15,8 +15,8 @@ import (
 // the profile (name, description) and of the onboarding stamp, and column SELECT of the two of them the public read pass
 // does not give. The row lock the verbs take needs the UPDATE. No table-level UPDATE, no INSERT beyond
 // RegisterOrganizationGrants, no DELETE, no TRUNCATE; tier, managed_by, settings and is_active stay go-api's. Off, the
-// REVOKE ALL that publicReadStatements issues on the table removes it. CHAOS-14763 (acp Q2, 2026-12-01) supersedes the
-// D6651 rule that go-api keeps every update of an organization for these columns.
+// REVOKE ALL that publicReadStatements issues on the table removes it. The owner decision of 2026-12-03 on
+// CHAOS-14763 replaces the D6651 rule that go-api keeps every update of an organization, for these columns.
 type OrganizationWriteGrant struct {
 	Table  string
 	Update []string

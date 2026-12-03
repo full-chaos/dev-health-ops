@@ -74,7 +74,9 @@ func TestOrganizationWriteStatementsGrantTheColumnsWithTheSwitch(t *testing.T) {
 	}
 }
 
-// The privilege set holds UPDATE on public.organizations only with the switch, and then exactly the declared columns.
+// The privilege set holds UPDATE on public.organizations only with the switch, and then exactly the columns the
+// organization write routes write. This was the guard that the set holds no UPDATE there (D6651); the owner decision of
+// 2026-12-03 on CHAOS-14763 replaced that rule, and the guard is now this exact pin.
 func TestPublicPrivilegeSetUpdatesOnlyTheOrganizationWriteColumns(t *testing.T) {
 	update := func(set []PublicPrivilege) []string {
 		for _, entry := range set {

@@ -645,6 +645,7 @@ func startSyncDispatchDatabase(ctx context.Context, t *testing.T) (admin, domain
 		Schema: "river", DomainRole: roles["domain"], QueueRole: roles["queue"],
 		CoordinatorRole: roles["coordinator"], CoordinatorGrants: grants, CoordinatorColumnGrants: columns,
 		CoordinatorSequences: append([]string(nil), posture.RequiredSequences...),
+		CoordinatorFunctions: append([]string(nil), posture.RequiredFunctions...),
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -322,10 +322,17 @@ func oracleDomainPosture(t *testing.T, ctx context.Context, env oracleEnv, role 
 		}
 	}
 	posture.ColumnScoped = kept
-	// The frozen legacy query predates RequiredFunctions and refuses EXECUTE on
-	// every public function, so the comparison runs without the declared
-	// functions and with their EXECUTE revoked. Their predicates are pinned by
-	// the function cases of TestDomainAuthorizationRequiresExactCanaryAndReconcilerPrivileges.
+	return withoutRequiredFunctions(t, ctx, env, role, posture)
+}
+
+// withoutRequiredFunctions drops the declared functions from the posture and
+// revokes their EXECUTE from role: the frozen legacy query predates
+// RequiredFunctions and refuses EXECUTE on every public function. Their
+// predicates are pinned by the function cases of
+// TestDomainAuthorizationRequiresExactCanaryAndReconcilerPrivileges and by
+// TestMintTriggerFunctionExecuteSurvivesTwoHookRuns.
+func withoutRequiredFunctions(t *testing.T, ctx context.Context, env oracleEnv, role string, posture RolePosture) RolePosture {
+	t.Helper()
 	for _, function := range posture.RequiredFunctions {
 		statement := "REVOKE EXECUTE ON FUNCTION public." + function + " FROM " + pgx.Identifier{role}.Sanitize()
 		if _, err := env.admin.Exec(ctx, statement); err != nil {
@@ -475,7 +482,7 @@ func TestRolePostureQueryAgreesWithTheLegacyQueryAcrossTheGrantMatrix(t *testing
 	}
 	subjects := []subject{
 		{roles.domain, oracleDomainPosture(t, ctx, env, roles.domain), true},
-		{roles.coordinator, withoutRetiredTables(coordinatorPosture()), false},
+		{roles.coordinator, withoutRequiredFunctions(t, ctx, env, roles.coordinator, withoutRetiredTables(coordinatorPosture())), false},
 	}
 	answers := map[string]int{"true": 0, "false": 0}
 	for _, subj := range subjects {

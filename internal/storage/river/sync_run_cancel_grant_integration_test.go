@@ -69,6 +69,7 @@ VALUES ($1, 'cancel-grant-org', 'cancel-grant-org', 'community', 'stripe', true,
 		})
 	}
 	options.APISequences = append(options.APISequences, posture.RequiredSequences...)
+	options.APIFunctions = append(options.APIFunctions, posture.RequiredFunctions...)
 	if _, err := riverstore.ApplyPinnedMigrations(ctx, adminPool, options); err != nil {
 		t.Fatalf("ApplyPinnedMigrations with the declared postures: %v", err)
 	}

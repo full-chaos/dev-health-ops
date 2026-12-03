@@ -74,6 +74,7 @@ VALUES ($1, $2, NULL, 'a', 'checkout', $2, 'd', now())`, rowID, orgID); err != n
 		})
 	}
 	options.APISequences = append(options.APISequences, posture.RequiredSequences...)
+	options.APIFunctions = append(options.APIFunctions, posture.RequiredFunctions...)
 	if err := riverstore.ValidateMigrationOptions(options); err != nil {
 		t.Fatalf("the migrator refuses the declared api posture: %v", err)
 	}

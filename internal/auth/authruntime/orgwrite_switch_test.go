@@ -16,23 +16,34 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 )
 
-func documentWithoutOrgWriteRows(t *testing.T) []byte {
+// documentWithOrgWriteRows is the embedded endpoint-profile document with rows planted for the two organization write
+// routes, copies of the rename row: the embedded document has none yet (they ship with the rows PR).
+func documentWithOrgWriteRows(t *testing.T) []byte {
 	t.Helper()
 	var document map[string]any
 	if err := json.Unmarshal(authv1.AuthServiceEndpointProfiles, &document); err != nil {
 		t.Fatal(err)
 	}
-	drop := map[string]bool{}
-	for _, route := range authapi.OrgWritePatterns() {
-		drop[route] = true
-	}
-	var kept []any
-	for _, item := range document["rows"].([]any) {
-		if route, _ := item.(map[string]any)["route"].(string); !drop[route] {
-			kept = append(kept, item)
+	rows := document["rows"].([]any)
+	var base map[string]any
+	for _, item := range rows {
+		if row := item.(map[string]any); row["route"] == authapi.PatternOrgRename {
+			base = row
 		}
 	}
-	document["rows"] = kept
+	if base == nil {
+		t.Fatal("no rename row in the embedded document")
+	}
+	for _, route := range authapi.OrgWritePatterns() {
+		clone := map[string]any{}
+		for k, v := range base {
+			clone[k] = v
+		}
+		clone["route"] = route
+		clone["id"] = "POST " + route + " [dev-health-auth-service @api]"
+		rows = append(rows, clone)
+	}
+	document["rows"] = rows
 	raw, err := json.Marshal(document)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +77,7 @@ func TestOrgWriteRoutesMountOnlyWithBothSwitchesAndTheirRows(t *testing.T) {
 		}
 		return len(routes), logs.String()
 	}
-	provisioningProfileRows = nil
+	provisioningProfileRows = documentWithOrgWriteRows(t)
 	for name, c := range map[string]struct {
 		membershipRoutes, orgWritesOwned bool
 		want                             int
@@ -81,8 +92,9 @@ func TestOrgWriteRoutesMountOnlyWithBothSwitchesAndTheirRows(t *testing.T) {
 			t.Errorf("%s: %d routes, log %q; want %d and %q", name, n, logs, c.want, c.reason)
 		}
 	}
-	provisioningProfileRows = documentWithoutOrgWriteRows(t)
+	// The embedded document has no row for them yet: both switches on still mount nothing, and the start line says why.
+	provisioningProfileRows = nil
 	if n, logs := mount(true, true); n != 0 || !strings.Contains(logs, authapi.ProvisioningRowReason) {
-		t.Errorf("both switches on, no rows: %d routes, log %q; want none and the row reason", n, logs)
+		t.Errorf("both switches on, the embedded document: %d routes, log %q; want none and the row reason", n, logs)
 	}
 }

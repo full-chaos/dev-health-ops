@@ -96,9 +96,6 @@ var goOnlyRoutes = map[string]struct {
 	"GET /.well-known/openid-configuration":              {false, "well-known document; no go-api twin; written without a policy body"},
 	"HEAD /.well-known/openid-configuration":             {false, "well-known document; no go-api twin; written without a policy body"},
 	"POST /api/v1/auth/change-password":                  {true, "Go-only self-service route; answers through writeCompatModel (policy.WriteModel)"},
-
-	"POST /internal/v1/organizations/profile":                     {false, "internal organization write route; no go-api twin; writes no policy body"},
-	"POST /internal/v1/organizations/onboarding/skip-integration": {false, "internal organization write route; no go-api twin; writes no policy body"},
 }
 
 func parityRoutes(t *testing.T) []httpapi.Route {

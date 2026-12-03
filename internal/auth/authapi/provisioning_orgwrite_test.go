@@ -77,6 +77,13 @@ func orgWriteRouteCases() []orgWriteRouteCase {
 	}
 }
 
+// orgWriteDoc is the embedded document with planted rows for the two organization write routes: the embedded document has
+// none yet (they ship with the rows PR), so every cell that needs the routes mounted plants them.
+func orgWriteDoc(t testing.TB) []byte {
+	t.Helper()
+	return docWithRows(t, PatternOrgProfile, PatternOrgOnboardingSkip)
+}
+
 func TestOrgWriteRoutesAreWorkloadOperationsWithTheirRows(t *testing.T) {
 	if !slicesEqual(OrgWritePatterns(), []string{"/internal/v1/organizations/profile", "/internal/v1/organizations/onboarding/skip-integration"}) {
 		t.Fatalf("OrgWritePatterns = %v", OrgWritePatterns())
@@ -86,8 +93,27 @@ func TestOrgWriteRoutesAreWorkloadOperationsWithTheirRows(t *testing.T) {
 			t.Errorf("%s: orgWriteOperations %v, workloadOperations %v; want the org write set only", c.op, orgWriteOperations[c.op], workloadOperations[c.op])
 		}
 	}
-	if err := OrgWriteRowsError(nil); err != nil {
-		t.Fatalf("the embedded document: %v", err)
+	if err := OrgWriteRowsError(orgWriteDoc(t)); err != nil {
+		t.Fatalf("the planted document: %v", err)
+	}
+}
+
+// The embedded document carries no row for the organization write routes yet, so they are not mounted: a request is
+// answered as an unknown route and reaches no store, actor or key set.
+func TestOrgWriteRoutesAreNotMountedWithTheEmbeddedDocument(t *testing.T) {
+	t.Parallel()
+	var missing *ProvisioningRowError
+	if err := OrgWriteRowsError(nil); !errors.As(err, &missing) {
+		t.Fatalf("OrgWriteRowsError(embedded) = %v, want a missing row", err)
+	}
+	f := newProvFixtureFor(t, nil, nil)
+	for _, c := range orgWriteRouteCases() {
+		if response := f.post(c.path, c.body(f, f.owner), nil); response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s with the embedded document: %d %s, want the route unmounted", c.op, response.Code, response.Body)
+		}
+	}
+	if f.orgWriter.calls() != 0 || f.users.reads != 0 || f.orgs.calls != 0 {
+		t.Fatalf("an unmounted route reached the store (%d), an actor (%d) or the organization (%d)", f.orgWriter.calls(), f.users.reads, f.orgs.calls)
 	}
 }
 
@@ -106,7 +132,7 @@ func slicesEqual(a, b []string) bool {
 func TestOrgWriteRoutesAcceptTheGoAPIWorkloadToken(t *testing.T) {
 	t.Parallel()
 	for _, c := range orgWriteRouteCases() {
-		f := newProvFixtureFor(t, nil, nil)
+		f := newProvFixtureFor(t, orgWriteDoc(t), nil)
 		expectRefusal(t, f.post(c.path, "{}", nil), http.StatusBadRequest, reasonMalformed)
 		if f.orgWriter.calls() != 0 {
 			t.Fatalf("%s: a {} body reached the store", c.op)
@@ -127,7 +153,7 @@ func TestOrgWriteRoutesAcceptTheGoAPIWorkloadToken(t *testing.T) {
 func TestOrgWriteRoutesRefuseUserTokens(t *testing.T) {
 	t.Parallel()
 	tokens := userTokensWithIssuer(t)
-	f := newProvFixtureFor(t, nil, nil)
+	f := newProvFixtureFor(t, orgWriteDoc(t), nil)
 	for _, c := range orgWriteRouteCases() {
 		for _, tok := range tokens {
 			response := f.post(c.path, c.body(f, f.owner), map[string]string{"Authorization": "Bearer " + tok.Value})
@@ -146,14 +172,14 @@ func TestOrgWriteRoutesRefuseUserTokens(t *testing.T) {
 func TestOrgWriteRoutesMountOnlyWithTheirRows(t *testing.T) {
 	t.Parallel()
 	for _, c := range orgWriteRouteCases() {
-		f := newProvFixtureFor(t, embeddedDocWithoutRoutes(t, c.path), nil)
+		f := newProvFixtureFor(t, docWithRows(t, c.path), nil)
 		for _, other := range orgWriteRouteCases() {
 			if response := f.post(other.path, other.body(f, f.owner), nil); response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
-				t.Fatalf("without the %s row, %s: %d, want the routes unmounted", c.op, other.op, response.Code)
+				t.Fatalf("with the %s row alone, %s: %d, want both routes unmounted", c.op, other.op, response.Code)
 			}
 		}
 		if f.orgWriter.calls() != 0 {
-			t.Fatalf("without the %s row a route reached the store", c.op)
+			t.Fatalf("with the %s row alone a route reached the store", c.op)
 		}
 	}
 }
@@ -162,7 +188,7 @@ func TestOrgWriteRoutesMountOnlyWithTheirRows(t *testing.T) {
 // row is read and again under the lock.
 func TestOrgProfileActorRule(t *testing.T) {
 	t.Parallel()
-	f := newProvFixtureFor(t, nil, nil)
+	f := newProvFixtureFor(t, orgWriteDoc(t), nil)
 	expectRefusal(t, f.post(PatternOrgProfile, orgWriteRouteCases()[0].body(f, f.viewer), nil), http.StatusForbidden, reasonAdminRequired)
 	expectRefusal(t, f.post(PatternOrgProfile, orgWriteRouteCases()[0].body(f, f.x), nil), http.StatusForbidden, reasonDeactivated)
 	if f.orgWriter.calls() != 0 || f.orgs.calls != 0 {
@@ -181,7 +207,7 @@ func TestOrgProfileActorRule(t *testing.T) {
 func TestOrgWriteRoutesRefuseAnOrganizationTheyCannotProject(t *testing.T) {
 	t.Parallel()
 	for _, c := range orgWriteRouteCases() {
-		f := newProvFixtureFor(t, nil, nil)
+		f := newProvFixtureFor(t, orgWriteDoc(t), nil)
 		f.orgs.err = identity.ErrOrganizationNotFound
 		expectRefusal(t, f.post(c.path, c.body(f, f.owner), nil), http.StatusNotFound, reasonOrganizationNotFound)
 		if f.orgWriter.calls() != 0 {
@@ -194,7 +220,7 @@ func TestOrgWriteRoutesRefuseAnOrganizationTheyCannotProject(t *testing.T) {
 // refused.
 func TestOrgOnboardingSkipMemberRule(t *testing.T) {
 	t.Parallel()
-	f := newProvFixtureFor(t, nil, nil)
+	f := newProvFixtureFor(t, orgWriteDoc(t), nil)
 	body := orgWriteRouteCases()[1].body
 	expectRefusal(t, f.post(PatternOrgOnboardingSkip, body(f, f.super), nil), http.StatusForbidden, reasonMembershipRequired)
 	expectRefusal(t, f.post(PatternOrgOnboardingSkip, body(f, f.x), nil), http.StatusForbidden, reasonDeactivated)
@@ -216,7 +242,7 @@ func TestOrgOnboardingSkipMemberRule(t *testing.T) {
 // The name is go-api's rule, checked before any row is read; the body is strict.
 func TestOrgProfileRefusesABadBodyBeforeAnyRead(t *testing.T) {
 	t.Parallel()
-	f := newProvFixtureFor(t, nil, nil)
+	f := newProvFixtureFor(t, orgWriteDoc(t), nil)
 	base := map[string]any{"organization_id": f.org.String(), "actor_principal_id": f.owner.String()}
 	with := func(k string, v any) string {
 		body := map[string]any{}
@@ -249,7 +275,7 @@ func TestOrgProfileRefusesABadBodyBeforeAnyRead(t *testing.T) {
 // The profile route passes the members it was given (a missing one is nil: keep) and answers the stored profile.
 func TestOrgProfilePassesTheFieldsAndAnswersTheStoredProfile(t *testing.T) {
 	t.Parallel()
-	f := newProvFixtureFor(t, nil, nil)
+	f := newProvFixtureFor(t, orgWriteDoc(t), nil)
 	description := "About"
 	f.orgWriter.stored = org.StoredProfile{Name: "Kept", Description: &description}
 	body := encode(map[string]any{"organization_id": f.org.String(), "actor_principal_id": f.owner.String(), "description": "About", "if_revision": 4})
@@ -276,7 +302,7 @@ func TestOrgProfilePassesTheFieldsAndAnswersTheStoredProfile(t *testing.T) {
 
 func TestOrgOnboardingSkipAnswersTheStamp(t *testing.T) {
 	t.Parallel()
-	f := newProvFixtureFor(t, nil, nil)
+	f := newProvFixtureFor(t, orgWriteDoc(t), nil)
 	f.orgWriter.at = time.Date(2026, 1, 2, 3, 4, 5, 6000, time.FixedZone("x", 3600))
 	response := f.post(PatternOrgOnboardingSkip, orgWriteRouteCases()[1].body(f, f.viewer), nil)
 	var answer map[string]any
@@ -302,7 +328,7 @@ func TestOrgWriteRoutesMapStoreErrors(t *testing.T) {
 		{org.ErrStore, http.StatusServiceUnavailable, reasonStoreUnavailable},
 		{errors.New("boom"), http.StatusServiceUnavailable, reasonStoreUnavailable},
 	} {
-		f := newProvFixtureFor(t, nil, nil)
+		f := newProvFixtureFor(t, orgWriteDoc(t), nil)
 		f.orgWriter.err = c.err
 		expectRefusal(t, f.post(PatternOrgProfile, orgWriteRouteCases()[0].body(f, f.owner), nil), c.status, c.reason)
 		expectRefusal(t, f.post(PatternOrgOnboardingSkip, orgWriteRouteCases()[1].body(f, f.owner), nil), c.status, c.reason)

@@ -94,7 +94,7 @@ func TestAIImpactIncidentsCountOnceForOneTeamAgainstRealClickHouse(t *testing.T)
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "deployments")
+	chschema.CreateTables(ctx, t, conn, "work_items", "deployments")
 
 	const (
 		orgID  = "00000000-0000-4000-8000-0000000000c0"

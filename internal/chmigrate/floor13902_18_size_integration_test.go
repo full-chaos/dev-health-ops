@@ -27,7 +27,7 @@ const f18SizeSHA256 = "c471235699a7282021e05046cf9bc74108699e7ed54e7925909988eed
 
 const f18Size = `-- SIZE-13902-12: call S of CHAOS-13902 method (B) (PLAN-13902-38-15 s2 / s4, PLAN-13902-38-16 (ii)). ClickHouse, SELECT only, numbers
 --   only (cell indices of OUR constants, counts, bytes; no repo id, no run id, no hash of an id). Lane l13902-39 (lead fcsup),
---   2026-12-03. Prod: NOT EXECUTED. = SIZE-13902-12 74469b24988e with the mark counts in ifNull(..., 0)
+--   2026-12-03. Prod: NOT EXECUTED. = SIZE-13902-11 74469b24988e with the mark counts in ifNull(..., 0)
 --   (CI push 8a: arraySum of the Nullable scalar values was code 43).
 -- TWELVE statements, one per connector call (cut marker '-- stmtN ' with the space), each <= 14,000 chars: stmt1-3 = depth D 1 of
 --   the sets run / stmt2 / stmt6, stmt4-6 = D 2, stmt7-9 = D 3, stmt10-12 = D 4. pm runs stmt1-3 first; a deeper call of a set only

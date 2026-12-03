@@ -248,10 +248,10 @@ func repositoryOwnerJoin(orgID string, teams []string, asOf time.Time) (string, 
 
 // repositoryOwnedTables are the charted daily tables whose rows each hold one repository and whose team is the owner of
 // that repository as of the chart run, as for a pooled chart: cicd_metrics_daily has no team column, the stored team_id
-// of the two TestOps tables (pipeline, test) is the main owner at the end of the day only, and the stored team_id of
-// user_metrics_daily (one row per person, repository and day) is the person's membership label, so none is read.
+// of the three TestOps tables (pipeline, test, coverage) is the main owner at the end of the day only, and the stored
+// team_id of user_metrics_daily (one row per person, repository and day) is the person's membership label, so none is read.
 var repositoryOwnedTables = map[string]bool{"cicd_metrics_daily": true, "testops_pipeline_metrics_daily": true, "testops_test_metrics_daily": true,
-	"user_metrics_daily": true}
+	"testops_coverage_metrics_daily": true, "user_metrics_daily": true}
 
 // teamWorkItemRule is a key of a repository-owned table that is, wholly or in part, the work items of a person: they are
 // on the person's row of no repository (user_metrics_daily's synthesized repository), never on a repository row, so by

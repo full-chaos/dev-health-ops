@@ -8,13 +8,16 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
 )
 
 const (
 	entOrgA = "cccccccc-0000-4000-8000-00000000000a"
 	entOrgB = "cccccccc-0000-4000-8000-00000000000b"
+	entOrgC = "cccccccc-0000-4000-8000-00000000000c"
 )
 
 func entVerb(t *testing.T, db *database, verb string, args ...string) (int, string) {
@@ -114,5 +117,47 @@ VALUES (gen_random_uuid(), 'ent_x', 'x', 'community', true, now(), now()), (gen_
 	}
 	if _, out = entVerb(t, db, "list", "--org-id", entOrgA); len(entLines(t, out)) != 1 {
 		t.Fatalf("assign-org row is not listed: %q", out)
+	}
+}
+
+// A grant by the retired agent_context_runtime is stored as ask_dev; a revoke by the same key must remove it, and the row a
+// grant made before the key was retired left on the retired key, so the organization has no access afterwards.
+func TestEntitlementsRevokeOfTheRetiredKeyRemovesTheAskDevGrant(t *testing.T) {
+	db := startDatabase(t)
+	ctx := context.Background()
+	if _, err := db.conn.Exec(ctx, `INSERT INTO organizations (id, slug, name, tier, is_active, created_at, updated_at)
+VALUES ($1::uuid, 'org-' || $1::text, 'org', 'community', true, now(), now())`, entOrgC); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.conn.Exec(ctx, `INSERT INTO org_feature_overrides (id, org_id, feature_id, is_enabled, config, reason, created_at, updated_at)
+SELECT gen_random_uuid(), $1::uuid, id, true, '{}'::json, 'before the key was retired', now(), now() FROM feature_flags WHERE key = 'agent_context_runtime'`, entOrgC); err != nil {
+		t.Fatal(err)
+	}
+	code, out := entVerb(t, db, "grant", "--org-id", entOrgC, "--feature-key", "agent_context_runtime")
+	if got := entLines(t, out); code != 0 || len(got) != 1 || got[0]["feature_key"] != "ask_dev" {
+		t.Fatalf("grant by the retired key: exit %d %v", code, got)
+	}
+	allowed := func(key string) bool {
+		state, err := licensing.LoadState(ctx, db.conn, entOrgC, key, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return licensing.Decide(key, state).Allowed
+	}
+	if !allowed("ask_dev") || !allowed("agent_context_runtime") {
+		t.Fatal("setup: the organization holds no grant on both keys")
+	}
+
+	code, out = entVerb(t, db, "revoke", "--org-id", entOrgC, "--feature-key", "agent_context_runtime")
+	got := entLines(t, out)
+	if code != 0 || len(got) != 2 || got[0]["feature_key"] != "ask_dev" || got[0]["result"] != "removed" ||
+		got[1]["feature_key"] != "agent_context_runtime" || got[1]["result"] != "removed" {
+		t.Fatalf("revoke by the retired key: exit %d %v", code, got)
+	}
+	if _, out = entVerb(t, db, "list", "--org-id", entOrgC); len(entLines(t, out)) != 0 {
+		t.Fatalf("an override is left after the revoke: %q", out)
+	}
+	if allowed("ask_dev") || allowed("agent_context_runtime") {
+		t.Fatal("the organization still has access after the revoke by the retired key")
 	}
 }

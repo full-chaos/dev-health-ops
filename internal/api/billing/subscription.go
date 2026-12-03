@@ -513,9 +513,7 @@ func (h handlers) syncOrgLicense(ctx context.Context, tx pgx.Tx, org uuid.UUID, 
 		if err != nil {
 			return err
 		}
-		for _, key := range keys {
-			flags.Set(key, true)
-		}
+		setPlanFeatureFlags(flags, keys)
 		expires = &row.periodEnd
 	}
 	var licenseID uuid.UUID
@@ -576,6 +574,36 @@ func (h handlers) syncOrgLicense(ctx context.Context, tx pgx.Tx, org uuid.UUID, 
 	return nil
 }
 
+// setPlanFeatureFlags is the license override the sync writes: every feature key of the plan set to true.
+func setPlanFeatureFlags(flags *pyjson.Object, keys []string) {
+	for _, key := range keys {
+		flags.Set(key, true)
+	}
+}
+
+// addBundleFeatureKeys adds one bundle's features (a dict's keys, a list's
+// strings, else none) to set when the registry knows them. The retired
+// agent_context_runtime key is stored as ask_dev (CHAOS-14804), so a sync
+// after the grant copy keeps ask_dev and never rebuilds the retired key.
+func addBundleFeatureKeys(set map[string]bool, features pyjson.Value) {
+	var candidates []string
+	switch typed := features.(type) {
+	case *pyjson.Object:
+		candidates = typed.Keys()
+	case []pyjson.Value:
+		for _, item := range typed {
+			if key, isText := item.(string); isText {
+				candidates = append(candidates, key)
+			}
+		}
+	}
+	for _, key := range candidates {
+		if licensing.IsStandardFeature(key) {
+			set[licensing.CanonicalFeatureKey(key)] = true
+		}
+	}
+}
+
 // planFeatureKeys is the bundle read of _sync_org_license: every bundle of
 // the plan, its features (a dict's keys, a list's strings, else none) kept
 // when the registry knows them, deduplicated and sorted.
@@ -598,22 +626,7 @@ func planFeatureKeys(ctx context.Context, tx pgx.Tx, plan uuid.UUID) ([]string, 
 				return nil, err
 			}
 		}
-		var candidates []string
-		switch typed := features.(type) {
-		case *pyjson.Object:
-			candidates = typed.Keys()
-		case []pyjson.Value:
-			for _, item := range typed {
-				if key, isText := item.(string); isText {
-					candidates = append(candidates, key)
-				}
-			}
-		}
-		for _, key := range candidates {
-			if licensing.IsStandardFeature(key) {
-				set[key] = true
-			}
-		}
+		addBundleFeatureKeys(set, features)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

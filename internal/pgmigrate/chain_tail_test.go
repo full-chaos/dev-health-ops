@@ -25,9 +25,12 @@ var downRefusal = regexp.MustCompile(`(?im)^\s*RAISE\s+EXCEPTION\b`)
 // credential table. A renumber at merge changes this line and the files themselves.
 const dropServiceCredentialsRevision = "0168"
 
+// grantCopyRevision is the one place the tests name the revision that copies the legacy ask_dev grant (CHAOS-14804).
+const grantCopyRevision = "0171"
+
 // forwardOnlyRevisions are the tail revisions declared forward-only: their down file must only refuse. Every other tail
 // revision must go down to its previous schema; a down file that only refuses does not make a revision forward-only.
-var forwardOnlyRevisions = map[string]bool{dropServiceCredentialsRevision: true}
+var forwardOnlyRevisions = map[string]bool{dropServiceCredentialsRevision: true, grantCopyRevision: true}
 
 func nextRevision(revision string) string {
 	n, err := strconv.Atoi(revision)

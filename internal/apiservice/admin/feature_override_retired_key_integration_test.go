@@ -193,6 +193,7 @@ VALUES ($1, 'retiredkey-noflag', 'retiredkey-noflag', 'team', 'stripe', true, no
 			t.Fatalf("rows=%v, want none", stored)
 		}
 	})
+	venueoracle.WriteGoOnlyProof(t, "CHAOS-14861 admin override create of the retired key: stored row, response and not-found answer")
 }
 
 // detailOnly reports whether the body is exactly {"detail": want}.

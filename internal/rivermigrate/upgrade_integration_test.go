@@ -28,12 +28,12 @@ import (
 // step named.
 func TestUpgradeRunsTheJobEndToEnd(t *testing.T) {
 	ctx := context.Background()
-	postgres, err := containers.StartPostgres(ctx)
+	postgres, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}
 	t.Cleanup(func() { _ = postgres.Close(context.Background()) })
-	clickhouseInstance, err := containers.StartClickHouse(ctx)
+	clickhouseInstance, err := containers.StartClickHouseIsolated(ctx)
 	if err != nil {
 		t.Fatalf("start clickhouse: %v", err)
 	}

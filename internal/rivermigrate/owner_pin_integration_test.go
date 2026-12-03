@@ -23,7 +23,7 @@ import (
 // under the same pin is refused before any DDL.
 func TestMigrateRiverAsThePinnedNosuperuserDatabaseOwner(t *testing.T) {
 	ctx := context.Background()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

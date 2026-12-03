@@ -22,7 +22,7 @@ import (
 // revokes); off again, a migrate run grants them back (the rollback).
 func TestMigrateRiverRefreshTokensGrantsFollowAuthProxySessions(t *testing.T) {
 	ctx := context.Background()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

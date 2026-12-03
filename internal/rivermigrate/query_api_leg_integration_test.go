@@ -29,7 +29,7 @@ import (
 // failure `applied` tolerates; it says nothing about the query-api leg.
 func TestMigrateRiverAppliesTheQueryAPILegOnlyWhenNamed(t *testing.T) {
 	ctx := context.Background()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

@@ -43,7 +43,7 @@ VALUES ($1, $2, NULL, NULL, 'n', NULL, 'local', NULL, NULL, true, false, 0, NULL
 func TestMigrateRiverUsersGrantsFollowPlatformRolesOwned(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

@@ -27,7 +27,7 @@ import (
 func TestMigrateRiverAuthTableGrantsFollowOrgProvisioningAndUsersOwned(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

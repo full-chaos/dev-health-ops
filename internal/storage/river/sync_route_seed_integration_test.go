@@ -83,7 +83,7 @@ func outcomesOf(result riverstore.MigrationResult) map[string]string {
 func TestMigrateMovesOnlyTheRetiredCelerySyncRoutes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

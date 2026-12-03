@@ -273,7 +273,9 @@ func TestNativeMaterializerRejectsReplayWhenWatermarkChangesAfterDomainCommit(t 
 	if _, err := materializeAndCommit(t, fixture, materializer, fixture.occurrence); !errors.Is(err, crash) {
 		t.Fatalf("first materialize=%v", err)
 	}
-	if _, err := fixture.pool.Exec(context.Background(), `UPDATE sync_watermarks SET last_synced_at=last_synced_at+interval '1 hour'`); err != nil {
+	// A watermark that moved forward gives a later start; the replay keeps the committed one (CHAOS-14114). One that
+	// moved back gives an earlier start no earlier attempt can have committed, so the replay is still refused.
+	if _, err := fixture.pool.Exec(context.Background(), `UPDATE sync_watermarks SET last_synced_at=last_synced_at-interval '1 hour'`); err != nil {
 		t.Fatal(err)
 	}
 	materializer.afterDomainCommit = nil

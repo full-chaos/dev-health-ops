@@ -186,15 +186,4 @@ var isolatedTests = map[string][]string{
 // sharedPathDebt is the part of isolatedTests that still starts its server
 // with containers.StartPostgres, directly or through a helper. A row leaves
 // when its test takes a private server; none is added.
-var sharedPathDebt = map[string][]string{
-	"internal/storage/postgres/ownermove": {
-		"TestALockWaitPastTheTimeoutRollsBack",
-		"TestDryRunChangesNothing",
-		"TestMoveRefusals",
-		"TestMoveRewritesGrantorsAndKeepsEveryPrivilegeSet",
-		"TestPin",
-		"TestPinCallsOnlyPgCatalogFunctions",
-		"TestPlanReadsOnlyAndPredictsTheApply",
-		"TestRestoreBringsBackEveryACLByteForByteAndAMoveWorksAgain",
-	},
-}
+var sharedPathDebt = map[string][]string{}

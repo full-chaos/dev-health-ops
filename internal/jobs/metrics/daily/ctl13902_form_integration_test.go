@@ -53,14 +53,15 @@ CROSS JOIN
        AND day >= toDate('2030-01-01') AND day <= toDate('2030-12-31')) AS fin;
 `
 
-// ctl13902Statement is the text the card sends: from the "-- stmt1 " line to the end, without the closing ";".
+// ctl13902Statement is the text the card sends: from the line that starts with "-- stmt1 " to the end, without the closing ";"
+// (the card cut rule; the header names the marker inside a comment line, which is not a start line).
 func ctl13902Statement(t *testing.T, form string) string {
 	t.Helper()
-	at := strings.Index(form, "-- stmt1 ")
+	at := strings.Index(form, "\n-- stmt1 ")
 	if at < 0 {
-		t.Fatal("the form has no '-- stmt1 ' marker")
+		t.Fatal("the form has no line that starts with '-- stmt1 '")
 	}
-	return strings.TrimSuffix(strings.TrimSpace(form[at:]), ";")
+	return strings.TrimSuffix(strings.TrimSpace(form[at+1:]), ";")
 }
 
 type ctl13902Read struct{ rowsRaw, rowsFinal, maxComputedAt, finalHash, readRowsCap string }

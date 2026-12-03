@@ -677,6 +677,10 @@ const nullableIntoPlainSites = `
 // name another table's marker columns are refused by the server. Read by hand: the select list, the column types and the
 // nine scan targets are unchanged (day Date into **time.Time, the Float64 means and Nullable(Float64) sums into **float64,
 // partial_rows UInt64 into **uint64); only a WHERE line and two HAVING clauses were added.
+// CHAOS-14387: the readDaily pin is re-pinned by hand, digest copied from the hosted TestScanTypeCensus failure output (not computed):
+// the release-confidence subquery also counts, per day, the repository rows whose factor is unknown (countIf of a Nullable(Float64)
+// read of factors_json, wrapped in toUInt64). The four new columns are UInt64 (Nullable after the FULL OUTER JOIN, join_use_nulls = 1),
+// scanned into **uint64 like partial_rows; the nine earlier columns and their targets are unchanged.
 // CHAOS-14008: two pins re-pinned by hand after reading the moved statement, digests copied from the local TestScanTypeCensus
 // failure output (not computed). The testops_coverage_metrics_daily row that retires a day carries the new UInt8 column retracted
 // (not Nullable); dedupFromMeasureSource wraps its SELECT * in a WHERE (liverow predicate); scan targets and types are unchanged:
@@ -1058,7 +1062,7 @@ internal/queryapi/routeswitch/class_decision_switch.go|Enabled|*string|8149f326d
 internal/queryapi/sankey/queries.go|fetchExpenseCounts|*float64,*float64,*float64|ac8f72260b87|not-describable
 internal/queryapi/sankey/queries.go|fetchStateStatusCounts|*string,*float64|f8e8e662bfe4|not-describable
 internal/queryapi/server/mcp_route.go|Scan|[]any|1e279b7ab0b3|variadic-destinations
-internal/queryapi/testopsrisk/testopsrisk.go|readDaily|**time.Time,**float64,**float64,**float64,**float64,**float64,**float64,**uint64,**float64|71a554202eff|not-describable
+internal/queryapi/testopsrisk/testopsrisk.go|readDaily|**time.Time,**float64,**float64,**float64,**float64,**float64,**float64,**uint64,**float64,**uint64,**uint64,**uint64,**uint64|1dc522742bcf|not-describable
 internal/queryapi/throughputforecast/clickhouse.go|loadBacklog|*uint64,*uint64,*uint64,*time.Time|3b5624d422db|not-describable
 internal/queryapi/throughputforecast/clickhouse.go|loadStaleWIP|**float64,**float64,*uint64,*uint64,*time.Time|489a3c40fec3|not-describable
 internal/queryapi/throughputforecast/clickhouse.go|loadThroughputHistory|[]any|60c44c98cbac|variadic-destinations

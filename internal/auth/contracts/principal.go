@@ -16,10 +16,9 @@ const PrincipalSurface = "principal.v1"
 // PrincipalSchemaVersion is the only schema_version this package accepts.
 //
 // TRD section 21: contract evolution is additive within v1; breaking
-// semantics require v2. Distinct from the three other version-shaped values
-// in this system -- the effective-principal envelope's `v` claim, a
-// principal's credential generation counter, and the "v1" path segment --
-// which move independently.
+// semantics require v2. Distinct from the two other version-shaped values
+// in this system -- a principal's credential generation counter and the "v1"
+// path segment -- which move independently.
 const PrincipalSchemaVersion = "principal.v1"
 
 // Revision is a monotonic revision counter decoded leniently enough to match
@@ -251,10 +250,9 @@ type Delegation struct {
 //   - no IsSuperuser -- TRD section 3 and G-23 move platform authority to a
 //     separate role/action namespace resolved against CURRENT state.
 //
-// The existing effective-principal envelope
-// (internal/queryapi/principal/claims.go) carries all four today. It is
-// the compatibility implementation this migration retires; a reader diffing
-// against it will find four things "missing", and the absence is the design.
+// The retired effective-principal envelope carried all four. It was the
+// compatibility implementation this migration retired, and its class and
+// claim schema are deleted; the absence here is the design.
 type Principal struct {
 	SchemaVersion string `json:"schema_version"`
 	// PrincipalID is the stable authorization subject (TRD section 8 rule 1,

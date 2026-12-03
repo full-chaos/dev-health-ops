@@ -13,7 +13,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/internalidentity"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/routeswitch"
 )
 
@@ -133,7 +132,7 @@ func newAccessStackRefusing(t *testing.T, store queryAPIUserStore, setup *access
 			"query": public.server.Handler, "internal": internal.server.Handler, "mcp": mcp.server.Handler,
 			"operator": operator.Handler(),
 		},
-		envelope: iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"}),
+		envelope: iaEnvelope(t, priv, retiredEnvelope{OrgID: ecOrg.String(), Role: "admin"}),
 		edge:     ecMintHS256Token(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5}),
 		reader:   reader,
 		priv:     priv,

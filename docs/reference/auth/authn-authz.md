@@ -92,14 +92,13 @@ auth-service:
 
 ## Access tokens
 
-go-api and query-api take a bearer access token. Four access-token shapes exist. The route's profile row names which shape it accepts. The validator picks one verifier from the row and the token's JOSE header (`alg`, and `typ` where the row names a `typ`). It never tries several (`internal/auth/accessverify/accessverify.go`).
+go-api and query-api take a bearer access token. Three access-token shapes exist. The route's profile row names which shape it accepts. The validator picks one verifier from the row and the token's JOSE header (`alg`, and `typ` where the row names a `typ`). It never tries several (`internal/auth/accessverify/accessverify.go`).
 
 | Shape | Class | Header | Used by |
 | --- | --- | --- | --- |
 | Legacy edge token | `ops_access_token_hs256` | `alg` HS256 | none: the class is `retired`, every row refuses it (`alg_not_allowed`) |
 | User access token | `user_access_token` | `alg` EdDSA, `typ` `at+jwt`, audience `dev-health-api` | go-api (196 rows), query-api only when `AUTH_ACCESS_TOKEN_ISSUER` is set, auth-service lists the class on 6 session, identity and change-password rows, but the validator text of those rows describes an HS256 token only |
 | Workload token | `workload_token` | `typ` `workload+jwt` | go-api (4 rows), auth-service internal routes |
-| Effective principal envelope | `effective_principal_envelope` | `alg` EdDSA | none: the class is `retired`, query-api refuses it on every route as an unaccepted bearer |
 
 Sources: `class_disambiguator` and `access_token_validation` in `endpoint-profiles.go-api.json`; the validator text of `endpoint-profiles.query-api.json`; `internal/queryapi/server/rest_error_response.go` (`authenticateRESTRequest`).
 
@@ -113,7 +112,7 @@ Token audiences and the classes that may carry them are in `contracts/auth/v1/vo
 | `auth-service` | `user_access_token`, `workload_token` | `dev-health-auth-service` |
 | `acr-api` | `user_access_token` | `dev-health-acr-api` |
 | `acr-mcp` | `user_access_token` | `dev-health-acr-mcp` |
-| `query-api` | `effective_principal_envelope` | `dev-health-query-api` |
+| `query-api` | none (its envelope class is deleted) | `dev-health-query-api` |
 
 ## Request order in go-api
 

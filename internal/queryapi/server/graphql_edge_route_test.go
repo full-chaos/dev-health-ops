@@ -20,7 +20,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/internalidentity"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pepgate"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/routeswitch"
 )
 
@@ -101,7 +100,7 @@ func edgeHarnessWith(t *testing.T, store *fakeEdgeStore, sw routeswitch.Switch) 
 	handler := chain.ServeHTTP
 	member := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
 	nonmember := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: "99999999-9999-9999-9999-999999999999", tokenVersion: 5})
-	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})
+	envelope := iaEnvelope(t, priv, retiredEnvelope{OrgID: ecOrg.String(), Role: "admin"})
 	return handler, ran, member, nonmember, envelope
 }
 

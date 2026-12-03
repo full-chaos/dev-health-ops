@@ -34,12 +34,12 @@
       "why": "The legacy HS256 compatibility profile (TRD section 16) is expressible, so the enum is not accidentally EdDSA-only."
     },
     {
-      "file": "valid-multi-class-envelope-vs-ops-token.json",
+      "file": "valid-multi-class-workload-vs-ops-token.json",
       "why": "Two signed classes with different algorithms: `tokens` states each class's pins, keyed by class id (CHAOS-10173). The positive half of the exactly-one-of rule."
     },
     {
-      "file": "valid-multi-class-envelope-vs-user-token-by-typ.json",
-      "why": "The envelope and the user access token share Bearer and alg EdDSA; only the JWS typ separates them, so the selector is jwt_header_typ/jwt (the envelope's). Each class pins its own typ."
+      "file": "valid-multi-class-workload-vs-user-token-by-typ.json",
+      "why": "The workload token and the user access token share Bearer and alg EdDSA; only the JWS typ separates them, so the selector is jwt_header_typ/workload+jwt (the workload token's). Each class pins its own typ."
     },
     {
       "file": "valid-multi-class-content-type-selector.json",
@@ -400,15 +400,15 @@
   ],
   "reject_by_client": [
     {
-      "file": "invalid-user-access-token-pins-the-envelope-typ.json",
-      "why": "Schema-valid, refused by the profile gate: the route accepts user_access_token but pins typ jwt, the envelope's typ, not the class marker at+jwt."
+      "file": "invalid-user-access-token-pins-a-plain-jwt-typ.json",
+      "why": "Schema-valid, refused by the profile gate: the route accepts user_access_token but pins typ jwt, a plain JWT typ, not the class marker at+jwt."
     },
     {
-      "file": "invalid-envelope-pins-the-access-token-typ.json",
-      "why": "The mirror case: the route accepts effective_principal_envelope but pins typ at+jwt, not the class marker jwt."
+      "file": "invalid-workload-token-pins-the-access-token-typ.json",
+      "why": "The mirror case: the route accepts workload_token but pins typ at+jwt, not the class marker workload+jwt."
     },
     {
-      "file": "invalid-tokens-envelope-and-user-token-typs-swapped.json",
+      "file": "invalid-tokens-workload-and-user-token-typs-swapped.json",
       "why": "The per-class tokens form: each class pins the other class's typ. The gate holds every block to its own key's class."
     },
     {

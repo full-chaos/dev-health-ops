@@ -1,6 +1,6 @@
 {
   "accepted_credential_classes": [
-    "effective_principal_envelope"
+    "workload_token"
   ],
   "action": "members.invite",
   "cache_class": "none",
@@ -15,7 +15,7 @@
   "tenant_requirement": "active_membership",
   "token": {
     "algorithm": "EdDSA",
-    "audience": "dev-health-query-api",
+    "audience": "dev-health-api",
     "issuer": "dev-health-ops",
     "token_type": "at+jwt"
   }

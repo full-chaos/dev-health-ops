@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	envelopeClass        = "effective_principal_envelope"
 	opsRefreshTokenClass = "ops_refresh_token"
 )
 
@@ -101,18 +100,6 @@ func TestTheOpsRefreshTokenClassIsRetired(t *testing.T) {
 	}
 	if !retired[opsRefreshTokenClass] {
 		t.Fatalf("%s is not status retired in credential-classes.json", opsRefreshTokenClass)
-	}
-}
-
-// The effective-principal envelope is retired: no endpoint-profile row may accept it, and query-api refuses it on every
-// plane with the answer an unaccepted bearer gets there.
-func TestTheEnvelopeClassIsRetired(t *testing.T) {
-	retired, err := retiredClassIDs(readContractFile(t, "credential-classes.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !retired[envelopeClass] {
-		t.Fatalf("%s is not status retired in credential-classes.json", envelopeClass)
 	}
 }
 

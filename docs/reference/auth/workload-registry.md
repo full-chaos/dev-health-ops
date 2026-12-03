@@ -55,7 +55,7 @@ A workload token carries only an audience whose classes include `workload_token`
 | `dev-health-api` | `dev-health-ops-api`, `dev-health-query-api` |
 | `auth-service` | `dev-health-auth-service` |
 
-The audience `query-api` is a different class (`effective_principal_envelope`). A workload token never carries it.
+The audience `query-api` lists no class: its only class, the effective-principal envelope, is deleted. A workload token never carries it.
 
 ## Why each workload has its own identity
 

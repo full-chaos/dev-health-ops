@@ -45,7 +45,7 @@ func newRESTFixtureServing(t *testing.T, store *accessStore, setup *accessSetup,
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &restFixture{priv: priv, envelope: iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})}
+	f := &restFixture{priv: priv, envelope: iaEnvelope(t, priv, retiredEnvelope{OrgID: ecOrg.String(), Role: "admin"})}
 	if setup != nil {
 		f.reader = setup.reader
 		if err := routeEdgeVerifier(edge, setup.opts); err != nil {

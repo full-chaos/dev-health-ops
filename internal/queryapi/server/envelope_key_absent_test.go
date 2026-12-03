@@ -148,7 +148,7 @@ func TestReadinessProbesWithoutEnvelopeKey(t *testing.T) {
 func TestRESTRowsRefuseTheEnvelopeWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
 	priv := iaKey(t)
-	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})
+	envelope := iaEnvelope(t, priv, retiredEnvelope{OrgID: ecOrg.String(), Role: "admin"})
 	refusal := answer{http.StatusUnauthorized, restRefusal}
 	for _, set := range []map[string]string{nil, fullKeyEnv(writeAbsentKeyJWKS(t, true))} {
 		getenv := absentKeyEnv(set)
@@ -211,7 +211,7 @@ func TestRESTCarrierWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
 	m := newAccessMinter(t)
 	priv := iaKey(t)
-	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})
+	envelope := iaEnvelope(t, priv, retiredEnvelope{OrgID: ecOrg.String(), Role: "admin"})
 	without := absentKeyRESTMux(t, testAccess(m.keys, nil, accessTestNow))
 	send := func(handler http.Handler, bearer string) answer {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/home", nil)
@@ -236,7 +236,7 @@ func TestRESTCarrierWithoutEnvelopeKey(t *testing.T) {
 func TestQueryCarrierRefusesTheEnvelopeWithoutEnvelopeKey(t *testing.T) {
 	quietStdLog(t)
 	priv := iaKey(t)
-	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "admin"})
+	envelope := iaEnvelope(t, priv, retiredEnvelope{OrgID: "org-1", Role: "admin"})
 	handler, seen := iaDispatch(t)
 	send := func(bearer string) answer {
 		body, err := json.Marshal(map[string]string{"query": iaDocument})

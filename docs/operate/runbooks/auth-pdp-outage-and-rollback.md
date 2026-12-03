@@ -144,7 +144,7 @@ An allow is served only if query-api carries out every obligation. A `redaction`
 
 ### What stays on the legacy path
 
-- The HS256 edge token (`ops_access_token_hs256`) and the effective-principal envelope (`effective_principal_envelope`) never ask the PDP in any mode. Each accepted call counts in `dev_health_query_api_pdp_exempt_total{class,action}`.
+- The HS256 edge token (`ops_access_token_hs256`) and the deleted effective-principal envelope never ask the PDP in any mode: every route refuses them as unaccepted bearers, so `dev_health_query_api_pdp_exempt_total{class,action}` stays at zero.
 - A go-api impersonation session carried by the admin's own token keeps the legacy answer on GraphQL.
 - A superuser with no organization keeps the legacy answer and asks nothing. It counts `result="no_org"`.
 - A root whose action is not organization-scoped (the platform actions) keeps its own legacy decision.

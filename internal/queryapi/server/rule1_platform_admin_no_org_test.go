@@ -31,7 +31,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp/pdptest"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/people"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/timewindow"
 )
 
@@ -712,7 +711,7 @@ func TestRule1RoutedEdgeTokenIsTheRetiredClass(t *testing.T) {
 func TestRule1EnvelopeIsTheRetiredClass(t *testing.T) {
 	quietStdLog(t)
 	envelope := rule1Class{"envelope", false, "", "", func(t *testing.T, _ *accessMinter, f *restFixture) string {
-		return iaEnvelope(t, f.priv, principal.Claims{Role: "admin", IsSuperuser: true, IsSuperuserVerified: true})
+		return iaEnvelope(t, f.priv, retiredEnvelope{Role: "admin", IsSuperuser: true, IsSuperuserVerified: true})
 	}}
 	for _, route := range rule1Routes() {
 		got := rule1Serve(t, route, envelope)

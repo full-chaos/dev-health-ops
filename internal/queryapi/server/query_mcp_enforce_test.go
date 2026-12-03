@@ -16,7 +16,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp/pdptest"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/routeswitch"
 )
 
@@ -258,7 +257,7 @@ func TestQueryRetiredClassesAreNotAsked(t *testing.T) {
 	srv := pdptest.New(t)
 	env := qmEnv(t, srv, pdp.ModeEnforce, "analytics", "")
 	p := newQMPlane(t, env, enforceDocAnalytics)
-	envelope := iaEnvelope(t, p.envelopeKey, principal.Claims{OrgID: ecOrg.String(), Role: "member"})
+	envelope := iaEnvelope(t, p.envelopeKey, retiredEnvelope{OrgID: ecOrg.String(), Role: "member"})
 	if got := p.queryRun(t, "/query", enforceDocAnalytics, qmBearer(envelope)); got.code != http.StatusUnauthorized || got.statements != 0 || got.roots != 0 {
 		t.Fatalf("envelope (a retired class): %d %q with %d statements, want 401 and nothing read", got.code, got.body, got.statements)
 	}

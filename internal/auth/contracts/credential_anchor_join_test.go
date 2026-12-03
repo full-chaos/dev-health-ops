@@ -10,9 +10,9 @@ import (
 )
 
 // joinWalkedClasses are the classes whose anchors other checks walk without reading their lines: the llm_api_keys
-// class (llm_api_keys_anchor_test.go) and the effective_principal_envelope class (the queryapi/server row walk). Their
-// line text is this package's pin check alone, so every such anchor must have a pin.
-var joinWalkedClasses = []string{"llm_api_keys", "effective_principal_envelope"}
+// class (llm_api_keys_anchor_test.go). Their line text is this package's pin check alone, so every such anchor must have
+// a pin.
+var joinWalkedClasses = []string{"llm_api_keys"}
 
 // unpinnedAnchors lists the ops anchors of classes that no pin covers (path:line-end), sorted; counted is how many
 // anchors it walked.
@@ -42,7 +42,7 @@ func unpinnedAnchors(document []byte, pins []anchorPin, classes []string) (missi
 	return missing, counted, nil
 }
 
-func TestEnvelopeAndLLMKeyAnchorsAllHaveAPin(t *testing.T) {
+func TestLLMKeyAnchorsAllHaveAPin(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(ContractsDir(testRoot(t)), "credential-classes.json"))
 	if err != nil {
 		t.Fatal(err)

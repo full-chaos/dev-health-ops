@@ -100,7 +100,7 @@ func newSeamStack(t *testing.T, route seamRoute) *seamStack {
 		t.Fatal(err)
 	}
 	s := &seamStack{t: t, route: route, mux: http.NewServeMux(), client: &teamScopeReachClient{}, user: minter.mint(ecUser, nil, nil),
-		envelope: iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})}
+		envelope: iaEnvelope(t, priv, retiredEnvelope{OrgID: ecOrg.String(), Role: "admin"})}
 	inner := route.handler(t, s.client)
 	s.mux.HandleFunc(route.pattern, func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := authenticateRESTRequest(w, r, edge, route.name)

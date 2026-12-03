@@ -108,8 +108,14 @@ func loadQueryMatrixClasses(t *testing.T) []matrixClassDef {
 		}
 		out = append(out, class)
 	}
-	return out
+	return append(out, deletedEnvelopeClass)
 }
+
+// deletedEnvelopeClass is the effective-principal envelope, deleted from credential-classes.json (CHAOS-13297). Its
+// markers stay here so the matrix still sends a validly signed envelope to every row and holds it to no key or store read.
+var deletedEnvelopeClass = matrixClassDef{id: "effective_principal_envelope", markers: map[string][]string{
+	"authorization_scheme": {"Bearer"}, "jwt_header_alg": {"EdDSA"}, "jwt_header_typ": {"jwt"},
+}}
 
 // queryMatrixNotDriven are the classes the matrix sends no request head for: wrongclass derives the carrier of each
 // class from its credential-classes.json markers, and a class with no carrier, or one carried in a body, has no head.
@@ -180,7 +186,7 @@ func TestCredentialClassMatrixQueryAPI(t *testing.T) {
 			}
 		})
 	}
-	restEnvelope := iaEnvelope(t, restPriv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})
+	restEnvelope := iaEnvelope(t, restPriv, retiredEnvelope{OrgID: ecOrg.String(), Role: "admin"})
 
 	filler := strings.Repeat("A", 43)
 	carrierFor := func(class matrixClassDef, envelope string) (queryMatrixCell, bool) {
@@ -263,7 +269,7 @@ func TestCredentialClassMatrixQueryAPI(t *testing.T) {
 					if got.Status == http.StatusUnauthorized || !served(got.Status) {
 						t.Errorf("%s @%s: accepted class %s answered %d", c.row.id, c.listener, class.id, got.Status)
 					}
-					if class.id != "effective_principal_envelope" && keys+store == 0 {
+					if keys+store == 0 {
 						t.Errorf("%s @%s: accepted class %s made no lookup: the counters do not see it", c.row.id, c.listener, class.id)
 					}
 					continue

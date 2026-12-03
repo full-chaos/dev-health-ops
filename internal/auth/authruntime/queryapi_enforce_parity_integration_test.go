@@ -53,7 +53,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/internalidentity"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/server"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
@@ -582,9 +581,9 @@ func (v *qpVenue) bearer(t *testing.T, ctx context.Context, user uuid.UUID, org 
 // envelope is a fresh effective-principal envelope of the member in org A (a retired class: query-api refuses it).
 func (v *qpVenue) envelope(t *testing.T) string {
 	t.Helper()
-	claims := principal.Claims{SchemaVersion: principal.SupportedSchemaVersion, OrgID: v.orgA.String(), Role: "member",
-		RegisteredClaims: jwt.RegisteredClaims{Issuer: qpEnvelopeIssuer, Audience: jwt.ClaimStrings{qpEnvelopeAudience},
-			Subject: v.member.String(), ID: uuid.NewString(), ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))}}
+	claims := jwt.MapClaims{"v": 1, "org_id": v.orgA.String(), "role": "member", "iss": qpEnvelopeIssuer,
+		"aud": []string{qpEnvelopeAudience}, "sub": v.member.String(), "jti": uuid.NewString(),
+		"exp": time.Now().Add(time.Minute).Unix()}
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 	token.Header["kid"] = qpEnvelopeKID
 	signed, err := token.SignedString(v.envKey)

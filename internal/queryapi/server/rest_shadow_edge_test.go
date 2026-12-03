@@ -14,7 +14,6 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp/pdptest"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // CHAOS-13073 r1 (acp ruling D6714 / 13106 option D): a delegated token is counted impersonation_refused before any skip
@@ -76,7 +75,7 @@ func TestRESTShadowDelegationAndOrgRequiredEveryPath(t *testing.T) {
 				token = m.mint(ecUser, extra, nil)
 			case "envelope":
 				by := delegate
-				token = iaEnvelope(t, f.priv, principal.Claims{OrgID: org, Role: "admin", ImpersonatedBy: &by})
+				token = iaEnvelope(t, f.priv, retiredEnvelope{OrgID: org, Role: "admin", ImpersonatedBy: &by})
 			}
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader()))
 			t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })

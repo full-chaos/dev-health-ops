@@ -111,8 +111,8 @@ func TestQueryAPIEndpointProfilesValidateAndUseTheClosedVocabularies(t *testing.
 			}
 		}
 	}
-	if !frozen["effective_principal_envelope"] {
-		t.Error("the effective_principal_envelope class is missing from credential-classes.json")
+	if frozen["effective_principal_envelope"] {
+		t.Error("the deleted effective_principal_envelope class is back in credential-classes.json")
 	}
 }
 

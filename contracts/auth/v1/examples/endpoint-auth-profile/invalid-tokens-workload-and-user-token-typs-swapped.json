@@ -1,6 +1,6 @@
 {
   "accepted_credential_classes": [
-    "effective_principal_envelope",
+    "workload_token",
     "user_access_token"
   ],
   "access_token_validation": {
@@ -10,7 +10,7 @@
   "cache_class": "none",
   "class_disambiguator": {
     "kind": "jwt_header_typ",
-    "name": "jwt"
+    "name": "workload+jwt"
   },
   "classification": "protected",
   "current_state_required": true,
@@ -22,17 +22,17 @@
   "schema_version": "endpoint-auth-profile.v1",
   "tenant_requirement": "active_membership",
   "tokens": {
-    "effective_principal_envelope": {
-      "algorithm": "EdDSA",
-      "audience": "dev-health-query-api",
-      "issuer": "dev-health-ops",
-      "token_type": "at+jwt"
-    },
     "user_access_token": {
       "algorithm": "EdDSA",
       "audience": "dev-health-api",
       "issuer": "https://auth.fullchaos.dev",
-      "token_type": "jwt"
+      "token_type": "workload+jwt"
+    },
+    "workload_token": {
+      "algorithm": "EdDSA",
+      "audience": "dev-health-api",
+      "issuer": "dev-health-ops",
+      "token_type": "at+jwt"
     }
   }
 }

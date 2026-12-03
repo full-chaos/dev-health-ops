@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // The platform gate and the org check, exercised through the real /query
@@ -40,7 +38,7 @@ func TestProductTelemetryRoute_GatesThroughTheInternalIdentity(t *testing.T) {
 		carrier func(*http.Request)
 	}{
 		{"no credential", nil},
-		{"the retired envelope", irBearer(signDataHealthEnvelope(t, priv, principal.Claims{OrgID: "org-1", IsSuperuser: true, IsSuperuserVerified: true}, valid))},
+		{"the retired envelope", irBearer(signDataHealthEnvelope(t, priv, retiredEnvelope{OrgID: "org-1", IsSuperuser: true, IsSuperuserVerified: true}, valid))},
 	} {
 		t.Run("platform "+tc.name, func(t *testing.T) {
 			if code, body := platform(tc.carrier); code != http.StatusUnauthorized || strings.Contains(body, "totals") {

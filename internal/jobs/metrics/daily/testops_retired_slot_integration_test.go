@@ -715,8 +715,8 @@ func TestTestopsRetiredSlotReadsStayInTheirScans(t *testing.T) {
 	// the window source + SuiteRowsNewestAttempt with a window: newest x2, legacy-id, retired, retired legacy-id + its retired,
 	// each + its window run set
 	const keptToday = 1 + 12
-	const notRetired = 6 // retired, retired legacy-id + its retired; each + its window run set
 	const offDefault = 2 // one reference to off_default: window_runs twice (and one ci_pipeline_runs scan)
+	const caseDays = 2   // CaseSuiteDays: one read of the suite rows + its window run set
 	statements := []struct {
 		name                                             string
 		suiteScans, caseScans, pipeScans, mks, repoScans uint64
@@ -726,11 +726,13 @@ func TestTestopsRetiredSlotReadsStayInTheirScans(t *testing.T) {
 			return loadNativeTestopsSuites(ctx, stack.conn, accumulator, org, repoID, start, end)
 		}},
 		// The case aggregate reads the default branch first (repos), under the same query id.
-		{"case aggregate", keptToday + (1 + notRetired) + (1 + notRetired) + 2*offDefault, 1, 2, 0, 1, func(ctx context.Context) error {
+		// CHAOS-13930: the case reads read the suite table once (CaseSuiteDays: the read and its window run set), the aggregate
+		// bounds its case scan by the window run set, and off_default is referenced once.
+		{"case aggregate", caseDays + 1 + offDefault, 1, 1, 0, 1, func(ctx context.Context) error {
 			_, err := loadNativeTestopsCaseAggregate(ctx, stack.conn, accumulator, org, repoID, historyStart, start, end)
 			return err
 		}},
-		{"off-default check", offDefault + keptToday + (1 + notRetired), 1, 1, 0, 0, func(ctx context.Context) error {
+		{"off-default check", offDefault + caseDays, 1, 1, 0, 0, func(ctx context.Context) error {
 			_, err := hasNativeTestopsOffDefaultCaseToday(ctx, stack.conn, org, repoID, "main", historyStart, start, end)
 			return err
 		}},
@@ -806,21 +808,27 @@ func retiredBaseCaseAggregateSQL(t *testing.T) string {
 // retiredBaseReaderSQL is the SQL of the first conn.Query call of function in the base reader source.
 func retiredBaseReaderSQL(t *testing.T, function string) string {
 	t.Helper()
-	source, err := os.ReadFile(filepath.Join("testdata", retiredBaseReaderFile))
+	return pinnedReaderSQL(t, retiredBaseReaderFile, retiredBaseReaderSHA256, function, map[string]string{
+		"offDefaultCTE":          "",
+		"offDefaultExclusion":    "",
+		"testopsKeptSuitesToday": testopsSuiteResultsSource + "\n  AND " + retiredBaseRule(t, "window"),
+	})
+}
+
+// pinnedReaderSQL is the SQL of the first conn.Query call of function in a pinned copy of a reader source (testdata/name, pinned by
+// its sha256), its concatenation evaluated with values for the identifiers it names.
+func pinnedReaderSQL(t *testing.T, name, sha256Hex, function string, values map[string]string) string {
+	t.Helper()
+	source, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum := sha256.Sum256(source); hex.EncodeToString(sum[:]) != retiredBaseReaderSHA256 {
-		t.Fatalf("%s sha256 %x, pinned %s: the base reader source was edited", retiredBaseReaderFile, sum, retiredBaseReaderSHA256)
+	if sum := sha256.Sum256(source); hex.EncodeToString(sum[:]) != sha256Hex {
+		t.Fatalf("%s sha256 %x, pinned %s: the base reader source was edited", name, sum, sha256Hex)
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), "testops_native_clickhouse.go", source, 0)
 	if err != nil {
 		t.Fatal(err)
-	}
-	values := map[string]string{
-		"offDefaultCTE":          "",
-		"offDefaultExclusion":    "",
-		"testopsKeptSuitesToday": testopsSuiteResultsSource + "\n  AND " + retiredBaseRule(t, "window"),
 	}
 	var evaluate func(ast.Expr) string
 	evaluate = func(expression ast.Expr) string {

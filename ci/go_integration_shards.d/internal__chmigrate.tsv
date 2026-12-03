@@ -1,1 +1,13 @@
-internal/chmigrate	373
+internal/chmigrate	1700
+split-by-test	3
+TestFloor13902v19Peak	700
+TestFloor13902v19SplitEqualFloor5	120
+TestFloor13902v19FiresAndPin	90
+TestFloor13902v19SkewHeavyRepo	60
+TestFloor13902v18SizeCallS	240
+TestFloor13902v18SizeSkewDeepenOrgMarks	150
+TestFloor13902v18SizeCapOtherOrgLarge	200
+TestFloor13902v6EveryGateFires	130
+TestFloor13902v6EqualsFloor5RowsMutantsAndQ0	90
+TestMigration147RepeatedNoChangeRefreshesAppendNothing	85
+TestFloor13902v18SizeCoverCells	60

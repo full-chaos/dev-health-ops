@@ -20,7 +20,6 @@ var unplannedRoutes = map[string]string{
 	"gitlab/blame":                   "no GitLab blame budget term exists in gitLabRequestPlan",
 	"gitlab/feature-flags":           "no GitLab feature-flags budget term exists in gitLabRequestPlan",
 	"gitlab/files":                   "no GitLab files budget term exists in gitLabRequestPlan",
-	"gitlab/prs":                     "no GitLab prs budget term exists in gitLabRequestPlan",
 	"gitlab/repo-metadata":           "no GitLab repo-metadata budget term exists in gitLabRequestPlan",
 	"gitlab/security":                "no GitLab security budget term exists in gitLabRequestPlan",
 	"gitlab/work-items":              "no GitLab work-items budget term exists in gitLabRequestPlan",
@@ -103,6 +102,7 @@ var harnessProvenRoutes = map[string]bool{
 	"github/deployments": true,
 	"gitlab/deployments": true,
 	"github/prs":         true,
+	"gitlab/prs":         true,
 }
 
 // harnessRemainingRoutes pins every OTHER planned route: a real,

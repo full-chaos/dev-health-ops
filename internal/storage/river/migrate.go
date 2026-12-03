@@ -123,6 +123,10 @@ type MigrationOptions struct {
 	// coordinator may use. Each receives USAGE only; all other sequence
 	// privileges remain revoked.
 	CoordinatorSequences []string
+	// CoordinatorFunctions are the public SECURITY DEFINER functions the
+	// coordinator may execute, by regprocedure signature ("name(text, uuid)").
+	// Each receives EXECUTE after the leg's REVOKE, guarded by to_regprocedure.
+	CoordinatorFunctions []string
 	// APIRole is the dho api Service's Postgres role (API_DATABASE_ROLE).
 	// Optional, and applied only when the role exists: it is provisioned
 	// once by an operator (scripts/worker/provision_river_roles.sql with
@@ -137,6 +141,8 @@ type MigrationOptions struct {
 	APIGrants       []TableGrant
 	APIColumnGrants []ColumnGrant
 	APISequences    []string
+	// APIFunctions is the api role's twin of CoordinatorFunctions.
+	APIFunctions []string
 	// QueryAPIRole is the query-api service's Postgres role
 	// (QUERY_API_DATABASE_ROLE). Optional, and applied only when the role
 	// exists: an empty name, or a role not yet provisioned, skips the leg.
@@ -748,7 +754,8 @@ func validateCoordinatorOptions(options MigrationOptions) error {
 		// No coordinator provisioning requested. Grants supplied without a role
 		// are a caller bug, not a no-op: it would silently skip the grants the
 		// caller believed it was applying.
-		if len(options.CoordinatorGrants) != 0 || len(options.CoordinatorColumnGrants) != 0 || len(options.CoordinatorSequences) != 0 {
+		if len(options.CoordinatorGrants) != 0 || len(options.CoordinatorColumnGrants) != 0 || len(options.CoordinatorSequences) != 0 ||
+			len(options.CoordinatorFunctions) != 0 {
 			return ErrMigrationConfiguration
 		}
 		return nil
@@ -761,14 +768,18 @@ func validateCoordinatorOptions(options MigrationOptions) error {
 	if len(options.CoordinatorGrants) == 0 {
 		return ErrMigrationConfiguration
 	}
-	return validateGrantSet(options.CoordinatorGrants, options.CoordinatorColumnGrants, options.CoordinatorSequences)
+	if err := validateGrantSet(options.CoordinatorGrants, options.CoordinatorColumnGrants, options.CoordinatorSequences); err != nil {
+		return err
+	}
+	return validateFunctionSignatures(options.CoordinatorFunctions)
 }
 
 // validateAPIOptions checks the optional api role leg. Grants without a role
 // are a caller bug, as for the coordinator.
 func validateAPIOptions(options MigrationOptions) error {
 	if options.APIRole == "" {
-		if len(options.APIGrants) != 0 || len(options.APIColumnGrants) != 0 || len(options.APISequences) != 0 {
+		if len(options.APIGrants) != 0 || len(options.APIColumnGrants) != 0 || len(options.APISequences) != 0 ||
+			len(options.APIFunctions) != 0 {
 			return ErrMigrationConfiguration
 		}
 		return nil
@@ -779,7 +790,30 @@ func validateAPIOptions(options MigrationOptions) error {
 		options.APIRole == options.CoordinatorRole {
 		return ErrMigrationConfiguration
 	}
-	return validateGrantSet(options.APIGrants, options.APIColumnGrants, options.APISequences)
+	if err := validateGrantSet(options.APIGrants, options.APIColumnGrants, options.APISequences); err != nil {
+		return err
+	}
+	return validateFunctionSignatures(options.APIFunctions)
+}
+
+// functionSignature is a lowercase regprocedure signature: a name, then argument
+// type names (letters, digits, "_", spaces, an optional "[]") joined by ", ".
+var functionSignature = regexp.MustCompile(`^[a-z_][a-z0-9_]*\((?:[a-z][a-z0-9_ ]*(?:\[\])?(?:, [a-z][a-z0-9_ ]*(?:\[\])?)*)?\)$`)
+
+// validateFunctionSignatures refuses a malformed or repeated signature: each is
+// spliced into a GRANT statement and a to_regprocedure literal.
+func validateFunctionSignatures(signatures []string) error {
+	seen := make(map[string]struct{}, len(signatures))
+	for _, signature := range signatures {
+		if len(signature) > 512 || !functionSignature.MatchString(signature) {
+			return ErrMigrationConfiguration
+		}
+		if _, duplicate := seen[signature]; duplicate {
+			return ErrMigrationConfiguration
+		}
+		seen[signature] = struct{}{}
+	}
+	return nil
 }
 
 // validateGrantSet checks one role's injected posture: valid identifiers, no
@@ -856,7 +890,7 @@ func resolveAPIRole(
 				"api_role", options.APIRole)
 		}
 		options.APIRole = ""
-		options.APIGrants, options.APIColumnGrants, options.APISequences = nil, nil, nil
+		options.APIGrants, options.APIColumnGrants, options.APISequences, options.APIFunctions = nil, nil, nil, nil
 		return options, nil
 	}
 	if !eligible || migrationRole == options.APIRole {
@@ -1322,7 +1356,7 @@ func coordinatorGrantStatements(options MigrationOptions) []string {
 		return nil
 	}
 	return postureGrantStatements(options.CoordinatorRole, options.Schema,
-		options.CoordinatorGrants, options.CoordinatorColumnGrants, options.CoordinatorSequences)
+		options.CoordinatorGrants, options.CoordinatorColumnGrants, options.CoordinatorSequences, options.CoordinatorFunctions)
 }
 
 // apiGrantStatements is the api role's privilege policy, built exactly as
@@ -1333,12 +1367,15 @@ func apiGrantStatements(options MigrationOptions) []string {
 		return nil
 	}
 	return postureGrantStatements(options.APIRole, options.Schema,
-		options.APIGrants, options.APIColumnGrants, options.APISequences)
+		options.APIGrants, options.APIColumnGrants, options.APISequences, options.APIFunctions)
 }
 
 // postureGrantStatements emits one role's policy: REVOKE ALL on the public
-// and River schemas, then each injected grant guarded by to_regclass.
-func postureGrantStatements(roleName, riverSchema string, tables []TableGrant, columns []ColumnGrant, sequences []string) []string {
+// and River schemas, then each injected grant guarded by to_regclass, and
+// EXECUTE on each injected function guarded by to_regprocedure. The function
+// grants come after the REVOKE EXECUTE on every public function, so every run
+// ends with exactly the declared EXECUTE.
+func postureGrantStatements(roleName, riverSchema string, tables []TableGrant, columns []ColumnGrant, sequences, functions []string) []string {
 	role := pgx.Identifier{roleName}.Sanitize()
 	statements := []string{
 		"DO $$ BEGIN EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM %I', current_database(), '" + roleName + "'); END $$",
@@ -1394,6 +1431,13 @@ func postureGrantStatements(roleName, riverSchema string, tables []TableGrant, c
 		statements = append(statements,
 			"DO $$ BEGIN IF to_regclass('"+qualified+"') IS NOT NULL THEN GRANT USAGE ON SEQUENCE "+
 				pgx.Identifier{"public", sequence}.Sanitize()+" TO "+role+"; END IF; END $$",
+		)
+	}
+	for _, function := range functions {
+		qualified := "public." + function
+		statements = append(statements,
+			"DO $$ BEGIN IF to_regprocedure('"+qualified+"') IS NOT NULL THEN GRANT EXECUTE ON FUNCTION "+
+				qualified+" TO "+role+"; END IF; END $$",
 		)
 	}
 	return statements

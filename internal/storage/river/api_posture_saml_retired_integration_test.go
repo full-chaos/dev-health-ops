@@ -111,6 +111,7 @@ func TestAPIPostureAcceptsTheRetiredSAMLGrantsHeldOrRevoked(t *testing.T) {
 			})
 		}
 		options.APISequences = append(options.APISequences, posture.RequiredSequences...)
+		options.APIFunctions = append(options.APIFunctions, posture.RequiredFunctions...)
 		if _, err := riverstore.ApplyPinnedMigrations(ctx, adminPool, options); err != nil {
 			t.Fatalf("ApplyPinnedMigrations with the declared api posture: %v", err)
 		}

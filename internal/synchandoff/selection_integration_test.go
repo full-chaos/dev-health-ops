@@ -49,13 +49,20 @@ VALUES ($1, $2, $3::uuid, 'github', 'repository', $4, $4, $4, $5::json, $6, now(
 			t.Fatal(err)
 		}
 	}
-	mint := func(c Config, ids []string, offset int) (Trigger, error) {
+	// setup is the configuration row's state for this mint (rolled back with it): the database function re-reads the
+	// configuration, so a variant lives in the row, not only in the Config passed to Mint.
+	mint := func(c Config, ids []string, offset int, setup ...string) (Trigger, error) {
 		t.Helper()
 		tx, err := pool.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
+		for _, statement := range setup {
+			if _, err := tx.Exec(ctx, statement, c.ID); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
 		since, before := now.AddDate(0, 0, -2), now.AddDate(0, 0, -1)
 		trigger, err := Mint(ctx, tx, &c, MintInput{Mode: "backfill", Since: &since, Before: &before, SourceIDs: ids, TriggeredBy: "backfill", Caller: "guard_test"},
 			now.Add(time.Duration(offset)*time.Second))
@@ -104,16 +111,22 @@ VALUES ($1, $2, $3::uuid, 'github', 'repository', $4, $4, $4, $5::json, $6, now(
 		name   string
 		config Config
 		ids    []string
+		setup  string
 	}{
-		{"selected", *config, []string{selected.String()}},
-		{"disabled and unknown", *config, []string{disabled.String(), uuid.NewString(), "not-a-uuid"}},
-		{"nil list", *config, nil},
-		{"empty list", *config, []string{}},
-		{"pinned configuration", pinned, []string{untagged.String()}},
-		{"not planner-managed", notManaged, []string{untagged.String()}},
-		{"PagerDuty", pagerDuty, []string{untagged.String()}},
+		{"selected", *config, []string{selected.String()}, ""},
+		{"disabled and unknown", *config, []string{disabled.String(), uuid.NewString(), "not-a-uuid"}, ""},
+		{"nil list", *config, nil, ""},
+		{"empty list", *config, []string{}, ""},
+		{"pinned configuration", pinned, []string{untagged.String()},
+			"UPDATE sync_configurations SET source_id = '" + selected.String() + "' WHERE id = $1::uuid"},
+		{"not planner-managed", notManaged, []string{untagged.String()}, "UPDATE sync_configurations SET planner_managed = false WHERE id = $1::uuid"},
+		{"PagerDuty", pagerDuty, []string{untagged.String()}, "UPDATE sync_configurations SET provider = 'PagerDuty' WHERE id = $1::uuid"},
 	} {
-		if _, err := mint(c.config, c.ids, 100+offset); err != nil {
+		var setup []string
+		if c.setup != "" {
+			setup = append(setup, c.setup)
+		}
+		if _, err := mint(c.config, c.ids, 100+offset, setup...); err != nil {
 			t.Errorf("%s: err %v, want the trigger written", c.name, err)
 		}
 	}

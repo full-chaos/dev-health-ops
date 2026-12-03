@@ -125,6 +125,24 @@ func acrEntitlementTables(t *testing.T, ctx context.Context, admin *pgxpool.Pool
 			t.Fatalf("grant on %s.%s: %v", column.TableName, column.ColumnName, err)
 		}
 	}
+	// apiPosture()'s RequiredFunctions: a SECURITY DEFINER shell (created once,
+	// PUBLIC revoked, as its migration does) and EXECUTE for role.
+	for _, function := range APIPosture(false).RequiredFunctions {
+		var exists bool
+		if err := admin.QueryRow(ctx, "SELECT to_regprocedure('public.'||$1) IS NOT NULL", function).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			for _, statement := range definerShellStatements(RolePosture{RequiredFunctions: []string{function}}) {
+				if _, err := admin.Exec(ctx, statement); err != nil {
+					t.Fatalf("stand-in %s: %v", function, err)
+				}
+			}
+		}
+		if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public."+function+" TO "+role); err != nil {
+			t.Fatalf("grant execute on %s: %v", function, err)
+		}
+	}
 }
 
 // externalIngestTables creates and grants the 7 tables CHAOS-6246's

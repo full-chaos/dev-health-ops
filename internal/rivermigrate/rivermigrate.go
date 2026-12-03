@@ -210,7 +210,7 @@ func Execute(
 	if value, present := lookup("RIVER_COORDINATOR_DATABASE_ROLE"); present && strings.TrimSpace(value) != "" {
 		coordinatorRole = value
 	}
-	coordinatorTableGrants, coordinatorColumnGrants, coordinatorSequences := coordinatorGrants()
+	coordinatorTableGrants, coordinatorColumnGrants, coordinatorSequences, coordinatorFunctions := coordinatorGrants()
 	// The api role (CHAOS-6269) is applied only when it exists; see
 	// riverstore.MigrationOptions.APIRole.
 	apiRole := defaultAPIRole
@@ -222,7 +222,7 @@ func Execute(
 		config.WriteConfigError(stderr, err)
 		return 1
 	}
-	apiTableGrants, apiColumnGrants, apiSequences := postureGrants(apiPosture)
+	apiTableGrants, apiColumnGrants, apiSequences, apiFunctions := postureGrants(apiPosture)
 	queryAPIRole, queryAPIGrants, queryAPIColumnGrants := queryAPILeg(lookup)
 	var queryAPISessionRead *riverstore.SessionReadGrant
 	if queryAPIRole != "" {
@@ -264,10 +264,12 @@ func Execute(
 		CoordinatorGrants:       coordinatorTableGrants,
 		CoordinatorColumnGrants: coordinatorColumnGrants,
 		CoordinatorSequences:    coordinatorSequences,
+		CoordinatorFunctions:    coordinatorFunctions,
 		APIRole:                 apiRole,
 		APIGrants:               apiTableGrants,
 		APIColumnGrants:         apiColumnGrants,
 		APISequences:            apiSequences,
+		APIFunctions:            apiFunctions,
 		QueryAPIRole:            queryAPIRole,
 		QueryAPIGrants:          queryAPIGrants,
 		QueryAPIColumnGrants:    queryAPIColumnGrants,
@@ -494,7 +496,7 @@ var migrationDatabaseSpec = config.MigrationDatabaseSpec
 // purpose and is replaced by the real translation: dropping a declared column
 // privilege here would leave readiness demanding a grant the migration never
 // emitted, which is precisely the drift this indirection exists to prevent.
-func coordinatorGrants() ([]riverstore.TableGrant, []riverstore.ColumnGrant, []string) {
+func coordinatorGrants() ([]riverstore.TableGrant, []riverstore.ColumnGrant, []string, []string) {
 	return postureGrants(postgresstore.CoordinatorPosture())
 }
 
@@ -528,7 +530,7 @@ func queryAPILeg(lookup func(string) (string, bool)) (string, []riverstore.Table
 	if strings.TrimSpace(value) == "" {
 		return "", nil, nil
 	}
-	grants, columns, _ := postureGrants(postgresstore.QueryAPIPosture())
+	grants, columns, _, _ := postureGrants(postgresstore.QueryAPIPosture())
 	return value, grants, columns
 }
 
@@ -578,7 +580,7 @@ func authSchemaOf(lookup func(string) (string, bool)) string {
 
 // postureGrants converts one role's declared posture into the migration's
 // grant options, so the grant side and the readiness side are one list.
-func postureGrants(posture postgresstore.RolePosture) ([]riverstore.TableGrant, []riverstore.ColumnGrant, []string) {
+func postureGrants(posture postgresstore.RolePosture) ([]riverstore.TableGrant, []riverstore.ColumnGrant, []string, []string) {
 	grants := make([]riverstore.TableGrant, 0, len(posture.RequiredTables))
 	for _, table := range posture.RequiredTables {
 		grants = append(grants, riverstore.TableGrant{
@@ -596,5 +598,5 @@ func postureGrants(posture postgresstore.RolePosture) ([]riverstore.TableGrant, 
 			Privilege:  column.Privilege,
 		})
 	}
-	return grants, columns, append([]string(nil), posture.RequiredSequences...)
+	return grants, columns, append([]string(nil), posture.RequiredSequences...), append([]string(nil), posture.RequiredFunctions...)
 }

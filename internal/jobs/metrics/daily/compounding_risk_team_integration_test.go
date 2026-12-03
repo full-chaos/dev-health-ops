@@ -102,7 +102,7 @@ func TestCompoundingRiskTeamComputeFinalizeFamilyAgainstRealClickHouse(t *testin
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "repo_metrics_daily")
+	chschema.CreateTables(ctx, t, conn, "repo_metrics_daily", "git_pull_requests")
 	for _, statement := range compoundingRiskTeamSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -257,7 +257,7 @@ func TestCompoundingRiskTeamReviewWindowAddsRepositoryCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	chschema.CreateTables(ctx, t, conn, "repo_metrics_daily")
+	chschema.CreateTables(ctx, t, conn, "repo_metrics_daily", "git_pull_requests")
 	for _, statement := range compoundingRiskTeamSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)

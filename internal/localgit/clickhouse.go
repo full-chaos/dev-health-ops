@@ -145,7 +145,8 @@ func (w Writer) InsertPullRequests(ctx context.Context, repoID uuid.UUID, prs []
 }
 
 // pullRequestRow is one git_pull_requests insert row in pullRequestInsert's column
-// order: an inferred pull request has no body, size, review or comment data, and
+// order: an inferred pull request has no body, size, review or comment data and
+// no actor type (a new key starts with the empty string), and
 // the number must fit the UInt32 column and the times the DateTime64 client.
 func pullRequestRow(repoID uuid.UUID, org string, p PullRequest, synced time.Time) ([]any, error) {
 	if p.Number > math.MaxUint32 {
@@ -160,7 +161,7 @@ func pullRequestRow(repoID uuid.UUID, org string, p PullRequest, synced time.Tim
 		merged = *p.MergedAt
 	}
 	return []any{repoID, uint32(p.Number), nullable(p.Title), nil, p.State, nullable(p.AuthorName), nullable(p.AuthorEmail),
-		p.CreatedAt, merged, nil, nullable(p.HeadBranch), nil, nil, nil, nil, nil, nil, uint32(0), uint32(0), uint32(0), synced, nil, org}, nil
+		p.CreatedAt, merged, nil, nullable(p.HeadBranch), nil, nil, nil, nil, nil, nil, uint32(0), uint32(0), uint32(0), synced, nil, org, ""}, nil
 }
 
 // InsertFiles is insert_git_file_data (executable is 1 or 0).

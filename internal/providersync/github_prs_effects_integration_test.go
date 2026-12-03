@@ -21,38 +21,6 @@ import (
 // keptGroupsMigration creates the kept groups of git_pull_requests and deployments (CHAOS-6014).
 const keptGroupsMigration = "166_stored_version_kept_groups.sql"
 
-// gitPullRequestsDDL mirrors the production table after migration 027
-// (org_id column + org_id-first sort key). The engine and version column are
-// the point of this suite, the same as reposDDL's: the readback must resolve
-// the winning ReplacingMergeTree version rather than every physical row.
-const gitPullRequestsDDL = `
-CREATE TABLE git_pull_requests (
-  repo_id UUID,
-  number UInt32,
-  title Nullable(String),
-  body Nullable(String),
-  state Nullable(String),
-  author_name Nullable(String),
-  author_email Nullable(String),
-  created_at DateTime64(3, 'UTC'),
-  merged_at Nullable(DateTime64(3, 'UTC')),
-  closed_at Nullable(DateTime64(3, 'UTC')),
-  head_branch Nullable(String),
-  base_branch Nullable(String),
-  additions Nullable(UInt32),
-  deletions Nullable(UInt32),
-  changed_files Nullable(UInt32),
-  first_review_at Nullable(DateTime64(3, 'UTC')),
-  first_comment_at Nullable(DateTime64(3, 'UTC')),
-  changes_requested_count UInt32 DEFAULT 0,
-  reviews_count UInt32 DEFAULT 0,
-  comments_count UInt32 DEFAULT 0,
-  last_synced DateTime64(3, 'UTC'),
-  source_id Nullable(UUID) DEFAULT NULL,
-  org_id String DEFAULT 'default'
-) ENGINE = ReplacingMergeTree(last_synced)
-ORDER BY (org_id, repo_id, number)`
-
 type pullRequestReadbackHarness struct {
 	conn       driver.Conn
 	repository *PostgresRepository
@@ -117,9 +85,7 @@ WHERE id = $1`, firstUnitID); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if err := conn.Exec(ctx, gitPullRequestsDDL); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests")
 	chschema.CreateChainObjects(ctx, t, conn, keptGroupsMigration, "git_pull_request_kept", "git_pull_request_kept_mv")
 	now := time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC)
 	repository, err := NewPostgresRepository(pool)
@@ -457,5 +423,35 @@ WHERE org_id = 'org-acme' AND repo_id = ? AND number = ?`,
 	}
 	if rows != want {
 		t.Fatalf("physical git_pull_requests versions=%d want %d", rows, want)
+	}
+}
+
+// The author's actor type (CHAOS-7987) is written and read back, and an effect that states another type is not this
+// write. The rows are built as effect JSON, so the cell compiles on a build without the field.
+func TestGitHubPullRequestEffectStoresTheAuthorType(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	harness := startPullRequestReadbackHarness(t, ctx)
+	claim, sink, now := harness.claim, harness.sink, harness.now
+	current := pullRequestReadbackFixture(now)
+	current.OrgID = claim.OrgID
+	effect := actorTypedEffect(t, "git_pull_requests", current, "author_type", "bot")
+	if err := sink.WriteEffect(ctx, claim, effect); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := harness.conn.QueryRow(ctx, `SELECT author_type FROM git_pull_requests FINAL WHERE org_id = ? AND repo_id = ? AND number = ?`,
+		claim.OrgID, current.RepoID, current.Number).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "bot" {
+		t.Fatalf("stored author_type = %q, want bot", stored)
+	}
+	if inspection, err := sink.InspectEffect(ctx, claim, effect); err != nil || inspection != EffectExact {
+		t.Fatalf("inspection=%s err=%v, want exact", inspection, err)
+	}
+	other := actorTypedEffect(t, "git_pull_requests", current, "author_type", "user")
+	if inspection, err := sink.InspectEffect(ctx, claim, other); err != nil || inspection != EffectConflict {
+		t.Fatalf("another type: inspection=%s err=%v, want conflict", inspection, err)
 	}
 }

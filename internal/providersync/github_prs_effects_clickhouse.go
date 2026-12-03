@@ -97,7 +97,7 @@ func (sink GitHubPullRequestClickHouseEffects) writePullRequestEffect(
 			row.ClosedAt, row.HeadBranch, row.BaseBranch, row.Additions,
 			row.Deletions, row.ChangedFiles, row.FirstReviewAt,
 			row.FirstCommentAt, row.ChangesRequestedCount, row.ReviewsCount,
-			row.CommentsCount, row.LastSynced, row.SourceID, row.OrgID,
+			row.CommentsCount, row.LastSynced, row.SourceID, row.OrgID, row.AuthorType,
 		); err != nil {
 			return err
 		}
@@ -325,7 +325,7 @@ SELECT
   title, body, state, author_name, author_email, created_at, merged_at,
   closed_at, head_branch, base_branch, additions, deletions, changed_files,
   first_review_at, first_comment_at, changes_requested_count, reviews_count,
-  comments_count, source_id, org_id, last_synced
+  comments_count, source_id, org_id, last_synced, author_type
 FROM git_pull_requests FINAL
 WHERE org_id = ? AND repo_id = ? AND number = ?`,
 		orgID, repoID, number,
@@ -355,7 +355,7 @@ WHERE org_id = ? AND repo_id = ? AND number = ?`,
 			&additions, &deletions, &changedFiles,
 			&actual.FirstReviewAt, &actual.FirstCommentAt,
 			&changesRequestedCount, &reviewsCount, &commentsCount,
-			&sourceID, &actualOrgID, &lastSynced,
+			&sourceID, &actualOrgID, &lastSynced, &actual.AuthorType,
 		); err != nil {
 			return pullRequestVersion{}, err
 		}
@@ -434,6 +434,9 @@ func comparePullRequestVersion(
 		return EffectConflict
 	}
 	if !stringPointersEqual(actual.Row.AuthorEmail, expected.AuthorEmail) {
+		return EffectConflict
+	}
+	if actual.Row.AuthorType != expected.AuthorType {
 		return EffectConflict
 	}
 	if !actual.Row.CreatedAt.UTC().Equal(expected.CreatedAt.UTC()) {

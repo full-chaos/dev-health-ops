@@ -44,7 +44,7 @@ func writePullRequests(ctx context.Context, t *testing.T, admin stdclickhouse.Co
 		rows = append(rows, storedversion.Row{
 			Values: []any{
 				repoID, seed.number, nil, nil, state, "dev", nil, seed.createdAt, mergedAt,
-				mergedAt, nil, nil, 1, 1, 1, nil, nil, 0, 0, 0, seed.lastSynced, nil, orgID,
+				mergedAt, nil, nil, 1, 1, 1, nil, nil, 0, 0, 0, seed.lastSynced, nil, orgID, "",
 			},
 			Carry: spec.Carry(payload),
 		})

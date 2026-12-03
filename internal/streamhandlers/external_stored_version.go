@@ -29,12 +29,16 @@ var (
 		unstated("changes_requested_count", "changesRequestedCount"),
 		unstated("reviews_count", "reviewsCount"), unstated("comments_count", "commentsCount"),
 		idLastSynced, idSource, idOrg,
+		// A pushed pull request names no author actor type (CHAOS-7987); the held one is kept, and a new key starts with ''.
+		{Name: "author_type", Rule: storedversion.NoField, Value: func(map[string]any) any { return "" }},
 	}}
 	externalReviewContract = storedversion.Contract{Writer: "external_ingest", Table: "git_pull_request_reviews", Columns: []storedversion.Column{
 		from("repo_id", storedversion.Identity, "repositoryExternalId"), from("number", storedversion.Identity, "pullRequestNumber"),
 		from("review_id", storedversion.Identity, "reviewId"), from("reviewer", storedversion.Stated, "reviewer"),
 		from("state", storedversion.Stated, "state"), from("submitted_at", storedversion.Stated, "submittedAt"),
 		idLastSynced, idSource, idOrg,
+		// A pushed review names no reviewer actor type (CHAOS-7987); the held one is kept, and a new key starts with ''.
+		{Name: "reviewer_type", Rule: storedversion.NoField, Value: func(map[string]any) any { return "" }},
 	}}
 	externalCommitContract = storedversion.Contract{Writer: "external_ingest", Table: "git_commits", Columns: []storedversion.Column{
 		from("repo_id", storedversion.Identity, "repositoryExternalId"), from("hash", storedversion.Identity, "hash"),

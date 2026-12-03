@@ -479,7 +479,7 @@ func createOperatorIntegrationSchema(
 		"CREATE TABLE public.sync_run_unit_chunk_checkpoints (id bigint PRIMARY KEY)",
 		"CREATE TABLE public.sync_run_unit_effect_chunks (id bigint PRIMARY KEY)",
 		"CREATE TABLE public.sync_watermarks (id uuid PRIMARY KEY, state text NOT NULL)",
-		"CREATE TABLE public.sync_configurations (id bigint PRIMARY KEY)",
+		"CREATE TABLE public.sync_configurations (id bigint PRIMARY KEY, last_sync_at timestamptz, last_sync_success boolean, last_sync_error text, last_sync_stats json)",
 		"CREATE TABLE public.scheduled_jobs (id uuid PRIMARY KEY)",
 		"CREATE TABLE public.scheduled_report_occurrences (occurrence_id text PRIMARY KEY)",
 		"CREATE TABLE public.backfill_jobs (id uuid PRIMARY KEY)",
@@ -559,7 +559,7 @@ func createOperatorIntegrationSchema(
 		// CHAOS-4209: the finalize service's compute-input checkpoint entered
 		// domainPosture, so this venue must create it for the same to_regclass
 		// reason the coordinator tables above are created before the migration.
-		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY)",
+		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY, org_id text, sync_run_id uuid, sync_run_unit_id uuid, source_id uuid, provider text, dataset_key text, compute_type text, status text, window_start timestamptz, window_end timestamptz, checkpointed_at timestamptz, metadata json, created_at timestamptz, updated_at timestamptz)",
 	}
 	for _, statement := range statements {
 		if _, err := tx.Exec(ctx, statement); err != nil {

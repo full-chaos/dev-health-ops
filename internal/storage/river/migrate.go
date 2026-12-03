@@ -174,7 +174,8 @@ type MigrationOptions struct {
 	// the session read to auth-grants (sessionReaders) and revokes nothing in that schema (resolveAuthLeg).
 	AuthSchema string
 	// PostureManifestDigest is the sha256 hex digest CHAOS-5437's lockstep
-	// guard stamps into worker_posture_manifest_applied on every run
+	// guard records in worker_posture_manifest_applied: ApplyPinnedMigrations
+	// creates the table, StampPostureManifestApplied writes the row
 	// (postgres.PostureManifestDigest() -- injected the same way
 	// CoordinatorGrants is, since this package cannot import
 	// internal/storage/postgres). Optional: empty skips the table entirely,
@@ -214,6 +215,34 @@ type MigrationOptions struct {
 
 	// revokeSkipSchema is set by resolveAuthLeg: the query-api role's grants in it are not revoked.
 	revokeSkipSchema string
+}
+
+// StampPostureManifestApplied records options.PostureManifestDigest as the most recently applied posture manifest.
+// It is not part of ApplyPinnedMigrations: go-river-migrate calls it only after its executed grant posture check
+// passes, because the stamp is what turns every runtime binary on the previous manifest stale (not ready). A hook
+// whose grants did not reach the declared posture must leave the previous stamp current. Empty digest: no-op.
+func StampPostureManifestApplied(ctx context.Context, pool *pgxpool.Pool, options MigrationOptions) error {
+	if options.PostureManifestDigest == "" {
+		return nil
+	}
+	if pool == nil {
+		return ErrMigrationConfiguration
+	}
+	buildID := options.PostureManifestBuildID
+	if buildID == "" {
+		buildID = options.PostureManifestDigest
+	}
+	if _, err := pool.Exec(
+		ctx,
+		`INSERT INTO public.`+postureManifestAppliedTable+` (manifest_digest, applied_at, migrate_build)
+		VALUES ($1, now(), $2)
+		ON CONFLICT (manifest_digest) DO UPDATE SET applied_at = EXCLUDED.applied_at, migrate_build = EXCLUDED.migrate_build`,
+		options.PostureManifestDigest, buildID,
+	); err != nil {
+		logMigrationStageFailure(ctx, options.Logger, "stamp posture manifest applied", err)
+		return migrationStageError("stamp posture manifest applied")
+	}
+	return nil
 }
 
 // postureManifestAppliedTable mirrors postgres.PostureManifestAppliedTable's
@@ -415,7 +444,8 @@ func ApplyPinnedMigrations(
 	// grant in this file) sees the table as already existing on the very
 	// first run -- DDL is visible to later statements in the same
 	// transaction. This table is Go-migrate's own schema, never Alembic's:
-	// nothing outside ApplyPinnedMigrations creates or writes it.
+	// only ApplyPinnedMigrations creates it and only StampPostureManifestApplied
+	// writes it.
 	if options.PostureManifestDigest != "" {
 		if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS public.`+postureManifestAppliedTable+` (
 			manifest_digest text PRIMARY KEY,
@@ -468,22 +498,6 @@ func ApplyPinnedMigrations(
 	if err != nil {
 		logMigrationStageFailure(ctx, options.Logger, "move retired sync dispatch routes", err)
 		return MigrationResult{}, migrationStageError("move retired sync dispatch routes")
-	}
-	if options.PostureManifestDigest != "" {
-		buildID := options.PostureManifestBuildID
-		if buildID == "" {
-			buildID = options.PostureManifestDigest
-		}
-		if _, err := tx.Exec(
-			ctx,
-			`INSERT INTO public.`+postureManifestAppliedTable+` (manifest_digest, applied_at, migrate_build)
-			VALUES ($1, now(), $2)
-			ON CONFLICT (manifest_digest) DO UPDATE SET applied_at = EXCLUDED.applied_at, migrate_build = EXCLUDED.migrate_build`,
-			options.PostureManifestDigest, buildID,
-		); err != nil {
-			logMigrationStageFailure(ctx, options.Logger, "stamp posture manifest applied", err)
-			return MigrationResult{}, migrationStageError("stamp posture manifest applied")
-		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return MigrationResult{}, migrationStageError("commit transaction")
@@ -1059,9 +1073,10 @@ func runtimeGrantStatements(options MigrationOptions) []string {
 		// immutable scheduled occurrence whenever a run terminalizes so the fixed
 		// scheduler recomputes the next cron instant. That repair also reads the
 		// scheduled_report_occurrences link; it never mutates the occurrence row.
-		// sync_configurations is SELECT-only for the domain role: its
-		// coordinator-side FOR UPDATE row-locking use does not make the
-		// domain role's own posture require UPDATE. sync_runs, by contrast,
+		// sync_configurations' coordinator-side FOR UPDATE row locking does not
+		// make the domain role's posture require a table-wide UPDATE: the
+		// domain holds SELECT and the four last_sync_* columns finalize stamps
+		// (see its grant below). sync_runs, by contrast,
 		// is one of the six dual-grant ("both") tables and genuinely needs
 		// UPDATE on the domain side (Fanout's FOR SHARE + the providersync
 		// hot path). CHAOS-3145 adds INSERT on sync_runs and sync_run_units
@@ -1083,7 +1098,9 @@ func runtimeGrantStatements(options MigrationOptions) []string {
 		// the rest of the ledger row stays insert-once. Guarded on the column through to_regclass, so a database without the
 		// table or without pgmigrate 0166 skips it (a ::regclass cast would raise on a missing table).
 		"DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.sync_run_post_dispatches') AND attname = 'post_sync_committed_at' AND NOT attisdropped) THEN GRANT UPDATE (post_sync_outcome, post_sync_committed_at) ON TABLE public.sync_run_post_dispatches TO " + domainRole + "; END IF; END $$",
-		"DO $$ BEGIN IF to_regclass('public.sync_compute_checkpoints') IS NOT NULL THEN GRANT SELECT, INSERT ON TABLE public.sync_compute_checkpoints TO " + domainRole + "; END IF; END $$",
+		// The compute-input checkpoint: INSERT on the columns finalize's INSERT names and no SELECT (domainPosture's
+		// ColumnScoped, CHAOS-4215). completed_at and error stay unwritable.
+		"DO $$ BEGIN IF to_regclass('public.sync_compute_checkpoints') IS NOT NULL THEN GRANT INSERT (id, org_id, sync_run_id, sync_run_unit_id, source_id, provider, dataset_key, compute_type, status, window_start, window_end, checkpointed_at, metadata, created_at, updated_at) ON TABLE public.sync_compute_checkpoints TO " + domainRole + "; END IF; END $$",
 		// CHAOS-10014: the cancel-request worker claims and closes the api's hand-off rows (pgmigrate 0169). No INSERT and
 		// no DELETE: the api role inserts the row and it goes with its organization by foreign key. Matches domainPosture.
 		"DO $$ BEGIN IF to_regclass('public.sync_run_cancel_requests') IS NOT NULL THEN GRANT SELECT, UPDATE ON TABLE public.sync_run_cancel_requests TO " + domainRole + "; END IF; END $$",
@@ -1107,9 +1124,9 @@ func runtimeGrantStatements(options MigrationOptions) []string {
 		"DO $$ BEGIN IF to_regclass('public.sync_watermarks') IS NOT NULL THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sync_watermarks TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.sync_dispatch_outbox') IS NOT NULL THEN GRANT SELECT, INSERT, UPDATE ON TABLE public.sync_dispatch_outbox TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.worker_job_outbox') IS NOT NULL THEN GRANT SELECT, INSERT ON TABLE public.worker_job_outbox TO " + domainRole + "; END IF; END $$",
-		// UPDATE added by CHAOS-4209 for stampCanonicalSyncConfig's last_sync_*
-		// write on the domain transaction.
-		"DO $$ BEGIN IF to_regclass('public.sync_configurations') IS NOT NULL THEN GRANT SELECT, UPDATE ON TABLE public.sync_configurations TO " + domainRole + "; END IF; END $$",
+		// stampCanonicalSyncConfig's last_sync_* stamp on the domain transaction: UPDATE on those four columns only
+		// (domainPosture's ColumnScoped, CHAOS-4215), so sync_targets, sync_options and is_active stay unwritable.
+		"DO $$ BEGIN IF to_regclass('public.sync_configurations') IS NOT NULL THEN GRANT SELECT ON TABLE public.sync_configurations TO " + domainRole + "; GRANT UPDATE (last_sync_at, last_sync_success, last_sync_error, last_sync_stats) ON TABLE public.sync_configurations TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.scheduled_jobs') IS NOT NULL THEN GRANT SELECT, UPDATE ON TABLE public.scheduled_jobs TO " + domainRole + "; END IF; END $$",
 		"DO $$ BEGIN IF to_regclass('public.scheduled_report_occurrences') IS NOT NULL THEN GRANT SELECT ON TABLE public.scheduled_report_occurrences TO " + domainRole + "; END IF; END $$",
 		// UPDATE added by CHAOS-4209 for observeTerminalSyncRun's backfill

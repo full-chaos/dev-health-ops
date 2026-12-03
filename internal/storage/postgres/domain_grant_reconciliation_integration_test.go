@@ -81,9 +81,13 @@ func reconciliationTables() []domainTable {
 			name: "sync_configurations",
 			ddl: `CREATE TABLE public.sync_configurations (
 				id uuid PRIMARY KEY, org_id text NOT NULL, is_active boolean NOT NULL,
-				sync_options jsonb NOT NULL, last_sync_at timestamptz, created_at timestamptz NOT NULL)`,
+				sync_options jsonb NOT NULL, last_sync_at timestamptz, created_at timestamptz NOT NULL,
+				last_sync_success boolean, last_sync_error text, last_sync_stats json)`,
 			exercise: []string{
 				"SELECT id FROM public.sync_configurations WHERE is_active",
+				// stampCanonicalSyncConfig's stamp: the column-scoped UPDATE (CHAOS-4215).
+				"UPDATE public.sync_configurations SET last_sync_at = now(), last_sync_success = true, " +
+					"last_sync_error = NULL, last_sync_stats = '{}'::json WHERE id = gen_random_uuid()",
 			},
 		},
 		{
@@ -602,7 +606,7 @@ func startGrantHarness(t *testing.T, ctx context.Context) (*pgxpool.Pool, string
 		// grant while the posture still requires it -- CheckDomainAuthorization
 		// would then fail closed for every test in this file, naming neither the
 		// table nor the reason.
-		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY)",
+		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY, org_id text, sync_run_id uuid, sync_run_unit_id uuid, source_id uuid, provider text, dataset_key text, compute_type text, status text, window_start timestamptz, window_end timestamptz, checkpointed_at timestamptz, metadata json, created_at timestamptz, updated_at timestamptz)",
 		"CREATE TABLE public.sync_run_unit_chunk_checkpoints (id bigint PRIMARY KEY)",
 		"CREATE TABLE public.sync_run_unit_effect_chunks (id bigint PRIMARY KEY)",
 		"CREATE TABLE public.sync_watermarks (id uuid PRIMARY KEY, state text NOT NULL)",

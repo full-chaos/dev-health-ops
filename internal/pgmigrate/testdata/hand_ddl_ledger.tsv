@@ -50,8 +50,8 @@ internal/joboperator/postgres_integration_test.go	saved_reports	PROBE
 internal/joboperator/postgres_integration_test.go	scheduled_jobs	PROBE	
 internal/joboperator/postgres_integration_test.go	scheduled_report_occurrences	PROBE	
 internal/joboperator/postgres_integration_test.go	scheduled_sync_occurrences	PROBE	id
-internal/joboperator/postgres_integration_test.go	sync_compute_checkpoints	PROBE	
-internal/joboperator/postgres_integration_test.go	sync_configurations	PROBE	
+internal/joboperator/postgres_integration_test.go	sync_compute_checkpoints	SUBSET	
+internal/joboperator/postgres_integration_test.go	sync_configurations	SUBSET	
 internal/joboperator/postgres_integration_test.go	sync_coverage_projections	PROBE	
 internal/joboperator/postgres_integration_test.go	sync_dispatch_outbox	PROBE	state
 internal/joboperator/postgres_integration_test.go	sync_dispatch_transport_routes	PROBE	
@@ -127,8 +127,8 @@ internal/storage/postgres/domain_authorization_integration_test.go	report_runs	P
 internal/storage/postgres/domain_authorization_integration_test.go	saved_reports	PROBE	
 internal/storage/postgres/domain_authorization_integration_test.go	scheduled_jobs	PROBE	
 internal/storage/postgres/domain_authorization_integration_test.go	scheduled_report_occurrences	PROBE	
-internal/storage/postgres/domain_authorization_integration_test.go	sync_compute_checkpoints	PROBE	
-internal/storage/postgres/domain_authorization_integration_test.go	sync_configurations	PROBE	
+internal/storage/postgres/domain_authorization_integration_test.go	sync_compute_checkpoints	SUBSET	
+internal/storage/postgres/domain_authorization_integration_test.go	sync_configurations	SUBSET	
 internal/storage/postgres/domain_authorization_integration_test.go	sync_coverage_projections	PROBE	
 internal/storage/postgres/domain_authorization_integration_test.go	sync_dispatch_outbox	PROBE	state
 internal/storage/postgres/domain_authorization_integration_test.go	sync_dispatch_transport_routes	PROBE	id
@@ -181,7 +181,7 @@ internal/storage/postgres/domain_grant_reconciliation_integration_test.go	remain
 internal/storage/postgres/domain_grant_reconciliation_integration_test.go	report_runs	SUBSET	
 internal/storage/postgres/domain_grant_reconciliation_integration_test.go	saved_reports	SUBSET	
 internal/storage/postgres/domain_grant_reconciliation_integration_test.go	scheduled_jobs	SUBSET	
-internal/storage/postgres/domain_grant_reconciliation_integration_test.go	sync_compute_checkpoints	PROBE	
+internal/storage/postgres/domain_grant_reconciliation_integration_test.go	sync_compute_checkpoints	SUBSET	
 internal/storage/postgres/domain_grant_reconciliation_integration_test.go	sync_configurations	SUBSET	
 internal/storage/postgres/domain_grant_reconciliation_integration_test.go	sync_dispatch_outbox	SUBSET	
 internal/storage/postgres/domain_grant_reconciliation_integration_test.go	sync_dispatch_transport_routes	SUBSET	
@@ -242,8 +242,8 @@ internal/storage/postgres/runtime_authorization_integration_test.go	report_runs	
 internal/storage/postgres/runtime_authorization_integration_test.go	saved_reports	PROBE	
 internal/storage/postgres/runtime_authorization_integration_test.go	scheduled_jobs	PROBE	
 internal/storage/postgres/runtime_authorization_integration_test.go	scheduled_report_occurrences	PROBE	
-internal/storage/postgres/runtime_authorization_integration_test.go	sync_compute_checkpoints	PROBE	
-internal/storage/postgres/runtime_authorization_integration_test.go	sync_configurations	PROBE	
+internal/storage/postgres/runtime_authorization_integration_test.go	sync_compute_checkpoints	SUBSET	
+internal/storage/postgres/runtime_authorization_integration_test.go	sync_configurations	SUBSET	
 internal/storage/postgres/runtime_authorization_integration_test.go	sync_coverage_projections	PROBE	
 internal/storage/postgres/runtime_authorization_integration_test.go	sync_dispatch_outbox	PROBE	state
 internal/storage/postgres/runtime_authorization_integration_test.go	sync_dispatch_transport_routes	PROBE	
@@ -293,7 +293,7 @@ internal/storage/river/migrate_integration_test.go	remaining_metric_runs	PROBE
 internal/storage/river/migrate_integration_test.go	report_runs	PROBE	
 internal/storage/river/migrate_integration_test.go	saved_reports	PROBE	
 internal/storage/river/migrate_integration_test.go	scheduled_jobs	PROBE	
-internal/storage/river/migrate_integration_test.go	sync_configurations	PROBE	
+internal/storage/river/migrate_integration_test.go	sync_configurations	SUBSET	
 internal/storage/river/migrate_integration_test.go	sync_coverage_projections	PROBE	
 internal/storage/river/migrate_integration_test.go	sync_dispatch_outbox	PROBE	state
 internal/storage/river/migrate_integration_test.go	sync_dispatch_transport_routes	PROBE	
@@ -364,8 +364,8 @@ internal/syncreconciler/kernel_integration_test.go	report_runs	PROBE
 internal/syncreconciler/kernel_integration_test.go	saved_reports	PROBE	
 internal/syncreconciler/kernel_integration_test.go	scheduled_jobs	PROBE	
 internal/syncreconciler/kernel_integration_test.go	scheduled_report_occurrences	PROBE	
-internal/syncreconciler/kernel_integration_test.go	sync_compute_checkpoints	PROBE	
-internal/syncreconciler/kernel_integration_test.go	sync_configurations	PROBE	
+internal/syncreconciler/kernel_integration_test.go	sync_compute_checkpoints	SUBSET	
+internal/syncreconciler/kernel_integration_test.go	sync_configurations	SUBSET	
 internal/syncreconciler/kernel_integration_test.go	sync_coverage_projections	PROBE	
 internal/syncreconciler/kernel_integration_test.go	sync_dispatch_transport_routes	SUBSET	
 internal/syncreconciler/kernel_integration_test.go	sync_run_post_dispatches	PROBE	

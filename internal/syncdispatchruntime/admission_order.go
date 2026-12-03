@@ -92,13 +92,17 @@ func wakeHeldBackRuns(ctx context.Context, db syncrunrollup.Execer, runIDs []str
 	return woken
 }
 
+// backfillRunPredicate is the one backfill-run rule (alias run) of every admission read, the guard's active count and
+// the backfill wait gauge. TestBackfillRunPredicateCensus pins that no SQL site spells it out again.
+const backfillRunPredicate = `run.triggered_by = 'backfill' OR run.mode = 'backfill'`
+
 // readRunOrder reads the deciding run's admission position in the guard transaction.
 func readRunOrder(ctx context.Context, tx pgx.Tx, runID string) (runOrder, error) {
 	order := runOrder{id: runID}
 	err := tx.QueryRow(ctx, `
-SELECT created_at, (triggered_by = 'backfill' OR mode = 'backfill'), mode, triggered_by
-FROM public.sync_runs
-WHERE id = $1::uuid`, runID).Scan(&order.createdAt, &order.backfill, &order.mode, &order.triggeredBy)
+SELECT run.created_at, (`+backfillRunPredicate+`), run.mode, run.triggered_by
+FROM public.sync_runs AS run
+WHERE run.id = $1::uuid`, runID).Scan(&order.createdAt, &order.backfill, &order.mode, &order.triggeredBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return runOrder{}, fmt.Errorf("%w: read run order: sync run %s not found", ErrDiscoveryTransientFailure, runID)
 	}
@@ -141,7 +145,7 @@ WHERE id = $1::uuid`, runID).Scan(&order.createdAt, &order.backfill, &order.mode
 // Cost: the runs come from ix_sync_runs_active_candidates (non-terminal runs only), so a finished history is never
 // read. Row visits per run: at most $11 waiting candidates plus its running and dispatching units.
 const olderRunsInBucketSQL = `
-SELECT run.id::text, run.created_at, (run.triggered_by = 'backfill' OR run.mode = 'backfill'), $7::timestamptz, waiting.n
+SELECT run.id::text, run.created_at, (` + backfillRunPredicate + `), $7::timestamptz, waiting.n
 FROM public.sync_runs AS run
 CROSS JOIN LATERAL (
     SELECT count(*)::int AS n
@@ -163,7 +167,7 @@ CROSS JOIN LATERAL (
 WHERE run.status NOT IN ('success', 'partial_failed', 'failed')
     AND run.org_id = $1
     AND (run.created_at, run.id) < ($4::timestamptz, $5::uuid)
-    AND ($6::boolean OR NOT (run.triggered_by = 'backfill' OR run.mode = 'backfill'))
+    AND ($6::boolean OR NOT (` + backfillRunPredicate + `))
     AND waiting.n > 0
     AND (
         run.created_at > $7::timestamptz - make_interval(secs => $9::double precision)

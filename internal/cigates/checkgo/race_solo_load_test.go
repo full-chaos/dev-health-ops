@@ -18,10 +18,7 @@ var soloLoadWeights = map[string]int{"s": 150, "a": 100, "b": 100, "c": 100, "d"
 
 func soloLoadFixture(t *testing.T) (root, weights, solo string, pkgs []string) {
 	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	root = repoRoot(t)
 	dir := t.TempDir()
 	var w strings.Builder
 	for _, k := range []string{"s", "a", "b", "c", "d", "e", "f"} {
@@ -121,10 +118,7 @@ var orderWeights = map[string]int{"a": 5, "b": 90, "c": 20, "d": 90, "e": 1, "f"
 
 func orderFixture(t *testing.T) (root, weights string, pkgs []string) {
 	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	root = repoRoot(t)
 	var w strings.Builder
 	for _, k := range []string{"a", "b", "c", "d", "e", "f"} {
 		fmt.Fprintf(&w, "%s\t%d\n", k, orderWeights[k])

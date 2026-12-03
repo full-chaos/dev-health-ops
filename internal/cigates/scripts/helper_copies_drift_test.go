@@ -14,7 +14,7 @@ import (
 // copy cannot silently diverge, and a new package that copies a helper file is covered without editing a list.
 
 var (
-	copiedWholeFile = []string{"ci_script_helpers_test.go"}
+	copiedWholeFile = []string{"ci_script_helpers_test.go", "repo_inputs_test.go"}
 	// Files whose functions are copies of functions defined in a source file of the same tree; the source is found by scanning.
 	copiedFuncFiles = []string{"support_test.go", "affected_helpers_test.go"}
 	funcDecl        = regexp.MustCompile(`(?ms)^func (\w+)\(.*?^}\n`)
@@ -146,7 +146,7 @@ func TestHelperCopyGuardCatchesPlantedDrift(t *testing.T) {
 			})},
 		{"a copied function drifts from its source", "func repoRoot differs from its source",
 			mut(func(c map[string]string) {
-				c["affected/support_test.go"] = strings.Replace(c["affected/support_test.go"], "go.mod", "go.sum", 1)
+				c["checkgoshards/support_test.go"] = strings.Replace(c["checkgoshards/support_test.go"], "go.mod", "go.sum", 1)
 			})},
 		{"a copied function has no source", "has no source",
 			mut(func(c map[string]string) {

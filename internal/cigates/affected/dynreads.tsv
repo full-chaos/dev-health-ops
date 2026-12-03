@@ -10,10 +10,12 @@ cmd/credrefgen	main.go
 cmd/dev-health-migration-matrix	main.go
 cmd/dev-health-provider-fixture	main.go
 cmd/dev-health-provider-normalized-fixture	main.go
+cmd/dho	repo_inputs_test.go
 cmd/dho	service_migrate_guard_test.go
 cmd/faultproxy	main.go
 cmd/gqlgen-guard	main.go
 cmd/gqlgen-guard	main_test.go
+cmd/gqlgen-guard	repo_inputs_test.go
 cmd/loadtest	main.go
 cmd/registrydump	main.go
 cmd/shadow-venue	main.go
@@ -73,6 +75,7 @@ internal/auth/authapi	hung_read_test.go
 internal/auth/authapi	issuer_eddsa_test.go
 internal/auth/authconfig	config_test.go
 internal/auth/authorization	golden_decision_test.go
+internal/auth/authorization	repo_inputs_test.go
 internal/auth/authruntime	audit_request_id_scan_test.go
 internal/auth/authruntime	authorize_corpus_test.go
 internal/auth/authruntime	endpoint_profile_rows_test.go
@@ -83,6 +86,7 @@ internal/auth/authruntime	no_hs256_key_census_test.go
 internal/auth/authruntime	no_hs256_verify_census_test.go
 internal/auth/authruntime	query_api_accepts_integration_test.go
 internal/auth/authruntime	queryapi_enforce_parity_integration_test.go
+internal/auth/authruntime	repo_inputs_test.go
 internal/auth/authruntime	session_routes_integration_test.go
 internal/auth/authruntime	wrong_class_gate_test.go
 internal/auth/contracts	access_token_goldens_test.go
@@ -125,7 +129,6 @@ internal/auth/contracts	refresh_response_v2_test.go
 internal/auth/contracts	reject_location_test.go
 internal/auth/contracts	repokey_cells_test.go
 internal/auth/contracts	retired_credential_class_test.go
-internal/auth/contracts	retired_legacy_ingest_test.go
 internal/auth/contracts	schema_dialect_test.go
 internal/auth/contracts	service_account_token_goldens_test.go
 internal/auth/contracts	session_goldens_test.go
@@ -135,6 +138,8 @@ internal/auth/contracts	workload_token_goldens_test.go
 internal/auth/contracts/provisioning	vocabulary_test.go
 internal/auth/contracts/tokencorpus	corpus.go
 internal/auth/contracts/tokencorpus	service_account_test.go
+internal/auth/delegationinput	repo_inputs_test.go
+internal/auth/entitlement	repo_inputs_test.go
 internal/auth/httpapi	query_census_test.go
 internal/auth/httpapi	transport_error_contract_test.go
 internal/auth/identity	externalkey_test.go
@@ -186,15 +191,6 @@ internal/cigates/affectedmodule	affected_helpers_test.go
 internal/cigates/affectedmodule	ci_script_helpers_test.go
 internal/cigates/affectedreject	affected_helpers_test.go
 internal/cigates/affectedreject	ci_script_helpers_test.go
-internal/cigates/bigboyrender	chusers.go
-internal/cigates/bigboyrender	guards_test.go
-internal/cigates/bigboyrender	helpers_test.go
-internal/cigates/bigboyrender	nopython_test.go
-internal/cigates/bigboyrender	parity_test.go
-internal/cigates/bigboyrender	posture.go
-internal/cigates/bigboyrender	projectscope.go
-internal/cigates/bigboyrender	projectscope_test.go
-internal/cigates/bigboyrender	values.go
 internal/cigates/cachepoison	cachepoison_test.go
 internal/cigates/chartgates	alerts_auth_slo_test.go
 internal/cigates/chartgates	dashboard_onequery_test.go
@@ -204,6 +200,7 @@ internal/cigates/chartgates	helpers_test.go
 internal/cigates/chartgates	jwt_secret_key_absent_test.go
 internal/cigates/chartgates	overlay_parallel_test.go
 internal/cigates/chartgates	overlay_test.go
+internal/cigates/chartgates	repo_inputs_test.go
 internal/cigates/chartgates	worker_secret_env_scan_test.go
 internal/cigates/chconstructor	chconstructor_test.go
 internal/cigates/chdatetime	scan_test.go
@@ -222,11 +219,13 @@ internal/cigates/checkgo	split_run_chunks_test.go
 internal/cigates/checkgo	testcontainers_session_reap_test.go
 internal/cigates/checkgoshards	ci_script_helpers_test.go
 internal/cigates/checkgoshards	cigates_timeout_test.go
+internal/cigates/childinputs	childinputs_test.go
 internal/cigates/chparams	chparams_test.go
 internal/cigates/chpin	chpin_test.go
 internal/cigates/docmaketargets	docmaketargets_test.go
 internal/cigates/docs	docs_helpers_test.go
 internal/cigates/docs	parity_test.go
+internal/cigates/docs	repo_inputs_test.go
 internal/cigates/docs	repo_paths_test.go
 internal/cigates/docsbuild	docsbuild.go
 internal/cigates/docsprepare	docsprepare.go
@@ -263,6 +262,7 @@ internal/cigates/docstools	provider_limits_test.go
 internal/cigates/docstools	pyurl.go
 internal/cigates/docstools	refusals_pub_test.go
 internal/cigates/docstools	refusals_test.go
+internal/cigates/docstools	repo_inputs_test.go
 internal/cigates/docstools	validate_inventory_argparse_test.go
 internal/cigates/docstools	validate_inventory_review.go
 internal/cigates/docstools	validate_inventory_review_cases_test.go
@@ -294,18 +294,15 @@ internal/cigates/queuecreds	queuerows_flow_test.go
 internal/cigates/queuecreds	queuerows_test.go
 internal/cigates/queuecreds	scan.go
 internal/cigates/queuecreds	scan_test.go
+internal/cigates/racescope	repo_inputs_test.go
 internal/cigates/racescope	scan.go
 internal/cigates/raceunweighted	raceunweighted_test.go
+internal/cigates/raceunweighted	repo_inputs_test.go
 internal/cigates/releasetag	parity_test.go
 internal/cigates/releasetag	releasetag.go
+internal/cigates/releasetag	repo_inputs_test.go
 internal/cigates/retiredcredentialnames	census_test.go
 internal/cigates/retiredservicecred	census_test.go
-internal/cigates/routing	chart_test.go
-internal/cigates/routing	cut_test.go
-internal/cigates/routing	deps.go
-internal/cigates/routing	parity_test.go
-internal/cigates/routing	planes_test.go
-internal/cigates/routing	tools_test.go
 internal/cigates/scripts	auth_corpus_queue_relevance_test.go
 internal/cigates/scripts	auth_queue_relevance_test.go
 internal/cigates/scripts	census_ops_script_test.go
@@ -335,6 +332,7 @@ internal/cigates/testshard	authsplitweights_test.go
 internal/cigates/testshard	checkgofresh_test.go
 internal/cigates/testshard	providersync_test.go
 internal/cigates/testshard	racesplits_test.go
+internal/cigates/testshard	repo_inputs_test.go
 internal/cigates/testshard	securityfresh_test.go
 internal/cigates/testshard	splitweights_test.go
 internal/cigates/testshard	standin_concurrent_test.go
@@ -343,8 +341,10 @@ internal/cigates/testshard	trimpath_test.go
 internal/cigates/testshard	weightscensus_test.go
 internal/cigates/ttlclock	ttlclock_test.go
 internal/cigates/webproxyproof	proof_test.go
+internal/cigates/webproxyproof	repo_inputs_test.go
 internal/cigates/weightsfiles	ci_script_helpers_test.go
 internal/cigates/weightsfiles	race_weights_files_test.go
+internal/cigates/workflowpaths	repo_inputs_test.go
 internal/cigates/workflowpaths	workflow_path_filters_test.go
 internal/cigates/workflows	auth_compose_proof_test.go
 internal/cigates/workflows	auth_corpus_closure_test.go
@@ -383,7 +383,6 @@ internal/clicredentials	rawcause_consumers_test.go
 internal/deploy/gitgate	gitgate.go
 internal/deploy/gitgate	gitgate_test.go
 internal/deploy/inputs	classcensus_test.go
-internal/deploy/inputs	hookrender_test.go
 internal/deploy/renderdiff	depth_test.go
 internal/deploy/renderdiff	gaps_test.go
 internal/deploy/renderdiff	golden_test.go
@@ -401,6 +400,7 @@ internal/deploymentcontract	manifest.go
 internal/egressguard	egressguard_test.go
 internal/fixturescli	dropped_columns_census_test.go
 internal/fixturescli	provider_worlds_demo_gates_integration_test.go
+internal/fixturescli	repo_inputs_test.go
 internal/goapicli/prove	dryrun_help_test.go
 internal/goapicli/prove	e2e_test.go
 internal/goapicli/prove	goedge_e2e_test.go
@@ -427,6 +427,7 @@ internal/gqlgenguard	guard_test.go
 internal/gqlgenguard	mutationstrength_test.go
 internal/gqlgenguard	physicalpath_test.go
 internal/gqlgenguard	plan.go
+internal/gqlgenguard	repo_inputs_test.go
 internal/gqlgenguard	selection_copyback_test.go
 internal/gqlgenguard	testsupport_test.go
 internal/httpguard	origin_census_test.go
@@ -445,9 +446,11 @@ internal/jobcontract	types_test.go
 internal/joboutbox	strand_repair_test.go
 internal/jobruntime	budget_postgres_integration_test.go
 internal/jobruntime	daily_native_family_telemetry_test.go
+internal/jobruntime	repo_inputs_test.go
 internal/jobs/investment	materialize_frozen_python_golden_test.go
 internal/jobs/investment	providerselection_census_test.go
 internal/jobs/investment	shadowexecutor_test.go
+internal/jobs/investment/categorize	repo_inputs_test.go
 internal/jobs/investment/categorize	sharedprovider_oracle_test.go
 internal/jobs/investment/categorize/decision	adapter_test.go
 internal/jobs/investment/categorize/decision	replay_oracle_test.go
@@ -499,12 +502,14 @@ internal/operationalordering	finalreads_test.go
 internal/pgmigrate	archive_fixture_integration_test.go
 internal/pgmigrate	archive_test.go
 internal/pgmigrate	indexbuild_test.go
+internal/pgmigrate	repo_inputs_test.go
 internal/pgmigrate	squash_test.go
 internal/platform/config	route_switch_absence_test.go
 internal/platform/credshape	census_test.go
 internal/platform/credshape	credshape_test.go
 internal/platform/logging	binaries_enumeration_test.go
 internal/platform/logging	provider_origin_sources_test.go
+internal/platform/logging	repo_inputs_test.go
 internal/platform/otlpmetrics	labelfragment_census_test.go
 internal/platform/removedenv	census_test.go
 internal/platform/secrets	envreads_test.go
@@ -522,6 +527,7 @@ internal/providersync	oracle_golden_scrub_unit_test.go
 internal/providersync	ownership_snapshot_test.go
 internal/providersync	pagerduty_ordering_contract_test.go
 internal/providersync	project_id_census_test.go
+internal/providersync	repo_inputs_test.go
 internal/providersync	response_read_census_test.go
 internal/providersync	route_template_census_test.go
 internal/providersync	snapshot_close_site_census_test.go
@@ -615,6 +621,7 @@ internal/queryapi/server	query_route_wire_capture_test.go
 internal/queryapi/server	rate_coverage_documents_integration_test.go
 internal/queryapi/server	registered_document_field_gate_test.go
 internal/queryapi/server	registered_forecast_documents_test.go
+internal/queryapi/server	repo_inputs_test.go
 internal/queryapi/server	reports_write_proof_venue_oracle_integration_test.go
 internal/queryapi/server	rest_allowlist_census_test.go
 internal/queryapi/server	rest_error_response_test.go
@@ -656,6 +663,7 @@ internal/storage/postgres	api_authorization_platform_roles_test.go
 internal/storage/postgres	domain_users_read_test.go
 internal/storage/postgres	openers_test.go
 internal/storage/postgres	posture_identity_sites_test.go
+internal/storage/postgres	repo_inputs_test.go
 internal/storage/postgres	venue_posture_coverage_test.go
 internal/storage/postgres/aclguard	census_test.go
 internal/storage/postgres/authschema	grant_shape_contract_test.go
@@ -664,6 +672,7 @@ internal/synccli	print_sites_test.go
 internal/synccli	target.go
 internal/synccli	walk_order_integration_test.go
 internal/syncdispatchcontract	routes.go
+internal/syncdispatchruntime	backfill_predicate_census_test.go
 internal/syncdispatchruntime	log_error_text_test.go
 internal/synchandoff	trigger_writer_census_test.go
 internal/syncreconciler	no_celery_test.go
@@ -677,7 +686,6 @@ internal/teamcreated	census_test.go
 internal/teamprovider	census_test.go
 internal/testsupport/authrows	golden_test.go
 internal/testsupport/authrows	responses_test.go
-internal/testsupport/bigboydir	bigboydir.go
 internal/testsupport/cacheinputs	cacheinputs.go
 internal/testsupport/chschema	contract_test.go
 internal/testsupport/chschema	handbuilt_census_test.go
@@ -701,6 +709,7 @@ internal/testsupport/routescan	scan.go
 internal/testsupport/routescan	shift.go
 internal/testsupport/routescan	shift_test.go
 internal/testsupport/venuechanged	changed_test.go
+internal/testsupport/venuechanged	repo_inputs_test.go
 internal/testsupport/venuechanged	trigger_coverage_test.go
 internal/testsupport/venueoracle	external.go
 internal/testsupport/venueoracle	external_test.go

@@ -702,6 +702,7 @@ func TestMCPParityHoldsDataCountsOnlyNonZeroScalars(t *testing.T) {
 // this oracle measures the current text of every one.
 func mcpParityRegisteredDocuments(t *testing.T, root string) []registeredEdgeDocument {
 	t.Helper()
+	trackRepoHere(t)
 	command := exec.Command("go", "run", "./cmd/registrydump", "-file", "internal/queryapi/server/query_route.go")
 	command.Dir = root
 	out, err := command.Output()

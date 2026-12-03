@@ -309,6 +309,7 @@ func TestLoadSyntheticIncidentsIntoAHeadSchema(t *testing.T) {
 		t.Fatalf("start clickhouse: %v", err)
 	}
 	t.Cleanup(func() { _ = instance.Close(context.Background()) })
+	trackRepoHere(t)
 	migrate := exec.Command("go", "run", "../../cmd/dho", "migrate", "clickhouse", "upgrade")
 	migrate.Env = append(os.Environ(), "CLICKHOUSE_URI="+instance.URI, "OPERATIONAL_ORDERING_CONTRACT=2")
 	if output, err := migrate.CombinedOutput(); err != nil {

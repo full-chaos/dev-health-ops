@@ -13,6 +13,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/workitemmetrics"
+	"github.com/full-chaos/dev-health-ops/internal/teamkeytables"
 )
 
 type liveLegacyRows struct {
@@ -96,7 +97,7 @@ func TestWorkItemWritersWriteEveryRowUnderTheOrgAndTheScopeView(t *testing.T) {
 		{"work_item_metrics_daily", 1, func(conn workItemBatchConn) (int, error) {
 			return WriteWorkItemMetricsDaily(ctx, conn, "org-a", rowViewsDay,
 				[]workitemmetrics.MetricsDailyRow{{Day: rowViewsDay, Provider: "github", WorkScopeID: "s", TeamID: "t"}},
-				[]workitemmetrics.MetricsDailyRow{{Day: rowViewsDay, Provider: "github", WorkScopeID: "s", TeamID: "t"}}, nil, rowViewsComputedAt)
+				[]workitemmetrics.MetricsDailyRow{{Day: rowViewsDay, Provider: "github", WorkScopeID: "s", TeamID: "t"}}, nil, nil, rowViewsComputedAt)
 		}},
 		{"work_item_user_metrics_daily", 2, func(conn workItemBatchConn) (int, error) {
 			return WriteWorkItemUserMetricsDaily(ctx, conn, "org-a", rowViewsDay,
@@ -138,7 +139,7 @@ func TestWorkItemMetricsWriterStoresTheTeamRowsInTheBlockOfTheViewRows(t *testin
 	coOwner := workitemmetrics.MetricsDailyRow{Day: rowViewsDay, Provider: "github", WorkScopeID: "s", TeamID: "u", ItemsCompleted: 1}
 	written, err := WriteWorkItemMetricsDaily(context.Background(), conn, "org-a", rowViewsDay,
 		[]workitemmetrics.MetricsDailyRow{row}, []workitemmetrics.MetricsDailyRow{row},
-		[]workitemmetrics.MetricsDailyRow{row, coOwner}, rowViewsComputedAt)
+		[]workitemmetrics.MetricsDailyRow{row, coOwner}, nil, rowViewsComputedAt)
 	if err != nil || written != 2 {
 		t.Fatalf("written = %d, err = %v, want the keys t and u", written, err)
 	}
@@ -151,6 +152,30 @@ func TestWorkItemMetricsWriterStoresTheTeamRowsInTheBlockOfTheViewRows(t *testin
 	}
 	if conn.prepares != 1 || conn.batch.sends != 1 {
 		t.Fatalf("prepares=%d sends=%d, want one block", conn.prepares, conn.batch.sends)
+	}
+}
+
+// The team-set rows are stored under row_view 'teamset' in the same block, after the team rows. A set key that no
+// other view has counts once. The separator of the keys is the one the readers split by.
+func TestWorkItemMetricsWriterStoresTheTeamSetRowsInTheBlockOfTheViewRows(t *testing.T) {
+	if workitemmetrics.TeamSetSeparator != teamkeytables.TeamSetSeparator {
+		t.Fatalf("TeamSetSeparator = %q, want %q", workitemmetrics.TeamSetSeparator, teamkeytables.TeamSetSeparator)
+	}
+	conn := &liveLegacyConn{batch: &countingBatch{}}
+	one := workitemmetrics.MetricsDailyRow{Day: rowViewsDay, Provider: "github", WorkScopeID: "s", TeamID: "t", ItemsCompleted: 1}
+	set := one
+	set.TeamID = "t" + teamkeytables.TeamSetSeparator + "u"
+	written, err := WriteWorkItemMetricsDaily(context.Background(), conn, "org-a", rowViewsDay,
+		[]workitemmetrics.MetricsDailyRow{one}, nil, nil, []workitemmetrics.MetricsDailyRow{one, set}, rowViewsComputedAt)
+	if err != nil || written != 2 {
+		t.Fatalf("written = %d, err = %v, want the keys t and t+u", written, err)
+	}
+	var views []any
+	for _, appended := range conn.batch.appended {
+		views = append(views, appended[3], appended[len(appended)-1])
+	}
+	if want := []any{"t", "org", "t", "teamset", "t\x1fu", "teamset"}; !reflect.DeepEqual(views, want) {
+		t.Fatalf("team_id and row_view of the appended rows = %v, want %v", views, want)
 	}
 }
 
@@ -185,7 +210,7 @@ func TestWorkItemWritersFailClosedWithoutAReadingConnection(t *testing.T) {
 	batch := &recordingBatch{}
 	_, err := WriteWorkItemMetricsDaily(context.Background(), &recordingBatchConn{batch: batch}, "org-a", rowViewsDay,
 		[]workitemmetrics.MetricsDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t"}},
-		[]workitemmetrics.MetricsDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t"}}, nil, rowViewsComputedAt)
+		[]workitemmetrics.MetricsDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t"}}, nil, nil, rowViewsComputedAt)
 	if !errors.Is(err, ErrInvalidState) || batch.sent {
 		t.Fatalf("err = %v, sent = %v, want ErrInvalidState and nothing stored", err, batch.sent)
 	}
@@ -199,7 +224,7 @@ func TestWorkItemWritersDoNotPrepareABatchWhenTheLegacyReadFails(t *testing.T) {
 		"metrics": func(conn workItemBatchConn) (int, error) {
 			return WriteWorkItemMetricsDaily(ctx, conn, "org-a", rowViewsDay,
 				[]workitemmetrics.MetricsDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t"}},
-				[]workitemmetrics.MetricsDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t"}}, nil, rowViewsComputedAt)
+				[]workitemmetrics.MetricsDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t"}}, nil, nil, rowViewsComputedAt)
 		},
 		"user": func(conn workItemBatchConn) (int, error) {
 			return WriteWorkItemUserMetricsDaily(ctx, conn, "org-a", rowViewsDay,
@@ -227,7 +252,7 @@ func TestWorkItemWritersAbortTheBatchWhenAnAppendFails(t *testing.T) {
 	conn := &liveLegacyConn{batch: &countingBatch{appendErr: errors.New("append failed")}}
 	if _, err := WriteWorkItemMetricsDaily(context.Background(), conn, "org-a", rowViewsDay,
 		[]workitemmetrics.MetricsDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t"}},
-		[]workitemmetrics.MetricsDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t"}}, nil, rowViewsComputedAt); err == nil {
+		[]workitemmetrics.MetricsDailyRow{{Provider: "github", WorkScopeID: "s", TeamID: "t"}}, nil, nil, rowViewsComputedAt); err == nil {
 		t.Fatal("a failed append returned no error")
 	}
 	if conn.batch.aborts != 1 {
@@ -246,7 +271,7 @@ func TestWorkItemWriterStoresTheLegacyRetractionInTheBlockOfTheViewRows(t *testi
 		}
 		written, err := WriteWorkItemMetricsDaily(ctx, conn, "org-a", rowViewsDay,
 			[]workitemmetrics.MetricsDailyRow{{Day: rowViewsDay, Provider: "github", WorkScopeID: "s", TeamID: "t", ItemsCompleted: 3}},
-			[]workitemmetrics.MetricsDailyRow{{Day: rowViewsDay, Provider: "github", WorkScopeID: "s", TeamID: "t", ItemsCompleted: 3}}, nil, rowViewsComputedAt)
+			[]workitemmetrics.MetricsDailyRow{{Day: rowViewsDay, Provider: "github", WorkScopeID: "s", TeamID: "t", ItemsCompleted: 3}}, nil, nil, rowViewsComputedAt)
 		if (err != nil) != (sendErr != nil) {
 			t.Fatalf("send error %v returned %v", sendErr, err)
 		}

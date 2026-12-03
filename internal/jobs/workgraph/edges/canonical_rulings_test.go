@@ -88,3 +88,25 @@ func TestEventTimestampIsExactlyTheRowsNoNowFallback(t *testing.T) {
 			edge.DiscoveredAt, edge.LastSynced, buildClock)
 	}
 }
+
+// caused_by is store-only (CHAOS-9600): it is not a dependencyTypeMap key, so it
+// takes the same edge type and untouched endpoints as "other".
+func TestCanonicalDependencyTreatsCausedByAsOther(t *testing.T) {
+	build := func(relationship string) (string, string, string) {
+		return CanonicalDependency(DependencyRow{
+			SourceWorkItemID: "jira:ACME-1",
+			TargetWorkItemID: "jira:ACME-2",
+			RelationshipType: relationship,
+			RelationshipRaw:  "is caused by",
+			SemanticsVersion: "canonical-blocks.v2",
+		})
+	}
+	otherSource, otherTarget, otherType := build("other")
+	source, target, edgeType := build("caused_by")
+	if source != otherSource || target != otherTarget || edgeType != otherType {
+		t.Fatalf("caused_by = %s -> %s (%s), other = %s -> %s (%s)", source, target, edgeType, otherSource, otherTarget, otherType)
+	}
+	if edgeType != EdgeTypeRelates {
+		t.Fatalf("edge type = %q, want %q", edgeType, EdgeTypeRelates)
+	}
+}

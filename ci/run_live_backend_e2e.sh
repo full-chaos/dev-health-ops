@@ -175,6 +175,9 @@ cleanup() {
   stop_worker_stack
   stop_service "query-api" "${QUERY_API_PID}"
   stop_service "dho api" "${API_PID}"
+  if [ -n "${AUTH_STACK_DIR:-}" ] && [ -d "${AUTH_STACK_DIR}" ]; then
+    bash "${ROOT_DIR}/ci/live_e2e_auth_stack.sh" down "${AUTH_STACK_DIR}" || true
+  fi
   stop_service "issuer stub" "${ISSUER_PID}"
   rm -rf "${TMP_DIR}" >/dev/null 2>&1 || true
   return "${rc}"
@@ -328,13 +331,8 @@ build_go_binaries
 MIGRATION_DATABASE_URI="${POSTGRES_URI}" DEV_HEALTH_ALLOW_CELERY_RIVER_CUTOVER=1 RIVER_DATABASE_SCHEMA=river \
   "${BIN_DIR}/dho" migrate postgres upgrade
 
-# The api checks an access token's session in the auth schema, which `dho migrate postgres` does not create: auth-migrate
-# does (the only DDL path of that schema). A NOLOGIN role stands in for the runtime login it grants to; the api here
-# connects as the superuser and needs no grant.
-echo "==> applying the auth schema (auth-migrate)"
-go build -buildvcs=false -trimpath -o "${BIN_DIR}/auth-migrate" ./cmd/auth-migrate
-e2e_psql -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'e2e_auth_runtime') THEN CREATE ROLE e2e_auth_runtime NOLOGIN; END IF; END \$\$;" >/dev/null
-AUTH_MIGRATION_DATABASE_URI="${POSTGRES_URI/+asyncpg/}" AUTH_RUNTIME_DATABASE_ROLE=e2e_auth_runtime "${BIN_DIR}/auth-migrate"
+# The auth schema is not created by `dho migrate postgres`: the auth stack below (ci/live_e2e_auth_stack.sh up) creates it,
+# with its roles, grants and the api workload credential, as prod's auth-migrate and auth-grants Jobs do.
 
 # The access token the api and query-api verify is signed by a throwaway Ed25519 key of the CI issuer stub
 # (internal/testsupport/issuerstub): https://localhost, discovery + JWKS only. Both services reach it through
@@ -380,8 +378,26 @@ export E2E_ISSUER_URL E2E_ISSUER_KEY_FILE E2E_ISSUER_CA_FILE
 echo "==> [CHAOS-7039] building dho for the api process"
 build_go_binaries
 
+# CHAOS-13356: users are owned by auth-service on this leg, as prod (phase 4, usersOwnedStage owned). go-api refuses AUTH_USERS_OWNED
+# without the sessions, local login and credentials proxies, so a real auth-service runs here: the web live e2e's auth stack
+# (ci/live_e2e_auth_stack.sh, the flags of ci/live_e2e_auth_flags.tsv). Its issuer is the CI issuer stub: the stack's signing
+# key directory IS the stub's, so auth-service signs with the key the stub serves and the e2e tokens minted below verify as before.
+echo "==> starting the auth stack (auth-service, users owned)"
+AUTH_STACK_DIR="${TMP_DIR}/auth-stack"
+mkdir -p "${AUTH_STACK_DIR}"
+ln -s "${ISSUER_DIR}" "${AUTH_STACK_DIR}/keys"
+(
+  export PGHOST="${POSTGRES_HOST}" PGPORT="${POSTGRES_PORT}" PGUSER="${POSTGRES_SUPERUSER}" PGPASSWORD="${POSTGRES_SUPERUSER_PASSWORD}" PGDATABASE="${POSTGRES_DB}"
+  export DHO_BIN="${BIN_DIR}/dho" LIVE_E2E_AUTH_ISSUER="${E2E_ISSUER_URL}" LIVE_E2E_AUTH_KEY_ID="${E2E_ISSUER_KID:-ci-e2e-1}"
+  export LIVE_E2E_AUTH_VALKEY_URI="redis://${VALKEY_HOST}:${VALKEY_PORT}/1"
+  bash "${ROOT_DIR}/ci/live_e2e_auth_stack.sh" up "${AUTH_STACK_DIR}"
+)
+# go-api reaches the stub (token verification, workload issuer) and the stack's own CA (fake TokenReview): one bundle.
+cat "${E2E_ISSUER_CA_FILE}" "${AUTH_STACK_DIR}/tls/ca.pem" >"${TMP_DIR}/ca-bundle.pem"
+
 echo "==> starting dho api at ${BASE_URL}"
 (
+  export AUTH_USERS_OWNED=true
   export API_DATABASE_URI="${POSTGRES_URI}"
   export CLICKHOUSE_URI="${CLICKHOUSE_URI}"
   # internal/apiservice/deps.go's health check (internal/api/health) reads
@@ -399,11 +415,12 @@ echo "==> starting dho api at ${BASE_URL}"
   export API_CLICKHOUSE_URI="${CLICKHOUSE_URI_NATIVE}"
   export VALKEY_URI="redis://${VALKEY_HOST}:${VALKEY_PORT}/1"
   export AUTH_ACCESS_TOKEN_ISSUER="${E2E_ISSUER_URL}"
-  export SSL_CERT_FILE="${E2E_ISSUER_CA_FILE}"
   # Without a link secret the link routes answer 503 config_missing: a random value per run.
   LINK_TOKEN_SECRET="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
   export LINK_TOKEN_SECRET
-  exec "${BIN_DIR}/dho" api --api-addr="${API_HOST}:${API_PORT}" --http-addr="127.0.0.1:${API_OPERATOR_PORT}"
+  # with-env adds the auth flags (AUTH_PROXY_*, the workload bootstrap); SSL_CERT_FILE is set after it, to the bundle.
+  exec bash "${ROOT_DIR}/ci/live_e2e_auth_stack.sh" with-env go-api "${AUTH_STACK_DIR}" -- env SSL_CERT_FILE="${TMP_DIR}/ca-bundle.pem" \
+    "${BIN_DIR}/dho" api --api-addr="${API_HOST}:${API_PORT}" --http-addr="127.0.0.1:${API_OPERATOR_PORT}"
 ) >"${API_LOG_FILE}" 2>&1 &
 API_PID="$!"
 

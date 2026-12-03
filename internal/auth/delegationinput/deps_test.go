@@ -13,6 +13,7 @@ const (
 
 func deps(t *testing.T, pkg string) []string {
 	t.Helper()
+	trackRepoHere(t)
 	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", pkg).CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list %s: %v\n%s", pkg, err, out)

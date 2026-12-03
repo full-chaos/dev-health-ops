@@ -689,7 +689,7 @@ func chunkedSlotLimit(capValue, activeChunked int) int {
 // capacity-consumer set in one grouped statement. Parameters $4..$7 are the status and time arguments of the live clause.
 const (
 	activeBucketUnitsCounts = `count(*),
-       count(*) FILTER (WHERE run.triggered_by = 'backfill' OR run.mode = 'backfill')`
+       count(*) FILTER (WHERE ` + backfillRunPredicate + `)`
 	activeBucketUnitsFrom = `FROM public.sync_run_units AS unit
 LEFT JOIN public.sync_runs AS run ON run.id = unit.sync_run_id`
 	activeBucketUnitsLive = `(

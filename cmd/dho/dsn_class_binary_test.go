@@ -16,6 +16,7 @@ import (
 // is the refusal line and nothing else. The build must succeed or the test fails.
 func TestDhoWorkerProcessesRefuseDatabaseDSNsOutsideTheirClass(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "dho")
+	trackRepoHere(t)
 	build := exec.Command("go", "build", "-o", binary, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build dho: %v\n%s", err, out)

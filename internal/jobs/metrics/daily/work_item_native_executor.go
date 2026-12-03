@@ -112,7 +112,7 @@ func (executor *WorkItemExecutor) ComputeFamily(
 	// written under that view; cycle times are per item, from the org set.
 	total, err := WriteWorkItemMetricsDaily(
 		ctx, executor.conn, run.OrganizationID, scope.day,
-		views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, computedAt,
+		views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, views.TeamSet.MetricsDaily, computedAt,
 	)
 	if err != nil {
 		return wrapWorkItemScopePartialWrite("work_item", total, partition, err)
@@ -141,10 +141,11 @@ func (executor *WorkItemExecutor) ComputeFamily(
 
 // workItemTripletViews are the work_item rows of the day of each view: Org
 // from the org set, Scope from the scope set (see workItemScopeRead), Team from
-// the org set fanned out to every team that owns an item (only its MetricsDaily
-// rows are written).
+// the org set fanned out to every team that owns an item, TeamSet from the org set
+// keyed by the set of the teams that own an item (only their MetricsDaily rows are
+// written).
 type workItemTripletViews struct {
-	Org, Scope, Team workitemmetrics.Triplet
+	Org, Scope, Team, TeamSet workitemmetrics.Triplet
 }
 
 // computeWorkItemTriplet reads the work scopes of the partition's repositories
@@ -171,6 +172,7 @@ func computeWorkItemTriplet(
 			return workItemScopeRead{}, workItemTripletViews{}, err
 		}
 		views.Team = teamTripletFromWorkItemRows(scope.day, read.Items, read.Transitions, read.Attributions, owners)
+		views.TeamSet = teamSetTripletFromWorkItemRows(scope.day, read.Items, read.Transitions, read.Attributions, owners)
 	}
 	if len(read.ScopeItems) > 0 {
 		views.Scope = tripletFromWorkItemRows(scope.day, read.ScopeItems, read.Transitions, read.ScopeAttributions)

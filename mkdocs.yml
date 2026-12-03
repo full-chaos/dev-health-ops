@@ -364,6 +364,7 @@ nav:
           - Editorial and accessibility style: contribute/documentation/style-guide.md
           - Representative reader tasks: contribute/documentation/reader-tasks.md
           - IA diagrams: contribute/documentation/ia-diagrams.md
+          - Screenshot manifest: contribute/documentation/screenshot-manifest.md
 
 plugins:
   - search

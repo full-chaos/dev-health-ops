@@ -25,6 +25,17 @@ const (
 	orgDeletionSourceCLI   = "cli"
 )
 
+// orgIDWasDeleted is whether an org_deletion_records row names the id: a deleted organization can still hold ClickHouse
+// rows, so a create must not reuse its id.
+func (s pgStore) orgIDWasDeleted(ctx context.Context, id uuid.UUID) (bool, error) {
+	var one int
+	err := s.Pool.QueryRow(ctx, `SELECT 1 FROM org_deletion_records WHERE deleted_org_id = $1 LIMIT 1`, id).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // orgDeletionRecordPostgresSQL is the record the purge writes in its own transaction, after its last DELETE.
 const orgDeletionRecordPostgresSQL = `INSERT INTO org_deletion_records (id, run_id, deleted_org_id, event, occurred_at, source,
 actor_user_id, org_row_deleted, postgres_rows, postgres_total, disabled_jobs, credentials_deleted)

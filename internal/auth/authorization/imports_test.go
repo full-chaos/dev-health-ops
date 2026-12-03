@@ -15,6 +15,7 @@ func TestPackageNeverImportsRepositoryInventory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go toolchain not found: %v", err)
 	}
+	trackRepoHere(t)
 	out, err := exec.Command(goBin, "list", "-deps", "-f", "{{.ImportPath}}", ".").Output()
 	if err != nil {
 		t.Fatalf("go list -deps: %v", err)

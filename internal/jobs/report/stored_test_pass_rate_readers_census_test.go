@@ -35,7 +35,7 @@ var pinnedTableFiles = map[string]censusPin{
 		"not a reader: names the table in the proof table map"},
 	"internal/jobs/metrics/daily/benchmarking/clickhouse.go": {"875823de94b1bdd9f3d2a2be20151175cd844b1b59252384893938bb8e6ba608",
 		"reader rule applied: pass_rate is pooled, passed_count over executedCases (passed_count + failed_count), no stored rate read; flake_rate and retry_dependency_rate are pooled over distinct_cases, a repo-day with a NULL rate or NULL counts in neither sum; failure_recurrence_score is pooled, recurrent_failed_names over distinct_failed_names, a repo-day without both counts in neither sum; line_coverage_pct is pooled over lines_total and branch_coverage_pct over branches_total, a repo-day with a NULL count in neither sum, and defect_intro_rate over new_items_count (not the test table); LiveInputKeys counts live (repo_id, day) keys and reads no value column"},
-	"internal/jobs/metrics/daily/stale_team_keys_run.go": {"fbc7f538c17c274758f8841000f384e740529eca509f29e23d8439a43cd9bd56",
+	"internal/jobs/metrics/daily/stale_team_keys_run.go": {"83e4696a2b389d39c3e96ae33fe6ec06243a2130e2b62b3072aeeb3a762ddd16",
 		"not a reader: the run-level retraction lists the table (a writer of marker rows)"},
 	"internal/jobs/metrics/daily/testops_native_clickhouse.go": {"b8dfde9f72c111679db664aa6649d6ba268ccf821e69faa250d510c5e0e253d2",
 		"writer: the daily writer of the stored rows"},

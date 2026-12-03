@@ -287,6 +287,7 @@ func censusBinaries(t *testing.T) string {
 			return
 		}
 		for name, pkg := range map[string]string{"dho": "./cmd/dho", "recorder": "./tools/record-provider-answers"} {
+			trackRepoHere(t)
 			build := exec.Command("go", "build", "-o", filepath.Join(censusDir, name), pkg)
 			build.Dir = root
 			if out, err := build.CombinedOutput(); err != nil {

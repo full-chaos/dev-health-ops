@@ -643,6 +643,7 @@ func TestARecursiveSchemaGlobRefusesALinkedDirectoryOutOfTheModule(t *testing.T)
 // gqlgenModuleDir is where the gqlgen module this repository requires lives.
 func gqlgenModuleDir(t *testing.T) string {
 	t.Helper()
+	trackRepoHere(t)
 	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/99designs/gqlgen").Output()
 	if err != nil {
 		t.Fatalf("locate the gqlgen module: %v", err)

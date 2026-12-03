@@ -50,6 +50,9 @@ func repoRoot(t *testing.T) string {
 	}
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			if err := trackRepo(dir); err != nil {
+				t.Fatal(err)
+			}
 			return dir
 		}
 		parent := filepath.Dir(dir)

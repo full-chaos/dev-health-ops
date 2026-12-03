@@ -23,6 +23,7 @@ func TestCHAOS8509HomeCapturePolicyGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trackRepoHere(t)
 	command := exec.Command("go", "run", "-trimpath", "./internal/queryapi/server/testdata/chaos-8509/home_coverage_policy_generate.go", "-root", ".", "-check")
 	command.Dir = root
 	output, err := command.CombinedOutput()

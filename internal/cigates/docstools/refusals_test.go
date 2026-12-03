@@ -108,6 +108,7 @@ func buildCigate(t *testing.T) string {
 	t.Helper()
 	root := driftRepoRoot(t)
 	bin := filepath.Join(t.TempDir(), "cigate")
+	trackRepoHere(t)
 	cmd := exec.Command("go", "build", "-trimpath", "-mod=readonly", "-o", bin, "./cmd/cigate")
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -54,7 +54,6 @@ var allowlist = map[string]string{
 	"internal/cigates/frozengoldens/reads.go|reads.diff":   "read-only helper; the only git call is diff --name-only",
 	"internal/cigates/frozengoldens/reads.go|reads.lsTree": "read-only helper; the only git call is ls-tree",
 	"cmd/dev-health-migration-matrix/main.go|gitOutput":    "read-only helper; callers: rev-parse, merge-base, cat-file",
-	"internal/cigates/routing/deps.go|ExecGit.Run":         "read-only helper; caller planes.go runs read-only plane queries",
 	"internal/localgit/git.go|Repo.run":                    "read-only helper; callers: blame, diff, diff-tree, cat-file, rev-list, config --list, remote get-url",
 }
 

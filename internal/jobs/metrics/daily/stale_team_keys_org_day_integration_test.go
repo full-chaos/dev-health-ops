@@ -198,15 +198,15 @@ FINAL WHERE org_id = ? AND day = ? AND provider = ? AND work_scope_id = ? AND ro
 		// providers x 2 teams of the scopes with no item (stored with no view),
 		// and the one key of board-1 that the first partition wrote before the
 		// second partition attributed its items. The partition stored that key
-		// under three views (org, scope and team) in work_item_metrics_daily and
-		// in work_item_state_durations_daily, and the end of the run settles
-		// each of them: 8 + 3.
+		// under three views (org, scope and team) in work_item_state_durations_daily
+		// and under four (and teamset, CHAOS-14786) in work_item_metrics_daily, and the end of the run settles
+		// each of them: 8 + 3, and 8 + 4 in work_item_metrics_daily.
 		// estimate_coverage_metrics_daily has no view: 8 + 1. One key of a repository in no partition in ai_impact,
 		// and two in team_metrics (that repository, and the row with no
 		// repository).
 		for field, want := range map[string]any{
 			"retraction_scope":                          StaleKeyRetractionOrganizationDay,
-			"work_item_metrics_daily_zero_rows":         float64(11),
+			"work_item_metrics_daily_zero_rows":         float64(12),
 			"estimate_coverage_metrics_daily_zero_rows": float64(9),
 			"work_item_state_durations_daily_zero_rows": float64(11),
 			"ai_governance_coverage_daily_zero_rows":    float64(0),

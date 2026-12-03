@@ -42,6 +42,7 @@ func cigate(t *testing.T) string {
 			return
 		}
 		buildPath = filepath.Join(dir, "cigate")
+		trackRepoHere(t)
 		cmd := exec.Command("go", "build", "-trimpath", "-mod=readonly", "-o", buildPath, "./cmd/cigate")
 		cmd.Dir = repoRoot(t)
 		if out, err := cmd.CombinedOutput(); err != nil {

@@ -111,7 +111,7 @@ func TestReportChartsGiveRetractionRowsNoWeight(t *testing.T) {
 		}
 	}
 	keyed := []string{"github:platform", "gitlab:ops", "jira:ENG", "linear:core"}
-	for _, chart := range []string{"wip_congestion_ratio/bar", "after_hours_commit_ratio/bar", "churn_loc/bar", "lead_p50_hours/bar"} {
+	for _, chart := range []string{"wip_congestion_ratio/bar", "after_hours_commit_ratio/bar", "churn_loc/bar", "completed_count/bar"} {
 		var teams []string
 		for _, point := range control[chart] {
 			teams = append(teams, point.X)

@@ -773,3 +773,22 @@ func doublySeenText(days []model.DoublySeenDay) string {
 	}
 	return "[" + strings.Join(out, " ") + "]"
 }
+
+// staleWip.asOfDay is Date!: a read with ages but no oldest newest day must serve no staleWip, never a zero Date.
+func TestToModelStaleWIPIsNullWhenAsOfDayIsNil(t *testing.T) {
+	age := 12.5
+	day := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)
+	moment := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+
+	without := toModel("forecast-1", moment, forecastResult{}, backlogRead{}, newestDayRead{}, &age, &age,
+		newestDayRead{state: model.NewestDayStateMeasured, grains: 1}, nil, overlayRead{}, overlayRead{})
+	if without.StaleWip != nil {
+		t.Errorf("staleWip: got %+v, want nil when the as-of day is nil", without.StaleWip)
+	}
+
+	with := toModel("forecast-1", moment, forecastResult{}, backlogRead{}, newestDayRead{}, &age, &age,
+		newestDayRead{state: model.NewestDayStateMeasured, asOfDay: &day, grains: 1}, nil, overlayRead{}, overlayRead{})
+	if with.StaleWip == nil || with.StaleWip.AsOfDay.String() != "2026-08-20" {
+		t.Errorf("staleWip: got %+v, want it served with asOfDay 2026-08-20", with.StaleWip)
+	}
+}

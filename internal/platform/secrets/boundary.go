@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/url"
 	"regexp"
@@ -101,35 +102,48 @@ func credentialSplit(dsn string) (decoded, literal []string) {
 	return append(decoded, keyword...), nil
 }
 
-// minDerivedLen is the shortest credential value, in characters, that also gets
-// its escaped spellings redacted. A 1-2 character value ("a@") would turn its
-// escaped form ("a%40") into a pattern that matches ordinary text; the raw value
-// is redacted at any length, as before.
+// minDerivedLen is the shortest credential value, in characters, that gets every
+// derived spelling. A 1-2 character value gets only the ones that hold an escape
+// byte (% or \): "a%40" for "a@" is more specific than the raw value, which is
+// redacted at any length, but "+a" for " a" would match ordinary text. A
+// whitespace-only value gets none.
 const minDerivedLen = 3
+
+// encodeLevels is how many times a percent-encoded spelling is matched encoded
+// again (% as %25): the log redactor decodes that many passes (logging
+// maxPercentDecodePasses), and a value it decodes only after the Boundary ran is
+// checked against the registry alone.
+const encodeLevels = 3
 
 // credentialSpellings returns value and the other ways an error text can spell
 // it. plain are matched byte for byte: the value, strconv.Quote and JSON string
-// escapes (HTML escaping on and off, of the value and of its quoted form).
-// escaped are the URL query, path and userinfo escapes, matched with the hex
-// digits of every %XX read in either case. A spelling equal to one already
-// listed is dropped. A value shorter than minDerivedLen characters has only
-// itself.
+// escapes (HTML escaping on and off, of the value and of its quoted form), and
+// the four base64 encodings of at least MinRegisteredLength bytes. escaped are
+// the URL query, path and userinfo escapes, each also encoded again up to
+// encodeLevels in all, matched with the hex digits of every %XX read in either
+// case. A spelling equal to one already listed is dropped. A value shorter than
+// minDerivedLen characters keeps only the spellings that hold an escape byte.
 func credentialSpellings(value string) (plain, escaped []string) {
 	if value == "" {
 		return nil, nil
 	}
 	plain = []string{value}
-	if utf8.RuneCountInString(value) < minDerivedLen {
+	if strings.TrimSpace(value) == "" {
 		return plain, nil
 	}
+	short := utf8.RuneCountInString(value) < minDerivedLen
 	quoted := strconv.Quote(value)
 	quoted = quoted[1 : len(quoted)-1]
 	userinfo := (&url.URL{User: url.UserPassword("", value)}).String()
 	userinfo = strings.TrimSuffix(strings.TrimPrefix(userinfo, "//:"), "@")
 	add := func(list *[]string, spelling string) {
-		if spelling != "" && !hasSpelling(plain, spelling) && !hasSpelling(escaped, spelling) {
-			*list = append(*list, spelling)
+		if spelling == "" || hasSpelling(plain, spelling) || hasSpelling(escaped, spelling) {
+			return
 		}
+		if short && !strings.ContainsAny(spelling, `%\`) {
+			return
+		}
+		*list = append(*list, spelling)
 	}
 	for _, spelling := range []string{
 		quoted,
@@ -140,8 +154,21 @@ func credentialSpellings(value string) (plain, escaped []string) {
 	} {
 		add(&plain, spelling)
 	}
+	raw := []byte(value)
+	for _, spelling := range []string{
+		base64.StdEncoding.EncodeToString(raw), base64.RawStdEncoding.EncodeToString(raw),
+		base64.URLEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw),
+	} {
+		if len(spelling) >= MinRegisteredLength {
+			add(&plain, spelling)
+		}
+	}
 	for _, spelling := range []string{url.QueryEscape(value), url.PathEscape(value), userinfo} {
 		add(&escaped, spelling)
+		for level := 1; level < encodeLevels && strings.Contains(spelling, "%"); level++ {
+			spelling = strings.ReplaceAll(spelling, "%", "%25")
+			add(&escaped, spelling)
+		}
 	}
 	return plain, escaped
 }
@@ -238,8 +265,9 @@ func matchSpans(spans [][2]int, s string, values []string) [][2]int {
 }
 
 // matchEscapedSpans adds the span of every match of each escaped spelling in s.
-// A spelling matches byte for byte except the two hex digits after each '%' of
-// the spelling, which match in either case. s itself is never changed.
+// A spelling matches byte for byte except the two hex digits of each %XX of the
+// spelling (its % itself encoded as %25 or not), which match in either case. s
+// itself is never changed.
 func matchEscapedSpans(spans [][2]int, s string, values []string) [][2]int {
 	for _, value := range values {
 		if value == "" {
@@ -259,12 +287,33 @@ func escapedMatchAt(s string, at int, value string) bool {
 		if s[at+k] == value[k] {
 			continue
 		}
-		afterPercent := k >= 1 && value[k-1] == '%' || k >= 2 && value[k-2] == '%'
-		if !afterPercent || !isHexDigit(value[k]) || !strings.EqualFold(s[at+k:at+k+1], value[k:k+1]) {
+		if !escapeDigit(value, k) || !strings.EqualFold(s[at+k:at+k+1], value[k:k+1]) {
 			return false
 		}
 	}
 	return true
+}
+
+// escapeDigit reports whether value[k] is a hex digit of a %XX escape whose % may
+// itself be encoded as %25 any number of times (%2F, %252F, %25252F).
+func escapeDigit(value string, k int) bool {
+	if !isHexDigit(value[k]) {
+		return false
+	}
+	return endsInEscape(value[:k]) || k >= 1 && isHexDigit(value[k-1]) && endsInEscape(value[:k-1])
+}
+
+func endsInEscape(prefix string) bool {
+	for {
+		switch {
+		case strings.HasSuffix(prefix, "%"):
+			return true
+		case strings.HasSuffix(prefix, "25"):
+			prefix = prefix[:len(prefix)-2]
+		default:
+			return false
+		}
+	}
 }
 
 func isHexDigit(c byte) bool {

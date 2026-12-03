@@ -305,6 +305,23 @@ VALUES (?, ?, ?, ?, 1, 1, 0, 0, ?, toDateTime64(?, 3, 'UTC'), ?, toDateTime64(?,
 	if !reflect.DeepEqual(headRows, oldRows) {
 		t.Errorf("the source serves\n%s\nwant the window-array reader's\n%s", strings.Join(headRows, "\n"), strings.Join(oldRows, "\n"))
 	}
+	// Each clause of the listed flags decides a row of the fixture: an id listed only by an older attempt (L2-L5) is served,
+	// and run r2's legacy rows are served although r1 lists their ids.
+	for _, m := range []struct{ rule, old, new string }{
+		{"listed-by-newest-attempt", "AND run_attempt = newest_attempt)) OVER (PARTITION BY repo_id, run_id, entry_key)", ")) OVER (PARTITION BY repo_id, run_id, entry_key)"},
+		{"listed-by-retired-slot", "AND slot_retired = 1)) OVER (PARTITION BY repo_id, run_id, entry_key)", ")) OVER (PARTITION BY repo_id, run_id, entry_key)"},
+		{"listed-per-run", "PARTITION BY repo_id, run_id, entry_key) AS listed_newest", "PARTITION BY repo_id, entry_key) AS listed_newest"},
+	} {
+		if got := strings.Count(testopspooled.SuiteRunsSource, m.old); got != 1 {
+			t.Fatalf("MUTANT14832 %s: SuiteRunsSource holds %q %d times, want 1", m.rule, m.old, got)
+		}
+		mutated := rowsOf(strings.Replace(testopspooled.SuiteRunsSource, m.old, m.new, 1))
+		red := !reflect.DeepEqual(mutated, headRows)
+		t.Logf("MUTANT14832 %s red=%v: rows %d -> %d", m.rule, red, len(headRows), len(mutated))
+		if !red {
+			t.Errorf("MUTANT14832 %s stayed green: the fixture does not exercise the clause", m.rule)
+		}
+	}
 	head, old := text(served(testopspooled.SuiteRunsSource)), text(served(suiteRunsSourceWindowArrays))
 	t.Logf("CELL14832 served series (head):\n%s", head)
 	if head != old {

@@ -315,7 +315,9 @@ type Outcome struct {
 	SyncRunID  string
 	TotalUnits int
 	ErrorCode  string
-	Reason     string
+	// ErrorDetail is the reason stored with a quarantine (counts and caps, no ids); empty when none is on record.
+	ErrorDetail string
+	Reason      string
 }
 
 // Wait polls the occurrence until the scheduler has planned it, quarantined it,
@@ -335,10 +337,10 @@ func waitForOccurrence(ctx context.Context, pool *pgxpool.Pool, occurrenceID str
 	deadline := time.Now().Add(wait)
 	for {
 		var status string
-		var syncRunID, jobRunID, errorCode *string
+		var syncRunID, jobRunID, errorCode, errorDetail *string
 		err := pool.QueryRow(ctx, `
-SELECT reconcile_status, sync_run_id::text, job_run_id::text, reconcile_error_code
-FROM public.scheduled_sync_occurrences WHERE occurrence_id = $1`, occurrenceID).Scan(&status, &syncRunID, &jobRunID, &errorCode)
+SELECT reconcile_status, sync_run_id::text, job_run_id::text, reconcile_error_code, reconcile_error_detail
+FROM public.scheduled_sync_occurrences WHERE occurrence_id = $1`, occurrenceID).Scan(&status, &syncRunID, &jobRunID, &errorCode, &errorDetail)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return Outcome{}, fmt.Errorf("read the occurrence: %w", err)
 		}
@@ -357,7 +359,11 @@ FROM public.scheduled_sync_occurrences WHERE occurrence_id = $1`, occurrenceID).
 				if errorCode != nil && *errorCode != "" {
 					code = *errorCode
 				}
-				return Outcome{State: StateQuarantined, ErrorCode: code}, nil
+				outcome := Outcome{State: StateQuarantined, ErrorCode: code}
+				if errorDetail != nil {
+					outcome.ErrorDetail = *errorDetail
+				}
+				return outcome, nil
 			}
 		}
 		remaining := time.Until(deadline)

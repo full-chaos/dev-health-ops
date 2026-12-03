@@ -2,10 +2,11 @@
 
 -- ==== S0 ====
 -- stmt0
+WITH (SELECT throwIf((SELECT max(w) FROM (SELECT hostName() AS h, sumIf(rows, `table` = 'work_item_cycle_times') * 1 + sumIf(rows, `table` = 'work_item_metrics_daily') * 3 AS w FROM clusterAllReplicas('default', system.parts) WHERE active AND database = currentDatabase() AND `table` IN ('work_item_cycle_times','work_item_metrics_daily') GROUP BY h)) > 19000000, 'STOP-COST-GATE')) AS cost_gate
 SELECT `table` AS tbl, max(r) AS max_rows_per_replica, max(b) AS max_bytes_per_replica, max(p) AS max_parts_per_replica, count() AS replicas
 FROM (SELECT hostName() AS h, `table`, sum(rows) AS r, sum(bytes_on_disk) AS b, count() AS p
       FROM clusterAllReplicas('default', system.parts)
-      WHERE active AND database = currentDatabase() AND `table` IN ('work_item_cycle_times','work_item_metrics_daily') GROUP BY h, `table`)
+      WHERE active AND database = currentDatabase() AND `table` IN ('work_item_cycle_times','work_item_metrics_daily') AND cost_gate = 0 GROUP BY h, `table`)
 GROUP BY `table` ORDER BY tbl
 
 -- ==== D1 ====

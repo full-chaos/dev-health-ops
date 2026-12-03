@@ -78,12 +78,12 @@ func form13916RCQuery(t *testing.T, conn driver.Conn, sql, id string) []form1391
 // INVARIANT (CHAOS-13916 recompute FORM exec leg): every statement of the before / after read of the recompute runs on
 // the real schema; the before fixture gives each WANT B arm (jira days with no org row, github arm C and arm R), a
 // simulated recompute gives WANT A (every target day counted), each mutant gives its WANT in both states, each gate
-// fires (code 395) with its cap at 0, and the pass path reads no more rows than the gate's work math. The FORM text
+// fires (code 395) with its cap at 0 (stmt0 included), and the pass path reads no more rows than the gate's work math. The FORM text
 // with the synthetic org prefix and days is pinned.
 func TestForm13916RCExec1(t *testing.T) {
-	const pinnedSwappedSHA = "48d8c743252b892731086dde22fec927ccb8c5af3f9fe568477c7004167baf6c"
+	const pinnedSwappedSHA = "27a96c209f32516b2493512ac90a7c0c47a193b4b2d3f5fc3359d6bcb6d1134c"
 	ctx := context.Background()
-	raw, err := os.ReadFile("testdata/form_13916_rc_1.sql")
+	raw, err := os.ReadFile("testdata/form_13916_rc_2.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestForm13916RCExec1(t *testing.T) {
 		}
 		return n
 	}
-	gated := []string{"D1", "MO", "MR", "MV", "MD"}
+	gated := []string{"S0", "D1", "MO", "MR", "MV", "MD"}
 	t.Run("gates_fire", func(t *testing.T) {
 		for _, name := range gated {
 			planted := strings.Replace(blocks[name], "> 19000000", "> 0", 1)
@@ -361,7 +361,7 @@ func TestForm13916RCExec1(t *testing.T) {
 		dailyRows := count(t, "SELECT count() AS n FROM work_item_metrics_daily")
 		partRows := count(t, "SELECT count() AS n FROM system.parts")
 		weights := regexp.MustCompile(`\* (\d+) \+ sumIf\(rows, ` + "`table`" + ` = 'work_item_metrics_daily'\) \* (\d+) AS w`)
-		for _, name := range gated {
+		for _, name := range gated[1:] {
 			m := weights.FindStringSubmatch(blocks[name])
 			if m == nil {
 				t.Fatalf("%s: no weights in the gate", name)

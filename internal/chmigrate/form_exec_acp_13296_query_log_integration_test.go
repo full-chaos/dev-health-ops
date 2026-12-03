@@ -293,7 +293,15 @@ func (h *f13296H) serverNow(t *testing.T) time.Time {
 
 func (h *f13296H) waitPast(t *testing.T, at time.Time) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	h.waitPastWithin(t, at, 30*time.Second)
+}
+
+// waitPastWithin polls the server clock until it passes at, for at most bound, and logs the wait.
+func (h *f13296H) waitPastWithin(t *testing.T, at time.Time, bound time.Duration) {
+	t.Helper()
+	started := time.Now()
+	defer func() { t.Logf("F13296 waited %s for the server clock to pass %s", time.Since(started).Round(time.Millisecond), at.Format(f13296Layout)) }()
+	deadline := started.Add(bound)
 	for !h.serverNow(t).After(at) {
 		if time.Now().After(deadline) {
 			t.Fatalf("server clock did not pass %s", at.Format(f13296Layout))
@@ -880,7 +888,8 @@ func f13296ArmR(t *testing.T, h *f13296H) {
 	if !lmt.Equal(lmt.Truncate(time.Minute)) {
 		eff = eff.Add(time.Minute)
 	}
-	h.waitPast(t, eff.Add(time.Second))
+	// w_start_eff is up to 2 min after log_min_time (ceil-minute + 1 min): a 150 s bound with margin.
+	h.waitPastWithin(t, eff.Add(time.Second), 150*time.Second)
 	rc := h.calls(t, "R", []string{"home"})
 	end := h.serverNow(t).Add(time.Second)
 	h.waitPast(t, end.Add(time.Second))

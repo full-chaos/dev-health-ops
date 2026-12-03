@@ -300,7 +300,7 @@ type jiraWorkItemLinkReadRow struct {
 }
 
 // jiraDevStatusReadComplete reports whether one issue's dev-status read answered for every application type: each
-// outcome is synced, empty or dev_status_unavailable (the 400/404 clean no-op, ruled 2026-09-01). A cap_skipped or
+// outcome is synced, empty or dev_status_unavailable (the 400/404 clean no-op). A cap_skipped or
 // failed type, or a missing type, leaves the read incomplete: the issue's stored dev-status links were not re-read.
 func jiraDevStatusReadComplete(outcomes []jiraDevStatusTypeOutcome) bool {
 	answered := map[string]bool{}

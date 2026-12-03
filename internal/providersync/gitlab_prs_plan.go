@@ -23,3 +23,21 @@ const (
 func gitLabPRsAssumedInWindow(spanDays int) int {
 	return max(2, 2*spanDays)
 }
+
+// gitLabPRsRESTUnits is the REST_CORE reservation for the merge_requests
+// family without the per-MR commit listing: the project fetch, the list pages
+// covering the newer-than-window MRs, the in-window MRs and the one older MR
+// that ends the listing, and per in-window MR one approvals request plus its
+// notes pages.
+func gitLabPRsRESTUnits(spanDays int) int {
+	inWindow := gitLabPRsAssumedInWindow(spanDays)
+	perPage := gitLabPullRequestDefaultPerPage
+	listPages := max(1, (gitLabPRsAssumedNewerThanWindow+inWindow+1+perPage-1)/perPage)
+	return 1 + listPages + inWindow*(1+gitLabPRsAssumedNotesPagesPerMR)
+}
+
+// gitLabPRsCommitFanOutUnits is the per-MR GET /merge_requests/:iid/commits
+// listing (gitlab_pr_commit_links.go): the commit pages of each in-window MR.
+func gitLabPRsCommitFanOutUnits(spanDays int) int {
+	return gitLabPRsAssumedInWindow(spanDays) * gitLabPRsAssumedCommitPagesPerMR
+}

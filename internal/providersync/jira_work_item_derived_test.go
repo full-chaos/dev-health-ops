@@ -224,11 +224,12 @@ func TestJiraCanonicalAliasesComposeTheFamilyDestinationsPlusWorklogs(t *testing
 			if batch.Watermark == nil || !batch.Watermark.Equal(*claim.BeforeAt) {
 				t.Fatalf("watermark=%v want=%v", batch.Watermark, claim.BeforeAt)
 			}
-			// +3: worklogs plus CHAOS-4193's project_membership_transitions
-			// and projects, neither of which is in the shared
-			// workItemRouteDestinations() list (gitlab must never see them).
-			if len(batch.Effects) != len(workItemRouteDestinations())+3 {
-				t.Fatalf("effects=%d want=%d", len(batch.Effects), len(workItemRouteDestinations())+3)
+			// +4: worklogs, CHAOS-4193's project_membership_transitions
+			// and projects, and CHAOS-14835's work_item_link_reads, none of
+			// which is in the shared workItemRouteDestinations() list (gitlab
+			// must never see them).
+			if len(batch.Effects) != len(workItemRouteDestinations())+4 {
+				t.Fatalf("effects=%d want=%d", len(batch.Effects), len(workItemRouteDestinations())+4)
 			}
 			seen := make(map[string]int, len(batch.Effects))
 			for _, effect := range batch.Effects {
@@ -240,7 +241,7 @@ func TestJiraCanonicalAliasesComposeTheFamilyDestinationsPlusWorklogs(t *testing
 				}
 			}
 			if seen["worklogs"] != 1 || seen["project_membership_transitions"] != 1 ||
-				seen["projects"] != 1 || len(seen) != len(workItemRouteDestinations())+3 {
+				seen["projects"] != 1 || seen["work_item_link_reads"] != 1 || len(seen) != len(workItemRouteDestinations())+4 {
 				t.Fatalf("destination set=%v", seen)
 			}
 			summary, ok := batch.Result["jira_work_items"].(JiraAtlassianWorkItemsResult)

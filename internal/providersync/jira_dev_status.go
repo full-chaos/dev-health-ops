@@ -284,3 +284,38 @@ type jiraDevStatusTypeOutcome struct {
 	PullRequests int
 	Err          error
 }
+
+// jiraDevStatusLinkKind is the link_kind of a work_item_link_reads row for a Jira dev-status read: the
+// relationship_type_raw of the links that read writes.
+const jiraDevStatusLinkKind = "jira_dev_status"
+
+// jiraWorkItemLinkReadRow is one work_item_link_reads row (CHAOS-14835): the item's links of LinkKind were read in
+// full at ReadAt. An item whose read was skipped or failed gets no row, so a reader takes "no row" as unknown.
+type jiraWorkItemLinkReadRow struct {
+	OrgID      string    `json:"org_id"`
+	Provider   string    `json:"provider"`
+	WorkItemID string    `json:"work_item_id"`
+	LinkKind   string    `json:"link_kind"`
+	ReadAt     time.Time `json:"read_at"`
+}
+
+// jiraDevStatusReadComplete reports whether one issue's dev-status read answered for every application type: each
+// outcome is synced, empty or dev_status_unavailable (the 400/404 clean no-op, ruled 2026-09-01). A cap_skipped or
+// failed type, or a missing type, leaves the read incomplete: the issue's stored dev-status links were not re-read.
+func jiraDevStatusReadComplete(outcomes []jiraDevStatusTypeOutcome) bool {
+	answered := map[string]bool{}
+	for _, outcome := range outcomes {
+		switch outcome.Outcome {
+		case "synced", "empty", jiraDevStatusUnavailableCause:
+			answered[outcome.ApplicationType] = true
+		default:
+			return false
+		}
+	}
+	for _, applicationType := range jiraDevStatusApplicationTypes {
+		if !answered[applicationType] {
+			return false
+		}
+	}
+	return true
+}

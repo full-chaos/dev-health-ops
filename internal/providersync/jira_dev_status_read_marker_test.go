@@ -124,3 +124,85 @@ func TestJiraAtlassianRouteDevStatusCapSkippedIssueHasNoReadMarker(t *testing.T)
 		t.Errorf("cap-skipped issue jira:OPS-302 reads as dev-status re-read at %v", read)
 	}
 }
+
+// The marker's read_at is the last_synced of the dev-status links the same run wrote. A reader ends a stored link only
+// when max(read_at) > its last_synced, so a link the run still reported (equal) is kept.
+func TestJiraDevStatusReadMarkerAtIsTheLinksLastSynced(t *testing.T) {
+	normalizedAt := time.Date(2026, 8, 10, 12, 0, 0, 123456789, time.UTC)
+	batch := collectJiraDevStatusReadMarkerRun(t, 10, normalizedAt, func(issueID, applicationType string) (int, string) {
+		if applicationType == "GitHub" {
+			return http.StatusOK, `{"detail":[{"pullRequests":[{"url":"https://github.com/acme/api/pull/` + issueID + `"}]}]}`
+		}
+		return http.StatusOK, `{"detail":[]}`
+	})
+	links := map[string]time.Time{}
+	for _, effect := range batch.Effects {
+		if effect.Destination != "work_item_dependencies" {
+			continue
+		}
+		for _, raw := range effect.Rows {
+			var row jiraWorkItemDependencyRow
+			if err := json.Unmarshal(raw, &row); err != nil {
+				t.Fatal(err)
+			}
+			if row.RelationshipTypeRaw == jiraDevStatusLinkKind {
+				links[row.TargetWorkItemID] = row.LastSynced
+			}
+		}
+	}
+	evidence := jiraDevStatusReadEvidence(t, batch)
+	for _, item := range []string{"jira:OPS-301", "jira:OPS-302"} {
+		link, linked := links[item]
+		read, marked := evidence[item]
+		if !linked || !marked || !read.Equal(link) {
+			t.Errorf("%s: marker read_at %v (present %v), link last_synced %v (present %v): want equal", item, read, marked, link, linked)
+		}
+	}
+}
+
+// A type that failed leaves the read incomplete: no marker. Two clean 404s (no dev-status app) are a full read.
+func TestJiraAtlassianRouteDevStatusFailedTypeWritesNoReadMarker(t *testing.T) {
+	normalizedAt := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	batch := collectJiraDevStatusReadMarkerRun(t, 10, normalizedAt, func(issueID, applicationType string) (int, string) {
+		if issueID == "20001" {
+			if applicationType == "GitLab" {
+				return http.StatusInternalServerError, `{"errorMessages":["boom"]}`
+			}
+			return http.StatusOK, `{"detail":[{"pullRequests":[{"url":"https://github.com/acme/api/pull/7"}]}]}`
+		}
+		return http.StatusNotFound, `{"errorMessages":["no dev status"]}`
+	})
+	evidence := jiraDevStatusReadEvidence(t, batch)
+	if read, ok := evidence["jira:OPS-301"]; ok {
+		t.Errorf("jira:OPS-301 (GitLab failed) has a read marker at %v", read)
+	}
+	if read, ok := evidence["jira:OPS-302"]; !ok || !read.Equal(normalizedAt) {
+		t.Errorf("jira:OPS-302 (both clean 404): marker %v (present %v), want %v", read, ok, normalizedAt)
+	}
+	if got := batch.Result["dev_status_read_marked"]; got != 1 {
+		t.Errorf("dev_status_read_marked=%v want 1", got)
+	}
+}
+
+func TestJiraDevStatusReadCompleteNeedsEveryApplicationTypeAnswered(t *testing.T) {
+	outcome := func(applicationType, result string) jiraDevStatusTypeOutcome {
+		return jiraDevStatusTypeOutcome{ApplicationType: applicationType, Outcome: result}
+	}
+	cases := map[string]struct {
+		outcomes []jiraDevStatusTypeOutcome
+		want     bool
+	}{
+		"both synced":                   {[]jiraDevStatusTypeOutcome{outcome("GitHub", "synced"), outcome("GitLab", "synced")}, true},
+		"empty and unavailable":         {[]jiraDevStatusTypeOutcome{outcome("GitHub", "empty"), outcome("GitLab", jiraDevStatusUnavailableCause)}, true},
+		"second type cap skipped":       {[]jiraDevStatusTypeOutcome{outcome("GitHub", "synced"), outcome("GitLab", "cap_skipped")}, false},
+		"first type failed":             {[]jiraDevStatusTypeOutcome{outcome("GitHub", "failed"), outcome("GitLab", "synced")}, false},
+		"a type has no outcome":         {[]jiraDevStatusTypeOutcome{outcome("GitHub", "synced")}, false},
+		"no outcome at all":             {nil, false},
+		"an unknown outcome is no read": {[]jiraDevStatusTypeOutcome{outcome("GitHub", "synced"), outcome("GitLab", "later")}, false},
+	}
+	for name, testCase := range cases {
+		if got := jiraDevStatusReadComplete(testCase.outcomes); got != testCase.want {
+			t.Errorf("%s: complete=%v want %v", name, got, testCase.want)
+		}
+	}
+}

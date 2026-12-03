@@ -101,6 +101,8 @@ type jiraWorklogRow struct {
 type jiraAtlassianRows struct {
 	jiraWorkItemRows
 	Worklogs []jiraWorklogRow
+	// LinkReads are the work_item_link_reads markers of the issues whose dev-status links were read in full.
+	LinkReads []jiraWorkItemLinkReadRow
 }
 
 // JiraWorklogFetchObservation records both sides of the optional GraphQL
@@ -252,7 +254,7 @@ func (handler JiraAtlassianRouteHandler) Collect(
 		Sprints:            cloneJiraSprintRows(handler.ReferenceSprints),
 		ProjectMemberships: make([]projectmembership.Row, 0),
 		Projects:           make([]projectmembership.CatalogRow, 0),
-	}, Worklogs: make([]jiraWorklogRow, 0)}
+	}, Worklogs: make([]jiraWorklogRow, 0), LinkReads: make([]jiraWorkItemLinkReadRow, 0)}
 	optionalIncomplete := make([]string, 0)
 	worklogObservations := make([]JiraWorklogFetchObservation, 0)
 	// CHAOS-8806: issue comments are collected by default. An ABSENT option
@@ -287,6 +289,7 @@ func (handler JiraAtlassianRouteHandler) Collect(
 	devStatusByType := map[string]map[string]int{}
 	devStatusUnavailableCount := 0
 	devStatusPullRequestsSynced := 0
+	devStatusReadMarked := 0
 	// CHAOS-4193: same project-membership resolution cache/counter as
 	// jira_work_items_route.go's Collect -- see resolveJiraProjectCatalog's
 	// own doc comment.
@@ -358,6 +361,15 @@ func (handler JiraAtlassianRouteHandler) Collect(
 						devStatusByType[outcome.ApplicationType] = map[string]int{}
 					}
 					devStatusByType[outcome.ApplicationType][outcome.Outcome]++
+				}
+				// CHAOS-14835: the marker says this issue's dev-status links were re-read in this run. A cap-skipped or
+				// failed type writes none, so a reader never takes a skipped read for "the links are gone".
+				if jiraDevStatusReadComplete(devStatusOutcomes) {
+					rows.LinkReads = append(rows.LinkReads, jiraWorkItemLinkReadRow{
+						OrgID: claim.OrgID, Provider: "jira", WorkItemID: item.WorkItemID,
+						LinkKind: jiraDevStatusLinkKind, ReadAt: normalizedAt.UTC(),
+					})
+					devStatusReadMarked++
 				}
 				if devStatusErr != nil {
 					optionalIncomplete = append(optionalIncomplete, "dev_status:"+item.WorkItemID)
@@ -610,6 +622,11 @@ func (handler JiraAtlassianRouteHandler) Collect(
 			return CompleteRouteBatch{}, err
 		}
 	}
+	for _, row := range rows.LinkReads {
+		if err := validateJiraLinkRead(row, claim); err != nil {
+			return CompleteRouteBatch{}, err
+		}
+	}
 
 	effects, err := BuildJiraAtlassianEffects(rows)
 	if err != nil {
@@ -659,6 +676,8 @@ func (handler JiraAtlassianRouteHandler) Collect(
 		"dev_status_pull_requests_synced": devStatusPullRequestsSynced,
 		"dev_status_unavailable_count":    devStatusUnavailableCount,
 		"dev_status_cap_skipped":          devStatusCapSkipped,
+		// CHAOS-14835: issues whose dev-status links were read in full (a work_item_link_reads marker each).
+		"dev_status_read_marked": devStatusReadMarked,
 		// CHAOS-8526: per application type (GitHub, GitLab), outcome -> issues, so a type that never answers shows as a
 		// count of empty / dev_status_unavailable, not as nothing.
 		"dev_status_by_application_type": devStatusByType,

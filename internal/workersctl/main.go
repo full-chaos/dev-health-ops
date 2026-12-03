@@ -1001,7 +1001,7 @@ func dispatchMetricsDailyStart(ctx context.Context, runtime *operatorRuntime, ar
 	flags.Var(&repoIDs, "repo-id", "repository uuid to scope this run to (repeatable); omit for every org repository (deferred discovery, same as the fixed-schedule fanout)")
 	rerunTag := flags.String("rerun-tag", "", "optional tag (1-32 characters of A-Z a-z 0-9 . _ -) that is part of the run generation: the same tag for the same org, day and repository set starts nothing a second time, a new tag starts a new run for a day that already has one (a recompute after a data repair)")
 	var excludeFamilies []string
-	flags.Func("exclude-family", "optional family the run leaves out; the only value is testops_test: the run computes every other family and leaves the stored testops_test_metrics_daily rows as they are (the scope is part of the run generation)", func(value string) error {
+	flags.Func("exclude-family", "optional family the run leaves out; the only value is testops_test: the run computes every other family and leaves the stored rows of testops_test as they are (the scope is part of the run generation)", func(value string) error {
 		excludeFamilies = append(excludeFamilies, value)
 		return nil
 	})

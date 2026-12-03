@@ -25,7 +25,7 @@ func IsTestopsWindowGeneration(generation string) bool {
 var testopsWindowFamilies = map[string]struct{}{"testops_test": {}, "testops_risk": {}}
 
 // ExcludeTestopsTestFamily is the one family a manual daily run can leave out (`metrics daily-start --exclude-family`,
-// CHAOS-13902): the run computes every other family and leaves the stored rows of testops_test_metrics_daily as they are.
+// CHAOS-13902): the run computes every other family and leaves the stored rows of that family as they are.
 const ExcludeTestopsTestFamily = "testops_test"
 
 // excludeTestopsTestGenerationPrefix marks a manual daily run that leaves testops_test out. It sits under the manual daily

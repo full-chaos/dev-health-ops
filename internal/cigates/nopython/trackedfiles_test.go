@@ -15,6 +15,7 @@ import (
 func trackedFiles(t *testing.T, root string, pathspecs ...string) []string {
 	t.Helper()
 	args := append([]string{"-C", root, "ls-files", "-z", "--"}, pathspecs...)
+	trackRepoHere(t)
 	cmd := exec.Command("git", append([]string{"-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

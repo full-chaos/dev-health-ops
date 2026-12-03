@@ -13,6 +13,7 @@ import (
 // slash-separated paths git tracks. A git failure fails the test: a guard that silently scanned nothing would pass.
 func trackedFiles(t *testing.T, root string, pathspecs ...string) map[string]bool {
 	t.Helper()
+	trackRepoHere(t)
 	cmd := exec.Command("git", append([]string{"-C", root, "ls-files", "-z", "--"}, pathspecs...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -567,6 +567,7 @@ func TestEveryFileOnDiskUnderARootIsKeptByGit(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
 		t.Skip("not a git work tree")
 	}
+	trackRepoHere(t)
 	out, err := exec.Command("git", "-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
 		t.Skip("git is not usable here:", err)

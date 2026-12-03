@@ -56,6 +56,9 @@ func outOfContract(rel string) bool {
 }
 
 func trackedFiles(root string) ([]string, error) {
+	if err := trackRepo(root); err != nil {
+		return nil, err
+	}
 	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.go", "*.sql").Output()
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files in %s: %w", root, err)

@@ -38,6 +38,7 @@ func TestOnlyTheListedFilesBuildAScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trackRepoHere(t)
 	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.go").Output()
 	if err != nil {
 		t.Fatalf("git ls-files: %v", err)

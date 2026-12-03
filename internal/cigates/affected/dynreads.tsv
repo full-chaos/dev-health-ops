@@ -174,6 +174,7 @@ internal/auth/writerinventory	users_guard_census_test.go
 internal/auth/writerinventory	usersowned_census_shapes_test.go
 internal/auth/writerinventory	usersowned_census_test.go
 internal/authzenforce	census_test.go
+internal/authzenforce	repo_inputs_test.go
 internal/chmigrate	rollback_version_row_test.go
 internal/cigates/abstime	abstime.go
 internal/cigates/affected	ci_script_helpers_test.go
@@ -203,6 +204,7 @@ internal/cigates/chartgates	overlay_test.go
 internal/cigates/chartgates	repo_inputs_test.go
 internal/cigates/chartgates	worker_secret_env_scan_test.go
 internal/cigates/chconstructor	chconstructor_test.go
+internal/cigates/chdatetime	repo_inputs_test.go
 internal/cigates/chdatetime	scan_test.go
 internal/cigates/checkgo	auth_leg_go_test_json_test.go
 internal/cigates/checkgo	auth_race_budget_test.go
@@ -221,8 +223,10 @@ internal/cigates/checkgoshards	ci_script_helpers_test.go
 internal/cigates/checkgoshards	cigates_timeout_test.go
 internal/cigates/childinputs	childinputs_test.go
 internal/cigates/chparams	chparams_test.go
+internal/cigates/chparams	repo_inputs_test.go
 internal/cigates/chpin	chpin_test.go
 internal/cigates/docmaketargets	docmaketargets_test.go
+internal/cigates/docmaketargets	repo_inputs_test.go
 internal/cigates/docs	docs_helpers_test.go
 internal/cigates/docs	parity_test.go
 internal/cigates/docs	repo_inputs_test.go
@@ -287,6 +291,7 @@ internal/cigates/livee2e	tokenreview.go
 internal/cigates/livee2e	tokenreview_cli_test.go
 internal/cigates/membershipreads	membershipreads.go
 internal/cigates/nopython	nopython_test.go
+internal/cigates/nopython	repo_inputs_test.go
 internal/cigates/nopython	trackedfiles_test.go
 internal/cigates/proofteardown	harness_test.go
 internal/cigates/queuecreds	gate_test.go
@@ -302,7 +307,9 @@ internal/cigates/releasetag	parity_test.go
 internal/cigates/releasetag	releasetag.go
 internal/cigates/releasetag	repo_inputs_test.go
 internal/cigates/retiredcredentialnames	census_test.go
+internal/cigates/retiredcredentialnames	repo_inputs_test.go
 internal/cigates/retiredservicecred	census_test.go
+internal/cigates/retiredservicecred	repo_inputs_test.go
 internal/cigates/scripts	auth_corpus_queue_relevance_test.go
 internal/cigates/scripts	auth_queue_relevance_test.go
 internal/cigates/scripts	census_ops_script_test.go
@@ -558,9 +565,11 @@ internal/queryapi/home	import_boundary_test.go
 internal/queryapi/home	resolve_scope_callers_test.go
 internal/queryapi/investment	golden_test.go
 internal/queryapi/pdp	headers_switch_census_test.go
+internal/queryapi/pdp	repo_inputs_test.go
 internal/queryapi/people	identity.go
 internal/queryapi/pepgate	census_test.go
 internal/queryapi/pepgate	legacy_site_census_test.go
+internal/queryapi/pepgate	repo_inputs_test.go
 internal/queryapi/principal	generated_keyfiles_test.go
 internal/queryapi/principal	verifier.go
 internal/queryapi/quadrant	identity.go
@@ -705,6 +714,7 @@ internal/testsupport/ratchet	ratchet.go
 internal/testsupport/ratchet	ratchet_test.go
 internal/testsupport/recordedfiles	recordedfiles.go
 internal/testsupport/recordedfiles	recordedfiles_test.go
+internal/testsupport/recordedfiles	repo_inputs_test.go
 internal/testsupport/routescan	scan.go
 internal/testsupport/routescan	shift.go
 internal/testsupport/routescan	shift_test.go

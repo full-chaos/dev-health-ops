@@ -16,6 +16,7 @@ import (
 // It reads the tracked tree only: an untracked file (a build temp dir, a cover profile source) is not production code.
 func censusOffenders(t *testing.T, root string) []string {
 	t.Helper()
+	trackRepoHere(t)
 	listing := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.go")
 	out, err := listing.Output()
 	if err != nil {

@@ -77,6 +77,7 @@ func repoRoot(t *testing.T) string {
 
 func trackedMarkdown(t *testing.T, root string) []string {
 	t.Helper()
+	trackRepoHere(t)
 	cmd := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.md")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

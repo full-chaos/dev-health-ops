@@ -2,29 +2,19 @@
 # class = the programs the tests start, sorted, comma-separated; dynamic = a program name that is not a string literal.
 # Regenerate: go test ./internal/cigates/childinputs -run '^TestExemptTableUpdate$' -update (a new row has an empty
 # reason, which the gate refuses until a reviewer writes one).
-cmd/dev-health-migration-matrix	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
+cmd/dev-health-migration-matrix	git	temp repo only: git runs in scratch repositories and in a copy of the contract tree that the test writes in-process
 internal/api/policy	go,psql	go env GOROOT for the type checker, and psql to the test container: the children read no repo file
-internal/auth/contracts	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/authzenforce	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/chdatetime	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/chparams	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/docmaketargets	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/frozengoldens	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
+internal/auth/contracts	git	git objects at commit shas named in tracked files (immutable) and temp fixture repositories; the tracked files it compares, it reads in-process
+internal/cigates/frozengoldens	git	temp repo only: git runs in repositories under t.TempDir that the test writes
 internal/cigates/livee2e	dynamic	self binary: the test reruns its own test binary (os.Executable) as the smtp-sink CLI on loopback with temp token and port files; the child reads no repo file
 internal/cigates/metricsproof	bash	inline: the test reads ci/run_metrics_executed_proof.sh itself and sources one extracted function from a temp file; the child reads no repo file
-internal/cigates/nopython	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/proofteardown	dynamic	inline: the test reads ci/lib/go_worker_fixture.sh and ci/run_metrics_executed_proof.sh itself and runs sliced functions with env and bash -c in a temp dir; the child reads no repo file
-internal/cigates/retiredcredentialnames	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/cigates/retiredservicecred	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
 internal/cigates/suitecatalog	bash	temp tree only: the test copies ci/run_shell_tests.sh into a temp tree with a stub catalog and suite; the child reads no repo file
 internal/ingressplanes	dynamic	temp tree only: nginx (integration tag, the binary its env names) runs on a config the test renders into a temp prefix; the child reads no repo file
-internal/localgit	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/queryapi/pdp	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
-internal/queryapi/pepgate	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet
+internal/localgit	git	temp repo only: git runs in repositories under t.TempDir that the test writes
 internal/storage/river	dynamic	database clients only: pg_dump, createdb and pg_restore (integration tag) talk to the test PostgreSQL with a temp dump file; the child reads no repo file
 internal/synccli	git	temp repo only: git runs in fixture repositories under t.TempDir or /dev/shm
 internal/testsupport/authrows	bash	inline: the test reads ci/auth_corpus_external.sh itself and runs one extracted assignment with -c; the child reads no repo file
 internal/testsupport/goldenscan	dynamic	temp tree only: TestRecordVectors (skipped unless GOLDENSCAN_RECORD_VECTORS names a gitleaks binary) scans a temp dir of vector files with an empty temp ignore file and the default config; the child reads no repo file
 internal/testsupport/ratchet	git	temp repo only: git runs in repositories under t.TempDir
 internal/testsupport/ratchet/cmd/ratchets	git,go	temp repo only: git builds a repository under t.TempDir, and go run . builds this package, whose sources the test binary already depends on
-internal/testsupport/recordedfiles	git	existing before the gate (CHAOS-11747): the reads of its children are not checked yet

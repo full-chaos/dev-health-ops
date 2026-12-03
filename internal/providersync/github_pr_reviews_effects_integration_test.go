@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const gitPullRequestReviewsDDL = `CREATE TABLE git_pull_request_reviews (org_id String, repo_id UUID, number UInt32, review_id String, reviewer String, state String, submitted_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), source_id Nullable(UUID)) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number, review_id)`
+const gitPullRequestReviewsDDL = `CREATE TABLE git_pull_request_reviews (org_id String, repo_id UUID, number UInt32, review_id String, reviewer String, state String, submitted_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), source_id Nullable(UUID), reviewer_type String DEFAULT '') ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number, review_id)`
 
 func TestGitHubPullRequestReviewEffectsAreNonEmptyTenantFencedAndLeaseGuarded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -276,5 +276,54 @@ WHERE id = $1`, firstUnitID); err != nil {
 		sink: GitHubPullRequestClickHouseEffects{
 			Conn: conn, Lease: leaseGuardAt(repository, claim, now),
 		},
+	}
+}
+
+// The reviewer's actor type (CHAOS-7987) is written and read back: the stored row holds it, and an effect that states
+// another type is not this write. The rows are built as effect JSON, so the cell compiles on a build without the field.
+func TestGitHubPullRequestReviewEffectStoresTheReviewerType(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	instance, err := containers.StartClickHouse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Close(ctx)
+	conn, err := clickhousestore.Open(ctx, clickhousestore.DefaultConfig(instance.URI))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.Exec(ctx, gitPullRequestReviewsDDL); err != nil {
+		t.Fatal(err)
+	}
+	claim := nativeTestClaim("github", "pr-reviews")
+	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
+	row := pullRequestReviewRow{
+		OrgID: claim.OrgID, RepoID: "c7198fbc-1945-3717-05d8-eb78866b4e79",
+		Number: 42, ReviewID: "review-1", Reviewer: "review-helper",
+		State: "COMMENTED", SubmittedAt: now.Add(-time.Hour), LastSynced: now,
+	}
+	effect := actorTypedEffect(t, "git_pull_request_reviews", row, "reviewer_type", "bot")
+	sink := GitHubPullRequestReviewClickHouseEffects{
+		Conn: conn, Lease: providerfoundation.LeaseGuardFunc(func(context.Context) error { return nil }),
+	}
+	if err := sink.WriteEffect(ctx, claim, effect); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := conn.QueryRow(ctx, `SELECT reviewer_type FROM git_pull_request_reviews FINAL WHERE org_id = ? AND review_id = ?`,
+		claim.OrgID, row.ReviewID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "bot" {
+		t.Fatalf("stored reviewer_type = %q, want bot", stored)
+	}
+	if inspection, err := sink.InspectEffect(ctx, claim, effect); err != nil || inspection != EffectExact {
+		t.Fatalf("inspection=%s err=%v, want exact", inspection, err)
+	}
+	other := actorTypedEffect(t, "git_pull_request_reviews", row, "reviewer_type", "user")
+	if inspection, err := sink.InspectEffect(ctx, claim, other); err != nil || inspection != EffectConflict {
+		t.Fatalf("another type: inspection=%s err=%v, want conflict", inspection, err)
 	}
 }

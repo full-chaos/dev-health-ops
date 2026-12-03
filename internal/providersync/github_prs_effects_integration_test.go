@@ -49,7 +49,8 @@ CREATE TABLE git_pull_requests (
   comments_count UInt32 DEFAULT 0,
   last_synced DateTime64(3, 'UTC'),
   source_id Nullable(UUID) DEFAULT NULL,
-  org_id String DEFAULT 'default'
+  org_id String DEFAULT 'default',
+  author_type String DEFAULT ''
 ) ENGINE = ReplacingMergeTree(last_synced)
 ORDER BY (org_id, repo_id, number)`
 
@@ -457,5 +458,35 @@ WHERE org_id = 'org-acme' AND repo_id = ? AND number = ?`,
 	}
 	if rows != want {
 		t.Fatalf("physical git_pull_requests versions=%d want %d", rows, want)
+	}
+}
+
+// The author's actor type (CHAOS-7987) is written and read back, and an effect that states another type is not this
+// write. The rows are built as effect JSON, so the cell compiles on a build without the field.
+func TestGitHubPullRequestEffectStoresTheAuthorType(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	harness := startPullRequestReadbackHarness(t, ctx)
+	claim, sink, now := harness.claim, harness.sink, harness.now
+	current := pullRequestReadbackFixture(now)
+	current.OrgID = claim.OrgID
+	effect := actorTypedEffect(t, "git_pull_requests", current, "author_type", "bot")
+	if err := sink.WriteEffect(ctx, claim, effect); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := harness.conn.QueryRow(ctx, `SELECT author_type FROM git_pull_requests FINAL WHERE org_id = ? AND repo_id = ? AND number = ?`,
+		claim.OrgID, current.RepoID, current.Number).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "bot" {
+		t.Fatalf("stored author_type = %q, want bot", stored)
+	}
+	if inspection, err := sink.InspectEffect(ctx, claim, effect); err != nil || inspection != EffectExact {
+		t.Fatalf("inspection=%s err=%v, want exact", inspection, err)
+	}
+	other := actorTypedEffect(t, "git_pull_requests", current, "author_type", "user")
+	if inspection, err := sink.InspectEffect(ctx, claim, other); err != nil || inspection != EffectConflict {
+		t.Fatalf("another type: inspection=%s err=%v, want conflict", inspection, err)
 	}
 }

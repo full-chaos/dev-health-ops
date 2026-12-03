@@ -45,20 +45,13 @@ func f16With(variant, db, table string, cols []string, p, n int) string {
 	if variant == "index" {
 		units = fmt.Sprintf("SELECT repo_id AS r, run_id AS s, toUInt64(rows_in_granule) AS b FROM mergeTreeIndex('%s', '%s') WHERE startsWith(org_id, 'f0f0f0f0')", db, table)
 	}
-	return "WITH (SELECT arraySort(groupArray((g.r, g.s, g.b))) FROM (" + units + ") AS g) AS units,
-" +
-		"  arrayCumSum(arrayMap(x -> tupleElement(x, 3), units)) AS cs,
-" +
-		"  arrayElement(cs, length(cs)) AS tot,
-" +
-		fmt.Sprintf("  arrayFirstIndex(c -> c * %d > tot * %d, cs) AS lo_i,
-", n, p) +
-		fmt.Sprintf("  arrayFirstIndex(c -> c * %d > tot * %d, cs) AS hi_i,
-", n, p+1) +
-		"  arrayElement(units, lo_i) AS lo,
-" +
-		"  arrayElement(units, hi_i) AS hi
-"
+	return "WITH (SELECT arraySort(groupArray((g.r, g.s, g.b))) FROM (" + units + ") AS g) AS units,\n" +
+		"  arrayCumSum(arrayMap(x -> tupleElement(x, 3), units)) AS cs,\n" +
+		"  arrayElement(cs, length(cs)) AS tot,\n" +
+		fmt.Sprintf("  arrayFirstIndex(c -> c * %d > tot * %d, cs) AS lo_i,\n", n, p) +
+		fmt.Sprintf("  arrayFirstIndex(c -> c * %d > tot * %d, cs) AS hi_i,\n", n, p+1) +
+		"  arrayElement(units, lo_i) AS lo,\n" +
+		"  arrayElement(units, hi_i) AS hi\n"
 }
 
 type f16Q struct {

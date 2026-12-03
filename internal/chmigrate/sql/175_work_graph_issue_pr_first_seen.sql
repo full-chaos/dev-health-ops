@@ -53,7 +53,7 @@ AS SELECT
     repo_id,
     work_item_id,
     pr_number,
-    min(last_synced) AS first_seen_at
+    max(last_synced) AS first_seen_at
 FROM work_graph_issue_pr
 GROUP BY org_id, repo_id, work_item_id, pr_number;
 

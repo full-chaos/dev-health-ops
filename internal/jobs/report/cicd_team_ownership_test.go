@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 )
 
 // statementConn records the chart statement executeChart sends and refuses it, so a cell reads the statement the real
@@ -138,7 +140,7 @@ func TestBlankTeamFilterKeepsNoRepository(t *testing.T) {
 	for _, metric := range []string{"pipelines_count", "avg_duration_minutes", "p90_duration_minutes", "avg_queue_minutes", "p95_duration_seconds"} {
 		for _, teams := range [][]string{{""}, {"", ""}} {
 			statement, _ := cicdChartStatement(t, ChartSpec{ChartType: "scorecard", Metric: metric, FilterTeams: teams})
-			if !strings.Contains(statement, " AND\n        0") {
+			if !strings.Contains(statement, " AND\n        "+teamscope.NoMatchCondition) {
 				t.Errorf("%s, teams %q: no false team predicate:\n%s", metric, teams, statement)
 			}
 		}

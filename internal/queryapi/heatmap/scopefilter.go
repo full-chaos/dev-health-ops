@@ -152,16 +152,10 @@ func selectedScopeFilter(ctx context.Context, client QueryClient, orgID, scopeTy
 		return "", nil, selectedFilter{}, err
 	}
 	explicitSQL, explicitBindings := scopeClauseRepo(filter.RepoIDs)
-	conditionTeams := filter.TeamIDs
-	if scopeType == "team" && len(conditionTeams) == 0 {
-		// A team scope with no id: the condition of the empty id, as the route has
-		// always built it (the answer of a request that selects nothing new is unchanged).
-		conditionTeams = []string{""}
-	}
 	var teamCondition string
 	var teamBindings []dhclickhouse.Binding
-	if len(conditionTeams) > 0 {
-		teamCondition, teamBindings = teamscope.RepoCondition(orgID, "repo_id", conditionTeams, asOf)
+	if len(filter.TeamIDs) > 0 {
+		teamCondition, teamBindings = teamscope.RepoCondition(orgID, "repo_id", filter.TeamIDs, asOf)
 	}
 	filterSQL, bindings = teamscope.NarrowRepoScope(filter.Named, explicitSQL, explicitBindings, teamCondition, teamBindings)
 	selected = selectedFilter{filter: filter}

@@ -14,6 +14,7 @@ import (
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 )
 
 type statementRecordingClient struct {
@@ -78,10 +79,15 @@ func TestTestopsRisk_ScopeArgumentsThroughTheGeneratedSchema(t *testing.T) {
 			})
 		}
 	}
-	t.Run("teamIds blank-only is the organization", func(t *testing.T) {
+	t.Run("teamIds blank-only narrows, never widens", func(t *testing.T) {
 		got := run(t, map[string]any{"teamIds": []string{""}})
-		if !reflect.DeepEqual(got.statements, reference.statements) {
-			t.Error("a blank team id changed a statement")
+		if reflect.DeepEqual(got.statements, reference.statements) {
+			t.Error("a blank team id left the statements of the organization")
+		}
+		for i, statement := range got.statements {
+			if strings.Contains(statement, teamscope.Marker) || !strings.Contains(statement, teamscope.NoMatchCondition) {
+				t.Errorf("statement %d: want the no-match condition and no ownership subquery", i)
+			}
 		}
 	})
 	t.Run("repoIds blank-only narrows, never widens", func(t *testing.T) {

@@ -101,3 +101,21 @@ func TestHeatmapOwnershipReadFailureIsAnError(t *testing.T) {
 		t.Fatalf("err = %v, want the read error", err)
 	}
 }
+
+// CHAOS-14660: a REST team scope that carries no id selects no team, so it reads the organization as it always did: no
+// condition, no bindings and no ownership statement. It must not become the blank-id list that matches nothing.
+func TestHeatmapTeamScopeWithNoIDIsNoScope(t *testing.T) {
+	for name, params := range map[string]Params{"no ids": {}, "blank ids": {TeamIDs: []string{""}}} {
+		client := &ownershipCountClient{owned: 0}
+		filterSQL, bindings, selected, err := selectedScopeFilter(context.Background(), client, "org-1", "team", params, ownershipAsOf)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if filterSQL != "" || len(bindings) != 0 || len(client.statements) != 0 {
+			t.Errorf("%s: filter %q, %d bindings, %d ownership statements; want the organization read (none of them)", name, filterSQL, len(bindings), len(client.statements))
+		}
+		if _, reason := selected.served(true); reason != nil {
+			t.Errorf("%s: reason %v, want none", name, *reason)
+		}
+	}
+}

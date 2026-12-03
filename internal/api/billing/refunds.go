@@ -361,7 +361,7 @@ func (h handlers) reserveRefund(ctx context.Context, tx pgx.Tx, request refundRe
 		return early(detail(http.StatusConflict, "A refund for this invoice is still pending; retry it with its Idempotency-Key"))
 	}
 	var refunded int64
-	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount), 0) FROM refunds WHERE invoice_id = $1 AND status IN ('pending', 'succeeded')`,
+	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount), 0)::bigint FROM refunds WHERE invoice_id = $1 AND status IN ('pending', 'succeeded')`,
 		invoiceID).Scan(&refunded); err != nil {
 		return pendingRefund{}, nil, err
 	}
@@ -517,7 +517,7 @@ func scanRefundJSON(row pgx.Row) (*pyjson.Object, error) {
 	var invoiceID, subscriptionID, initiatedBy *uuid.UUID
 	var currency, status string
 	var refundID, chargeID, intentID, reason, description, failure, metadata *string
-	var amount int32
+	var amount int64
 	var created, updated *time.Time
 	if err := row.Scan(&id, &org, &invoiceID, &subscriptionID, &refundID, &chargeID, &intentID, &amount, &currency,
 		&status, &reason, &description, &failure, &initiatedBy, &metadata, &created, &updated); err != nil {

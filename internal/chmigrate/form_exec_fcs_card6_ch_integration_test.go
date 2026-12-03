@@ -21,12 +21,12 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// DO NOT MERGE. Executes the prod read CH-LIVE-2.sql (lane fcs-card6, CARD-LIVE-5) on the head schema: each statement byte
-// for byte as CH-LIVE-2.f0.sql (comment block cut, every prod literal swapped to a synthetic one; the sha256 below is the
+// DO NOT MERGE. Executes the prod read CH-LIVE-3.sql (lane fcs-card6, CARD-LIVE-5) on the head schema: each statement byte
+// for byte as CH-LIVE-3.f0.sql (comment block cut, every prod literal swapped to a synthetic one; the sha256 below is the
 // sha256 of that text). Each row plants a fixture per WANT arm and checks the out columns, fires its cost gate once
 // (rows cap literal -> 0) and runs org / window mutants. S4 (query_log) runs with its 4 window literals filled per arm
 // from the arm's own clock (the only CI change of that text).
-const card6CHSHA256 = "a3b8e22b83c0520124064c165ef9e46395a6c806c050dddf579d3fe8b9d931f1"
+const card6CHSHA256 = "114e230b9ebd04cdcef845b310605e9730bf99a8828e32012c38c50ecc523052"
 
 const card6CHSQL = `-- SR replica
 
@@ -124,20 +124,26 @@ WITH (SELECT throwIf(
   (SELECT count() FROM clusterAllReplicas('default', system.one)) > 16
   OR (SELECT sum(rows) FROM clusterAllReplicas('default', system.parts) WHERE active AND database = 'system' AND table = 'query_log' AND max_date >= toDate('2026-07-26')) > 9000000
   OR (SELECT sum(bytes_on_disk) FROM clusterAllReplicas('default', system.parts) WHERE active AND database = 'system' AND table = 'query_log' AND max_date >= toDate('2026-07-26')) > 100000000000,
-  'STOP-COST-GATE')) AS cost_gate,
-  normalizedQueryHash('SELECT day, tupleElement(latest_row, 1) AS pr_interruption_load, tupleElement(latest_row, 2) AS context_spread_count, tupleElement(latest_row, 3) AS review_request_load, tupleElement(latest_row, 4) AS after_hours_commit_ratio, tupleElement(latest_row, 5) AS weekend_commit_ratio, tupleElement(latest_row, 6) AS sample_author_count FROM ( SELECT day, argMax( tuple( pr_interruption_load, context_spread_count, review_request_load, after_hours_commit_ratio, weekend_commit_ratio, sample_author_count ), computed_at ) AS latest_row FROM team_cognitive_load_daily WHERE org_id = {org_id:String} AND team_id = {team_id:String} AND day >= {since_date:Date} AND day <= {until_date:Date} GROUP BY day ) ORDER BY day') AS h_new,
-  normalizedQueryHash('SELECT day, tupleElement(latest_row, 1) AS pr_interruption_load, tupleElement(latest_row, 2) AS context_spread_count, tupleElement(latest_row, 3) AS review_request_load, tupleElement(latest_row, 4) AS after_hours_commit_ratio, tupleElement(latest_row, 5) AS weekend_commit_ratio FROM ( SELECT day, argMax( tuple( pr_interruption_load, context_spread_count, review_request_load, after_hours_commit_ratio, weekend_commit_ratio ), computed_at ) AS latest_row FROM team_cognitive_load_daily WHERE org_id = {org_id:String} AND team_id = {team_id:String} AND day >= {since_date:Date} AND day <= {until_date:Date} GROUP BY day ) ORDER BY day') AS h_old
+  'STOP-COST-GATE')) AS cost_gate
 SELECT count() AS window_rows,
-       toUInt8(h_new != h_old) AS hashes_differ,
-       countIf(normalized_query_hash = h_old AND event_time >= toDateTime('2026-07-26 00:00:00', 'UTC') AND event_time < toDateTime('2026-08-02 10:20:00', 'UTC')) AS hist_old,
-       countIf(normalized_query_hash = h_new AND event_time >= toDateTime('2026-07-26 00:00:00', 'UTC') AND event_time < toDateTime('2026-08-02 10:20:00', 'UTC')) AS hist_new,
-       countIf(normalized_query_hash = h_new AND event_time >= toDateTime('2026-08-02 10:30:00', 'UTC') AND event_time < toDateTime('2026-08-03 05:00:00', 'UTC')) AS post_new,
-       countIf(normalized_query_hash = h_old AND event_time >= toDateTime('2026-08-02 10:30:00', 'UTC') AND event_time < toDateTime('2026-08-03 05:00:00', 'UTC')) AS post_old,
-       countIf(normalized_query_hash = h_new AND event_time >= toDateTime('2026-08-02 10:30:00', 'UTC') AND event_time < toDateTime('2026-08-03 05:00:00', 'UTC') AND exception_code != 0) AS post_new_err,
-       countIf(normalized_query_hash IN (h_new, h_old) AND event_time >= toDateTime('2026-08-02 10:20:00', 'UTC') AND event_time < toDateTime('2026-08-02 10:30:00', 'UTC')) AS gap_rows
-FROM clusterAllReplicas('default', system.query_log)
-WHERE event_date >= toDate('2026-07-26') AND event_time >= toDateTime('2026-07-26 00:00:00', 'UTC') AND event_time < toDateTime('2026-08-03 05:00:00', 'UTC')
-  AND type != 'QueryStart' AND is_initial_query = 1 AND cost_gate = 0;
+       countIf(tcl) AS tcl_reads,
+       countIf(is_old AND event_time >= toDateTime('2026-07-26 00:00:00', 'UTC') AND event_time < toDateTime('2026-08-02 10:20:00', 'UTC')) AS hist_old,
+       countIf(is_new AND event_time >= toDateTime('2026-07-26 00:00:00', 'UTC') AND event_time < toDateTime('2026-08-02 10:20:00', 'UTC')) AS hist_new,
+       countIf(is_new AND event_time >= toDateTime('2026-08-02 10:30:00', 'UTC') AND event_time < toDateTime('2026-08-03 05:00:00', 'UTC')) AS post_new,
+       countIf(is_old AND event_time >= toDateTime('2026-08-02 10:30:00', 'UTC') AND event_time < toDateTime('2026-08-03 05:00:00', 'UTC')) AS post_old,
+       countIf(is_new AND event_time >= toDateTime('2026-08-02 10:30:00', 'UTC') AND event_time < toDateTime('2026-08-03 05:00:00', 'UTC') AND exception_code != 0) AS post_new_err,
+       countIf((is_new OR is_old) AND event_time >= toDateTime('2026-08-02 10:20:00', 'UTC') AND event_time < toDateTime('2026-08-02 10:30:00', 'UTC')) AS gap_rows
+FROM (
+    SELECT event_time, exception_code,
+           query_kind = 'Select' AND length(tables) = 1 AND endsWith(tables[1], '.team_cognitive_load_daily') AS tcl,
+           arraySort(arrayMap(c -> splitByChar('.', c)[-1], columns)) AS cs,
+           tcl AND cs = ['after_hours_commit_ratio', 'computed_at', 'context_spread_count', 'day', 'org_id', 'pr_interruption_load', 'review_request_load', 'sample_author_count', 'team_id', 'weekend_commit_ratio'] AS is_new,
+           tcl AND cs = ['after_hours_commit_ratio', 'computed_at', 'context_spread_count', 'day', 'org_id', 'pr_interruption_load', 'review_request_load', 'team_id', 'weekend_commit_ratio'] AS is_old
+    FROM clusterAllReplicas('default', system.query_log)
+    WHERE event_date >= toDate('2026-07-26') AND event_time >= toDateTime('2026-07-26 00:00:00', 'UTC') AND event_time < toDateTime('2026-08-03 05:00:00', 'UTC')
+      AND type != 'QueryStart' AND is_initial_query = 1 AND cost_gate = 0
+)
+WHERE cost_gate = 0;
 `
 
 const (
@@ -228,6 +234,19 @@ const card6OtherCode = `
         )
         WHERE authors > 0
         ORDER BY developer_author_day`
+
+// card6SupersetCode reads the 6-tuple columns and contributing_repo_count (the retracted-days read reads that superset).
+const card6SupersetCode = `
+        SELECT day
+        FROM team_cognitive_load_daily
+        WHERE org_id = {org_id:String}
+          AND team_id = {team_id:String}
+          AND day >= {since_date:Date}
+          AND day <= {until_date:Date}
+        GROUP BY day
+        HAVING max(pr_interruption_load) + max(context_spread_count) + max(review_request_load) + max(contributing_repo_count) + max(sample_author_count) = 0
+          AND max(ifNull(after_hours_commit_ratio, 0)) + max(ifNull(weekend_commit_ratio, 0)) = 0
+          AND max(computed_at) > 0`
 
 type card6Result struct {
 	columns []string
@@ -435,7 +454,7 @@ func card6Start(t *testing.T) *card6CH {
 	t.Cleanup(func() { _ = conn.Close() })
 	sum := sha256.Sum256([]byte(card6CHSQL))
 	if got := hex.EncodeToString(sum[:]); got != card6CHSHA256 {
-		t.Fatalf("sha256 of the embedded text = %s, want %s (CH-LIVE-2.f0.sql)", got, card6CHSHA256)
+		t.Fatalf("sha256 of the embedded text = %s, want %s (CH-LIVE-3.f0.sql)", got, card6CHSHA256)
 	}
 	for _, m := range regexp.MustCompile(`startsWith\((?:[a-z]+\.)?org_id, '([^']*)'\)`).FindAllStringSubmatch(card6CHSQL, -1) {
 		if m[1] != "f0f0f0f0" {
@@ -480,7 +499,7 @@ func (h *card6CH) pr(t *testing.T, org, repo string, number int, merged, body, s
 	h.exec(t, fmt.Sprintf("INSERT INTO git_pull_requests (repo_id, number, created_at, merged_at, body, last_synced, org_id) VALUES ('%s', %d, '2026-07-30 10:00:00.000', %s, %s, '%s', '%s')", repo, number, merged, body, synced, org))
 }
 
-// TestFormExecFcsCard6CH runs every CH-LIVE-2 statement. One subtest per statement and WANT arm.
+// TestFormExecFcsCard6CH runs every CH-LIVE-3 statement. One subtest per statement and WANT arm.
 func TestFormExecFcsCard6CH(t *testing.T) {
 	h := card6Start(t)
 	t.Run("SR_S0_S1", func(t *testing.T) { card6Meta(t, h) })
@@ -767,7 +786,7 @@ func (h *card6CH) card6S4(t *testing.T, label string, hs, start, kp, end time.Ti
 	return h.runText(t, label, "S4", text)
 }
 
-// CHAOS-14650 (S4): query_log rows of the named-team read, by normalized_query_hash of the statement text (no text read).
+// CHAOS-14650 (S4): query_log rows of the named-team read, by the exact column set of the one table read (no text read).
 func card6Row14650(t *testing.T, h *card6CH) {
 	type phase []string
 	arm := func(t *testing.T, label string, hist, gap, post phase) card6Result {
@@ -787,7 +806,7 @@ func card6Row14650(t *testing.T, h *card6CH) {
 		return h.card6S4(t, label, hs, start, kp, end)
 	}
 	want := func(over map[string]string) map[string]string {
-		out := map[string]string{"hashes_differ": "1", "hist_old": "0", "hist_new": "0", "post_new": "0", "post_old": "0", "post_new_err": "0", "gap_rows": "0"}
+		out := map[string]string{"hist_old": "0", "hist_new": "0", "post_new": "0", "post_old": "0", "post_new_err": "0", "gap_rows": "0"}
 		for k, v := range over {
 			out[k] = v
 		}
@@ -816,6 +835,10 @@ func card6Row14650(t *testing.T, h *card6CH) {
 	t.Run("mutant_other_statement", func(t *testing.T) {
 		r := arm(t, "mutant_other_statement", phase{card6OldCode, card6OtherCode}, nil, phase{card6OtherCode})
 		h.want(t, "mutant_other_statement", r, 0, want(map[string]string{"hist_old": "1"}))
+	})
+	t.Run("mutant_superset_read", func(t *testing.T) {
+		r := arm(t, "mutant_superset_read", phase{card6OldCode, card6SupersetCode}, nil, phase{card6SupersetCode, card6NewCode})
+		h.want(t, "mutant_superset_read", r, 0, want(map[string]string{"hist_old": "1", "post_new": "1"}))
 	})
 	t.Run("mutant_new_before_roll", func(t *testing.T) {
 		r := arm(t, "mutant_new_before_roll", phase{card6OldCode, card6NewCode}, nil, phase{card6NewCode})

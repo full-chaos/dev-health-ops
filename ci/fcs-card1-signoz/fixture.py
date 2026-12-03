@@ -86,7 +86,7 @@ def m_day(b):
             "gauge_zero": (reads + gzero + out, lines([rrow, mrow(IDX, "{}", [1, 0], m + 60000)])),
             "reads_only": (reads + out, lines([rrow])),
             "gauge_only": (gauge + out, lines([mrow(IDX, "{}", [1, 1], m + 60000)])),
-            "no_series": (out, ""),
+            "no_series": (out + [ser("zz_other_series", 403, "{}", m), smp("zz_other_series", 403, m, 1)], ""),
             "empty_day": (out[:4], ERR)}
 
 

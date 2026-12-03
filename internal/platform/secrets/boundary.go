@@ -88,6 +88,13 @@ func credentialSplit(dsn string) (decoded, literal []string) {
 				}
 			}
 		}
+	} else if login, password, ok := unparsedUserinfo(dsn); ok {
+		// The keyword fragments of such a DSN stay decoded values, as before.
+		for _, value := range []string{password, login} {
+			if value != "" {
+				decoded = append(decoded, value)
+			}
+		}
 	}
 	var keyword []string
 	for _, m := range keywordPasswordPattern.FindAllStringSubmatch(dsn, -1) {
@@ -100,6 +107,46 @@ func credentialSplit(dsn string) (decoded, literal []string) {
 		return decoded, keyword
 	}
 	return append(decoded, keyword...), nil
+}
+
+// unparsedUserinfo is the decoded login and password of a URL-form DSN that
+// net/url refuses (a host list with IPv6 brackets or a non-numeric port, which
+// the drivers accept): the text between "scheme://" and the last '@' before the
+// first '/', '?' or '#', split at its first ':'. ok is false when dsn has no
+// scheme or no userinfo. A component that does not unescape is kept as written.
+func unparsedUserinfo(dsn string) (login, password string, ok bool) {
+	scheme, rest, found := strings.Cut(dsn, "://")
+	if !found || !validScheme(scheme) {
+		return "", "", false
+	}
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return "", "", false
+	}
+	login, password, _ = strings.Cut(rest[:at], ":")
+	return unescapedOrRaw(login), unescapedOrRaw(password), true
+}
+
+// validScheme reports whether scheme is an RFC 3986 scheme: a letter, then
+// letters, digits, '+', '-' or '.'.
+func validScheme(scheme string) bool {
+	for i, c := range scheme {
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !letter && (i == 0 || !(c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.')) {
+			return false
+		}
+	}
+	return scheme != ""
+}
+
+func unescapedOrRaw(value string) string {
+	if unescaped, err := url.PathUnescape(value); err == nil {
+		return unescaped
+	}
+	return value
 }
 
 // minDerivedLen is the shortest credential value, in characters, that gets every

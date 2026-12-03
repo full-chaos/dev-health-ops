@@ -387,6 +387,9 @@ func RegisterDSN(name, dsn string) {
 				logins = append(logins, values...)
 			}
 		}
+	} else if login, password, ok := unparsedUserinfo(dsn); ok {
+		passwords = append(passwords, password)
+		logins = append(logins, login)
 	}
 	for _, m := range keywordPasswordPattern.FindAllStringSubmatch(dsn, -1) {
 		passwords = appendKeywordValue(passwords, m[1])

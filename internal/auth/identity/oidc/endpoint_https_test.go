@@ -1,12 +1,12 @@
 package oidc
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"bytes"
 	"fmt"
 	"log/slog"
 	"math/big"

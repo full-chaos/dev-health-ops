@@ -109,6 +109,15 @@ var viewFilledAfterTheCapture = map[string]viewFilledTable{
 		Column:     "first_seen_at",
 		SourceRule: "min(last_synced)",
 	},
+	// The first time a sync wrote an issue <-> pull request link (CHAOS-9333):
+	// one row per link, first_seen_at = the smallest last_synced of the link.
+	"work_graph_issue_pr_first_seen": {
+		View: "work_graph_issue_pr_first_seen_mv", Source: "work_graph_issue_pr",
+		Migration:  "174_work_graph_issue_pr_first_seen.sql",
+		Key:        []string{"org_id", "repo_id", "work_item_id", "pr_number"},
+		Column:     "first_seen_at",
+		SourceRule: "min(last_synced)",
+	},
 	// The latest time a pass that READS an item's relations wrote the item
 	// (CHAOS-8578): one row per item, relations_read_at = the largest
 	// last_synced of its work_items rows that are not github Projects v2

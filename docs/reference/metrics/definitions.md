@@ -519,8 +519,8 @@ row synced after the daily job ran counts at once and the chart can differ from 
 ### AI report charts of work item cycle and lead time percentiles
 
 An AI report chart of `cycle_time_p50_hours`, `cycle_time_p90_hours`, `lead_time_p50_hours` or `lead_time_p90_hours`
-with no team filter and no team group is taken over the window's completed work items. It is never a mean of the stored
-per-day percentiles of `work_item_metrics_daily`: a day of 2 items would weigh the same as a day of 8.
+is taken over the window's completed work items, with or without a team filter or a team group. It is never a mean of
+the stored per-day percentiles of `work_item_metrics_daily`: a day of 2 items would weigh the same as a day of 8.
 
 | Report metric | Value of a bucket | Sample |
 | --- | --- | --- |
@@ -539,9 +539,15 @@ per-day percentiles of `work_item_metrics_daily`: a day of 2 items would weigh t
 - An item with no start time is a lead time sample and no cycle time sample.
 - The chart range includes its last day. A bucket with no sample has no point, never 0. The read has the same row bound
   as the TestOps pooled read.
-- A chart with a team filter or a team group reads the stored team rows of `work_item_metrics_daily`, as before: the
-  completion rows hold the main team of an item only, so a pool of them would leave out the items a team co-owns. The
-  `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
+- The teams of an item are the teams of the stored team rows: the primary team of its current copy (`unassigned` when it
+  has none) and every primary or co-owner team of each copy of the item that is live on the day of the sample (created
+  before the day ends, and not done before it starts). A chart filtered to one team takes the items that team owns. A
+  chart filtered to several teams, with no team group, takes each item once when any of those teams owns it. A team
+  group puts an item whole in the bucket of each team that owns it. So a one-day team chart is the stored team row.
+- The teams are read when the chart runs (the current attribution of each item), not as of the day of the sample: when
+  an item's teams changed after the daily job computed a day, the chart can differ from the stored team row of that day
+  until the daily job recomputes it.
+- The `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
 
 ## TestOps flake rate and retry dependency rate in report charts
 

@@ -349,6 +349,12 @@ func Execute(
 	if result.APIRole != "" && !checkAPIRoleExcess(ctx, pool, result.APIRole, apiPosture, logger, stderr) {
 		return 1
 	}
+	// The stamp turns every runtime binary on the previous manifest stale (not ready), so it is written only once
+	// the grants above are proven to hold the declared posture.
+	if err := riverstore.StampPostureManifestApplied(ctx, pool, migrationOptions); err != nil {
+		fmt.Fprintln(stderr, "migration failed: the applied posture manifest was not recorded")
+		return 1
+	}
 
 	fmt.Fprintf(
 		stdout,

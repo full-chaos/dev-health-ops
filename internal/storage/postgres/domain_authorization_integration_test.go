@@ -93,7 +93,7 @@ func TestDomainAuthorizationRequiresExactCanaryAndReconcilerPrivileges(t *testin
 		"CREATE TABLE public.sync_watermarks (id bigint PRIMARY KEY, state text)",
 		"CREATE TABLE public.sync_dispatch_outbox (id bigint PRIMARY KEY, state text)",
 		"CREATE TABLE public.worker_job_outbox (id bigint PRIMARY KEY, state text)",
-		"CREATE TABLE public.sync_configurations (id bigint PRIMARY KEY)",
+		"CREATE TABLE public.sync_configurations (id bigint PRIMARY KEY, last_sync_at timestamptz, last_sync_success boolean, last_sync_error text, last_sync_stats json)",
 		"CREATE TABLE public.scheduled_jobs (id uuid PRIMARY KEY)",
 		"CREATE TABLE public.scheduled_report_occurrences (occurrence_id text PRIMARY KEY)",
 		// CHAOS-4209: the CHAOS-4175 native reference-discovery and
@@ -209,12 +209,14 @@ func TestDomainAuthorizationRequiresExactCanaryAndReconcilerPrivileges(t *testin
 		"GRANT SELECT, INSERT ON TABLE public.dev_conversation_tombstones TO " + authorizedDomainRole,
 		"GRANT SELECT, UPDATE, DELETE ON TABLE public.dev_conversations, public.external_ingest_batches, public.provider_rate_limit_observations TO " + authorizedDomainRole,
 		"GRANT INSERT ON TABLE public.provider_rate_limit_observations TO " + authorizedDomainRole,
-		// CHAOS-4209. sync_configurations gains UPDATE (stampCanonicalSyncConfig
-		// writes last_sync_*), the discovery ledger gains INSERT+UPDATE, and the
-		// post-dispatch and compute-checkpoint ledgers gain INSERT. Each set is
-		// exactly what domainPosture() declares -- a venue granting more or less
-		// than the manifest fails CheckDomainAuthorization in both directions.
-		"GRANT SELECT, UPDATE ON TABLE public.sync_configurations TO " + authorizedDomainRole,
+		// CHAOS-4209 and CHAOS-4215. sync_configurations: SELECT plus UPDATE of the
+		// four last_sync_* columns stampCanonicalSyncConfig writes; the discovery
+		// ledger gains INSERT+UPDATE; the post-dispatch and compute-checkpoint
+		// ledgers gain INSERT. Each set is exactly what domainPosture() declares --
+		// a venue granting more or less than the manifest fails
+		// CheckDomainAuthorization in both directions.
+		"GRANT SELECT ON TABLE public.sync_configurations TO " + authorizedDomainRole,
+		"GRANT UPDATE (last_sync_at, last_sync_success, last_sync_error, last_sync_stats) ON TABLE public.sync_configurations TO " + authorizedDomainRole,
 		"GRANT SELECT, INSERT, UPDATE ON TABLE public.sync_run_reference_discoveries TO " + authorizedDomainRole,
 		"GRANT SELECT, INSERT ON TABLE public.sync_run_post_dispatches, public.sync_compute_checkpoints TO " + authorizedDomainRole,
 		"GRANT UPDATE (post_sync_outcome, post_sync_committed_at) ON TABLE public.sync_run_post_dispatches TO " + authorizedDomainRole,

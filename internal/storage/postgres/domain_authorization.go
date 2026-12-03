@@ -657,10 +657,9 @@ type RolePosture struct {
 //     coordinatorPosture below). scheduled_jobs is deliberately dual-role and
 //     SELECT-only here because the native sync-coverage projector reads its
 //     schedule facts while the coordinator remains its only writer.
-//   - sync_configurations tightens from {SELECT, UPDATE} to {SELECT} only:
-//     the domain-side site (internal/syncdispatchruntime/native_post_sync.go:263)
-//     is a plain SELECT with no lock clause. The genuine row-locking write
-//     this table used to need UPDATE for belongs to the coordinator-side
+//   - sync_configurations: table-wide SELECT plus a column-scoped UPDATE of
+//     the four last_sync_* columns finalize stamps (CHAOS-4215). The
+//     row-locking writes on this table belong to the coordinator-side
 //     scheduler code, not the domain worker.
 //   - integration_sources, integration_datasets, sync_runs, and sync_run_units
 //     require INSERT as of CHAOS-3145: the native scheduler materializer keeps
@@ -817,16 +816,18 @@ func domainPosture() RolePosture {
 			// database. The fan-out's outcome stamp is the only UPDATE, and it is
 			// column-scoped below (post_sync_outcome, post_sync_committed_at):
 			// id, org_id, sync_run_id, kind, dispatched_at and recorded_at stay
-			// insert-once. SELECT comes with any RequiredTables row (see
-			// TablePrivilege).
+			// insert-once. SELECT is a real requirement: the fan-out's outcome
+			// stamp (native_post_sync.go recordPostSyncOutcome) reads the row by
+			// sync_run_id/org_id/kind before it updates it.
 			{"sync_run_post_dispatches", true, false, false},
-			// CHAOS-4209, the compute-input checkpoint. INSERT only, via
-			// native_finalize_sync_run.go:782's `ON CONFLICT ON CONSTRAINT
+			// CHAOS-4209, the compute-input checkpoint. INSERT, via
+			// native_finalize_sync_run.go's `ON CONFLICT ON CONSTRAINT
 			// uq_sync_compute_checkpoint_unit_type DO NOTHING` -- DO NOTHING,
 			// unlike DO UPDATE, needs no UPDATE privilege, and the insert runs
 			// in its own savepoint precisely so a failure stays recoverable.
-			// This table was in NO role's manifest before: the grant existed
-			// nowhere, for anyone.
+			// SELECT is a real requirement too: PostgreSQL refuses the ON
+			// CONFLICT arbiter without it (CHAOS-4215 measured a column INSERT
+			// without SELECT: 42501 on the first insert).
 			{"sync_compute_checkpoints", true, false, false},
 			// CHAOS-4114: the executed-proof ledger is the maintained
 			// projection of sync_run_units the CHAOS-4060 gate now reads
@@ -868,13 +869,11 @@ func domainPosture() RolePosture {
 			// (Settle: the column-scoped UPDATE below). The stale-reservation
 			// job (CHAOS-9476) only reads. No DELETE and no table-wide UPDATE.
 			{"byo_llm_budget_reservations", true, false, false},
-			// UPDATE as of CHAOS-4209: stampCanonicalSyncConfig
-			// (native_finalize_sync_run.go:582,597) writes the run's
-			// last_sync_at/last_sync_success/last_sync_error/last_sync_stats on
-			// the domain transaction. The SELECT-only reading recorded in this
-			// function's doc comment was correct only while
-			// native_post_sync.go:263 was the domain's sole site.
-			{"sync_configurations", false, true, false},
+			// SELECT table-wide; the one write is stampCanonicalSyncConfig's
+			// last_sync_* stamp, column-scoped below (CHAOS-4215), so the worker
+			// cannot rewrite sync_targets, sync_options, is_active or
+			// integration_id.
+			{"sync_configurations", false, false, false},
 			// The native sync-coverage projector reads schedule facts. The report
 			// worker also clears next_run_at after a terminal scheduled run so the
 			// fixed scheduler recomputes the next cron instant.
@@ -1016,6 +1015,12 @@ func domainPosture() RolePosture {
 			// (syncdispatchruntime recordPostSyncOutcome), and no other ledger column.
 			{"sync_run_post_dispatches", "post_sync_outcome", "UPDATE"},
 			{"sync_run_post_dispatches", "post_sync_committed_at", "UPDATE"},
+			// stampCanonicalSyncConfig (native_finalize_sync_run.go) writes these four
+			// columns and no other.
+			{"sync_configurations", "last_sync_at", "UPDATE"},
+			{"sync_configurations", "last_sync_success", "UPDATE"},
+			{"sync_configurations", "last_sync_error", "UPDATE"},
+			{"sync_configurations", "last_sync_stats", "UPDATE"},
 		},
 		// The heavy worker reads an org's categorization opt-in (pgmigrate 0156)
 		// and an opted-in org's categorize configuration and budget limit

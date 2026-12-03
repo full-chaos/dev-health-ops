@@ -202,6 +202,13 @@ func TestRiverHookFailsOnAPIRoleExcess(t *testing.T) {
 		}
 		return ok
 	}
+	// The positive half of the stamp order: a hook whose posture check passed records this binary's manifest.
+	for _, s := range shapes {
+		if !held(s.base, "SELECT EXISTS (SELECT 1 FROM public.worker_posture_manifest_applied WHERE manifest_digest = $1)",
+			postgresstore.PostureManifestDigest()) {
+			t.Fatalf("shape %s baseline: the hook passed its posture check but did not record the applied manifest", s.name)
+		}
+	}
 	cells := []cell{
 		{
 			name: "a another grantor's grant outside the posture",

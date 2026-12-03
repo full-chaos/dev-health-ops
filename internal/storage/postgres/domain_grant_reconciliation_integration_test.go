@@ -81,9 +81,13 @@ func reconciliationTables() []domainTable {
 			name: "sync_configurations",
 			ddl: `CREATE TABLE public.sync_configurations (
 				id uuid PRIMARY KEY, org_id text NOT NULL, is_active boolean NOT NULL,
-				sync_options jsonb NOT NULL, last_sync_at timestamptz, created_at timestamptz NOT NULL)`,
+				sync_options jsonb NOT NULL, last_sync_at timestamptz, created_at timestamptz NOT NULL,
+				last_sync_success boolean, last_sync_error text, last_sync_stats json)`,
 			exercise: []string{
 				"SELECT id FROM public.sync_configurations WHERE is_active",
+				// stampCanonicalSyncConfig's stamp: the column-scoped UPDATE (CHAOS-4215).
+				"UPDATE public.sync_configurations SET last_sync_at = now(), last_sync_success = true, " +
+					"last_sync_error = NULL, last_sync_stats = '{}'::json WHERE id = gen_random_uuid()",
 			},
 		},
 		{

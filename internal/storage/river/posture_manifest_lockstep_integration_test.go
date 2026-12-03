@@ -15,8 +15,9 @@ import (
 // TestPostureManifestLockstepAppliedStampAndComparisonBothDirections is
 // CHAOS-5437's proof of the whole loop: (1) a base-branch-shaped migrate run
 // (PostureManifestDigest unset) applies NO tracking at all, proving the gap
-// this ticket closes is real; (2) go-worker-migrate (ApplyPinnedMigrations)
-// stamps an applied digest; (3) postgres.CheckPostureManifestLockstep reads
+// this ticket closes is real; (2) ApplyPinnedMigrations creates the table and
+// records nothing, and StampPostureManifestApplied (which go-river-migrate calls
+// only after its executed posture check passes) stamps an applied digest; (3) postgres.CheckPostureManifestLockstep reads
 // it back correctly in BOTH directions -- current, and superseded.
 //
 // It deliberately does not touch postgres.DomainPosture()/QueuePosture()/
@@ -96,6 +97,16 @@ func TestPostureManifestLockstepAppliedStampAndComparisonBothDirections(t *testi
 	if _, err := riverstore.ApplyPinnedMigrations(ctx, adminPool, options); err != nil {
 		t.Fatalf("ApplyPinnedMigrations() (first digest) error = %v", err)
 	}
+	var recorded int
+	if err := adminPool.QueryRow(ctx, "SELECT count(*) FROM public.worker_posture_manifest_applied").Scan(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if recorded != 0 {
+		t.Fatalf("ApplyPinnedMigrations() recorded %d applied manifest(s); the record belongs to StampPostureManifestApplied, after the posture check", recorded)
+	}
+	if err := riverstore.StampPostureManifestApplied(ctx, adminPool, options); err != nil {
+		t.Fatalf("StampPostureManifestApplied() (first digest) error = %v", err)
+	}
 
 	// A binary declaring the CURRENT digest is lockstep.
 	result, err := postgresstore.CheckPostureManifestLockstep(ctx, adminPool, "digest-v1")
@@ -118,6 +129,12 @@ func TestPostureManifestLockstepAppliedStampAndComparisonBothDirections(t *testi
 	options.PostureManifestBuildID = "build-v2"
 	if _, err := riverstore.ApplyPinnedMigrations(ctx, adminPool, options); err != nil {
 		t.Fatalf("ApplyPinnedMigrations() (second digest) error = %v", err)
+	}
+	if result, err := postgresstore.CheckPostureManifestLockstep(ctx, adminPool, "digest-v1"); err != nil || !result.Lockstep {
+		t.Fatalf("CheckPostureManifestLockstep(digest-v1) after an unstamped digest-v2 migration = (%+v, %v), want Lockstep=true", result, err)
+	}
+	if err := riverstore.StampPostureManifestApplied(ctx, adminPool, options); err != nil {
+		t.Fatalf("StampPostureManifestApplied() (second digest) error = %v", err)
 	}
 
 	// A binary still declaring "digest-v1" is now the incident's exact

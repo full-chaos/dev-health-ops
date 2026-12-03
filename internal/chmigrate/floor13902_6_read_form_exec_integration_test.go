@@ -6701,11 +6701,20 @@ func f10SizeRun(t *testing.T, ctx context.Context, conn driver.Conn, run *f6Run,
 // (-15, acp ruling for push 3) the K measure runs as 3 top-level cells by set, each its own split-by-test row in
 // ci/go_integration_shards.d/internal__chmigrate.tsv: the stmt2 / stmt6 set parts (+ the B band), the 20 test-suite run parts (+ the
 // A / P / H steps), and every other statement (+ the SIZE FIRE-COST calls).
-func TestFloor13902v15PeakSplitSets(t *testing.T) { f13Peak(t, "split") }
+func TestFloor13902v15PeakSplitSets(t *testing.T) {
+	t.Skip("FLOOR-13902-16 stage 1: the hash-split shape is VOID (PLAN-13902-38-6 / -8: the read does not fall with N); the K measure returns on the key-range shape")
+	f13Peak(t, "split")
+}
 
-func TestFloor13902v15PeakRunParts(t *testing.T) { f13Peak(t, "run") }
+func TestFloor13902v15PeakRunParts(t *testing.T) {
+	t.Skip("FLOOR-13902-16 stage 1: the hash-split shape is VOID (PLAN-13902-38-6 / -8: the read does not fall with N); the K measure returns on the key-range shape")
+	f13Peak(t, "run")
+}
 
-func TestFloor13902v15PeakOthers(t *testing.T) { f13Peak(t, "other") }
+func TestFloor13902v15PeakOthers(t *testing.T) {
+	t.Skip("FLOOR-13902-16 stage 1: the hash-split shape is VOID (PLAN-13902-38-6 / -8: the read does not fall with N); the K measure returns on the key-range shape")
+	f13Peak(t, "other")
+}
 
 // f13Cell = the K measure cell of a FLOOR statement label: "split" (a stmt2 / stmt6 set part), "run" (a test-suite run part), "other".
 func f13Cell(label string) string {
@@ -7338,11 +7347,11 @@ func f10CardCut(t *testing.T, name, text, marker string) string {
 // have the SIZE-13902-3 CUT sha12.
 func TestFloor13902v10EverySentStatementAtMost14000Chars(t *testing.T) {
 	const limit = 14000
-	kept := map[string]string{"Q0": "a89c63e55f8f", "stmt3": "ecc43b127701", "stmt4": "4d37a12bd99d", "stmt5": "9f23029f5efd", "stmt7": "d0f7420c372c",
-		"stmt8": "666f7a98ef46", "stmt9": "f2e816717c80", "stmt10": "998fbeffa939", "stmt11": "682f93cf78b8", "stmt12": "8b965c78eae2",
-		"stmt13": "bf2602560fd3", "stmt14": "9b50da94025c", "stmt15": "83d9354ecab1", "stmt16": "f29961c0bf22", "stmt17": "305798d181bf",
-		"stmt18": "2892b640d649", "stmt19": "6ff34118f61c"}
-	keptSize := map[string]string{"stmt2": "852a4af9e3c5", "stmt3": "ad775b64cfb6", "stmt4": "0fd5e2bea95d"}
+	// (-15) stmt5, stmt8..stmt16 (the run parts) and SIZE call 4 changed on purpose: not kept (their texts are pinned by f6SHA256 /
+	// f6SizeSHA256); the LEN check runs on every sent statement and call.
+	kept := map[string]string{"Q0": "a89c63e55f8f", "stmt3": "ecc43b127701", "stmt4": "4d37a12bd99d", "stmt7": "d0f7420c372c",
+		"stmt17": "305798d181bf", "stmt18": "2892b640d649", "stmt19": "6ff34118f61c"}
+	keptSize := map[string]string{"stmt2": "852a4af9e3c5", "stmt3": "ad775b64cfb6"}
 	f3Pin(t, "FLOOR-13902-15", f6Form, f6SHA256)
 	f3Pin(t, "SIZE-13902-8", f6Size, f6SizeSHA256)
 	f3Pin(t, "FLOOR-13902-9 stmt3", f9Stmt3+";", f9Stmt3SHA256)

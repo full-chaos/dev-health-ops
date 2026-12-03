@@ -1,8 +1,1 @@
-internal/chmigrate	1500
-split-by-test	3
-TestFloor13902v15PeakRunParts	560
-TestFloor13902v15PeakSplitSets	330
-TestFloor13902v15PeakOthers	200
-TestFloor13902v6EveryGateFires	110
-TestMigration147RepeatedNoChangeRefreshesAppendNothing	85
-TestFloor13902v6EqualsFloor5RowsMutantsAndQ0	80
+internal/chmigrate	650

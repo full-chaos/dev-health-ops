@@ -1032,7 +1032,8 @@ func (venue *finalizePendingVenue) stepUntilRedriven(t *testing.T, ctx context.C
 
 // stepUntilAllRedriven is stepUntilRedriven for several runs: passes run until
 // every run in runIDs is redriven, each exactly once across all passes. A run
-// that is not in runIDs, or that is redriven twice, fails the cell.
+// that is not in runIDs, or that is redriven twice, fails the cell. A run whose
+// one new row appears after a deadline miss counts as redriven by that miss.
 func (venue *finalizePendingVenue) stepUntilAllRedriven(t *testing.T, ctx context.Context, first time.Time, limit int, runIDs ...string) ([]joboutbox.StepResult, time.Time) {
 	t.Helper()
 	remaining := make(map[string]int, len(runIDs))
@@ -1041,6 +1042,7 @@ func (venue *finalizePendingVenue) stepUntilAllRedriven(t *testing.T, ctx contex
 	}
 	var passes []joboutbox.StepResult
 	at := first
+	missed := false
 	for range staleFinalizePassBound {
 		result, err := venue.relay.Step(ctx, at, limit)
 		if err != nil {
@@ -1054,14 +1056,22 @@ func (venue *finalizePendingVenue) stepUntilAllRedriven(t *testing.T, ctx contex
 			}
 			delete(remaining, redriven)
 		}
-		if len(remaining) == 0 {
-			return passes, at
-		}
+		missed = missed || len(result.StaleFinalizeFailures) != 0
+		// A redrive that missed its per-run deadline can still commit on the
+		// server after the client gave up: the run then has its one row, the
+		// next pass finds nothing to do, and no pass reports it redriven.
 		rowsMoved := false
 		for runID, before := range remaining {
-			if venue.redriveRows(t, ctx, runID) != before {
+			switch rows := venue.redriveRows(t, ctx, runID); {
+			case rows == before:
+			case rows == before+1 && missed:
+				delete(remaining, runID)
+			default:
 				rowsMoved = true
 			}
+		}
+		if len(remaining) == 0 {
+			return passes, at
 		}
 		if len(result.StaleFinalizeFailures) == 0 || rowsMoved {
 			t.Fatalf("pass %d did not redrive the runs %v and was not a deadline miss: redriven %v, failures %+v, deferred %d, redrive rows moved %t",

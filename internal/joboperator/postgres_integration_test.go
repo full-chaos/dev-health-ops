@@ -559,7 +559,7 @@ func createOperatorIntegrationSchema(
 		// CHAOS-4209: the finalize service's compute-input checkpoint entered
 		// domainPosture, so this venue must create it for the same to_regclass
 		// reason the coordinator tables above are created before the migration.
-		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY, org_id text, sync_run_id uuid, sync_run_unit_id uuid, source_id uuid, provider text, dataset_key text, compute_type text, status text, window_start timestamptz, window_end timestamptz, checkpointed_at timestamptz, metadata json, created_at timestamptz, updated_at timestamptz)",
+		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY)",
 	}
 	for _, statement := range statements {
 		if _, err := tx.Exec(ctx, statement); err != nil {

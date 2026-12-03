@@ -606,7 +606,7 @@ func startGrantHarness(t *testing.T, ctx context.Context) (*pgxpool.Pool, string
 		// grant while the posture still requires it -- CheckDomainAuthorization
 		// would then fail closed for every test in this file, naming neither the
 		// table nor the reason.
-		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY, org_id text, sync_run_id uuid, sync_run_unit_id uuid, source_id uuid, provider text, dataset_key text, compute_type text, status text, window_start timestamptz, window_end timestamptz, checkpointed_at timestamptz, metadata json, created_at timestamptz, updated_at timestamptz)",
+		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY)",
 		"CREATE TABLE public.sync_run_unit_chunk_checkpoints (id bigint PRIMARY KEY)",
 		"CREATE TABLE public.sync_run_unit_effect_chunks (id bigint PRIMARY KEY)",
 		"CREATE TABLE public.sync_watermarks (id uuid PRIMARY KEY, state text NOT NULL)",

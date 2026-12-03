@@ -695,9 +695,8 @@ type RolePosture struct {
 //     everything there.
 //   - sync_compute_checkpoints is NOT dual-grant. It appeared in no role's
 //     manifest at all before CHAOS-4209 — the grant existed for nobody — and it
-//     is declared here only, as a column-scoped INSERT without SELECT
-//     (CHAOS-4215), because the finalize service is its only writer and
-//     nothing on this role reads it.
+//     is declared here only, with INSERT, because the finalize service is its
+//     only writer.
 //   - tier_limits joins the dual-grant set, SELECT-only, driven by CHAOS-4175
 //     family 3 (native dispatch_sync_run): DispatchGuard's total-cap check
 //     (internal/syncdispatchruntime/dispatch_guard.go) ran on
@@ -821,6 +820,15 @@ func domainPosture() RolePosture {
 			// stamp (native_post_sync.go recordPostSyncOutcome) reads the row by
 			// sync_run_id/org_id/kind before it updates it.
 			{"sync_run_post_dispatches", true, false, false},
+			// CHAOS-4209, the compute-input checkpoint. INSERT, via
+			// native_finalize_sync_run.go's `ON CONFLICT ON CONSTRAINT
+			// uq_sync_compute_checkpoint_unit_type DO NOTHING` -- DO NOTHING,
+			// unlike DO UPDATE, needs no UPDATE privilege, and the insert runs
+			// in its own savepoint precisely so a failure stays recoverable.
+			// SELECT is a real requirement too: PostgreSQL refuses the ON
+			// CONFLICT arbiter without it (CHAOS-4215 measured a column INSERT
+			// without SELECT: 42501 on the first insert).
+			{"sync_compute_checkpoints", true, false, false},
 			// CHAOS-4114: the executed-proof ledger is the maintained
 			// projection of sync_run_units the CHAOS-4060 gate now reads
 			// instead of rescanning that table. It is written by the same
@@ -1013,25 +1021,6 @@ func domainPosture() RolePosture {
 			{"sync_configurations", "last_sync_success", "UPDATE"},
 			{"sync_configurations", "last_sync_error", "UPDATE"},
 			{"sync_configurations", "last_sync_stats", "UPDATE"},
-			// The compute-input checkpoint (CHAOS-4209): finalize's INSERT ... ON CONFLICT ON
-			// CONSTRAINT uq_sync_compute_checkpoint_unit_type DO NOTHING names these columns.
-			// Column-scoped and no SELECT (CHAOS-4215): nothing on this role reads a
-			// checkpoint, and completed_at and error stay unwritable.
-			{"sync_compute_checkpoints", "id", "INSERT"},
-			{"sync_compute_checkpoints", "org_id", "INSERT"},
-			{"sync_compute_checkpoints", "sync_run_id", "INSERT"},
-			{"sync_compute_checkpoints", "sync_run_unit_id", "INSERT"},
-			{"sync_compute_checkpoints", "source_id", "INSERT"},
-			{"sync_compute_checkpoints", "provider", "INSERT"},
-			{"sync_compute_checkpoints", "dataset_key", "INSERT"},
-			{"sync_compute_checkpoints", "compute_type", "INSERT"},
-			{"sync_compute_checkpoints", "status", "INSERT"},
-			{"sync_compute_checkpoints", "window_start", "INSERT"},
-			{"sync_compute_checkpoints", "window_end", "INSERT"},
-			{"sync_compute_checkpoints", "checkpointed_at", "INSERT"},
-			{"sync_compute_checkpoints", "metadata", "INSERT"},
-			{"sync_compute_checkpoints", "created_at", "INSERT"},
-			{"sync_compute_checkpoints", "updated_at", "INSERT"},
 		},
 		// The heavy worker reads an org's categorization opt-in (pgmigrate 0156)
 		// and an opted-in org's categorize configuration and budget limit

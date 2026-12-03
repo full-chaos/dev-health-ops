@@ -1098,9 +1098,7 @@ func runtimeGrantStatements(options MigrationOptions) []string {
 		// the rest of the ledger row stays insert-once. Guarded on the column through to_regclass, so a database without the
 		// table or without pgmigrate 0166 skips it (a ::regclass cast would raise on a missing table).
 		"DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.sync_run_post_dispatches') AND attname = 'post_sync_committed_at' AND NOT attisdropped) THEN GRANT UPDATE (post_sync_outcome, post_sync_committed_at) ON TABLE public.sync_run_post_dispatches TO " + domainRole + "; END IF; END $$",
-		// The compute-input checkpoint: INSERT on the columns finalize's INSERT names and no SELECT (domainPosture's
-		// ColumnScoped, CHAOS-4215). completed_at and error stay unwritable.
-		"DO $$ BEGIN IF to_regclass('public.sync_compute_checkpoints') IS NOT NULL THEN GRANT INSERT (id, org_id, sync_run_id, sync_run_unit_id, source_id, provider, dataset_key, compute_type, status, window_start, window_end, checkpointed_at, metadata, created_at, updated_at) ON TABLE public.sync_compute_checkpoints TO " + domainRole + "; END IF; END $$",
+		"DO $$ BEGIN IF to_regclass('public.sync_compute_checkpoints') IS NOT NULL THEN GRANT SELECT, INSERT ON TABLE public.sync_compute_checkpoints TO " + domainRole + "; END IF; END $$",
 		// CHAOS-10014: the cancel-request worker claims and closes the api's hand-off rows (pgmigrate 0169). No INSERT and
 		// no DELETE: the api role inserts the row and it goes with its organization by foreign key. Matches domainPosture.
 		"DO $$ BEGIN IF to_regclass('public.sync_run_cancel_requests') IS NOT NULL THEN GRANT SELECT, UPDATE ON TABLE public.sync_run_cancel_requests TO " + domainRole + "; END IF; END $$",

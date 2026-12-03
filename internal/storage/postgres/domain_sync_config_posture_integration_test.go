@@ -34,9 +34,8 @@ func domainPostureFor(tables ...string) RolePosture {
 }
 
 // CHAOS-4215: readiness accepts the domain role on sync_configurations (SELECT plus UPDATE of the four last_sync_*
-// columns) and on sync_compute_checkpoints (column INSERT, no SELECT) only when it holds exactly that, and refuses the
-// table-wide grants the role held before.
-func TestDomainPostureRefusesAWiderSyncConfigurationOrCheckpointGrant(t *testing.T) {
+// columns) only when it holds exactly that, and refuses the table-wide UPDATE the role held before.
+func TestDomainPostureRefusesAWiderSyncConfigurationGrant(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	instance, err := containers.StartPostgres(ctx)
@@ -81,22 +80,14 @@ func TestDomainPostureRefusesAWiderSyncConfigurationOrCheckpointGrant(t *testing
 			last_sync_at timestamptz, last_sync_success boolean, last_sync_error text, last_sync_stats json,
 			created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, parent_id uuid, integration_id uuid,
 			source_id uuid, planner_managed boolean NOT NULL)`,
-		`CREATE TABLE public.sync_compute_checkpoints (
-			id uuid PRIMARY KEY, org_id text NOT NULL, sync_run_id uuid NOT NULL, sync_run_unit_id uuid NOT NULL,
-			source_id uuid, provider text NOT NULL, dataset_key varchar NOT NULL, compute_type varchar NOT NULL,
-			status varchar NOT NULL, window_start timestamptz, window_end timestamptz,
-			checkpointed_at timestamptz NOT NULL, completed_at timestamptz, error text, metadata json,
-			created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)`,
 		"GRANT SELECT ON TABLE public.sync_configurations TO " + role,
 		"GRANT UPDATE (last_sync_at, last_sync_success, last_sync_error, last_sync_stats) ON TABLE public.sync_configurations TO " + role,
-		"GRANT INSERT (id, org_id, sync_run_id, sync_run_unit_id, source_id, provider, dataset_key, compute_type, status, " +
-			"window_start, window_end, checkpointed_at, metadata, created_at, updated_at) ON TABLE public.sync_compute_checkpoints TO " + role,
 	} {
 		if _, err := admin.Exec(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	posture := domainPostureFor("sync_configurations", "sync_compute_checkpoints")
+	posture := domainPostureFor("sync_configurations")
 	roleConn := connectAs(t, ctx, instance.URI, role, password)
 
 	if err := CheckRolePosture(ctx, roleConn, role, schema, posture); err != nil {
@@ -110,8 +101,10 @@ func TestDomainPostureRefusesAWiderSyncConfigurationOrCheckpointGrant(t *testing
 		name, apply, revert, diagnoseNames string
 	}{
 		{name: "table-wide UPDATE on sync_configurations (the grant before CHAOS-4215)",
-			apply:         "GRANT UPDATE ON TABLE public.sync_configurations TO " + role,
-			revert:        "REVOKE UPDATE ON TABLE public.sync_configurations FROM " + role,
+			apply: "GRANT UPDATE ON TABLE public.sync_configurations TO " + role,
+			// Revoking the table-wide UPDATE also revokes every column UPDATE, so the revert grants them back.
+			revert: "DO $$ BEGIN REVOKE UPDATE ON TABLE public.sync_configurations FROM " + role + "; " +
+				"GRANT UPDATE (last_sync_at, last_sync_success, last_sync_error, last_sync_stats) ON TABLE public.sync_configurations TO " + role + "; END $$",
 			diagnoseNames: "UPDATE"},
 		{name: "UPDATE on sync_targets",
 			apply:         "GRANT UPDATE (sync_targets) ON TABLE public.sync_configurations TO " + role,
@@ -125,33 +118,6 @@ func TestDomainPostureRefusesAWiderSyncConfigurationOrCheckpointGrant(t *testing
 			apply:         "REVOKE UPDATE (last_sync_stats) ON TABLE public.sync_configurations FROM " + role,
 			revert:        "GRANT UPDATE (last_sync_stats) ON TABLE public.sync_configurations TO " + role,
 			diagnoseNames: "last_sync_stats"},
-		{name: "table-wide SELECT on sync_compute_checkpoints (the grant before CHAOS-4215)",
-			apply:         "GRANT SELECT ON TABLE public.sync_compute_checkpoints TO " + role,
-			revert:        "REVOKE SELECT ON TABLE public.sync_compute_checkpoints FROM " + role,
-			diagnoseNames: "SELECT"},
-		{name: "SELECT on a checkpoint column",
-			apply:         "GRANT SELECT (sync_run_id) ON TABLE public.sync_compute_checkpoints TO " + role,
-			revert:        "REVOKE SELECT (sync_run_id) ON TABLE public.sync_compute_checkpoints FROM " + role,
-			diagnoseNames: "sync_run_id"},
-		{name: "table-wide INSERT on sync_compute_checkpoints",
-			apply: "GRANT INSERT ON TABLE public.sync_compute_checkpoints TO " + role,
-			// Revoking the table-wide INSERT also revokes every column INSERT, so the revert grants them back.
-			revert: "DO $$ BEGIN REVOKE INSERT ON TABLE public.sync_compute_checkpoints FROM " + role + "; " +
-				"GRANT INSERT (id, org_id, sync_run_id, sync_run_unit_id, source_id, provider, dataset_key, compute_type, status, " +
-				"window_start, window_end, checkpointed_at, metadata, created_at, updated_at) ON TABLE public.sync_compute_checkpoints TO " + role + "; END $$",
-			diagnoseNames: "INSERT"},
-		{name: "INSERT on completed_at",
-			apply:         "GRANT INSERT (completed_at) ON TABLE public.sync_compute_checkpoints TO " + role,
-			revert:        "REVOKE INSERT (completed_at) ON TABLE public.sync_compute_checkpoints FROM " + role,
-			diagnoseNames: "completed_at"},
-		{name: "UPDATE on a checkpoint column",
-			apply:         "GRANT UPDATE (status) ON TABLE public.sync_compute_checkpoints TO " + role,
-			revert:        "REVOKE UPDATE (status) ON TABLE public.sync_compute_checkpoints FROM " + role,
-			diagnoseNames: "status"},
-		{name: "a checkpoint column INSERT revoked",
-			apply:         "REVOKE INSERT (updated_at) ON TABLE public.sync_compute_checkpoints FROM " + role,
-			revert:        "GRANT INSERT (updated_at) ON TABLE public.sync_compute_checkpoints TO " + role,
-			diagnoseNames: "updated_at"},
 	} {
 		scenario := scenario
 		t.Run(scenario.name, func(t *testing.T) {

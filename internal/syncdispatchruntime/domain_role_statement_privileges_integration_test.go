@@ -771,13 +771,6 @@ func TestDomainRoleStillLacksTheVerbsItWasNotGranted(t *testing.T) {
 			statement: "UPDATE public.sync_configurations SET parent_id = NULL WHERE id = gen_random_uuid()",
 			why:       "the stamp writes last_sync_* only; the canonical-config tree is the admin surface's decision",
 		},
-		// CHAOS-4215: the checkpoint is insert-only; nothing on this role reads one.
-		{
-			table:     "sync_compute_checkpoints",
-			verb:      "SELECT",
-			statement: "SELECT id FROM public.sync_compute_checkpoints WHERE sync_run_id = gen_random_uuid()",
-			why:       "finalize only inserts checkpoints (ON CONFLICT DO NOTHING); no domain statement reads one",
-		},
 		{
 			table:     "sync_compute_checkpoints",
 			verb:      "UPDATE",
@@ -837,13 +830,13 @@ func TestDomainRoleStillLacksTheVerbsItWasNotGranted(t *testing.T) {
 	}
 }
 
-// TestDomainRoleRecordsAComputeCheckpointWithoutSelect is CHAOS-4215's proof
-// that the checkpoint grant needs no SELECT: finalize's own writer
-// (insertComputeCheckpoint) runs twice for one unit as the domain role, the
-// second time on the uq_sync_compute_checkpoint_unit_type conflict arm. ON
-// CONFLICT ... DO NOTHING must not need SELECT on the arbiter columns, or the
-// replayed finalize would fail where the grant used to carry an implied SELECT.
-func TestDomainRoleRecordsAComputeCheckpointWithoutSelect(t *testing.T) {
+// TestDomainRoleRecordsAComputeCheckpointOnBothConflictArms runs finalize's own
+// checkpoint writer (insertComputeCheckpoint) twice for one unit as the domain
+// role, the second time on the uq_sync_compute_checkpoint_unit_type conflict
+// arm. It is why the checkpoint grant keeps SELECT: CHAOS-4215 ran it against a
+// column INSERT without SELECT and PostgreSQL refused the first insert (42501),
+// since ON CONFLICT reads the arbiter columns.
+func TestDomainRoleRecordsAComputeCheckpointOnBothConflictArms(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	admin, domain, denials, _ := startDomainRoleHarness(t, ctx, createFinalizeTablesProbe)

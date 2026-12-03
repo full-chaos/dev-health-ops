@@ -974,7 +974,7 @@ func createKernelIntegrationFixture(
 		// gets no grant and CheckDomainAuthorization fails closed with an opaque
 		// readiness error naming neither table.
 		"CREATE TABLE public.job_runs (id uuid PRIMARY KEY)",
-		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY, org_id text, sync_run_id uuid, sync_run_unit_id uuid, source_id uuid, provider text, dataset_key text, compute_type text, status text, window_start timestamptz, window_end timestamptz, checkpointed_at timestamptz, metadata json, created_at timestamptz, updated_at timestamptz)",
+		"CREATE TABLE public.sync_compute_checkpoints (id uuid PRIMARY KEY)",
 		// The same CHAOS-4209 addition. These two are created in this package's
 		// materializer fixture as well, which is why the package-level venue
 		// guard did not name them here: that guard aggregates CREATE TABLE

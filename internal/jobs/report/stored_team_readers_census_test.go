@@ -30,10 +30,9 @@ func storedTeamProblems(metrics map[string]metricDefinition, reads map[string]ta
 		if !declared {
 			continue // validateChartMetrics refuses it: never charted
 		}
-		if pooled := withPooledChart(definition, at).pooled; pooled != nil && !pooled.orgOnly {
-			continue // a pooled chart reads the owners at the run (repositoryOwnerJoin)
+		if withPooledChart(definition, at).pooled != nil {
+			continue // a pooled chart reads the owners at the run (repositoryOwnerJoin) or the team set of each sample (teamArray)
 		}
-		// An org-only pooled chart with a team keeps the stored definition (withoutOrgOnlyPool): it is placed below.
 		teamKeyed := false
 		for _, column := range read.Key {
 			teamKeyed = teamKeyed || column == "team_id"

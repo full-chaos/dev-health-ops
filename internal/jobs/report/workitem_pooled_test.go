@@ -1,7 +1,6 @@
 package report
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -9,9 +8,8 @@ import (
 
 var workItemPooledKeys = []string{"cycle_time_p50_hours", "cycle_time_p90_hours", "lead_time_p50_hours", "lead_time_p90_hours"}
 
-// A chart of the organization (no team filter, no team group) reads the completed items; a chart with a team filter or a
-// team group reads the stored team rows, byte for byte the statement it read before the pool.
-func TestWorkItemPercentilesPoolTheOrganizationOnly(t *testing.T) {
+// A chart of the organization (no team filter, no team group) reads the completed items.
+func TestWorkItemPercentilesPoolTheOrganization(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	for _, metric := range workItemPooledKeys {
@@ -22,38 +20,16 @@ func TestWorkItemPercentilesPoolTheOrganizationOnly(t *testing.T) {
 		} {
 			spec.Metric, spec.OrganizationID, spec.TimeRangeStart, spec.TimeRangeEnd = metric, "org-1", "2026-01-01", "2026-01-31"
 			definition := chartDefinition(spec, registered, at)
-			if definition.pooled == nil || !definition.pooled.orgOnly {
+			if definition.pooled == nil {
 				t.Fatalf("%s %+v: the organization chart is not pooled", metric, spec)
 			}
 			statement, _, err := buildChartQuery(spec, definition)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(statement, workItemCompletionsSource) || strings.Contains(statement, "avg("+metric+")") {
+			if !strings.Contains(statement, workItemCompletionsSource) || strings.Contains(statement, "avg("+metric+")") ||
+				strings.Contains(statement, "ARRAY JOIN") || strings.Contains(statement, "(owner_team_ids, ") {
 				t.Errorf("%s %+v: the statement is not the pool of completed items:\n%s", metric, spec, statement)
-			}
-		}
-		for _, spec := range []ChartSpec{
-			{ChartType: "scorecard", FilterTeams: []string{"team-1"}},
-			{ChartType: "scorecard", FilterTeams: []string{"team-1", "team-2"}},
-			{ChartType: "bar", GroupBy: "team"},
-			{ChartType: "bar", GroupBy: "team", FilterTeams: []string{"team-1"}},
-		} {
-			spec.Metric, spec.OrganizationID, spec.TimeRangeStart, spec.TimeRangeEnd = metric, "org-1", "2026-01-01", "2026-01-31"
-			definition := chartDefinition(spec, registered, at)
-			if definition.pooled != nil {
-				t.Fatalf("%s %+v: a team chart is pooled; the pool keys no team", metric, spec)
-			}
-			got, gotParameters, err := buildChartQuery(spec, definition)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want, wantParameters, err := buildChartQuery(spec, withRepositoryOwners(withChartRule(registered), at))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != want || !reflect.DeepEqual(gotParameters, wantParameters) {
-				t.Errorf("%s %+v: the team chart changed:\n%s\nwant\n%s", metric, spec, got, want)
 			}
 		}
 	}
@@ -72,6 +48,15 @@ func TestWorkItemPoolSourceHoldsTheRuledFilter(t *testing.T) {
 		"item_row.completed_at < toDateTime64(cycle_row.day + 1, 3, 'UTC')",
 		"cycle_row.completed_at IS NOT NULL",
 		"WHERE org_id = {org_id:String} AND day >= {start_date:Date} AND day < {end_date:Date}",
+		// The team set of an item: the team view's owners (daily.workItemTeamOwnerSource) and primary team.
+		"WHERE org_id = {org_id:String} AND is_primary IN (1, 2)",
+		"SELECT repo_id, work_item_id, max(computed_at)",
+		"owner_row.provider = completion.provider",
+		"AND copy_row.created_at < toDateTime64(completion.day + 1, 3, 'UTC')",
+		"AND (copy_row.status != 'done' OR copy_row.completed_at >= toDateTime64(completion.day, 3, 'UTC'))",
+		"owner_row.repo_id = completion.repo_id AND owner_row.is_primary = 1",
+		"[if(ifNull(primary_team, '') = '', 'unassigned', ifNull(primary_team, ''))]",
+		"GROUP BY completion.provider, completion.work_item_id",
 	} {
 		if !strings.Contains(workItemCompletionsSource, want) {
 			t.Errorf("the work item pool has no %q", want)

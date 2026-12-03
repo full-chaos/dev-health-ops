@@ -30,35 +30,20 @@ func TestRegisteredAiAttributedPrsDocument_RequestsRepoNameInRows(t *testing.T) 
 	}
 }
 
-// CHAOS-8000 dual accept: the OLD text (no repoName) is the operation's legacy text, so a web build still on it keeps
-// resolving to aiAttributedPrs while the new one rolls out.
-func TestAiAttributedPrs_AcceptsTheOldAndTheNewText(t *testing.T) {
+// CHAOS-8001: the old text (no repoName) is no longer registered; legacy_removed_test.go holds its refusal.
+func TestAiAttributedPrs_KeepsOneRegisteredText(t *testing.T) {
 	byDigest, err := buildOperationByDigest(
 		map[string]string{"aiAttributedPrs": digestHex(registeredAiAttributedPrsDocument)},
-		map[string][]string{"aiAttributedPrs": legacyDigestsByOperation["aiAttributedPrs"]},
+		map[string][]string{},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{
-		"new text": registeredAiAttributedPrsDocument,
-		"old text": registeredAiAttributedPrsV1Document,
-	} {
-		if op, ok := operationForDocument(text, byDigest); !ok || op != "aiAttributedPrs" {
-			t.Errorf("%s resolves to %q, %v; want aiAttributedPrs, true", name, op, ok)
-		}
+	if op, ok := operationForDocument(registeredAiAttributedPrsDocument, byDigest); !ok || op != "aiAttributedPrs" {
+		t.Errorf("current text resolves to %q, %v; want aiAttributedPrs, true", op, ok)
 	}
-	rows := func(doc string) string {
-		s := doc[strings.Index(doc, "rows {"):]
-		return s[:strings.Index(s, "}")]
-	}
-	if strings.Contains(rows(registeredAiAttributedPrsV1Document), "repoName") {
-		t.Error("the legacy text requests repoName; it must be the text from before")
-	}
-	if !strings.Contains(rows(registeredAiAttributedPrsDocument), "repoName") {
+	s := registeredAiAttributedPrsDocument[strings.Index(registeredAiAttributedPrsDocument, "rows {"):]
+	if !strings.Contains(s[:strings.Index(s, "}")], "repoName") {
 		t.Error("the current text does not request repoName")
-	}
-	if got := legacyDigestsByOperation["aiAttributedPrs"]; len(got) != 1 || got[0] != digestHex(registeredAiAttributedPrsV1Document) {
-		t.Errorf("legacyDigestsByOperation[aiAttributedPrs] = %v, want the digest of the V1 text", got)
 	}
 }

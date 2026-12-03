@@ -8,11 +8,6 @@
     "digest": "186aa8ced0a7ab707911c61c829f561157913dc9c5176d665705394cc84f6bba"
   },
   {
-    "operation": "aiAttributedPrs",
-    "digest": "6ed54ebe5a535e28c16c1e903f64eda9fbbc32577465ccebe7fa30e2075f2f3e",
-    "legacy": true
-  },
-  {
     "operation": "aiAttributionOverview",
     "digest": "6ac8d84b372a39443160f536160fcf6eee13b23f0805366b828372a7ee8f7ef5"
   },
@@ -37,11 +32,6 @@
   {
     "operation": "aiImpactSummary",
     "digest": "7dfe2a4ab59046a24963210cb68b8157e505dfd78ee2c7fe81382d772ae1d6d0"
-  },
-  {
-    "operation": "aiImpactSummary",
-    "digest": "7e84d73b35104dd2ec3ece19c163cd8247c4637aa93df3b5f1449394c4539328",
-    "legacy": true
   },
   {
     "operation": "aiOpportunities",
@@ -85,11 +75,6 @@
   {
     "operation": "capacityForecast",
     "digest": "61534928326d9e7c1ad83451056cec1d73b66e89a5eca9c6170d60ecf8bbdeb6"
-  },
-  {
-    "operation": "capacityForecast",
-    "digest": "b4fb8f075aba9954714f10f7f4451242d969548d6392d778dae1177759f80780",
-    "legacy": true
   },
   {
     "operation": "capacityForecast",

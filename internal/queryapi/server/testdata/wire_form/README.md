@@ -39,7 +39,7 @@ document text is readable in the tree, so a reviewer can see the
 | `capacityForecast` | `61534928326d9e7c1ad83451056cec1d73b66e89a5eca9c6170d60ecf8bbdeb6` |
 | `capacityForecast` (legacy V3, `capacityForecast.v3.graphql`, dual accept CHAOS-7508) | `d95197012e32056fcece1f8975d953e7465bb112354cf4201e87b39375f933ef` |
 | `capacityForecast` (legacy V2, `capacityForecast.v2.graphql`, dual accept CHAOS-8477) | `7ec8e919d784ed0dea1b87e85d64ffe18d05557379a397d07da0ab958694ffd1` |
-| `capacityForecast` (legacy V1, `capacityForecast.v1.graphql`, dual accept CHAOS-7994) | `b4fb8f075aba9954714f10f7f4451242d969548d6392d778dae1177759f80780` |
+| `capacityForecast` (removed V1, `capacityForecast.v1.graphql`, refused since CHAOS-8001; the bytes the frozen edge oracle sends) | `b4fb8f075aba9954714f10f7f4451242d969548d6392d778dae1177759f80780` |
 | `capacityForecasts` | `976b1a117d82f699eef98bcee1a1fc5cec44086026706fd501eddc4f2ba6fd77` |
 | `capacityForecasts` (legacy V1, `capacityForecasts.v1.graphql`, dual accept CHAOS-7508) | `43890adbbf75ac3ad71c29f728a82e35d035c3f2c701f0ced116559fa28b6c20` |
 | `throughputForecast` | `ebb9f0f86922d5aab9e9ae182cbd633b495f8037d46a69f0f7ed7c7ea7324dd0` |

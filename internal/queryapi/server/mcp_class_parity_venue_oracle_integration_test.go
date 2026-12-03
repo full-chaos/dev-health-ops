@@ -199,7 +199,7 @@ VALUES ($1, 'primary', 'parity-oracle', $2, 'mcp-class-parity-oracle')`, mcpclas
 			}
 			tl.excluded++
 			tl.excludedWhy = append(tl.excludedWhy, shape.label())
-			t.Logf("EXCUSED %-40s legacy text does not accept the corpus variables, refused by both routes (CHAOS-8001 removes it): %s", shape.label(), mcpParityTrim(reference.body))
+			t.Logf("EXCUSED %-40s legacy text does not accept the corpus variables, refused by both routes (CHAOS-14848 removes it): %s", shape.label(), mcpParityTrim(reference.body))
 			continue
 		}
 		if excusal, declared := mcpParityPolicyExcusals[shape.label()]; declared && class.status != http.StatusOK && mcpPolicyRefusalStatuses[class.status] && reference.status == http.StatusOK && strings.Contains(class.body, excusal.reason) {

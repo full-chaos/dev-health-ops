@@ -3579,7 +3579,7 @@ const registeredCapacityCompletionDistributionDocument = `query CapacityCompleti
 
 // registeredCapacityForecastV3Document is the text capacityForecast accepted BEFORE it asked how its backlogSize was
 // found (backlogState, backlogAsOfDay, CHAOS-7508): the text CHAOS-8477 registered. It stays a legacy text (see
-// legacyDigestsByOperation), beside V2 and V1 below, so a web build still sending it keeps working while the new web
+// legacyDigestsByOperation), beside V2 below, so a web build still sending it keeps working while the new web
 // rolls out; the operation's ONE current document is registeredCapacityForecastDocument above. Wire form, same
 // provenance: testdata/wire_form/capacityForecast.v3.graphql.
 const registeredCapacityForecastV3Document = `query CapacityForecast($orgId: String!, $input: CapacityForecastInput) {
@@ -3629,7 +3629,7 @@ const registeredCapacityForecastV3Document = `query CapacityForecast($orgId: Str
 
 // registeredCapacityForecastV2Document is the text capacityForecast accepted BEFORE it asked for `runs` and for
 // `cumulativeShare` on the bins of completionDistribution (CHAOS-8477): the text CHAOS-7994 registered. It stays a
-// legacy text (see legacyDigestsByOperation), beside V1 below, so a web build still sending it keeps working
+// legacy text (see legacyDigestsByOperation), beside V3 above, so a web build still sending it keeps working
 // while the new web rolls out; the operation's ONE current document is registeredCapacityForecastDocument above.
 // Wire form, same provenance: testdata/wire_form/capacityForecast.v2.graphql.
 const registeredCapacityForecastV2Document = `query CapacityForecast($orgId: String!, $input: CapacityForecastInput) {
@@ -3668,38 +3668,6 @@ const registeredCapacityForecastV2Document = `query CapacityForecast($orgId: Str
       }
       __typename
     }
-    __typename
-  }
-}`
-
-// registeredCapacityForecastV1Document is the text capacityForecast accepted BEFORE it asked for
-// completionDistribution (CHAOS-7994, CHAOS-8000 dual accept). It stays a legacy text (see
-// legacyDigestsByOperation) so a web build still sending it keeps working while the new web rolls out; the
-// operation's ONE current document is registeredCapacityForecastDocument above. Wire form, same provenance:
-// testdata/wire_form/capacityForecast.v1.graphql.
-const registeredCapacityForecastV1Document = `query CapacityForecast($orgId: String!, $input: CapacityForecastInput) {
-  capacityForecast(orgId: $orgId, input: $input) {
-    forecastId
-    computedAt
-    teamId
-    workScopeId
-    backlogSize
-    targetItems
-    targetDate
-    p50Date
-    p85Date
-    p95Date
-    p50Days
-    p85Days
-    p95Days
-    p50Items
-    p85Items
-    p95Items
-    throughputMean
-    throughputStddev
-    historyDays
-    insufficientHistory
-    highVariance
     __typename
   }
 }`
@@ -5234,84 +5202,6 @@ const registeredAiImpactSummaryDocument = `query AIImpactSummary($orgId: String!
   }
 }`
 
-// registeredAiImpactSummaryV1Document is the text of `aiImpactSummary` BEFORE the Impact page asked for `daily.day`
-// (CHAOS-7992, CHAOS-8000 dual accept): a web build still on the old text keeps working while the new one rolls out.
-// Listed in legacyDigestsByOperation; remove it with the cleanup ticket once no client sends it
-// (testdata/wire_capture/aiimpactsummary_v1_captured.graphql).
-const registeredAiImpactSummaryV1Document = `query AIImpactSummary($orgId: String!, $dateRange: AIDateRangeInput!, $scope: AIScopeInput) {
-  aiImpactSummary(orgId: $orgId, dateRange: $dateRange, scope: $scope) {
-    orgId
-    startDate
-    endDate
-    totalPrs
-    aiAssistedPrs
-    agentCreatedPrs
-    humanPrs
-    unknownPrs
-    aiAssistedPrRatio
-    dataAvailable
-    computedAt
-    byBucket {
-      bucket
-      prsTotal
-      prsMerged
-      aiAssistedPrRatio
-      agentCreatedPrCount
-      cycleTimeAvgHours
-      aiCycleTimeDeltaHours
-      aiReviewAmplification
-      reworkDragRate
-      revertRate
-      incidentDragRate
-      testGapRate
-      leverage {
-        prsComponent
-        cycleTimeComponent
-        reviewComponent
-        reworkComponent
-        testComponent
-        incidentComponent
-        __typename
-      }
-      __typename
-    }
-    daily {
-      bucket
-      prsTotal
-      prsMerged
-      cycleTimeAvgHours
-      reviewsPerPr
-      changesRequestedPerPr
-      reworkPrs
-      reworkRate
-      revertPrs
-      revertRate
-      incidentsCount
-      incidentRate
-      testGapPrs
-      testGapRate
-      __typename
-    }
-    repoBreakdown {
-      scopeId
-      scopeLabel
-      aiPrsTotal
-      aiAssistedPrRatio
-      reworkRateDelta
-      __typename
-    }
-    teamBreakdown {
-      scopeId
-      scopeLabel
-      aiPrsTotal
-      aiAssistedPrRatio
-      reworkRateDelta
-      __typename
-    }
-    __typename
-  }
-}`
-
 // registeredAiComparisonDocument is the registered document for the
 // `aiComparison` operation, the exact wire-form text a real web client sends
 // (testdata/wire_capture/aicomparison_captured.graphql).
@@ -5936,38 +5826,6 @@ const registeredAiAttributedPrsDocument = `query AIAttributedPrs($orgId: String!
     rows {
       repoId
       repoName
-      number
-      title
-      kind
-      workType
-      teamId
-      mergedAt
-      __typename
-    }
-    __typename
-  }
-}`
-
-// registeredAiAttributedPrsV1Document is the text of `aiAttributedPrs` BEFORE the PR Evidence list asked for
-// `repoName` (CHAOS-7991, CHAOS-8000 dual accept): a web build still on the old text keeps working while the new
-// one rolls out. Listed in legacyDigestsByOperation; remove it with the cleanup ticket once no client sends it
-// (testdata/wire_capture/aiattributedprs_v1_captured.graphql).
-const registeredAiAttributedPrsV1Document = `query AIAttributedPrs($orgId: String!, $dateRange: AIDateRangeInput!, $scope: AIScopeInput, $limit: Int! = 50, $offset: Int! = 0) {
-  aiAttributedPrs(
-    orgId: $orgId
-    dateRange: $dateRange
-    scope: $scope
-    limit: $limit
-    offset: $offset
-  ) {
-    orgId
-    startDate
-    endDate
-    total
-    hasMore
-    dataAvailable
-    rows {
-      repoId
       number
       title
       kind
@@ -8164,12 +8022,10 @@ var legacyDigestsByOperation = map[string][]string{
 	"mappingCoverageHealth": {digestHex(registeredMappingCoverageHealthV1Document)},
 	"aiGovernanceSummary":   {digestHex(registeredAiGovernanceSummaryV1Document)},
 	"aiAttributionOverview": {digestHex(registeredAiAttributionOverviewV1Document)},
-	"aiAttributedPrs":       {digestHex(registeredAiAttributedPrsV1Document)},
-	"aiImpactSummary":       {digestHex(registeredAiImpactSummaryV1Document)},
 	"aiReviewLoad":          {digestHex(registeredAiReviewLoadV1Document)},
 	"aiOpportunities":       {digestHex(registeredAiOpportunitiesV1Document)},
 	"aiWorkflowDrilldown":   {digestHex(registeredAiWorkflowDrilldownV1Document)},
-	"capacityForecast":      {digestHex(registeredCapacityForecastV1Document), digestHex(registeredCapacityForecastV2Document), digestHex(registeredCapacityForecastV3Document)},
+	"capacityForecast":      {digestHex(registeredCapacityForecastV2Document), digestHex(registeredCapacityForecastV3Document)},
 	"capacityForecasts":     {digestHex(registeredCapacityForecastsV1Document)},
 	"cognitiveLoad":         {digestHex(registeredCognitiveLoadV1Document)},
 	"compoundingRisk":       {digestHex(registeredCompoundingRiskV1Document), digestHex(registeredCompoundingRiskV2Document)},

@@ -37,7 +37,7 @@ import (
 //   - a late "pending" event never moves a settled refund back;
 //   - two first deliveries of one refund at once leave one row;
 //   - an event Python's session would fail on (an org that does not exist,
-//     an amount past int4) answers 200 and writes nothing, and an invoice
+//     an amount past int64) answers 200 and writes nothing, and an invoice
 //     that does not exist is stored as no invoice.
 //
 // Database triggers on the Go plane hold an insert. The Python refund
@@ -464,8 +464,8 @@ func TestRefundWebhookWriteFirstAndOrder(t *testing.T) {
 	answer = deliver("refused: an org that does not exist", "re_no_org", "succeeded", metadata(map[string]any{"org_id": unknownOrg}))
 	expect("refused: unknown org answered", fmt.Sprint(answer.Status), "200")
 	expect("refused: unknown org wrote no row", row(`SELECT count(*)::text FROM refunds WHERE stripe_refund_id = 're_no_org'`), "0")
-	answer = deliver("refused: an amount past int4", "re_big", "succeeded", func(object map[string]any) {
-		object["metadata"], object["amount"] = map[string]any{"org_id": orgA}, json.Number("9007199254740993")
+	answer = deliver("refused: an amount past int64", "re_big", "succeeded", func(object map[string]any) {
+		object["metadata"], object["amount"] = map[string]any{"org_id": orgA}, json.Number("9223372036854775808")
 	})
 	expect("refused: big amount answered", fmt.Sprint(answer.Status), "200")
 	expect("refused: big amount wrote no row", row(`SELECT count(*)::text FROM refunds WHERE stripe_refund_id = 're_big'`), "0")

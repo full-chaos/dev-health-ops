@@ -990,12 +990,16 @@ const nullableIntoPlainSites = `
 // and throughput loadThroughputHistory now scan a destination list (variadic-destinations): (day Date -> *time.Time,
 // sum(items_completed) UInt64 -> *uint64) and, for a team set only, doubly_seen = sumIf(items_completed UInt32) UInt64
 // -> *uint64 and team_set_rows = countIf UInt64 -> *uint64.
+// CHAOS-14844: loadFlaky re-pinned by hand, digest copied from the hosted TestScanTypeCensus failure output (Go run
+// 47159559936, job 144444184228, census_integration_test.go:345/348), not computed. flakyStatement selects four more
+// columns, the report completeness sums of the same days (toUInt64 of ifNull(sum(...), 0) three times and toUInt64 of a
+// countIf: UInt64, never NULL), scanned into *uint64: loadFlaky 30a056d1bfa6 -> f33c24f2e38b, scan +*uint64 x4.
 const unverifiedSites = `
 internal/queryapi/aggflame/clickhouse.go|fetchCycleBreakdown|*string,*float64,*uint64|b8b32f9d95ce|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadClusters|*string,*string,*uint64,*[]string,*string,*uint32|b58eaff2e339|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadClusters|*string,*uint64,*[]string|b58eaff2e339|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadDocDrift|*string,*uint64,*uint64|b9af3899a8aa|not-describable
-internal/queryapi/aianalytics/ai_opportunities.go|loadFlaky|*string,*uint64,**float64|30a056d1bfa6|not-describable
+internal/queryapi/aianalytics/ai_opportunities.go|loadFlaky|*string,*uint64,**float64,*uint64,*uint64,*uint64,*uint64|f33c24f2e38b|not-describable
 internal/queryapi/aianalytics/flow_opportunities.go|loadRepoFlowRows|*string,*uint64,**float64,**float64,**float64,**float64|ef00bca3cfd0|not-describable
 internal/queryapi/aianalytics/flow_opportunities.go|loadTeamFlowRows|*string,*uint64,**float64,**float64,**float64|d367281f4246|not-describable
 internal/queryapi/aianalytics/loaders.go|loadLabels|*string,*string|6fd7dd825355|spliced-select-list

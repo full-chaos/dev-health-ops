@@ -52,11 +52,9 @@ type invoiceRow struct {
 
 func scanInvoice(row pgx.Row) (invoiceRow, error) {
 	var inv invoiceRow
-	var due, paid, remaining, attempts int32
 	err := row.Scan(&inv.ID, &inv.OrgID, &inv.SubscriptionID, &inv.StripeInvoiceID, &inv.StripeCustomerID, &inv.Status,
-		&due, &paid, &remaining, &inv.Currency, &inv.PeriodStart, &inv.PeriodEnd, &inv.HostedInvoiceURL, &inv.PDFURL,
-		&inv.PaymentIntentID, &inv.FinalizedAt, &inv.PaidAt, &inv.VoidedAt, &attempts, &inv.Metadata, &inv.CreatedAt, &inv.UpdatedAt)
-	inv.AmountDue, inv.AmountPaid, inv.AmountRemaining, inv.AttemptCount = int64(due), int64(paid), int64(remaining), int64(attempts)
+		&inv.AmountDue, &inv.AmountPaid, &inv.AmountRemaining, &inv.Currency, &inv.PeriodStart, &inv.PeriodEnd, &inv.HostedInvoiceURL, &inv.PDFURL,
+		&inv.PaymentIntentID, &inv.FinalizedAt, &inv.PaidAt, &inv.VoidedAt, &inv.AttemptCount, &inv.Metadata, &inv.CreatedAt, &inv.UpdatedAt)
 	return inv, err
 }
 
@@ -106,7 +104,7 @@ func (h handlers) invoiceJSON(ctx context.Context, q querier, inv invoiceRow, wi
 		for rows.Next() {
 			var id uuid.UUID
 			var lineID, description, priceID *string
-			var amount, quantity int32
+			var amount, quantity int64
 			var start, end *time.Time
 			if err := rows.Scan(&id, &lineID, &description, &amount, &quantity, &start, &end, &priceID); err != nil {
 				rows.Close()
@@ -116,8 +114,8 @@ func (h handlers) invoiceJSON(ctx context.Context, q querier, inv invoiceRow, wi
 			line.Set("id", id.String())
 			line.Set("stripe_line_item_id", nullableString(lineID))
 			line.Set("description", nullableString(description))
-			line.Set("amount", int64(amount))
-			line.Set("quantity", int64(quantity))
+			line.Set("amount", amount)
+			line.Set("quantity", quantity)
 			line.Set("period_start", pydanticTime(start))
 			line.Set("period_end", pydanticTime(end))
 			line.Set("stripe_price_id", nullableString(priceID))

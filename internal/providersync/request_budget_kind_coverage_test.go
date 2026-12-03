@@ -593,11 +593,11 @@ func runGitLabPRs(t *testing.T, w gitLabPRsWorkload) *kindCountingDoer {
 }
 
 var gitLabPRsDeclaredKinds = map[string]planTerm{
-	"GET /api/v4/projects/{id}":                                {BudgetRESTCore, "merge_requests"},
-	"GET /api/v4/projects/{id}/merge_requests":                 {BudgetRESTCore, "merge_requests"},
-	"GET /api/v4/projects/{id}/merge_requests/{id}/approvals":  {BudgetRESTCore, "merge_requests"},
-	"GET /api/v4/projects/{id}/merge_requests/{id}/notes":      {BudgetRESTCore, "merge_requests"},
-	"GET /api/v4/projects/{id}/merge_requests/{id}/commits":    {BudgetRESTCore, "merge_requests"},
+	"GET /api/v4/projects/{id}":                               {BudgetRESTCore, "merge_requests"},
+	"GET /api/v4/projects/{id}/merge_requests":                {BudgetRESTCore, "merge_requests"},
+	"GET /api/v4/projects/{id}/merge_requests/{id}/approvals": {BudgetRESTCore, "merge_requests"},
+	"GET /api/v4/projects/{id}/merge_requests/{id}/notes":     {BudgetRESTCore, "merge_requests"},
+	"GET /api/v4/projects/{id}/merge_requests/{id}/commits":   {BudgetRESTCore, "merge_requests"},
 }
 
 func gitLabPRsInsideDomain() gitLabPRsWorkload {

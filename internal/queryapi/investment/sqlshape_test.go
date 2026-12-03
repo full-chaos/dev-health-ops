@@ -161,3 +161,25 @@ func TestOrgIDScopesTheOuterQueryAtTheSameDepthAsTheSharedSource(t *testing.T) {
 		t.Fatalf("outer org_id predicate must follow the outer FROM source, got predicate at %d before marker at %d", orgIdx, markerIdx)
 	}
 }
+
+// TestSunburstOrderBreaksValueTiesOnTheGroupByKey pins that slices with
+// equal values come back in a fixed order: the tie-break is the query's own
+// GROUP BY key, the same style analytics/breakdown.go and flowmatrix.go use.
+func TestSunburstOrderBreaksValueTiesOnTheGroupByKey(t *testing.T) {
+	client := &capturingClient{}
+	reader, err := NewReader(client)
+	if err != nil {
+		t.Fatalf("NewReader: %v", err)
+	}
+	if _, err := reader.FetchInvestmentSunburst(context.Background(), SunburstFilters{
+		OrgID: "org-1", StartTS: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), EndTS: time.Date(2024, 1, 8, 0, 0, 0, 0, time.UTC),
+		Measure: investmentexplain.RESTInvestmentMeasure,
+	}); err != nil {
+		t.Fatalf("FetchInvestmentSunburst: %v", err)
+	}
+
+	const orderMarker = "ORDER BY value DESC, theme ASC, subcategory ASC, scope ASC\n"
+	if !strings.Contains(client.lastQuery, orderMarker) {
+		t.Fatalf("expected %q, got:\n%s", orderMarker, client.lastQuery)
+	}
+}

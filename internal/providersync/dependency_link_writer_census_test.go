@@ -19,11 +19,13 @@ var recordedWriterKinds = map[string]recordedWriter{
 	"jira_dev_status":          {source: false, target: true},
 	"linear_attachment":        {source: false, target: true},
 	"github_closing_reference": {source: true, target: false},
+	"gitlab_closing_reference": {source: false, target: true},
+	// Not an issueprlinks admission: a Linear key read from a trusted bot comment. The row target is an extkey, which
+	// only the source (the GitHub item holding the comment) writes.
+	"github_comment_linear_url": {source: true, target: false},
 }
 
-var unrecordedWriterKinds = map[string]string{
-	"gitlab_closing_reference": "CHAOS-10166",
-}
+var unrecordedWriterKinds = map[string]string{}
 
 func dependencyLinkRowsByKind(t *testing.T) map[string][]githubWorkItemDependencyRow {
 	t.Helper()
@@ -41,10 +43,22 @@ func dependencyLinkRowsByKind(t *testing.T) map[string][]githubWorkItemDependenc
 	if err != nil {
 		t.Fatal(err)
 	}
+	var closingMRs []gitlabClosingMergeRequestPayload
+	if err := json.Unmarshal([]byte(`[{"iid":9,"references":{"full":"acme/api!9"}}]`), &closingMRs); err != nil {
+		t.Fatal(err)
+	}
+	commentRows, err := extractGitHubWorkItemDependencies(claim, "gh:acme/api#11", "acme/api", "", "",
+		[]json.RawMessage{json.RawMessage(`{"id":1,"body":"Linked: https://linear.app/acme/issue/ENG-99/task","created_at":"2026-08-03T08:00:00Z","user":{"login":"linear[bot]"}}`)},
+		githubIssueCommentRoute, at)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return map[string][]githubWorkItemDependencyRow{
-		"jira_dev_status":          extractJiraDevStatusDependencies(claim, "jira:OPS-1", jiraPayload, at),
-		"linear_attachment":        normalizeLinearDependencies(claim, linearPayload, "linear:ENG-1", at),
-		"github_closing_reference": githubRows,
+		"gitlab_closing_reference":  normalizeGitLabClosingMergeRequests(claim, "gitlab:acme/api#42", closingMRs, at),
+		"github_comment_linear_url": commentRows,
+		"jira_dev_status":           extractJiraDevStatusDependencies(claim, "jira:OPS-1", jiraPayload, at),
+		"linear_attachment":         normalizeLinearDependencies(claim, linearPayload, "linear:ENG-1", at),
+		"github_closing_reference":  githubRows,
 	}
 }
 

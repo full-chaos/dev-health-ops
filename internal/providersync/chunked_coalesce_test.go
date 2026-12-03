@@ -651,16 +651,20 @@ func TestChunkedRunsPhaseSourceErrorFlushAtTheBoundKeepsTheSourceError(t *testin
 	}
 }
 
-// Coalescing ships dark: the production wiring leaves CoalesceRuns unset, and an unset flag is the base path: every
-// run is its own chunk group, no emission is coalescable and no barrier is sent (0 held groups).
-func TestGitHubTestsCoalescingShipsDark(t *testing.T) {
+// Coalescing is on in production (CHAOS-14433): the production wiring of the github cicd and tests routes sets CoalesceRuns.
+func TestGitHubTestsCoalescingIsOnInProductionWiring(t *testing.T) {
 	for _, dataset := range []string{"cicd", "tests"} {
 		route, ok := SelectGitFamilyRoute("github", dataset, GitFamilyDeps{Conn: selectorConn{}})
 		handler, isTests := route.Handler.(GitHubTestsRouteHandler)
-		if !ok || !isTests || handler.CoalesceRuns {
-			t.Fatalf("production github/%s route: ok=%t tests handler=%t CoalesceRuns=%t, want true true false", dataset, ok, isTests, handler.CoalesceRuns)
+		if !ok || !isTests || !handler.CoalesceRuns {
+			t.Fatalf("production github/%s route: ok=%t tests handler=%t CoalesceRuns=%t, want true true true", dataset, ok, isTests, handler.CoalesceRuns)
 		}
 	}
+}
+
+// An unset flag is the base path: every run is its own chunk group, no emission is coalescable and no barrier is sent
+// (0 held groups).
+func TestGitHubTestsCoalescingUnsetFlagKeepsTheBasePath(t *testing.T) {
 	now := time.Date(2026, 7, 22, 21, 0, 0, 0, time.UTC)
 	_, session := runsGroupSession(t, now)
 	doer, sink, store := newRunsGroupDoer(t, 100, 3), newRunsGroupSink(), newChunkMemoryStore()

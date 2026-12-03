@@ -1,8 +1,10 @@
 package secrets
 
 import (
+	"encoding/base64"
 	"errors"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -74,8 +76,9 @@ func TestBoundaryRedactsAnEscapedLogin(t *testing.T) {
 	}
 }
 
-func TestShortValuesKeepOnlyTheirRawRedaction(t *testing.T) {
-	if got := NewBoundaryWith("", "a@").RedactText("x a@ y a%40 z"); got != "x [REDACTED] y a%40 z" {
+// A 1-2 character value keeps the spellings that hold an escape byte.
+func TestShortValuesKeepTheirEscapeByteSpellings(t *testing.T) {
+	if got := NewBoundaryWith("", "a@").RedactText("x a@ y a%40 z"); got != "x [REDACTED] y [REDACTED] z" {
 		t.Errorf("2-char value: got %q", got)
 	}
 	if got := NewBoundaryWith("", "a@b").RedactText("a%40b"); got != RedactedMarker {
@@ -84,28 +87,38 @@ func TestShortValuesKeepOnlyTheirRawRedaction(t *testing.T) {
 }
 
 // The gate counts characters: a 1- or 2-character value of multi-byte
-// characters has no derived spelling; three characters do.
+// characters keeps its escaped spellings (they hold %) but not its base64 one,
+// even when that is long enough; three characters get both.
 func TestShortValueGateCountsCharactersNotBytes(t *testing.T) {
 	for value, escaped := range map[string]string{"李": "%E6%9D%8E", "李雷": "%E6%9D%8E%E9%9B%B7", "é": "%C3%A9"} {
 		got := NewBoundaryWith("", value).RedactText("a " + escaped + " b " + value)
-		if got != "a "+escaped+" b [REDACTED]" {
+		if got != "a [REDACTED] b [REDACTED]" {
 			t.Errorf("value %q: got %q", value, got)
 		}
 	}
-	if got := NewBoundaryWith("", "李雷们").RedactText("%E6%9D%8E%E9%9B%B7%E4%BB%AC"); got != RedactedMarker {
-		t.Errorf("3-character value: got %q", got)
+	twoChars := base64.StdEncoding.EncodeToString([]byte("李雷"))
+	if got := NewBoundaryWith("", "李雷").RedactText(twoChars); got != twoChars {
+		t.Errorf("2-character value base64 %q: got %q", twoChars, got)
+	}
+	threeChars := base64.StdEncoding.EncodeToString([]byte("李雷们"))
+	for _, text := range []string{"%E6%9D%8E%E9%9B%B7%E4%BB%AC", threeChars} {
+		if got := NewBoundaryWith("", "李雷们").RedactText(text); got != RedactedMarker {
+			t.Errorf("3-character value %q: got %q", text, got)
+		}
 	}
 }
 
 // A keyword fragment of a URL DSN query is a literal, not a decoded value:
-// "?password=a%40" holds the 2-character password "a@", with no derived forms.
+// "?password=a%40" holds the 2-character password "a@", with no derived forms of
+// its own. "a%25252540" is the fragment encoded three more times: a spelling of
+// the fragment, one level past what the decoded "a@" gets.
 func TestURLQueryFragmentGetsNoDerivedSpellings(t *testing.T) {
 	for name, dsn := range map[string]string{
 		"query":            "postgres://acct@h/db?password=a%40",
 		"query and other":  "postgres://acct@h/db?password=a%40&application_name=ops",
 		"userinfo and key": "postgres://acct:a%40@h/db",
 	} {
-		if got := NewBoundary(dsn).RedactText("see a%2540 and a@"); got != "see a%2540 and [REDACTED]" {
+		if got := NewBoundary(dsn).RedactText("see a%25252540 and a@"); got != "see a%25252540 and [REDACTED]" {
 			t.Errorf("%s: got %q", name, got)
 		}
 	}
@@ -118,10 +131,13 @@ func TestURLQueryFragmentGetsNoDerivedSpellings(t *testing.T) {
 }
 
 func TestSpellingsEqualToTheRawValueAreDeduped(t *testing.T) {
-	if plain, escaped := credentialSpellings("plainvalue1"); len(plain) != 1 || len(escaped) != 0 {
-		t.Errorf("credentialSpellings of a plain value = %q %q, want one entry", plain, escaped)
+	// A plain value has no escaped spelling; its base64 forms are its other spellings
+	// (the URL alphabet ones are equal to the standard ones here, and dropped).
+	want := []string{"plainvalue1", base64.StdEncoding.EncodeToString([]byte("plainvalue1")), base64.RawStdEncoding.EncodeToString([]byte("plainvalue1"))}
+	if plain, escaped := credentialSpellings("plainvalue1"); !reflect.DeepEqual(plain, want) || len(escaped) != 0 {
+		t.Errorf("credentialSpellings of a plain value = %q %q, want %q and none", plain, escaped, want)
 	}
-	for secret, want := range map[string][2]int{escapedSecret: {5, 3}, controlSecret: {6, 2}} {
+	for secret, want := range map[string][2]int{escapedSecret: {7, 9}, controlSecret: {7, 6}} {
 		plain, escaped := credentialSpellings(secret)
 		seen := map[string]bool{}
 		for _, value := range append(append([]string{}, plain...), escaped...) {

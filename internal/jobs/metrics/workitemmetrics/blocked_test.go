@@ -110,6 +110,7 @@ func TestRelationWritersComeFromTheStoredRow(t *testing.T) {
 		// Provider-attached PR to issue links (CHAOS-10166): one side writes.
 		"github closing reference: the pull request":  {"ghpr:acme/api#7", "gh:acme/api#12", "github_closing_reference", true, false},
 		"linear attachment: the issue":                {"ghpr:acme/api#7", "linear:ENG-1", "linear_attachment", false, true},
+		"gitlab closing reference: the issue":         {"gitlab:acme/api!9", "gitlab:acme/api#42", "gitlab_closing_reference", false, true},
 		"jira dev status: the issue":                  {"ghpr:acme/api#7", "jira:OPS-1", "jira_dev_status", false, true},
 		"github: no raw value":                        {"gh:acme/api#12", "gh:acme/api#7", "", true, true},
 		"github: the keyword is not at the start":     {"gh:acme/api#12", "gh:acme/api#7", "not blocked by #12", true, true},

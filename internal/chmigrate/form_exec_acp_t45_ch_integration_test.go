@@ -466,8 +466,10 @@ func TestFormExecAcpT45ClickHouse(t *testing.T) {
 
 	// Fixtures: merges stopped so the part counts hold; three work_items parts, three work_graph_issue_pr parts
 	// (1200 rows over 600 link keys of the org, 100 rows over 100 keys of another org), one test_case_results part.
+	// Wide parts, as prod's large parts are: a compact part records no per-column sizes in system.parts_columns.
 	for _, table := range []string{"work_items", "work_graph_issue_pr", "test_case_results"} {
 		h.exec(t, "SYSTEM STOP MERGES "+table)
+		h.exec(t, "ALTER TABLE "+table+" MODIFY SETTING min_bytes_for_wide_part = 0, min_rows_for_wide_part = 0")
 	}
 	h.exec(t, fmt.Sprintf("INSERT INTO work_items (org_id, repo_id, work_item_id, project_id) SELECT '%s', toUUID('%s'), concat('wi-', toString(number)), concat('proj-', toString(number %% 7)) FROM numbers(1000)", t45Org, t45Repo))
 	h.exec(t, fmt.Sprintf("INSERT INTO work_items (org_id, repo_id, work_item_id, project_id) SELECT '%s', toUUID('%s'), concat('wi-', toString(number)), concat('proj-', toString(number %% 5)) FROM numbers(1000, 1000)", t45OrgOther, t45Repo))
@@ -533,6 +535,9 @@ func TestFormExecAcpT45ClickHouse(t *testing.T) {
 	for column, want := range map[string]string{"parts": "1", "rows": "300", "zstd_cols": "0", "open_mutations": "0"} {
 		h.want(t, "pre S3", r, 0, column, want)
 	}
+	if r.num(t, 0, "name_cols_bytes") <= 0 {
+		t.Errorf("pre S3 name_cols_bytes = %s, want > 0", r.col(t, 0, "name_cols_bytes"))
+	}
 	allParts := h.count(t, "SELECT count() FROM system.parts")
 	r, readRows := h.run(t, "pre", "S4", h.text(t, "S4"))
 	for column, want := range map[string]string{"rows_read": "1300", "link_keys_est": "700", "orgs": "1", "org_rows": "1200", "verdict": "OK"} {
@@ -551,11 +556,11 @@ func TestFormExecAcpT45ClickHouse(t *testing.T) {
 	h.fire(t, "S4", "> 20000000000,", "> 0,")
 
 	// Planted verdict arms.
-	r, _ = h.run(t, "mut_time", "S1", t45Mutate(t, "S1 time", h.text(t, "S1"), "est_s > 480", "est_s > 0", 1))
+	r, _ = h.run(t, "mut_time", "S1", t45Mutate(t, "S1 time", h.text(t, "S1"), "est_s > 480, 'STOP-TIME'", "est_s > 0, 'STOP-TIME'", 1))
 	h.want(t, "mut_time S1", r, 0, "verdict", "STOP-TIME")
-	r, _ = h.run(t, "mut_time", "S2", t45Mutate(t, "S2 time", h.text(t, "S2"), "est_s > 480", "est_s > 0", 1))
+	r, _ = h.run(t, "mut_time", "S2", t45Mutate(t, "S2 time", h.text(t, "S2"), "est_s > 480, 'STOP-TIME'", "est_s > 0, 'STOP-TIME'", 1))
 	h.want(t, "mut_time S2", r, 0, "verdict", "STOP-TIME")
-	r, _ = h.run(t, "mut_mem", "S4", t45Mutate(t, "S4 mem", h.text(t, "S4"), "est_group_by_mib > 4096", "est_group_by_mib > -1", 1))
+	r, _ = h.run(t, "mut_mem", "S4", t45Mutate(t, "S4 mem", h.text(t, "S4"), "est_group_by_mib > 4096, 'STOP-MEM'", "est_group_by_mib > -1, 'STOP-MEM'", 1))
 	h.want(t, "mut_mem S4", r, 0, "verdict", "STOP-MEM")
 	r, _ = h.run(t, "mut_org", "S4", t45Mutate(t, "S4 org", h.text(t, "S4"), "'f0f0f0f0'", "'e2e2e2e2'", 2))
 	h.want(t, "mut_org S4", r, 0, "orgs", "0")

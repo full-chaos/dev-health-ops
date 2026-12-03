@@ -637,6 +637,28 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 	t.Logf("F13296 want %v", want)
 	failCode := h.oracleCode(t, hc["bffail"])
 
+	// DIAG (CI only, prints with t.Errorf): where the security statements' logged text differs from the markers.
+	// Positions and lengths only; no query text is printed.
+	t.Run("diag_security", func(t *testing.T) {
+		for _, name := range []string{"bf", "alerts", "overview"} {
+			statement := "SELECT toString(type) AS typ, toUInt8(is_initial_query) AS initial, toString(event_time, 'UTC') AS at, length(query) AS len, " +
+				"position(query, 'FROM security_alerts sa FINAL') AS p_from_sa_final, position(query, 'security_alerts sa') AS p_sa, " +
+				"position(query, 'security_alerts') AS p_table, position(query, 'sa FINAL') AS p_sa_final, " +
+				"position(query, 'INNER JOIN repos r FINAL ON sa.repo_id = r.id') AS p_join, position(query, 'OFFSET {offset_n:Int64}') AS p_offset_param, " +
+				"position(query, 'OFFSET') AS p_offset, position(query, 'FROM git_commit_stats AS gcs FINAL') AS p_bf, " +
+				"countSubstrings(query, '\\n') AS newlines, countSubstrings(query, '\\r') AS crs, arrayStringConcat(tables, ',') AS tbls " +
+				"FROM system.query_log WHERE log_comment = '" + hc[name] + "' AND type != 'QueryStart' ORDER BY event_time_microseconds"
+			r, err := f13296Query(h.ctx, h.conn, statement)
+			if err != nil {
+				t.Errorf("DIAG %s: %v", name, err)
+				continue
+			}
+			for index, row := range r.rows {
+				t.Errorf("DIAG %s row %d %v = %v (tokens %v)", name, index, r.columns, row, h.tokens)
+			}
+		}
+	})
+
 	t.Run("arm_PASS", func(t *testing.T) {
 		r, _ := h.run(t, "arm_PASS", "stmtR", h.text(t, "stmtR", h.tokens))
 		if len(r.rows) != 1 || f13296Col(t, r, 0, "one_rows") != "1" || f13296Col(t, r, 0, "server_version") != f13296Version(t, h) {

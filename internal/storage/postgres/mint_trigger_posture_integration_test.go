@@ -4,114 +4,99 @@ package postgres
 
 import (
 	"context"
-	"errors"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	riverstore "github.com/full-chaos/dev-health-ops/internal/storage/river"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// mintTriggerFunctionArms runs the roll arms against one login that holds its role's shipped grants. accepted is the
-// readiness check of a binary with AcceptMintTriggerFunctionGrant; before is the check of a binary without it (a pod from
-// before CHAOS-14827). The function is created the way its migration will create it: SECURITY DEFINER, PUBLIC revoked.
-func mintTriggerFunctionArms(t *testing.T, ctx context.Context, admin *pgxpool.Pool, role string, accepted, before func() error) {
-	t.Helper()
-	exec := func(statements ...string) {
-		t.Helper()
-		for _, statement := range statements {
-			if _, err := admin.Exec(ctx, statement); err != nil {
-				t.Fatalf("%s: %v", statement, err)
-			}
-		}
+// mintTriggerHookOptions is the River grant step for the coordinator (the harness's own derivation) and the api role
+// (derived from APIPostureFor the way internal/rivermigrate derives it). A table the harness does not create is skipped
+// by the step's to_regclass guard; the EXECUTE grant on the manual-trigger function is what this file measures.
+func mintTriggerHookOptions(roles grantRoleNames, apiRole string) riverstore.MigrationOptions {
+	options := grantHarnessOptions(roles)
+	api := APIPostureFor(false, false)
+	options.APIRole = apiRole
+	for _, table := range api.RequiredTables {
+		options.APIGrants = append(options.APIGrants, riverstore.TableGrant{
+			TableName: table.TableName, AllowInsert: table.AllowInsert, AllowUpdate: table.AllowUpdate, AllowDelete: table.AllowDelete,
+		})
 	}
-	ready := func(arm string, check func() error, want bool) {
-		t.Helper()
-		err := check()
-		if want && err != nil {
-			t.Errorf("%s: readiness refused: %v", arm, err)
-		}
-		if !want && !errors.Is(err, ErrPostureRefused) {
-			t.Errorf("%s: readiness error = %v, want ErrPostureRefused", arm, err)
-		}
+	for _, column := range api.ColumnScoped {
+		options.APIColumnGrants = append(options.APIColumnGrants, riverstore.ColumnGrant{
+			TableName: column.TableName, ColumnName: column.ColumnName, Privilege: column.Privilege,
+		})
 	}
-	function := "public." + MintSyncManualTriggerFunction
-	ready("today's grants, no function", accepted, true)
-	ready("today's grants, no function, binary before the change", before, true)
-
-	exec(definerShellStatements(RolePosture{RequiredFunctions: []string{MintSyncManualTriggerFunction}})...)
-	exec("GRANT EXECUTE ON FUNCTION " + function + " TO " + role)
-	ready("today's grants plus EXECUTE on the function", accepted, true)
-	ready("today's grants plus EXECUTE on the function, binary before the change", before, false)
-
-	exec("GRANT EXECUTE ON FUNCTION " + function + " TO " + role + " WITH GRANT OPTION")
-	ready("EXECUTE with grant option", accepted, false)
-	exec("REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION " + function + " FROM " + role)
-	ready("grant option revoked", accepted, true)
-
-	exec("GRANT EXECUTE ON FUNCTION " + function + " TO PUBLIC")
-	ready("EXECUTE held by PUBLIC", accepted, false)
-	exec("REVOKE EXECUTE ON FUNCTION " + function + " FROM PUBLIC")
-
-	exec(
-		"CREATE FUNCTION public.mint_sync_manual_trigger_other(text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'SELECT false'",
-		"REVOKE ALL ON FUNCTION public.mint_sync_manual_trigger_other(text) FROM PUBLIC",
-		"GRANT EXECUTE ON FUNCTION public.mint_sync_manual_trigger_other(text) TO "+role,
-	)
-	ready("EXECUTE on another definer function", accepted, false)
-	exec("REVOKE EXECUTE ON FUNCTION public.mint_sync_manual_trigger_other(text) FROM " + role)
-	ready("back to today's grants plus the function", accepted, true)
+	options.APISequences = append([]string(nil), api.RequiredSequences...)
+	return options
 }
 
-// CHAOS-14827: the coordinator login holds the grants the River migration emits for it. Readiness of this binary stays
-// ready when a later hook adds EXECUTE on the manual-trigger function; readiness of a binary without the change refuses it.
-func TestCoordinatorReadinessAcceptsTheMintTriggerFunctionGrant(t *testing.T) {
+// CHAOS-10161: the River grant step gives the api and coordinator roles EXECUTE on the manual-trigger function after
+// its REVOKE of every public function, so the grant survives every run of the step: after two more runs both roles
+// still hold it (no grant option), PUBLIC, the domain role and the queue role do not, the coordinator's readiness
+// accepts the result, the domain and queue logins are refused at the database, and the coordinator login may call it.
+func TestMintTriggerFunctionExecuteSurvivesTwoHookRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	admin, uri, roles := startGrantHarness(t, ctx)
+	apiRole := strings.Replace(roles.coordinator, "grant_coordinator_runtime", "grant_mint_api", 1)
+	if apiRole == roles.coordinator {
+		t.Fatalf("cannot derive an api role name from %q", roles.coordinator)
+	}
+	t.Cleanup(func() { containers.DropRole(admin, apiRole, t.Logf) })
+	function := "public." + MintSyncManualTriggerFunction
+	var exists bool
+	if err := admin.QueryRow(ctx, "SELECT to_regprocedure($1) IS NOT NULL", function).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	setup := []string{"CREATE ROLE " + apiRole + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"}
+	if !exists {
+		setup = append(setup, definerShellStatements(RolePosture{RequiredFunctions: []string{MintSyncManualTriggerFunction}})...)
+	}
+	for _, statement := range setup {
+		if _, err := admin.Exec(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	for run := 1; run <= 2; run++ {
+		if _, err := riverstore.ApplyPinnedMigrations(ctx, admin, mintTriggerHookOptions(roles, apiRole)); err != nil {
+			t.Fatalf("hook run %d: %v", run, err)
+		}
+	}
+	for role, want := range map[string]bool{roles.coordinator: true, apiRole: true, roles.domain: false, roles.queue: false} {
+		var held bool
+		if err := admin.QueryRow(ctx, "SELECT has_function_privilege($1, $2, 'EXECUTE')", role, function).Scan(&held); err != nil {
+			t.Fatal(err)
+		}
+		if held != want {
+			t.Errorf("after two hook runs %s holds EXECUTE = %v, want %v", role, held, want)
+		}
+	}
+	var public, grantable int
+	if err := admin.QueryRow(ctx, `
+SELECT count(*) FILTER (WHERE entry.grantee = 0), count(*) FILTER (WHERE entry.is_grantable)
+FROM pg_catalog.pg_proc AS procedure
+CROSS JOIN LATERAL pg_catalog.aclexplode(procedure.proacl) AS entry
+WHERE procedure.oid = to_regprocedure($1)`, function).Scan(&public, &grantable); err != nil {
+		t.Fatal(err)
+	}
+	if public != 0 || grantable != 0 {
+		t.Errorf("the function's ACL holds %d PUBLIC and %d grantable entries, want none", public, grantable)
+	}
 	coordinator := connectAs(t, ctx, uri, roles.coordinator, grantCoordinatorPass)
-	mintTriggerFunctionArms(t, ctx, admin, roles.coordinator,
-		func() error { return CheckCoordinatorAuthorization(ctx, coordinator, roles.coordinator, grantSchema) },
-		func() error {
-			return CheckRolePosture(ctx, coordinator, roles.coordinator, grantSchema, coordinatorPosture())
-		},
-	)
-}
-
-// CHAOS-14827: the api login holds its full shipped manifest (the same bootstrap the api readiness cells use). go-api's
-// readiness manifest (AcceptMintTriggerFunctionGrant over APIPostureFor, as apiPostureFor builds it) stays ready when a
-// later hook adds EXECUTE on the manual-trigger function; the manifest without the change refuses it.
-func TestAPIReadinessAcceptsTheMintTriggerFunctionGrant(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	instance, err := containers.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if err := CheckCoordinatorAuthorization(ctx, coordinator, roles.coordinator, grantSchema); err != nil {
+		t.Errorf("coordinator readiness refused the grants of two hook runs: %v", err)
 	}
-	t.Cleanup(func() { closePostgresInstanceInternal(t, instance) })
-	dbName, err := containers.DatabaseName(instance.URI)
-	if err != nil {
-		t.Fatal(err)
+	call := "SELECT " + function[:strings.IndexByte(function, '(')] + "(NULL::text, NULL::uuid, NULL::uuid, NULL::text, NULL::text, " +
+		"NULL::timestamptz, NULL::text, NULL::timestamptz, NULL::timestamptz, NULL::text[], NULL::text[], NULL::text, NULL::text)"
+	for _, login := range []struct{ role, password string }{{roles.domain, grantDomainPass}, {roles.queue, grantQueuePass}} {
+		if err := execInRolledBackTransaction(t, ctx, connectAs(t, ctx, uri, login.role, login.password), call); !isInsufficientPrivilege(err) {
+			t.Errorf("%s calling the function: err %v, want 42501", login.role, err)
+		}
 	}
-	role, err := containers.RoleName(apiAuthorizationRole+"_mint", instance)
-	if err != nil {
-		t.Fatal(err)
+	if err := execInRolledBackTransaction(t, ctx, coordinator, call); isInsufficientPrivilege(err) {
+		t.Errorf("the coordinator may not call the function: %v", err)
 	}
-	admin, err := pgxpool.New(ctx, instance.URI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(admin.Close)
-	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	bootstrapAPIRole(t, ctx, admin, dbName, role)
-	acrEntitlementTables(t, ctx, admin, role)
-	externalIngestTables(t, ctx, admin, role)
-	api := connectAs(t, ctx, instance.URI, role, apiAuthorizationPass)
-	mintTriggerFunctionArms(t, ctx, admin, role,
-		func() error {
-			return CheckRolePosture(ctx, api, role, grantSchema, AcceptMintTriggerFunctionGrant(APIPostureFor(false, false)))
-		},
-		func() error { return CheckAPIAuthorization(ctx, api, role, grantSchema, false) },
-	)
 }

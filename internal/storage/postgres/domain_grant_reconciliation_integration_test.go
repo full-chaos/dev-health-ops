@@ -780,16 +780,31 @@ func startGrantHarnessOn(t *testing.T, ctx context.Context, instance *containers
 		setup = append(setup, ddl)
 	}
 	setup = append(setup, coordinatorExclusiveDDL()...)
+	// coordinatorPosture's RequiredFunctions (the manual-trigger function,
+	// pgmigrate 0172), created before the grants for the same to_regprocedure
+	// reason the tables are.
+	setup = append(setup, definerShellStatements(CoordinatorPosture())...)
 	for _, statement := range setup {
 		if _, err := admin.Exec(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	// Apply the REAL production grants, not a copy of them — for all three
-	// roles. CoordinatorGrants is derived from CoordinatorPosture() exactly the
-	// way internal/rivermigrate derives it, so the coordinator
-	// privileges these tests observe are the ones a real migration produces,
-	// not a posture-shaped stand-in for them.
+	if _, err := riverstore.ApplyPinnedMigrations(ctx, admin, grantHarnessOptions(roles)); err != nil {
+		t.Fatal(err)
+	}
+	return admin, instance.URI, roles
+}
+
+// grantHarnessOptions applies the REAL production grants, not a copy of them —
+// for all three roles. CoordinatorGrants is derived from CoordinatorPosture()
+// exactly the way internal/rivermigrate derives it, so the coordinator
+// privileges these tests observe are the ones a real migration produces, not a
+// posture-shaped stand-in for them. The column-scoped half is derived the same
+// way, for the same reason: the coordinator posture gained
+// worker_job_completion_fences.completion_key with CHAOS-3114, and a harness
+// that granted only the table half would test a privilege set no real
+// migration produces. So are the sequences and the definer functions.
+func grantHarnessOptions(roles grantRoleNames) riverstore.MigrationOptions {
 	coordinatorPosture := CoordinatorPosture()
 	coordinatorGrants := make([]riverstore.TableGrant, 0, len(coordinatorPosture.RequiredTables))
 	for _, table := range coordinatorPosture.RequiredTables {
@@ -800,10 +815,6 @@ func startGrantHarnessOn(t *testing.T, ctx context.Context, instance *containers
 			AllowDelete: table.AllowDelete,
 		})
 	}
-	// The column-scoped half is derived the same way, for the same reason: the
-	// coordinator posture gained worker_job_completion_fences.completion_key
-	// with CHAOS-3114, and a harness that granted only the table half would
-	// test a privilege set no real migration produces.
 	coordinatorColumnGrants := make([]riverstore.ColumnGrant, 0, len(coordinatorPosture.ColumnScoped))
 	for _, column := range coordinatorPosture.ColumnScoped {
 		coordinatorColumnGrants = append(coordinatorColumnGrants, riverstore.ColumnGrant{
@@ -812,19 +823,15 @@ func startGrantHarnessOn(t *testing.T, ctx context.Context, instance *containers
 			Privilege:  column.Privilege,
 		})
 	}
-	coordinatorSequences := append([]string(nil), coordinatorPosture.RequiredSequences...)
-	if _, err := riverstore.ApplyPinnedMigrations(ctx, admin, riverstore.MigrationOptions{
+	return riverstore.MigrationOptions{
 		Schema:                  grantSchema,
 		DomainRole:              roles.domain,
 		QueueRole:               roles.queue,
 		CoordinatorRole:         roles.coordinator,
 		CoordinatorGrants:       coordinatorGrants,
 		CoordinatorColumnGrants: coordinatorColumnGrants,
-		CoordinatorSequences:    coordinatorSequences,
-	}); err != nil {
-		t.Fatal(err)
+		CoordinatorSequences:    append([]string(nil), coordinatorPosture.RequiredSequences...),
 	}
-	return admin, instance.URI, roles
 }
 
 func connectAs(t *testing.T, ctx context.Context, rawURI, role, password string) *pgxpool.Pool {

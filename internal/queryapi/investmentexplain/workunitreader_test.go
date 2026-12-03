@@ -89,7 +89,7 @@ func TestFetchWorkUnitInvestmentsQueryShape(t *testing.T) {
 
 	query := capture.lastQuery
 	for _, fragment := range []string{
-		"ORDER BY work_unit_count DESC, to_ts DESC, work_unit_id ASC",
+		"ORDER BY sum(allocation_weight) OVER (PARTITION BY work_unit_id) DESC, to_ts DESC, work_unit_id ASC, work_unit_count DESC, repo_id ASC",
 		"LIMIT {limit_n:UInt64}",
 		"repo_id IN {repo_ids:Array(String)}",
 		"work_unit_repo_effort",
@@ -105,8 +105,8 @@ func TestFetchWorkUnitInvestmentsQueryShape(t *testing.T) {
 	for _, b := range capture.lastBindings {
 		if b.Name == "limit_n" {
 			foundLimit = true
-			if b.Value != uint64(50) {
-				t.Fatalf("limit binding: want uint64(50), got %#v (%T)", b.Value, b.Value)
+			if b.Value != uint64(51) {
+				t.Fatalf("limit binding: want uint64(51) (the cap and one more row), got %#v (%T)", b.Value, b.Value)
 			}
 		}
 	}

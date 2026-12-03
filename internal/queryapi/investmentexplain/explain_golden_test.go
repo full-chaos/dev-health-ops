@@ -99,7 +99,7 @@ func (explainFixtureClient) Query(_ context.Context, statement string, _ []dhcli
 			{"quality.bugfix", "quality", 10.0},
 		}}, nil
 
-	case strings.Contains(statement, "ORDER BY work_unit_count DESC, to_ts DESC, work_unit_id ASC"):
+	case strings.Contains(statement, "LIMIT {limit_n:UInt64}"):
 		// FetchWorkUnitInvestments
 		return &fixtureRowScanner{rows: [][]any{
 			{

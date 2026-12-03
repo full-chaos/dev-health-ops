@@ -296,25 +296,23 @@ func (h *handlers) createFeatureOverride(w http.ResponseWriter, r *http.Request)
 		h.internalError(ctx, w, "look up feature flag", err)
 		return
 	}
+	// A grant of the retired agent_context_runtime flag is stored under ask_dev, as on every other grant path.
+	if flag != nil && licensing.CanonicalFeatureKey(flag.Key) != flag.Key {
+		requestedKey, storedKey := flag.Key, licensing.CanonicalFeatureKey(flag.Key)
+		flag, err = scanFeatureFlag(h.store.Pool.QueryRow(ctx, `SELECT `+featureFlagColumns+` FROM feature_flags WHERE key = $1`, storedKey))
+		if err != nil {
+			h.internalError(ctx, w, "look up canonical feature flag", err)
+			return
+		}
+		if flag != nil {
+			featureID = flag.ID
+			h.logger.InfoContext(ctx, "admin: feature override of a retired key stored under its canonical key",
+				"requested_key", requestedKey, "stored_key", storedKey)
+		}
+	}
 	if flag == nil {
 		policy.WriteDetail(w, http.StatusNotFound, "Feature flag not found", nil)
 		return
-	}
-	// A grant of the retired agent_context_runtime flag is stored under ask_dev, as on every other grant path.
-	if storedKey := licensing.CanonicalFeatureKey(flag.Key); storedKey != flag.Key {
-		requestedKey := flag.Key
-		flag, err = scanFeatureFlag(h.store.Pool.QueryRow(ctx, `SELECT `+featureFlagColumns+` FROM feature_flags WHERE key = $1`, storedKey))
-		if err != nil {
-			h.internalError(ctx, w, "look up feature flag", err)
-			return
-		}
-		if flag == nil {
-			policy.WriteDetail(w, http.StatusNotFound, "Feature flag not found", nil)
-			return
-		}
-		featureID = flag.ID
-		h.logger.InfoContext(ctx, "admin: feature override of a retired key stored under its canonical key",
-			"requested_key", requestedKey, "stored_key", storedKey)
 	}
 	exists, err := entitlements.Exists(ctx, h.store.Pool, orgID, featureID)
 	if err != nil {

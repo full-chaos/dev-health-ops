@@ -127,6 +127,12 @@ func f3Attempts(t *testing.T) (attempt1, attempt2 attemptsRunState) {
 // toLegacy re-keys the slotted rows of one attempt of run as the writer before 151 stored them for the artifact.
 func (e *f3Env) toLegacy(org, run string, attempt int, artifactID string) {
 	e.t.Helper()
+	e.toLegacyBy(org, run, attempt, func(string) string { return artifactID })
+}
+
+// toLegacyBy is toLegacy with the artifact of each suite named by the suite's name (one artifact per slot).
+func (e *f3Env) toLegacyBy(org, run string, attempt int, artifactOf func(suiteName string) string) {
+	e.t.Helper()
 	rows, err := e.stack.conn.Query(e.ctx, `SELECT suite_id, suite_name FROM test_suite_results FINAL
 WHERE org_id = ? AND run_id = ? AND report_slot != '' AND run_attempt = ?`, org, run, uint32(attempt))
 	if err != nil {
@@ -138,7 +144,7 @@ WHERE org_id = ? AND run_id = ? AND report_slot != '' AND run_attempt = ?`, org,
 		if err := rows.Scan(&id, &name); err != nil {
 			e.t.Fatal(err)
 		}
-		olds, news = append(olds, id), append(news, f3Key(run, artifactID, name, ""))
+		olds, news = append(olds, id), append(news, f3Key(run, artifactOf(name), name, ""))
 	}
 	rows.Close()
 	if len(olds) == 0 {
@@ -289,6 +295,31 @@ func (e *f3Env) wantRow(label, org string, day time.Time, want map[string]float6
 	return row
 }
 
+// f3TwoSlotAttempts is a run with two slots: go-test-a runs once on D (TestA passes) and is carried into attempt 2; go-test-b fails
+// TestB1 on D at attempt 1 and passes it on D+1 at attempt 2.
+func f3TwoSlotAttempts(t *testing.T) (first, second attemptsRunState) {
+	t.Helper()
+	a := attemptsArtifact{9501, "go-test-a", "2026-07-22T10:20:00Z", false, f3Junit(t, "pkg/a", "2026-07-22T10:02:00Z", f3Case("TestA", "passed"))}
+	b1 := attemptsArtifact{9502, "go-test-b", "2026-07-22T10:20:00Z", false,
+		f3Junit(t, "pkg/b", "2026-07-22T10:03:00Z", f3Case("TestB1", "failed")+f3Case("TestB2", "passed"))}
+	b2 := attemptsArtifact{9602, "go-test-b", "2026-07-23T00:30:00Z", false,
+		f3Junit(t, "pkg/b", "2026-07-23T00:12:00Z", f3Case("TestB1", "passed")+f3Case("TestB2", "passed"))}
+	first = attemptsRunState{attempt: 1, started: "2026-07-22T10:01:00Z", updated: "2026-07-22T10:30:00Z", artifacts: []attemptsArtifact{a, b1}}
+	second = attemptsRunState{created: "2026-07-22T10:01:00Z", attempt: 2, started: "2026-07-23T00:10:00Z", updated: "2026-07-23T00:40:00Z",
+		artifacts: []attemptsArtifact{a, b1, b2}}
+	return first, second
+}
+
+// logRows prints the case measures of each day's stored row.
+func (e *f3Env) logRows(label, org string, days ...time.Time) {
+	e.t.Helper()
+	for _, day := range days {
+		row := e.row(org, day)
+		e.t.Logf("F3CELL %s %s total=%v distinct=%v flake=%v", label, day.Format(time.DateOnly), f3Num(row, "total_cases"),
+			f3Num(row, "distinct_cases"), f3Num(row, "flake_cases"))
+	}
+}
+
 func TestF3CrossDayRerun(t *testing.T) {
 	f3Day := time.Date(2026, 7, 22, 0, 0, 0, 0, time.UTC)
 	f3Next, f3Two := f3Day.Add(24*time.Hour), f3Day.Add(48*time.Hour)
@@ -357,22 +388,63 @@ func TestF3CrossDayRerun(t *testing.T) {
 	t.Run("F3_4_G2_a_carried_slot_on_D_and_a_rerun_slot_on_D_plus_1", func(t *testing.T) {
 		e := &f3Env{t: t, ctx: e.ctx, stack: e.stack}
 		org := "f3-4-" + uuid.NewString()[:8]
-		a := attemptsArtifact{9501, "go-test-a", "2026-07-22T10:20:00Z", false, f3Junit(t, "pkg/a", "2026-07-22T10:02:00Z", f3Case("TestA", "passed"))}
-		b1 := attemptsArtifact{9502, "go-test-b", "2026-07-22T10:20:00Z", false,
-			f3Junit(t, "pkg/b", "2026-07-22T10:03:00Z", f3Case("TestB1", "failed")+f3Case("TestB2", "passed"))}
-		b2 := attemptsArtifact{9602, "go-test-b", "2026-07-23T00:30:00Z", false,
-			f3Junit(t, "pkg/b", "2026-07-23T00:12:00Z", f3Case("TestB1", "passed")+f3Case("TestB2", "passed"))}
-		e.stack.pass(t, org, f3Run, at(f3Day, 10), attemptsRunState{attempt: 1, started: "2026-07-22T10:01:00Z", updated: "2026-07-22T10:30:00Z", artifacts: []attemptsArtifact{a, b1}})
-		e.stack.pass(t, org, f3Run, f3Next, attemptsRunState{created: "2026-07-22T10:01:00Z", attempt: 2, started: "2026-07-23T00:10:00Z", updated: "2026-07-23T00:40:00Z", artifacts: []attemptsArtifact{a, b1, b2}})
+		first, second := f3TwoSlotAttempts(t)
+		e.stack.pass(t, org, f3Run, at(f3Day, 10), first)
+		e.stack.pass(t, org, f3Run, f3Next, second)
 		e.compute(org, f3Day)
 		e.compute(org, f3Next)
-		// G2 (acp e74e5f7a): a named residual. The same two-day counts must hold at the base and at the head.
-		d, n := e.row(org, f3Day), e.row(org, f3Next)
-		t.Logf("F3CELL G2 D total=%v distinct=%v flake=%v | D+1 total=%v distinct=%v flake=%v",
-			f3Num(d, "total_cases"), f3Num(d, "distinct_cases"), f3Num(d, "flake_cases"), f3Num(n, "total_cases"), f3Num(n, "distinct_cases"), f3Num(n, "flake_cases"))
-		// Recorded at ops c1f537f3 (base): D total 1, distinct 3 (b@1's cases count on D too), flake 0; D+1 total 2, distinct 3, flake 1.
-		e.wantRow("F3-4", org, f3Day, map[string]float64{"total_cases": 1, "total_suites": 1, "distinct_cases": 3, "flake_cases": 0})
-		e.wantRow("F3-4", org, f3Next, map[string]float64{"total_cases": 2, "total_suites": 1, "distinct_cases": 3, "flake_cases": 1})
+		// CHAOS-13930 (G2 closed): a case row counts on the day of its slot's kept suite. Recorded at ops c1f537f3 (the residual):
+		// D distinct 3 (b@1's cases on D too), D+1 distinct 3 (a@1's case on D+1 too).
+		e.logRows("F3-4", org, f3Day, f3Next)
+		e.wantRow("F3-4", org, f3Day, map[string]float64{"total_cases": 1, "total_suites": 1, "distinct_cases": 1, "flake_cases": 0})
+		e.wantRow("F3-4", org, f3Next, map[string]float64{"total_cases": 2, "total_suites": 1, "distinct_cases": 2, "flake_cases": 1})
+	})
+
+	t.Run("F3_9_a_replaced_legacy_failure_keeps_its_flake_on_its_slots_day", func(t *testing.T) {
+		e := &f3Env{t: t, ctx: e.ctx, stack: e.stack}
+		org := "f3-9-" + uuid.NewString()[:8]
+		first, second := f3TwoSlotAttempts(t)
+		e.stack.pass(t, org, f3Run, at(f3Day, 10), first)
+		e.toLegacyBy(org, f3Run, 1, func(suite string) string { return map[string]string{"pkg/a": "9501", "pkg/b": "9502"}[suite] })
+		e.stack.pass(t, org, f3Run, f3Next, second)
+		// The re-read lists both pre-slot copies: a@1 (carried) lists 9501's key, b@2 lists 9502's (superseded).
+		for _, listed := range []string{f3Key(f3Run, "9501", "pkg/a", ""), f3Key(f3Run, "9502", "pkg/b", "")} {
+			var n uint64
+			if err := e.stack.conn.QueryRow(e.ctx, `SELECT count() FROM test_suite_results FINAL WHERE org_id = ? AND run_id = ? AND report_slot != '' AND has(legacy_suite_ids, ?)`,
+				org, f3Run, listed).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n == 0 {
+				t.Fatalf("F3-9: no slotted row lists the pre-slot key %s; the fixture does not hold a replaced legacy row", listed)
+			}
+		}
+		e.compute(org, f3Day)
+		e.compute(org, f3Next)
+		// TestB1's attempt-1 failure is only in the replaced legacy row of pkg/b: it is a flake on b's day (D+1), and no case of b
+		// counts on D.
+		e.logRows("F3-9", org, f3Day, f3Next)
+		e.wantRow("F3-9", org, f3Day, map[string]float64{"total_cases": 1, "distinct_cases": 1, "flake_cases": 0})
+		e.wantRow("F3-9", org, f3Next, map[string]float64{"total_cases": 2, "distinct_cases": 2, "flake_cases": 1})
+	})
+
+	t.Run("F3_10_a_slot_whose_kept_suites_straddle_midnight_counts_its_cases_once", func(t *testing.T) {
+		e := &f3Env{t: t, ctx: e.ctx, stack: e.stack}
+		org := "f3-10-" + uuid.NewString()[:8]
+		report := legacyF3Zip(t, `<testsuites>`+
+			`<testsuite name="pkg/q1" time="1" timestamp="2026-07-22T23:58:00Z">`+f3Case("TestQ1", "passed")+`</testsuite>`+
+			`<testsuite name="pkg/q2" time="1" timestamp="2026-07-23T00:02:00Z">`+f3Case("TestQ2", "failed")+f3Case("TestQ3", "passed")+`</testsuite>`+
+			`</testsuites>`)
+		e.stack.pass(t, org, f3Run, at(f3Day, 23), attemptsRunState{attempt: 1, started: "2026-07-22T23:50:00Z", updated: "2026-07-22T23:59:50Z",
+			artifacts: []attemptsArtifact{{9901, "go-test-q", "2026-07-22T23:59:30Z", false, report}}})
+		e.compute(org, f3Day)
+		e.compute(org, f3Next)
+		// One slot, one day: its first kept suite's (D). D+1 keeps pkg/q2's suite counts and holds no case, so its flake measures
+		// are NULL (no case measured), not 0.
+		e.logRows("F3-10", org, f3Day, f3Next)
+		e.wantRow("F3-10", org, f3Day, map[string]float64{"total_cases": 1, "distinct_cases": 3, "flake_cases": 0})
+		if row := e.wantRow("F3-10", org, f3Next, map[string]float64{"total_cases": 2, "failed_count": 1, "distinct_cases": 0}); row != nil && row["flake_rate"] != nil {
+			t.Errorf("F3-10: D+1 flake_rate %v; want NULL (no case counts on D+1)", row["flake_rate"])
+		}
 	})
 
 	t.Run("F3_5_a_later_day_still_sees_the_attempt_1_failure_as_history", func(t *testing.T) {

@@ -138,11 +138,11 @@ func TestTestopsTestAndRiskReadCaseResultsOnceAgainstRealClickHouse(t *testing.T
 	// test_suite_results: today's run set takes the kept suites (the suite
 	// read's newest-attempt rule, CHAOS-13926), whose inner selects add 42 of
 	// these rows; with that set back on every suite row the pass reads 64.
-	// The retired-slot rule (CHAOS-14259) adds 122: in the kept suites and in
-	// each own-suite set (today, history), the retired-slot select and the
-	// retired slots' legacy-id select with its own retired-slot select, each
-	// with its window run-set select.
-	const wantCaseReadRows = 228
+	// The retired-slot rule (CHAOS-14259) added 122 more (228 in all). Since
+	// CHAOS-13930 each of the 2 queries (one per repo, the case aggregate)
+	// reads the suite rows once (CaseSuiteDays: the read and its window run
+	// set) and bounds its case scan by the same run set: 70 rows in all.
+	const wantCaseReadRows = 70
 	if firstPass.readRows != wantCaseReadRows {
 		t.Errorf("one partition pass read %d rows through test_case_results queries, want %d",
 			firstPass.readRows, wantCaseReadRows)

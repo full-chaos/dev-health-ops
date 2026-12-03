@@ -7167,10 +7167,12 @@ func TestFloor13902v15PeakRunParts(t *testing.T) {
 // parts per set from the S1 cells; PLAN-13902-38-8 (b)): every point peak <= K x U + B (U with the edge), slopes per T1 / T2 / T4 / T16.
 // The "other" statements are byte-equal to FLOOR-13902-15 (measured on push 3, job 144014639841, PASS): no v17 cell.
 func TestFloor13902v17PeakSplitSets(t *testing.T) {
+	t.Skip("method (B) (PLAN-13902-38-15 s6): the F1 run-cell / range shape is VOID; SIZE-13902-11 cells (floor13902_18) replace it")
 	f13Peak(t, "split")
 }
 
 func TestFloor13902v17PeakRunParts(t *testing.T) {
+	t.Skip("method (B) (PLAN-13902-38-15 s6): the F1 run-cell / range shape is VOID; SIZE-13902-11 cells (floor13902_18) replace it")
 	f13Peak(t, "run")
 }
 

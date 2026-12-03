@@ -1479,6 +1479,7 @@ func f17SizeLog(t *testing.T, ctx context.Context, conn driver.Conn, run *f6Run,
 // call-T cells grouped to N_max, and one part per non-empty cell, max 120) every row of every table in exactly ONE part and in the part
 // its cell names; the same after a second plant inserted after the tilings (new rows fall in fixed cells).
 func TestFloor13902v17F1CoverEveryRowInOnePart(t *testing.T) {
+	t.Skip("method (B) (PLAN-13902-38-15 s6): the F1 run-cell / range shape is VOID; SIZE-13902-11 cells (floor13902_18) replace it")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	f3Pin(t, "SIZE-13902-10", f17Size, f17SizeSHA256)
@@ -1639,6 +1640,7 @@ func TestFloor13902v17F1CoverEveryRowInOnePart(t *testing.T) {
 // read_rows <= the rows in the part + edge (edge = 3 x 8192 x active parts x the repos in the part at T > 1, 2 x at T1); the parts hold
 // every org row once (cover); (max over parts of read - edge) at N 8 <= 0.6 x the same at N 4, every T. The peak per T is printed.
 func TestFloor13902v17F1RangeReadFallsWithN(t *testing.T) {
+	t.Skip("method (B) (PLAN-13902-38-15 s6): the F1 run-cell / range shape is VOID; SIZE-13902-11 cells (floor13902_18) replace it")
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	conn := f3Schema(t, ctx, map[string]bool{"test_suite_results": true, "ci_pipeline_runs": true})
@@ -1725,6 +1727,7 @@ func TestFloor13902v17F1RangeReadFallsWithN(t *testing.T) {
 // call T and the floor part STOP-ORG-MARKS (code 395, ExceptionBeforeStart). A single key with more bytes than the budget: STOP at
 // every depth (last: it stays in the table).
 func TestFloor13902v17F1SizeSkewAndOrgMarks(t *testing.T) {
+	t.Skip("method (B) (PLAN-13902-38-15 s6): the F1 run-cell / range shape is VOID; SIZE-13902-11 cells (floor13902_18) replace it")
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	f3Pin(t, "SIZE-13902-10", f17Size, f17SizeSHA256)

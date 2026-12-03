@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -93,5 +94,42 @@ func TestTheFinalizeOfAnExcludeTestopsTestRunRetractsAndRunsItsFamilies(t *testi
 	}
 	if len(retractor.runs) != 1 || retractor.runs[0].Generation != excludeTestopsTestGenerationShape {
 		t.Errorf("the retraction got %+v, want one run with the generation %s", retractor.runs, excludeTestopsTestGenerationShape)
+	}
+}
+
+// The generation of a run that excludes testops_test is a manual daily generation of its own: the xt- marker after the manual
+// prefix, 16 hex digits, the same for the same request, never the generation of the request without the flag, never a window
+// run; its scope leaves out testops_test only.
+func TestTheExcludeTestopsTestGenerationIsAManualRunOfItsOwn(t *testing.T) {
+	const org, day = "00000000-0000-4000-8000-000000000001", "2026-10-23"
+	repos := []RepositoryID{"00000000-0000-4000-8000-000000000002"}
+	for _, tag := range []string{"", "fix-1"} {
+		plain := ManualDailyRerunGeneration(org, day, repos, tag)
+		excluded := ManualDailyExcludeTestopsTestGeneration(org, day, repos, tag)
+		if !strings.HasPrefix(excluded, "manual-daily:xt-") || len(excluded) != len("manual-daily:xt-")+16 || len(excluded) > 64 {
+			t.Errorf("tag %q: generation %q, want manual-daily:xt- and 16 hex digits", tag, excluded)
+		}
+		if excluded == plain {
+			t.Errorf("tag %q: the exclusion did not change the generation %q", tag, plain)
+		}
+		if again := ManualDailyExcludeTestopsTestGeneration(org, day, repos, tag); again != excluded {
+			t.Errorf("tag %q: the same request gave %q then %q", tag, excluded, again)
+		}
+		if !isManualDailyGeneration(excluded) || IsTestopsWindowGeneration(excluded) || !isExcludeTestopsTestGeneration(excluded) ||
+			isExcludeTestopsTestGeneration(plain) {
+			t.Errorf("tag %q: %q reads manual=%t window=%t exclude=%t, plain %q exclude=%t; want true false true and false", tag, excluded,
+				isManualDailyGeneration(excluded), IsTestopsWindowGeneration(excluded), isExcludeTestopsTestGeneration(excluded),
+				plain, isExcludeTestopsTestGeneration(plain))
+		}
+		run := Run{Generation: excluded}
+		if familyInRunScope(run, "testops_test") || !familyInRunScope(run, "testops_risk") || !familyInRunScope(run, "cicd") {
+			t.Errorf("tag %q: the scope of %q is wrong", tag, excluded)
+		}
+	}
+	if ManualDailyExcludeTestopsTestGeneration(org, day, repos, "") == ManualDailyExcludeTestopsTestGeneration(org, day, repos, "fix-1") {
+		t.Error("the rerun tag did not change the generation of an excluding request")
+	}
+	if !isExcludeTestopsTestGeneration(excludeTestopsTestGenerationShape) {
+		t.Errorf("the red-cell shape %q does not read as an excluding run", excludeTestopsTestGenerationShape)
 	}
 }

@@ -3,7 +3,11 @@ package workersctl
 import (
 	"bytes"
 	"context"
+	"reflect"
 	"testing"
+	"time"
+
+	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/daily"
 )
 
 const backendUnavailableJSON = "{\"error\":{\"code\":\"operator_backend_unavailable\"}}\n"
@@ -44,5 +48,29 @@ func TestDispatchMetricsDailyStartRefusesAnyOtherExcludeFamily(t *testing.T) {
 				t.Fatalf("code=%d stdout=%q stderr=%q, want invalid_request", code, stdout.String(), stderr.String())
 			}
 		})
+	}
+}
+
+// The exclusion is part of every day's generation of the window, with or without a rerun tag.
+func TestStartDailyDaysPutsTheExclusionIntoEveryGeneration(t *testing.T) {
+	const org = "00000000-0000-4000-8000-000000000001"
+	repos := []daily.RepositoryID{"00000000-0000-4000-8000-000000000002"}
+	from, to := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
+	for _, tag := range []string{"", "fix-1"} {
+		starter := &recordingDailyStarter{}
+		if _, err := startDailyDaysExcluding(context.Background(), starter, nil, org, from, to, repos, tag, tag != "", true); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(starter.days, []string{"2026-08-01", "2026-08-02", "2026-08-03"}) {
+			t.Fatalf("tag %q: days = %v", tag, starter.days)
+		}
+		for i, day := range starter.days {
+			if want := daily.ManualDailyExcludeTestopsTestGeneration(org, day, repos, tag); starter.generations[i] != want {
+				t.Errorf("tag %q: generation of %s = %q, want %q", tag, day, starter.generations[i], want)
+			}
+			if starter.generations[i] == daily.ManualDailyRerunGeneration(org, day, repos, tag) {
+				t.Errorf("tag %q: the exclusion did not change the generation of %s", tag, day)
+			}
+		}
 	}
 }

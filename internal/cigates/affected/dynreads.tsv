@@ -590,6 +590,7 @@ internal/queryapi/server	endpoint_profile_action_fields_test.go
 internal/queryapi/server	endpoint_profile_live_graphql_test.go
 internal/queryapi/server	endpoint_profile_rows_test.go
 internal/queryapi/server	endpoint_profile_same_line_test.go
+internal/queryapi/server	envelope_verifier_deleted_test.go
 internal/queryapi/server	explain_422_test.go
 internal/queryapi/server	graphql_edge_go_only_operations_test.go
 internal/queryapi/server	graphql_edge_venue_oracle_integration_test.go

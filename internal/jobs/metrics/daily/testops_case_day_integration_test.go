@@ -128,11 +128,12 @@ FROM system.query_log WHERE log_comment = ? AND type = 'QueryFinish' AND positio
 // fixture (one container, merges stopped) at the same max_threads. The base statements are the base source's own text.
 func TestTestopsCaseDayReadCostAgainstThePin(t *testing.T) {
 	e := f3Start(t)
+	org := "case-day-cost-" + uuid.NewString()[:8]
+	// The fixture's pre-slot re-key runs ALTER ... DELETE with mutations_sync, which waits on merges: stop them after it.
+	caseDayFixture(t, e, org)
 	for _, table := range []string{"test_suite_results", "test_case_results", "ci_pipeline_runs"} {
 		e.exec("SYSTEM STOP MERGES " + table)
 	}
-	org := "case-day-cost-" + uuid.NewString()[:8]
-	caseDayFixture(t, e, org)
 	repo := e.stack.repoID(t, org)
 	e.exec(`INSERT INTO repos (id, repo, provider, org_id, settings, created_at, last_synced) VALUES (?, 'acme/api', 'github', ?, ?, now(), now())`,
 		repo.String(), org, `{"default_branch":"main"}`)

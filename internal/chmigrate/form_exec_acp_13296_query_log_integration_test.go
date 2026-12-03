@@ -646,7 +646,9 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 				"position(query, 'security_alerts') AS p_table, position(query, 'sa FINAL') AS p_sa_final, " +
 				"position(query, 'INNER JOIN repos r FINAL ON sa.repo_id = r.id') AS p_join, position(query, 'OFFSET {offset_n:Int64}') AS p_offset_param, " +
 				"position(query, 'OFFSET') AS p_offset, position(query, 'FROM git_commit_stats AS gcs FINAL') AS p_bf, " +
-				"countSubstrings(query, '\\n') AS newlines, countSubstrings(query, '\\r') AS crs, arrayStringConcat(tables, ',') AS tbls " +
+				"countSubstrings(query, '\\n') AS newlines, countSubstrings(query, '\\r') AS crs, arrayStringConcat(tables, ',') AS tbls, " +
+				"position(normalizeQuery(query), 'security_alerts sa FINAL') AS pn_sa_final, position(normalizeQuery(query), 'FROM git_commit_stats AS gcs FINAL') AS pn_bf, " +
+				"toUInt8(normalized_query_hash = normalizedQueryHash(query)) AS nqh_self " +
 				"FROM system.query_log WHERE log_comment = '" + hc[name] + "' AND type != 'QueryStart' ORDER BY event_time_microseconds"
 			r, err := f13296Query(h.ctx, h.conn, statement)
 			if err != nil {

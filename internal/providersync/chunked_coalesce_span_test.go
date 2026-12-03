@@ -73,8 +73,9 @@ func coalesceCommitSpans(t *testing.T, pipeline *spantest.Pipeline, executor Com
 }
 
 // The chunk_commit span of a flushed group names why the group was flushed (a closed set: direct, barrier, wall_bound,
-// non_joinable, source_error) and how many runs it holds. A direct commit is one emission: a run (1) or the final
-// metadata emission (0). One span is one commitGroup call, so the runs_in_group of all spans add up to the runs committed.
+// non_joinable, source_error) and how many runs it holds: the ci_pipeline_runs rows of the group (here one row per run
+// emission, none in the final emission). One span is one commitGroup call, so the runs_in_group of all spans add up to the
+// runs committed (the real-route cell pins it against the sink).
 func TestChunkCommitSpanNamesTheFlushReasonAndTheRunsInTheGroup(t *testing.T) {
 	now := time.Date(2026, 7, 22, 21, 0, 0, 0, time.UTC)
 	synthetic := func(t *testing.T, handler *coalesceSpanHandler, clock *coalesceClock) []string {

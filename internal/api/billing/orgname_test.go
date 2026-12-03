@@ -77,7 +77,7 @@ type fakeRefundRow struct{ org uuid.UUID }
 func (r fakeRefundRow) Scan(dest ...any) error {
 	*(dest[0].(*uuid.UUID)) = uuid.New()
 	*(dest[1].(*uuid.UUID)) = r.org
-	*(dest[7].(*int32)) = 100
+	*(dest[7].(*int64)) = 100
 	*(dest[8].(*string)) = "usd"
 	*(dest[9].(*string)) = "succeeded"
 	return nil

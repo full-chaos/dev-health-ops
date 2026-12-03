@@ -699,6 +699,7 @@ type matrixCheck struct {
 type ownerReaders struct {
 	OwnersByRepo  func(at time.Time) (map[string][]string, error)
 	Authoritative func(at time.Time) (map[string][]string, error)
+	Shares        func(at time.Time) (map[string][]teamownership.OwnerShare, error)
 }
 
 var matrixChecks = map[string]matrixCheck{
@@ -1280,6 +1281,9 @@ func productionReaders(ctx context.Context, conn driver.Conn, org string) ownerR
 		OwnersByRepo: func(at time.Time) (map[string][]string, error) { return teamownership.OwnersByRepo(ctx, conn, org, at) },
 		Authoritative: func(at time.Time) (map[string][]string, error) {
 			return teamownership.AuthoritativeOwnersByRepo(ctx, conn, org, at)
+		},
+		Shares: func(at time.Time) (map[string][]teamownership.OwnerShare, error) {
+			return teamownership.OwnerSharesByRepo(ctx, conn, org, at)
 		},
 	}
 }

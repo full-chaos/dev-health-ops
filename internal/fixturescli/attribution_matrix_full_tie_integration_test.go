@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/full-chaos/dev-health-ops/internal/teamownership"
 )
 
 // The full-tie cell of the attribution matrix (CHAOS-9533, D5990): a full tie is a repository that two or
@@ -19,11 +21,17 @@ import (
 // is_primary 1, equal shares), and every shared ownership reader names every one of them.
 //
 // None of the provider worlds holds such a repository: their inferred owners are one main owner, or one main
-// owner and a co-owner, and the github world's only tie is a pair of provider grants (no inference, no main
-// row). The matrix therefore adds one to each world before the production verbs run: provider-shaped source
-// rows only -- a repository, two pull requests, two linked issues of two different teams, and the project
-// ownership those issues need -- cloned from rows the world already holds. The derivation writes the
-// ownership itself; nothing here writes a team_repo_ownership row.
+// owner and a co-owner. The matrix therefore adds one to each world before the production verbs run:
+// provider-shaped source rows only -- a repository, two pull requests, two linked issues of two different
+// teams, and the project ownership those issues need -- cloned from rows the world already holds. The
+// derivation writes the ownership itself.
+//
+// GitHub writes no project ownership: a GitHub repository's teams are its provider grants (team_repo_ownership,
+// source provider_access, written by the team catalog). The github tie is therefore a grant tie (CHAOS-9573):
+// the tie repository gets the grants the catalog wrote for each leg's team on a repository of the world (two
+// grants of equal rank, no main row, no share), and the issues are GitHub issues of the tie repository. The
+// derivation writes nothing for it; the contract's rule ties the owners (tiedOwnersAt), and the readers give
+// every tied team an equal share of the repository.
 
 // matrixFullTie is the full tie added to one provider world.
 type matrixFullTie struct {
@@ -32,6 +40,8 @@ type matrixFullTie struct {
 	Teams []string
 	// Providers are the providers whose cells count the tie: the repository's, and the issues'.
 	Providers []string
+	// Grants marks a grant tie: the tied teams own the repository by provider grants of equal rank.
+	Grants bool
 }
 
 func (tie matrixFullTie) counts(provider string) bool {
@@ -68,6 +78,10 @@ type fullTieSeed struct {
 	RepoProvider                string
 	// IssuesInRepo puts the issues in the tie repository (a repository host's issues live in a repository).
 	IssuesInRepo bool
+	// GrantClone names the repository whose provider grants of each leg's team the tie repository gets (a
+	// grant tie); IssueProjectIsRepo gives the issues the tie repository's name as their project, as GitHub does.
+	GrantClone         string
+	IssueProjectIsRepo bool
 	// Ownership is the shape of the project ownership rows the provider writes.
 	OwnershipSource      string
 	OwnershipPrimary     int
@@ -79,11 +93,10 @@ type fullTieSeed struct {
 var fullTieSeeds = map[string]fullTieSeed{
 	"github": {
 		RepoID: "f1c7e000-0000-4000-8000-00000000f101", RepoName: "chaos-fixtures/tie-core", RepoClone: "chaos-fixtures/platform-core", RepoProvider: "github",
-		IssuesInRepo:    true,
-		OwnershipSource: "native", OwnershipPrimary: 1, OwnershipSpecificity: 110, OwnershipPriority: 10,
+		IssuesInRepo: true, GrantClone: "chaos-fixtures/platform-core", IssueProjectIsRepo: true,
 		Legs: [2]fullTieLeg{
-			{Team: "gh:payments", Project: "chaos-fixtures/tie-payments", NewProject: true, Issue: "gh:chaos-fixtures/tie-core#1", IssueClone: "gh:chaos-fixtures/payments-api#2"},
-			{Team: "gh:platform", Project: "chaos-fixtures/tie-platform", NewProject: true, Issue: "gh:chaos-fixtures/tie-core#2", IssueClone: "gh:chaos-fixtures/payments-api#2"},
+			{Team: "gh:payments", Issue: "gh:chaos-fixtures/tie-core#1", IssueClone: "gh:chaos-fixtures/payments-api#2"},
+			{Team: "gh:platform", Issue: "gh:chaos-fixtures/tie-core#2", IssueClone: "gh:chaos-fixtures/payments-api#2"},
 		},
 	},
 	"gitlab": {
@@ -180,9 +193,18 @@ FROM (SELECT * FROM git_pull_requests FINAL WHERE org_id = %s AND state = 'merge
 
 	requireRows("added repository", fmt.Sprintf(`SELECT count() FROM repos FINAL WHERE org_id = %s AND id = toUUID(%s)`, orgLit, sqlQuote(seed.RepoID)))
 	requireRows("added pull requests", fmt.Sprintf(`SELECT count() FROM git_pull_requests FINAL WHERE org_id = %s AND repo_id = toUUID(%s)`, orgLit, sqlQuote(seed.RepoID)))
-	tie := matrixFullTie{RepoID: seed.RepoID, RepoName: seed.RepoName, Providers: []string{seed.RepoProvider, provider}}
+	tie := matrixFullTie{RepoID: seed.RepoID, RepoName: seed.RepoName, Providers: []string{seed.RepoProvider, provider}, Grants: seed.GrantClone != ""}
 	for index, leg := range seed.Legs {
 		tie.Teams = append(tie.Teams, leg.Team)
+		if seed.GrantClone != "" {
+			grants := fmt.Sprintf(`FROM team_repo_ownership FINAL WHERE org_id = %s AND provider = %s AND team_id = %s AND repo_full_name = %s AND source = 'provider_access'`,
+				orgLit, sqlQuote(seed.RepoProvider), sqlQuote(leg.Team), sqlQuote(seed.GrantClone))
+			requireRows("provider grant", "SELECT count() "+grants+" AND valid_to IS NULL")
+			exec("provider grant", fmt.Sprintf(`INSERT INTO team_repo_ownership SELECT * REPLACE (%s AS repo_full_name)
+FROM (SELECT * %s)`, sqlQuote(seed.RepoName), grants))
+			requireRows("added provider grant", fmt.Sprintf(`SELECT count() FROM team_repo_ownership FINAL WHERE org_id = %s AND team_id = %s AND repo_full_name = %s AND valid_to IS NULL`,
+				orgLit, sqlQuote(leg.Team), sqlQuote(seed.RepoName)))
+		}
 		if leg.NewProject {
 			ownershipProjectID := leg.Project
 			if leg.CatalogNativeID != "" {
@@ -229,6 +251,9 @@ FROM (SELECT * FROM projects FINAL WHERE org_id = %s AND id = %s LIMIT 1)`,
 				replace = append(replace, sqlQuote(leg.ProjectKey)+" AS project_key", sqlQuote(leg.ProjectName)+" AS project_name")
 			}
 		}
+		if seed.IssueProjectIsRepo {
+			replace = append(replace, sqlQuote(seed.RepoName)+" AS project_id")
+		}
 		if leg.NativeTeamKey != "" {
 			replace = append(replace, sqlQuote(leg.NativeTeamKey)+" AS native_team_key")
 		}
@@ -254,27 +279,34 @@ func firstNonEmpty(values ...string) string {
 
 // checkFullTieOwners judges every full tie the provider's cells count: every tied team holds an open main
 // row (is_primary 1) for the repository with the equal stored share 1/n of the n tied teams, and every shared
-// reader returns every one of them (D5990).
+// reader returns every one of them (D5990). A grant tie (GitHub) holds no main row: every tied team holds an
+// open provider grant of the same rank, the contract's rule ties them all (tiedOwnersAt), OwnersByRepo returns
+// every one of them, and AuthoritativeOwnersByRepo, which takes main owners only, names one of them. For every
+// tie, OwnerSharesByRepo gives each tied team, and no other team, the equal share 1/n of the repository.
 func checkFullTieOwners(f matrixFacts, provider string, readers ownerReaders) (r checkResult) {
 	for _, tie := range f.fullTies {
 		if !tie.counts(provider) {
 			continue
 		}
 		rows := f.repoOwnerRows(tie.RepoID)
-		for _, team := range tie.Teams {
-			r.Subjects++
-			main := false
-			for _, row := range rows {
-				if row.TeamID == team && row.IsPrimary == 1 && row.validAt(f.now) {
-					main = true
-					want := 1.0 / float64(len(tie.Teams))
-					if row.Share == nil || math.Abs(*row.Share-want) > 1e-9 {
-						r.Violations = append(r.Violations, fmt.Sprintf("%s holds stored share %v for the tied repository %s, want the equal share %v", team, row.Share, tie.RepoName, want))
+		want := 1.0 / float64(len(tie.Teams))
+		if tie.Grants {
+			r = checkGrantTieRows(f, tie, rows, r)
+		} else {
+			for _, team := range tie.Teams {
+				r.Subjects++
+				main := false
+				for _, row := range rows {
+					if row.TeamID == team && row.IsPrimary == 1 && row.validAt(f.now) {
+						main = true
+						if row.Share == nil || math.Abs(*row.Share-want) > 1e-9 {
+							r.Violations = append(r.Violations, fmt.Sprintf("%s holds stored share %v for the tied repository %s, want the equal share %v", team, row.Share, tie.RepoName, want))
+						}
 					}
 				}
-			}
-			if !main {
-				r.Violations = append(r.Violations, fmt.Sprintf("%s holds no main row (is_primary 1) for the tied repository %s", team, tie.RepoName))
+				if !main {
+					r.Violations = append(r.Violations, fmt.Sprintf("%s holds no main row (is_primary 1) for the tied repository %s", team, tie.RepoName))
+				}
 			}
 		}
 		readerAnswers := map[string]func(time.Time) (map[string][]string, error){
@@ -296,6 +328,19 @@ func checkFullTieOwners(f matrixFacts, provider string, readers ownerReaders) (r
 			for _, team := range answer[tie.RepoID] {
 				got[team] = true
 			}
+			if tie.Grants && name == "AuthoritativeOwnersByRepo" {
+				r.Subjects++
+				named := 0
+				for _, team := range tie.Teams {
+					if got[team] {
+						named++
+					}
+				}
+				if named != 1 || len(got) != 1 {
+					r.Violations = append(r.Violations, fmt.Sprintf("%s for the grant tie %s returns %v, want one of the tied teams %v", name, tie.RepoName, sortedTeamSet(got), tie.Teams))
+				}
+				continue
+			}
 			for _, team := range tie.Teams {
 				r.Subjects++
 				if !got[team] {
@@ -303,6 +348,60 @@ func checkFullTieOwners(f matrixFacts, provider string, readers ownerReaders) (r
 				}
 			}
 		}
+		shares, err := readers.Shares(f.now)
+		if err != nil {
+			r.Violations = append(r.Violations, "OwnerSharesByRepo: "+err.Error())
+			continue
+		}
+		got := map[string]float64{}
+		for _, owner := range shares[tie.RepoID] {
+			got[owner.TeamID] = owner.Share
+		}
+		for _, team := range tie.Teams {
+			r.Subjects++
+			if share, ok := got[team]; !ok || math.Abs(share-want) > 1e-9 {
+				r.Violations = append(r.Violations, fmt.Sprintf("OwnerSharesByRepo for %s gives the tied team %s the share %v (held %v), want the equal share %v", tie.RepoName, team, share, ok, want))
+			}
+			delete(got, team)
+		}
+		for team, share := range got {
+			r.Violations = append(r.Violations, fmt.Sprintf("OwnerSharesByRepo for %s gives %s, not a tied team, the share %v", tie.RepoName, team, share))
+		}
+	}
+	return r
+}
+
+// checkGrantTieRows judges the ownership rows of a grant tie: every tied team holds an open provider grant
+// (provider_access, is_primary 0, no stored share) and no other open row for the repository, the grants are
+// of one rank, and the contract's rule ties every tied team (tiedOwnersAt).
+func checkGrantTieRows(f matrixFacts, tie matrixFullTie, rows []ownershipRow, r checkResult) checkResult {
+	ranks := map[[2]int]bool{}
+	for _, team := range tie.Teams {
+		r.Subjects++
+		granted := false
+		for _, row := range rows {
+			if row.TeamID != team || !row.validAt(f.now) {
+				continue
+			}
+			if row.Source != "provider_access" || row.IsPrimary != 0 || row.Share != nil {
+				r.Violations = append(r.Violations, fmt.Sprintf("%s holds an open %s row (is_primary %d, share %v) for the grant tie %s, want only a provider grant (provider_access, is_primary 0, no share)", team, row.Source, row.IsPrimary, row.Share, tie.RepoName))
+				continue
+			}
+			granted = true
+			ranks[[2]int{row.Specificity, row.Priority}] = true
+		}
+		if !granted {
+			r.Violations = append(r.Violations, fmt.Sprintf("%s holds no open provider grant for the grant tie %s", team, tie.RepoName))
+		}
+	}
+	if len(ranks) > 1 {
+		r.Violations = append(r.Violations, fmt.Sprintf("the grants of the grant tie %s are of %d ranks, want one", tie.RepoName, len(ranks)))
+	}
+	r.Subjects++
+	wantTied := append([]string{}, tie.Teams...)
+	sort.Strings(wantTied)
+	if tied := sortedTeamSet(f.tiedOwnersAt(rows, f.now, tie.Teams[0])); strings.Join(tied, ",") != strings.Join(wantTied, ",") {
+		r.Violations = append(r.Violations, fmt.Sprintf("the ownership rule ties %v for the grant tie %s, want %v", tied, tie.RepoName, wantTied))
 	}
 	return r
 }
@@ -392,6 +491,10 @@ func rediscoverFullTieDefects(t *testing.T, facts map[string]matrixFacts, reader
 				}
 			}
 			for _, which := range []string{"OwnersByRepo", "AuthoritativeOwnersByRepo"} {
+				if tie.Grants && which == "AuthoritativeOwnersByRepo" {
+					// A grant tie has no main row: the authoritative reader names one tied team by design.
+					continue
+				}
 				planted := map[string]ownerReaders{}
 				for key, value := range readers {
 					planted[key] = value
@@ -406,6 +509,55 @@ func rediscoverFullTieDefects(t *testing.T, facts map[string]matrixFacts, reader
 				if result := judge(provider, facts, planted); len(result.Violations) == 0 {
 					t.Fatalf("a %s that names one tied owner is not found", which)
 				}
+			}
+		})
+		t.Run(provider+" shares reader that gives one tied owner the whole repository", func(t *testing.T) {
+			planted := map[string]ownerReaders{}
+			for key, value := range readers {
+				planted[key] = value
+			}
+			reader := readers[provider]
+			production := reader.Shares
+			reader.Shares = func(at time.Time) (map[string][]teamownership.OwnerShare, error) {
+				out, err := production(at)
+				if err != nil {
+					return nil, err
+				}
+				if owners := out[tie.RepoID]; len(owners) > 0 {
+					out[tie.RepoID] = []teamownership.OwnerShare{{TeamID: owners[0].TeamID, Main: true, Share: 1}}
+				}
+				return out, nil
+			}
+			planted[provider] = reader
+			if result := judge(provider, facts, planted); len(result.Violations) == 0 {
+				t.Fatal("a shares reader that gives one tied owner the whole repository is not found")
+			}
+		})
+		if !tie.Grants {
+			continue
+		}
+		t.Run(provider+" tied grant of a higher rank", func(t *testing.T) {
+			// A grant writer that gives the second tied team a more specific grant: the teams are no longer tied.
+			planted := map[string]matrixFacts{}
+			for key, value := range facts {
+				planted[key] = value
+			}
+			f := facts[provider]
+			rows := append([]ownershipRow{}, f.repoOwners...)
+			raised := false
+			for index := range rows {
+				if rows[index].TeamID == tie.Teams[1] && strings.EqualFold(rows[index].RepoName, tie.RepoName) && rows[index].validAt(f.now) {
+					rows[index].Specificity++
+					raised = true
+				}
+			}
+			if !raised {
+				t.Fatalf("%s: no open grant of the tied team %s to plant on", provider, tie.Teams[1])
+			}
+			f.repoOwners = rows
+			planted[provider] = f
+			if result := judge(provider, planted, readers); len(result.Violations) == 0 {
+				t.Fatal("a tied grant of a higher rank is not found")
 			}
 		})
 	}

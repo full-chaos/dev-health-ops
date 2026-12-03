@@ -36,6 +36,15 @@ metrics/workgraph repair verbs (`workgraph repair`,
 `metrics execution-repair`, bulk `daily-redrive`) run Go-native Postgres transactions on the operator (coordinator)
 DB role and need no API bridge. The Python `dev-hops` CLI does not exist. The `dev-hops metrics ...` rows below name the `dho` verb that replaces each one.
 
+Which pod: run every `dho workers` verb, and `dho backfill run`, in a `go-scheduler` or `go-reconciler` pod. `dho workers` needs
+`POSTGRES_URI`, `WORKER_DATABASE_URI` and `COORDINATOR_DATABASE_URI` and has no fallback: `resolveDSNRequired` in
+`internal/workersctl` stops with `COORDINATOR_DATABASE_URI is required` when the coordinator DSN is missing. Only the
+scheduler and reconciler groups hold that DSN. `go-ops` is a River-class group (`internal/platform/dsnclass`): it
+refuses the coordinator DSN by design, so a data step run there fails. Do not add the DSN to `go-ops`. A verb that
+opens ClickHouse (`metrics daily-marker-backfill`, a real `metrics finalize-redrive`, `metrics testops-slot-recompute`)
+also needs `CLICKHOUSE_URI` in the pod you run it in; the chart renders it on every Go worker group, but if the
+verb prints `operator_backend_unavailable` with `dsn_key` `CLICKHOUSE_URI`, that pod's value does not reach ClickHouse.
+
 ## (a) Daily metrics backfill / redrive per org/day/family
 
 | Command | Source | When to use |

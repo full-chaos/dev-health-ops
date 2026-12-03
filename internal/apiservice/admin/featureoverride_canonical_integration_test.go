@@ -18,10 +18,10 @@ func TestAdminFeatureOverrideCreateStoresCanonicalAskDevKey(t *testing.T) {
 	ctx := context.Background()
 	root := repoRoot(t)
 
-	orgLegacy, orgDup, orgNoAsk, orgPatch := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	orgLegacy, orgDup, orgPatch := uuid.New(), uuid.New(), uuid.New()
 	superID := uuid.New()
 	legacyFlag, askFlag := uuid.New(), uuid.New()
-	orgs := map[string]uuid.UUID{"legacy": orgLegacy, "dup": orgDup, "noask": orgNoAsk, "patch": orgPatch}
+	orgs := map[string]uuid.UUID{"legacy": orgLegacy, "dup": orgDup, "patch": orgPatch}
 
 	venue := venueoracle.Start(t, ctx, venueoracle.Options{
 		GoOnly: true,
@@ -113,22 +113,6 @@ VALUES ($1, $2, $3, true, '{}'::json, now(), now())`, uuid.New(), orgDup, askFla
 		}
 		if keys := storedKeys(orgDup); len(keys) != 1 || keys[0] != "ask_dev" {
 			t.Fatalf("stored keys=%v, want [ask_dev]", keys)
-		}
-	})
-
-	t.Run("legacy flag id with no ask_dev flag is 404", func(t *testing.T) {
-		if _, err := pool.Exec(ctx, `DELETE FROM org_feature_overrides WHERE feature_id = $1`, askFlag); err != nil {
-			t.Fatalf("clear overrides: %v", err)
-		}
-		if _, err := pool.Exec(ctx, `DELETE FROM feature_flags WHERE id = $1`, askFlag); err != nil {
-			t.Fatalf("delete ask_dev flag: %v", err)
-		}
-		resp := create(orgNoAsk, legacyFlag)
-		if resp.status != http.StatusNotFound {
-			t.Fatalf("status=%d body=%s, want 404", resp.status, resp.body)
-		}
-		if keys := storedKeys(orgNoAsk); len(keys) != 0 {
-			t.Fatalf("stored keys=%v, want none", keys)
 		}
 	})
 

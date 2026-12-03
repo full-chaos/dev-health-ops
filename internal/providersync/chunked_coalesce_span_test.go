@@ -58,7 +58,7 @@ func coalesceCommitSpans(t *testing.T, pipeline *spantest.Pipeline, executor Com
 	}
 	var out []string
 	for _, pair := range pipeline.Pairs(spanCommitName) {
-		spantest.Check(t, pair, append(append([]string(nil), spanChunkKeys...), "dev_health.chunk.flush_reason", "dev_health.chunk.runs_in_group"))
+		spantest.Check(t, pair, spanCommitKeys)
 		reason, ok := spantest.Value(pair.Raw.Attributes(), "dev_health.chunk.flush_reason")
 		if !ok {
 			t.Fatalf("%s has no flush_reason", pair.Raw.Name())

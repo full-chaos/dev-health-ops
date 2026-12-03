@@ -35,6 +35,8 @@ const (
 	spanAttrChunkCount    = "dev_health.chunk.count"
 	spanAttrChunkPayload  = "dev_health.chunk.payload_bytes"
 	spanAttrChunkEffects  = "dev_health.chunk.effects"
+	spanAttrChunkFlush    = "dev_health.chunk.flush_reason"
+	spanAttrChunkRuns     = "dev_health.chunk.runs_in_group"
 	spanOutcomeRead       = "read"
 	spanOutcomeRangeRead  = "range_read"
 	spanOutcomeNotFound   = "not_found"
@@ -47,6 +49,18 @@ const (
 	spanOutcomeBudgetWait = "budget_contended"
 	spanOutcomeCancelled  = "cancelled"
 	spanOutcomeFailed     = "failed"
+)
+
+// The closed set of flush reasons of a chunk group: why the group was committed when it was. A direct commit is an
+// emission that was never held; drain is a prepared chunk the next attempt commits first (a log line only, no span);
+// the others end a held group.
+const (
+	flushReasonDirect      = "direct"
+	flushReasonBarrier     = "barrier"
+	flushReasonWallBound   = "wall_bound"
+	flushReasonNonJoinable = "non_joinable"
+	flushReasonSourceError = "source_error"
+	flushReasonDrain       = "drain"
 )
 
 // endStepSpan sets attrs and the outcome and ends span; failure is non-nil only for a real failure. A failure ends as
@@ -186,20 +200,22 @@ func endChunkPrepareSpan(ctx context.Context, span trace.Span, group []PreparedP
 
 // endChunkCommitSpan: committed are the chunks of the group this call confirmed committed (a mark that returned nil,
 // or a lost acknowledgement whose read back shows the checkpoint past the chunk); fewer than the group at a
-// continuation or a failure.
-func endChunkCommitSpan(ctx context.Context, span trace.Span, committed []PreparedProviderChunk, err error) {
+// continuation or a failure. reason (one of flushReason*) and runs (the runs in the whole group, whatever was confirmed)
+// are counts and a closed token only.
+func endChunkCommitSpan(ctx context.Context, span trace.Span, committed []PreparedProviderChunk, reason string, runs int, err error) {
 	if span == nil {
 		return
 	}
+	attrs := append(chunkSpanAttributes(committed), attribute.String(spanAttrChunkFlush, reason), attribute.Int(spanAttrChunkRuns, runs))
 	outcome, routine := stepOutcome(ctx, err)
 	switch {
 	case routine:
-		endStepSpan(span, chunkSpanAttributes(committed), outcome, nil)
+		endStepSpan(span, attrs, outcome, nil)
 	case errors.Is(err, ErrChunkContinuation):
-		endStepSpan(span, chunkSpanAttributes(committed), spanOutcomeContinued, nil)
+		endStepSpan(span, attrs, spanOutcomeContinued, nil)
 	case err != nil:
-		endStepSpan(span, chunkSpanAttributes(committed), spanOutcomeFailed, err)
+		endStepSpan(span, attrs, spanOutcomeFailed, err)
 	default:
-		endStepSpan(span, chunkSpanAttributes(committed), spanOutcomeCommitted, nil)
+		endStepSpan(span, attrs, spanOutcomeCommitted, nil)
 	}
 }

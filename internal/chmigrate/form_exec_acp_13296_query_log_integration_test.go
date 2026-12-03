@@ -32,13 +32,13 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// DO NOT MERGE. Executes the query_log read FORM-13296-2: each statement byte for byte as the FORM text from its stmtR line
+// DO NOT MERGE. Executes the query_log read FORM-13296-3: each statement byte for byte as the FORM text from its stmtR line
 // to its end, with the one org prefix swapped to the synthetic f0f0f0f0 (sha256 below = the sha256 of that text). The four
 // window tokens are filled per arm from this server's own clock. The query-api statements the FORM counts are produced by the
 // real resolvers of this tree (their source files are pinned by sha256 below), so the markers are checked against the text
 // ClickHouse logs for them. Each arm checks the out rows, each gate is fired once (cap literal -> 0), and each marker,
 // window, threshold and org rule has a mutant.
-const f13296SHA256 = "56c64b590e50ab031b5bea7adc2a3f872e0f9d238dd890ad77f136606b200e0f"
+const f13296SHA256 = "5136faa51690973f901b7e3565504be1ce49a8bd9fc20772d5baec15c244ab67"
 
 const f13296SQL = `-- stmtR (replicas). WANT >= 1 row, one_rows = 1 on every row, one server_version on all rows. N = the row count.
 WITH (SELECT throwIf((SELECT count() FROM clusterAllReplicas('default', system.one)) > 16, 'STOP-COST-GATE')) AS cost_gate
@@ -72,20 +72,44 @@ SELECT uniqExact(org_id) AS orgs, count() AS org_rows
 FROM repos
 WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0;
 
--- stmtT (the log is live and kept in both arms, per replica). WANT N rows (the stmtR tags), on every row: h_head_rows > 0, h_rows > 0, w_rows > 0.
+-- stmtT3 (per replica: the oldest kept row, the post arm W live and kept, the HC control in W and its hours). WANT (card B4): N rows (the stmtR tags),
+--   cut = 0 (log_min_time <= W_START), w_head_rows > 0, w_rows > 0, hc_w > 0, hc_hours = expected_hours. cut = 1 = the card's arm R (w_start_eff).
 WITH (SELECT throwIf(
   (SELECT count() FROM clusterAllReplicas('default', system.one)) > 16
   OR (SELECT sum(rows) FROM clusterAllReplicas('default', system.parts) WHERE active AND database = 'system' AND table = 'query_log' AND max_date >= toDate(toDateTime('<H_START>', 'UTC')) - 1) > 9000000
   OR (SELECT sum(bytes_on_disk) FROM clusterAllReplicas('default', system.parts) WHERE active AND database = 'system' AND table = 'query_log' AND max_date >= toDate(toDateTime('<H_START>', 'UTC')) - 1) > 50000000000,
   'STOP-COST-GATE')) AS cost_gate
-SELECT cityHash64(hostName()) % 1000000 AS replica_tag,
-       countIf(event_time >= toDateTime('<H_START>', 'UTC') AND event_time < toDateTime('<H_START>', 'UTC') + INTERVAL 30 MINUTE) AS h_head_rows,
-       countIf(event_time >= toDateTime('<H_START>', 'UTC') AND event_time < toDateTime('<H_END>', 'UTC')) AS h_rows,
-       countIf(event_time >= toDateTime('<W_START>', 'UTC') AND event_time < toDateTime('<W_END>', 'UTC')) AS w_rows
-FROM clusterAllReplicas('default', system.query_log)
-WHERE event_date >= toDate(toDateTime('<H_START>', 'UTC')) - 1
-  AND event_time >= toDateTime('<H_START>', 'UTC') AND event_time < toDateTime('<W_END>', 'UTC')
-  AND cost_gate = 0
+SELECT replica_tag,
+       toString(any(lmt)) AS log_min_time,
+       any(cut) AS cut,
+       toString(any(eff)) AS w_start_eff,
+       sumIf(rows_w, incl AND m < eff + INTERVAL 30 MINUTE) AS w_head_rows,
+       sumIf(rows_w, incl) AS w_rows,
+       sumIf(hc_rows, incl) AS hc_w,
+       uniqExactIf(toStartOfHour(m), incl AND hc_rows > 0) AS hc_hours,
+       any(dateDiff('hour', toStartOfHour(eff), toStartOfHour(toDateTime('<W_END>', 'UTC') - INTERVAL 1 SECOND)) + 1) AS expected_hours
+FROM (
+    SELECT replica_tag, m, rows_w, hc_rows, lmt,
+           toUInt8(lmt > toDateTime('<W_START>', 'UTC')) AS cut,
+           if(cut = 1, toStartOfMinute(lmt) + toIntervalMinute(if(lmt > toStartOfMinute(lmt), 2, 1)), toDateTime('<W_START>', 'UTC')) AS eff,
+           toUInt8(cut = 0 OR m >= eff) AS incl
+    FROM (
+        SELECT replica_tag, m, rows_w, hc_rows, min(min_t) OVER (PARTITION BY replica_tag) AS lmt
+        FROM (
+            SELECT cityHash64(hostName()) % 1000000 AS replica_tag,
+                   toStartOfMinute(toTimeZone(event_time, 'UTC')) AS m,
+                   countIf(event_time >= toDateTime('<W_START>', 'UTC') AND event_time < toDateTime('<W_END>', 'UTC')) AS rows_w,
+                   countIf(event_time >= toDateTime('<W_START>', 'UTC') AND event_time < toDateTime('<W_END>', 'UTC') AND type = 'QueryFinish' AND is_initial_query = 1
+                           AND position(query, concat('SELECT maxOrNull(computed_at) AS last_', 'ingested_at')) > 0) AS hc_rows,
+                   toTimeZone(min(event_time), 'UTC') AS min_t
+            FROM clusterAllReplicas('default', system.query_log)
+            WHERE event_date >= toDate(toDateTime('<H_START>', 'UTC')) - 1 AND event_time < toDateTime('<W_END>', 'UTC')
+              AND cost_gate = 0
+            GROUP BY replica_tag, m
+        )
+    )
+)
+WHERE cost_gate = 0
 GROUP BY replica_tag
 ORDER BY replica_tag;
 
@@ -186,7 +210,7 @@ type f13296Count struct {
 
 func f13296Statements(t *testing.T, text string) ([]string, map[string]string) {
 	t.Helper()
-	marker := regexp.MustCompile(`^-- (stmtR|S0|ORG1|stmtT|QB) `)
+	marker := regexp.MustCompile(`^-- (stmtR|S0|ORG1|stmtT3|QB) `)
 	var ids []string
 	out := map[string]string{}
 	for _, piece := range strings.Split(text, ";\n") {
@@ -467,7 +491,7 @@ func f13296Start(t *testing.T) *f13296H {
 		}
 	}
 	ids, stmts := f13296Statements(t, f13296SQL)
-	if got := strings.Join(ids, ","); got != "stmtR,S0,ORG1,stmtT,QB" {
+	if got := strings.Join(ids, ","); got != "stmtR,S0,ORG1,stmtT3,QB" {
 		t.Fatalf("statements = %s", got)
 	}
 	instance, err := containers.StartClickHouseIsolated(ctx)
@@ -651,9 +675,12 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 		if len(o.rows) != 1 || f13296Col(t, o, 0, "orgs") != "1" || f13296Col(t, o, 0, "org_rows") != "1" {
 			t.Errorf("ORG1 = %v, want orgs 1, org_rows 1", o.rows)
 		}
-		st, _ := h.run(t, "arm_PASS", "stmtT", h.text(t, "stmtT", h.tokens))
-		if len(st.rows) != 1 || f13296Int(t, st, 0, "h_head_rows") < 1 || f13296Int(t, st, 0, "h_rows") < 1 || f13296Int(t, st, 0, "w_rows") < 1 {
-			t.Errorf("stmtT = %v, want 1 row, h_head_rows, h_rows, w_rows > 0", st.rows)
+		st, _ := h.run(t, "arm_PASS", "stmtT3", h.text(t, "stmtT3", h.tokens))
+		if len(st.rows) != 1 || f13296Col(t, st, 0, "cut") != "0" || f13296Col(t, st, 0, "w_start_eff") != h.tokens["W_START"] ||
+			f13296Col(t, st, 0, "log_min_time") > h.tokens["W_START"] || f13296Int(t, st, 0, "w_head_rows") < 1 || f13296Int(t, st, 0, "w_rows") < 1 ||
+			f13296Int(t, st, 0, "hc_w") != want["W/HC"].finished || f13296Int(t, st, 0, "hc_hours") < 1 ||
+			f13296Col(t, st, 0, "hc_hours") != f13296Col(t, st, 0, "expected_hours") {
+			t.Errorf("stmtT3 = %v, want 1 row, cut 0, w_start_eff = W_START, log_min_time <= W_START, w_head_rows and w_rows > 0, hc_w %d, hc_hours = expected_hours", st.rows, want["W/HC"].finished)
 		}
 		// The bound is read right before QB: the log grows with every statement this test runs.
 		s0b, _ := h.run(t, "arm_PASS_bound", "S0", h.text(t, "S0", h.tokens))
@@ -690,7 +717,7 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 		h.fire(t, "S0", "> 16")
 		h.fire(t, "ORG1", "> 5000000")
 		h.fire(t, "ORG1", "> 4000000000")
-		for _, id := range []string{"stmtT", "QB"} {
+		for _, id := range []string{"stmtT3", "QB"} {
 			h.fire(t, id, "> 16")
 			h.fire(t, id, "> 9000000")
 			h.fire(t, id, "> 50000000000")
@@ -806,9 +833,11 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 			if len(s0.rows) != 1 || f13296Col(t, s0, 0, "head_day_kept") != "0" {
 				t.Errorf("mut_head_day S0 = %v, want head_day_kept 0", s0.rows)
 			}
-			st, _ := h.run(t, "mut_head_day", "stmtT", h.text(t, "stmtT", tokens))
-			if len(st.rows) != 1 || f13296Col(t, st, 0, "h_head_rows") != "0" {
-				t.Errorf("mut_head_day stmtT = %v, want h_head_rows 0", st.rows)
+		})
+		t.Run("mut_hc_w_zero", func(t *testing.T) {
+			st, _ := h.run(t, "mut_hc_w_zero", "stmtT3", f13296Mutate(t, "mut_hc_w_zero", h.text(t, "stmtT3", h.tokens), "'ingested_at')) > 0) AS hc_rows", "'ingested_ax')) > 0) AS hc_rows"))
+			if len(st.rows) != 1 || f13296Col(t, st, 0, "hc_w") != "0" || f13296Col(t, st, 0, "hc_hours") == f13296Col(t, st, 0, "expected_hours") {
+				t.Errorf("mut_hc_w_zero stmtT3 = %v, want hc_w 0 and hc_hours != expected_hours (the B4 WANT misses)", st.rows)
 			}
 		})
 		t.Run("mut_org", func(t *testing.T) {
@@ -823,6 +852,61 @@ func TestFormExecAcp13296QueryLog(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("armR", func(t *testing.T) { f13296ArmR(t, h) })
+}
+
+// f13296ArmR plants log_min_time > W_START (W_START a day before the log starts): stmtT3 must say cut 1 and the card's
+// refill W_START = log_min_time rounded up to the minute + 1 min; QB then runs on that window and counts the HC control.
+func f13296ArmR(t *testing.T, h *f13296H) {
+	tokens := map[string]string{}
+	for name, value := range h.tokens {
+		tokens[name] = value
+	}
+	hStart, err := time.ParseInLocation(f13296Layout, h.tokens["H_START"], time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens["W_START"] = hStart.AddDate(0, 0, -1).Format(f13296Layout)
+	var lmtText string
+	if err := h.conn.QueryRow(h.ctx, "SELECT toString(toTimeZone(min(event_time), 'UTC')) FROM system.query_log").Scan(&lmtText); err != nil {
+		t.Fatal(err)
+	}
+	lmt, err := time.ParseInLocation(f13296Layout, lmtText, time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff := lmt.Truncate(time.Minute).Add(time.Minute)
+	if !lmt.Equal(lmt.Truncate(time.Minute)) {
+		eff = eff.Add(time.Minute)
+	}
+	h.waitPast(t, eff.Add(time.Second))
+	rc := h.calls(t, "R", []string{"home"})
+	end := h.serverNow(t).Add(time.Second)
+	h.waitPast(t, end.Add(time.Second))
+	h.flush(t)
+	tokens["W_END"] = end.Format(f13296Layout)
+	st, _ := h.run(t, "armR", "stmtT3", h.text(t, "stmtT3", tokens))
+	if len(st.rows) != 1 || f13296Col(t, st, 0, "cut") != "1" || f13296Col(t, st, 0, "log_min_time") != lmtText ||
+		f13296Col(t, st, 0, "w_start_eff") != eff.Format(f13296Layout) || f13296Int(t, st, 0, "w_head_rows") < 1 || f13296Int(t, st, 0, "w_rows") < 1 ||
+		f13296Int(t, st, 0, "hc_w") < 1 || f13296Col(t, st, 0, "hc_hours") != f13296Col(t, st, 0, "expected_hours") {
+		t.Errorf("armR stmtT3 = %v, want cut 1, log_min_time %s, w_start_eff %s, w_head_rows, w_rows, hc_w > 0, hc_hours = expected_hours", st.rows, lmtText, eff.Format(f13296Layout))
+	}
+	tokens["W_START"] = eff.Format(f13296Layout)
+	qb, _ := h.run(t, "armR", "QB", h.text(t, "QB", tokens))
+	if len(qb.rows) != 2*len(f13296Classes) {
+		t.Fatalf("armR QB: %d rows", len(qb.rows))
+	}
+	homeRows := h.oracle(t, rc["home"], "type = 'QueryFinish'")
+	t.Logf("F13296 armR eff %s home rows %d", eff.Format(f13296Layout), homeRows)
+	for index := range qb.rows {
+		if f13296Col(t, qb, index, "arm") == "W" && f13296Col(t, qb, index, "class") == "HC" && f13296Int(t, qb, index, "finished") < 1 {
+			t.Errorf("armR QB W/HC finished = %s, want >= 1 (the R home call)", f13296Col(t, qb, index, "finished"))
+		}
+		if f13296Int(t, qb, index, "failed") != 0 && f13296Col(t, qb, index, "class") != "BF" {
+			t.Errorf("armR QB row %d failed = %s", index, f13296Col(t, qb, index, "failed"))
+		}
+	}
 }
 
 // oracleCode is the exception code of the refused statement of one call.

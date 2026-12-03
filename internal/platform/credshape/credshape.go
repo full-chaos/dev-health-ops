@@ -277,6 +277,12 @@ func (scanner *Scanner) Probes() ([]string, error) {
 	return probes, nil
 }
 
+// PEMArmored reports whether value holds both PEM armor lines, a BEGIN and an END
+// line, so its body lines can be told from its armor.
+func PEMArmored(value string) bool {
+	return strings.Contains(value, "-----BEGIN ") && strings.Contains(value, "-----END ")
+}
+
 // AnyCredentialShaped reports whether any value has a credential shape. It
 // fails closed: when the default scanner cannot load, every value counts.
 func AnyCredentialShaped(values ...string) bool {

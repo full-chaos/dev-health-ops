@@ -174,3 +174,13 @@ func TestOverEncodedSpellingsAreRedacted(t *testing.T) {
 		t.Errorf("token twice encoded: got %q", got)
 	}
 }
+
+// A login or password of fewer than three characters taken from a DSN net/url refuses
+// is not a value of its own: redacted raw, it would cut every such letter out of the
+// text (the DSN's own bytes stay covered).
+func TestUnparsableURLDSNShortComponentIsNotAValue(t *testing.T) {
+	const text = "refused: the -postgres-uri could not be parsed; password syn-pass-123"
+	if got := NewBoundary("postgres://u:syn-pass-123@ =x").RedactText(text); got != "refused: the -postgres-uri could not be parsed; password [REDACTED]" {
+		t.Errorf("got %q", got)
+	}
+}

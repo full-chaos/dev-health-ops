@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/full-chaos/dev-health-ops/internal/platform/credshape"
 )
 
 // RedactedMarker replaces every value a Boundary redacts.
@@ -89,9 +91,11 @@ func credentialSplit(dsn string) (decoded, literal []string) {
 			}
 		}
 	} else if login, password, ok := unparsedUserinfo(dsn); ok {
-		// The keyword fragments of such a DSN stay decoded values, as before.
+		// The keyword fragments of such a DSN stay decoded values, as before. A
+		// component shorter than minDerivedLen is not taken: redacted raw it would
+		// cut every such letter out of the text, and the DSN's own bytes stay covered.
 		for _, value := range []string{password, login} {
-			if value != "" {
+			if utf8.RuneCountInString(value) >= minDerivedLen {
 				decoded = append(decoded, value)
 			}
 		}
@@ -255,7 +259,7 @@ func boundaryValues(dsn string, resolved ...string) (plain, escaped []string) {
 // header lines (Proc-Type: ...) are not secret, and a value without armor is not
 // split: the lines of other multi-line text can be ordinary.
 func pemBodyLines(value string) []string {
-	if !strings.Contains(value, "-----BEGIN ") || !strings.Contains(value, "-----END ") {
+	if !credshape.PEMArmored(value) {
 		return nil
 	}
 	var lines []string

@@ -210,3 +210,19 @@ func TestAnyCredentialShaped(t *testing.T) {
 		t.Fatal("an unavailable scanner must count every value as credential-shaped")
 	}
 }
+
+func TestPEMArmoredNeedsBothArmorLines(t *testing.T) {
+	begin, end := "-----BEGIN SYN KEY-----", "-----END SYN KEY-----"
+	for value, want := range map[string]bool{
+		begin + "\nSYNBODYLINEAAAA1111\n" + end + "\n": true,
+		"  " + begin + "\r\n  SYNBODY\r\n  " + end:     true,
+		begin + "\nSYNBODYLINEAAAA1111":                false,
+		"SYNBODYLINEAAAA1111\n" + end:                  false,
+		"syn-line-one-aaaa\nsyn-line-two-bbbb":         false,
+		"":                                             false,
+	} {
+		if got := PEMArmored(value); got != want {
+			t.Errorf("PEMArmored(%q) = %v, want %v", value, got, want)
+		}
+	}
+}

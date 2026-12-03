@@ -15,7 +15,8 @@ import (
 
 // pooledChart is the definition of a pooled chart metric: the value of a bucket is taken over the raw samples of its rows
 // (for TestOps the shared package testopspooled, the very text the TestOps tiles read; for CI/CD the cicd daily writer's
-// rules below; for the deploy time, pull request size and MTTR metrics the writers' rules of delivery_pooled.go), never as
+// rules below; for the deploy time, pull request size and MTTR metrics the writers' rules of delivery_pooled.go; for the
+// work item cycle and lead time percentiles the completed items of workitem_pooled.go), never as
 // the mean of the stored per-repository-day values: a percentile or a mean of a pool cannot be made from the values of
 // its parts.
 type pooledChart struct {
@@ -25,6 +26,9 @@ type pooledChart struct {
 	// bind returns the parameters the source binds beyond the organization and the dates.
 	bind func(asOf time.Time) []any
 	asOf time.Time
+	// orgOnly: the source keys no team, so a chart with a team filter or a team group keeps the stored definition
+	// (withoutOrgOnlyPool).
+	orgOnly bool
 }
 
 // pooledCharts maps a registry metric to its pooled definition. The registry keeps naming the daily table the metric is
@@ -45,6 +49,10 @@ var pooledCharts = map[string]pooledChart{
 	"mttr_hours":                 {table: "repo_metrics_daily", source: bugRepairsSource, expression: deliveryHoursMean},
 	"mttr_p50_hours":             {table: "incident_metrics_daily", source: incidentRepairsSource, expression: deliveryHoursMedian, bind: bindMappingAsOf},
 	"mttr_p90_hours":             {table: "incident_metrics_daily", source: incidentRepairsSource, expression: deliveryHoursP90, bind: bindMappingAsOf},
+	"cycle_time_p50_hours":       {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemCycleP50, orgOnly: true},
+	"cycle_time_p90_hours":       {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemCycleP90, orgOnly: true},
+	"lead_time_p50_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP50, orgOnly: true},
+	"lead_time_p90_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP90, orgOnly: true},
 }
 
 // The CI/CD pooled source holds the samples the cicd daily writer (internal/jobs/metrics/daily/cicd) stored with the

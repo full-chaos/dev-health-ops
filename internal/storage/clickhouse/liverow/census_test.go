@@ -118,6 +118,7 @@ var namesOnly = map[string]struct{ reader, why string }{
 	"internal/queryapi/pooledmttr/pooledmttr.go":             {"", "the pooled MTTR sources: each takes the live gate over both arms from testopspooled.LiveRepoDays"},
 	"internal/jobs/report/pooled.go":                         {"", "the pooled chart map and cicdRunsSource: every pooled source takes the live gate over both arms from testopspooled.LiveRepoDays"},
 	"internal/jobs/report/delivery_pooled.go":                {"", "the pooled delivery sources: each takes the live gate over both arms from testopspooled.LiveRepoDays"},
+	"internal/jobs/report/workitem_pooled.go":                {"", "the registry table name of the pooled work item percentiles; the pool reads work_item_cycle_times and work_items, no row of the named table"},
 	"internal/jobs/report/dedup.go":                          {"dedupFromSource", "the chart rules of a metric's table; the read is dedupFromSource"},
 	"internal/jobs/metrics/prrework/sql.go":                  {"", "the table name constant and the sum text; each reader of the counts applies the rule in its own statement"},
 	"internal/queryapi/analytics/validate.go":                {"dedupFromMeasureSource", "the source table of each measure; every read of it takes its FROM from dedupFromMeasureSource"},

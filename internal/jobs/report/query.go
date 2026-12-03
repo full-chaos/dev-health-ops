@@ -538,8 +538,7 @@ func (adapter *ClickHouseQueryAdapter) executeChart(ctx context.Context, spec Ch
 	if !ok || !identifier.MatchString(spec.Metric) || !identifier.MatchString(definition.SourceTable) {
 		return ChartResult{}, fmt.Errorf("unsupported chart metric %q", spec.Metric)
 	}
-	asOf := adapter.asOf()
-	definition = withRepositoryOwners(withPooledChart(withChartRule(definition), asOf), asOf)
+	definition = chartDefinition(spec, definition, adapter.asOf())
 	result := ChartResult{
 		Spec: spec, Title: spec.Title, SourceTable: definition.SourceTable, Unit: definition.Unit,
 	}
@@ -606,6 +605,12 @@ func (adapter *ClickHouseQueryAdapter) executeChart(ctx context.Context, spec Ch
 	// callers ignoring its error.
 	adapter.observeDedupGuard(ctx, spec, definition)
 	return result, nil
+}
+
+// chartDefinition is the definition a chart of the registry definition is built from: its rule, its pooled source, and
+// the owners instant of a repository-owned table. asOf is the instant the team owners are read at.
+func chartDefinition(spec ChartSpec, definition metricDefinition, asOf time.Time) metricDefinition {
+	return withRepositoryOwners(withoutOrgOnlyPool(spec, withPooledChart(withChartRule(definition), asOf)), asOf)
 }
 
 // logChartFailure records the real cause of a failed chart read. The error

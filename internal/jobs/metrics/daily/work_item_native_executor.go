@@ -161,7 +161,10 @@ func computeWorkItemTriplet(
 	if err != nil {
 		return workItemScopeRead{}, workItemTripletViews{}, err
 	}
-	if read, err = keepCurrentCopiesOfDay(ctx, conn, run.OrganizationID, read); err != nil {
+	if false {
+		read, err = keepCurrentCopiesOfDay(ctx, conn, run.OrganizationID, read)
+	}
+	if err != nil { // PLANT CHAOS-13916: keepCurrentCopiesOfDay off in the work_item family
 		return workItemScopeRead{}, workItemTripletViews{}, err
 	}
 	var views workItemTripletViews

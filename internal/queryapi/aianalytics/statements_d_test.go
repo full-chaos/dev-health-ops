@@ -253,3 +253,35 @@ func TestIntRatio_IsCorrectlyRounded(t *testing.T) {
 		t.Errorf("got %v", r)
 	}
 }
+
+func TestReportCompletenessSentence(t *testing.T) {
+	cases := []struct {
+		runs, partial, unmarked, unmeasured uint64
+		want                                string
+	}{
+		{4, 0, 0, 0, ""},
+		{0, 0, 0, 0, ""},
+		{4, 1, 0, 0, " Report completeness: 1 of 4 counted runs partial (a test report was lost, so some cases are not counted)."},
+		{4, 0, 2, 0, " Report completeness: 2 of 4 counted runs unmarked (not known to be complete)."},
+		{0, 0, 0, 3, " Report completeness: 3 repository days with no completeness record (not measured, not complete)."},
+		{3, 1, 1, 1, " Report completeness: 1 of 3 counted runs partial (a test report was lost, so some cases are not counted); " +
+			"1 of 3 counted runs unmarked (not known to be complete); 1 repository day with no completeness record (not measured, not complete)."},
+	}
+	for _, tc := range cases {
+		if got := reportCompletenessSentence(tc.runs, tc.partial, tc.unmarked, tc.unmeasured); got != tc.want {
+			t.Errorf("sentence(%d, %d, %d, %d)\n got %q\nwant %q", tc.runs, tc.partial, tc.unmarked, tc.unmeasured, got, tc.want)
+		}
+	}
+}
+
+// ClickHouse resolves a column name to a same-named alias: sum(x) AS x is an aggregate inside an aggregate.
+func TestFlakyStatementCompletenessSumsHaveTheirOwnAliases(t *testing.T) {
+	for _, column := range []string{"report_runs", "partial_report_runs", "unmarked_report_runs"} {
+		if !strings.Contains(flakyStatement, "sum("+column+")") {
+			t.Errorf("flakyStatement does not sum %s", column)
+		}
+		if strings.Contains(flakyStatement, "AS "+column+",") || strings.Contains(flakyStatement, "AS "+column+"\n") {
+			t.Errorf("an alias of flakyStatement shadows the column %s", column)
+		}
+	}
+}

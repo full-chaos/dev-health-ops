@@ -73,5 +73,11 @@ func TestReportCompletenessQueryReadsTheChartRows(t *testing.T) {
 		if !strings.Contains(statement, "SELECT DISTINCT repo_id, day AS completeness_day,") {
 			t.Errorf("group %q: a repository day is not counted once:\n%s", spec.GroupBy, statement)
 		}
+		// ClickHouse resolves a column name to a same-named alias: sum(x) AS x is an aggregate inside an aggregate.
+		for _, column := range []string{"report_runs", "partial_report_runs", "unmarked_report_runs"} {
+			if strings.Contains(statement, "AS "+column+",") || strings.Contains(statement, "AS "+column+"\n") {
+				t.Errorf("group %q: an alias shadows the column %s:\n%s", spec.GroupBy, column, statement)
+			}
+		}
 	}
 }

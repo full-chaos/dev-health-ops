@@ -18,15 +18,17 @@ func reportCompletenessApplies(definition metricDefinition) bool {
 // reportCompletenessQuery reads the completeness counts of the rows a chart aggregates: the same source (newest live
 // row of each repository day) and the same WHERE. A repository day counts once, also when an owner join gives it one
 // row per owning team. A day with any NULL count is a day with no completeness record: it adds nothing to the sums.
+// The sums carry aliases of their own: ClickHouse resolves a column name to a same-named alias, so sum(report_runs)
+// AS report_runs is an aggregate inside an aggregate.
 func reportCompletenessQuery(spec ChartSpec, definition metricDefinition) (string, []any, error) {
 	source, where, parameters, err := chartSource(spec, definition)
 	if err != nil {
 		return "", nil, err
 	}
 	return fmt.Sprintf(`SELECT
-        toUInt64(ifNull(sum(report_runs), 0)) AS report_runs,
-        toUInt64(ifNull(sum(partial_report_runs), 0)) AS partial_report_runs,
-        toUInt64(ifNull(sum(unmarked_report_runs), 0)) AS unmarked_report_runs,
+        toUInt64(ifNull(sum(report_runs), 0)) AS runs_sum,
+        toUInt64(ifNull(sum(partial_report_runs), 0)) AS partial_runs_sum,
+        toUInt64(ifNull(sum(unmarked_report_runs), 0)) AS unmarked_runs_sum,
         toUInt64(countIf(report_runs IS NULL OR partial_report_runs IS NULL OR unmarked_report_runs IS NULL)) AS unmeasured_days
     FROM (
         SELECT DISTINCT repo_id, %s AS completeness_day, report_runs, partial_report_runs, unmarked_report_runs

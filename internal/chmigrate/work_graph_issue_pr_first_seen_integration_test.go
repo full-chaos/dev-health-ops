@@ -128,7 +128,10 @@ WHERE org_id = ? AND repo_id = toUUID(?) AND work_item_id = ? AND pr_number = ?`
 	if once == "" || once < "2026-08-01 10:00:00.000" || firstSeen("org-a", repoA, "jira:A-1", 7) != once {
 		t.Fatalf("fill statement: first seen %q then %q, want a stored sync time, unchanged by a rerun", once, firstSeen("org-a", repoA, "jira:A-1", 7))
 	}
-	if got := firstSeen("org-a", repoA, "jira:A-9", 1); got != "2026-08-10 10:00:00.000" {
-		t.Fatalf("after the fill statement: first seen %q of the new link", got)
+	// The merge above also collapsed the two stored versions of the new link
+	// to the later one: the fill reads what is stored, so its value is the
+	// lower-quality "first known sync", later than the true first time.
+	if got := firstSeen("org-a", repoA, "jira:A-9", 1); got != "2026-08-12 10:00:00.000" {
+		t.Fatalf("after the fill statement: first seen %q of the new link, want the one stored sync", got)
 	}
 }

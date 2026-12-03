@@ -26,10 +26,17 @@
 -- for it: LATER than the first time a sync saw it, never earlier, so an
 -- interval that starts from it understates and never overstates.
 --
+-- Quality of the fill: first_seen_at of a link older than this migration is a
+-- LOWER-QUALITY value: the first sync time still stored for it, not the true
+-- first time. Only links first written after the migration carry the true one.
+-- A reader must not present a filled value as the link's real start.
+--
 -- Cost: CREATE TABLE and CREATE MATERIALIZED VIEW are metadata only and
--- rewrite no part of work_graph_issue_pr. The one INSERT ... SELECT below
--- reads the three key columns and last_synced of the existing rows once and
--- writes one row per link into the new table.
+-- rewrite no part of work_graph_issue_pr. The one INSERT ... SELECT below is
+-- ONE pass over work_graph_issue_pr, no FINAL and no join: it reads the five
+-- columns org_id, repo_id, work_item_id, pr_number and last_synced of every
+-- stored row (a row count bound of the table, merged or not) and writes at
+-- most one row per link into the new table.
 CREATE TABLE IF NOT EXISTS work_graph_issue_pr_first_seen (
     org_id String,
     repo_id UUID,

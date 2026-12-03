@@ -598,6 +598,9 @@ func (adapter *ClickHouseQueryAdapter) executeChart(ctx context.Context, spec Ch
 		logChartFailure(ctx, spec, definition, "iterate", err)
 		return ChartResult{}, fmt.Errorf("iterate report chart: %w", ErrDependencyUnavailable)
 	}
+	if err := adapter.addReportCompletenessNote(ctx, spec, definition, &result); err != nil {
+		return ChartResult{}, err
+	}
 	// CHAOS-4140: best-effort telemetry for the dedup guard buildChartQuery
 	// just applied (or, for a source with no re-drive risk, did not need
 	// to). A telemetry fault here must never fail a chart that itself
@@ -844,46 +847,9 @@ func buildChartQuery(spec ChartSpec, definition metricDefinition) (string, []any
 	// scope, not just a team's own repos, silently changing an org-wide
 	// chart's existing equal-weighted "avg across teams" semantics into a
 	// commit-weighted ratio across the whole org.
-	where, parameters, err := buildChartWhere(spec, definition)
+	source, where, parameters, err := chartSource(spec, definition)
 	if err != nil {
 		return "", nil, err
-	}
-	// CHAOS-4246: dedupFromSource wraps a re-run-affected table in its
-	// latest-generation source (see dedup.go) so a re-drive is never summed
-	// alongside its earlier generation. A table with no known re-drive risk
-	// passes through unchanged.
-	source := sourceFrom(spec.Metric, definition)
-	if teamChart(spec, definition) {
-		source = teamDedupFromSource(definition.SourceTable)
-	}
-	if teamSetChart(spec, definition) {
-		source = teamSetDedupFromSource(spec, definition)
-	}
-	if wholePersonLandscapeMetric(spec, definition) {
-		// A landscape point holds no repository (its repo_id is a constant
-		// placeholder), so a repository filter selects the person's user rows
-		// of those repositories, not points.
-		pointSpec := spec
-		pointSpec.FilterRepos = nil
-		pointWhere, pointParameters, err := buildChartWhere(pointSpec, definition)
-		if err != nil {
-			return "", nil, err
-		}
-		repoFilter := ""
-		if len(spec.FilterRepos) > 0 {
-			repoFilter = " AND toString(person_rows.repo_id) IN {filter_repos:Array(String)}"
-			pointParameters = append(pointParameters, clickhouse.Named("filter_repos", spec.FilterRepos))
-		}
-		source = wholePersonLandscapeSource(spec.Metric, source, pointWhere, repoFilter)
-		where, parameters = "1", pointParameters
-	}
-	if spec.GroupBy == "team" && definition.ownersAsOf != nil {
-		ownerJoin, named, err := repositoryOwnerJoin(spec.OrganizationID, spec.FilterTeams, *definition.ownersAsOf)
-		if err != nil {
-			return "", nil, err
-		}
-		source += ownerJoin
-		parameters = append(parameters, named...)
 	}
 	if spec.GroupBy == "" && (spec.ChartType == "scorecard" || spec.ChartType == "trend_delta" || spec.ChartType == "table") {
 		return fmt.Sprintf(`SELECT
@@ -907,6 +873,53 @@ func buildChartQuery(spec ChartSpec, definition metricDefinition) (string, []any
         %s
     GROUP BY x
     ORDER BY %s`, xExpression, yExpression, source, where, order), parameters, nil
+}
+
+// chartSource returns the FROM source, the WHERE clause and the bound parameters of a non-pooled chart: the rows the
+// chart aggregates. A companion read of the same rows (reportCompletenessQuery) takes them from here.
+func chartSource(spec ChartSpec, definition metricDefinition) (string, string, []any, error) {
+	where, parameters, err := buildChartWhere(spec, definition)
+	if err != nil {
+		return "", "", nil, err
+	}
+	// CHAOS-4246: dedupFromSource wraps a re-run-affected table in its
+	// latest-generation source (see dedup.go) so a re-drive is never summed
+	// alongside its earlier generation. A table with no known re-drive risk
+	// passes through unchanged.
+	source := sourceFrom(spec.Metric, definition)
+	if teamChart(spec, definition) {
+		source = teamDedupFromSource(definition.SourceTable)
+	}
+	if teamSetChart(spec, definition) {
+		source = teamSetDedupFromSource(spec, definition)
+	}
+	if wholePersonLandscapeMetric(spec, definition) {
+		// A landscape point holds no repository (its repo_id is a constant
+		// placeholder), so a repository filter selects the person's user rows
+		// of those repositories, not points.
+		pointSpec := spec
+		pointSpec.FilterRepos = nil
+		pointWhere, pointParameters, err := buildChartWhere(pointSpec, definition)
+		if err != nil {
+			return "", "", nil, err
+		}
+		repoFilter := ""
+		if len(spec.FilterRepos) > 0 {
+			repoFilter = " AND toString(person_rows.repo_id) IN {filter_repos:Array(String)}"
+			pointParameters = append(pointParameters, clickhouse.Named("filter_repos", spec.FilterRepos))
+		}
+		source = wholePersonLandscapeSource(spec.Metric, source, pointWhere, repoFilter)
+		where, parameters = "1", pointParameters
+	}
+	if spec.GroupBy == "team" && definition.ownersAsOf != nil {
+		ownerJoin, named, err := repositoryOwnerJoin(spec.OrganizationID, spec.FilterTeams, *definition.ownersAsOf)
+		if err != nil {
+			return "", "", nil, err
+		}
+		source += ownerJoin
+		parameters = append(parameters, named...)
+	}
+	return source, where, parameters, nil
 }
 
 // wholePersonLandscapeColumns maps each person metric of ic_landscape_rolling_30d

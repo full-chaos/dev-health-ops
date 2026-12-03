@@ -133,6 +133,12 @@ func NewKeyStates(config KeyStatesConfig) *KeyStates {
 // than the bound) it waits for the read in progress, never longer than ctx.
 // Every compromised row of a read is latched as the read lands.
 func (s *KeyStates) Rows(ctx context.Context) ([]KeyStateRow, error) {
+	rows, _, err := s.rowsAt(ctx)
+	return rows, err
+}
+
+// rowsAt is Rows with the time the returned rows were read.
+func (s *KeyStates) rowsAt(ctx context.Context) ([]KeyStateRow, time.Time, error) {
 	s.mu.Lock()
 	now := s.now()
 	started := false
@@ -165,22 +171,23 @@ func (s *KeyStates) Rows(ctx context.Context) ([]KeyStateRow, error) {
 
 // current is the one return path of Rows: the snapshot is judged against
 // MaxStale with the clock read now, never a time captured before a wait or an
-// unlock.
-func (s *KeyStates) current() ([]KeyStateRow, error) {
+// unlock. It also returns the time the rows were read.
+func (s *KeyStates) current() ([]KeyStateRow, time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, usable := s.snapshot(s.now())
 	if !usable {
-		return nil, failure(ReasonKeyStatesUnavailable)
+		return nil, time.Time{}, failure(ReasonKeyStatesUnavailable)
 	}
-	return rows, nil
+	return rows, s.readAt, nil
 }
 
-// Close ends the read in flight and every later one and waits, for at most the
-// read timeout, for that read to return; a caller with a usable snapshot keeps
-// getting it, one without is refused, and no read starts after it. It is idempotent and safe with no read in
-// flight.
-func (s *KeyStates) Close() {
+// Close ends the read in flight and every later one, then waits for that read
+// to return until ctx ends, and never longer than the read timeout (the bound
+// for a ctx with no deadline). A caller with a usable snapshot keeps getting
+// it, one without is refused, and no read starts after it. It is idempotent
+// and safe with no read in flight.
+func (s *KeyStates) Close(ctx context.Context) {
 	s.stop()
 	s.mu.Lock()
 	s.closed = true
@@ -193,6 +200,7 @@ func (s *KeyStates) Close() {
 	defer timer.Stop()
 	select {
 	case <-flight:
+	case <-ctx.Done():
 	case <-timer.C:
 	}
 }
@@ -221,10 +229,11 @@ func (s *KeyStates) read(flight chan struct{}, at time.Time) {
 // override is the custody StateOverride over this snapshot, with every
 // compromise seen so far latched. The latch always comes first: a compromise
 // shown by custody or by the snapshot is recorded before anything in this call
-// can fail, so a call that fails closed still latches it.
+// can fail, so a call that fails closed still latches it. At return the age of
+// the applied rows is judged again, not the age of a snapshot that landed since.
 func (s *KeyStates) override(ctx context.Context, keys []keystore.Key) ([]keystore.Key, error) {
 	s.latch(keys, nil)
-	rows, err := s.Rows(ctx)
+	rows, readAt, err := s.rowsAt(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -232,8 +241,8 @@ func (s *KeyStates) override(ctx context.Context, keys []keystore.Key) ([]keysto
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.current(); err != nil {
-		return nil, err
+	if s.now().Sub(readAt) > s.maxStale {
+		return nil, failure(ReasonKeyStatesUnavailable)
 	}
 	out := append([]keystore.Key(nil), applied...)
 	s.latchMu.Lock()

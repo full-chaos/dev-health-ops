@@ -622,7 +622,7 @@ func TestKeyStatesRefreshAgainstAHungSourceHoldsNoRequest(t *testing.T) {
 		clock := &fakeClock{now: time.Unix(0, 0)}
 		states := NewKeyStates(KeyStatesConfig{Source: source, RefreshEvery: 10 * time.Second, MaxStale: JWKSCacheTTL,
 			ReadTimeout: readTimeout, InlineWait: inlineWait, Now: clock.Now})
-		defer states.Close()
+		defer states.Close(context.Background())
 		if _, err := states.Rows(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -683,7 +683,7 @@ func TestKeyStatesColdStartAgainstAHungSourceFailsClosedAtTheCallersDeadline(t *
 		source := &hungStates{hang: true}
 		// The read timeout is an hour: only the caller's context can end this wait.
 		states := NewKeyStates(KeyStatesConfig{Source: source, ReadTimeout: time.Hour})
-		defer states.Close()
+		defer states.Close(context.Background())
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		deadline, _ := ctx.Deadline()
@@ -745,7 +745,7 @@ func TestKeyStatesCloseEndsTheReadInFlight(t *testing.T) {
 	if states.idle() {
 		t.Fatal("no read in flight to end")
 	}
-	states.Close()
+	states.Close(context.Background())
 	deadline := time.Now().Add(2 * time.Second)
 	for !states.idle() {
 		if time.Now().After(deadline) {
@@ -873,7 +873,7 @@ func TestKeyStatesCloseWaitsForTheReadToEnd(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(0, 0)}
 	states := NewKeyStates(KeyStatesConfig{Source: source, RefreshEvery: 10 * time.Second, MaxStale: JWKSCacheTTL,
 		ReadTimeout: 5 * time.Second, InlineWait: time.Millisecond, Now: clock.Now})
-	states.Close()
+	states.Close(context.Background())
 	states = NewKeyStates(KeyStatesConfig{Source: source, RefreshEvery: 10 * time.Second, MaxStale: JWKSCacheTTL,
 		ReadTimeout: 5 * time.Second, InlineWait: time.Millisecond, Now: clock.Now})
 	if _, err := states.Rows(context.Background()); err != nil {
@@ -887,11 +887,11 @@ func TestKeyStatesCloseWaitsForTheReadToEnd(t *testing.T) {
 	if states.idle() {
 		t.Fatal("no read in flight")
 	}
-	states.Close()
+	states.Close(context.Background())
 	if !source.exited.Load() {
 		t.Fatal("Close returned while the cancelled read was still running")
 	}
-	states.Close()
+	states.Close(context.Background())
 }
 
 // After Close no read starts: a caller with a usable snapshot gets it, one
@@ -904,7 +904,7 @@ func TestKeyStatesRowsAfterCloseStartNoRead(t *testing.T) {
 	if _, err := states.Rows(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	states.Close()
+	states.Close(context.Background())
 	reads := source.readCount()
 	clock.advance(11 * time.Second)
 	if rows, err := states.Rows(context.Background()); err != nil || len(rows) != 1 {

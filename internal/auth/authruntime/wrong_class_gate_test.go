@@ -270,7 +270,7 @@ func newAuthGateRig(t *testing.T) *authGateRig {
 		t.Fatal(err)
 	}
 	keyStates := tokenpkg.NewKeyStates(tokenpkg.KeyStatesConfig{Source: keyStateSource(store.Pool(), schemaID)})
-	t.Cleanup(keyStates.Close)
+	t.Cleanup(func() { keyStates.Close(context.Background()) })
 	fileSigner := tokenpkg.NewFileSigner(tokenpkg.FileConfig{
 		KeySetPath: cfg.SigningKeySetPath, KeyPath: cfg.SigningKeyPath, KeyID: cfg.SigningKeyID, States: keyStates,
 	})

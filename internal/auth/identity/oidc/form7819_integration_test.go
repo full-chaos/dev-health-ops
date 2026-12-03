@@ -21,10 +21,10 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 )
 
-const form7819SHA256 = "267018280b68e9880876de827dd685ea6f39ba6faaae20f0571c7f847695020f"
+const form7819SHA256 = "96a78a69c5bb08e6e4d083e40f7ff912f914fc3b9f870535370ce8fc1cba8f4e"
 
-// form7819SQL is FORM-7819-4.sql byte for byte; TestForm7819FormTextIsPinned pins it by sha256.
-const form7819SQL = `-- FORM-7819-4: counts of OIDC SSO provider rows whose stored endpoint is not an https URL (CHAOS-7819).
+// form7819SQL is FORM-7819-5.sql byte for byte; TestForm7819FormTextIsPinned pins it by sha256.
+const form7819SQL = `-- FORM-7819-5: counts of OIDC SSO provider rows whose stored endpoint is not an https URL (CHAOS-7819).
 -- Read only. Counts only: no org id, no provider id, no URL, no row text. Table-wide on purpose (the question is "any row"),
 -- so no organization filter is applied; the output holds integers and static labels only.
 -- Table: public.sso_providers (baseline head: config json NOT NULL, protocol text, status text). The OIDC endpoints live in
@@ -41,7 +41,7 @@ const form7819SQL = `-- FORM-7819-4: counts of OIDC SSO provider rows whose stor
 -- json column guard: config is json, not jsonb. pg_input_is_valid(config::text, 'jsonb') is checked before any cast, so a
 -- stored NUL escape or a bad surrogate never reaches a ->> operator and no CONTEXT line can print stored text. Such rows
 -- count as bad_json.
--- Run: psql -X -A -F'|' -v ON_ERROR_STOP=1 -f FORM-7819-4.sql (PG16+ for pg_input_is_valid; baseline dump is PG 18.4). No SET.
+-- Run: psql -X -A -F'|' -v ON_ERROR_STOP=1 -f FORM-7819-5.sql (PG16+ for pg_input_is_valid; baseline dump is PG 18.4). No SET.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 
 -- stmt0 G0 catalog gate (reads no data). WANT cost_gate_ok = 0: one table found, heap + TOAST bytes <= 268435456.
@@ -57,9 +57,11 @@ FROM (
 ) AS g;
 
 -- stmt1 G1 row gate: at most 100000 rows, counted under a LIMIT so the scan is capped. WANT cost_gate_ok = 0.
-SELECT CASE WHEN (SELECT count(*) FROM (SELECT 1 FROM public.sso_providers LIMIT 100001) AS capped) <= 100000 THEN 0
-            ELSE ('STOP-G1 rows over cap')::int
-       END AS cost_gate_ok;
+-- The STOP text reads the count: a constant cast in an unused CASE branch is folded at plan time and would always raise.
+SELECT CASE WHEN c.n <= 100000 THEN 0
+            ELSE ('STOP-G1 rows=' || c.n)::int
+       END AS cost_gate_ok
+FROM (SELECT count(*) AS n FROM (SELECT 1 FROM public.sso_providers LIMIT 100001) AS capped) AS c;
 
 -- stmt2 counts. Work: ONE scan of sso_providers (<= 100000 rows, <= 256 MiB by stmt0); every CTE is MATERIALIZED, so later
 -- references read the materialized result, not the table. WANT want_ok = 1 (a failed consistency check casts a STOP text).
@@ -116,7 +118,7 @@ SELECT t.oidc_rows, t.bad_json, t.rows_via_discovery,
                  AND p.token_non_https <= p.token_with_value AND p.userinfo_non_https <= p.userinfo_with_value
                  AND p.jwks_non_https <= p.jwks_with_value AND p.authorization_non_https <= p.authorization_with_value
                  AND r.rows_non_https_any <= t.oidc_rows AND r.rows_non_https_any_active <= r.rows_non_https_any
-            THEN 1 ELSE ('STOP-S2 want')::int
+            THEN 1 ELSE ('STOP-S2 want oidc_rows=' || t.oidc_rows)::int
        END AS want_ok
 FROM totals AS t CROSS JOIN per_kind AS p CROSS JOIN rows_bad AS r;
 
@@ -274,7 +276,7 @@ func TestForm7819GateArmsStopBeforeAnyCount(t *testing.T) {
 	uri, _, _ := form7819DB(ctx, t, form7819Seeds())
 	arms := [][4]string{
 		{"G0", "STOP-G0", "268435456", "0"},
-		{"G1", "STOP-G1", "capped) <= 100000 THEN 0", "capped) <= 0 THEN 0"},
+		{"G1", "STOP-G1", "c.n <= 100000 THEN 0", "c.n <= 0 THEN 0"},
 	}
 	rowsBeforeTheStop := []int{0, 1}
 	for i, arm := range arms {

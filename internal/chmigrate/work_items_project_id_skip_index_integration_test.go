@@ -33,7 +33,7 @@ func TestMigration176WorkItemsProjectIDIndexSkipsGranules(t *testing.T) {
 		t.Fatalf("real chain: %v", err)
 	}
 	groupsExec(ctx, t, conn, `INSERT INTO work_items (org_id, repo_id, work_item_id, provider, project_id, last_synced)
-SELECT 'org-9580', toUUID('00000000-0000-4000-8000-000000009580'), concat('WI-', leftPad(toString(number), 6, '0')), 'jira', concat('PRJ-', toString(intDiv(number, 500))), toDateTime64('2026-09-01 00:00:00', 3, 'UTC')
+SELECT 'org-9580', toUUID('00000000-0000-4000-8000-000000009580'), concat('WI-', leftPad(toString(number), 6, '0')), 'jira', concat('PRJ-', toString(intDiv(number, 500))), toDateTime64('2026-01-01 00:00:00', 3, 'UTC')
 FROM numbers(80000)`)
 	groupsExec(ctx, t, conn, "OPTIMIZE TABLE work_items FINAL")
 	rows, err := conn.Query(ctx, "EXPLAIN indexes = 1 SELECT count() FROM work_items WHERE org_id = 'org-9580' AND project_id IN ('PRJ-150')")

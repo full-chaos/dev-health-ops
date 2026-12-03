@@ -63,12 +63,12 @@ var frozenWorldDigests = map[string]string{
 	"testdata/generate/github_acme__live-e2e_r1_14d_c6_p24_t10_s20260219_raw.json.gz":               "317334daef77b2599258ee9701a04beef37b328e12492c768b4c0c8a6b12f8eb",
 	"testdata/generate/synthetic_ci-metrics-executed-proof__repo_r1_7d_c5_p20_t1_s4276_raw.json.gz": "8470b539f55e1ecd22b8ba9b52dd0921a9b51222dfd6a7d5a8050139e9f2abd8",
 	// The provider worlds (producedWorlds).
-	"testdata/generate/linear_chaos-fx__ENG_r2_160d_c0_p4_t4_s1_raw.json.gz":                "219dced9247a0e0ba6e7b39de93b97cb1413c2f7f2881636a65f7efcd3963d6a",
-	"testdata/generate/jira_chaos-fx__PAY_r2_180d_c0_p4_t4_s1_raw.json.gz":                  "1a5983cbd6c62eeede1214b2373de2310209e30e55aa7683cba15a896b3a0af8",
-	"testdata/generate/gitlab_chaos-gl__billing-service_r2_160d_c0_p3_t4_s1_raw.json.gz":    "f752cb05e95a420f2b262e82bc7a90bc33ffb48c6d2efe4832b8386e072b5013",
-	"testdata/generate/github_chaos-fixtures__payments-api_r2_120d_c0_p6_t4_s1_raw.json.gz": "d9ce40df709e516c8285dbbdeb27f24c16a3e5ea55ec71d077aa2e5a5d0cbcb4",
+	"testdata/generate/linear_chaos-fx__ENG_r2_160d_c0_p4_t4_s1_raw.json.gz":                "fc4e26339676e776c310af2c21c2d7e3427bb1aa4b17dc65af93d359e85d88cd",
+	"testdata/generate/jira_chaos-fx__PAY_r2_180d_c0_p4_t4_s1_raw.json.gz":                  "bb8b0036a99c092d8d4bc89c334c104cd47ae8d95e7bf6cf0ecfcbc6c6c07c7e",
+	"testdata/generate/gitlab_chaos-gl__billing-service_r2_160d_c0_p3_t4_s1_raw.json.gz":    "e1748feeeccbfe872a3497aac7597f127099f2a64310f7b460de88a6d9de081c",
+	"testdata/generate/github_chaos-fixtures__payments-api_r2_120d_c0_p6_t4_s1_raw.json.gz": "0c7e5b96019e335887a27dfb9a6ce9d60df0f52f928019f16027782e1aedc688",
 	// The mixed-provider demo world (provider_worlds_demo_*).
-	"testdata/generate/mixed_chaos-fixtures__shared-api_r18_180d_c0_p189_t8_s9440_raw.json.gz": "f0764ed1f7b783f769cb646dbb2e8ee836343bd5b17865afa60de78391cd182e",
+	"testdata/generate/mixed_chaos-fixtures__shared-api_r18_180d_c0_p189_t8_s9440_raw.json.gz": "a6dd820d0bed80b481b7808379dd8e7e5cc406dfe62c61796162eab23e99dbb0",
 }
 
 // producedWorlds are the provider worlds (github of the real shape, gitlab, jira, linear): written by the

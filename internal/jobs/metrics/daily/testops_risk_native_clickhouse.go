@@ -597,8 +597,9 @@ func computeReleaseConfidence(
 		return nil
 	}
 	var flakeRate, failureRecurrence float64
-	// A test row that measured no case (DistinctCases == 0) leaves the flake and recurrence factors unknown:
-	// they add nothing to the score and are null in factors_json, never read as a healthy 0.
+	// A test row that measured no case (DistinctCases == 0) leaves the flake and recurrence factors unknown: they are
+	// left out of the score and are null in factors_json, never read as a healthy 0. No test row at all is not
+	// applicable (no tests exist): its 0.0 rates are known values.
 	flakeUnknown := test != nil && test.DistinctCases == 0
 	// The pipeline success rate and the test pass rate are the repository's summed counts over their
 	// denominators (completed runs, success plus failure, for the pipeline: cancelled, skipped and running runs are
@@ -633,9 +634,24 @@ func computeReleaseConfidence(
 	if flakeUnknown {
 		flakeFactor = 0
 	}
-	baseScore := pipelineFactor + testFactor + covFactor + flakeFactor
-	if coveragePct == nil {
-		baseScore = (pipelineFactor + testFactor + flakeFactor) / 0.8
+	// Every unknown factor is left out and the weights of the known ones are renormalized (weights in tenths, so a
+	// divisor of 8 or 10 tenths is the same bits as the literal 0.8 or 1.0). No known factor leaves the score 0.
+	knownTenths := 0
+	if successRate != nil {
+		knownTenths += 4
+	}
+	if passRate != nil {
+		knownTenths += 3
+	}
+	if coveragePct != nil {
+		knownTenths += 2
+	}
+	if !flakeUnknown {
+		knownTenths++
+	}
+	baseScore := 0.0
+	if knownTenths > 0 {
+		baseScore = (pipelineFactor + testFactor + covFactor + flakeFactor) / (float64(knownTenths) / 10.0)
 	}
 
 	flakePenalty := 0.0

@@ -1325,6 +1325,10 @@ func coordinatorPosture() RolePosture {
 			{"worker_job_completion_fences", "completion_key", "INSERT"},
 		},
 		RequiredSequences: []string{"worker_operator_audits_id_seq"},
+		// The scheduler mints webhook and initial-backfill triggers through the
+		// definer function (pgmigrate 0173), the one write path of
+		// sync_manual_triggers (CHAOS-10161).
+		RequiredFunctions: []string{MintSyncManualTriggerFunction},
 		// No coordinator code reads internal_service_credentials any more (its
 		// svc_worker_ bearer check is gone, CHAOS-10044); the table is dropped
 		// in a later migration.
@@ -1822,8 +1826,6 @@ func CheckDomainAuthorization(ctx context.Context, pool *pgxpool.Pool, expectedR
 // scheduler) gate their own readiness on this at startup — see
 // CheckRolePosture's doc comment for why the cross-role attribution property
 // depends on every role checking itself this way, not on either check alone.
-// It also accepts the coordinator posture plus EXECUTE on the manual-trigger
-// function (AcceptMintTriggerFunctionGrant).
 func CheckCoordinatorAuthorization(ctx context.Context, pool *pgxpool.Pool, expectedRole, riverSchema string) error {
-	return CheckRolePosture(ctx, pool, expectedRole, riverSchema, AcceptMintTriggerFunctionGrant(coordinatorPosture()))
+	return CheckRolePosture(ctx, pool, expectedRole, riverSchema, coordinatorPosture())
 }

@@ -388,79 +388,17 @@ func (handler GitHubTestsRouteHandler) Collect(
 	runPages := (maxRuns + nativePerPage - 1) / nativePerPage
 	runsInterval := githubTestsRunsInterval(claim, false, handler.refreshLookback(), handler.lateRerunLookback())
 	lateInterval := githubTestsRunsInterval(claim, true, handler.refreshLookback(), handler.lateRerunLookback())
-	// A claim with a deep range admits each listed run under the ceiling of the response that supplied it, as the chunked
-	// route does; a claim without one keeps main's admission.
-	var runsAdmit func(*time.Time, string) bool
-	if githubTestsHoldsMidnight(claim) {
-		runsAdmit = runsInterval.admitsUnder
-	}
-	runItems, runListPages, runsOver, err := collectGitHubTestsRunsPeeledBy(ctx, client, root, runPages, func(hi string) url.Values {
-		return githubTestsRunsQuery(claim, handler.refreshLookback(), hi)
-	}, runsInterval.peel, runsAdmit, true)
-	if err != nil {
-		return CompleteRouteBatch{}, err
-	}
-	if runsOver || len(runItems) > maxRuns {
-		return CompleteRouteBatch{}, ErrPaginationCapExceeded
-	}
 	lateMaxPages := handler.lateRerunMaxPages()
 	if lateMaxPages < 1 || lateMaxPages > githubTestsLateRerunMaxPages {
 		return CompleteRouteBatch{}, ErrInvalidConfiguration
 	}
-	// The deep range of the claim that holds a UTC midnight, as in the chunked
-	// route. A stop (budget or a saturated second; this collector does not tell
-	// them apart) is recorded as the late_rerun_runs page-budget observation.
-	var lateItems []json.RawMessage
-	lateListPages, lateOver := 0, false
-	if githubTestsHoldsMidnight(claim) {
-		lateItems, lateListPages, lateOver, err = collectGitHubTestsRunsPeeledBy(ctx, client, root, lateMaxPages, func(hi string) url.Values {
-			return githubTestsLateRerunRunsQuery(claim, handler.refreshLookback(), handler.lateRerunLookback(), hi)
-		}, lateInterval.peel, lateInterval.admitsUnder, true)
-		if err != nil {
-			return CompleteRouteBatch{}, err
-		}
-	}
-	regularInterval, deepInterval := githubTestsArtifactInterval(claim, false, 0), githubTestsCreatedInterval{deep: true}
-	artifactRunItems, artifactListPages, artifactsOver, err := collectGitHubTestsRunsPeeledBy(ctx, client, root, runPages, func(hi string) url.Values {
-		return githubTestsArtifactRunQueryAt(claim, hi)
-	}, regularInterval.peel, nil, false)
-	if err != nil {
-		return CompleteRouteBatch{}, err
-	}
-	if artifactsOver || len(artifactRunItems) > maxRuns {
-		return CompleteRouteBatch{}, ErrPaginationCapExceeded
-	}
-	artifactRuns := make([]githubTestsListedRun, 0, len(artifactRunItems))
-	for _, raw := range artifactRunItems {
-		artifactRuns = append(artifactRuns, githubTestsListedRun{raw: raw})
-	}
-	var relistPages int
-	relistStopped := false
-	if githubTestsHoldsMidnight(claim) {
-		deepInterval = githubTestsArtifactInterval(claim, true, handler.lateRerunLookback())
-		relistItems, pages, over, err := collectGitHubTestsRunsPeeledBy(ctx, client, root, lateMaxPages, func(hi string) url.Values {
-			return githubTestsRelistQueryAt(claim, handler.lateRerunLookback(), hi)
-		}, deepInterval.peel, nil, false)
-		if err != nil {
-			return CompleteRouteBatch{}, err
-		}
-		relistPages, relistStopped = pages, over
-		for _, raw := range relistItems {
-			artifactRuns = append(artifactRuns, githubTestsListedRun{raw: raw, relist: true})
-		}
-	}
-	pipelines := make([]githubTestsPipelineRow, 0, len(runItems))
+	pipelines := make([]githubTestsPipelineRow, 0)
 	jobs := make([]githubTestsJobRow, 0)
 	acceptance := make([]githubTestsAcceptanceRow, 0)
 	suites := make([]testSuiteResultRow, 0)
 	cases := make([]testCaseResultRow, 0)
 	coverage := make([]coverageSnapshotRow, 0)
 	incomplete := make([]GitHubTestsIncomplete, 0)
-	if lateOver {
-		incomplete = mergeGitHubTestsIncomplete(incomplete, GitHubTestsIncomplete{
-			Component: githubTestsLateRerunRunsComponent, Cause: githubTestsPageBudgetCause, Count: 1,
-		})
-	}
 	// Durable markers for expired report artifacts (CHAOS-13980). This route carries them in the result, like the chunked route,
 	// so the shared watermark policy sees the same evidence for the same loss.
 	var (
@@ -469,49 +407,39 @@ func (handler GitHubTestsRouteHandler) Collect(
 		skippedCauseOverflow map[string]bool
 		skippedCauseCount    map[string]int
 	)
-	if relistStopped {
-		incomplete = append(incomplete, GitHubTestsIncomplete{Component: githubTestsLateRerunReportsComponent, Cause: githubTestsPageBudgetCause, Count: 1})
-	}
-	requests, pages := 1+runListPages+lateListPages+artifactListPages+relistPages, runListPages+lateListPages+artifactListPages+relistPages
+	requests, pages := 1, 0
 	policyCache := map[string]githubTestsPolicy{}
-	for index, raw := range append(append([]json.RawMessage{}, runItems...), lateItems...) {
-		run, err := decodeGitHubWorkflowRun(raw)
-		if err != nil {
-			return CompleteRouteBatch{}, providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
-		}
-		pipeline, include := normalizeGitHubTestsPipeline(claim, repoID, run, normalizedAt)
-		keep := include && runsInterval.admits(pipeline.QueuedAt) && githubTestsRunWanted(run, pipeline, claim)
-		if index >= len(runItems) {
-			keep = include && lateInterval.admits(pipeline.QueuedAt) && githubTestsLateRerunWanted(run, claim, handler.refreshLookback())
-		}
-		if !keep {
-			continue
-		}
+	// This oracle replays CollectChunks' read order (CHAOS-14361): each listing reads a run's details as its page arrives,
+	// by the chunked read rule, and a run listed again is skipped only when the previous range read it whole at its cut
+	// second (githubTestsOracleCutKeys). A run listed again inside one range, a newer attempt or a read that was not whole is
+	// read again.
+	readRun := func(run gitHubWorkflowRunPayload, pipeline githubTestsPipelineRow) (bool, error) {
 		pipelines = append(pipelines, pipeline)
 		jobPage, pageErr := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
 			Path: root + "/actions/runs/" + url.PathEscape(pipeline.RunID) + "/jobs", Route: githubRunJobsRoute, Query: url.Values{"per_page": {"100"}}, DataKey: "jobs", MaxPages: jobPages,
+			TotalKey: "total_count",
 		})
 		if pageErr != nil {
-			return CompleteRouteBatch{}, pageErr
+			return false, pageErr
 		}
 		requests += jobPage.Pages
 		pages += jobPage.Pages
 		// DELIBERATE DIVERGENCE from the chunked route's per-run disposition
 		// (CHAOS-4142). This non-chunked Collect is production-dead for
-		// cicd/tests: execution_registry.go:476 marks {github,gitlab} x
+		// cicd/tests: execution_registry.go marks {github,gitlab} x
 		// {cicd,tests} Chunked unconditionally, and chunked_executor.go routes
 		// any ChunkedCompleteRouteHandler to CollectChunks, so nothing reaches
 		// this cap. It survives as the oracle/comparison implementation. If a
 		// fixture ever crosses this cap, mirror recordGitHubTestsPerRunTruncation
 		// here rather than treating the refusal as intended behavior.
 		if jobPage.PageBudgetExhausted {
-			return CompleteRouteBatch{}, ErrPaginationCapExceeded
+			return false, ErrPaginationCapExceeded
 		}
 		runJobs := make([]githubTestsJobRow, 0, len(jobPage.Items))
 		for _, jobRaw := range jobPage.Items {
 			job, err := decodeGitHubTestsJob(jobRaw)
 			if err != nil {
-				return CompleteRouteBatch{}, providerfoundation.RouteFailure(githubRunJobsRoute, providerfoundation.ReasonBodyDecode, err)
+				return false, providerfoundation.RouteFailure(githubRunJobsRoute, providerfoundation.ReasonBodyDecode, err)
 			}
 			row, ok := normalizeGitHubTestsJob(claim, repoID, pipeline.RunID, pipeline.RetryCount, job, normalizedAt)
 			if ok {
@@ -524,10 +452,11 @@ func (handler GitHubTestsRouteHandler) Collect(
 		if targetBranch != nil {
 			cached, ok := policyCache[*targetBranch]
 			if !ok {
-				cached, err = fetchGitHubTestsPolicy(ctx, client, root, *targetBranch)
+				var policyErr error
+				cached, policyErr = fetchGitHubTestsPolicy(ctx, client, root, *targetBranch)
 				requests++
-				if err != nil {
-					return CompleteRouteBatch{}, err
+				if policyErr != nil {
+					return false, policyErr
 				}
 				policyCache[*targetBranch] = cached
 			}
@@ -537,25 +466,82 @@ func (handler GitHubTestsRouteHandler) Collect(
 			claim, repoID, pipeline, runJobs, policy, targetBranch, prNumber,
 			testsOptionalString(stringValue(run.HTMLURL)), normalizedAt,
 		)...)
+		// The chunked route's whole-jobs rule: the walk proved its end with every declared job, or got the declared total, and
+		// kept every job it got. A budget stop failed closed above.
+		gotDeclared := jobPage.DeclaredTotalSeen && len(jobPage.Items) >= jobPage.DeclaredTotal
+		whole := jobPage.EndProven && (!jobPage.DeclaredTotalSeen || gotDeclared) || gotDeclared
+		return githubTestsRunReadable(run) && whole && len(runJobs) == len(jobPage.Items), nil
 	}
-	for _, listed := range artifactRuns {
-		run, err := decodeGitHubWorkflowRun(listed.raw)
+	listRuns := func(deep bool, budget int, interval githubTestsCreatedInterval, query func(string) url.Values, listed map[string]struct{}) (bool, error) {
+		keys := githubTestsOracleCutKeys{capBytes: githubTestsCutKeysCap(githubTestsRunsPhase)}
+		used, over, err := collectGitHubTestsRunsPeeledBy(ctx, client, root, budget, query, interval.peel, true, func(raw json.RawMessage, rangeHi string) error {
+			run, err := decodeGitHubWorkflowRun(raw)
+			if err != nil {
+				return providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
+			}
+			created := parseGitHubWorkflowTime(run.CreatedAt)
+			keys.see(created)
+			if listed != nil && interval.admitsUnder(created, rangeHi) {
+				listed[run.ID.String()] = struct{}{}
+			}
+			pipeline, include := normalizeGitHubTestsPipeline(claim, repoID, run, normalizedAt)
+			wanted := githubTestsRunWanted(run, pipeline, claim)
+			if deep {
+				wanted = githubTestsLateRerunWanted(run, claim, handler.refreshLookback())
+			}
+			second, key := githubTestsCutRunKey(run)
+			if !include || !interval.admitsUnder(pipeline.QueuedAt, rangeHi) || !wanted || keys.skip(second, key, rangeHi) {
+				return nil
+			}
+			whole, err := readRun(run, pipeline)
+			if err != nil {
+				return err
+			}
+			keys.read(second, key, whole)
+			return nil
+		}, keys.endRange)
+		requests += used
+		pages += used
+		return over, err
+	}
+	listedRuns := map[string]struct{}{}
+	runsOver, err := listRuns(false, runPages, runsInterval, func(hi string) url.Values {
+		return githubTestsRunsQuery(claim, handler.refreshLookback(), hi)
+	}, listedRuns)
+	if err != nil {
+		return CompleteRouteBatch{}, err
+	}
+	if runsOver || len(listedRuns) > maxRuns {
+		return CompleteRouteBatch{}, ErrPaginationCapExceeded
+	}
+	// The deep range of the claim that holds a UTC midnight, as in the chunked
+	// route. A stop (budget or a saturated second; this collector does not tell
+	// them apart) is recorded as the late_rerun_runs page-budget observation.
+	if githubTestsHoldsMidnight(claim) {
+		lateOver, err := listRuns(true, lateMaxPages, lateInterval, func(hi string) url.Values {
+			return githubTestsLateRerunRunsQuery(claim, handler.refreshLookback(), handler.lateRerunLookback(), hi)
+		}, nil)
 		if err != nil {
-			return CompleteRouteBatch{}, providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
+			return CompleteRouteBatch{}, err
 		}
-		pipeline, include := normalizeGitHubTestsPipeline(claim, repoID, run, normalizedAt)
-		interval := regularInterval
-		if listed.relist {
-			interval = deepInterval
+		if lateOver {
+			incomplete = mergeGitHubTestsIncomplete(incomplete, GitHubTestsIncomplete{
+				Component: githubTestsLateRerunRunsComponent, Cause: githubTestsPageBudgetCause, Count: 1,
+			})
 		}
-		if !include || !githubTestsRunReadable(run) || githubTestsArtifactRunOutside(pipeline, claim, listed.relist) || !interval.admits(pipeline.QueuedAt) {
-			continue
-		}
+	}
+	notALoss := func(cause string) bool {
+		_, ok := githubTestsRunReportNotALossCauses[cause]
+		return ok
+	}
+	// readReports reads one run's report artifacts and says whether the read was whole, as the chunked route's run verdict
+	// does: the run has a report source, no artifact was lost and the run's report planner kept nothing as a loss.
+	readReports := func(run gitHubWorkflowRunPayload, pipeline githubTestsPipelineRow) (bool, error) {
 		artPage, pageErr := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
 			Path: root + "/actions/runs/" + url.PathEscape(pipeline.RunID) + "/artifacts", Route: githubRunArtifactsRoute, Query: url.Values{"per_page": {strconv.Itoa(githubTestsArtifactsPerPage)}}, DataKey: "artifacts", MaxPages: 1,
 		})
 		if pageErr != nil {
-			return CompleteRouteBatch{}, pageErr
+			return false, pageErr
 		}
 		requests += artPage.Pages
 		pages += artPage.Pages
@@ -571,10 +557,10 @@ func (handler GitHubTestsRouteHandler) Collect(
 		for _, artifactRaw := range artPage.Items {
 			artifact, err := decodeGitHubTestsArtifact(artifactRaw)
 			if err != nil {
-				return CompleteRouteBatch{}, providerfoundation.RouteFailure(githubRunArtifactsRoute, providerfoundation.ReasonBodyDecode, err)
+				return false, providerfoundation.RouteFailure(githubRunArtifactsRoute, providerfoundation.ReasonBodyDecode, err)
 			}
 			if artifact.ID == "" {
-				return CompleteRouteBatch{}, providerfoundation.ErrNormalizationInvalid
+				return false, providerfoundation.ErrNormalizationInvalid
 			}
 			if selected, _ := githubTestsArtifactSelectionSeam(artifact.Name, githubTestsConfigExcludePrefixes(claim)); !selected {
 				continue
@@ -587,6 +573,8 @@ func (handler GitHubTestsRouteHandler) Collect(
 		// cap, every expired artifact that passed the selection seam is recorded once per (run, artifact) with the same durable marker
 		// (contents unknown: fail closed).
 		artifacts, expiredItems := githubTestsSplitExpiredArtifacts(artifacts)
+		expected, loss, nonReport, heldRows := len(artifacts)+len(expiredItems), len(expiredItems) > 0, 0, 0
+		var parsed []githubTestsParsedReport
 		for _, artifact := range expiredItems {
 			if githubTestsSkippedMarkerRecorded(skippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsArtifactExpiredCause) {
 				continue
@@ -604,15 +592,16 @@ func (handler GitHubTestsRouteHandler) Collect(
 			)
 		}
 		if artPage.PageBudgetExhausted {
-			return CompleteRouteBatch{}, ErrPaginationCapExceeded
+			return false, ErrPaginationCapExceeded
 		}
-		artifacts, _, artifactsCapped, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifacts, maxArtifacts)
+		artifacts, noReportItems, artifactsCapped, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifacts, maxArtifacts)
+		expected -= len(noReportItems)
 		requests += admitRequests
 		if admitErr != nil {
-			return CompleteRouteBatch{}, admitErr
+			return false, admitErr
 		}
 		if artifactsCapped {
-			return CompleteRouteBatch{}, ErrPaginationCapExceeded
+			return false, ErrPaginationCapExceeded
 		}
 		for _, artifact := range artifacts {
 			client.Metrics.RecordArtifactRead(claim.Provider, claim.Dataset)
@@ -621,7 +610,7 @@ func (handler GitHubTestsRouteHandler) Collect(
 			// treats a routine 404/410 and a genuinely empty 2xx body
 			// identically (CHAOS-4185 codex round 3 only changed the
 			// CHUNKED route's accounting, not this oracle's disposition).
-			archive, used, _, downloadErr := downloadGitHubTestsListedArtifact(ctx, client, root, string(artifact.ID), maxArtifactBytes, artifact.listedSize())
+			archive, used, notFound, downloadErr := downloadGitHubTestsListedArtifact(ctx, client, root, string(artifact.ID), maxArtifactBytes, artifact.listedSize())
 			requests += used
 			if downloadErr != nil {
 				// Same disposition as an unreadable container below: an
@@ -632,11 +621,13 @@ func (handler GitHubTestsRouteHandler) Collect(
 						incomplete, client, claim, claim.SourceName, pipeline.RunID,
 						githubTestsArtifactUnavailableCause,
 					)
+					loss = true
 					continue
 				}
-				return CompleteRouteBatch{}, downloadErr
+				return false, downloadErr
 			}
-			if len(archive) == 0 {
+			if notFound || len(archive) == 0 {
+				loss = true
 				continue
 			}
 			rows, parseErr := parseGitHubTestsReportArtifactInSpan(ctx, archive, func() (githubTestsReportRows, error) {
@@ -650,20 +641,23 @@ func (handler GitHubTestsRouteHandler) Collect(
 						incomplete, client, claim, claim.SourceName, pipeline.RunID,
 						githubTestsUnreadableArchiveCause,
 					)
+					loss = true
 					continue
 				}
-				return CompleteRouteBatch{}, fmt.Errorf("%w: artifact parse failed: %v", ErrGitHubTestsIncomplete, parseErr)
+				return false, fmt.Errorf("%w: artifact parse failed: %v", ErrGitHubTestsIncomplete, parseErr)
 			}
 			reportIncomplete, optional := rows.optionalIncomplete()
 			if !optional {
-				return CompleteRouteBatch{}, fmt.Errorf("%w: reports skipped=%d: unsafe archive bounds", ErrGitHubTestsIncomplete, rows.Skipped)
+				return false, fmt.Errorf("%w: reports skipped=%d: unsafe archive bounds", ErrGitHubTestsIncomplete, rows.Skipped)
 			}
 			for _, observation := range reportIncomplete {
 				incomplete = mergeGitHubTestsIncomplete(incomplete, observation)
+				loss = loss || !notALoss(observation.Cause)
 			}
 			// The two size-guard skips carry their durable markers here as on the chunked route, so the watermark advances for
 			// them (CHAOS-14030). malformed/unreadable markers stay dropped: the divergence noted below predates this.
 			for _, marker := range rows.SkippedArtifacts {
+				loss = loss || !notALoss(marker.Cause)
 				if githubTestsIsMemberGuardCause(marker.Cause) {
 					skippedArtifacts, skippedOverflow, skippedCauseOverflow, skippedCauseCount = appendGitHubTestsSkippedArtifact(
 						skippedArtifacts, skippedOverflow, skippedCauseOverflow, skippedCauseCount, marker,
@@ -695,9 +689,74 @@ func (handler GitHubTestsRouteHandler) Collect(
 					"repository", repo.FullName, logging.ProviderIDAttr("run", pipeline.RunID), "count", rows.DuplicateSuites,
 				)
 			}
+			if rows.ReportsRead == 0 && len(rows.SkippedArtifacts) == 0 && len(reportIncomplete) == 0 {
+				nonReport++
+			}
+			held := githubTestsParsedReport{ID: artifact.ID, Name: artifact.Name, Suites: rows.Suites, Cases: rows.Cases, Coverage: rows.Coverage, Reports: rows.ReportsRead}
+			heldRows += held.rows()
+			loss = loss || heldRows > githubTestsMaxHeldReportRowsPerRun
+			parsed = append(parsed, held)
 			suites = append(suites, rows.Suites...)
 			cases = append(cases, rows.Cases...)
 			coverage = append(coverage, rows.Coverage...)
+		}
+		plan, planErr := githubTestsPlanRunReports(parsed)
+		if planErr != nil {
+			return false, fmt.Errorf("%w: sizing report rows: %v", ErrGitHubTestsIncomplete, planErr)
+		}
+		loss = loss || len(plan.Mismatch) > 0 || len(plan.OverBound) > 0
+		for _, drop := range plan.Dropped {
+			loss = loss || !notALoss(drop.Cause)
+		}
+		return expected-nonReport > 0 && !loss, nil
+	}
+	listArtifacts := func(relist bool, budget int, interval githubTestsCreatedInterval, query func(string) url.Values, listed map[string]struct{}) (bool, error) {
+		keys := githubTestsOracleCutKeys{capBytes: githubTestsCutKeysCap(githubTestsArtifactsPhase)}
+		used, over, err := collectGitHubTestsRunsPeeledBy(ctx, client, root, budget, query, interval.peel, false, func(raw json.RawMessage, rangeHi string) error {
+			run, err := decodeGitHubWorkflowRun(raw)
+			if err != nil {
+				return providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
+			}
+			keys.see(parseGitHubWorkflowTime(run.CreatedAt))
+			if listed != nil {
+				listed[run.ID.String()] = struct{}{}
+			}
+			pipeline, include := normalizeGitHubTestsPipeline(claim, repoID, run, normalizedAt)
+			second, key := githubTestsCutRunKey(run)
+			if !include || !githubTestsRunReadable(run) || githubTestsArtifactRunOutside(pipeline, claim, relist) ||
+				!interval.admitsUnder(pipeline.QueuedAt, rangeHi) || keys.skip(second, key, rangeHi) {
+				return nil
+			}
+			whole, err := readReports(run, pipeline)
+			if err != nil {
+				return err
+			}
+			keys.read(second, key, whole)
+			return nil
+		}, keys.endRange)
+		requests += used
+		pages += used
+		return over, err
+	}
+	listedArtifactRuns := map[string]struct{}{}
+	artifactsOver, err := listArtifacts(false, runPages, githubTestsArtifactInterval(claim, false, 0), func(hi string) url.Values {
+		return githubTestsArtifactRunQueryAt(claim, hi)
+	}, listedArtifactRuns)
+	if err != nil {
+		return CompleteRouteBatch{}, err
+	}
+	if artifactsOver || len(listedArtifactRuns) > maxRuns {
+		return CompleteRouteBatch{}, ErrPaginationCapExceeded
+	}
+	if githubTestsHoldsMidnight(claim) {
+		relistStopped, err := listArtifacts(true, lateMaxPages, githubTestsArtifactInterval(claim, true, handler.lateRerunLookback()), func(hi string) url.Values {
+			return githubTestsRelistQueryAt(claim, handler.lateRerunLookback(), hi)
+		}, nil)
+		if err != nil {
+			return CompleteRouteBatch{}, err
+		}
+		if relistStopped {
+			incomplete = append(incomplete, GitHubTestsIncomplete{Component: githubTestsLateRerunReportsComponent, Cause: githubTestsPageBudgetCause, Count: 1})
 		}
 	}
 	effects, err := testOpsEffects(pipelines, jobs, acceptance, suites, cases, coverage)

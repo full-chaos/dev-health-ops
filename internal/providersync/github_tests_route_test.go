@@ -185,8 +185,9 @@ func TestGitHubTestsRouteEmitsSixCompleteEffectsAndStripsRedirectAuth(t *testing
 		t.Fatalf("watermark=%v", batch.Watermark)
 	}
 	// The claim holds a UTC midnight, so the runs listing and the artifacts listing are each followed by their deep range (two
-	// more listings).
-	if len(doer.requests) != 9 || doer.requests[8] != "blob.example/report.zip" {
+	// more listings). The oracle reads a run's details as its listing page arrives, in the chunked route's order (CHAOS-14361):
+	// the jobs after the runs listing, the report after the artifacts listing, then the deep re-list.
+	if len(doer.requests) != 9 || doer.requests[2] != "api.github.com/repos/acme/api/actions/runs/9001/jobs" || doer.requests[7] != "blob.example/report.zip" {
 		t.Fatalf("requests=%v", doer.requests)
 	}
 	// cicd and tests delegate to ONE complete-row unit, so this same batch must

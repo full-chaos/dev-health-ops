@@ -110,4 +110,5 @@ var satisfyingRevisions = map[string]bool{
 	"0171": true,
 	"0172": true,
 	"0173": true,
+	"0174": true,
 }

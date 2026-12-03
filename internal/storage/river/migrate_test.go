@@ -289,6 +289,12 @@ func TestMigrationOptionsRejectHalfConfiguredCoordinatorProvisioning(t *testing.
 				{TableName: "worker_job_completion_fences", ColumnName: "completion_key", Privilege: "INSERT"},
 			}
 		}},
+		{"unsafe function signature", func(o *MigrationOptions) {
+			o.CoordinatorFunctions = []string{"mint(text) TO PUBLIC; --"}
+		}},
+		{"duplicate function signature", func(o *MigrationOptions) {
+			o.CoordinatorFunctions = []string{"mint(text)", "mint(text)"}
+		}},
 		{"column update already held table-wide", func(o *MigrationOptions) {
 			o.CoordinatorGrants = append(o.CoordinatorGrants,
 				TableGrant{TableName: "worker_job_completion_fences", AllowUpdate: true})

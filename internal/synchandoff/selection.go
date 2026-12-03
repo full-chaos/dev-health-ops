@@ -83,16 +83,22 @@ WHERE org_id = $1 AND integration_id = $2::uuid AND is_enabled
 		return err
 	}
 	if len(unselected) > 0 {
-		sort.Strings(unselected)
-		synclog.Default().Warn(ctx, synclog.MsgSyncTriggerRefusedUnselectedSource,
-			synclog.SyncConfig(synclog.ParseID(config.ID)),
-			synclog.Text(synclog.KeyTriggerCaller, synclog.ParseLabel(input.Caller)),
-			synclog.Text(synclog.KeyTriggeredBy, synclog.ParseLabel(input.TriggeredBy)),
-			synclog.Text(synclog.KeyTriggerMode, synclog.ParseLabel(input.Mode)),
-			synclog.Count(synclog.KeyRefusedSourceCount, len(unselected)),
-			synclog.Count(synclog.KeyRequestedSourceCount, len(sourceIDs)))
-		processRefusalMetrics.observe(refusalUnselectedSource)
-		return UnselectedSourcesError{ConfigID: config.ID, SourceIDs: unselected}
+		return refuseUnselectedSources(ctx, config, input, unselected)
 	}
 	return nil
+}
+
+// refuseUnselectedSources logs and counts a scope refusal and returns its
+// error, for the Go guard and for the database function's DHS01 alike.
+func refuseUnselectedSources(ctx context.Context, config *Config, input MintInput, unselected []string) error {
+	sort.Strings(unselected)
+	synclog.Default().Warn(ctx, synclog.MsgSyncTriggerRefusedUnselectedSource,
+		synclog.SyncConfig(synclog.ParseID(config.ID)),
+		synclog.Text(synclog.KeyTriggerCaller, synclog.ParseLabel(input.Caller)),
+		synclog.Text(synclog.KeyTriggeredBy, synclog.ParseLabel(input.TriggeredBy)),
+		synclog.Text(synclog.KeyTriggerMode, synclog.ParseLabel(input.Mode)),
+		synclog.Count(synclog.KeyRefusedSourceCount, len(unselected)),
+		synclog.Count(synclog.KeyRequestedSourceCount, len(input.SourceIDs)))
+	processRefusalMetrics.observe(refusalUnselectedSource)
+	return UnselectedSourcesError{ConfigID: config.ID, SourceIDs: unselected}
 }

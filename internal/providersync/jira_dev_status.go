@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/workitemmetrics"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 )
 
@@ -180,9 +181,13 @@ func extractJiraDevStatusDependencies(
 				continue
 			}
 			seen[source] = struct{}{}
-			rows = append(rows, jiraDependencyRow(
+			row := jiraDependencyRow(
 				claim, source, workItemID, "relates_to", "jira_dev_status", normalizedAt,
-			))
+			)
+			// Only the sync of the Jira issue (the target) reads its dev-status panel; the PR's sync never writes this row.
+			writer := workitemmetrics.RelationWriterTarget
+			row.RelationWriter = &writer
+			rows = append(rows, row)
 		}
 	}
 	return rows

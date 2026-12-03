@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,7 +69,10 @@ func TestCoordinatorGrantsTranslateThePostureWithoutDroppingAnything(t *testing.
 	t.Parallel()
 
 	posture := postgresstore.CoordinatorPosture()
-	tables, columns, sequences := coordinatorGrants()
+	tables, columns, sequences, functions := coordinatorGrants()
+	if !slices.Equal(functions, posture.RequiredFunctions) || len(functions) == 0 {
+		t.Fatalf("coordinatorGrants() functions = %v, posture declares %v", functions, posture.RequiredFunctions)
+	}
 	if len(tables) != len(posture.RequiredTables) || len(columns) != len(posture.ColumnScoped) || len(sequences) != len(posture.RequiredSequences) {
 		t.Fatalf(
 			"coordinatorGrants() = %d tables/%d columns/%d sequences, posture declares %d/%d/%d",
@@ -111,6 +115,7 @@ func TestCoordinatorGrantsTranslateThePostureWithoutDroppingAnything(t *testing.
 		CoordinatorGrants:       tables,
 		CoordinatorColumnGrants: columns,
 		CoordinatorSequences:    sequences,
+		CoordinatorFunctions:    functions,
 	}); err != nil {
 		t.Fatalf("the derived coordinator grant set is rejected by the migration itself: %v", err)
 	}

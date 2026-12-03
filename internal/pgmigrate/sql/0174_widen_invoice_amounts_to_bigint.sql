@@ -1,4 +1,4 @@
--- Revision 0173 (down_revision 0172), written by hand.
+-- Revision 0174 (down_revision 0173), written by hand.
 -- Stripe sends invoice amounts, line amounts and quantities as 64-bit integers; these columns were integer (int4), so the
 -- Go invoice webhook refused, and stored nothing for, any invoice with a value past 2147483647 (CHAOS-6613). Every
 -- integer column the webhook writes on invoices and invoice_line_items becomes bigint. Values do not change.

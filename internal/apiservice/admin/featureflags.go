@@ -314,7 +314,7 @@ func (h *handlers) createFeatureOverride(w http.ResponseWriter, r *http.Request)
 		}
 		featureID = flag.ID
 		h.logger.InfoContext(ctx, "admin: feature override of a retired key stored under its canonical key",
-			"org_id", orgID.String(), "requested_key", requestedKey, "stored_key", storedKey)
+			"requested_key", requestedKey, "stored_key", storedKey)
 	}
 	exists, err := entitlements.Exists(ctx, h.store.Pool, orgID, featureID)
 	if err != nil {

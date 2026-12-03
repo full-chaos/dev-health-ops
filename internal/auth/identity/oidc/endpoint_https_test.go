@@ -339,13 +339,20 @@ func TestRefusedAuthorizationEndpointLogNamesTheKindAndHoldsNoURL(t *testing.T) 
 }
 
 func TestPlainHTTPOnALiteralLoopbackAddressIsRefused(t *testing.T) {
-	for name, pick := range map[string]func(w epWorld) epEndpoints{
-		"token":    func(w epWorld) epEndpoints { return epEndpoints{w.plain.URL + "/token", w.a.URL + "/jwks", w.a.URL + "/userinfo"} },
-		"userinfo": func(w epWorld) epEndpoints { return epEndpoints{w.a.URL + "/token", w.a.URL + "/jwks", w.plain.URL + "/userinfo"} },
-		"jwks":     func(w epWorld) epEndpoints { return epEndpoints{w.a.URL + "/token", w.plain.URL + "/jwks", w.a.URL + "/userinfo"} },
-	} {
-		t.Run(name, func(t *testing.T) {
-			w, failure := epRun(t, false, pick)
+	for _, kind := range []string{"token", "userinfo", "jwks"} {
+		t.Run(kind, func(t *testing.T) {
+			w, failure := epRun(t, false, func(w epWorld) epEndpoints {
+				e := epEndpoints{w.a.URL + "/token", w.a.URL + "/jwks", w.a.URL + "/userinfo"}
+				switch kind {
+				case "token":
+					e.token = w.plain.URL + "/token"
+				case "userinfo":
+					e.userinfo = w.plain.URL + "/userinfo"
+				default:
+					e.jwks = w.plain.URL + "/jwks"
+				}
+				return e
+			})
 			epWantRefused(t, w, failure)
 		})
 	}

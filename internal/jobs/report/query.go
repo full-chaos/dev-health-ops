@@ -613,7 +613,7 @@ func (adapter *ClickHouseQueryAdapter) executeChart(ctx context.Context, spec Ch
 // chartDefinition is the definition a chart of the registry definition is built from: its rule, its pooled source, and
 // the owners instant of a repository-owned table. asOf is the instant the team owners are read at.
 func chartDefinition(spec ChartSpec, definition metricDefinition, asOf time.Time) metricDefinition {
-	return withRepositoryOwners(withoutOrgOnlyPool(spec, withPooledChart(withChartRule(definition), asOf)), asOf)
+	return withRepositoryOwners(withPooledChart(withChartRule(definition), asOf), asOf)
 }
 
 // logChartFailure records the real cause of a failed chart read. The error

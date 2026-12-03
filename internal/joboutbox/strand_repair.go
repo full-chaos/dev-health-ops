@@ -290,8 +290,8 @@ func identitySurveyFor(template, jobTable string) string {
 
 func newStrandShape(name, template, jobTable string) strandShape {
 	return strandShape{
-		name:   name,
-		survey: fmt.Sprintf(template, jobTable, "", ""),
+		name:     name,
+		survey:   fmt.Sprintf(template, jobTable, "", ""),
 		identity: identitySurveyFor(template, jobTable),
 		// Phase 3 matches the surveyed (outbox id, river_job_id) PAIR, not the
 		// id alone. Matching on the id would be an ABA hole: between the survey

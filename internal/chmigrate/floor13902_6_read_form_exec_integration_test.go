@@ -6698,7 +6698,34 @@ func f10SizeRun(t *testing.T, ctx context.Context, conn driver.Conn, run *f6Run,
 // the old size); its peak at that size is then measured with the same text and the gate's K set to 0 (the data path is unchanged).
 // Slope = (peak2 - peak1) / (U2 - U1) per pair of sizes: every slope <= K, and the line from the largest-U point that the gate lets
 // run, at the max slope, stays < 1 GiB at the gate limit U.
-func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
+// (-15, acp ruling for push 3) the K measure runs as 3 top-level cells by set, each its own split-by-test row in
+// ci/go_integration_shards.d/internal__chmigrate.tsv: the stmt2 / stmt6 set parts (+ the B band), the 20 test-suite run parts (+ the
+// A / P / H steps), and every other statement (+ the SIZE FIRE-COST calls).
+func TestFloor13902v15PeakSplitSets(t *testing.T) { f13Peak(t, "split") }
+
+func TestFloor13902v15PeakRunParts(t *testing.T) { f13Peak(t, "run") }
+
+func TestFloor13902v15PeakOthers(t *testing.T) { f13Peak(t, "other") }
+
+// f13Cell = the K measure cell of a FLOOR statement label: "split" (a stmt2 / stmt6 set part), "run" (a test-suite run part), "other".
+func f13Cell(label string) string {
+	for _, ss := range f11Sets[1:] {
+		for _, p := range ss.parts {
+			if p == label {
+				return "split"
+			}
+		}
+	}
+	for _, p := range f6Parts {
+		if p == label {
+			return "run"
+		}
+	}
+	return "other"
+}
+
+// f13Peak = the K measure of the labels of one cell (TestFloor13902v6PeakMemoryWithinTheGateBound before -15).
+func f13Peak(t *testing.T, cell string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	defer cancel()
 	forms := f6Split(t)
@@ -6725,6 +6752,18 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 		names = append(names, table)
 	}
 	sort.Strings(names)
+	// (-15) this cell's statements and the tables they read (the S fixtures fill only those)
+	var cellLabels []string
+	need := map[string]bool{}
+	for _, label := range f6Labels {
+		if f13Cell(label) != cell {
+			continue
+		}
+		cellLabels = append(cellLabels, label)
+		for _, table := range f6Specs[label].tables {
+			need[table] = true
+		}
+	}
 	fired := map[string]bool{}
 	rowsAt := map[string][]map[string]string{} // size + " " + label -> the T1 rows (the gated run, or its K-0 copy when the gate fired)
 	sizeRun := func(size string, labels []string) {
@@ -6784,6 +6823,9 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 	// partsAt: at an S size, the FLOOR-13902-9 stmt3 / stmt4 (gate K 0: rows at any U) = the union of the T1 rows of their parts.
 	partsAt := func(size string) {
 		for _, ps := range f10PartSets {
+			if cell != "other" {
+				continue
+			}
 			sp := f6Specs[ps.ref]
 			text := f6Fill(t, ps.text, "2020-01-01", f3RunDayN)
 			gate := fmt.Sprintf("throwIf(cost_gate = 0 AND (%d * ", sp.K)
@@ -6808,6 +6850,9 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 		}
 		// the same for each FLOOR-13902-12 split set: FLOOR-13902-10 stmt1 / stmt2 / stmt6 (gate K 0) = the MERGE of its hash parts' T1 rows
 		for _, ss := range f11Sets {
+			if f13Cell(ss.parts[0]) != cell {
+				continue
+			}
 			sp := f6Specs[ss.ref]
 			text := f6Fill(t, ss.text, "2020-01-01", f3RunDayN)
 			gate := fmt.Sprintf("throwIf(cost_gate = 0 AND (%d * ", sp.K)
@@ -6833,112 +6878,123 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 	}
 	for i, size := range []string{"S1", "S2", "S3"} {
 		for _, table := range names {
+			if !need[table] {
+				continue
+			}
 			n := 2666
 			if big[table] {
 				n = 120000
 			}
 			f6Scale(t, ctx, conn, table, n, 1, 1000+i, repos, special[table], "")
 		}
-		sizeRun(size, f6Labels)
+		sizeRun(size, cellLabels)
 		partsAt(size)
 		sizeCheck(size)
 		run.checkLog(db)
 	}
-	// The FLOOR-13902-5 stmt2 on the S3 data (the shape that stopped on prod), capped at 3 GB here.
-	if _, err := run.query("OLD-T16", "old-stmt2", f6Fill(t, old[1].text, "2020-01-01", f3RunDayN), 16, clickhouse.Settings{"max_memory_usage": 3000000000}); err != nil {
-		t.Logf("OLD-T16 FLOOR-13902-5 stmt2: %v", err)
-	}
-	run.checkLog(db)
-	// SPLIT BAND (-14, as FLOOR-13902-11): B1, B2 add 750,000 ci_pipeline_runs rows each (2 parts, the S shape) so that every stmt2 /
-	// stmt6 hash part (N 8 / 7) gets steps of dU >= 8 MB (S1 -> S3 gives a stmt2 part ~3 MB); those parts run at T1 / T4 / T16 there
-	// (pairs S3 -> B1 -> B2). The stmt1 parts have dU >= 8 MB in S1 -> S3.
-	var bandLabels []string
-	for _, ss := range f11Sets[1:] {
-		bandLabels = append(bandLabels, ss.parts...)
-	}
-	for i, size := range []string{"B1", "B2"} {
-		f6Scale(t, ctx, conn, "ci_pipeline_runs", 750000, 2, 4000+2*i, repos, special["ci_pipeline_runs"], "")
-		sizeRun(size, bandLabels)
-		sizeCheck(size)
-		run.checkLog(db)
-	}
-	// ADVERSE stmt5 shapes: every row its own run and slot, legacy lists of 20 ids of 30 chars (A1 1 part, A2 +2 parts).
-	adverse := map[string]string{"run_id": "concat('x', toString(rand(20)))", "report_slot": "if(rand(21) % 4 = 0, '', concat('z', toString(rand(22))))",
-		"suite_id": "concat('s', toString(rand(23) % 50))", "run_attempt": "rand(24) % 3",
-		"legacy_suite_ids": "arrayMap(j -> concat(repeat('L', 22), toString(rand(25 + j) % 100000000)), range(20))"}
-	f6Scale(t, ctx, conn, "test_suite_results", 33000, 1, 1000, repos, adverse, "")
-	sizeRun("A1", f6Parts)
-	sizeCheck("A1")
-	run.checkLog(db)
-	f6Scale(t, ctx, conn, "test_suite_results", 66000, 2, 1001, repos, adverse, "")
-	sizeRun("A2", f6Parts)
-	sizeCheck("A2")
-	if _, err := run.query("ADVERSE-OLD-T16", "old-stmt2", f6Fill(t, old[1].text, "2020-01-01", f3RunDayN), 16, clickhouse.Settings{"max_memory_usage": 3000000000}); err != nil {
-		t.Logf("ADVERSE-OLD-T16 FLOOR-13902-5 stmt2: %v", err)
-	}
-	run.checkLog(db)
-	// PROD BAND (acp read of card -31 REQ-3: the prod U band was ~14-25 MB per part at N 10; -15: N 20 -> ~7-12.5 MB, and ~4.3 MB per step,
-	// so the pair P1 -> P3 is enforced; K 22):
-	// P1..P3 add the S shape on new runs to EVERY part, ~8.6 MB of U per part per step (A2 ~14 MB -> P3 ~40 MB, under the K 16
-	// limit 41,943,039), so each part has its own slopes at U >= 14 MB (every pair's first point there is enforced).
-	band := map[string]string{"run_id": "concat('p', toString(rand(30) % 200000))"}
-	for k, v := range special["test_suite_results"] {
-		if k != "run_id" {
-			band[k] = v
+	if cell == "run" {
+		// The FLOOR-13902-5 stmt2 on the S3 data (the shape that stopped on prod), capped at 3 GB here.
+		if _, err := run.query("OLD-T16", "old-stmt2", f6Fill(t, old[1].text, "2020-01-01", f3RunDayN), 16, clickhouse.Settings{"max_memory_usage": 3000000000}); err != nil {
+			t.Logf("OLD-T16 FLOOR-13902-5 stmt2: %v", err)
 		}
 	}
-	for i, size := range []string{"P1", "P2", "P3"} {
-		f6Scale(t, ctx, conn, "test_suite_results", 600000, 3, 2000+3*i, repos, band, "")
-		sizeRun(size, f6Parts)
-		sizeCheck(size)
+	run.checkLog(db)
+	if cell == "split" {
+		// SPLIT BAND (-14, as FLOOR-13902-11): B1, B2 add 750,000 ci_pipeline_runs rows each (2 parts, the S shape) so that every stmt2 /
+		// stmt6 hash part (N 8 / 7) gets steps of dU >= 8 MB (S1 -> S3 gives a stmt2 part ~3 MB); those parts run at T1 / T4 / T16 there
+		// (pairs S3 -> B1 -> B2). The stmt1 parts have dU >= 8 MB in S1 -> S3.
+		var bandLabels []string
+		for _, ss := range f11Sets[1:] {
+			bandLabels = append(bandLabels, ss.parts...)
+		}
+		for i, size := range []string{"B1", "B2"} {
+			f6Scale(t, ctx, conn, "ci_pipeline_runs", 750000, 2, 4000+2*i, repos, special["ci_pipeline_runs"], "")
+			sizeRun(size, bandLabels)
+			sizeCheck(size)
+			run.checkLog(db)
+		}
+	}
+	if cell == "run" {
+		// ADVERSE stmt5 shapes: every row its own run and slot, legacy lists of 20 ids of 30 chars (A1 1 part, A2 +2 parts).
+		adverse := map[string]string{"run_id": "concat('x', toString(rand(20)))", "report_slot": "if(rand(21) % 4 = 0, '', concat('z', toString(rand(22))))",
+			"suite_id": "concat('s', toString(rand(23) % 50))", "run_attempt": "rand(24) % 3",
+			"legacy_suite_ids": "arrayMap(j -> concat(repeat('L', 22), toString(rand(25 + j) % 100000000)), range(20))"}
+		f6Scale(t, ctx, conn, "test_suite_results", 33000, 1, 1000, repos, adverse, "")
+		sizeRun("A1", f6Parts)
+		sizeCheck("A1")
 		run.checkLog(db)
-		if size == "P1" {
-			for _, label := range f6Parts {
-				if m := f6Specs[label].meta(t, ctx, conn); m.u < 7000000 {
-					t.Errorf("P1 %s: U %d < 7 MB: no point in the prod U band (-15, N 20: ~7-12.5 MB per part)", label, m.u)
+		f6Scale(t, ctx, conn, "test_suite_results", 66000, 2, 1001, repos, adverse, "")
+		sizeRun("A2", f6Parts)
+		sizeCheck("A2")
+		if _, err := run.query("ADVERSE-OLD-T16", "old-stmt2", f6Fill(t, old[1].text, "2020-01-01", f3RunDayN), 16, clickhouse.Settings{"max_memory_usage": 3000000000}); err != nil {
+			t.Logf("ADVERSE-OLD-T16 FLOOR-13902-5 stmt2: %v", err)
+		}
+		run.checkLog(db)
+		// PROD BAND (acp read of card -31 REQ-3: the prod U band was ~14-25 MB per part at N 10; -15: N 20 -> ~7-12.5 MB, and ~4.3 MB per step,
+		// so the pair P1 -> P3 is enforced; K 22):
+		// P1..P3 add the S shape on new runs to EVERY part, ~8.6 MB of U per part per step (A2 ~14 MB -> P3 ~40 MB, under the K 16
+		// limit 41,943,039), so each part has its own slopes at U >= 14 MB (every pair's first point there is enforced).
+		band := map[string]string{"run_id": "concat('p', toString(rand(30) % 200000))"}
+		for k, v := range special["test_suite_results"] {
+			if k != "run_id" {
+				band[k] = v
+			}
+		}
+		for i, size := range []string{"P1", "P2", "P3"} {
+			f6Scale(t, ctx, conn, "test_suite_results", 600000, 3, 2000+3*i, repos, band, "")
+			sizeRun(size, f6Parts)
+			sizeCheck(size)
+			run.checkLog(db)
+			if size == "P1" {
+				for _, label := range f6Parts {
+					if m := f6Specs[label].meta(t, ctx, conn); m.u < 7000000 {
+						t.Errorf("P1 %s: U %d < 7 MB: no point in the prod U band (-15, N 20: ~7-12.5 MB per part)", label, m.u)
+					}
 				}
 			}
 		}
-	}
-	// HEAVY: H1 = ADVERSE rows whose runs all hash to part 0 (+18,000 rows; stmt5 alone grows): crosses the K 16 gate of stmt5 at
-	// T1 and T16 (FIRE), and gives the K0 point above the limit (P3 -> H1 slope).
-	run0 := "concat('h', toString(hn))"
-	heavy := map[string]string{"run_id": run0}
-	for k, v := range adverse {
-		if k != "run_id" {
-			heavy[k] = v
-		}
-	}
-	f6Scale(t, ctx, conn, "test_suite_results", 18000, 1, 3000, repos, heavy, "cityHash64("+run0+") % 20 = 0")
-	sizeRun("H1", []string{"stmt5"})
-	sizeCheck("H1")
-	run.checkLog(db)
-	for _, threads := range []string{"T1", "T16"} {
-		if !fired["stmt5 H1-"+threads] {
-			t.Errorf("H1-%s stmt5: the one-part heavy fixture did not fire STOP-MEM-GATE at K 16", threads)
-		}
-	}
-	// the cost gate line of each SIZE-13902-5 call (once in each statement): call i with the gate at >= 0 STOPs at call i (the calls
-	// before it run; none after it).
-	sizeGate := "(SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate"
-	for i := 0; i < len(f10SizeSplit(t)); i++ {
-		_, at, err := f10SizeRun(t, ctx, conn, run, fmt.Sprintf("SIZE-FIRE-COST-%d", i+1), 0, func(j int, s string) string {
-			if j != i {
-				return s
+		// HEAVY: H1 = ADVERSE rows whose runs all hash to part 0 (+18,000 rows; stmt5 alone grows): crosses the K 16 gate of stmt5 at
+		// T1 and T16 (FIRE), and gives the K0 point above the limit (P3 -> H1 slope).
+		run0 := "concat('h', toString(hn))"
+		heavy := map[string]string{"run_id": run0}
+		for k, v := range adverse {
+			if k != "run_id" {
+				heavy[k] = v
 			}
-			return f6ReplaceNth(t, s, sizeGate, "(SELECT throwIf(read_rows_cap >= 0, 'STOP-COST-GATE')) AS cost_gate", 0, 1)
-		})
-		if err == nil || at != i || !strings.Contains(err.Error(), "STOP-COST-GATE") || !strings.Contains(err.Error(), "395") {
-			t.Errorf("SIZE FIRE-COST call %d: STOP at call %d err %v, want call %d code 395 STOP-COST-GATE", i+1, at+1, err, i+1)
-		} else {
-			t.Logf("SIZE FIRE-COST call %d: code 395 STOP-COST-GATE at call %d, calls 1..%d ran, none after", i+1, at+1, i)
+		}
+		f6Scale(t, ctx, conn, "test_suite_results", 18000, 1, 3000, repos, heavy, "cityHash64("+run0+") % 20 = 0")
+		sizeRun("H1", []string{"stmt5"})
+		sizeCheck("H1")
+		run.checkLog(db)
+		for _, threads := range []string{"T1", "T16"} {
+			if !fired["stmt5 H1-"+threads] {
+				t.Errorf("H1-%s stmt5: the one-part heavy fixture did not fire STOP-MEM-GATE at K 16", threads)
+			}
+		}
+	}
+	if cell == "other" {
+		// the cost gate line of each SIZE-13902-5 call (once in each statement): call i with the gate at >= 0 STOPs at call i (the calls
+		// before it run; none after it).
+		sizeGate := "(SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate"
+		for i := 0; i < len(f10SizeSplit(t)); i++ {
+			_, at, err := f10SizeRun(t, ctx, conn, run, fmt.Sprintf("SIZE-FIRE-COST-%d", i+1), 0, func(j int, s string) string {
+				if j != i {
+					return s
+				}
+				return f6ReplaceNth(t, s, sizeGate, "(SELECT throwIf(read_rows_cap >= 0, 'STOP-COST-GATE')) AS cost_gate", 0, 1)
+			})
+			if err == nil || at != i || !strings.Contains(err.Error(), "STOP-COST-GATE") || !strings.Contains(err.Error(), "395") {
+				t.Errorf("SIZE FIRE-COST call %d: STOP at call %d err %v, want call %d code 395 STOP-COST-GATE", i+1, at+1, err, i+1)
+			} else {
+				t.Logf("SIZE FIRE-COST call %d: code 395 STOP-COST-GATE at call %d, calls 1..%d ran, none after", i+1, at+1, i)
+			}
 		}
 	}
 	run.checkLog(db)
 	// The old size (S3 = the FLOOR-13902-7 PEAK fixture): -9 stmt3 fired its K 6 gate here (U 164,624,129); INFO which -10 statements fire.
 	for _, threads := range []string{"T1", "T16"} {
 		var f []string
-		for _, label := range f6Labels {
+		for _, label := range cellLabels {
 			if fired[label+" S3-"+threads] {
 				f = append(f, label)
 			}
@@ -6953,7 +7009,7 @@ func TestFloor13902v6PeakMemoryWithinTheGateBound(t *testing.T) {
 		return p, ok
 	}
 	shapeSlope := map[string]float64{}
-	for _, label := range f6Labels {
+	for _, label := range cellLabels {
 		sp := f6Specs[label]
 		limit := (1073741824 - sp.B - 1) / sp.K
 		pairs := [][2]string{{"S1", "S2"}, {"S2", "S3"}, {"S1", "S3"}}

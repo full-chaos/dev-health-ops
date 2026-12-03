@@ -300,6 +300,7 @@ func TestAuthorizationEndpointOverHTTPSIsBuilt(t *testing.T) {
 		})
 	}
 }
+
 func epLogged(buf *bytes.Buffer) func(*Service) {
 	return func(s *Service) { s.cfg.Logger = slog.New(slog.NewTextHandler(buf, nil)) }
 }

@@ -309,11 +309,10 @@ func (doer *lateRerunPeeledExtraDoer) Do(request *http.Request) (*http.Response,
 	return response, nil
 }
 
-// A run that a peeled (narrowed) response supplies first, created above that response's ceiling, is not read by the
-// oracle: it admits each listed run under the ceiling of the response that supplied it, as the chunked route does
-// (TestLateRerunRunsPeeledRangeAdmitsUnderItsCeiling), for both ranges of a midnight claim. Runs inside the ceiling (a
-// first-seen run at it, a listed run at it and below it) are read once. A claim with no deep range keeps main's oracle
-// admission (the first-seen run above the ceiling is read there). One oracle walk per range.
+// A run that a peeled (narrowed) response supplies first, created above that response's ceiling, is not read: each route
+// admits a listed run under the ceiling of the response that supplied it (TestLateRerunRunsPeeledRangeAdmitsUnderItsCeiling),
+// for both ranges of a midnight claim and for a claim with no deep range, whose oracle now replays the chunked read rule
+// (CHAOS-14361). Runs inside the ceiling (a first-seen run at it, a listed run at it and below it) are read once.
 func TestLateRerunRunsOracleAdmitsUnderTheSupplyingResponseCeiling(t *testing.T) {
 	midnight, regular, deep := lateRerunRunsIntervalClaim()
 	m := *midnight.BeforeAt
@@ -322,39 +321,36 @@ func TestLateRerunRunsOracleAdmitsUnderTheSupplyingResponseCeiling(t *testing.T)
 		name, first string
 		claim       Claim
 		cut         time.Time
-		bounded     bool
 	}{
-		{"runs range", regular, midnight, midnight.SinceAt.Add(-5 * time.Hour), true},
-		{"deep range", deep, midnight, m.AddDate(0, 0, -5).Add(10 * time.Hour), true},
-		{"runs range, no deep range", githubTestsRunsQuery(noDeep, githubTestsRefreshLookbackDefault, "").Get("created"), noDeep, noDeep.SinceAt.Add(-5 * time.Hour), false},
+		{"runs range", regular, midnight, midnight.SinceAt.Add(-5 * time.Hour)},
+		{"deep range", deep, midnight, m.AddDate(0, 0, -5).Add(10 * time.Hour)},
+		{"runs range, no deep range", githubTestsRunsQuery(noDeep, githubTestsRefreshLookbackDefault, "").Get("created"), noDeep, noDeep.SinceAt.Add(-5 * time.Hour)},
 	} {
-		t.Run(cell.name, func(t *testing.T) {
-			lo, _, _ := strings.Cut(cell.first, "..")
-			probe := func(id int, created time.Time) listingRun {
-				return listingRun{id: id, created: created, startedAt: cell.claim.SinceAt.Add(time.Minute), updated: cell.claim.SinceAt.Add(2 * time.Minute),
-					status: "completed", conclusion: "success", attempt: 2}
-			}
-			above, firstAt := probe(9001, cell.cut.Add(time.Second)), probe(9002, cell.cut)
-			at, below := probe(1, cell.cut), probe(9003, cell.cut.Add(-time.Second))
-			doer := &lateRerunPeeledExtraDoer{listingFake: newListingFake(t, append(makeListingRuns(100, 1000, cell.cut, time.Second), at, below)),
-				filter: lo + ".." + cell.cut.Format(time.RFC3339), extra: []listingRun{above, firstAt}}
-			rows, _, _ := lateRerunRunsIntervalRead(t, "oracle", cell.claim, doer)
-			if doer.served != 1 {
-				t.Fatalf("peeled query served %d times, want 1", doer.served)
-			}
-			wantAbove := 0
-			if !cell.bounded {
-				wantAbove = 1
-			}
-			for _, want := range []struct {
-				run  listingRun
-				want int
-			}{{above, wantAbove}, {firstAt, 1}, {at, 1}, {below, 1}} {
-				if doer.jobGets[want.run.id] != want.want || rows[fmt.Sprint(want.run.id)] != want.want {
-					t.Errorf("run %d created %s: jobs reads=%d rows=%d, want %d and %d", want.run.id, want.run.created.Format(time.RFC3339),
-						doer.jobGets[want.run.id], rows[fmt.Sprint(want.run.id)], want.want, want.want)
+		for _, route := range []string{"oracle", "chunked"} {
+			t.Run(cell.name+"/"+route, func(t *testing.T) {
+				lo, _, _ := strings.Cut(cell.first, "..")
+				probe := func(id int, created time.Time) listingRun {
+					return listingRun{id: id, created: created, startedAt: cell.claim.SinceAt.Add(time.Minute), updated: cell.claim.SinceAt.Add(2 * time.Minute),
+						status: "completed", conclusion: "success", attempt: 2}
 				}
-			}
-		})
+				above, firstAt := probe(9001, cell.cut.Add(time.Second)), probe(9002, cell.cut)
+				at, below := probe(1, cell.cut), probe(9003, cell.cut.Add(-time.Second))
+				doer := &lateRerunPeeledExtraDoer{listingFake: newListingFake(t, append(makeListingRuns(100, 1000, cell.cut, time.Second), at, below)),
+					filter: lo + ".." + cell.cut.Format(time.RFC3339), extra: []listingRun{above, firstAt}}
+				rows, _, _ := lateRerunRunsIntervalRead(t, route, cell.claim, doer)
+				if doer.served != 1 {
+					t.Fatalf("peeled query served %d times, want 1", doer.served)
+				}
+				for _, want := range []struct {
+					run  listingRun
+					want int
+				}{{above, 0}, {firstAt, 1}, {at, 1}, {below, 1}} {
+					if doer.jobGets[want.run.id] != want.want || rows[fmt.Sprint(want.run.id)] != want.want {
+						t.Errorf("run %d created %s: jobs reads=%d rows=%d, want %d and %d", want.run.id, want.run.created.Format(time.RFC3339),
+							doer.jobGets[want.run.id], rows[fmt.Sprint(want.run.id)], want.want, want.want)
+					}
+				}
+			})
+		}
 	}
 }

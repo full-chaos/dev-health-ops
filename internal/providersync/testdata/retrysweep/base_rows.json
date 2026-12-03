@@ -129,14 +129,14 @@
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs",
+  "path": "GET /repos/acme/api/actions/runs/9001/jobs",
   "watermark": false
  },
  "github/cicd|req03|503": {
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs",
+  "path": "GET /repos/acme/api/actions/runs/9001/jobs",
   "watermark": false
  },
  "github/cicd|req04|429": {
@@ -171,56 +171,56 @@
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs/9001/jobs",
+  "path": "GET /repos/acme/api/actions/runs/9001/artifacts",
   "watermark": false
  },
  "github/cicd|req06|503": {
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs/9001/jobs",
+  "path": "GET /repos/acme/api/actions/runs/9001/artifacts",
   "watermark": false
  },
  "github/cicd|req07|429": {
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs/9001/artifacts",
+  "path": "GET /repos/acme/api/actions/artifacts/77/zip",
   "watermark": false
  },
  "github/cicd|req07|503": {
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs/9001/artifacts",
+  "path": "GET /repos/acme/api/actions/artifacts/77/zip",
   "watermark": false
  },
  "github/cicd|req08|429": {
-  "deadline": true,
+  "deadline": false,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/artifacts/77/zip",
+  "path": "GET /report.zip",
   "watermark": false
  },
  "github/cicd|req08|503": {
-  "deadline": true,
+  "deadline": false,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/artifacts/77/zip",
+  "path": "GET /report.zip",
   "watermark": false
  },
  "github/cicd|req09|429": {
-  "deadline": false,
+  "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /report.zip",
+  "path": "GET /repos/acme/api/actions/runs",
   "watermark": false
  },
  "github/cicd|req09|503": {
-  "deadline": false,
+  "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /report.zip",
+  "path": "GET /repos/acme/api/actions/runs",
   "watermark": false
  },
  "github/commit-stats|happy|0": {
@@ -1039,14 +1039,14 @@
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs",
+  "path": "GET /repos/acme/api/actions/runs/9001/jobs",
   "watermark": false
  },
  "github/tests|req03|503": {
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs",
+  "path": "GET /repos/acme/api/actions/runs/9001/jobs",
   "watermark": false
  },
  "github/tests|req04|429": {
@@ -1081,56 +1081,56 @@
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs/9001/jobs",
+  "path": "GET /repos/acme/api/actions/runs/9001/artifacts",
   "watermark": false
  },
  "github/tests|req06|503": {
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs/9001/jobs",
+  "path": "GET /repos/acme/api/actions/runs/9001/artifacts",
   "watermark": false
  },
  "github/tests|req07|429": {
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs/9001/artifacts",
+  "path": "GET /repos/acme/api/actions/artifacts/77/zip",
   "watermark": false
  },
  "github/tests|req07|503": {
   "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/runs/9001/artifacts",
+  "path": "GET /repos/acme/api/actions/artifacts/77/zip",
   "watermark": false
  },
  "github/tests|req08|429": {
-  "deadline": true,
+  "deadline": false,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/artifacts/77/zip",
+  "path": "GET /report.zip",
   "watermark": false
  },
  "github/tests|req08|503": {
-  "deadline": true,
+  "deadline": false,
   "effects": 0,
   "ok": false,
-  "path": "GET /repos/acme/api/actions/artifacts/77/zip",
+  "path": "GET /report.zip",
   "watermark": false
  },
  "github/tests|req09|429": {
-  "deadline": false,
+  "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /report.zip",
+  "path": "GET /repos/acme/api/actions/runs",
   "watermark": false
  },
  "github/tests|req09|503": {
-  "deadline": false,
+  "deadline": true,
   "effects": 0,
   "ok": false,
-  "path": "GET /report.zip",
+  "path": "GET /repos/acme/api/actions/runs",
   "watermark": false
  },
  "github/work_items_rest|happy|0": {

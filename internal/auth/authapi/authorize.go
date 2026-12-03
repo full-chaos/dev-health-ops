@@ -18,7 +18,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/decisioncache"
 	"github.com/full-chaos/dev-health-ops/internal/auth/delegationinput"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
-	"github.com/full-chaos/dev-health-ops/internal/auth/requestid"
 	"github.com/full-chaos/dev-health-ops/internal/auth/session"
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 )
@@ -445,12 +444,12 @@ func (h authorizeHandlers) decide(w http.ResponseWriter, r *http.Request, op str
 			return nil, false
 		}
 		h.Logger.InfoContext(ctx, "authorize decision", append([]any{decisionIDLogKey, doc.DecisionID, "allowed", doc.Allowed, "reason_code", doc.ReasonCode,
-			"reason", string(item.decision.Reason), "cache", item.cache, "audit_request_id", requestid.LoggableWire(requestid.Wire(ctx))}, obligationLogAttrs(doc.Obligations)...)...)
+			"reason", string(item.decision.Reason), "cache", item.cache, "audit_request_id", requestIDLogValue(ctx)}, obligationLogAttrs(doc.Obligations)...)...)
 		// The owner-exemption audit event is written by a follow-up change,
 		// outside this read-only transaction; until then the exemption is only
 		// this log line.
 		if a := item.decision.Audit; a != nil {
-			h.Logger.WarnContext(ctx, "authorize owner exemption", decisionIDLogKey, doc.DecisionID, "audit_request_id", requestid.LoggableWire(requestid.Wire(ctx)), "actor_principal_id", a.ActorPrincipalID,
+			h.Logger.WarnContext(ctx, "authorize owner exemption", decisionIDLogKey, doc.DecisionID, "audit_request_id", requestIDLogValue(ctx), "actor_principal_id", a.ActorPrincipalID,
 				"organization_id", a.OrganizationID, "action", a.Action, "audit_reason", a.Reason)
 		}
 		out[i] = doc

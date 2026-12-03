@@ -590,7 +590,7 @@ func hotspotsVariables() map[string]any {
 // extension of the same reachability contract to hotspots, the second
 // Wave 3 operation (after complexityTimeseries): real Mux, real
 // PostgresSwitch reading a real Postgres table, real gqlgen server, real
-// principal.Verifier -- proving hotspots is served by the catalog
+// internal identity carrier -- proving hotspots is served by the catalog
 // with no routing row of its own.
 func TestHotspotsRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)

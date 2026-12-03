@@ -1350,7 +1350,7 @@ func f17Check(t *testing.T, rows []map[string]string, s f17Set, d int) ([]uint64
 func f17Uuid(t *testing.T, u string, half int, delta int64) string {
 	t.Helper()
 	h := strings.ReplaceAll(u, "-", "")
-	v, err := strconv.ParseUint(h[16*half : 16*half+16], 16, 64)
+	v, err := strconv.ParseUint(h[16*half:16*half+16], 16, 64)
 	if err != nil {
 		t.Fatal(err)
 	}

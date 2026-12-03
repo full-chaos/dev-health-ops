@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/full-chaos/dev-health-ops/internal/jobs/workgraph/issueprlinks"
 )
 
 // dependencyCaptureConn records the rows the dependency adapter appends to its one INSERT.
@@ -136,5 +138,23 @@ func TestWorkItemDependencyProjectionKeepsTheNativeTier(t *testing.T) {
 				t.Fatalf("inserted %q, want only github_closing_reference", got)
 			}
 		})
+	}
+}
+
+// The native tier of the dependency writer is exactly the set of raw kinds the issue-PR link
+// producer admits as native (issueprlinks.DefaultAdmissions): a kind added there without this
+// list would lose to a text row of its key.
+func TestNativeIssuePRLinkRawKindsAreTheAdmissions(t *testing.T) {
+	admitted := map[string]struct{}{}
+	for _, admission := range issueprlinks.DefaultAdmissions {
+		admitted[admission.RelationshipTypeRaw] = struct{}{}
+	}
+	if len(admitted) != len(nativeIssuePRLinkRawKinds) {
+		t.Fatalf("native raw kinds %v, admissions %v", nativeIssuePRLinkRawKinds, admitted)
+	}
+	for raw := range admitted {
+		if _, ok := nativeIssuePRLinkRawKinds[raw]; !ok {
+			t.Errorf("admission %q is not in nativeIssuePRLinkRawKinds", raw)
+		}
 	}
 }

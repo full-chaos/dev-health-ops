@@ -92,7 +92,7 @@ func (executor *WorkItemExecutor) ComputeFamily(
 		return 0, err
 	}
 	if read.empty() {
-		retracted, err := retractReopenedCycleRows(ctx, executor.conn, run.OrganizationID, scope, read.Scopes, computedAt)
+		retracted, err := 0, error(nil) // PLANT CHAOS-13916: retraction off
 		if err != nil {
 			return wrapWorkItemScopePartialWrite("work_item", retracted, partition, err)
 		}
@@ -131,7 +131,7 @@ func (executor *WorkItemExecutor) ComputeFamily(
 	if err != nil {
 		return wrapWorkItemScopePartialWrite("work_item", total, partition, err)
 	}
-	written, err = retractReopenedCycleRows(ctx, executor.conn, run.OrganizationID, scope, read.Scopes, computedAt)
+	written, err = 0, error(nil) // PLANT CHAOS-13916: retraction off
 	total += written
 	if err != nil {
 		return wrapWorkItemScopePartialWrite("work_item", total, partition, err)

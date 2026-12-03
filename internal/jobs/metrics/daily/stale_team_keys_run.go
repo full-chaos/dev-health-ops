@@ -319,6 +319,9 @@ func (retractor *RunStaleKeyRetractor) RetractStaleKeys(ctx context.Context, run
 			return 0, err
 		}
 		for _, table := range OrganizationRunStaleKeyTables() {
+			if !familyInRunScope(run, table.Family) {
+				continue
+			}
 			steps = append(steps, func() (string, int, int, error) {
 				result, err := retractStaleTeamKeysOutsideRun(ctx, conn, table, run.OrganizationID, day,
 					ownedScope, readPresent, retractor.nowUTC())

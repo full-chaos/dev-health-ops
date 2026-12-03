@@ -1,9 +1,11 @@
 package workflows_test
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,6 +25,8 @@ type faninOpts struct {
 	baseMissing      bool
 	overrideFamily   string
 	overrideScenario string
+	workflowRoot     string
+	release          bool
 }
 
 type faninResult struct {
@@ -70,7 +74,7 @@ func runFaninStep(t *testing.T, scenario string, o faninOpts) faninResult {
 		t.Fatal(err)
 	}
 	script := filepath.Join(dir, "fanin.sh")
-	if err := os.WriteFile(script, []byte(faninLatestTagScript(t, root)), 0o644); err != nil {
+	if err := os.WriteFile(script, []byte(faninLatestTagScript(t, cmp.Or(o.workflowRoot, root))), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	record, gitLog, mergeBase := filepath.Join(dir, "record.txt"), filepath.Join(dir, "git_log_called.txt"), filepath.Join(dir, "git_merge_base_called.txt")
@@ -81,9 +85,10 @@ func runFaninStep(t *testing.T, scenario string, o faninOpts) faninResult {
 	if o.ancestor {
 		ancestor = "true"
 	}
+	isRelease := fmt.Sprint(o.release)
 	env := inheritedEnv(nil,
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"BUILT_SHA=deadbeef1234567890deadbeef1234567890dead0", "OWNER=full-chaos", "IS_RELEASE=false", "IS_MAIN_REF=true",
+		"BUILT_SHA=deadbeef1234567890deadbeef1234567890dead0", "OWNER=full-chaos", "IS_RELEASE="+isRelease, "IS_MAIN_REF=true",
 		"REF_IS_BRANCH=false", "BRANCH_TAG=", "SCENARIO="+scenario, "RECORD_FILE="+record,
 		"GIT_LOG_CALLED_FILE="+gitLog, "GIT_MERGE_BASE_CALLED_FILE="+mergeBase, "LABELLED_REVISION="+faninLabelledRevision,
 		"MERGE_BASE_IS_ANCESTOR="+ancestor, "DIGEST_WALK_CANDIDATES="+strings.Join(o.candidates, "\n"),
@@ -192,4 +197,118 @@ func TestFanInLatestResolvesAPromotedPRHeadLabelByDigestWalk(t *testing.T) {
 		candidates: []string{"1111111111111111111111111111111111111a", "2222222222222222222222222222222222222b"}, matchShort: "2222222"})
 	faninWant(t, r.code == 0 && r.gitLog && !r.mergeBase, "a :latest label commit absent from the clone must use the digest walk, never decline on ancestry (exit %d)\n%s", r.code, r.stdout)
 	faninWant(t, strings.Contains(r.stdout, "not in this clone") && strings.Contains(r.record, ":latest"), "the promoted-head fallback must tag latest: %q", r.record)
+}
+
+// CHAOS-6503: publication contract. The step's recorded `imagetools create` calls ARE what reaches the registry: every
+// family, each with its moving tags, from that family's own immutable sha tag. A family dropped from the list, a moving
+// tag dropped from a call or a call sourced from the wrong tag leaves the source-text assertions green.
+var faninFamilies = []string{
+	"dev-health-go-operator", "dev-health-go-contractcheck", "dev-health-go-migrate", "dev-health-go-dho",
+	"dev-health-go-auth-service", "dev-health-go-auth-migrate", "dev-health-go-api-tools",
+}
+
+const faninPublishedImagePrefix = "ghcr.io/full-chaos/"
+const faninBuiltSource = "sha-deadbee"
+
+func faninPublicationViolations(record string, wantTags []string) []string {
+	got := map[string][]string{}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(record), "\n") {
+		f := strings.Fields(strings.TrimPrefix(line, "CREATE: "))
+		if len(f) < 4 || f[0] != "buildx" || f[1] != "imagetools" || f[2] != "create" {
+			continue
+		}
+		var tags []string
+		var image, source string
+		for i := 3; i < len(f); i++ {
+			if f[i] == "-t" && i+1 < len(f) {
+				ref := strings.TrimPrefix(f[i+1], faninPublishedImagePrefix)
+				name, tag, _ := strings.Cut(ref, ":")
+				image = name
+				tags = append(tags, tag)
+				i++
+				continue
+			}
+			src := strings.TrimPrefix(f[i], faninPublishedImagePrefix)
+			if name, tag, _ := strings.Cut(src, ":"); name == image && tag == faninBuiltSource {
+				source = src
+			}
+		}
+		if source == "" {
+			out = append(out, fmt.Sprintf("create for %s is not sourced from its own %s tag: %q", image, faninBuiltSource, line))
+		}
+		slices.Sort(tags)
+		got[image] = append(got[image], tags...)
+	}
+	for _, fam := range faninFamilies {
+		tags, ok := got[fam]
+		if !ok {
+			out = append(out, fmt.Sprintf("family %s was never published", fam))
+			continue
+		}
+		slices.Sort(tags)
+		if !slices.Equal(tags, wantTags) {
+			out = append(out, fmt.Sprintf("family %s moving tags = %v, want %v", fam, tags, wantTags))
+		}
+	}
+	for fam := range got {
+		if !slices.Contains(faninFamilies, fam) {
+			out = append(out, fmt.Sprintf("unexpected family %s published", fam))
+		}
+	}
+	return out
+}
+
+type faninPublicationCase struct {
+	name string
+	scn  string
+	o    faninOpts
+	want []string
+}
+
+func faninPublicationCases() []faninPublicationCase {
+	return []faninPublicationCase{
+		{"bootstrap tags latest and main on every family", "absent", faninOpts{}, []string{"latest", "main"}},
+		{"a true descendant moves latest and main on every family", "labelled", faninOpts{ancestor: true}, []string{"latest", "main"}},
+		{"a release moves latest on every family", "labelled", faninOpts{release: true}, []string{"latest"}},
+	}
+}
+
+func TestFanInPublishesEveryFamilyItsMovingTags(t *testing.T) {
+	t.Parallel()
+	for _, c := range faninPublicationCases() {
+		t.Run(c.name, func(t *testing.T) {
+			r := runFaninStep(t, c.scn, c.o)
+			faninWant(t, r.code == 0, "the fan-in step failed (exit %d):\n%s", r.code, r.stdout)
+			v := faninPublicationViolations(r.record, c.want)
+			faninWant(t, len(v) == 0, "publication contract broken:\n%s\nrecord:\n%s", strings.Join(v, "\n"), r.record)
+		})
+	}
+}
+
+func TestFanInPublicationPlantedDefects(t *testing.T) {
+	t.Parallel()
+	const wf = ".github/workflows/docker-images.yml"
+	root := rootOf(t)
+	for _, p := range []struct {
+		label string
+		mut   mutation
+		scn   string
+		o     faninOpts
+		want  []string
+		found string
+	}{
+		{"planted: dho family dropped from the fan-in list", mutation{wf, " dev-health-go-dho", ""}, "absent", faninOpts{}, []string{"latest", "main"}, "family dev-health-go-dho was never published"},
+		{"planted: main tag dropped from the bootstrap create", mutation{wf, `-t "${image}:latest" -t "${image}:main" "${source_ref}"`, allMarker + `-t "${image}:latest" "${source_ref}"`}, "absent", faninOpts{}, []string{"latest", "main"}, "moving tags = [latest], want [latest main]"},
+		{"planted: create sourced from the wrong tag", mutation{wf, `source_ref="${image}:sha-${short_sha}"`, `source_ref="${image}:sha-0000000"`}, "absent", faninOpts{}, []string{"latest", "main"}, "is not sourced from its own sha-deadbee tag"},
+		{"planted: release tags nothing", mutation{wf, `docker buildx imagetools create -t "${image}:latest" "${source_ref}"`, "true"}, "labelled", faninOpts{release: true}, []string{"latest"}, "was never published"},
+	} {
+		t.Run(p.label, func(t *testing.T) {
+			tree := plantTree(t, root, []string{wf}, p.mut)
+			p.o.workflowRoot = tree
+			r := runFaninStep(t, p.scn, p.o)
+			v := faninPublicationViolations(r.record, p.want)
+			faninWant(t, strings.Contains(strings.Join(v, "\n"), p.found), "%s: planted defect not caught; want %q in:\n%s", p.label, p.found, strings.Join(v, "\n"))
+		})
+	}
 }

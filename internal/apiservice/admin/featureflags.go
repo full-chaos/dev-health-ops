@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
@@ -298,6 +299,18 @@ func (h *handlers) createFeatureOverride(w http.ResponseWriter, r *http.Request)
 	if flag == nil {
 		policy.WriteDetail(w, http.StatusNotFound, "Feature flag not found", nil)
 		return
+	}
+	if canonical := licensing.CanonicalFeatureKey(flag.Key); canonical != flag.Key {
+		flag, err = scanFeatureFlag(h.store.Pool.QueryRow(ctx, `SELECT `+featureFlagColumns+` FROM feature_flags WHERE key = $1`, canonical))
+		if err != nil {
+			h.internalError(ctx, w, "look up canonical feature flag", err)
+			return
+		}
+		if flag == nil {
+			policy.WriteDetail(w, http.StatusNotFound, "Feature flag not found", nil)
+			return
+		}
+		featureID = flag.ID
 	}
 	exists, err := entitlements.Exists(ctx, h.store.Pool, orgID, featureID)
 	if err != nil {

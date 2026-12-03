@@ -68,4 +68,4 @@ var issueTypeLeadSource = `(
     WHERE (ifNull(toString(copy_row.repo_id), ''), copy_row.day) IN (` + issueTypeLiveRepoDays + `)
 ) AS pooled_issue_type_items`
 
-const issueTypeLeadUpperMedian = "if(count(" + issueTypeLeadSample + ") = 0, NULL, quantileExactHigh(0.5)(" + issueTypeLeadSample + "))"
+const issueTypeLeadUpperMedian = "if(count(" + issueTypeLeadSample + ") = 0, NULL, quantileExactInclusive(0.5)(" + issueTypeLeadSample + "))"

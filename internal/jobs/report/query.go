@@ -665,9 +665,6 @@ func buildChartWhere(spec ChartSpec, definition metricDefinition) (string, []any
 	case spec.GroupBy != "team":
 		// A team group filters its owner join instead (buildChartQuery): the same bindings twice would collide.
 		condition, bindings := teamscope.RepoCondition(spec.OrganizationID, "toString(repo_id)", spec.FilterTeams, *definition.ownersAsOf)
-		if condition == "" {
-			condition = "0"
-		}
 		named, err := pooledNamedArguments(bindings)
 		if err != nil {
 			return "", nil, err

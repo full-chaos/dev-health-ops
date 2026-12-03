@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
@@ -51,9 +52,11 @@ func newTestopsOwner(orgID string, measure Measure, dims []Dimension, useInvestm
 	asOf := time.Now().UTC()
 	fromWhere, bindings := teamscope.OwnershipFromWhere(orgID, asOf)
 	scopeFilter := ""
-	if ids := scopedTeamIDs(filters); len(ids) > 0 {
+	if ids := scopedTeamIDs(filters); teamscope.BlankOnly(ids) {
+		scopeFilter = "\n      AND " + teamscope.NoMatchCondition
+	} else if len(ids) > 0 {
 		scopeFilter = fmt.Sprintf("\n      AND o.team_id IN {%s:Array(String)}", teamscope.BindingTeamIDs)
-		bindings = append(bindings, clickhouse.Binding{Name: teamscope.BindingTeamIDs, Value: ids})
+		bindings = append(bindings, clickhouse.Binding{Name: teamscope.BindingTeamIDs, Value: usableTeamIDs(ids)})
 	}
 	owner.join = fmt.Sprintf(`
 INNER JOIN (
@@ -93,11 +96,15 @@ func scopedTeamIDs(filters *model.FilterInput) []string {
 	if filters == nil || filters.Scope == nil || filters.Scope.Level != model.ScopeLevelInputTeam {
 		return nil
 	}
-	var ids []string
-	for _, id := range filters.Scope.Ids {
-		if id != "" {
-			ids = append(ids, id)
+	return filters.Scope.Ids
+}
+
+func usableTeamIDs(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if strings.TrimSpace(id) != "" {
+			out = append(out, id)
 		}
 	}
-	return ids
+	return out
 }

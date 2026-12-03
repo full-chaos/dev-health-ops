@@ -96,7 +96,7 @@ func TestRealClickHouse_TestopsRiskScope(t *testing.T) {
 	}{
 		{name: "no scope", conf: (0.8 + 0.6 + 0.2) / 3, drag: 15, stb: (0.9 + 0.7 + 0.1) / 3, quadrant: []string{"acme/lib", "acme/api", "acme/web"}},
 		{name: "empty lists are no scope", repos: []string{}, teams: []string{}, conf: (0.8 + 0.6 + 0.2) / 3, drag: 15, stb: (0.9 + 0.7 + 0.1) / 3, quadrant: []string{"acme/lib", "acme/api", "acme/web"}},
-		{name: "blank team id is the organization", teams: []string{""}, conf: (0.8 + 0.6 + 0.2) / 3, drag: 15, stb: (0.9 + 0.7 + 0.1) / 3, quadrant: []string{"acme/lib", "acme/api", "acme/web"}},
+		{name: "blank team id matches nothing", teams: []string{""}, none: true, ownsNone: true},
 		{name: "repository by name", repos: []string{"acme/web"}, conf: 0.8, drag: 2, stb: 0.9, quadrant: []string{"acme/web"}},
 		{name: "repository by id", repos: []string{rB}, conf: 0.6, drag: 3, stb: 0.7, quadrant: []string{"acme/api"}},
 		{name: "blank repository id matches nothing", repos: []string{""}, none: true},

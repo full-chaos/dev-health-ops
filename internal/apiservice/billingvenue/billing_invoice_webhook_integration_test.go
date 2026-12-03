@@ -153,8 +153,8 @@ func TestInvoiceWebhookAppliesTestModeEvents(t *testing.T) {
 		object["amount_remaining"] = 400
 	})
 	send("voided with an open payload", "evt_in_vopen", "invoice.voided", invoice("in_vopen", "open", nil, unknownParent, map[string]any{"org_id": orgD}, "cus_other"))
-	// Amounts beyond the int4 columns (a large JPY invoice, a large line)
-	// are refused, never stored as another number; one that fits is kept.
+	// Amounts beyond int32 (a large JPY invoice, a large line) are stored as
+	// sent in the bigint columns (CHAOS-6613), like the one at the limit.
 	for _, field := range []string{"amount_due", "amount_paid", "amount_remaining", "attempt_count"} {
 		send(field+" beyond int4", "evt_in_large_"+field, "invoice.finalized", func(object map[string]any) {
 			invoice("in_large_"+field, "open", nil, unknownParent, map[string]any{"org_id": orgD}, "cus_other")(object)
@@ -267,12 +267,21 @@ func TestInvoiceWebhookAppliesTestModeEvents(t *testing.T) {
 		orgB+" 11111111-0000-4000-8000-0000000000aa")
 	expect("in_rem: paid clears amount_remaining", row(`SELECT status, amount_remaining FROM invoices WHERE stripe_invoice_id = 'in_rem'`), "paid 0")
 	expect("in_vopen: voided is void", row(`SELECT status, voided_at IS NOT NULL FROM invoices WHERE stripe_invoice_id = 'in_vopen'`), "void true")
-	expect("amounts beyond int4 refused, the limits kept", row(`SELECT string_agg(i.stripe_invoice_id || '=' || i.amount_due::text || '/' || l.amount::text, ','
-		ORDER BY i.stripe_invoice_id) FROM invoices i LEFT JOIN invoice_line_items l ON l.invoice_id = i.id
+	expect("amounts beyond int32 stored as sent, the limits kept", row(`SELECT string_agg(i.stripe_invoice_id || '=' || concat_ws('/', i.amount_due, i.amount_paid,
+		i.amount_remaining, i.attempt_count, l.amount, l.quantity), ',' ORDER BY i.stripe_invoice_id) FROM invoices i LEFT JOIN invoice_line_items l ON l.invoice_id = i.id
 		WHERE i.stripe_invoice_id LIKE 'in\_large\_%' OR i.stripe_invoice_id LIKE 'in\_line\_%' OR i.stripe_invoice_id = 'in_int4'`),
-		"in_int4=2147483647/-2147483648")
+		strings.Join([]string{
+			"in_int4=2147483647/1000/2147483647/1/-2147483648/1",
+			"in_large_amount_due=2147483648/1000/0/1/1000/1",
+			"in_large_amount_paid=1000/2147483648/0/1/1000/1",
+			"in_large_amount_remaining=1000/1000/2147483648/1/1000/1",
+			"in_large_attempt_count=1000/1000/0/2147483648/1000/1",
+			"in_line_amount=1000/1000/0/1/2147483648/1",
+			"in_line_negative_amount=1000/1000/0/1/-2147483649/1",
+			"in_line_quantity=1000/1000/0/1/1000/2147483648",
+		}, ","))
 	expect("in_fp: failed, then paid", row(`SELECT status FROM invoices WHERE stripe_invoice_id = 'in_fp'`), "paid")
-	expect("in_more: every line read from Stripe", row(`SELECT count(*), sum(l.amount), sum(l.quantity), min(l.stripe_price_id), count(l.period_start)
+	expect("in_more: every line read from Stripe", row(`SELECT count(*), sum(l.amount)::bigint, sum(l.quantity)::bigint, min(l.stripe_price_id), count(l.period_start)
 		FROM invoice_line_items l JOIN invoices i ON i.id = l.invoice_id WHERE i.stripe_invoice_id = 'in_more'`), "5 1500 15 price_more 5")
 	expect("in_more_fail: nothing written", row(`SELECT count(*) FROM invoices WHERE stripe_invoice_id = 'in_more_fail'`), "0")
 	expect("no org, org not a uuid: nothing written", row(`SELECT count(*) FROM invoices WHERE stripe_invoice_id IN ('in_none', 'in_bad')`), "0")

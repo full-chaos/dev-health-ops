@@ -85,6 +85,7 @@ func f16Call0(t *testing.T, run *f6Run, phase string) (map[string]map[string]str
 // TestFloor13902v16SizeCall0RunsOnCI: the exact call-0 text on CI data (3 repos, every row of a set in them; 3 data parts per table):
 // 3 rows, org marks and rows > 0, a non-zero bounds_hash per set, read_rows <= its own cap; and its cost gate fires (code 395).
 func TestFloor13902v16SizeCall0RunsOnCI(t *testing.T) {
+	t.Skip("FLOOR-13902-17 (F1, pm ruling after SIZE-13902-9 call 0 run B = MOVED): the bounds forms of FLOOR-13902-16 are VOID; the F1 cells are in floor13902_17_f1_integration_test.go")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	f3Pin(t, "SIZE-13902-9", f16Size0, f16Size0SHA256)
@@ -114,6 +115,7 @@ func TestFloor13902v16SizeCall0RunsOnCI(t *testing.T) {
 // MERGE (OPTIMIZE FINAL): the bounds_hash of each set moves with the marks (the floor lib then STOPs the set; that STOP is stage 2). An
 // unchanged hash after a step must mean unchanged cut keys (checked by the cut count of the same query).
 func TestFloor13902v16BoundsHashMovesOnMergeAndInsert(t *testing.T) {
+	t.Skip("FLOOR-13902-17 (F1, pm ruling after SIZE-13902-9 call 0 run B = MOVED): the bounds forms of FLOOR-13902-16 are VOID; the F1 cells are in floor13902_17_f1_integration_test.go")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	conn := f3Schema(t, ctx, map[string]bool{"test_suite_results": true, "ci_pipeline_runs": true})

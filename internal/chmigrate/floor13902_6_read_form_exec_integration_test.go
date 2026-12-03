@@ -19,18 +19,44 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/chmigrate"
 )
 
-// Throwaway exec proof of FLOOR-13902-15 + SIZE-13902-8 (CHAOS-13902, card -40 / -39; -15: the 20 test-suite run parts, K 22, a T2 arm; -14: the stmt2 / stmt6 sets in 8 / 7 FINAL hash parts gated on the hashed scan u, K 15; stmt1 set K 9; file name and Test names keep -6 / v6 / v10): not for merge.
+// Throwaway exec proof of FLOOR-13902-17 (F1 key ranges; the cells of the F1 grid in floor13902_17_f1_integration_test.go) + SIZE-13902-8 (CHAOS-13902, card -39; -15: the 20 test-suite run parts, K 22, a T2 arm; -14: the stmt2 / stmt6 sets in 8 / 7 FINAL hash parts gated on the hashed scan u, K 15; stmt1 set K 9; file name and Test names keep -6 / v6 / v10): not for merge.
 // f6Form = the lane file with every prod-derived literal swapped to a synthetic value (the org prefix -> f0f0f0f0, the Q0 window day ->
 // 2031-01-02, its two times -> 03:04:00 and 03:07:00). Its sha256 is pinned. f10Stmt1 / f10Stmt2 / f10Stmt6 = the FLOOR-13902-10 stmt1 /
 // stmt2 / stmt6 cuts (swapped, pinned): the reference of their hash parts (f11Sets). f9Stmt3 / f9Stmt4 = the FLOOR-13902-9 stmt3 / stmt4
 // cuts (swapped, pinned): the reference of their parts (stmt3 + stmt17 + stmt18, stmt4 + stmt19). f6Size = SIZE-13902-8 (7 statements,
 // swapped, pinned). It reuses the FLOOR-13902-5 cell (f3*) and FLOOR-13902-2 cell (floor2*) helpers.
 const (
-	f6SHA256 = "7f9063d055189ff6cb81699891d5279731fd7733f67e3487744387f082a17b0f"
+	f6SHA256 = "274d662a9211d7d64227e0b2a5f7d7e69125c237cde37b73f872040406632467"
 	m1       = "7a7a7a7a-0000-4000-8000-00000000007a"
 )
 
-const f6Form = `-- FLOOR-13902-15: raw floor + gone-repository read of CHAOS-13902 (card -40 / -39, the lead picks), every family the recompute can ERASE.
+const f6Form = `-- FLOOR-13902-17: raw floor + gone-repository read of CHAOS-13902 (card -39), every family the recompute can ERASE.
+--   ClickHouse, SELECT only. Lane l13902-38 (lead fcsup), 2026-12-03. Prod: NOT EXECUTED. Plan: PLAN-13902-38-10 / -11 / -12 (F1, pm ruling
+--   after SIZE-13902-9 call 0: F1 for ALL three sets, one form).
+-- Hunks vs FLOOR-13902-15 78246118a279 (FLOOR-13902-16 = the index / bytes bounds forms, VOID, never a lane file):
+--   H1 this header block (NEW).
+--   H2 the run-part set (stmt5, stmt8, stmt9..stmt16, stmt36..stmt45; N_max 20, K 22), the stmt2 set (stmt2, stmt23..stmt27, stmt31,
+--      stmt32 + NEW stmt46, stmt47; N_max 10, K 18) and the stmt6 set (stmt6, stmt28..stmt30, stmt33..stmt35; N_max 7, K 15): the hash part
+--      filters (cityHash64(run_id) % N = p, cityHash64(day) % N = p) -> F1 KEY RANGES: the placeholder F1_RAW_S<n> (in double braces) on the raw arms (the FINAL reads)
+--      and F1_STO_S<n> on the stored arms of statement n. Gate: + mark ORG-1 (org_gate, STOP-ORG-MARKS, mergeTreeIndex of each raw
+--      table, after the cost gate); u_part on the same atoms + the edge of each FINAL table; cost cap + the mergeTreeIndex rows, s + 2 per
+--      raw table. The run-part stored arm keeps NO part filter (every part outputs every stored scope: the -15 MIN merge, ts_n 20, stays).
+--   Every other statement (stmt1, stmt3, stmt4, stmt7, stmt17..stmt22), Q0 and the 18 output columns: byte-equal to FLOOR-13902-15.
+-- F1 grid (constants, no data read for the bounds; nothing moves on an insert or a merge):
+--   repo cell I of a row = the count of C_h <= repo_id, h = 1..15, C_h = toUUID('<h>0000000-0000-0000-<80 + 4h, hex>00-000000000000') (both
+--   UUID halves rise with h, so the C_h order is the same whichever half ClickHouse compares first; CI F1-COVER checks it),
+--   run cell J (depth D = 3..6): S_0 = '' (J 0 = run_id < '000'), S_j = (j - 1) as D digits (j = 1..10^D), S_(10^D+1) = ':' (every run_id
+--   whose first byte is above '9'); J = the largest j with S_j <= run_id (byte order). Cell = I x (10^D + 2) + J: the cell order is the
+--   key order inside one repo (a cell of several repos is one run_id range per repo: the edge counts the repos).
+--   Part p = the cells [start_p, start_(p+1)) of the SIZE-13902-10 call-T tiling (start_0 = 0):
+--     raw   lower (I, J) >= (i, j): repo_id >= C_(i+1) OR (repo_id >= C_i AND run_id >= S_j)   (none for (0, 0))
+--     raw   upper (I, J) <  (i, j): repo_id <  C_(i+1) AND (repo_id <  C_i OR run_id <  S_j)   (none for the last part)
+--     (C_0 = -inf, C_16 = +inf, S_0 = '': the side that is always true is left out). Stored: a repo's rows go to the part that holds its
+--     cell (I, 0): lower repo_id >= C_i (j = 0) / repo_id >= C_(i+1) (j > 0); upper repo_id < C_i (j = 0) / repo_id < C_(i+1) (j > 0).
+--   f1-fill.sh (l13902-scripts-24) checks the call-T out (exit 3 on any miss) and writes the atoms per statement; a part p >= N = '0'.
+-- FORTY-SEVEN data statements, one per connector call, file order stmt1, stmt2, ..., stmt47 (cut marker '-- stmtN ' with the space); every
+--   sent statement <= 14,000 chars AS FILLED (CI cell, longest D6 atoms). No prod value in this file (its CI copy is public).
+-- FLOOR-13902-15: raw floor + gone-repository read of CHAOS-13902 (card -40 / -39, the lead picks), every family the recompute can ERASE.
 --   ClickHouse, SELECT only. Lane l13902-38 (lead fcsup), 2026-12-03. Prod: NOT EXECUTED. Plan: PLAN-13902-38-5 (acp read OPEN).
 -- Hunks vs FLOOR-13902-14 637a7c508eb0 (pushed at #7152 db9f30f7c97e; its K measure: Go run 47028684445, job 143988777865):
 --   H1 this header block (NEW).
@@ -414,35 +440,40 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt2 CI PIPELINE families, PART 1 of 8 of FLOOR-13902-10 stmt2 (split by hash: stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32,
---   part p = 0; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 8 = 0 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id) % 8 = 0 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt2 with these part filters, the stmt literal 2,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 8 parts.
+-- stmt2 CI PIPELINE families, PART 1 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 0; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S2}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S2}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt2 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
 -- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
---   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table); f 2; s 7 = 1 (ORG-1) + 6 u_part scans (one per table
---   of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 8 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 0 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S2}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0 AND cost_gate = 0)) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -462,31 +493,31 @@ FROM (
     FROM (
     SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 0
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S2}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -499,10 +530,10 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 0 AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S2}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
     UNION ALL
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 0 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S2}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
   SELECT toUInt8(2) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
@@ -669,7 +700,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt5 TESTOPS TEST family, RUN PART 0 of 20 (the runs with cityHash64(run_id) % 20 = 0; scope = repo): FLOOR-13902-5 stmt2
+-- stmt5 TESTOPS TEST family, RUN PART 0 of 20 (F1 key range, part p = 0 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S5}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -701,11 +736,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 0 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S5}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -745,7 +781,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 0) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S5}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -758,27 +794,33 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt6 TESTOPS COVERAGE family, PART 1 of 7 of FLOOR-13902-10 stmt6 (split by hash: stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35,
---   part p = 0; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 7 = 0 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id), coverage_snapshots cityHash64(run_id) % 7 = 0 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt6 with these part filters, the stmt literal 6,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 7 parts.
--- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table); f 2,
---   s 4 = 1 (ORG-1) + 3 u_part scans (one per table of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+-- stmt6 TESTOPS COVERAGE family, PART 1 of 7 of FLOOR-13902-10 stmt6 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35 = parts 0..6; part p = 0; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, coverage_snapshots, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S6}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S6}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt6 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 7 parts.
+-- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table), f 2,
+--   s 8 = 1 (ORG-1) + 3 u_part scans + 2 mark ORG-1 + 2 edge reads of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of
+--   ci_pipeline_runs and coverage_snapshots).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs and coverage_snapshots
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(15 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 15 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 9 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs', 'coverage_snapshots')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 0 AND cost_gate = 0)
-   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) FROM coverage_snapshots
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 0 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1 OR (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S6}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'coverage_snapshots') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + count(), greatest(count(), 1)) FROM coverage_snapshots
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S6}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_coverage_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 0 AND cost_gate = 0)) AS u_part,
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S6}} AND org_gate = 0)) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -799,7 +841,7 @@ FROM (
     FROM (
     SELECT 'testops_coverage_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_coverage_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 0
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S6}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -808,12 +850,12 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 0 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S6}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
     UNION ALL
     SELECT 'coverage_snapshots' AS r_raw, toString(cs.c_repo) AS r_scope, min(toDate(pr.p_started)) AS f, toUInt8(1) AS present
-    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 0) AS cs
+    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S6}}) AS cs
     INNER JOIN (SELECT org_id AS p_org, repo_id AS p_repo, run_id AS p_run, started_at AS p_started FROM ci_pipeline_runs FINAL
-                WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 0) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
+                WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S6}}) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
     GROUP BY cs.c_repo
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
@@ -894,7 +936,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt8 TESTOPS TEST family, RUN PART 1 of 20 (the runs with cityHash64(run_id) % 20 = 1; scope = repo): FLOOR-13902-5 stmt2
+-- stmt8 TESTOPS TEST family, RUN PART 1 of 20 (F1 key range, part p = 1 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S8}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -926,11 +972,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 1 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S8}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -970,7 +1017,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 1) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S8}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -983,7 +1030,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt9 TESTOPS TEST family, RUN PART 2 of 20 (the runs with cityHash64(run_id) % 20 = 2; scope = repo): FLOOR-13902-5 stmt2
+-- stmt9 TESTOPS TEST family, RUN PART 2 of 20 (F1 key range, part p = 2 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S9}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -1015,11 +1066,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 2 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S9}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -1059,7 +1111,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 2) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S9}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -1072,7 +1124,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt10 TESTOPS TEST family, RUN PART 3 of 20 (the runs with cityHash64(run_id) % 20 = 3; scope = repo): FLOOR-13902-5 stmt2
+-- stmt10 TESTOPS TEST family, RUN PART 3 of 20 (F1 key range, part p = 3 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S10}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -1104,11 +1160,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 3 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S10}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -1148,7 +1205,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 3) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S10}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -1161,7 +1218,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt11 TESTOPS TEST family, RUN PART 4 of 20 (the runs with cityHash64(run_id) % 20 = 4; scope = repo): FLOOR-13902-5 stmt2
+-- stmt11 TESTOPS TEST family, RUN PART 4 of 20 (F1 key range, part p = 4 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S11}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -1193,11 +1254,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 4 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S11}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -1237,7 +1299,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 4) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S11}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -1250,7 +1312,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt12 TESTOPS TEST family, RUN PART 5 of 20 (the runs with cityHash64(run_id) % 20 = 5; scope = repo): FLOOR-13902-5 stmt2
+-- stmt12 TESTOPS TEST family, RUN PART 5 of 20 (F1 key range, part p = 5 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S12}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -1282,11 +1348,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 5 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S12}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -1326,7 +1393,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 5) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S12}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -1339,7 +1406,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt13 TESTOPS TEST family, RUN PART 6 of 20 (the runs with cityHash64(run_id) % 20 = 6; scope = repo): FLOOR-13902-5 stmt2
+-- stmt13 TESTOPS TEST family, RUN PART 6 of 20 (F1 key range, part p = 6 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S13}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -1371,11 +1442,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 6 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S13}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -1415,7 +1487,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 6) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S13}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -1428,7 +1500,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt14 TESTOPS TEST family, RUN PART 7 of 20 (the runs with cityHash64(run_id) % 20 = 7; scope = repo): FLOOR-13902-5 stmt2
+-- stmt14 TESTOPS TEST family, RUN PART 7 of 20 (F1 key range, part p = 7 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S14}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -1460,11 +1536,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 7 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S14}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -1504,7 +1581,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 7) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S14}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -1517,7 +1594,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt15 TESTOPS TEST family, RUN PART 8 of 20 (the runs with cityHash64(run_id) % 20 = 8; scope = repo): FLOOR-13902-5 stmt2
+-- stmt15 TESTOPS TEST family, RUN PART 8 of 20 (F1 key range, part p = 8 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S15}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -1549,11 +1630,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 8 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S15}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -1593,7 +1675,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 8) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S15}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -1606,7 +1688,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt16 TESTOPS TEST family, RUN PART 9 of 20 (the runs with cityHash64(run_id) % 20 = 9; scope = repo): FLOOR-13902-5 stmt2
+-- stmt16 TESTOPS TEST family, RUN PART 9 of 20 (F1 key range, part p = 9 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S16}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -1638,11 +1724,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 9 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S16}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -1682,7 +1769,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 9) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S16}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -2212,35 +2299,40 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt23 CI PIPELINE families, PART 2 of 8 of FLOOR-13902-10 stmt2 (split by hash: stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32,
---   part p = 1; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 8 = 1 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id) % 8 = 1 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt2 with these part filters, the stmt literal 23,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 8 parts.
+-- stmt23 CI PIPELINE families, PART 2 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 1; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S23}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S23}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt23 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
 -- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
---   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table); f 2; s 7 = 1 (ORG-1) + 6 u_part scans (one per table
---   of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 8 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 1 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S23}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1 AND cost_gate = 0)) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -2260,31 +2352,31 @@ FROM (
     FROM (
     SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 1
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S23}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -2297,10 +2389,10 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 1 AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S23}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
     UNION ALL
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 1 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S23}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
   SELECT toUInt8(23) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
@@ -2309,35 +2401,40 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt24 CI PIPELINE families, PART 3 of 8 of FLOOR-13902-10 stmt2 (split by hash: stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32,
---   part p = 2; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 8 = 2 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id) % 8 = 2 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt2 with these part filters, the stmt literal 24,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 8 parts.
+-- stmt24 CI PIPELINE families, PART 3 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 2; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S24}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S24}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt24 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
 -- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
---   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table); f 2; s 7 = 1 (ORG-1) + 6 u_part scans (one per table
---   of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 8 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 2 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S24}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2 AND cost_gate = 0)) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -2357,31 +2454,31 @@ FROM (
     FROM (
     SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 2
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S24}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -2394,10 +2491,10 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 2 AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S24}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
     UNION ALL
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 2 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S24}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
   SELECT toUInt8(24) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
@@ -2406,35 +2503,40 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt25 CI PIPELINE families, PART 4 of 8 of FLOOR-13902-10 stmt2 (split by hash: stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32,
---   part p = 3; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 8 = 3 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id) % 8 = 3 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt2 with these part filters, the stmt literal 25,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 8 parts.
+-- stmt25 CI PIPELINE families, PART 4 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 3; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S25}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S25}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt25 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
 -- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
---   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table); f 2; s 7 = 1 (ORG-1) + 6 u_part scans (one per table
---   of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 8 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 3 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S25}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3 AND cost_gate = 0)) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -2454,31 +2556,31 @@ FROM (
     FROM (
     SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 3
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S25}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -2491,10 +2593,10 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 3 AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S25}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
     UNION ALL
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 3 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S25}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
   SELECT toUInt8(25) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
@@ -2503,35 +2605,40 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt26 CI PIPELINE families, PART 5 of 8 of FLOOR-13902-10 stmt2 (split by hash: stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32,
---   part p = 4; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 8 = 4 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id) % 8 = 4 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt2 with these part filters, the stmt literal 26,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 8 parts.
+-- stmt26 CI PIPELINE families, PART 5 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 4; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S26}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S26}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt26 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
 -- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
---   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table); f 2; s 7 = 1 (ORG-1) + 6 u_part scans (one per table
---   of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 8 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 4 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S26}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4 AND cost_gate = 0)) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -2551,31 +2658,31 @@ FROM (
     FROM (
     SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 4
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S26}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -2588,10 +2695,10 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 4 AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S26}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
     UNION ALL
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 4 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S26}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
   SELECT toUInt8(26) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
@@ -2600,35 +2707,40 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt27 CI PIPELINE families, PART 6 of 8 of FLOOR-13902-10 stmt2 (split by hash: stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32,
---   part p = 5; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 8 = 5 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id) % 8 = 5 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt2 with these part filters, the stmt literal 27,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 8 parts.
+-- stmt27 CI PIPELINE families, PART 6 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 5; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S27}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S27}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt27 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
 -- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
---   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table); f 2; s 7 = 1 (ORG-1) + 6 u_part scans (one per table
---   of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 8 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 5 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S27}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5 AND cost_gate = 0)) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -2648,31 +2760,31 @@ FROM (
     FROM (
     SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 5
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S27}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -2685,10 +2797,10 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 5 AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S27}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
     UNION ALL
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 5 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S27}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
   SELECT toUInt8(27) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
@@ -2697,27 +2809,33 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt28 TESTOPS COVERAGE family, PART 2 of 7 of FLOOR-13902-10 stmt6 (split by hash: stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35,
---   part p = 1; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 7 = 1 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id), coverage_snapshots cityHash64(run_id) % 7 = 1 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt6 with these part filters, the stmt literal 28,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 7 parts.
--- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table); f 2,
---   s 4 = 1 (ORG-1) + 3 u_part scans (one per table of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+-- stmt28 TESTOPS COVERAGE family, PART 2 of 7 of FLOOR-13902-10 stmt6 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35 = parts 0..6; part p = 1; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, coverage_snapshots, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S28}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S28}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt28 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 7 parts.
+-- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table), f 2,
+--   s 8 = 1 (ORG-1) + 3 u_part scans + 2 mark ORG-1 + 2 edge reads of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of
+--   ci_pipeline_runs and coverage_snapshots).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs and coverage_snapshots
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(15 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 15 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 9 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs', 'coverage_snapshots')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 1 AND cost_gate = 0)
-   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) FROM coverage_snapshots
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 1 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1 OR (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S28}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'coverage_snapshots') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + count(), greatest(count(), 1)) FROM coverage_snapshots
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S28}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_coverage_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 1 AND cost_gate = 0)) AS u_part,
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S28}} AND org_gate = 0)) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -2738,7 +2856,7 @@ FROM (
     FROM (
     SELECT 'testops_coverage_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_coverage_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 1
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S28}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -2747,12 +2865,12 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 1 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S28}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
     UNION ALL
     SELECT 'coverage_snapshots' AS r_raw, toString(cs.c_repo) AS r_scope, min(toDate(pr.p_started)) AS f, toUInt8(1) AS present
-    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 1) AS cs
+    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S28}}) AS cs
     INNER JOIN (SELECT org_id AS p_org, repo_id AS p_repo, run_id AS p_run, started_at AS p_started FROM ci_pipeline_runs FINAL
-                WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 1) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
+                WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S28}}) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
     GROUP BY cs.c_repo
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
@@ -2762,27 +2880,33 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt29 TESTOPS COVERAGE family, PART 3 of 7 of FLOOR-13902-10 stmt6 (split by hash: stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35,
---   part p = 2; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 7 = 2 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id), coverage_snapshots cityHash64(run_id) % 7 = 2 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt6 with these part filters, the stmt literal 29,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 7 parts.
--- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table); f 2,
---   s 4 = 1 (ORG-1) + 3 u_part scans (one per table of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+-- stmt29 TESTOPS COVERAGE family, PART 3 of 7 of FLOOR-13902-10 stmt6 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35 = parts 0..6; part p = 2; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, coverage_snapshots, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S29}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S29}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt29 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 7 parts.
+-- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table), f 2,
+--   s 8 = 1 (ORG-1) + 3 u_part scans + 2 mark ORG-1 + 2 edge reads of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of
+--   ci_pipeline_runs and coverage_snapshots).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs and coverage_snapshots
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(15 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 15 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 9 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs', 'coverage_snapshots')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 2 AND cost_gate = 0)
-   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) FROM coverage_snapshots
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 2 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1 OR (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S29}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'coverage_snapshots') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + count(), greatest(count(), 1)) FROM coverage_snapshots
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S29}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_coverage_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 2 AND cost_gate = 0)) AS u_part,
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S29}} AND org_gate = 0)) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -2803,7 +2927,7 @@ FROM (
     FROM (
     SELECT 'testops_coverage_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_coverage_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 2
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S29}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -2812,12 +2936,12 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 2 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S29}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
     UNION ALL
     SELECT 'coverage_snapshots' AS r_raw, toString(cs.c_repo) AS r_scope, min(toDate(pr.p_started)) AS f, toUInt8(1) AS present
-    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 2) AS cs
+    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S29}}) AS cs
     INNER JOIN (SELECT org_id AS p_org, repo_id AS p_repo, run_id AS p_run, started_at AS p_started FROM ci_pipeline_runs FINAL
-                WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 2) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
+                WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S29}}) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
     GROUP BY cs.c_repo
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
@@ -2827,27 +2951,33 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt30 TESTOPS COVERAGE family, PART 4 of 7 of FLOOR-13902-10 stmt6 (split by hash: stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35,
---   part p = 3; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 7 = 3 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id), coverage_snapshots cityHash64(run_id) % 7 = 3 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt6 with these part filters, the stmt literal 30,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 7 parts.
--- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table); f 2,
---   s 4 = 1 (ORG-1) + 3 u_part scans (one per table of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+-- stmt30 TESTOPS COVERAGE family, PART 4 of 7 of FLOOR-13902-10 stmt6 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35 = parts 0..6; part p = 3; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, coverage_snapshots, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S30}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S30}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt30 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 7 parts.
+-- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table), f 2,
+--   s 8 = 1 (ORG-1) + 3 u_part scans + 2 mark ORG-1 + 2 edge reads of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of
+--   ci_pipeline_runs and coverage_snapshots).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs and coverage_snapshots
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(15 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 15 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 9 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs', 'coverage_snapshots')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 3 AND cost_gate = 0)
-   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) FROM coverage_snapshots
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 3 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1 OR (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S30}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'coverage_snapshots') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + count(), greatest(count(), 1)) FROM coverage_snapshots
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S30}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_coverage_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 3 AND cost_gate = 0)) AS u_part,
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S30}} AND org_gate = 0)) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -2868,7 +2998,7 @@ FROM (
     FROM (
     SELECT 'testops_coverage_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_coverage_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 3
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S30}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -2877,12 +3007,12 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 3 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S30}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
     UNION ALL
     SELECT 'coverage_snapshots' AS r_raw, toString(cs.c_repo) AS r_scope, min(toDate(pr.p_started)) AS f, toUInt8(1) AS present
-    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 3) AS cs
+    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S30}}) AS cs
     INNER JOIN (SELECT org_id AS p_org, repo_id AS p_repo, run_id AS p_run, started_at AS p_started FROM ci_pipeline_runs FINAL
-                WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 3) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
+                WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S30}}) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
     GROUP BY cs.c_repo
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
@@ -2892,35 +3022,40 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt31 CI PIPELINE families, PART 7 of 8 of FLOOR-13902-10 stmt2 (split by hash: stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32,
---   part p = 6; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 8 = 6 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id) % 8 = 6 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt2 with these part filters, the stmt literal 31,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 8 parts.
+-- stmt31 CI PIPELINE families, PART 7 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 6; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S31}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S31}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt31 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
 -- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
---   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table); f 2; s 7 = 1 (ORG-1) + 6 u_part scans (one per table
---   of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 8 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 6 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S31}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6 AND cost_gate = 0)) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -2940,31 +3075,31 @@ FROM (
     FROM (
     SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 6
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S31}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -2977,10 +3112,10 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 6 AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S31}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
     UNION ALL
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 6 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S31}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
   SELECT toUInt8(31) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
@@ -2989,35 +3124,40 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt32 CI PIPELINE families, PART 8 of 8 of FLOOR-13902-10 stmt2 (split by hash: stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32,
---   part p = 7; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 8 = 7 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id) % 8 = 7 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt2 with these part filters, the stmt literal 32,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 8 parts.
+-- stmt32 CI PIPELINE families, PART 8 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 7; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S32}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S32}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt32 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
 -- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
---   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table); f 2; s 7 = 1 (ORG-1) + 6 u_part scans (one per table
---   of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 8 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 7 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S32}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7 AND cost_gate = 0)
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7 AND cost_gate = 0)) AS u_part,
-  (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
   o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
@@ -3037,31 +3177,31 @@ FROM (
     FROM (
     SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     UNION ALL
     SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 8 = 7
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S32}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -3074,10 +3214,10 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 7 AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S32}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
     UNION ALL
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 8 = 7 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S32}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
   SELECT toUInt8(32) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
@@ -3086,27 +3226,33 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt33 TESTOPS COVERAGE family, PART 5 of 7 of FLOOR-13902-10 stmt6 (split by hash: stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35,
---   part p = 4; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 7 = 4 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id), coverage_snapshots cityHash64(run_id) % 7 = 4 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt6 with these part filters, the stmt literal 33,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 7 parts.
--- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table); f 2,
---   s 4 = 1 (ORG-1) + 3 u_part scans (one per table of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+-- stmt33 TESTOPS COVERAGE family, PART 5 of 7 of FLOOR-13902-10 stmt6 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35 = parts 0..6; part p = 4; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, coverage_snapshots, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S33}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S33}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt33 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 7 parts.
+-- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table), f 2,
+--   s 8 = 1 (ORG-1) + 3 u_part scans + 2 mark ORG-1 + 2 edge reads of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of
+--   ci_pipeline_runs and coverage_snapshots).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs and coverage_snapshots
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(15 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 15 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 9 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs', 'coverage_snapshots')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 4 AND cost_gate = 0)
-   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) FROM coverage_snapshots
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 4 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1 OR (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S33}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'coverage_snapshots') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + count(), greatest(count(), 1)) FROM coverage_snapshots
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S33}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_coverage_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 4 AND cost_gate = 0)) AS u_part,
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S33}} AND org_gate = 0)) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3127,7 +3273,7 @@ FROM (
     FROM (
     SELECT 'testops_coverage_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_coverage_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 4
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S33}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -3136,12 +3282,12 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 4 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S33}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
     UNION ALL
     SELECT 'coverage_snapshots' AS r_raw, toString(cs.c_repo) AS r_scope, min(toDate(pr.p_started)) AS f, toUInt8(1) AS present
-    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 4) AS cs
+    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S33}}) AS cs
     INNER JOIN (SELECT org_id AS p_org, repo_id AS p_repo, run_id AS p_run, started_at AS p_started FROM ci_pipeline_runs FINAL
-                WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 4) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
+                WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S33}}) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
     GROUP BY cs.c_repo
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
@@ -3151,27 +3297,33 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt34 TESTOPS COVERAGE family, PART 6 of 7 of FLOOR-13902-10 stmt6 (split by hash: stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35,
---   part p = 5; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 7 = 5 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id), coverage_snapshots cityHash64(run_id) % 7 = 5 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt6 with these part filters, the stmt literal 34,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 7 parts.
--- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table); f 2,
---   s 4 = 1 (ORG-1) + 3 u_part scans (one per table of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+-- stmt34 TESTOPS COVERAGE family, PART 6 of 7 of FLOOR-13902-10 stmt6 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35 = parts 0..6; part p = 5; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, coverage_snapshots, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S34}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S34}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt34 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 7 parts.
+-- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table), f 2,
+--   s 8 = 1 (ORG-1) + 3 u_part scans + 2 mark ORG-1 + 2 edge reads of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of
+--   ci_pipeline_runs and coverage_snapshots).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs and coverage_snapshots
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(15 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 15 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 9 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs', 'coverage_snapshots')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 5 AND cost_gate = 0)
-   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) FROM coverage_snapshots
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 5 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1 OR (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S34}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'coverage_snapshots') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + count(), greatest(count(), 1)) FROM coverage_snapshots
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S34}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_coverage_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 5 AND cost_gate = 0)) AS u_part,
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S34}} AND org_gate = 0)) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3192,7 +3344,7 @@ FROM (
     FROM (
     SELECT 'testops_coverage_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_coverage_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 5
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S34}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -3201,12 +3353,12 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 5 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S34}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
     UNION ALL
     SELECT 'coverage_snapshots' AS r_raw, toString(cs.c_repo) AS r_scope, min(toDate(pr.p_started)) AS f, toUInt8(1) AS present
-    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 5) AS cs
+    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S34}}) AS cs
     INNER JOIN (SELECT org_id AS p_org, repo_id AS p_repo, run_id AS p_run, started_at AS p_started FROM ci_pipeline_runs FINAL
-                WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 5) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
+                WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S34}}) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
     GROUP BY cs.c_repo
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
@@ -3216,27 +3368,33 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt35 TESTOPS COVERAGE family, PART 7 of 7 of FLOOR-13902-10 stmt6 (split by hash: stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35,
---   part p = 6; FLOOR-13902-14 header H2). Stored arms: the days with cityHash64(day) % 7 = 6 (a stored key is whole in one part).
---   Raw arms: the rows with ci_pipeline_runs cityHash64(run_id), coverage_snapshots cityHash64(run_id) % 7 = 6 (the FINAL key holds that column:
---   every version of a key is in one part). The text below the WITH = FLOOR-13902-10 stmt6 with these part filters, the stmt literal 35,
---   and FULL OUTER JOIN (was LEFT JOIN): a raw scope with no stored row of its raw table in this part = one row family '_raw'
---   (stored_first_day 'none', stored_days 0). l13902-lib.sh merges the 7 parts.
--- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table); f 2,
---   s 4 = 1 (ORG-1) + 3 u_part scans (one per table of the part; s is NOT the part count).
--- Memory gate (-14): U = u_part = sum(byteSize(the named columns)) of the org's rows of EVERY table this part reads (stored: [FROM, TO]
---   and the day hash; raw: the run_id hash), every version, no FINAL; no META term (no parts_columns read); throwIf(15 x U + 402653184
---   >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'), after the cost gate. K 15 = ceil(1.25 x the max FINAL T16 slope, PLAN-13902-38-3 s1).
+-- stmt35 TESTOPS COVERAGE family, PART 7 of 7 of FLOOR-13902-10 stmt6 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt6, stmt28, stmt29, stmt30, stmt33, stmt34, stmt35 = parts 0..6; part p = 6; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, coverage_snapshots, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S35}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S35}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt35 with these part filters. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 7 parts.
+-- Cost gate: k ci_pipeline_runs 3, coverage_snapshots 2, testops_coverage_metrics_daily 3 (FLOOR-13902-10 k, + 1 for each scanned table), f 2,
+--   s 8 = 1 (ORG-1) + 3 u_part scans + 2 mark ORG-1 + 2 edge reads of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of
+--   ci_pipeline_runs and coverage_snapshots).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs and coverage_snapshots
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(15 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 15 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'coverage_snapshots', 2, table = 'testops_coverage_metrics_daily', 3, 1)) * 8192 + count()) + 3, 4) + 9 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs', 'coverage_snapshots')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('ci_pipeline_runs', 'coverage_snapshots', 'testops_coverage_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) FROM ci_pipeline_runs
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 6 AND cost_gate = 0)
-   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) FROM coverage_snapshots
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 6 AND cost_gate = 0)
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1 OR (SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'coverage_snapshots') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S35}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'coverage_snapshots') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, snapshot_id, last_synced)) + count(), greatest(count(), 1)) FROM coverage_snapshots
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S35}} AND org_gate = 0)
    + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_coverage_metrics_daily
-     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 6 AND cost_gate = 0)) AS u_part,
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S35}} AND org_gate = 0)) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (15 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3257,7 +3415,7 @@ FROM (
     FROM (
     SELECT 'testops_coverage_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
     FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_coverage_metrics_daily
-          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND cityHash64(day) % 7 = 6
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S35}}
           GROUP BY repo_id, day) AS k
     WHERE k.rt = 0 GROUP BY k.repo_id
     ) AS st
@@ -3266,12 +3424,12 @@ FROM (
   ) AS p
   FULL OUTER JOIN (
     SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
-    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 6 AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S35}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
     UNION ALL
     SELECT 'coverage_snapshots' AS r_raw, toString(cs.c_repo) AS r_scope, min(toDate(pr.p_started)) AS f, toUInt8(1) AS present
-    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 6) AS cs
+    FROM (SELECT org_id AS c_org, repo_id AS c_repo, run_id AS c_run FROM coverage_snapshots FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S35}}) AS cs
     INNER JOIN (SELECT org_id AS p_org, repo_id AS p_repo, run_id AS p_run, started_at AS p_started FROM ci_pipeline_runs FINAL
-                WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 7 = 6) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
+                WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S35}}) AS pr ON pr.p_org = cs.c_org AND pr.p_repo = cs.c_repo AND pr.p_run = cs.c_run
     GROUP BY cs.c_repo
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
@@ -3281,7 +3439,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt36 TESTOPS TEST family, RUN PART 10 of 20 (the runs with cityHash64(run_id) % 20 = 10; scope = repo): FLOOR-13902-5 stmt2
+-- stmt36 TESTOPS TEST family, RUN PART 10 of 20 (F1 key range, part p = 10 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S36}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -3313,11 +3475,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 10 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S36}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3357,7 +3520,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 10) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S36}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -3370,7 +3533,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt37 TESTOPS TEST family, RUN PART 11 of 20 (the runs with cityHash64(run_id) % 20 = 11; scope = repo): FLOOR-13902-5 stmt2
+-- stmt37 TESTOPS TEST family, RUN PART 11 of 20 (F1 key range, part p = 11 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S37}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -3402,11 +3569,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 11 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S37}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3446,7 +3614,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 11) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S37}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -3459,7 +3627,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt38 TESTOPS TEST family, RUN PART 12 of 20 (the runs with cityHash64(run_id) % 20 = 12; scope = repo): FLOOR-13902-5 stmt2
+-- stmt38 TESTOPS TEST family, RUN PART 12 of 20 (F1 key range, part p = 12 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S38}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -3491,11 +3663,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 12 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S38}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3535,7 +3708,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 12) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S38}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -3548,7 +3721,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt39 TESTOPS TEST family, RUN PART 13 of 20 (the runs with cityHash64(run_id) % 20 = 13; scope = repo): FLOOR-13902-5 stmt2
+-- stmt39 TESTOPS TEST family, RUN PART 13 of 20 (F1 key range, part p = 13 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S39}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -3580,11 +3757,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 13 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S39}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3624,7 +3802,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 13) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S39}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -3637,7 +3815,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt40 TESTOPS TEST family, RUN PART 14 of 20 (the runs with cityHash64(run_id) % 20 = 14; scope = repo): FLOOR-13902-5 stmt2
+-- stmt40 TESTOPS TEST family, RUN PART 14 of 20 (F1 key range, part p = 14 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S40}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -3669,11 +3851,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 14 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S40}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3713,7 +3896,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 14) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S40}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -3726,7 +3909,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt41 TESTOPS TEST family, RUN PART 15 of 20 (the runs with cityHash64(run_id) % 20 = 15; scope = repo): FLOOR-13902-5 stmt2
+-- stmt41 TESTOPS TEST family, RUN PART 15 of 20 (F1 key range, part p = 15 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S41}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -3758,11 +3945,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 15 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S41}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3802,7 +3990,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 15) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S41}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -3815,7 +4003,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt42 TESTOPS TEST family, RUN PART 16 of 20 (the runs with cityHash64(run_id) % 20 = 16; scope = repo): FLOOR-13902-5 stmt2
+-- stmt42 TESTOPS TEST family, RUN PART 16 of 20 (F1 key range, part p = 16 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S42}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -3847,11 +4039,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 16 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S42}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3891,7 +4084,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 16) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S42}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -3904,7 +4097,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt43 TESTOPS TEST family, RUN PART 17 of 20 (the runs with cityHash64(run_id) % 20 = 17; scope = repo): FLOOR-13902-5 stmt2
+-- stmt43 TESTOPS TEST family, RUN PART 17 of 20 (F1 key range, part p = 17 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S43}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -3936,11 +4133,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 17 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S43}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -3980,7 +4178,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 17) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S43}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -3993,7 +4191,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt44 TESTOPS TEST family, RUN PART 18 of 20 (the runs with cityHash64(run_id) % 20 = 18; scope = repo): FLOOR-13902-5 stmt2
+-- stmt44 TESTOPS TEST family, RUN PART 18 of 20 (F1 key range, part p = 18 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S44}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -4025,11 +4227,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 18 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S44}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -4069,7 +4272,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 18) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S44}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -4082,7 +4285,11 @@ FROM (
 WHERE cost_gate = 0 AND mem_gate = 0
 ORDER BY family, raw_table, scope_id;
 
--- stmt45 TESTOPS TEST family, RUN PART 19 of 20 (the runs with cityHash64(run_id) % 20 = 19; scope = repo): FLOOR-13902-5 stmt2
+-- stmt45 TESTOPS TEST family, RUN PART 19 of 20 (F1 key range, part p = 19 of the set's tiling; scope = repo): FLOOR-13902-5 stmt2
+--   (-17, F1: PLAN-13902-38-10 / -11 / -12) part filter {{F1_RAW_S45}} = the key atoms on (repo_id, run_id) of part p (fixed grid,
+--   written by f1-fill.sh from SIZE-13902-10 call T, '0' = an empty tail part), on the ONE read and on u_part. Mark ORG-1 (STOP-ORG-MARKS,
+--   mergeTreeIndex of test_suite_results) after the cost gate, u_part + the edge (3 x 8192 x active parts x the repos in the part x the
+--   part's bytes per row), cost cap s 4 (+ the mark ORG-1, + the edge's system.parts read) + the mergeTreeIndex rows (marks + 1 per part).
 --   split by shape (acp ruling (2)), and the test-suite shape split by RUN in 10 parts (lead decision 2031-01-02 after the prod size
 --   read: the org holds every test_suite_results row, in 3 repos: a repo split cannot go below the largest
 --   repo). Parts (-15: N 20): stmt5 = part 0, stmt8 = part 1, stmt9..stmt16 = parts 2..9, stmt36..stmt45 = parts 10..19. Every key of the rule holds run_id (slot = (repo_id,
@@ -4114,11 +4321,12 @@ ORDER BY family, raw_table, scope_id;
 WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
   (SELECT (sumIf(if(part_type = 'Wide', column_data_uncompressed_bytes, data_uncompressed_bytes), active AND (part_type = 'Wide' OR column = 'org_id') AND ((table, column) IN (('testops_test_metrics_daily', 'org_id'), ('testops_test_metrics_daily', 'repo_id'), ('testops_test_metrics_daily', 'day'), ('testops_test_metrics_daily', 'retracted'), ('testops_test_metrics_daily', 'computed_at')))), count())
      FROM system.parts_columns WHERE database = currentDatabase() AND table IN ('testops_test_metrics_daily')) AS mem_in,
-  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 3 * (2 * count() + 1) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+  (SELECT n_rep * (1 * intDiv(5 * (sum(marks * multiIf(table = 'test_suite_results', 3, table = 'testops_test_metrics_daily', 2, 1)) * 8192 + count()) + 3, 4) + 5 * (2 * count() + 1) + sumIf(marks + 1, table IN ('test_suite_results')) + 2 * tupleElement(mem_in, 2) + 1) FROM system.parts WHERE active AND database = currentDatabase()
       AND table IN ('test_suite_results', 'testops_test_metrics_daily')) AS read_rows_cap,
   (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
-  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) FROM test_suite_results
-     WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 19 AND cost_gate = 0) AS u_part,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'test_suite_results') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  (SELECT sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'test_suite_results') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, suite_id, last_synced, report_slot, run_attempt, retracted, legacy_suite_ids, started_at, finished_at)) + count(), greatest(count(), 1)) FROM test_suite_results
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S45}} AND org_gate = 0) AS u_part,
   (SELECT throwIf(cost_gate = 0 AND (22 * (tupleElement(mem_in, 1) + u_part) + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
 SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
   if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
@@ -4158,7 +4366,7 @@ FROM (
                   groupArrayIf((v.suite_id, v.d), v.report_slot = '' AND v.has_day) AS lg
                 FROM (SELECT repo_id, run_id, suite_id, report_slot, run_attempt, retracted, last_synced, legacy_suite_ids,
                         toDate(assumeNotNull(coalesce(started_at, finished_at))) AS d, coalesce(started_at, finished_at) IS NOT NULL AS has_day
-                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND cityHash64(run_id) % 20 = 19) AS v
+                      FROM test_suite_results FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S45}}) AS v
                 GROUP BY v.repo_id, v.run_id, v.report_slot) AS a
           GROUP BY a.repo_id, a.run_id) AS b
     ARRAY JOIN arrayConcat(b.sd, arrayMap(x -> tupleElement(x, 2), arrayFilter(x -> NOT has(b.ls, tupleElement(x, 1)), b.lg))) AS kd
@@ -4166,6 +4374,210 @@ FROM (
   ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
   UNION ALL
   SELECT toUInt8(45) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
+    '{{FROM}}' AS stored_first_day, toUInt64(0) AS stored_days
+) AS o
+WHERE cost_gate = 0 AND mem_gate = 0
+ORDER BY family, raw_table, scope_id;
+
+-- stmt46 CI PIPELINE families, PART 9 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 8; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S46}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S46}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt2 with these part filters and the stmt literal 46. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
+-- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+      AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
+  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S46}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
+  if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
+  o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
+  (SELECT uniqExact(org_id) FROM cicd_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs,
+  countIf(o.family != '_stmt') OVER () AS fam_rows,
+  uniqExactIf(o.scope_full, o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_full,
+  uniqExactIf(substring(o.scope_full, 1, 8), o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_cut,
+  toString(now('UTC')) AS read_at, '{{FILL_ID}}' AS fill_id,
+  toUInt64(0) AS gone_keys, toUInt64(0) AS gone_repos, 'none' AS gone_first_day, toUInt64(0) AS empty_repo_keys
+FROM (
+  SELECT toUInt8(46) AS stmt, if(ifNull(p.p_family, '') = '', '_raw', p.p_family) AS family,
+    if(ifNull(p.p_family, '') = '', r.r_raw, p.p_raw) AS raw_table, if(ifNull(p.p_family, '') = '', r.r_scope, p.p_scope) AS scope_full,
+    if(ifNull(r.present, 0) = 1, toString(r.f), 'none') AS raw_first_day, if(ifNull(p.p_family, '') = '', 'none', toString(p.p_sf)) AS stored_first_day,
+    toUInt64(ifNull(p.p_sd, 0)) AS stored_days
+  FROM (
+    SELECT st.s_family AS p_family, st.s_scope AS p_scope, st.s_sf AS p_sf, st.s_sd AS p_sd, raw_name AS p_raw
+    FROM (
+    SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S46}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    ) AS st
+    ARRAY JOIN multiIf(st.s_family = 'cicd_metrics_daily', ['ci_pipeline_runs.finished'],
+                     st.s_family = 'testops_pipeline_metrics_daily', ['ci_pipeline_runs.started'],
+                     st.s_family = 'testops_release_confidence', ['ci_pipeline_runs.started'],
+                     st.s_family = 'testops_quality_drag', ['ci_pipeline_runs.started'],
+                     st.s_family = 'testops_pipeline_stability', ['ci_pipeline_runs.started'],
+                     ['?']) AS raw_name
+  ) AS p
+  FULL OUTER JOIN (
+    SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S46}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    UNION ALL
+    SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S46}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+  ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
+  UNION ALL
+  SELECT toUInt8(46) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
+    '{{FROM}}' AS stored_first_day, toUInt64(0) AS stored_days
+) AS o
+WHERE cost_gate = 0 AND mem_gate = 0
+ORDER BY family, raw_table, scope_id;
+
+-- stmt47 CI PIPELINE families, PART 10 of 10 of FLOOR-13902-10 stmt2 (F1 key-range split, PLAN-13902-38-10 / -12; the set
+--   stmt2, stmt23, stmt24, stmt25, stmt26, stmt27, stmt31, stmt32, stmt46, stmt47 = parts 0..9; part p = 9; FLOOR-13902-17 header H2). Raw arms
+--   (ci_pipeline_runs, FINAL): the rows in the part's key range on (repo_id, run_id) = {{F1_RAW_S47}}, the atoms of the fixed
+--   grid that f1-fill.sh writes from SIZE-13902-10 call T ('0' = an empty tail part); every version of a key is in one part. Stored arms: the
+--   repos whose run cell 0 is in the part = {{F1_STO_S47}} (a repo's stored rows are whole in one part). The text below the WITH =
+--   FLOOR-13902-15 stmt2 with these part filters and the stmt literal 47. FULL OUTER JOIN: a raw scope with no stored row of its raw
+--   table in this part = one row family '_raw'. l13902-lib.sh merges the 10 parts.
+-- Cost gate: k ci_pipeline_runs 3, cicd_metrics_daily 3, testops_pipeline_metrics_daily 2, testops_pipeline_stability 2, testops_quality_drag 2,
+--   testops_release_confidence 2 (FLOOR-13902-10 k, + 1 for each scanned table), f 2, s 9 = 1 (ORG-1) + 6 u_part scans + 1 mark ORG-1 + 1 edge
+--   read of system.parts, + the mergeTreeIndex rows (marks + 1 per active part of ci_pipeline_runs).
+-- Mark ORG-1 (PLAN-13902-38-11): one org under the prefix in the primary index marks of ci_pipeline_runs
+--   (mergeTreeIndex), else STOP-ORG-MARKS, after the cost gate and before u_part.
+-- Memory gate (-17): U = u_part = sum(byteSize(the named columns)) of the org's rows in the part's ranges (stored: [FROM, TO]), every
+--   version, no FINAL, + the edge of each FINAL table (3 x 8192 x its active parts x the repos in the part x the part's bytes per row),
+--   throwIf(18 x U + 402653184 >= 1 GiB OR max_threads > 16, 'STOP-MEM-GATE'). K 18 = the start value (PLAN-13902-38-7 s5), the CI K
+--   measure on this form decides it (never above 22).
+WITH (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+  (SELECT n_rep * (2 * intDiv(5 * (sum(marks * multiIf(table = 'ci_pipeline_runs', 3, table = 'cicd_metrics_daily', 3, table = 'testops_pipeline_metrics_daily', 2, table = 'testops_pipeline_stability', 2, table = 'testops_quality_drag', 2, table = 'testops_release_confidence', 2, 1)) * 8192 + count()) + 3, 4) + 10 * (2 * count() + 1) + sumIf(marks + 1, table IN ('ci_pipeline_runs')) + 1) FROM system.parts WHERE active AND database = currentDatabase()
+      AND table IN ('ci_pipeline_runs', 'cicd_metrics_daily', 'testops_pipeline_metrics_daily', 'testops_pipeline_stability', 'testops_quality_drag', 'testops_release_confidence')) AS read_rows_cap,
+  (SELECT throwIf(read_rows_cap >= 20000000, 'STOP-COST-GATE')) AS cost_gate,
+  (SELECT throwIf((SELECT uniqExact(org_id) FROM mergeTreeIndex(currentDatabase(), 'ci_pipeline_runs') WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0) != 1, 'STOP-ORG-MARKS')) AS org_gate,
+  ((SELECT sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + 24576 * (SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') * uniqExact(repo_id) * intDiv(sum(byteSize(org_id, repo_id, run_id, last_synced, status, started_at, finished_at)) + count(), greatest(count(), 1)) FROM ci_pipeline_runs
+     WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S47}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM cicd_metrics_daily
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_metrics_daily
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_pipeline_stability
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_quality_drag
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}} AND org_gate = 0)
+   + (SELECT sum(byteSize(org_id, repo_id, day, retracted, computed_at)) FROM testops_release_confidence
+     WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}} AND org_gate = 0)) AS u_part,
+  (SELECT throwIf(cost_gate = 0 AND (18 * u_part + 402653184 >= 1073741824 OR getSetting('max_threads') > 16), 'STOP-MEM-GATE')) AS mem_gate
+SELECT o.stmt AS stmt, o.family AS family, o.raw_table AS raw_table,
+  if(o.scope_full = 'org', 'org', substring(o.scope_full, 1, 8)) AS scope_id, o.raw_first_day AS raw_first_day,
+  o.stored_first_day AS stored_first_day, o.stored_days AS stored_days, read_rows_cap,
+  (SELECT uniqExact(org_id) FROM cicd_metrics_daily WHERE startsWith(org_id, 'f0f0f0f0') AND cost_gate = 0 AND mem_gate = 0) AS orgs,
+  countIf(o.family != '_stmt') OVER () AS fam_rows,
+  uniqExactIf(o.scope_full, o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_full,
+  uniqExactIf(substring(o.scope_full, 1, 8), o.family != '_stmt' AND o.scope_full != 'org') OVER () AS scopes_cut,
+  toString(now('UTC')) AS read_at, '{{FILL_ID}}' AS fill_id,
+  toUInt64(0) AS gone_keys, toUInt64(0) AS gone_repos, 'none' AS gone_first_day, toUInt64(0) AS empty_repo_keys
+FROM (
+  SELECT toUInt8(47) AS stmt, if(ifNull(p.p_family, '') = '', '_raw', p.p_family) AS family,
+    if(ifNull(p.p_family, '') = '', r.r_raw, p.p_raw) AS raw_table, if(ifNull(p.p_family, '') = '', r.r_scope, p.p_scope) AS scope_full,
+    if(ifNull(r.present, 0) = 1, toString(r.f), 'none') AS raw_first_day, if(ifNull(p.p_family, '') = '', 'none', toString(p.p_sf)) AS stored_first_day,
+    toUInt64(ifNull(p.p_sd, 0)) AS stored_days
+  FROM (
+    SELECT st.s_family AS p_family, st.s_scope AS p_scope, st.s_sf AS p_sf, st.s_sd AS p_sd, raw_name AS p_raw
+    FROM (
+    SELECT 'cicd_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM cicd_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_pipeline_metrics_daily' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_metrics_daily
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_release_confidence' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_release_confidence
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_quality_drag' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_quality_drag
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    UNION ALL
+    SELECT 'testops_pipeline_stability' AS s_family, toString(k.repo_id) AS s_scope, min(k.day) AS s_sf, uniqExact(k.day) AS s_sd
+    FROM (SELECT repo_id, day, argMax(retracted, computed_at) AS rt FROM testops_pipeline_stability
+          WHERE startsWith(org_id, 'f0f0f0f0') AND day >= toDate('{{FROM}}') AND day <= toDate('{{TO}}') AND {{F1_STO_S47}}
+          GROUP BY repo_id, day) AS k
+    WHERE k.rt = 0 GROUP BY k.repo_id
+    ) AS st
+    ARRAY JOIN multiIf(st.s_family = 'cicd_metrics_daily', ['ci_pipeline_runs.finished'],
+                     st.s_family = 'testops_pipeline_metrics_daily', ['ci_pipeline_runs.started'],
+                     st.s_family = 'testops_release_confidence', ['ci_pipeline_runs.started'],
+                     st.s_family = 'testops_quality_drag', ['ci_pipeline_runs.started'],
+                     st.s_family = 'testops_pipeline_stability', ['ci_pipeline_runs.started'],
+                     ['?']) AS raw_name
+  ) AS p
+  FULL OUTER JOIN (
+    SELECT 'ci_pipeline_runs.finished' AS r_raw, toString(repo_id) AS r_scope, min(toDate(assumeNotNull(finished_at))) AS f, toUInt8(1) AS present
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S47}} AND finished_at IS NOT NULL AND lowerUTF8(trimBoth(ifNull(status, ''))) NOT IN ('deleted', 'running', 'queued') GROUP BY repo_id
+    UNION ALL
+    SELECT 'ci_pipeline_runs.started' AS r_raw, toString(repo_id) AS r_scope, min(toDate(started_at)) AS f, toUInt8(1) AS present
+    FROM ci_pipeline_runs FINAL WHERE startsWith(org_id, 'f0f0f0f0') AND {{F1_RAW_S47}} AND lowerUTF8(trimBoth(ifNull(status, ''))) != 'deleted' GROUP BY repo_id
+  ) AS r ON r.r_raw = p.p_raw AND r.r_scope = p.p_scope
+  UNION ALL
+  SELECT toUInt8(47) AS stmt, '_stmt' AS family, '_cap' AS raw_table, 'org' AS scope_full, 'none' AS raw_first_day,
     '{{FROM}}' AS stored_first_day, toUInt64(0) AS stored_days
 ) AS o
 WHERE cost_gate = 0 AND mem_gate = 0
@@ -4742,7 +5154,7 @@ var f11Sets = []struct {
 	hashes    int
 }{
 	{"f10stmt1", f10Stmt1, []string{"stmt1", "stmt20", "stmt21", "stmt22"}, 16},
-	{"f10stmt2", f10Stmt2, []string{"stmt2", "stmt23", "stmt24", "stmt25", "stmt26", "stmt27", "stmt31", "stmt32"}, 13},
+	{"f10stmt2", f10Stmt2, []string{"stmt2", "stmt23", "stmt24", "stmt25", "stmt26", "stmt27", "stmt31", "stmt32", "stmt46", "stmt47"}, 13},
 	{"f10stmt6", f10Stmt6, []string{"stmt6", "stmt28", "stmt29", "stmt30", "stmt33", "stmt34", "stmt35"}, 7},
 }
 
@@ -5173,6 +5585,14 @@ type f6Spec struct {
 	keys     map[string]string
 	from, to string
 	whole    []string // (-12) tables counted WHOLE in U (META: parts_columns bytes of the named columns, every org, no hash), not scanned
+
+	// f1: a part of FLOOR-13902-17 (F1 key ranges): stmt = its number (the placeholders {{F1_RAW_S<n>}} / {{F1_STO_S<n>}}); raws = the
+	// FINAL tables (raw atom + edge in u_part, mark ORG-1), stores = the stored tables scanned in u_part (stored atom); rawAtom / stoAtom =
+	// the atoms of the filled text (f17Atoms) the Go U derivation uses.
+	f1               bool
+	stmt             int
+	raws, stores     []string
+	rawAtom, stoAtom string
 }
 
 // partFilter = the part filter of table t in a u_part scan: a raw table its key hash; a stored table the range [from, to] (none when
@@ -5222,6 +5642,9 @@ func (sp f6Spec) names() []string {
 
 // gate = the exact WITH text of the statement (the lane generator, written again in Go).
 func (sp f6Spec) gate() string {
+	if sp.f1 {
+		return sp.f17Gate()
+	}
 	names := sp.names()
 	if sp.split {
 		var arms, scans []string
@@ -5310,6 +5733,9 @@ type f6Meta struct{ capRows, p, pc, u, scan, up uint64 }
 // meta: the Go derivation of the statement's read_rows_cap (n_rep = 1 here) and U on the live system tables.
 func (sp f6Spec) meta(t *testing.T, ctx context.Context, conn driver.Conn) f6Meta {
 	t.Helper()
+	if sp.f1 {
+		return sp.f17Meta(t, ctx, conn)
+	}
 	live := floor2LiveParts(t, ctx, conn)
 	var w, p uint64
 	for _, table := range sp.tables {
@@ -5394,21 +5820,21 @@ var f6Specs = map[string]f6Spec{
 
 var f6Labels = []string{"stmt1", "stmt2", "stmt3", "stmt4", "stmt5", "stmt6", "stmt7", "stmt8", "stmt9", "stmt10", "stmt11", "stmt12", "stmt13", "stmt14", "stmt15", "stmt16", "stmt17", "stmt18", "stmt19",
 	"stmt20", "stmt21", "stmt22", "stmt23", "stmt24", "stmt25", "stmt26", "stmt27", "stmt28", "stmt29", "stmt30", "stmt31", "stmt32", "stmt33", "stmt34", "stmt35",
-	"stmt36", "stmt37", "stmt38", "stmt39", "stmt40", "stmt41", "stmt42", "stmt43", "stmt44", "stmt45"}
+	"stmt36", "stmt37", "stmt38", "stmt39", "stmt40", "stmt41", "stmt42", "stmt43", "stmt44", "stmt45", "stmt46", "stmt47"}
 
 // f6Parts = the 20 run parts of the test-suite statement (cityHash64(run_id) % 20 = part): stmt5, stmt8, stmt9..stmt16, stmt36..stmt45 (-15).
 var f6Parts = []string{"stmt5", "stmt8", "stmt9", "stmt10", "stmt11", "stmt12", "stmt13", "stmt14", "stmt15", "stmt16",
 	"stmt36", "stmt37", "stmt38", "stmt39", "stmt40", "stmt41", "stmt42", "stmt43", "stmt44", "stmt45"}
 
 func init() {
+	// (-17) the run parts, the stmt2 set and the stmt6 set are F1 parts (f17Gate / f17Meta): K run 22, stmt2 set 18 (PLAN-13902-38-6 s4),
+	// stmt6 set 15 = the start values of PLAN-13902-38-7 s5; s = the -15 s + 1 mark ORG-1 + 1 edge read per raw table.
 	for i, label := range f6Parts {
-		f6Specs[label] = f6Spec{f: 1, s: 2, K: 22, B: 402653184, orgsTab: "testops_test_metrics_daily", k: map[string]uint64{"test_suite_results": 3, "testops_test_metrics_daily": 2},
-			tables: []string{"test_suite_results", "testops_test_metrics_daily"}, parted: true, part: i}
+		f6Specs[label] = f6Spec{f1: true, stmt: f17StmtNum(label), f: 1, s: 4, K: 22, B: 402653184, orgsTab: "testops_test_metrics_daily",
+			k: map[string]uint64{"test_suite_results": 3, "testops_test_metrics_daily": 2}, tables: []string{"test_suite_results", "testops_test_metrics_daily"},
+			parted: true, part: i, whole: []string{"testops_test_metrics_daily"}, raws: []string{"test_suite_results"}}
 	}
-	// FLOOR-13902-14 hash parts: k = the FLOOR-13902-10 k + 1 (the u_part scan), s = 1 (ORG-1) + the scans (s counts scans, not parts),
-	// f as -10. (-14) Every table of a part is a hashed scan (ci_pipeline_runs too: no META term, its k 3); the raw arms stay FINAL.
-	// K = ceil(1.25 x the max FINAL T16 slope): stmt2 set 11.264 (run 46892379401) -> 15, stmt6 set 8.733 (run 47021039841) -> 11, 15
-	// taken (pm), stmt1 set 7.038 (run 47021039841) -> 9 (PLAN-13902-38-3 s1).
+	// FLOOR-13902-14 hash parts of the stmt1 set: k = the FLOOR-13902-10 k + 1 (the u_part scan), s = 1 (ORG-1) + the scans, f as -10, K 9.
 	for i, label := range f11Sets[0].parts {
 		sp := f6Spec{f: 2, s: 9, K: 9, B: 402653184, orgsTab: "repo_metrics_daily", split: true, n: 4, part: i}
 		sp.k = map[string]uint64{"ai_impact_metrics_daily": 2, "commit_metrics": 2, "git_commits": 2, "git_pull_request_reviews": 2, "git_pull_requests": 2, "repo_metrics_daily": 3, "team_metrics_daily": 2, "user_metrics_daily": 2}
@@ -5417,17 +5843,21 @@ func init() {
 		f6Specs[label] = sp
 	}
 	for i, label := range f11Sets[1].parts {
-		sp := f6Spec{f: 2, s: 7, K: 15, B: 402653184, orgsTab: "cicd_metrics_daily", split: true, n: 8, part: i}
+		sp := f6Spec{f1: true, stmt: f17StmtNum(label), f: 2, s: 9, K: 18, B: 402653184, orgsTab: "cicd_metrics_daily", split: true, n: len(f11Sets[1].parts), part: i}
 		sp.k = map[string]uint64{"ci_pipeline_runs": 3, "cicd_metrics_daily": 3, "testops_pipeline_metrics_daily": 2, "testops_pipeline_stability": 2, "testops_quality_drag": 2, "testops_release_confidence": 2}
 		sp.keys = map[string]string{"ci_pipeline_runs": "run_id"}
 		sp.tables = []string{"ci_pipeline_runs", "cicd_metrics_daily", "testops_pipeline_metrics_daily", "testops_pipeline_stability", "testops_quality_drag", "testops_release_confidence"}
+		sp.raws = []string{"ci_pipeline_runs"}
+		sp.stores = []string{"cicd_metrics_daily", "testops_pipeline_metrics_daily", "testops_pipeline_stability", "testops_quality_drag", "testops_release_confidence"}
 		f6Specs[label] = sp
 	}
 	for i, label := range f11Sets[2].parts {
-		sp := f6Spec{f: 2, s: 4, K: 15, B: 402653184, orgsTab: "testops_coverage_metrics_daily", split: true, n: 7, part: i}
+		sp := f6Spec{f1: true, stmt: f17StmtNum(label), f: 2, s: 8, K: 15, B: 402653184, orgsTab: "testops_coverage_metrics_daily", split: true, n: len(f11Sets[2].parts), part: i}
 		sp.k = map[string]uint64{"ci_pipeline_runs": 3, "coverage_snapshots": 2, "testops_coverage_metrics_daily": 3}
 		sp.keys = map[string]string{"ci_pipeline_runs": "run_id", "coverage_snapshots": "run_id"}
 		sp.tables = []string{"ci_pipeline_runs", "coverage_snapshots", "testops_coverage_metrics_daily"}
+		sp.raws = []string{"ci_pipeline_runs", "coverage_snapshots"}
+		sp.stores = []string{"testops_coverage_metrics_daily"}
 		f6Specs[label] = sp
 	}
 }
@@ -5581,6 +6011,9 @@ func (r *f6Run) query(phase, label, text string, threads int, extra clickhouse.S
 	if known {
 		if sp.split {
 			sp.from, sp.to = f11Range(text)
+		}
+		if sp.f1 {
+			sp.rawAtom, sp.stoAtom = f17Atoms(t, text, sp)
 		}
 		m = sp.meta(t, r.ctx, r.conn)
 	}
@@ -5877,7 +6310,8 @@ FROM numbers(%d);
 func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	f3Pin(t, "FLOOR-13902-15", f6Form, f6SHA256)
+	f3Pin(t, "FLOOR-13902-17", f6Form, f6SHA256)
+	f3Pin(t, "SIZE-13902-10", f17Size, f17SizeSHA256)
 	f3Pin(t, "FLOOR-13902-10 stmt1", f10Stmt1+";", f10Stmt1SHA256)
 	f3Pin(t, "FLOOR-13902-10 stmt2", f10Stmt2+";", f10Stmt2SHA256)
 	f3Pin(t, "FLOOR-13902-10 stmt6", f10Stmt6+";", f10Stmt6SHA256)
@@ -5885,10 +6319,10 @@ func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
 	f3Pin(t, "FLOOR-13902-9 stmt4", f9Stmt4+";", f9Stmt4SHA256)
 	f3Pin(t, "SIZE-13902-8", f6Size, f6SizeSHA256)
 	f3Pin(t, "FLOOR-13902-5", f3Form, f3SHA256)
-	if n := strings.Count(chmigrate.StripLineComments(f6Form), "'f0f0f0f0'"); n != 370 {
-		t.Fatalf("%d org prefixes in the SQL, want 370 (FLOOR-13902-10 116 - its stmt1 / stmt2 / stmt6 + their 19 hash parts (4 + 8 + 7) with their hashed u_part scans, ci_pipeline_runs scanned too; -15: + 10 run parts)", n)
+	if n := strings.Count(chmigrate.StripLineComments(f6Form), "'f0f0f0f0'"); n != 442 {
+		t.Fatalf("%d org prefixes in the SQL, want 442 (FLOOR-13902-15 370 + 1 mark ORG-1 per raw table of each F1 part + the 2 new stmt2-set parts)", n)
 	}
-	forms := f6Split(t)
+	tmpl := f6Split(t)
 	old := map[string]string{}
 	for i, st := range floor2Split(f3Form) {
 		old[fmt.Sprintf("stmt%d", i+1)] = st.text
@@ -5914,6 +6348,13 @@ func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
 	synth := f3Synth(fOrg, "u9@x")
 	f3Exec(t, ctx, conn, f3Fixture(synth))
 	f3Exec(t, ctx, conn, f6TSRFixture())
+	// (-17) one f0 ci_pipeline_runs row in its OWN data part ('deleted': no read of the forms takes it), so the f0 org has a granule
+	// that starts with it: the mark-level ORG-1 (mergeTreeIndex, first row of each granule) sees f0 in ci_pipeline_runs (the base fixture
+	// writes the f0 rows after a b0 row in one part)
+	f3Exec(t, ctx, conn, "INSERT INTO ci_pipeline_runs (org_id, repo_id, run_id, provider, status, started_at, last_synced) VALUES ('"+fOrg+"', '"+r1+"', 'runMark', 'github_actions', 'deleted', '2026-02-01 10:00:00', '2026-02-01 11:00:00')")
+	// (-17) the F1 tiling of the fixture: every non-empty depth-3 cell its own part while N_max allows (f17Group), FLOOR-13902-17 filled
+	tl := f17Tile(t, run, 3, map[string]int{"run": 20, "stmt2": 10, "stmt6": 7})
+	forms := f17FillAll(tmpl, tl)
 
 	// EQUAL: every family row of FLOOR-13902-12 (stmt1-30: the run parts MIN-merged, the hash parts of each split set MERGED) = the
 	// FLOOR-13902-5 rows (stmt1-4), same data and range; each statement holds one control row with its own counts. PARTS-EQUAL: the
@@ -6217,11 +6658,11 @@ func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
 	changed := 0
 	for _, label := range f6Parts {
 		p := f6Specs[label].part
-		hash := fmt.Sprintf("cityHash64(run_id) %% 20 = %d", p)
-		if c := strings.Count(chmigrate.StripLineComments(forms[label]), hash); c != 2 {
-			t.Fatalf("DROP-PART %s: %d run-hash filters, want 2 (the ONE test_suite_results read + u_part)", label, c)
+		ph := "{{F1_RAW_S" + strings.TrimPrefix(label, "stmt") + "}}"
+		if c := strings.Count(chmigrate.StripLineComments(tmpl[label]), ph); c != 2 {
+			t.Fatalf("DROP-PART %s: %d F1 raw placeholders, want 2 (the ONE test_suite_results read + u_part)", label, c)
 		}
-		got, err := run.query("MUTANT-DROP-PART", label, f6Fill(t, strings.ReplaceAll(forms[label], hash, fmt.Sprintf("cityHash64(run_id) %% 20 = %d", 20+p)), f3RunDay1, f3RunDayN), 0, nil)
+		got, err := run.query("MUTANT-DROP-PART", label, f6Fill(t, f17FillOne(tmpl[label], label, tl, true), f3RunDay1, f3RunDayN), 0, nil)
 		if err != nil {
 			t.Fatalf("MUTANT-DROP-PART %s: %v", label, err)
 		}
@@ -6265,12 +6706,23 @@ func TestFloor13902v6EqualsFloor5RowsMutantsAndQ0(t *testing.T) {
 		fullM := f11Merge(t, full)
 		splitChanged := 0
 		for i, label := range ss.parts {
-			sp := f6Specs[label]
-			pat := fmt.Sprintf("%% %d = %d", sp.n, sp.part)
-			if c := strings.Count(chmigrate.StripLineComments(forms[label]), pat); c != ss.hashes {
-				t.Fatalf("SPLIT DROP-PART %s: %d hash filters %q, want %d", label, c, pat, ss.hashes)
+			n := strings.TrimPrefix(label, "stmt")
+			body := chmigrate.StripLineComments(tmpl[label])
+			if ss.ref != "f10stmt1" {
+				if c := strings.Count(body, "{{F1_RAW_S"+n+"}}") + strings.Count(body, "{{F1_STO_S"+n+"}}"); c != ss.hashes {
+					t.Fatalf("SPLIT DROP-PART %s: %d F1 placeholders, want %d", label, c, ss.hashes)
+				}
 			}
-			got, err := run.query("MUTANT-SPLIT-DROP-PART", label, f6Fill(t, strings.ReplaceAll(forms[label], pat, fmt.Sprintf("%% %d = %d", sp.n, sp.n+sp.part)), f3RunDay1, f3RunDayN), 0, nil)
+			text := f17FillOne(tmpl[label], label, tl, true)
+			if ss.ref == "f10stmt1" {
+				sp := f6Specs[label]
+				pat := fmt.Sprintf("%% %d = %d", sp.n, sp.part)
+				if c := strings.Count(body, pat); c != ss.hashes {
+					t.Fatalf("SPLIT DROP-PART %s: %d hash filters %q, want %d", label, c, pat, ss.hashes)
+				}
+				text = strings.ReplaceAll(tmpl[label], pat, fmt.Sprintf("%% %d = %d", sp.n, sp.n+sp.part))
+			}
+			got, err := run.query("MUTANT-SPLIT-DROP-PART", label, f6Fill(t, text, f3RunDay1, f3RunDayN), 0, nil)
 			if err != nil {
 				t.Fatalf("MUTANT-SPLIT-DROP-PART %s: %v", label, err)
 			}
@@ -6711,6 +7163,17 @@ func TestFloor13902v15PeakRunParts(t *testing.T) {
 	f13Peak(t, "run")
 }
 
+// TestFloor13902v17PeakSplitSets / TestFloor13902v17PeakRunParts: the K measure of the FLOOR-13902-17 F1 parts (f13Peak, F1 tiling of 4
+// parts per set from the S1 cells; PLAN-13902-38-8 (b)): every point peak <= K x U + B (U with the edge), slopes per T1 / T2 / T4 / T16.
+// The "other" statements are byte-equal to FLOOR-13902-15 (measured on push 3, job 144014639841, PASS): no v17 cell.
+func TestFloor13902v17PeakSplitSets(t *testing.T) {
+	f13Peak(t, "split")
+}
+
+func TestFloor13902v17PeakRunParts(t *testing.T) {
+	f13Peak(t, "run")
+}
+
 func TestFloor13902v15PeakOthers(t *testing.T) {
 	t.Skip("FLOOR-13902-16 stage 1: the hash-split shape is VOID (PLAN-13902-38-6 / -8: the read does not fall with N); the K measure returns on the key-range shape")
 	f13Peak(t, "other")
@@ -6737,7 +7200,9 @@ func f13Cell(label string) string {
 func f13Peak(t *testing.T, cell string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	defer cancel()
-	forms := f6Split(t)
+	tmpl := f6Split(t)
+	var forms map[string]string
+	tail := map[string]bool{} // (-17) F1 parts past the K-measure tiling: empty, not measured
 	old := floor2Split(f3Form)
 	conn := f3Schema(t, ctx, f6Tables())
 	var db string
@@ -6745,10 +7210,10 @@ func f13Peak(t *testing.T, cell string) {
 		t.Fatal(err)
 	}
 	run := &f6Run{t: t, ctx: ctx, conn: conn, peaks: map[string]f6Point{}}
-	repos := f6Repos("d0", 11)
+	repos := f17Repos(11)
 	big := map[string]bool{"test_suite_results": true, "ci_pipeline_runs": true, "coverage_snapshots": true, "deployments": true, "git_commits": true,
 		"git_pull_requests": true, "git_pull_request_reviews": true, "user_metrics_daily": true, "work_items": true, "operational_incidents": true, "ai_attribution": true}
-	runID := "concat('r', toString(rand(10) % 60000))"
+	runID := "toString(rand(10) % 60000)" // (-17) numeric run ids: the F1 run cells split them
 	special := map[string]map[string]string{
 		"test_suite_results": {"run_id": runID, "suite_id": "concat('s', toString(rand(11) % 50))", "report_slot": "arrayElement(['', 'a', 'b', 'c'], 1 + rand(12) % 4)",
 			"run_attempt": "rand(13) % 3", "legacy_suite_ids": "if(rand(14) % 3 = 0, arrayMap(j -> concat('s', toString(rand(15 + j) % 50)), range(1 + rand(16) % 3)), [])"},
@@ -6779,11 +7244,17 @@ func f13Peak(t *testing.T, cell string) {
 		for _, threads := range []int{1, 2, 4, 16} {
 			seq := time.Now()
 			for _, label := range labels {
+				if tail[label] {
+					continue
+				}
 				sp := f6Specs[label]
 				text := f6Fill(t, forms[label], "2020-01-01", f3RunDayN)
 				phase := fmt.Sprintf("%s-T%d", size, threads)
 				if sp.split {
 					sp.from, sp.to = "2020-01-01", f3RunDayN
+				}
+				if sp.f1 {
+					sp.rawAtom, sp.stoAtom = f17Atoms(t, text, sp)
 				}
 				m := sp.meta(t, ctx, conn)
 				if sp.bound(m.u) < 1073741824 {
@@ -6820,6 +7291,15 @@ func f13Peak(t *testing.T, cell string) {
 	// sizeCheck runs SIZE-13902-5 (7 calls, f10SizeRun) on the data now: 30 rows, each = the Go derivation of its FLOOR-13902-12
 	// gate; each call within its own cap and memory bound.
 	sizeCheck := func(size string) {
+		if cell != "other" {
+			// (-17) SIZE-13902-8 calls 4, 6, 7 (the hash parts) are void: the F1 call T of the cell's sets (depth 3, T4) on the data now
+			for _, s := range f17Sets {
+				if f13Cell(s.labels[0]) == cell {
+					f17SizeLog(t, ctx, conn, run, "SIZE-"+size, s, 3)
+				}
+			}
+			return
+		}
 		s4, at, err := f10SizeRun(t, ctx, conn, run, "SIZE-"+size, 0, nil)
 		if err != nil {
 			t.Errorf("SIZE %s call %d: %v", size, at+1, err)
@@ -6896,6 +7376,26 @@ func f13Peak(t *testing.T, cell string) {
 			}
 			f6Scale(t, ctx, conn, table, n, 1, 1000+i, repos, special[table], "")
 		}
+		if i == 0 {
+			// (-17) the K-measure tiling: 4 parts of about equal bytes per F1 set from the S1 cells (depth 3), fixed for every later size
+			// (the cuts are constants: later rows fall in the same cells, so each part grows with the data)
+			kn := map[string]int{"run": 4}
+			if cell == "split" {
+				kn = map[string]int{"stmt2": 4, "stmt6": 4}
+			}
+			tl := f17Tile(t, run, 3, kn)
+			forms = f17FillAll(tmpl, tl)
+			var live []string
+			for _, label := range cellLabels {
+				if si, p, ok := f17SetOf(label); ok && p >= len(tl.starts[f17Sets[si].name]) {
+					tail[label] = true
+					continue
+				}
+				live = append(live, label)
+			}
+			cellLabels = live
+			t.Logf("K-MEASURE %s: parts measured %v (tail parts of the tiling skipped)", cell, cellLabels)
+		}
 		sizeRun(size, cellLabels)
 		partsAt(size)
 		sizeCheck(size)
@@ -6954,24 +7454,17 @@ func f13Peak(t *testing.T, cell string) {
 			sizeRun(size, f6Parts)
 			sizeCheck(size)
 			run.checkLog(db)
-			if size == "P1" {
-				for _, label := range f6Parts {
-					if m := f6Specs[label].meta(t, ctx, conn); m.u < 7000000 {
-						t.Errorf("P1 %s: U %d < 7 MB: no point in the prod U band (-15, N 20: ~7-12.5 MB per part)", label, m.u)
-					}
-				}
-			}
 		}
 		// HEAVY: H1 = ADVERSE rows whose runs all hash to part 0 (+18,000 rows; stmt5 alone grows): crosses the K 16 gate of stmt5 at
 		// T1 and T16 (FIRE), and gives the K0 point above the limit (P3 -> H1 slope).
-		run0 := "concat('h', toString(hn))"
-		heavy := map[string]string{"run_id": run0}
+		// (-17) F1: the heavy rows sit in cell 0 (repo below C_1 in both UUID halves, run_id below '000'), the first cell of part 0 (stmt5)
+		heavy := map[string]string{"run_id": "concat(' h', toString(rand(26)))", "repo_id": "'00000000-0000-4000-8000-0000000000aa'"}
 		for k, v := range adverse {
 			if k != "run_id" {
 				heavy[k] = v
 			}
 		}
-		f6Scale(t, ctx, conn, "test_suite_results", 18000, 1, 3000, repos, heavy, "cityHash64("+run0+") % 20 = 0")
+		f6Scale(t, ctx, conn, "test_suite_results", 18000, 1, 3000, repos, heavy, "")
 		sizeRun("H1", []string{"stmt5"})
 		sizeCheck("H1")
 		run.checkLog(db)
@@ -7103,7 +7596,7 @@ func f13Peak(t *testing.T, cell string) {
 func TestFloor13902v6EveryGateFires(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
-	forms := f6Split(t)
+	tmpl := f6Split(t)
 	conn := f3Schema(t, ctx, f6Tables())
 	var db string
 	if err := conn.QueryRow(ctx, "SELECT currentDatabase()").Scan(&db); err != nil {
@@ -7111,6 +7604,13 @@ func TestFloor13902v6EveryGateFires(t *testing.T) {
 	}
 	run := &f6Run{t: t, ctx: ctx, conn: conn}
 	f3Exec(t, ctx, conn, f3Fixture(f3Synth(fOrg, "u9@x")))
+	// (-17) one f0 ci_pipeline_runs row in its OWN data part ('deleted': no read of the forms takes it), so the f0 org has a granule
+	// that starts with it: the mark-level ORG-1 (mergeTreeIndex, first row of each granule) sees f0 in ci_pipeline_runs (the base fixture
+	// writes the f0 rows after a b0 row in one part)
+	f3Exec(t, ctx, conn, "INSERT INTO ci_pipeline_runs (org_id, repo_id, run_id, provider, status, started_at, last_synced) VALUES ('"+fOrg+"', '"+r1+"', 'runMark', 'github_actions', 'deleted', '2026-02-01 10:00:00', '2026-02-01 11:00:00')")
+	// (-17) a synthetic F1 tiling: N_max parts per set, starts evenly over the depth-3 grid (every part non-empty in key space)
+	tl := f17Synth(3)
+	forms := f17FillAll(tmpl, tl)
 	fire := func(phase, label, want string, threads int) {
 		_, err := run.query(phase, label, f6Fill(t, forms[label], f3RunDay1, f3RunDayN), threads, nil)
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "395") {
@@ -7161,21 +7661,27 @@ func TestFloor13902v6EveryGateFires(t *testing.T) {
 		}
 	}
 	t.Logf("FIRE-MEM rows: user_metrics_daily.author_email %d x 100 KB (e0)", rows/200*200+200)
-	// The 20 run parts count only the f0 org's test_suite_results rows of their part (u_part): per part p, f0 rows with 100 KB
-	// suite ids whose run ids hash to p (cityHash64(run_id) % 20 = p), enough to cross the K 22 bound of that part alone.
-	perPartRows := int(((1073741824-402653184)/f6Specs["stmt5"].K+1)/100000) + 30
-	for p := 0; p < 20; p++ {
-		for done := 0; done < perPartRows; done += 100 {
-			q := fmt.Sprintf("INSERT INTO test_suite_results (org_id, repo_id, run_id, suite_id, last_synced) SELECT '%s', generateUUIDv4(number), r, concat(toString(number), repeat('y', 100000)), toDateTime64('2026-01-01 00:00:00', 3, 'UTC') FROM (SELECT number, concat('f%d-', toString(number)) AS r FROM numbers(%d, 5000) WHERE cityHash64(r) %% 20 = %d LIMIT 100)", fOrg, p, done*50, p)
-			if err := conn.Exec(ctx, q); err != nil {
-				t.Fatalf("fire-mem rows f0 test_suite_results part %d: %v", p, err)
+	// (-17) the F1 parts count only the f0 rows in their key range (u_part): per part of each F1 set (the synthetic tiling), f0 rows with
+	// 100 KB values in the part's FIRST cell (f17CellKey), enough to cross the K bound of that part alone.
+	for _, s := range f17Sets {
+		for p, label := range s.labels {
+			sp := f6Specs[label]
+			rowsN := int(((1073741824-402653184)/sp.K+1)/100000) + 30
+			repo, prefix := f17CellKey(tl.starts[s.name][p], tl.d)
+			for done := 0; done < rowsN; done += 100 {
+				q := fmt.Sprintf("INSERT INTO test_suite_results (org_id, repo_id, run_id, suite_id, last_synced) SELECT '%s', toUUID('%s'), concat('%s', toString(number)), concat(toString(number), repeat('y', 100000)), toDateTime64('2026-01-01 00:00:00', 3, 'UTC') FROM numbers(%d, 100)", fOrg, repo, prefix, done)
+				if s.raws[0] == "ci_pipeline_runs" {
+					q = fmt.Sprintf("INSERT INTO ci_pipeline_runs (org_id, repo_id, run_id, status, started_at, last_synced) SELECT '%s', toUUID('%s'), concat('%s', toString(number)), concat('s', repeat('y', 100000)), toDateTime64('2026-01-01 00:00:00', 3, 'UTC'), toDateTime64('2026-01-01 00:00:00', 3, 'UTC') FROM numbers(%d, 100)", fOrg, repo, prefix, done)
+				}
+				if err := conn.Exec(ctx, q); err != nil {
+					t.Fatalf("fire-mem rows f0 %s part %d (%s): %v", s.raws[0], p, label, err)
+				}
 			}
 		}
+		t.Logf("FIRE-MEM rows: %s 100 KB values in the first cell of each of the %d %s parts (f0)", s.raws[0], len(s.labels), s.name)
 	}
-	t.Logf("FIRE-MEM rows: test_suite_results.suite_id %d x 100 KB per run part (f0, 20 parts)", (perPartRows+99)/100*100)
-	// The FLOOR-13902-14 hash parts count only the f0 org's rows of their part (u_part): f0 git_commits rows with 100 KB hashes,
-	// gRows per stmt1 part (cityHash64(hash) % 4 = p), and f0 ci_pipeline_runs rows with 100 KB status values, 100 per group of
-	// cityHash64(run_id) % 56 (a stmt2 part % 8 holds 7 groups = 70 MB, a stmt6 part % 7 holds 8 = 80 MB), each over the K 15 limit alone.
+	// The FLOOR-13902-14 hash parts of the stmt1 set count only the f0 org's rows of their part (u_part): f0 git_commits rows with 100 KB
+	// hashes, gRows per stmt1 part (cityHash64(hash) % 4 = p), each over the K 9 limit alone.
 	gRows := int(((1073741824-402653184)/f6Specs["stmt1"].K+1)/100000) + 30
 	for p := 0; p < 4; p++ {
 		for done := 0; done < gRows; done += 100 {
@@ -7185,17 +7691,14 @@ func TestFloor13902v6EveryGateFires(t *testing.T) {
 			}
 		}
 	}
-	for g := 0; g < 56; g++ {
-		q := fmt.Sprintf("INSERT INTO ci_pipeline_runs (org_id, repo_id, run_id, status, started_at, last_synced) SELECT '%s', toUUID('00000000-0000-4000-8000-000000000009'), r, concat('s', repeat('y', 100000)), toDateTime64('2026-01-01 00:00:00', 3, 'UTC'), toDateTime64('2026-01-01 00:00:00', 3, 'UTC') FROM (SELECT concat('c%d-', toString(number)) AS r FROM numbers(20000) WHERE cityHash64(r) %% 56 = %d LIMIT 100)", fOrg, g, g)
-		if err := conn.Exec(ctx, q); err != nil {
-			t.Fatalf("fire-mem rows f0 ci_pipeline_runs group %d: %v", g, err)
-		}
-	}
-	t.Logf("FIRE-MEM rows: git_commits.hash %d x 100 KB per stmt1 hash part, ci_pipeline_runs.status 100 x 100 KB per run_id group (cityHash64 %% 56, f0)", (gRows+99)/100*100)
+	t.Logf("FIRE-MEM rows: git_commits.hash %d x 100 KB per stmt1 hash part (f0)", (gRows+99)/100*100)
 	for _, label := range f6Labels {
 		sp := f6Specs[label]
 		if sp.split {
 			sp.from, sp.to = f3RunDay1, f3RunDayN
+		}
+		if sp.f1 {
+			sp.rawAtom, sp.stoAtom = f17Atoms(t, f6Fill(t, forms[label], f3RunDay1, f3RunDayN), sp)
 		}
 		m := sp.meta(t, ctx, conn)
 		if sp.bound(m.u) < 1073741824 || m.capRows >= 20000000 {
@@ -7203,68 +7706,8 @@ func TestFloor13902v6EveryGateFires(t *testing.T) {
 		}
 		fire("FIRE-MEM", label, "STOP-MEM-GATE", 0)
 	}
-	// SIZE-13902-5 on the FIRE-MEM data. sizeFire: the real calls either all run (every row margin_ok 0: each gate U >= 0.8 x u_limit,
-	// the 10 run parts and the 14 hash parts by their exact u_part) or a scan call (4-7) STOPs at its own memory gate when u_whole + B
-	// >= 1 GiB (code 395 STOP-MEM-GATE before the scan); the copy with the scan gates muted (K 0, a flag check only) always gives the
-	// 30 rows: margin_ok / cap_ok as wanted.
-	sizeStmts := f10SizeSplit(t)
-	sizeMute := func(i int, s string) string {
-		if sizeStmts[i].kind == "meta" {
-			return s
-		}
-		return f6ReplaceNth(t, s, "throwIf(cost_gate = 0 AND (1 * u_whole + ", "throwIf(cost_gate = 0 AND (0 * u_whole + ", 0, 1)
-	}
-	sizeMemFired := 0
-	sizeFire := func(phase, wantMargin, wantCap string) {
-		rows, at, err := f10SizeRun(t, ctx, conn, run, phase, 0, nil)
-		if err != nil {
-			if at < 0 || sizeStmts[at].kind == "meta" || !strings.Contains(err.Error(), "STOP-MEM-GATE") || !strings.Contains(err.Error(), "395") {
-				t.Errorf("%s: call %d err %v, want rows or a scan call (4-7) code 395 STOP-MEM-GATE", phase, at+1, err)
-			} else {
-				sizeMemFired++
-				t.Logf("%s FIRED: call %d code 395 STOP-MEM-GATE (u_whole + B >= 1 GiB); calls 1-%d ran", phase, at+1, at)
-			}
-		}
-		muted, at, err := f10SizeRun(t, ctx, conn, run, phase+"-K0", 0, sizeMute)
-		costStop := false
-		if err != nil {
-			// (-12) on the FIRE-COST data a scan call can STOP at its own cost gate (its cap counts every org's marks): a valid ending
-			if wantCap == "0" && at >= 0 && sizeStmts[at].kind != "meta" && strings.Contains(err.Error(), "STOP-COST-GATE") && strings.Contains(err.Error(), "395") {
-				costStop = true
-				t.Logf("%s-K0 STOP: call %d code 395 STOP-COST-GATE (its own cap over the FIRE-COST rows); calls 1-%d ran, %d rows", phase, at+1, at, len(muted))
-			} else {
-				t.Errorf("%s-K0: call %d: %v", phase, at+1, err)
-			}
-		}
-		for _, set := range []map[string]map[string]string{rows, muted} {
-			for label, r := range set {
-				if (wantMargin != "" && r["margin_ok"] != wantMargin) || (wantCap != "" && r["cap_ok"] != wantCap) {
-					t.Errorf("%s %s: margin_ok %s cap_ok %s, want %q / %q", phase, label, r["margin_ok"], r["cap_ok"], wantMargin, wantCap)
-				}
-			}
-		}
-		if !costStop && len(muted) != len(f6Labels) {
-			t.Errorf("%s-K0: %d rows, want %d", phase, len(muted), len(f6Labels))
-		}
-	}
-	sizeFire("SIZE-FIRE-MEM", "0", "1")
-	// each call alone at max_threads 17: STOP-MEM-GATE; each meta call (1-3) with its memory bound term x 1048576: STOP-MEM-GATE.
-	for i, s := range sizeStmts {
-		if _, err := run.query(fmt.Sprintf("SIZE-FIRE-THREADS-call%d", i+1), "size", s.text, 17, nil); err == nil || !strings.Contains(err.Error(), "STOP-MEM-GATE") {
-			t.Errorf("SIZE-FIRE-THREADS call %d (max_threads 17): err %v, want STOP-MEM-GATE", i+1, err)
-		} else {
-			t.Logf("SIZE-FIRE-THREADS call %d: code 395 STOP-MEM-GATE", i+1)
-		}
-		if s.kind != "meta" {
-			continue
-		}
-		mem := f6ReplaceNth(t, s.text, "throwIf(cost_gate = 0 AND (1024 * (pc_rows + p_rows) + ", "throwIf(cost_gate = 0 AND (1073741824 * (pc_rows + p_rows) + ", 0, 1)
-		if _, err := run.query(fmt.Sprintf("SIZE-FIRE-MEM-call%d", i+1), "size", mem, 0, nil); err == nil || !strings.Contains(err.Error(), "STOP-MEM-GATE") {
-			t.Errorf("SIZE-FIRE-MEM call %d (bound term x 1048576): err %v, want STOP-MEM-GATE", i+1, err)
-		} else {
-			t.Logf("SIZE-FIRE-MEM call %d (its 1024 x (PC + P) term x 1048576): code 395 STOP-MEM-GATE", i+1)
-		}
-	}
+	// (-17) SIZE-13902-8 is not run here: its calls 4, 6, 7 (the hash parts) are void for FLOOR-13902-17 and calls 1-3, 5 are byte-equal
+	// (their fires ran green on push 3); the SIZE-13902-10 fires: TestFloor13902v17F1SizeSkewAndOrgMarks.
 	// FIRE-COST (as FLOOR-13902-5 FIRE-A..C): e0 rows, each its own key; the cost gate throws first (mem_gate reads cost_gate).
 	insert := func(sql string) {
 		start := time.Now()
@@ -7292,17 +7735,14 @@ SELECT '` + eOrg + `', generateUUIDv4(number), 'x', toDate('2026-01-01') + (numb
 		if sp.split {
 			sp.from, sp.to = f3RunDay1, f3RunDayN
 		}
+		if sp.f1 {
+			sp.rawAtom, sp.stoAtom = f17Atoms(t, f6Fill(t, forms[label], f3RunDay1, f3RunDayN), sp)
+		}
 		m := sp.meta(t, ctx, conn)
 		if m.capRows < 20000000 {
 			t.Fatalf("FIRE-COST %s: derived read_rows_cap %d, the fixture must make it fire", label, m.capRows)
 		}
 		fire("FIRE-COST", label, "STOP-COST-GATE", 0)
-	}
-	// SIZE-13902-5 on the FIRE-COST data: every row cap_ok 0 (stmt_cap >= 20 M); the 5.8 M e0 test_suite_results rows also push
-	// u_whole + B over 1 GiB here, so the real tsr scan call STOPs at its own memory gate before the scan (at least one real SIZE mem fire).
-	sizeFire("SIZE-FIRE-COST", "", "0")
-	if sizeMemFired == 0 {
-		t.Errorf("SIZE: no real STOP-MEM-GATE of a SIZE-13902-5 scan call (the FIRE-COST data must cross u_whole + B >= 1 GiB)")
 	}
 	fired := run.checkLog(db)
 	for _, label := range f6Labels {
@@ -7352,8 +7792,9 @@ func TestFloor13902v10EverySentStatementAtMost14000Chars(t *testing.T) {
 	kept := map[string]string{"Q0": "a89c63e55f8f", "stmt3": "ecc43b127701", "stmt4": "4d37a12bd99d", "stmt7": "d0f7420c372c",
 		"stmt17": "305798d181bf", "stmt18": "2892b640d649", "stmt19": "6ff34118f61c"}
 	keptSize := map[string]string{"stmt2": "852a4af9e3c5", "stmt3": "ad775b64cfb6"}
-	f3Pin(t, "FLOOR-13902-15", f6Form, f6SHA256)
+	f3Pin(t, "FLOOR-13902-17", f6Form, f6SHA256)
 	f3Pin(t, "SIZE-13902-8", f6Size, f6SizeSHA256)
+	f3Pin(t, "SIZE-13902-10", f17Size, f17SizeSHA256)
 	f3Pin(t, "FLOOR-13902-9 stmt3", f9Stmt3+";", f9Stmt3SHA256)
 	f3Pin(t, "FLOOR-13902-9 stmt4", f9Stmt4+";", f9Stmt4SHA256)
 	check := func(name, label, cut string) string {
@@ -7364,8 +7805,9 @@ func TestFloor13902v10EverySentStatementAtMost14000Chars(t *testing.T) {
 	}
 	var floor, size []string
 	same := 0
+	worst := f17Worst(f6Form) // (-17) the F1 parts as filled with the longest atoms (depth 6)
 	for _, label := range append([]string{"Q0"}, f6Labels...) {
-		cut := f10CardCut(t, "FLOOR-13902-12", f6Form, "-- "+label+" ")
+		cut := f10CardCut(t, "FLOOR-13902-12", worst, "-- "+label+" ")
 		sum := sha256.Sum256([]byte(cut))
 		if want, ok := kept[label]; ok {
 			if got := hex.EncodeToString(sum[:])[:12]; got != want {
@@ -7394,8 +7836,14 @@ func TestFloor13902v10EverySentStatementAtMost14000Chars(t *testing.T) {
 	if len(c3) != 27691 || len(c4) != 17778 {
 		t.Errorf("LEN control: FLOOR-13902-9 stmt3 %d / stmt4 %d, want the -32 measure 27691 / 17778", len(c3), len(c4))
 	}
-	t.Logf("LEN FLOOR-13902-12 (chars sent, limit %d): %s", limit, strings.Join(floor, ", "))
+	var size10 []string
+	for i := 1; i <= 12; i++ {
+		label := fmt.Sprintf("stmt%d", i)
+		size10 = append(size10, check("SIZE-13902-10", label, f10CardCut(t, "SIZE-13902-10", f17Size, "-- "+label+" ")))
+	}
+	t.Logf("LEN FLOOR-13902-17 as filled with the longest F1 atoms (chars sent, limit %d): %s", limit, strings.Join(floor, ", "))
 	t.Logf("LEN SIZE-13902-5 (chars sent, limit %d): %s", limit, strings.Join(size, ", "))
+	t.Logf("LEN SIZE-13902-10 (chars sent, limit %d): %s", limit, strings.Join(size10, ", "))
 	t.Logf("LEN controls: FLOOR-13902-9 stmt3 %d, stmt4 %d (the -32 measure); %d of %d kept -10 cuts byte-equal; %d of 3 kept SIZE-13902-3 cuts byte-equal",
 		len(c3), len(c4), same, len(kept), sameSize)
 }
@@ -7877,7 +8325,7 @@ func f10OneStatement(cut string) bool {
 // a chunk fill has the same lengths), the SIZE-13902-5 calls, and the other forms of f10Other (T0 filled).
 func TestFloor13902v10EveryConnectorCallAtMost14000Chars(t *testing.T) {
 	const limit = 14000
-	filled := f6Fill(t, f6Form, "2020-01-01", "2031-01-02")
+	filled := f6Fill(t, f17Worst(f6Form), "2020-01-01", "2031-01-02")
 	var floor []string
 	for _, label := range append([]string{"Q0"}, f6Labels...) {
 		cut := f10CardCut(t, "FLOOR-13902-12 filled", filled, "-- "+label+" ")
@@ -7891,7 +8339,12 @@ func TestFloor13902v10EveryConnectorCallAtMost14000Chars(t *testing.T) {
 			t.Errorf("CALL SIZE-13902-5 stmt%d: %d chars, one statement %v (want <= %d, true)", i, len(cut), f10OneStatement(cut), limit)
 		}
 	}
-	t.Logf("CALL FLOOR-13902-12 as filled (chars sent, limit %d): %s", limit, strings.Join(floor, ", "))
+	for i := 1; i <= 12; i++ {
+		if cut := f10CardCut(t, "SIZE-13902-10", f17Size, fmt.Sprintf("-- stmt%d ", i)); len(cut) > limit || !f10OneStatement(cut) {
+			t.Errorf("CALL SIZE-13902-10 stmt%d: %d chars, one statement %v (want <= %d, true)", i, len(cut), f10OneStatement(cut), limit)
+		}
+	}
+	t.Logf("CALL FLOOR-13902-17 as filled, longest F1 atoms (chars sent, limit %d): %s", limit, strings.Join(floor, ", "))
 	for _, f := range f10Other {
 		text := f.text
 		if f.t0 {

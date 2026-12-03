@@ -59,6 +59,7 @@ type f16Q struct {
 }
 
 func TestFloor13902v16RangeReadFallsWithN(t *testing.T) {
+	t.Skip("FLOOR-13902-17 (F1, pm ruling after SIZE-13902-9 call 0 run B = MOVED): the bounds forms of FLOOR-13902-16 are VOID; the F1 cells are in floor13902_17_f1_integration_test.go")
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	conn := f3Schema(t, ctx, map[string]bool{"test_suite_results": true, "ci_pipeline_runs": true})

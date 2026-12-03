@@ -732,6 +732,52 @@ func TestDomainRoleStillLacksTheVerbsItWasNotGranted(t *testing.T) {
 			statement: "DELETE FROM public.sync_configurations WHERE id = gen_random_uuid()",
 			why:       "a sync configuration outlives every run that stamps it",
 		},
+		// CHAOS-4215: finalize's stamp writes the four last_sync_* columns and no
+		// other, so every other column a sync configuration carries stays
+		// unwritable by the role that handles provider payloads.
+		{
+			table:     "sync_configurations",
+			verb:      "UPDATE (sync_targets)",
+			statement: "UPDATE public.sync_configurations SET sync_targets = '[]'::json WHERE id = gen_random_uuid()",
+			why:       "the stamp writes last_sync_* only; what a configuration syncs is the admin surface's decision",
+		},
+		{
+			table:     "sync_configurations",
+			verb:      "UPDATE (sync_options)",
+			statement: "UPDATE public.sync_configurations SET sync_options = '{}'::json WHERE id = gen_random_uuid()",
+			why:       "the stamp writes last_sync_* only; sync options are the admin surface's decision",
+		},
+		{
+			table:     "sync_configurations",
+			verb:      "UPDATE (is_active)",
+			statement: "UPDATE public.sync_configurations SET is_active = false WHERE id = gen_random_uuid()",
+			why:       "the stamp writes last_sync_* only; turning a configuration off is not a finalize outcome",
+		},
+		{
+			table:     "sync_configurations",
+			verb:      "UPDATE (integration_id)",
+			statement: "UPDATE public.sync_configurations SET integration_id = gen_random_uuid() WHERE id = gen_random_uuid()",
+			why:       "the stamp writes last_sync_* only; re-pointing a configuration at another integration is never a finalize outcome",
+		},
+		{
+			table:     "sync_configurations",
+			verb:      "UPDATE (org_id)",
+			statement: "UPDATE public.sync_configurations SET org_id = 'org' WHERE id = gen_random_uuid()",
+			why:       "the stamp writes last_sync_* only; a configuration never changes tenant",
+		},
+		{
+			table:     "sync_configurations",
+			verb:      "UPDATE (parent_id)",
+			statement: "UPDATE public.sync_configurations SET parent_id = NULL WHERE id = gen_random_uuid()",
+			why:       "the stamp writes last_sync_* only; the canonical-config tree is the admin surface's decision",
+		},
+		// CHAOS-4215: the checkpoint is insert-only; nothing on this role reads one.
+		{
+			table:     "sync_compute_checkpoints",
+			verb:      "SELECT",
+			statement: "SELECT id FROM public.sync_compute_checkpoints WHERE sync_run_id = gen_random_uuid()",
+			why:       "finalize only inserts checkpoints (ON CONFLICT DO NOTHING); no domain statement reads one",
+		},
 		{
 			table:     "sync_compute_checkpoints",
 			verb:      "UPDATE",
@@ -788,6 +834,52 @@ func TestDomainRoleStillLacksTheVerbsItWasNotGranted(t *testing.T) {
 			t.Errorf("%s %s: expected insufficient_privilege (42501), got a different failure: %v\n  statement: %s",
 				withheld.table, withheld.verb, execErr, withheld.statement)
 		}
+	}
+}
+
+// TestDomainRoleRecordsAComputeCheckpointWithoutSelect is CHAOS-4215's proof
+// that the checkpoint grant needs no SELECT: finalize's own writer
+// (insertComputeCheckpoint) runs twice for one unit as the domain role, the
+// second time on the uq_sync_compute_checkpoint_unit_type conflict arm. ON
+// CONFLICT ... DO NOTHING must not need SELECT on the arbiter columns, or the
+// replayed finalize would fail where the grant used to carry an implied SELECT.
+func TestDomainRoleRecordsAComputeCheckpointWithoutSelect(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	admin, domain, denials, _ := startDomainRoleHarness(t, ctx, createFinalizeTablesProbe)
+	if _, err := admin.Exec(ctx, `INSERT INTO integration_sources (id) VALUES ($1)`, finalizeTestSource); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	before := time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)
+	run := &finalizeSyncRun{id: finalizeTestRun, orgID: finalizeTestOrg}
+	unit := finalizeSyncRunUnit{
+		id: finalizeTestUnit, orgID: finalizeTestOrg, provider: "github", datasetKey: "commits",
+		sourceID: finalizeTestSource, sinceAt: &since, beforeAt: &before,
+	}
+	service := &NativeFinalizeSyncRunService{}
+	for attempt := 1; attempt <= 2; attempt++ {
+		tx, err := domain.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recoverableErr, fatalErr := service.insertComputeCheckpoint(ctx, tx, run, unit, before, []byte(`{}`))
+		if recoverableErr != nil || fatalErr != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("attempt %d: insertComputeCheckpoint as the domain role = (%v, %v), want (nil, nil)", attempt, recoverableErr, fatalErr)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("attempt %d: commit: %v", attempt, err)
+		}
+	}
+	denials.assertNone(t, "insertComputeCheckpoint")
+	var rows int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM sync_compute_checkpoints WHERE sync_run_id = $1 AND sync_run_unit_id = $2`,
+		finalizeTestRun, finalizeTestUnit).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("checkpoint rows after two inserts for one unit = %d, want 1 (the second hits the conflict arm)", rows)
 	}
 }
 
@@ -1191,6 +1283,7 @@ CREATE TABLE integration_credentials (
 );
 CREATE TABLE sync_configurations (
  id uuid PRIMARY KEY, org_id text NOT NULL, integration_id uuid NOT NULL, parent_id uuid NULL,
+ sync_targets json NOT NULL DEFAULT '[]'::json, is_active boolean NOT NULL DEFAULT true,
  sync_options json NOT NULL, created_at timestamptz NOT NULL,
  last_sync_at timestamptz NULL, last_sync_success boolean NULL, last_sync_error text NULL,
  last_sync_stats json NULL

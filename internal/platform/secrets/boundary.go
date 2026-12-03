@@ -193,11 +193,32 @@ func boundaryValues(dsn string, resolved ...string) (plain, escaped []string) {
 	}
 	plain = append(plain, literal...)
 	for _, value := range append(decoded, resolved...) {
-		p, e := credentialSpellings(value)
-		plain = append(plain, p...)
-		escaped = append(escaped, e...)
+		for _, part := range append([]string{value}, pemBodyLines(value)...) {
+			p, e := credentialSpellings(part)
+			plain = append(plain, p...)
+			escaped = append(escaped, e...)
+		}
 	}
 	return plain, escaped
+}
+
+// pemBodyLines is each body line of a PEM-armored value, trimmed, of at least
+// MinRegisteredLength bytes: an echo that re-indents the key, converts its line
+// ends or prints part of it holds them though not the whole value. The armor and
+// header lines (Proc-Type: ...) are not secret, and a value without armor is not
+// split: the lines of other multi-line text can be ordinary.
+func pemBodyLines(value string) []string {
+	if !strings.Contains(value, "-----BEGIN ") || !strings.Contains(value, "-----END ") {
+		return nil
+	}
+	var lines []string
+	for _, line := range strings.Split(value, "\n") {
+		line = strings.TrimSpace(line)
+		if len(line) >= MinRegisteredLength && !strings.HasPrefix(line, "-----") && !strings.Contains(line, ":") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // RedactValues returns s with every occurrence of each non-empty value

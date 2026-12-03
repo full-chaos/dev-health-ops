@@ -509,6 +509,7 @@ worker_outbox_reconciler_stale_finalize_standing_truncated		code: internal/jobou
 worker_outbox_reconciler_step_failures_total		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_strand_claims_live_total		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_strand_claims_settled_total		code: internal/joboutbox/loop.go
+worker_outbox_reconciler_strand_job_identity_total		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_strand_jobs_skipped_live_total		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_strand_passes_skipped_idle_total		code: internal/joboutbox/loop.go
 worker_outbox_reconciler_strand_race_lost_total		code: internal/joboutbox/loop.go

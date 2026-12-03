@@ -866,13 +866,17 @@ and requires the judging cell to turn red on each.
 **The full-tie cell.** None of the worlds holds a repository that two teams reach with equal
 link counts at every tier, so the matrix adds one to each world before the production verbs run: a repository,
 two pull requests and two linked issues of two different teams, as provider-shaped source rows cloned from rows
-the world holds (the derivation writes the ownership; no `team_repo_ownership` row is written by the test). The
-cell `full_tie_owners_are_all_main` (entity `pull_requests`, all four providers) requires that every tied team
-holds an open main row (`is_primary` 1) for the repository and that both shared readers
-(`OwnersByRepo`, `AuthoritativeOwnersByRepo`) return every tied team. GitHub writes no project ownership (§0.4b),
-so the GitHub tie is built from project ownership rows of the same shape the other providers write: the
-derivation is provider-agnostic (it joins `(provider, project_id)`), and a GitHub repository reaches an inferred
-owner in a real organization only through another tracker's issues.
+the world holds (the derivation writes the ownership). The cell `full_tie_owners_are_all_main` (entity
+`pull_requests`, all four providers) requires that every tied team holds an open main row (`is_primary` 1) with
+the equal stored share 1/n for the repository, that both shared readers (`OwnersByRepo`,
+`AuthoritativeOwnersByRepo`) return every tied team, and that `OwnerSharesByRepo` gives every tied team, and no
+other team, the share 1/n. GitHub writes no project ownership (§0.4b): a GitHub repository's teams are its
+provider grants. The GitHub tie is therefore a grant tie: the tie repository gets the grants (`provider_access`)
+the team catalog wrote for each tied team on a repository of the world, the issues are GitHub issues of the tie
+repository, and the derivation writes nothing for it. For a grant tie the cell requires one open grant of one
+rank per tied team (no main row, no share), the contract's rule tying every tied team (`tiedOwnersAt`),
+`OwnersByRepo` returning every tied team, `AuthoritativeOwnersByRepo` (main owners only) naming one of them,
+and the equal share 1/n from `OwnerSharesByRepo`.
 
 #### 0.4b Project identity: one project, one id
 

@@ -699,6 +699,7 @@ type matrixCheck struct {
 type ownerReaders struct {
 	OwnersByRepo  func(at time.Time) (map[string][]string, error)
 	Authoritative func(at time.Time) (map[string][]string, error)
+	Shares        func(at time.Time) (map[string][]teamownership.OwnerShare, error)
 }
 
 var matrixChecks = map[string]matrixCheck{
@@ -1089,8 +1090,14 @@ var matrixChecks = map[string]matrixCheck{
 			if item.Provider != p || isPullRequestItem(item) || item.Status != "done" {
 				continue
 			}
-			// An issue takes its team through the ownership of its project, never through its own repository.
-			owners := f.ownersAt(f.projectOwnerRows(item.ProjectID), f.itemDay(item))
+			// An issue takes its team through the ownership of its project, never through its own repository; an
+			// issue whose project no ownership row names (a GitHub issue) takes the owners of its best-tier linked
+			// repositories (the repo_ownership rule of primary_owner_holds_on_the_item_day).
+			projectRows := f.projectOwnerRows(item.ProjectID)
+			owners := f.ownersAt(projectRows, f.itemDay(item))
+			if len(projectRows) == 0 {
+				owners = f.linkedRepoOwnersAt(id, f.itemDay(item))
+			}
 			if len(owners) == 0 {
 				continue
 			}
@@ -1280,6 +1287,9 @@ func productionReaders(ctx context.Context, conn driver.Conn, org string) ownerR
 		OwnersByRepo: func(at time.Time) (map[string][]string, error) { return teamownership.OwnersByRepo(ctx, conn, org, at) },
 		Authoritative: func(at time.Time) (map[string][]string, error) {
 			return teamownership.AuthoritativeOwnersByRepo(ctx, conn, org, at)
+		},
+		Shares: func(at time.Time) (map[string][]teamownership.OwnerShare, error) {
+			return teamownership.OwnerSharesByRepo(ctx, conn, org, at)
 		},
 	}
 }

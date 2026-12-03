@@ -164,42 +164,6 @@ func loadWorkItemCopies(ctx context.Context, conn repositoryRows, organizationID
 	return copies, nil
 }
 
-// keepCycleTimesOfCurrentCopies keeps a completion row only when the item's current copy is completed and is the copy
-// the day's compute read (winners: the org winner's repository of each item). The day predicate never loads a done
-// copy with no completed_at, so the day's winner can be an older copy that still holds a completion.
-func keepCycleTimesOfCurrentCopies(
-	ctx context.Context, conn repositoryRows, organizationID string, winners map[workItemIdentity]uuid.UUID,
-	records []workitemmetrics.CycleTimeRecord,
-) ([]workitemmetrics.CycleTimeRecord, error) {
-	if len(records) == 0 {
-		return records, nil
-	}
-	seen := make(map[string]struct{}, len(records))
-	ids := make([]string, 0, len(records))
-	for _, record := range records {
-		if _, duplicate := seen[record.WorkItemID]; !duplicate {
-			seen[record.WorkItemID] = struct{}{}
-			ids = append(ids, record.WorkItemID)
-		}
-	}
-	sort.Strings(ids)
-	copies, err := loadWorkItemCopies(ctx, conn, organizationID, ids)
-	if err != nil {
-		return nil, err
-	}
-	current := currentWorkItemCopies(copies)
-	kept := make([]workitemmetrics.CycleTimeRecord, 0, len(records))
-	for _, record := range records {
-		identity := workItemIdentity{record.Provider, record.WorkItemID}
-		stored, found := current[identity]
-		winner, read := winners[identity]
-		if found && read && stored.completed() && stored.repoID == winner {
-			kept = append(kept, record)
-		}
-	}
-	return kept, nil
-}
-
 // workItemCycleRetractionReadSQL is the newest completed cycle row of each month partition (FINAL replaces within a
 // partition only) of every item that has an open copy, joined to every copy of that item. "Has an open copy" is a
 // superset of "the current copy is open"; the current copy is decided in Go. Its arguments are the organization

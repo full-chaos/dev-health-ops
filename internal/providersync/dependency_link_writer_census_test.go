@@ -9,13 +9,16 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/jobs/workgraph/issueprlinks"
 )
 
-// Every raw kind that issueprlinks admits as a provider-attached PR<->issue link needs a recorded relation_writer, so a
-// reader that ends a link when its writer re-reads without it never ends a link another side writes. A kind with no
-// recorded writer is listed in unrecordedWriterKinds with the ticket that owns it; a new kind in neither place fails.
-var recordedWriterKinds = map[string]string{
-	"jira_dev_status":          workitemmetrics.RelationWriterTarget,
-	"linear_attachment":        workitemmetrics.RelationWriterTarget,
-	"github_closing_reference": workitemmetrics.RelationWriterSource,
+// Every raw kind that issueprlinks admits as a provider-attached PR<->issue link needs a recorded writer: the items
+// whose sync writes the row, as the reader (BlockingRelation.RelationWritersOf) resolves them, from the stored
+// relation_writer or else from the row. A kind with no recorded writer is listed in unrecordedWriterKinds with the
+// ticket that owns it; a new kind in neither place fails.
+type recordedWriter struct{ source, target bool }
+
+var recordedWriterKinds = map[string]recordedWriter{
+	"jira_dev_status":          {source: false, target: true},
+	"linear_attachment":        {source: false, target: true},
+	"github_closing_reference": {source: true, target: false},
 }
 
 var unrecordedWriterKinds = map[string]string{
@@ -52,7 +55,7 @@ func TestDependencyLinkKindsRecordTheirWriter(t *testing.T) {
 		_, recorded := recordedWriterKinds[kind]
 		_, known := unrecordedWriterKinds[kind]
 		if !recorded && !known {
-			t.Errorf("kind %s is admitted by issueprlinks and has no recorded relation_writer and no owning ticket", kind)
+			t.Errorf("kind %s is admitted by issueprlinks and has no recorded writer and no owning ticket", kind)
 		}
 	}
 	for kind, want := range recordedWriterKinds {
@@ -65,8 +68,12 @@ func TestDependencyLinkKindsRecordTheirWriter(t *testing.T) {
 		if row.RelationshipTypeRaw != kind {
 			t.Errorf("%s: producer wrote raw kind %q", kind, row.RelationshipTypeRaw)
 		}
-		if row.RelationWriter == nil || *row.RelationWriter != want {
-			t.Errorf("%s: relation_writer = %v, want %q", kind, row.RelationWriter, want)
+		relation := workitemmetrics.BlockingRelation{
+			SourceID: row.SourceWorkItemID, TargetID: row.TargetWorkItemID, Raw: row.RelationshipTypeRaw, Writer: row.RelationWriter,
+		}
+		source, target := relation.RelationWritersOf()
+		if source != want.source || target != want.target {
+			t.Errorf("%s: writers = source %v target %v, want source %v target %v", kind, source, target, want.source, want.target)
 		}
 	}
 }

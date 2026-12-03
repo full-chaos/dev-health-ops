@@ -11,7 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/workitemmetrics"
 	"github.com/full-chaos/dev-health-ops/internal/projectmembership"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	"github.com/full-chaos/dev-health-ops/internal/workitemcontract"
@@ -960,14 +959,11 @@ func extractGitHubClosingIssueReferences(
 			continue
 		}
 		seen[target] = struct{}{}
-		closingWriter := workitemmetrics.RelationWriterSource
 		row := githubWorkItemDependencyRow{
 			SourceWorkItemID: workItemID, TargetWorkItemID: target,
 			RelationshipType: "relates_to", RelationshipTypeRaw: "github_closing_reference",
 			RelationshipSemanticsVersion: "canonical-blocks.v2",
 			LastSynced:                   normalizedAt.UTC(), OrgID: claim.OrgID,
-			// The closing reference is read from the pull request (the source); the issue's sync never writes it.
-			RelationWriter: &closingWriter,
 		}
 		if foreign {
 			row.foreignID = target

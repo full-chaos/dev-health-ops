@@ -2248,7 +2248,7 @@ func TestFloor13902v19Peak(t *testing.T) {
 	r2 := f18Plus(f18Lower([]uint64{9}), 1, 1)
 	edgeOK := true
 	var kcRun, kc2, kc6 uint64
-	t.Run("RUN", func(t *testing.T) {
+	t.Run("PeakRunRanges", func(t *testing.T) {
 		conn := f3Schema(t, ctx, f18Tables())
 		run := &f6Run{t: t, ctx: ctx, conn: conn}
 		f6Scale(t, ctx, conn, "test_suite_results", 600000, 6, 6100, []string{r1, r2}, runID, "")
@@ -2305,7 +2305,7 @@ func TestFloor13902v19Peak(t *testing.T) {
 			diag = append(diag, fmt.Sprintf("  cell %s rows %s bytes %s marks %s repos %s max_repo_bytes %s heavy_n %s cover %s org %s cap %s", r["cell"], r["rows"], r["bytes"], r["marks"], r["repos"], r["max_repo_bytes"], r["heavy_n"], r["cover_rows"], r["org_rows"], r["read_rows_cap"]))
 		}
 	})
-	t.Run("SETS", func(t *testing.T) {
+	t.Run("PeakStmt2N1AndStmt6N1", func(t *testing.T) {
 		conn := f3Schema(t, ctx, f18Tables())
 		run := &f6Run{t: t, ctx: ctx, conn: conn}
 		repos := []string{r1, r2, f18Plus(f18Lower([]uint64{12}), 1, 1)}
@@ -2447,7 +2447,7 @@ func TestFloor13902v19SplitEqualFloor5(t *testing.T) {
 			}
 			r5 = append(r5, got...)
 		}
-		var all []string
+		per := map[string][]string{}
 		for _, label := range f19Labels {
 			got, err := run.query(phase, "v19-"+label, f19Stmt(t, label, atoms, 102, 178, 100, from, to), 0, nil)
 			if err != nil {
@@ -2466,7 +2466,24 @@ func TestFloor13902v19SplitEqualFloor5(t *testing.T) {
 			if ctl != 1 {
 				t.Errorf("%s %s: %d control rows, want 1", phase, label, ctl)
 			}
-			all = append(all, f6Family(got)...)
+			per[label] = f6Family(got)
+		}
+		// the split sets as the lib merges them (f11Merge: '_raw' rows into the raw MIN, stored MIN / SUM): stmt1 + stmt20..stmt22 (hash, N 4),
+		// stmt2 and stmt6 (N 1); every other statement as it is; then the MIN merge of the run ranges (f6Merge)
+		var all []string
+		inSet := map[string]bool{}
+		for _, set := range [][]string{{"stmt1", "stmt20", "stmt21", "stmt22"}, {"stmt2"}, {"stmt6"}} {
+			var parts [][]string
+			for _, label := range set {
+				parts = append(parts, per[label])
+				inSet[label] = true
+			}
+			all = append(all, f11Merge(t, parts)...)
+		}
+		for _, label := range f19Labels {
+			if !inSet[label] {
+				all = append(all, per[label]...)
+			}
 		}
 		a, b := f6Family(r5), f6Merge(all)
 		if strings.Join(a, "\n") != strings.Join(b, "\n") {
@@ -2507,5 +2524,58 @@ func TestFloor13902v19CoverRanges(t *testing.T) {
 		} else {
 			t.Logf("COVER plant %d: %d rows, each in exactly 1 of %d ranges (4 non-empty + 4 empty slots)", salt, n, len(f19Run))
 		}
+	}
+}
+
+// TestFloor13902v19SkewHeavyRepo (PLAN-13902-38-15 s5): one repo holds 80 % of the org's test_suite_results rows, two light repos the rest,
+// each repo in its own run range (cuts at C_5 and C_9). PASS: every range statement runs with the real gate (QueryFinish, peak <=
+// (Kc x U / 100 + B) / 1.25 at the paper Kc 102, read <= cap). FIRE: the heavy range with its Kc swapped so that Kc x U / 100 + B >= 1 GiB:
+// code 395 STOP-MEM-GATE before the scan. MERGE: the MIN merge of the 3 range statements = the one-statement (atom '1') family rows.
+func TestFloor13902v19SkewHeavyRepo(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	f3Pin(t, "FLOOR-13902-18", f19Form, f19FormSHA256)
+	conn := f3Schema(t, ctx, f18Tables())
+	run := &f6Run{t: t, ctx: ctx, conn: conn}
+	heavy := f18Plus(f18Lower([]uint64{2}), 1, 1)
+	light := []string{f18Plus(f18Lower([]uint64{6}), 1, 1), f18Plus(f18Lower([]uint64{12}), 1, 1)}
+	runID := map[string]string{"run_id": "toString(rand(19) % 40000)", "suite_id": "concat('s', toString(rand(11) % 50))"}
+	f6Scale(t, ctx, conn, "test_suite_results", 240000, 3, 6700, []string{heavy}, runID, "")
+	f6Scale(t, ctx, conn, "test_suite_results", 60000, 3, 6710, light, runID, "")
+	f6Scale(t, ctx, conn, "testops_test_metrics_daily", 3000, 2, 6720, append([]string{heavy}, light...), nil, "")
+	ranges := f19Ranges([]string{f17RC[4], f17RC[8]})
+	var merged []string
+	for i, label := range []string{"stmt5", "stmt8", "stmt9"} {
+		text := f19Stmt(t, label, ranges, 102, 178, 100, "2020-01-01", f3RunDayN)
+		p := f19Measure(t, ctx, conn, run, "SKEW-"+label, text, 102)
+		bound := (102*p.u/100 + 402653184) * 4 / 5
+		t.Logf("SKEW range %d (%s): U %d peak %d (bound %d) read %d cap %d k0 %v", i, label, p.u, p.peak, bound, p.read, p.capRows, p.k0)
+		if p.k0 || p.peak > bound || p.read > p.capRows {
+			t.Errorf("SKEW PASS %s: k0 %v peak %d bound %d read %d cap %d (want false, <= bound, <= cap)", label, p.k0, p.peak, bound, p.read, p.capRows)
+		}
+		got, err := run.query("SKEW-ROWS-"+label, "v19-"+label, text, 0, nil)
+		if err != nil {
+			t.Fatalf("SKEW rows %s: %v", label, err)
+		}
+		merged = append(merged, f6Family(got)...)
+		if i == 0 {
+			big := (1073741824-402653184)*100/p.u + 1
+			_, q, _, ferr := f18One(t, ctx, conn, run, "SKEW-FIRE", f19Stmt(t, label, ranges, big, 178, 100, "2020-01-01", f3RunDayN), 16)
+			if !f19Fired(ferr, q, "STOP-MEM-GATE") {
+				t.Errorf("SKEW FIRE %s at Kc %d: err %v query_log %v, want code 395 STOP-MEM-GATE before start", label, big, ferr, q.types)
+			} else {
+				t.Logf("SKEW FIRE %s at Kc %d (U %d): code 395 STOP-MEM-GATE, ExceptionBeforeStart", label, big, p.u)
+			}
+		}
+	}
+	whole, err := run.query("SKEW-WHOLE", "v19-stmt5", f19Stmt(t, "stmt5", map[string]string{"stmt5": "1"}, 102, 178, 100, "2020-01-01", f3RunDayN), 0, nil)
+	if err != nil {
+		t.Fatalf("SKEW whole: %v", err)
+	}
+	a, b := f6Merge(f6Family(whole)), f6Merge(merged)
+	if strings.Join(a, "\n") != strings.Join(b, "\n") {
+		t.Errorf("SKEW MERGE: one statement:\n %s\n the 3 ranges MIN-merged:\n %s", strings.Join(a, "\n "), strings.Join(b, "\n "))
+	} else {
+		t.Logf("SKEW MERGE: the 3 ranges MIN-merged = the one statement: %d family rows", len(a))
 	}
 }

@@ -118,7 +118,7 @@ WHERE %s
 %s
 %s
 GROUP BY theme, subcategory, scope
-ORDER BY value DESC
+ORDER BY value DESC, theme ASC, subcategory ASC, scope ASC
 LIMIT {limit_n:Int64}
 %s
 `, valueSQL, source, analytics.InvestmentMixWindowClause(true), scopeSQL, categorySQL, settingsMaxExecutionTime())

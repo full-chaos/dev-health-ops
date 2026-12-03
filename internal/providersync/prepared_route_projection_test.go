@@ -51,6 +51,7 @@ var preparedRouteRowTypes = map[string][]any{
 	"operational_service_repository_mappings": {gitLabServiceRepositoryMappingRow{}},
 	"operational_incidents":                   {jiraIncidentRow{}},
 	"worklogs":                                {jiraWorklogRow{}},
+	"work_item_link_reads":                    {jiraWorkItemLinkReadRow{}},
 }
 
 // preparedRouteDroppedKeys are the row keys the projection drops: keys a

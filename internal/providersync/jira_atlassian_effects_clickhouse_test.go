@@ -65,7 +65,7 @@ func TestBuildJiraAtlassianEffectsRoutesEveryDestinationAndFencesWorklogs(t *tes
 	sink := JiraAtlassianClickHouseEffects{
 		Lease:   providerfoundation.LeaseGuardFunc(func(context.Context) error { leaseCalls++; return nil }),
 		Sprints: legacy, Dependencies: legacy, Interactions: legacy, Reopens: legacy, Transitions: legacy, WorkItems: legacy, Worklogs: worklogs,
-		ProjectMemberships: legacy, Projects: legacy,
+		ProjectMemberships: legacy, Projects: legacy, LinkReads: jiraAtlassianGitHubAdapter{legacy},
 	}
 	for _, effect := range effects {
 		if err := sink.WriteEffect(context.Background(), claim, effect); err != nil {

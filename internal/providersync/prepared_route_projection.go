@@ -51,6 +51,7 @@ var preparedRouteInsertStatements = map[string]string{
 	"operational_service_repository_mappings": operationalServiceRepositoryMappingsInsert,
 	"operational_incidents":                   operationalIncidentsInsert,
 	"worklogs":                                jiraWorklogsInsert,
+	"work_item_link_reads":                    jiraLinkReadsInsert,
 }
 
 // preparedRouteProviderInsertStatements names the INSERT of a provider whose

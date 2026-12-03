@@ -2556,7 +2556,7 @@
  },
  "jira/atlassian|happy|0": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "(no failure)",
   "watermark": true
@@ -2605,56 +2605,56 @@
  },
  "jira/atlassian|req04|429": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "GET /rest/api/3/issue/OPS-201/worklog",
   "watermark": false
  },
  "jira/atlassian|req04|503": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "GET /rest/api/3/issue/OPS-201/worklog",
   "watermark": false
  },
  "jira/atlassian|req05|429": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "GET /rest/agile/1.0/board",
   "watermark": false
  },
  "jira/atlassian|req05|503": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "GET /rest/agile/1.0/board",
   "watermark": false
  },
  "jira/atlassian|req06|429": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "GET /rest/agile/1.0/board/77/sprint",
   "watermark": false
  },
  "jira/atlassian|req06|503": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "GET /rest/agile/1.0/board/77/sprint",
   "watermark": false
  },
  "jira/atlassian|req07|429": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "GET /rest/api/3/issue/OPS-201/comment",
   "watermark": true
  },
  "jira/atlassian|req07|503": {
   "deadline": false,
-  "effects": 10,
+  "effects": 11,
   "ok": true,
   "path": "GET /rest/api/3/issue/OPS-201/comment",
   "watermark": true

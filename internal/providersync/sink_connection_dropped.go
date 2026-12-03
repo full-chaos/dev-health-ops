@@ -69,6 +69,7 @@ var sinkDropWrappableDestinations = map[string]struct{}{
 	"work_graph_edges":                        {}, // ReplacingMergeTree(last_synced): head.json:721
 	"work_graph_pr_commit":                    {}, // ReplacingMergeTree(version_rank): head.json:731
 	"work_item_dependencies":                  {}, // ReplacingMergeTree(last_synced): head.json:776
+	"work_item_link_reads":                    {}, // ReplacingMergeTree(read_at): chmigrate/sql/177_work_item_link_reads.sql:24
 	"work_item_interactions":                  {}, // ReplacingMergeTree(last_synced): head.json:791
 	"work_item_reopen_events":                 {}, // ReplacingMergeTree(last_synced): head.json:821
 	"work_item_transitions":                   {}, // ReplacingMergeTree(last_synced): head.json:836

@@ -150,6 +150,7 @@ var orgDeleteTablesAfterThePythonFreeze = map[string]string{
 	"git_pull_request_kept":                 "166_stored_version_kept_groups.sql",         // CHAOS-6014
 	"deployment_kept":                       "166_stored_version_kept_groups.sql",         // CHAOS-6014
 	"work_graph_issue_pr_first_seen":        "175_work_graph_issue_pr_first_seen.sql",     // CHAOS-9333
+	"work_item_link_reads":                  "177_work_item_link_reads.sql",               // CHAOS-14835
 }
 
 // orgDeletePostgresTablesAfterThePythonFreeze names each PostgreSQL org-scoped table column a migration added

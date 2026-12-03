@@ -272,7 +272,7 @@ func Descriptor(
 	case provider == "jira" && workItemAlias:
 		// CHAOS-4193: same addition as linear, immediately above.
 		descriptor.RouteDataset = "work-items"
-		descriptor.Destinations = append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects")
+		descriptor.Destinations = append(workItemRouteDestinations(), "worklogs", "project_membership_transitions", "projects", "work_item_link_reads")
 		descriptor.RouteReady = true
 		if dataset == "work-items" {
 			descriptor.Plannable = true

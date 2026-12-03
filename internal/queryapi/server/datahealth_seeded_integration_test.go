@@ -34,16 +34,6 @@ CREATE TABLE git_commits (
     org_id String DEFAULT 'default'
 ) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (repo_id, hash);
 
-CREATE TABLE work_items (
-    repo_id UUID, work_item_id String, provider String, title String, description Nullable(String),
-    type String, status String, status_raw String, project_key String, project_id String,
-    assignees Array(String), reporter String, created_at DateTime64(3), updated_at DateTime64(3),
-    started_at Nullable(DateTime64(3)), completed_at Nullable(DateTime64(3)),
-    closed_at Nullable(DateTime64(3)), labels Array(String), story_points Nullable(Float64),
-    sprint_id String, sprint_name String, parent_id String, epic_id String, url String,
-    last_synced DateTime64(3), org_id String DEFAULT 'default'
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (repo_id, work_item_id);
-
 CREATE TABLE repos (
     id UUID, repo String, ref Nullable(String), created_at DateTime64(3, 'UTC'),
     settings Nullable(String), tags Nullable(String), last_synced DateTime64(3, 'UTC'),
@@ -110,7 +100,7 @@ func TestDataHealthReadersSeededRealStores(t *testing.T) {
 			t.Fatalf("clickhouse ddl %q: %v", stmt, err)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "deployments", "work_unit_investments", "repo_metrics_daily")
+	chschema.CreateTables(ctx, t, conn, "work_items", "deployments", "work_unit_investments", "repo_metrics_daily")
 	pool, err := pgxpool.New(ctx, pgInst.URI)
 	if err != nil {
 		t.Fatal(err)

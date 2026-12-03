@@ -63,7 +63,7 @@ func exec(t *testing.T, ctx context.Context, conn *pgx.Conn, statements ...strin
 
 func newMoveEnv(t *testing.T, ctx context.Context) *moveEnv {
 	t.Helper()
-	instance, err := containers.StartPostgres(ctx)
+	instance, err := containers.StartPostgresIsolated(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

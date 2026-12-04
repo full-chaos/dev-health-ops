@@ -1,81 +1,73 @@
 package server
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
 
-// reportCompletenessBucketSelection is what the web Tests tab adds to every timeseries bucket of `testOpsPipeline`
-// (CHAOS-14845): the report completeness of the bucket, so the trend chart marks a day whose runs are not known to be
-// complete. The cache exchange adds __typename to the object.
-const reportCompletenessBucketSelection = `        reportCompleteness {
-          reportRuns
-          partialRuns
-          unmarkedRuns
-          unmeasuredDays
-          __typename
-        }
+const testopsTestWindowReportCompletenessSelection = `    reportCompleteness {
+      reportRuns
+      partialRuns
+      unmarkedRuns
+      unmeasuredDays
+      __typename
+    }
 `
 
-// testOpsPipelineFilterEmptyReasonWireText is the text the web sends before it selects reportCompleteness (the
-// CHAOS-13868 text); testOpsPipelineReportCompletenessWireText is the same text with the bucket selection after
-// `value`, the exact text the new web build sends.
-const testOpsPipelineFilterEmptyReasonWireText = `query TestOpsPipeline($orgId: String!, $batch: AnalyticsRequestInput!) {
-  analytics(orgId: $orgId, batch: $batch) {
-    timeseries {
-      dimension
-      dimensionValue
-      scope
-      measure
-      buckets {
-        date
-        value
-        __typename
-      }
-      __typename
-    }
-    breakdowns {
-      dimension
-      measure
-      items {
-        key
-        value
-        __typename
-      }
-      __typename
-    }
-    filterEmptyReason
-    __typename
-  }
-}`
-
-var testOpsPipelineReportCompletenessWireText = strings.Replace(testOpsPipelineFilterEmptyReasonWireText,
-	"        value\n        __typename\n      }\n      __typename\n    }\n    breakdowns",
-	"        value\n"+reportCompletenessBucketSelection+"        __typename\n      }\n      __typename\n    }\n    breakdowns", 1)
-
-// CHAOS-14845: query-api matches a request to its operation by the digest of the EXACT text, so the text that selects
-// reportCompleteness must be registered before any web build sends it, and every text a web build sent before keeps
-// routing to `testOpsPipeline` (a legacy digest). An unregistered text is a 404 before GraphQL runs.
-func TestTestOpsPipelineReportCompletenessDocument_IsRegisteredAndTheOldTextsStayAccepted(t *testing.T) {
-	if !strings.Contains(testOpsPipelineReportCompletenessWireText, "reportCompleteness {") {
-		t.Fatal("the new wire text was not built: the base text moved")
-	}
+// The current testopsTestWindow text selects reportCompleteness. The texts a web build sent before it (V2, V1) stay
+// registered, so an older web keeps working while the new web rolls out.
+func TestTestopsTestWindowReportCompletenessDocuments_AllTextsRoute(t *testing.T) {
 	byDigest, err := buildOperationByDigest(
-		map[string]string{"testOpsPipeline": digestHex(registeredTestOpsPipelineDocument)},
-		map[string][]string{"testOpsPipeline": legacyDigestsByOperation["testOpsPipeline"]},
+		map[string]string{"testopsTestWindow": digestHex(registeredTestopsTestWindowDocument)},
+		map[string][]string{"testopsTestWindow": legacyDigestsByOperation["testopsTestWindow"]},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{
-		"the text that selects reportCompleteness": testOpsPipelineReportCompletenessWireText,
-		"the text before it (filterEmptyReason)":   testOpsPipelineFilterEmptyReasonWireText,
+	for name, fixture := range map[string]string{
+		"current wire text": "testdata/wire_capture/testopstestwindow_captured.graphql",
+		"V2 wire text":      "testdata/wire_capture/testopstestwindow_v2_captured.graphql",
+		"V1 wire text":      "testdata/wire_capture/testopstestwindow_v1_captured.graphql",
 	} {
-		if op, ok := operationForDocument(text, byDigest); !ok || op != "testOpsPipeline" {
-			t.Errorf("%s resolves to %q, %v; want testOpsPipeline, true", name, op, ok)
+		raw, err := os.ReadFile(fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if op, ok := operationForDocument(string(raw), byDigest); !ok || op != "testopsTestWindow" {
+			t.Errorf("%s resolves to %q, %v; want testopsTestWindow, true", name, op, ok)
 		}
 	}
-	if registeredTestOpsPipelineDocument != testOpsPipelineReportCompletenessWireText {
-		t.Errorf("the current testOpsPipeline text is not the text that selects reportCompleteness")
+}
+
+// The current text is V2 plus exactly the reportCompleteness selection, and the legacy order is V1, V2.
+func TestTestopsTestWindowReportCompletenessDocuments_CurrentIsV2PlusTheSelection(t *testing.T) {
+	if strings.Contains(registeredTestopsTestWindowV2Document, "reportCompleteness") || strings.Contains(registeredTestopsTestWindowV1Document, "reportCompleteness") {
+		t.Fatal("a legacy text selects reportCompleteness")
+	}
+	if !strings.Contains(registeredTestopsTestWindowDocument, testopsTestWindowReportCompletenessSelection) {
+		t.Fatal("the current text does not select reportCompleteness with its four counts")
+	}
+	if got := strings.Replace(registeredTestopsTestWindowDocument, testopsTestWindowReportCompletenessSelection, "", 1); got != registeredTestopsTestWindowV2Document {
+		t.Errorf("the current text less the reportCompleteness selection is not V2:\n%s", got)
+	}
+	legacy := legacyDigestsByOperation["testopsTestWindow"]
+	if len(legacy) != 2 || legacy[0] != digestHex(registeredTestopsTestWindowV1Document) || legacy[1] != digestHex(registeredTestopsTestWindowV2Document) {
+		t.Errorf("legacyDigestsByOperation[testopsTestWindow] = %v, want V1 then V2", legacy)
+	}
+}
+
+// testopsTestWindow took filterEmptyReason in V2 (the filterEmptyReason documents test covers the other TestOps documents):
+// V2 is V1 plus exactly that selection.
+func TestTestopsTestWindowV2IsV1PlusTheFilterEmptyReasonSelection(t *testing.T) {
+	const line = "    filterEmptyReason\n"
+	if strings.Contains(registeredTestopsTestWindowV1Document, "filterEmptyReason") {
+		t.Fatal("V1 selects filterEmptyReason")
+	}
+	if !strings.Contains(registeredTestopsTestWindowV2Document, line) {
+		t.Fatal("V2 does not select filterEmptyReason")
+	}
+	if got := strings.Replace(registeredTestopsTestWindowV2Document, line, "", 1); got != registeredTestopsTestWindowV1Document {
+		t.Errorf("V2 less the filterEmptyReason selection is not V1:\n%s", got)
 	}
 }

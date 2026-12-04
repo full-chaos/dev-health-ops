@@ -55,6 +55,8 @@ var responseModelRoutes = map[string]bool{
 	"POST /internal/v1/organizations/rename":                      false,
 	"POST /internal/v1/organizations/profile":                     false,
 	"POST /internal/v1/organizations/onboarding/skip-integration": false,
+	"POST /internal/v1/organizations/admin-update":                false,
+	"POST /internal/v1/organizations/tier-apply":                  false,
 	"POST /internal/v1/users/create":                              false,
 	"POST /internal/v1/users/update":                              false,
 	"POST /internal/v1/users/password":                            false,

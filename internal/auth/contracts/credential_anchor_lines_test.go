@@ -1241,3 +1241,36 @@ func TestCredentialAnchorLineCheckRefusesASymlinkOutOfTheCheckout(t *testing.T) 
 		t.Errorf("the outside file leaked: %v", report.failures)
 	}
 }
+
+func TestTheWorkloadTokenBootstrapAnchorCitesTheSignerConstruction(t *testing.T) {
+	root := testRoot(t)
+	raw, err := os.ReadFile(filepath.Join(ContractsDir(root), "credential-classes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := collectCredentialAnchorRefs(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, ref := range refs {
+		if ref.classID != "workload_token" || ref.where != "bootstrap/anchors[0]" {
+			continue
+		}
+		found++
+		lines, err := readAnchorFile(root, ref.path, map[string][]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref.line < 1 || ref.line > len(lines) {
+			t.Fatalf("%s:%d is outside the file", ref.path, ref.line)
+		}
+		text := strings.TrimSpace(lines[ref.line-1])
+		if strings.HasPrefix(text, "//") || !strings.Contains(text, "token.NewFileSigner(") {
+			t.Errorf("workload_token bootstrap anchor %s:%d must cite the token.NewFileSigner construction, not %q", ref.path, ref.line, text)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("workload_token bootstrap anchors[0] found %d times, want 1", found)
+	}
+}

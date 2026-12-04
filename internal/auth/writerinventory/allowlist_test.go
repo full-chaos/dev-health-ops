@@ -10,7 +10,7 @@ func (e Entry) Key() string {
 }
 
 var Allowlist = []Entry{
-	// go-api organization writers, pre-existing. auth-service writes new rows (the births below) and, with AUTH_ORG_WRITES_OWNED, the profile and the onboarding stamp (internal/auth/org/profile.go).
+	// go-api organization writers, pre-existing. auth-service writes new rows (the births below) and, with AUTH_ORG_WRITES_OWNED, the profile and the onboarding stamp (internal/auth/org/profile.go), the admin columns and the tier (admin.go) and is_active (deprovision.go).
 	{File: "internal/api/billing/subscription.go", Func: "handlers.syncOrgLicense", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/api/billing/subscriptionhooks.go", Func: "handlers.revokeLicense", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/api/billing/webhook.go", Func: "handlers.persistLicense", Table: "public.organizations", Verb: "UPDATE"},
@@ -191,6 +191,7 @@ var Allowlist = []Entry{
 	{File: "internal/auth/invite/orgrevocation.go", Func: "Store.ApplyRevokeAll", Table: "public.org_invites", Verb: "UPDATE"},
 	{File: "internal/auth/org/deprovision.go", Func: "Store.ApplyFreeSlug", Table: "auth.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/deprovision.go", Func: "Store.ApplySuspend", Table: "auth.organizations", Verb: "UPDATE"},
+	{File: "internal/auth/org/deprovision.go", Func: "Store.applyPublicActive", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/platformrole/store.go", Func: "Store.bootstrapApply", Table: "auth.platform_role_assignments", Verb: "DELETE"},
 	{File: "internal/auth/platformrole/store.go", Func: "Store.bootstrapApply", Table: "auth.platform_role_assignments", Verb: "INSERT"},
 	{File: "internal/auth/platformrole/store.go", Func: "Store.Grant", Table: "auth.platform_role_assignments", Verb: "INSERT"},
@@ -278,6 +279,9 @@ var Allowlist = []Entry{
 	{File: "internal/auth/org/store.go", Func: "Store.Create", Table: "auth.organizations", Verb: "INSERT"},
 	{File: "internal/auth/org/store.go", Func: "Store.mutateOnce", Table: "auth.organizations", Verb: "UPDATE"},
 	// AUTH_ORG_WRITES_OWNED (owner decision 2026-12-03 on CHAOS-14763): auth-service writes go-api's organization profile and onboarding stamp in the verb's commit; touch stamps the auth row so the commit counts the change.
+	{File: "internal/auth/org/admin.go", Func: "Store.ApplyTier", Table: "auth.organizations", Verb: "UPDATE"},
+	{File: "internal/auth/org/admin.go", Func: "Store.ApplyTier", Table: "public.organizations", Verb: "UPDATE"},
+	{File: "internal/auth/org/admin.go", Func: "Store.UpdateAdminAuthorized", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/profile.go", Func: "Store.SkipOnboardingIntegrationAuthorized", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/profile.go", Func: "Store.UpdateProfileAuthorized", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/profile.go", Func: "Store.touch", Table: "auth.organizations", Verb: "UPDATE"},

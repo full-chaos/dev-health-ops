@@ -11,12 +11,13 @@ import (
 )
 
 // OrganizationWriteGrant is what the auth runtime role holds on go-api's public.organizations row while auth-service owns
-// the organization profile writes (the OrgWritesOwned switch, AUTH_ORG_WRITES_OWNED; internal/auth/org): column UPDATE of
-// the profile (name, description) and of the onboarding stamp, and column SELECT of the two of them the public read pass
-// does not give. The row lock the verbs take needs the UPDATE. No table-level UPDATE, no INSERT beyond
-// RegisterOrganizationGrants, no DELETE, no TRUNCATE; tier, managed_by, settings and is_active stay go-api's. Off, the
-// REVOKE ALL that publicReadStatements issues on the table removes it. The owner decision of 2026-12-03 on
-// CHAOS-14763 replaces the D6651 rule that go-api keeps every update of an organization, for these columns.
+// the organization writes (the OrgWritesOwned switch, AUTH_ORG_WRITES_OWNED; internal/auth/org): column UPDATE of the
+// profile (name, description), the onboarding stamp, the admin settings, the tier and managed_by, and is_active (written
+// by suspend, reactivate and deprovision), and column SELECT of those the public read pass does not give. The row lock
+// the verbs take needs the UPDATE. No table-level UPDATE, no INSERT beyond RegisterOrganizationGrants, no DELETE, no
+// TRUNCATE; id, slug, stripe_customer_id and created_at stay go-api's. Off, the REVOKE ALL that publicReadStatements
+// issues on the table removes it. The owner decision of 2026-12-03 on CHAOS-14763 replaces the D6651 rule that go-api
+// keeps every update of an organization, for the organization row writes.
 type OrganizationWriteGrant struct {
 	Table  string
 	Update []string
@@ -27,8 +28,8 @@ type OrganizationWriteGrant struct {
 func OrganizationWriteGrants() OrganizationWriteGrant {
 	return OrganizationWriteGrant{
 		Table:  "organizations",
-		Update: []string{"name", "description", "onboarding_integration_skipped_at", "updated_at"},
-		Select: []string{"description", "onboarding_integration_skipped_at"},
+		Update: []string{"name", "description", "onboarding_integration_skipped_at", "settings", "tier", "managed_by", "is_active", "updated_at"},
+		Select: []string{"description", "onboarding_integration_skipped_at", "settings", "managed_by"},
 	}
 }
 

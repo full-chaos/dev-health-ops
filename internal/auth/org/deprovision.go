@@ -48,3 +48,21 @@ func SlugFreedEvent(id uuid.UUID) audit.OutboxEvent { return eventFor(verbRename
 
 // SuspendedEvent is the organization.suspended provisioning event.
 func SuspendedEvent(id uuid.UUID) audit.OutboxEvent { return eventFor(verbSuspend, id, "") }
+
+// ApplyPublicInactive sets go-api's public.organizations is_active false inside the deprovision's audit.Commit, on a row
+// the caller locked with LockForUpdate, when the store owns the organization writes (AUTH_ORG_WRITES_OWNED); off, it
+// does nothing. A row already inactive, or no public row, is left as it is.
+func (s *Store) ApplyPublicInactive(ctx context.Context, tx audit.TxOps, id uuid.UUID) error {
+	return s.applyPublicActive(ctx, tx, id, false)
+}
+
+// applyPublicActive writes go-api's public.organizations is_active (and updated_at) to active when the store owns the
+// organization writes and the row holds the other value; off, it writes nothing.
+func (s *Store) applyPublicActive(ctx context.Context, tx audit.TxOps, id uuid.UUID, active bool) error {
+	if !s.orgWritesOwned {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE public.organizations SET is_active = $2, updated_at = clock_timestamp()
+WHERE id = $1 AND is_active IS DISTINCT FROM $2`, id, active)
+	return err
+}

@@ -3,18 +3,15 @@ package admin
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
@@ -354,11 +351,8 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 		if v, present := errs.OptionalBool(object, "is_active"); present {
 			patch.IsActive = &v
 		}
-		// settings is genuinely Optional here (`dict[str, Any] | None =
-		// None`, distinct from create's pydantic-default shape): absent or
-		// explicit null both mean "leave it alone"; a present non-object
-		// value is a dict_type 422, not silently accepted -- a live round
-		// found `{"settings":[]}` stored verbatim as an array.
+		// settings is genuinely Optional here (`dict[str, Any] | None = None`, distinct from create's pydantic-default shape):
+		// absent or explicit null both mean "leave it alone"; a present non-object value is a dict_type 422, not silently accepted -- a live round found `{"settings":[]}` stored verbatim as an array.
 		if value, present := errs.OptionalAnyDict(object, "settings"); present {
 			if encoded, err := pyjson.Marshal(value); err == nil {
 				patch.Settings = encoded
@@ -369,10 +363,10 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
 		return
 	}
+	var authActive orgAuthStateFunc
 	if h.orgWriter != nil && !h.adminUpdateInAuth(w, r, orgID, patch) {
 		return
 	}
-	var authActive orgAuthStateFunc
 	if patch.IsActive != nil {
 		accepted, ok := h.orgStatusInAuth(w, r, orgID, *patch.IsActive)
 		if !ok {
@@ -382,13 +376,7 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 			authActive = h.authStateHook(orgID, *accepted)
 		}
 	}
-	var updated *organization
-	var err error
-	if h.orgWriter != nil {
-		updated, err = h.store.updateOrganizationTier(ctx, orgID, patch.Tier)
-	} else {
-		updated, err = h.store.updateOrganization(ctx, orgID, patch, authActive)
-	}
+	updated, err := h.updateOrganizationRow(ctx, orgID, patch, authActive)
 	if err != nil {
 		h.logger.ErrorContext(ctx, "admin: update organization failed", "error", err)
 		policy.WriteInternal(w)
@@ -416,38 +404,6 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	policy.WriteModel(w, http.StatusOK, obj, nil)
-}
-
-// adminUpdateInAuth sends the PATCH's name, description and settings to auth-service while it owns the organization
-// writes (AUTH_ORG_WRITES_OWNED), before anything else is written: a refusal writes nothing. A PATCH that names none of
-// them makes no call. It answers and returns false on any refusal: auth's actor refusal is go-api's superuser 403, an
-// organization auth-service does not hold is 404, a name outside 1 to 255 characters is 422, anything else is 503.
-func (h *handlers) adminUpdateInAuth(w http.ResponseWriter, r *http.Request, orgID uuid.UUID, patch orgUpdate) bool {
-	if patch.Name == nil && patch.Description == nil && patch.Settings == nil {
-		return true
-	}
-	ctx := r.Context()
-	user := policy.UserFrom(ctx)
-	if user == nil {
-		policy.WriteInternal(w)
-		return false
-	}
-	err := h.orgWriter.AdminUpdate(ctx, orgID, user.ID, patch.Name, patch.Description, patch.Settings)
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, orgreactivate.ErrForbidden):
-		policy.WriteDetail(w, http.StatusForbidden, "Superuser access required", nil)
-	case errors.Is(err, orgreactivate.ErrNotFound):
-		policy.WriteDetail(w, http.StatusNotFound, "Organization not found", nil)
-	case errors.Is(err, orgreactivate.ErrNameInvalid):
-		policy.WriteDetail(w, http.StatusUnprocessableEntity, "Organization name must be 1 to 255 characters", nil)
-	default:
-		h.logger.WarnContext(ctx, "admin: auth-service did not write the organization; nothing was written",
-			"refused", errors.Is(err, orgreactivate.ErrRefused))
-		policy.WriteDetail(w, http.StatusServiceUnavailable, policy.ErrorDetail(sessionissue.UnavailableText), nil)
-	}
-	return false
 }
 
 // listMembers is orgs.py's list_members.

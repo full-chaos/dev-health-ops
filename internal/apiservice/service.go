@@ -208,8 +208,7 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 		ClickHouse: deps.ClickHouse, Limits: limits, Write: WriteError, OAuth: deps.SessionOAuth, Logger: logger,
 		Mail: deps.Invites, RegisterLimit: deps.RegisterLimit, Inner: proxy.inner, Issuer: deps.SessionIssuer,
 		PlatformRoles: deps.platformRoles(),
-		Provision:     deps.OrgProvisioner,
-		OrgWriter:     deps.OrgWriter,
+		Provision:     deps.OrgProvisioner, OrgWriter: deps.OrgWriter,
 	})...)
 	if deps.Guard != nil {
 		routes = append(routes, orgs.Routes(deps.Pool, deps.Guard, logger, deps.OrgWriter)...)
@@ -280,9 +279,8 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 			OrgProvisioner:     deps.OrgProvisioner,
 			OrgDeletionAuth:    deps.OrgDeletionAuth,
 			OrgDeprovisioner:   deps.OrgDeprovisioner, ACROrgRevoker: deps.ACROrgRevoker,
-			OrgSuspender:       deps.OrgSuspender,
-			OrgState:           deps.OrgState,
-			OrgWriter:          deps.OrgWriter,
+			OrgSuspender: deps.OrgSuspender,
+			OrgState:     deps.OrgState, OrgWriter: deps.OrgWriter,
 			Delegator:          deps.Delegator,
 			ServiceAccountKeys: deps.ServiceAccountKeys,
 			ServiceAccounts:    deps.ServiceAccounts,
@@ -452,10 +450,9 @@ func configureWith(
 		closeComponents(depComponents)
 		return nil, dependencyFailure(ctx, logger, "api_org_provisioning", "api_org_provisioning_config_invalid", err)
 	}
-	if orgClient != nil {
+	if deps.OrgWriter = orgWriter(ctx, authProxy, orgClient, logger); orgClient != nil {
 		deps.OrgReactivator, deps.OrgSuspender, deps.OrgState = orgClient, orgClient, orgClient
 	}
-	deps.OrgWriter = orgWriter(ctx, authProxy, orgClient, logger)
 	depComponents = append(depComponents, orgStateReconciler(deps, logger)...)
 	deps.OrgProvisioner, err = orgProvisioner(authProxy, provisioningCred)
 	if err != nil {

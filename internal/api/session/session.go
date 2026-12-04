@@ -25,7 +25,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/authmail"
 	"github.com/full-chaos/dev-health-ops/internal/api/authprovision"
 	"github.com/full-chaos/dev-health-ops/internal/api/oauthprovider"
-	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
@@ -40,8 +39,7 @@ type Deps struct {
 	Auth  *policy.Authenticator
 	// ClickHouse is the api's own ClickHouse login (organization activity); nil means none (no CLICKHOUSE_URI).
 	ClickHouse driver.Conn
-	// Limits is where the rate limits count: the api's shared counter
-	// store (Valkey when configured); nil means an in-process one on Now.
+	// Limits is where the rate limits count: the api's shared counter store (Valkey when configured); nil means an in-process one on Now.
 	Limits httpapi.CounterStore
 	// Write renders the limits' refusal (httpapi.CodeRateLimited); nil means httpapi.WriteError.
 	Write httpapi.ErrorWriter
@@ -73,8 +71,7 @@ type Deps struct {
 	PlatformRoles policy.PlatformRoleRead
 	// Provision (AUTH_PROXY_ORG_PROVISIONING) sends the invite joins to auth-service; nil joins in go-api.
 	Provision authprovision.Provisioner
-	// OrgWriter (AUTH_ORG_WRITES_OWNED) stamps the onboarding integration skip in auth-service; nil stamps it here.
-	OrgWriter orgreactivate.OrgWriter
+	OrgWriter orgWriter // AUTH_ORG_WRITES_OWNED: auth-service stamps the onboarding skip; nil stamps it here.
 }
 
 type handlers struct {

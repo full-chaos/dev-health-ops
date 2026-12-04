@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
@@ -24,15 +23,14 @@ import (
 
 // Routes returns the area's routes. The Python router registers GET before
 // PATCH on /api/v1/orgs/me, so a 405 there says "Allow: GET" (Starlette
-// reports the first matching route's methods). writer is auth-service's organization write client when it owns the
-// organization writes (AUTH_ORG_WRITES_OWNED); nil leaves go-api the writer.
-func Routes(pool *pgxpool.Pool, guard *policy.Guard, logger *slog.Logger, writer orgreactivate.OrgWriter) []httpapi.Route {
-	h := handlers{pool: pool, logger: logger, now: time.Now, writer: writer}
+// reports the first matching route's methods).
+func Routes(pool *pgxpool.Pool, guard *policy.Guard, logger *slog.Logger, writer orgWriter) []httpapi.Route {
+	h := handlers{pool: pool, logger: logger, now: time.Now}
 	return []httpapi.Route{
 		{Method: http.MethodGet, Pattern: "/api/v1/orgs/me", Allow: http.MethodGet,
 			Handler: guard.Wrap(policy.Authenticated, http.HandlerFunc(h.getOwnOrg))},
 		{Method: http.MethodPatch, Pattern: "/api/v1/orgs/me",
-			Handler: h.decodeFirst(guard, http.HandlerFunc(h.updateOwnOrg))},
+			Handler: h.decodeFirst(guard, h.updateOwnOrgWith(writer))},
 		{Method: http.MethodGet, Pattern: "/api/v1/licensing/entitlements/{org_id}",
 			Handler: guard.Wrap(policy.Authenticated, http.HandlerFunc(h.entitlements))},
 	}
@@ -42,8 +40,6 @@ type handlers struct {
 	pool   *pgxpool.Pool
 	logger *slog.Logger
 	now    func() time.Time
-	// writer writes the profile through auth-service (AUTH_ORG_WRITES_OWNED); nil writes go-api's row here.
-	writer orgreactivate.OrgWriter
 }
 
 // internal logs err with the route's fields and writes the generic 500.
@@ -179,10 +175,6 @@ func (h handlers) updateOwnOrg(w http.ResponseWriter, r *http.Request) {
 		policy.WriteDetail(w, http.StatusForbidden, updateOwnOrgDenied, nil)
 		return
 	}
-	if h.writer != nil {
-		h.updateOwnOrgOwned(w, r, orgID, user.ID, user.OrgID, name, hasName, description, hasDescription)
-		return
-	}
 
 	tx, err := h.pool.Begin(r.Context())
 	if err != nil {
@@ -217,51 +209,6 @@ func (h handlers) updateOwnOrg(w http.ResponseWriter, r *http.Request) {
 	}
 	policy.WriteModel(w, http.StatusOK, profile.json(), nil)
 }
-
-// updateOwnOrgOwned is update_own_org while auth-service owns the organization writes: auth-service writes the name and
-// the description under its own actor rule (go-api's rule above ran first), and the answer is the row read after it. A
-// body that names neither writes nothing. An auth refusal of the actor is go-api's 403; an organization auth-service
-// does not hold is go-api's 404; any other answer, or none, is 503 with nothing written by go-api.
-func (h handlers) updateOwnOrgOwned(w http.ResponseWriter, r *http.Request, orgID, actor uuid.UUID, orgText string,
-	name string, hasName bool, description string, hasDescription bool) {
-	ctx := r.Context()
-	if hasName || hasDescription {
-		var namePtr, descriptionPtr *string
-		if hasName {
-			namePtr = &name
-		}
-		if hasDescription {
-			descriptionPtr = &description
-		}
-		err := h.writer.Profile(ctx, orgID, actor, namePtr, descriptionPtr)
-		switch {
-		case errors.Is(err, orgreactivate.ErrForbidden):
-			policy.WriteDetail(w, http.StatusForbidden, updateOwnOrgDenied, nil)
-			return
-		case errors.Is(err, orgreactivate.ErrNotFound):
-			policy.WriteDetail(w, http.StatusNotFound, "Organization not found", nil)
-			return
-		case err != nil:
-			h.logger.WarnContext(ctx, "orgs: auth-service did not write the organization profile; nothing was written",
-				slog.Bool("refused", errors.Is(err, orgreactivate.ErrRefused)))
-			policy.WriteDetail(w, http.StatusServiceUnavailable, policy.ErrorDetail(authUnavailableText), nil)
-			return
-		}
-	}
-	profile, err := h.loadOrg(ctx, h.pool, orgText, false)
-	if err != nil {
-		h.internal(w, r, "load organization", err)
-		return
-	}
-	if profile == nil {
-		policy.WriteDetail(w, http.StatusNotFound, "Organization not found", nil)
-		return
-	}
-	policy.WriteModel(w, http.StatusOK, profile.json(), nil)
-}
-
-// authUnavailableText is go-api's 503 text when auth-service is unavailable (sessionissue.UnavailableText).
-const authUnavailableText = "Authentication service unavailable"
 
 // entitlements is licensing/router.py get_entitlements.
 func (h handlers) entitlements(w http.ResponseWriter, r *http.Request) {

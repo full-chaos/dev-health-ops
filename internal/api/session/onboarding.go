@@ -15,6 +15,9 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
 )
 
+// orgWriter is auth-service's organization write client (AUTH_ORG_WRITES_OWNED); nil leaves go-api the writer.
+type orgWriter = orgreactivate.OrgWriter
+
 // onboardingState is OnboardingStateResponse. The routes' `-> Any` return
 // annotation makes FastAPI serialize the returned model as its response
 // model: every field, defaults included, in declaration order.

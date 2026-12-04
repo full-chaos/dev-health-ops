@@ -60,7 +60,7 @@ func readOrgRow(ctx context.Context, t *testing.T, env *platformroleseam.Env, or
 	return r
 }
 
-func patchOwnOrg(t *testing.T, h handlers, user uuid.UUID, org uuid.UUID, body string) *httptest.ResponseRecorder {
+func patchOwnOrg(t *testing.T, h http.Handler, user uuid.UUID, org uuid.UUID, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/orgs/me", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -70,7 +70,7 @@ func patchOwnOrg(t *testing.T, h handlers, user uuid.UUID, org uuid.UUID, body s
 	}
 	ctx := policy.WithUser(policy.WithBody(req.Context(), decoded), &policy.User{UserID: user.String(), ID: user, OrgID: org.String()})
 	w := httptest.NewRecorder()
-	h.updateOwnOrg(w, req.WithContext(ctx))
+	h.ServeHTTP(w, req.WithContext(ctx))
 	return w
 }
 
@@ -91,7 +91,7 @@ func TestOwnOrgPatchWithTheSwitchOnWritesNothingInGoAPI(t *testing.T) {
 	before := readOrgRow(ctx, t, env, org)
 
 	writer := &recordingOrgWriter{}
-	h := handlers{pool: env.Admin, logger: slog.New(slog.DiscardHandler), now: time.Now, writer: writer}
+	h := handlers{pool: env.Admin, logger: slog.New(slog.DiscardHandler), now: time.Now}.updateOwnOrgWith(writer)
 	if w := patchOwnOrg(t, h, owner, org, `{"name": "Renamed", "description": "About"}`); w.Code != http.StatusOK {
 		t.Fatalf("owner: %d %s", w.Code, w.Body)
 	}
@@ -133,7 +133,7 @@ func TestOwnOrgPatchWithTheSwitchOnWritesNothingInGoAPI(t *testing.T) {
 	}
 
 	// Switch off (no writer): go-api writes the row itself, as today.
-	off := handlers{pool: env.Admin, logger: slog.New(slog.DiscardHandler), now: time.Now}
+	off := handlers{pool: env.Admin, logger: slog.New(slog.DiscardHandler), now: time.Now}.updateOwnOrgWith(nil)
 	if w := patchOwnOrg(t, off, owner, org, `{"name": "Legacy"}`); w.Code != http.StatusOK {
 		t.Fatalf("switch off: %d %s", w.Code, w.Body)
 	}

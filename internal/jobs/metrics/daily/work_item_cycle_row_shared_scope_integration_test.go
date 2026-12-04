@@ -1,0 +1,248 @@
+//go:build integration
+
+package daily
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/google/uuid"
+)
+
+// The cycle row of a completed item and the daily row that counts it, after two
+// partitions of one run that share a work scope, through the real executors and
+// the real end of the run, for each provider of the matrix.
+//
+// A work_item_cycle_times row holds the work scope and the team of the item, the
+// key of the daily row that counts it. After the run ended, the newest cycle row
+// of the item must sit at a key whose newest org row counts the item, under the
+// team that owns the item's project on the day, whatever the order of the two
+// partitions.
+//
+// Arm two_copies: the item has a copy in each partition's repository, the
+// current one in api; the partitions run one after the other, in both orders.
+//
+// Arm attribution_read: the owner of the project is corrected between two runs
+// of the day. Partition B (repository web, which holds the item) runs whole
+// inside partition A's work_item family, after A read the scope and before A
+// wrote: A read the old owner's attribution of B's item. B's clock is behind,
+// equal to or ahead of A's.
+
+var (
+	cycleKeyDay     = time.Date(2026, 8, 24, 0, 0, 0, 0, time.UTC)
+	cycleKeyRepoAPI = uuid.MustParse("00000000-0000-4000-8000-0000000148a1")
+	cycleKeyRepoWeb = uuid.MustParse("00000000-0000-4000-8000-0000000148a2")
+)
+
+const (
+	cycleKeyProject  = "board-1"
+	cycleKeyTeamOne  = "team-one"
+	cycleKeyTeamTwo  = "team-two"
+	cycleKeyProjects = "PRJ"
+)
+
+func seedCycleKeyItem(
+	t *testing.T, ctx context.Context, conn driver.Conn, org, provider string, repo uuid.UUID, id, status string,
+	completedAt *time.Time, synced time.Time,
+) {
+	t.Helper()
+	day := cycleKeyDay
+	started := day.Add(-24 * time.Hour)
+	if err := conn.Exec(ctx, `INSERT INTO work_items (
+    repo_id, work_item_id, provider, type, status, project_id, project_key,
+    created_at, started_at, completed_at, story_points, org_id, last_synced)
+    VALUES (?, ?, ?, 'story', ?, ?, ?, ?, ?, ?, 2, ?, ?)`,
+		repo, id, provider, status, cycleKeyProject, cycleKeyProjects, day.Add(-48*time.Hour), started, completedAt,
+		org, synced); err != nil {
+		t.Fatalf("insert work item %s in %s: %v", id, repo, err)
+	}
+	transitions := [][3]any{{"todo", "in_progress", started}}
+	if completedAt != nil {
+		transitions = append(transitions, [3]any{"in_progress", "done", *completedAt})
+	}
+	for _, transition := range transitions {
+		if err := conn.Exec(ctx, `INSERT INTO work_item_transitions
+    (repo_id, work_item_id, occurred_at, provider, from_status, to_status, from_status_raw, to_status_raw, actor, org_id, last_synced)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+			repo, id, transition[2], provider, transition[0], transition[1], transition[0], transition[1], org, synced); err != nil {
+			t.Fatalf("insert transition of %s: %v", id, err)
+		}
+	}
+}
+
+// cycleKeyOf is the work scope and team of the newest cycle row of the item.
+func cycleKeyOf(t *testing.T, ctx context.Context, conn driver.Conn, org, provider, id string) (scope, team string) {
+	t.Helper()
+	if err := conn.QueryRow(ctx, `SELECT toString(work_scope_id), ifNull(team_id, '')
+FROM work_item_cycle_times FINAL
+WHERE org_id = ? AND provider = ? AND work_item_id = ? AND completed_at IS NOT NULL`,
+		org, provider, id).Scan(&scope, &team); err != nil {
+		t.Fatalf("read the cycle row of %s: %v", id, err)
+	}
+	return scope, team
+}
+
+// orgCompletedAt is items_completed of the newest org row of the key, or -1 when
+// the key has no org row.
+func orgCompletedAt(t *testing.T, ctx context.Context, conn driver.Conn, org, provider, scope, team string) int64 {
+	t.Helper()
+	rows, err := conn.Query(ctx, `SELECT toInt64(items_completed)
+FROM work_item_metrics_daily FINAL
+WHERE org_id = ? AND day = ? AND provider = ? AND work_scope_id = ? AND team_id = ? AND row_view IN ('', 'org')`,
+		org, cycleKeyDay, provider, scope, team)
+	if err != nil {
+		t.Fatalf("read the org row of (%s, %s): %v", scope, team, err)
+	}
+	defer rows.Close()
+	completed := int64(-1)
+	for rows.Next() {
+		var value int64
+		if err := rows.Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		if completed < 0 {
+			completed = 0
+		}
+		completed += value
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return completed
+}
+
+// orgCompletedOfTeam is items_completed of the newest org rows of the day under a team.
+func orgCompletedOfTeam(t *testing.T, ctx context.Context, conn driver.Conn, org, provider, team string) int64 {
+	t.Helper()
+	var completed int64
+	if err := conn.QueryRow(ctx, `SELECT toInt64(sum(items_completed))
+FROM work_item_metrics_daily FINAL
+WHERE org_id = ? AND day = ? AND provider = ? AND team_id = ? AND row_view IN ('', 'org')`,
+		org, cycleKeyDay, provider, team).Scan(&completed); err != nil {
+		t.Fatalf("read the org rows of team %s: %v", team, err)
+	}
+	return completed
+}
+
+// assertCycleRowCounted is the state the run must reach.
+func assertCycleRowCounted(t *testing.T, ctx context.Context, conn driver.Conn, org, provider, id, wantTeam string) {
+	t.Helper()
+	scope, team := cycleKeyOf(t, ctx, conn, org, provider, id)
+	completed := orgCompletedAt(t, ctx, conn, org, provider, scope, team)
+	if team != wantTeam || completed < 1 {
+		t.Errorf("the newest cycle row of %s sits at (%q, %q), where the newest org row counts %d completed item(s); "+
+			"want team %q and a count >= 1 (the item reads as completed but not counted)",
+			id, scope, team, completed, wantTeam)
+	}
+}
+
+func runCycleKeyPartition(t *testing.T, ctx context.Context, conn driver.Conn, run Run, repo uuid.UUID, clock time.Time) {
+	t.Helper()
+	for _, family := range sharedScopeFamilies {
+		runSharedScopeFamily(t, ctx, conn, family, run, repo, clock)
+	}
+}
+
+var cycleKeyProviders = []string{"github", "gitlab", "jira", "linear"}
+
+func TestTheCycleRowOfAnItemSitsAtAKeyThatCountsItAfterTwoPartitions(t *testing.T) {
+	ctx := context.Background()
+	conn := workItemAttributionLinkedIssueMigratedClickHouse(t, ctx)
+	day := cycleKeyDay
+	began := day.AddDate(0, 0, -30)
+	done := day.Add(10 * time.Hour)
+	repos := []RepositoryID{RepositoryID(cycleKeyRepoAPI.String()), RepositoryID(cycleKeyRepoWeb.String())}
+	orgIndex := 0
+	nextOrg := func() string {
+		orgIndex++
+		return fmt.Sprintf("00000000-0000-4000-8000-000014890%03d", orgIndex)
+	}
+
+	for _, provider := range cycleKeyProviders {
+		id := provider + ":ITEM-1"
+		t.Run("two_copies/"+provider, func(t *testing.T) {
+			for _, order := range []struct {
+				name        string
+				first, last uuid.UUID
+			}{{"api_then_web", cycleKeyRepoAPI, cycleKeyRepoWeb}, {"web_then_api", cycleKeyRepoWeb, cycleKeyRepoAPI}} {
+				t.Run(order.name, func(t *testing.T) {
+					org := nextOrg()
+					seedItemDayOwnershipOf(t, ctx, conn, "project", org, provider, cycleKeyProject, cycleKeyTeamOne, began, nil, began)
+					seedCycleKeyItem(t, ctx, conn, org, provider, cycleKeyRepoWeb, id, "done", &done, day.Add(11*time.Hour))
+					seedCycleKeyItem(t, ctx, conn, org, provider, cycleKeyRepoAPI, id, "done", &done, day.Add(12*time.Hour))
+					clock := day.Add(30 * time.Hour)
+					run := Run{ID: uuid.NewString(), OrganizationID: org, TargetDay: day, FullOrg: true, DiscoveredRepoIDs: repos}
+					runCycleKeyPartition(t, ctx, conn, run, order.first, clock)
+					runCycleKeyPartition(t, ctx, conn, run, order.last, clock.Add(time.Second))
+					endStaleKeyRun(t, ctx, conn, run, clock.Add(time.Minute))
+					assertCycleRowCounted(t, ctx, conn, org, provider, id, cycleKeyTeamOne)
+					if completed := orgCompletedOfTeam(t, ctx, conn, org, provider, cycleKeyTeamOne); completed != 1 {
+						t.Errorf("items_completed of %s on the day = %d, want 1: one item, two copies", cycleKeyTeamOne, completed)
+					}
+				})
+			}
+		})
+
+		t.Run("attribution_read/"+provider, func(t *testing.T) {
+			for _, testCase := range []struct {
+				name string
+				// skew is B's clock against A's.
+				skew time.Duration
+			}{
+				{"A_writes_last_B_one_second_behind", -time.Second},
+				{"A_writes_last_same_second", 0},
+				{"B_writes_last_one_second_ahead", time.Second},
+			} {
+				t.Run(testCase.name, func(t *testing.T) {
+					org := nextOrg()
+					seedItemDayOwnershipOf(t, ctx, conn, "project", org, provider, cycleKeyProject, cycleKeyTeamOne, began, nil, began)
+					seedCycleKeyItem(t, ctx, conn, org, provider, cycleKeyRepoAPI, provider+":OPEN-1", "in_progress", nil, day.Add(12*time.Hour))
+					seedCycleKeyItem(t, ctx, conn, org, provider, cycleKeyRepoWeb, id, "done", &done, day.Add(12*time.Hour))
+
+					history := day.Add(30 * time.Hour)
+					first := Run{ID: uuid.NewString(), OrganizationID: org, TargetDay: day, FullOrg: true, DiscoveredRepoIDs: repos}
+					runCycleKeyPartition(t, ctx, conn, first, cycleKeyRepoAPI, history)
+					runCycleKeyPartition(t, ctx, conn, first, cycleKeyRepoWeb, history)
+					endStaleKeyRun(t, ctx, conn, first, history.Add(time.Minute))
+					if scope, team := cycleKeyOf(t, ctx, conn, org, provider, id); team != cycleKeyTeamOne ||
+						orgCompletedAt(t, ctx, conn, org, provider, scope, team) != 1 {
+						t.Fatalf("the first compute is not the case: cycle row at (%q, %q)", scope, team)
+					}
+
+					// The owner of the project on the day is corrected: team-one's
+					// row gets an empty window, team-two owns the project.
+					corrected := history.Add(time.Hour)
+					seedItemDayOwnershipOf(t, ctx, conn, "project", org, provider, cycleKeyProject, cycleKeyTeamOne, began, &began, corrected)
+					seedItemDayOwnershipOf(t, ctx, conn, "project", org, provider, cycleKeyProject, cycleKeyTeamTwo, began, nil, corrected)
+
+					clockA := history.Add(10 * time.Hour)
+					clockB := clockA.Add(testCase.skew)
+					second := Run{ID: uuid.NewString(), OrganizationID: org, TargetDay: day, FullOrg: true, DiscoveredRepoIDs: repos}
+					hooked := &sharedScopeHookConn{Conn: conn, beforeInsertInto: "work_item_metrics_daily", hook: func() {
+						runCycleKeyPartition(t, ctx, conn, second, cycleKeyRepoWeb, clockB)
+					}}
+					for _, family := range sharedScopeFamilies {
+						on := driver.Conn(conn)
+						if family == "work_item" {
+							on = hooked
+						}
+						runSharedScopeFamily(t, ctx, on, family, second, cycleKeyRepoAPI, clockA)
+					}
+					if !hooked.fired {
+						t.Fatal("partition B did not run inside partition A's work_item: the case did not measure")
+					}
+					endStaleKeyRun(t, ctx, conn, second, clockA.Add(time.Minute))
+
+					if completed := orgCompletedOfTeam(t, ctx, conn, org, provider, cycleKeyTeamTwo); completed != 1 {
+						t.Fatalf("the recompute is not the case: items_completed of %s = %d, want 1 (the owner correction did not reach the day)",
+							cycleKeyTeamTwo, completed)
+					}
+					assertCycleRowCounted(t, ctx, conn, org, provider, id, cycleKeyTeamTwo)
+				})
+			}
+		})
+	}
+}

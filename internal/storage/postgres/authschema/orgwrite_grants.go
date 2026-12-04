@@ -28,7 +28,7 @@ type OrganizationWriteGrant struct {
 func OrganizationWriteGrants() OrganizationWriteGrant {
 	return OrganizationWriteGrant{
 		Table:  "organizations",
-		Update: []string{"name", "description", "onboarding_integration_skipped_at", "settings", "tier", "managed_by", "updated_at"},
+		Update: []string{"name", "description", "onboarding_integration_skipped_at", "settings", "tier", "managed_by", "is_active", "updated_at"},
 		Select: []string{"description", "onboarding_integration_skipped_at", "settings", "managed_by"},
 	}
 }

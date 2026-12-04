@@ -291,6 +291,9 @@ func (s *Service) once(ctx context.Context, in Input, p plan) (*Result, error) {
 			}
 			// go-api's row goes inactive with the deprovision (AUTH_ORG_WRITES_OWNED; off, nothing), even when auth
 			// suspended the organization before.
+			if err := s.orgs.ApplyPublicInactive(ctx, tx, in.OrgID); err != nil {
+				return err
+			}
 			if !active {
 				return nil
 			}

@@ -138,14 +138,14 @@ func (h orgAdminWriteHandlers) orgAdminUpdate(w http.ResponseWriter, r *http.Req
 		h.rec.refuse(w, r, opOrgAdminUpdate, refusal{http.StatusUnprocessableEntity, reasonNameInvalid}, nil)
 		return
 	}
-	if !h.precheck(w, r, opOrgAdminUpdate, actor, orgID, false) {
+	if !h.precheck(w, r, opOrgAdminUpdate, actor, orgID, true) {
 		return
 	}
 	ctx := r.Context()
 	stored, changed, err := h.writer.UpdateAdminAuthorized(ctx, orgID, org.AdminPatch{Name: name, Description: description, Settings: settings}, ifRevision,
 		org.Actor{PrincipalID: &actor, RequestID: requestid.Audit(ctx), Caller: caller},
 		func(ctx context.Context, tx audit.TxOps, orgID uuid.UUID) error {
-			_, err := h.actorRule(ctx, tx, actor, orgID, false)
+			_, err := h.actorRule(ctx, tx, actor, orgID, true)
 			var refused errActorRefused
 			if errors.As(err, &refused) {
 				return org.ErrDenied
@@ -165,7 +165,7 @@ func (h orgAdminWriteHandlers) orgAdminUpdate(w http.ResponseWriter, r *http.Req
 // orgTierApply applies one go-api tier intent: the caller is the go-api workload itself (a webhook or the admin PATCH
 // behind it), so the body names no actor. A stale intent answers applied false and writes nothing.
 func (h orgAdminWriteHandlers) orgTierApply(w http.ResponseWriter, r *http.Request) {
-	body, caller, ok := h.admit(w, r, opOrgTierApply, "organization_id", "tier", "managed_by", "source", "intent_seq", "actor_principal_id")
+	body, caller, ok := h.admit(w, r, opOrgTierApply, "organization_id", "tier", "managed_by", "source", "intent_seq")
 	if !ok {
 		return
 	}

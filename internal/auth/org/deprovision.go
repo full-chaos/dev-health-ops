@@ -59,6 +59,9 @@ func (s *Store) ApplyPublicInactive(ctx context.Context, tx audit.TxOps, id uuid
 // applyPublicActive writes go-api's public.organizations is_active (and updated_at) to active when the store owns the
 // organization writes and the row holds the other value; off, it writes nothing.
 func (s *Store) applyPublicActive(ctx context.Context, tx audit.TxOps, id uuid.UUID, active bool) error {
+	if !s.orgWritesOwned {
+		return nil
+	}
 	_, err := tx.Exec(ctx, `UPDATE public.organizations SET is_active = $2, updated_at = clock_timestamp()
 WHERE id = $1 AND is_active IS DISTINCT FROM $2`, id, active)
 	return err

@@ -71,7 +71,7 @@ func orgAdminWriteRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpo
 		logOrgAdminWriteMount(logger, 0, "reason", orgWriteReasonMembershipRoutesOff)
 		return nil, nil
 	}
-	if false {
+	if !cfg.OrgWritesOwned {
 		logOrgAdminWriteMount(logger, 0, "reason", orgWriteReasonNotOwned)
 		return nil, nil
 	}

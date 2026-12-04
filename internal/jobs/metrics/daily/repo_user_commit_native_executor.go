@@ -117,7 +117,9 @@ func (executor *RepoUserCommitExecutor) ComputeFamily(
 	busFactorByRepo := make(map[uuid.UUID]int, len(repoIDs))
 	giniByRepo := make(map[uuid.UUID]float64, len(repoIDs))
 	for _, repoID := range repoIDs {
-		reworkByRepo[repoID] = repouser.ReworkChurnRatio(repoID, windowCommits)
+		if ratio := repouser.ReworkChurnRatio(repoID, windowCommits); ratio != nil {
+			reworkByRepo[repoID] = *ratio
+		}
 		singleOwnerByRepo[repoID] = repouser.SingleOwnerFileRatio(repoID, windowCommits, 0.75, repouser.NoResolverNormalizeIdentity)
 		busFactorByRepo[repoID] = repouser.BusFactor(repoID, windowCommits, 0.5)
 		giniByRepo[repoID] = repouser.CodeOwnershipGini(repoID, windowCommits)

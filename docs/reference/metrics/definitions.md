@@ -729,6 +729,22 @@ series. The rule is the same as for the report chart note and `testopsTestWindow
 - A breakdown item sums the counts over the window: a TEAM item over the repositories the team owns, a REPO item over its
   repository. The `topN` cut and the item values are unchanged.
 
+## Rework churn ratio
+
+The rework churn ratio of a repository (`repo_metrics_daily.rework_churn_ratio_30d`, the Home metric `rework_ratio`) is,
+of the lines added and deleted in the 30 days that end on the row's day, the share on files that more than one commit
+touched in those 30 days.
+
+- **No file stats is unknown, not 0.** When the 30 days hold no changed line of the repository (no commit file stats, or
+  only files with no added or deleted line), the ratio has no value: the column is `NULL`. It is never stored as `0`.
+  A measured `0` is a window whose changed lines all sit on files one commit touched; it stays `0`.
+- **Readers.** Home averages only the repository-days with a value; a day with no value is left out of the series, never
+  drawn as `0`. Compounding risk takes a `NULL` ratio as a missing churn input: the score is the weighted mean over the
+  other inputs and `coverage` drops by the churn weight (see the compounding risk paragraph above). The flow opportunity
+  for high rework churn is not raised for a repository with no value.
+- **Stored rows.** A row stored before ClickHouse migration 179 keeps its value. A stored `0` of that time cannot be told
+  apart from a measured `0`; a recompute of the day writes `NULL` where the window has no file stats.
+
 ## Pull request rework ratio
 
 The pull request rework ratio is, of the merged pull requests that have

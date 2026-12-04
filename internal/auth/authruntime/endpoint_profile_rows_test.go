@@ -293,10 +293,10 @@ func TestTheRowGateRefusesAPlantedMissingRowForEveryServedRoute(t *testing.T) {
 
 // servedAuthRouteCount is every route the probe serves: four session routes, two social link routes,
 // four compatibility routes, the validate route, the switch-org route, the session issue route, the session state route, the read listing route, the two delegated session routes, the eight federated sign-in routes, the six credentials routes,
-// the twenty-five provisioning routes, the eight read routes, the four user-admin routes, the seven SSO provider routes, the two organization write routes, the three authorize routes and the three operator paths on GET and HEAD, GET and
+// the twenty-five provisioning routes, the eight read routes, the four user-admin routes, the seven SSO provider routes, the two organization write routes, the two organization admin write routes, the three authorize routes and the three operator paths on GET and HEAD, GET and
 // HEAD of the JWKS and the discovery document, the five OAuth authorization server routes and, on the internal listener,
 // the acr credential events route.
-const servedAuthRouteCount = 97
+const servedAuthRouteCount = 99
 
 // compareServedToRows returns the served routes with no row and the rows for
 // routes nothing serves, per method and listener.

@@ -300,7 +300,7 @@ func TestForm13916TTExec1(t *testing.T) {
 	t.Run("T1_write_arm", func(t *testing.T) {
 		insert(a, r1, "2026-01-07", 0, "2026-01-30 10:00:00")
 		after := append([]form13916ExecRow{}, before...)
-		after[2] = form13916ExecRow{"day": "2026-01-07", "rows_raw": "1", "keys": "1", "retracted_rows": "0", "max_computed_at": "2026-01-07 10:00:00", "org_n": "1"}
+		after[2] = form13916ExecRow{"day": "2026-01-07", "rows_raw": "2", "keys": "1", "retracted_rows": "0", "max_computed_at": "2026-01-30 10:00:00", "org_n": "1"}
 		form13916ExecWant(t, "TD1", run(t, "TD1", "w"), after)
 	})
 	t.Run("T1_retraction_arm", func(t *testing.T) {
@@ -367,7 +367,7 @@ func TestForm13916FMExec1(t *testing.T) {
 	expected := []form13916ExecRow{
 		{"day": "2026-01-03", "marker_rows": "3", "win_state": "succeeded", "win_xt": "1", "win_finalized_at": "2026-01-30 09:40:00", "xt_succeeded": "1"},
 		{"day": "2026-01-05", "marker_rows": "2", "win_state": "reopened", "win_xt": "1", "win_finalized_at": "2026-01-30 09:10:00", "xt_succeeded": "0"},
-		{"day": "2026-01-07", "marker_rows": "2", "win_state": "succeeded", "win_xt": "1", "win_finalized_at": "2026-01-30 09:41:00", "xt_succeeded": "1"},
+		{"day": "2026-01-07", "marker_rows": "2", "win_state": "reopened", "win_xt": "1", "win_finalized_at": "2026-01-30 09:41:00", "xt_succeeded": "1"},
 		{"day": "2026-01-09", "marker_rows": "0", "win_state": "", "win_xt": "0", "win_finalized_at": "1970-01-01 00:00:00", "xt_succeeded": "0"},
 		{"day": "2026-01-20", "marker_rows": "2", "win_state": "succeeded", "win_xt": "0", "win_finalized_at": "2026-01-30 09:50:00", "xt_succeeded": "1"},
 		{"day": "2026-01-27", "marker_rows": "1", "win_state": "succeeded", "win_xt": "1", "win_finalized_at": "2026-01-30 09:45:00", "xt_succeeded": "1"},

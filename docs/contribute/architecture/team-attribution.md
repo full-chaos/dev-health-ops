@@ -2546,7 +2546,12 @@ Limits:
 - Between the last partition and the end of a run, a shared work scope can hold the rows of a partition whose read
   was older than another partition's attribution write. The end of the run replaces them. A run whose finalize does
   not complete leaves them until its retry or the next run of the day.
-- `work_item_cycle_times` (not team-keyed) is written by the partitions only. `work_item_user_metrics_daily` is settled at run scope (retraction marker).
+- `work_item_cycle_times` (keyed by the item; its row holds the work scope and team of the daily row that counts the
+  item) is written by the partitions, and the end of a run stores the cycle rows of its own compute strictly newer than
+  every stored cycle row of their items, with its `work_item_metrics_daily` rows. A partition whose read was older than
+  another partition's attribution write can store an item's cycle row last under the old team; after the end of the
+  run the cycle row and the counting daily row hold one key. `work_item_user_metrics_daily` is settled at run scope
+  (retraction marker).
 - Two runs of one day that are in progress at the same time each settle the day from the inputs stored when they end.
   When the inputs change between the two ends, the rows of the run that ended on the later version stay.
 - `team_metrics_daily`: a row of zeros has the `computed_at` of its batch. When another run wrote the superseded key

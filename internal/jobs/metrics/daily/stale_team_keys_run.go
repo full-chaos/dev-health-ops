@@ -163,7 +163,9 @@ func (retractor *RunStaleKeyRetractor) RetractStaleKeys(ctx context.Context, run
 	// For the three work-item tables the step also stores the rows it
 	// computed: it runs after every partition wrote its attributions, so its
 	// rows are the rows of the day, and it writes them newer than the rows of
-	// the partitions (see retractStaleTeamKeysOfRun, step 4).
+	// the partitions (see retractStaleTeamKeysOfRun, step 4). With
+	// work_item_metrics_daily it stores the cycle rows of the same compute
+	// (settleRunCycleRows).
 	workItemKeys := func(keyCtx context.Context) (runStaleKeys, error) {
 		read, views, err := computeWorkItemTriplet(keyCtx, conn, run, partition, scope)
 		if err != nil {
@@ -172,7 +174,12 @@ func (retractor *RunStaleKeyRetractor) RetractStaleKeys(ctx context.Context, run
 		keys := workItemViewKeys(views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, views.TeamSet.MetricsDaily, metricsDailyKey)
 		return runStaleKeys{scope: read.staleKeyScope(), everyScope: wholeOrganization, proveNoItem: proveNoItem, keys: keys,
 			writeRows: func(writeCtx context.Context, version time.Time) (int, error) {
-				return WriteWorkItemMetricsDaily(writeCtx, conn, run.OrganizationID, day, views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, views.TeamSet.MetricsDaily, version)
+				written, err := WriteWorkItemMetricsDaily(writeCtx, conn, run.OrganizationID, day, views.Org.MetricsDaily, views.Scope.MetricsDaily, views.Team.MetricsDaily, views.TeamSet.MetricsDaily, version)
+				if err != nil {
+					return written, err
+				}
+				cycles, err := settleRunCycleRows(writeCtx, conn, run.OrganizationID, views.Org.CycleTimes, version)
+				return written + cycles, err
 			}}, nil
 	}
 	// work_item_user_metrics_daily (CHAOS-9135): the person rows of the same

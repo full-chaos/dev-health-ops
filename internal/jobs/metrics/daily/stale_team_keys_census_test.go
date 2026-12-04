@@ -86,7 +86,7 @@ var teamValueExempt = map[string]string{
 	"test_suite_results":                    "a fact table: one row is one suite result keyed by the result; the team is the attribution of the result when it was stored",
 	"work_item_blocked_durations_daily": "a per-item daily fact keyed by (day, provider, work item): one row is one item on one day; the team is the attribution of the item when it was computed. " +
 		"It holds the same kind of stale key as the user-level tables (an item that no longer qualifies for a day) and is NOT covered by the change that added the marker column: a follow-up",
-	"work_item_cycle_times": "a fact table: one row is one completed work item keyed by the item; the team is the attribution of the item when it was computed and the next compute of the item replaces the row",
+	"work_item_cycle_times": "a fact table: one row is one completed work item keyed by the item; the team is the attribution of the item when it was computed and the next compute of the item replaces the row; the end of a run stores the rows of its compute newest (settleRunCycleRows)",
 }
 
 // teamScopeKeyReason is why the benchmarking outputs take no row of zeros.

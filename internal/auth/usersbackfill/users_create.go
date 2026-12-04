@@ -48,7 +48,7 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 		return cli.ExitFailure
 	}
 	if !owned {
-		fmt.Fprintf(env.Stderr, "%s: refused: AUTH_USERS_OWNED is not true; auth-service owns users, so set AUTH_USERS_OWNED=true for this verb (the chart renders it at authService phase 4)\n", usersCreateVerb)
+		fmt.Fprintf(env.Stderr, "%s: refused: AUTH_USERS_OWNED is not true; auth-service owns users, so use `dho admin users create`\n", usersCreateVerb)
 		return cli.ExitRefused
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(*email) == "" || !*passwordStdin {

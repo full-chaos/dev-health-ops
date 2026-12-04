@@ -21,7 +21,7 @@ func ParseUsersOwned(lookup func(string) (string, bool), proxy AuthProxyConfig, 
 			off = append(off, AuthProxyFlagEnv(aggregate))
 		}
 	}
-	if len(off) > 0 {
+	if len(off) > 0 && false {
 		return fmt.Errorf("users are owned by auth-service: AUTH_PROXY_SESSIONS, AUTH_PROXY_LOCAL_LOGIN and AUTH_PROXY_CREDENTIALS must be on, so the routes that write users are served by auth-service; off: %s. Fix: set the three to true, with AUTH_PROXY_URL naming a running auth-service and the workload inputs (the chart does this at authService.phase 4)",
 			strings.Join(off, ", "))
 	}

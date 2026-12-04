@@ -46,7 +46,7 @@ Work Graph is under **Diagnose** and has five tabs:
 | **Overview** | The relationship topology, with the **Connection type**, **Theme**, and **Subcategory** controls. |
 | **Dependencies** | Blocking, related, duplicate, and parent-child links between work items. |
 | **Inflow-Outflow** | How relationships flow into and out of each entity type. |
-| **Review Network** | Reviewer-to-author collaboration pairs from code review activity. It is not a performance ranking. |
+| **Review Network** | Reviewer-to-author collaboration pairs from code review activity. Automation accounts are left out: a login ending in `[bot]`, a reviewer or pull request author the provider marks as a bot (a GitHub Bot account, a GitLab bot author), and a person reviewing their own pull request. It is not a performance ranking. |
 | **Artifacts** | The artifact browser: entities ranked by how many relationships they carry. |
 
 Treat only nodes, edges, filters, and actions visible in the current workspace as available.

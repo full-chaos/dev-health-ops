@@ -82,7 +82,12 @@ func clampLimit(limit int) int {
 // rows is the same as filtering the deduplicated pairs.
 //
 //   - A bot is a login ending in "[bot]" (GitHub reserves the bracketed login for App actors; the
-//     same test teamattribution uses). GitHub's `type: Bot` is NOT used: it is not stored.
+//     same test teamattribution uses).
+//   - A bot is also a login the provider flags as one on that repository (CHAOS-7987): a raw review
+//     row of the caller's org with reviewer_type 'bot', or a pull request row with author_type
+//     'bot'. A GitHub review author's login carries no "[bot]" suffix, so only this flag catches a
+//     GitHub bot reviewer. The key is (repository, login): one flagged row cuts every edge of that
+//     login on that repository, older days included. GitLab states the flag for an author only.
 //   - A self pair is reviewer = author, compared lower-cased and trimmed. Reviewer is the login or
 //     display name and author is the email when there is one, so only the same-string case is
 //     caught.
@@ -92,7 +97,15 @@ func clampLimit(limit int) int {
 const ExcludedIdentitiesFragment = `
               AND NOT endsWith(lowerUTF8(trimBoth(reviewer)), '[bot]')
               AND NOT endsWith(lowerUTF8(trimBoth(author)), '[bot]')
-              AND lowerUTF8(trimBoth(reviewer)) != lowerUTF8(trimBoth(author))`
+              AND lowerUTF8(trimBoth(reviewer)) != lowerUTF8(trimBoth(author))
+              AND (repo_id, reviewer) NOT IN (
+                  SELECT repo_id, reviewer FROM git_pull_request_reviews
+                  WHERE org_id = {org_id:String} AND reviewer_type = 'bot'
+              )
+              AND (repo_id, author) NOT IN (
+                  SELECT repo_id, assumeNotNull(author_name) FROM git_pull_requests
+                  WHERE org_id = {org_id:String} AND author_type = 'bot' AND author_name IS NOT NULL
+              )`
 
 // Resolve ports resolve_review_edges/_fetch_review_edges. orgID must
 // already be the AUTHORIZED org (the caller's verified envelope claim,

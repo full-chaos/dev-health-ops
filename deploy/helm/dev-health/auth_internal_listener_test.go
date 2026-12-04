@@ -195,7 +195,7 @@ func stripInternal(t *testing.T, doc map[string]any) {
 func TestAuthInternalListenerAdmitsOnlyTheListedPeers(t *testing.T) {
 	t.Parallel()
 
-	docs := renderPhase(t, 3, internalOn(`["web","query-api","go-api"]`, "--set", "authService.internal.port=9443")...)
+	docs := renderPhase(t, 4, internalOn(`["web","query-api","go-api"]`, "--set", "authService.internal.port=9443")...)
 	var want []any
 	for _, name := range []string{"a-dev-health-web", "a-dev-health-query-api", "a-dev-health-go-api"} {
 		want = append(want, map[string]any{"podSelector": map[string]any{"matchLabels": selectorOf(t, docs, name)}})

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,11 +26,14 @@ var phase3Secrets = append([]string{
 	"--set", "authService.social.secretName=auth-social",
 }, mailSets()...) // the mail setting renders only from phase 4 and is inert below it
 
-// phaseArgs renders go-api, query-api, the migrate Job and the River hooks beside auth-service, with every
-// precondition the phase needs.
+// phaseArgs renders query-api, the migrate Job and the River hooks beside auth-service, with every precondition
+// the phase needs, and go-api at phase 4 (go-api is refused below it, CHAOS-13357).
 func phaseArgs(phase int, extra ...string) []string {
 	out := append([]string{}, authBase...)
-	out = append(out, queryAPIRoleBase...)
+	out = append(out, "--set", "queryApi.enabled=true", "--set", "authService.migrate.sessionReaders.goApi=devhealth_api")
+	if phase == 4 {
+		out = append(out, "--set", "goApi.enabled=true")
+	}
 	out = append(out, riverHookSets...)
 	out = append(out, roleEnv("devhealth_query")...)
 	out = append(out, "--set", fmt.Sprintf("authService.phase=%d", phase))
@@ -165,18 +169,25 @@ func TestAuthPhaseRendersExactFlagSet(t *testing.T) {
 }
 
 // The ladder itself, stated once more without the goldens: which AUTH_PROXY_* flags go-api carries "true" per phase.
+// go-api renders only at phase 4 (CHAOS-13357).
 func TestAuthPhaseLadder(t *testing.T) {
 	t.Parallel()
 
 	ladder := map[int][]string{
 		0: nil,
 		1: nil,
-		2: {"AUTH_PROXY_SESSIONS"},
-		3: {"AUTH_PROXY_LOCAL_LOGIN", "AUTH_PROXY_SESSIONS", "AUTH_PROXY_SOCIAL"},
+		2: nil,
+		3: nil,
 		4: {"AUTH_PROXY_CREDENTIALS", "AUTH_PROXY_LOCAL_LOGIN", "AUTH_PROXY_SESSIONS", "AUTH_PROXY_SOCIAL"},
 	}
 	for phase, want := range ladder {
 		docs := renderPhase(t, phase)
+		if goAPI := authDoc(docs, "Deployment", "a-dev-health-go-api"); (goAPI != nil) != (phase == 4) {
+			t.Errorf("phase %d: go-api rendered = %v", phase, goAPI != nil)
+		}
+		if phase < 4 {
+			continue
+		}
 		var got []string
 		for name, value := range proxyEnv(t, docs) {
 			if name != "AUTH_PROXY_URL" && value == "true" {
@@ -197,11 +208,11 @@ func TestAuthPhaseLadder(t *testing.T) {
 func TestAuthPhaseZeroIsTheDefaultRender(t *testing.T) {
 	t.Parallel()
 
-	_, plain, err := renderAuth(t, "--set", "goApi.enabled=true")
+	_, plain, err := renderAuth(t, "--set", "queryApi.enabled=true")
 	if err != nil {
 		t.Fatalf("default render: %v\n%.400s", err, plain)
 	}
-	_, zero, err := renderAuth(t, "--set", "goApi.enabled=true", "--set", "authService.phase=0")
+	_, zero, err := renderAuth(t, "--set", "queryApi.enabled=true", "--set", "authService.phase=0")
 	if err != nil {
 		t.Fatalf("phase 0 render: %v\n%.400s", err, zero)
 	}
@@ -263,8 +274,8 @@ func TestAuthPhaseRefusesHandSetFlags(t *testing.T) {
 		"eddsa trailing slash":    {phaseArgs(2, "--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL=https://auth.example/"), "needs authService.accessToken.issuerURL"},
 		"eddsa upper-case host":   {phaseArgs(2, "--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL=https://Auth.example"), "needs authService.accessToken.issuerURL"},
 		"link routes below 2":     {phaseArgs(1, "--set", "authService.socialLinkRoutes=true"), "authService.socialLinkRoutes needs authService.phase >= 2"},
-		"oidc on no secret":       {phaseArgs(3, "--set", "authService.sso.oidc=true"), "authService.sso.oidc=true needs authService.sso.secretName"},
-		"saml on no secret":       {phaseArgs(3, "--set", "authService.sso.saml=true"), "authService.sso.saml=true needs authService.sso.secretName"},
+		"oidc on no secret":       {phaseArgs(4, "--set", "authService.sso.oidc=true"), "authService.sso.oidc=true needs authService.sso.secretName"},
+		"saml on no secret":       {phaseArgs(4, "--set", "authService.sso.saml=true"), "authService.sso.saml=true needs authService.sso.secretName"},
 		"oidc on below 2":         {phaseArgs(1, "--set", "authService.sso.oidc=true", "--set", "authService.sso.secretName=a-sso"), "authService.sso.oidc=true needs go-api to reach auth-service: authService.phase >= 2"},
 	}
 	for _, key := range []string{"authService.enabled", "authService.usersOwned", "authService.orgsOwned"} {
@@ -308,7 +319,7 @@ func TestAuthPhaseNamedKeys(t *testing.T) {
 	envOf := func(docs []map[string]any, kind, name, env string) (string, bool) {
 		return containerEnvValue(t, authDoc(docs, kind, name), env)
 	}
-	docs := renderPhase(t, 2, "--set", "authService.socialLinkRoutes=true", "--set", "authService.accessToken.class=hs256_compat") // gitleaks:allow
+	docs := renderPhase(t, 4, "--set", "authService.socialLinkRoutes=true", "--set", "authService.accessToken.class=hs256_compat") // gitleaks:allow
 	if v, _ := envOf(docs, "Deployment", "a-dev-health-auth-service", "AUTH_SOCIAL_LINK_ROUTES"); v != "true" {
 		t.Errorf("AUTH_SOCIAL_LINK_ROUTES = %q, want true", v)
 	}
@@ -319,7 +330,7 @@ func TestAuthPhaseNamedKeys(t *testing.T) {
 		t.Error("hs256_compat renders go-api AUTH_ACCESS_TOKEN_ISSUER")
 	}
 	issuer := "https://auth.example/v1"
-	docs = renderPhase(t, 2, "--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL="+issuer)
+	docs = renderPhase(t, 4, "--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL="+issuer)
 	for _, want := range []struct{ kind, name, env, value string }{
 		{"Deployment", "a-dev-health-auth-service", "AUTH_ACCESS_TOKEN_CLASS", "eddsa"},
 		{"Deployment", "a-dev-health-auth-service", "AUTH_TOKEN_ISSUER_URL", issuer},
@@ -429,9 +440,9 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 		extra []string
 	}
 	variants := map[string]variant{
-		"phase 0": {0, nil}, "phase 1": {1, nil}, "phase 2": {2, nil}, "phase 3": {3, nil}, "phase 4": {4, nil},
-		"phase 2 eddsa":       {2, []string{"--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL=https://auth.example"}},
-		"phase 3 link routes": {3, []string{"--set", "authService.socialLinkRoutes=true"}},
+		"phase 4":             {4, nil},
+		"phase 4 eddsa":       {4, []string{"--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL=https://auth.example"}},
+		"phase 4 link routes": {4, []string{"--set", "authService.socialLinkRoutes=true"}},
 	}
 	for name, v := range variants {
 		t.Run(name, func(t *testing.T) {
@@ -445,8 +456,7 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 			if err != nil {
 				t.Fatalf("go-api refuses the rendered proxy settings: %v", err)
 			}
-			goUsersOwned, err := apiservice.ParseUsersOwned(goLookup, proxy)
-			if err != nil {
+			if err := apiservice.ParseUsersOwned(goLookup, proxy, slog.New(slog.DiscardHandler)); err != nil {
 				t.Fatalf("go-api refuses the rendered users-owned setting: %v", err)
 			}
 			service := authDoc(docs, "Deployment", "a-dev-health-auth-service")
@@ -487,8 +497,8 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 					t.Errorf("auth-service mounts %s, but go-api does not forward it", aggregate)
 				}
 			}
-			if wantUsers := v.phase >= 4; cfg.UsersOwned != wantUsers || goUsersOwned != wantUsers {
-				t.Errorf("%s: owned switches auth-service users=%v, go-api users=%v; want users=%v", name, cfg.UsersOwned, goUsersOwned, wantUsers)
+			if !cfg.UsersOwned {
+				t.Errorf("%s: auth-service does not own users; go-api always runs users-owned", name)
 			}
 			for _, job := range []string{"a-dev-health-auth-migrate", "a-dev-health-auth-grants"} {
 				doc := authDoc(docs, "Job", job)
@@ -507,38 +517,6 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 				t.Errorf("token class %s with issuer %q, go-api verifies issuer %q", cfg.Session.AccessClass, cfg.TokenIssuerURL, issuer)
 			}
 		})
-	}
-}
-
-// From phase 2 go-api carries every AUTH_PROXY_* flag as an explicit "true" or "false" value: an env entry beats a
-// same-named variable from goApi.envFrom, so no envFrom source can forward a route the phase does not move.
-// Phases 0 and 1 render none (the prod render stays byte-identical).
-func TestGoAPIAuthProxyFlagsAreExplicitFromPhase2(t *testing.T) {
-	t.Parallel()
-
-	all := []string{"AUTH_PROXY_SESSIONS", "AUTH_PROXY_LOCAL_LOGIN", "AUTH_PROXY_CREDENTIALS", "AUTH_PROXY_SOCIAL", "AUTH_PROXY_OIDC", "AUTH_PROXY_SAML"}
-	on := map[int]map[string]bool{
-		2: {"AUTH_PROXY_SESSIONS": true},
-		3: {"AUTH_PROXY_SESSIONS": true, "AUTH_PROXY_LOCAL_LOGIN": true, "AUTH_PROXY_SOCIAL": true},
-	}
-	for phase := 0; phase <= 3; phase++ {
-		goAPI := authDoc(renderPhase(t, phase), "Deployment", "a-dev-health-go-api")
-		for _, name := range all {
-			value, set := containerEnvValue(t, goAPI, name)
-			if phase < 2 {
-				if set {
-					t.Errorf("phase %d renders %s=%q; phases 0 and 1 render no AUTH_PROXY_* flag", phase, name, value)
-				}
-				continue
-			}
-			want := "false"
-			if on[phase][name] {
-				want = "true"
-			}
-			if !set || value != want {
-				t.Errorf("phase %d: %s = %q (set %v), want the explicit value %q", phase, name, value, set, want)
-			}
-		}
 	}
 }
 
@@ -654,8 +632,8 @@ func TestAuthPhaseEmptyTokenClassIsTheDefault(t *testing.T) {
 func TestGoAPIExtraEnvRefusesEveryRenderedName(t *testing.T) {
 	t.Parallel()
 	configs := map[string][]string{
-		"phase 3":                   phaseArgs(3),
-		"phase 2 with eddsa tokens": phaseArgs(2, "--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL=https://auth.example"),
+		"phase 4":                   phaseArgs(4),
+		"phase 4 with eddsa tokens": phaseArgs(4, "--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL=https://auth.example"),
 	}
 	names := map[string][]string{}
 	for label, args := range configs {
@@ -671,8 +649,6 @@ func TestGoAPIExtraEnvRefusesEveryRenderedName(t *testing.T) {
 			}
 		}
 	}
-	// AUTH_USERS_OWNED renders only from phase 4, which the renders above do not use.
-	names["AUTH_USERS_OWNED"] = configs["phase 3"]
 	if len(names) < 16 {
 		t.Fatalf("only %d go-api env names rendered: %v", len(names), names)
 	}
@@ -708,7 +684,7 @@ func TestGoAPIExtraEnvRefusesSecretLikeLiterals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, out, err := renderAuth(t, phaseArgs(2, "--set-json", "goApi.extraEnv="+env)...)
+			_, out, err := renderAuth(t, phaseArgs(4, "--set-json", "goApi.extraEnv="+env)...)
 			if err == nil {
 				t.Fatalf("%s rendered a literal under a secret-like or rendered name", env)
 			}
@@ -718,7 +694,7 @@ func TestGoAPIExtraEnvRefusesSecretLikeLiterals(t *testing.T) {
 		})
 	}
 	control := `[{"name":"PARTNER_API_TOKEN","valueFrom":{"secretKeyRef":{"name":"partner","key":"token"}}},{"name":"LOG_FORMAT","value":"json"}]`
-	docs, out, err := renderAuth(t, phaseArgs(2, "--set-json", "goApi.extraEnv="+control)...)
+	docs, out, err := renderAuth(t, phaseArgs(4, "--set-json", "goApi.extraEnv="+control)...)
 	if err != nil {
 		t.Fatalf("a secretKeyRef under a secret-like name and a plain literal were refused: %v\n%.400s", err, out)
 	}

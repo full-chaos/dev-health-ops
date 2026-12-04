@@ -11,9 +11,7 @@ import (
 
 func stageArgs(phase, stage string, extra ...string) []string {
 	sets := []string{"--set", "authService.phase=" + phase}
-	if stage != "" {
-		sets = append(sets, "--set", "authService.usersOwnedStage="+stage)
-	}
+	sets = append(sets, "--set", "authService.usersOwnedStage="+stage)
 	return append(goAPIWithAuth(append(sets, phase3Secrets...)...), extra...)
 }
 
@@ -110,7 +108,7 @@ func TestStageOwnedIsRefusedWithoutGoAPIForward(t *testing.T) {
 func TestNoRenderPairsOwnedAuthServiceWithANonForwardingGoAPI(t *testing.T) {
 	t.Parallel()
 
-	for _, c := range []struct{ phase, stage string }{{"3", ""}, {"4", "goApi"}, {"4", "owned"}} {
+	for _, c := range []struct{ phase, stage string }{{"4", "goApi"}, {"4", "owned"}} {
 		docs, out, err := renderAuth(t, stageArgs(c.phase, c.stage)...)
 		if err != nil {
 			t.Fatalf("phase %s stage %q: render: %v\n%.300s", c.phase, c.stage, err, out)

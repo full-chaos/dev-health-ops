@@ -14,7 +14,7 @@ import (
 func noCronJobsChartRenders(g *guard) {
 	sets := map[string][]string{
 		"default":               nil,
-		"go-workers-and-go-api": set("goWorkers.enabled=true", "goApi.enabled=true"),
+		"go-workers-and-go-api": join(set("goWorkers.enabled=true", "goApi.enabled=true"), goAPIPhase4),
 	}
 	for n, args := range sets {
 		docs := g.docs("no-cronjobs", args...)

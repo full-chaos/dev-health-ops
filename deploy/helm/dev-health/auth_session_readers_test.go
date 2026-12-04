@@ -54,8 +54,7 @@ func TestAuthMigrateGrantsSessionReadsToTheListedRoles(t *testing.T) {
 func TestGoAPIAndQueryAPIReadSessionsInTheAuthSchema(t *testing.T) {
 	t.Parallel()
 
-	sets := append(append([]string{}, authBase...), "--set", "goApi.enabled=true", "--set", "queryApi.enabled=true",
-		"--set", "authService.database.schema=acp")
+	sets := goAPIOwned("--set", "queryApi.enabled=true", "--set", "authService.database.schema=acp")
 	docs, out, err := renderAuth(t, sets...)
 	if err != nil {
 		t.Fatalf("render: %v\n%.400s", err, out)
@@ -65,11 +64,11 @@ func TestGoAPIAndQueryAPIReadSessionsInTheAuthSchema(t *testing.T) {
 			t.Errorf("%s AUTH_DATABASE_SCHEMA = %q, want acp", name, value)
 		}
 	}
-	docs, out, err = renderAuth(t, "--set", "goApi.enabled=true", "--set", "queryApi.enabled=true")
+	docs, out, err = renderAuth(t, "--set", "queryApi.enabled=true")
 	if err != nil {
 		t.Fatalf("render: %v\n%.400s", err, out)
 	}
-	for _, name := range []string{"a-dev-health-go-api", "a-dev-health-query-api"} {
+	for _, name := range []string{"a-dev-health-query-api"} {
 		if value, set := containerEnvValue(t, authDoc(docs, "Deployment", name), "AUTH_DATABASE_SCHEMA"); set {
 			t.Errorf("%s sets AUTH_DATABASE_SCHEMA=%q without auth-service", name, value)
 		}
@@ -77,7 +76,6 @@ func TestGoAPIAndQueryAPIReadSessionsInTheAuthSchema(t *testing.T) {
 }
 
 var sessionsOn = append([]string{
-	"--set", "goApi.enabled=true",
 	"--set", "authService.phase=2",
 }, authTrusted...)
 

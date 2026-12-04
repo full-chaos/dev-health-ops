@@ -15,7 +15,7 @@ import (
 const ignoredIssueSecret = "dev-health-auth-session-issue"
 
 var (
-	issueSessionsOn = []string{"--set", "authService.phase=2"}
+	issueSessionsOn = []string{} // sessions are on at phase 4, the only phase go-api renders at
 	issueWorkload   = []string{"--set", "goApi.sessionIssue.credential=workload"}
 )
 
@@ -147,26 +147,6 @@ func TestSessionIssueSchemaRefusesOtherValues(t *testing.T) {
 		if _, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", set}, issueSessionsOn...)...)...); err == nil {
 			t.Errorf("%s was accepted\n%.200s", set, out)
 		}
-	}
-}
-
-func TestSessionIssueSessionsOffRendersNoCredential(t *testing.T) {
-	t.Parallel()
-
-	off := append([]string{}, riverHook...)
-	docs, def, err := renderAuth(t, goAPIWithAuth(off...)...)
-	if err != nil {
-		t.Fatalf("render failed: %v\n%.400s", err, def)
-	}
-	if got := sessionIssueNames(siGoAPIEnv(t, docs)); len(got) != 0 {
-		t.Errorf("sessions off renders %v", got)
-	}
-	_, withKey, err := renderAuth(t, goAPIWithAuth(append(append([]string{}, off...), issueWorkload...)...)...)
-	if err != nil {
-		t.Fatalf("render failed: %v\n%.400s", err, withKey)
-	}
-	if def != withKey {
-		t.Error("credential=workload with sessions off changes the render")
 	}
 }
 

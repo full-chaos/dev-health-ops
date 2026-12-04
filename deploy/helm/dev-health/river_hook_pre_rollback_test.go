@@ -4,7 +4,7 @@ import "testing"
 
 var riverRollbackSets = []string{
 	"--set", "web.enabled=false", "--set", "goWorkers.enabled=false",
-	"--set", "postgresql.enabled=true", "--set", "goApi.enabled=true", "--set", "authService.phase=0",
+	"--set", "postgresql.enabled=true", "--set", "authService.phase=0",
 	"--set", "migrations.hook.provisionRoles.enabled=true",
 	"--set", "migrations.hook.riverMigrate.enabled=true",
 	"--set", "migrations.hook.riverMigrate.image=ghcr.io/full-chaos/dho:sha-0123456789ab",

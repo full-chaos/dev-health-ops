@@ -27,8 +27,8 @@ func TestAuthServiceIssuerRendersUnderHS256Compat(t *testing.T) {
 	}
 	for _, class := range []string{"hs256_compat", ""} {
 		t.Run("class="+class, func(t *testing.T) {
-			without := renderPhase(t, 2, issuerSets(class, "")...)
-			with := renderPhase(t, 2, issuerSets(class, hs256Issuer)...)
+			without := renderPhase(t, 4, issuerSets(class, "")...)
+			with := renderPhase(t, 4, issuerSets(class, hs256Issuer)...)
 			if _, set := envOf(without, "a-dev-health-auth-service", "AUTH_TOKEN_ISSUER_URL"); set {
 				t.Error("no issuer value renders AUTH_TOKEN_ISSUER_URL")
 			}
@@ -54,7 +54,7 @@ func TestAuthServiceIssuerRendersUnderHS256Compat(t *testing.T) {
 func TestAuthServiceIssuerUnderEdDSAIsUnchanged(t *testing.T) {
 	t.Parallel()
 
-	docs := renderPhase(t, 2, issuerSets("eddsa", hs256Issuer)...)
+	docs := renderPhase(t, 4, issuerSets("eddsa", hs256Issuer)...)
 	for _, want := range []struct{ name, env string }{
 		{"a-dev-health-auth-service", "AUTH_TOKEN_ISSUER_URL"},
 		{"a-dev-health-auth-service", "AUTH_JWT_AUDIENCE"},

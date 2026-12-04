@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-var saArgs = append(append([]string{}, authBase...),
+var saArgs = append(append([]string{}, goAPIPhase4Inputs...),
 	"--set", "goApi.enabled=true", "--set", "queryApi.enabled=true",
 	"--set", "authService.migrate.sessionReaders.goApi=devhealth_api",
 	"--set", "postgresql.enabled=true", "--set", "redis.enabled=true",

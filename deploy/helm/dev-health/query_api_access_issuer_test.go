@@ -13,7 +13,7 @@ func TestQueryAPIAccessTokenIssuerRendersWithGoAPIs(t *testing.T) {
 	envOf := func(docs []map[string]any, name, env string) (string, bool) {
 		return containerEnvValue(t, authDoc(docs, "Deployment", name), env)
 	}
-	docs := renderPhase(t, 2, "--set", "authService.accessToken.class=hs256_compat") // gitleaks:allow
+	docs := renderPhase(t, 4, "--set", "authService.accessToken.class=hs256_compat") // gitleaks:allow
 	if authDoc(docs, "Deployment", "a-dev-health-query-api") == nil {
 		t.Fatal("the phase render holds no query-api Deployment: the check would measure nothing")
 	}
@@ -21,7 +21,7 @@ func TestQueryAPIAccessTokenIssuerRendersWithGoAPIs(t *testing.T) {
 		t.Error("hs256_compat renders query-api AUTH_ACCESS_TOKEN_ISSUER")
 	}
 	issuer := "https://auth.example/v1"
-	docs = renderPhase(t, 2, "--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL="+issuer)
+	docs = renderPhase(t, 4, "--set", "authService.accessToken.class=eddsa", "--set", "authService.accessToken.issuerURL="+issuer)
 	for _, name := range []string{"a-dev-health-go-api", "a-dev-health-query-api"} {
 		if v, _ := envOf(docs, name, "AUTH_ACCESS_TOKEN_ISSUER"); v != issuer {
 			t.Errorf("%s AUTH_ACCESS_TOKEN_ISSUER = %q, want %q", name, v, issuer)

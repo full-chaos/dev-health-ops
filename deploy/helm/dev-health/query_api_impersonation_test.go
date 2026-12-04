@@ -21,7 +21,7 @@ func queryAPIEnvValue(t *testing.T, docs []map[string]any, name string) (string,
 func TestQueryAPIImpersonationSwitchFollowsTheGoAPIValue(t *testing.T) {
 	t.Parallel()
 
-	for _, phase := range []string{"2", "3", "4"} {
+	for _, phase := range []string{"4"} {
 		docs, out, err := renderAuth(t, queryAPIImpersonationArgs(phase)...)
 		if err != nil {
 			t.Fatalf("phase %s: render failed: %v\n%.400s", phase, err, out)
@@ -49,14 +49,14 @@ func TestQueryAPIImpersonationSwitchFollowsTheGoAPIValue(t *testing.T) {
 	}
 }
 
-// Below phase 2 the switch never renders for query-api (on, the render is refused); from phase 2 query-api's entry is
-// go-api's, for every value: absent, false and true.
+// Below phase 2 the switch never renders for query-api (on, the render is refused); at phase 4, the only phase go-api
+// renders at, query-api's entry is go-api's, for every value: absent, false and true.
 func TestQueryAPIImpersonationEqualsGoAPIByPhase(t *testing.T) {
 	t.Parallel()
 
 	for _, phase := range []string{"0", "1"} {
 		below := func(sets ...string) []string {
-			head := append(append([]string{}, authBase...), "--set", "goApi.enabled=true", "--set", "queryApi.enabled=true", "--set", "authService.phase="+phase)
+			head := append(append([]string{}, authBase...), "--set", "queryApi.enabled=true", "--set", "authService.phase="+phase)
 			return append(head, sets...)
 		}
 		docs, out, err := renderAuth(t, below()...)
@@ -70,7 +70,7 @@ func TestQueryAPIImpersonationEqualsGoAPIByPhase(t *testing.T) {
 			t.Errorf("phase %s: impersonation=true rendered; it must refuse\n%.400s", phase, out)
 		}
 	}
-	for _, phase := range []string{"2", "3", "4"} {
+	for _, phase := range []string{"4"} {
 		for _, sets := range [][]string{nil, {"--set", "goApi.authProxy.impersonation=false"}, {"--set", "goApi.authProxy.impersonation=true"}} {
 			docs, out, err := renderAuth(t, queryAPIImpersonationArgs(phase, sets...)...)
 			if err != nil {

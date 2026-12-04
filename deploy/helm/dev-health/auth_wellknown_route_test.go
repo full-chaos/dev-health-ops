@@ -30,10 +30,13 @@ func wkHostValue(paths ...string) string {
 var wkBothPaths = []string{wkPath(wkDiscovery, "Exact"), wkPath(wkJWKS, "Exact")}
 
 func wkArgs(phase int, hosts []string, extra ...string) []string {
+	api := `{"host":"api.example.test","pythonAllowList":true,"paths":[{"path":"/","pathType":"Prefix","service":"go-api"}]},`
+	if phase < 4 {
+		api = "" // go-api renders only at phase 4
+	}
 	args := []string{
-		"--set", "ingress.enabled=true", "--set", "goApi.enabled=true", "--set", "queryApi.enabled=true",
-		"--set-json", `ingress.hosts=[{"host":"api.example.test","pythonAllowList":true,"paths":[{"path":"/","pathType":"Prefix","service":"go-api"}]},` +
-			`{"host":"www.example.test","paths":[{"path":"/","pathType":"Prefix","service":"web"}]}` + wkJoin(hosts) + `]`,
+		"--set", "ingress.enabled=true", "--set", "queryApi.enabled=true",
+		"--set-json", `ingress.hosts=[` + api + `{"host":"www.example.test","paths":[{"path":"/","pathType":"Prefix","service":"web"}]}` + wkJoin(hosts) + `]`,
 	}
 	return append(phaseArgs(phase, args...), extra...)
 }
@@ -78,7 +81,7 @@ func wkNetpol(t *testing.T, docs []map[string]any) netpolDoc {
 func TestWellKnownRouteRendersTheTwoExactPathsOnly(t *testing.T) {
 	t.Parallel()
 
-	docs, out, err := renderAuth(t, wkArgs(2, []string{wkHostValue(wkBothPaths...)}, "--set", "authService.accessToken.issuerURL="+wkIssuer)...)
+	docs, out, err := renderAuth(t, wkArgs(4, []string{wkHostValue(wkBothPaths...)}, "--set", "authService.accessToken.issuerURL="+wkIssuer)...)
 	if err != nil {
 		t.Fatalf("render: %v\n%.600s", err, out)
 	}
@@ -114,7 +117,7 @@ func TestWellKnownRouteRendersTheTwoExactPathsOnly(t *testing.T) {
 func TestWellKnownRouteIsOffUnlessAHostNamesIt(t *testing.T) {
 	t.Parallel()
 
-	docs := renderOK(t, wkArgs(2, nil, "--set", "authService.accessToken.issuerURL="+wkIssuer))
+	docs := renderOK(t, wkArgs(4, nil, "--set", "authService.accessToken.issuerURL="+wkIssuer))
 	for _, r := range wkIngressRules(docs) {
 		if r.service == wkAuthSvc {
 			t.Errorf("rule %v routes to auth-service with no host naming it", r)
@@ -143,7 +146,7 @@ func renderOK(t *testing.T, args []string) []map[string]any {
 func TestWellKnownRouteAdmitsTheIngressControllerOnTheAPIPortOnly(t *testing.T) {
 	t.Parallel()
 
-	docs := renderOK(t, wkArgs(2, []string{wkHostValue(wkBothPaths...)}, "--set", "authService.accessToken.issuerURL="+wkIssuer))
+	docs := renderOK(t, wkArgs(4, []string{wkHostValue(wkBothPaths...)}, "--set", "authService.accessToken.issuerURL="+wkIssuer))
 	policy := wkNetpol(t, docs)
 	pod := authPodLabels()
 	probes := []int{80, 3000, 8000, 8090, 8091, 8095, 8096, 9000}
@@ -167,7 +170,7 @@ func TestWellKnownRouteAdmitsTheIngressControllerOnTheAPIPortOnly(t *testing.T) 
 func TestWellKnownRouteControllerNamespaceFollowsNetworkPolicyValue(t *testing.T) {
 	t.Parallel()
 
-	docs := renderOK(t, wkArgs(2, []string{wkHostValue(wkBothPaths...)}, "--set", "authService.accessToken.issuerURL="+wkIssuer, "--set", "networkPolicy.ingressControllerNamespace=edge"))
+	docs := renderOK(t, wkArgs(4, []string{wkHostValue(wkBothPaths...)}, "--set", "authService.accessToken.issuerURL="+wkIssuer, "--set", "networkPolicy.ingressControllerNamespace=edge"))
 	policy := wkNetpol(t, docs)
 	if got, _ := admittedFrom([]netpolDoc{policy}, authPodLabels(), []int{8095}, wkController("edge")); len(got) != 1 {
 		t.Errorf("controller of namespace edge not admitted: %v", got)
@@ -188,30 +191,30 @@ func TestWellKnownRouteRefusals(t *testing.T) {
 		extra []string
 		want  string
 	}{
-		{"Prefix path type", 2, []string{wkHostValue(wkPath(wkDiscovery, "Prefix"), wkPath(wkJWKS, "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
-		{"root path", 2, []string{wkHostValue(wkPath("/", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
-		{"a third path", 2, []string{wkHostValue(append([]string{wkPath("/healthz", "Exact")}, wkBothPaths...)...)}, issuer, "only the two well-known documents as Exact paths"},
-		{"look-alike path", 2, []string{wkHostValue(wkPath(wkJWKS+"x", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
+		{"Prefix path type", 4, []string{wkHostValue(wkPath(wkDiscovery, "Prefix"), wkPath(wkJWKS, "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
+		{"root path", 4, []string{wkHostValue(wkPath("/", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
+		{"a third path", 4, []string{wkHostValue(append([]string{wkPath("/healthz", "Exact")}, wkBothPaths...)...)}, issuer, "only the two well-known documents as Exact paths"},
+		{"look-alike path", 4, []string{wkHostValue(wkPath(wkJWKS+"x", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
 		// The OAuth authorization server's paths stay off the public ingress: they reach auth-service only through go-api.
-		{"OAuth authorize path", 2, []string{wkHostValue(wkPath("/oauth/authorize", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
-		{"OAuth paths by prefix", 2, []string{wkHostValue(wkPath("/oauth", "Prefix"))}, issuer, "only the two well-known documents as Exact paths"},
-		{"OAuth metadata path", 2, []string{wkHostValue(wkPath("/.well-known/oauth-authorization-server/oauth", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
-		{"OAuth metadata by prefix", 2, []string{wkHostValue(wkPath("/.well-known/oauth-authorization-server", "Prefix"))}, issuer, "only the two well-known documents as Exact paths"},
-		{"OAuth issuer-path JWKS", 2, []string{wkHostValue(wkPath("/oauth/.well-known/jwks.json", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
-		{"OAuth issuer-path discovery", 2, []string{wkHostValue(wkPath("/oauth/.well-known/openid-configuration", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
-		{"duplicate path", 2, []string{wkHostValue(wkPath(wkJWKS, "Exact"), wkPath(wkJWKS, "Exact"))}, issuer, "path to auth-service twice"},
-		{"host also routes web", 2, []string{`{"host":"` + wkHost + `","paths":[` + wkPath(wkJWKS, "Exact") + `,{"path":"/","pathType":"Prefix","service":"web"}]}`}, issuer, "only the two well-known documents"},
-		{"host with allow-list", 2, []string{`{"host":"` + wkHost + `","pythonAllowList":true,"paths":[` + wkPath(wkJWKS, "Exact") + `]}`}, issuer, "must not carry a pythonAllowList"},
-		{"no issuer", 2, []string{wkHostValue(wkBothPaths...)}, nil, "needs authService.accessToken.issuerURL"},
-		{"issuer on another host", 2, []string{wkHostValue(wkBothPaths...)}, []string{"--set", "authService.accessToken.issuerURL=https://other.example.test"}, "must be https://" + wkHost},
-		{"issuer with a path prefix", 2, []string{wkHostValue(wkBothPaths...)}, []string{"--set", "authService.accessToken.issuerURL=" + wkIssuer + "/v1"}, "must be https://" + wkHost},
-		{"controller namespace is the release namespace", 2, []string{wkHostValue(wkBothPaths...)}, append(append([]string{}, issuer...), "--namespace", "ns1", "--set", "networkPolicy.ingressControllerNamespace=ns1"), "must name the ingress controller's namespace"},
-		{"allow-list false", 2, []string{`{"host":"` + wkHost + `","pythonAllowList":false,"paths":[` + strings.Join(wkBothPaths, ",") + `]}`}, issuer, "must not carry a pythonAllowList"},
-		{"allow-list empty list", 2, []string{`{"host":"` + wkHost + `","pythonAllowList":[],"paths":[` + strings.Join(wkBothPaths, ",") + `]}`}, issuer, "must not carry a pythonAllowList"},
-		{"allow-list null", 2, []string{`{"host":"` + wkHost + `","pythonAllowList":null,"paths":[` + strings.Join(wkBothPaths, ",") + `]}`}, issuer, "pythonAllowList must be true or a list"},
-		{"second entry of the same host routes web", 2, []string{wkHostValue(wkBothPaths...), `{"host":"` + wkHost + `","paths":[{"path":"/","pathType":"Prefix","service":"web"}]}`}, issuer, "more than one ingress.hosts entry"},
-		{"second entry of the same host routes auth-service again", 2, []string{wkHostValue(wkPath(wkJWKS, "Exact")), wkHostValue(wkPath(wkDiscovery, "Exact"))}, issuer, "more than one ingress.hosts entry"},
-		{"controller labels null", 2, []string{wkHostValue(wkBothPaths...)}, append(append([]string{}, issuer...), "--set-json", `authService.networkPolicy.ingressControllerPodLabels=null`), "ingressControllerPodLabels must not be empty"},
+		{"OAuth authorize path", 4, []string{wkHostValue(wkPath("/oauth/authorize", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
+		{"OAuth paths by prefix", 4, []string{wkHostValue(wkPath("/oauth", "Prefix"))}, issuer, "only the two well-known documents as Exact paths"},
+		{"OAuth metadata path", 4, []string{wkHostValue(wkPath("/.well-known/oauth-authorization-server/oauth", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
+		{"OAuth metadata by prefix", 4, []string{wkHostValue(wkPath("/.well-known/oauth-authorization-server", "Prefix"))}, issuer, "only the two well-known documents as Exact paths"},
+		{"OAuth issuer-path JWKS", 4, []string{wkHostValue(wkPath("/oauth/.well-known/jwks.json", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
+		{"OAuth issuer-path discovery", 4, []string{wkHostValue(wkPath("/oauth/.well-known/openid-configuration", "Exact"))}, issuer, "only the two well-known documents as Exact paths"},
+		{"duplicate path", 4, []string{wkHostValue(wkPath(wkJWKS, "Exact"), wkPath(wkJWKS, "Exact"))}, issuer, "path to auth-service twice"},
+		{"host also routes web", 4, []string{`{"host":"` + wkHost + `","paths":[` + wkPath(wkJWKS, "Exact") + `,{"path":"/","pathType":"Prefix","service":"web"}]}`}, issuer, "only the two well-known documents"},
+		{"host with allow-list", 4, []string{`{"host":"` + wkHost + `","pythonAllowList":true,"paths":[` + wkPath(wkJWKS, "Exact") + `]}`}, issuer, "must not carry a pythonAllowList"},
+		{"no issuer", 4, []string{wkHostValue(wkBothPaths...)}, nil, "needs authService.accessToken.issuerURL"},
+		{"issuer on another host", 4, []string{wkHostValue(wkBothPaths...)}, []string{"--set", "authService.accessToken.issuerURL=https://other.example.test"}, "must be https://" + wkHost},
+		{"issuer with a path prefix", 4, []string{wkHostValue(wkBothPaths...)}, []string{"--set", "authService.accessToken.issuerURL=" + wkIssuer + "/v1"}, "must be https://" + wkHost},
+		{"controller namespace is the release namespace", 4, []string{wkHostValue(wkBothPaths...)}, append(append([]string{}, issuer...), "--namespace", "ns1", "--set", "networkPolicy.ingressControllerNamespace=ns1"), "must name the ingress controller's namespace"},
+		{"allow-list false", 4, []string{`{"host":"` + wkHost + `","pythonAllowList":false,"paths":[` + strings.Join(wkBothPaths, ",") + `]}`}, issuer, "must not carry a pythonAllowList"},
+		{"allow-list empty list", 4, []string{`{"host":"` + wkHost + `","pythonAllowList":[],"paths":[` + strings.Join(wkBothPaths, ",") + `]}`}, issuer, "must not carry a pythonAllowList"},
+		{"allow-list null", 4, []string{`{"host":"` + wkHost + `","pythonAllowList":null,"paths":[` + strings.Join(wkBothPaths, ",") + `]}`}, issuer, "pythonAllowList must be true or a list"},
+		{"second entry of the same host routes web", 4, []string{wkHostValue(wkBothPaths...), `{"host":"` + wkHost + `","paths":[{"path":"/","pathType":"Prefix","service":"web"}]}`}, issuer, "more than one ingress.hosts entry"},
+		{"second entry of the same host routes auth-service again", 4, []string{wkHostValue(wkPath(wkJWKS, "Exact")), wkHostValue(wkPath(wkDiscovery, "Exact"))}, issuer, "more than one ingress.hosts entry"},
+		{"controller labels null", 4, []string{wkHostValue(wkBothPaths...)}, append(append([]string{}, issuer...), "--set-json", `authService.networkPolicy.ingressControllerPodLabels=null`), "ingressControllerPodLabels must not be empty"},
 		{"auth-service not running", 0, []string{wkHostValue(wkBothPaths...)}, issuer, "authService.phase >= 1"},
 	}
 	for _, c := range cases {
@@ -241,7 +244,7 @@ func TestWellKnownRouteSharesTheOneAPIPortRule(t *testing.T) {
 		if routed {
 			hosts = []string{wkHostValue(wkBothPaths...)}
 		}
-		policy := wkNetpol(t, renderOK(t, wkArgs(2, hosts, "--set", "authService.accessToken.issuerURL="+wkIssuer)))
+		policy := wkNetpol(t, renderOK(t, wkArgs(4, hosts, "--set", "authService.accessToken.issuerURL="+wkIssuer)))
 		rules := 0
 		for _, rule := range policy.Spec.Ingress {
 			for _, p := range rule.Ports {
@@ -264,7 +267,7 @@ func TestWellKnownRouteRefusesPathMatchingAnnotations(t *testing.T) {
 		t.Run(ann, func(t *testing.T) {
 			t.Parallel()
 
-			args := phaseArgs(2, "--set", "ingress.enabled=true", "--set-json", `ingress.hosts=[`+wkHostValue(wkBothPaths...)+`]`,
+			args := phaseArgs(4, "--set", "ingress.enabled=true", "--set-json", `ingress.hosts=[`+wkHostValue(wkBothPaths...)+`]`,
 				"--set", "authService.accessToken.issuerURL="+wkIssuer, "--set-string", `ingress.annotations.nginx\.ingress\.kubernetes\.io/`+ann+`=x`)
 			_, out, err := renderAuth(t, args...)
 			if err == nil || !strings.Contains(out, "on an Ingress that routes to auth-service") {
@@ -272,7 +275,7 @@ func TestWellKnownRouteRefusesPathMatchingAnnotations(t *testing.T) {
 			}
 		})
 	}
-	_, out, err := renderAuth(t, phaseArgs(2, "--set", "ingress.enabled=true", "--set-json", `ingress.hosts=[`+wkHostValue(wkBothPaths...)+`]`,
+	_, out, err := renderAuth(t, phaseArgs(4, "--set", "ingress.enabled=true", "--set-json", `ingress.hosts=[`+wkHostValue(wkBothPaths...)+`]`,
 		"--set", "authService.accessToken.issuerURL="+wkIssuer, "--set-string", `ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=50m`)...)
 	if err != nil {
 		t.Errorf("an unrelated annotation is refused: %v\n%.400s", err, out)

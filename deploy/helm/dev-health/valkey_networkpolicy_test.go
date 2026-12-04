@@ -12,7 +12,7 @@ import (
 
 var valkeyURLNames = []string{"VALKEY_URI", "REDIS_URL", "AUTH_VALKEY_URI"}
 
-var valkeyProdShape = append(append(append([]string{}, authBase...), authValkey...),
+var valkeyProdShape = append(append(append([]string{}, goAPIPhase4Inputs...), authValkey...),
 	"--set", "networkPolicy.enabled=true", "--set", "goWorkers.pgbouncer.postgres.networkPolicyCIDR=10.0.0.0/24",
 	"--set", "goApi.enabled=true", "--set", "goApi.internal.enabled=true", "--set", "queryApi.enabled=true", "--set", "valkey.networkPolicy.enabled=true")
 

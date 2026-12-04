@@ -49,6 +49,7 @@ var excluded = map[string]string{
 	"auth.policy_revisions":        "not access-bearing today: dormant, insert-only, no code reads or writes it (ADR-05/07); a reader needs a fence section (the tripwire test enforces it)",
 	"auth.workload_assertion_keys": "not access-bearing today: public key metadata for the operator list, no runtime reader and no runtime GRANT (CHAOS-11208); a reader needs a fence section (the tripwire test enforces it)",
 	"auth.entitlement_snapshots":   "not access-bearing today: dormant, insert-only, no code reads or writes it (ADR-05/07); a reader needs a fence section (the tripwire test enforces it)",
+	"auth.sso_domain_proofs":       "not access-bearing today: dormant, no code reads or writes it (CHAOS-14876); the step that gates a new SSO account on a proof reads it, and adds the fence section with it",
 }
 
 // accessStateColumns are the columns that carry an access-removing state in the legacy public schema.

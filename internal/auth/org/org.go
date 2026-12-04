@@ -34,6 +34,9 @@ const (
 	// verbProfile and verbOnboardingSkip write go-api's public.organizations row (AUTH_ORG_WRITES_OWNED).
 	verbProfile        verb = "profile"
 	verbOnboardingSkip verb = "onboarding_skip"
+	// verbAdminUpdate and verbTierApply write go-api's public.organizations row (AUTH_ORG_WRITES_OWNED).
+	verbAdminUpdate verb = "admin_update"
+	verbTierApply   verb = "tier_apply"
 )
 
 type Organization struct {
@@ -128,7 +131,7 @@ func eventFor(v verb, orgID uuid.UUID, slug string) audit.OutboxEvent {
 		eventType = "organization.created"
 		change["status"] = "active"
 		change["slug"] = slug
-	case verbRename, verbProfile, verbOnboardingSkip:
+	case verbRename, verbProfile, verbOnboardingSkip, verbAdminUpdate, verbTierApply:
 		eventType = "organization.updated"
 	case verbSuspend:
 		eventType = "organization.suspended"
@@ -167,6 +170,12 @@ func auditFor(v verb, orgID uuid.UUID, a Actor, prev, next Status) audit.AuditEv
 		ev.EventType = "auth.organization.onboarding_integration_skipped"
 		ev.Attributes["reason_code"] = "organization_updated"
 		ev.Attributes["changed_fields"] = []string{"onboarding_integration_skipped_at"}
+	case verbAdminUpdate:
+		ev.EventType = "auth.organization.admin_updated"
+		ev.Attributes["reason_code"] = "organization_updated"
+	case verbTierApply:
+		ev.EventType = "auth.organization.tier_applied"
+		ev.Attributes["reason_code"] = "organization_updated"
 	case verbSuspend:
 		ev.EventType = "auth.organization.suspended"
 		ev.Attributes["reason_code"] = "organization_updated"
@@ -197,7 +206,8 @@ func outcomeLabel(err error) string {
 		return "slug_taken"
 	case errors.Is(err, ErrRevisionConflict):
 		return "conflict"
-	case errors.Is(err, ErrSlugInvalid), errors.Is(err, ErrNameInvalid), errors.Is(err, ErrProfileNameInvalid), errors.Is(err, ErrProfileEmpty):
+	case errors.Is(err, ErrSlugInvalid), errors.Is(err, ErrNameInvalid), errors.Is(err, ErrProfileNameInvalid), errors.Is(err, ErrProfileEmpty),
+		errors.Is(err, ErrTierInvalid):
 		return "invalid"
 	case errors.Is(err, ErrSuspended):
 		return "suspended"

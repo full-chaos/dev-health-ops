@@ -12,16 +12,16 @@ import (
 // public.organizations. A new column in either list is a decision made here.
 func TestOrganizationWriteGrantsAreExactlyTheDeclaredColumns(t *testing.T) {
 	g := OrganizationWriteGrants()
-	wantUpdate := []string{"name", "description", "onboarding_integration_skipped_at", "updated_at"}
-	wantSelect := []string{"description", "onboarding_integration_skipped_at"}
+	wantUpdate := []string{"name", "description", "onboarding_integration_skipped_at", "settings", "tier", "managed_by", "is_active", "updated_at"}
+	wantSelect := []string{"description", "onboarding_integration_skipped_at", "settings", "managed_by"}
 	if g.Table != "organizations" || !slices.Equal(g.Update, wantUpdate) || !slices.Equal(g.Select, wantSelect) {
 		t.Fatalf("OrganizationWriteGrants = %+v", g)
 	}
 }
 
-// tier, managed_by, settings and is_active stay go-api's in this switch; the row identity is never updated.
+// The row identity, the Stripe customer and the birth stamp stay go-api's: they are never updated.
 func TestOrganizationWriteGrantsNeverUpdateTheGoAPIColumnsOrTheIdentity(t *testing.T) {
-	for _, column := range []string{"id", "slug", "tier", "managed_by", "settings", "is_active", "stripe_customer_id", "created_at"} {
+	for _, column := range []string{"id", "slug", "stripe_customer_id", "created_at"} {
 		if isOrganizationWriteColumn("organizations", "UPDATE", column) {
 			t.Errorf("UPDATE %s on organizations is declared", column)
 		}
@@ -66,8 +66,8 @@ func TestOrganizationWriteStatementsGrantTheColumnsWithTheSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		`GRANT UPDATE ("name", "description", "onboarding_integration_skipped_at", "updated_at") ON TABLE "public"."organizations" TO "auth_rt"`,
-		`GRANT SELECT ("description", "onboarding_integration_skipped_at") ON TABLE "public"."organizations" TO "auth_rt"`,
+		`GRANT UPDATE ("name", "description", "onboarding_integration_skipped_at", "settings", "tier", "managed_by", "is_active", "updated_at") ON TABLE "public"."organizations" TO "auth_rt"`,
+		`GRANT SELECT ("description", "onboarding_integration_skipped_at", "settings", "managed_by") ON TABLE "public"."organizations" TO "auth_rt"`,
 	}
 	if !slices.Equal(statements, want) {
 		t.Fatalf("statements = %q, want %q", statements, want)
@@ -111,12 +111,12 @@ func TestDeferredNarrowingKeepsTheOrganizationWriteGrants(t *testing.T) {
 			}
 		}
 	}
-	for _, column := range []string{"tier", "managed_by", "settings", "is_active"} {
+	for _, column := range []string{"id", "slug", "stripe_customer_id", "created_at"} {
 		if usersOwnedPublicGrant(GrantRecord{Kind: "column", Privilege: "UPDATE", Object: g.Table, Column: column}) {
 			t.Errorf("UPDATE (%s) on organizations is kept: it is no organization write grant", column)
 		}
 	}
-	if strings.Contains(strings.Join(g.Update, ","), "tier") {
-		t.Fatal("tier is in the organization write grant")
+	if strings.Contains(strings.Join(g.Update, ","), "slug") {
+		t.Fatal("slug is in the organization write grant")
 	}
 }

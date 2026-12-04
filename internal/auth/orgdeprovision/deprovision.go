@@ -289,6 +289,8 @@ func (s *Service) once(ctx context.Context, in Input, p plan) (*Result, error) {
 			if freed != p.freeSlug {
 				return membership.ErrStateMoved
 			}
+			// go-api's row goes inactive with the deprovision (AUTH_ORG_WRITES_OWNED; off, nothing), even when auth
+			// suspended the organization before.
 			if !active {
 				return nil
 			}

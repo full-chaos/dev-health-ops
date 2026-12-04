@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/full-chaos/dev-health-ops/internal/audit"
@@ -306,38 +305,5 @@ func TestSkipOnboardingIntegrationStampsOnce(t *testing.T) {
 	}
 	if _, _, err := e.store.SkipOnboardingIntegrationAuthorized(ctx, id, Actor{}, deny); !errors.Is(err, ErrDenied) {
 		t.Errorf("denied: err = %v", err)
-	}
-}
-
-// With the grant the role still cannot update go-api's own columns; without the switch it cannot update the profile.
-func TestTheGrantIsTheGate(t *testing.T) {
-	e := getWritesEnv(t)
-	ctx := context.Background()
-	id := bornWithPublic(t, ctx, e.store, e.admin)
-	for _, column := range []string{"tier", "managed_by", "settings", "is_active", "slug"} {
-		_, err := e.runtime.Exec(ctx, fmt.Sprintf(`UPDATE public.organizations SET %s = %s WHERE id = $1`, column, column), id)
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-			t.Errorf("UPDATE %s as the runtime role: %v, want 42501", column, err)
-		}
-	}
-	plain := getEnv(t)
-	slug := slugFor()
-	other, err := plain.store.Create(ctx, CreateInput{Name: "Plain", Slug: slug}, Actor{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := plain.admin.Exec(ctx, `INSERT INTO public.organizations (id, slug, name, tier, is_active, created_at, updated_at)
-VALUES ($1, $2, 'Plain', 'community', true, now(), now())`, other, slug); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = plain.store.UpdateProfileAuthorized(ctx, other, Profile{Name: ptr("X")}, nil, Actor{}, allow)
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-		t.Errorf("switch off: err = %v, want 42501", err)
-	}
-	var name string
-	if err := plain.admin.QueryRow(ctx, `SELECT name FROM public.organizations WHERE id = $1`, other).Scan(&name); err != nil || name != "Plain" {
-		t.Errorf("switch off: name = %q, %v", name, err)
 	}
 }

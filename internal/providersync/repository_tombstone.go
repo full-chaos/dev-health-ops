@@ -99,6 +99,8 @@ func tombstoneBatch(claim Claim, row repositoryRow, already bool, requests int) 
 		Effects: []EffectBatch{effect},
 		Result: map[string]any{
 			"repos_synced": 0, "repos_tombstoned": tombstoned, "repo": row.Repo,
+			// The category the units list shows and the run finalizer counts as degraded.
+			"error_category": RepositoryNotVisibleReason,
 			"degraded_legs": []DegradedLeg{{
 				Dataset: claim.Dataset, Leg: repositoryAbsenceLeg, Outcome: outcome, Reason: RepositoryNotVisibleReason,
 			}},

@@ -387,7 +387,7 @@ func TestRepositoryTombstoneResultIsNotTheShapeOfACleanSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if batch.Result["repos_synced"] != 0 || batch.Result["repos_tombstoned"] != 1 || batch.Result["degraded_legs"] == nil {
+	if batch.Result["repos_synced"] != 0 || batch.Result["repos_tombstoned"] != 1 || batch.Result["degraded_legs"] == nil || batch.Result["error_category"] != RepositoryNotVisibleReason {
 		t.Fatalf("result=%+v, want repos_synced 0, repos_tombstoned 1 and degraded_legs", batch.Result)
 	}
 	if batch.Evidence.Records != 0 {

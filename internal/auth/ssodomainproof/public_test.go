@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/full-chaos/dev-health-ops/internal/audit"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/auditwire"
 )
 
 // migration 0060's domain CHECK, copied: every name NormalizeDomain admits must also pass it.
@@ -102,7 +103,8 @@ func TestTheRecordIsTheOwnerDefault(t *testing.T) {
 	}
 }
 
-// Every audit row the store writes passes the audit allowlist: the row's attributes are the target id and the caller.
+// Every audit row the store writes passes the audit allowlist and the audit-event.v1 wire schema: the row's attributes
+// are the target id and the caller.
 func TestTheStoreAuditRowsPassTheAllowlist(t *testing.T) {
 	actor, workload := uuid.New(), uuid.New()
 	request := uuid.NewString()
@@ -112,6 +114,7 @@ func TestTheStoreAuditRowsPassTheAllowlist(t *testing.T) {
 		if err := audit.ValidateAttributes(row.Attributes); err != nil {
 			t.Errorf("%s: %v", event, err)
 		}
+		auditwire.MustValidate(t, row)
 		if row.ActorPrincipalID == nil || *row.ActorPrincipalID != actor.String() || row.OrganizationID == nil {
 			t.Errorf("%s: the row lacks its actor or organization: %+v", event, row)
 		}

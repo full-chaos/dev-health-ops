@@ -1503,6 +1503,64 @@
         "workload_token"
       ],
       "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row is read live before the write and again under the organization row lock.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and at least one of name, description and settings, with an optional if_revision, at most 64 KiB. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body (an unknown member such as tier or is_active, a settings that is not a JSON object, or a body that names none of the three) is 400 malformed before any row is read; a name outside 1 to 255 characters is 422 name_invalid before any row is read; an actor that is not an active superuser (go-api's platform admin action admin.orgs; no membership needed, and an owner or admin of the organization who is no superuser is refused) gets 403 (principal_deactivated or superuser_required) before any row of the request is read, and the same rule runs again after the organization row lock; an organization go-api does not hold is 404 organization_not_found, one whose slug collides is 409 organization_conflict; an if_revision that is not the organization's current revision is 409 state_changed; a suspended organization is written, as go-api's admin PATCH writes it; settings is stored as go-api's admin PATCH encodes it; a member left out keeps the stored value, and a write that changes nothing answers 200 with changed false and writes nothing; a written change commits with one audit row and the organization's revision; any store fault is the fail-closed 503 store_unavailable; a key set that cannot be read is a 503. The answer is organization_id, the stored name, description and settings, and changed.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/organizations/admin-update [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer is refused before any read and before the body is read; then the actor must be an active superuser (go-api's platform admin organization PATCH, no membership needed), checked on the live users row before anything is read for the request, and again inside the commit after the organization row lock."
+      },
+      "route": "/internal/v1/organizations/admin-update",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_orgadmin.go",
+        "line": 28
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the organization's last applied tier intent and go-api's tier and managed_by are read under the organization row lock.",
+      "disclosure_behavior": "The body is organization_id, tier (community, team or enterprise), source (stripe or admin), intent_seq (an integer of 1 or more) and, from the admin source only, managed_by (stripe or manual), at most 4 KiB; the body names no human actor. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body (an actor member, an unknown tier, source or managed_by, a managed_by from the Stripe source, an admin apply without one, or a missing or non-positive intent_seq) is 400 malformed before any row is read; an organization go-api does not hold is 404 organization_not_found, one whose slug collides is 409 organization_conflict; an intent at or below the organization's last applied one answers 200 with applied false and changed false and writes nothing; a newer intent records its sequence and, from the Stripe source, writes the tier unless go-api's row is managed manually (go-api's webhook rule), from the admin source writes tier and managed_by; a suspended organization is written; an applied intent commits with one audit row and the organization's revision; any store fault is the fail-closed 503 store_unavailable; a key set that cannot be read is a 503. The answer is organization_id, the stored tier and managed_by, the last applied intent_seq, applied and changed.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/organizations/tier-apply [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer is refused before any read and before the body is read; then the body names no actor: the caller is the go-api workload itself (its Stripe webhooks and its platform admin PATCH), and the tier rule and the intent order are read under the organization row lock."
+      },
+      "route": "/internal/v1/organizations/tier-apply",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_orgadmin.go",
+        "line": 29
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's (and the target's) public.users and public.memberships rows are read live before the write and again under the platform role write lock.",
       "disclosure_behavior": "The body is actor_principal_id, email and an optional password_hash, username, full_name, auth_provider, auth_provider_id, is_verified, grant_platform_admin, request_metadata and organization_id with role (both or neither), at most 8 KiB. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not active gets 403 principal_deactivated, a write that needs the platform admin role (no organization_id, or grant_platform_admin true) by an actor without it 403 superuser_required, and one by an actor that is not an owner or admin of the organization 403 admin_required, before anything is read for the request, and the same rule runs again after the platform role write lock; an unknown organization is 404 organization_not_found and a suspended one 403 organization_suspended; a taken email is 409 email_taken, a taken username 409 username_taken, a bad provider id 400 provider_id_invalid; a state that changed under the locks is 409 state_changed; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. The answer is principal_id and the stored email.",
       "gaps": [],
@@ -2902,5 +2960,5 @@
     }
   ],
   "schema_version": "endpoint-profile.v1",
-  "source_commit": "47a9664c0fe99518ad9cd5a88f2e5f9105eb3a27"
+  "source_commit": "187f4ed7748fd5f1875882d70536a85cfe99ca41"
 }

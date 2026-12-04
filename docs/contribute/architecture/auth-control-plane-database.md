@@ -105,6 +105,10 @@ grants back exactly the manifest. Highlights:
 - `platform_role_assignments` has no update: an elevation changes by revoke then
   grant, leaving two audit rows.
 - There is no field in the manifest type for a DDL privilege.
+- `sso_domain_proofs` (migration 0060) holds the per-domain DNS TXT proof record of the SSO domain-proof gate:
+  select, insert, update and delete for the runtime role, written only inside `audit.Commit`. The row keeps the
+  SHA-256 hex digest of the proof token, never the token. Nothing writes or reads it yet: the checker
+  (`internal/auth/ssodomainproof`) is dark until the routes and the sign-in gate land in later steps.
 - In the ops (`public`) schema the role reads the columns of
   `authschema.PublicReadColumns()` and nothing else. It holds no privilege on
   go-api's `refresh_tokens`: each grants pass revokes the column grant the

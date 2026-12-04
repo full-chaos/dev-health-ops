@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/metric/noop"
 
@@ -308,6 +309,7 @@ func startVenueAPI(t *testing.T, ctx context.Context, cfg config.Config, venue *
 func startVenueAPIWith(t *testing.T, ctx context.Context, cfg config.Config, venue *venueoracle.Venue, adjust func(*Deps)) string {
 	t.Helper()
 	venue.WriteAuthSessions(t, ctx)
+	ownedVenueAPI(t, ctx, venue)
 	routed := func(deps *Deps) {
 		if venue.TokenIssuer != nil {
 			if err := accessrouting.RouteUserTokens(deps.Auth, venue.TokenIssuer.Verifier(t), noop.NewMeterProvider().Meter("venue"), quietLogger()); err != nil {
@@ -343,6 +345,28 @@ func startVenueAPIWith(t *testing.T, ctx context.Context, cfg config.Config, ven
 	}
 	t.Fatal("configure started no HTTP server")
 	return ""
+}
+
+// ownedVenueAPI gives the venue's go-api the users-owned start (the three proxies on) and its api role the
+// sessions-owned refresh_tokens grant readiness then holds it to (postgres.APIPosture(true)); the venue grants
+// postgres.APIPosture(false).
+func ownedVenueAPI(t *testing.T, ctx context.Context, venue *venueoracle.Venue) {
+	t.Helper()
+	ownedUsersProxies(t)
+	admin, err := pgxpool.New(ctx, venue.AdminURI(t, venue.GoDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	role := pgx.Identifier{venue.Roles["api"]}.Sanitize()
+	for _, statement := range []string{
+		"REVOKE INSERT, UPDATE ON public.refresh_tokens FROM " + role,
+		"GRANT UPDATE (revoked_at) ON public.refresh_tokens TO " + role,
+	} {
+		if _, err := admin.Exec(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
 }
 
 func compareRows(t *testing.T, ctx context.Context, golden *venueoracle.Golden, venue *venueoracle.Venue, receipt *strings.Builder, name, query string) {

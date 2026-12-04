@@ -141,6 +141,7 @@ func TestIntakeGateCountsPercentEncodedRouteNamesInTheSameBucket(t *testing.T) {
 }
 
 func TestConfigureInstallsTheIntakeGate(t *testing.T) {
+	ownedUsersProxies(t)
 	components, err := configure(context.Background(), apiTestConfig(), health.NewRegistry(time.Second), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)

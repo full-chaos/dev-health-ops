@@ -45,6 +45,7 @@ internal/api/teamsidentity	deleted_at_writer_census_test.go
 internal/api/teamsidentity	discover_key_spelling_table_test.go
 internal/api/teamsidentity	response_read_census_test.go
 internal/api/teamsidentity	team_id_writer_census_test.go
+internal/api/usersowned	census_test.go
 internal/apiservice	accessroute_probe_test.go
 internal/apiservice	accessroute_routed_test.go
 internal/apiservice	endpoint_profile_rows_test.go
@@ -172,7 +173,7 @@ internal/auth/writerinventory	membership_census_test.go
 internal/auth/writerinventory	scan_test.go
 internal/auth/writerinventory	users_guard_census_test.go
 internal/auth/writerinventory	usersowned_census_shapes_test.go
-internal/auth/writerinventory	usersowned_census_test.go
+internal/auth/writerinventory	usersowned_forwarded_census_test.go
 internal/authzenforce	census_test.go
 internal/authzenforce	repo_inputs_test.go
 internal/chmigrate	rollback_version_row_test.go

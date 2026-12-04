@@ -60,13 +60,14 @@ func TestEdgeUnhandledErrorShape(t *testing.T) {
 // catch-all 404 for a route only the main listener has, with none of the main
 // app's security headers (CHAOS-6520).
 func TestConfigureServesTheBillingEdgeOnItsOwnListenerOnlyWhenSet(t *testing.T) {
+	ownedUsersProxies(t)
 	registry := health.NewRegistry(time.Second)
 	components, err := configure(context.Background(), config.Config{APIAddress: "127.0.0.1:0", APIBillingEdgeAddress: "127.0.0.1:0"}, registry, quietLogger())
 	if err != nil {
 		t.Fatalf("configure: %v", err)
 	}
-	if len(components) != 3 {
-		t.Fatalf("%d components, want the api, the mail queue drain and the billing edge", len(components))
+	if len(components) != 2 {
+		t.Fatalf("%d components, want the api and the billing edge", len(components))
 	}
 	if registry.RequiredCount() != 2 {
 		t.Fatalf("%d required checks, want the api listener and the edge listener", registry.RequiredCount())

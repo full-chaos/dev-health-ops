@@ -21,9 +21,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/authprovision"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
-	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
-	"github.com/full-chaos/dev-health-ops/internal/auth/passwordpolicy"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
@@ -39,14 +36,10 @@ type Operator struct {
 	db pgDB
 	// Now is injectable for tests; nil means time.Now.
 	Now func() time.Time
-	// Logger receives the user-delete telemetry (Info outcome, Debug per reference); nil discards it.
+	// Logger receives the organization delete telemetry; nil discards it.
 	Logger *slog.Logger
-	// UsersOwned is AUTH_USERS_OWNED: auth-service owns users, so the verbs
-	// that write public.users refuse with ErrUsersOwned.
-	UsersOwned bool
-	// PlatformRolesOwned is AUTH_PLATFORM_ROLES_OWNED: a verb that writes
-	// is_superuser refuses with ErrPlatformRolesOwned, and the users reads
-	// take is_superuser from the auth platform roles in AuthSchema.
+	// PlatformRolesOwned is AUTH_PLATFORM_ROLES_OWNED: the users reads take
+	// is_superuser from the auth platform roles in AuthSchema.
 	PlatformRolesOwned bool
 	// AuthSchema is AUTH_DATABASE_SCHEMA (empty: "auth").
 	AuthSchema string
@@ -90,20 +83,6 @@ func refuse(format string, args ...any) error {
 	return &OperatorError{Message: fmt.Sprintf(format, args...)}
 }
 
-// operatorPasswordRefusal applies the shared password policy to a password the
-// operator verbs set. Python's verb only required eight characters; this is
-// stricter on purpose (CHAOS-10943), and the refusal never carries the password.
-func operatorPasswordRefusal(password string) error {
-	violations := passwordpolicy.ValidateForHash(password)
-	if len(violations) == 0 {
-		return nil
-	}
-	return refuse("Password validation failed: %s", strings.Join(violations, "; "))
-}
-
-// bcryptTooLong is the text Python's bcrypt raises for a password over 72 bytes.
-const bcryptTooLong = "password cannot be longer than 72 bytes, truncate manually if necessary (e.g. my_password[:72])"
-
 // User is one user as the verbs print it.
 type User struct {
 	ID          uuid.UUID
@@ -130,14 +109,8 @@ func orgView(org *organization) *Organization {
 	return &Organization{ID: org.ID, Slug: org.Slug, Name: org.Name, Tier: org.Tier, IsActive: org.IsActive}
 }
 
-// refuseWhileUsersOwned is the verbs' guard: with auth-service owning users,
-// a verb that writes public.users refuses before it opens a transaction.
-func (o Operator) refuseWhileUsersOwned(writes bool) error {
-	return usersowned.RefuseWhileUsersOwned(o.UsersOwned && writes)
-}
-
 func (o Operator) store(db pgDB) pgStore {
-	return pgStore{Pool: db, Now: o.Now, UsersOwned: o.UsersOwned, PlatformRolesOwned: o.PlatformRolesOwned, AuthSchema: o.AuthSchema}
+	return pgStore{Pool: db, Now: o.Now, PlatformRolesOwned: o.PlatformRolesOwned, AuthSchema: o.AuthSchema}
 }
 
 // inTransaction runs fn over one transaction: committed when it returns nil,
@@ -156,72 +129,6 @@ func (o Operator) inTransaction(ctx context.Context, fn func(store pgStore) erro
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-func hashPassword(password string) (string, error) {
-	hash, err := passwordhash.Hash(password)
-	if err != nil {
-		if strings.Contains(err.Error(), "72 bytes") {
-			return "", refuse("%s", bcryptTooLong)
-		}
-		return "", err
-	}
-	return hash, nil
-}
-
-// CreateUserInput is `admin users create`.
-type CreateUserInput struct {
-	Email, Password string
-	Username        *string
-	FullName        *string
-	Superuser       bool
-}
-
-// CreateUser is UserService.create with is_verified=True: the email and the
-// username must be free, then the password passes the shared policy.
-func (o Operator) CreateUser(ctx context.Context, in CreateUserInput) (*User, error) {
-	if err := o.refuseWhileUsersOwned(true); err != nil {
-		return nil, err
-	}
-	if err := refuseSuperuserWhileOwned(o.PlatformRolesOwned, in.Superuser); err != nil {
-		return nil, err
-	}
-	var created *fullUser
-	err := o.inTransaction(ctx, func(store pgStore) error {
-		if existing, err := store.userByEmail(ctx, in.Email); err != nil {
-			return err
-		} else if existing != nil {
-			return refuse("User with email %s already exists", in.Email)
-		}
-		if in.Username != nil && *in.Username != "" {
-			if existing, err := store.userByUsername(ctx, *in.Username); err != nil {
-				return err
-			} else if existing != nil {
-				return refuse("User with username %s already exists", *in.Username)
-			}
-		}
-		if err := operatorPasswordRefusal(in.Password); err != nil {
-			return err
-		}
-		hash, err := hashPassword(in.Password)
-		if err != nil {
-			return err
-		}
-		email := in.Email
-		user, err := store.insertUser(ctx, userCreateInput{
-			Email: &email, Username: in.Username, FullName: in.FullName, PasswordHash: &hash,
-			IsVerified: true, IsSuperuser: in.Superuser,
-		})
-		if err != nil {
-			return err
-		}
-		created = user
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return userView(created), nil
 }
 
 // ListUsers is UserService.list_all: newest first.
@@ -336,110 +243,12 @@ func findUser(ctx context.Context, store pgStore, id, email, username *string) (
 	return user, nil
 }
 
-// DeleteUserInput is `admin users delete`: the identifiers as for update, Confirm, which is the operator's --yes (without it
-// nothing is written), and Force, which is --force: a permanent delete instead of the default soft delete.
-type DeleteUserInput struct {
-	ID, Email, Username *string
-	Confirm             bool
-	Force               bool
-}
-
-// DeleteUserResult is what a delete did, or with Deleted false what it would do. Mode says which delete it was (or would be).
-// KeptReferences lists, for a permanent delete, the tables whose rows were kept with the user reference set to null.
-type DeleteUserResult struct {
-	User            User
-	Memberships     int
-	Deleted         bool
-	Mode            DeleteMode
-	AlreadyInactive bool
-	KeptReferences  map[string]int64
-}
-
-// DeleteUser is the API's delete_user run by the operator (CHAOS-10019, D6051), who stands where a superuser caller stands:
-// the API's refusal of a non-superuser caller has no counterpart here. By default the user is soft-deleted (the row stays,
-// is_active false, no login). With Force the row and its personal fields go for good, and the billing-audit, refund and
-// impersonation rows stay with a null user; a reference that cannot be nulled fails the delete and leaves the user.
-// The user row is locked first, as the API's superuser-guarded write locks it, and the work runs in one transaction.
-// Without Confirm the user and the memberships are reported and nothing is written.
-func (o Operator) DeleteUser(ctx context.Context, in DeleteUserInput) (*DeleteUserResult, error) {
-	if err := o.refuseWhileUsersOwned(true); err != nil {
-		return nil, err
-	}
-	mode := DeleteSoft
-	if in.Force {
-		mode = DeleteForce
-	}
-	var result *DeleteUserResult
-	var forceRefs []userRefDecision
-	var softResult softDeleteResult
-	err := o.inTransaction(ctx, func(store pgStore) error {
-		user, err := findUser(ctx, store, in.ID, in.Email, in.Username)
-		if err != nil {
-			return err
-		}
-		var memberships int
-		if err := store.Pool.QueryRow(ctx, `SELECT count(*) FROM memberships WHERE user_id = $1`, user.ID).Scan(&memberships); err != nil {
-			return err
-		}
-		result = &DeleteUserResult{User: *userView(user), Memberships: memberships, Mode: mode}
-		if !in.Confirm {
-			return nil
-		}
-		if _, err := store.Pool.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, user.ID); err != nil {
-			return err
-		}
-		logger := o.logger()
-		if mode == DeleteForce {
-			found, refs, err := store.forceDeleteUser(ctx, logger, user.ID)
-			forceRefs = refs
-			if err != nil {
-				return err
-			}
-			if !found {
-				return refuse("User not found.")
-			}
-			result.KeptReferences = map[string]int64{}
-			for _, ref := range refs {
-				if ref.Rows > 0 {
-					result.KeptReferences[ref.Name+"."+ref.Column] = ref.Rows
-				}
-			}
-		} else {
-			soft, err := store.softDeleteUser(ctx, logger, user.ID)
-			if err != nil {
-				return err
-			}
-			if !soft.Found {
-				return refuse("User not found.")
-			}
-			softResult = soft
-			result.AlreadyInactive = soft.AlreadyDone
-		}
-		result.Deleted = true
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if result.Deleted {
-		if mode == DeleteForce {
-			logForceDeleted(ctx, o.logger(), result.User.ID, forceRefs)
-		} else {
-			logSoftDeleted(ctx, o.logger(), result.User.ID, softResult)
-		}
-	}
-	return result, nil
-}
-
-// UpdateUser is the `admin users update` session: the user is found, the profile
-// fields, the password and the memberships change in one transaction, and any
-// refusal rolls the whole update back.
+// UpdateUser is the `admin users update` session for a membership change: auth-service owns users, so an update
+// that writes a public.users column refuses with ErrUsersOwned before any database work. The membership step goes
+// through the provisioning route.
 func (o Operator) UpdateUser(ctx context.Context, in UpdateUserInput) (*UpdateUserResult, error) {
-	if err := o.refuseWhileUsersOwned(in.WritesUsers()); err != nil {
-		return nil, err
-	}
-	if err := refuseSuperuserWhileOwned(o.PlatformRolesOwned, in.Superuser != nil); err != nil {
-		return nil, err
+	if in.WritesUsers() {
+		return nil, ErrUsersOwned
 	}
 	membershipWrite := in.MembershipOrg != nil || in.RemoveFromOrg != nil
 	if in.MembershipOrg != nil && in.RemoveFromOrg != nil {
@@ -450,125 +259,33 @@ func (o Operator) UpdateUser(ctx context.Context, in UpdateUserInput) (*UpdateUs
 			return nil, err
 		}
 	}
-	hasProfileChange := in.hasProfileChange()
-	if !hasProfileChange && in.Password == nil && in.MembershipOrg == nil && in.RemoveFromOrg == nil {
+	if !membershipWrite {
 		return nil, refuse("No updates specified. Provide at least one field to update.")
 	}
 	if in.Role != nil && in.MembershipOrg == nil {
 		return nil, refuse("--role requires --org.")
 	}
-	// The membership step goes first, through the route (no database write of
-	// this call has happened yet); the profile and password writes follow. A
-	// refused route leaves them unrun. The actor is read here, before any
-	// profile update: --actor may be the old email of the user being renamed.
-	var memberChanges []string
+	var plan membershipPlan
+	var userID uuid.UUID
 	var shown *UpdateUserResult
-	if membershipWrite {
-		var plan membershipPlan
-		var userID uuid.UUID
-		err := o.inTransaction(ctx, func(store pgStore) error {
-			user, err := findUser(ctx, store, in.ID, in.Email, in.Username)
-			if err != nil {
-				return err
-			}
-			userID, shown = user.ID, &UpdateUserResult{Email: user.Email, ID: user.ID}
-			if plan.actor, err = resolveActorOn(ctx, store, strings.TrimSpace(deref(in.Actor))); err != nil {
-				return err
-			}
-			return planMembershipChanges(ctx, store, user.ID, in, &plan)
-		})
-		if err != nil {
-			return nil, err
-		}
-		if memberChanges, err = o.applyMembershipPlan(ctx, plan, userID); err != nil {
-			return nil, err
-		}
-		if !hasProfileChange && in.Password == nil {
-			shown.Changes = memberChanges
-			return shown, nil
-		}
-	}
-	var result *UpdateUserResult
 	err := o.inTransaction(ctx, func(store pgStore) error {
 		user, err := findUser(ctx, store, in.ID, in.Email, in.Username)
 		if err != nil {
 			return err
 		}
-		changes := []string{}
-		shownEmail := user.Email
-		if hasProfileChange {
-			patch := userUpdate{Email: in.NewEmail, Username: in.NewUsername, FullName: in.FullName,
-				IsActive: in.Active, IsVerified: in.Verified, IsSuperuser: in.Superuser}
-			updated, err := store.updateUser(ctx, user.ID, patch)
-			if err != nil {
-				switch {
-				case errors.Is(err, errEmailExists):
-					return refuse("Email %s already in use", deref(in.NewEmail))
-				case errors.Is(err, errUsernameExists):
-					return refuse("Username %s already in use", deref(in.NewUsername))
-				}
-				return err
-			}
-			if updated != nil {
-				// The verb prints the user object the update changed in place.
-				shownEmail = updated.Email
-			}
-			if in.NewEmail != nil {
-				changes = append(changes, "email -> "+pythonparity.Strip(pythonparity.Lower(*in.NewEmail)))
-			}
-			if in.NewUsername != nil {
-				shown := *in.NewUsername
-				if shown == "" {
-					shown = "(cleared)"
-				}
-				changes = append(changes, "username -> "+shown)
-			}
-			if in.FullName != nil {
-				changes = append(changes, "full_name updated")
-			}
-			if in.Active != nil {
-				changes = append(changes, "active -> "+pyBool(*in.Active))
-			}
-			if in.Verified != nil {
-				changes = append(changes, "verified -> "+pyBool(*in.Verified))
-			}
-			if in.Superuser != nil {
-				changes = append(changes, "superuser -> "+pyBool(*in.Superuser))
-			}
+		userID, shown = user.ID, &UpdateUserResult{Email: user.Email, ID: user.ID}
+		if plan.actor, err = resolveActorOn(ctx, store, strings.TrimSpace(deref(in.Actor))); err != nil {
+			return err
 		}
-		if in.Password != nil {
-			if err := operatorPasswordRefusal(*in.Password); err != nil {
-				return err
-			}
-			hash, err := hashPassword(*in.Password)
-			if err != nil {
-				return err
-			}
-			tx, err := store.Pool.Begin(ctx)
-			if err != nil {
-				return err
-			}
-			if _, err := store.setUserPassword(ctx, tx, user.ID, hash); err != nil {
-				_ = tx.Rollback(ctx)
-				return err
-			}
-			if err := store.revokeAllRefreshTokens(ctx, tx, user.ID); err != nil {
-				_ = tx.Rollback(ctx)
-				return err
-			}
-			if err := tx.Commit(ctx); err != nil {
-				return err
-			}
-			changes = append(changes, "password updated (existing sessions revoked)")
-		}
-		result = &UpdateUserResult{Email: shownEmail, ID: user.ID, Changes: changes}
-		return nil
+		return planMembershipChanges(ctx, store, user.ID, in, &plan)
 	})
 	if err != nil {
 		return nil, err
 	}
-	result.Changes = append(result.Changes, memberChanges...)
-	return result, nil
+	if shown.Changes, err = o.applyMembershipPlan(ctx, plan, userID); err != nil {
+		return nil, err
+	}
+	return shown, nil
 }
 
 // CreateOrgInput is `admin orgs create`.
@@ -740,7 +457,7 @@ func (o Operator) orgDeleteHandlers(config DeleteOrgConfig, httpDoer providerfou
 		readGrants:        o.readGrants,
 		readRefreshStates: o.readRefreshStates,
 		acrOrgRevoker:     config.ACROrgRevoker,
-		authTablesReduced: o.OrgProvisioning && o.UsersOwned,
+		authTablesReduced: o.OrgProvisioning,
 	}
 	if !dryRun {
 		h.orgDeletionSource = orgDeletionSourceCLI

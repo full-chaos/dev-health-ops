@@ -193,60 +193,6 @@ func TestOperatorMapsAuthServiceAnswers(t *testing.T) {
 	}
 }
 
-// A profile change with a membership change: the route is called first, in
-// no transaction of this call; the profile writes follow, and a refused route
-// leaves them unrun.
-func TestOperatorMembershipRouteRunsBeforeTheProfileWrites(t *testing.T) {
-	db := &provisionDB{rows: operatorRows()}
-	fake := &fakeProvisioner{db: db}
-	in := operatorMembershipUpdates["add"]
-	in.FullName = strp("New Name")
-	result, err := Operator{db: db, Provisioner: fake}.UpdateUser(context.Background(), in)
-	if err != nil || len(result.Changes) != 2 {
-		t.Fatalf("err %v changes %v", err, result)
-	}
-	call := slices.Index(db.log, "auth:add")
-	begins := 0
-	for i, sql := range db.log {
-		if sql == "BEGIN" {
-			begins++
-			if begins == 2 && i < call {
-				t.Fatalf("the profile transaction began before the route call: %q", db.log)
-			}
-		}
-	}
-	if call < 0 || begins != 2 {
-		t.Fatalf("route call at %d, %d transactions: %q", call, begins, db.log)
-	}
-	db = &provisionDB{rows: operatorRows()}
-	fake = &fakeProvisioner{db: db, err: refusedWith(409, "already_member")}
-	if _, err = (Operator{db: db, Provisioner: fake}).UpdateUser(context.Background(), in); err == nil {
-		t.Fatal("a refused route left the update to succeed")
-	}
-	for _, sql := range db.log {
-		if strings.Contains(sql, "UPDATE users") || strings.Contains(sql, "password_hash =") {
-			t.Fatalf("a refused route was followed by a profile write: %q", db.log)
-		}
-	}
-	if n := strings.Count(strings.Join(db.log, "\n"), "BEGIN"); n != 1 {
-		t.Fatalf("%d transactions after a refused route, want only the read one: %q", n, db.log)
-	}
-}
-
-// A profile-only update makes no route call and needs no actor.
-func TestOperatorProfileUpdateNeedsNoRouteOrActor(t *testing.T) {
-	db := &provisionDB{rows: operatorRows()}
-	fake := &fakeProvisioner{db: db}
-	_, err := Operator{db: db, Provisioner: fake}.UpdateUser(context.Background(), UpdateUserInput{Email: strp("a@example.test"), FullName: strp("New Name")})
-	if err != nil || len(fake.calls) != 0 {
-		t.Fatalf("err %v calls %v", err, fake.calls)
-	}
-	_, err = Operator{db: &provisionDB{rows: operatorRows()}}.UpdateUser(context.Background(), UpdateUserInput{Email: strp("a@example.test"), FullName: strp("New Name")})
-	if err != nil {
-		t.Fatalf("a profile update with no client: %v", err)
-	}
-}
-
 // The delete's deprovision call carries the actor read from --actor, and an
 // unknown actor refuses without a call.
 func TestOperatorDeleteDeprovisionCarriesTheActor(t *testing.T) {
@@ -301,7 +247,6 @@ func TestOperatorTwoMembershipStepsAreRefusedBeforeAnyWrite(t *testing.T) {
 		fake := &fakeProvisioner{db: db}
 		in := operatorMembershipUpdates[first]
 		in.RemoveFromOrg = strp("other")
-		in.FullName = strp("New Name")
 		_, err := Operator{db: db, Provisioner: fake}.UpdateUser(context.Background(), in)
 		if !errors.Is(err, ErrOneMembershipStep) || len(db.log) != 0 || len(fake.calls) != 0 {
 			t.Fatalf("%s: err %v database calls %v route calls %v, want ErrOneMembershipStep and none", name, err, db.log, fake.calls)
@@ -327,29 +272,5 @@ func TestOperatorDeleteWiresTheDeprovisionCall(t *testing.T) {
 	}
 	if len(fake.calls) != 1 || fake.args[0][0] != provOrg || fake.args[0][1] != operatorActor {
 		t.Fatalf("calls %v args %v, want one deprovision of the org by the actor", fake.calls, fake.args)
-	}
-}
-
-// --actor may be the old email of the user the same call renames: it is read,
-// with the user, before the route call and before any profile statement.
-func TestOperatorActorIsReadBeforeTheProfileUpdate(t *testing.T) {
-	db := &provisionDB{rows: operatorRows()}
-	fake := &fakeProvisioner{db: db}
-	in := operatorMembershipUpdates["add"]
-	in.Actor = strp("a@example.test")
-	in.FullName = strp("New Name")
-	if _, err := (Operator{db: db, Provisioner: fake}).UpdateUser(context.Background(), in); err != nil {
-		t.Fatal(err)
-	}
-	call := slices.Index(db.log, "auth:add")
-	emailReads := 0
-	for _, sql := range db.log[:max(call, 0)] {
-		if strings.Contains(sql, "FROM users WHERE lower(email) = $1") {
-			emailReads++
-		}
-	}
-	profile := slices.IndexFunc(db.log, func(sql string) bool { return strings.Contains(sql, "FROM users WHERE id = $1") })
-	if call < 0 || emailReads != 2 || profile < call {
-		t.Fatalf("email reads before the route %d (want user and actor), route at %d, profile read at %d: %q", emailReads, call, profile, db.log)
 	}
 }

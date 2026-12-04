@@ -105,6 +105,7 @@ func TestProviderIntakeRoutesRunTheirCheckBeforeAnyCredentialDecode(t *testing.T
 }
 
 func TestConfigureWarnsAboutWideTrustedProxyPrefixes(t *testing.T) {
+	ownedUsersProxies(t)
 	for raw, wantWarning := range map[string]bool{"10.42.0.0/24": true, "10.42.0.6": false} {
 		t.Setenv("TRUSTED_PROXIES", raw)
 		var logs bytes.Buffer

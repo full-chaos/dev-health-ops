@@ -80,8 +80,8 @@ func TestSharedRateLimitAcrossReplicasVenueOracle(t *testing.T) {
 	python := golden.Python(t, venue, requests)
 
 	// Two replicas: separate pools, separate Valkey clients, one Valkey.
-	replicaA, _ := startGoServer(t, ctx, venue, withLinkSecret(linkKey))
-	replicaB, _ := startGoServer(t, ctx, venue, withLinkSecret(linkKey))
+	replicaA, _ := startGoServer(t, ctx, venue, withLinkSecret(linkKey), withUsersAdmin(&usersAdminFake{}))
+	replicaB, _ := startGoServer(t, ctx, venue, withLinkSecret(linkKey), withUsersAdmin(&usersAdminFake{}))
 	balanced := roundRobin(t, replicaA, replicaB)
 
 	receipt := venueoracle.Diff(t, balanced, requests, python, venueoracle.DiffOptions{

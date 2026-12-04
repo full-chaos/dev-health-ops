@@ -844,7 +844,7 @@ func TestConfigureReadsTheAuthProxySettings(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "null")
 	})
-	t.Setenv(AuthProxyFlagEnv(AuthLocalLogin), "")
+	t.Setenv(AuthProxyFlagEnv(AuthCredentials), "true")
 	t.Setenv(AuthProxyFlagEnv(AuthSessions), "true")
 	t.Setenv(EnvAuthProxyURL, stub.URL)
 	t.Setenv(retiredIssueTokenEnv, testIssueToken(t))
@@ -899,21 +899,25 @@ func TestConfigureLogsTheAuthProxyRouting(t *testing.T) {
 		host string
 		on   map[string]bool
 	}{
-		"all off": {env: map[string]string{}, host: "", on: map[string]bool{}},
-		"sessions and saml": {
-			env:  map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", AuthProxyFlagEnv(AuthSessions): "true", AuthProxyFlagEnv(AuthSAML): "true"},
+		"the owned-users proxies": {
+			env:  ownedUsersFlags(map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/"}),
 			host: "auth-service.internal:8095",
-			on:   map[string]bool{string(AuthSessions): true, string(AuthSAML): true},
+			on:   ownedUsersOn(nil),
 		},
-		"sessions, service account keys explicit false": {
-			env:  map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", AuthProxyFlagEnv(AuthSessions): "true", EnvAuthProxyServiceAccountKeys: "false"},
+		"and saml": {
+			env:  ownedUsersFlags(map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", AuthProxyFlagEnv(AuthSAML): "true"}),
 			host: "auth-service.internal:8095",
-			on:   map[string]bool{string(AuthSessions): true},
+			on:   ownedUsersOn(map[string]bool{string(AuthSAML): true}),
 		},
-		"sessions and service account keys": {
-			env:  map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", AuthProxyFlagEnv(AuthSessions): "true", EnvAuthProxyServiceAccountKeys: "true"},
+		"service account keys explicit false": {
+			env:  ownedUsersFlags(map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", EnvAuthProxyServiceAccountKeys: "false"}),
 			host: "auth-service.internal:8095",
-			on:   map[string]bool{string(AuthSessions): true, "service_account_keys": true},
+			on:   ownedUsersOn(nil),
+		},
+		"service account keys": {
+			env:  ownedUsersFlags(map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", EnvAuthProxyServiceAccountKeys: "true"}),
+			host: "auth-service.internal:8095",
+			on:   ownedUsersOn(map[string]bool{"service_account_keys": true}),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

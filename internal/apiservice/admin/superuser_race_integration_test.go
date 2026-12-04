@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/apiservice/admin"
@@ -82,11 +81,12 @@ func (b *writeBarrier) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.Tra
 }
 
 // TestASuperuserGrantCannotLandBetweenTheGuardAndTheWrite holds an org admin's
-// write on a non-superuser target after its superuser check and before its
-// first write, then sends a superuser's grant of is_superuser to that target.
-// For every guarded write route, the grant must wait for the admin's write
+// membership write on a non-superuser target after its superuser check and
+// before its first write, then grants is_superuser to that target. For every
+// guarded membership write route, the grant must wait for the admin's write
 // (check and write are one unit), so the admin's write never lands on a
-// superuser and the grant is never lost.
+// superuser and the grant is never lost. The users writes are auth-service's
+// (users are owned), so they have no go-api check and write to hold.
 func TestASuperuserGrantCannotLandBetweenTheGuardAndTheWrite(t *testing.T) {
 	ctx := context.Background()
 	pool, instance := migratedPostgres(t, ctx)
@@ -108,7 +108,7 @@ func TestASuperuserGrantCannotLandBetweenTheGuardAndTheWrite(t *testing.T) {
 	auth := tokens.Authenticator(t, policy.PGStore{Pool: pool}, logger)
 	mux := http.NewServeMux()
 	for _, route := range admin.Routes(admin.Deps{Pool: gated, Guard: policy.NewGuard(auth, logger), Logger: logger}) {
-		if strings.HasPrefix(route.Pattern, "/api/v1/admin/users") || strings.HasPrefix(route.Pattern, "/api/v1/admin/orgs/{org_id}/") {
+		if strings.HasPrefix(route.Pattern, "/api/v1/admin/orgs/{org_id}/") {
 			mux.Handle(route.Method+" "+route.Pattern, route.Handler)
 		}
 	}
@@ -121,19 +121,10 @@ func TestASuperuserGrantCannotLandBetweenTheGuardAndTheWrite(t *testing.T) {
 			t.Fatalf("seed: %v\n%s", err, query)
 		}
 	}
-	const adminPassword = "race admin own password 31"
-	adminHash, err := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rootID := uuid.New()
-	exec(`INSERT INTO users (id, email, is_active, is_verified, is_superuser, token_version, created_at, updated_at)
-VALUES ($1, 'race-root@example.com', true, true, true, 0, now(), now())`, rootID)
 	// The role is the membership row and the superuser the users row; the token carries only the subject and org.
 	token := func(id uuid.UUID, org string) string {
 		return tokens.MustMint(t, edtokens.Claims{UserID: id, OrgID: org})
 	}
-	root := token(rootID, "")
 	send := func(bearer, method, path, body string) int {
 		request, err := http.NewRequestWithContext(ctx, method, server.URL+path, strings.NewReader(body))
 		if err != nil {
@@ -174,28 +165,8 @@ VALUES ($1, 'race-root@example.com', true, true, true, 0, now(), now())`, rootID
 	roleOf := func(org, user uuid.UUID) string {
 		return scalar(`SELECT coalesce((SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2), '-')`, org, user)
 	}
-	users := "/api/v1/admin/users/"
 	orgs := "/api/v1/admin/orgs/"
 	writes := []write{
-		{name: "profile update", method: "PATCH", path: users + "{target}", body: `{"full_name":"edited during the grant"}`,
-			firstWrite: "UPDATE users SET email", targetIsMember: true,
-			landed: func(_, target uuid.UUID) bool {
-				return scalar(`SELECT coalesce(full_name, '-') FROM users WHERE id = $1`, target) == "edited during the grant"
-			}},
-		{name: "password set", method: "POST", path: users + "{target}/password",
-			body:       fmt.Sprintf(`{"admin_password":%q,"password":"Another Strong Pass 42!"}`, adminPassword),
-			firstWrite: "UPDATE users SET password_hash", targetIsMember: true,
-			landed: func(_, target uuid.UUID) bool {
-				return scalar(`SELECT coalesce(password_hash, '-') FROM users WHERE id = $1`, target) != "-"
-			}},
-		{name: "user deletion (soft)", method: "DELETE", path: users + "{target}", firstWrite: "UPDATE users SET is_active", targetIsMember: true,
-			landed: func(_, target uuid.UUID) bool {
-				return scalar(`SELECT is_active::text FROM users WHERE id = $1`, target) == "false"
-			}},
-		{name: "user deletion (force)", method: "DELETE", path: users + "{target}?force=true", firstWrite: `UPDATE "public"."billing_audit_log"`, targetIsMember: true,
-			landed: func(_, target uuid.UUID) bool {
-				return scalar(`SELECT count(*)::text FROM users WHERE id = $1`, target) == "0"
-			}},
 		{name: "member add", method: "POST", path: orgs + "{org}/members", body: `{"user_id":"{target}","role":"member"}`,
 			firstWrite: "INSERT INTO memberships",
 			landed:     func(org, target uuid.UUID) bool { return roleOf(org, target) == "member" }},
@@ -216,9 +187,9 @@ VALUES ($1, 'race-root@example.com', true, true, true, 0, now(), now())`, rootID
 			orgID, adminID, ownerID, targetID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 			exec(`INSERT INTO organizations (id, slug, name, tier, managed_by, is_active, created_at, updated_at)
 VALUES ($1, $2, $2, 'community', 'stripe', true, now(), now())`, orgID, fmt.Sprintf("race-org-%d", i))
-			exec(`INSERT INTO users (id, email, password_hash, is_active, is_verified, is_superuser, token_version, created_at, updated_at)
-VALUES ($1, $4, $7, true, true, false, 0, now(), now()), ($2, $5, NULL, true, true, false, 0, now(), now()), ($3, $6, NULL, true, true, false, 0, now(), now())`,
-				adminID, ownerID, targetID, adminID.String()+"@example.com", ownerID.String()+"@example.com", targetID.String()+"@example.com", string(adminHash))
+			exec(`INSERT INTO users (id, email, is_active, is_verified, is_superuser, token_version, created_at, updated_at)
+VALUES ($1, $4, true, true, false, 0, now(), now()), ($2, $5, true, true, false, 0, now(), now()), ($3, $6, true, true, false, 0, now(), now())`,
+				adminID, ownerID, targetID, adminID.String()+"@example.com", ownerID.String()+"@example.com", targetID.String()+"@example.com")
 			exec(`INSERT INTO memberships (id, org_id, user_id, role, joined_at, created_at, updated_at)
 VALUES ($1, $2, $3, 'admin', now(), now(), now()), ($4, $2, $5, 'owner', now(), now(), now())`, uuid.New(), orgID, adminID, uuid.New(), ownerID)
 			if wr.targetIsMember {
@@ -245,7 +216,14 @@ VALUES ($1, $2, $3, 'member', now(), now(), now())`, uuid.New(), orgID, targetID
 				granted = ownerID
 			}
 			grantDone := make(chan int, 1)
-			go func() { grantDone <- send(root, "PATCH", users+granted.String(), `{"is_superuser":true}`) }()
+			// The grant is auth-service's write of the stored flag: an UPDATE of the users row.
+			go func() {
+				if _, err := pool.Exec(ctx, `UPDATE users SET is_superuser = true WHERE id = $1`, granted); err != nil {
+					grantDone <- http.StatusInternalServerError
+					return
+				}
+				grantDone <- http.StatusOK
+			}()
 			grantFirst, grantHeld := false, false
 			grantStatus := 0
 			deadline := time.Now().Add(10 * time.Second)

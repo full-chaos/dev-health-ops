@@ -94,7 +94,7 @@ func TestSetUserPasswordRateLimitMatchesThePythonAPI(t *testing.T) {
 		}
 	}
 	python := golden.Python(t, venue, requests)
-	goBase, _ := startGoServer(t, ctx, venue)
+	goBase, _ := startGoServer(t, ctx, venue, withUsersAdmin(&usersAdminFake{}))
 
 	// Diff fires each request against Go exactly once (Do, internally) and
 	// compares it to the matching pre-fetched Python response, failing
@@ -163,7 +163,7 @@ func TestSetUserPasswordRateLimitIsIndependentPerTargetAndAdmin(t *testing.T) {
 		venueoracle.Request{Name: "admin1 -> target0 (cross-admin: must NOT be refused by admin0's exhausted bucket)", Method: "POST", Path: pathFor(target0), Headers: headersFor("admin1"), Body: body(7)},
 	)
 	python := golden.Python(t, venue, requests)
-	goBase, _ := startGoServer(t, ctx, venue)
+	goBase, _ := startGoServer(t, ctx, venue, withUsersAdmin(&usersAdminFake{}))
 
 	receipt := venueoracle.Diff(t, goBase, requests, python, venueoracle.DiffOptions{Golden: golden})
 	t.Log(receipt)
@@ -215,7 +215,7 @@ func TestSetUserPasswordRateLimitWindowDoesNotRollOverEarly(t *testing.T) {
 	now := time.Now()
 	// The clock here is injected, so this test counts in the in-process
 	// store (a shared Valkey store's windows are the server's real time).
-	goBase, _ := startGoServer(t, ctx, venue, func(deps *apiservice.Deps) {
+	goBase, _ := startGoServer(t, ctx, venue, withUsersAdmin(&usersAdminFake{}), func(deps *apiservice.Deps) {
 		deps.Now = func() time.Time { return now }
 		deps.Limits = httpapi.NewMemoryCounters(deps.Now)
 	})
@@ -293,7 +293,12 @@ func TestSetUserPasswordValidationBeforeLimitVenueOracle(t *testing.T) {
 			fmt.Sprintf(`{"admin_password":%q,"password":"a new strong password %d"}`, adminPlaintextPassword, i)))
 	}
 	python := golden.Python(t, venue, requests)
-	goBase, _ := startGoServer(t, ctx, venue)
+	users := &usersAdminFake{}
+	goBase, _ := startGoServer(t, ctx, venue, withUsersAdmin(users))
 	t.Log(venueoracle.Diff(t, goBase, requests, python, venueoracle.DiffOptions{Golden: golden}))
+	// Only the three admitted valid bodies reach auth-service: go-api refuses the rest itself.
+	if calls := users.take(); len(calls) != 3 {
+		t.Errorf("auth-service got %d password calls %q, want 3", len(calls), calls)
+	}
 	golden.Finish(t)
 }

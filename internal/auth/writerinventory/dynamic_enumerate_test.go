@@ -21,8 +21,8 @@ const (
 	orgDeletionFile     = "internal/apiservice/admin/orgdeletion.go"
 	orgDeletionTargets  = "internal/apiservice/admin/orgdeletion_targets.go"
 	orgDeletionDelete   = "deletionTarget.deleteSQL"
-	userDeleteFile      = "internal/apiservice/admin/userdelete.go"
-	userDeleteForce     = "pgStore.forceDeleteUser"
+	userDeleteFile      = "internal/auth/identity/adminerase.go"
+	userDeleteForce     = "publicNullStatements"
 	pgBaselineHead      = "internal/pgmigrate/baseline/head.json"
 	pgPostBaselineSQLs  = "internal/pgmigrate/sql"
 	restoreFenceSection = "sections"
@@ -206,7 +206,7 @@ var (
 	userFKBaseCheck = regexp.MustCompile(`REFERENCES\s+\S*users`)
 )
 
-// userDeleteReferenceWrites reads the go-api schema baseline: forceDeleteUser sets to NULL every single-column foreign key
+// userDeleteReferenceWrites reads the go-api schema baseline: the admin erase sets to NULL every single-column foreign key
 // to users(id) whose delete action is NO ACTION or RESTRICT and whose column takes NULL (CASCADE and SET NULL are the
 // database's, a NOT NULL or SET DEFAULT key refuses the delete). A migration after the baseline that adds a users
 // reference fails the read: the enumeration must learn it first.

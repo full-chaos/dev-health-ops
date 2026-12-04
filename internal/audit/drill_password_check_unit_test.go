@@ -1,7 +1,6 @@
 package audit_test
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -132,22 +131,9 @@ func TestPasswordAttemptMessagesNameLabelsNeverValues(t *testing.T) {
 	}
 }
 
-// The legacy password write of the drill is the statement go-api runs (changepassword.go): if either side changes, this
-// goes red and the drill's SQL is reviewed against the handler again.
-func TestTheLegacyPasswordWriteIsPinnedToTheGoAPIStatement(t *testing.T) {
-	source, err := os.ReadFile("../api/session/changepassword.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(source), drillGoAPIPasswordPin) {
-		t.Fatalf("internal/api/session/changepassword.go no longer holds the pinned statement %q: re-read the handler and update the drill's SQL and the pin together", drillGoAPIPasswordPin)
-	}
-	derived := strings.NewReplacer("UPDATE users", "UPDATE public.users", "token_version = $3", "token_version = token_version + 1",
-		"updated_at = $4", "updated_at = now()", "$1::uuid", "$1").Replace(drillGoAPIPasswordPin)
-	if drillLegacyPasswordSQL != derived {
-		t.Fatalf("the drill's legacy password SQL is not the pinned go-api statement with the same columns:\n got %s\nwant %s", drillLegacyPasswordSQL, derived)
-	}
-}
+// Deleted with CHAOS-13357: TestTheLegacyPasswordWriteIsPinnedToTheGoAPIStatement pinned drillLegacyPasswordSQL to the
+// statement in internal/api/session/changepassword.go. go-api no longer writes public.users (auth-service does), so
+// the source is gone; the drill keeps the SQL only as a stand-in for an outside writer of the row.
 
 // The expect tag is T or F only (CHAOS-12338): any other tag, the empty one included, is refused before the attempts are
 // read, even with tries that would pass as a T copy, and the message never prints the tag.

@@ -2,16 +2,11 @@ package session
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/oauthprovider"
 )
@@ -97,36 +92,5 @@ func TestSocialLoginGoesOnWithAPresentIDThatSpellsNone(t *testing.T) {
 	if _, body, _, pastGuard := socialLoginWithProfile(t, "gitlab",
 		`{"id": "None", "username": "u", "email": "guard@example.com", "confirmed_at": "2026-01-01T00:00:00Z"}`); !pastGuard {
 		t.Fatalf("answered before the database: %q", body)
-	}
-}
-
-// execRecorder is a pgx.Tx that only records Exec.
-type execRecorder struct {
-	pgx.Tx
-	execs int
-}
-
-func (r *execRecorder) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	r.execs++
-	return pgconn.CommandTag{}, errors.New("stop")
-}
-
-// CHAOS-11619: createSocialUser itself refuses an invalid provider id before its INSERT, whoever calls it.
-func TestCreateSocialUserRefusesAnInvalidProviderIDBeforeTheInsert(t *testing.T) {
-	h := handlers{Deps: completeDeps(t).withDefaults()}
-	info := &oauthprovider.UserInfo{}
-	for name, id := range map[string]string{"empty": "", "blank": "  ", "edge whitespace": " 7", "control": "7\x01"} {
-		tx := &execRecorder{}
-		if _, err := h.createSocialUser(context.Background(), tx, info, "a@example.test", "github", id); err == nil {
-			t.Errorf("%s: no refusal", name)
-		}
-		if tx.execs != 0 {
-			t.Errorf("%s: %d statements ran, want none", name, tx.execs)
-		}
-	}
-	tx := &execRecorder{}
-	_, _ = h.createSocialUser(context.Background(), tx, info, "a@example.test", "github", "12345")
-	if tx.execs != 1 {
-		t.Errorf("valid id: %d statements ran, want the one INSERT", tx.execs)
 	}
 }

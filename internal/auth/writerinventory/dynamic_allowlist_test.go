@@ -21,12 +21,8 @@ var DynamicAllowlist = []Entry{
 	{File: "internal/apiservice/admin/orgdeletion.go", Func: "deletionTarget.deleteSQL", Table: "public.provider_oauth_revocations", Verb: "DELETE"},
 	{File: "internal/apiservice/admin/orgdeletion.go", Func: "deletionTarget.deleteSQL", Table: "public.refresh_tokens", Verb: "DELETE"},
 	{File: "internal/apiservice/admin/orgdeletion.go", Func: "deletionTarget.deleteSQL", Table: "public.sso_providers", Verb: "DELETE"},
-	// go-api user delete, force mode (CHAOS-10019, D6051): sets to NULL each nullable NO ACTION / RESTRICT foreign key to
-	// users(id) read from the catalog; these are the watched tables of the baseline's set (refunds is not watched).
-	{File: "internal/apiservice/admin/userdelete.go", Func: "pgStore.forceDeleteUser", Table: "public.billing_audit_log", Verb: "UPDATE"},
-	{File: "internal/apiservice/admin/userdelete.go", Func: "pgStore.forceDeleteUser", Table: "public.impersonation_sessions", Verb: "UPDATE"},
-	// The same nulls while auth-service owns users (CHAOS-13380 S5): the auth erase sets each authschema.UserEraseNullColumns
-	// column to NULL; these are its watched tables (refunds is not watched).
+	// The admin force delete (CHAOS-13380 S5): the auth erase sets each authschema.UserEraseNullColumns column (each nullable
+	// NO ACTION / RESTRICT foreign key to users(id) of the baseline) to NULL; these are its watched tables (refunds is not watched).
 	{File: "internal/auth/identity/adminerase.go", Func: "publicNullStatements", Table: "public.billing_audit_log", Verb: "UPDATE"},
 	{File: "internal/auth/identity/adminerase.go", Func: "publicNullStatements", Table: "public.impersonation_sessions", Verb: "UPDATE"},
 	// auth-service outbox reaper: the statement builder; its one caller, Reap, passes the auth outbox table (Reap's row in

@@ -50,6 +50,7 @@ func TestConfigureRefusesABadTrustedProxyList(t *testing.T) {
 
 // The start line carries the counts, so a readback can tell the parser that knows "!" from one that drops it.
 func TestConfigureLogsTheTrustedProxyCounts(t *testing.T) {
+	ownedUsersProxies(t)
 	cases := []struct {
 		list string
 		set  bool

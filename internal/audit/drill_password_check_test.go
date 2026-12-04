@@ -18,10 +18,7 @@ type drillPasswordOutcome struct {
 	Kind string `json:"kind"`
 }
 
-// drillGoAPIPasswordPin is the statement internal/api/session/changepassword.go runs to write a password. The drill's
-// legacy write (drillLegacyPasswordSQL) copies it; a unit cell fails when either side drifts.
-const drillGoAPIPasswordPin = "UPDATE users SET password_hash = $2, token_version = $3, updated_at = $4 WHERE id = $1::uuid"
-
+// drillLegacyPasswordSQL is the stand-in for an outside writer of public.users (go-api no longer writes it, CHAOS-13357).
 const drillLegacyPasswordSQL = "UPDATE public.users SET password_hash = $2, token_version = token_version + 1, updated_at = now() WHERE id = $1"
 
 // validExpect refuses an expect tag that is not T or F before any attempt is read; the message never prints the tag.

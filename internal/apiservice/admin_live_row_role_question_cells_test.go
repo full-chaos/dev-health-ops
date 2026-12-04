@@ -190,7 +190,9 @@ func liveRowExemptRow(row liveRowRow) bool {
 
 // liveRowHandler: the answer is the handler's (the rig's pool dials a closed port, so a reached handler answers 500).
 func liveRowHandler(answer string) bool {
-	return strings.HasPrefix(answer, "500 ") || strings.HasPrefix(answer, "2")
+	// The rig holds no users-admin client: the owned admin users write answers its 503 from the handler.
+	return strings.HasPrefix(answer, "500 ") || strings.HasPrefix(answer, "2") ||
+		answer == `503 {"detail":{"message":"Authentication service unavailable"}}`
 }
 
 // A caller whose platform role was removed while its legacy impersonation row is live gets the same answer with the

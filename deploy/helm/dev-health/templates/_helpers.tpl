@@ -1979,7 +1979,7 @@ migrations.hook.extraEnv (dev-health.refuseAuthTableSwitchEnv), which is appende
 {{/*
 CHAOS-13346: the one list of Valkey clients, read by the Valkey NetworkPolicy. A client is a workload that opens a Valkey connection
 (go-api, web, auth-service, and every goWorkers group with `valkey: true`). JSON list of {component, group}; group is empty except for
-go-worker pods. The shared ConfigMaps still carry VALKEY_URI/REDIS_URL, so the pods that only envFrom them (heavy, ops, scheduler,
+go-worker pods. The shared ConfigMaps still carry VALKEY_URI/REDIS_URL, so the pods that only envFrom them (ops, scheduler,
 reconciler, hook Jobs) hold a URL but are not admitted by the policy.
 */}}
 {{- define "dev-health.valkeyClients" -}}

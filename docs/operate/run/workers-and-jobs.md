@@ -119,6 +119,16 @@ these nine have no flag and `--help` documents them as environment-only:
 `CLICKHOUSE_URI`, `VALKEY_URI`, `SETTINGS_ENCRYPTION_KEY`,
 `SETTINGS_ENCRYPTION_SALT`, `PAGER_DUTY_CLIENT_ID`, `PAGER_DUTY_SECRET`.
 
+`VALKEY_URI` is required at boot by the `sync` and `sync_provider` queues and
+by the stream runners: they do not start without a reachable Valkey. The
+`metrics` queue uses it only for the coverage-cache bump after a daily
+finalize. That worker opens Valkey on the first finalize, and when Valkey is
+unreachable it keeps running and logs
+`daily finalize: coverage cache epoch bump failed after commit` with
+`dependency=valkey` (counter `daily_finalize_coverage_cache_bump_failed_total`);
+the home view can then stay stale until the next sync. Give every worker group
+that serves `metrics` network reach to Valkey.
+
 Everything else a Go worker reads is a flag, and the shipped Compose and Helm
 surfaces pass it in `command:`/`args:` — so `docker compose config` and
 `kubectl describe pod` show the deployed configuration in one place instead of

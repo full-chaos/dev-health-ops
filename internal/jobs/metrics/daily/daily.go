@@ -1490,6 +1490,8 @@ type FinalizeHandler struct {
 	// coverageCache bumps the organization's cache epoch after a finalize
 	// committed (CHAOS-4238). Optional: nil is no bump.
 	coverageCache CoverageCacheInvalidator
+	// coverageCacheFailed counts failed bumps, seeded at 0 when an invalidator is attached (see refreshFailed).
+	coverageCacheFailed metric.Int64Counter
 }
 
 // CoverageCacheInvalidator makes every cached filter-scoped view of an
@@ -1505,10 +1507,24 @@ const coverageCacheInvalidationTimeout = 5 * time.Second
 // CoverageCacheInvalidationFailedLogMessage is the line of a finalize whose epoch bump failed.
 const CoverageCacheInvalidationFailedLogMessage = "daily finalize: coverage cache epoch bump failed after commit"
 
+// CoverageCacheInvalidationFailedCounter counts epoch bumps that failed after a finalize committed, the Valkey open
+// included. A failure never fails or retries the finalize.
+const CoverageCacheInvalidationFailedCounter = "daily_finalize_coverage_cache_bump_failed_total"
+
 // SetCoverageCacheInvalidator attaches the epoch bump that runs after a finalize commits.
 func (handler *FinalizeHandler) SetCoverageCacheInvalidator(invalidator CoverageCacheInvalidator) {
-	if handler != nil {
-		handler.coverageCache = invalidator
+	if handler == nil {
+		return
+	}
+	handler.coverageCache = invalidator
+	if invalidator == nil {
+		return
+	}
+	meter := otel.GetMeterProvider().Meter("github.com/full-chaos/dev-health-ops/internal/jobs/metrics/daily")
+	if counter, err := meter.Int64Counter(CoverageCacheInvalidationFailedCounter, metric.WithUnit("{bump}"),
+		metric.WithDescription("coverage cache epoch bumps that failed after a daily finalize committed")); err == nil {
+		counter.Add(context.Background(), 0)
+		handler.coverageCacheFailed = counter
 	}
 }
 
@@ -1522,7 +1538,11 @@ func (handler *FinalizeHandler) invalidateCoverageCache(ctx context.Context, log
 	hopCtx, cancel := context.WithTimeout(ctx, coverageCacheInvalidationTimeout)
 	defer cancel()
 	if err := handler.coverageCache.InvalidateOrg(hopCtx, run.OrganizationID); err != nil {
+		if handler.coverageCacheFailed != nil {
+			handler.coverageCacheFailed.Add(context.WithoutCancel(ctx), 1)
+		}
 		logger.Warn(CoverageCacheInvalidationFailedLogMessage,
+			"dependency", "valkey",
 			"error", err,
 			"run_id", run.ID,
 			"organization_id", run.OrganizationID,

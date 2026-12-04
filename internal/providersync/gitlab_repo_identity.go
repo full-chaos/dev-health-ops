@@ -364,6 +364,24 @@ WHERE org_id = ? AND provider = ?
 		claim.OrgID, provider, native, projectID, minted)
 }
 
+// HeldRepositoryRows returns the org's repos rows that name the provider repository id (provider_repo_id, or the
+// settings key of a row written before it). A tombstone needs the held id of a repository the provider no longer shows.
+func (reader GitLabRepoIdentityClickHouseReader) HeldRepositoryRows(
+	ctx context.Context, claim Claim, providerRepoID int64,
+) ([]GitLabStoredRepoIdentity, error) {
+	provider := reader.provider()
+	if ctx == nil || reader.Conn == nil || reader.Lease == nil || claim.Validate() != nil ||
+		claim.Provider != provider || providerRepoID < 1 {
+		return nil, ErrInvalidConfiguration
+	}
+	return reader.query(ctx, `
+SELECT `+repoIdentityColumns(provider)+`
+FROM repos FINAL
+WHERE org_id = ? AND provider = ?
+  AND (provider_repo_id = ? OR (provider_repo_id = '' AND JSONExtractInt(ifNull(settings, ''), '`+repoIdentitySettingsKey(provider)+`') = ?))`,
+		claim.OrgID, provider, strconv.FormatInt(providerRepoID, 10), providerRepoID)
+}
+
 func (reader GitLabRepoIdentityClickHouseReader) StoredRepoIdentitiesForProjects(
 	ctx context.Context, orgID string, projects []GitLabProjectPath,
 ) ([]GitLabStoredRepoIdentity, error) {

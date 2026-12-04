@@ -12,6 +12,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
+	"github.com/full-chaos/dev-health-ops/internal/storedversion"
 )
 
 const (
@@ -275,4 +276,76 @@ func TestRepositoryTombstoneNotWrittenWhenTheStoreHoldsNoSuchRepository(t *testi
 		t.Fatalf("a repository never stored has nothing to tombstone: err=%v effects=%d", err, len(batch.Effects))
 	}
 	requirePaths(t, paths, "/repos/acme/api")
+}
+
+func tombstoneContractRow(t *testing.T, row repositoryRow) (storedversion.Row, map[string]int) {
+	t.Helper()
+	positions, err := storedversion.Positions(repositoryInsert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return storedversion.Row{
+		Values: []any{row.ID, row.OrgID, row.Repo, nullableStringPointer(row.Ref), row.CreatedAt, row.Settings, row.Tags, row.Provider, row.LastSynced, row.ProviderRepoID, row.IdentityPath, row.IsDeleted, nullableTimePointer(row.DeletedAt)},
+		Carry:  repositoryCarry(row.ProviderRepoID != "", row.IdentityPath != "", row.IsDeleted == 1),
+	}, positions
+}
+
+func heldTombstoneVersion(key []any) (map[string]any, bool) {
+	return map[string]any{
+		"repo": "Acme/API", "ref": "main", "created_at": tombstoneHeldAt,
+		"settings": `{"source":"github"}`, "tags": `["github","Go"]`,
+		"provider_repo_id": "4567", "identity_path": "Acme/API",
+	}, true
+}
+
+func TestRepositoryTombstoneKeepsTheHeldColumnsItDoesNotState(t *testing.T) {
+	t.Parallel()
+	at := tombstoneHeldAt.Add(time.Hour)
+	row, positions := tombstoneContractRow(t, repositoryRow{
+		ID: tombstoneHeldID, OrgID: "org-acme", Repo: "Acme/API", CreatedAt: at, Provider: "github", LastSynced: at,
+		ProviderRepoID: "4567", IdentityPath: "Acme/API", IsDeleted: 1, DeletedAt: &at,
+	})
+	if _, err := repositoryContract.Fold(repositoryInsert, []storedversion.Row{row}, heldTombstoneVersion); err != nil {
+		t.Fatal(err)
+	}
+	for column, want := range map[string]any{
+		"repo": "Acme/API", "ref": "main", "created_at": tombstoneHeldAt,
+		"settings": `{"source":"github"}`, "tags": `["github","Go"]`, "is_deleted": uint8(1),
+	} {
+		if got := row.Values[positions[column]]; got != want {
+			t.Errorf("column %s = %v, want %v", column, got, want)
+		}
+	}
+	if row.Values[positions["deleted_at"]] != at {
+		t.Errorf("deleted_at = %v, want the tombstone time %v", row.Values[positions["deleted_at"]], at)
+	}
+}
+
+func TestRepositoryNextGoodFetchClearsTheTombstone(t *testing.T) {
+	t.Parallel()
+	at := tombstoneHeldAt.Add(2 * time.Hour)
+	row, positions := tombstoneContractRow(t, repositoryRow{
+		ID: tombstoneHeldID, OrgID: "org-acme", Repo: "Acme/API-renamed", CreatedAt: at, Settings: `{"source":"github","fresh":1}`, Tags: `["github"]`,
+		Provider: "github", LastSynced: at, ProviderRepoID: "4567", IdentityPath: "Acme/API",
+	})
+	if _, err := repositoryContract.Fold(repositoryInsert, []storedversion.Row{row}, heldTombstoneVersion); err != nil {
+		t.Fatal(err)
+	}
+	if row.Values[positions["is_deleted"]] != uint8(0) || row.Values[positions["deleted_at"]] != nil {
+		t.Fatalf("is_deleted=%v deleted_at=%v, want 0 and NULL: a fetched repository is not a tombstone", row.Values[positions["is_deleted"]], row.Values[positions["deleted_at"]])
+	}
+	if row.Values[positions["repo"]] != "Acme/API-renamed" || row.Values[positions["settings"]] != `{"source":"github","fresh":1}` {
+		t.Fatalf("a stated fetch must write its own repo and settings, got repo=%v settings=%v", row.Values[positions["repo"]], row.Values[positions["settings"]])
+	}
+}
+
+func TestRepositoryEffectDigestIsUnchangedForANormalRow(t *testing.T) {
+	t.Parallel()
+	encoded, err := json.Marshal(repositoryRow{ID: tombstoneHeldID, OrgID: "o", Repo: "r", Provider: "github"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "is_deleted") || strings.Contains(string(encoded), "deleted_at") {
+		t.Fatalf("a normal row names the tombstone columns, which changes every stored effect digest: %s", encoded)
+	}
 }

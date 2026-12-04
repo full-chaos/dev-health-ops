@@ -19,7 +19,7 @@ import (
 
 // reposDDL mirrors the production table after migrations 024 (org_id), 027
 // (sorting key), 028 (provider), 065 (source_id), 134 (provider_repo_id) and
-// 138 (identity_path). The engine and version
+// 138 (identity_path) and 180 (is_deleted, deleted_at). The engine and version
 // column are the point of this suite: the readback must resolve the winning
 // ReplacingMergeTree version rather than every physical row.
 const reposDDL = `
@@ -35,7 +35,9 @@ CREATE TABLE repos (
   source_id Nullable(UUID) DEFAULT NULL,
   last_synced DateTime64(3, 'UTC'),
   provider_repo_id String DEFAULT '',
-  identity_path String DEFAULT ''
+  identity_path String DEFAULT '',
+  is_deleted UInt8 DEFAULT 0,
+  deleted_at Nullable(DateTime64(3, 'UTC'))
 ) ENGINE = ReplacingMergeTree(last_synced)
 ORDER BY (org_id, id)`
 

@@ -309,7 +309,7 @@ func TestTimeseriesReportCompletenessOnlyForTheTestMeasures(t *testing.T) {
 		if q, err := CompileTimeseries(req(measure), "org-1", 30, true, nil); err == nil && q.completeness {
 			t.Errorf("%s: the investment path carries completeness", measure)
 		}
-		_, pooled := reportCompletenessReadMeasure(measure, false)
+		_, pooled := reportCompletenessReadMeasure(measure)
 		if pooled != (measure == MeasureTestSuiteDurationP95) {
 			t.Errorf("%s: pooled completeness read %v", measure, pooled)
 		}

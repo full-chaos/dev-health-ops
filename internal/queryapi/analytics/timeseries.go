@@ -279,7 +279,7 @@ func CompileTimeseries(req TimeseriesRequest, orgID string, timeoutSeconds int, 
 	measureExpr = "toFloat64(" + measureExpr + ")"
 
 	dateCol := firstDateFilterToken(dateFilter)
-	completeness := !useInvestment && readsReportCompleteness(req.Measure)
+	completeness := readsReportCompleteness(req.Measure)
 	completenessSQL := ""
 	if completeness {
 		completenessSQL = reportCompletenessColumns
@@ -313,7 +313,8 @@ ORDER BY bucket ASC, value DESC, %s ASC
 
 // readsReportCompleteness reports whether a series of the measure reads the daily test rows, so the report completeness
 // of a bucket rides in the statement of its value. TEST_SUITE_DURATION_P95 reads suite samples: its buckets take the
-// completeness of a TEST_PASS_RATE read of the same series (attachReportCompleteness).
+// completeness of a TEST_PASS_RATE read of the same series (attachReportCompleteness). The investment path refuses every
+// TEST_* measure (dbExpression), so a compiled TEST_* read is always off it.
 func readsReportCompleteness(measure Measure) bool {
 	switch measure {
 	case MeasureTestPassRate, MeasureTestFailureRate, MeasureTestFlakeRate:
@@ -350,8 +351,8 @@ func (c completenessScan) value() *model.TestOpsReportCompleteness {
 // reportCompletenessReadMeasure is the measure whose series carries the completeness a pooled TEST_* series takes: the
 // same dimension, owner join and filters over the daily test rows. A pooled bucket holds samples only of the live
 // repository days of that table (testopspooled.LiveRepoDays), so each of its buckets has a bucket in that read.
-func reportCompletenessReadMeasure(measure Measure, useInvestment bool) (Measure, bool) {
-	if !useInvestment && measure == MeasureTestSuiteDurationP95 {
+func reportCompletenessReadMeasure(measure Measure) (Measure, bool) {
+	if measure == MeasureTestSuiteDurationP95 {
 		return MeasureTestPassRate, true
 	}
 	return "", false

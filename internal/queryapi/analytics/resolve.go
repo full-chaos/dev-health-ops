@@ -394,23 +394,23 @@ func resolveOneTimeseries(ctx context.Context, client QueryClient, orgID string,
 			results = append(results, orgResult)
 		}
 	}
-	if err := readPooledReportCompleteness(ctx, client, orgID, req, useInvestment, filters, withOrgSeries, results); err != nil {
+	if err := readPooledReportCompleteness(ctx, client, orgID, req, filters, withOrgSeries, results); err != nil {
 		return nil, err
 	}
 	return results, nil
 }
 
 // readPooledReportCompleteness gives the buckets of a pooled TEST_* series the report completeness of the daily test rows
-// of the same series (reportCompletenessReadMeasure). A failed read fails the series: a bucket never reads as complete
-// because its completeness could not be read.
-func readPooledReportCompleteness(ctx context.Context, client QueryClient, orgID string, req TimeseriesRequest, useInvestment bool, filters *model.FilterInput, withOrgSeries bool, results []model.TimeseriesResult) error {
-	measure, ok := reportCompletenessReadMeasure(req.Measure, useInvestment)
+// of the same series (reportCompletenessReadMeasure), off the investment path like every compiled TEST_* read. A failed
+// read fails the series: a bucket never reads as complete because its completeness could not be read.
+func readPooledReportCompleteness(ctx context.Context, client QueryClient, orgID string, req TimeseriesRequest, filters *model.FilterInput, withOrgSeries bool, results []model.TimeseriesResult) error {
+	measure, ok := reportCompletenessReadMeasure(req.Measure)
 	if !ok {
 		return nil
 	}
 	dailyReq := req
 	dailyReq.Measure = measure
-	q, err := CompileTimeseries(dailyReq, orgID, queryTimeoutSecs, useInvestment, filters)
+	q, err := CompileTimeseries(dailyReq, orgID, queryTimeoutSecs, false, filters)
 	if err != nil {
 		return err
 	}
@@ -419,7 +419,7 @@ func readPooledReportCompleteness(ctx context.Context, client QueryClient, orgID
 		return fmt.Errorf("report completeness: %w", err)
 	}
 	if withOrgSeries {
-		orgQ, hasOrg, err := CompileOrgTimeseries(dailyReq, orgID, queryTimeoutSecs, useInvestment, filters)
+		orgQ, hasOrg, err := CompileOrgTimeseries(dailyReq, orgID, queryTimeoutSecs, false, filters)
 		if err != nil {
 			return err
 		}

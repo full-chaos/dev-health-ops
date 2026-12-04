@@ -81,7 +81,7 @@ func TestResolveSelected_TeamWithOwnedRepositoriesAndNoRowsHasNoReason(t *testin
 func TestResolveSelected_TeamWithOwnedRepositoriesAndRowsServesTheSeries(t *testing.T) {
 	client := (&routingFakeClient{}).
 		on(ownedCountMatch, ownedCount(1)).
-		on("AS dimension_value", &fakeRowScanner{rows: [][]any{{mustTime("2026-01-01"), "t1", 90.0}}})
+		on("AS dimension_value", &fakeRowScanner{rows: [][]any{{mustTime("2026-01-01"), "t1", 90.0, uint64(1), uint64(0), uint64(0), uint64(0)}}})
 	got, err := ResolveSelected(context.Background(), client, "org-1", teamBatch(teamScopeFilter("t1"), model.MeasureInputTestPassRate), reasonSelected)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestResolveSelected_TeamWithOwnedRepositoriesAndRowsServesTheSeries(t *test
 func TestResolveSelected_OrgSeriesIsUnchangedByTheReason(t *testing.T) {
 	client := (&routingFakeClient{}).
 		on(ownedCountMatch, ownedCount(0)).
-		on("AS numerator", &fakeRowScanner{rows: [][]any{{mustTime("2026-01-01"), 2.0, 10.0}}}).
+		on("AS numerator", &fakeRowScanner{rows: [][]any{{mustTime("2026-01-01"), 2.0, 10.0, uint64(1), uint64(0), uint64(0), uint64(0)}}}).
 		on("AS dimension_value", &fakeRowScanner{})
 	got, err := ResolveSelected(context.Background(), client, "org-1", teamBatch(teamScopeFilter("t0"), model.MeasureInputTestFlakeRate),
 		Selection{FilterEmptyReason: true, TimeseriesScope: true})

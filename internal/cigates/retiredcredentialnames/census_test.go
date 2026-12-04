@@ -96,6 +96,7 @@ var allowed = map[string]allowance{
 	"docs/reference/auth/billing-and-worker-boundaries.md":                                                    {[]string{nameSvcWorker}, history},
 	"docs/reference/auth/configuration.md":                                                                    {[]string{nameSvcAuthsess, nameSessionIssueToken}, history},
 	"docs/reference/auth/credential-classes.md":                                                               {[]string{nameSvcAcr, nameSvcAuthsess, nameSvcWorker, nameLegacyIngest, nameClassAcr, nameClassAuthsess, nameClassWorker}, history},
+	"internal/auth/contracts/credential_inventory_diff_test.go":                                               {[]string{nameClassAcr, nameClassAuthsess, nameClassWorker}, history},
 	"docs/reference/auth/credential-reference.md":                                                             {[]string{nameSvcAcr, nameSvcAuthsess, nameSvcWorker, nameClassAcr, nameClassAuthsess, nameClassWorker}, history},
 	"docs/reference/auth/endpoint-profiles.md":                                                                {[]string{nameClassWorker}, history},
 	"docs/reference/cli/index.md":                                                                             {[]string{nameSvcAcr, nameSvcAuthsess, nameSvcWorker}, history},

@@ -21,20 +21,21 @@ import (
 	"github.com/google/uuid"
 )
 
-const ctl13902FormSHA256 = "88f2f5c53871e187e5923ced68e01e8accba46902a817ca763132e1de8021424"
+const ctl13902FormSHA256 = "3711a2e043dfd47e014c3a4c6b295c3b3179af4a357b6a23e8cde779f3a968f0"
 
 const ctl13902Form = `-- CTL-13902-1: the untouched control of testops_test_metrics_daily for CARD-13902-recompute-40 (K3; CHAOS-13902 option (b); lane
 --   l13902-39, 2026-12-03). ClickHouse, SELECT only, no SET, ONE statement (cut marker '-- stmt1 '). The out is numbers only:
 --   rows_raw (every stored version, no FINAL), rows_final (FINAL), max_computed_at (FINAL), final_hash (the sum of cityHash64 of the
 --   text of each FINAL row, toString(tuple(*)): a NULL column hashes as text, so the sum is never NULL), read_rows_cap. Scope: org prefix f0f0f0f0 (8 hex, never a full id), days 2030-01-01 ..
---   2030-12-31 (the card run range). Cost gate in the statement: the active parts of the table hold < 10,000,000 rows (the two
---   scans read at most twice that: read_rows_cap), else STOP-COST-GATE before any scan (scalar subquery in WITH, used in both
+--   2030-12-31 (the card run range). Cost gate in the statement: the active parts of the table hold < 9,000,000 rows, else
+--   STOP-COST-GATE; read_rows_cap = 2 x those rows (the raw and the FINAL scan) + 10 x the active parts + 100 (the system.parts reads;
+--   CI: read_rows 7 > 2 x 3 rows without that margin) <= 18.1 M at the gate before any scan (scalar subquery in WITH, used in both
 --   WHEREs). pm runs it at step 0 (label S0, the baseline), after the RUNS-PASS of every chunk (labels C1..C8) and after pass 2
 --   (P2); chunk-start.sh --ctl-read <LABEL> checks the out and compares it with S0: any change = STOP.
 -- stmt1 CTL testops_test_metrics_daily untouched (raw + FINAL, numbers only)
 WITH
     0 AS cost_gate,
-    (SELECT 2 * sum(rows) FROM system.parts
+    (SELECT 2 * sum(rows) + 10 * count() + 100 FROM system.parts
      WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active) AS rows_cap
 SELECT
     toString(raw.rows_raw) AS rows_raw,
@@ -160,9 +161,9 @@ func TestCTL13902FormSeesEveryChangeOfTheStoredTestRows(t *testing.T) {
 		})
 	}
 	t.Run("cost-gate-fires", func(t *testing.T) {
-		mutant := strings.Replace(statement, "sum(rows) >= 10000000", "sum(rows) >= 1", 1)
+		mutant := strings.Replace(statement, "sum(rows) >= 9000000", "sum(rows) >= 1", 1)
 		if mutant == statement {
-			t.Fatal("the statement has no 'sum(rows) >= 10000000' cost gate to mutate")
+			t.Fatal("the statement has no 'sum(rows) >= 9000000' cost gate to mutate")
 		}
 		if _, _, err := runCTL13902(t, stack, mutant); err == nil || !strings.Contains(err.Error(), "STOP-COST-GATE") {
 			t.Errorf("the cost gate with a cap of 1 row did not fire: %v", err)

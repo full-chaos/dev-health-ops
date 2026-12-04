@@ -52,10 +52,12 @@ type SankeyNode struct {
 
 // TimeseriesBucket is one bucket of a timeseries. See
 // analytics/timeseries.go's ExecuteTimeseries doc comment for why Value is
-// nullable.
+// nullable. ReportCompleteness is nil for a measure that does not read the daily
+// test rows (not applicable), never for a TEST_* bucket.
 type TimeseriesBucket struct {
-	Date  graphqldate.Date `json:"date"`
-	Value *float64         `json:"value"`
+	Date               graphqldate.Date           `json:"date"`
+	Value              *float64                   `json:"value"`
+	ReportCompleteness *TestOpsReportCompleteness `json:"reportCompleteness"`
 }
 
 // SankeyCoverage splits the repository coverage headline. The last three fields

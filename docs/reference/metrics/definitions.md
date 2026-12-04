@@ -704,6 +704,29 @@ measured, never 0. `testopsRisk.testReportCompleteness` sums the counts over the
 has a release confidence, and `unmeasuredDays` counts the rows of that day that have a test pass rate and no counts. Past days
 read as not measured until their day is recomputed.
 
+## TestOps test series: report completeness of each bucket
+
+Each bucket of the analytics timeseries of `TEST_PASS_RATE`, `TEST_FAILURE_RATE`, `TEST_FLAKE_RATE` and
+`TEST_SUITE_DURATION_P95` carries `reportCompleteness`, so a chart can mark exactly the days whose runs are not known to be
+complete. The counts come from the stored `testops_test_metrics_daily` rows of the bucket's live repository days that the
+series covers: the repositories a team owns for a TEAM series, one repository for a REPO series, every repository for the ORG
+series. The rule is the same as for the report chart note and `testopsTestWindow.reportCompleteness`.
+
+| Field | Meaning |
+| --- | --- |
+| `reportRuns` | Sum of `report_runs`: the runs with a counted test suite on the bucket's measured repository days |
+| `partialRuns` | Sum of `partial_report_runs`: of those runs, the ones whose test report was partly lost |
+| `unmarkedRuns` | Sum of `unmarked_report_runs`: of those runs, the ones with no completeness mark (not known to be complete) |
+| `unmeasuredDays` | Repository days of the bucket stored before the counts existed: not measured, never read as complete |
+
+- A bucket with `partialRuns`, `unmarkedRuns` or `unmeasuredDays` above 0 holds runs or days that are not known to be
+  complete. The value of the bucket is unchanged.
+- A day with no stored row, or whose newest row retires it, has no bucket. A bucket is never added with 0.
+- `TEST_SUITE_DURATION_P95` pools suite samples. Its buckets take the counts of the daily rows of the same series, which hold
+  the same repository days.
+- `reportCompleteness` is null for every other measure and on the investment path: not applicable.
+- Breakdowns do not carry the counts.
+
 ## Pull request rework ratio
 
 The pull request rework ratio is, of the merged pull requests that have

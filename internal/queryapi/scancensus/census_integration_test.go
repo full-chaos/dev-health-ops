@@ -994,6 +994,13 @@ const nullableIntoPlainSites = `
 // 47159559936, job 144444184228, census_integration_test.go:345/348), not computed. flakyStatement selects four more
 // columns, the report completeness sums of the same days (toUInt64 of ifNull(sum(...), 0) three times and toUInt64 of a
 // countIf: UInt64, never NULL), scanned into *uint64: loadFlaky 30a056d1bfa6 -> f33c24f2e38b, scan +*uint64 x4.
+// CHAOS-14845: ExecuteTimeseries and ExecuteOrgTimeseries re-pinned by hand, digests copied from the hosted
+// TestScanTypeCensus failure output (Go run 47238733828, job 144725328662, census_integration_test.go:345/348), not
+// computed. Both now scan a destination list (variadic-destinations): the three columns as before (bucket Date ->
+// **time.Time; dimension_value String -> **string, or numerator/denominator Float64 -> **float64; value Float64 ->
+// **float64) and, for TEST_PASS_RATE, TEST_FAILURE_RATE and TEST_FLAKE_RATE only, the four report completeness columns
+// (toUInt64 of ifNull(sum(...), 0) three times and toUInt64 of a countIf: UInt64, never NULL) into *uint64:
+// ExecuteOrgTimeseries c59a2452b58f -> 7e2a267a3c6f, ExecuteTimeseries 0dbfd25dfe9b -> 77d9eec42ac9.
 const unverifiedSites = `
 internal/queryapi/aggflame/clickhouse.go|fetchCycleBreakdown|*string,*float64,*uint64|b8b32f9d95ce|not-describable
 internal/queryapi/aianalytics/ai_opportunities.go|loadClusters|*string,*string,*uint64,*[]string,*string,*uint32|b58eaff2e339|not-describable
@@ -1012,8 +1019,8 @@ internal/queryapi/analytics/investmentquality.go|executeEvidenceQualityByGroup|*
 internal/queryapi/analytics/investmentquality.go|executeInvestmentQualityStats|*uint64,*uint64,*float64,*float64,*uint64,*uint64,*uint64,*uint64,*uint64,*uint64,*uint64|515006059140|statement-not-static
 internal/queryapi/analytics/sankeycoverage.go|runSankeyCoverageQuery|*float64,*float64,*float64,*float64,**float64,**float64,**float64,**float64,**float64|b0a1ad094d28|statement-not-static
 internal/queryapi/analytics/sankeygrouped.go|executeSankeyGrouped|[]any|db63dddaded8|variadic-destinations
-internal/queryapi/analytics/timeseries.go|ExecuteOrgTimeseries|**time.Time,**float64,**float64|c59a2452b58f|statement-not-static
-internal/queryapi/analytics/timeseries.go|ExecuteTimeseries|**time.Time,**string,**float64|0dbfd25dfe9b|statement-not-static
+internal/queryapi/analytics/timeseries.go|ExecuteOrgTimeseries|[]any|7e2a267a3c6f|variadic-destinations
+internal/queryapi/analytics/timeseries.go|ExecuteTimeseries|[]any|77d9eec42ac9|variadic-destinations
 internal/queryapi/capacityforecast/clickhouse.go|loadBacklog|*uint64,*uint64,*uint64,*time.Time|6c6fc040d7c4|spliced-select-list
 internal/queryapi/capacityforecast/clickhouse.go|loadThroughput|[]any|f8a400f253cc|variadic-destinations
 internal/queryapi/cognitiveload/cognitiveload.go|fetchOwnershipCandidates|*string,*string,*uint8,*uint16|97aab825a28d|spliced-select-list

@@ -80,6 +80,7 @@ func TestWriteResultRejectsEmptyOrgID(t *testing.T) {
 // recordingBatchConn/recordingBatch pattern in the sibling daily package.
 type orgIDRecordingConn struct {
 	repoBatch, userBatch, commitBatch *orgIDRecordingBatch
+	repoQuery                         string
 }
 
 func (c *orgIDRecordingConn) Query(context.Context, string, ...any) (driver.Rows, error) {
@@ -91,6 +92,7 @@ func (c *orgIDRecordingConn) PrepareBatch(_ context.Context, query string, _ ...
 	switch {
 	case containsTable(query, "repo_metrics_daily"):
 		c.repoBatch = batch
+		c.repoQuery = query
 	case containsTable(query, "user_metrics_daily"):
 		c.userBatch = batch
 	case containsTable(query, "commit_metrics"):

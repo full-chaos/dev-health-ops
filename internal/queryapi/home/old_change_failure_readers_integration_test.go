@@ -181,10 +181,13 @@ func TestReadersOfTheCommitBeforeTheMigrationReadTheSameValuesOnTheMigratedSchem
 		t.Fatal(err)
 	}
 	incident := 0.9
+	// The logical rows carry a measured rework churn ratio of 0, as the old
+	// writer stored it; a row with no ratio is NULL since migration 179.
+	reworkChurn := 0.0
 	var rows []repouser.RepoMetric
 	for day := 0; day < 6; day++ {
 		at := start.AddDate(0, 0, day)
-		row := repouser.RepoMetric{RepoID: newWriter, Day: at, CommitsCount: 1, PRsMerged: 10, ChangeFailureRate: 0.1, ChangeFailureRateIncident: &incident, ComputedAt: computedAt}
+		row := repouser.RepoMetric{RepoID: newWriter, Day: at, CommitsCount: 1, PRsMerged: 10, ChangeFailureRate: 0.1, ChangeFailureRateIncident: &incident, ReworkChurnRatio30d: &reworkChurn, ComputedAt: computedAt}
 		if day == 5 {
 			row.PRsMerged, row.ChangeFailureRate = 0, 0
 		}
@@ -212,13 +215,19 @@ func TestReadersOfTheCommitBeforeTheMigrationReadTheSameValuesOnTheMigratedSchem
 		t.Fatalf("%d row(s) hold a revert_rate, want none: nothing measured one", withRevertRate)
 	}
 
-	for _, statement := range fixture.Statements {
+	// statementArgs binds a recorded statement's parameters, its org_id set to orgID.
+	statementArgs := func(index int, orgID string) []any {
+		t.Helper()
+		statement := fixture.Statements[index]
 		args := make([]any, 0, len(statement.Bindings))
 		for _, binding := range statement.Bindings {
 			var value any
 			switch binding.Type {
 			case "string":
 				value = binding.Value.(string)
+				if binding.Name == "org_id" {
+					value = orgID
+				}
 			case "uint32":
 				value = uint32(binding.Value.(float64))
 			case "uint64":
@@ -242,6 +251,10 @@ func TestReadersOfTheCommitBeforeTheMigrationReadTheSameValuesOnTheMigratedSchem
 			}
 			args = append(args, stdclickhouse.Named(binding.Name, value))
 		}
+		return args
+	}
+	for index, statement := range fixture.Statements {
+		args := statementArgs(index, org)
 		result, err := admin.Query(ctx, statement.SQL, args...)
 		if err != nil {
 			t.Errorf("%s: the statement of %s fails on the migrated schema: %v", statement.Reader, fixture.OpsSHA[:12], err)
@@ -288,6 +301,65 @@ func TestReadersOfTheCommitBeforeTheMigrationReadTheSameValuesOnTheMigratedSchem
 				t.Errorf("%s: row %d = %v, recorded %v", statement.Reader, i, got[i], statement.Rows[i])
 			}
 		}
+	}
+
+	// NULL arm (migration 179): a row of the current writer with no rework churn
+	// ratio stores NULL. The recorded reader of that column, the flow statement
+	// of the commit before, still runs and scans it, and reads NULL (no value),
+	// never 0 and never an error. A second org keeps the recorded rows above.
+	const nullChurnOrg = "org-old-readers-null-churn"
+	nullChurnRepo := uuid.MustParse("0a000000-0000-4000-8000-000000000004")
+	var nullChurnRows []repouser.RepoMetric
+	for day := 0; day < 6; day++ {
+		nullChurnRows = append(nullChurnRows, repouser.RepoMetric{RepoID: nullChurnRepo, Day: start.AddDate(0, 0, day), CommitsCount: 1, PRsMerged: 10, ChangeFailureRate: 0.1, ComputedAt: computedAt})
+	}
+	if _, _, _, err := writer.WriteResult(ctx, repouser.Result{RepoMetrics: nullChurnRows}, nullChurnOrg); err != nil {
+		t.Fatal(err)
+	}
+	flowReplayed := false
+	for index, statement := range fixture.Statements {
+		if statement.Reader != "ops aianalytics.loadRepoFlowRows" {
+			continue
+		}
+		flowReplayed = true
+		result, err := admin.Query(ctx, statement.SQL, statementArgs(index, nullChurnOrg)...)
+		if err != nil {
+			t.Fatalf("%s over a NULL rework churn row: %v", statement.Reader, err)
+		}
+		churnColumn := -1
+		for i, name := range result.Columns() {
+			if name == "rework_churn_ratio_30d" {
+				churnColumn = i
+			}
+		}
+		if churnColumn < 0 {
+			t.Fatalf("%s: no rework_churn_ratio_30d column in %v", statement.Reader, result.Columns())
+		}
+		types := result.ColumnTypes()
+		rows := 0
+		for result.Next() {
+			dest := make([]any, len(types))
+			for i, columnType := range types {
+				dest[i] = reflect.New(columnType.ScanType()).Interface()
+			}
+			if err := result.Scan(dest...); err != nil {
+				t.Fatalf("%s: scan of a NULL rework churn row: %v", statement.Reader, err)
+			}
+			rows++
+			if got := formatRecorded(reflect.ValueOf(dest[churnColumn]).Elem()); got != "NULL" {
+				t.Errorf("%s: rework_churn_ratio_30d of a repository with no ratio = %s, want NULL (no value), never 0", statement.Reader, got)
+			}
+		}
+		if err := result.Err(); err != nil {
+			t.Fatalf("%s: rows: %v", statement.Reader, err)
+		}
+		result.Close()
+		if rows != 1 {
+			t.Errorf("%s: %d rows for the NULL rework churn org, want 1", statement.Reader, rows)
+		}
+	}
+	if !flowReplayed {
+		t.Fatal("the fixture holds no aianalytics.loadRepoFlowRows statement: the NULL arm compared nothing")
 	}
 
 	// The current revert-rate readers over the same rows: 18 days with merged

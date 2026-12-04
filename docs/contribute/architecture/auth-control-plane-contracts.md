@@ -102,7 +102,7 @@ by registry tests. Two are worth knowing before you touch a class:
   reformat the frozen file.
 
 `credential-inventory-wave0-diff.tsv` lists every credential class against the
-Wave 0 registry (added, changed, retired, removed) with a reason per row.
+first checked-in registry (added, changed, retired, removed) with a reason per row.
 `TestEveryCredentialClassHasAWave0DiffRowWithAReason` fails when a class has no
 row or a row has no reason: add the row in the same change as the class.
 

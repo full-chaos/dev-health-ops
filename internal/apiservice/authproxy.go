@@ -332,7 +332,7 @@ func orgWriter(ctx context.Context, cfg AuthProxyConfig, client *orgreactivate.C
 	orgWritesConfigInvalid.Record(ctx, 1)
 	logger.ErrorContext(ctx, "AUTH_ORG_WRITES_OWNED is on without AUTH_PROXY_ORG_PROVISIONING: every organization write it moves answers 503",
 		slog.String("flag", EnvOrgWritesOwned), slog.String("needs", EnvAuthProxyOrgProvisioning))
-	return nil
+	return unavailableOrgWriter{}
 }
 
 // orgReactivator is the reactivate side of orgLifecycleClient (nil when off).

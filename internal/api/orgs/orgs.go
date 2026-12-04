@@ -179,7 +179,7 @@ func (h handlers) updateOwnOrg(w http.ResponseWriter, r *http.Request) {
 		policy.WriteDetail(w, http.StatusForbidden, updateOwnOrgDenied, nil)
 		return
 	}
-	if false && h.writer != nil {
+	if h.writer != nil {
 		h.updateOwnOrgOwned(w, r, orgID, user.ID, user.OrgID, name, hasName, description, hasDescription)
 		return
 	}

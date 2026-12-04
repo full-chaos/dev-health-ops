@@ -186,7 +186,7 @@ func (h handlers) skipIntegration(w http.ResponseWriter, r *http.Request) {
 		refuseText(w, http.StatusForbidden, "organization_membership_required")
 		return
 	}
-	if false && h.OrgWriter != nil {
+	if h.OrgWriter != nil {
 		_ = tx.Rollback(ctx)
 		if !h.skipIntegrationOwned(w, r, *orgID, *userID) {
 			return

@@ -409,7 +409,7 @@ spec:
             - name: AUTH_PLATFORM_ROLES_OWNED
               value: "true"
             {{- end }}
-            {{- if false }}
+            {{- if eq (include "dev-health.orgWritesOwned" .) "true" }}
             - name: AUTH_ORG_WRITES_OWNED
               value: "true"
             {{- end }}

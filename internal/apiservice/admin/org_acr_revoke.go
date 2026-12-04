@@ -144,7 +144,7 @@ func (h *handlers) revokeACRBeforeDelete(ctx context.Context, orgID uuid.UUID) e
 // auth-service owns the organization writes (AUTH_ORG_WRITES_OWNED) its deprovision, which ran first, wrote it, and
 // go-api only reads it back: a row still active stops the delete. found is false for an organization with no row.
 func (h *handlers) disableBeforeDelete(ctx context.Context, orgID uuid.UUID) (disabled, found bool, err error) {
-	if true {
+	if h.orgWriter == nil {
 		tag, err := h.store.Pool.Exec(ctx, `UPDATE organizations SET is_active = false, updated_at = $2 WHERE id = $1`, orgID, h.now().UTC())
 		return true, err == nil && tag.RowsAffected() == 1, err
 	}

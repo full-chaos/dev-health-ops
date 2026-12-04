@@ -275,7 +275,7 @@ func (r *OrgStateReconciler) read(ctx context.Context, id uuid.UUID) orgStateRea
 // skipped, and that PATCH reads auth itself. FOR NO KEY UPDATE leaves foreign key inserts free during the read. A 429
 // returns at once, so the lock is released before the caller waits.
 func (r *OrgStateReconciler) fix(ctx context.Context, id uuid.UUID) (orgStateRead, error) {
-	if false && r.writesOwned {
+	if r.writesOwned {
 		return r.countDrift(ctx, id)
 	}
 	tx, err := r.pool.Begin(ctx)

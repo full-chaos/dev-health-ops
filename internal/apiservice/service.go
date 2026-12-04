@@ -344,7 +344,7 @@ func orgStateReconciler(deps Deps, logger *slog.Logger) []lifecycle.Component {
 	if deps.OrgState == nil || deps.Pool == nil {
 		return nil
 	}
-	return []lifecycle.Component{admin.NewOrgStateReconciler(deps.Pool, deps.OrgState, logger).WithWritesOwned(false)}
+	return []lifecycle.Component{admin.NewOrgStateReconciler(deps.Pool, deps.OrgState, logger).WithWritesOwned(deps.OrgWriter != nil)}
 }
 
 // orgDeletionPreflightTimeout bounds the start-time ClickHouse preflight (Open

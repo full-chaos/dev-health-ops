@@ -369,7 +369,7 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
 		return
 	}
-	if false && !h.adminUpdateInAuth(w, r, orgID, patch) {
+	if h.orgWriter != nil && !h.adminUpdateInAuth(w, r, orgID, patch) {
 		return
 	}
 	var authActive orgAuthStateFunc

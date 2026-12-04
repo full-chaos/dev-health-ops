@@ -547,7 +547,24 @@ the stored per-day percentiles of `work_item_metrics_daily`: a day of 2 items wo
 - The teams are read when the chart runs (the current attribution of each item), not as of the day of the sample: when
   an item's teams changed after the daily job computed a day, the chart can differ from the stored team row of that day
   until the daily job recomputes it.
-- The `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
+
+### AI report charts of work item WIP age percentiles
+
+An AI report chart of `wip_age_p50_hours` or `wip_age_p90_hours` is taken over the work items in progress at the end of
+each bucket's window, each item once. It is never a mean of the stored per-day percentiles of `work_item_metrics_daily`:
+a day of 2 open items would weigh the same as a day of 40.
+
+- The window of a bucket is its days inside the chart range, up to the UTC day of the chart run. A chart that is no time
+  series (scorecard, table, team group) is one window. The window end is the end of the window's last UTC day.
+- An item is in the pool when its current copy is in progress at the window end, by the daily job's rule: created and
+  started before the window end, and not finished before it. A done or canceled item finishes at the earlier of its
+  completion and close time. A canceled item with neither, or a done item with no completion time, is in progress on
+  no day.
+- An item that left progress inside the window has no age at the window end and is not in the pool.
+- The sample is the window end minus the start time, in hours. A percentile is linear between the closest ranks.
+- The current copy and the teams are the ones of the cycle and lead time charts above, with the window's last day as the
+  day of the sample. They are read when the chart runs: the chart is what the daily job would compute for that day now.
+- A bucket with no item in progress has no point, never 0. The read has the same row bound as the TestOps pooled read.
 
 ### AI report charts of the issue type lead time median
 

@@ -1672,7 +1672,8 @@ project (section 0.1): a native team key gives one team.
   or retracted team-set rows) reads the org form, the org rows of the set's teams. A non-additive measure (cycle time
   p50, average WIP) is averaged over the team-set rows, one per owning set: approximate, as over the org rows. A report chart
   filtered to several teams and not grouped by team reads the same rows through `rowview.TeamSetSource` (the job form: the
-  chart's own org_id filter), from the next report run after the team-set writer. A
+  chart's own org_id filter), from the next report run after the team-set writer. The work item cycle, lead and WIP age
+  percentile charts do not read these rows: they pool the items (`internal/jobs/report/pooled.go`, metrics definitions). A
   forecast read of each key's newest day (backlog, current WIP, WIP ages) chooses the form per (provider, work scope)
   over every row it reads (`rowview.ServedTeamSetPick`), so an org key's day before the team-set writer never adds
   to a team-set key's newest day. Both forecasts serve `doublySeen` for a team set: per day of the throughput history,

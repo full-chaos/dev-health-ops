@@ -13,15 +13,11 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
 const (
-	reposDDL = `CREATE TABLE repos (
-    id UUID, repo String, ref Nullable(String), created_at DateTime64(3, 'UTC'),
-    settings Nullable(String), tags Nullable(String), last_synced DateTime64(3, 'UTC'),
-    org_id String DEFAULT 'default'
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, id)`
 	alertsDDL = `CREATE TABLE security_alerts (
     repo_id UUID, alert_id String, source String, severity Nullable(String), state Nullable(String),
     package_name Nullable(String), cve_id Nullable(String), url Nullable(String), title Nullable(String),
@@ -55,10 +51,9 @@ func startSecurityStore(t *testing.T) (context.Context, stdclickhouse.Conn, Quer
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	for _, ddl := range []string{reposDDL, alertsDDL} {
-		if err := conn.Exec(ctx, ddl); err != nil {
-			t.Fatalf("ddl: %v", err)
-		}
+	chschema.CreateTables(ctx, t, conn, "repos")
+	if err := conn.Exec(ctx, alertsDDL); err != nil {
+		t.Fatalf("ddl: %v", err)
 	}
 	client, err := clickhouse.NewClickHouseQueryClientWithOptions(clickhouse.Options{DSN: inst.URI})
 	if err != nil {

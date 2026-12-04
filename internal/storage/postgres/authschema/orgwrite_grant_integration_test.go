@@ -86,12 +86,15 @@ func TestOrganizationWriteGrantIsExactlyTheDeclaredColumnsWithTheSwitchOn(t *tes
 		"profile":    `UPDATE public.organizations SET name = name, description = description, updated_at = now() WHERE false`,
 		"onboarding": `UPDATE public.organizations SET onboarding_integration_skipped_at = now(), updated_at = now() WHERE false`,
 		"lock":       `SELECT name, description, onboarding_integration_skipped_at FROM public.organizations WHERE false FOR UPDATE`,
+		"admin":      `UPDATE public.organizations SET settings = settings, updated_at = now() WHERE false`,
+		"tier":       `UPDATE public.organizations SET tier = tier, managed_by = managed_by, updated_at = now() WHERE false`,
+		"is_active":  `UPDATE public.organizations SET is_active = is_active, updated_at = now() WHERE false`,
 	} {
 		if err := env.runtimeStatement(ctx, statement); err != nil {
 			t.Errorf("switch on: %s by the runtime role: %v", name, err)
 		}
 	}
-	for _, column := range []string{"id", "slug", "tier", "managed_by", "settings", "is_active", "stripe_customer_id", "created_at"} {
+	for _, column := range []string{"id", "slug", "stripe_customer_id", "created_at"} {
 		statement := `UPDATE public.organizations SET ` + column + ` = ` + column + ` WHERE false`
 		if err := env.runtimeStatement(ctx, statement); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("switch on: UPDATE %s by the runtime role: err = %v, want permission denied", column, err)

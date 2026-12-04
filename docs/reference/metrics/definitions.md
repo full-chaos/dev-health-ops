@@ -726,6 +726,11 @@ series. The rule is the same as for the report chart note and `testopsTestWindow
 - `TEST_SUITE_DURATION_P95` pools suite samples. Its buckets take the counts of the daily rows of the same series, which hold
   the same repository days. Its breakdown items take the counts of the daily rows of the same keys.
 - `reportCompleteness` is null for every other measure and on the investment path: not applicable.
+- The AI report chart of `suite_duration_p50_seconds` and `suite_duration_p95_seconds` carries the same note as the report
+  charts of the test rates: the partial runs, the unmarked runs and the repository days not measured. The counts come from
+  the daily test rows of the chart's key range (the suite samples hold no counts), each repository day once. The daily test
+  rows hold no service, so a chart grouped or filtered by service reads the counts of its whole key range. The percentile
+  is unchanged.
 - A breakdown item sums the counts over the window: a TEAM item over the repositories the team owns, a REPO item over its
   repository. The `topN` cut and the item values are unchanged.
 

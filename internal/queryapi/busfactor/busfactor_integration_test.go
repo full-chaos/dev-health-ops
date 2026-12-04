@@ -12,12 +12,11 @@ import (
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
 var ddls = []string{
-	`CREATE TABLE repos (id UUID, repo String, provider String DEFAULT 'unknown', org_id String DEFAULT 'default',
-      created_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC')) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, id)`,
 	`CREATE TABLE git_commits (repo_id UUID, hash String, author_name Nullable(String), author_email Nullable(String),
       committer_when DateTime64(3, 'UTC'), org_id String DEFAULT 'default', last_synced DateTime64(3, 'UTC'))
       ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, hash)`,
@@ -65,6 +64,7 @@ func startStore(t *testing.T) (context.Context, stdclickhouse.Conn, QueryClient)
 			t.Fatalf("ddl: %v", err)
 		}
 	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 	client, err := clickhouse.NewClickHouseQueryClientWithOptions(clickhouse.Options{DSN: inst.URI})
 	if err != nil {
 		t.Fatal(err)

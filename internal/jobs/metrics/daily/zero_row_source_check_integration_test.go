@@ -19,6 +19,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/remaining"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -613,6 +614,7 @@ func TestClickHouseIncidentProjectionUsesMappedRepositories(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	chschema.CreateTables(ctx, t, conn, "repos")
 	for _, statement := range []string{
 		`CREATE TABLE operational_incidents (
     org_id String, id String, service_id Nullable(String),
@@ -626,9 +628,6 @@ func TestClickHouseIncidentProjectionUsesMappedRepositories(t *testing.T) {
     source_revision DateTime64(6, 'UTC'), source_conflict_key String, ingest_revision UInt128,
     is_deleted UInt8, is_active UInt8, valid_from Nullable(DateTime64(6, 'UTC')),
     valid_to Nullable(DateTime64(6, 'UTC'))
-) ENGINE = ReplacingMergeTree ORDER BY (org_id, id)`,
-		`CREATE TABLE repos (
-    org_id String, id UUID
 ) ENGINE = ReplacingMergeTree ORDER BY (org_id, id)`,
 	} {
 		if err := conn.Exec(ctx, statement); err != nil {
@@ -661,7 +660,7 @@ VALUES ('00000000-0000-4000-8000-000000000009', 'mapping-1', 'service-1',
 		t.Fatal(err)
 	}
 	if err := conn.Exec(ctx, `
-INSERT INTO repos VALUES
+INSERT INTO repos (org_id, id) VALUES
 ('00000000-0000-4000-8000-000000000009', toUUID('00000000-0000-4000-8000-000000000108'))`); err != nil {
 		t.Fatal(err)
 	}

@@ -1221,6 +1221,8 @@ goWorkers:
       queues: [investment, metrics, reports, workgraph]
       queueConcurrency: {investment: 1, metrics: 2, reports: 2, workgraph: 1}
       replicas: 1
+      # CHAOS-13346: opens a Valkey client (daily-finalize coverage-cache bump); admitted by the Valkey NetworkPolicy.
+      valkey: true
       terminationGracePeriodSeconds: 7260
       resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
       # CHAOS-5594: KEDA postgresql scaler on river_job backlog (available +

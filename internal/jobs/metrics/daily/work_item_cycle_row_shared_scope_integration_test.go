@@ -246,3 +246,127 @@ func TestTheCycleRowOfAnItemSitsAtAKeyThatCountsItAfterTwoPartitions(t *testing.
 		})
 	}
 }
+
+// The per-item blocked row (work_item_blocked_durations_daily) holds the team of
+// the item as a snapshot field, like the cycle row. After the end of the run its
+// newest row must hold the team that the day's work_item_state_durations_daily
+// rows count the item's blocked hours under, whatever the order of the two
+// partitions. Same partitions and owner correction as the attribution_read arm.
+func TestTheBlockedRowOfAnItemHoldsTheTeamThatCountsItAfterTwoPartitions(t *testing.T) {
+	ctx := context.Background()
+	conn := workItemAttributionLinkedIssueMigratedClickHouse(t, ctx)
+	day := cycleKeyDay
+	began := day.AddDate(0, 0, -30)
+	linkWritten := day.Add(-15 * time.Hour)
+	blockerRepo := uuid.MustParse("00000000-0000-4000-8000-0000000148a3")
+	repos := []RepositoryID{RepositoryID(cycleKeyRepoAPI.String()), RepositoryID(cycleKeyRepoWeb.String())}
+	orgIndex := 0
+	for _, provider := range cycleKeyProviders {
+		for _, testCase := range []struct {
+			name string
+			skew time.Duration
+		}{
+			{"A_writes_last_B_one_second_behind", -time.Second},
+			{"A_writes_last_same_second", 0},
+			{"B_writes_last_one_second_ahead", time.Second},
+		} {
+			t.Run(provider+"/"+testCase.name, func(t *testing.T) {
+				orgIndex++
+				org := fmt.Sprintf("00000000-0000-4000-8000-000014892%03d", orgIndex)
+				blockedID, openID, blockerID := provider+":BLOCKED-1", provider+":OPEN-1", "linear:BLOCKER-1"
+				exec := func(what, query string, args ...any) {
+					t.Helper()
+					if err := conn.Exec(ctx, query, args...); err != nil {
+						t.Fatalf("%s: %v", what, err)
+					}
+				}
+				item := func(repo uuid.UUID, id, itemProvider, status, project string) {
+					exec("insert work item "+id, `INSERT INTO work_items (
+    repo_id, work_item_id, provider, type, status, project_id, project_key, created_at, started_at, org_id, last_synced)
+    VALUES (?, ?, ?, 'story', ?, ?, ?, ?, ?, ?, ?)`,
+						repo, id, itemProvider, status, project, cycleKeyProjects, day, day.Add(6*time.Hour), org, linkWritten)
+				}
+				seedItemDayOwnershipOf(t, ctx, conn, "project", org, provider, cycleKeyProject, cycleKeyTeamOne, began, nil, began)
+				item(cycleKeyRepoWeb, blockedID, provider, "in_progress", cycleKeyProject)
+				item(cycleKeyRepoAPI, openID, provider, "in_progress", cycleKeyProject)
+				item(blockerRepo, blockerID, "linear", "todo", "")
+				for _, seeded := range []struct {
+					repo uuid.UUID
+					id   string
+				}{{cycleKeyRepoWeb, blockedID}, {cycleKeyRepoAPI, openID}} {
+					exec("insert transition", `INSERT INTO work_item_transitions
+    (repo_id, work_item_id, occurred_at, provider, from_status, to_status, from_status_raw, to_status_raw, actor, org_id, last_synced)
+    VALUES (?, ?, ?, ?, 'todo', 'in_progress', 'Todo', 'In Progress', '', ?, ?)`,
+						seeded.repo, seeded.id, day.Add(6*time.Hour), provider, org, linkWritten)
+				}
+				exec("insert blocking relation", `INSERT INTO work_item_dependencies
+    (source_work_item_id, target_work_item_id, relationship_type, relationship_type_raw, last_synced, org_id,
+     relationship_semantics_version, relation_started_at)
+    VALUES (?, ?, 'blocks', 'linear_relation:blocks', ?, ?, 'canonical-blocks.v2', ?)`,
+					blockerID, blockedID, linkWritten, org, day.Add(-48*time.Hour))
+
+				blockedTeam := func() string {
+					t.Helper()
+					var team string
+					if err := conn.QueryRow(ctx, `SELECT toString(team_id) FROM work_item_blocked_durations_daily FINAL
+WHERE org_id = ? AND day = ? AND provider = ? AND work_item_id = ? AND duration_hours > 0`,
+						org, day, provider, blockedID).Scan(&team); err != nil {
+						t.Fatalf("read the blocked row of %s: %v", blockedID, err)
+					}
+					return team
+				}
+				blockedHoursOf := func(team string) float64 {
+					t.Helper()
+					var hours float64
+					if err := conn.QueryRow(ctx, `SELECT toFloat64(sum(duration_hours)) FROM work_item_state_durations_daily FINAL
+WHERE org_id = ? AND day = ? AND provider = ? AND toString(team_id) = ? AND status = 'blocked' AND row_view IN ('', 'org')`,
+						org, day, provider, team).Scan(&hours); err != nil {
+						t.Fatalf("read the blocked hours of %s: %v", team, err)
+					}
+					return hours
+				}
+
+				history := day.Add(30 * time.Hour)
+				first := Run{ID: uuid.NewString(), OrganizationID: org, TargetDay: day, FullOrg: true, DiscoveredRepoIDs: repos}
+				runCycleKeyPartition(t, ctx, conn, first, cycleKeyRepoAPI, history)
+				runCycleKeyPartition(t, ctx, conn, first, cycleKeyRepoWeb, history)
+				endStaleKeyRun(t, ctx, conn, first, history.Add(time.Minute))
+				if team := blockedTeam(); team != cycleKeyTeamOne || blockedHoursOf(cycleKeyTeamOne) <= 0 {
+					t.Fatalf("the first compute is not the case: blocked row of team %q, blocked hours of %s = %v",
+						team, cycleKeyTeamOne, blockedHoursOf(cycleKeyTeamOne))
+				}
+
+				corrected := history.Add(time.Hour)
+				seedItemDayOwnershipOf(t, ctx, conn, "project", org, provider, cycleKeyProject, cycleKeyTeamOne, began, &began, corrected)
+				seedItemDayOwnershipOf(t, ctx, conn, "project", org, provider, cycleKeyProject, cycleKeyTeamTwo, began, nil, corrected)
+
+				clockA := history.Add(10 * time.Hour)
+				clockB := clockA.Add(testCase.skew)
+				second := Run{ID: uuid.NewString(), OrganizationID: org, TargetDay: day, FullOrg: true, DiscoveredRepoIDs: repos}
+				hooked := &sharedScopeHookConn{Conn: conn, beforeInsertInto: "work_item_state_durations_daily", hook: func() {
+					runCycleKeyPartition(t, ctx, conn, second, cycleKeyRepoWeb, clockB)
+				}}
+				for _, family := range sharedScopeFamilies {
+					on := driver.Conn(conn)
+					if family == "work_item_state" {
+						on = hooked
+					}
+					runSharedScopeFamily(t, ctx, on, family, second, cycleKeyRepoAPI, clockA)
+				}
+				if !hooked.fired {
+					t.Fatal("partition B did not run inside partition A's work_item_state: the case did not measure")
+				}
+				endStaleKeyRun(t, ctx, conn, second, clockA.Add(time.Minute))
+
+				if hours := blockedHoursOf(cycleKeyTeamTwo); hours <= 0 {
+					t.Fatalf("the recompute is not the case: blocked hours of %s = %v (the owner correction did not reach the day)",
+						cycleKeyTeamTwo, hours)
+				}
+				if team := blockedTeam(); team != cycleKeyTeamTwo {
+					t.Errorf("the newest blocked row of %s holds team %q, want %q: the day counts its blocked hours under %q",
+						blockedID, team, cycleKeyTeamTwo, cycleKeyTeamTwo)
+				}
+			})
+		}
+	}
+}

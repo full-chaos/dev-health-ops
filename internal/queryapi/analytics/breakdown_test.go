@@ -463,3 +463,81 @@ func TestExecuteBreakdownRaw_MidStreamFailureDiscardsPartialRows(t *testing.T) {
 		t.Fatalf("expected nil rows on mid-stream failure, got %d partial rows: %+v", len(rows), rows)
 	}
 }
+
+// TEST_SUITE_DURATION_P95 pools suite samples, so its items take the report completeness of a TEST_PASS_RATE read of
+// exactly the served keys (no topN cut), merged by key.
+func TestResolveOneBreakdown_PooledSuiteDurationTakesTheDailyRowsCompletenessOfItsKeys(t *testing.T) {
+	const daily = "AS value,\n    toUInt64(ifNull(sum(report_runs)"
+	dailyRows := &fakeRowScanner{rows: [][]any{
+		{"team-b", 80.0, uint64(2), uint64(0), uint64(0), uint64(1)},
+		{"team-a", 80.0, uint64(5), uint64(1), uint64(1), uint64(0)},
+	}}
+	client := (&routingFakeClient{}).
+		on(daily, dailyRows).
+		on("testops_suite_runs", &fakeRowScanner{rows: [][]any{{"team-a", 12.5}, {"team-b", 10.0}}})
+	got, err := resolveOneBreakdown(context.Background(), client, "org-1", bdInput(model.DimensionInputTeam, model.MeasureInputTestSuiteDurationP95), false, nil, true)
+	if err != nil {
+		t.Fatalf("resolveOneBreakdown: %v", err)
+	}
+	want := map[string]model.TestOpsReportCompleteness{
+		"team-a": {ReportRuns: 5, PartialRuns: 1, UnmarkedRuns: 1},
+		"team-b": {ReportRuns: 2, UnmeasuredDays: 1},
+	}
+	if len(got.Items) != 2 {
+		t.Fatalf("items = %+v, want two", got.Items)
+	}
+	for _, item := range got.Items {
+		if item.ReportCompleteness == nil || *item.ReportCompleteness != want[item.Key] {
+			t.Errorf("%s reportCompleteness = %+v, want %+v", item.Key, item.ReportCompleteness, want[item.Key])
+		}
+	}
+}
+
+// A failed completeness read fails the breakdown: an item never reads as complete because its completeness was not read.
+func TestResolveOneBreakdown_PooledSuiteDurationFailsWhenItsCompletenessReadFails(t *testing.T) {
+	client := (&routingFakeClient{}).
+		onErr("toUInt64(ifNull(sum(report_runs)", errors.New("completeness read failed")).
+		on("testops_suite_runs", &fakeRowScanner{rows: [][]any{{"team-a", 12.5}}})
+	if _, err := resolveOneBreakdown(context.Background(), client, "org-1", bdInput(model.DimensionInputTeam, model.MeasureInputTestSuiteDurationP95), false, nil, true); err == nil {
+		t.Fatal("resolveOneBreakdown served the breakdown although its completeness read failed")
+	}
+}
+
+// The completeness read of a pooled breakdown names exactly the served keys and drops the topN cut.
+func TestCompileBreakdown_PooledCompletenessReadNamesTheServedKeys(t *testing.T) {
+	req, err := BreakdownRequestFromInput(bdInput(model.DimensionInputRepo, model.MeasureInputTestPassRate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Keys = []string{"repo-1", "repo-2"}
+	q, err := CompileBreakdown(req, "org-1", 30, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !q.completeness || !strings.Contains(q.sql, "IN {breakdown_keys:Array(String)}") || strings.Contains(q.sql, "{top_n:UInt32}") {
+		t.Fatalf("completeness=%v sql:\n%s", q.completeness, q.sql)
+	}
+}
+
+// Every other measure, and the investment path, carries no completeness on a breakdown item: not applicable there.
+func TestBreakdownReportCompletenessOnlyForTheTestMeasures(t *testing.T) {
+	for _, input := range model.AllMeasureInput {
+		measure, err := measureFromInput(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := measure == MeasureTestPassRate || measure == MeasureTestFailureRate || measure == MeasureTestFlakeRate
+		req, err := BreakdownRequestFromInput(bdInput(model.DimensionInputRepo, input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q, err := CompileBreakdown(req, "org-1", 30, false, nil); err == nil {
+			if q.completeness != want || strings.Contains(q.sql, "completeness_runs") != want {
+				t.Errorf("%s: breakdown read carries completeness %v, want %v", measure, q.completeness, want)
+			}
+		}
+		if q, err := CompileBreakdown(req, "org-1", 30, true, nil); err == nil && q.completeness {
+			t.Errorf("%s: the investment path carries completeness", measure)
+		}
+	}
+}

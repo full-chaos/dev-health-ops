@@ -708,7 +708,8 @@ read as not measured until their day is recomputed.
 
 Each bucket of the analytics timeseries of `TEST_PASS_RATE`, `TEST_FAILURE_RATE`, `TEST_FLAKE_RATE` and
 `TEST_SUITE_DURATION_P95` carries `reportCompleteness`, so a chart can mark exactly the days whose runs are not known to be
-complete. The counts come from the stored `testops_test_metrics_daily` rows of the bucket's live repository days that the
+complete. Each item of the analytics breakdowns of the same measures carries it too, summed over the item's repository days
+in the window. The counts come from the stored `testops_test_metrics_daily` rows of the bucket's live repository days that the
 series covers: the repositories a team owns for a TEAM series, one repository for a REPO series, every repository for the ORG
 series. The rule is the same as for the report chart note and `testopsTestWindow.reportCompleteness`.
 
@@ -723,9 +724,10 @@ series. The rule is the same as for the report chart note and `testopsTestWindow
   complete. The value of the bucket is unchanged.
 - A day with no stored row, or whose newest row retires it, has no bucket. A bucket is never added with 0.
 - `TEST_SUITE_DURATION_P95` pools suite samples. Its buckets take the counts of the daily rows of the same series, which hold
-  the same repository days.
+  the same repository days. Its breakdown items take the counts of the daily rows of the same keys.
 - `reportCompleteness` is null for every other measure and on the investment path: not applicable.
-- Breakdowns do not carry the counts.
+- A breakdown item sums the counts over the window: a TEAM item over the repositories the team owns, a REPO item over its
+  repository. The `topN` cut and the item values are unchanged.
 
 ## Rework churn ratio
 

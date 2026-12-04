@@ -9,19 +9,19 @@ import (
 	"time"
 )
 
-const m59Org = "5a000000-0000-4000-8000-000000000059"
+const m60Org = "5a000000-0000-4000-8000-000000000060"
 
-func TestMigration0059SSODomainProofsConstraints(t *testing.T) {
+func TestMigration0060SSODomainProofsConstraints(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	env := newAuthFixture(t, ctx)
-	if err := guardedExec(ctx, env.admin, `INSERT INTO auth.organizations (id, slug, name) VALUES ($1, 'm59-org', 'M59')`, m59Org); err != nil {
+	if err := guardedExec(ctx, env.admin, `INSERT INTO auth.organizations (id, slug, name) VALUES ($1, 'm60-org', 'M60')`, m60Org); err != nil {
 		t.Fatal(err)
 	}
 	hash := strings.Repeat("a", 64)
 	insert := func(domain, tokenHash, state string, verifiedAt any) error {
 		return guardedExec(ctx, env.admin, `INSERT INTO auth.sso_domain_proofs (id, organization_id, domain, token_hash, state, verified_at, expires_at)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, now() + interval '1 hour')`, m59Org, domain, tokenHash, state, verifiedAt)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, now() + interval '1 hour')`, m60Org, domain, tokenHash, state, verifiedAt)
 	}
 	if err := insert("corp.example.test", hash, "pending", nil); err != nil {
 		t.Fatalf("a valid pending proof was refused: %v", err)
@@ -51,7 +51,7 @@ func TestMigration0059SSODomainProofsConstraints(t *testing.T) {
 		}
 	}
 	if _, err := env.admin.Exec(ctx, `INSERT INTO auth.sso_domain_proofs (id, organization_id, domain, token_hash, expires_at)
-		VALUES (gen_random_uuid(), $1, 'unguarded.example.test', $2, now() + interval '1 hour')`, m59Org, hash); err == nil {
+		VALUES (gen_random_uuid(), $1, 'unguarded.example.test', $2, now() + interval '1 hour')`, m60Org, hash); err == nil {
 		t.Error("a write outside audit.Commit was stored")
 	}
 }

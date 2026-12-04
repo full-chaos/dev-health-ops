@@ -1,4 +1,4 @@
--- 0059 sso_domain_proofs: the per-domain DNS TXT proof record of the SSO domain-proof gate (CHAOS-14876, part of
+-- 0060 sso_domain_proofs: the per-domain DNS TXT proof record of the SSO domain-proof gate (CHAOS-14876, part of
 -- CHAOS-14499). ADDITIVE ONLY: one new table. Dark: no writer, no reader and no route use it yet.
 --
 -- A row says: organization X must publish a TXT proof for domain D. The row holds the SHA-256 hex digest of the proof

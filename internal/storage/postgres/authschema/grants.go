@@ -89,7 +89,7 @@ func RuntimePosture() []TablePrivilege {
 		{Table: "memberships", Select: true, Insert: true, Update: true, Delete: true},
 		// Invites (0033): a revoked or accepted invite keeps its row, so no DELETE.
 		{Table: "invites", Select: true, Insert: true, Update: true},
-		// SSO domain proofs (0059): written by the SSO domain-proof routes (a later step); an admin removes a proof, so DELETE.
+		// SSO domain proofs (0060): written by the SSO domain-proof routes (a later step); an admin removes a proof, so DELETE.
 		{Table: "sso_domain_proofs", Select: true, Insert: true, Update: true, Delete: true},
 		{Table: "platform_role_assignments", Select: true, Insert: true, Delete: true},
 		{Table: "service_accounts", Select: true, Insert: true, Update: true},

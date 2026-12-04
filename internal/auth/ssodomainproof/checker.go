@@ -36,7 +36,7 @@ type TXTResolver interface {
 
 // Record says where the proof is published and what it looks like. The caller chooses both.
 type Record struct {
-	NamePrefix  string // the lookup name is NamePrefix + "." + domain
+	NamePrefix  string // the lookup name is NamePrefix + "." + domain + "." (rooted)
 	ValuePrefix string // a TXT value is ValuePrefix + token
 }
 
@@ -110,7 +110,8 @@ func checkTimeout(ctx context.Context, res TXTResolver, rec Record, domain, toke
 
 	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	answers, err := res.LookupTXT(lookupCtx, rec.NamePrefix+"."+domain)
+	// The trailing dot roots the name: the resolver then tries no search-list suffix (k8s ndots:5).
+	answers, err := res.LookupTXT(lookupCtx, rec.NamePrefix+"."+domain+".")
 	if err != nil {
 		var dnsErr *net.DNSError
 		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {

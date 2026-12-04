@@ -2,8 +2,10 @@ package ssodomainproof
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 )
@@ -34,9 +36,18 @@ func RecordName(domain string) string { return RecordNamePrefix + "." + domain }
 // RecordValue is the TXT value of token.
 func RecordValue(token string) string { return RecordValuePrefix + token }
 
-// NewToken is a stub of the red commit: it makes no token.
+// NewToken reads 32 bytes from random (crypto/rand in production) and returns the token, unpadded base64url, and the
+// lowercase hex SHA-256 of it, the only form that is stored.
 func NewToken(random io.Reader) (token, hash string, err error) {
-	return "", "", errors.New("ssodomainproof: not implemented")
+	if random == nil {
+		return "", "", errors.New("ssodomainproof: no random source")
+	}
+	buf := make([]byte, tokenBytes)
+	if _, err := io.ReadFull(random, buf); err != nil {
+		return "", "", fmt.Errorf("ssodomainproof: token: %w", err)
+	}
+	token = base64.RawURLEncoding.EncodeToString(buf)
+	return token, HashToken(token), nil
 }
 
 // HashToken is the stored digest of token.

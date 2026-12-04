@@ -136,7 +136,7 @@ func TestEveryAuthTableAndEveryLegacyAccessTableIsASectionOrExcluded(t *testing.
 
 // dormantTables are the excluded tables no production code may name outside dormantAllowed: each is excluded from the
 // fence only because nothing that decides access reads it.
-var dormantTables = []string{"policy_revisions", "entitlement_snapshots"}
+var dormantTables = []string{"policy_revisions", "entitlement_snapshots", "sso_domain_proofs"}
 
 // dormantAllowed are the production files that may name a dormant table: the grants list, and the SSO domain proof
 // store, the one writer and reader of auth.sso_domain_proofs (no admission reads it yet).

@@ -41,5 +41,18 @@ func PublicName(domain string) bool {
 	return true
 }
 
-// NormalizeDomain is a stub of the red commit: it admits nothing.
-func NormalizeDomain(raw string) (string, bool) { return "", false }
+// NormalizeDomain is the stored form of a domain an administrator names: surrounding space and one trailing dot cut,
+// ASCII lower-cased. A name with a non-ASCII byte (an IDN comes as its A-label) or one PublicName refuses is refused.
+func NormalizeDomain(raw string) (string, bool) {
+	domain := strings.TrimSuffix(strings.TrimSpace(raw), ".")
+	for i := 0; i < len(domain); i++ {
+		if domain[i] >= 0x80 {
+			return "", false
+		}
+	}
+	domain = strings.ToLower(domain)
+	if !PublicName(domain) {
+		return "", false
+	}
+	return domain, true
+}

@@ -630,6 +630,9 @@ func Load(spec Spec) (Config, error) {
 	if cfg.OrgWritesOwned, err = OrgWritesOwnedFromLookup(lookup); err != nil {
 		return Config{}, err
 	}
+	if cfg.SSODomainProofs, err = SSODomainProofsFromLookup(lookup); err != nil {
+		return Config{}, err
+	}
 	if cfg.UsersOwned, err = usersOwned(lookup); err != nil {
 		return Config{}, err
 	}

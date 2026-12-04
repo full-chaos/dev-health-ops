@@ -135,9 +135,10 @@ func provisioningOrgConfig(cfg authconfig.Config, pool *pgxpool.Pool, schema aut
 }
 
 // goAPIInternalRoutes are the internal routes go-api calls: the provisioning routes (AUTH_MEMBERSHIP_ROUTES) and, apart
-// from them, the user-admin routes (AUTH_USERS_OWNED).
+// from them, the user-admin routes (AUTH_USERS_OWNED). limits are the shared limits the session routes count with (nil
+// when none is built); only the SSO domain proof routes use them here.
 func goAPIInternalRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpool.Pool, schema authschema.ValidatedIdentifier,
-	identities *identity.Store, workload *authapi.SessionIssueWorkload, sessions *session.Store) ([]httpapi.Route, error) {
+	identities *identity.Store, workload *authapi.SessionIssueWorkload, sessions *session.Store, limits *authapi.Limits) ([]httpapi.Route, error) {
 	provisioning, err := provisioningRoutes(cfg, logger, pool, schema, identities, workload, sessions)
 	if err != nil {
 		return nil, err
@@ -158,7 +159,11 @@ func goAPIInternalRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpo
 	if err != nil {
 		return nil, err
 	}
-	return append(append(append(append(provisioning, users...), sso...), orgWrites...), orgAdminWrites...), nil
+	domains, err := ssoDomainProofRoutes(cfg, logger, pool, schema, identities, workload, limits)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(append(append(append(provisioning, users...), sso...), orgWrites...), orgAdminWrites...), domains...), nil
 }
 
 // cipherSealer seals a provider secret with the SSO cipher, the one the sign-in routes open it with.

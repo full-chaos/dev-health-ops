@@ -10,5 +10,5 @@ const EnvSSODomainProofs = "AUTH_SSO_DOMAIN_PROOFS"
 // SSODomainProofsFromLookup reads AUTH_SSO_DOMAIN_PROOFS: unset or empty is false, anything but true or false is
 // refused.
 func SSODomainProofsFromLookup(lookup secrets.LookupEnv) (bool, error) {
-	return false, nil
+	return ownedSwitch(lookup, EnvSSODomainProofs)
 }

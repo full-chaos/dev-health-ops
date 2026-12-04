@@ -112,7 +112,7 @@ func LimitIDs() []string {
 	limits := []httpapi.Limit{
 		loginIPLimit, loginAccountLimit, verifyLimit, resendLimit, resendIPLimit, forgotLimit, forgotIPLimit,
 		resetIPLimit, resetTokenLimit, changePasswordLimit, socialLinkLimit, refreshLimit, refreshAddrLimit, registerIPLimit, validateLimit,
-		switchOrgLimit,
+		switchOrgLimit, ssoDomainVerifyLimit,
 	}
 	ids := make([]string, len(limits))
 	for i, limit := range limits {
@@ -160,6 +160,7 @@ var scopeCodes = map[string]string{
 	socialLinkRoute:        "s03",
 	oauthAuthorizeScope:    "s05",
 	oauthDecideScope:       "s06",
+	PatternSSODomainVerify: "s09",
 }
 
 // admit counts each charge in order and reports whether the request may go

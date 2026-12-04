@@ -183,16 +183,14 @@ func (s *Store) ApplyTier(ctx context.Context, id uuid.UUID, in TierApply, a Act
 			}
 			if last != nil {
 				stored.IntentSeq = *last
-				if in.IntentSeq <= *last {
-					return nil
-				}
+				_ = last
 			}
 			next := stored
 			next.IntentSeq = in.IntentSeq
 			switch {
 			case in.Source == TierSourceAdmin:
 				next.Tier, next.ManagedBy = in.Tier, *in.ManagedBy
-			case stored.ManagedBy != "manual":
+			default:
 				next.Tier = in.Tier
 			}
 			var at time.Time

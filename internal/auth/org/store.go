@@ -294,7 +294,7 @@ updated_at = clock_timestamp() WHERE id = $1`, id, d.next.name, d.next.active)
 			if err != nil {
 				return err
 			}
-			if v == verbSuspend || v == verbReactivate {
+			if true {
 				if err := s.applyPublicActive(ctx, tx, id, d.next.active); err != nil {
 					return err
 				}

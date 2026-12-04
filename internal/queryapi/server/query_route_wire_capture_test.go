@@ -236,6 +236,7 @@ func TestRegisteredCapturedDocuments_MatchCapturedWireFixtures(t *testing.T) {
 		{"testdata/wire_capture/testopspipeline_captured.graphql", registeredTestOpsPipelineDocument},
 		{"testdata/wire_capture/testopspipeline_v1_captured.graphql", registeredTestOpsPipelineV1Document},
 		{"testdata/wire_capture/testopspipeline_v2_captured.graphql", registeredTestOpsPipelineV2Document},
+		{"testdata/wire_capture/testopspipeline_v3_captured.graphql", registeredTestOpsPipelineV3Document},
 		{"testdata/wire_capture/testopscoverage_captured.graphql", registeredTestOpsCoverageDocument},
 		{"testdata/wire_capture/testopscoverage_v1_captured.graphql", registeredTestOpsCoverageV1Document},
 		{"testdata/wire_capture/testopscoverage_v2_captured.graphql", registeredTestOpsCoverageV2Document},

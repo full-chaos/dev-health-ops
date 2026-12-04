@@ -17,27 +17,36 @@ func TestTestOpsFilterEmptyReasonDocuments_OldTextsStayAcceptedAndTheNewOneIsReg
 		legacy         []string
 		fixtureNew     string
 		fixturesLegacy []string
+		// introducing is the text that first selected filterEmptyReason: the current text, or for testOpsPipeline the
+		// legacy V3 text (CHAOS-14845 then added reportCompleteness).
+		introducing string
 	}{
 		{"testOpsPipeline", registeredTestOpsPipelineDocument,
-			[]string{registeredTestOpsPipelineV1Document, registeredTestOpsPipelineV2Document},
+			[]string{registeredTestOpsPipelineV1Document, registeredTestOpsPipelineV2Document, registeredTestOpsPipelineV3Document},
 			"testdata/wire_capture/testopspipeline_captured.graphql",
-			[]string{"testdata/wire_capture/testopspipeline_v1_captured.graphql", "testdata/wire_capture/testopspipeline_v2_captured.graphql"}},
+			[]string{"testdata/wire_capture/testopspipeline_v1_captured.graphql", "testdata/wire_capture/testopspipeline_v2_captured.graphql", "testdata/wire_capture/testopspipeline_v3_captured.graphql"},
+			registeredTestOpsPipelineV3Document},
 		{"testOpsCoverage", registeredTestOpsCoverageDocument,
 			[]string{registeredTestOpsCoverageV1Document, registeredTestOpsCoverageV2Document},
 			"testdata/wire_capture/testopscoverage_captured.graphql",
-			[]string{"testdata/wire_capture/testopscoverage_v1_captured.graphql", "testdata/wire_capture/testopscoverage_v2_captured.graphql"}},
+			[]string{"testdata/wire_capture/testopscoverage_v1_captured.graphql", "testdata/wire_capture/testopscoverage_v2_captured.graphql"},
+			registeredTestOpsCoverageDocument},
 		{"testopsJobFailures", registeredTestopsJobFailuresDocument,
 			[]string{registeredTestopsJobFailuresV1Document},
 			"testdata/wire_capture/testopsjobfailures_captured.graphql",
-			[]string{"testdata/wire_capture/testopsjobfailures_v1_captured.graphql"}},
+			[]string{"testdata/wire_capture/testopsjobfailures_v1_captured.graphql"},
+			registeredTestopsJobFailuresDocument},
 	} {
-		if !strings.Contains(c.current, line) {
-			t.Errorf("%s: the current text does not select filterEmptyReason", c.op)
+		if !strings.Contains(c.current, line) || !strings.Contains(c.introducing, line) {
+			t.Errorf("%s: the current text or the text that introduced it does not select filterEmptyReason", c.op)
 		}
-		// The newest legacy text is the current one minus the selection: nothing else moved.
-		newest := c.legacy[len(c.legacy)-1]
-		if strings.Contains(newest, "filterEmptyReason") || strings.Replace(c.current, line, "", 1) != newest {
-			t.Errorf("%s: the newest legacy text is not the current text without filterEmptyReason", c.op)
+		// The text before the one that introduced the selection is that text minus the selection: nothing else moved.
+		before := c.legacy[len(c.legacy)-1]
+		if c.introducing != c.current {
+			before = c.legacy[len(c.legacy)-2]
+		}
+		if strings.Contains(before, "filterEmptyReason") || strings.Replace(c.introducing, line, "", 1) != before {
+			t.Errorf("%s: the legacy text before filterEmptyReason is not the introducing text without it", c.op)
 		}
 		byDigest, err := buildOperationByDigest(
 			map[string]string{c.op: digestHex(c.current)},

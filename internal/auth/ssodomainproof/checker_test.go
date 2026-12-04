@@ -54,8 +54,16 @@ func TestCheckVerifiesAValidRecord(t *testing.T) {
 	if got.Outcome != Verified || got.Reason != ReasonNone {
 		t.Fatalf("got %+v, want Verified", got)
 	}
-	if len(res.names) != 1 || res.names[0] != "_proof-test.corp.example.test" {
+	if len(res.names) != 1 || res.names[0] != "_proof-test.corp.example.test." {
 		t.Fatalf("looked up %v", res.names)
+	}
+}
+
+func TestCheckLooksUpTheRootedNameSoNoResolverSearchSuffixIsTried(t *testing.T) {
+	res := &fakeResolver{answer: []string{"proof-test=" + testToken}}
+	check(res, "corp.example.test", future)
+	if len(res.names) != 1 || !strings.HasSuffix(res.names[0], ".") {
+		t.Fatalf("the name handed to the resolver is not rooted: %v", res.names)
 	}
 }
 

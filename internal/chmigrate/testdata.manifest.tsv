@@ -1,6 +1,8 @@
 # Every file under internal/chmigrate/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
 # python-recorded set: cfbfb9982bc0a7d2ec23eb97a11a084f7ef0619731d6ecf61690e77c3e2a11b6 (4 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
+d2fb78df5833d18c542253e22ea228026f9bf06c8df8bad1bebc352d642084c7	hand-written	form_13916_fm_1.sql
+a0dd7f106a26d7ea2a490741066639bee14043f634b40605558b66bb471faf03	hand-written	form_13916_tt_1.sql
 -	header	golden/repair-ties.json
 a835c8cd04c4b5112cdb1ace1fff4cc3fa355c8a6466eed1498950b8c2947370	python-recorded	migrate_golden.json
 d86cd8faa0ee39867eea96264de7e536af1ed4bafb7e03b68e7a6992dbb01aa4	python-recorded	python_chain_contract2.json

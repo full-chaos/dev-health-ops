@@ -77,6 +77,7 @@ var allowed = map[string]allowance{
 	"ci/rehearse_auth_key_rotation_k3s_test.sh":                                                               {[]string{nameSvcAuthsess}, history},
 	"ci/rehearse_auth_key_rotation_test.sh":                                                                   {[]string{nameSvcAuthsess}, history},
 	"contracts/auth/v1/README.md":                                                                             {[]string{nameClassAuthsess}, history},
+	"contracts/auth/v1/credential-inventory-wave0-diff.tsv":                                                   {[]string{nameClassAcr, nameClassAuthsess, nameClassWorker}, history},
 	"contracts/auth/v1/credential-classes.json":                                                               {[]string{nameSvcAcr, nameSvcAuthsess, nameSvcWorker, nameClassAcr, nameClassAuthsess, nameClassWorker}, history},
 	"contracts/auth/v1/endpoint-profiles.auth-service.json":                                                   {[]string{nameSvcAuthsess}, history},
 	"contracts/auth/v1/endpoint-profiles.go-api.json":                                                         {[]string{nameSvcAcr}, history},

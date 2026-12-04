@@ -21,7 +21,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const ctl13902FormSHA256 = "481b6c7434e42bcf56cb0edacb1877a62fcfcbd9c0060974acc4bc417f62bc7c"
+const ctl13902FormSHA256 = "0d8663d65f15903bd3ce844c691be6c293e47d6283fe1db10b5843561f88a6c4"
 
 const ctl13902Form = `-- CTL-13902-1: the untouched control of testops_test_metrics_daily for CARD-13902-recompute-40 (K3; CHAOS-13902 option (b); lane
 --   l13902-39, 2026-12-03). ClickHouse, SELECT only, no SET, ONE statement (cut marker '-- stmt1 '). The out is numbers only:
@@ -35,13 +35,13 @@ const ctl13902Form = `-- CTL-13902-1: the untouched control of testops_test_metr
 WITH
     0 AS cost_gate,
     (SELECT 2 * sum(rows) FROM system.parts
-     WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active) AS read_rows_cap
+     WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active) AS rows_cap
 SELECT
     toString(raw.rows_raw) AS rows_raw,
     toString(fin.rows_final) AS rows_final,
     toString(fin.max_computed_at) AS max_computed_at,
     toString(fin.final_hash) AS final_hash,
-    toString(read_rows_cap) AS read_rows_cap
+    toString(rows_cap) AS read_rows_cap
 FROM
     (SELECT count() AS rows_raw FROM testops_test_metrics_daily
      WHERE cost_gate = 0 AND startsWith(org_id, 'f0f0f0f0')

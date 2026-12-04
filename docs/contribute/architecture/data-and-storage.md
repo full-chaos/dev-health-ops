@@ -146,6 +146,8 @@ The pull request rework ratio counts reviewed pull requests only: a pull request
 
 ### Tombstone version of a `repos` row: `repos.is_deleted`, `repos.deleted_at`
 
+A tombstone is a newer version of a `repos` row with `is_deleted = 1` and `deleted_at` set. It means the provider no longer shows the repo to this integration: the repo was deleted OR the integration lost access (not proof of deletion). No reader filters on it yet, so it changes no answer until a reader change lands.
+
 `repos` is `ReplacingMergeTree(last_synced)` keyed on `(org_id, id)`. A repo the provider stops showing has no row to write, so its last version simply stays. Since migration `180_repos_tombstone.sql` the provider sync writes a **tombstone version**: the held row with `is_deleted = 1`, `deleted_at` set, and a `last_synced` strictly newer than the held version (so it wins the merge and a `FINAL` read).
 
 - **Meaning.** "The provider no longer shows this repo to this integration." A deleted repo and a repo whose access was removed read the same (GitHub answers 404 for both). It is not proof of deletion. The run says so with the degraded leg `repository_absence`, reason `repository_not_visible_to_integration`.

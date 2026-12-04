@@ -37,6 +37,7 @@ func TestCompoundingRiskTeamRowsWeightRepositoriesByShare(t *testing.T) {
 	}
 	defer conn.Close()
 	chschema.CreateTables(ctx, t, conn, "repo_metrics_daily", "git_pull_requests")
+	chschema.CreateTables(ctx, t, conn, "repos")
 	for _, statement := range compoundingRiskTeamSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)

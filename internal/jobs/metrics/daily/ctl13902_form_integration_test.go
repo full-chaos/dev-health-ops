@@ -21,12 +21,12 @@ import (
 	"github.com/google/uuid"
 )
 
-const ctl13902FormSHA256 = "0d8663d65f15903bd3ce844c691be6c293e47d6283fe1db10b5843561f88a6c4"
+const ctl13902FormSHA256 = "88f2f5c53871e187e5923ced68e01e8accba46902a817ca763132e1de8021424"
 
 const ctl13902Form = `-- CTL-13902-1: the untouched control of testops_test_metrics_daily for CARD-13902-recompute-40 (K3; CHAOS-13902 option (b); lane
 --   l13902-39, 2026-12-03). ClickHouse, SELECT only, no SET, ONE statement (cut marker '-- stmt1 '). The out is numbers only:
---   rows_raw (every stored version, no FINAL), rows_final (FINAL), max_computed_at (FINAL), final_hash (the sum of cityHash64 over
---   every column of each FINAL row), read_rows_cap. Scope: org prefix f0f0f0f0 (8 hex, never a full id), days 2030-01-01 ..
+--   rows_raw (every stored version, no FINAL), rows_final (FINAL), max_computed_at (FINAL), final_hash (the sum of cityHash64 of the
+--   text of each FINAL row, toString(tuple(*)): a NULL column hashes as text, so the sum is never NULL), read_rows_cap. Scope: org prefix f0f0f0f0 (8 hex, never a full id), days 2030-01-01 ..
 --   2030-12-31 (the card run range). Cost gate in the statement: the active parts of the table hold < 10,000,000 rows (the two
 --   scans read at most twice that: read_rows_cap), else STOP-COST-GATE before any scan (scalar subquery in WITH, used in both
 --   WHEREs). pm runs it at step 0 (label S0, the baseline), after the RUNS-PASS of every chunk (labels C1..C8) and after pass 2
@@ -47,7 +47,7 @@ FROM
      WHERE cost_gate = 0 AND startsWith(org_id, 'f0f0f0f0')
        AND day >= toDate('2030-01-01') AND day <= toDate('2030-12-31')) AS raw
 CROSS JOIN
-    (SELECT count() AS rows_final, max(computed_at) AS max_computed_at, sum(cityHash64(*)) AS final_hash
+    (SELECT count() AS rows_final, max(computed_at) AS max_computed_at, sum(cityHash64(toString(tuple(*)))) AS final_hash
      FROM testops_test_metrics_daily FINAL
      WHERE cost_gate = 0 AND startsWith(org_id, 'f0f0f0f0')
        AND day >= toDate('2030-01-01') AND day <= toDate('2030-12-31')) AS fin;

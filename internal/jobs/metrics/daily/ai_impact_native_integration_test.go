@@ -55,7 +55,7 @@ func TestAIImpactComputeFamilyAgainstRealClickHouse(t *testing.T) {
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews")
+	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews", "repos")
 	for _, statement := range []string{
 		// git_pull_requests / git_pull_request_reviews are built above by
 		// chschema.CreateTables (production shapes: three nullability shapes in
@@ -110,10 +110,6 @@ QUALIFY ROW_NUMBER() OVER (
     id String, name String, repo_patterns Array(String), is_active UInt8 DEFAULT 1,
     updated_at DateTime64(6), last_synced DateTime64(6) DEFAULT now(), org_id String
 ) ENGINE = ReplacingMergeTree(updated_at) ORDER BY (org_id, id)`,
-		`CREATE TABLE repos (
-    id UUID, repo String, last_synced DateTime64(3, 'UTC'), org_id String,
-    provider String DEFAULT 'github'
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, id)`,
 
 		// The table teamownership.AuthoritativeOwnersByRepo reads -- present but
 		// empty in fixtures that do not exercise ownership resolution, so the
@@ -808,7 +804,7 @@ func TestAIImpactLinkageQueryFailureIsObservable(t *testing.T) {
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews")
+	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews", "repos")
 	for _, statement := range []string{
 		`CREATE TABLE ai_attribution (
     record_id UUID, org_id UUID, provider LowCardinality(String),
@@ -856,10 +852,6 @@ QUALIFY ROW_NUMBER() OVER (
     id String, name String, repo_patterns Array(String), is_active UInt8 DEFAULT 1,
     updated_at DateTime64(6), last_synced DateTime64(6) DEFAULT now(), org_id String
 ) ENGINE = ReplacingMergeTree(updated_at) ORDER BY (org_id, id)`,
-		`CREATE TABLE repos (
-    id UUID, repo String, last_synced DateTime64(3, 'UTC'), org_id String,
-    provider String DEFAULT 'github'
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, id)`,
 
 		// The table teamownership.AuthoritativeOwnersByRepo reads -- present but
 		// empty in fixtures that do not exercise ownership resolution, so the
@@ -1013,10 +1005,6 @@ QUALIFY ROW_NUMBER() OVER (
     id String, name String, repo_patterns Array(String), is_active UInt8 DEFAULT 1,
     updated_at DateTime64(6), last_synced DateTime64(6) DEFAULT now(), org_id String
 ) ENGINE = ReplacingMergeTree(updated_at) ORDER BY (org_id, id)`,
-	`CREATE TABLE repos (
-    id UUID, repo String, last_synced DateTime64(3, 'UTC'), org_id String,
-    provider String DEFAULT 'github'
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, id)`,
 	// The table teamownership.AuthoritativeOwnersByRepo reads -- absent from
 	// every other test in this file, since none of them exercise ownership.
 	`CREATE TABLE team_repo_ownership (
@@ -1086,7 +1074,7 @@ func TestAIImpactComputeFamilyResolvesAnOwnershipOnlyRepo(t *testing.T) {
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews")
+	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews", "repos")
 	for _, statement := range aiImpactOwnershipSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)
@@ -1187,7 +1175,7 @@ func TestAIImpactComputeFamilyTakesCountsAtEachOwnersShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews")
+	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews", "repos")
 	for _, statement := range aiImpactOwnershipSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)

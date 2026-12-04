@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/oauthprovider"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
@@ -158,17 +157,10 @@ func (h handlers) socialLogin(w http.ResponseWriter, r *http.Request) {
 		refuseReason(w, http.StatusConflict, socialAccountExists, social.RefusalReason(social.ReasonEmailCollision))
 		return
 	}
+	// go-api creates no account: auth-service owns users and serves the sign-up (AUTH_PROXY_SOCIAL).
 	if user == nil {
-		created, err := h.createSocialUser(ctx, tx, info, email, provider, providerUserID)
-		if errors.Is(err, usersowned.ErrRefused) {
-			usersowned.Write(w)
-			return
-		}
-		if err != nil {
-			h.fail(w, r, "create user", err)
-			return
-		}
-		user, isNewUser = created, true
+		usersowned.Write(w)
+		return
 	}
 	membership, err := firstMembership(ctx, tx, user.ID)
 	if err != nil {
@@ -176,11 +168,6 @@ func (h handlers) socialLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	needsOnboarding := membership == nil && !user.IsSuperuser
-	now := h.Now()
-	if err := touchLastLogin(ctx, tx, user.ID, now); err != nil {
-		h.fail(w, r, "last login", err)
-		return
-	}
 	if err := tx.Commit(ctx); err != nil {
 		h.fail(w, r, "commit social login", err)
 		return
@@ -196,35 +183,4 @@ func (h handlers) socialLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	policy.WriteModel(w, http.StatusOK, loginResponse(pair, needsOnboarding, userInfo(user, membership), &isNewUser), nil)
-}
-
-// createSocialUser inserts the new user oauth.py builds: verified, no
-// password, every other column at the model default.
-func (h handlers) createSocialUser(ctx context.Context, tx pgx.Tx, info *oauthprovider.UserInfo, email, provider, providerUserID string) (*userRow, error) {
-	if err := h.refuseWhileUsersOwnedErr(); err != nil {
-		return nil, err
-	}
-	if err := identity.RefuseInvalidProviderID(provider, &providerUserID); err != nil {
-		return nil, err
-	}
-	username, err := providerText(info.Username)
-	if err != nil {
-		return nil, err
-	}
-	fullName, err := providerText(info.FullName)
-	if err != nil {
-		return nil, err
-	}
-	now := h.Now().UTC()
-	user := &userRow{ID: h.NewUUID(), Email: email, Username: username, FullName: fullName, AuthProvider: &provider,
-		AuthProviderID: &providerUserID, IsActive: true, IsVerified: true}
-	_, err = tx.Exec(ctx, `INSERT INTO users
-	(id, email, username, password_hash, full_name, avatar_url, auth_provider, auth_provider_id,
-	 is_active, is_verified, token_version, last_login_at, created_at, updated_at)
-VALUES ($1, $2, $3, NULL, $4, NULL, $5, $6, true, true, 0, NULL, $7, $7)`,
-		user.ID, user.Email, user.Username, user.FullName, provider, providerUserID, now)
-	if err != nil {
-		return nil, err
-	}
-	return user, nil
 }

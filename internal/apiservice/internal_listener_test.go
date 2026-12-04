@@ -111,20 +111,21 @@ func TestInternalListenerServesInternalRoutes(t *testing.T) {
 // listener and 404 on the api listener; unset, no internal listener exists
 // (fail closed: the paths answer nowhere).
 func TestConfigureServesInternalRoutesOnlyOnTheInternalListener(t *testing.T) {
+	ownedUsersProxies(t)
 	registry := health.NewRegistry(time.Second)
 	off, err := configure(context.Background(), config.Config{APIAddress: "127.0.0.1:0"}, health.NewRegistry(time.Second), quietLogger())
 	if err != nil {
 		t.Fatalf("configure (off): %v", err)
 	}
-	if len(off) != 2 {
-		t.Fatalf("%d components with the internal address unset, want the mail queue drain and the api", len(off))
+	if len(off) != 1 {
+		t.Fatalf("%d components with the internal address unset, want the api", len(off))
 	}
 	components, err := configure(context.Background(), config.Config{APIAddress: "127.0.0.1:0", APIInternalAddress: "127.0.0.1:0"}, registry, quietLogger())
 	if err != nil {
 		t.Fatalf("configure: %v", err)
 	}
-	if len(components) != 3 || registry.RequiredCount() != 2 {
-		t.Fatalf("%d components, %d required checks, want the api, the mail queue drain and the internal listener", len(components), registry.RequiredCount())
+	if len(components) != 2 || registry.RequiredCount() != 2 {
+		t.Fatalf("%d components, %d required checks, want the api and the internal listener", len(components), registry.RequiredCount())
 	}
 	servers := map[string]*httpapi.Server{}
 	for _, component := range components {

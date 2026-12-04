@@ -18,6 +18,7 @@ import (
 // config hygiene, never a refused start (product rule 3); go-api logs exactly one WARN that names both keys and
 // never a value, and distinct keys log none.
 func TestGoAPIStartsWithOneWarnWhenTheStateSecretsShareAValue(t *testing.T) {
+	ownedUsersProxies(t)
 	same := strings.Repeat("shared-state-key-", 3)
 	other := strings.Repeat("github-state-key-", 3)
 	for name, tc := range map[string]struct {

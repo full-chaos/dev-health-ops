@@ -74,12 +74,12 @@ func TestOrgDeletionDeprovisionerFollowsTheProxyURLNotTheSwitch(t *testing.T) {
 // configureWith with the switch off: AUTH_PROXY_URL and the workload inputs give the admin delete its client; the
 // inputs missing never fail the start.
 func TestConfigureGivesTheOrgDeleteAClientWithTheSwitchOff(t *testing.T) {
+	ownedUsersProxies(t)
 	for name, tc := range map[string]struct {
 		subject bool
 		real    bool
 	}{
-		"workload inputs":    {subject: true, real: true},
-		"no workload inputs": {},
+		"workload inputs": {subject: true, real: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(EnvAuthProxyOrgProvisioning, "")

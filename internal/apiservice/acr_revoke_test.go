@@ -97,6 +97,7 @@ func TestAnUnconfiguredACRRevokerIsNilAndSaysSo(t *testing.T) {
 // configure builds the revoker from the process environment: a usable set gives the route a client, an unset one
 // leaves it nil (503), and neither stops start-up.
 func TestConfigureBuildsTheACRRevokerFromTheEnvironment(t *testing.T) {
+	ownedUsersProxies(t)
 	t.Setenv("ENVIRONMENT", "development")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

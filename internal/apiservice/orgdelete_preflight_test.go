@@ -47,6 +47,7 @@ func preflightLines(logs string) []string {
 // fail on it, and logs one line orgdelete_clickhouse_preflight=refused with the
 // named reason -- never the DSN, the login or its password.
 func TestStartLogsARefusedOrgDeletionPreflight(t *testing.T) {
+	ownedUsersProxies(t)
 	const password = "pw-preflight-start-5c1e"
 	for _, tc := range []struct {
 		name, reason string

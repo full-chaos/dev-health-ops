@@ -18,7 +18,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/edtokens"
 )
 
-// Admin user create and update refuse a bad text form with 422 and write nothing: the row count and the stored values do not change.
+// Admin user create and update refuse a bad text form with 422 before any call to auth-service: only the accepted
+// create is forwarded, and go-api writes no users row.
 func TestAdminUserWritesRefuseBadTextFormsAndWriteNothing(t *testing.T) {
 	ctx := context.Background()
 	pool, _ := migratedPostgres(t, ctx)
@@ -32,8 +33,9 @@ VALUES ($1, $2, 'x', 'Before', 'https://example.test/before.png', true, true, $3
 	tokens := edtokens.New(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	auth := tokens.Authenticator(t, policy.PGStore{Pool: pool}, logger)
+	forwards := &usersAdminFake{}
 	mux := http.NewServeMux()
-	for _, route := range admin.Routes(admin.Deps{Pool: pool, Guard: policy.NewGuard(auth, logger), Logger: logger}) {
+	for _, route := range admin.Routes(admin.Deps{Pool: pool, Guard: policy.NewGuard(auth, logger), Logger: logger, UsersAdmin: forwards}) {
 		if strings.HasPrefix(route.Pattern, "/api/v1/admin/users") {
 			mux.Handle(route.Method+" "+route.Pattern, route.Handler)
 		}
@@ -95,15 +97,18 @@ VALUES ($1, $2, 'x', 'Before', 'https://example.test/before.png', true, true, $3
 			}
 		}
 	}
-	if after := count(); after != before+countAcceptedCreates(forms) {
-		t.Errorf("users rows %d -> %d: a refused create wrote a row", before, after)
+	if after := count(); after != before {
+		t.Errorf("users rows %d -> %d: go-api wrote a users row", before, after)
+	}
+	if calls := forwards.take(); len(calls) != countAcceptedCreates(forms) {
+		t.Errorf("auth-service got %q, want only the accepted create", calls)
 	}
 	if name, avatar, email := stored(); name != "Before" || avatar != "https://example.test/before.png" || email != "ir-target@example.com" {
 		t.Errorf("a refused update changed the row: %q %q %q", name, avatar, email)
 	}
 }
 
-// Only the U+FFFD full_name create is accepted, and it writes one row.
+// Only the U+FFFD full_name create is accepted, and it is forwarded once.
 func countAcceptedCreates(forms map[string]string) int {
 	if _, ok := forms["replacement_char"]; ok {
 		return 1

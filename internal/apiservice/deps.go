@@ -236,18 +236,14 @@ type Deps struct {
 	OrgSuspender orgreactivate.Suspender
 	// OrgState reads the organization's state in auth-service whose revision the two verbs above send; set with them.
 	OrgState orgreactivate.StateReader
-	// UsersOwned is AUTH_USERS_OWNED: auth-service owns users, so the go-api
-	// routes and verbs that write public.users refuse; the admin users routes
-	// send their writes to auth-service through UsersAdmin.
-	UsersOwned bool
 	// SSOProvidersOwned is AUTH_SSO_PROVIDERS_OWNED: auth-service owns the SSO providers, so the provider routes call it
 	// through SSOProviders. SSOProviders is nil when it is off.
 	SSOProvidersOwned bool
 	SSOProviders      authprovision.SSOProviders
 	// SSOOrgEntitled replaces the provider routes' org entitlement read (sso.Deps.OrgEntitled) in tests; nil in production.
 	SSOOrgEntitled func(ctx context.Context, orgID string) (bool, error)
-	// UsersAdmin is the client of auth-service's user-admin routes while users
-	// are owned, built from the shared workload token; nil otherwise.
+	// UsersAdmin is the client of auth-service's user-admin routes, built from
+	// the shared workload token; nil when there is none.
 	UsersAdmin authprovision.UsersAdmin
 	// PlatformRolesOwned is AUTH_PLATFORM_ROLES_OWNED: is_superuser is read
 	// from the auth platform role assignments and a public is_superuser write

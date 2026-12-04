@@ -95,7 +95,7 @@ func (r paRow) Scan(dest ...any) error {
 }
 
 func paHandlers(db *paDB) *handlers {
-	return &handlers{store: pgStore{Pool: db}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	return &handlers{store: pgStore{Pool: db, PlatformRolesOwned: true}, usersAdmin: &fakeUsersAdmin{}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 }
 
 func paSet(actions ...string) *rule.Platform {

@@ -118,14 +118,6 @@ func TestSessionsOwnedByAuthTakeEveryPairFromTheIssueRoute(t *testing.T) {
 	alice := changeToken(t, st, changeAlice, "alice@example.com", orgA, "owner", 0)
 	invite := pendingInviteFor(t, ctx, st, ownedOrgD, "alice@example.com")
 	fresh := newcomer(t, ctx, st)
-	// auth-service pins the session to the user's token_version as it reads
-	// it: a password change must be committed before its session is issued.
-	var versionAtIssue int64 = -1
-	route.onCall = func(map[string]any) {
-		if err := st.pool.QueryRow(context.Background(), `SELECT token_version FROM users WHERE id = $1::uuid`, changeAlice).Scan(&versionAtIssue); err != nil {
-			t.Errorf("read token_version at issue: %v", err)
-		}
-	}
 
 	for _, step := range []struct {
 		name, path, token, body, org, amr string
@@ -135,7 +127,6 @@ func TestSessionsOwnedByAuthTakeEveryPairFromTheIssueRoute(t *testing.T) {
 		{"social", "/api/v1/auth/social-login", "", `{"provider": "github", "provider_access_token": "gh-frank"}`, "", "fed"},
 		{"accept-invite", "/api/v1/auth/accept-invite", alice, `{"token": "` + invite + `"}`, ownedOrgD, "pwd"},
 		{"onboard", "/api/v1/auth/onboard", fresh, `{"action": "create_org", "org_name": "Issued Onboarding Org"}`, "", "pwd"},
-		{"change-password", "/api/v1/auth/change-password", alice, changeBody(sessionscenario.Password, newPassword), orgA, "pwd"},
 	} {
 		route.mu.Lock()
 		route.bodies = nil
@@ -164,19 +155,11 @@ func TestSessionsOwnedByAuthTakeEveryPairFromTheIssueRoute(t *testing.T) {
 	if after := refreshTokenRows(t, ctx, st); after != before {
 		t.Fatalf("refresh_tokens went from %d to %d rows; go-api must write none", before, after)
 	}
-	var committed int64
-	if err := st.pool.QueryRow(ctx, `SELECT token_version FROM users WHERE id = $1::uuid`, changeAlice).Scan(&committed); err != nil {
-		t.Fatal(err)
-	}
-	if versionAtIssue != committed || committed == 0 {
-		t.Fatalf("the change-password session was issued at token_version %d, the committed version is %d", versionAtIssue, committed)
-	}
 }
 
 // The executed 503 row: auth-service unreachable, every go-api sign-in route
 // answers 503 with the proxy's unavailable text, mints no pair and writes no
-// refresh_tokens row. A password change is committed before its session is
-// issued, so it stands; the caller signs in again with the new password.
+// refresh_tokens row.
 func TestSessionsOwnedByAuthAnswer503WhenTheIssueRouteIsDown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -184,7 +167,6 @@ func TestSessionsOwnedByAuthAnswer503WhenTheIssueRouteIsDown(t *testing.T) {
 	down := "http://" + refusedaddr.Addr(t)
 	st := startStackWith(t, ctx, issueClient(t, down), nil)
 	before := refreshTokenRows(t, ctx, st)
-	hashBefore := passwordHashOf(t, ctx, st, changeAlice)
 	orgA := st.specs["alice"]["org_id"].(string)
 	alice := changeToken(t, st, changeAlice, "alice@example.com", orgA, "owner", 0)
 	invite := pendingInviteFor(t, ctx, st, ownedOrgD, "alice@example.com")
@@ -196,7 +178,6 @@ func TestSessionsOwnedByAuthAnswer503WhenTheIssueRouteIsDown(t *testing.T) {
 		{"social", "/api/v1/auth/social-login", "", `{"provider": "github", "provider_access_token": "gh-frank"}`},
 		{"accept-invite", "/api/v1/auth/accept-invite", alice, `{"token": "` + invite + `"}`},
 		{"onboard", "/api/v1/auth/onboard", fresh, `{"action": "create_org", "org_name": "Down Onboarding Org"}`},
-		{"change-password", "/api/v1/auth/change-password", alice, changeBody(sessionscenario.Password, newPassword)},
 	} {
 		status, body := changeRequest(t, ctx, st, http.MethodPost, step.path, step.token, step.body)
 		if status != http.StatusServiceUnavailable || !strings.Contains(body, sessionissue.UnavailableText) {
@@ -208,9 +189,6 @@ func TestSessionsOwnedByAuthAnswer503WhenTheIssueRouteIsDown(t *testing.T) {
 	}
 	if after := refreshTokenRows(t, ctx, st); after != before {
 		t.Fatalf("refresh_tokens went from %d to %d rows with the issue route down", before, after)
-	}
-	if passwordHashOf(t, ctx, st, changeAlice) == hashBefore {
-		t.Fatal("the password change was not committed before its session was asked for")
 	}
 }
 

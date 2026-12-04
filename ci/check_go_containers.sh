@@ -671,11 +671,24 @@ smoke_dho() {
   smoke_admin_features_seed "${tag}"
   smoke_migrate_upgrade "${tag}"
 
+  # go-api starts only with the three users-owned proxies on (sessions, local login, credentials) and the workload
+  # inputs their credential reads; the upstream is not dialed at start.
+  local workload_subject
+  workload_subject="$(mktemp)"
+  printf 'container-smoke-subject' >"${workload_subject}"
+  chmod 0644 "${workload_subject}"
   ACTIVE_CONTAINER="${container_name}"
   docker run --detach \
     --name "${container_name}" \
     --publish "127.0.0.1::8080" \
     --publish "127.0.0.1::8000" \
+    --env "AUTH_PROXY_URL=http://auth-service:8095" \
+    --env "AUTH_PROXY_SESSIONS=true" \
+    --env "AUTH_PROXY_LOCAL_LOGIN=true" \
+    --env "AUTH_PROXY_CREDENTIALS=true" \
+    --env "AUTH_WORKLOAD_ISSUER=https://auth.container-smoke.example" \
+    --env "AUTH_WORKLOAD_SUBJECT_FILE=/run/smoke/workload-subject" \
+    --volume "${workload_subject}:/run/smoke/workload-subject:ro" \
     "${CONTAINER_SECURITY_ARGS[@]}" \
     "${tag}" api --http-addr=:8080 --api-addr=:8000 >/dev/null
   operator_address="$(docker port "${container_name}" 8080/tcp 2>/dev/null || true)"; operator_address="${operator_address%%$'\n'*}"
@@ -706,6 +719,7 @@ smoke_dho() {
   exit_code="$(docker inspect --format '{{.State.ExitCode}}' "${container_name}")"
   [ "${exit_code}" = "0" ] || die "dho exited with status ${exit_code}"
   cleanup_active_container
+  rm -f "${workload_subject}"
 
   smoke_query_api "${tag}"
 }

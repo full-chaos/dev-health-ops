@@ -19,9 +19,7 @@ var accountVerbs = []struct {
 	args  []string
 	stdin string
 }{
-	{"users create", runUsersCreate, []string{"--email", "someone@service.dev-health.invalid", "--password-stdin"}, "long-enough-line\n"},
 	{"users list", runUsersList, []string{"--limit", "5"}, ""},
-	{"users update", runUsersUpdate, []string{"--email", "someone@service.dev-health.invalid", "--full-name", "Some One"}, ""},
 	{"orgs create", runOrgsCreate, []string{"--name", "Some Org"}, ""},
 	{"orgs list", runOrgsList, []string{"--limit", "5"}, ""},
 	{"orgs delete", runOrgsDelete, []string{"--org-id", "00000000-0000-4000-8000-000000000001", "--dry-run"}, ""},

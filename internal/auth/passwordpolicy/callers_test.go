@@ -57,8 +57,6 @@ var hopRoutes = []hopRoute{
 const mod = "github.com/full-chaos/dev-health-ops/"
 
 var reviewed = []notPasswordSetting{
-	{kind: "writer", fn: mod + "internal/api/session.handlers.createSocialUser",
-		why: "the INSERT writes the literal NULL as password_hash"},
 	{kind: "edge", fn: mod + "internal/auth/identity.Store.provisionFederated", callee: mod + "internal/auth/identity.insertPublicUser",
 		why: "federatedPublicUser (publicusers.go) sets no PasswordHash"},
 	{kind: "writer", fn: mod + "internal/auth/identity.Store.insertBackfill",

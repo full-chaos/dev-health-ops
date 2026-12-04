@@ -42,16 +42,12 @@ func raisesTokenVersion(sql string) bool {
 // passwordUpdaters are the writers that change an existing user's password; each
 // raises token_version in the same statement.
 var passwordUpdaters = []string{
-	"internal/api/session/changepassword.go",
-	"internal/apiservice/admin/userstore.go",
 	"internal/auth/identity/publicusers.go",
 }
 
 // passwordInserters create a new row: no link can be bound to a principal that
 // did not exist when the link was issued.
 var passwordInserters = []string{
-	"internal/api/session/social.go",
-	"internal/apiservice/admin/userstore.go",
 	"internal/auth/identity/adminusers.go",
 	"internal/auth/identity/publicusers.go",
 	"internal/testsupport/sessionscenario/sessionscenario.go",

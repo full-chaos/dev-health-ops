@@ -199,6 +199,14 @@ With the switch on, auth-service's organization suspend, reactivate and deprovis
 - The tier apply has no human actor: the go-api workload sends `tier` (`community`, `team` or `enterprise`), `source` (`stripe` or `admin`), `managed_by` (`stripe` or `manual`, admin source only) and `intent_seq`, a number go-api raises per organization. An intent at or below the last one applied (auth migration 0059, `auth.organizations.tier_intent_seq`) answers `applied: false` and writes nothing. A Stripe apply keeps the tier of an organization managed manually, as go-api's webhooks do.
 - go-api does not call these routes yet.
 
+### Users owned (go-api)
+
+go-api always acts as if auth-service owns users. It writes no `public.users` row: the admin users writes go to the user-admin routes above, and the credential routes go to auth-service.
+
+- `AUTH_USERS_OWNED` (go-api): `true` is accepted. Unset, empty or `false` is ignored: go-api writes one WARN line per process (`AUTH_USERS_OWNED ignored: users are owned`, with the name and the value) and acts as owned. Any other value is a start-up error.
+- go-api does not start unless `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and `AUTH_PROXY_CREDENTIALS` are `true`. The start error names all three, the ones that are off, and the fix: set them, with `AUTH_PROXY_URL` naming a running auth-service and the workload inputs (the chart does this at `authService.phase` 4).
+- There is no go-api flip-back to local users writes. To roll back go-api, revert the go-api image.
+
 ### Delegated impersonation (go-api)
 
 - `AUTH_PROXY_IMPERSONATION` (go-api; chart value `goApi.authProxy.impersonation`, default off; `true` or `false`, or any other value `strconv.ParseBool` reads (`1`, `t`, `T`, `TRUE`, `True`; `0`, `f`, `F`, `FALSE`, `False`), as for every `AUTH_PROXY_*` flag; any other value leaves the switch off and go-api starts, with one WARN line that names the variable and the value's length, never the value). On, go-api's `POST /api/v1/admin/impersonate` asks auth-service to start a [delegated session](delegated-sessions.md) of the caller's own session, and `POST /api/v1/admin/impersonate/stop` ends it there. auth-service writes go-api's impersonation row and its audit rows; go-api writes neither. Off (or unset), go-api starts and ends its own impersonation row as before.

@@ -17,8 +17,8 @@ import (
 
 // TestOrgCRUDMatchesThePythonAPI is the venue-oracle proof for CHAOS-6305's
 // org and member routes: org list/get/create/patch, member
-// list/add/patch-role/remove, and transfer-ownership. User routes have
-// their own oracle test in CHAOS-6304 (users_oracle_test.go); this test
+// list/add/patch-role/remove, and transfer-ownership. The user writes are
+// auth-service's (users are owned); this test
 // seeds users directly by SQL only as membership targets. DELETE
 // /orgs/{org_id} has its own oracle test, CHAOS-6306's
 // orgdeletion_oracle_test.go.

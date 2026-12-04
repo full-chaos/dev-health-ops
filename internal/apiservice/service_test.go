@@ -113,13 +113,14 @@ func TestNewServerRequiresAnAddress(t *testing.T) {
 // neither configured, the listener check is the only one, and readiness
 // follows the listener alone.
 func TestConfigureRegistersTheListenerReadinessCheck(t *testing.T) {
+	ownedUsersProxies(t)
 	registry := health.NewRegistry(time.Second)
 	components, err := configure(context.Background(), config.Config{APIAddress: "127.0.0.1:0"}, registry, quietLogger())
 	if err != nil {
 		t.Fatalf("configure: %v", err)
 	}
-	if len(components) != 2 {
-		t.Fatalf("%d components, want the mail queue drain + the server", len(components))
+	if len(components) != 1 {
+		t.Fatalf("%d components, want the server", len(components))
 	}
 	if registry.RequiredCount() != 1 {
 		t.Fatalf("%d required checks, want only the listener (no database/valkey configured)", registry.RequiredCount())
@@ -183,6 +184,7 @@ func TestConfigureRegistersTheListenerReadinessCheck(t *testing.T) {
 // comment), so configure() itself must not fail or block on an unreachable
 // database; only the registered check reports it.
 func TestConfigureRegistersTheDatabaseCheckOnlyWhenConfigured(t *testing.T) {
+	ownedUsersProxies(t)
 	registry := health.NewRegistry(time.Second)
 	cfg := config.Config{
 		APIAddress:     "127.0.0.1:0",
@@ -196,8 +198,8 @@ func TestConfigureRegistersTheDatabaseCheckOnlyWhenConfigured(t *testing.T) {
 	if registry.RequiredCount() != 2 {
 		t.Fatalf("%d required checks, want listener + api_database", registry.RequiredCount())
 	}
-	if len(components) != 3 {
-		t.Fatalf("%d components, want the pgx pool component + the mail queue drain + the server", len(components))
+	if len(components) != 2 {
+		t.Fatalf("%d components, want the pgx pool component + the server", len(components))
 	}
 	server := components[len(components)-1].(*httpapi.Server)
 	if err := server.Start(context.Background()); err != nil {
@@ -315,6 +317,7 @@ func apiTestConfig() config.Config {
 // TestConfigureStartsTransportOnlyWithoutADatabase: without a database no
 // caller is authenticated and the api still starts.
 func TestConfigureStartsTransportOnlyWithoutADatabase(t *testing.T) {
+	ownedUsersProxies(t)
 	cfg := apiTestConfig()
 	cfg.APIDatabaseURI = secrets.Value{}
 	if _, err := configure(context.Background(), cfg, health.NewRegistry(time.Second), quietLogger()); err != nil {
@@ -327,6 +330,7 @@ func TestConfigureStartsTransportOnlyWithoutADatabase(t *testing.T) {
 // serve fails in the org scope (503, a dependency is unavailable), where a
 // server without the scope would answer 404.
 func TestConfigureInstallsTheScopeMiddlewaresWithADatabase(t *testing.T) {
+	ownedUsersProxies(t)
 	cfg := apiTestConfig()
 	components, err := configure(context.Background(), cfg, health.NewRegistry(time.Second), quietLogger())
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -31,22 +32,11 @@ func TestRepositoryShadowLoadsPythonOwnedClickHouseProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := conn.Exec(ctx, `
-CREATE TABLE repos (
-	id UUID,
-	org_id String,
-	repo String,
-	provider String,
-	settings String,
-	last_synced DateTime64(9, 'UTC')
-) ENGINE = ReplacingMergeTree(last_synced)
-ORDER BY (org_id, id)`); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 	pythonObserved := time.Date(2026, 7, 23, 12, 1, 0, 0, time.UTC)
 	if err := conn.Exec(
 		ctx,
-		"INSERT INTO repos VALUES (?, ?, ?, ?, ?, ?)",
+		"INSERT INTO repos (id, org_id, repo, provider, settings, last_synced) VALUES (?, ?, ?, ?, ?, ?)",
 		"77777777-7777-4777-8777-777777777777",
 		"org-acme",
 		"acme/api",

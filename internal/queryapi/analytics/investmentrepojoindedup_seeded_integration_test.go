@@ -59,6 +59,7 @@ func TestSankeyTeamNode_SeededRealClickHouse_RepoJoinDoesNotFanOutOnUnmergedRepo
 	}
 	defer func() { _ = conn.Close() }()
 
+	chschema.CreateTables(ctx, t, conn, "repos")
 	for _, stmt := range splitSQLStatements(seededQualitySchemaDDL + seededCoverageExtraDDL) {
 		if err := conn.Exec(ctx, stmt); err != nil {
 			t.Fatalf("exec DDL %q: %v", stmt, err)

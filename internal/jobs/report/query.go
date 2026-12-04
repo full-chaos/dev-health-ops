@@ -394,6 +394,9 @@ type metricDefinition struct {
 	rule string
 	// pooled is set by withPooledChart, never by the registry: the metric is taken over the raw samples of its runs.
 	pooled *pooledChart
+	// allRows is set by completenessRows: every stored row of the key range is an input, whatever the metric's own
+	// column holds (a day with samples and no stored percentile is still a day of the chart).
+	allRows bool
 	// ownersAsOf is set by withRepositoryOwners, never by the registry: the instant the team of a stored row of a
 	// repository-owned table is read at (the owner of its repository).
 	ownersAsOf *time.Time
@@ -634,7 +637,7 @@ func logChartFailure(ctx context.Context, spec ChartSpec, definition metricDefin
 // dedup-guard counters would not describe the chart they are attached to.
 func buildChartWhere(spec ChartSpec, definition metricDefinition) (string, []any, error) {
 	clauses := []string{spec.Metric + " IS NOT NULL"}
-	if definition.rule != "" {
+	if definition.rule != "" || definition.allRows {
 		// A rule has no column of the metric's name. Every stored row is an
 		// input of the rule; the rule itself says when a bucket has no value.
 		clauses = []string{"1"}

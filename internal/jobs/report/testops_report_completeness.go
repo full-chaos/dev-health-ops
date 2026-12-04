@@ -9,10 +9,25 @@ import (
 )
 
 // reportCompletenessApplies is true for a chart of the daily TestOps test rows: each repository day carries
-// report_runs, partial_report_runs and unmarked_report_runs (NULL on a day written before the counts existed). A
-// pooled chart (suite duration percentiles) reads pooled duration samples through its own source and gets no note here.
+// report_runs, partial_report_runs and unmarked_report_runs (NULL on a day written before the counts existed). The pooled
+// suite duration charts read the suite samples of those same repository days, and a lost report drops suites too, so
+// they get the note as well; their counts come from the daily rows (completenessRows).
 func reportCompletenessApplies(definition metricDefinition) bool {
-	return definition.SourceTable == teamkeytables.TestopsTestMetricsDaily.Table && definition.pooled == nil
+	return definition.SourceTable == teamkeytables.TestopsTestMetricsDaily.Table
+}
+
+// completenessRows is the definition whose source and WHERE read the daily rows of a chart: a pooled chart reads
+// samples that hold no counts, so its completeness is read from the daily rows of the same key range, with the owner
+// join of a rate chart and without the NOT NULL test of the metric's own column. The daily test rows hold no
+// service_id, so a service group or filter reads the whole key range.
+func completenessRows(definition metricDefinition) metricDefinition {
+	pooled := definition.pooled
+	if pooled == nil {
+		return definition
+	}
+	definition.pooled = nil
+	definition.allRows = true
+	return withRepositoryOwners(definition, pooled.asOf)
 }
 
 // reportCompletenessQuery reads the completeness counts of the rows a chart aggregates: the same source (newest live
@@ -21,7 +36,7 @@ func reportCompletenessApplies(definition metricDefinition) bool {
 // The sums carry aliases of their own: ClickHouse resolves a column name to a same-named alias, so sum(report_runs)
 // AS report_runs is an aggregate inside an aggregate.
 func reportCompletenessQuery(spec ChartSpec, definition metricDefinition) (string, []any, error) {
-	source, where, parameters, err := chartSource(spec, definition)
+	source, where, parameters, err := chartSource(spec, completenessRows(definition))
 	if err != nil {
 		return "", nil, err
 	}

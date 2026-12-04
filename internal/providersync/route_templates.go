@@ -7,6 +7,12 @@ package providersync
 const (
 	githubRepoRoute = "/repos/{owner}/{repo}"
 
+	// Repository tombstone proofs (CHAOS-9235): the stable-id read of a repository and the credential-liveness reads.
+	githubRepoByIDRoute     = "/repositories/{id}"
+	githubUserRoute         = "/user"
+	githubInstallationRoute = "/installation/repositories"
+	gitlabUserRoute         = "/user"
+
 	githubPullsRoute        = githubRepoRoute + "/pulls"
 	githubPullRoute         = githubRepoRoute + "/pulls/{number}"
 	githubCommitsRoute      = githubRepoRoute + "/commits"

@@ -22,7 +22,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const ctl13902FormSHA256 = "9ba3320ae0b944d58cce59fce7770cf8c297683b6ad4aaff007936c6bbd0368a"
+const ctl13902FormSHA256 = "65bcb9fa8548cbe77b73fc21ea0afef47720dc7dcaf604874ae43fb734c212c2"
 
 const ctl13902Form = `-- CTL-13902-2: the untouched control of testops_test_metrics_daily for CARD-13902-recompute-41 (K3; CHAOS-13902 option (b); lane
 --   l13902-39, 2026-12-04) = CTL-13902-1 with the acp read read-13902-40-acp-1 CHANGES 1-2. ClickHouse, SELECT only, no SET, ONE
@@ -47,9 +47,9 @@ WITH
            FROM clusterAllReplicas('default', system.parts)
            WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active
            GROUP BY h)) AS host_max,
-    0
-      + 0
-      + 0 AS gates
+    throwIf(n_rep < 1 OR n_rep > 10, 'STOP-REPLICA-GATE')
+      + throwIf(tupleElement(host_max, 1) >= 6000000, 'STOP-COST-GATE')
+      + throwIf(tupleElement(host_max, 2) > 150000, 'STOP-PARTS-GATE') AS gates
 SELECT
     toString(raw.rows_raw) AS rows_raw,
     toString(fin.rows_final) AS rows_final,

@@ -84,7 +84,7 @@ func (sink GitHubPullRequestSocialClickHouseEffects) WriteEffect(
 	for _, row := range rows {
 		if err := batch.Append(
 			row.RepoID, row.Number, row.ReviewID, row.Reviewer, row.State,
-			row.SubmittedAt, row.LastSynced, row.SourceID, row.OrgID,
+			row.SubmittedAt, row.LastSynced, row.SourceID, row.OrgID, row.ReviewerType,
 		); err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func (sink GitHubPullRequestSocialClickHouseEffects) inspectReview(
 ) (EffectInspection, error) {
 	var actual pullRequestReviewRow
 	rows, err := sink.Conn.Query(ctx, `
-SELECT reviewer, state, submitted_at, last_synced, source_id, org_id
+SELECT reviewer, state, submitted_at, last_synced, source_id, org_id, reviewer_type
 FROM git_pull_request_reviews FINAL
 WHERE org_id = ? AND repo_id = ? AND number = ? AND review_id = ?`,
 		expected.OrgID, expected.RepoID, expected.Number, expected.ReviewID,
@@ -187,7 +187,7 @@ WHERE org_id = ? AND repo_id = ? AND number = ? AND review_id = ?`,
 		}
 		if err := rows.Scan(
 			&actual.Reviewer, &actual.State, &actual.SubmittedAt,
-			&actual.LastSynced, &actual.SourceID, &actual.OrgID,
+			&actual.LastSynced, &actual.SourceID, &actual.OrgID, &actual.ReviewerType,
 		); err != nil {
 			return EffectConflict, err
 		}
@@ -205,7 +205,8 @@ WHERE org_id = ? AND repo_id = ? AND number = ? AND review_id = ?`,
 	if !actual.LastSynced.UTC().Equal(expected.LastSynced.UTC()) ||
 		actual.Reviewer != expected.Reviewer || actual.State != expected.State ||
 		!actual.SubmittedAt.UTC().Equal(expected.SubmittedAt.UTC()) ||
-		actual.SourceID != nil || actual.OrgID != expected.OrgID {
+		actual.SourceID != nil || actual.OrgID != expected.OrgID ||
+		actual.ReviewerType != expected.ReviewerType {
 		return EffectConflict, nil
 	}
 	return EffectExact, nil

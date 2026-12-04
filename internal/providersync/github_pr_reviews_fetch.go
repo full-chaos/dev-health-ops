@@ -374,7 +374,7 @@ func gitHubPullRequestReviewsQuery(numbers []int, after map[int]string) string {
 		}
 		encodedCursor, _ := json.Marshal(cursor)
 		aliases = append(aliases, fmt.Sprintf(
-			"pr%d: pullRequest(number: %d) { number reviews(first: %d, after: %s) { nodes { id databaseId fullDatabaseId state submittedAt author { login } } pageInfo { hasNextPage endCursor } } }",
+			"pr%d: pullRequest(number: %d) { number reviews(first: %d, after: %s) { nodes { id databaseId fullDatabaseId state submittedAt author { __typename login } } pageInfo { hasNextPage endCursor } } }",
 			index, number, gitHubPullRequestReviewPageSize, encodedCursor,
 		))
 	}

@@ -55,24 +55,11 @@ func TestAIImpactComputeFamilyAgainstRealClickHouse(t *testing.T) {
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "work_items")
+	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range []string{
-		// Production shapes. reviews_count / changes_requested_count are
-		// non-nullable UInt32 with DEFAULT 0; additions/deletions/changed_files
-		// are Nullable(UInt32); merged_at is Nullable(DateTime64) -- three
-		// different nullability shapes in one reader, which is the point.
-		`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, title Nullable(String), body Nullable(String),
-    created_at DateTime64(3, 'UTC'), merged_at Nullable(DateTime64(3, 'UTC')),
-    additions Nullable(UInt32), deletions Nullable(UInt32), changed_files Nullable(UInt32),
-    changes_requested_count UInt32 DEFAULT 0, reviews_count UInt32 DEFAULT 0,
-    author_name Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`,
-		`CREATE TABLE git_pull_request_reviews (
-    repo_id UUID, number UInt32, review_id String, reviewer String, state String,
-    submitted_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number, review_id)`,
+		// git_pull_requests / git_pull_request_reviews are built above by
+		// chschema.CreateTables (production shapes: three nullability shapes in
+		// one reader, which is the point).
 		`CREATE TABLE ai_attribution (
     record_id UUID, org_id UUID, provider LowCardinality(String),
     subject_type LowCardinality(String), subject_id String, repo_id Nullable(UUID),
@@ -422,25 +409,8 @@ func TestAIImpactDedupIsTenantScoped(t *testing.T) {
 	}
 	defer conn.Close()
 
-	// CURRENT keys, from the rekey migrations -- not the stale CREATEs.
-	for _, statement := range []string{
-		`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, created_at DateTime64(3, 'UTC'),
-    merged_at Nullable(DateTime64(3, 'UTC')),
-    additions Nullable(UInt32), deletions Nullable(UInt32), changed_files Nullable(UInt32),
-    changes_requested_count UInt32 DEFAULT 0, reviews_count UInt32 DEFAULT 0,
-    author_name Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`,
-		`CREATE TABLE git_pull_request_reviews (
-    repo_id UUID, number UInt32, review_id String, reviewer String, state String,
-    submitted_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number, review_id)`,
-	} {
-		if err := conn.Exec(ctx, statement); err != nil {
-			t.Fatalf("schema: %v", err)
-		}
-	}
+	// CURRENT keys, from the rekey migrations: chschema.CreateTables builds them.
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests", "git_pull_request_reviews")
 
 	const (
 		sharedRepo = "00000000-0000-4000-8000-00000000ab01"
@@ -536,24 +506,7 @@ func TestAIImpactReviewVersionDedupWithinOneTenant(t *testing.T) {
 	}
 	defer conn.Close()
 
-	for _, statement := range []string{
-		`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, created_at DateTime64(3, 'UTC'),
-    merged_at Nullable(DateTime64(3, 'UTC')),
-    additions Nullable(UInt32), deletions Nullable(UInt32), changed_files Nullable(UInt32),
-    changes_requested_count UInt32 DEFAULT 0, reviews_count UInt32 DEFAULT 0,
-    author_name Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`,
-		`CREATE TABLE git_pull_request_reviews (
-    repo_id UUID, number UInt32, review_id String, reviewer String, state String,
-    submitted_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number, review_id)`,
-	} {
-		if err := conn.Exec(ctx, statement); err != nil {
-			t.Fatalf("schema: %v", err)
-		}
-	}
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests", "git_pull_request_reviews")
 
 	const (
 		orgID  = "00000000-0000-4000-8000-0000000000e1"
@@ -643,16 +596,8 @@ func TestAIImpactAttributionTenantIsolation(t *testing.T) {
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "work_items")
+	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests")
 	for _, statement := range []string{
-		`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, created_at DateTime64(3, 'UTC'),
-    merged_at Nullable(DateTime64(3, 'UTC')),
-    additions Nullable(UInt32), deletions Nullable(UInt32), changed_files Nullable(UInt32),
-    changes_requested_count UInt32 DEFAULT 0, reviews_count UInt32 DEFAULT 0,
-    author_name Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`,
 		`CREATE TABLE ai_attribution (
     record_id UUID, org_id UUID, provider LowCardinality(String),
     subject_type LowCardinality(String), subject_id String, repo_id Nullable(UUID),
@@ -863,20 +808,8 @@ func TestAIImpactLinkageQueryFailureIsObservable(t *testing.T) {
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "work_items")
+	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range []string{
-		`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, title Nullable(String), body Nullable(String),
-    created_at DateTime64(3, 'UTC'), merged_at Nullable(DateTime64(3, 'UTC')),
-    additions Nullable(UInt32), deletions Nullable(UInt32), changed_files Nullable(UInt32),
-    changes_requested_count UInt32 DEFAULT 0, reviews_count UInt32 DEFAULT 0,
-    author_name Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`,
-		`CREATE TABLE git_pull_request_reviews (
-    repo_id UUID, number UInt32, review_id String, reviewer String, state String,
-    submitted_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number, review_id)`,
 		`CREATE TABLE ai_attribution (
     record_id UUID, org_id UUID, provider LowCardinality(String),
     subject_type LowCardinality(String), subject_id String, repo_id Nullable(UUID),
@@ -1033,18 +966,6 @@ INSERT INTO repos (id, repo, last_synced, org_id) VALUES
 
 // aiImpactOwnershipSchema is the schema of the ownership-resolving ai_impact tests.
 var aiImpactOwnershipSchema = []string{
-	`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, title Nullable(String), body Nullable(String),
-    created_at DateTime64(3, 'UTC'), merged_at Nullable(DateTime64(3, 'UTC')),
-    additions Nullable(UInt32), deletions Nullable(UInt32), changed_files Nullable(UInt32),
-    changes_requested_count UInt32 DEFAULT 0, reviews_count UInt32 DEFAULT 0,
-    author_name Nullable(String),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`,
-	`CREATE TABLE git_pull_request_reviews (
-    repo_id UUID, number UInt32, review_id String, reviewer String, state String,
-    submitted_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number, review_id)`,
 	`CREATE TABLE ai_attribution (
     record_id UUID, org_id UUID, provider LowCardinality(String),
     subject_type LowCardinality(String), subject_id String, repo_id Nullable(UUID),
@@ -1165,7 +1086,7 @@ func TestAIImpactComputeFamilyResolvesAnOwnershipOnlyRepo(t *testing.T) {
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "work_items")
+	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range aiImpactOwnershipSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)
@@ -1266,7 +1187,7 @@ func TestAIImpactComputeFamilyTakesCountsAtEachOwnersShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	chschema.CreateTables(ctx, t, conn, "work_items")
+	chschema.CreateTables(ctx, t, conn, "work_items", "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range aiImpactOwnershipSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)

@@ -475,7 +475,7 @@ func normalizeGitLabPullRequest(
 		Body:       optionalGitLabPullString(payload.Description),
 		State:      normalizePRState(stringValue(payload.State), mergedAt),
 		AuthorName: authorName, AuthorEmail: nil, CreatedAt: created.UTC(),
-		MergedAt: mergedAt, ClosedAt: closedAt,
+		MergedAt: mergedAt, ClosedAt: closedAt, AuthorType: gitLabActorType(payload.Author),
 		HeadBranch:            optionalGitLabPullString(payload.SourceBranch),
 		BaseBranch:            optionalGitLabPullString(payload.TargetBranch),
 		FirstReviewAt:         review.FirstReviewAt,

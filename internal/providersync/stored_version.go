@@ -37,13 +37,13 @@ INSERT INTO git_pull_requests (
   created_at, merged_at, closed_at, head_branch, base_branch,
   additions, deletions, changed_files, first_review_at, first_comment_at,
   changes_requested_count, reviews_count, comments_count, last_synced,
-  source_id, org_id
+  source_id, org_id, author_type
 )`
 
 const pullRequestReviewInsert = `
 INSERT INTO git_pull_request_reviews (
   repo_id, number, review_id, reviewer, state, submitted_at,
-  last_synced, source_id, org_id
+  last_synced, source_id, org_id, reviewer_type
 )`
 
 func contractColumns(rule storedversion.Rule, names ...string) []storedversion.Column {
@@ -87,6 +87,7 @@ var pullRequestContract = storedversion.Contract{Writer: "provider_sync", Table:
 	},
 	contractColumns(storedversion.Stated, "comments_count"),
 	contractColumns(storedversion.Writer, "last_synced", "source_id", "org_id"),
+	contractColumns(storedversion.Stated, "author_type"),
 )}
 
 // pullRequestReviewContract: a review row states every column.
@@ -94,6 +95,7 @@ var pullRequestReviewContract = storedversion.Contract{Writer: "provider_sync", 
 	contractColumns(storedversion.Identity, "repo_id", "number", "review_id"),
 	contractColumns(storedversion.Stated, "reviewer", "state", "submitted_at"),
 	contractColumns(storedversion.Writer, "last_synced", "source_id", "org_id"),
+	contractColumns(storedversion.Stated, "reviewer_type"),
 )}
 
 func pullRequestCarry(row pullRequestRow) map[string]bool {
@@ -125,7 +127,7 @@ func pullRequestValues(row pullRequestRow) []any {
 		nullableTimePointer(row.ClosedAt), nullableStringPointer(row.HeadBranch), nullableStringPointer(row.BaseBranch),
 		row.Additions, row.Deletions, row.ChangedFiles, nullableTimePointer(row.FirstReviewAt),
 		nullableTimePointer(row.FirstCommentAt), row.ChangesRequestedCount, row.ReviewsCount,
-		row.CommentsCount, row.LastSynced, nullableStringPointer(row.SourceID), row.OrgID,
+		row.CommentsCount, row.LastSynced, nullableStringPointer(row.SourceID), row.OrgID, row.AuthorType,
 	}
 }
 

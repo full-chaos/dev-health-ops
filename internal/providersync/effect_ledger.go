@@ -73,6 +73,44 @@ func withoutReportMemberPath(row json.RawMessage) json.RawMessage {
 	return append(append(json.RawMessage(nil), row[:at]...), '}')
 }
 
+// digestOmittedActorType names the actor type field of a destination's rows (CHAOS-7987). The digest leaves it out, so a
+// chunk a build without the field prepared and a build with it prepares again share one digest across a workers roll. The
+// value is from a closed set (validActorType), so it holds no quote or escape.
+var digestOmittedActorType = map[string]string{
+	"git_pull_request_reviews": "reviewer_type",
+	"git_pull_requests":        "author_type",
+}
+
+// withoutActorType removes one `"<key>":"<value>"` member from a compact row object, wherever it stands (a projected row
+// has sorted keys). A quote inside another string value is escaped, so the member text cannot occur inside one.
+func withoutActorType(row json.RawMessage, key string) json.RawMessage {
+	member := []byte(`"` + key + `":"`)
+	for from := 0; ; {
+		at := bytes.Index(row[from:], member)
+		if at < 0 {
+			return row
+		}
+		at += from
+		if at == 0 || (row[at-1] != ',' && row[at-1] != '{') {
+			from = at + 1
+			continue
+		}
+		end := bytes.IndexByte(row[at+len(member):], '"')
+		if end < 0 {
+			return row
+		}
+		stop := at + len(member) + end + 1
+		start := at
+		switch {
+		case row[at-1] == ',':
+			start = at - 1
+		case stop < len(row) && row[stop] == ',':
+			stop++
+		}
+		return append(append(json.RawMessage(nil), row[:start]...), row[stop:]...)
+	}
+}
+
 func BuildEffectBatch(
 	destination string,
 	recovery EffectRecoveryPolicy,
@@ -109,6 +147,15 @@ func BuildEffectBatch(
 		return bytes.Compare(canonical[left], canonical[right]) < 0
 	})
 	digested := canonical
+	if key, ok := digestOmittedActorType[destination]; ok {
+		digested = make([]json.RawMessage, len(canonical))
+		for index, row := range canonical {
+			digested[index] = withoutActorType(row, key)
+		}
+		sort.Slice(digested, func(left, right int) bool {
+			return bytes.Compare(digested[left], digested[right]) < 0
+		})
+	}
 	if destination == "test_suite_results" {
 		digested = make([]json.RawMessage, len(canonical))
 		for index, row := range canonical {

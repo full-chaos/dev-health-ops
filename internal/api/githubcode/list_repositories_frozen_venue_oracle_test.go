@@ -117,15 +117,19 @@ var knownBaseDifferences = map[string]string{
 	"//ghe.test/api/v3":               "a base with no scheme: Python's transport tries the request and raises ValueError, Go refuses before any request",
 }
 
-// credentialBaseDifferences are the bases that hold a credential in their path (CHAOS-8034), each a NAMED difference: a 404
-// puts the request URL in the error text, Python prints it as it is, Go hides the credential (restcore.redactRequestURL).
-// The key is the base; the value is the name of the difference.
+// notFoundURLTailDifference is the ONE named difference of a 404 (CHAOS-7948): the frozen Python text ends with the request
+// URL, Go's text names the provider and the operation only. A scenario whose recorded Python result is such a text is pinned
+// as this known difference; every other scenario, and the requests of this one, still compare.
+const notFoundURLTailDifference = "D7948-notfound-url-tail: Python's 404 text ends with the request URL, Go's text holds no URL"
+
+// credentialBaseDifferences are the bases that hold a credential in their path (CHAOS-8034): a 404 on them is the known
+// difference above, and a 200 on them is compared.
 var credentialBaseDifferences = map[string]string{
-	"https://ghe.test/token/" + basePathMarker + "/api/v3":   "D8034-token-segment: Python prints the credential after a protected name in the base path, Go hides it",
-	"https://ghe.test/token-" + basePathMarker + "/api/v3":   "D8034-protected-word-segment: Python prints a base path segment that holds a protected word, Go hides it",
-	"https://ghe.test/" + basePathMarker + "-secret/api/v3":  "D8034-secret-suffix-segment: Python prints a base path segment that ends in a protected word, Go hides it",
-	"https://ghe.test/api/v3;access_token=" + basePathMarker: "D8034-path-parameter: Python prints a protected path parameter of the base, Go hides its value",
-	"https://ghe.test/token%2F" + basePathMarker + "/api/v3": "D8034-encoded-separator: Python prints a protected name with an encoded separator in the base path, Go hides the segment",
+	"https://ghe.test/token/" + basePathMarker + "/api/v3":   notFoundURLTailDifference,
+	"https://ghe.test/token-" + basePathMarker + "/api/v3":   notFoundURLTailDifference,
+	"https://ghe.test/" + basePathMarker + "-secret/api/v3":  notFoundURLTailDifference,
+	"https://ghe.test/api/v3;access_token=" + basePathMarker: notFoundURLTailDifference,
+	"https://ghe.test/token%2F" + basePathMarker + "/api/v3": notFoundURLTailDifference,
 }
 
 // basePathMarker is the planted credential value of those bases; it must not look like a credential of any provider.
@@ -479,6 +483,14 @@ func TestListRepositoriesVenueOracleMatchesFrozenPython(t *testing.T) {
 			// D4037: Go refuses a next page on another origin (no request, no token); Python follows it and sends the
 			// token. The scenario is a named known difference: Python must have made the cross-origin request.
 			s.Known = "D4037: Go refuses a next-page Link on another origin; Python follows it and sends the token"
+		}
+		if text, ok := pythonResult.(string); ok && !s.Loose && !strings.HasPrefix(s.Known, notMeasured) &&
+			strings.HasPrefix(text, "NotFoundException: ") && strings.Contains(text, " resource not found on ") {
+			s.Known = notFoundURLTailDifference
+			// only the URL tail may differ: Go's text is the recorded Python text up to the last ": ".
+			if cut := strings.LastIndex(text, ": "); fmt.Sprint(got) != text[:cut] {
+				t.Errorf("scenario %d (%s): Go's 404 text differs from Python's by more than the URL tail\n go     %v\n python %s", index, describe(s), got, text)
+			}
 		}
 		if s.Known != "" {
 			var pythonRequests [][2]string

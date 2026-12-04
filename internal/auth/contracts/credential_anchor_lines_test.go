@@ -376,6 +376,14 @@ func anchorUpdateRequested(getenv func(string) string) (bool, error) {
 // source. Only the update switch calls it.
 func regenerateAnchorFiles(t *testing.T, root string, document []byte) {
 	t.Helper()
+	if err := os.WriteFile(filepath.Join("credentialanchors", "credential-anchor-lines.json"), buildAnchorPinFile(t, root, document), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// buildAnchorPinFile is the bytes the re-pin switch writes: the pin file cut from the registry and the current source.
+func buildAnchorPinFile(t *testing.T, root string, document []byte) []byte {
+	t.Helper()
 	refs, err := collectCredentialAnchorRefs(document)
 	if err != nil {
 		t.Fatal(err)
@@ -482,9 +490,7 @@ func regenerateAnchorFiles(t *testing.T, root string, document []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join("credentialanchors", "credential-anchor-lines.json"), append(encoded, '\n'), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return append(encoded, '\n')
 }
 
 func loadAnchorPins(t *testing.T) []anchorPin {
@@ -524,6 +530,21 @@ func TestCredentialClassAnchorsPointAtTheirPinnedLineText(t *testing.T) {
 	}
 	t.Logf("anchors: %d checked by symbol (%d with a range end), %d in web/acr (counted, not checked)", report.checked, report.ranged, report.foreign)
 	t.Logf("citation note: %d of %d anchors cite a line other than the one their pin resolves to", report.drift, report.checked)
+}
+
+func TestTheAnchorRegeneratorOutputEqualsTheCheckedInPinFile(t *testing.T) {
+	root := testRoot(t)
+	raw, err := os.ReadFile(filepath.Join(ContractsDir(root), "credential-classes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join("credentialanchors", "credential-anchor-lines.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := buildAnchorPinFile(t, root, raw); !bytes.Equal(got, want) {
+		t.Errorf("the re-pin switch would rewrite credentialanchors/credential-anchor-lines.json (%d bytes, checked in %d): re-point the drifted anchors in credential-classes.json and re-pin (CREDENTIAL_ANCHOR_UPDATE=1)", len(got), len(want))
+	}
 }
 
 func TestTheAnchorUpdateRefusesUnderCI(t *testing.T) {
@@ -1218,5 +1239,38 @@ func TestCredentialAnchorLineCheckRefusesASymlinkOutOfTheCheckout(t *testing.T) 
 	}
 	if strings.Contains(strings.Join(report.failures, "\n"), "SECRET-OUTSIDE") {
 		t.Errorf("the outside file leaked: %v", report.failures)
+	}
+}
+
+func TestTheWorkloadTokenBootstrapAnchorCitesTheSignerConstruction(t *testing.T) {
+	root := testRoot(t)
+	raw, err := os.ReadFile(filepath.Join(ContractsDir(root), "credential-classes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := collectCredentialAnchorRefs(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, ref := range refs {
+		if ref.classID != "workload_token" || ref.where != "bootstrap/anchors[0]" {
+			continue
+		}
+		found++
+		lines, err := readAnchorFile(root, ref.path, map[string][]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref.line < 1 || ref.line > len(lines) {
+			t.Fatalf("%s:%d is outside the file", ref.path, ref.line)
+		}
+		text := strings.TrimSpace(lines[ref.line-1])
+		if strings.HasPrefix(text, "//") || !strings.Contains(text, "token.NewFileSigner(") {
+			t.Errorf("workload_token bootstrap anchor %s:%d must cite the token.NewFileSigner construction, not %q", ref.path, ref.line, text)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("workload_token bootstrap anchors[0] found %d times, want 1", found)
 	}
 }

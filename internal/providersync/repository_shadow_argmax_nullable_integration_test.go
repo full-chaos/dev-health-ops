@@ -9,6 +9,7 @@ import (
 
 	stdclickhouse "github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -48,26 +49,18 @@ func TestRepositoryShadowLoadReturnsNewestNullSettingsAsDefaultNotStaleValue(t *
 	// Nullable(String) in production, unlike the pre-existing
 	// repository_shadow_clickhouse_integration_test.go fixture's ad-hoc
 	// NOT NULL `settings String` schema, which cannot reproduce this bug).
-	if err := conn.Exec(ctx, `
-CREATE TABLE repos (
-	id UUID, org_id String, repo String, provider String,
-	settings Nullable(String),
-	last_synced DateTime64(9, 'UTC')
-) ENGINE = ReplacingMergeTree(last_synced)
-ORDER BY (org_id, id)`); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 
 	older := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	newer := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	staleSettings := `{"source":"github","default_branch":"main"}`
 
-	if err := conn.Exec(ctx, "INSERT INTO repos VALUES (?, ?, ?, ?, ?, ?)",
+	if err := conn.Exec(ctx, "INSERT INTO repos (id, org_id, repo, provider, settings, last_synced) VALUES (?, ?, ?, ?, ?, ?)",
 		"77777777-7777-4777-8777-777777777777", "org-4547", "acme/api", "github", staleSettings, older,
 	); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.Exec(ctx, "INSERT INTO repos VALUES (?, ?, ?, ?, ?, ?)",
+	if err := conn.Exec(ctx, "INSERT INTO repos (id, org_id, repo, provider, settings, last_synced) VALUES (?, ?, ?, ?, ?, ?)",
 		"77777777-7777-4777-8777-777777777777", "org-4547", "acme/api", "github", nil, newer,
 	); err != nil {
 		t.Fatal(err)

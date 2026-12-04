@@ -1025,7 +1025,16 @@ func (s *runner) testopsRisk() (result, error) {
 	if known != "" {
 		return nil, fail("testops_risk_known_missing_now_served_by_go: remove the marker in routing-ops.txt")
 	}
-	return result{"status": r.status, "plane": planeValue(r), "has_errors": errs}, nil
+	obj, ok := asMap(asMap(r.body)["data"])["testopsRisk"].(map[string]any)
+	if !ok {
+		return nil, fail("testops_risk_data_shape")
+	}
+	if obj["orgId"] == nil {
+		return nil, fail("testops_risk_field_missing=orgId")
+	}
+	// Row count is reported, not gated: thin history is legitimate (same rule as seededRead).
+	series, _ := obj["timeseries"].([]any)
+	return result{"status": r.status, "plane": planeValue(r), "has_errors": errs, "row_count": len(series)}, nil
 }
 
 // testopsRiskPage is the page that failed in the field: 200 and no ServiceUnavailable panel.

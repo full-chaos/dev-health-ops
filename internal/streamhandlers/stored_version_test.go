@@ -136,8 +136,37 @@ func TestExternalKindsOfContractTablesAllHaveContracts(t *testing.T) {
 }
 
 // A contract with no kept column reads nothing before writing.
+// The sink reads the current version only for a contract that keeps a column (external_clickhouse.go: the
+// read is gated on contract.Reads()). Every external contract keeps one now: review.v1 was the last that kept
+// none, until reviewer_type (CHAOS-7987). So the strict half is pinned on review.v1's own columns without
+// reviewer_type, the contract it had before: it keeps no column and does not read; reviewer_type alone makes
+// the review writer read.
 func TestWritersWithoutKeptColumnsDoNotReadTheCurrentVersion(t *testing.T) {
-	sink := &productSink{batch: &productBatch{}, queryErr: errors.New("must not read")}
+	var before storedversion.Contract
+	before.Writer, before.Table = externalReviewContract.Writer, externalReviewContract.Table
+	for _, column := range externalReviewContract.Columns {
+		if column.Name != "reviewer_type" {
+			before.Columns = append(before.Columns, column)
+		}
+	}
+	if len(before.Columns) != len(externalReviewContract.Columns)-1 {
+		t.Fatalf("review.v1 has no reviewer_type column to take out: %d columns", len(externalReviewContract.Columns))
+	}
+	if before.Reads() || len(before.Kept()) != 0 {
+		t.Fatalf("a contract that keeps no column must not read: kept %v", before.Kept())
+	}
+	if !externalReviewContract.Reads() || len(externalReviewContract.Kept()) != 1 || externalReviewContract.Kept()[0] != "reviewer_type" {
+		t.Fatalf("review.v1 must keep exactly reviewer_type: kept %v", externalReviewContract.Kept())
+	}
+}
+
+// review.v1 keeps reviewer_type (CHAOS-7987: a pushed review states no actor type, so the held one is kept), so
+// it reads the current versions once per batch and then inserts.
+func TestTheReviewWriterReadsTheHeldActorTypeOnce(t *testing.T) {
+	if !externalReviewContract.Reads() {
+		t.Fatal("review.v1 keeps reviewer_type, so its contract must read the current version")
+	}
+	sink := &productSink{batch: &productBatch{}}
 	writer, err := NewClickHouseExternalBatchSink(sink)
 	if err != nil {
 		t.Fatal(err)
@@ -152,8 +181,11 @@ func TestWritersWithoutKeptColumnsDoNotReadTheCurrentVersion(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if sink.queryCalls != 0 || !sink.batch.sent {
-		t.Fatalf("reads = %d, sent = %v; want no read and one insert", sink.queryCalls, sink.batch.sent)
+	if sink.queryCalls != 1 || !sink.batch.sent {
+		t.Fatalf("reads = %d, sent = %v; want one read and one insert", sink.queryCalls, sink.batch.sent)
+	}
+	if !strings.Contains(sink.lastQuery, "git_pull_request_reviews") || !strings.Contains(sink.lastQuery, "reviewer_type") {
+		t.Fatalf("the read is %q; want the current reviewer_type of git_pull_request_reviews", sink.lastQuery)
 	}
 }
 

@@ -32,8 +32,8 @@ func TestBaseURLPathCredentialNamedDifferences(t *testing.T) {
 			if !ok {
 				t.Fatalf("err = %v, want an *Error", err)
 			}
-			if typed.Class != "NotFoundException" || !strings.HasSuffix(typed.Message, ": "+row.wantURL) {
-				t.Fatalf("Go's text changed: %s: %s\n want the URL %s", typed.Class, typed.Message, row.wantURL)
+			if typed.Class != "NotFoundException" || strings.Contains(typed.Message, "://") || strings.Contains(typed.Message, row.wantURL) {
+				t.Fatalf("Go's text holds a URL tail: %s: %s", typed.Class, typed.Message)
 			}
 			if strings.Contains(typed.Message, basePathMarker) {
 				t.Fatalf("the error text carries the credential: %s", typed.Message)

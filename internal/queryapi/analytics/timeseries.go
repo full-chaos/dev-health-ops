@@ -279,12 +279,17 @@ func CompileTimeseries(req TimeseriesRequest, orgID string, timeoutSeconds int, 
 	measureExpr = "toFloat64(" + measureExpr + ")"
 
 	dateCol := firstDateFilterToken(dateFilter)
+	completeness := readsReportCompleteness(req.Measure)
+	completenessSQL := ""
+	if completeness {
+		completenessSQL = reportCompletenessColumns
+	}
 
 	sql := fmt.Sprintf(`
 SELECT
     date_trunc('%s', %s) AS bucket,
     %s AS dimension_value,
-    %s AS value
+    %s AS value%s
 FROM %s
 %s
 WHERE %s
@@ -293,7 +298,7 @@ WHERE %s
 GROUP BY bucket, %s
 ORDER BY bucket ASC, value DESC, %s ASC
 %s
-`, dateTruncUnit(req.Interval), dateCol, dimOut, measureExpr, source, extraClauses, dateFilter, alias, fc.sql, dimGroup, dimGroup, statementSettings(source, timeoutSeconds))
+`, dateTruncUnit(req.Interval), dateCol, dimOut, measureExpr, completenessSQL, source, extraClauses, dateFilter, alias, fc.sql, dimGroup, dimGroup, statementSettings(source, timeoutSeconds))
 
 	bindings := []clickhouse.Binding{
 		{Name: "org_id", Value: orgID},
@@ -303,7 +308,75 @@ ORDER BY bucket ASC, value DESC, %s ASC
 	bindings = append(bindings, fc.bindings...)
 	bindings = append(bindings, contextBindings...)
 
-	return compiledQuery{sql: sql, bindings: bindings}, nil
+	return compiledQuery{sql: sql, bindings: bindings, completeness: completeness}, nil
+}
+
+// readsReportCompleteness reports whether a series of the measure reads the daily test rows, so the report completeness
+// of a bucket rides in the statement of its value. TEST_SUITE_DURATION_P95 reads suite samples: its buckets take the
+// completeness of a TEST_PASS_RATE read of the same series (attachReportCompleteness). The investment path refuses every
+// TEST_* measure (dbExpression), so a compiled TEST_* read is always off it.
+func readsReportCompleteness(measure Measure) bool {
+	switch measure {
+	case MeasureTestPassRate, MeasureTestFailureRate, MeasureTestFlakeRate:
+		return true
+	}
+	return false
+}
+
+// reportCompletenessColumns are the report completeness of a bucket's live repository days of
+// testops_test_metrics_daily, the rule of the stored-report note (jobs/report/testops_report_completeness.go) and of
+// testopsTestWindow: the three run counts summed over the days that carry them, and the days with any NULL count (stored
+// before the counts) counted as unmeasured, never as complete. Each repository day is one row of a group: the source keeps
+// the newest live row of a key and the owner join one row per owning team. The aliases differ from the column names,
+// which ClickHouse would resolve inside the aggregate.
+const reportCompletenessColumns = `,
+    toUInt64(ifNull(sum(report_runs), 0)) AS completeness_runs,
+    toUInt64(ifNull(sum(partial_report_runs), 0)) AS completeness_partial_runs,
+    toUInt64(ifNull(sum(unmarked_report_runs), 0)) AS completeness_unmarked_runs,
+    toUInt64(countIf(report_runs IS NULL OR partial_report_runs IS NULL OR unmarked_report_runs IS NULL)) AS completeness_unmeasured_days`
+
+// completenessScan holds the four completeness columns of a row.
+type completenessScan struct{ runs, partial, unmarked, unmeasuredDays uint64 }
+
+func (c *completenessScan) dest() []any {
+	return []any{&c.runs, &c.partial, &c.unmarked, &c.unmeasuredDays}
+}
+
+func (c completenessScan) value() *model.TestOpsReportCompleteness {
+	return &model.TestOpsReportCompleteness{
+		ReportRuns: int(c.runs), PartialRuns: int(c.partial), UnmarkedRuns: int(c.unmarked), UnmeasuredDays: int(c.unmeasuredDays),
+	}
+}
+
+// reportCompletenessReadMeasure is the measure whose series carries the completeness a pooled TEST_* series takes: the
+// same dimension, owner join and filters over the daily test rows. A pooled bucket holds samples only of the live
+// repository days of that table (testopspooled.LiveRepoDays), so each of its buckets has a bucket in that read.
+func reportCompletenessReadMeasure(measure Measure) (Measure, bool) {
+	if measure == MeasureTestSuiteDurationP95 {
+		return MeasureTestPassRate, true
+	}
+	return "", false
+}
+
+// attachReportCompleteness sets each bucket of results to the completeness of the same series and day in from.
+func attachReportCompleteness(results, from []model.TimeseriesResult) {
+	type key struct {
+		scope     model.TimeseriesScope
+		dimension string
+		day       string
+	}
+	known := map[key]*model.TestOpsReportCompleteness{}
+	for _, series := range from {
+		for _, bucket := range series.Buckets {
+			known[key{series.Scope, series.DimensionValue, bucket.Date.String()}] = bucket.ReportCompleteness
+		}
+	}
+	for i := range results {
+		for j := range results[i].Buckets {
+			bucket := &results[i].Buckets[j]
+			bucket.ReportCompleteness = known[key{results[i].Scope, results[i].DimensionValue, bucket.Date.String()}]
+		}
+	}
 }
 
 // ExecuteTimeseries runs the compiled query and groups rows by
@@ -384,7 +457,12 @@ func ExecuteTimeseries(ctx context.Context, client QueryClient, q compiledQuery,
 		var bucketValue *time.Time
 		var dimValueValue *string
 		var value *float64 // nullable scan destination -- see this func's doc comment (CHAOS-4657)
-		if scanErr := rows.Scan(&bucketValue, &dimValueValue, &value); scanErr != nil {
+		var completeness completenessScan
+		dest := []any{&bucketValue, &dimValueValue, &value}
+		if q.completeness {
+			dest = append(dest, completeness.dest()...)
+		}
+		if scanErr := rows.Scan(dest...); scanErr != nil {
 			return nil, fmt.Errorf("scan: %w", scanErr)
 		}
 		var bucketDay time.Time
@@ -399,7 +477,11 @@ func ExecuteTimeseries(ctx context.Context, client QueryClient, q compiledQuery,
 		if _, seen := buckets[dimValue]; !seen {
 			order = append(order, dimValue)
 		}
-		buckets[dimValue] = append(buckets[dimValue], model.TimeseriesBucket{Date: bucket, Value: value})
+		point := model.TimeseriesBucket{Date: bucket, Value: value}
+		if q.completeness {
+			point.ReportCompleteness = completeness.value()
+		}
+		buckets[dimValue] = append(buckets[dimValue], point)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("rows: %w", err)
@@ -487,11 +569,16 @@ func CompileOrgTimeseries(req TimeseriesRequest, orgID string, timeoutSeconds in
 		return compiledQuery{}, false, err
 	}
 	source, alias, dateFilter := nonInvestmentSourceAndDateFilter(req.Measure)
+	completeness := readsReportCompleteness(req.Measure)
+	completenessSQL := ""
+	if completeness {
+		completenessSQL = reportCompletenessColumns
+	}
 	sql := fmt.Sprintf(`
 SELECT
     date_trunc('%s', %s) AS bucket,
     toFloat64(%s) AS numerator,
-    toFloat64(%s) AS denominator
+    toFloat64(%s) AS denominator%s
 FROM %s
 WHERE %s
   AND %s.org_id = {org_id:String}
@@ -499,14 +586,14 @@ WHERE %s
 GROUP BY bucket
 ORDER BY bucket ASC
 %s
-`, dateTruncUnit(req.Interval), firstDateFilterToken(dateFilter), numerator, denominator, source, dateFilter, alias, fc.sql, statementSettings(source, timeoutSeconds))
+`, dateTruncUnit(req.Interval), firstDateFilterToken(dateFilter), numerator, denominator, completenessSQL, source, dateFilter, alias, fc.sql, statementSettings(source, timeoutSeconds))
 	bindings := []clickhouse.Binding{
 		{Name: "org_id", Value: orgID},
 		{Name: "start_date", Value: dateBindingValue(req.StartDate.Time())},
 		{Name: "end_date", Value: dateBindingValue(req.EndDate.Time())},
 	}
 	bindings = append(bindings, fc.bindings...)
-	return compiledQuery{sql: sql, bindings: bindings}, true, nil
+	return compiledQuery{sql: sql, bindings: bindings, completeness: completeness}, true, nil
 }
 
 // orgMeasureLabel is a fixed label for the log line, so no request text reaches the log.
@@ -555,7 +642,12 @@ func ExecuteOrgTimeseries(ctx context.Context, client QueryClient, q compiledQue
 	for rows.Next() {
 		var bucketValue *time.Time
 		var num, den *float64
-		if scanErr := rows.Scan(&bucketValue, &num, &den); scanErr != nil {
+		var completeness completenessScan
+		dest := []any{&bucketValue, &num, &den}
+		if q.completeness {
+			dest = append(dest, completeness.dest()...)
+		}
+		if scanErr := rows.Scan(dest...); scanErr != nil {
 			return model.TimeseriesResult{}, fmt.Errorf("scan: %w", scanErr)
 		}
 		var bucketDay time.Time
@@ -577,7 +669,11 @@ func ExecuteOrgTimeseries(ctx context.Context, client QueryClient, q compiledQue
 		slog.DebugContext(ctx, "analytics: org series point",
 			"measure", orgMeasureLabel(measure), "bucket", bucketDay.Format("2006-01-02"),
 			"numerator", num, "denominator", den, "has_value", value != nil)
-		buckets = append(buckets, model.TimeseriesBucket{Date: graphqldate.New(bucketDay), Value: value})
+		point := model.TimeseriesBucket{Date: graphqldate.New(bucketDay), Value: value}
+		if q.completeness {
+			point.ReportCompleteness = completeness.value()
+		}
+		buckets = append(buckets, point)
 	}
 	if err := rows.Err(); err != nil {
 		return model.TimeseriesResult{}, fmt.Errorf("rows: %w", err)

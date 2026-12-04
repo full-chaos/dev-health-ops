@@ -1621,7 +1621,20 @@ topology](#queue-topology)):**
   `devhealth_sync_coverage_cache_invalidations_emitted_total{provider}` and
   `..._consumed_total{provider}`; `emitted - consumed > 0` is the alert.
   `invalidate_cache_for_event` now bumps the same epoch, so the webhook
-  producer clears the home cache too. **Deployment coupling:** the Python
+  producer clears the home cache too. The metrics_daily finalize
+  (`daily.FinalizeHandler`) bumps the same epoch after `CompleteFinalize`
+  commits, because the post-sync daily metrics land after the sync-run bump
+  (5s bound; failure logs
+  `daily finalize: coverage cache epoch bump failed after commit` with
+  `dependency=valkey`, counts
+  `daily_finalize_coverage_cache_bump_failed_total`, and never fails the
+  committed finalize). With `VALKEY_URI` set, the daily family opens Valkey on
+  the first finalize, not at boot: the bump is optional, so an
+  unreachable Valkey costs the bump only and never stops the worker group
+  that serves `metrics` (and with it its other queues). A failed open is tried
+  again on the next finalize. With `VALKEY_URI` unset, the family builds
+  without the bump and logs a warning.
+  **Deployment coupling:** the Python
   API reads `REDIS_URL`, the Go worker reads `VALKEY_URI`; both must name
   the SAME Valkey and DB — every checked-in deployment uses
   `redis://valkey:6379/1`, and `internal/storage/valkey/factory.go`'s

@@ -45,6 +45,9 @@ var errDiscovery = errors.New("oidc: discovery failed")
 // issuer (OpenID Connect Discovery 1.0 section 4.3).
 func resolveMetadata(ctx context.Context, client *http.Client, cfg ProviderConfig) (metadata, error) {
 	if cfg.TokenEndpoint != "" && cfg.JWKSURI != "" {
+		if err := checkMetadataEndpoints(cfg.TokenEndpoint, cfg.UserinfoEndpoint, cfg.JWKSURI); err != nil {
+			return metadata{}, err
+		}
 		return metadata{Issuer: cfg.Issuer, TokenEndpoint: cfg.TokenEndpoint,
 			UserinfoEndpoint: cfg.UserinfoEndpoint, JWKSURI: cfg.JWKSURI}, nil
 	}
@@ -86,7 +89,24 @@ func resolveMetadata(ctx context.Context, client *http.Client, cfg ProviderConfi
 	if tokenEndpoint == "" || jwksURI == "" {
 		return metadata{}, recordAs(msgDiscoveryEndpoints, fmt.Errorf("%w: document is missing required endpoints", errDiscovery))
 	}
+	if err := checkMetadataEndpoints(tokenEndpoint, userinfoEndpoint, jwksURI); err != nil {
+		return metadata{}, err
+	}
 	return metadata{Issuer: issuer, TokenEndpoint: tokenEndpoint, UserinfoEndpoint: userinfoEndpoint, JWKSURI: jwksURI}, nil
+}
+
+// checkMetadataEndpoints applies requireHTTPSEndpoint to the endpoints the callback calls; an empty userinfo endpoint is none.
+func checkMetadataEndpoints(token, userinfo, jwks string) error {
+	if err := requireHTTPSEndpoint(endpointToken, token); err != nil {
+		return err
+	}
+	if err := requireHTTPSEndpoint(endpointJWKS, jwks); err != nil {
+		return err
+	}
+	if userinfo != "" {
+		return requireHTTPSEndpoint(endpointUserinfo, userinfo)
+	}
+	return nil
 }
 
 // errFetchFailed is a request that failed in transport or answered a status of 400 or above. errDocumentRefused is a

@@ -65,9 +65,10 @@ func TestGitHubPullRequestReviewRowMatchesFrozenPythonProducer(t *testing.T) {
 	compareRowsAgainstPythonOracle(
 		t, "github/prreviews/row", oracleReviewCases(), buildReviewRowForOracle,
 		map[string]string{
-			"last_synced": "stamped from the frozen native normalizedAt",
-			"source_id":   "native provider effects never set external-ingest source_id",
-			"org_id":      "stamped from the authoritative unit claim",
+			"last_synced":   "stamped from the frozen native normalizedAt",
+			"source_id":     "native provider effects never set external-ingest source_id",
+			"org_id":        "stamped from the authoritative unit claim",
+			"reviewer_type": "the reviewer's actor type (CHAOS-7987): Go only, Python never stored it",
 		},
 	)
 }

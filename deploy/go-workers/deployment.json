@@ -111,10 +111,11 @@
       "domain_max_connections": 4,
       "coordinator_max_connections": 0,
       "requires_clickhouse": true,
-      "requires_valkey": false,
+      "requires_valkey": true,
       "secret_env": [
         "CLICKHOUSE_URI",
         "POSTGRES_URI",
+        "VALKEY_URI",
         "WORKER_DATABASE_URI"
       ]
     },

@@ -96,8 +96,9 @@ func TestTestopsRiskV2IsV1PlusTheNameSelection(t *testing.T) {
 		t.Errorf("V2 less the name selection is not V1:\n%s", got)
 	}
 	legacy := legacyDigestsByOperation["testopsRisk"]
-	if len(legacy) != 4 || legacy[0] != digestHex(registeredTestopsRiskV1Document) || legacy[1] != digestHex(registeredTestopsRiskV2Document) ||
-		legacy[2] != digestHex(registeredTestopsRiskV3Document) || legacy[3] != digestHex(registeredTestopsRiskV4Document) {
-		t.Errorf("legacyDigestsByOperation[testopsRisk] = %v, want V1, V2, V3 then V4", legacy)
+	if len(legacy) != 5 || legacy[0] != digestHex(registeredTestopsRiskV1Document) || legacy[1] != digestHex(registeredTestopsRiskV2Document) ||
+		legacy[2] != digestHex(registeredTestopsRiskV3Document) || legacy[3] != digestHex(registeredTestopsRiskV4Document) ||
+		legacy[4] != digestHex(registeredTestopsRiskV5Document) {
+		t.Errorf("legacyDigestsByOperation[testopsRisk] = %v, want V1, V2, V3, V4 then V5", legacy)
 	}
 }

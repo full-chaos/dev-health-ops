@@ -96,13 +96,24 @@ func fixtureBugItems() []BugWorkItem {
 	}
 }
 
+// knownReworkChurnRatio returns the ratio of a repository whose window has
+// churned lines; an unknown ratio there fails the test.
+func knownReworkChurnRatio(t *testing.T, repoID uuid.UUID, commits []CommitStatRow) float64 {
+	t.Helper()
+	ratio := ReworkChurnRatio(repoID, commits)
+	if ratio == nil {
+		t.Fatalf("rework churn ratio of %s is unknown; the window has churned lines", repoID)
+	}
+	return *ratio
+}
+
 func TestComputeMatchesFrozenPythonGolden(t *testing.T) {
 	commits := fixtureCommits()
 	computedAt := time.Date(2026, 7, 21, 0, 0, 0, 0, time.UTC)
 
 	reworkByRepo := map[uuid.UUID]float64{
-		repoA: ReworkChurnRatio(repoA, commits),
-		repoB: ReworkChurnRatio(repoB, commits),
+		repoA: knownReworkChurnRatio(t, repoA, commits),
+		repoB: knownReworkChurnRatio(t, repoB, commits),
 	}
 	singleOwnerByRepo := map[uuid.UUID]float64{
 		repoA: SingleOwnerFileRatio(repoA, commits, 0.75, NoResolverNormalizeIdentity),

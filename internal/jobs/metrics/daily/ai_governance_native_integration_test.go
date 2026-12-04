@@ -8,6 +8,7 @@ import (
 	"time"
 
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -62,6 +63,7 @@ func TestAIGovernanceComputeFamilyAgainstRealClickHouse(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests")
 	for _, statement := range []string{
 		// Production shape: migration 035 + 044's repo_id-in-ORDER-BY rebuild.
 		`CREATE TABLE ai_attribution (
@@ -89,10 +91,6 @@ FROM (
 QUALIFY ROW_NUMBER() OVER (
     PARTITION BY org_id, subject_type, repo_id, subject_id
     ORDER BY _source_priority ASC, confidence DESC) = 1`,
-		`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, reviews_count UInt32 DEFAULT 0,
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`,
 		`CREATE TABLE ci_pipeline_runs (
     repo_id UUID, run_id String, status Nullable(String),
     started_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), org_id String
@@ -319,12 +317,7 @@ func TestGovernanceDedupPicksOneWholeRowOnALastSyncedTie(t *testing.T) {
 	}
 	defer conn.Close()
 
-	if err := conn.Exec(ctx, `CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, reviews_count UInt32 DEFAULT 0,
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests")
 
 	const (
 		tieRepoID = "00000000-0000-4000-8000-0000000000c1"
@@ -399,13 +392,8 @@ func TestGovernanceDedupIsTenantScoped(t *testing.T) {
 	}
 	defer conn.Close()
 
-	// The CURRENT key, from the rekey migrations -- not the stale CREATE.
-	if err := conn.Exec(ctx, `CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, reviews_count UInt32 DEFAULT 0,
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`); err != nil {
-		t.Fatal(err)
-	}
+	// Built by chschema.CreateTables: the CURRENT key from the rekey migrations.
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests")
 
 	const (
 		sharedRepo = "00000000-0000-4000-8000-0000000000e1"

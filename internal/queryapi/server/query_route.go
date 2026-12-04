@@ -4422,8 +4422,49 @@ const registeredCompoundingRiskDocument = `query CompoundingRisk($orgId: String!
 // (testdata/wire_capture/testopspipeline_captured.graphql): the V1 text plus `scope` on every timeseries
 // (CHAOS-9736, CHAOS-9745), so the Govern area can tell the org series from a team series.
 // CHAOS-13868: it also selects `filterEmptyReason`, the server's reason for an empty team-scoped answer; the text before stays accepted
-// as a legacy text.
+// as a legacy text. CHAOS-14845: every timeseries bucket also selects `reportCompleteness` (the Tests tab marks a day whose runs
+// are not known to be complete); the text before stays accepted as a legacy text (V3).
 const registeredTestOpsPipelineDocument = `query TestOpsPipeline($orgId: String!, $batch: AnalyticsRequestInput!) {
+  analytics(orgId: $orgId, batch: $batch) {
+    timeseries {
+      dimension
+      dimensionValue
+      scope
+      measure
+      buckets {
+        date
+        value
+        reportCompleteness {
+          reportRuns
+          partialRuns
+          unmarkedRuns
+          unmeasuredDays
+          __typename
+        }
+        __typename
+      }
+      __typename
+    }
+    breakdowns {
+      dimension
+      measure
+      items {
+        key
+        value
+        __typename
+      }
+      __typename
+    }
+    filterEmptyReason
+    __typename
+  }
+}`
+
+// registeredTestOpsPipelineV3Document is the text of `testOpsPipeline` BEFORE the web selected `reportCompleteness` on the
+// timeseries buckets (CHAOS-14845; testdata/wire_capture/testopspipeline_v3_captured.graphql): the CHAOS-13868 text. It stays a
+// legacy text (see legacyDigestsByOperation) so a web build still sending it keeps working while the new web rolls out.
+// Remove it with the cleanup ticket once no client sends it.
+const registeredTestOpsPipelineV3Document = `query TestOpsPipeline($orgId: String!, $batch: AnalyticsRequestInput!) {
   analytics(orgId: $orgId, batch: $batch) {
     timeseries {
       dimension
@@ -4851,8 +4892,68 @@ const registeredTestopsTestWindowV1Document = `query TestOpsTestWindow($orgId: S
 // `testopsRisk` operation, the exact wire-form text a real web client
 // sends (testdata/wire_capture/testopsrisk_captured.graphql).
 // CHAOS-14387: it also selects `releaseConfidencePartial` and `releaseConfidenceUnknownFactors`, right after `releaseConfidence`: which
-// factors the score stood on. The text before stays accepted as a legacy text.
+// factors the score stood on.
+// CHAOS-14847: it also selects `testReportCompleteness`, right after `filterEmptyReason`: the partial and unmarked runs behind the test pass
+// rate. The text before (V5) stays accepted as a legacy text.
 const registeredTestopsRiskDocument = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
+  testopsRisk(orgId: $orgId, input: $input) {
+    releaseConfidence
+    releaseConfidencePartial
+    releaseConfidenceUnknownFactors
+    qualityDragHours
+    pipelineStability
+    timeseries {
+      date
+      riskScore
+      __typename
+    }
+    qualityDragBreakdown {
+      category
+      hours
+      __typename
+    }
+    qualityDragPartial
+    quadrantData {
+      id
+      name
+      pipelineSuccessRate
+      testPassRate
+      __typename
+    }
+    confidenceSpark {
+      ts
+      value
+      __typename
+    }
+    confidenceDelta
+    dragSpark {
+      ts
+      value
+      __typename
+    }
+    dragDelta
+    stabilitySpark {
+      ts
+      value
+      __typename
+    }
+    stabilityDelta
+    filterEmptyReason
+    testReportCompleteness {
+      reportRuns
+      partialRuns
+      unmarkedRuns
+      unmeasuredDays
+      __typename
+    }
+    __typename
+  }
+}`
+
+// registeredTestopsRiskV5Document is the text of `testopsRisk` BEFORE the web selected `testReportCompleteness` (CHAOS-14847;
+// testdata/wire_capture/testopsrisk_v5_captured.graphql). It stays a legacy text (see legacyDigestsByOperation) so a web build
+// still sending it keeps working while the new web rolls out.
+const registeredTestopsRiskV5Document = `query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
   testopsRisk(orgId: $orgId, input: $input) {
     releaseConfidence
     releaseConfidencePartial
@@ -7959,11 +8060,11 @@ func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, op
 // digestByOperation. The literal below is cmd/registrydump's second parse target: keep its exact shape
 // (`"<operation>": {digestHex(<constIdent>), ...}`). Empty = every operation accepts one text.
 var legacyDigestsByOperation = map[string][]string{
-	"testOpsPipeline":       {digestHex(registeredTestOpsPipelineV1Document), digestHex(registeredTestOpsPipelineV2Document)},
+	"testOpsPipeline":       {digestHex(registeredTestOpsPipelineV1Document), digestHex(registeredTestOpsPipelineV2Document), digestHex(registeredTestOpsPipelineV3Document)},
 	"testOpsCoverage":       {digestHex(registeredTestOpsCoverageV1Document), digestHex(registeredTestOpsCoverageV2Document)},
 	"testopsJobFailures":    {digestHex(registeredTestopsJobFailuresV1Document)},
 	"testopsTestWindow":     {digestHex(registeredTestopsTestWindowV1Document), digestHex(registeredTestopsTestWindowV2Document)},
-	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document), digestHex(registeredTestopsRiskV3Document), digestHex(registeredTestopsRiskV4Document)},
+	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document), digestHex(registeredTestopsRiskV3Document), digestHex(registeredTestopsRiskV4Document), digestHex(registeredTestopsRiskV5Document)},
 	"dataHealthIdentity":    {digestHex(registeredDataHealthIdentityV1Document), digestHex(registeredDataHealthIdentityV2Document)},
 	"connectorsDataHealth":  {digestHex(registeredConnectorsDataHealthV1Document)},
 	"metricLineage":         {digestHex(registeredMetricLineageV1Document)},

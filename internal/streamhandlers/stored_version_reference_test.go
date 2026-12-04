@@ -55,6 +55,9 @@ var externalUnreferencedColumns = map[string][]string{
 	"repos":      {"provider_repo_id", "identity_path"},
 	"teams":      {"created_at", "provider_team_id", "provider_name", "gone_at"},
 	"work_items": {"description", "due_at", "priority_raw", "service_class"},
+	// The author actor type (CHAOS-7987): a pushed record names none. (review.v1 has no optional field, so no
+	// variant reaches git_pull_request_reviews.reviewer_type.)
+	"git_pull_requests": {"author_type"},
 }
 
 // For every declared optional field of every in-scope external kind, a record

@@ -170,11 +170,11 @@ func (loader *ClickHouseLoader) LoadRepoMetrics(
 
 	var result []RepoMetricsRow
 	for rows.Next() {
-		// SCAN TYPES FOLLOW THE DDL, NOT THE PYTHON DATACLASS. Four of these
+		// SCAN TYPES FOLLOW THE DDL, NOT THE PYTHON DATACLASS. Three of these
 		// five columns are NOT nullable in ClickHouse, and one is not even a
 		// float:
 		//
-		//   rework_churn_ratio_30d      Float64            (004_quality_delivery_metrics.sql:7)
+		//   rework_churn_ratio_30d      Nullable(Float64)  (179_repo_metrics_rework_churn_nullable.sql)
 		//   single_owner_file_ratio_30d Float64            (004_quality_delivery_metrics.sql:8)
 		//   code_ownership_gini         Float64 DEFAULT 0  (006_knowledge_predictability.sql:3)
 		//   bus_factor                  UInt32  DEFAULT 0  (006_knowledge_predictability.sql:2)
@@ -188,9 +188,13 @@ func (loader *ClickHouseLoader) LoadRepoMetrics(
 		// Python reaches the same values through _nullable_float's float(),
 		// so the widening here (uint32 -> float64, exact for every uint32
 		// under a 53-bit mantissa) is the same conversion, not a new one.
+		//
+		// rework_churn_ratio_30d is NULL when the repository's window held no
+		// churned line (CHAOS-9889): it scans into a nil pointer, a missing
+		// churn input, never 0. A NULL into a plain float64 is a scan error.
 		var (
 			repoID           uuid.UUID
-			reworkChurn      float64
+			reworkChurn      *float64
 			singleOwnerRatio float64
 			ownershipGini    float64
 			busFactor        uint32
@@ -203,7 +207,7 @@ func (loader *ClickHouseLoader) LoadRepoMetrics(
 		busFactorFloat := float64(busFactor)
 		result = append(result, RepoMetricsRow{
 			RepoID:                  repoID.String(),
-			ReworkChurnRatio30D:     &reworkChurn,
+			ReworkChurnRatio30D:     reworkChurn,
 			SingleOwnerFileRatio30D: &singleOwnerRatio,
 			CodeOwnershipGini:       &ownershipGini,
 			BusFactor:               &busFactorFloat,
@@ -309,7 +313,7 @@ func (loader *ClickHouseLoader) LoadRepoMetricsForOrgDay(
 		// -- same table, same columns, same nullability.
 		var (
 			repoID           uuid.UUID
-			reworkChurn      float64
+			reworkChurn      *float64
 			singleOwnerRatio float64
 			ownershipGini    float64
 			busFactor        uint32
@@ -322,7 +326,7 @@ func (loader *ClickHouseLoader) LoadRepoMetricsForOrgDay(
 		busFactorFloat := float64(busFactor)
 		result = append(result, RepoMetricsRow{
 			RepoID:                  repoID.String(),
-			ReworkChurnRatio30D:     &reworkChurn,
+			ReworkChurnRatio30D:     reworkChurn,
 			SingleOwnerFileRatio30D: &singleOwnerRatio,
 			CodeOwnershipGini:       &ownershipGini,
 			BusFactor:               &busFactorFloat,

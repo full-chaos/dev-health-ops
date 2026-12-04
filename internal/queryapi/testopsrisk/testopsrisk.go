@@ -52,6 +52,12 @@ type dailyRow struct {
 	unknownTestsRows    *uint64
 	unknownCoverageRows *uint64
 	unknownFlakeRows    *uint64
+	// Report completeness behind the test pass rate: summed counts of the rows that carry them, and the rows with a pass rate and no
+	// counts (stored before them), which are not measured.
+	reportRuns         *uint64
+	partialReportRuns  *uint64
+	unmarkedReportRuns *uint64
+	unmeasuredRows     *uint64
 }
 
 // stabilityLiveRows is the one read of stability values. The statement builder names it through this variable:
@@ -81,7 +87,11 @@ func dailyStatement(scope scopeFilter) string {
     unknown_pipeline_rows,
     unknown_tests_rows,
     unknown_coverage_rows,
-    unknown_flake_rows
+    unknown_flake_rows,
+    report_runs,
+    partial_report_runs,
+    unmarked_report_runs,
+    unmeasured_report_rows
 FROM (
     SELECT
         day,
@@ -89,7 +99,11 @@ FROM (
         toUInt64(countIf(f_pipeline IS NULL)) AS unknown_pipeline_rows,
         toUInt64(countIf(f_tests IS NULL)) AS unknown_tests_rows,
         toUInt64(countIf(f_coverage IS NULL)) AS unknown_coverage_rows,
-        toUInt64(countIf(f_flake IS NULL)) AS unknown_flake_rows
+        toUInt64(countIf(f_flake IS NULL)) AS unknown_flake_rows,
+        toUInt64(sumIf(f_report_runs, f_report_runs IS NOT NULL)) AS report_runs,
+        toUInt64(sumIf(f_partial_runs, f_partial_runs IS NOT NULL)) AS partial_report_runs,
+        toUInt64(sumIf(f_unmarked_runs, f_unmarked_runs IS NOT NULL)) AS unmarked_report_runs,
+        toUInt64(countIf(f_tests IS NOT NULL AND f_report_runs IS NULL)) AS unmeasured_report_rows
     FROM (
         SELECT
             day,
@@ -98,7 +112,10 @@ FROM (
             tupleElement(argMax(tuple(JSONExtract(factors_json, 'pipeline_success_rate', 'Nullable(Float64)')), computed_at), 1) AS f_pipeline,
             tupleElement(argMax(tuple(JSONExtract(factors_json, 'test_pass_rate', 'Nullable(Float64)')), computed_at), 1) AS f_tests,
             tupleElement(argMax(tuple(JSONExtract(factors_json, 'coverage_pct', 'Nullable(Float64)')), computed_at), 1) AS f_coverage,
-            tupleElement(argMax(tuple(JSONExtract(factors_json, 'flake_rate', 'Nullable(Float64)')), computed_at), 1) AS f_flake
+            tupleElement(argMax(tuple(JSONExtract(factors_json, 'flake_rate', 'Nullable(Float64)')), computed_at), 1) AS f_flake,
+            tupleElement(argMax(tuple(JSONExtract(factors_json, 'report_runs', 'Nullable(Int64)')), computed_at), 1) AS f_report_runs,
+            tupleElement(argMax(tuple(JSONExtract(factors_json, 'partial_report_runs', 'Nullable(Int64)')), computed_at), 1) AS f_partial_runs,
+            tupleElement(argMax(tuple(JSONExtract(factors_json, 'unmarked_report_runs', 'Nullable(Int64)')), computed_at), 1) AS f_unmarked_runs
         FROM testops_release_confidence
         WHERE org_id = {org_id:String}
           AND day >= {start:Date}
@@ -265,7 +282,8 @@ func readDaily(ctx context.Context, client QueryClient, scope scopeFilter, bindi
 		var day *time.Time
 		if err := rs.Scan(&day, &r.releaseConfidence, &r.qualityDragHours, &r.failureReworkHours,
 			&r.flakeInvestigationHours, &r.queueWaitHours, &r.retryOverheadHours, &r.partialRows, &r.pipelineStability,
-			&r.unknownPipelineRows, &r.unknownTestsRows, &r.unknownCoverageRows, &r.unknownFlakeRows); err != nil {
+			&r.unknownPipelineRows, &r.unknownTestsRows, &r.unknownCoverageRows, &r.unknownFlakeRows,
+			&r.reportRuns, &r.partialReportRuns, &r.unmarkedReportRuns, &r.unmeasuredRows); err != nil {
 			return nil, fmt.Errorf("testopsrisk: daily scan: %w", err)
 		}
 		if day == nil {
@@ -366,6 +384,21 @@ func unknownFactors(r *dailyRow) []string {
 	return out
 }
 
+// testReportCompleteness names the runs behind the test pass rate of the day. A repository row with a pass rate and no counts is
+// not measured: it adds no run and is counted in unmeasuredDays, never read as a complete run.
+func testReportCompleteness(r *dailyRow) *model.TestOpsReportCompleteness {
+	count := func(n *uint64) int {
+		if n == nil {
+			return 0
+		}
+		return int(*n)
+	}
+	return &model.TestOpsReportCompleteness{
+		ReportRuns: count(r.reportRuns), PartialRuns: count(r.partialReportRuns),
+		UnmarkedRuns: count(r.unmarkedReportRuns), UnmeasuredDays: count(r.unmeasuredRows),
+	}
+}
+
 // latestWith is the newest row for which pick yields a value.
 func latestWith(rows []dailyRow, pick func(dailyRow) *float64) *dailyRow {
 	for i := len(rows) - 1; i >= 0; i-- {
@@ -442,6 +475,7 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, input model.
 	out := &model.TestOpsRiskResult{
 		OrgID:                           orgID,
 		ReleaseConfidenceUnknownFactors: []string{},
+		TestReportCompleteness:          &model.TestOpsReportCompleteness{},
 		Timeseries:                      timeseries,
 		QualityDragBreakdown:            []model.TestOpsRiskBreakdownItem{},
 		QuadrantData:                    quadrant,
@@ -456,6 +490,7 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, input model.
 		out.ReleaseConfidence = r.releaseConfidence
 		out.ReleaseConfidenceUnknownFactors = unknownFactors(r)
 		out.ReleaseConfidencePartial = len(out.ReleaseConfidenceUnknownFactors) > 0
+		out.TestReportCompleteness = testReportCompleteness(r)
 	}
 	if r := latestWith(rows, stability); r != nil {
 		out.PipelineStability = r.pipelineStability

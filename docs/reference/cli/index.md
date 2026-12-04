@@ -997,6 +997,18 @@ unchanged.
   `--correlation-id`, and no tag. Pass the tag in `--correlation-id` as well
   (for example `--correlation-id chaos-NNNN-fix-1`), so the audit row names the rerun.
 
+**Leave testops_test out (`--exclude-family testops_test`):** the run computes every
+family but `testops_test` and leaves the stored rows of `testops_test_metrics_daily` as
+they are: its partitions do not compute the family (so they write no row and retire no
+stored repository-day of it), its zero-row check does not judge it, and its finalize and
+a `finalize-redrive` of the run do not supersede the keys of that table. `testops_risk`
+still runs and reads its own record. The exclusion is part of the generation
+(`manual-daily:xt-<16 hex>`), so the scope is stored with the run: the finalize and a
+later `finalize-redrive` read it from there, and a call with the flag is another run than
+the same call without it. `testops_test` is the only value; any other value, an empty
+value or the flag twice is `invalid_request` (exit 2), before the audited write. The
+result carries `exclude_family`. It combines with `--rerun-tag` and `--repo-id`.
+
 ```bash
 kubectl exec -i <worker-pod> -- dho workers metrics daily-start \
   --org-stdin --day 2026-08-01 --to 2026-08-31 --repo-id <uuid> [--repo-id <uuid> ...] \

@@ -30,6 +30,9 @@ type Config struct {
 	Sessions SessionEnder
 	Logger   *slog.Logger
 	Meter    metric.Meter
+	// OrgWritesOwned (AUTH_ORG_WRITES_OWNED) makes suspend, reactivate and deprovision also write go-api's
+	// public.organizations is_active in their commit. Off, they write auth.organizations only.
+	OrgWritesOwned bool
 }
 
 // SessionEnder ends an organization's credentials inside a verb's transaction.
@@ -56,6 +59,8 @@ type Store struct {
 	sessions  SessionEnder
 	logger    *slog.Logger
 	mutations metric.Int64Counter
+	// orgWritesOwned: suspend, reactivate and deprovision also write public.organizations is_active.
+	orgWritesOwned bool
 }
 
 func New(cfg Config) (*Store, error) {
@@ -65,7 +70,7 @@ func New(cfg Config) (*Store, error) {
 	if cfg.Schema.String() == "" {
 		return nil, errors.New("org: no auth schema")
 	}
-	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), sessions: cfg.Sessions, logger: cfg.Logger}
+	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), sessions: cfg.Sessions, logger: cfg.Logger, orgWritesOwned: cfg.OrgWritesOwned}
 	s.commit = func(ctx context.Context, m audit.Mutation) error { return audit.Commit(ctx, cfg.Pool, cfg.Schema, m) }
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -286,8 +291,16 @@ func (s *Store) mutateOnce(ctx context.Context, v verb, id uuid.UUID, newName st
 			_, err = tx.Exec(ctx, `UPDATE `+s.q+`.organizations SET name = $2,
 disabled_at = CASE WHEN $3::boolean THEN NULL ELSE COALESCE(disabled_at, clock_timestamp()) END,
 updated_at = clock_timestamp() WHERE id = $1`, id, d.next.name, d.next.active)
-			if err != nil || v != verbSuspend || s.sessions == nil {
+			if err != nil {
 				return err
+			}
+			if v == verbSuspend || v == verbReactivate {
+				if err := s.applyPublicActive(ctx, tx, id, d.next.active); err != nil {
+					return err
+				}
+			}
+			if v != verbSuspend || s.sessions == nil {
+				return nil
 			}
 			*ended, err = s.sessions.EndOrganizationInTx(ctx, tx, id)
 			if errors.Is(err, session.ErrBusy) {

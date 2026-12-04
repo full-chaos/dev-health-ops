@@ -202,6 +202,7 @@ type ReconcilerLoop struct {
 	strandClaimsLive             uint64
 	strandClaimsSettled          uint64
 	strandRaceLost               uint64
+	strandJobIdentity            uint64
 	providerUnitStrandsRearmed   uint64
 	undeliveredOutboxDead        uint64
 	undeliveredRequestsCanceled  uint64
@@ -496,6 +497,7 @@ func (loop *ReconcilerLoop) step(ctx context.Context, now time.Time) error {
 	loop.strandClaimsLive += nonNegativeUint(result.StrandClaimsLive)
 	loop.strandClaimsSettled += nonNegativeUint(result.StrandClaimsSettled)
 	loop.strandRaceLost += nonNegativeUint(result.StrandRaceLost)
+	loop.strandJobIdentity += nonNegativeUint(len(result.StrandJobIdentityMismatches))
 	loop.providerUnitStrandsRearmed += nonNegativeUint(len(result.ProviderUnitRearms))
 	for _, resolution := range result.UndeliveredResolutions {
 		if resolution.OutboxDead {
@@ -590,6 +592,17 @@ func (loop *ReconcilerLoop) step(ctx context.Context, now time.Time) error {
 			"dedupe_key", dedupeKey,
 			"river_job_id", rearm.RiverJobID,
 			"arguments_refused", refused,
+		)
+	}
+	// One line per row: the outbox id and River job id are the only handles an
+	// operator has for a delivery the shape surveys cannot see. Nothing is read
+	// from the row's args.
+	for _, mismatch := range result.StrandJobIdentityMismatches {
+		loop.logger().WarnContext(
+			ctx, "delivered outbox row points at a river job that does not name its domain row",
+			"outbox_id", mismatch.OutboxID,
+			"river_job_id", mismatch.RiverJobID,
+			"job_kind", mismatch.JobKind,
 		)
 	}
 	// One line per drop. A delivery that never reached River used to leave no
@@ -778,6 +791,7 @@ func (loop *ReconcilerLoop) WritePrometheus(output io.Writer) error {
 	strandClaimsLive := loop.strandClaimsLive
 	strandClaimsSettled := loop.strandClaimsSettled
 	strandRaceLost := loop.strandRaceLost
+	strandJobIdentity := loop.strandJobIdentity
 	providerUnitStrandsRearmed := loop.providerUnitStrandsRearmed
 	undeliveredOutboxDead := loop.undeliveredOutboxDead
 	undeliveredRequestsCanceled := loop.undeliveredRequestsCanceled
@@ -827,6 +841,7 @@ func (loop *ReconcilerLoop) WritePrometheus(output io.Writer) error {
 	// two-replica contest reports a successful zero pass and the contention
 	// is invisible.
 	writeReconcilerCounter(&text, "worker_outbox_reconciler_strand_race_lost_total", "Strand candidates that no longer matched under the phase-3 lock.", strandRaceLost)
+	writeReconcilerCounter(&text, "worker_outbox_reconciler_strand_job_identity_total", "Delivered outbox rows whose River job args do not name the row's domain row.", strandJobIdentity)
 	// Broken out of strands_rearmed_total on purpose. The other three shapes
 	// recover a daily-metrics/work-graph strand; this one recovers a provider
 	// unit whose River delivery died in transport, and it is the series an

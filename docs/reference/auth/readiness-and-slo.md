@@ -47,6 +47,20 @@ service log (`readiness check failed`, with `check` and `reason`).
 
 A pod is therefore not ready until its first successful outbox step.
 
+### Key states at pod start
+
+A new pod reads the signing key states from the database a few seconds after
+it starts. Until that first read succeeds, the `signing_key` check fails with
+the reason `key_states_unavailable` and the pod is not ready; no request reaches
+it. The two log lines this miss writes (`readiness check failed` with
+`check=signing_key`, and `auth well-known: key set refresh failed; serving the
+last-known document within its bound`) log at **WARN** for the first 30 seconds
+of the process (`token.KeyStatesStartupGrace`) while no read has yet succeeded.
+A miss that lasts past 30 seconds, or any miss after a first read succeeded,
+logs at **ERROR**. Only the log level changes: readiness is unchanged. A roll
+check that counts ERROR lines since pod start therefore sees none for a normal
+start.
+
 ## Rate-limit store down
 
 Alerts: `AuthServiceRateLimitStoreErrors` (the counter below moves for five minutes) and `AuthServiceRateLimitStoreNotReady` (the `valkey` check fails for five minutes), both in `alerts/rules.yml`. The counter moves only when a limited request arrives; the check fails whether or not traffic does.

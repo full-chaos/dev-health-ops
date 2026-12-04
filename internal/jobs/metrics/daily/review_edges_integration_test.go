@@ -12,12 +12,14 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/daily/reviewedges"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// reviewEdgesSchema is the production shape of the three tables this family
-// touches: the two raw sync sources from 000_raw_tables.sql (both
-// ReplacingMergeTree(last_synced), with org_id added by migration 024) and the
+// reviewEdgesSchema holds the hand-built output table of this family. The two
+// raw sync sources (git_pull_requests, git_pull_request_reviews) are built by
+// chschema.CreateTables as the live migration chain leaves them (both
+// ReplacingMergeTree(last_synced), org_id first in the sorting key); the
 // plain-MergeTree output from 004_quality_delivery_metrics.sql.
 // Sorting keys are migration 027's, org_id FIRST on all three
 // (027_add_org_id_to_sorting_keys.py:63,64,46) -- NOT the pre-027 keys from
@@ -35,17 +37,6 @@ import (
 // org_id filter -- which is the thing it exists to pin. A fixture whose
 // sorting key does not match production does not test production.
 var reviewEdgesSchema = []string{
-	`CREATE TABLE git_pull_requests (
-    repo_id UUID, number UInt32, title Nullable(String), body Nullable(String),
-    state Nullable(String), author_name Nullable(String), author_email Nullable(String),
-    created_at DateTime64(3, 'UTC'), merged_at Nullable(DateTime64(3, 'UTC')),
-    closed_at Nullable(DateTime64(3, 'UTC')),
-    last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number)`,
-	`CREATE TABLE git_pull_request_reviews (
-    repo_id UUID, number UInt32, review_id String, reviewer String, state String,
-    submitted_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'), org_id String
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, repo_id, number, review_id)`,
 	`CREATE TABLE review_edges_daily (
     repo_id UUID, day Date, reviewer String, author String,
     reviews_count UInt32, computed_at DateTime('UTC'), org_id String
@@ -85,6 +76,7 @@ func TestReviewEdgesComputeFamilyDeduplicatesResyncedRows(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range reviewEdgesSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -220,6 +212,7 @@ func TestReviewEdgesDropsAReviewWhoseParentPullRequestIsOutsideTheDayWindow(t *t
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range reviewEdgesSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -320,6 +313,7 @@ func TestReviewEdgesTupleDedupTakesTheWholeWinningRowIncludingItsNulls(t *testin
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range reviewEdgesSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -433,6 +427,7 @@ func TestReviewEdgesDedupIsTenantScopedWhenTwoOrgsShareARepoID(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range reviewEdgesSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -553,6 +548,7 @@ func TestReviewEdgesFinalIsDeterministicOnALastSyncedTie(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range reviewEdgesSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -669,6 +665,7 @@ func TestReviewEdgesFinalIsWhatCollapsesTheDuplicate(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "git_pull_requests", "git_pull_request_reviews")
 	for _, statement := range reviewEdgesSchema {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)

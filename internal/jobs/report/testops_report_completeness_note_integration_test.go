@@ -60,8 +60,9 @@ func TestReportTestRateChartNamesPartialAndUnmarkedRuns(t *testing.T) {
 		if err := conn.Exec(ctx, `INSERT INTO testops_test_metrics_daily
     (repo_id, day, total_cases, passed_count, failed_count, skipped_count, quarantined_count, pass_rate, failure_rate,
      flake_rate, retry_dependency_rate, total_suites, failure_recurrence_score, team_id, org_id, computed_at,
-     flake_cases, distinct_cases, report_runs, partial_report_runs, unmarked_report_runs)
-VALUES (toUUID(?), ?, 4, 3, 1, 0, 0, 0.75, 0.25, 0.25, 0, 1, 0, 'team-1', ?, ?, 1, 4, ?, ?, ?)`,
+     flake_cases, distinct_cases, report_runs, partial_report_runs, unmarked_report_runs,
+     pooled_service_ids, pooled_durations, pooled_samples_stored)
+VALUES (toUUID(?), ?, 4, 3, 1, 0, 0, 0.75, 0.25, 0.25, 0, 1, 0, 'team-1', ?, ?, 1, 4, ?, ?, ?, ['svc'], [10.0], 1)`,
 			repo, day, org, computedAt, reportRuns, partialRuns, unmarkedRuns); err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +89,10 @@ VALUES (toUUID(?), ?, 'team-1', ?, ?, 1)`, repoA, retired, org, newer); err != n
 	}{
 		{"pass rate over a partial and an unmarked run", "pass_rate", dayOne, retired, want},
 		{"flake rate over the same rows", "flake_rate", dayOne, retired, want},
+		{"suite duration p95 pools suite samples of the same rows", "suite_duration_p95_seconds", dayOne, retired, want},
+		{"suite duration p50 pools suite samples of the same rows", "suite_duration_p50_seconds", dayOne, retired, want},
 		{"control: complete runs on measured days", "pass_rate", complete, complete, ""},
+		{"control: complete suite samples on a measured day", "suite_duration_p95_seconds", complete, complete, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -323,6 +323,15 @@ func TestListProjectsVenueOracleMatchesFrozenPython(t *testing.T) {
 		if text, ok := pythonResult.(string); ok {
 			pythonResult = strings.Replace(text, "/prefix/api/v4/", "/[REDACTED]/api/v4/", 1)
 		}
+		// CHAOS-7948: Go's 404 text names the provider and the operation only; the recorded Python text ends with the request
+		// URL. Only that tail (after the last ": ") is cut from the recorded text; the rest is still compared byte for byte.
+		if text, ok := pythonResult.(string); ok {
+			reduced, problem := reduceNotFoundURLTail(text)
+			if problem != "" {
+				t.Errorf("scenario %d (%s): %s: %s", index, describe(s), problem, text)
+			}
+			pythonResult = reduced
+		}
 		if s.Loose {
 			if text, ok := got.(string); ok {
 				got, _, _ = strings.Cut(text, ": ")
@@ -385,6 +394,45 @@ func describe(s scenario) string {
 		max = *s.Max
 	}
 	return fmt.Sprintf("group=%s search=%q pattern=%q membership=%v max=%s", group, s.Search, s.Pattern, s.Membership, max)
+}
+
+// reduceNotFoundURLTail cuts the request URL from the end of a recorded Python 404 text (CHAOS-7948, D7948). Any other text is
+// returned as it is. A 404 text whose tail is not a URL, or that has no ": ", is returned unchanged with a problem.
+func reduceNotFoundURLTail(text string) (reduced, problem string) {
+	if !strings.HasPrefix(text, "NotFoundException: ") || !strings.Contains(text, " resource not found on ") {
+		return text, ""
+	}
+	cut := strings.LastIndex(text, ": ")
+	if cut < 0 {
+		return text, "a 404 text with no \": \""
+	}
+	if tail := text[cut+2:]; !strings.HasPrefix(tail, "http://") && !strings.HasPrefix(tail, "https://") {
+		return text, "a 404 text whose tail is not a URL"
+	}
+	return text[:cut], ""
+}
+
+func TestReduceNotFoundURLTailTouchesOnly404Texts(t *testing.T) {
+	for _, same := range []string{
+		"APIException: gitlab server error on project:GET /projects: 500 - boom: http://gitlab.test/api/v4/projects",
+		"AuthenticationException: gitlab forbidden on project:GET /projects: http://gitlab.test/x",
+		"[[1, \"a\"]]",
+	} {
+		if got, problem := reduceNotFoundURLTail(same); got != same || problem != "" {
+			t.Fatalf("reduceNotFoundURLTail(%q) = %q, %q; want it unchanged", same, got, problem)
+		}
+	}
+	if got, problem := reduceNotFoundURLTail("NotFoundException: gitlab resource not found on project:GET /projects: http://gitlab.test/api/v4/projects?page=1"); got != "NotFoundException: gitlab resource not found on project:GET /projects" || problem != "" {
+		t.Fatalf("a 404 text: %q, %q", got, problem)
+	}
+	for _, bad := range []string{
+		"NotFoundException: gitlab resource not found on project:GET /projects: not a url",
+		"NotFoundException gitlab resource not found on project",
+	} {
+		if _, problem := reduceNotFoundURLTail(bad); problem == "" && strings.HasPrefix(bad, "NotFoundException: ") {
+			t.Fatalf("no problem raised for %q", bad)
+		}
+	}
 }
 
 var redirectTargetPattern = regexp.MustCompile(`(unexpected redirect on .*?: HTTP \d+ -> )([^;]*)(;)`)

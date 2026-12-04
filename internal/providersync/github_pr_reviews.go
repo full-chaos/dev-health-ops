@@ -2,6 +2,7 @@ package providersync
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
@@ -24,6 +25,62 @@ type pullRequestReviewRow struct {
 	LastSynced  time.Time `json:"last_synced"`
 	SourceID    *string   `json:"source_id"`
 	OrgID       string    `json:"org_id"`
+	// ReviewerType is the reviewer's actor type (actorType*), empty when the provider states none.
+	// It is the last field: the effect digest leaves it out (effect_ledger.go).
+	ReviewerType string `json:"reviewer_type"`
+}
+
+// Actor types of a review's reviewer and a pull request's author: the provider's own account kind.
+// The empty string is unknown (the provider states none), never a user.
+const (
+	actorTypeUser  = "user"
+	actorTypeBot   = "bot"
+	actorTypeOther = "other"
+)
+
+func validActorType(value string) bool {
+	switch value {
+	case "", actorTypeUser, actorTypeBot, actorTypeOther:
+		return true
+	}
+	return false
+}
+
+// gitHubActorType reads the account kind of a GitHub actor object: GraphQL `__typename` (Bot, User,
+// Mannequin, ...) or REST `type` (Bot, User, Organization).
+func gitHubActorType(raw json.RawMessage) string {
+	var actor struct {
+		Typename any `json:"__typename"`
+		Type     any `json:"type"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &actor) != nil {
+		return ""
+	}
+	kind, _ := actor.Typename.(string)
+	if strings.TrimSpace(kind) == "" {
+		kind, _ = actor.Type.(string)
+	}
+	switch kind = strings.TrimSpace(kind); {
+	case kind == "":
+		return ""
+	case strings.EqualFold(kind, "Bot"):
+		return actorTypeBot
+	case strings.EqualFold(kind, "User"):
+		return actorTypeUser
+	}
+	return actorTypeOther
+}
+
+// gitLabActorType reads a GitLab user's `bot` flag; a user object without it is unknown.
+func gitLabActorType(user map[string]any) string {
+	bot, ok := user["bot"].(bool)
+	switch {
+	case !ok:
+		return ""
+	case bot:
+		return actorTypeBot
+	}
+	return actorTypeUser
 }
 
 type gitHubReviewPayload struct {
@@ -56,6 +113,7 @@ func normalizeGitHubPullRequestReview(
 		RepoID: repoID, Number: number, ReviewID: reviewID,
 		Reviewer: reviewer, State: state, SubmittedAt: submittedAt.UTC(),
 		LastSynced: normalizedAt.UTC().Truncate(time.Millisecond), OrgID: claim.OrgID,
+		ReviewerType: gitHubActorType(review.Reviewer),
 	}
 	if err := row.validate(claim); err != nil {
 		return pullRequestReviewRow{}, err
@@ -68,7 +126,7 @@ func (row pullRequestReviewRow) validate(claim Claim) error {
 		row.OrgID == "" || row.OrgID != claim.OrgID || len(row.RepoID) != 36 ||
 		row.Number < 1 || row.ReviewID == "" || row.Reviewer == "" ||
 		row.State == "" || row.SubmittedAt.IsZero() || row.LastSynced.IsZero() ||
-		row.SourceID != nil {
+		row.SourceID != nil || !validActorType(row.ReviewerType) {
 		return providerfoundation.ErrInvalidScope
 	}
 	return nil

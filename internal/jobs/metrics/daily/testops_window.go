@@ -24,9 +24,25 @@ func IsTestopsWindowGeneration(generation string) bool {
 // suites (testops_test's failure recurrence, and testops_risk, which scores the same record and the suite history).
 var testopsWindowFamilies = map[string]struct{}{"testops_test": {}, "testops_risk": {}}
 
+// ExcludeTestopsTestFamily is the one family a manual daily run can leave out (`metrics daily-start --exclude-family`,
+// CHAOS-13902): the run computes every other family and leaves the stored rows of that family as they are.
+const ExcludeTestopsTestFamily = "testops_test"
+
+// excludeTestopsTestGenerationPrefix marks a manual daily run that leaves testops_test out. It sits under the manual daily
+// prefix, so every reader of a manual run reads such a run as one; the partitions, the finalize and a finalize redrive (which
+// appends to the stored generation) read the scope from it.
+const excludeTestopsTestGenerationPrefix = ManualDailyGenerationPrefix + "xt-"
+
+func isExcludeTestopsTestGeneration(generation string) bool {
+	return strings.HasPrefix(generation, excludeTestopsTestGenerationPrefix)
+}
+
 // familyInRunScope reports whether a run computes the family: every family for a run of the touched-day lane or the schedule,
-// the window families only for a run of the window lane.
+// the window families only for a run of the window lane, every family but testops_test for a run that excludes it.
 func familyInRunScope(run Run, family string) bool {
+	if isExcludeTestopsTestGeneration(run.Generation) {
+		return family != ExcludeTestopsTestFamily
+	}
 	if !IsTestopsWindowGeneration(run.Generation) {
 		return true
 	}
@@ -36,7 +52,7 @@ func familyInRunScope(run Run, family string) bool {
 
 // familiesInRunScope keeps the families the run computes.
 func familiesInRunScope(run Run, families []string) []string {
-	if !IsTestopsWindowGeneration(run.Generation) {
+	if !IsTestopsWindowGeneration(run.Generation) && !isExcludeTestopsTestGeneration(run.Generation) {
 		return families
 	}
 	kept := make([]string, 0, len(families))

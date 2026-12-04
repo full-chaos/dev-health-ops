@@ -335,6 +335,14 @@ func (s *Service) authorize(ctx context.Context, admitted StoredProvider, redire
 		}
 		redirect = redirectURI
 	}
+	endpoint := row.Config.AuthorizationEndpoint
+	if endpoint == "" {
+		endpoint = row.Config.Issuer + "/authorize"
+	}
+	if err := requireHTTPSEndpoint(endpointAuthorization, endpoint); err != nil {
+		s.logEndpointRefusal(ctx, row.ID, err)
+		return AuthorizeResult{}, authFailed(ReasonMalformed, err)
+	}
 	nonce, err := randomURLSafe(32)
 	if err != nil {
 		return AuthorizeResult{}, internal(ReasonDependency, err)
@@ -363,10 +371,6 @@ func (s *Service) authorize(ctx context.Context, admitted StoredProvider, redire
 		"response_type": {"code"}, "client_id": {row.Config.ClientID}, "redirect_uri": {redirect},
 		"scope": {strings.Join(row.Config.Scopes, " ")}, "state": {token}, "nonce": {nonce},
 		"code_challenge": {pkceChallenge(verifier)}, "code_challenge_method": {"S256"},
-	}
-	endpoint := row.Config.AuthorizationEndpoint
-	if endpoint == "" {
-		endpoint = row.Config.Issuer + "/authorize"
 	}
 	cookie := &http.Cookie{
 		Name: loginNonceCookieName(state.ID), Value: loginNonce, Path: callbackPath(row.ID),
@@ -532,6 +536,7 @@ type validated struct {
 func (s *Service) exchangeAndValidate(ctx context.Context, row Provider, state flowState, code string) (validated, *Error) {
 	meta, err := resolveMetadata(ctx, s.oidcClient, row.Config)
 	if err != nil {
+		s.logEndpointRefusal(ctx, row.ID, err)
 		return validated{}, s.recordedIfGoAPIRecords(ctx, row, err, authFailed(ReasonDependency, err))
 	}
 	if meta.Issuer == "" || row.Config.ClientID == "" || meta.JWKSURI == "" {

@@ -381,21 +381,58 @@ func resolveOneTimeseries(ctx context.Context, client QueryClient, orgID string,
 	if err != nil {
 		return nil, pooledReadRefusal(ctx, orgID, req.Measure, err)
 	}
-	if !withOrgSeries {
-		return results, nil
+	if withOrgSeries {
+		orgQ, hasOrg, err := CompileOrgTimeseries(req, orgID, queryTimeoutSecs, useInvestment, filters)
+		if err != nil {
+			return nil, err
+		}
+		if hasOrg {
+			orgResult, err := ExecuteOrgTimeseries(ctx, client, orgQ, string(input.Dimension), string(input.Measure), req.Measure)
+			if err != nil {
+				return nil, fmt.Errorf("org series: %w", pooledReadRefusal(ctx, orgID, req.Measure, err))
+			}
+			results = append(results, orgResult)
+		}
 	}
-	orgQ, hasOrg, err := CompileOrgTimeseries(req, orgID, queryTimeoutSecs, useInvestment, filters)
-	if err != nil {
+	if err := readPooledReportCompleteness(ctx, client, orgID, req, filters, withOrgSeries, results); err != nil {
 		return nil, err
 	}
-	if !hasOrg {
-		return results, nil
+	return results, nil
+}
+
+// readPooledReportCompleteness gives the buckets of a pooled TEST_* series the report completeness of the daily test rows
+// of the same series (reportCompletenessReadMeasure), off the investment path like every compiled TEST_* read. A failed
+// read fails the series: a bucket never reads as complete because its completeness could not be read.
+func readPooledReportCompleteness(ctx context.Context, client QueryClient, orgID string, req TimeseriesRequest, filters *model.FilterInput, withOrgSeries bool, results []model.TimeseriesResult) error {
+	measure, ok := reportCompletenessReadMeasure(req.Measure)
+	if !ok {
+		return nil
 	}
-	orgResult, err := ExecuteOrgTimeseries(ctx, client, orgQ, string(input.Dimension), string(input.Measure), req.Measure)
+	dailyReq := req
+	dailyReq.Measure = measure
+	q, err := CompileTimeseries(dailyReq, orgID, queryTimeoutSecs, false, filters)
 	if err != nil {
-		return nil, fmt.Errorf("org series: %w", pooledReadRefusal(ctx, orgID, req.Measure, err))
+		return err
 	}
-	return append(results, orgResult), nil
+	from, err := ExecuteTimeseries(ctx, client, q, "", "")
+	if err != nil {
+		return fmt.Errorf("report completeness: %w", err)
+	}
+	if withOrgSeries {
+		orgQ, hasOrg, err := CompileOrgTimeseries(dailyReq, orgID, queryTimeoutSecs, false, filters)
+		if err != nil {
+			return err
+		}
+		if hasOrg {
+			orgFrom, err := ExecuteOrgTimeseries(ctx, client, orgQ, "", "", measure)
+			if err != nil {
+				return fmt.Errorf("org report completeness: %w", err)
+			}
+			from = append(from, orgFrom)
+		}
+	}
+	attachReportCompleteness(results, from)
+	return nil
 }
 
 func resolveOneBreakdown(ctx context.Context, client QueryClient, orgID string, input model.BreakdownRequestInput, useInvestment bool, filters *model.FilterInput, selected bool) (model.BreakdownResult, error) {
@@ -422,7 +459,46 @@ func resolveOneBreakdown(ctx context.Context, client QueryClient, orgID string, 
 		}
 	}
 	result, err := ExecuteBreakdown(ctx, client, orgID, q, string(input.Dimension), string(input.Measure))
-	return result, pooledReadRefusal(ctx, orgID, req.Measure, err)
+	if err != nil {
+		return result, pooledReadRefusal(ctx, orgID, req.Measure, err)
+	}
+	if err := readPooledBreakdownCompleteness(ctx, client, orgID, req, filters, &result); err != nil {
+		return model.BreakdownResult{}, err
+	}
+	return result, nil
+}
+
+// readPooledBreakdownCompleteness gives the items of a pooled TEST_* breakdown the report completeness of the daily test
+// rows of the same keys (reportCompletenessReadMeasure, read with exactly the served keys, so no topN cut), off the
+// investment path like every compiled TEST_* read. A failed read fails the breakdown: an item never reads as complete
+// because its completeness could not be read.
+func readPooledBreakdownCompleteness(ctx context.Context, client QueryClient, orgID string, req BreakdownRequest, filters *model.FilterInput, result *model.BreakdownResult) error {
+	measure, ok := reportCompletenessReadMeasure(req.Measure)
+	if !ok || len(result.Items) == 0 {
+		return nil
+	}
+	dailyReq := req
+	dailyReq.Measure = measure
+	dailyReq.Keys = make([]string, 0, len(result.Items))
+	for _, item := range result.Items {
+		dailyReq.Keys = append(dailyReq.Keys, item.Key)
+	}
+	q, err := CompileBreakdown(dailyReq, orgID, queryTimeoutSecs, false, filters)
+	if err != nil {
+		return err
+	}
+	rows, err := executeBreakdownRaw(ctx, client, q)
+	if err != nil {
+		return fmt.Errorf("report completeness: %w", err)
+	}
+	known := make(map[string]*model.TestOpsReportCompleteness, len(rows))
+	for _, row := range rows {
+		known[row.DimensionValue] = row.ReportCompleteness
+	}
+	for i := range result.Items {
+		result.Items[i].ReportCompleteness = known[result.Items[i].Key]
+	}
+	return nil
 }
 
 // resolveSankey ports the batch.sankey branch of resolve_analytics

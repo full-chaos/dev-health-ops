@@ -253,6 +253,8 @@ auth-service has 48 profile rows. Its routes do not carry an `action` field. The
 | `POST /internal/v1/grants/get` | protected | `workload_token` | `cross_org_superuser_only` |
 | `POST /internal/v1/grants/list` | protected | `workload_token` | `cross_org_superuser_only` |
 | `POST /internal/v1/organizations/rename` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/organizations/profile` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/organizations/onboarding/skip-integration` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/users/create` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/users/update` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/users/password` | protected | `workload_token` | `org_scoped` |

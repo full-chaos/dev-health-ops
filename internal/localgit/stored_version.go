@@ -36,7 +36,7 @@ INSERT INTO git_pull_requests (
   created_at, merged_at, closed_at, head_branch, base_branch,
   additions, deletions, changed_files, first_review_at, first_comment_at,
   changes_requested_count, reviews_count, comments_count, last_synced,
-  source_id, org_id
+  source_id, org_id, author_type
 )`
 )
 
@@ -81,7 +81,8 @@ var commitContract = storedversion.Contract{Writer: "local_sync", Table: "git_co
 // pullRequestContract: an inferred pull request states its title, state,
 // author, created_at, merged_at (terminal: an open ref never un-merges a held
 // merge), closed_at and head branch, and has no field for the review, size,
-// body and comment columns, which keep their held values (R1).
+// body and comment columns and the author's actor type, which keep their held
+// values (R1).
 var pullRequestContract = storedversion.Contract{Writer: "local_sync", Table: "git_pull_requests", Columns: joinColumns(
 	contractColumns(storedversion.Identity, "repo_id", "number"),
 	contractColumns(storedversion.Stated, "title", "state", "author_name", "author_email", "created_at"),
@@ -98,6 +99,7 @@ var pullRequestContract = storedversion.Contract{Writer: "local_sync", Table: "g
 		{Name: "comments_count", Rule: storedversion.NoField},
 	},
 	contractColumns(storedversion.Writer, "last_synced", "source_id", "org_id"),
+	[]storedversion.Column{{Name: "author_type", Rule: storedversion.NoField}},
 )}
 
 // StoredVersionSpecs lists the local-sync writers under a stored-version

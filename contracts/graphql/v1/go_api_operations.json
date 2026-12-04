@@ -444,7 +444,7 @@
   },
   {
     "operation": "testOpsPipeline",
-    "digest": "fa5806f2b3e2d5c8db0669e7ec76315b42dada3a3562a004d80a8c91b41c9dc5"
+    "digest": "60f5601154789b026b02adf831ca750a8af20b60ebe4476519ed0d39d48db22b"
   },
   {
     "operation": "testOpsPipeline",
@@ -454,6 +454,11 @@
   {
     "operation": "testOpsPipeline",
     "digest": "e164c9da32dbdd7768614d1ba0747e303ba05135709189035465e429501ced38",
+    "legacy": true
+  },
+  {
+    "operation": "testOpsPipeline",
+    "digest": "fa5806f2b3e2d5c8db0669e7ec76315b42dada3a3562a004d80a8c91b41c9dc5",
     "legacy": true
   },
   {
@@ -467,7 +472,7 @@
   },
   {
     "operation": "testopsRisk",
-    "digest": "b1f9d82685150090fadf288a37f8674bcbf0c37b8fd2de25c01d371e3cc4452d"
+    "digest": "8a5cd0cea94c11c6fd606ce0a4de402609b7878a05cbf31504f5212f034422e1"
   },
   {
     "operation": "testopsRisk",
@@ -487,6 +492,11 @@
   {
     "operation": "testopsRisk",
     "digest": "2c2f2fa956a1783c07519c1e6cc1bb553ff7b4867b135e1d2885682f32ee8e97",
+    "legacy": true
+  },
+  {
+    "operation": "testopsRisk",
+    "digest": "b1f9d82685150090fadf288a37f8674bcbf0c37b8fd2de25c01d371e3cc4452d",
     "legacy": true
   },
   {

@@ -267,7 +267,7 @@ func (c Core) raise(r Response, operation string) error {
 	case r.Status == 403:
 		return &Error{Class: "AuthenticationException", Message: fmt.Sprintf("%s forbidden on %s: %s", c.Provider, operation, r.Text())}
 	case r.Status == 404:
-		return &Error{Class: "NotFoundException", Message: fmt.Sprintf("%s resource not found on %s: %s", c.Provider, operation, redactRequestURL(r.URL, c.BaseURL))}
+		return &Error{Class: "NotFoundException", Message: fmt.Sprintf("%s resource not found on %s", c.Provider, operation)}
 	case r.Status == 429:
 		return &Error{Class: "RateLimitException", Message: fmt.Sprintf("%s rate limit exceeded on %s", c.Provider, operation)}
 	case r.Status >= 500:

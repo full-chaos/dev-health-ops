@@ -266,7 +266,7 @@ func (h provisioningHandlers) caller(w http.ResponseWriter, r *http.Request, op,
 		h.retiredRefusals.Add(ctx, 1, metric.WithAttributes(attribute.String("operation", op)))
 		h.rec.logger.WarnContext(ctx, "provisioning route refused: service credential", "operation", op, "refusal", "retired_credential_class")
 	case issueClassWorkload:
-		if !workloadOperations[op] && !usersAdminOperations[op] && !ssoProviderOperations[op] && !orgWriteOperations[op] {
+		if !workloadOperations[op] && !usersAdminOperations[op] && !ssoProviderOperations[op] && !orgWriteOperations[op] && !orgAdminWriteOperations[op] {
 			h.rec.logger.WarnContext(ctx, "provisioning route refused: workload token", "operation", op, "refusal", "operation")
 			break
 		}

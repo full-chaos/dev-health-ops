@@ -20,7 +20,7 @@ For each `(org_id, repo_id, day)` row, four signals are combined:
 
 | Component | Source | Field |
 |---|---|---|
-| Churn | `repo_metrics_daily` | `rework_churn_ratio_30d` |
+| Churn | `repo_metrics_daily` | `rework_churn_ratio_30d` (`NULL`, a missing input, when the window has no file stats; migration 179) |
 | Complexity trend | `repo_complexity_daily` | relative change in `cyclomatic_per_kloc` over the trailing window |
 | Ownership concentration | `repo_metrics_daily` | `max(single_owner_file_ratio_30d, code_ownership_gini)` |
 | Review latency (tail) | `git_pull_requests` | p90 hours from `created_at` to `first_review_at` of the pull requests merged in the window |

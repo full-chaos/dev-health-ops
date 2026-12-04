@@ -66,6 +66,9 @@ type pullRequestRow struct {
 	LastSynced            time.Time  `json:"last_synced"`
 	SourceID              *string    `json:"source_id"`
 	OrgID                 string     `json:"org_id"`
+	// AuthorType is the author's actor type (actorType*), empty when the provider states none. The
+	// effect digest leaves it out (effect_ledger.go).
+	AuthorType string `json:"author_type"`
 	// ReviewsLookupFailed is writer-internal signaling, never an INSERT
 	// column: true exactly when FirstReviewAt/ReviewsCount/
 	// ChangesRequestedCount hold the base collector's zero values because
@@ -416,7 +419,7 @@ func normalizeGitHubPullRequest(
 	row := pullRequestRow{
 		RepoID: repoID, Number: detail.Number, Title: detail.Title,
 		Body: detail.Body, State: normalizePRState(rawState, mergedAt),
-		AuthorName: authorName, AuthorEmail: nil,
+		AuthorName: authorName, AuthorEmail: nil, AuthorType: gitHubActorType(detail.User),
 		CreatedAt: resolvedCreatedAt.UTC(), MergedAt: mergedAt, ClosedAt: closedAt,
 		HeadBranch: gitHubPullRefName(detail.Head),
 		BaseBranch: gitHubPullRefName(detail.Base),
@@ -549,7 +552,7 @@ func gitHubPullUserLogin(raw json.RawMessage) string {
 func (row pullRequestRow) validate(claim Claim) error {
 	if row.OrgID == "" || row.OrgID != claim.OrgID || row.RepoID == "" ||
 		len(row.RepoID) != 36 || row.Number < 1 || row.State == "" ||
-		row.CreatedAt.IsZero() || row.LastSynced.IsZero() {
+		row.CreatedAt.IsZero() || row.LastSynced.IsZero() || !validActorType(row.AuthorType) {
 		return providerfoundation.ErrInvalidScope
 	}
 	return nil

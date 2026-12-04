@@ -42,6 +42,13 @@ query TestOpsRisk($orgId: String!, $input: TestOpsRiskInput!) {
     }
     stabilityDelta
     filterEmptyReason
+    testReportCompleteness {
+      reportRuns
+      partialRuns
+      unmarkedRuns
+      unmeasuredDays
+      __typename
+    }
     __typename
   }
 }

@@ -34,6 +34,7 @@ var oraclePullRequestGoOnlyFields = map[string]string{
 	"source_id":             "native sink always writes null; build_git_pull_request has no equivalent parameter",
 	"org_id":                "stamped from claim.OrgID by normalizeGitHubPullRequest, not part of the built row's own fields conceptually",
 	"reviews_lookup_failed": "writer-internal signaling for the review-column carry-forward guard, set by the PR-social route after row construction; never an INSERT column",
+	"author_type":           "the author's actor type (CHAOS-7987): Go only, Python never stored it",
 }
 
 // oraclePullRequestClaim and oraclePullRequestNormalizedAt are the fixed

@@ -11,6 +11,7 @@ source_of_truth:
   - internal/auth/contracts/
   - ci/auth-contracts-ajv/run.mjs
   - contracts/auth/v1/credential-classes.json
+  - contracts/auth/v1/credential-inventory-wave0-diff.tsv
 applicability: current
 lifecycle: active
 ---
@@ -99,6 +100,11 @@ by registry tests. Two are worth knowing before you touch a class:
   query-api route lists a class in its profile row but that class's `consumers`
   do not name the route. Edit the consumer description surgically; do not
   reformat the frozen file.
+
+`credential-inventory-wave0-diff.tsv` lists every credential class against the
+first checked-in registry (added, changed, retired, removed) with a reason per row.
+`TestEveryCredentialClassHasAWave0DiffRowWithAReason` fails when a class has no
+row or a row has no reason: add the row in the same change as the class.
 
 ## Add or change a surface
 

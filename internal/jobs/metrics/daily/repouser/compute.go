@@ -182,7 +182,9 @@ type userKey struct {
 // BusFactor/CodeOwnershipGini (quality.go) and MTTRByRepo, computed by the
 // caller over the same 30-day window Python uses (h_commit_rows in
 // job_daily.py). A nil map is treated as "no data for any repo", matching
-// Python's `if rework_churn_ratio_by_repo else 0.0` guard.
+// Python's `if rework_churn_ratio_by_repo else 0.0` guard, except the rework
+// churn ratio: a repo with no entry there has no ratio (nil), not 0
+// (CHAOS-9889).
 //
 // normalizeIdentity mirrors normalize_git_identity: Python resolves an
 // author's canonical identity through an optional IdentityResolver before
@@ -604,9 +606,11 @@ func Compute(
 				mttrHours = ptr(value)
 			}
 		}
-		reworkChurn := 0.0
-		if reworkChurnRatioByRepo != nil {
-			reworkChurn = reworkChurnRatioByRepo[repoID]
+		// No ratio for the repo (its window held no churned line) is unknown,
+		// never a measured 0 (CHAOS-9889).
+		var reworkChurn *float64
+		if value, ok := reworkChurnRatioByRepo[repoID]; ok {
+			reworkChurn = ptr(value)
 		}
 		singleOwner := 0.0
 		if singleOwnerFileRatioByRepo != nil {

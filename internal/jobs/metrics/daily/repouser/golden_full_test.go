@@ -35,8 +35,8 @@ func TestComputeMatchesFrozenGoldenExhaustively(t *testing.T) {
 	commits := fixtureCommits()
 	computedAt := time.Date(2026, 7, 21, 0, 0, 0, 0, time.UTC)
 	reworkByRepo := map[uuid.UUID]float64{
-		repoA: ReworkChurnRatio(repoA, commits),
-		repoB: ReworkChurnRatio(repoB, commits),
+		repoA: knownReworkChurnRatio(t, repoA, commits),
+		repoB: knownReworkChurnRatio(t, repoB, commits),
 	}
 	singleOwnerByRepo := map[uuid.UUID]float64{
 		repoA: SingleOwnerFileRatio(repoA, commits, 0.75, NoResolverNormalizeIdentity),
@@ -220,12 +220,23 @@ func toGoldenRepoMetric(t *testing.T, row RepoMetric) goldenRepoMetric {
 		PRPickupTimeP50Hours: row.PRPickupTimeP50Hours, LargePRRatio: row.LargePRRatio,
 		PRReworkRatio: row.PRReworkRatio, PRSizeP50LOC: row.PRSizeP50LOC, PRSizeP90LOC: row.PRSizeP90LOC,
 		PRCommentsPer100LOC: row.PRCommentsPer100LOC, PRReviewsPer100LOC: row.PRReviewsPer100LOC,
-		ReworkChurnRatio30d: row.ReworkChurnRatio30d, SingleOwnerFileRatio30d: row.SingleOwnerFileRatio30d,
+		ReworkChurnRatio30d: knownStoredReworkChurn(t, row), SingleOwnerFileRatio30d: row.SingleOwnerFileRatio30d,
 		ReviewLoadTopReviewerRatio: row.ReviewLoadTopReviewerRatio, BusFactor: row.BusFactor,
 		CodeOwnershipGini: row.CodeOwnershipGini, MTTRHours: row.MTTRHours,
 		ChangeFailureRate: legacyRevertRatio(t, row), ComputedAt: comparableTime{row.ComputedAt},
 		OrgID: "",
 	}
+}
+
+// knownStoredReworkChurn returns the row's rework churn ratio. Every golden
+// repository has churned lines in the window, so each has a value: the frozen
+// 0.0 of repo B is a measured 0 (one commit per file), not an unknown.
+func knownStoredReworkChurn(t *testing.T, row RepoMetric) float64 {
+	t.Helper()
+	if row.ReworkChurnRatio30d == nil {
+		t.Fatalf("repo %s: rework_churn_ratio_30d is unknown; the golden window has churned lines", row.RepoID)
+	}
+	return *row.ReworkChurnRatio30d
 }
 
 // legacyRevertRatio returns the value the frozen Python golden names

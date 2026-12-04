@@ -697,7 +697,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 191
+        "line": 193
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -726,7 +726,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 192
+        "line": 194
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -755,7 +755,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 193
+        "line": 195
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -784,7 +784,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 194
+        "line": 196
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -828,7 +828,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 195
+        "line": 197
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -857,7 +857,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 196
+        "line": 198
       },
       "surface_kind": "rest",
       "tenant_requirement": "none"
@@ -1290,7 +1290,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 197
+        "line": 199
       },
       "surface_kind": "rest",
       "tenant_requirement": "cross_org_superuser_only"
@@ -1319,7 +1319,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 198
+        "line": 200
       },
       "surface_kind": "rest",
       "tenant_requirement": "cross_org_superuser_only"
@@ -1436,6 +1436,64 @@
       "source": {
         "file": "internal/auth/authapi/provisioning_rename.go",
         "line": 19
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and organization role are read live before the write and again under the organization row lock.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and at least one of name and description, with an optional if_revision, at most 64 KiB. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read (a body that names neither name nor description is malformed too); a name outside 1 to 255 characters is 422 name_invalid before any row is read; an actor that is not an active superuser or an owner or admin of the organization gets 403 (principal_deactivated or admin_required) before any row of the request is read, and the same rule runs again after the organization row lock; an organization go-api does not hold is 404 organization_not_found, one whose slug collides is 409 organization_conflict; an if_revision that is not the organization's current revision is 409 state_changed; a suspended organization is written, as go-api's PATCH writes it; a member left out keeps the stored value, and a write that changes nothing answers 200 with changed false and writes nothing; a written change commits with one audit row and the organization's revision; any store fault is the fail-closed 503 store_unavailable; a key set that cannot be read is a 503. The answer is organization_id, the stored name and description and changed.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/organizations/profile [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer is refused before any read and before the body is read; then the actor must be an active superuser or an owner or admin of the organization (go-api's organization profile PATCH), checked on the live users and membership rows before anything is read for the request, and again inside the commit after the organization row lock."
+      },
+      "route": "/internal/v1/organizations/profile",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_orgwrite.go",
+        "line": 26
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and membership are read live before the write and again under the organization row lock.",
+      "disclosure_behavior": "The body is organization_id and actor_principal_id, at most 4 KiB. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not an active account with a membership row in the organization (any role, no superuser exception, go-api's rule) gets 403 (principal_deactivated or organization_membership_required) before any row of the request is read, and the same rule runs again after the organization row lock; an organization go-api does not hold is 404 organization_not_found; the first skip stamps onboarding_integration_skipped_at (and updated_at, the same instant) with one audit row and the organization's revision; a repeat answers 200 with the first stamp and changed false and writes nothing; any store fault is the fail-closed 503 store_unavailable; a key set that cannot be read is a 503. The answer is organization_id, onboarding_integration_skipped_at (RFC 3339, UTC) and changed.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/organizations/onboarding/skip-integration [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer is refused before any read and before the body is read; then the actor must be an active member of the organization, any role (go-api's onboarding skip), checked on the live users and membership rows before anything is read for the request, and again inside the commit after the organization row lock."
+      },
+      "route": "/internal/v1/organizations/onboarding/skip-integration",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_orgwrite.go",
+        "line": 27
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -2844,5 +2902,5 @@
     }
   ],
   "schema_version": "endpoint-profile.v1",
-  "source_commit": "50c78386272b18b7ad5e6db3273b7387cdb14380"
+  "source_commit": "47a9664c0fe99518ad9cd5a88f2e5f9105eb3a27"
 }

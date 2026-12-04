@@ -481,7 +481,8 @@ func TestReconcilerLoopExportsStrandCountersSeparately(t *testing.T) {
 	clock := &testReconcilerClock{now: time.Date(2026, time.August, 20, 12, 0, 0, 0, time.UTC)}
 	results := []StepResult{
 		{Recovered: 1, StrandsRearmed: 4, StrandJobsSkippedLive: 2, StrandClaimsLive: 1, StrandClaimsSettled: 5, StrandRaceLost: 4},
-		{StrandsRearmed: 1, StrandJobsSkippedLive: 1, StrandClaimsLive: 2, StrandClaimsSettled: 1, StrandRaceLost: 3},
+		{StrandsRearmed: 1, StrandJobsSkippedLive: 1, StrandClaimsLive: 2, StrandClaimsSettled: 1, StrandRaceLost: 3,
+			StrandJobIdentityMismatches: []JobIdentityMismatch{{OutboxID: "00000000-0000-4000-8000-000000000010", RiverJobID: 9, JobKind: "workgraph.build"}}},
 	}
 	loop, _ := newTestReconcilerLoop(t, loopStepFunc(func(context.Context, time.Time, int) (StepResult, error) {
 		result := results[0]
@@ -504,6 +505,7 @@ func TestReconcilerLoopExportsStrandCountersSeparately(t *testing.T) {
 		"worker_outbox_reconciler_strand_claims_live_total 3",
 		"worker_outbox_reconciler_strand_claims_settled_total 6",
 		"worker_outbox_reconciler_strand_race_lost_total 7",
+		"worker_outbox_reconciler_strand_job_identity_total 1",
 		"worker_outbox_reconciler_terminal_deliveries_recovered_total 1",
 	} {
 		if !strings.Contains(metrics.String(), want+"\n") {
@@ -1008,5 +1010,29 @@ func TestTheRetiredKindIndexPredicateNamesTheRetiredKinds(t *testing.T) {
 	}
 	if !strings.Contains(retiredKindsSQL, "job_kind IN ("+retiredKindsSQLList()+")") || strings.Contains(retiredKindsSQL, "$1::text[]") {
 		t.Fatalf("retiredKindsSQL must list the kinds as literals:\n%s", retiredKindsSQL)
+	}
+}
+
+func TestReconcilerLoopLogsJobIdentityMismatchByIds(t *testing.T) {
+	text := logLoopResult(t, StepResult{StrandJobIdentityMismatches: []JobIdentityMismatch{
+		{OutboxID: "00000000-0000-4000-8000-000000000010", RiverJobID: 9, JobKind: "workgraph.build"}}})
+	for _, want := range []string{"outbox_id=00000000-0000-4000-8000-000000000010", "river_job_id=9", "job_kind=workgraph.build"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("log lacks %q: %s", want, text)
+		}
+	}
+}
+
+func TestIdentitySurveyNegatesOnlyTheJobBinding(t *testing.T) {
+	for _, shape := range []string{repairStrandedPartitionSQL, repairStrandedFinalizeSQL, repairStrandedWorkGraphSQL} {
+		survey := fmt.Sprintf(shape, "river.river_job", "", "")
+		identity := identitySurveyFor(shape, "river.river_job")
+		if identity == "" || strings.Count(identity, "AND NOT job.args @> jsonb_build_object") != 1 ||
+			strings.Replace(identity, "AND NOT job.args @>", "AND job.args @>", 1) != survey {
+			t.Fatalf("identity survey is not the shape survey with its job binding negated:\n%s", identity)
+		}
+	}
+	if identitySurveyFor(repairStrandedProviderUnitSQL, "river.river_job") != "" {
+		t.Fatal("the provider-unit shape binds no job args and must have no identity survey")
 	}
 }

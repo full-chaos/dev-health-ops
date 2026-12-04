@@ -44,6 +44,7 @@ type StepResult struct {
 	StrandClaimsLive                      int
 	StrandClaimsSettled                   int
 	StrandRaceLost                        int
+	StrandJobIdentityMismatches           []JobIdentityMismatch
 	// RetiredKindObservations (r1 finding F1, codex, CHAOS-4438): see
 	// StrandRepairResult.RetiredKindObservations. Relayed here unmodified so
 	// ReconcilerLoop, the only layer in this chain holding a logger, can log
@@ -276,6 +277,7 @@ func (relay *Relay) stepRecovery(ctx context.Context, now time.Time, limit int) 
 		result.StrandClaimsLive = rearmed.SkippedClaimLive
 		result.StrandClaimsSettled = rearmed.SkippedClaimSettled
 		result.StrandRaceLost = rearmed.SkippedRaceLost
+		result.StrandJobIdentityMismatches = rearmed.JobIdentityMismatches
 		result.RetiredKindObservations = rearmed.RetiredKindObservations
 		result.RetiredKindObservationsTruncated = rearmed.RetiredKindObservationsTruncated
 		result.ProviderUnitRearms = rearmed.ProviderUnitRearms

@@ -83,6 +83,20 @@ func ManualDailyRunGeneration(organizationID, day string, repositoryIDs []Reposi
 // repository id is a uuid, so no tag can make two different requests hash from
 // the same seed.
 func ManualDailyRerunGeneration(organizationID, day string, repositoryIDs []RepositoryID, rerunTag string) string {
+	sum := sha256.Sum256([]byte(manualDailySeed(organizationID, day, repositoryIDs, rerunTag)))
+	return ManualDailyGenerationPrefix + hex.EncodeToString(sum[:])[:16]
+}
+
+// ManualDailyExcludeTestopsTestGeneration is ManualDailyRerunGeneration for a run that leaves out testops_test
+// (`--exclude-family testops_test`): the seed gains "|exclude:testops_test" and the generation the xt- marker after the
+// manual daily prefix, so the same request twice is one run and a request without the flag is another run.
+func ManualDailyExcludeTestopsTestGeneration(organizationID, day string, repositoryIDs []RepositoryID, rerunTag string) string {
+	seed := manualDailySeed(organizationID, day, repositoryIDs, rerunTag) + "|exclude:" + ExcludeTestopsTestFamily
+	sum := sha256.Sum256([]byte(seed))
+	return excludeTestopsTestGenerationPrefix + hex.EncodeToString(sum[:])[:16]
+}
+
+func manualDailySeed(organizationID, day string, repositoryIDs []RepositoryID, rerunTag string) string {
 	sorted := make([]string, len(repositoryIDs))
 	for i, id := range repositoryIDs {
 		sorted[i] = string(id)
@@ -92,8 +106,7 @@ func ManualDailyRerunGeneration(organizationID, day string, repositoryIDs []Repo
 	if rerunTag != "" {
 		seed += "|rerun:" + rerunTag
 	}
-	sum := sha256.Sum256([]byte(seed))
-	return ManualDailyGenerationPrefix + hex.EncodeToString(sum[:])[:16]
+	return seed
 }
 
 // StartManualDailyRun starts an operator-triggered daily-metrics run for one

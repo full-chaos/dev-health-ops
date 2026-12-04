@@ -2,6 +2,8 @@ package oidc
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
@@ -22,16 +24,15 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity/social"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/proxycapture"
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/redirectprobe"
 )
 
 const ssoEgressAllowEnv = "SSO_EGRESS_ALLOW_CIDRS"
 
 type plainIdPHits struct{ token, jwks, userinfo atomic.Int32 }
 
-// startPlainIdP is an OIDC provider over plain HTTP on 127.0.0.1 (the job-local IdP form), addressed by host, that
-// counts the calls of each endpoint. Every body it writes is bounded.
-func startPlainIdP(t *testing.T, host string, now time.Time) (string, *plainIdPHits) {
+// startListedIdP is an OIDC provider over TLS on 127.0.0.1 that counts the calls of each endpoint, with the
+// client that trusts its certificate. Every body it writes is bounded.
+func startListedIdP(t *testing.T, now time.Time) (string, *plainIdPHits, *httptest.Server) {
 	t.Helper()
 	signer := &unitIdP{key: unitKey(t)}
 	hits := &plainIdPHits{}
@@ -56,13 +57,58 @@ func startPlainIdP(t *testing.T, host string, now time.Time) (string, *plainIdPH
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"sub":"sub-1"}`))
 	})
-	server := httptest.NewServer(mux)
+	server := httptest.NewTLSServer(mux)
 	t.Cleanup(server.Close)
-	base := strings.Replace(server.URL, "127.0.0.1", host, 1)
+	base := server.URL
 	idToken.Store(signer.sign(t, map[string]any{"alg": "RS256", "kid": "k1", "typ": "JWT"}, map[string]any{
 		"iss": base, "aud": unitClient, "sub": "sub-1", "nonce": unitNonce, "iat": now.Unix(),
 		"exp": now.Add(5 * time.Minute).Unix(), "email": "u@example.test", "email_verified": true}))
-	return base, hits
+	return base, hits, server
+}
+
+// newListedIdPService is a Service whose OIDC calls go through the default IdP client (defaultIdPClient: its timeout,
+// redirect policy and IdPTransport dial check) with only the trusted roots of the stand-in servers added.
+func newListedIdPService(t *testing.T, now time.Time, servers ...*httptest.Server) *Service {
+	t.Helper()
+	client := defaultIdPClient()
+	pool := x509.NewCertPool()
+	for _, server := range servers {
+		pool.AddCert(server.Certificate())
+	}
+	client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	var secret contracts.SecretString
+	raw, _ := json.Marshal(uuid.NewString())
+	if err := json.Unmarshal(raw, &secret); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Config{
+		Providers: &fakeProviders{}, Flows: &scriptedFlows{}, Identities: &orderIdentities{linked: true},
+		Memberships: resolveMembers{found: true, role: "member"}, Entitlements: &countingEntitlements{allowed: true},
+		Sessions: &resolveSessions{}, SignInRecord: noSignInRecord{}, StateSecret: secret, AppBaseURL: "https://app.example",
+		HTTPClient: client, Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
+// startRedirectingJWKS is a TLS server that answers every request with a redirect to a second TLS server, which counts
+// what it receives.
+func startRedirectingJWKS(t *testing.T) (redirecting, other *httptest.Server, otherHits, redirectingHits *atomic.Int32) {
+	t.Helper()
+	otherHits, redirectingHits = &atomic.Int32{}, &atomic.Int32{}
+	other = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		otherHits.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(other.Close)
+	redirecting = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectingHits.Add(1)
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirecting.Close)
+	return redirecting, other, otherHits, redirectingHits
 }
 
 // newDefaultClientService is a Service as production builds it: no HTTPClient, so New installs the default clients.
@@ -91,24 +137,19 @@ func plainIdPRow(base, jwksURI string) Provider {
 }
 
 // With SSO_EGRESS_ALLOW_CIDRS naming the job-local IdP's address, the OIDC calls of the default client (token
-// exchange, JWKS, userinfo) reach it, by address and by the name localhost (the job's form: localhost also resolves
-// to ::1, which stays refused, and the dial goes on to 127.0.0.1).
+// exchange, JWKS, userinfo) reach it over https.
 func TestSSOEgressAllowLetsTheOIDCCallsReachAListedIdP(t *testing.T) {
 	t.Setenv(ssoEgressAllowEnv, "127.0.0.1/32")
-	for _, host := range []string{"127.0.0.1", "localhost"} {
-		t.Run(host, func(t *testing.T) {
-			now := time.Unix(1_800_000_000, 0)
-			base, hits := startPlainIdP(t, host, now)
-			svc := newDefaultClientService(t, now, nil)
-			_, failure := svc.exchangeAndValidate(context.Background(), plainIdPRow(base, base+"/jwks"),
-				flowState{Nonce: unitNonce, RedirectURI: "https://app.example/cb"}, "code-1")
-			if failure != nil {
-				t.Fatalf("the OIDC calls to a listed IdP were refused: reason %s status %d", failure.Reason, failure.Status)
-			}
-			if hits.token.Load() != 1 || hits.jwks.Load() < 1 || hits.userinfo.Load() != 1 {
-				t.Fatalf("IdP hits token=%d jwks=%d userinfo=%d, want each reached", hits.token.Load(), hits.jwks.Load(), hits.userinfo.Load())
-			}
-		})
+	now := time.Unix(1_800_000_000, 0)
+	base, hits, server := startListedIdP(t, now)
+	svc := newListedIdPService(t, now, server)
+	_, failure := svc.exchangeAndValidate(context.Background(), plainIdPRow(base, base+"/jwks"),
+		flowState{Nonce: unitNonce, RedirectURI: "https://app.example/cb"}, "code-1")
+	if failure != nil {
+		t.Fatalf("the OIDC calls to a listed IdP were refused: reason %s status %d", failure.Reason, failure.Status)
+	}
+	if hits.token.Load() != 1 || hits.jwks.Load() < 1 || hits.userinfo.Load() != 1 {
+		t.Fatalf("IdP hits token=%d jwks=%d userinfo=%d, want each reached", hits.token.Load(), hits.jwks.Load(), hits.userinfo.Load())
 	}
 }
 
@@ -117,15 +158,20 @@ func TestSSOEgressAllowLetsTheOIDCCallsReachAListedIdP(t *testing.T) {
 func TestSSOEgressAllowKeepsTheOIDCClientsNoRedirectPolicy(t *testing.T) {
 	t.Setenv(ssoEgressAllowEnv, "127.0.0.1/32")
 	now := time.Unix(1_800_000_000, 0)
-	base, _ := startPlainIdP(t, "127.0.0.1", now)
-	probe := redirectprobe.New(t)
-	svc := newDefaultClientService(t, now, nil)
-	_, failure := svc.exchangeAndValidate(context.Background(), plainIdPRow(base, probe.Base.URL+"/jwks"),
+	base, _, server := startListedIdP(t, now)
+	redirecting, other, otherHits, redirectingHits := startRedirectingJWKS(t)
+	svc := newListedIdPService(t, now, server, redirecting, other)
+	_, failure := svc.exchangeAndValidate(context.Background(), plainIdPRow(base, redirecting.URL+"/jwks"),
 		flowState{Nonce: unitNonce, RedirectURI: "https://app.example/cb"}, "code-1")
 	if failure == nil {
 		t.Fatal("the ID token verified over a redirected JWKS read")
 	}
-	probe.Assert(t)
+	if redirectingHits.Load() == 0 {
+		t.Fatal("the redirecting origin saw no request: nothing was measured")
+	}
+	if n := otherHits.Load(); n != 0 {
+		t.Fatalf("the redirect was followed: the other origin saw %d request(s)", n)
+	}
 }
 
 // The social OAuth calls of the same Service are not widened by the SSO list: with it set to 127.0.0.1/32, a GitLab

@@ -126,20 +126,6 @@ CREATE TABLE team_repo_ownership (
 ) ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (org_id, provider, repo_full_name, team_id, source, valid_from);
 
-CREATE TABLE repos (
-    id UUID,
-    repo String,
-    ref Nullable(String),
-    created_at DateTime64(3, 'UTC'),
-    settings Nullable(String),
-    tags Nullable(String),
-    last_synced DateTime64(3, 'UTC'),
-    org_id String,
-    provider String,
-    source_id Nullable(UUID)
-) ENGINE = ReplacingMergeTree(last_synced)
-ORDER BY (org_id, id);
-
 CREATE TABLE teams (
     id String,
     name String,
@@ -224,7 +210,7 @@ func TestResolveSankeyCoverage_SeededRealClickHouse_ExactShares(t *testing.T) {
 			t.Fatalf("exec DDL %q: %v", stmt, err)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_unit_investments")
+	chschema.CreateTables(ctx, t, conn, "work_unit_investments", "repos")
 
 	const orgID = "seeded-sankey-coverage"
 
@@ -428,7 +414,7 @@ func TestResolveSankeyCoverage_SeededRealClickHouse_SplitPartitionsExactly(t *te
 			t.Fatalf("exec DDL %q: %v", stmt, err)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_unit_investments")
+	chschema.CreateTables(ctx, t, conn, "work_unit_investments", "repos")
 
 	// wu-regen-null needs TWO physical generations of the same
 	// (org, work_unit_id, repo_id) to survive to the argMax. The table is
@@ -691,7 +677,7 @@ func TestResolveSankeyCoverage_SeededRealClickHouse_FanoutIsArrayJoinInvariant(t
 			t.Fatalf("exec DDL %q: %v", stmt, err)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_unit_investments")
+	chschema.CreateTables(ctx, t, conn, "work_unit_investments", "repos")
 
 	const orgID = "seeded-coverage-fanout-invariance"
 	repos := []string{seededCoverageRepo1, seededCoverageRepo2, seededCoverageRepo3}
@@ -874,7 +860,7 @@ func TestResolveSankeyCoverage_SeededRealClickHouse_WorkCategoryFilterSelectsWit
 			t.Fatalf("exec DDL %q: %v", stmt, err)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_unit_investments")
+	chschema.CreateTables(ctx, t, conn, "work_unit_investments", "repos")
 
 	const (
 		orgAssigned   = "seeded-coverage-reweight-assigned"
@@ -1088,7 +1074,7 @@ func TestResolveSankeyCoverage_SeededRealClickHouse_WorkCategorySelectsPositiveW
 			t.Fatalf("exec DDL %q: %v", stmt, err)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_unit_investments")
+	chschema.CreateTables(ctx, t, conn, "work_unit_investments", "repos")
 
 	const orgID = "seeded-coverage-selection"
 	shapes := []struct {
@@ -1255,7 +1241,7 @@ func TestResolveSankeyCoverage_SeededRealClickHouse_EmptyWindowIsNilNotZero(t *t
 			t.Fatalf("exec DDL %q: %v", stmt, err)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_unit_investments")
+	chschema.CreateTables(ctx, t, conn, "work_unit_investments", "repos")
 
 	client, err := dhclickhouse.NewClickHouseQueryClientWithOptions(dhclickhouse.Options{DSN: inst.URI})
 	if err != nil {

@@ -547,7 +547,24 @@ the stored per-day percentiles of `work_item_metrics_daily`: a day of 2 items wo
 - The teams are read when the chart runs (the current attribution of each item), not as of the day of the sample: when
   an item's teams changed after the daily job computed a day, the chart can differ from the stored team row of that day
   until the daily job recomputes it.
-- The `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
+
+### AI report charts of work item WIP age percentiles
+
+An AI report chart of `wip_age_p50_hours` or `wip_age_p90_hours` is taken over the work items in progress at the end of
+each bucket's window, each item once. It is never a mean of the stored per-day percentiles of `work_item_metrics_daily`:
+a day of 2 open items would weigh the same as a day of 40.
+
+- The window of a bucket is its days inside the chart range, up to the UTC day of the chart run. A chart that is no time
+  series (scorecard, table, team group) is one window. The window end is the end of the window's last UTC day.
+- An item is in the pool when its current copy is in progress at the window end, by the daily job's rule: created and
+  started before the window end, and not finished before it. A done or canceled item finishes at the earlier of its
+  completion and close time. A canceled item with neither, or a done item with no completion time, is in progress on
+  no day.
+- An item that left progress inside the window has no age at the window end and is not in the pool.
+- The sample is the window end minus the start time, in hours. A percentile is linear between the closest ranks.
+- The current copy and the teams are the ones of the cycle and lead time charts above, with the window's last day as the
+  day of the sample. They are read when the chart runs: the chart is what the daily job would compute for that day now.
+- A bucket with no item in progress has no point, never 0. The read has the same row bound as the TestOps pooled read.
 
 ### AI report charts of the issue type lead time median
 
@@ -676,6 +693,62 @@ coverage is not 0:
 - The stored `coverage_factor` is 0 for such a day.
 
 The pipeline, test and flake factors keep their own rule: an absent pipeline or test rate and an unknown flake rate add 0.
+
+## TestOps release confidence: the runs behind the test pass rate
+
+A run whose test reports were partly lost (partial) or that has no completeness mark (unmarked) still adds its cases to the
+test pass rate. The stored `factors_json` names them: `report_runs`, `partial_report_runs` and `unmarked_report_runs`, the
+counts of the runs with a kept suite on the day (same read as `testops_test_metrics_daily`: FINAL, newest attempt per run).
+The score is unchanged. A day with no test row, or stored before these counts, has no such key: an absent key means not
+measured, never 0. `testopsRisk.testReportCompleteness` sums the counts over the live repository rows of the latest day that
+has a release confidence, and `unmeasuredDays` counts the rows of that day that have a test pass rate and no counts. Past days
+read as not measured until their day is recomputed.
+
+## TestOps test series: report completeness of each bucket
+
+Each bucket of the analytics timeseries of `TEST_PASS_RATE`, `TEST_FAILURE_RATE`, `TEST_FLAKE_RATE` and
+`TEST_SUITE_DURATION_P95` carries `reportCompleteness`, so a chart can mark exactly the days whose runs are not known to be
+complete. Each item of the analytics breakdowns of the same measures carries it too, summed over the item's repository days
+in the window. The counts come from the stored `testops_test_metrics_daily` rows of the bucket's live repository days that the
+series covers: the repositories a team owns for a TEAM series, one repository for a REPO series, every repository for the ORG
+series. The rule is the same as for the report chart note and `testopsTestWindow.reportCompleteness`.
+
+| Field | Meaning |
+| --- | --- |
+| `reportRuns` | Sum of `report_runs`: the runs with a counted test suite on the bucket's measured repository days |
+| `partialRuns` | Sum of `partial_report_runs`: of those runs, the ones whose test report was partly lost |
+| `unmarkedRuns` | Sum of `unmarked_report_runs`: of those runs, the ones with no completeness mark (not known to be complete) |
+| `unmeasuredDays` | Repository days of the bucket stored before the counts existed: not measured, never read as complete |
+
+- A bucket with `partialRuns`, `unmarkedRuns` or `unmeasuredDays` above 0 holds runs or days that are not known to be
+  complete. The value of the bucket is unchanged.
+- A day with no stored row, or whose newest row retires it, has no bucket. A bucket is never added with 0.
+- `TEST_SUITE_DURATION_P95` pools suite samples. Its buckets take the counts of the daily rows of the same series, which hold
+  the same repository days. Its breakdown items take the counts of the daily rows of the same keys.
+- `reportCompleteness` is null for every other measure and on the investment path: not applicable.
+- The AI report chart of `suite_duration_p50_seconds` and `suite_duration_p95_seconds` carries the same note as the report
+  charts of the test rates: the partial runs, the unmarked runs and the repository days not measured. The counts come from
+  the daily test rows of the chart's key range (the suite samples hold no counts), each repository day once. The daily test
+  rows hold no service, so a chart grouped or filtered by service reads the counts of its whole key range. The percentile
+  is unchanged.
+- A breakdown item sums the counts over the window: a TEAM item over the repositories the team owns, a REPO item over its
+  repository. The `topN` cut and the item values are unchanged.
+
+## Rework churn ratio
+
+The rework churn ratio of a repository (`repo_metrics_daily.rework_churn_ratio_30d`, the Home metric `rework_ratio`) is,
+of the lines added and deleted in the 30 days that end on the row's day, the share on files that more than one commit
+touched in those 30 days.
+
+- **No file stats is unknown, not 0.** When the 30 days hold no changed line of the repository (no commit file stats, or
+  only files with no added or deleted line), the ratio has no value: the column is `NULL`. It is never stored as `0`.
+  A measured `0` is a window whose changed lines all sit on files one commit touched; it stays `0`.
+- **Readers.** Home averages only the repository-days with a value; a day with no value is left out of the series, never
+  drawn as `0`. Compounding risk takes a `NULL` ratio as a missing churn input: the score is the weighted mean over the
+  other inputs and `coverage` drops by the churn weight (see the compounding risk paragraph above). The flow opportunity
+  for high rework churn is not raised for a repository with no value.
+- **Stored rows.** A row stored before ClickHouse migration 179 keeps its value. A stored `0` of that time cannot be told
+  apart from a measured `0`; a recompute of the day writes `NULL` where the window has no file stats.
 
 ## Pull request rework ratio
 
@@ -1000,6 +1073,15 @@ A Linear or Jira work-items unit names every project it saw by an ensure row in 
 `wip_congestion_ratio` of `work_item_metrics_daily` is `wip_count_end_of_day` divided by the weekly throughput of the day (at least 1). The weekly throughput counts an item of the day (created, started or completed on the day, or in progress at its end) only when its status is terminal (`done` or `canceled`) and its `completed_at` is in the 7 days that end with the day. A provider can reopen an item and keep its `completed_at`: that open item is no throughput.
 
 ## Completed work items
+
+The provider sync sets `completed_at` of a work item as follows. An item that is done on one day and canceled on a later day keeps its done time, so it completes on its done day, with cycle status `canceled`, on every provider.
+
+| Provider | `completed_at` |
+| --- | --- |
+| GitHub issue | the first status change to `done` or `canceled`; else `closed_at` |
+| GitLab issue | the first status label added that maps to `done` or `canceled`; else `closed_at` |
+| Jira | the first status change to `done` or `canceled`; else, for a done or canceled item, the resolution date (else `updated`) |
+| Linear | the issue's `completedAt` (Linear clears it on a reopen). Linear also clears it when a done issue is canceled: a canceled issue then takes the time it moved into done, from its history, when the cancel ended that done run with no open status between. A canceled issue that was never done, was reopened before the cancel, or has no such history entry has no `completed_at` and completes on no day. |
 
 `items_completed` (and the other completion columns of `work_item_metrics_daily` and `work_item_user_metrics_daily`: unassigned completions, story points, bug ratio, cycle and lead time) counts an item on a day only when its status is terminal (`done` or `canceled`) and its `completed_at` is on that day. `work_items_completed` of `work_item_completion_daily` (and its `delivery_units`, `churn_loc` and `cycle_p50_hours`, which come from the same items) follows the same rule. This is the rule of `work_item_cycle_times`. A provider can reopen an item and keep its `completed_at`: that open item completes on no day.
 

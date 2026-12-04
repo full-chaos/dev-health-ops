@@ -759,13 +759,23 @@ func TestStrandRepairAgainstLivePostgres(t *testing.T) {
 					if err != nil || command.RowsAffected() != 1 {
 						t.Fatalf("could not rewrite the River job's domain link: %v", err)
 					}
-					result, err := repair.Step(ctx, now, 10)
+					identityRepair, err := NewStrandRepair(queue, domain, "river")
+					if err != nil {
+						t.Fatal(err)
+					}
+					result, err := identityRepair.Step(ctx, now, 10)
 					if err != nil {
 						t.Fatal(err)
 					}
 					if result.Rearmed != 0 || result.SkippedJobLive != 0 {
 						t.Fatalf("Step() = %+v, want the delivery refused: its River job does not name "+
 							"this domain row, so the %s survey is not binding job.args", result, shape.name)
+					}
+					if result.SkippedJobIdentity != 1 || len(result.JobIdentityMismatches) != 1 ||
+						result.JobIdentityMismatches[0] != (JobIdentityMismatch{
+							OutboxID: outboxID, RiverJobID: jobID, JobKind: shape.kind}) {
+						t.Fatalf("Step() = %+v, want the refused delivery counted once as a job identity "+
+							"mismatch naming outbox %s and job %d", result, outboxID, jobID)
 					}
 					assertOutboxStillDelivered(t, ctx, admin, outboxID, jobID)
 				})

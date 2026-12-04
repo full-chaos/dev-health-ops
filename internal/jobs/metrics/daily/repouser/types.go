@@ -174,7 +174,7 @@ type RepoMetric struct {
 	PRSizeP90LOC               *float64
 	PRCommentsPer100LOC        *float64
 	PRReviewsPer100LOC         *float64
-	ReworkChurnRatio30d        float64
+	ReworkChurnRatio30d        *float64 // nil: no churned line in the 30-day window, unknown (NULL), never 0
 	SingleOwnerFileRatio30d    float64
 	ReviewLoadTopReviewerRatio float64
 	BusFactor                  int

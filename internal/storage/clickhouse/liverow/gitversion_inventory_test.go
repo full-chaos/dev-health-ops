@@ -66,6 +66,7 @@ var gitTableSites = map[string]gitTableSite{
 	"localgit/stored_version.go:StoredVersionSpecs":                                                                       {2, "NAMES", "writer spec keys"},
 	"localgit/stored_version.go:localKept":                                                                                {1, "NAMES", "kept group key"},
 	"providersync/catalog_evidence_start.go:readCatalogRepoEvidence":                                                      {1, "DEDUPED", "FINAL"},
+	"providersync/effect_ledger.go:digestOmittedActorType":                                                                {1, "NAMES", "effect destination names whose actor type the digest leaves out"},
 	"providersync/execution_registry.go:Descriptor":                                                                       {2, "NAMES", "route destination names"},
 	"providersync/execution_registry.go:githubPRSocialRouteDestinations":                                                  {1, "NAMES", "route destination names"},
 	"providersync/github_commits_effects_clickhouse.go:writeGitCommitsEffect":                                             {1, "NAMES", "effect destination name"},

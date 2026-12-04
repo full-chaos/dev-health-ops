@@ -22,7 +22,7 @@ func TestRedactRequestURLRedactsOnlyTheBasePath(t *testing.T) {
 	}
 }
 
-func TestNotFoundTextKeepsResourcePathAndHidesOpaqueBaseSegment(t *testing.T) {
+func TestNotFoundTextHoldsNeitherTheResourcePathNorTheOpaqueBaseSegment(t *testing.T) {
 	core := coreWith(nil, nil)
 	core.HTTP = &http.Client{Transport: statusTransport{status: 404}}
 	core.IsRetryable = func(Response) bool { return false }
@@ -31,7 +31,7 @@ func TestNotFoundTextKeepsResourcePathAndHidesOpaqueBaseSegment(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	if !strings.Contains(err.Error(), "https://host.test/[REDACTED]/api/v3/orgs/token-team/repos") {
+	if err.Error() != "github resource not found on GET /probe" || strings.Contains(err.Error(), "Zq81xT") {
 		t.Fatalf("text = %s", err.Error())
 	}
 }

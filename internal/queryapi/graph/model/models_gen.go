@@ -1735,7 +1735,7 @@ type TestOpsJobFailuresResult struct {
 	FilterEmptyReason *string `json:"filterEmptyReason,omitempty"`
 }
 
-// Report completeness of the runs behind the window's case counts, summed over its measured repository days (a run with counted suites on two days counts on each). A run is partial when a counted attempt, or its newest attempt, has a completeness row that names a lost report; unmarked when such an attempt has no completeness row (for example a provider that writes none); else complete. A repository day stored before these counts is not measured: it adds nothing to the sums and is counted in unmeasuredDays, never read as complete.
+// Report completeness of the runs behind the case counts of a window (testopsTestWindow, testopsRisk), of a timeseries bucket (TimeseriesBucket) or of a breakdown item (BreakdownItem), summed over its measured repository days (a run with counted suites on two days counts on each). A run is partial when a counted attempt, or its newest attempt, has a completeness row that names a lost report; unmarked when such an attempt has no completeness row (for example a provider that writes none); else complete. A repository day stored before these counts is not measured: it adds nothing to the sums and is counted in unmeasuredDays, never read as complete.
 type TestOpsReportCompleteness struct {
 	// Count of runs with a counted test suite, summed over the measured repository days.
 	ReportRuns int `json:"reportRuns"`
@@ -1743,7 +1743,7 @@ type TestOpsReportCompleteness struct {
 	PartialRuns int `json:"partialRuns"`
 	// Count of runs, of reportRuns, with no completeness mark: not known to be complete.
 	UnmarkedRuns int `json:"unmarkedRuns"`
-	// Count of repository days of the window with no completeness record: missing, not zero and not healthy. Such a day adds nothing to the three run counts.
+	// Count of repository days of the window, bucket or item with no completeness record: missing, not zero and not healthy. Such a day adds nothing to the three run counts.
 	UnmeasuredDays int `json:"unmeasuredDays"`
 }
 
@@ -1790,6 +1790,8 @@ type TestOpsRiskResult struct {
 	StabilityDelta     *float64                   `json:"stabilityDelta,omitempty"`
 	// Why the answer is empty, one value for the whole answer, set by the server and never derived by a client (CHAOS-9098). team_owns_no_repository: ``teamIds`` selects teams that together own no repository (team_repo_ownership, as of now). Null when ``teamIds`` is not set, and when the selected teams own one or more repositories, also when the window has no rows.
 	FilterEmptyReason *string `json:"filterEmptyReason,omitempty"`
+	// Report completeness of the runs behind the test pass rate of releaseConfidence: summed over the live repository rows of the latest day that has a releaseConfidence. partialRuns and unmarkedRuns are of reportRuns. unmeasuredDays counts the repository rows of that day with a test pass rate and no completeness counts (stored before the counts): missing, not zero and not complete. All 0 when there is no releaseConfidence.
+	TestReportCompleteness *TestOpsReportCompleteness `json:"testReportCompleteness"`
 }
 
 type TestOpsRiskSparkPoint struct {

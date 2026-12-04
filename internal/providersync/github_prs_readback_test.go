@@ -106,6 +106,9 @@ func TestPullRequestReadbackClassifiesEveryVersionRelationship(t *testing.T) {
 	email := "someone@example.test"
 	differentAuthorEmail.Row.AuthorEmail = &email
 
+	differentAuthorType := pullRequestReadbackVersion(expected)
+	differentAuthorType.Row.AuthorType = "bot"
+
 	differentCreatedAt := pullRequestReadbackVersion(expected)
 	differentCreatedAt.Row.CreatedAt = now.Add(-48 * time.Hour)
 
@@ -177,6 +180,7 @@ func TestPullRequestReadbackClassifiesEveryVersionRelationship(t *testing.T) {
 		"different state":             {differentState, EffectConflict},
 		"different author name":       {differentAuthorName, EffectConflict},
 		"different author email":      {differentAuthorEmail, EffectConflict},
+		"different author type":       {differentAuthorType, EffectConflict},
 		"different created_at":        {differentCreatedAt, EffectConflict},
 		"merged_at off by 1ms":        {differentMergedAt, EffectConflict},
 		"closed_at off by 1ms":        {differentClosedAt, EffectConflict},

@@ -284,6 +284,15 @@ Begin error and `worker_database_pool_saturation_ratio`). `domain_transaction`
 failing means the readiness pool cannot open a transaction RIGHT NOW: check the
 pooler (`pgbouncer`) first, not the role's grants (that is `domain_postgres`).
 
+**Queue saturation log (`queue_saturation`):** the worker's queue-health loop
+logs one line per queue whose per-process ratio (running jobs over that
+process's `MaxWorkers`) is above 0.9. It is WARN only when due `available`
+jobs wait on that queue; a full replica with nothing waiting logs at DEBUG
+(CHAOS-14869), because a queue with one slot is "saturated" by a single running
+job. This is not the KEDA signal: the KEDA trigger counts `available`, due
+`scheduled` and `retryable` jobs and excludes `running`, so a saturated
+replica scales out only once the backlog passes `queueDepthPerReplica`.
+
 ### Stream-runner profiles remain separate
 
 `dho stream-runner` (the `dev-health-go-dho` image) keeps the stream runner's runtime profiles. The

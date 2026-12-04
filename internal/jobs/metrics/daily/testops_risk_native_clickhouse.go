@@ -667,7 +667,7 @@ func computeReleaseConfidence(
 	}
 	score := clampUnit(baseScore - flakePenalty - regressionPenalty)
 
-	factors := factorsJSON("testops_release_confidence", []factorsJSONField{
+	factorFields := []factorsJSONField{
 		ffRate("pipeline_success_rate", roundedRate(successRate)),
 		ffRate("test_pass_rate", roundedRate(passRate)),
 		ffRate("coverage_pct", roundedCoverage(coveragePct)),
@@ -677,7 +677,17 @@ func computeReleaseConfidence(
 		ff("base_score", pyRound(baseScore, 4)),
 		ff("flake_penalty", pyRound(flakePenalty, 4)),
 		ff("regression_penalty", pyRound(regressionPenalty, 4)),
-	})
+	}
+	// The runs behind test_pass_rate (CHAOS-14847). A test row with no completeness counts leaves the keys out: an absent
+	// key is not measured, never 0.
+	if test != nil && test.ReportRuns != nil {
+		factorFields = append(factorFields,
+			fi("report_runs", test.ReportRuns.Runs),
+			fi("partial_report_runs", test.ReportRuns.Partial),
+			fi("unmarked_report_runs", test.ReportRuns.Unmarked),
+		)
+	}
+	factors := factorsJSON("testops_release_confidence", factorFields)
 
 	row := &testopsReleaseConfidenceRow{
 		RepoID: repoID, Day: day,

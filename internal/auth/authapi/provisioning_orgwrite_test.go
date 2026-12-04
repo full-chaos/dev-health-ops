@@ -77,11 +77,10 @@ func orgWriteRouteCases() []orgWriteRouteCase {
 	}
 }
 
-// orgWriteDoc is the embedded document with planted rows for the two organization write routes: the embedded document has
-// none yet (they ship with the rows PR), so every cell that needs the routes mounted plants them.
+// orgWriteDoc is the embedded endpoint-profile document (nil), which holds the two organization write rows.
 func orgWriteDoc(t testing.TB) []byte {
 	t.Helper()
-	return docWithRows(t, PatternOrgProfile, PatternOrgOnboardingSkip)
+	return nil
 }
 
 func TestOrgWriteRoutesAreWorkloadOperationsWithTheirRows(t *testing.T) {
@@ -94,26 +93,29 @@ func TestOrgWriteRoutesAreWorkloadOperationsWithTheirRows(t *testing.T) {
 		}
 	}
 	if err := OrgWriteRowsError(orgWriteDoc(t)); err != nil {
-		t.Fatalf("the planted document: %v", err)
+		t.Fatalf("the embedded document: %v", err)
 	}
 }
 
-// The embedded document carries no row for the organization write routes yet, so they are not mounted: a request is
-// answered as an unknown route and reaches no store, actor or key set.
-func TestOrgWriteRoutesAreNotMountedWithTheEmbeddedDocument(t *testing.T) {
+// The embedded document holds both organization write rows, each admitting exactly the go-api workload token: the routes
+// mount on it, both together, and serve the go-api workload token.
+func TestOrgWriteRoutesMountOnTheEmbeddedDocument(t *testing.T) {
 	t.Parallel()
-	var missing *ProvisioningRowError
-	if err := OrgWriteRowsError(nil); !errors.As(err, &missing) {
-		t.Fatalf("OrgWriteRowsError(embedded) = %v, want a missing row", err)
+	if err := OrgWriteRowsError(nil); err != nil {
+		t.Fatalf("OrgWriteRowsError(embedded) = %v, want nil", err)
 	}
 	f := newProvFixtureFor(t, nil, nil)
+	routes, err := OrgWriteRoutes(ProvisioningDeps{Users: f.users, Reader: noRows{}, Organizations: f.orgs}, f.orgWriter)
+	if err != nil || len(routes) != OrgWriteRouteCount() {
+		t.Fatalf("embedded document: %d routes, err %v; want %d and no error", len(routes), err, OrgWriteRouteCount())
+	}
 	for _, c := range orgWriteRouteCases() {
-		if response := f.post(c.path, c.body(f, f.owner), nil); response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
-			t.Errorf("%s with the embedded document: %d %s, want the route unmounted", c.op, response.Code, response.Body)
+		if response := f.post(c.path, c.body(f, f.owner), nil); response.Code != http.StatusOK {
+			t.Errorf("%s with the embedded document: %d %s, want 200", c.op, response.Code, response.Body)
 		}
 	}
-	if f.orgWriter.calls() != 0 || f.users.reads != 0 || f.orgs.calls != 0 {
-		t.Fatalf("an unmounted route reached the store (%d), an actor (%d) or the organization (%d)", f.orgWriter.calls(), f.users.reads, f.orgs.calls)
+	if f.orgWriter.calls() != OrgWriteRouteCount() {
+		t.Fatalf("store calls %d, want %d", f.orgWriter.calls(), OrgWriteRouteCount())
 	}
 }
 
@@ -172,7 +174,13 @@ func TestOrgWriteRoutesRefuseUserTokens(t *testing.T) {
 func TestOrgWriteRoutesMountOnlyWithTheirRows(t *testing.T) {
 	t.Parallel()
 	for _, c := range orgWriteRouteCases() {
-		f := newProvFixtureFor(t, docWithRows(t, c.path), nil)
+		var others []string
+		for _, other := range orgWriteRouteCases() {
+			if other.path != c.path {
+				others = append(others, other.path)
+			}
+		}
+		f := newProvFixtureFor(t, embeddedDocWithoutRoutes(t, others...), nil)
 		for _, other := range orgWriteRouteCases() {
 			if response := f.post(other.path, other.body(f, f.owner), nil); response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
 				t.Fatalf("with the %s row alone, %s: %d, want both routes unmounted", c.op, other.op, response.Code)

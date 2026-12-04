@@ -103,9 +103,6 @@ ORDER BY (org_id, id, source_revision, source_conflict_key)`,
     incident_id String, user_id Nullable(String), assigned_at Nullable(DateTime64(6, 'UTC'))
 ) ENGINE = ReplacingMergeTree(ingest_revision)
 ORDER BY (org_id, id, source_revision, source_conflict_key)`,
-	`CREATE TABLE repos (
-    org_id String, id UUID, repo String
-) ENGINE = ReplacingMergeTree() ORDER BY (org_id, id)`,
 	`CREATE TABLE feature_flag (
     org_id String DEFAULT 'default', provider String, flag_key String, project_key String,
     repo_id String, environment String, flag_type String,
@@ -304,7 +301,7 @@ func newSchemaConn(t *testing.T, ctx context.Context) driver.Conn {
 			t.Fatalf("apply schema statement: %v\nstatement: %s", err, statement)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_items", "deployments")
+	chschema.CreateTables(ctx, t, conn, "work_items", "deployments", "repos")
 	return conn
 }
 

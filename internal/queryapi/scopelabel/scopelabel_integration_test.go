@@ -11,6 +11,7 @@ import (
 	stdclickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -37,13 +38,13 @@ func TestRealClickHouse_Resolve(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	for _, ddl := range []string{
-		`CREATE TABLE repos (id UUID, repo String, org_id String DEFAULT 'default', created_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC')) ENGINE = ReplacingMergeTree(last_synced) ORDER BY id`,
 		`CREATE TABLE teams (id String, name String, org_id String DEFAULT 'default', updated_at DateTime64(6)) ENGINE = ReplacingMergeTree(updated_at) ORDER BY id`,
 	} {
 		if err := conn.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
 	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 	exec := func(q string, a ...any) {
 		t.Helper()
 		if err := conn.Exec(ctx, fmt.Sprintf(q, a...)); err != nil {

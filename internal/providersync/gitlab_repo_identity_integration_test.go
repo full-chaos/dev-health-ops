@@ -12,6 +12,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/fakehttp"
 )
@@ -38,9 +39,7 @@ func startGitLabIdentityStore(t *testing.T) *gitLabIdentityStore {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if err := conn.Exec(ctx, reposDDL); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 	lease := providerfoundation.LeaseGuardFunc(func(context.Context) error { return nil })
 	return &gitLabIdentityStore{t: t, ctx: ctx, conn: conn, lease: lease,
 		reader: GitLabRepoIdentityClickHouseReader{Conn: conn, Lease: lease}}

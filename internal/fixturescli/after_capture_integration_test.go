@@ -40,6 +40,8 @@ import (
 // the frozen worlds were recorded, to a table they write: table -> column ->
 // the migration that added it. This is the ONE list for such columns.
 var columnsAfterTheCapture = map[string]map[string]string{
+	// The time of a repository tombstone version (CHAOS-9235): no frozen repository was ever removed at its provider.
+	"repos": {"deleted_at": "180_repos_tombstone.sql"},
 	// The creation time of a team: the frozen worlds' team rows carry none.
 	"teams": {
 		"created_at": "113_teams_created_at.sql",
@@ -212,6 +214,8 @@ var defaultedColumnsAfterTheCapture = map[string]map[string]defaultedColumn{
 // zeroColumnsAfterTheCapture names the unsigned integer columns (DEFAULT 0) a migration added after the capture: table ->
 // column -> migration. A captured row has no value for them, so the load must leave them 0.
 var zeroColumnsAfterTheCapture = map[string]map[string]string{
+	// The tombstone marker of a repository (CHAOS-9235): a captured repository is a live row.
+	"repos": {"is_deleted": "180_repos_tombstone.sql"},
 	// The run attempt of a GitHub test-report row (CHAOS-13873): a captured row predates it. The retraction flag of a dropped
 	// report's zero-measure row (CHAOS-14259): a captured row is a live row.
 	"test_suite_results": {"run_attempt": "151_testops_report_slot_attempt.sql", "retracted": "171_test_suite_results_retracted.sql"},

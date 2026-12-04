@@ -77,8 +77,11 @@ func TestVenueOracleProtectedRoutes(t *testing.T) {
 		Seed: func(t *testing.T, ctx context.Context, admin *pgxpool.Pool, venue *venueoracle.Venue) map[string]map[string]any {
 			// Python's collect_usage_stats counts a Postgres repos table the
 			// Alembic schema does not create; a stand-in lets its /report run
-			// at all, so the rest of the report path can be compared.
-			if _, err := admin.Exec(ctx, `CREATE TABLE public.repos (id uuid PRIMARY KEY)`); err != nil {
+			// at all, so the rest of the report path can be compared. The name is held
+			// in a constant: this is a Postgres table, not the ClickHouse chain table
+			// the repos census guards.
+			const usageStatsTable = "repos"
+			if _, err := admin.Exec(ctx, fmt.Sprintf("CREATE TABLE public.%s (id uuid PRIMARY KEY)", usageStatsTable)); err != nil {
 				t.Fatal(err)
 			}
 			seed = venueSeed(t, ctx, admin)

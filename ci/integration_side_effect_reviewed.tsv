@@ -24,6 +24,7 @@ internal/goapicli/routing/verbs_integration_test.go	var-call:mcpclass.Operation#
 internal/ingressplanes/real_nginx_wait_integration_test.go	var-call:http.HandlerFunc(func-arg)#1	read :60-62: a type conversion of a func literal to http.HandlerFunc; the literal is not called at load and only writes a status to its response writer
 internal/platform/config/config_integration_test.go	var-call:funclit#1	read :31-55 liveIdentifierCells: builds local slices in loops and returns them; its func-literal helpers only build strings; no global write, no registration, no I/O
 internal/providersync/github_work_items_window_equivalence_integration_test.go	var-call:windowEquivalenceNow.AddDate#1	stdlib time.Time.AddDate on the time.Date value at :39: pure arithmetic returning a new Time
+internal/rivermigrate/form_exec_acp_t45a_grant_integration_test.go	blank-import:embed	import _ "embed" only enables the //go:embed directive on :43 (compile-time); stdlib embed has no init effect
 internal/synccli/teams_gitlab_sync_oracle_integration_test.go	blank-import:embed	import _ "embed" only enables a //go:embed directive (compile-time); stdlib embed has no init effect
 internal/synccli/teams_linear_sync_oracle_integration_test.go	blank-import:embed	import _ "embed" only enables a //go:embed directive (compile-time); stdlib embed has no init effect
 internal/synccli/teams_sync_oracle_integration_test.go	blank-import:embed	import _ "embed" only enables a //go:embed directive (compile-time); stdlib embed has no init effect

@@ -116,6 +116,7 @@ var isolatedTests = map[string][]string{
 		"TestWalkSettingsAreSetForTheWalksTransactionOnly",
 	},
 	"internal/rivermigrate": {
+		"TestFormExecAcpT45aGrantPostgres",
 		"TestMigrateRiverAppliesTheQueryAPILegOnlyWhenNamed",
 		"TestMigrateRiverAsThePinnedNosuperuserDatabaseOwner",
 		"TestMigrateRiverAuthTableGrantsFollowOrgProvisioningAndUsersOwned",

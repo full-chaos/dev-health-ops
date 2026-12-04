@@ -370,3 +370,80 @@ WHERE org_id = ? AND day = ? AND provider = ? AND toString(team_id) = ? AND stat
 		}
 	}
 }
+
+// A second end of a run, with no stored input changed, stores no new row of
+// work_item_cycle_times or work_item_blocked_durations_daily: the end of a run
+// writes such a row only for an item whose stored row differs from its compute.
+func TestASecondRunEndWithNoChangeStoresNoNewCycleOrBlockedRow(t *testing.T) {
+	ctx := context.Background()
+	conn := workItemAttributionLinkedIssueMigratedClickHouse(t, ctx)
+	day := cycleKeyDay
+	began := day.AddDate(0, 0, -30)
+	linkWritten := day.Add(-15 * time.Hour)
+	done := day.Add(10 * time.Hour)
+	blockerRepo := uuid.MustParse("00000000-0000-4000-8000-0000000148a3")
+	repos := []RepositoryID{RepositoryID(cycleKeyRepoAPI.String()), RepositoryID(cycleKeyRepoWeb.String())}
+	for index, provider := range cycleKeyProviders {
+		t.Run(provider, func(t *testing.T) {
+			org := fmt.Sprintf("00000000-0000-4000-8000-000014893%03d", index+1)
+			exec := func(what, query string, args ...any) {
+				t.Helper()
+				if err := conn.Exec(ctx, query, args...); err != nil {
+					t.Fatalf("%s: %v", what, err)
+				}
+			}
+			seedItemDayOwnershipOf(t, ctx, conn, "project", org, provider, cycleKeyProject, cycleKeyTeamOne, began, nil, began)
+			seedCycleKeyItem(t, ctx, conn, org, provider, cycleKeyRepoWeb, provider+":ITEM-1", "done", &done, day.Add(12*time.Hour))
+			seedCycleKeyItem(t, ctx, conn, org, provider, cycleKeyRepoAPI, provider+":OPEN-1", "in_progress", nil, day.Add(12*time.Hour))
+			blockedID, blockerID := provider+":BLOCKED-1", "linear:BLOCKER-1"
+			for _, item := range []struct {
+				repo                         uuid.UUID
+				id, itemProvider, status, pj string
+			}{{cycleKeyRepoWeb, blockedID, provider, "in_progress", cycleKeyProject}, {blockerRepo, blockerID, "linear", "todo", ""}} {
+				exec("insert work item "+item.id, `INSERT INTO work_items (
+    repo_id, work_item_id, provider, type, status, project_id, project_key, created_at, started_at, org_id, last_synced)
+    VALUES (?, ?, ?, 'story', ?, ?, ?, ?, ?, ?, ?)`,
+					item.repo, item.id, item.itemProvider, item.status, item.pj, cycleKeyProjects, day, day.Add(6*time.Hour), org, linkWritten)
+			}
+			exec("insert transition", `INSERT INTO work_item_transitions
+    (repo_id, work_item_id, occurred_at, provider, from_status, to_status, from_status_raw, to_status_raw, actor, org_id, last_synced)
+    VALUES (?, ?, ?, ?, 'todo', 'in_progress', 'Todo', 'In Progress', '', ?, ?)`,
+				cycleKeyRepoWeb, blockedID, day.Add(6*time.Hour), provider, org, linkWritten)
+			exec("insert blocking relation", `INSERT INTO work_item_dependencies
+    (source_work_item_id, target_work_item_id, relationship_type, relationship_type_raw, last_synced, org_id,
+     relationship_semantics_version, relation_started_at)
+    VALUES (?, ?, 'blocks', 'linear_relation:blocks', ?, ?, 'canonical-blocks.v2', ?)`,
+				blockerID, blockedID, linkWritten, org, day.Add(-48*time.Hour))
+
+			stored := func() string {
+				t.Helper()
+				var cycles, blocked uint64
+				var cycleAt, blockedAt time.Time
+				if err := conn.QueryRow(ctx, `SELECT count(), max(computed_at) FROM work_item_cycle_times WHERE org_id = ?`, org).
+					Scan(&cycles, &cycleAt); err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.QueryRow(ctx, `SELECT count(), max(computed_at) FROM work_item_blocked_durations_daily WHERE org_id = ?`, org).
+					Scan(&blocked, &blockedAt); err != nil {
+					t.Fatal(err)
+				}
+				if cycles == 0 || blocked == 0 {
+					t.Fatalf("the run stored %d cycle row(s) and %d blocked row(s): the case did not measure", cycles, blocked)
+				}
+				return fmt.Sprintf("cycle rows %d newest %s, blocked rows %d newest %s",
+					cycles, cycleAt.UTC().Format(time.RFC3339Nano), blocked, blockedAt.UTC().Format(time.RFC3339Nano))
+			}
+
+			clock := day.Add(30 * time.Hour)
+			run := Run{ID: uuid.NewString(), OrganizationID: org, TargetDay: day, FullOrg: true, DiscoveredRepoIDs: repos}
+			runCycleKeyPartition(t, ctx, conn, run, cycleKeyRepoAPI, clock)
+			runCycleKeyPartition(t, ctx, conn, run, cycleKeyRepoWeb, clock)
+			endStaleKeyRun(t, ctx, conn, run, clock.Add(time.Minute))
+			before := stored()
+			endStaleKeyRun(t, ctx, conn, run, clock.Add(2*time.Hour))
+			if after := stored(); after != before {
+				t.Errorf("a second end of the run with no change stored new rows:\n before %s\n after  %s", before, after)
+			}
+		})
+	}
+}

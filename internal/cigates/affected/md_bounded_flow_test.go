@@ -26,6 +26,9 @@ func TestPlanReadsBareNameFlowShapes(t *testing.T) {
 		{"exec_in_a_temp_dir_and_in_the_repository", run + "func TestX(t *testing.T) {\n\trun(t, t.TempDir(), \"add\", \"README.md\")\n\trun(t, repoRoot(), \"add\", \"x\")\n}\n", true},
 		{"exec_in_a_temp_dir_with_a_joined_name", run + "func TestX(t *testing.T) { run(t, t.TempDir(), \"add\", os.Getenv(\"ROOT\")+\"/\"+\"README.md\") }\n", true},
 		{"exec_without_a_dir", "func TestX(t *testing.T) { _ = exec.Command(\"git\", \"add\", \"README.md\").Run() }\n", true},
+		// The plain use is visited first; the joined name reaches the same use on the next pass of the loop.
+		{"exec_in_a_temp_dir_joined_on_a_later_pass", run + "func TestX(t *testing.T) {\n\tp := \"README.md\"\n\tfor i := 0; i < 2; i++ {\n\t\trun(t, t.TempDir(), \"add\", p)\n\t\tp = os.Getenv(\"ROOT\") + \"/\" + p\n\t}\n}\n", true},
+		{"exec_in_a_temp_dir_after_an_unrelated_hash", run + "func TestX(t *testing.T) {\n\tp := \"README.md\"\n\t_ = sha256.Sum256([]byte(p))\n\trun(t, t.TempDir(), \"add\", p)\n}\n", false},
 		{"integer_conversion_of_a_hash", "func TestX(t *testing.T) {\n\tfor file := range map[string]int{\"README.md\": 0} {\n\t\tsum := sha256.Sum256([]byte(file))\n\t\t_ = 1 + int(sum[0])%3\n\t}\n}\n", false},
 		{"integer_conversion_reaching_a_read", "func TestX(t *testing.T) {\n\tfor file := range map[string]int{\"README.md\": 0} {\n\t\tsum := sha256.Sum256([]byte(file))\n\t\t_, _ = os.ReadFile(filepath.Join(repoRoot(), string(sum[:])+file))\n\t}\n}\n", true},
 	}

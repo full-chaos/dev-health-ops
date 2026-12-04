@@ -181,10 +181,13 @@ func TestReadersOfTheCommitBeforeTheMigrationReadTheSameValuesOnTheMigratedSchem
 		t.Fatal(err)
 	}
 	incident := 0.9
+	// The logical rows carry a measured rework churn ratio of 0, as the old
+	// writer stored it; a row with no ratio is NULL since migration 179.
+	reworkChurn := 0.0
 	var rows []repouser.RepoMetric
 	for day := 0; day < 6; day++ {
 		at := start.AddDate(0, 0, day)
-		row := repouser.RepoMetric{RepoID: newWriter, Day: at, CommitsCount: 1, PRsMerged: 10, ChangeFailureRate: 0.1, ChangeFailureRateIncident: &incident, ComputedAt: computedAt}
+		row := repouser.RepoMetric{RepoID: newWriter, Day: at, CommitsCount: 1, PRsMerged: 10, ChangeFailureRate: 0.1, ChangeFailureRateIncident: &incident, ReworkChurnRatio30d: &reworkChurn, ComputedAt: computedAt}
 		if day == 5 {
 			row.PRsMerged, row.ChangeFailureRate = 0, 0
 		}

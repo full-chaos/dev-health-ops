@@ -11,9 +11,6 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
-	"github.com/golang-jwt/jwt/v5"
-
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 )
 
 // The operator gate, exercised through the real /query handler: the internal
@@ -21,22 +18,9 @@ import (
 // the real middleware, and the read goes to a real Postgres. No claims are
 // built by hand. The effective-principal envelope is a retired class.
 
-func signDataHealthEnvelope(t *testing.T, priv ed25519.PrivateKey, claims principal.Claims, expires time.Time) string {
+func signDataHealthEnvelope(t *testing.T, priv ed25519.PrivateKey, claims retiredEnvelope, expires time.Time) string {
 	t.Helper()
-	claims.SchemaVersion = principal.SupportedSchemaVersion
-	claims.RegisteredClaims = jwt.RegisteredClaims{
-		Issuer:    itTestIssuer,
-		Audience:  jwt.ClaimStrings{itTestAudience},
-		Subject:   "user-1",
-		ExpiresAt: jwt.NewNumericDate(expires),
-	}
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
-	token.Header["kid"] = itTestKID
-	signed, err := token.SignedString(priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return signed
+	return signRetiredEnvelope(t, priv, itTestKID, claims.mapClaims(itTestIssuer, itTestAudience, "user-1", expires))
 }
 
 func TestDataHealthRoute_OperatorGateThroughTheInternalIdentity(t *testing.T) {
@@ -65,7 +49,7 @@ func TestDataHealthRoute_OperatorGateThroughTheInternalIdentity(t *testing.T) {
 		code    int
 	}{
 		{"no credential", nil, http.StatusUnauthorized},
-		{"the retired envelope", irBearer(signDataHealthEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "admin"}, valid)), http.StatusUnauthorized},
+		{"the retired envelope", irBearer(signDataHealthEnvelope(t, priv, retiredEnvelope{OrgID: "org-1", Role: "admin"}, valid)), http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, body := post(tc.carrier)

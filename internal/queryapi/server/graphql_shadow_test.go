@@ -27,7 +27,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/internalidentity"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/pdp/pdptest"
-	"github.com/full-chaos/dev-health-ops/internal/queryapi/principal"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/routeswitch"
 )
 
@@ -253,7 +252,7 @@ func TestGraphQLShadowSubjectReachesTheOperation(t *testing.T) {
 	probe = &subjectProbe{}
 	mux = probe.handler()
 	query := newDocumentDispatchHandler(os.Getenv, mux, byDigest, nil, nil, "", nil)
-	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "admin"})
+	envelope := iaEnvelope(t, priv, retiredEnvelope{OrgID: "org-1", Role: "admin"})
 	request = httptest.NewRequest(http.MethodPost, "/query", strings.NewReader(`{"query": `+jsonQuote(t, iaDocument)+`}`))
 	request.Header.Set("Authorization", "Bearer "+envelope)
 	recorder = httptest.NewRecorder()

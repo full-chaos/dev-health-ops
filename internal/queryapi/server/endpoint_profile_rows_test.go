@@ -215,66 +215,16 @@ func dedupSorted(in []string) []string {
 // TestEndpointProfileAnchorsStillPointAtTheirSymbols: a query-api row's source
 // file holds the one registration of its route (the pattern, or the constant it
 // is written as) and method, and every validator anchor's note resolves to one
-// place; the rows' lines are citations and are not compared. The anchors of the
-// envelope credential class carry a note and name a file that exists; their text
-// is the credential-class pin check's (internal/auth/contracts).
+// place; the rows' lines are citations and are not compared.
 func TestEndpointProfileAnchorsStillPointAtTheirSymbols(t *testing.T) {
 	problems, checked, drift := queryRowAnchorProblems(t, "../../..", loadQueryAPIRows(t))
 	t.Logf("citation note: %d query-api row sources and validator anchors cite a line other than the one they resolve to", drift)
-	walk := anchorWalk(t, "../../..", &problems, &checked)
-	raw, err := os.ReadFile("../../../contracts/auth/v1/credential-classes.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document struct {
-		Classes []map[string]any `json:"classes"`
-	}
-	if err := json.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
-	for _, class := range document.Classes {
-		if class["class_id"] == "effective_principal_envelope" {
-			walk(class, "effective_principal_envelope")
-		}
-	}
 	for _, problem := range problems {
 		t.Error(problem)
 	}
 	if checked < 30 {
 		t.Fatalf("only %d anchors were checked: the walk stopped seeing them", checked)
 	}
-}
-
-// anchorWalk checks every ops anchor under a node: it carries a note and its file exists. The anchors it walks are
-// credential-classes.json anchors, whose text and symbol the pin check in internal/auth/contracts owns
-// (TestCredentialClassAnchorsPointAtTheirPinnedLineText; TestEnvelopeAndLLMKeyAnchorsAllHaveAPin proves each has a pin),
-// so the cited line is not read here.
-func anchorWalk(t *testing.T, root string, problems *[]string, checked *int) func(node any, where string) {
-	var walk func(node any, where string)
-	walk = func(node any, where string) {
-		switch value := node.(type) {
-		case map[string]any:
-			path, hasPath := value["path"].(string)
-			line, hasLine := value["line"].(float64)
-			if hasPath && hasLine && (value["repo"] == nil || value["repo"] == "ops") {
-				note, _ := value["note"].(string)
-				if note == "" {
-					*problems = append(*problems, fmt.Sprintf("%s: anchor %s:%d carries no note naming the symbol its line holds", where, path, int(line)))
-				} else if _, err := os.Stat(filepath.Join(root, path)); err != nil {
-					*problems = append(*problems, fmt.Sprintf("%s: anchor file %s: %v", where, path, err))
-				}
-				*checked++
-			}
-			for key, child := range value {
-				walk(child, where+"/"+key)
-			}
-		case []any:
-			for index, child := range value {
-				walk(child, where+"["+strconv.Itoa(index)+"]")
-			}
-		}
-	}
-	return walk
 }
 
 // muxListeners are the listeners each route mux of this package serves (servedRoutes reads the same mapping).

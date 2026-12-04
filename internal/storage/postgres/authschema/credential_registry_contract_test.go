@@ -64,9 +64,45 @@ func TestCredentialScopeShapeMatchesThePrincipalContract(t *testing.T) {
 }
 
 // checkOnlyRetiredClasses are classes removed from principal.v1 and the
-// registry (CHAOS-6761) that the CHECK still admits: migrations 0008/0017/0022/0023
-// are immutable, and a superset CHECK is harmless. The CHECK must still carry each.
-var checkOnlyRetiredClasses = []string{"worker_operational_bridge_token"}
+// registry (CHAOS-6761, CHAOS-13297) that the CHECK still admits: migrations
+// 0008..0055 are immutable, and a superset CHECK is harmless. The CHECK must
+// still carry each.
+var checkOnlyRetiredClasses = []string{"worker_operational_bridge_token", "effective_principal_envelope"}
+
+// TestCheckOnlyRetiredClassesAreGoneFromThePrincipalContract: a class the CHECK
+// keeps only as a superset is one principal.v1 no longer carries.
+func TestCheckOnlyRetiredClassesAreGoneFromThePrincipalContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "contracts", "auth", "v1", "jsonschema", "principal.v1.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			Credential struct {
+				Properties struct {
+					Class struct {
+						Enum []string `json:"enum"`
+					} `json:"class"`
+				} `json:"properties"`
+			} `json:"credential"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if len(schema.Properties.Credential.Properties.Class.Enum) == 0 {
+		t.Fatal("principal.v1 declares no credential classes; the check would be vacuous")
+	}
+	carried := map[string]bool{}
+	for _, class := range schema.Properties.Credential.Properties.Class.Enum {
+		carried[class] = true
+	}
+	for _, class := range checkOnlyRetiredClasses {
+		if carried[class] {
+			t.Errorf("principal.v1 still carries %q, which the CHECK keeps only as a retired superset", class)
+		}
+	}
+}
 
 // TestCredentialClassCheckEqualsThePrincipalContractsVocabulary: migration 0008
 // closes credential_class (the last migration that redefines the CHECK, 0017,

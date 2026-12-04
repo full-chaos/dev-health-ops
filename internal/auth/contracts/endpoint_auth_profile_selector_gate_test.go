@@ -420,7 +420,7 @@ func TestMarkerTransportCompareIsExact(t *testing.T) {
 }
 
 func TestSelectorGateSeparatesTheTwoBearerJWTClassesByHeaderAlg(t *testing.T) {
-	pair := []any{"effective_principal_envelope", "ops_access_token_hs256"}
+	pair := []any{"workload_token", "ops_access_token_hs256"}
 	registry := realRegistry(t)
 	shared := multiClassProfile(t, pair, "authorization_scheme", "Bearer")
 	if err := CheckClassSelector(shared, registry); err == nil {
@@ -429,7 +429,7 @@ func TestSelectorGateSeparatesTheTwoBearerJWTClassesByHeaderAlg(t *testing.T) {
 	for _, alg := range []string{"HS256", "EdDSA"} {
 		profile := multiClassProfile(t, pair, "jwt_header_alg", alg)
 		if err := CheckClassSelector(profile, registry); err != nil {
-			t.Errorf("gate refused jwt_header_alg/%s for envelope vs ops access token: %v", alg, err)
+			t.Errorf("gate refused jwt_header_alg/%s for workload token vs ops access token: %v", alg, err)
 		}
 	}
 	wrongCase := multiClassProfile(t, pair, "jwt_header_alg", "hs256")
@@ -440,13 +440,13 @@ func TestSelectorGateSeparatesTheTwoBearerJWTClassesByHeaderAlg(t *testing.T) {
 
 func TestTokensKeySetEqualsTheAcceptedPinnedClassesInTheSchema(t *testing.T) {
 	root := testRoot(t)
-	valid := loadEndpointAuthProfileFixture(t, "valid-multi-class-envelope-vs-ops-token.json").(map[string]any)
+	valid := loadEndpointAuthProfileFixture(t, "valid-multi-class-workload-vs-ops-token.json").(map[string]any)
 	if err := Validate(root, EndpointAuthProfileSurface, valid); err != nil {
 		t.Fatalf("the schema refused the valid two-algorithm fixture: %v", err)
 	}
 	tokens := valid["tokens"].(map[string]any)
 	mutate := func(edit func(map[string]any)) map[string]any {
-		doc := loadEndpointAuthProfileFixture(t, "valid-multi-class-envelope-vs-ops-token.json").(map[string]any)
+		doc := loadEndpointAuthProfileFixture(t, "valid-multi-class-workload-vs-ops-token.json").(map[string]any)
 		edit(doc["tokens"].(map[string]any))
 		return doc
 	}
@@ -465,8 +465,8 @@ func TestTokensKeySetEqualsTheAcceptedPinnedClassesInTheSchema(t *testing.T) {
 	}
 }
 
-func TestSelectorGateSeparatesTheEnvelopeAndTheUserTokenByHeaderTyp(t *testing.T) {
-	pair := []any{"effective_principal_envelope", "user_access_token"}
+func TestSelectorGateSeparatesTheWorkloadTokenAndTheUserTokenByHeaderTyp(t *testing.T) {
+	pair := []any{"workload_token", "user_access_token"}
 	registry := realRegistry(t)
 	for _, shared := range [][2]string{{"authorization_scheme", "Bearer"}, {"jwt_header_alg", "EdDSA"}} {
 		profile := multiClassProfile(t, pair, shared[0], shared[1])
@@ -474,10 +474,10 @@ func TestSelectorGateSeparatesTheEnvelopeAndTheUserTokenByHeaderTyp(t *testing.T
 			t.Errorf("gate accepted %s/%s, which both classes carry", shared[0], shared[1])
 		}
 	}
-	for _, typ := range []string{"at+jwt", "jwt"} {
+	for _, typ := range []string{"at+jwt", "workload+jwt"} {
 		profile := multiClassProfile(t, pair, "jwt_header_typ", typ)
 		if err := CheckClassSelector(profile, registry); err != nil {
-			t.Errorf("gate refused jwt_header_typ/%s for the envelope vs the user access token: %v", typ, err)
+			t.Errorf("gate refused jwt_header_typ/%s for the workload token vs the user access token: %v", typ, err)
 		}
 	}
 	for _, typ := range []string{"JWT", "AT+JWT", "application/at+jwt"} {
@@ -490,7 +490,7 @@ func TestSelectorGateSeparatesTheEnvelopeAndTheUserTokenByHeaderTyp(t *testing.T
 
 func TestTheProfileSchemaAcceptsAJWTHeaderTypSelector(t *testing.T) {
 	root := testRoot(t)
-	profile := loadEndpointAuthProfileFixture(t, "valid-multi-class-envelope-vs-user-token-by-typ.json")
+	profile := loadEndpointAuthProfileFixture(t, "valid-multi-class-workload-vs-user-token-by-typ.json")
 	if err := Validate(root, EndpointAuthProfileSurface, profile); err != nil {
 		t.Fatalf("the schema refused a jwt_header_typ selector: %v", err)
 	}
@@ -552,12 +552,12 @@ func TestTokenPinGateHoldsEachPinToItsClassMarkers(t *testing.T) {
 
 func TestTokenPinGateReadsEveryTokensBlockUnderItsOwnKey(t *testing.T) {
 	registry := realRegistry(t)
-	valid := loadEndpointAuthProfileFixture(t, "valid-multi-class-envelope-vs-user-token-by-typ.json").(map[string]any)
+	valid := loadEndpointAuthProfileFixture(t, "valid-multi-class-workload-vs-user-token-by-typ.json").(map[string]any)
 	if err := CheckTokenPins(valid, registry); err != nil {
 		t.Fatalf("refused the valid typ-separated pair: %v", err)
 	}
-	for _, class := range []string{"effective_principal_envelope", "user_access_token"} {
-		doc := loadEndpointAuthProfileFixture(t, "valid-multi-class-envelope-vs-user-token-by-typ.json").(map[string]any)
+	for _, class := range []string{"workload_token", "user_access_token"} {
+		doc := loadEndpointAuthProfileFixture(t, "valid-multi-class-workload-vs-user-token-by-typ.json").(map[string]any)
 		doc["tokens"].(map[string]any)[class].(map[string]any)["algorithm"] = "HS256"
 		err := CheckTokenPins(doc, registry)
 		if err == nil || !strings.Contains(err.Error(), `class "`+class+`" pins algorithm "HS256"`) {
@@ -615,10 +615,10 @@ func markerNames(class RegistryClass, kind string) []string {
 
 func TestTheProfileSchemaAcceptsAMediaTypeTypAsTheSelectorName(t *testing.T) {
 	root := testRoot(t)
-	profile := loadEndpointAuthProfileFixture(t, "valid-multi-class-envelope-vs-user-token-by-typ.json").(map[string]any)
+	profile := loadEndpointAuthProfileFixture(t, "valid-multi-class-workload-vs-user-token-by-typ.json").(map[string]any)
 	profile["class_disambiguator"] = map[string]any{"kind": "jwt_header_typ", "name": "at+jwt"}
 	if err := ValidateEndpointAuthProfile(root, profile); err != nil {
-		t.Fatalf("refused jwt_header_typ/at+jwt as the selector for the envelope vs the user access token: %v", err)
+		t.Fatalf("refused jwt_header_typ/at+jwt as the selector for the workload token vs the user access token: %v", err)
 	}
 }
 

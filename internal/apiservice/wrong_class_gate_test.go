@@ -304,6 +304,9 @@ func runGoAPIGate(t *testing.T, divergences map[string]string, errorf func(forma
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := wrongclass.CarriesTheDeletedClasses(classes); err != nil {
+		t.Fatal(err)
+	}
 	census := wrongclass.Census{Service: "go-api", Rows: len(rows), Classes: len(classes)}
 	divergent := map[string]int{}
 	var carriers []wrongclass.Carrier

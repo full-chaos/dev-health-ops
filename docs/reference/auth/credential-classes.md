@@ -72,7 +72,6 @@ shows where that happens today.
 | `org_invite_token` | active | human | |
 | `license_key` | active | infrastructure | |
 | `infrastructure_deployment_credentials` | active | infrastructure | |
-| `effective_principal_envelope` | retired | human | no endpoint-profile row accepts it; query-api refuses it on every route |
 | `refresh_credential` | active | human | |
 | `user_access_token` | **unconsumed** | human | |
 | `internal_svc_authsess_token` | **retired** | service_account | no route accepts it; the service-credentials verbs are gone |
@@ -85,20 +84,17 @@ shows where that happens today.
 | `oauth_authorization_code` | **unconsumed** | human | minted at consent; the token endpoint that redeems it is not built |
 | `oauth_consent_csrf_token` | active | human | minted at describe, checked at approve and deny |
 
-**30 classes** (31 with `effective_principal_envelope`, below). 5 were not in the minimum list and were discovered
+**30 classes**. 5 were not in the minimum list and were discovered
 during this inventory (`new_vs_ticket: true` in the JSON):
 `internal_svc_worker_token`,
 `acr_workload_identity_exchange`, `org_invite_token`, `license_key`, and the
 distinction between `sso_saml_exchange`/`sso_oidc_exchange` as two classes
 rather than one.
 
-**`effective_principal_envelope`.** query-api, a sixth deployed
-app, was outside the ops/web/acr inventories, and the signed envelope it
-verifies was a credential class the vocabulary did not name. It is now class 31
-and query-api's three surfaces have rows in
-`contracts/auth/v1/endpoint-profiles.query-api.json`. G-61 position: the class
-has no issuer in Go (the minter is removed and the class is retired); query-api only
-verifies and refuses it, so no exception to one active issuer per token class is needed.
+**The effective-principal envelope.** query-api's former per-request
+envelope was class 31. It is deleted from the registry and every wire schema:
+query-api refuses it as an unaccepted bearer, and the database CHECK keeps the
+old value only as a superset.
 
 **`refresh_credential`.** The opaque refresh credential of the
 auth-service session domain (TRD section 11): `dhr1_` plus 32 random bytes,

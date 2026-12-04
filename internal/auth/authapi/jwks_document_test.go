@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -310,4 +311,89 @@ func TestJWKSRefresherRunsInTheBackgroundAndStopsWithTheServer(t *testing.T) {
 		t.Fatalf("goroutines %d after stop, %d before start", runtime.NumGoroutine(), before)
 	}
 	keys.release()
+}
+
+// logRecorder counts the records a logger wrote per level.
+type logRecorder struct {
+	mu     sync.Mutex
+	levels []slog.Level
+}
+
+func (r *logRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (r *logRecorder) Handle(_ context.Context, rec slog.Record) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.levels = append(r.levels, rec.Level)
+	return nil
+}
+func (r *logRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *logRecorder) WithGroup(string) slog.Handler      { return r }
+
+func (r *logRecorder) last() slog.Level {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.levels) == 0 {
+		return slog.Level(-100)
+	}
+	return r.levels[len(r.levels)-1]
+}
+
+// A first key-state miss at pod start logs below ERROR; the same miss past the
+// start-up grace logs at ERROR; a miss after a first read logs at ERROR.
+func TestJWKSFirstKeyStatesMissLogsBelowErrorOnlyInsideTheStartGrace(t *testing.T) {
+	missing := &token.Error{Reason: token.ReasonKeyStatesUnavailable}
+	newDoc := func(keys KeySetSource) (*JWKSDocument, *logRecorder, *jwksClock) {
+		rec := &logRecorder{}
+		clock := &jwksClock{now: time.Unix(1_800_000_000, 0)}
+		doc := NewJWKSDocument(JWKSDocumentConfig{Keys: keys, ReadTimeout: time.Hour, Now: clock.Now, Logger: slog.New(rec)})
+		return doc, rec, clock
+	}
+
+	keys := &scriptedKeys{err: missing}
+	doc, rec, clock := newDoc(keys)
+	doc.refresh(context.Background())
+	if got := rec.last(); got >= slog.LevelError {
+		t.Fatalf("first miss at start logged at %s, want below ERROR", got)
+	}
+
+	keys = &scriptedKeys{err: missing}
+	doc, rec, clock = newDoc(keys)
+	clock.advance(token.KeyStatesStartupGrace + time.Second)
+	doc.refresh(context.Background())
+	if got := rec.last(); got != slog.LevelError {
+		t.Fatalf("miss past the grace logged at %s, want ERROR", got)
+	}
+
+	set, _ := twoKeySet(t)
+	keys = &scriptedKeys{set: set}
+	doc, rec, _ = newDoc(keys)
+	doc.refresh(context.Background())
+	keys.serve(token.KeySet{}, missing)
+	doc.refresh(context.Background())
+	if got := rec.last(); got != slog.LevelError {
+		t.Fatalf("miss after a first read logged at %s, want ERROR", got)
+	}
+}
+
+// A miss that starts inside the grace and is still there past it logs WARN
+// first, then ERROR once; a repeat after that is silent.
+func TestJWKSMissStartedInsideTheGraceEscalatesToErrorPastIt(t *testing.T) {
+	keys := &scriptedKeys{err: &token.Error{Reason: token.ReasonKeyStatesUnavailable}}
+	rec := &logRecorder{}
+	clock := &jwksClock{now: time.Unix(1_800_000_000, 0)}
+	doc := NewJWKSDocument(JWKSDocumentConfig{Keys: keys, ReadTimeout: time.Hour, Now: clock.Now, Logger: slog.New(rec)})
+	doc.refresh(context.Background())
+	if got := rec.last(); got != slog.LevelWarn {
+		t.Fatalf("miss at 0 s logged at %s, want WARN", got)
+	}
+	clock.advance(token.KeyStatesStartupGrace + time.Second)
+	doc.refresh(context.Background())
+	if got := rec.last(); got != slog.LevelError {
+		t.Fatalf("same miss at 31 s logged at %s, want ERROR", got)
+	}
+	n := len(rec.levels)
+	doc.refresh(context.Background())
+	if len(rec.levels) != n {
+		t.Fatalf("a repeat of the escalated miss logged again")
+	}
 }

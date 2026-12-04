@@ -473,14 +473,14 @@ func configureWithRoutes(
 		closeStore()
 		return nil, err
 	}
+	signingStarted := time.Now()
+	var signingReady atomic.Bool
 	if err := registry.RegisterRequired(CheckSigningKey, func(ctx context.Context) error {
 		if checkErr := signer.Check(ctx); checkErr != nil {
-			logger.ErrorContext(
-				ctx, "readiness check failed",
-				"check", CheckSigningKey, "reason", token.ReasonOf(checkErr),
-			)
+			logSigningKeyMiss(ctx, logger, checkErr, time.Since(signingStarted), signingReady.Load())
 			return checkErr
 		}
+		signingReady.Store(true)
 		return nil
 	}); err != nil {
 		closeStore()
@@ -955,4 +955,13 @@ func fenceReason(err error) string {
 		return "timeline_not_fenced"
 	}
 	return "fence_state_unreadable"
+}
+
+// logSigningKeyMiss logs a failed signing_key check. A key_states_unavailable
+// miss before the first successful check, inside token.KeyStatesStartupGrace,
+// is WARN; every other miss is ERROR.
+func logSigningKeyMiss(ctx context.Context, logger *slog.Logger, err error, sinceStart time.Duration, everReady bool) {
+	reason := token.ReasonOf(err)
+	logger.Log(ctx, token.MissLogLevel(reason, sinceStart, everReady), "readiness check failed",
+		"check", CheckSigningKey, "reason", reason)
 }

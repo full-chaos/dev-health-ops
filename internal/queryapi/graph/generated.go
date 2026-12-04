@@ -398,9 +398,10 @@ type ComplexityRoot struct {
 	}
 
 	BreakdownItem struct {
-		Key   func(childComplexity int) int
-		Label func(childComplexity int) int
-		Value func(childComplexity int) int
+		Key                func(childComplexity int) int
+		Label              func(childComplexity int) int
+		ReportCompleteness func(childComplexity int) int
+		Value              func(childComplexity int) int
 	}
 
 	BreakdownResult struct {
@@ -3574,6 +3575,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.BreakdownItem.Label(childComplexity), true
+
+	case "BreakdownItem.reportCompleteness":
+		if e.complexity.BreakdownItem.ReportCompleteness == nil {
+			break
+		}
+
+		return e.complexity.BreakdownItem.ReportCompleteness(childComplexity), true
 
 	case "BreakdownItem.value":
 		if e.complexity.BreakdownItem.Value == nil {
@@ -10567,6 +10575,10 @@ type BreakdownItem {
   key: String!
   value: Float
   label: String
+  """
+  Report completeness of the test runs behind this item, for TEST_PASS_RATE, TEST_FAILURE_RATE, TEST_FLAKE_RATE and TEST_SUITE_DURATION_P95 on the non-investment path: the counts of the stored daily test rows of the item's live repository days in the window (a TEAM item its owned repositories, a REPO item its repository). null for every other measure: not applicable. An item with partialRuns, unmarkedRuns or unmeasuredDays above 0 holds runs or days that are not known to be complete.
+  """
+  reportCompleteness: TestOpsReportCompleteness
 }
 
 input BreakdownRequestInput {
@@ -12457,7 +12469,7 @@ type TestOpsTestCaseCounts {
 }
 
 """
-Report completeness of the runs behind the case counts of a window (testopsTestWindow, testopsRisk) or of a timeseries bucket (TimeseriesBucket), summed over its measured repository days (a run with counted suites on two days counts on each). A run is partial when a counted attempt, or its newest attempt, has a completeness row that names a lost report; unmarked when such an attempt has no completeness row (for example a provider that writes none); else complete. A repository day stored before these counts is not measured: it adds nothing to the sums and is counted in unmeasuredDays, never read as complete.
+Report completeness of the runs behind the case counts of a window (testopsTestWindow, testopsRisk), of a timeseries bucket (TimeseriesBucket) or of a breakdown item (BreakdownItem), summed over its measured repository days (a run with counted suites on two days counts on each). A run is partial when a counted attempt, or its newest attempt, has a completeness row that names a lost report; unmarked when such an attempt has no completeness row (for example a provider that writes none); else complete. A repository day stored before these counts is not measured: it adds nothing to the sums and is counted in unmeasuredDays, never read as complete.
 """
 type TestOpsReportCompleteness {
   """Count of runs with a counted test suite, summed over the measured repository days."""
@@ -12467,7 +12479,7 @@ type TestOpsReportCompleteness {
   """Count of runs, of reportRuns, with no completeness mark: not known to be complete."""
   unmarkedRuns: Int!
   """
-  Count of repository days of the window or bucket with no completeness record: missing, not zero and not healthy. Such a day adds nothing to the three run counts.
+  Count of repository days of the window, bucket or item with no completeness record: missing, not zero and not healthy. Such a day adds nothing to the three run counts.
   """
   unmeasuredDays: Int!
 }
@@ -27871,6 +27883,57 @@ func (ec *executionContext) fieldContext_BreakdownItem_label(_ context.Context, 
 	return fc, nil
 }
 
+func (ec *executionContext) _BreakdownItem_reportCompleteness(ctx context.Context, field graphql.CollectedField, obj *model.BreakdownItem) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_BreakdownItem_reportCompleteness(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ReportCompleteness, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*model.TestOpsReportCompleteness)
+	fc.Result = res
+	return ec.marshalOTestOpsReportCompleteness2ᚖgithubᚗcomᚋfullᚑchaosᚋdevᚑhealthᚑopsᚋinternalᚋqueryapiᚋgraphᚋmodelᚐTestOpsReportCompleteness(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_BreakdownItem_reportCompleteness(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "BreakdownItem",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "reportRuns":
+				return ec.fieldContext_TestOpsReportCompleteness_reportRuns(ctx, field)
+			case "partialRuns":
+				return ec.fieldContext_TestOpsReportCompleteness_partialRuns(ctx, field)
+			case "unmarkedRuns":
+				return ec.fieldContext_TestOpsReportCompleteness_unmarkedRuns(ctx, field)
+			case "unmeasuredDays":
+				return ec.fieldContext_TestOpsReportCompleteness_unmeasuredDays(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TestOpsReportCompleteness", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _BreakdownResult_dimension(ctx context.Context, field graphql.CollectedField, obj *model.BreakdownResult) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_BreakdownResult_dimension(ctx, field)
 	if err != nil {
@@ -28004,6 +28067,8 @@ func (ec *executionContext) fieldContext_BreakdownResult_items(_ context.Context
 				return ec.fieldContext_BreakdownItem_value(ctx, field)
 			case "label":
 				return ec.fieldContext_BreakdownItem_label(ctx, field)
+			case "reportCompleteness":
+				return ec.fieldContext_BreakdownItem_reportCompleteness(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type BreakdownItem", field.Name)
 		},
@@ -74807,6 +74872,8 @@ func (ec *executionContext) _BreakdownItem(ctx context.Context, sel ast.Selectio
 			out.Values[i] = ec._BreakdownItem_value(ctx, field, obj)
 		case "label":
 			out.Values[i] = ec._BreakdownItem_label(ctx, field, obj)
+		case "reportCompleteness":
+			out.Values[i] = ec._BreakdownItem_reportCompleteness(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}

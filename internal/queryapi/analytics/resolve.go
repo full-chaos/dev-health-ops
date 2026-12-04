@@ -459,7 +459,46 @@ func resolveOneBreakdown(ctx context.Context, client QueryClient, orgID string, 
 		}
 	}
 	result, err := ExecuteBreakdown(ctx, client, orgID, q, string(input.Dimension), string(input.Measure))
-	return result, pooledReadRefusal(ctx, orgID, req.Measure, err)
+	if err != nil {
+		return result, pooledReadRefusal(ctx, orgID, req.Measure, err)
+	}
+	if err := readPooledBreakdownCompleteness(ctx, client, orgID, req, filters, &result); err != nil {
+		return model.BreakdownResult{}, err
+	}
+	return result, nil
+}
+
+// readPooledBreakdownCompleteness gives the items of a pooled TEST_* breakdown the report completeness of the daily test
+// rows of the same keys (reportCompletenessReadMeasure, read with exactly the served keys, so no topN cut), off the
+// investment path like every compiled TEST_* read. A failed read fails the breakdown: an item never reads as complete
+// because its completeness could not be read.
+func readPooledBreakdownCompleteness(ctx context.Context, client QueryClient, orgID string, req BreakdownRequest, filters *model.FilterInput, result *model.BreakdownResult) error {
+	measure, ok := reportCompletenessReadMeasure(req.Measure)
+	if !ok || len(result.Items) == 0 {
+		return nil
+	}
+	dailyReq := req
+	dailyReq.Measure = measure
+	dailyReq.Keys = make([]string, 0, len(result.Items))
+	for _, item := range result.Items {
+		dailyReq.Keys = append(dailyReq.Keys, item.Key)
+	}
+	q, err := CompileBreakdown(dailyReq, orgID, queryTimeoutSecs, false, filters)
+	if err != nil {
+		return err
+	}
+	rows, err := executeBreakdownRaw(ctx, client, q)
+	if err != nil {
+		return fmt.Errorf("report completeness: %w", err)
+	}
+	known := make(map[string]*model.TestOpsReportCompleteness, len(rows))
+	for _, row := range rows {
+		known[row.DimensionValue] = row.ReportCompleteness
+	}
+	for i := range result.Items {
+		result.Items[i].ReportCompleteness = known[result.Items[i].Key]
+	}
+	return nil
 }
 
 // resolveSankey ports the batch.sankey branch of resolve_analytics

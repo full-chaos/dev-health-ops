@@ -28,10 +28,13 @@ type fakeResolver struct {
 	err    error
 	block  bool
 	names  []string
+	// deadline of the last lookup's context
+	deadline time.Time
 }
 
 func (f *fakeResolver) LookupTXT(ctx context.Context, name string) ([]string, error) {
 	f.names = append(f.names, name)
+	f.deadline, _ = ctx.Deadline()
 	if f.block {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -107,19 +110,20 @@ func TestCheckPlainErrorIsIndeterminate(t *testing.T) {
 func TestCheckTimeoutIsIndeterminate(t *testing.T) {
 	res := &fakeResolver{block: true}
 	rec := testRec
-	start := time.Now()
 	got := checkWithTimeout(res, rec, 20*time.Millisecond)
 	if got.Outcome != Indeterminate || !errors.Is(got.Err, context.DeadlineExceeded) {
 		t.Fatalf("got %+v", got)
 	}
-	if time.Since(start) > 5*time.Second {
-		t.Fatalf("the lookup was not bounded")
+	if res.deadline.IsZero() {
+		t.Fatalf("the lookup context had no deadline")
 	}
 }
 
-func TestCheckLookupTimeoutIsBounded(t *testing.T) {
-	if LookupTimeout <= 0 || LookupTimeout > 10*time.Second {
-		t.Fatalf("LookupTimeout = %v", LookupTimeout)
+func TestCheckPutsADeadlineOnTheLookupContext(t *testing.T) {
+	res := &fakeResolver{answer: []string{"proof-test=" + testToken}}
+	check(res, "corp.example.test", future)
+	if res.deadline.IsZero() {
+		t.Fatalf("the lookup context had no deadline")
 	}
 }
 

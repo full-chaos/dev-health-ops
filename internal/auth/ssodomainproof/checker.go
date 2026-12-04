@@ -1,7 +1,7 @@
-// Package ssodomainproof checks a DNS TXT proof of domain ownership (part of CHAOS-14499). It is
-// dark: nothing calls it, and it makes no DNS lookup unless Check is called with a resolver. The
-// record name and value come from the caller (Record), never from a default here: the
-// user-facing copy is an open owner question. See docs/contribute/architecture/auth-control-plane-database.md (sso_domain_proofs).
+// Package ssodomainproof checks and stores the DNS TXT proof of domain ownership (part of CHAOS-14499). It makes no
+// DNS lookup unless Check is called with a resolver; only the dark SSO domain proof routes call it, and no sign-in reads
+// a proof yet. Check takes the record shape from its caller (Record); DefaultRecord is the one the routes use. See
+// docs/contribute/architecture/auth-control-plane-database.md (the SSO domain proof table).
 package ssodomainproof
 
 import (
@@ -68,14 +68,7 @@ type Result struct {
 	Err     error
 }
 
-var (
-	hashShape   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	labelShape  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
-	tldHasAlpha = regexp.MustCompile(`[a-z]`)
-
-	// A name under one of these is not a public name.
-	nonPublicSuffixes = []string{"local", "localhost", "localdomain", "internal", "intranet", "lan", "home", "corp", "arpa"}
-)
+var hashShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ProductionResolver is the net.Resolver adapter. It holds no state and resolves nothing until used.
 type ProductionResolver struct{}
@@ -104,7 +97,7 @@ func checkTimeout(ctx context.Context, res TXTResolver, rec Record, domain, toke
 	if !now.Before(expiresAt) {
 		return Result{Outcome: NotVerified, Reason: ReasonExpired}
 	}
-	if !publicName(domain) {
+	if !PublicName(domain) {
 		return Result{Outcome: NotVerified, Reason: ReasonBadName}
 	}
 
@@ -137,31 +130,4 @@ func checkTimeout(ctx context.Context, res TXTResolver, rec Record, domain, toke
 		}
 	}
 	return Result{Outcome: NotVerified, Reason: ReasonMismatch}
-}
-
-// publicName reports whether domain is a syntactically public DNS name: lower-case LDH labels, at least
-// two of them, a top label with a letter (so no IP literal), and not under a local-use suffix.
-func publicName(domain string) bool {
-	if domain == "" || len(domain) > maxDomainBytes {
-		return false
-	}
-	labels := strings.Split(domain, ".")
-	if len(labels) < 2 {
-		return false
-	}
-	for _, label := range labels {
-		if len(label) > maxLabelBytes || !labelShape.MatchString(label) {
-			return false
-		}
-	}
-	top := labels[len(labels)-1]
-	if !tldHasAlpha.MatchString(top) {
-		return false
-	}
-	for _, suffix := range nonPublicSuffixes {
-		if domain == suffix || strings.HasSuffix(domain, "."+suffix) {
-			return false
-		}
-	}
-	return true
 }

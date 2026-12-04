@@ -284,6 +284,8 @@ type Config struct {
 	// OrgWritesOwned is AUTH_ORG_WRITES_OWNED: the internal organization write routes mount only with it on (its grants
 	// are the grants pass's, with the same switch).
 	OrgWritesOwned bool
+	// SSODomainProofs is AUTH_SSO_DOMAIN_PROOFS: the internal SSO domain proof routes mount only with it on.
+	SSODomainProofs bool
 
 	// RevisionFeed is AUTH_REVISION_FEED=on: the outbox publisher has a Valkey sink and this replica subscribes.
 	RevisionFeed bool

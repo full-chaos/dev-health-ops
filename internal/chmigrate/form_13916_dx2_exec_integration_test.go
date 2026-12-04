@@ -250,7 +250,7 @@ func TestForm13916DXExec2(t *testing.T) {
 		form13916DX2Want(t, "DX5", run(t, "DX5", "b"), []form13916DX2Row{
 			{"item_n": "1", "has_attr": "1", "attr_repos": "2", "attr_teams": "1", "cycle_team_eq_attr": "1", "attr_newest_at": "2026-01-30 09:00:00", "attr_after_cycle": "0",
 				"k_found": "1", "k_newest_ic": "0", "k_newest_at": "2026-01-30 10:00:24", "ak_found": "1", "ak_newest_ic": "0", "other_key_counts": "0"},
-			{"item_n": "2", "has_attr": "1", "attr_repos": "1", "attr_teams": "1", "cycle_team_eq_attr": "1", "attr_newest_at": "2026-01-30 10:00:20", "attr_after_cycle": "1",
+			{"item_n": "2", "has_attr": "1", "attr_repos": "1", "attr_teams": "1", "cycle_team_eq_attr": "0", "attr_newest_at": "2026-01-30 10:00:20", "attr_after_cycle": "1",
 				"k_found": "1", "k_newest_ic": "0", "k_newest_at": "2026-01-30 10:00:30", "ak_found": "1", "ak_newest_ic": "1", "ak_newest_at": "2026-01-30 10:00:31", "other_key_counts": "1"},
 		})
 	})

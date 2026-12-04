@@ -25,6 +25,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/authmail"
 	"github.com/full-chaos/dev-health-ops/internal/api/authprovision"
 	"github.com/full-chaos/dev-health-ops/internal/api/oauthprovider"
+	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
@@ -72,6 +73,8 @@ type Deps struct {
 	PlatformRoles policy.PlatformRoleRead
 	// Provision (AUTH_PROXY_ORG_PROVISIONING) sends the invite joins to auth-service; nil joins in go-api.
 	Provision authprovision.Provisioner
+	// OrgWriter (AUTH_ORG_WRITES_OWNED) stamps the onboarding integration skip in auth-service; nil stamps it here.
+	OrgWriter orgreactivate.OrgWriter
 }
 
 type handlers struct {

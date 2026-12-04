@@ -219,6 +219,45 @@ WHERE id = $1`, id, name, description, settings, tier, managedBy, isActive, now)
 	return s.orgByID(ctx, id)
 }
 
+// updateOrganizationTier is updateOrganization while auth-service owns the organization writes (AUTH_ORG_WRITES_OWNED):
+// name, description and settings went to auth-service and is_active to its suspend or reactivate, so go-api writes only
+// a tier change here (tier, the managed_by it implies, updated_at and the org_licenses lockstep), until the tier moves to
+// auth-service too. A nil tier, or the stored one, writes nothing; the answer is the row read after.
+func (s pgStore) updateOrganizationTier(ctx context.Context, id uuid.UUID, tier *string) (*organization, error) {
+	existing, err := s.orgByID(ctx, id)
+	if err != nil || existing == nil || tier == nil {
+		return existing, err
+	}
+	managedBy := "stripe"
+	if *tier != "community" {
+		managedBy = "manual"
+	}
+	tierChanged := *tier != existing.Tier
+	if !tierChanged && managedBy == existing.ManagedBy {
+		return existing, nil
+	}
+	now := s.now().UTC()
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = $2, managed_by = $3, updated_at = $4 WHERE id = $1`,
+		id, *tier, managedBy, now); err != nil {
+		return nil, err
+	}
+	if tierChanged {
+		if _, err := tx.Exec(ctx, `UPDATE org_licenses SET tier = $2, managed_by = $3, updated_at = $4 WHERE org_id = $1`,
+			id, *tier, managedBy, now); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.orgByID(ctx, id)
+}
+
 // slugify is users.py's _slugify: lowercase, strip, drop everything but
 // word/space/hyphen, collapse runs of hyphen/space to one hyphen, cap 50.
 // slugify is users.py's _slugify:

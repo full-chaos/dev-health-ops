@@ -107,6 +107,10 @@ type Deps struct {
 	OrgSuspender orgreactivate.Suspender
 	// OrgState reads the organization's state in auth-service; set with the two verbs above, nil with them.
 	OrgState orgreactivate.StateReader
+	// OrgWriter writes the organization row through auth-service while it owns the organization writes
+	// (AUTH_ORG_WRITES_OWNED): the admin PATCH's name, description and settings, and the delete reads is_active back
+	// instead of writing it. Nil leaves go-api the writer.
+	OrgWriter orgreactivate.OrgWriter
 	// Delegator starts and ends the admin impersonation session at auth-service (AUTH_PROXY_IMPERSONATION). Nil leaves
 	// go-api the writer of the session.
 	Delegator sessionissue.Delegator
@@ -167,6 +171,7 @@ func Routes(deps Deps) []httpapi.Route {
 		acrOrgRevoker:      deps.ACROrgRevoker,
 		orgSuspender:       deps.OrgSuspender,
 		orgState:           deps.OrgState,
+		orgWriter:          deps.OrgWriter,
 		delegator:          deps.Delegator,
 		serviceAccountKeys: deps.ServiceAccountKeys,
 		serviceAccounts:    deps.ServiceAccounts,
@@ -267,6 +272,8 @@ type handlers struct {
 	orgSuspender orgreactivate.Suspender
 	// orgState is Deps.OrgState: the read whose revision the is_active call sends.
 	orgState orgreactivate.StateReader
+	// orgWriter is Deps.OrgWriter; non-nil means auth-service owns the organization writes.
+	orgWriter orgreactivate.OrgWriter
 	// delegator is Deps.Delegator; non-nil routes the impersonation start and stop through auth-service.
 	delegator sessionissue.Delegator
 	// serviceAccountKeys is Deps.ServiceAccountKeys; nil answers the key routes 503 config_missing.

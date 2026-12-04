@@ -209,9 +209,10 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 		Mail: deps.Invites, RegisterLimit: deps.RegisterLimit, Inner: proxy.inner, Issuer: deps.SessionIssuer,
 		PlatformRoles: deps.platformRoles(),
 		Provision:     deps.OrgProvisioner,
+		OrgWriter:     deps.OrgWriter,
 	})...)
 	if deps.Guard != nil {
-		routes = append(routes, orgs.Routes(deps.Pool, deps.Guard, logger)...)
+		routes = append(routes, orgs.Routes(deps.Pool, deps.Guard, logger, deps.OrgWriter)...)
 		routes = append(routes, telemetry.Routes(deps.Pool, deps.Guard, deps.Auth, deps.Telemetry.Endpoint, logger)...)
 		routes = append(routes, customerpush.Routes(customerpush.Deps{Pool: deps.Pool, Guard: deps.Guard, Logger: logger, Cipher: deps.Decryptor,
 			PushLifecycleEvents: deps.PushLifecycleEvents, AuthSchema: deps.AuthSchema})...)
@@ -281,6 +282,7 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 			OrgDeprovisioner:   deps.OrgDeprovisioner, ACROrgRevoker: deps.ACROrgRevoker,
 			OrgSuspender:       deps.OrgSuspender,
 			OrgState:           deps.OrgState,
+			OrgWriter:          deps.OrgWriter,
 			Delegator:          deps.Delegator,
 			ServiceAccountKeys: deps.ServiceAccountKeys,
 			ServiceAccounts:    deps.ServiceAccounts,
@@ -342,7 +344,7 @@ func orgStateReconciler(deps Deps, logger *slog.Logger) []lifecycle.Component {
 	if deps.OrgState == nil || deps.Pool == nil {
 		return nil
 	}
-	return []lifecycle.Component{admin.NewOrgStateReconciler(deps.Pool, deps.OrgState, logger)}
+	return []lifecycle.Component{admin.NewOrgStateReconciler(deps.Pool, deps.OrgState, logger).WithWritesOwned(false)}
 }
 
 // orgDeletionPreflightTimeout bounds the start-time ClickHouse preflight (Open
@@ -453,6 +455,7 @@ func configureWith(
 	if orgClient != nil {
 		deps.OrgReactivator, deps.OrgSuspender, deps.OrgState = orgClient, orgClient, orgClient
 	}
+	deps.OrgWriter = orgWriter(ctx, authProxy, orgClient, logger)
 	depComponents = append(depComponents, orgStateReconciler(deps, logger)...)
 	deps.OrgProvisioner, err = orgProvisioner(authProxy, provisioningCred)
 	if err != nil {

@@ -236,6 +236,9 @@ type Deps struct {
 	OrgSuspender orgreactivate.Suspender
 	// OrgState reads the organization's state in auth-service whose revision the two verbs above send; set with them.
 	OrgState orgreactivate.StateReader
+	// OrgWriter writes the organization row through auth-service when AUTH_ORG_WRITES_OWNED is on; nil leaves go-api the
+	// writer of the profile, the onboarding skip, the admin PATCH and is_active.
+	OrgWriter orgreactivate.OrgWriter
 	// SSOProvidersOwned is AUTH_SSO_PROVIDERS_OWNED: auth-service owns the SSO providers, so the provider routes call it
 	// through SSOProviders. SSOProviders is nil when it is off.
 	SSOProvidersOwned bool

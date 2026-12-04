@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -121,18 +122,41 @@ func (h *handlers) revokeACRAfterDisable(ctx context.Context, orgID uuid.UUID) e
 // refuses its credentials at once, then revokes them. A failure stops the delete with the organization disabled.
 // An organization with no row has nothing to disable and nothing acr can bind: the delete goes on as before.
 func (h *handlers) revokeACRBeforeDelete(ctx context.Context, orgID uuid.UUID) error {
-	tag, err := h.store.Pool.Exec(ctx, `UPDATE organizations SET is_active = false, updated_at = $2 WHERE id = $1`, orgID, h.now().UTC())
+	disabled, found, err := h.disableBeforeDelete(ctx, orgID)
 	if err != nil {
 		h.logger.ErrorContext(ctx, "admin: org deletion could not disable the organization", "org_id", orgID.String(), "error", err)
 		return fmt.Errorf("%w: %w: %w", errOrgDeletionACRRevoke, errOrgDeletionDisable, err)
 	}
-	if tag.RowsAffected() == 0 {
+	if !found {
 		return nil
+	}
+	if !disabled {
+		h.logger.ErrorContext(ctx, "admin: org deletion found the organization still active after the auth deprovision", "org_id", orgID.String())
+		return fmt.Errorf("%w: %w: the organization is still active", errOrgDeletionACRRevoke, errOrgDeletionDisable)
 	}
 	if err := h.revokeOrgACRCredentials(ctx, orgID, orgACREventDelete, acrrevoke.ReasonOrganizationDeleted); err != nil {
 		return fmt.Errorf("%w: %w", errOrgDeletionACRRevoke, err)
 	}
 	return nil
+}
+
+// disableBeforeDelete makes the organization inactive before the delete's revoke. go-api writes is_active false; while
+// auth-service owns the organization writes (AUTH_ORG_WRITES_OWNED) its deprovision, which ran first, wrote it, and
+// go-api only reads it back: a row still active stops the delete. found is false for an organization with no row.
+func (h *handlers) disableBeforeDelete(ctx context.Context, orgID uuid.UUID) (disabled, found bool, err error) {
+	if true {
+		tag, err := h.store.Pool.Exec(ctx, `UPDATE organizations SET is_active = false, updated_at = $2 WHERE id = $1`, orgID, h.now().UTC())
+		return true, err == nil && tag.RowsAffected() == 1, err
+	}
+	var active bool
+	err = h.store.Pool.QueryRow(ctx, `SELECT is_active FROM organizations WHERE id = $1`, orgID).Scan(&active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return !active, true, nil
 }
 
 // orgDeletionACRRevokeAnswer is the operator-facing text of a delete stopped by errOrgDeletionACRRevoke.

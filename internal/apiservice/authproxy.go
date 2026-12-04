@@ -3,6 +3,7 @@ package apiservice
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,6 +62,12 @@ const EnvAuthProxyURL = "AUTH_PROXY_URL"
 // is off by default.
 const EnvAuthProxyOrgProvisioning = "AUTH_PROXY_ORG_PROVISIONING"
 
+// EnvOrgWritesOwned is the organization writes switch (the same key auth-service and auth-migrate read): on, go-api's
+// organization profile PATCH, onboarding skip and admin PATCH (name, description, settings) are written by
+// auth-service's organization write routes, and the delete and the is_active reconcile only read is_active back. It
+// needs AUTH_PROXY_ORG_PROVISIONING (the workload client); without it every such write answers 503.
+const EnvOrgWritesOwned = "AUTH_ORG_WRITES_OWNED"
+
 // EnvAuthProxyImpersonation is the switch that sends the admin impersonation start and stop to auth-service's
 // delegated session routes (CHAOS-12908). It is no aggregate: it moves no /api/v1/auth route, and it is off by
 // default. It needs AUTH_PROXY_SESSIONS: the base session of a delegated session is an auth-service session.
@@ -98,6 +105,8 @@ type AuthProxyConfig struct {
 	impersonationInvalidLength int
 	// ServiceAccountKeys is AUTH_PROXY_SERVICE_ACCOUNT_KEYS.
 	ServiceAccountKeys bool
+	// OrgWritesOwned is AUTH_ORG_WRITES_OWNED.
+	OrgWritesOwned bool
 	// ClientAddrKey is AUTH_CLIENT_ADDR_SIGNING_KEY: with it every forward and every session issue carries a proof of
 	// the X-Forwarded-For value (internal/auth/clientaddr, CHAOS-11645). nil sends no proof.
 	ClientAddrKey *clientaddr.ProofKey
@@ -162,6 +171,13 @@ func ParseAuthProxyConfig(lookup func(string) (string, bool)) (AuthProxyConfig, 
 		}
 		cfg.OrgProvisioning = on
 		anyOn = anyOn || on
+	}
+	if raw, ok := lookup(EnvOrgWritesOwned); ok && strings.TrimSpace(raw) != "" {
+		on, err := strconv.ParseBool(strings.TrimSpace(raw))
+		if err != nil {
+			return AuthProxyConfig{}, fmt.Errorf("%s must be true or false", EnvOrgWritesOwned)
+		}
+		cfg.OrgWritesOwned = on
 	}
 	if raw, ok := lookup(EnvAuthProxyImpersonation); ok && strings.TrimSpace(raw) != "" {
 		if on, err := strconv.ParseBool(strings.TrimSpace(raw)); err != nil {
@@ -276,6 +292,49 @@ func orgLifecycleClient(cfg AuthProxyConfig, cred provisioningCredential) (*orgr
 	return client, nil
 }
 
+var orgWritesConfigInvalid = func() metric.Int64Gauge {
+	gauge, err := authProxyMeter.Int64Gauge("devhealth_api_auth_proxy_org_writes_config_invalid",
+		metric.WithDescription("1 when AUTH_ORG_WRITES_OWNED is on without AUTH_PROXY_ORG_PROVISIONING, so every organization write it moves answers 503; else 0."))
+	if err != nil {
+		gauge, _ = otel.GetMeterProvider().Meter("noop").Int64Gauge("devhealth_api_auth_proxy_org_writes_config_invalid")
+	}
+	return gauge
+}()
+
+// unavailableOrgWriter is the organization writer of AUTH_ORG_WRITES_OWNED on without AUTH_PROXY_ORG_PROVISIONING: it
+// writes nothing, so the moved writes answer 503 and never fall back to go-api's own write.
+type unavailableOrgWriter struct{}
+
+func (unavailableOrgWriter) Profile(context.Context, uuid.UUID, uuid.UUID, *string, *string) error {
+	return fmt.Errorf("%w: %s needs %s", orgreactivate.ErrUnavailable, EnvOrgWritesOwned, EnvAuthProxyOrgProvisioning)
+}
+
+func (unavailableOrgWriter) OnboardingSkip(context.Context, uuid.UUID, uuid.UUID) error {
+	return fmt.Errorf("%w: %s needs %s", orgreactivate.ErrUnavailable, EnvOrgWritesOwned, EnvAuthProxyOrgProvisioning)
+}
+
+func (unavailableOrgWriter) AdminUpdate(context.Context, uuid.UUID, uuid.UUID, *string, *string, json.RawMessage) error {
+	return fmt.Errorf("%w: %s needs %s", orgreactivate.ErrUnavailable, EnvOrgWritesOwned, EnvAuthProxyOrgProvisioning)
+}
+
+// orgWriter is the organization writer when AUTH_ORG_WRITES_OWNED is on: the organization client (the same workload
+// credential), or, without AUTH_PROXY_ORG_PROVISIONING, one that refuses every write. That combination logs one ERROR
+// line and sets the config gauge; it does not stop the start-up (D6465). Nil when off.
+func orgWriter(ctx context.Context, cfg AuthProxyConfig, client *orgreactivate.Client, logger *slog.Logger) orgreactivate.OrgWriter {
+	if !cfg.OrgWritesOwned {
+		orgWritesConfigInvalid.Record(ctx, 0)
+		return nil
+	}
+	if client != nil {
+		orgWritesConfigInvalid.Record(ctx, 0)
+		return client
+	}
+	orgWritesConfigInvalid.Record(ctx, 1)
+	logger.ErrorContext(ctx, "AUTH_ORG_WRITES_OWNED is on without AUTH_PROXY_ORG_PROVISIONING: every organization write it moves answers 503",
+		slog.String("flag", EnvOrgWritesOwned), slog.String("needs", EnvAuthProxyOrgProvisioning))
+	return nil
+}
+
 // orgReactivator is the reactivate side of orgLifecycleClient (nil when off).
 func orgReactivator(cfg AuthProxyConfig, cred provisioningCredential) (orgreactivate.Reactivator, error) {
 	client, err := orgLifecycleClient(cfg, cred)
@@ -306,7 +365,8 @@ func logAuthProxyRouting(ctx context.Context, logger *slog.Logger, cfg AuthProxy
 	for _, aggregate := range AuthAggregates {
 		attrs = append(attrs, slog.Bool(string(aggregate), cfg.Enabled(aggregate)))
 	}
-	attrs = append(attrs, slog.Bool("org_provisioning", cfg.OrgProvisioningOn()), slog.Bool("service_account_keys", cfg.ServiceAccountKeysOn()),
+	attrs = append(attrs, slog.Bool("org_provisioning", cfg.OrgProvisioningOn()), slog.Bool("org_writes_owned", cfg.OrgWritesOwned),
+		slog.Bool("service_account_keys", cfg.ServiceAccountKeysOn()),
 		slog.Bool("client_addr_proof", cfg.ClientAddrKey != nil))
 	logger.LogAttrs(ctx, slog.LevelInfo, "auth proxy routing", attrs...)
 }

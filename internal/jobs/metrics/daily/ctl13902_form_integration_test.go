@@ -2,12 +2,13 @@
 
 package daily
 
-// CHAOS-13902 card -40 K3: the CI copy of the lane form CTL-13902-1 (the untouched control of testops_test_metrics_daily; one
+// CHAOS-13902 card -41 K3: the CI copy of the lane form CTL-13902-2 (the untouched control of testops_test_metrics_daily; one
 // statement, numbers only). Every prod literal is swapped: the org prefix -> f0f0f0f0, the run range -> 2030-01-01 ..
-// 2030-12-31 (the lane file = this text with the swap undone). The cell executes the statement and
-// proves it: the same rows give the same four values twice; any new stored version of an org row in range (a retiring row of
-// zeros, a newer row with another value) changes them; a row of another org or out of range does not; read_rows <= read_rows_cap;
-// the cost gate fires (STOP-COST-GATE) on a mutant with a cap of 1 row.
+// 2030-12-31 (the lane file = this text with the swap undone). The cell executes the statement and proves it: the same rows give
+// the same four values twice; any new stored version of an org row in range (a retiring row of zeros, a newer row with another value,
+// a Nullable column from NULL to a value) changes them; a row of another org or out of range does not; read_rows <= read_rows_cap; it
+// records the replica count (1 on the one-node CI ClickHouse); each gate fires on its mutant: STOP-COST-GATE (rows per host),
+// STOP-PARTS-GATE (active parts per host), STOP-REPLICA-GATE (replica count).
 
 import (
 	"context"
@@ -21,37 +22,49 @@ import (
 	"github.com/google/uuid"
 )
 
-const ctl13902FormSHA256 = "4d74606c5cc2405c4d45988ab401ab25dc8474eb6db0d6b1143392916835d34b"
+const ctl13902FormSHA256 = "9ba3320ae0b944d58cce59fce7770cf8c297683b6ad4aaff007936c6bbd0368a"
 
-const ctl13902Form = `-- CTL-13902-1: the untouched control of testops_test_metrics_daily for CARD-13902-recompute-40 (K3; CHAOS-13902 option (b); lane
---   l13902-39, 2026-12-03). ClickHouse, SELECT only, no SET, ONE statement (cut marker '-- stmt1 '). The out is numbers only:
---   rows_raw (every stored version, no FINAL), rows_final (FINAL), max_computed_at (FINAL), final_hash (the sum of cityHash64 of the
---   text of each FINAL row, toString(tuple(*)): a NULL column hashes as text, so the sum is never NULL), read_rows_cap. Scope: org prefix f0f0f0f0 (8 hex, never a full id), days 2030-01-01 ..
---   2030-12-31 (the card run range). Cost gate in the statement: the active parts of the table hold < 9,000,000 rows, else
---   STOP-COST-GATE; read_rows_cap = 2 x those rows (the raw and the FINAL scan) + 10 x the active parts + 100 (the system.parts reads;
---   CI: read_rows 7 > 2 x 3 rows without that margin) <= 18.1 M at the gate before any scan (scalar subquery in WITH, used in both
---   WHEREs). pm runs it at step 0 (label S0, the baseline), after the RUNS-PASS of every chunk (labels C1..C8) and after pass 2
---   (P2); chunk-start.sh --ctl-read <LABEL> checks the out and compares it with S0: any change = STOP.
--- stmt1 CTL testops_test_metrics_daily untouched (raw + FINAL, numbers only)
+const ctl13902Form = `-- CTL-13902-2: the untouched control of testops_test_metrics_daily for CARD-13902-recompute-41 (K3; CHAOS-13902 option (b); lane
+--   l13902-39, 2026-12-04) = CTL-13902-1 with the acp read read-13902-40-acp-1 CHANGES 1-2. ClickHouse, SELECT only, no SET, ONE
+--   statement (start line '-- stmt1 '). The out is numbers only: rows_raw (every stored version, no FINAL), rows_final (FINAL),
+--   max_computed_at (FINAL), final_hash (the sum of cityHash64 of the text of each FINAL row, toString(tuple(*)): a NULL column hashes
+--   as text, so the sum is never NULL), read_rows_cap, replicas. Scope: org prefix f0f0f0f0 (8 hex, never a full id), days 2030-01-01 ..
+--   2030-12-31 (the card run range).
+-- Gates (in the statement, before any scan: scalar subqueries in WITH, used in both data WHEREs):
+--   replicas N = count() of clusterAllReplicas('default', system.one): STOP-REPLICA-GATE unless 1 <= N <= 10;
+--   per host (clusterAllReplicas('default', system.parts), GROUP BY hostName(): system.parts is per replica on CH Cloud) R = the active
+--   rows and P = the active parts of the table; R_max >= 6,000,000 = STOP-COST-GATE; P_max > 150,000 = STOP-PARTS-GATE.
+-- read_rows_cap = 3 x R_max (the raw scan R + the FINAL scan, which can read a part twice: 2R) + 12 x P_max (FINAL 2P + the cluster
+--   system.parts read N x P with N <= 10) + 100 (system.one, N rows). Worst case at the gates: 3 x 5,999,999 + 12 x 150,000 + 100 =
+--   19,800,097 <= 20,000,000.
+-- pm runs it at step 0 (label S0, the baseline), after the RUNS-PASS of every chunk (labels C1..C8) and after pass 2 (P2);
+--   chunk-start.sh --ctl-read <LABEL> checks the out and compares the four values with S0: any change = STOP (replicas is recorded).
+-- stmt1 CTL testops_test_metrics_daily untouched (raw + FINAL, numbers only, replicas recorded)
 WITH
-    (SELECT throwIf(sum(rows) >= 9000000, 'STOP-COST-GATE') FROM system.parts
-     WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active) AS cost_gate,
-    (SELECT 2 * sum(rows) + 10 * count() + 100 FROM system.parts
-     WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active) AS rows_cap
+    (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
+    (SELECT tuple(max(r), max(p))
+     FROM (SELECT hostName() AS h, sum(rows) AS r, count() AS p
+           FROM clusterAllReplicas('default', system.parts)
+           WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active
+           GROUP BY h)) AS host_max,
+    0
+      + 0
+      + 0 AS gates
 SELECT
     toString(raw.rows_raw) AS rows_raw,
     toString(fin.rows_final) AS rows_final,
     toString(fin.max_computed_at) AS max_computed_at,
     toString(fin.final_hash) AS final_hash,
-    toString(rows_cap) AS read_rows_cap
+    toString(3 * tupleElement(host_max, 1) + 12 * tupleElement(host_max, 2) + 100) AS read_rows_cap,
+    toString(n_rep) AS replicas
 FROM
     (SELECT count() AS rows_raw FROM testops_test_metrics_daily
-     WHERE cost_gate = 0 AND startsWith(org_id, 'f0f0f0f0')
+     WHERE gates = 0 AND startsWith(org_id, 'f0f0f0f0')
        AND day >= toDate('2030-01-01') AND day <= toDate('2030-12-31')) AS raw
 CROSS JOIN
     (SELECT count() AS rows_final, max(computed_at) AS max_computed_at, sum(cityHash64(toString(tuple(*)))) AS final_hash
      FROM testops_test_metrics_daily FINAL
-     WHERE cost_gate = 0 AND startsWith(org_id, 'f0f0f0f0')
+     WHERE gates = 0 AND startsWith(org_id, 'f0f0f0f0')
        AND day >= toDate('2030-01-01') AND day <= toDate('2030-12-31')) AS fin;
 `
 
@@ -66,7 +79,7 @@ func ctl13902Statement(t *testing.T, form string) string {
 	return strings.TrimSuffix(strings.TrimSpace(form[at+1:]), ";")
 }
 
-type ctl13902Read struct{ rowsRaw, rowsFinal, maxComputedAt, finalHash, readRowsCap string }
+type ctl13902Read struct{ rowsRaw, rowsFinal, maxComputedAt, finalHash, readRowsCap, replicas string }
 
 func (read ctl13902Read) values() string {
 	return read.rowsRaw + "/" + read.rowsFinal + "/" + read.maxComputedAt + "/" + read.finalHash
@@ -77,7 +90,7 @@ func runCTL13902(t *testing.T, stack attemptsStack, statement string) (ctl13902R
 	id := "chaos13902-ctl-" + uuid.NewString()
 	var read ctl13902Read
 	err := stack.conn.QueryRow(clickhouse.Context(stack.ctx, clickhouse.WithQueryID(id)), statement).
-		Scan(&read.rowsRaw, &read.rowsFinal, &read.maxComputedAt, &read.finalHash, &read.readRowsCap)
+		Scan(&read.rowsRaw, &read.rowsFinal, &read.maxComputedAt, &read.finalHash, &read.readRowsCap, &read.replicas)
 	if err != nil {
 		return read, 0, err
 	}
@@ -136,6 +149,11 @@ func TestCTL13902FormSeesEveryChangeOfTheStoredTestRows(t *testing.T) {
 		if first.values() != second.values() || first.rowsRaw != "3" || first.rowsFinal != "2" {
 			t.Errorf("two reads of the same rows: %s then %s; want equal, rows_raw 3, rows_final 2", first.values(), second.values())
 		}
+		// The CI ClickHouse is one node: clusterAllReplicas('default', ...) reads its one replica, so the gates run through the cluster
+		// table function and the statement records N = 1 (the per-host max of one host = its sum).
+		if first.replicas != "1" {
+			t.Errorf("replicas %q on the one-node CI ClickHouse, want 1", first.replicas)
+		}
 		if first.finalHash == "" || first.finalHash == "0" || strings.Trim(first.finalHash, "0123456789") != "" {
 			t.Errorf("final_hash %q over rows whose Nullable columns are NULL: want a number, never NULL or 0", first.finalHash)
 		}
@@ -172,15 +190,23 @@ func TestCTL13902FormSeesEveryChangeOfTheStoredTestRows(t *testing.T) {
 			}
 		})
 	}
-	t.Run("cost-gate-fires", func(t *testing.T) {
-		mutant := strings.Replace(statement, "sum(rows) >= 9000000", "sum(rows) >= 1", 1)
-		if mutant == statement {
-			t.Fatal("the statement has no 'sum(rows) >= 9000000' cost gate to mutate")
-		}
-		if _, _, err := runCTL13902(t, stack, mutant); err == nil || !strings.Contains(err.Error(), "STOP-COST-GATE") {
-			t.Errorf("the cost gate with a cap of 1 row did not fire: %v", err)
-		}
-	})
+	// Each gate fires on a mutant that lowers its bound below the stored rows: the cost gate (rows per host), the parts gate (active
+	// parts per host) and the replica gate (replica count).
+	for _, gate := range []struct{ name, bound, mutant, stop string }{
+		{"cost-gate-fires", "tupleElement(host_max, 1) >= 6000000", "tupleElement(host_max, 1) >= 1", "STOP-COST-GATE"},
+		{"parts-gate-fires", "tupleElement(host_max, 2) > 150000", "tupleElement(host_max, 2) > 0", "STOP-PARTS-GATE"},
+		{"replica-gate-fires", "n_rep < 1 OR n_rep > 10", "n_rep < 1 OR n_rep > 0", "STOP-REPLICA-GATE"},
+	} {
+		t.Run(gate.name, func(t *testing.T) {
+			mutant := strings.Replace(statement, gate.bound, gate.mutant, 1)
+			if mutant == statement {
+				t.Fatalf("the statement has no %q gate to mutate", gate.bound)
+			}
+			if _, _, err := runCTL13902(t, stack, mutant); err == nil || !strings.Contains(err.Error(), gate.stop) {
+				t.Errorf("the mutant %q did not fire %s: %v", gate.mutant, gate.stop, err)
+			}
+		})
+	}
 }
 
 func parseCTLUint(t *testing.T, text string) uint64 {

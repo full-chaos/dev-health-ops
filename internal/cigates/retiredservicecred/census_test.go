@@ -53,6 +53,7 @@ var allowed = map[string]allowance{
 	".github/docs-legacy/architecture/chaos-3033-role-partition-manifest.md":                     {[]string{nameTable}, history},
 	".github/docs-legacy/ops/workers.md":                                                         {[]string{nameVerbs}, history},
 	"cmd/dho/retired_verbs_test.go":                                                              {[]string{nameVerbs}, history},
+	"contracts/auth/v1/credential-inventory-wave0-diff.tsv":                                      {[]string{nameTable}, history},
 	"contracts/auth/v1/credential-classes.json":                                                  {[]string{nameTable, nameVerbs}, history},
 	"contracts/auth/v1/credential-classes.schema.json":                                           {[]string{nameTable}, history},
 	"docs-data/auth/credential-reference.json":                                                   {[]string{nameTable}, history},

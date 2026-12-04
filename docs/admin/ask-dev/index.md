@@ -29,7 +29,7 @@ Ask Dev needs entitlement flags, a model for the organization, and an Ask Dev se
 | Flag | What it does | Default |
 | --- | --- | --- |
 | `ask_dev` | The in-app Ask Dev layer, and admission by the Ask Dev service | Off until enabled for an organization or license |
-| `agent_context_runtime` | The earlier grant for the same capability. The Ask Dev service also checks it for browser calls, but treats `ask_dev` as satisfying it, so a legacy grant alone does not admit browser calls | Off until enabled |
+| `agent_context_runtime` | The earlier grant for the same capability. The Ask Dev service also checks it for browser calls, but treats `ask_dev` as satisfying it, so a legacy grant alone does not admit browser calls. A new `agent_context_runtime` override created through `POST /api/v1/admin/orgs/{org_id}/feature-overrides` is stored on `ask_dev` (404 when no `ask_dev` flag exists, 409 when an `ask_dev` override already exists); `PATCH` and `DELETE` of an existing legacy row touch only that row | Off until enabled |
 | `ask_dev_contextual_entrypoints` | The page-context chips on product pages | Off until enabled |
 | `ask_dev_wave_3_1` | Registered in the feature registry. No Ask Dev runtime reader for it was found on main, so enabling it has no effect on Ask Dev today | Off until enabled |
 

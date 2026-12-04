@@ -21,7 +21,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const ctl13902FormSHA256 = "3711a2e043dfd47e014c3a4c6b295c3b3179af4a357b6a23e8cde779f3a968f0"
+const ctl13902FormSHA256 = "4d74606c5cc2405c4d45988ab401ab25dc8474eb6db0d6b1143392916835d34b"
 
 const ctl13902Form = `-- CTL-13902-1: the untouched control of testops_test_metrics_daily for CARD-13902-recompute-40 (K3; CHAOS-13902 option (b); lane
 --   l13902-39, 2026-12-03). ClickHouse, SELECT only, no SET, ONE statement (cut marker '-- stmt1 '). The out is numbers only:
@@ -34,7 +34,8 @@ const ctl13902Form = `-- CTL-13902-1: the untouched control of testops_test_metr
 --   (P2); chunk-start.sh --ctl-read <LABEL> checks the out and compares it with S0: any change = STOP.
 -- stmt1 CTL testops_test_metrics_daily untouched (raw + FINAL, numbers only)
 WITH
-    0 AS cost_gate,
+    (SELECT throwIf(sum(rows) >= 9000000, 'STOP-COST-GATE') FROM system.parts
+     WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active) AS cost_gate,
     (SELECT 2 * sum(rows) + 10 * count() + 100 FROM system.parts
      WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active) AS rows_cap
 SELECT
@@ -135,6 +136,9 @@ func TestCTL13902FormSeesEveryChangeOfTheStoredTestRows(t *testing.T) {
 		if first.values() != second.values() || first.rowsRaw != "3" || first.rowsFinal != "2" {
 			t.Errorf("two reads of the same rows: %s then %s; want equal, rows_raw 3, rows_final 2", first.values(), second.values())
 		}
+		if first.finalHash == "" || first.finalHash == "0" || strings.Trim(first.finalHash, "0123456789") != "" {
+			t.Errorf("final_hash %q over rows whose Nullable columns are NULL: want a number, never NULL or 0", first.finalHash)
+		}
 	})
 	t.Run("other-org-and-out-of-range-unseen", func(t *testing.T) {
 		before := read(t)
@@ -151,6 +155,14 @@ func TestCTL13902FormSeesEveryChangeOfTheStoredTestRows(t *testing.T) {
 		{"retiring-row-of-zeros", func(t *testing.T) { insert(t, org, repoB, day, 0, 1, at(3)) }},
 		{"newer-row-another-value", func(t *testing.T) { insert(t, org, repoA, day, 12, 0, at(4)) }},
 		{"same-time-another-value", func(t *testing.T) { insert(t, org, repoA, day, 13, 0, at(4)) }},
+		// The rows above leave every Nullable column NULL (team_id, service_id, the p50 / p95 durations). A newer version whose only
+		// change is a Nullable column going from NULL to a value must change the values too: the hash reads the row text, not NULL.
+		{"nullable-column-null-to-value", func(t *testing.T) {
+			if err := stack.conn.Exec(stack.ctx, `INSERT INTO testops_test_metrics_daily (repo_id, day, org_id, total_cases, retracted, computed_at, team_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				repoB, day, org, uint32(0), uint8(1), at(3), "team-null-arm"); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		t.Run(arm.name, func(t *testing.T) {
 			before := read(t)

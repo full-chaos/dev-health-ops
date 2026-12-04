@@ -1,6 +1,7 @@
 -- Rollback of 179_repo_metrics_rework_churn_nullable.sql. It is NOT part of the chain (the migrator reads sql/ only);
--- an operator runs it by hand, and only after the worker image is back on a build that writes 0 for a window with no
--- churned line.
+-- an operator runs it by hand, right after the worker image is back on a build that writes 0 for a window with no
+-- churned line: that build's compounding risk loader scans the column into a plain float64 and fails on a NULL row,
+-- so a day with a NULL ratio fails its compounding risk load until this file has run (redrive those days after it).
 --
 -- Each NULL is first written as 0 (the value the older build writes), then the column is narrowed back to Float64,
 -- its original type. ClickHouse narrows a Nullable column only with a DEFAULT; the DEFAULT 0 is then removed, so the

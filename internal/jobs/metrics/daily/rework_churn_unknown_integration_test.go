@@ -73,6 +73,17 @@ WHERE org_id = ? AND repo_id = toUUID(?)`, org, unknown.String()).Scan(&stored, 
 		t.Fatalf("stored rows of the repository with no file stats = %d, NULL ratios = %d; want 1 and 1 (NULL, never 0)", stored, nulls)
 	}
 
+	// The loader of the build before 179 scanned the column into a plain
+	// float64. On a NULL row that scan errors, so an old worker pod that reads a
+	// day a new pod wrote fails its compounding risk load: the roll order is the
+	// migration, then the workers image, and a rollback of the image runs the
+	// rollback file at once.
+	var oldScan float64
+	if err := conn.QueryRow(ctx, `SELECT rework_churn_ratio_30d FROM repo_metrics_daily
+WHERE org_id = ? AND repo_id = toUUID(?)`, org, unknown.String()).Scan(&oldScan); err == nil {
+		t.Errorf("a plain float64 scan of a NULL ratio returned %v with no error; the old loader would read NULL as a value", oldScan)
+	}
+
 	loader, err := compoundingrisk.NewClickHouseLoader(conn)
 	if err != nil {
 		t.Fatal(err)

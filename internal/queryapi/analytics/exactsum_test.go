@@ -122,9 +122,10 @@ func notReproducedSum(rest string) bool {
 }
 
 // inexactAggregates names every Float64 SUM/AVG left in a query, and every
-// lower-case sum/sumIf whose term is not an exact Decimal128 term, except two
-// integer counts (the pull-request rework rate's and the owner shares' count of
-// unmeasured owners) and the notReproducedSum totals.
+// lower-case sum/sumIf whose term is not an exact Decimal128 term, except the
+// integer counts (the pull-request rework rate's, the owner shares' count of
+// unmeasured owners and the three report completeness run counts) and the
+// notReproducedSum totals.
 func inexactAggregates(sql string) []string {
 	var out []string
 	for _, open := range []string{"SUM(", "AVG("} {
@@ -143,12 +144,23 @@ func inexactAggregates(sql string) []string {
 				continue
 			}
 			if !strings.HasPrefix(rest, "toDecimal128(") && !strings.HasPrefix(rest, "ifNull(prs_merged_") &&
-				!strings.HasPrefix(rest, "if(owned.stored_share IS NULL, 1, 0)") && !notReproducedSum(rest) {
+				!strings.HasPrefix(rest, "if(owned.stored_share IS NULL, 1, 0)") && !notReproducedSum(rest) && !reportCompletenessCount(rest) {
 				out = append(out, open+rest[:min(40, len(rest))])
 			}
 		}
 	}
 	return out
+}
+
+// reportCompletenessCount is a sum of one of the three Nullable(UInt32) run counts of reportCompletenessColumns: an
+// integer sum, which ClickHouse takes exactly.
+func reportCompletenessCount(rest string) bool {
+	for _, column := range []string{"report_runs)", "partial_report_runs)", "unmarked_report_runs)"} {
+		if strings.HasPrefix(rest, column) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestEveryAnalyticsMeasureSumIsExact(t *testing.T) {

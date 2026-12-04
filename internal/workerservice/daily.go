@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/full-chaos/dev-health-ops/internal/cacheinvalidation"
 	"github.com/full-chaos/dev-health-ops/internal/httpguard"
 	"github.com/full-chaos/dev-health-ops/internal/jobcontract"
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
@@ -21,6 +22,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/orgactivity/refresh"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	valkeystore "github.com/full-chaos/dev-health-ops/internal/storage/valkey"
 	"github.com/riverqueue/river"
 	"go.opentelemetry.io/otel"
 )
@@ -69,6 +71,7 @@ func buildDailyWorker(
 		return workerFamily{}, nil
 	}
 	var reconcileProbeStop func() error
+	var valkeyCleanups []func() error
 	var drainTriggers dailyDrainTriggers
 	if workers == nil {
 		return workerFamily{}, errWorkerDependencyUnavailable
@@ -375,6 +378,25 @@ func buildDailyWorker(
 				if handlerErr != nil {
 					_ = clickhouseConnection.Close()
 					return workerFamily{}, errWorkerDependencyUnavailable
+				}
+				if cfg.ValkeyURI.Configured() {
+					valkeyClient, valkeyErr := valkeystore.Open(
+						context.Background(), valkeystore.DefaultConfig(cfg.ValkeyURI.Reveal()),
+					)
+					if valkeyErr != nil {
+						_ = clickhouseConnection.Close()
+						return workerFamily{}, errWorkerDependencyUnavailable
+					}
+					invalidator, invalidatorErr := cacheinvalidation.NewValkeyOrgCacheInvalidator(valkeyClient)
+					if invalidatorErr != nil {
+						valkeyClient.Close()
+						_ = clickhouseConnection.Close()
+						return workerFamily{}, errWorkerDependencyUnavailable
+					}
+					handler.SetCoverageCacheInvalidator(invalidator)
+					valkeyCleanups = append(valkeyCleanups, func() error { valkeyClient.Close(); return nil })
+				} else {
+					logger.Warn("daily finalize runs without a coverage cache invalidator: VALKEY_URI is not configured")
 				}
 				handler.SetOrgActivityRefresher(&refresh.Refresher{
 					CH: clickhouseConnection, DB: postgresDatabase.pools.Domain, Logger: logger,
@@ -898,7 +920,7 @@ func buildDailyWorker(
 		}
 	}
 
-	var cleanups []func() error
+	cleanups := append([]func() error(nil), valkeyCleanups...)
 	if reconcileProbeStop != nil {
 		cleanups = append(cleanups, reconcileProbeStop)
 	}

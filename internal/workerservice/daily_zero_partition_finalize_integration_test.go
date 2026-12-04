@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,10 +16,21 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	valkeygo "github.com/valkey-io/valkey-go"
 
+	"github.com/full-chaos/dev-health-ops/internal/cacheinvalidation"
 	"github.com/full-chaos/dev-health-ops/internal/jobcontract"
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/daily"
+	"github.com/full-chaos/dev-health-ops/internal/platform/config"
+	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
+	valkeystore "github.com/full-chaos/dev-health-ops/internal/storage/valkey"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 )
 
 // A daily run of the whole organization whose discovery found no repository
@@ -572,5 +584,136 @@ func TestFinalizeOfAnEmptyRunRetiresBenchmarkingWhenOnlyARepositorylessItemArriv
 	exposition := collector.PrometheusText()
 	if want := `worker_daily_metrics_native_family_outcome_total{family="` + daily.BenchmarkingFamilyName + `",outcome="computed"} 1`; !strings.Contains(exposition, want) {
 		t.Errorf("exposition is missing %q", want)
+	}
+}
+
+// The finalize of a daily run commits the metrics the home view reads, so it
+// bumps the org's coverage-cache epoch after that commit (CHAOS-4238). The
+// handler is the one the production daily family composes with a Valkey
+// configured, not a rig-built one.
+func TestFinalizeOfADailyRunBumpsTheCoverageCacheEpochAfterItsCommit(t *testing.T) {
+	t.Chdir("../..")
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+
+	postgres := pgschema.Start(ctx, t)
+	t.Cleanup(func() { _ = postgres.Close(context.Background()) })
+	admin, err := pgxpool.New(ctx, postgres.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	prepareMultiReplicaDatabase(t, ctx, admin)
+	clickhouse, err := containers.StartClickHouse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = clickhouse.Close(context.Background()) })
+	chschema.Apply(ctx, t, clickhouse)
+	domain, err := pgxpool.New(ctx, postgres.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(domain.Close)
+	queue, err := pgxpool.New(ctx, postgres.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(queue.Close)
+	database := &postgresWorkerDatabase{pools: &postgresstore.RuntimePools{Domain: domain, QueueControl: queue}}
+	registry, err := jobruntime.Load(filepath.Join("contracts", "jobs", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	valkey, err := containers.StartValkey(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = valkey.Close(context.Background()) })
+	cfg := config.Config{
+		Service:                  "dev-health-worker",
+		Queues:                   []string{metricsQueue},
+		RiverDatabaseSchema:      "river",
+		OperationalBridgeTimeout: 20 * time.Second,
+		ClickHouseURI:            secrets.NewValue(clickhouse.URI),
+		ValkeyURI:                secrets.NewValue(valkey.URI),
+		WorkerRemainingComplexityConfigPath: filepath.Join(
+			"src", "dev_health_ops", "config", "complexity.yaml",
+		),
+	}
+	collector, err := jobruntime.NewMetricsCollector(jobruntime.MetricDimensions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	family, err := buildDailyWorker(
+		cfg, database, registry, collector, slog.New(slog.NewTextHandler(io.Discard, nil)), river.NewWorkers())
+	if err != nil {
+		t.Fatalf("the daily family did not build: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, cleanup := range family.cleanups {
+			_ = cleanup()
+		}
+	})
+	finalize := family.dailyDrainTriggers.finalize
+	if finalize == nil {
+		t.Fatal("the production daily family registered no finalize handler")
+	}
+	client, err := valkeystore.Open(ctx, valkeystore.DefaultConfig(valkey.URI))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+
+	org := "00000000-0000-4000-8000-000000423801"
+	day := time.Date(2026, 9, 14, 0, 0, 0, 0, time.UTC)
+	runID := uuid.NewString()
+	now := time.Now().UTC()
+	if _, err := admin.Exec(ctx, `INSERT INTO daily_metrics_runs
+    (id, org_id, target_day, generation, status, finalization_status, created_at, updated_at, full_org)
+    VALUES ($1::uuid, $2::uuid, $3::date, $4, 'running', 'pending', $5, $5, true)`,
+		runID, org, day.Format("2006-01-02"), daily.ScheduledFanoutGenerationPrefix+runID[:8], now); err != nil {
+		t.Fatal(err)
+	}
+	epoch := func() int64 {
+		t.Helper()
+		value, err := client.Do(ctx, client.B().Get().Key(cacheinvalidation.OrgCacheEpochKey(org)).Build()).AsInt64()
+		if valkeygo.IsValkeyNil(err) {
+			return 0
+		}
+		if err != nil {
+			t.Fatalf("read the epoch: %v", err)
+		}
+		return value
+	}
+	if before := epoch(); before != 0 {
+		t.Fatalf("the epoch is %d before the finalize, want 0", before)
+	}
+
+	execution := &jobruntime.Execution[jobruntime.DailyMetricsFinalizeArgs]{
+		Attempt:        1,
+		OrganizationID: &org,
+		Envelope:       jobcontract.Envelope{OrganizationID: &org, Domain: jobcontract.DomainLink{Type: "daily_metrics_run", ID: runID}},
+		Args: jobruntime.DailyMetricsFinalizeArgs{EnvelopeArgs: func() jobruntime.EnvelopeArgs[jobcontract.DailyMetricsFinalizePayload] {
+			args := nilPartitionExecution[jobcontract.DailyMetricsFinalizePayload](org, "daily_metrics_run", runID)
+			args.Payload = jobcontract.DailyMetricsFinalizePayload{RunID: runID}
+			return args
+		}()},
+		Definition: jobruntime.Descriptor{MaxAttempts: 4},
+	}
+	workErr := finalize.Work(ctx, execution)
+
+	var status, finalization string
+	if err := admin.QueryRow(ctx, `SELECT status, finalization_status FROM daily_metrics_runs WHERE id = $1::uuid`, runID).
+		Scan(&status, &finalization); err != nil {
+		t.Fatal(err)
+	}
+	after := epoch()
+	t.Logf("run=%s finalize_err=%v status=%s finalization=%s epoch_after=%d", runID, workErr, status, finalization, after)
+	if workErr != nil || finalization != "succeeded" {
+		t.Fatalf("the finalize did not commit (err=%v finalization=%s): the case is not set", workErr, finalization)
+	}
+	if after != 1 {
+		t.Errorf("the coverage-cache epoch of the org is %d after the committed finalize, want 1", after)
 	}
 }

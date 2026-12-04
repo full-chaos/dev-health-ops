@@ -697,7 +697,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 191
+        "line": 193
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -726,7 +726,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 192
+        "line": 194
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -755,7 +755,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 193
+        "line": 195
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -784,7 +784,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 194
+        "line": 196
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -828,7 +828,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 195
+        "line": 197
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -857,7 +857,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 196
+        "line": 198
       },
       "surface_kind": "rest",
       "tenant_requirement": "none"
@@ -1290,7 +1290,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 197
+        "line": 199
       },
       "surface_kind": "rest",
       "tenant_requirement": "cross_org_superuser_only"
@@ -1319,7 +1319,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 198
+        "line": 200
       },
       "surface_kind": "rest",
       "tenant_requirement": "cross_org_superuser_only"

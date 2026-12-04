@@ -381,21 +381,58 @@ func resolveOneTimeseries(ctx context.Context, client QueryClient, orgID string,
 	if err != nil {
 		return nil, pooledReadRefusal(ctx, orgID, req.Measure, err)
 	}
-	if !withOrgSeries {
-		return results, nil
+	if withOrgSeries {
+		orgQ, hasOrg, err := CompileOrgTimeseries(req, orgID, queryTimeoutSecs, useInvestment, filters)
+		if err != nil {
+			return nil, err
+		}
+		if hasOrg {
+			orgResult, err := ExecuteOrgTimeseries(ctx, client, orgQ, string(input.Dimension), string(input.Measure), req.Measure)
+			if err != nil {
+				return nil, fmt.Errorf("org series: %w", pooledReadRefusal(ctx, orgID, req.Measure, err))
+			}
+			results = append(results, orgResult)
+		}
 	}
-	orgQ, hasOrg, err := CompileOrgTimeseries(req, orgID, queryTimeoutSecs, useInvestment, filters)
-	if err != nil {
+	if err := readPooledReportCompleteness(ctx, client, orgID, req, filters, withOrgSeries, results); err != nil {
 		return nil, err
 	}
-	if !hasOrg {
-		return results, nil
+	return results, nil
+}
+
+// readPooledReportCompleteness gives the buckets of a pooled TEST_* series the report completeness of the daily test rows
+// of the same series (reportCompletenessReadMeasure), off the investment path like every compiled TEST_* read. A failed
+// read fails the series: a bucket never reads as complete because its completeness could not be read.
+func readPooledReportCompleteness(ctx context.Context, client QueryClient, orgID string, req TimeseriesRequest, filters *model.FilterInput, withOrgSeries bool, results []model.TimeseriesResult) error {
+	measure, ok := reportCompletenessReadMeasure(req.Measure)
+	if !ok {
+		return nil
 	}
-	orgResult, err := ExecuteOrgTimeseries(ctx, client, orgQ, string(input.Dimension), string(input.Measure), req.Measure)
+	dailyReq := req
+	dailyReq.Measure = measure
+	q, err := CompileTimeseries(dailyReq, orgID, queryTimeoutSecs, false, filters)
 	if err != nil {
-		return nil, fmt.Errorf("org series: %w", pooledReadRefusal(ctx, orgID, req.Measure, err))
+		return err
 	}
-	return append(results, orgResult), nil
+	from, err := ExecuteTimeseries(ctx, client, q, "", "")
+	if err != nil {
+		return fmt.Errorf("report completeness: %w", err)
+	}
+	if withOrgSeries {
+		orgQ, hasOrg, err := CompileOrgTimeseries(dailyReq, orgID, queryTimeoutSecs, false, filters)
+		if err != nil {
+			return err
+		}
+		if hasOrg {
+			orgFrom, err := ExecuteOrgTimeseries(ctx, client, orgQ, "", "", measure)
+			if err != nil {
+				return fmt.Errorf("org report completeness: %w", err)
+			}
+			from = append(from, orgFrom)
+		}
+	}
+	attachReportCompleteness(results, from)
+	return nil
 }
 
 func resolveOneBreakdown(ctx context.Context, client QueryClient, orgID string, input model.BreakdownRequestInput, useInvestment bool, filters *model.FilterInput, selected bool) (model.BreakdownResult, error) {

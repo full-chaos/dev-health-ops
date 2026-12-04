@@ -547,7 +547,24 @@ the stored per-day percentiles of `work_item_metrics_daily`: a day of 2 items wo
 - The teams are read when the chart runs (the current attribution of each item), not as of the day of the sample: when
   an item's teams changed after the daily job computed a day, the chart can differ from the stored team row of that day
   until the daily job recomputes it.
-- The `wip_age_p50_hours` and `wip_age_p90_hours` charts are not pooled.
+
+### AI report charts of work item WIP age percentiles
+
+An AI report chart of `wip_age_p50_hours` or `wip_age_p90_hours` is taken over the work items in progress at the end of
+each bucket's window, each item once. It is never a mean of the stored per-day percentiles of `work_item_metrics_daily`:
+a day of 2 open items would weigh the same as a day of 40.
+
+- The window of a bucket is its days inside the chart range, up to the UTC day of the chart run. A chart that is no time
+  series (scorecard, table, team group) is one window. The window end is the end of the window's last UTC day.
+- An item is in the pool when its current copy is in progress at the window end, by the daily job's rule: created and
+  started before the window end, and not finished before it. A done or canceled item finishes at the earlier of its
+  completion and close time. A canceled item with neither, or a done item with no completion time, is in progress on
+  no day.
+- An item that left progress inside the window has no age at the window end and is not in the pool.
+- The sample is the window end minus the start time, in hours. A percentile is linear between the closest ranks.
+- The current copy and the teams are the ones of the cycle and lead time charts above, with the window's last day as the
+  day of the sample. They are read when the chart runs: the chart is what the daily job would compute for that day now.
+- A bucket with no item in progress has no point, never 0. The read has the same row bound as the TestOps pooled read.
 
 ### AI report charts of the issue type lead time median
 
@@ -686,6 +703,29 @@ The score is unchanged. A day with no test row, or stored before these counts, h
 measured, never 0. `testopsRisk.testReportCompleteness` sums the counts over the live repository rows of the latest day that
 has a release confidence, and `unmeasuredDays` counts the rows of that day that have a test pass rate and no counts. Past days
 read as not measured until their day is recomputed.
+
+## TestOps test series: report completeness of each bucket
+
+Each bucket of the analytics timeseries of `TEST_PASS_RATE`, `TEST_FAILURE_RATE`, `TEST_FLAKE_RATE` and
+`TEST_SUITE_DURATION_P95` carries `reportCompleteness`, so a chart can mark exactly the days whose runs are not known to be
+complete. The counts come from the stored `testops_test_metrics_daily` rows of the bucket's live repository days that the
+series covers: the repositories a team owns for a TEAM series, one repository for a REPO series, every repository for the ORG
+series. The rule is the same as for the report chart note and `testopsTestWindow.reportCompleteness`.
+
+| Field | Meaning |
+| --- | --- |
+| `reportRuns` | Sum of `report_runs`: the runs with a counted test suite on the bucket's measured repository days |
+| `partialRuns` | Sum of `partial_report_runs`: of those runs, the ones whose test report was partly lost |
+| `unmarkedRuns` | Sum of `unmarked_report_runs`: of those runs, the ones with no completeness mark (not known to be complete) |
+| `unmeasuredDays` | Repository days of the bucket stored before the counts existed: not measured, never read as complete |
+
+- A bucket with `partialRuns`, `unmarkedRuns` or `unmeasuredDays` above 0 holds runs or days that are not known to be
+  complete. The value of the bucket is unchanged.
+- A day with no stored row, or whose newest row retires it, has no bucket. A bucket is never added with 0.
+- `TEST_SUITE_DURATION_P95` pools suite samples. Its buckets take the counts of the daily rows of the same series, which hold
+  the same repository days.
+- `reportCompleteness` is null for every other measure and on the investment path: not applicable.
+- Breakdowns do not carry the counts.
 
 ## Rework churn ratio
 

@@ -382,6 +382,26 @@ WHERE org_id = ? AND provider = ?
 		claim.OrgID, provider, strconv.FormatInt(providerRepoID, 10), providerRepoID)
 }
 
+// RepositoryTombstoned reads the newest stored version of one repository: a tombstone writes no further version
+// while the provider keeps answering not found.
+func (reader GitLabRepoIdentityClickHouseReader) RepositoryTombstoned(ctx context.Context, claim Claim, repoID string) (bool, error) {
+	provider := reader.provider()
+	if ctx == nil || reader.Conn == nil || reader.Lease == nil || claim.Validate() != nil ||
+		claim.Provider != provider || len(repoID) != 36 {
+		return false, ErrInvalidConfiguration
+	}
+	if err := reader.Lease.Assert(ctx); err != nil {
+		return false, err
+	}
+	var deleted uint8
+	if err := reader.Conn.QueryRow(ctx, `
+SELECT argMax(is_deleted, last_synced) FROM repos WHERE org_id = ? AND provider = ? AND id = toUUID(?)`,
+		claim.OrgID, provider, repoID).Scan(&deleted); err != nil {
+		return false, err
+	}
+	return deleted == 1, nil
+}
+
 func (reader GitLabRepoIdentityClickHouseReader) StoredRepoIdentitiesForProjects(
 	ctx context.Context, orgID string, projects []GitLabProjectPath,
 ) ([]GitLabStoredRepoIdentity, error) {

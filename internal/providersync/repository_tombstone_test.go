@@ -62,7 +62,10 @@ func tombstoneClient(t *testing.T, provider string, doer providerfoundation.HTTP
 }
 
 // tombstoneReader is the stored-identity reader of a store that holds the repository once.
-type tombstoneReader struct{ rows []GitLabStoredRepoIdentity }
+type tombstoneReader struct {
+	rows       []GitLabStoredRepoIdentity
+	tombstoned bool
+}
 
 func (reader tombstoneReader) StoredRepoIdentities(context.Context, Claim, int64, string) ([]GitLabStoredRepoIdentity, error) {
 	return reader.rows, nil
@@ -74,6 +77,10 @@ func (reader tombstoneReader) StoredRepoIdentitiesAtPaths(context.Context, Claim
 
 func (reader tombstoneReader) HeldRepositoryRows(context.Context, Claim, int64) ([]GitLabStoredRepoIdentity, error) {
 	return reader.rows, nil
+}
+
+func (reader tombstoneReader) RepositoryTombstoned(context.Context, Claim, string) (bool, error) {
+	return reader.tombstoned, nil
 }
 
 func heldTombstoneReader(providerRepoID string) tombstoneReader {
@@ -347,5 +354,43 @@ func TestRepositoryEffectDigestIsUnchangedForANormalRow(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), "is_deleted") || strings.Contains(string(encoded), "deleted_at") {
 		t.Fatalf("a normal row names the tombstone columns, which changes every stored effect digest: %s", encoded)
+	}
+}
+
+// A repository the provider keeps answering not found for writes no further version: the effect is empty, the unit
+// still says the repository is not visible, and the stored tombstone stays the newest version.
+func TestRepositoryTombstoneWritesNoNewVersionWhileTheRepositoryStaysAbsent(t *testing.T) {
+	t.Parallel()
+	reader := heldTombstoneReader("4567")
+	reader.tombstoned = true
+	answers := githubTombstoneAnswers(githubNotFound, githubNotFound, "/user", tombstoneAnswer{status: http.StatusOK, body: `{"login":"u"}`})
+	batch, err, _ := collectGitHubTombstone(t, githubPATCredential(), answers, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor, _ := Descriptor("github", "repo-metadata")
+	if err := batch.validate(descriptor); err != nil {
+		t.Fatal(err)
+	}
+	legs, _ := batch.Result["degraded_legs"].([]DegradedLeg)
+	if len(batch.Effects) != 1 || len(batch.Effects[0].Rows) != 0 || len(legs) != 1 || legs[0].Outcome != "already_tombstoned" || batch.Result["repos_tombstoned"] != 0 {
+		t.Fatalf("effects=%+v result=%+v, want one empty repos effect and the already_tombstoned leg", batch.Effects, batch.Result)
+	}
+}
+
+// A tombstoned run is not a clean success: its result names zero synced repositories and the degraded leg, which the
+// units list serves. A run that fetched the repository names one synced repository and no degraded leg.
+func TestRepositoryTombstoneResultIsNotTheShapeOfACleanSync(t *testing.T) {
+	t.Parallel()
+	answers := githubTombstoneAnswers(githubNotFound, githubNotFound, "/user", tombstoneAnswer{status: http.StatusOK, body: `{"login":"u"}`})
+	batch, err, _ := collectGitHubTombstone(t, githubPATCredential(), answers, heldTombstoneReader("4567"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.Result["repos_synced"] != 0 || batch.Result["repos_tombstoned"] != 1 || batch.Result["degraded_legs"] == nil {
+		t.Fatalf("result=%+v, want repos_synced 0, repos_tombstoned 1 and degraded_legs", batch.Result)
+	}
+	if batch.Evidence.Records != 0 {
+		t.Fatalf("evidence records=%d, want 0: no repository was read", batch.Evidence.Records)
 	}
 }

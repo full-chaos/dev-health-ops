@@ -34,6 +34,8 @@ const repositoryAbsenceLeg = "repository_absence"
 // heldRepositoryReader reads the stored repos rows that name a provider repository id.
 type heldRepositoryReader interface {
 	HeldRepositoryRows(ctx context.Context, claim Claim, providerRepoID int64) ([]GitLabStoredRepoIdentity, error)
+	// RepositoryTombstoned says whether the newest stored version of the repository is a tombstone.
+	RepositoryTombstoned(ctx context.Context, claim Claim, repoID string) (bool, error)
 }
 
 // providerReadSucceeded sends one GET and reports whether the provider answered 2xx. Any error is "not proven".
@@ -79,20 +81,26 @@ func tombstoneRow(claim Claim, held GitLabStoredRepoIdentity, providerRepoID str
 	}
 }
 
-func tombstoneBatch(claim Claim, row repositoryRow, requests int) (CompleteRouteBatch, error) {
+// tombstoneBatch is the unit's result for a proven absence. already is true when the newest stored version is a
+// tombstone: the effect then holds no row, so a repository that stays absent writes no new version per schedule.
+func tombstoneBatch(claim Claim, row repositoryRow, already bool, requests int) (CompleteRouteBatch, error) {
 	if err := row.validate(claim); err != nil {
 		return CompleteRouteBatch{}, err
 	}
-	effect, err := effectBatchFromValues("repos", EffectReadbackRequired, []repositoryRow{row})
+	rows, outcome, tombstoned := []repositoryRow{row}, "tombstoned", 1
+	if already {
+		rows, outcome, tombstoned = nil, "already_tombstoned", 0
+	}
+	effect, err := effectBatchFromValues("repos", EffectReadbackRequired, rows)
 	if err != nil {
 		return CompleteRouteBatch{}, err
 	}
 	return CompleteRouteBatch{
 		Effects: []EffectBatch{effect},
 		Result: map[string]any{
-			"repos_synced": 0, "repos_tombstoned": 1, "repo": row.Repo,
+			"repos_synced": 0, "repos_tombstoned": tombstoned, "repo": row.Repo,
 			"degraded_legs": []DegradedLeg{{
-				Dataset: claim.Dataset, Leg: repositoryAbsenceLeg, Outcome: "tombstoned", Reason: RepositoryNotVisibleReason,
+				Dataset: claim.Dataset, Leg: repositoryAbsenceLeg, Outcome: outcome, Reason: RepositoryNotVisibleReason,
 			}},
 		},
 		Watermark: nil,
@@ -129,6 +137,15 @@ func heldGitHubRepository(ctx context.Context, reader GitLabRepoIdentityReader, 
 	return *found, id, true
 }
 
+func repositoryAlreadyTombstoned(ctx context.Context, reader GitLabRepoIdentityReader, claim Claim, repoID string) bool {
+	held, ok := reader.(heldRepositoryReader)
+	if !ok {
+		return false
+	}
+	tombstoned, err := held.RepositoryTombstoned(ctx, claim, repoID)
+	return err == nil && tombstoned
+}
+
 // githubRepositoryTombstone decides the tombstone after a repository fetch answered an error.
 func githubRepositoryTombstone(
 	ctx context.Context, reader GitLabRepoIdentityReader, claim Claim,
@@ -147,7 +164,7 @@ func githubRepositoryTombstone(
 	if !githubLookupNotFound(idErr) || !githubCredentialLive(ctx, client, credential) {
 		return CompleteRouteBatch{}, false
 	}
-	batch, err := tombstoneBatch(claim, tombstoneRow(claim, held, strconv.FormatInt(id, 10), normalizedAt), *requests)
+	batch, err := tombstoneBatch(claim, tombstoneRow(claim, held, strconv.FormatInt(id, 10), normalizedAt), repositoryAlreadyTombstoned(ctx, reader, claim, held.ID), *requests)
 	return batch, err == nil
 }
 
@@ -180,6 +197,6 @@ func gitlabRepositoryTombstone(
 	if found == nil || !gitlabCredentialLive(ctx, client) {
 		return CompleteRouteBatch{}, false
 	}
-	batch, err := tombstoneBatch(claim, tombstoneRow(claim, *found, strconv.FormatInt(projectID, 10), normalizedAt), *requests)
+	batch, err := tombstoneBatch(claim, tombstoneRow(claim, *found, strconv.FormatInt(projectID, 10), normalizedAt), repositoryAlreadyTombstoned(ctx, reader, claim, found.ID), *requests)
 	return batch, err == nil
 }

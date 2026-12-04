@@ -374,3 +374,26 @@ func TestJWKSFirstKeyStatesMissLogsBelowErrorOnlyInsideTheStartGrace(t *testing.
 		t.Fatalf("miss after a first read logged at %s, want ERROR", got)
 	}
 }
+
+// A miss that starts inside the grace and is still there past it logs WARN
+// first, then ERROR once; a repeat after that is silent.
+func TestJWKSMissStartedInsideTheGraceEscalatesToErrorPastIt(t *testing.T) {
+	keys := &scriptedKeys{err: &token.Error{Reason: token.ReasonKeyStatesUnavailable}}
+	rec := &logRecorder{}
+	clock := &jwksClock{now: time.Unix(1_800_000_000, 0)}
+	doc := NewJWKSDocument(JWKSDocumentConfig{Keys: keys, ReadTimeout: time.Hour, Now: clock.Now, Logger: slog.New(rec)})
+	doc.refresh(context.Background())
+	if got := rec.last(); got != slog.LevelWarn {
+		t.Fatalf("miss at 0 s logged at %s, want WARN", got)
+	}
+	clock.advance(token.KeyStatesStartupGrace + time.Second)
+	doc.refresh(context.Background())
+	if got := rec.last(); got != slog.LevelError {
+		t.Fatalf("same miss at 31 s logged at %s, want ERROR", got)
+	}
+	n := len(rec.levels)
+	doc.refresh(context.Background())
+	if len(rec.levels) != n {
+		t.Fatalf("a repeat of the escalated miss logged again")
+	}
+}

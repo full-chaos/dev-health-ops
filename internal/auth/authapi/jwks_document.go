@@ -80,6 +80,7 @@ type JWKSDocument struct {
 	refreshMu sync.Mutex
 	reason    string
 	everRead  bool
+	graceWarn bool
 
 	mu      sync.Mutex
 	started bool
@@ -195,17 +196,23 @@ func (d *JWKSDocument) refresh(ctx context.Context) {
 }
 
 // note logs a refresh outcome when it differs from the last one. A first-read
-// key_states_unavailable miss inside token.KeyStatesStartupGrace logs at WARN.
+// key_states_unavailable miss inside token.KeyStatesStartupGrace logs at WARN;
+// the same miss still held past the bound logs once more at ERROR.
 func (d *JWKSDocument) note(ctx context.Context, reason string) {
-	if reason == d.reason {
-		return
-	}
-	d.reason = reason
 	if reason == "" {
-		d.logger.InfoContext(ctx, "auth well-known: key set refresh recovered", slog.String("route", "jwks"))
+		d.graceWarn = false
+		if d.reason != "" {
+			d.reason = ""
+			d.logger.InfoContext(ctx, "auth well-known: key set refresh recovered", slog.String("route", "jwks"))
+		}
 		return
 	}
 	level := token.MissLogLevel(reason, d.now().Sub(d.startedAt), d.everRead)
+	if reason == d.reason && !(d.graceWarn && level >= slog.LevelError) {
+		return
+	}
+	d.reason = reason
+	d.graceWarn = level < slog.LevelError
 	d.logger.Log(ctx, level, "auth well-known: key set refresh failed; serving the last-known document within its bound",
 		slog.String("route", "jwks"), slog.String("reason_code", reason))
 }

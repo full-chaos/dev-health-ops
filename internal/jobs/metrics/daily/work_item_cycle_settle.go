@@ -62,3 +62,38 @@ func scanOne(ctx context.Context, conn staleKeyConn, query string, args []any, i
 	}
 	return rows.Err()
 }
+
+// settleRunBlockedRows is settleRunCycleRows for work_item_blocked_durations_daily, whose row holds the team of the
+// item as a snapshot field: the end of a run stores the blocked rows of the compute it writes the
+// work_item_state_durations_daily rows from, strictly newer than every stored blocked row of their items for the day.
+// computed_at has millisecond precision.
+func settleRunBlockedRows(
+	ctx context.Context, conn staleKeyConn, organizationID string, day time.Time, rows []workItemBlockedDurationDailyRow,
+	version time.Time,
+) (int, error) {
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	seen := make(map[string]struct{}, len(rows))
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if _, duplicate := seen[row.WorkItemID]; !duplicate {
+			seen[row.WorkItemID] = struct{}{}
+			ids = append(ids, row.WorkItemID)
+		}
+	}
+	sort.Strings(ids)
+	dayValue := time.Date(day.UTC().Year(), day.UTC().Month(), day.UTC().Day(), 0, 0, 0, 0, time.UTC)
+	at := version.UTC().Truncate(time.Millisecond)
+	for _, chunk := range querybound.ChunkStringsByRenderedBytes(ids, maxWorkItemScopeFilterBytes) {
+		var newest time.Time
+		if err := scanOne(ctx, conn, `SELECT max(computed_at) FROM work_item_blocked_durations_daily
+WHERE org_id = ? AND day = ? AND work_item_id IN ?`, []any{organizationID, dayValue, chunk}, &newest); err != nil {
+			return 0, fmt.Errorf("read the newest blocked row of the run's items: %w", err)
+		}
+		if stored := newest.UTC().Truncate(time.Millisecond); !at.After(stored) {
+			at = stored.Add(time.Millisecond)
+		}
+	}
+	return WriteWorkItemBlockedDurationsDaily(ctx, conn, organizationID, day, rows, at)
+}

@@ -220,7 +220,12 @@ func (retractor *RunStaleKeyRetractor) RetractStaleKeys(ctx context.Context, run
 		keys := workItemViewKeys(computed.rows, computed.scopeRows, computed.teamRows, nil, stateDurationsDailyKey)
 		return runStaleKeys{scope: computed.read.staleKeyScope(), everyScope: wholeOrganization, proveNoItem: proveNoItem, keys: keys,
 			writeRows: func(writeCtx context.Context, version time.Time) (int, error) {
-				return WriteWorkItemStateDurationsDaily(writeCtx, conn, run.OrganizationID, day, computed.rows, computed.scopeRows, computed.teamRows, version)
+				written, err := WriteWorkItemStateDurationsDaily(writeCtx, conn, run.OrganizationID, day, computed.rows, computed.scopeRows, computed.teamRows, version)
+				if err != nil {
+					return written, err
+				}
+				blocked, err := settleRunBlockedRows(writeCtx, conn, run.OrganizationID, day, computed.itemRows, version)
+				return written + blocked, err
 			}}, nil
 	}
 	// ai_governance_coverage_daily: every partition computes the same rows

@@ -2550,7 +2550,9 @@ Limits:
   item) is written by the partitions, and the end of a run stores the cycle rows of its own compute strictly newer than
   every stored cycle row of their items, with its `work_item_metrics_daily` rows. A partition whose read was older than
   another partition's attribution write can store an item's cycle row last under the old team; after the end of the
-  run the cycle row and the counting daily row hold one key. `work_item_user_metrics_daily` is settled at run scope
+  run the cycle row and the counting daily row hold one key. `work_item_blocked_durations_daily` (keyed by the item
+  and day; its row holds the team as a snapshot field) is settled the same way, with the `work_item_state_durations_daily`
+  rows of the end of the run. `work_item_user_metrics_daily` is settled at run scope
   (retraction marker).
 - Two runs of one day that are in progress at the same time each settle the day from the inputs stored when they end.
   When the inputs change between the two ends, the rows of the run that ended on the later version stay.

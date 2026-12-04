@@ -127,21 +127,21 @@ func settleRunCycleRows(
 func sameCycleRow(stored storedCycleRow, computed workitemmetrics.CycleTimeRecord) bool {
 	teamID, teamName := computed.TeamID, computed.TeamName
 	return stored.workScopeID == computed.WorkScopeID && stored.itemType == computed.Type && stored.status == computed.Status &&
-		sameString(stored.teamID, &teamID) && sameString(stored.teamName, &teamName) && sameString(stored.assignee, computed.Assignee) &&
+		settleSameString(stored.teamID, &teamID) && settleSameString(stored.teamName, &teamName) && settleSameString(stored.assignee, computed.Assignee) &&
 		stored.createdAt.Equal(computed.CreatedAt.UTC().Truncate(time.Second)) &&
-		sameSecond(stored.startedAt, computed.StartedAt) && sameSecond(stored.completedAt, computed.CompletedAt) &&
-		sameFloat(stored.cycleTimeHours, computed.CycleTimeHours) && sameFloat(stored.leadTimeHours, computed.LeadTimeHours)
+		settleSameSecond(stored.startedAt, computed.StartedAt) && settleSameSecond(stored.completedAt, computed.CompletedAt) &&
+		settleSameFloat(stored.cycleTimeHours, computed.CycleTimeHours) && settleSameFloat(stored.leadTimeHours, computed.LeadTimeHours)
 }
 
-func sameString(a, b *string) bool {
+func settleSameString(a, b *string) bool {
 	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
-func sameSecond(stored, computed *time.Time) bool {
+func settleSameSecond(stored, computed *time.Time) bool {
 	return (stored == nil) == (computed == nil) && (stored == nil || stored.Equal(computed.UTC().Truncate(time.Second)))
 }
 
-func sameFloat(a, b *float64) bool {
+func settleSameFloat(a, b *float64) bool {
 	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 

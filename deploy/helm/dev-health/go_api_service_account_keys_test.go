@@ -19,10 +19,10 @@ func serviceAccountKeysArgs(phase string, sets ...string) []string {
 	return impersonationArgs(phase, sets...)
 }
 
-func TestServiceAccountKeysOffRendersByteEqualToNoValueAtAllPhases(t *testing.T) {
+func TestServiceAccountKeysOffRendersByteEqualToNoValueAtPhase4(t *testing.T) {
 	t.Parallel()
 
-	for _, phase := range []string{"0", "1", "2", "3", "4"} {
+	for _, phase := range []string{"4"} {
 		base, baseOut, err := renderAuth(t, serviceAccountKeysArgs(phase)...)
 		if err != nil {
 			t.Fatalf("phase %s: render failed: %v\n%.400s", phase, err, baseOut)
@@ -46,7 +46,7 @@ func TestServiceAccountKeysOffRendersByteEqualToNoValueAtAllPhases(t *testing.T)
 func TestServiceAccountKeysOnRendersTheSwitchTrueAndNothingElse(t *testing.T) {
 	t.Parallel()
 
-	for _, phase := range []string{"2", "3", "4"} {
+	for _, phase := range []string{"4"} {
 		_, offOut, err := renderAuth(t, serviceAccountKeysArgs(phase, provisioningOn...)...)
 		if err != nil {
 			t.Fatalf("phase %s: render failed: %v\n%.400s", phase, err, offOut)
@@ -99,24 +99,24 @@ func TestServiceAccountKeysRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		"on at phase 0": {goAPIWithAuth(append(on, membershipRoutesOn...)...),
+		"on at phase 0": {serviceAccountKeysArgs("0", append(on, membershipRoutesOn...)...),
 			"goApi.authProxy.serviceAccountKeys needs authService.phase 2"},
-		"on at phase 1": {goAPIWithAuth(append(append([]string{"--set", "authService.phase=1"}, on...), membershipRoutesOn...)...),
+		"on at phase 1": {serviceAccountKeysArgs("1", append(on, membershipRoutesOn...)...),
 			"goApi.authProxy.serviceAccountKeys needs authService.phase 2"},
-		"on without membership routes": {serviceAccountKeysArgs("2", on...),
+		"on without membership routes": {serviceAccountKeysArgs("4", on...),
 			"goApi.authProxy.serviceAccountKeys needs authService.extraEnv AUTH_MEMBERSHIP_ROUTES=true"},
-		"on with membership routes false": {serviceAccountKeysArgs("2", "--set", "goApi.authProxy.serviceAccountKeys=true",
+		"on with membership routes false": {serviceAccountKeysArgs("4", "--set", "goApi.authProxy.serviceAccountKeys=true",
 			"--set", "authService.extraEnv[0].name=AUTH_MEMBERSHIP_ROUTES", "--set-string", "authService.extraEnv[0].value=false"),
 			"goApi.authProxy.serviceAccountKeys needs authService.extraEnv AUTH_MEMBERSHIP_ROUTES=true"},
-		"a string": {serviceAccountKeysArgs("2", "--set-string", "goApi.authProxy.serviceAccountKeys=true"),
+		"a string": {serviceAccountKeysArgs("4", "--set-string", "goApi.authProxy.serviceAccountKeys=true"),
 			"goApi.authProxy.serviceAccountKeys must be true or false"},
-		"a number": {serviceAccountKeysArgs("2", "--set", "goApi.authProxy.serviceAccountKeys=1"),
+		"a number": {serviceAccountKeysArgs("4", "--set", "goApi.authProxy.serviceAccountKeys=1"),
 			"goApi.authProxy.serviceAccountKeys must be true or false"},
-		"null": {serviceAccountKeysArgs("2", "--set", "goApi.authProxy.serviceAccountKeys=null", "--set", "goApi.authProxy.impersonation=false"),
+		"null": {serviceAccountKeysArgs("4", "--set", "goApi.authProxy.serviceAccountKeys=null", "--set", "goApi.authProxy.impersonation=false"),
 			"goApi.authProxy.serviceAccountKeys must be true or false"},
-		"a near-miss key": {serviceAccountKeysArgs("2", "--set", "goApi.authProxy.ServiceAccountKeys=true"),
+		"a near-miss key": {serviceAccountKeysArgs("4", "--set", "goApi.authProxy.ServiceAccountKeys=true"),
 			"goApi.authProxy is replaced by authService.phase"},
-		"extraEnv": {serviceAccountKeysArgs("2", "--set", "goApi.extraEnv[0].name="+serviceAccountKeysEnv, "--set-string", "goApi.extraEnv[0].value=true"),
+		"extraEnv": {serviceAccountKeysArgs("4", "--set", "goApi.extraEnv[0].name="+serviceAccountKeysEnv, "--set-string", "goApi.extraEnv[0].value=true"),
 			"goApi.extraEnv must not set AUTH_PROXY_*"},
 		"on with go-api off": {serviceAccountKeysArgs("2", append(append([]string{"--set", "goApi.enabled=false"}, on...), membershipRoutesOn...)...),
 			"goApi.authProxy.serviceAccountKeys needs goApi.enabled"},

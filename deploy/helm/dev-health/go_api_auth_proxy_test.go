@@ -5,9 +5,8 @@ import (
 	"testing"
 )
 
-// CHAOS-10231: the go-api /api/v1/auth/* proxy flags. Every flag is off by
-// default, so the default render carries no AUTH_PROXY_* variable and
-// auth-service admits no go-api pod.
+// CHAOS-10231: the go-api /api/v1/auth/* proxy flags. go-api renders only at phase 4 (CHAOS-13357), where every
+// flag is an explicit value and auth-service admits the go-api pods alone.
 
 var authProxyFlags = map[string]string{
 	"sessions": "AUTH_PROXY_SESSIONS", "localLogin": "AUTH_PROXY_LOCAL_LOGIN", "credentials": "AUTH_PROXY_CREDENTIALS",
@@ -15,8 +14,7 @@ var authProxyFlags = map[string]string{
 }
 
 func goAPIWithAuth(sets ...string) []string {
-	base := append(append([]string{"--set", "goApi.enabled=true"}, authBase...), sessionReaders...)
-	return append(append(append(base, sessionSuccessor...), authTrusted...), sets...)
+	return goAPIOwned(sets...)
 }
 
 func proxyEnv(t *testing.T, docs []map[string]any) map[string]string {
@@ -58,62 +56,28 @@ func authServiceAPIFrom(t *testing.T, docs []map[string]any) []any {
 	return nil
 }
 
-func TestGoAPIAuthProxyIsOffByDefault(t *testing.T) {
+func TestGoAPIAuthProxyRendersEveryFlagExplicitlyAtPhase4(t *testing.T) {
 	t.Parallel()
 
-	for name, args := range map[string][]string{
-		"go-api alone":               {"--set", "goApi.enabled=true"},
-		"go-api beside auth-service": goAPIWithAuth(),
-	} {
-		docs, out, err := renderAuth(t, args...)
-		if err != nil {
-			t.Fatalf("%s: render failed: %v\n%.400s", name, err, out)
-		}
-		env := proxyEnv(t, docs)
-		// go-api names the provisioning switch in every render, "false" by default (CHAOS-10867: the River step carries the same pair).
-		if env[orgProvisioningEnv] != "false" {
-			t.Errorf("%s: go-api %s=%q, want false", name, orgProvisioningEnv, env[orgProvisioningEnv])
-		}
-		delete(env, orgProvisioningEnv)
-		if len(env) != 0 {
-			t.Errorf("%s: the default render sets %v", name, env)
-		}
-		if strings.Contains(name, "auth-service") {
-			if from := authServiceAPIFrom(t, docs); len(from) != 0 {
-				t.Errorf("%s: auth-service admits %v with every proxy flag off", name, from)
-			}
+	want := map[string]string{"AUTH_PROXY_URL": "http://a-dev-health-auth-service:8095", "AUTH_PROXY_SESSIONS": "true",
+		"AUTH_PROXY_LOCAL_LOGIN": "true", "AUTH_PROXY_CREDENTIALS": "true", "AUTH_PROXY_SOCIAL": "true",
+		"AUTH_PROXY_OIDC": "false", "AUTH_PROXY_SAML": "false", "AUTH_PROXY_ORG_PROVISIONING": "false"}
+	docs, out, err := renderAuth(t, goAPIWithAuth()...)
+	if err != nil {
+		t.Fatalf("render failed: %v\n%.400s", err, out)
+	}
+	got := proxyEnv(t, docs)
+	if len(got) != len(want) {
+		t.Fatalf("AUTH_PROXY_* = %v, want %v", got, want)
+	}
+	for name, value := range want {
+		if got[name] != value {
+			t.Errorf("%s = %q, want %q", name, got[name], value)
 		}
 	}
-}
-
-func TestGoAPIAuthProxyRendersEveryFlagExplicitlyFromPhase2(t *testing.T) {
-	t.Parallel()
-
-	for phase, want := range map[string]map[string]string{
-		"2": {"AUTH_PROXY_URL": "http://a-dev-health-auth-service:8095", "AUTH_PROXY_SESSIONS": "true",
-			"AUTH_PROXY_LOCAL_LOGIN": "false", "AUTH_PROXY_CREDENTIALS": "false", "AUTH_PROXY_SOCIAL": "false",
-			"AUTH_PROXY_OIDC": "false", "AUTH_PROXY_SAML": "false", "AUTH_PROXY_ORG_PROVISIONING": "false"},
-		"3": {"AUTH_PROXY_URL": "http://a-dev-health-auth-service:8095", "AUTH_PROXY_SESSIONS": "true",
-			"AUTH_PROXY_LOCAL_LOGIN": "true", "AUTH_PROXY_CREDENTIALS": "false", "AUTH_PROXY_SOCIAL": "true",
-			"AUTH_PROXY_OIDC": "false", "AUTH_PROXY_SAML": "false", "AUTH_PROXY_ORG_PROVISIONING": "false"},
-	} {
-		docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=" + phase}, phase3Secrets...)...)...)
-		if err != nil {
-			t.Fatalf("phase %s: render failed: %v\n%.400s", phase, err, out)
-		}
-		got := proxyEnv(t, docs)
-		if len(got) != len(want) {
-			t.Fatalf("phase %s: AUTH_PROXY_* = %v, want %v", phase, got, want)
-		}
-		for name, value := range want {
-			if got[name] != value {
-				t.Errorf("phase %s: %s = %q, want %q", phase, name, got[name], value)
-			}
-		}
-		from := authServiceAPIFrom(t, docs)
-		if len(from) != 1 || at(from[0], "podSelector", "matchLabels", "app.kubernetes.io/component") != "go-api" {
-			t.Fatalf("phase %s: auth-service API port admits %v, want only the go-api pods", phase, from)
-		}
+	from := authServiceAPIFrom(t, docs)
+	if len(from) != 1 || at(from[0], "podSelector", "matchLabels", "app.kubernetes.io/component") != "go-api" {
+		t.Fatalf("auth-service API port admits %v, want only the go-api pods", from)
 	}
 }
 
@@ -154,7 +118,7 @@ func TestGoAPIAuthProxyRefusesEveryHandSetFlag(t *testing.T) {
 			{"--set", "goApi.authProxy." + flag + "=true"}, {"--set", "goApi.authProxy." + flag + "=false"},
 			{"--set-string", "goApi.authProxy." + flag + "=false"}, {"--set-string", "goApi.authProxy." + flag + "=no"},
 		} {
-			docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=2"}, set...)...)...)
+			docs, out, err := renderAuth(t, goAPIWithAuth(set...)...)
 			if err == nil {
 				t.Errorf("%v rendered %v; it must be refused", set, proxyEnv(t, docs))
 				continue

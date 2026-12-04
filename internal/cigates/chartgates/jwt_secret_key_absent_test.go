@@ -97,23 +97,8 @@ func noDeploymentSurfaceNamesTheHS256Key(g *guard) {
 	}
 }
 
-// hs256RenderArgs renders go-api, query-api and auth-service at phase 2 (the phase that carried the key rows).
-var hs256RenderArgs = join(
-	set(
-		"goApi.enabled=true", "queryApi.enabled=true", "authService.phase=2",
-		"authService.database.secretName=auth-db", "authService.signingKey.secretName=auth-key",
-		"authService.signingKey.keyId=auth-2026-10", "authService.migrate.secretName=auth-migrate-db",
-		"authService.migrate.secretKey=MIGRATION_URI", "authService.sessionKeys.successor.secretName=auth-session",
-		"authService.valkey.secretName=auth-valkey", "authService.migrate.sessionReaders.goApi=devhealth_api",
-		"authService.migrate.sessionReaders.queryApi=devhealth_query",
-	),
-	setJSON(
-		`authService.networkPolicy.egress.database.to=[{"podSelector":{"matchLabels":{"app":"auth-postgres"}}}]`,
-		`authService.networkPolicy.egress.valkey.to=[{"podSelector":{"matchLabels":{"app":"auth-valkey"}}}]`,
-		`authService.trustedProxies=["10.8.0.0/28"]`,
-		`queryApi.extraEnv=[{"name":"QUERY_API_DATABASE_ROLE","value":"devhealth_query"}]`,
-	),
-)
+// hs256RenderArgs renders go-api, query-api and auth-service at phase 4, the only phase go-api renders at.
+var hs256RenderArgs = join(set("goApi.enabled=true", "queryApi.enabled=true"), goAPIPhase4)
 
 var hs256ProdLikeArgs = join(hs256RenderArgs, set("secrets.create=false", "secrets.externalSecretName=shared-ext"))
 

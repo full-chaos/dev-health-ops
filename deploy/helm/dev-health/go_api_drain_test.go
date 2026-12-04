@@ -131,12 +131,13 @@ func TestGoAPIShutdownTimeoutHasOneOwner(t *testing.T) {
 func TestGoAPIDrainDoesNotTouchOtherWorkloads(t *testing.T) {
 	t.Parallel()
 
-	out, err := helmOutput("template", "drain-others", ".", "--set", "goApi.enabled=true", "--set", "authService.phase=0")
+	out, err := helmOutput("template", "drain-others", ".", "--set", "goApi.enabled=true")
 	if err != nil {
 		t.Fatalf("render: %v\n%s", err, out)
 	}
 	for _, document := range strings.Split(string(out), "\n---") {
-		if strings.Contains(document, "# Source: dev-health/templates/go-api-deployment.yaml\n") {
+		// auth-service renders beside go-api (phase 4) with its own drain hook, authService.drain (auth_service_drain_test.go).
+		if strings.Contains(document, "# Source: dev-health/templates/go-api-deployment.yaml\n") || strings.Contains(document, "# Source: dev-health/templates/auth-service.yaml\n") {
 			continue
 		}
 		if strings.Contains(document, "preStop:") && strings.Contains(document, "sleep:") {

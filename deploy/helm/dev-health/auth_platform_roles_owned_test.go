@@ -72,7 +72,7 @@ func TestPlatformRolesOwnedTrueNeedsUsersOwned(t *testing.T) {
 	for name, args := range map[string][]string{
 		"phase 3":       phaseArgs(3, "--set", "authService.platformRolesOwned=true"),
 		"phase 4 goApi": phaseArgs(4, "--set", "authService.usersOwnedStage=goApi", "--set", "authService.platformRolesOwned=true"),
-		"go-api only":   {"--set", "goApi.enabled=true", "--set", "authService.platformRolesOwned=true"},
+		"phase 0":       {"--set", "authService.phase=0", "--set", "authService.platformRolesOwned=true"},
 		"not a boolean": phaseArgs(4, "--set", "authService.platformRolesOwned=yes"),
 	} {
 		_, out, err := renderAuth(t, args...)

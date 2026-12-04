@@ -35,7 +35,7 @@ var riverHook = []string{
 func TestSessionsOnWiresTheIssueCredentialAndTheGrantFlag(t *testing.T) {
 	t.Parallel()
 
-	docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=2"}, riverHook...)...)...)
+	docs, out, err := renderAuth(t, goAPIWithAuth(riverHook...)...)
 	if err != nil {
 		t.Fatalf("render failed: %v\n%.400s", err, out)
 	}
@@ -51,15 +51,13 @@ func TestSessionsOnWiresTheIssueCredentialAndTheGrantFlag(t *testing.T) {
 	}
 }
 
-func TestSessionsOffRendersNoIssueCredentialOrGrantFlag(t *testing.T) {
+// Sessions off is phase 1 or lower, where go-api does not render (CHAOS-13357): the grant steps carry no flag.
+func TestSessionsOffRendersNoGrantFlag(t *testing.T) {
 	t.Parallel()
 
-	docs, out, err := renderAuth(t, goAPIWithAuth(riverHook...)...)
+	docs, out, err := renderAuth(t, append(append([]string{}, authBase...), riverHook...)...)
 	if err != nil {
 		t.Fatalf("render failed: %v\n%.400s", err, out)
-	}
-	if cred := sessionsContainerEnv(t, docs, "Deployment", "a-dev-health-go-api")["AUTH_SESSION_ISSUE_CREDENTIAL"]; cred != nil {
-		t.Fatalf("go-api has a session issue credential with sessions off: %v", cred)
 	}
 	for _, job := range []string{"a-dev-health-migrate", "a-dev-health-river-migrate"} {
 		if flag := sessionsContainerEnv(t, docs, "Job", job)["AUTH_PROXY_SESSIONS"]; flag != nil {

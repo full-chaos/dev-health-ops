@@ -54,8 +54,6 @@ internal/api/policy/store.go	const membershipSQL	SELECT	organizations	id,is_acti
 internal/api/policy/store.go	const orgMembershipSQL	SELECT	memberships	?	1
 internal/api/policy/store.go	const orgMembershipSQL	SELECT	organizations	id,is_active	1
 internal/api/session/activity.go	handlers.chooseMembership	NAME	memberships	-	1
-internal/api/session/changepassword.go	handlers.changePassword	SELECT	users	-	1
-internal/api/session/changepassword.go	handlers.changePassword	UPDATE	users	password_hash,token_version,updated_at	1
 internal/api/session/invites.go	handlers.acceptInvite	SELECT	memberships	-	1
 internal/api/session/invites.go	handlers.acceptInvite	SELECT	org_invites	expires_at,status	1
 internal/api/session/invites.go	handlers.acceptInvite	SELECT	users	-	1
@@ -79,7 +77,6 @@ internal/api/session/routes.go	handlers.myOrganizations	SELECT	organizations	id,
 internal/api/session/routes.go	handlers.switchOrg	SELECT	memberships	created_at,joined_at,org_id,role,user_id	1
 internal/api/session/routes.go	handlers.switchOrg	SELECT	organizations	id,is_active	1
 internal/api/session/routes.go	handlers.switchOrg	SELECT	users	id,is_active	1
-internal/api/session/social.go	handlers.createSocialUser	INSERT	users	auth_provider,auth_provider_id,avatar_url,created_at,email,full_name,id,is_active,is_verified,last_login_at,password_hash,token_version,updated_at,username	1
 internal/api/session/store.go	firstMembership	SELECT	memberships	created_at,joined_at,org_id,role	1
 internal/api/session/store.go	firstMembershipOrg	SELECT	memberships	org_id	1
 internal/api/session/store.go	handlers.userByEmail	SELECT	users	?	1
@@ -88,7 +85,6 @@ internal/api/session/store.go	handlers.userByProvider	SELECT	users	auth_provider
 internal/api/session/store.go	membershipRole	SELECT	memberships	role	1
 internal/api/session/store.go	orderedMemberships	SELECT	memberships	created_at,joined_at,org_id,role	1
 internal/api/session/store.go	organizationExists	SELECT	organizations	id	1
-internal/api/session/store.go	touchLastLogin	UPDATE	users	last_login_at,updated_at	1
 internal/api/session/tokens.go	orgGone	SELECT	organizations	-	1
 internal/api/sso/providers_proxy.go	handlers.updateProvider	DYNAMIC-UPDATE	(dynamic)	-	1
 internal/api/syncadmin/backfill_detail.go	const rowsPerDayQuery	DYNAMIC-SELECT	(dynamic)	-	1
@@ -123,8 +119,6 @@ internal/apiservice/admin/invites.go	handlers.createInvite	INSERT	org_invites	cr
 internal/apiservice/admin/invites.go	handlers.createInvite	SELECT	org_invites	-	1
 internal/apiservice/admin/invites.go	pgStore.inviterIdentity	SELECT	users	email,full_name	1
 internal/apiservice/admin/llmsettings.go	handlers.byoLLMAccessOrg	SELECT	organizations	id	1
-internal/apiservice/admin/operator.go	Operator.DeleteUser	SELECT	memberships	-	1
-internal/apiservice/admin/operator.go	Operator.DeleteUser	SELECT	users	-	1
 internal/apiservice/admin/org_acr_revoke.go	handlers.revokeACRBeforeDelete	UPDATE	organizations	is_active,updated_at	1
 internal/apiservice/admin/orgdeletion.go	const orgDeletionMembershipCountSQL	SELECT	memberships	-	1
 internal/apiservice/admin/orgdeletion.go	deletionTarget.countSQL	DYNAMIC-SELECT	(dynamic)	-	1
@@ -187,22 +181,10 @@ internal/apiservice/admin/store.go	pgStore.endImpersonationSession	UPDATE	impers
 internal/apiservice/admin/store.go	pgStore.firstMembership	SELECT	memberships	org_id,role	1
 internal/apiservice/admin/store.go	pgStore.insertImpersonationSession	INSERT	impersonation_sessions	admin_user_id,created_at,expires_at,id,target_org_id,target_role,target_user_id	1
 internal/apiservice/admin/store.go	pgStore.targetUserSQL	SELECT	users	?	1
-internal/apiservice/admin/userdelete.go	pgStore.forceDeleteUser	DELETE	users	-	1
-internal/apiservice/admin/userdelete.go	pgStore.forceDeleteUser	DYNAMIC-SELECT	(dynamic)	-	2
-internal/apiservice/admin/userdelete.go	pgStore.forceDeleteUser	DYNAMIC-UPDATE	(dynamic)	-	1
-internal/apiservice/admin/userdelete.go	pgStore.softDeleteUser	SELECT	users	is_active	1
-internal/apiservice/admin/userdelete.go	pgStore.softDeleteUser	UPDATE	users	is_active,token_version,updated_at	1
 internal/apiservice/admin/userstore.go	pgStore.actorByEmail	SELECT	users	id,password_hash	1
-internal/apiservice/admin/userstore.go	pgStore.actorByID	SELECT	users	id,password_hash	1
 internal/apiservice/admin/userstore.go	pgStore.fullUserByID	SELECT	users	?	1
-internal/apiservice/admin/userstore.go	pgStore.insertUser	INSERT	users	auth_provider,auth_provider_id,created_at,email,full_name,id,is_active,is_superuser,is_verified,password_hash,token_version,updated_at,username	1
-internal/apiservice/admin/userstore.go	pgStore.insertUser	INSERT	users	auth_provider,auth_provider_id,created_at,email,full_name,id,is_active,is_verified,password_hash,token_version,updated_at,username	1
 internal/apiservice/admin/userstore.go	pgStore.listAllUsers	SELECT	users	?	1
 internal/apiservice/admin/userstore.go	pgStore.listUsersByOrg	SELECT	memberships	org_id,user_id	1
 internal/apiservice/admin/userstore.go	pgStore.listUsersByOrg	SELECT	users	id	1
-internal/apiservice/admin/userstore.go	pgStore.membershipOrgIDForUser	SELECT	memberships	org_id	1
-internal/apiservice/admin/userstore.go	pgStore.setUserPassword	UPDATE	users	password_hash,token_version,updated_at	1
-internal/apiservice/admin/userstore.go	pgStore.updateUser	UPDATE	users	avatar_url,email,full_name,is_active,is_superuser,is_verified,updated_at,username	1
-internal/apiservice/admin/userstore.go	pgStore.updateUser	UPDATE	users	avatar_url,email,full_name,is_active,is_verified,updated_at,username	1
 internal/apiservice/admin/userstore.go	pgStore.userByEmail	SELECT	users	?	1
 internal/apiservice/admin/userstore.go	pgStore.userByUsername	SELECT	users	?	1`

@@ -13,7 +13,7 @@ import (
 const enforceEnvName = "GO_API_AUTHZ_ENFORCE"
 
 func enforceArgs(extra ...string) []string {
-	return goAPIWithAuth(append(append([]string{"--set", "authService.phase=2"}, phase3Secrets...), extra...)...)
+	return goAPIWithAuth(extra...)
 }
 
 func goAPIEnforceEnv(t *testing.T, docs []map[string]any, name string) (string, bool) {
@@ -156,8 +156,6 @@ func TestEnforceListRefusals(t *testing.T) {
 	}{
 		"unknown namespace": {enforceArgs("--set-json", `authService.enforce.goApi=["nope"]`), "enforce"},
 		"star":              {enforceArgs("--set-json", `authService.enforce.goApi=["*"]`), "enforce"},
-		"no proxy (phase 0)": {goAPIWithAuth("--set-json", `authService.enforce.goApi=["billing"]`),
-			"authService.enforce.goApi needs go-api to reach auth-service"},
 		"extraEnv": {enforceArgs("--set-json", `goApi.extraEnv=[{"name":"GO_API_AUTHZ_ENFORCE","value":"billing"}]`),
 			"goApi.extraEnv must not set GO_API_AUTHZ_ENFORCE"},
 	} {

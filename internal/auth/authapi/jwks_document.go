@@ -70,6 +70,7 @@ type JWKSDocument struct {
 	maxStale     time.Duration
 	now          func() time.Time
 	logger       *slog.Logger
+	startedAt    time.Time
 
 	current atomic.Pointer[jwksSnapshot]
 	kick    chan struct{}
@@ -78,6 +79,8 @@ type JWKSDocument struct {
 	// run one at a time under refreshMu.
 	refreshMu sync.Mutex
 	reason    string
+	everRead  bool
+	graceWarn bool
 
 	mu      sync.Mutex
 	started bool
@@ -109,6 +112,7 @@ func NewJWKSDocument(config JWKSDocumentConfig) *JWKSDocument {
 	if d.logger == nil {
 		d.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	d.startedAt = d.now()
 	return d
 }
 
@@ -188,19 +192,28 @@ func (d *JWKSDocument) refresh(ctx context.Context) {
 	}
 	d.current.Store(snapshot)
 	d.note(ctx, "")
+	d.everRead = true
 }
 
-// note logs a refresh outcome when it differs from the last one.
+// note logs a refresh outcome when it differs from the last one. A first-read
+// key_states_unavailable miss inside token.KeyStatesStartupGrace logs at WARN;
+// the same miss still held past the bound logs once more at ERROR.
 func (d *JWKSDocument) note(ctx context.Context, reason string) {
-	if reason == d.reason {
+	if reason == "" {
+		d.graceWarn = false
+		if d.reason != "" {
+			d.reason = ""
+			d.logger.InfoContext(ctx, "auth well-known: key set refresh recovered", slog.String("route", "jwks"))
+		}
+		return
+	}
+	level := token.MissLogLevel(reason, d.now().Sub(d.startedAt), d.everRead)
+	if reason == d.reason && !(d.graceWarn && level >= slog.LevelError) {
 		return
 	}
 	d.reason = reason
-	if reason == "" {
-		d.logger.InfoContext(ctx, "auth well-known: key set refresh recovered", slog.String("route", "jwks"))
-		return
-	}
-	d.logger.ErrorContext(ctx, "auth well-known: key set refresh failed; serving the last-known document within its bound",
+	d.graceWarn = level < slog.LevelError
+	d.logger.Log(ctx, level, "auth well-known: key set refresh failed; serving the last-known document within its bound",
 		slog.String("route", "jwks"), slog.String("reason_code", reason))
 }
 

@@ -115,7 +115,8 @@ const flowBudget = 20000
 
 type flowRun struct {
 	g *flowGroup
-	// composed: the value went through string composition (+, Join, a library function), so it may name another directory
+	// composed: the value went through string composition (+, Join, a library function) on the path being followed, so it
+	// may name another directory. It is part of every visit key: a composed arrival is never masked by a plain one.
 	composed bool
 	steps    int
 	seen     map[flowKey]bool
@@ -124,11 +125,12 @@ type flowRun struct {
 // flowKey is one visit: a node (or a variable's scope and name) with the field, map-key flag and calling frame it was
 // reached under. Nodes are compared by identity: each file of a directory has its own token.FileSet.
 type flowKey struct {
-	n      ast.Node
-	name   string
-	field  string
-	mapKey bool
-	top    *ast.CallExpr
+	n        ast.Node
+	name     string
+	field    string
+	mapKey   bool
+	top      *ast.CallExpr
+	composed bool
 }
 
 // shadowed reports whether a call's package qualifier (strings in strings.HasSuffix) is also a local or package-level
@@ -162,7 +164,7 @@ func (r *flowRun) file(n ast.Node) *srcFile {
 }
 
 func (r *flowRun) key(n ast.Node, name, field string, mapKey bool, ret []flowFrame) flowKey {
-	k := flowKey{n: n, name: name, field: field, mapKey: mapKey}
+	k := flowKey{n: n, name: name, field: field, mapKey: mapKey, composed: r.composed}
 	if len(ret) > 0 {
 		k.top = ret[len(ret)-1].call
 	}
@@ -236,8 +238,7 @@ func (r *flowRun) expr(e ast.Node, field string, mapKey bool, ret []flowFrame, d
 		return r.expr(p, "", mapKey, ret, depth)
 	case *ast.BinaryExpr:
 		if p.Op == token.ADD {
-			r.composed = true
-			return r.expr(p, "", false, ret, depth)
+			return r.composedExpr(p, ret, depth)
 		}
 		return false
 	case *ast.CallExpr:
@@ -293,6 +294,15 @@ func (r *flowRun) expr(e ast.Node, field string, mapKey bool, ret []flowFrame, d
 		return false
 	}
 	return true
+}
+
+// composedExpr follows the result e of a composition, with composed set for this path only: a sibling branch keeps
+// the state it was reached with.
+func (r *flowRun) composedExpr(e ast.Node, ret []flowFrame, depth int) bool {
+	prev := r.composed
+	r.composed = true
+	defer func() { r.composed = prev }()
+	return r.expr(e, "", false, ret, depth)
 }
 
 // call follows the value into argument i of a call.
@@ -352,8 +362,7 @@ func (r *flowRun) pkgCall(imp, name string, c *ast.CallExpr, i int, field string
 	full := imp + "." + name
 	if strings.Contains(strings.SplitN(imp, "/", 2)[0], ".") {
 		if r.g.modulePure != nil && r.g.modulePure(imp, name) {
-			r.composed = true
-			return r.expr(c, "", false, ret, depth) // the value lives on only in its results
+			return r.composedExpr(c, ret, depth) // the value lives on only in its results
 		}
 		return true // another package of the module, or a third party: not followed
 	}
@@ -402,15 +411,13 @@ func (r *flowRun) pkgCall(imp, name string, c *ast.CallExpr, i int, field string
 	}
 	switch full {
 	case "path/filepath.Join", "path.Join":
-		r.composed = true
-		return r.expr(c, "", false, ret, depth)
+		return r.composedExpr(c, ret, depth)
 	}
 	if nameTests[full] || flowSinks[full] {
 		return false
 	}
 	// any other standard-library function: the value lives on only in its results
-	r.composed = true
-	return r.expr(c, "", false, ret, depth)
+	return r.composedExpr(c, ret, depth)
 }
 
 // method follows the value into a method call: as argument i, or as the receiver (i < 0).
@@ -438,8 +445,7 @@ func (r *flowRun) method(c *ast.CallExpr, sel *ast.SelectorExpr, i int, field st
 				return true
 			case "String", "Bytes":
 				if i < 0 {
-					r.composed = true
-					return r.expr(c, "", false, ret, depth)
+					return r.composedExpr(c, ret, depth)
 				}
 			case "Len", "Cap", "Reset", "Grow", "Truncate":
 				if i < 0 {

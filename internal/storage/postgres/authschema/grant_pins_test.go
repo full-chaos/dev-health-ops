@@ -12,11 +12,16 @@ const (
 	// public.sso_providers, less what the public read pass and SSOProviderWriteColumns still give it.
 	ssoProvidersOffAckDigest = "d56ff3cd55a05292"
 	ssoProvidersOffLostRows  = 30
-	// platformRolesOffAckDigest: AUTH_PLATFORM_ROLES_OWNED true -> false, with the chart's session readers (go-api's login,
-	// also a workload reader, and query-api's login). Each loses the PlatformRoleReaderColumns it does not also read as
-	// a workload reader. The runtime role loses nothing: RuntimePosture does not read the switch.
+	// platformRolesOffAckDigest: AUTH_PLATFORM_ROLES_OWNED true -> false, with the session readers devhealth_api (go-api's
+	// login) and devhealth_query_api (query-api's login) and workloadReaderRoles [devhealth_api] (the prod set). Each
+	// reader loses the PlatformRoleReaderColumns it does not also read as a workload reader. The runtime role loses
+	// nothing: RuntimePosture does not read the switch.
 	platformRolesOffAckDigest = "236087068e309f0f"
 	platformRolesOffLostRows  = 10
+	// platformRolesOffNoWorkloadReaderAckDigest: the same switch-off with workloadReaderRoles empty (the chart default):
+	// each reader loses all six platform reads.
+	platformRolesOffNoWorkloadReaderAckDigest = "0000000000000000"
+	platformRolesOffNoWorkloadReaderLostRows  = 12
 	// publicPrivilegeSetDigest: everything the grants pass may give the runtime role in the ops schema (the migrator's
 	// WITH GRANT OPTION scope), digested like a narrowing, so a grant added to or dropped from it fails here first.
 	publicPrivilegeSetDigest = "e119eef780a32267"
@@ -70,18 +75,31 @@ func TestTheSSOProvidersOffAckDigest(t *testing.T) {
 	}
 }
 
-func TestThePlatformRolesOffAckDigest(t *testing.T) {
+// platformRolesOffLost is what the guard loses on a platform roles switch-off for the two session readers, with
+// devhealth_api a workload reader or not.
+func platformRolesOffLost(apiWorkloadReader bool) []GrantRecord {
 	var lost []GrantRecord
 	for _, reader := range []struct {
 		role     string
 		workload bool
-	}{{"devhealth_api", true}, {"devhealth_query_api", false}} {
+	}{{"devhealth_api", apiWorkloadReader}, {"devhealth_query_api", false}} {
 		lost = append(lost, readerNarrowing(reader.role,
 			readRecords(SessionReaderReadsWith(true, reader.workload)), readRecords(SessionReaderReadsWith(false, reader.workload)))...)
 	}
-	lost = sortedLost(lost)
+	return sortedLost(lost)
+}
+
+func TestThePlatformRolesOffAckDigest(t *testing.T) {
+	lost := platformRolesOffLost(true)
 	if got := narrowingDigest(lost); got != platformRolesOffAckDigest || len(lost) != platformRolesOffLostRows {
-		t.Fatalf("platform roles switch-off: digest %s over %d grants, want %s over %d:\n%v", got, len(lost), platformRolesOffAckDigest, platformRolesOffLostRows, lost)
+		t.Fatalf("platform roles switch-off, workloadReaderRoles [devhealth_api]: digest %s over %d grants, want %s over %d:\n%v", got, len(lost), platformRolesOffAckDigest, platformRolesOffLostRows, lost)
+	}
+}
+
+func TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader(t *testing.T) {
+	lost := platformRolesOffLost(false)
+	if got := narrowingDigest(lost); got != platformRolesOffNoWorkloadReaderAckDigest || len(lost) != platformRolesOffNoWorkloadReaderLostRows {
+		t.Fatalf("platform roles switch-off, workloadReaderRoles empty: digest %s over %d grants, want %s over %d:\n%v", got, len(lost), platformRolesOffNoWorkloadReaderAckDigest, platformRolesOffNoWorkloadReaderLostRows, lost)
 	}
 }
 

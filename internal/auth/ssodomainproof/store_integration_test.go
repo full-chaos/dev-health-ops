@@ -26,70 +26,10 @@ import (
 func TestEveryProofWriteCommitsAsTheRuntimeRoleWithOneAuditRow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	instance, err := containers.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = instance.Close(closeCtx)
-	})
-	admin, err := pgxpool.New(ctx, instance.URI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(admin.Close)
-	pgschema.Apply(ctx, t, admin)
-	role, err := containers.RoleName("ssodomainproof_runtime", instance)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const password = "ssodomainproof-test-only-not-a-credential"
-	if _, err := admin.Exec(ctx, fmt.Sprintf(`CREATE ROLE %q LOGIN PASSWORD '%s' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`, role, password)); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
-		t.Fatalf("authschema.Apply: %v", err)
-	}
-	cfg := admin.Config().Copy()
-	cfg.ConnConfig.User, cfg.ConnConfig.Password = role, password
-	runtime, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(runtime.Close)
-	schema, err := authschema.NewValidatedIdentifier("auth")
-	if err != nil {
-		t.Fatal(err)
-	}
+	admin, runtime, schema, orgs, who := proofEnv(t, ctx, 2)
+	orgA, orgB := orgs[0], orgs[1]
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	store := ssodomainproof.Store{Pool: runtime, Schema: schema, Now: func() time.Time { return now }}
-	orgA, orgB, actor := uuid.New(), uuid.New(), uuid.New()
-	for _, org := range []uuid.UUID{orgA, orgB} {
-		if _, err := admin.Exec(ctx, `INSERT INTO public.organizations (id, slug, name) VALUES ($1, $2, 'domain-proof-test')`, org, "dp-"+org.String()[:8]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := admin.Exec(ctx, `INSERT INTO public.users
-	(id, email, password_hash, auth_provider, is_active, is_verified, is_superuser, token_version, created_at, updated_at)
-VALUES ($1, $2, NULL, 'local', true, true, false, 0, now(), now())`, actor, "dp-actor-"+actor.String()[:8]+"@example.test"); err != nil {
-		t.Fatal(err)
-	}
-	ids, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, org := range []uuid.UUID{orgA, orgB} {
-		if err := ids.ProjectOrganization(ctx, org); err != nil {
-			t.Fatalf("ProjectOrganization: %v", err)
-		}
-	}
-	if err := ids.Project(ctx, actor); err != nil {
-		t.Fatalf("Project: %v", err)
-	}
-	who := ssodomainproof.Actor{PrincipalID: &actor}
 
 	counts := func(eventType string) (audits, outbox int) {
 		t.Helper()
@@ -194,6 +134,135 @@ VALUES ($1, $2, NULL, 'local', true, true, false, 0, now(), now())`, actor, "dp-
 	}
 	if _, err := runtime.Exec(ctx, `DELETE FROM auth.sso_domain_proofs`); err == nil {
 		t.Fatal("a write outside audit.Commit was admitted")
+	}
+}
+
+// proofEnv is a migrated PostgreSQL with auth-service's runtime role (a LOGIN role with the posture's grants, not the
+// superuser), orgCount projected organizations and one projected actor.
+func proofEnv(t *testing.T, ctx context.Context, orgCount int) (*pgxpool.Pool, *pgxpool.Pool, authschema.ValidatedIdentifier, []uuid.UUID, ssodomainproof.Actor) {
+	t.Helper()
+	instance, err := containers.StartPostgres(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = instance.Close(closeCtx)
+	})
+	admin, err := pgxpool.New(ctx, instance.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	pgschema.Apply(ctx, t, admin)
+	role, err := containers.RoleName("ssodomainproof_runtime", instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const password = "ssodomainproof-test-only-not-a-credential"
+	if _, err := admin.Exec(ctx, fmt.Sprintf(`CREATE ROLE %q LOGIN PASSWORD '%s' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`, role, password)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+		t.Fatalf("authschema.Apply: %v", err)
+	}
+	cfg := admin.Config().Copy()
+	cfg.ConnConfig.User, cfg.ConnConfig.Password = role, password
+	runtime, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runtime.Close)
+	schema, err := authschema.NewValidatedIdentifier("auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgs := make([]uuid.UUID, orgCount)
+	for i := range orgs {
+		orgs[i] = uuid.New()
+	}
+	actor := uuid.New()
+	for _, org := range orgs {
+		if _, err := admin.Exec(ctx, `INSERT INTO public.organizations (id, slug, name) VALUES ($1, $2, 'domain-proof-test')`, org, "dp-"+org.String()[:8]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := admin.Exec(ctx, `INSERT INTO public.users
+	(id, email, password_hash, auth_provider, is_active, is_verified, is_superuser, token_version, created_at, updated_at)
+VALUES ($1, $2, NULL, 'local', true, true, false, 0, now(), now())`, actor, "dp-actor-"+actor.String()[:8]+"@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, org := range orgs {
+		if err := ids.ProjectOrganization(ctx, org); err != nil {
+			t.Fatalf("ProjectOrganization: %v", err)
+		}
+	}
+	if err := ids.Project(ctx, actor); err != nil {
+		t.Fatalf("Project: %v", err)
+	}
+	return admin, runtime, schema, orgs, ssodomainproof.Actor{PrincipalID: &actor}
+}
+
+// A verified claim past its 365-day validity no longer holds the domain: a second organization's verify lapses the
+// expired claim (with its own audit row, organization = the claim's) and verifies. Control: an unexpired claim of
+// another organization still refuses the verify (ErrClaimed) and writes nothing.
+func TestAVerifyLapsesAnotherOrganizationsExpiredVerifiedClaim(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	admin, runtime, schema, orgs, who := proofEnv(t, ctx, 2)
+	orgA, orgB := orgs[0], orgs[1]
+	then := time.Now().UTC().Truncate(time.Microsecond)
+	later := then.Add(ssodomainproof.VerifiedValidity + 24*time.Hour)
+	early := ssodomainproof.Store{Pool: runtime, Schema: schema, Now: func() time.Time { return then }}
+	late := ssodomainproof.Store{Pool: runtime, Schema: schema, Now: func() time.Time { return later }}
+	verified := ssodomainproof.Result{Outcome: ssodomainproof.Verified}
+	const domain = "claimed.example.test"
+	_, hashA, _ := ssodomainproof.NewToken(randomBytes{})
+	pendingA, err := early.Issue(ctx, orgA, domain, hashA, who)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := early.RecordCheck(ctx, orgA, pendingA, verified, who); err != nil {
+		t.Fatalf("organization A's verify: %v", err)
+	}
+	_, hashB, _ := ssodomainproof.NewToken(randomBytes{})
+	pendingB, err := early.Issue(ctx, orgB, domain, hashB, who)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lapsedRows := func() int {
+		t.Helper()
+		var n int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM auth.security_audit_events WHERE event_type = $1 AND organization_id = $2`,
+			ssodomainproof.EventLapsed, orgA).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Control: A's claim is current, so B's verify is refused and nothing moves.
+	if _, err := early.RecordCheck(ctx, orgB, pendingB, verified, who); !errors.Is(err, ssodomainproof.ErrClaimed) {
+		t.Fatalf("a verify against a current claim: %v, want ErrClaimed", err)
+	}
+	if a, _ := early.Get(ctx, orgA, domain); a.State != ssodomainproof.StateVerified || lapsedRows() != 0 {
+		t.Fatalf("a refused verify moved the current claim: %+v, lapsed rows %d", a, lapsedRows())
+	}
+	// A's claim is past its validity: B's verify lapses it and verifies.
+	got, err := late.RecordCheck(ctx, orgB, pendingB, verified, who)
+	if err != nil || got.State != ssodomainproof.StateVerified {
+		t.Fatalf("a verify against an expired claim: %+v %v, want verified", got, err)
+	}
+	a, err := late.Get(ctx, orgA, domain)
+	if err != nil || a.State != ssodomainproof.StatePending || a.VerifiedAt != nil {
+		t.Fatalf("the expired claim is %+v (%v), want pending", a, err)
+	}
+	if n := lapsedRows(); n != 1 {
+		t.Fatalf("the expired claim's lapse wrote %d audit rows of organization A, want 1", n)
 	}
 }
 

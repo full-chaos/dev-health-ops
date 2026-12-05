@@ -693,3 +693,23 @@ func TestSSODomainStoreFaultIsUnavailable(t *testing.T) {
 		}
 	}
 }
+
+// A request with no Authorization header is 404 while the routes are dark (no rows: nothing is mounted) and the one 401
+// invalid_credentials once they mount, before any actor, store or resolver read.
+func TestSSODomainRoutesWithNoBearerAre404WhileDarkAnd401Mounted(t *testing.T) {
+	dark := newDomainFixture(t, nil, httpapi.NewMemoryCounters(nil))
+	mounted := newMountedDomainFixture(t)
+	for _, c := range domainRouteCases() {
+		if response := dark.post(c.path, c.body(dark, dark.owner), map[string]string{}); response.Code != http.StatusNotFound {
+			t.Errorf("%s dark, no bearer: %d %s, want 404", c.op, response.Code, response.Body)
+		}
+		response := mounted.post(c.path, c.body(mounted, mounted.owner), map[string]string{})
+		if response.Code != http.StatusUnauthorized || reasonOf(t, response) != reasonInvalidCredentials {
+			t.Errorf("%s mounted, no bearer: %d %s, want 401 %s", c.op, response.Code, response.Body, reasonInvalidCredentials)
+		}
+	}
+	if mounted.proofs.calls != 0 || mounted.users.reads != 0 || mounted.txt.lookups() != 0 {
+		t.Fatalf("a request with no bearer reached the store (%d), an actor read (%d) or the resolver (%d)",
+			mounted.proofs.calls, mounted.users.reads, mounted.txt.lookups())
+	}
+}

@@ -255,6 +255,7 @@ var Allowlist = []Entry{
 	{File: "internal/auth/ssodomainproof/store.go", Func: "Store.Issue", Table: "auth.sso_domain_proofs", Verb: "UPDATE"},
 	{File: "internal/auth/ssodomainproof/store.go", Func: "Store.RecordCheck", Table: "auth.sso_domain_proofs", Verb: "UPDATE"},
 	{File: "internal/auth/ssodomainproof/store.go", Func: "Store.insert", Table: "auth.sso_domain_proofs", Verb: "INSERT"},
+	{File: "internal/auth/ssodomainproof/store.go", Func: "Store.lapseExpiredClaims", Table: "auth.sso_domain_proofs", Verb: "UPDATE"},
 	{File: "internal/auth/ssoprovider/ssoprovider.go", Func: "Store.Create", Table: "public.sso_providers", Verb: "INSERT"},
 	{File: "internal/auth/ssoprovider/ssoprovider.go", Func: "Store.Delete", Table: "public.sso_providers", Verb: "DELETE"},
 	{File: "internal/auth/ssoprovider/ssoprovider.go", Func: "Store.SetStatus", Table: "public.sso_providers", Verb: "UPDATE"},

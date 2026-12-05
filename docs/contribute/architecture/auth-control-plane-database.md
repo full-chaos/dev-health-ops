@@ -113,7 +113,9 @@ grants back exactly the manifest. Highlights:
   `checked`, `verified`, `lapsed` or `deleted`) and no outbox event. Migration 0061 adds the unique partial index
   `sso_domain_proofs_verified_domain_key` on `domain` where the state is verified: one verified organization per
   domain, any number pending. A pending token lapses 7 days after its issue; a verified proof counts for 365 days from
-  its last check, and a check that finds the record gone lapses it to pending. No sign-in reads the table yet, so it
+  its last check, and a check that finds the record gone lapses it to pending. The index has no time term, so a verify
+  first moves another organization's verified proof past its 365 days back to pending, with a `lapsed` audit row of
+  that organization, in the same transaction. No sign-in reads the table yet, so it
   is excluded from the restore fence; the restore-fence tripwire fails if any other production file names it.
 - In the ops (`public`) schema the role reads the columns of
   `authschema.PublicReadColumns()` and nothing else. It holds no privilege on

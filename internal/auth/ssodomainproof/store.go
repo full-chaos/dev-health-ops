@@ -218,9 +218,10 @@ RETURNING `+columns, id, org, domain, tokenHash, expires, now))
 }
 
 // RecordCheck writes the result of a completed check of p (Verified or NotVerified; an Indeterminate result is never
-// written). Verified makes the proof verified for VerifiedValidity; NotVerified moves only checked_at of a pending proof
-// and lapses a verified one back to pending with a new pending window. The write holds only while the row still has
-// p's digest and state (else ErrChanged). A verify of a domain another organization holds verified is ErrClaimed.
+// written). Verified first lapses any other organization's expired verified claim of the domain, then makes the proof
+// verified for VerifiedValidity; NotVerified moves only checked_at of a pending proof and lapses a verified one back to
+// pending with a new pending window. The write holds only while the row still has p's digest and state (else
+// ErrChanged). A verify of a domain another organization holds verified and current is ErrClaimed.
 func (s Store) RecordCheck(ctx context.Context, org uuid.UUID, p Proof, res Result, a Actor) (Proof, error) {
 	now := s.now()
 	event, state, verifiedAt, expires := EventChecked, p.State, p.VerifiedAt, p.ExpiresAt
@@ -237,6 +238,11 @@ func (s Store) RecordCheck(ctx context.Context, org uuid.UUID, p Proof, res Resu
 	err := audit.Commit(ctx, s.Pool, s.Schema, audit.Mutation{
 		Audit: s.auditEvent(event, org, p.ID, a),
 		Apply: func(ctx context.Context, tx audit.TxOps) error {
+			if res.Outcome == Verified {
+				if err := s.lapseExpiredClaims(ctx, tx, org, p.Domain, now, a); err != nil {
+					return err
+				}
+			}
 			row, err := scan(tx.QueryRow(ctx, `UPDATE `+q+`.sso_domain_proofs
 	SET state = $5, verified_at = $6, checked_at = $7, expires_at = $8, updated_at = $7
 	WHERE id = $1 AND organization_id = $2 AND token_hash = $3 AND state = $4
@@ -254,6 +260,43 @@ func (s Store) RecordCheck(ctx context.Context, org uuid.UUID, p Proof, res Resu
 		Refusals:  refusals,
 	})
 	return out, fault(err)
+}
+
+// lapseExpiredClaims moves every other organization's verified proof of domain whose validity has ended back to pending,
+// each with its own lapsed audit row (organization = the claim's), in the verify's transaction: an expired claim no
+// longer holds the domain (migration 0061's index sees only verified rows).
+func (s Store) lapseExpiredClaims(ctx context.Context, tx audit.TxOps, org uuid.UUID, domain string, now time.Time, a Actor) error {
+	q := authschema.Quote(s.Schema)
+	rows, err := tx.Query(ctx, `UPDATE `+q+`.sso_domain_proofs
+	SET state = 'pending', verified_at = NULL, expires_at = $4, updated_at = $3
+	WHERE domain = $1 AND organization_id <> $2 AND state = 'verified' AND expires_at <= $3
+	RETURNING id::text, organization_id::text`, domain, org, now, now.Add(PendingWindow))
+	if err != nil {
+		return err
+	}
+	var events []audit.AuditEvent
+	for rows.Next() {
+		var id, owner string
+		if err := rows.Scan(&id, &owner); err != nil {
+			rows.Close()
+			return err
+		}
+		claimID, err1 := uuid.Parse(id)
+		claimOrg, err2 := uuid.Parse(owner)
+		if err := errors.Join(err1, err2); err != nil {
+			rows.Close()
+			return err
+		}
+		events = append(events, s.auditEvent(EventLapsed, claimOrg, claimID, a))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(events) == 0 {
+		return nil
+	}
+	return tx.AddAudit(events...)
 }
 
 // Delete removes the organization's proof for domain.

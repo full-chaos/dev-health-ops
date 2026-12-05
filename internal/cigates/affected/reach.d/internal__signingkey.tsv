@@ -28,6 +28,7 @@ internal/signingkey	keygen.go	internal/api/session
 internal/signingkey	keygen.go	internal/api/sso
 internal/signingkey	keygen.go	internal/api/syncadmin
 internal/signingkey	keygen.go	internal/api/teamsidentity/adminstampvenue
+internal/signingkey	keygen.go	internal/api/tierintent
 internal/signingkey	keygen.go	internal/api/webhookintake
 internal/signingkey	keygen.go	internal/apiservice
 internal/signingkey	keygen.go	internal/apiservice/acr
@@ -98,3 +99,4 @@ internal/signingkey	keygen.go	internal/testsupport/issuerstub
 internal/signingkey	keygen.go	internal/testsupport/issuerstub/cmd/issuerstub
 internal/signingkey	keygen.go	internal/testsupport/proofprincipals
 internal/signingkey	keygen.go	internal/testsupport/sessionscenario
+internal/signingkey	keygen.go	internal/testsupport/tierauth

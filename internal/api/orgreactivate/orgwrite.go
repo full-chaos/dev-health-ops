@@ -88,3 +88,82 @@ func (c *Client) write(ctx context.Context, path string, orgID uuid.UUID, body p
 	}
 	return nil
 }
+
+// TierApplyPath is auth-service's tier intent route (AUTH_ORG_WRITES_OWNED).
+const TierApplyPath = "/internal/v1/organizations/tier-apply"
+
+// TierIntent is one go-api tier intent: the tier, the managed_by an admin intent sets (nil from Stripe), its source
+// (stripe or admin) and its per-organization sequence. The go-api workload sends it; there is no actor.
+type TierIntent struct {
+	Tier      string
+	ManagedBy *string
+	Source    string
+	IntentSeq int64
+}
+
+// TierApplied is auth-service's answer: applied false is a stale intent (a newer one is already applied).
+type TierApplied struct {
+	Applied, Changed bool
+}
+
+// TierApplier sends one tier intent to auth-service.
+type TierApplier interface {
+	TierApply(ctx context.Context, orgID uuid.UUID, in TierIntent) (TierApplied, error)
+}
+
+// TierRefusedError is a 4xx answer of the tier route. 400, 403 and 404 are permanent: the same intent is refused again.
+type TierRefusedError struct {
+	Status int
+	Reason string
+}
+
+func (e *TierRefusedError) Error() string { return fmt.Sprintf("%s: status %d", ErrRefused, e.Status) }
+
+// Unwrap is ErrRefused, and also ErrForbidden for 403 and ErrNotFound for 404 organization_not_found (a 404 with no such
+// reason is a route that is not mounted).
+func (e *TierRefusedError) Unwrap() []error {
+	switch {
+	case e.Status == http.StatusForbidden:
+		return []error{ErrRefused, ErrForbidden}
+	case e.Status == http.StatusNotFound && e.Reason == "organization_not_found":
+		return []error{ErrRefused, ErrNotFound}
+	}
+	return []error{ErrRefused}
+}
+
+// Permanent says the route refuses the intent itself (400, 403, 404), so a retry cannot apply it.
+func (e *TierRefusedError) Permanent() bool {
+	return e.Status == http.StatusBadRequest || e.Status == http.StatusForbidden || e.Status == http.StatusNotFound
+}
+
+type tierApplyRequest struct {
+	OrganizationID string  `json:"organization_id"`
+	Tier           string  `json:"tier"`
+	ManagedBy      *string `json:"managed_by,omitempty"`
+	Source         string  `json:"source"`
+	IntentSeq      int64   `json:"intent_seq"`
+}
+
+type tierApplyAnswer struct {
+	OrganizationID string `json:"organization_id"`
+	Applied        bool   `json:"applied"`
+	Changed        bool   `json:"changed"`
+}
+
+// TierApply sends one tier intent. A 4xx is a *TierRefusedError; anything else that is not an answer naming orgID is
+// ErrUnavailable. Neither carries the credential or the answer text.
+func (c *Client) TierApply(ctx context.Context, orgID uuid.UUID, in TierIntent) (TierApplied, error) {
+	var got tierApplyAnswer
+	err := c.core.Post(ctx, TierApplyPath, tierApplyRequest{OrganizationID: orgID.String(), Tier: in.Tier, ManagedBy: in.ManagedBy,
+		Source: in.Source, IntentSeq: in.IntentSeq}, &got)
+	var refused *authprovision.Refused
+	switch {
+	case errors.As(err, &refused):
+		return TierApplied{}, &TierRefusedError{Status: refused.Status, Reason: refused.Reason}
+	case err != nil:
+		return TierApplied{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	case got.OrganizationID != orgID.String():
+		return TierApplied{}, fmt.Errorf("%w: answer is not the organization written", ErrUnavailable)
+	}
+	return TierApplied{Applied: got.Applied, Changed: got.Changed}, nil
+}

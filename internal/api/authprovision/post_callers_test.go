@@ -102,8 +102,12 @@ func TestEveryPostCallerKeepsItsNonSuccessOutcomes(t *testing.T) {
 	callers["AdminUpdate"] = func(t *testing.T, s *usersServer) error {
 		return reactivate(t, s).AdminUpdate(ctx, org, actor, nil, nil, nil)
 	}
-	if len(callers) < 22 {
-		t.Fatalf("%d callers in the table, want at least 22 (every one of the 17 Core.Post call sites, the shared ones through one method each)", len(callers))
+	callers["TierApply"] = func(t *testing.T, s *usersServer) error {
+		_, err := reactivate(t, s).TierApply(ctx, org, orgreactivate.TierIntent{Tier: "team", Source: "stripe", IntentSeq: 1})
+		return err
+	}
+	if len(callers) < 23 {
+		t.Fatalf("%d callers in the table, want at least 23 (every Core.Post call site, the shared ones through one method each)", len(callers))
 	}
 	unavailable := func(err error) bool {
 		return errors.Is(err, authprovision.ErrUnavailable) || errors.Is(err, orgreactivate.ErrUnavailable)

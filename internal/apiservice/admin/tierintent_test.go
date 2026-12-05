@@ -1,0 +1,246 @@
+package admin
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/full-chaos/dev-health-ops/internal/api/tierintent"
+)
+
+// tierDB is go-api's database for the admin tier write: the organization row (tier, managed_by), its pending intents,
+// and a transaction that records every statement. An intent it records becomes pending.
+type tierDB struct {
+	tier, managedBy string
+	pending         [][3]*string // tier, managed_by, source
+	sqls            []string
+	intents         [][3]any // tier, managed_by, source of each recorded intent
+	licenses        [][2]any // tier, managed_by of each org_licenses lockstep
+	commits         int
+}
+
+func (d *tierDB) Begin(context.Context) (pgx.Tx, error) {
+	d.sqls = append(d.sqls, "BEGIN")
+	return &tierTx{d: d}, nil
+}
+
+func (d *tierDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	d.sqls = append(d.sqls, oneLine(sql))
+	return pgconn.CommandTag{}, nil
+}
+
+func (d *tierDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errNoWrite
+}
+
+func (d *tierDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	d.sqls = append(d.sqls, oneLine(sql))
+	return tierOrgRow{d}
+}
+
+func oneLine(sql string) string { return strings.Join(strings.Fields(sql), " ") }
+
+type tierOrgRow struct{ d *tierDB }
+
+func (r tierOrgRow) Scan(dest ...any) error {
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	*dest[0].(*uuid.UUID) = uuid.MustParse(validUUID)
+	*dest[1].(*string), *dest[2].(*string) = "slug", "name"
+	*dest[3].(**string) = nil
+	*dest[4].(*[]byte) = []byte("{}")
+	*dest[5].(*string), *dest[6].(*string) = r.d.tier, r.d.managedBy
+	*dest[7].(*bool) = true
+	*dest[8].(*time.Time), *dest[9].(*time.Time) = now, now
+	return nil
+}
+
+// tierTx is the write transaction: only the statements the tier write sends are served.
+type tierTx struct {
+	pgx.Tx
+	d *tierDB
+}
+
+func (tx *tierTx) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	tx.d.sqls = append(tx.d.sqls, oneLine(sql))
+	if strings.HasPrefix(oneLine(sql), "UPDATE org_licenses") {
+		tx.d.licenses = append(tx.d.licenses, [2]any{args[1], args[2]})
+	}
+	return pgconn.CommandTag{}, nil
+}
+
+func (tx *tierTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	line := oneLine(sql)
+	tx.d.sqls = append(tx.d.sqls, line)
+	switch {
+	case strings.HasPrefix(line, "SELECT o.managed_by, o.tier"):
+		return tierStateRow{tx.d}
+	case strings.HasPrefix(line, "INSERT INTO organization_tier_intents"):
+		tx.d.intents = append(tx.d.intents, [3]any{args[1], args[2], args[3]})
+		return seqRow(int64(len(tx.d.intents)))
+	}
+	return seqRow(-1)
+}
+
+func (tx *tierTx) Commit(context.Context) error {
+	tx.d.commits++
+	tx.d.sqls = append(tx.d.sqls, "COMMIT")
+	return nil
+}
+
+func (tx *tierTx) Rollback(context.Context) error { return nil }
+
+type tierStateRow struct{ d *tierDB }
+
+func (r tierStateRow) Scan(dest ...any) error {
+	tier, managed := r.d.tier, r.d.managedBy
+	*dest[0].(**string), *dest[1].(**string) = &managed, &tier
+	var tiers, sources []string
+	var managedBy []*string
+	for _, p := range r.d.pending {
+		tiers, managedBy, sources = append(tiers, *p[0]), append(managedBy, p[1]), append(sources, *p[2])
+	}
+	*dest[2].(*[]string), *dest[3].(*[]*string), *dest[4].(*[]string) = tiers, managedBy, sources
+	return nil
+}
+
+type seqRow int64
+
+func (r seqRow) Scan(dest ...any) error {
+	if r < 0 {
+		return errNoWrite
+	}
+	*dest[0].(*int64) = int64(r)
+	return nil
+}
+
+// fakeDelivery answers outcome and, on Applied, applies the newest intent to the row as auth-service would.
+type fakeDelivery struct {
+	d       *tierDB
+	outcome tierintent.Outcome
+	calls   []int64
+}
+
+func (f *fakeDelivery) Deliver(_ context.Context, org uuid.UUID, seq int64) (tierintent.Outcome, error) {
+	f.calls = append(f.calls, seq)
+	if f.outcome == tierintent.Applied && len(f.d.intents) > 0 {
+		last := f.d.intents[len(f.d.intents)-1]
+		f.d.tier, f.d.managedBy = last[0].(string), *last[1].(*string)
+	}
+	return f.outcome, nil
+}
+
+func tierHandlers(d *tierDB, delivery *fakeDelivery, owned bool) *handlers {
+	h := &handlers{store: pgStore{Pool: d}, tierIntents: delivery, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if owned {
+		h.orgWriter = &fakeOrgWritesClient{log: &orderLog{}}
+	}
+	return h
+}
+
+func hasStatement(sqls []string, prefix string) bool {
+	for _, sql := range sqls {
+		if strings.HasPrefix(sql, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// With the switch off the PATCH's tier is today's write: the one row read, then updateOrganization's transaction; no
+// intent lock, no intent, no delivery.
+func TestAdminTierPatchWithTheSwitchOffKeepsTodaysWrite(t *testing.T) {
+	log := &orderLog{}
+	db := &reactivationDB{log: log, found: true, active: true}
+	h := newLifecycleHandlers(db, nil, nil)
+	delivery := &fakeDelivery{d: &tierDB{}}
+	h.tierIntents = delivery
+	patchOrg(h, `{"tier": "enterprise"}`)
+	if len(db.sqls) != 2 || !strings.HasPrefix(db.sqls[0], "SELECT id, slug, name, description, settings, tier, managed_by, is_active, created_at, updated_at FROM organizations WHERE id = $1") ||
+		db.sqls[1] != "BEGIN" {
+		t.Fatalf("database calls = %q, want the organization read and then updateOrganization's BEGIN", db.sqls)
+	}
+	if len(delivery.calls) != 0 {
+		t.Fatalf("switch off delivered intents %v", delivery.calls)
+	}
+}
+
+// With the switch on a tier change is an admin intent: under the organization's intent lock, the effective state read,
+// one intent (source admin, the tier, managed_by as updateOrganization derives it), the org_licenses lockstep, one
+// commit, then the delivery of that sequence; go-api sends no UPDATE of organizations. A tier and managed_by equal to
+// the effective ones record and deliver nothing.
+func TestAdminTierPatchWithTheSwitchOnRecordsAnAdminIntent(t *testing.T) {
+	for _, c := range []struct {
+		tier, managed string
+		want          [3]string
+	}{{"enterprise", "manual", [3]string{"enterprise", "manual", "admin"}}, {"community", "stripe", [3]string{"community", "stripe", "admin"}}} {
+		start := "team"
+		db := &tierDB{tier: start, managedBy: "manual"}
+		delivery := &fakeDelivery{d: db, outcome: tierintent.Applied}
+		code, text := patchOrg(tierHandlers(db, delivery, true), `{"tier": "`+c.tier+`"}`)
+		if code != http.StatusOK || !strings.Contains(text, `"tier":"`+c.tier+`"`) {
+			t.Fatalf("%s: answer %d %s", c.tier, code, text)
+		}
+		if len(db.intents) != 1 || db.intents[0][0] != c.want[0] || *db.intents[0][1].(*string) != c.want[1] || db.intents[0][2] != c.want[2] {
+			t.Fatalf("%s: intents %v, want one %v", c.tier, db.intents, c.want)
+		}
+		if len(db.licenses) != 1 || db.licenses[0][0] != c.tier || db.licenses[0][1] != c.managed {
+			t.Fatalf("%s: org_licenses lockstep %v, want (%s, %s)", c.tier, db.licenses, c.tier, c.managed)
+		}
+		if db.commits != 1 || len(delivery.calls) != 1 || delivery.calls[0] != 1 {
+			t.Fatalf("%s: commits %d, deliveries %v; want one commit, then seq 1 delivered", c.tier, db.commits, delivery.calls)
+		}
+		if hasStatement(db.sqls, "UPDATE organizations") {
+			t.Fatalf("%s: go-api wrote organizations with the switch on: %q", c.tier, db.sqls)
+		}
+		order := []string{"BEGIN", "SELECT pg_advisory_xact_lock", "SELECT o.managed_by, o.tier", "INSERT INTO organization_tier_intents", "UPDATE org_licenses", "COMMIT"}
+		at := 0
+		for _, sql := range db.sqls {
+			if at < len(order) && strings.HasPrefix(sql, order[at]) {
+				at++
+			}
+		}
+		if at != len(order) {
+			t.Fatalf("%s: statements %q, want in order %q", c.tier, db.sqls, order)
+		}
+	}
+	db := &tierDB{tier: "enterprise", managedBy: "manual"}
+	delivery := &fakeDelivery{d: db, outcome: tierintent.Applied}
+	if code, _ := patchOrg(tierHandlers(db, delivery, true), `{"tier": "enterprise"}`); code != http.StatusOK || len(db.intents) != 0 || len(delivery.calls) != 0 {
+		t.Fatalf("same tier: answer %d, intents %v, deliveries %v; want 200 and nothing", code, db.intents, delivery.calls)
+	}
+	// The effective state counts a pending intent: a PATCH back to the row's tier while a change is pending is a change.
+	pendingTier, manual, admin := "community", "stripe", tierintent.SourceAdmin
+	db = &tierDB{tier: "enterprise", managedBy: "manual", pending: [][3]*string{{&pendingTier, &manual, &admin}}}
+	delivery = &fakeDelivery{d: db, outcome: tierintent.Pending}
+	if code, _ := patchOrg(tierHandlers(db, delivery, true), `{"tier": "enterprise"}`); code != http.StatusOK || len(db.intents) != 1 {
+		t.Fatalf("back to the row's tier over a pending intent: answer %d, intents %v; want one intent", code, db.intents)
+	}
+}
+
+// The PATCH answer follows the intent: applied, 200 with the new tier; not delivered yet (auth-service down), 200 with
+// the row as stored (the old tier; the loop applies it); dead-lettered, 503 "Tier change recorded but not applied".
+func TestAdminTierPatchAnswerUnderTheSwitch(t *testing.T) {
+	for name, c := range map[string]struct {
+		outcome tierintent.Outcome
+		code    int
+		body    string
+	}{
+		"applied":       {tierintent.Applied, http.StatusOK, `"tier":"enterprise"`},
+		"pending":       {tierintent.Pending, http.StatusOK, `"tier":"team"`},
+		"dead-lettered": {tierintent.DeadLettered, http.StatusServiceUnavailable, `{"detail":"Tier change recorded but not applied"}`},
+	} {
+		db := &tierDB{tier: "team", managedBy: "manual"}
+		code, text := patchOrg(tierHandlers(db, &fakeDelivery{d: db, outcome: c.outcome}, true), `{"tier": "enterprise"}`)
+		if code != c.code || !strings.Contains(text, c.body) {
+			t.Errorf("%s: answer %d %s, want %d %s", name, code, text, c.code, c.body)
+		}
+	}
+}

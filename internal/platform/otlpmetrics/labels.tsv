@@ -44,6 +44,9 @@ devhealth_api_auth_proxy_upstream_duration_seconds	aggregate	code: internal/apis
 devhealth_api_llm_settings_save_lock_timeout_total	scope	code: internal/apiservice/admin/llmsettings_leakcheck.go
 devhealth_api_org_acr_revoke_skipped_total	event,reason	code: internal/apiservice/admin/org_acr_revoke.go
 devhealth_api_org_state_drift_total		code: internal/apiservice/admin/orgstate_reconcile.go
+devhealth_api_org_tier_intent_delivery_failures_total	class	code: internal/api/tierintent/deliver.go
+devhealth_api_org_tier_intents_dead_lettered		code: internal/api/tierintent/deliver.go
+devhealth_api_org_tier_intents_pending		code: internal/api/tierintent/deliver.go
 devhealth_api_orgdelete_auth_deprovision_skipped_total	reason	code: internal/apiservice/admin/orgdeletion_auth.go
 devhealth_auth_access_token_accepted_total	class,profile,service	code: internal/auth/accessverify/accessverify.go
 devhealth_auth_access_token_refused_total	profile,reason,service	code: internal/auth/accessverify/accessverify.go

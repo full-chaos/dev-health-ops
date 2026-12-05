@@ -37,9 +37,6 @@ var Allowlist = []Entry{
 	{File: "internal/apiservice/admin/orgstore.go", Func: "pgStore.transferOwnership", Table: "public.memberships", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/orgstore.go", Func: "pgStore.updateMembershipRole", Table: "public.memberships", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/orgstore.go", Func: "pgStore.updateOrganization", Table: "public.organizations", Verb: "UPDATE"},
-	// CHAOS-14763 S3: with AUTH_ORG_WRITES_OWNED the admin PATCH keeps only its tier write here (tier, managed_by), a subset
-	// of updateOrganization's columns, until the tier apply has a go-api caller.
-	{File: "internal/apiservice/admin/orgstore.go", Func: "pgStore.updateOrganizationTier", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/store.go", Func: "pgStore.endActiveImpersonationSessions", Table: "public.impersonation_sessions", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/store.go", Func: "pgStore.endImpersonationSession", Table: "public.impersonation_sessions", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/store.go", Func: "pgStore.insertImpersonationSession", Table: "public.impersonation_sessions", Verb: "INSERT"},

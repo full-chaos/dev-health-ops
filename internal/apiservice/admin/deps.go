@@ -111,6 +111,8 @@ type Deps struct {
 	// (AUTH_ORG_WRITES_OWNED): the admin PATCH's name, description and settings, and the delete reads is_active back
 	// instead of writing it. Nil leaves go-api the writer.
 	OrgWriter orgreactivate.OrgWriter
+	// TierIntents delivers the admin PATCH's tier intents to auth-service, set with OrgWriter (AUTH_ORG_WRITES_OWNED).
+	TierIntents TierIntentDelivery
 	// Delegator starts and ends the admin impersonation session at auth-service (AUTH_PROXY_IMPERSONATION). Nil leaves
 	// go-api the writer of the session.
 	Delegator sessionissue.Delegator
@@ -172,6 +174,7 @@ func Routes(deps Deps) []httpapi.Route {
 		orgSuspender:       deps.OrgSuspender,
 		orgState:           deps.OrgState,
 		orgWriter:          deps.OrgWriter,
+		tierIntents:        deps.TierIntents,
 		delegator:          deps.Delegator,
 		serviceAccountKeys: deps.ServiceAccountKeys,
 		serviceAccounts:    deps.ServiceAccounts,
@@ -274,6 +277,8 @@ type handlers struct {
 	orgState orgreactivate.StateReader
 	// orgWriter is Deps.OrgWriter; non-nil means auth-service owns the organization writes.
 	orgWriter orgreactivate.OrgWriter
+	// tierIntents is Deps.TierIntents.
+	tierIntents TierIntentDelivery
 	// delegator is Deps.Delegator; non-nil routes the impersonation start and stop through auth-service.
 	delegator sessionissue.Delegator
 	// serviceAccountKeys is Deps.ServiceAccountKeys; nil answers the key routes 503 config_missing.

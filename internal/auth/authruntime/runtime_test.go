@@ -755,12 +755,15 @@ func TestRoutesAreEmptyWithoutTheSessionSecrets(t *testing.T) {
 		return strings.Join(got, ",")
 	}
 	sessionRoutesText := "POST /v1/token/refresh,GET /v1/sessions/current,POST /v1/sessions/revoke,POST /v1/sessions/revoke-all"
-	withLoginStub := sessionRoutesText + ",POST /api/v1/auth/refresh,POST /api/v1/auth/logout,POST /api/v1/auth/social-login,POST /api/v1/auth/validate,POST /api/v1/auth/switch-org,POST /api/v1/auth/login"
+	// Users are always owned, so the four user-admin routes mount with the session secrets.
+	usersRoutesText := ",POST /internal/v1/users/create,POST /internal/v1/users/update,POST /internal/v1/users/password,POST /internal/v1/users/delete"
+	loginStubText := sessionRoutesText + ",POST /api/v1/auth/refresh,POST /api/v1/auth/logout,POST /api/v1/auth/social-login,POST /api/v1/auth/validate,POST /api/v1/auth/switch-org,POST /api/v1/auth/login"
+	withLoginStub := loginStubText + usersRoutesText
 	if got := mountedBy(load(sessionEnvironment)); got != withLoginStub {
 		t.Fatalf("with the session secrets: mounted %s, want %s", got, withLoginStub)
 	}
 	withLogin := load(compatEnvironment)
-	if got, want := mountedBy(withLogin), sessionRoutesText+",POST /api/v1/auth/refresh,POST /api/v1/auth/logout,POST /api/v1/auth/login,POST /api/v1/auth/social-login,POST /api/v1/auth/validate,POST /api/v1/auth/switch-org"; got != want {
+	if got, want := mountedBy(withLogin), sessionRoutesText+",POST /api/v1/auth/refresh,POST /api/v1/auth/logout,POST /api/v1/auth/login,POST /api/v1/auth/social-login,POST /api/v1/auth/validate,POST /api/v1/auth/switch-org"+usersRoutesText; got != want {
 		t.Fatalf("with the lockout key: mounted %s, want %s", got, want)
 	}
 	withLink := load(func(env map[string]string) map[string]string {
@@ -768,7 +771,7 @@ func TestRoutesAreEmptyWithoutTheSessionSecrets(t *testing.T) {
 		env[authconfig.EnvSocialLinkRoutes] = "true"
 		return env
 	})
-	if got, want := mountedBy(withLink), withLoginStub+",POST /v1/identities/social,DELETE /v1/identities/social/{id}"; got != want {
+	if got, want := mountedBy(withLink), loginStubText+",POST /v1/identities/social,DELETE /v1/identities/social/{id}"+usersRoutesText; got != want {
 		t.Fatalf("with the social link switch: mounted %s, want %s", got, want)
 	}
 }

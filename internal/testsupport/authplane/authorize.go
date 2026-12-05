@@ -63,9 +63,9 @@ type Authorize struct {
 
 // AuthorizeOptions are the decision point's switches.
 type AuthorizeOptions struct {
-	// PlatformRolesOwned and UsersOwned are auth-service's AUTH_PLATFORM_ROLES_OWNED and AUTH_USERS_OWNED (the decision
-	// input's users read, authapi.PGUsers, branches on both).
-	PlatformRolesOwned, UsersOwned bool
+	// PlatformRolesOwned is auth-service's AUTH_PLATFORM_ROLES_OWNED (the decision input's users read, authapi.PGUsers,
+	// branches on it).
+	PlatformRolesOwned bool
 	// Wrap, when set, wraps the decision state the routes read (a planted defect).
 	Wrap func(authapi.DecisionState) authapi.DecisionState
 	// ClientTimeout is Client's deadline; 0 is RigClientTimeout.
@@ -94,7 +94,7 @@ func StartAuthorize(t testing.TB, ctx context.Context, adminURI string, key Key,
 		t.Fatal(err)
 	}
 	cfg := authconfig.Config{TokenIssuerURL: IssuerURL, AuthorizeCallerSubjects: []string{subject},
-		PlatformRolesOwned: opts.PlatformRolesOwned, UsersOwned: opts.UsersOwned}
+		PlatformRolesOwned: opts.PlatformRolesOwned}
 	routes, err := authruntime.AuthorizeRoutesWithoutFeed(cfg, slog.New(slog.DiscardHandler), pool, schema, signer, opts.Wrap)
 	if err != nil {
 		t.Fatal(err)

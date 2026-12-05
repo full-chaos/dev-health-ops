@@ -45,9 +45,6 @@ type AdminForceDeleteResult struct {
 // actor and the user by id in its attributes. A RESTRICT or NO ACTION row refuses the erase (ErrReferenceBlocked).
 func (s *Store) AdminForceDeleteUser(ctx context.Context, req AdminForceDeleteRequest) (result AdminForceDeleteResult, err error) {
 	defer func() { s.countLink(ctx, "admin_force_delete", err) }()
-	if !s.ownsUsers {
-		return result, ErrSignupNotAvailable
-	}
 	if req.Authorize == nil || req.RevokeRoles == nil {
 		return result, errors.New("identity: an admin erase needs its actor rule and its role revoke")
 	}

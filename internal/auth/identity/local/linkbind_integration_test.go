@@ -98,7 +98,7 @@ func TestAResetLinkIsUnusableWhenThePasswordChangesBetweenItsReadAndItsConsume(t
 	id := rig.account(t, ctx, "Old-pass-12345")
 	secret := forgotSecret(t, ctx, rig, id)
 	flows, err := NewFlows(FlowsConfig{Accounts: peekThenWrite{IdentityAccounts: rig.accounts, write: func() { goAPIPasswordWrite(t, ctx, rig, id) }},
-		Links: rig.links, Sessions: rig.sessions, Mail: &liveMail{}, Locker: rig.links, UsersOwnedByAuth: true, Hash: cheapHash})
+		Links: rig.links, Sessions: rig.sessions, Mail: &liveMail{}, Locker: rig.links, Hash: cheapHash})
 	if err != nil {
 		t.Fatal(err)
 	}

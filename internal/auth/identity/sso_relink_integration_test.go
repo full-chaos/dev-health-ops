@@ -203,10 +203,9 @@ func TestOwnedSSORelinkKeepsOneIdentityPerProvider(t *testing.T) {
 	}
 }
 
-// TestSwitchOffLegacyFallbackIsUnchangedForABoundRow: before the cutover a bound account outside the provider
-// organization is still ErrLegacyNotMember (the legacy fallback), and the same row is re-linked only by the owned
-// store, which leaves the membership to the flow.
-func TestSwitchOffLegacyFallbackIsUnchangedForABoundRow(t *testing.T) {
+// TestOwnedStoreRelinksABoundRowOutsideTheProviderOrganization: a bound account outside the provider organization is
+// re-linked by the owned store, which leaves the membership to the flow.
+func TestOwnedStoreRelinksABoundRowOutsideTheProviderOrganization(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
 	f := e.relinkFixture(t, ctx, "oidc")
@@ -214,12 +213,6 @@ func TestSwitchOffLegacyFallbackIsUnchangedForABoundRow(t *testing.T) {
 	raw := "oidc-off-" + uuid.NewString()
 	user := e.seedBound(t, ctx, "oidc", raw, &f.provider, elsewhere, true)
 	key, legacy := f.key(raw)
-	if p, found, err := e.store.IdentityBySubject(ctx, key.Issuer, key.Provider, key.Subject, legacy); !errors.Is(err, ErrLegacyNotMember) || found {
-		t.Fatalf("switch off = %+v, %v, %v; want ErrLegacyNotMember", p, found, err)
-	}
-	if n := e.count(t, ctx, `SELECT count(*) FROM auth.external_identities WHERE principal_id = $1`, user); n != 0 {
-		t.Fatalf("the switch-off path linked %d identities", n)
-	}
 	if p, found, err := e.owned.IdentityBySubject(ctx, key.Issuer, key.Provider, key.Subject, legacy); err != nil || !found || p.ID != user {
 		t.Fatalf("owned = %+v, %v, %v; want the re-linked account %v", p, found, err, user)
 	}

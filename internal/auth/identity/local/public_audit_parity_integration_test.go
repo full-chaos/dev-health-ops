@@ -185,7 +185,7 @@ func (r *endRig) mailFlows(t *testing.T) (*Flows, *liveMail) {
 	t.Helper()
 	mail := &liveMail{}
 	flows, err := NewFlows(FlowsConfig{Accounts: r.accounts, Links: r.links, Sessions: r.sessions, Mail: mail,
-		Locker: r.links, UsersOwnedByAuth: true, Hash: cheapHash})
+		Locker: r.links, Hash: cheapHash})
 	if err != nil {
 		t.Fatal(err)
 	}

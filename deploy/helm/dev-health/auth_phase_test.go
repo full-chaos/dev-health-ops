@@ -482,7 +482,7 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 			mounted := map[apiservice.AuthAggregate]bool{
 				apiservice.AuthSessions:    cfg.Session.Enabled,
 				apiservice.AuthLocalLogin:  cfg.Session.Enabled && cfg.Session.LoginEnabled,
-				apiservice.AuthCredentials: cfg.Session.Enabled && cfg.UsersOwned,
+				apiservice.AuthCredentials: cfg.Session.Enabled,
 				apiservice.AuthSocial:      cfg.Session.Enabled && socialProviders == len(authconfig.SocialProviders),
 				apiservice.AuthOIDC:        cfg.Session.Enabled && cfg.SSO.OIDCEnabled(),
 				apiservice.AuthSAML:        cfg.Session.Enabled && cfg.SSO.SAMLEnabled(),
@@ -497,8 +497,9 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 					t.Errorf("auth-service mounts %s, but go-api does not forward it", aggregate)
 				}
 			}
-			if !cfg.UsersOwned {
-				t.Errorf("%s: auth-service does not own users; go-api always runs users-owned", name)
+			serviceUsers, err := authconfig.UsersOwnedFromLookup(serviceLookup)
+			if err != nil || !serviceUsers {
+				t.Errorf("%s: auth-service renders AUTH_USERS_OWNED %v (err %v); go-api always runs users-owned", name, serviceUsers, err)
 			}
 			for _, job := range []string{"a-dev-health-auth-migrate", "a-dev-health-auth-grants"} {
 				doc := authDoc(docs, "Job", job)
@@ -507,8 +508,8 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 				}
 				lookup := containerLookup(t, doc, fmt.Sprint(at(podContainers(doc)[len(podContainers(doc))-1], "name")))
 				users, err := authconfig.UsersOwnedFromLookup(lookup)
-				if err != nil || users != cfg.UsersOwned {
-					t.Errorf("%s: AUTH_USERS_OWNED reads %v (err %v), auth-service %v", job, users, err, cfg.UsersOwned)
+				if err != nil || users != serviceUsers {
+					t.Errorf("%s: AUTH_USERS_OWNED reads %v (err %v), auth-service %v", job, users, err, serviceUsers)
 				}
 			}
 			issuer, _ := goLookup("AUTH_ACCESS_TOKEN_ISSUER")

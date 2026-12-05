@@ -86,7 +86,7 @@ func TestLiveRoleReadAsTheRuntimeRole(t *testing.T) {
 	if _, err := rand.Read(raw); err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := session.New(session.Config{Pool: runtime, Schema: schema, UsersOwned: true, PlatformRolesOwned: true,
+	sessions, err := session.New(session.Config{Pool: runtime, Schema: schema, PlatformRolesOwned: true,
 		SuccessorKey: contracts.NewSecretString(base64.RawURLEncoding.EncodeToString(raw))})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestLiveRoleReadAsTheRuntimeRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

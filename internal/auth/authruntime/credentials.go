@@ -133,8 +133,7 @@ func checkAppBaseURL(raw string, allowHTTP bool) error {
 }
 
 // credentialRoutes mounts go-api's password and e-mail verification routes
-// when the session secrets and AUTH_USERS_OWNED are set, and nothing
-// otherwise. It refuses to start (error naming the variable) without a usable
+// when the session secrets are set, and nothing otherwise. It refuses to start (error naming the variable) without a usable
 // mail setting; see ownedUsersMailProvider. The returned component closes the
 // link-mail sender.
 func credentialRoutes(
@@ -143,9 +142,6 @@ func credentialRoutes(
 ) ([]httpapi.Route, []lifecycle.Component, error) {
 	if !cfg.Session.Enabled {
 		return nil, nil, nil
-	}
-	if !cfg.UsersOwned {
-		return authapi.NotOwnedCredentialRoutes(), nil, nil
 	}
 	sessions, err := session.New(session.Config{
 		Pool: pool, Schema: schema, Logger: logger, RefreshTTL: sessionRefreshTTL(),
@@ -158,7 +154,7 @@ func credentialRoutes(
 	if err != nil {
 		return nil, nil, err
 	}
-	identities, err := identity.New(identity.Config{Pool: pool, Schema: schema, Logger: logger, UsersOwnedByAuth: true})
+	identities, err := identity.New(identity.Config{Pool: pool, Schema: schema, Logger: logger})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -179,7 +175,6 @@ func credentialRoutes(
 	flows, err := local.NewFlows(local.FlowsConfig{
 		Accounts: local.IdentityAccounts{Store: identities, RequestID: requestid.Audit, Sessions: sessions, Links: links},
 		Links:    links, Sessions: sessions, Mail: sender, Locker: links,
-		UsersOwnedByAuth: true,
 	})
 	if err != nil {
 		_ = sender.Close(context.Background())

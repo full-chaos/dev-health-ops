@@ -179,10 +179,6 @@ func TestOnlyTheLoginPairIsUnthrottledWhileLoginIsNotEnabled(t *testing.T) {
 }
 
 func TestUnthrottledSetOfTheFullRouteSetIsExactlyTheStubs(t *testing.T) {
-	notOwned := []string{
-		"GET /api/v1/auth/verify", "POST /api/v1/auth/resend-verification", "POST /api/v1/auth/forgot-password",
-		"POST /api/v1/auth/reset-password", "POST /api/v1/auth/change-password", "POST /api/v1/auth/register",
-	}
 	schema, err := authschema.NewValidatedIdentifier("auth")
 	if err != nil {
 		t.Fatal(err)
@@ -221,11 +217,6 @@ func TestUnthrottledSetOfTheFullRouteSetIsExactlyTheStubs(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := map[string]bool{}
-			if owned != "true" {
-				for _, key := range notOwned {
-					want[key] = true
-				}
-			}
 			if !lockout {
 				want["POST "+loginPattern] = true
 			}

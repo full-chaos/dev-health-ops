@@ -1,7 +1,6 @@
 package grant
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/full-chaos/dev-health-ops/internal/audit"
 	"github.com/full-chaos/dev-health-ops/internal/auth/contracts/provisioning"
@@ -142,39 +140,6 @@ func TestKeyPatternIsTheContractAndTheMigrationPattern(t *testing.T) {
 	}
 	if !strings.Contains(string(sql), "resource_id ~ '"+KeyPattern()+"'") {
 		t.Fatalf("migration 0053 does not hold the Store key pattern %q", KeyPattern())
-	}
-}
-
-func newUnownedStore(t *testing.T) (*Store, *int) {
-	t.Helper()
-	commits := 0
-	s := &Store{ownsUsers: false, logger: nil}
-	s.commit = func(context.Context, audit.Mutation) error { commits++; return nil }
-	counter, err := noop.NewMeterProvider().Meter("t").Int64Counter("c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.mutations = counter
-	return s, &commits
-}
-
-// With users not owned, every write verb refuses before it opens a transaction.
-func TestEveryWriteVerbRefusesWhenUsersAreNotOwned(t *testing.T) {
-	s, commits := newUnownedStore(t)
-	ctx := context.Background()
-	actor := uuid.New()
-	role := "viewer"
-	if _, err := s.Create(ctx, CreateInput{OrgID: uuid.New(), PrincipalID: uuid.New(), Role: "viewer", Key: "a/b", Actor: Actor{PrincipalID: &actor}}); !errors.Is(err, ErrNotOwned) {
-		t.Errorf("Create = %v, want ErrNotOwned", err)
-	}
-	if _, err := s.Update(ctx, UpdateInput{OrgID: uuid.New(), GrantID: uuid.New(), Role: &role}); !errors.Is(err, ErrNotOwned) {
-		t.Errorf("Update = %v, want ErrNotOwned", err)
-	}
-	if _, err := s.Revoke(ctx, RevokeInput{OrgID: uuid.New(), GrantID: uuid.New()}); !errors.Is(err, ErrNotOwned) {
-		t.Errorf("Revoke = %v, want ErrNotOwned", err)
-	}
-	if *commits != 0 {
-		t.Fatalf("%d commits opened, want 0", *commits)
 	}
 }
 

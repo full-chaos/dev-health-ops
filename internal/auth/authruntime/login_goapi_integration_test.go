@@ -9,8 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 )
 
 // TestGoAPIProxiedLoginMixedWindowIs503ThenOK drives one go-api against two
@@ -22,15 +20,8 @@ func TestGoAPIProxiedLoginMixedWindowIs503ThenOK(t *testing.T) {
 	defer cancel()
 	e := newRoutesEnv(t, ctx)
 	user, _ := e.seed(t, ctx)
-	hash, err := passwordhash.Hash("mixed-window-password")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var email string
-	if err := e.admin.QueryRow(ctx, `UPDATE users SET password_hash = $2, email = split_part(email, '@', 1) || '@example.com'
-		WHERE id = $1 RETURNING email`, user, hash).Scan(&email); err != nil {
-		t.Fatal(err)
-	}
+	email := "routes-" + user.String()[:8] + "@example.com"
+	e.setLogin(t, ctx, user, email, "mixed-window-password")
 	unset, hits := loginKeyUnsetService(t)
 	var current atomic.Pointer[http.Handler]
 	oldPod, newPod := unset, http.Handler(e.front.Config.Handler)

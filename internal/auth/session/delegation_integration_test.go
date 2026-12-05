@@ -35,7 +35,7 @@ type delegationEnv struct {
 func newDelegationEnv(t *testing.T, ctx context.Context) *delegationEnv {
 	t.Helper()
 	e := newEnvOwned(t, ctx, true)
-	id, err := identity.New(identity.Config{Pool: e.runtime, Schema: e.schema, UsersOwnedByAuth: true})
+	id, err := identity.New(identity.Config{Pool: e.runtime, Schema: e.schema})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func newDelegationEnv(t *testing.T, ctx context.Context) *delegationEnv {
 		t.Fatal(err)
 	}
 	d := &delegationEnv{env: e, identity: id, platform: platform}
-	d.owned = e.newStore(t, e.keyText, Config{UsersOwned: true, PlatformRolesOwned: true})
+	d.owned = e.newStore(t, e.keyText, Config{PlatformRolesOwned: true})
 	return d
 }
 
@@ -463,14 +463,12 @@ func TestDelegationStartEndsAnExpiredUnrevokedPrior(t *testing.T) {
 	}
 }
 
-func TestDelegationRefusedUnlessBothSwitchesAreOn(t *testing.T) {
+func TestDelegationRefusedUnlessPlatformRolesAreOwned(t *testing.T) {
 	ctx := testContext(t)
 	d := newDelegationEnv(t, ctx)
 	c := d.fixture(t, ctx)
 	for name, cfg := range map[string]Config{
-		"platform_roles_off": {UsersOwned: true},
-		"users_off":          {PlatformRolesOwned: true},
-		"both_off":           {},
+		"platform_roles_off": {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := d.newStore(t, d.keyText, cfg)

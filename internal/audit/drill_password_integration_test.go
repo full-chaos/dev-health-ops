@@ -132,9 +132,9 @@ func (drillNoAttempts) Check(context.Context, []byte) (bool, time.Duration, erro
 func (drillNoAttempts) RecordFailure(context.Context, []byte) error { return nil }
 func (drillNoAttempts) Clear(context.Context, []byte) error         { return nil }
 
-func drillLoginService(t *testing.T, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier, usersOwned bool) *local.Service {
+func drillLoginService(t *testing.T, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier) *local.Service {
 	t.Helper()
-	store, err := identity.New(identity.Config{Pool: rt, Schema: schema, UsersOwnedByAuth: usersOwned})
+	store, err := identity.New(identity.Config{Pool: rt, Schema: schema})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)
 	}
@@ -166,7 +166,7 @@ func drillLoginKind(t *testing.T, ctx context.Context, svc *local.Service, email
 // drillPasswordTries runs the four tries in drillPasswordTryNames order.
 func drillPasswordTries(t *testing.T, ctx context.Context, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier, s drillPasswordSecrets) []drillPasswordOutcome {
 	t.Helper()
-	authSvc, legacySvc := drillLoginService(t, rt, schema, true), drillLoginService(t, rt, schema, false)
+	authSvc, legacySvc := drillLoginService(t, rt, schema), drillLoginService(t, rt, schema)
 	return []drillPasswordOutcome{
 		{Name: drillPasswordTryNames[0], Kind: drillLoginKind(t, ctx, authSvc, s.Auth.Email, s.Auth.Old)},
 		{Name: drillPasswordTryNames[1], Kind: drillLoginKind(t, ctx, authSvc, s.Auth.Email, s.Auth.New)},
@@ -185,7 +185,7 @@ func drillPasswordSeed(t *testing.T, ctx context.Context, admin, rt *pgxpool.Poo
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := identity.New(identity.Config{Pool: rt, Schema: schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: rt, Schema: schema})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)
 	}
@@ -245,7 +245,7 @@ func drillPasswordChange(t *testing.T, ctx context.Context, admin, rt *pgxpool.P
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := identity.New(identity.Config{Pool: rt, Schema: schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: rt, Schema: schema})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)
 	}

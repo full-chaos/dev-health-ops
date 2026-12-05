@@ -89,14 +89,10 @@ func (p PGUsers) OrganizationActiveOn(ctx context.Context, q session.Queryer, or
 	return active, nil
 }
 
-// MemberRoleLockedOn is RoleOn with the row held FOR SHARE while the users are
-// owned, when the runtime role holds the UPDATE a row lock needs and the
-// removal it waits for is auth-service's. Without users owned, go-api removes
-// members and ends no auth session, so the read is plain.
+// MemberRoleLockedOn is RoleOn with the row held FOR SHARE: the runtime role
+// holds the UPDATE a row lock needs (authschema.MembershipWriteGrants) and the
+// removal it waits for is auth-service's.
 func (p PGUsers) MemberRoleLockedOn(ctx context.Context, q session.Queryer, userID, orgID uuid.UUID) (*string, bool, error) {
-	if !p.UsersOwned {
-		return p.RoleOn(ctx, q, userID, orgID)
-	}
 	var role *string
 	err := q.QueryRow(ctx, `SELECT role FROM public.memberships WHERE user_id = $1 AND org_id = $2 LIMIT 1 FOR SHARE`, userID, orgID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {

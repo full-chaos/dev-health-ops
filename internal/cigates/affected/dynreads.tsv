@@ -75,6 +75,7 @@ internal/auth/authapi	authorize_test.go
 internal/auth/authapi	hung_read_test.go
 internal/auth/authapi	issuer_eddsa_test.go
 internal/auth/authconfig	config_test.go
+internal/auth/authconfig	usersowned_census_test.go
 internal/auth/authorization	golden_decision_test.go
 internal/auth/authorization	repo_inputs_test.go
 internal/auth/authruntime	audit_request_id_scan_test.go

@@ -77,7 +77,7 @@ func TestBackfillRoleDoesNotOverwriteAConcurrentTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms, err := membership.New(membership.Config{Pool: e.runtime, Schema: schema, OwnsUsers: true})
+	ms, err := membership.New(membership.Config{Pool: e.runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

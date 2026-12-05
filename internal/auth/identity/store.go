@@ -59,12 +59,6 @@ type Config struct {
 	Pool   *pgxpool.Pool
 	Schema authschema.ValidatedIdentifier
 	Logger *slog.Logger
-	// UsersOwnedByAuth is the users-cutover (D3) switch. Off (the default),
-	// public.users is the authority: ProvisionFederated refuses with
-	// ErrSignupNotAvailable, IdentityBySubject may fall back to the legacy
-	// public.users columns, and HasPassword reads public.users. On, auth.users
-	// is the authority and no public table is read.
-	UsersOwnedByAuth bool
 	// Meter registers the projection and link counters; nil uses the process
 	// meter.
 	Meter metric.Meter
@@ -75,7 +69,6 @@ type Store struct {
 	pool        *pgxpool.Pool
 	schema      authschema.ValidatedIdentifier
 	q           string
-	ownsUsers   bool
 	logger      *slog.Logger
 	projections metric.Int64Counter
 	links       metric.Int64Counter
@@ -90,7 +83,7 @@ func New(cfg Config) (*Store, error) {
 	if cfg.Schema.String() == "" {
 		return nil, errors.New("identity: no auth schema")
 	}
-	s := &Store{pool: cfg.Pool, schema: cfg.Schema, q: authschema.Quote(cfg.Schema), ownsUsers: cfg.UsersOwnedByAuth, logger: cfg.Logger}
+	s := &Store{pool: cfg.Pool, schema: cfg.Schema, q: authschema.Quote(cfg.Schema), logger: cfg.Logger}
 	if s.logger == nil {
 		s.logger = slog.Default()
 	}
@@ -134,31 +127,18 @@ type Principal struct {
 // NormalizeEmail), or (nil, nil) when there is none. It is for local login
 // only.
 //
-// Before the users cutover it is the go-api userByEmail query, lower(email) =
-// $1 over public.users, read live; more than one row is ErrMultipleUsers.
-// After it (Config.UsersOwnedByAuth) it reads auth.users by email_lower, which
-// is unique. auth.users has no auth_provider column: AuthProvider is "local"
+// It reads auth.users by email_lower, which is unique. auth.users has no auth_provider column: AuthProvider is "local"
 // for a user with a password and nil without one, so the local-login rule for
 // an unverified "local" user covers every user who can present a password.
 func (s *Store) ByEmail(ctx context.Context, normalizedEmail string) (*Principal, error) {
-	if s.ownsUsers {
-		return s.readPrincipal(ctx, "read user by email", s.ownedPrincipalSelect()+`WHERE u.email_lower = $1::text`, normalizedEmail)
-	}
-	return s.readPrincipal(ctx, "read user by email", legacyPrincipalSelect+`WHERE lower(email) = $1::text`, normalizedEmail)
+	return s.readPrincipal(ctx, "read user by email", s.ownedPrincipalSelect()+`WHERE u.email_lower = $1::text`, normalizedEmail)
 }
 
 // ByID returns the user with id, or (nil, nil) when there is none, with the
-// same fields and the same live-read rule as ByEmail: public.users before the
-// users cutover, auth.users after it.
+// same fields and the same live-read rule as ByEmail.
 func (s *Store) ByID(ctx context.Context, id uuid.UUID) (*Principal, error) {
-	if s.ownsUsers {
-		return s.readPrincipal(ctx, "read user by id", s.ownedPrincipalSelect()+`WHERE u.principal_id = $1`, id)
-	}
-	return s.readPrincipal(ctx, "read user by id", legacyPrincipalSelect+`WHERE id = $1`, id)
+	return s.readPrincipal(ctx, "read user by id", s.ownedPrincipalSelect()+`WHERE u.principal_id = $1`, id)
 }
-
-const legacyPrincipalSelect = `SELECT id, password_hash, is_active, is_verified, auth_provider, full_name
-FROM public.users `
 
 // ownedPrincipalSelect reads auth.users. A user whose public.users row is of the service provider (any row,
 // IsServiceProvider) reads with no password and that provider, never as "local": no local sign-in path accepts it.

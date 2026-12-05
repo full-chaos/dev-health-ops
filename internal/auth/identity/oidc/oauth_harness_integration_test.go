@@ -308,10 +308,16 @@ func fakeAccountWith(email string, verified bool) fakeAccount {
 }
 
 // seedOAuthMember seeds a go-api account of this provider account as a member
-// of orgID, so its sign-in is a membership hit.
-func (h *harness) seedOAuthMember(t *testing.T, orgID uuid.UUID, protocol string, account fakeAccount) uuid.UUID {
+// of orgID, projected and linked to its key at the provider row (as the users
+// backfill carries it), so its sign-in is a membership hit.
+func (h *harness) seedOAuthMember(t *testing.T, provider, orgID uuid.UUID, protocol string, account fakeAccount) uuid.UUID {
 	t.Helper()
+	p, ok := oauthProviderOf(protocol)
+	if !ok {
+		t.Fatalf("not an OAuth protocol: %s", protocol)
+	}
 	user := h.seedPublicUser(t, account.Email, strings.TrimPrefix(protocol, "oauth_"), account.ID)
 	h.seedMembership(t, user, orgID, "member")
+	h.linkAccount(t, user, ExternalKey{Issuer: social.SocialIssuer(p), Provider: provider.String(), Subject: account.ID})
 	return user
 }

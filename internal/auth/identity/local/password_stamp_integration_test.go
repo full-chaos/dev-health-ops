@@ -46,7 +46,7 @@ func newEndRig(t *testing.T, ctx context.Context) *endRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := identity.New(identity.Config{Pool: env.runtime, Schema: schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: env.runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func newEndRig(t *testing.T, ctx context.Context) *endRig {
 	}
 	rig := &endRig{reader: reader, env: env, links: links, sessions: sessions, accounts: IdentityAccounts{Store: store, Sessions: sessions, Links: links}}
 	rig.flows, err = NewFlows(FlowsConfig{Accounts: rig.accounts, Links: links, Sessions: sessions, Mail: &liveMail{},
-		Locker: links, UsersOwnedByAuth: true, Hash: cheapHash})
+		Locker: links, Hash: cheapHash})
 	if err != nil {
 		t.Fatal(err)
 	}

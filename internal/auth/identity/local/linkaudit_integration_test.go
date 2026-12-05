@@ -66,7 +66,7 @@ func (e *pgEnv) project(t *testing.T, ctx context.Context, org uuid.UUID) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := identity.New(identity.Config{Pool: e.runtime, Schema: schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: e.runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestVerificationOfALinkSpentAfterTheReadIsRefusedAndWritesNothing(t *testin
 		}
 	}}
 	flows, err := NewFlows(FlowsConfig{Accounts: racing, Links: rig.links, Sessions: rig.sessions, Mail: &liveMail{},
-		Locker: rig.links, UsersOwnedByAuth: true, Hash: cheapHash})
+		Locker: rig.links, Hash: cheapHash})
 	if err != nil {
 		t.Fatal(err)
 	}

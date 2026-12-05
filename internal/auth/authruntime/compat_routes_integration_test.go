@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 	"github.com/full-chaos/dev-health-ops/internal/auth/requestid"
 )
 
@@ -89,16 +88,10 @@ func TestCompatRoutesThroughConfigure(t *testing.T) {
 	defer cancel()
 	e := newEdDSARoutesEnv(t, ctx)
 	user, org := e.seed(t, ctx)
-	hash, err := passwordhash.Hash("compat-route-password")
-	if err != nil {
-		t.Fatal(err)
-	}
 	// go-api's LoginRequest refuses a special-use domain (example.test), so the
 	// login address is on example.com.
 	email := "compat-" + user.String()[:8] + "@example.com"
-	if _, err := e.admin.Exec(ctx, `UPDATE users SET password_hash = $2, email = $3 WHERE id = $1`, user, hash, email); err != nil {
-		t.Fatal(err)
-	}
+	e.setLogin(t, ctx, user, email, "compat-route-password")
 	client := map[string]string{"X-Forwarded-For": "198.51.100.7", "Content-Type": "application/json", "User-Agent": "compat-route-test/1.0"}
 
 	// A wrong password: go-api's 401, audited for the user at their org, from the client.

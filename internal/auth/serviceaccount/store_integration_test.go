@@ -36,7 +36,6 @@ type env struct {
 	schema   authschema.ValidatedIdentifier
 	members  *membership.Store
 	sa       *Store
-	notOwned *Store
 	deprov   *orgdeprovision.Service
 	identity *identity.Store
 }
@@ -113,7 +112,7 @@ func newEnv(t *testing.T) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	if e.members, err = membership.New(membership.Config{Pool: runtime, Schema: schema, OwnsUsers: true}); err != nil {
+	if e.members, err = membership.New(membership.Config{Pool: runtime, Schema: schema}); err != nil {
 		return nil, err
 	}
 	orgs, err := org.New(org.Config{Pool: runtime, Schema: schema, Sessions: sessions})
@@ -121,20 +120,17 @@ func newEnv(t *testing.T) (*env, error) {
 		return nil, err
 	}
 	secret := "sa-invite-secret-" + uuid.NewString()
-	invites, err := invite.New(invite.Config{Pool: runtime, Schema: schema, OwnsUsers: true, Memberships: e.members, Secret: secret, AcceptSecrets: []string{secret}})
+	invites, err := invite.New(invite.Config{Pool: runtime, Schema: schema, Memberships: e.members, Secret: secret, AcceptSecrets: []string{secret}})
 	if err != nil {
 		return nil, err
 	}
 	if e.deprov, err = orgdeprovision.New(orgdeprovision.Config{Pool: runtime, Schema: schema, Orgs: orgs, Memberships: e.members, Invites: invites, Sessions: sessions}); err != nil {
 		return nil, err
 	}
-	if e.identity, err = identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true}); err != nil {
+	if e.identity, err = identity.New(identity.Config{Pool: runtime, Schema: schema}); err != nil {
 		return nil, err
 	}
-	if e.sa, err = New(Config{Pool: runtime, Schema: schema, Locks: e.members, OwnsUsers: true}); err != nil {
-		return nil, err
-	}
-	if e.notOwned, err = New(Config{Pool: runtime, Schema: schema, Locks: e.members}); err != nil {
+	if e.sa, err = New(Config{Pool: runtime, Schema: schema, Locks: e.members}); err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -385,29 +381,6 @@ AND attributes->>'reason_code' = 'service_account_owner_changed' AND attributes-
 	info, _ := e.sa.Lookup(ctxT(t), id)
 	if info.Owner != next {
 		t.Fatalf("owner %s, want %s", info.Owner, next)
-	}
-}
-
-func TestSANotOwnedRefusesBeforeAnyWrite(t *testing.T) {
-	e := getEnv(t)
-	orgID := e.seedOrg(t)
-	owner := e.member(t, orgID)
-	id := e.create(t, orgID, owner)
-	before := e.count(t, `SELECT (SELECT count(*) FROM auth.service_accounts) + (SELECT count(*) FROM auth.security_audit_events)`)
-	if _, err := e.notOwned.Create(ctxT(t), CreateInput{OrgID: orgID, Name: "x1", Owner: owner}, okActor()); !errors.Is(err, ErrNotOwned) {
-		t.Errorf("Create: %v", err)
-	}
-	if err := e.notOwned.Enable(ctxT(t), id, okActor()); !errors.Is(err, ErrNotOwned) {
-		t.Errorf("Enable: %v", err)
-	}
-	if err := e.notOwned.SetOwner(ctxT(t), id, owner, okActor()); !errors.Is(err, ErrNotOwned) {
-		t.Errorf("SetOwner: %v", err)
-	}
-	if after := e.count(t, `SELECT (SELECT count(*) FROM auth.service_accounts) + (SELECT count(*) FROM auth.security_audit_events)`); after != before {
-		t.Errorf("a refused verb wrote %d rows", after-before)
-	}
-	if err := e.notOwned.Disable(ctxT(t), id, okActor()); err != nil {
-		t.Errorf("Disable must work with users not owned: %v", err)
 	}
 }
 

@@ -77,9 +77,6 @@ var joinPublicMembershipColumns = []string{"id", "user_id", "org_id", "role", "j
 // commits); any other isolation is ErrJoinNotReadCommitted before the lock.
 // Every timestamp of both rows is the one instant.
 func (s *Store) insertJoinMembership(ctx context.Context, tx audit.TxOps, m membershipJoin) error {
-	if !s.ownsUsers {
-		return ErrSignupNotAvailable
-	}
 	var isolation string
 	if err := tx.QueryRow(ctx, `SELECT current_setting('transaction_isolation')`).Scan(&isolation); err != nil {
 		return err

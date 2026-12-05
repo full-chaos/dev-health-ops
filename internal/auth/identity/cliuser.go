@@ -21,14 +21,10 @@ type CLIUserRequest struct {
 // principal, its auth.users row (email verified), and the public.users row
 // (is_verified). The audit row is auth.principal.provisioned, reason
 // principal_provisioned, source operator-cli. It writes no organization, no
-// membership and no platform role. Available only while auth owns users
-// (ErrSignupNotAvailable otherwise). An email another principal holds is
+// membership and no platform role. An email another principal holds is
 // ErrEmailTaken.
 func (s *Store) ProvisionCLIUser(ctx context.Context, req CLIUserRequest) (_ uuid.UUID, err error) {
 	defer func() { s.countLink(ctx, "provision", err) }()
-	if !s.ownsUsers {
-		return uuid.Nil, ErrSignupNotAvailable
-	}
 	email, err := provisionEmail(ctx, req.Email)
 	if err != nil {
 		return uuid.Nil, err

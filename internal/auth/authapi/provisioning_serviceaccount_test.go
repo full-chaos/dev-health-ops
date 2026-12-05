@@ -331,7 +331,6 @@ func TestServiceAccountRefusalAnswers(t *testing.T) {
 		status int
 		reason string
 	}{
-		serviceaccount.ErrNotOwned:       {409, reasonUsersNotOwned},
 		serviceaccount.ErrNotFound:       {404, "service_account_not_found"},
 		serviceaccount.ErrNotAccount:     {404, "service_account_not_found"},
 		serviceaccount.ErrOrgNotFound:    {404, reasonOrganizationNotFound},

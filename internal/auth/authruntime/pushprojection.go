@@ -68,7 +68,7 @@ func organizationProjectorFor(cfg authconfig.Config, logger *slog.Logger, pool *
 	if !cfg.PushProjection && !cfg.RepoIdentityProjection {
 		return nil, nil
 	}
-	identities, err := identity.New(identityConfig(cfg, logger, pool, schema))
+	identities, err := identity.New(identity.Config{Pool: pool, Schema: schema, Logger: logger})
 	if err != nil {
 		return nil, fmt.Errorf("push projection identity store: %w", err)
 	}

@@ -96,7 +96,6 @@ func serviceAccountRefusal(err error, denied errActorRefused) refusal {
 		err    error
 		answer refusal
 	}{
-		{serviceaccount.ErrNotOwned, refusal{http.StatusConflict, reasonUsersNotOwned}},
 		{serviceaccount.ErrNotFound, refusal{http.StatusNotFound, reasonServiceAccountNotFound}},
 		{serviceaccount.ErrNotAccount, refusal{http.StatusNotFound, reasonServiceAccountNotFound}},
 		{serviceaccount.ErrOrgNotFound, refusal{http.StatusNotFound, reasonOrganizationNotFound}},

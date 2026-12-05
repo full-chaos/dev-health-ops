@@ -68,9 +68,9 @@ A browser does not call the issuer. To open the issuer URL in a browser, import
 
 Before auth-service serves, the `auth-users-backfill` job runs the seed tool: it creates the auth users that `public.users`
 holds and the auth schema does not (`dho auth users-backfill -insert-only`, with users owned, as every venue runs).
-The seed tool creates the auth users that are missing and never changes an existing one. Without the copy,
-auth-service does not become ready (`users_owned`): a fresh database already holds one service user,
-and an older database can hold more. The job runs on every `docker compose up`.
+The seed tool creates the auth users that are missing and never changes an existing one. Without the copy, a user
+that only `public.users` holds cannot sign in: a fresh database already holds one service user, and an older database
+can hold more. The job runs on every `docker compose up`.
 
 `docker compose down -v` removes both volumes and the registry with the database, so the next `up`
 starts clean. If only the credential volume is lost, the registry still holds the live credential and

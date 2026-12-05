@@ -24,13 +24,11 @@ func IsSignIn(ctx context.Context) bool {
 }
 
 // stampSignIn runs in CreateAudited's transaction right after the session
-// insert (err is that insert's result). For a sign-in under users owned it
-// writes the session's issued_at as public.users.last_login_at and
-// updated_at, the pair go-api's touchLastLogin writes while go-api owns
-// users; a user with no public.users row fails the transaction. Any other
-// call, or users not owned, writes nothing.
+// insert (err is that insert's result). For a sign-in it writes the session's
+// issued_at as public.users.last_login_at and updated_at; a user with no
+// public.users row fails the transaction. Any other call writes nothing.
 func (s *Store) stampSignIn(ctx context.Context, tx audit.TxOps, sessionID uuid.UUID, err error) error {
-	if err != nil || !s.usersOwned || !IsSignIn(ctx) {
+	if err != nil || !IsSignIn(ctx) {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE public.users u SET last_login_at = s.issued_at, updated_at = s.issued_at

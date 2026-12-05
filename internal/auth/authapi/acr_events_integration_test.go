@@ -54,7 +54,7 @@ func newAcrLive(t *testing.T, fenced bool) *acrLive {
 			t.Fatal(err)
 		}
 	}
-	id, err := identity.New(identity.Config{Pool: p.runtime, Schema: p.schema, UsersOwnedByAuth: true})
+	id, err := identity.New(identity.Config{Pool: p.runtime, Schema: p.schema})
 	if err != nil {
 		t.Fatal(err)
 	}

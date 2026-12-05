@@ -146,3 +146,8 @@ func (e *env) writeCounts(t *testing.T, ctx context.Context) [6]int {
 		e.count(t, ctx, `SELECT count(*) FROM auth.auth_outbox_events`),
 	}
 }
+
+func (e *env) identityRows(t *testing.T, ctx context.Context, subject string) int {
+	t.Helper()
+	return e.count(t, ctx, `SELECT count(*) FROM auth.external_identities WHERE subject = $1`, subject)
+}

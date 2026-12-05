@@ -206,7 +206,7 @@ func TestGrantRoutesMapEveryStoreRefusal(t *testing.T) {
 		status int
 		reason string
 	}{
-		{grant.ErrNotOwned, 409, "users_not_owned"}, {grant.ErrNotFound, 404, "grant_not_found"}, {grant.ErrOrgNotFound, 404, "organization_not_found"},
+		{grant.ErrNotFound, 404, "grant_not_found"}, {grant.ErrOrgNotFound, 404, "organization_not_found"},
 		{grant.ErrOrgSuspended, 409, "organization_suspended"}, {grant.ErrPrincipalNotFound, 404, "principal_not_found"},
 		{grant.ErrNotMember, 409, "grantee_not_member"}, {grant.ErrAlreadyGranted, 409, "already_granted"}, {grant.ErrRevoked, 409, "grant_revoked"},
 		{grant.ErrRevisionConflict, 409, "revision_conflict"}, {grant.ErrRoleInvalid, 400, "role_invalid"}, {grant.ErrKeyInvalid, 400, "resource_key_invalid"},

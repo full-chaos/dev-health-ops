@@ -25,6 +25,12 @@ Monitor:
 - PostgreSQL and ClickHouse query latency and pool saturation;
 - correlation IDs across API, worker, and provider calls.
 
+With `AUTH_ORG_WRITES_OWNED` on, go-api sends organization tier changes to auth-service as queued intents. Watch
+`devhealth_api_org_tier_intents_pending` (should fall back to 0 within a loop period after auth-service answers) and
+`devhealth_api_org_tier_intents_dead_lettered` (any value above 0 holds that organization's tier changes until an
+operator acts; see the tier intent notes in the auth configuration reference). With the switch off both gauges read 0,
+which does not mean a healthy switch-on state: there is no queue in use.
+
 ## Go worker coexistence
 
 The Go foundations expose bounded Prometheus signals for:

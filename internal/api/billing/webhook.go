@@ -399,14 +399,24 @@ func (h handlers) persistLicense(ctx context.Context, orgID, tier, license strin
 		return false
 	}
 	persisted := false
+	var seq int64
 	err = h.inTxFunc(ctx, func(tx pgx.Tx) error {
+		// AUTH_ORG_WRITES_OWNED: the guard and the change test read the columns as the pending intents leave them.
+		intents, err := h.tierIntentState(ctx, tx, org)
+		if err != nil {
+			return err
+		}
 		var orgManagedBy, orgTier *string
 		orgFound := true
-		switch err := tx.QueryRow(ctx, `SELECT managed_by, tier FROM organizations WHERE id = $1`, org).Scan(&orgManagedBy, &orgTier); {
-		case errors.Is(err, pgx.ErrNoRows):
-			orgFound = false
-		case err != nil:
-			return err
+		if intents != nil {
+			orgFound, orgManagedBy, orgTier = intents.Found, intents.ManagedBy, intents.Tier
+		} else {
+			switch err := tx.QueryRow(ctx, `SELECT managed_by, tier FROM organizations WHERE id = $1`, org).Scan(&orgManagedBy, &orgTier); {
+			case errors.Is(err, pgx.ErrNoRows):
+				orgFound = false
+			case err != nil:
+				return err
+			}
 		}
 		var licenseID uuid.UUID
 		var licenseManagedBy, licenseTier, licenseKey, licenseCustomer *string
@@ -426,7 +436,11 @@ func (h handlers) persistLicense(ctx context.Context, orgID, tier, license strin
 		}
 		now := h.nowUTC()
 		if orgFound && (orgTier == nil || *orgTier != tier) {
-			if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = $2, updated_at = $3 WHERE id = $1`, org, tier, now); err != nil {
+			if intents != nil {
+				if seq, err = h.recordStripeIntent(ctx, tx, org, tier, now); err != nil {
+					return err
+				}
+			} else if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = $2, updated_at = $3 WHERE id = $1`, org, tier, now); err != nil {
 				return err
 			}
 		}
@@ -467,6 +481,7 @@ func (h handlers) persistLicense(ctx context.Context, orgID, tier, license strin
 		h.logger.ErrorContext(ctx, "Failed to persist license", "org_id", orgID, "error", err.Error())
 		return false
 	}
+	h.deliverTierIntent(ctx, org, seq)
 	return persisted
 }
 

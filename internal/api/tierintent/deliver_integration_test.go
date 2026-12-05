@@ -60,7 +60,7 @@ func authSeq(ctx context.Context, t *testing.T, env *tierauth.Env, id uuid.UUID)
 // organization starts at 1.
 func TestIntentSeqIsMonotonicPerOrgUnderConcurrentWriters(t *testing.T) {
 	ctx, env := startEnv(t)
-	a, b := env.Org(ctx, t, "community", strp("stripe")), env.Org(ctx, t, "community", strp("stripe"))
+	a, b := tierOrg(ctx, t, env, "community", strp("stripe")), tierOrg(ctx, t, env, "community", strp("stripe"))
 	var wg sync.WaitGroup
 	seqs := make([]int64, 8)
 	errs := make([]error, 8)
@@ -103,7 +103,7 @@ func TestIntentSeqIsMonotonicPerOrgUnderConcurrentWriters(t *testing.T) {
 // A store failure aside, the delivery sends the intent and marks it delivered once auth-service applies it.
 func TestDeliverMarksTheIntentAndAuthAppliesIt(t *testing.T) {
 	ctx, env := startEnv(t)
-	id := env.Org(ctx, t, "community", strp("stripe"))
+	id := tierOrg(ctx, t, env, "community", strp("stripe"))
 	applier := &tierauth.Applier{Env: env}
 	d := NewDeliverer(env.Admin, applier, nil)
 	seq := record(ctx, t, env, id, "team", nil, SourceStripe)
@@ -127,7 +127,7 @@ func TestDeliverMarksTheIntentAndAuthAppliesIt(t *testing.T) {
 // delivers it, and the backlog gauges count it while it waits.
 func TestLoopDeliversWhatTheFastPathMissed(t *testing.T) {
 	ctx, env := startEnv(t)
-	id := env.Org(ctx, t, "community", strp("stripe"))
+	id := tierOrg(ctx, t, env, "community", strp("stripe"))
 	applier := &tierauth.Applier{Env: env, Down: true}
 	var logs bytes.Buffer
 	d := NewDeliverer(env.Admin, applier, slog.New(slog.NewTextHandler(&logs, nil)))
@@ -162,7 +162,7 @@ func TestLoopDeliversWhatTheFastPathMissed(t *testing.T) {
 // first applies (an admin intent's managed_by included), the second follows under auth's rule.
 func TestDeliveryIsOldestFirstAndStopsAtTheFirstFailure(t *testing.T) {
 	ctx, env := startEnv(t)
-	id := env.Org(ctx, t, "community", strp("stripe"))
+	id := tierOrg(ctx, t, env, "community", strp("stripe"))
 	applier := &tierauth.Applier{Env: env, Down: true}
 	d := NewDeliverer(env.Admin, applier, nil)
 	record(ctx, t, env, id, "team", strp("manual"), SourceAdmin)
@@ -190,7 +190,7 @@ func TestDeliveryIsOldestFirstAndStopsAtTheFirstFailure(t *testing.T) {
 // no stale send.
 func TestTwoDeliverersApplyEachIntentOnce(t *testing.T) {
 	ctx, env := startEnv(t)
-	id := env.Org(ctx, t, "community", strp("stripe"))
+	id := tierOrg(ctx, t, env, "community", strp("stripe"))
 	applier := &tierauth.Applier{Env: env}
 	for _, tier := range []string{"team", "enterprise", "community", "team", "enterprise"} {
 		record(ctx, t, env, id, tier, nil, SourceStripe)
@@ -222,7 +222,7 @@ func TestTwoDeliverersApplyEachIntentOnce(t *testing.T) {
 // second audit row.
 func TestStaleIntentAnswerCountsAsDelivered(t *testing.T) {
 	ctx, env := startEnv(t)
-	id := env.Org(ctx, t, "community", strp("stripe"))
+	id := tierOrg(ctx, t, env, "community", strp("stripe"))
 	if _, applied, _, err := env.Store.ApplyTier(ctx, id, org.TierApply{Tier: "team", Source: SourceStripe, IntentSeq: 5}, org.Actor{}); err != nil || !applied {
 		t.Fatalf("seed apply: %v %v", applied, err)
 	}
@@ -250,7 +250,7 @@ func TestStaleIntentAnswerCountsAsDelivered(t *testing.T) {
 func TestPermanentFailureDeadLettersAndTransientBacksOff(t *testing.T) {
 	ctx, env := startEnv(t)
 	for _, status := range []int{404, 400} {
-		id := env.Org(ctx, t, "community", strp("stripe"))
+		id := tierOrg(ctx, t, env, "community", strp("stripe"))
 		applier := &tierauth.Applier{Env: env, Refuse: status}
 		var logs bytes.Buffer
 		d := NewDeliverer(env.Admin, applier, slog.New(slog.NewTextHandler(&logs, nil)))
@@ -275,7 +275,7 @@ func TestPermanentFailureDeadLettersAndTransientBacksOff(t *testing.T) {
 			t.Fatalf("%d: dead-letter gauge %d after a pass", status, deadLetteredGauge.Load())
 		}
 	}
-	id := env.Org(ctx, t, "community", strp("stripe"))
+	id := tierOrg(ctx, t, env, "community", strp("stripe"))
 	applier := &tierauth.Applier{Env: env, Down: true}
 	d := NewDeliverer(env.Admin, applier, nil)
 	record(ctx, t, env, id, "team", nil, SourceStripe)
@@ -290,4 +290,15 @@ func TestPermanentFailureDeadLettersAndTransientBacksOff(t *testing.T) {
 	if intents := tierauth.Intents(ctx, t, env.Admin, id); len(applier.Sent(id)) != 2 || !intents[0].Delivered || intents[0].Attempts != 2 {
 		t.Fatalf("after the backoff: sends %v, intents %+v; want the retry delivered", applier.Sent(id), intents)
 	}
+}
+
+// tierOrg births an organization in auth and gives it go-api's row with tier and managedBy.
+func tierOrg(ctx context.Context, t *testing.T, env *tierauth.Env, tier string, managedBy *string) uuid.UUID {
+	t.Helper()
+	id, slug := env.AuthOrg(ctx, t)
+	if _, err := env.Admin.Exec(ctx, `INSERT INTO public.organizations (id, slug, name, tier, managed_by, is_active, created_at, updated_at)
+		VALUES ($1, $2, $2, $3, $4, true, now() - interval '1 day', now() - interval '1 day')`, id, slug, tier, managedBy); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

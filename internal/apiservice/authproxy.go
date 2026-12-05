@@ -318,7 +318,7 @@ func (unavailableOrgWriter) AdminUpdate(context.Context, uuid.UUID, uuid.UUID, *
 }
 
 func (unavailableOrgWriter) TierApply(context.Context, uuid.UUID, orgreactivate.TierIntent) (orgreactivate.TierApplied, error) {
-	return orgreactivate.TierApplied{}, nil
+	return orgreactivate.TierApplied{}, fmt.Errorf("%w: %s needs %s", orgreactivate.ErrUnavailable, EnvOrgWritesOwned, EnvAuthProxyOrgProvisioning)
 }
 
 // orgWriter is the organization writer when AUTH_ORG_WRITES_OWNED is on: the organization client (the same workload

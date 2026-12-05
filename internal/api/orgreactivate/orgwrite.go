@@ -136,7 +136,34 @@ func (e *TierRefusedError) Permanent() bool {
 	return e.Status == http.StatusBadRequest || e.Status == http.StatusForbidden || e.Status == http.StatusNotFound
 }
 
-// TierApply sends one tier intent (red stub: sends nothing).
+type tierApplyRequest struct {
+	OrganizationID string  `json:"organization_id"`
+	Tier           string  `json:"tier"`
+	ManagedBy      *string `json:"managed_by,omitempty"`
+	Source         string  `json:"source"`
+	IntentSeq      int64   `json:"intent_seq"`
+}
+
+type tierApplyAnswer struct {
+	OrganizationID string `json:"organization_id"`
+	Applied        bool   `json:"applied"`
+	Changed        bool   `json:"changed"`
+}
+
+// TierApply sends one tier intent. A 4xx is a *TierRefusedError; anything else that is not an answer naming orgID is
+// ErrUnavailable. Neither carries the credential or the answer text.
 func (c *Client) TierApply(ctx context.Context, orgID uuid.UUID, in TierIntent) (TierApplied, error) {
-	return TierApplied{}, ErrUnavailable
+	var got tierApplyAnswer
+	err := c.core.Post(ctx, TierApplyPath, tierApplyRequest{OrganizationID: orgID.String(), Tier: in.Tier, ManagedBy: in.ManagedBy,
+		Source: in.Source, IntentSeq: in.IntentSeq}, &got)
+	var refused *authprovision.Refused
+	switch {
+	case errors.As(err, &refused):
+		return TierApplied{}, &TierRefusedError{Status: refused.Status, Reason: refused.Reason}
+	case err != nil:
+		return TierApplied{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	case got.OrganizationID != orgID.String():
+		return TierApplied{}, fmt.Errorf("%w: answer is not the organization written", ErrUnavailable)
+	}
+	return TierApplied{Applied: got.Applied, Changed: got.Changed}, nil
 }

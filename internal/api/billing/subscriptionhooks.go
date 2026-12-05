@@ -177,14 +177,24 @@ func (h handlers) revokeLicense(ctx context.Context, orgID pyjson.Value) {
 	if err != nil {
 		return
 	}
+	var seq int64
 	err = h.inTxFunc(ctx, func(tx pgx.Tx) error {
+		// AUTH_ORG_WRITES_OWNED: the guard and the change test read the columns as the pending intents leave them.
+		intents, err := h.tierIntentState(ctx, tx, org)
+		if err != nil {
+			return err
+		}
 		var orgManagedBy, licenseManagedBy *string
 		orgFound, licenseFound := true, true
-		switch err := tx.QueryRow(ctx, `SELECT managed_by FROM organizations WHERE id = $1`, org).Scan(&orgManagedBy); {
-		case errors.Is(err, pgx.ErrNoRows):
-			orgFound = false
-		case err != nil:
-			return err
+		if intents != nil {
+			orgFound, orgManagedBy = intents.Found, intents.ManagedBy
+		} else {
+			switch err := tx.QueryRow(ctx, `SELECT managed_by FROM organizations WHERE id = $1`, org).Scan(&orgManagedBy); {
+			case errors.Is(err, pgx.ErrNoRows):
+				orgFound = false
+			case err != nil:
+				return err
+			}
 		}
 		switch err := tx.QueryRow(ctx, `SELECT managed_by FROM org_licenses WHERE org_id = $1`, org).Scan(&licenseManagedBy); {
 		case errors.Is(err, pgx.ErrNoRows):
@@ -198,17 +208,25 @@ func (h handlers) revokeLicense(ctx context.Context, orgID pyjson.Value) {
 			return nil
 		}
 		now := h.nowUTC()
-		if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = 'community', updated_at = $2
+		if intents != nil {
+			if orgFound && (intents.Tier == nil || *intents.Tier != "community") {
+				if seq, err = h.recordStripeIntent(ctx, tx, org, "community", now); err != nil {
+					return err
+				}
+			}
+		} else if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = 'community', updated_at = $2
 			WHERE id = $1 AND tier IS DISTINCT FROM 'community'`, org, now); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE org_licenses SET is_valid = false, tier = 'community', updated_at = $2
+		_, err = tx.Exec(ctx, `UPDATE org_licenses SET is_valid = false, tier = 'community', updated_at = $2
 			WHERE org_id = $1 AND (is_valid OR tier IS DISTINCT FROM 'community')`, org, now)
 		return err
 	})
 	if err != nil {
 		h.logger.ErrorContext(ctx, "Failed to revoke license", "org_id", text, "error", err.Error())
+		return
 	}
+	h.deliverTierIntent(ctx, org, seq)
 }
 
 // trialWillEnd is _handle_trial_will_end: for an org in the metadata and a

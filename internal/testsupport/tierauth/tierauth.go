@@ -41,19 +41,16 @@ func Start(ctx context.Context, t testing.TB) *Env {
 	return &Env{Env: env, Store: store}
 }
 
-// Org births an organization in auth and its go-api row with tier and managedBy (nil: NULL), and returns its id.
-func (e *Env) Org(ctx context.Context, t testing.TB, tier string, managedBy *string) uuid.UUID {
+// AuthOrg births an organization in auth and returns its id and slug; the caller gives it go-api's row (a test file
+// holds that INSERT: the writer inventory lists no test-support writer of organizations for it).
+func (e *Env) AuthOrg(ctx context.Context, t testing.TB) (uuid.UUID, string) {
 	t.Helper()
 	slug := fmt.Sprintf("tier-intent-org-%d", e.slugs.Add(1))
 	id, err := e.Store.Create(ctx, org.CreateInput{Name: "Tier " + slug, Slug: slug}, org.Actor{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Admin.Exec(ctx, `INSERT INTO public.organizations (id, slug, name, tier, managed_by, is_active, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, true, now() - interval '1 day', now() - interval '1 day')`, id, slug, "Tier "+slug, tier, managedBy); err != nil {
-		t.Fatal(err)
-	}
-	return id
+	return id, slug
 }
 
 // License inserts the organization's org_licenses row.

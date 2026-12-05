@@ -97,7 +97,7 @@ func storedLicense(t *testing.T, w *tierWorld, id uuid.UUID) (tier string, valid
 // intent table.
 func TestTierWritersWithTheSwitchOffRecordNoIntent(t *testing.T) {
 	w := newTierWorld(t)
-	a, b, c := w.env.Org(w.ctx, t, "community", strp("stripe")), w.env.Org(w.ctx, t, "team", strp("stripe")), w.env.Org(w.ctx, t, "community", strp("stripe"))
+	a, b, c := tierOrg(w.ctx, t, w.env, "community", strp("stripe")), tierOrg(w.ctx, t, w.env, "team", strp("stripe")), tierOrg(w.ctx, t, w.env, "community", strp("stripe"))
 	w.w1(t, w.off, a)
 	w.w2(t, w.off, b)
 	w.w3(t, w.off, c, "enterprise")
@@ -116,7 +116,7 @@ func TestTierWritersWithTheSwitchOffRecordNoIntent(t *testing.T) {
 func TestStripeSubscriptionWithTheSwitchOnRecordsAnIntentNotATierWrite(t *testing.T) {
 	w := newTierWorld(t)
 	w.applier.Set(true, 0)
-	id := w.env.Org(w.ctx, t, "community", strp("stripe"))
+	id := tierOrg(w.ctx, t, w.env, "community", strp("stripe"))
 	before := w.orgRow(t, id)
 	w.w1(t, w.on, id)
 	intents := tierauth.Intents(w.ctx, t, w.env.Admin, id)
@@ -135,7 +135,7 @@ func TestStripeSubscriptionWithTheSwitchOnRecordsAnIntentNotATierWrite(t *testin
 func TestSubscriptionDeletedWithTheSwitchOnRecordsACommunityIntent(t *testing.T) {
 	w := newTierWorld(t)
 	w.applier.Set(true, 0)
-	id := w.env.Org(w.ctx, t, "team", strp("stripe"))
+	id := tierOrg(w.ctx, t, w.env, "team", strp("stripe"))
 	w.env.License(w.ctx, t, id, "team", "stripe")
 	before := w.orgRow(t, id)
 	w.w2(t, w.on, id)
@@ -155,7 +155,7 @@ func TestSubscriptionDeletedWithTheSwitchOnRecordsACommunityIntent(t *testing.T)
 func TestCheckoutCompletedWithTheSwitchOnRecordsAnIntent(t *testing.T) {
 	w := newTierWorld(t)
 	w.applier.Set(true, 0)
-	id := w.env.Org(w.ctx, t, "community", strp("stripe"))
+	id := tierOrg(w.ctx, t, w.env, "community", strp("stripe"))
 	before := w.orgRow(t, id)
 	if !w.w3(t, w.on, id, "enterprise") {
 		t.Fatal("persistLicense reported nothing persisted")
@@ -176,7 +176,7 @@ func TestCheckoutCompletedWithTheSwitchOnRecordsAnIntent(t *testing.T) {
 // auth-service (W1, W2, W3).
 func TestFastPathDeliversAndMarksTheIntent(t *testing.T) {
 	w := newTierWorld(t)
-	a, b, c := w.env.Org(w.ctx, t, "community", strp("stripe")), w.env.Org(w.ctx, t, "team", strp("stripe")), w.env.Org(w.ctx, t, "community", strp("stripe"))
+	a, b, c := tierOrg(w.ctx, t, w.env, "community", strp("stripe")), tierOrg(w.ctx, t, w.env, "team", strp("stripe")), tierOrg(w.ctx, t, w.env, "community", strp("stripe"))
 	w.w1(t, w.on, a)
 	w.w2(t, w.on, b)
 	w.w3(t, w.on, c, "enterprise")
@@ -199,7 +199,7 @@ func TestFastPathDeliversAndMarksTheIntent(t *testing.T) {
 func TestIntentAndLicenseCommitTogether(t *testing.T) {
 	w := newTierWorld(t)
 	w.applier.Set(true, 0)
-	id := w.env.Org(w.ctx, t, "community", strp("stripe"))
+	id := tierOrg(w.ctx, t, w.env, "community", strp("stripe"))
 	if _, err := w.env.Admin.Exec(w.ctx, fmt.Sprintf(`CREATE FUNCTION planted_license_failure() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN IF NEW.org_id = '%s' THEN RAISE EXCEPTION 'planted license failure'; END IF; RETURN NEW; END $$;
 CREATE TRIGGER planted_license_failure BEFORE INSERT OR UPDATE ON org_licenses FOR EACH ROW EXECUTE FUNCTION planted_license_failure();`, id)); err != nil {
@@ -229,7 +229,7 @@ func TestManualOrgOrLicenseRecordsNoIntentAndNoLicenseWrite(t *testing.T) {
 			"W2": func(id uuid.UUID) { w.w2(t, w.on, id) },
 			"W3": func(id uuid.UUID) { w.w3(t, w.on, id, "enterprise") },
 		} {
-			id := w.env.Org(w.ctx, t, "team", strp(c.orgManaged))
+			id := tierOrg(w.ctx, t, w.env, "team", strp(c.orgManaged))
 			w.env.License(w.ctx, t, id, "team", c.licensed)
 			org, license := w.orgRow(t, id), w.licenseRow(t, id)
 			run(id)
@@ -278,7 +278,7 @@ func (w *tierWorld) deliverLater(t *testing.T, id uuid.UUID) {
 func TestGuardsReadThePendingIntentNotTheLaggingRow(t *testing.T) {
 	w := newTierWorld(t)
 	w.applier.Set(true, 0)
-	id := w.env.Org(w.ctx, t, "team", strp("stripe"))
+	id := tierOrg(w.ctx, t, w.env, "team", strp("stripe"))
 	w.env.License(w.ctx, t, id, "team", "stripe")
 	w.recordAdmin(t, id, "team", "manual")
 	license := w.licenseRow(t, id)
@@ -300,7 +300,7 @@ func TestGuardsReadThePendingIntentNotTheLaggingRow(t *testing.T) {
 func TestChangeDetectReadsThePendingTier(t *testing.T) {
 	w := newTierWorld(t)
 	w.applier.Set(true, 0)
-	id := w.env.Org(w.ctx, t, "team", strp("stripe"))
+	id := tierOrg(w.ctx, t, w.env, "team", strp("stripe"))
 	w.recordAdmin(t, id, "community", "stripe")
 	w.w3(t, w.on, id, "team")
 	if intents := tierauth.Intents(w.ctx, t, w.env.Admin, id); len(intents) != 2 || intents[1].Source != "stripe" || intents[1].Tier != "team" {
@@ -375,7 +375,7 @@ func TestDifferentialTierWritesSwitchOffVersusOn(t *testing.T) {
 		ids := map[string]uuid.UUID{}
 		before := map[string]string{}
 		for _, side := range []string{"off", "on"} {
-			id := w.env.Org(w.ctx, t, c.seed.tier, strp(c.seed.managed))
+			id := tierOrg(w.ctx, t, w.env, c.seed.tier, strp(c.seed.managed))
 			if c.seed.license != nil {
 				w.env.License(w.ctx, t, id, c.seed.license[0], c.seed.license[1])
 			}
@@ -409,7 +409,7 @@ func TestDifferentialTierWritesSwitchOffVersusOn(t *testing.T) {
 func TestFlipOffWithAPendingIntentReplaysItOnFlipOn(t *testing.T) {
 	w := newTierWorld(t)
 	w.applier.Set(true, 0)
-	id := w.env.Org(w.ctx, t, "community", strp("stripe"))
+	id := tierOrg(w.ctx, t, w.env, "community", strp("stripe"))
 	w.w3(t, w.on, id, "enterprise")
 	w.w3(t, w.off, id, "team")
 	if tier, _ := w.env.Tier(w.ctx, t, id); tier != "team" {
@@ -419,4 +419,15 @@ func TestFlipOffWithAPendingIntentReplaysItOnFlipOn(t *testing.T) {
 	if tier, _ := w.env.Tier(w.ctx, t, id); tier != "enterprise" {
 		t.Fatalf("after the flip back on: tier %s; the pending intent (enterprise) applies over the direct write, which is why the gate needs a backlog of 0", tier)
 	}
+}
+
+// tierOrg births an organization in auth and gives it go-api's row with tier and managedBy.
+func tierOrg(ctx context.Context, t *testing.T, env *tierauth.Env, tier string, managedBy *string) uuid.UUID {
+	t.Helper()
+	id, slug := env.AuthOrg(ctx, t)
+	if _, err := env.Admin.Exec(ctx, `INSERT INTO public.organizations (id, slug, name, tier, managed_by, is_active, created_at, updated_at)
+		VALUES ($1, $2, $2, $3, $4, true, now() - interval '1 day', now() - interval '1 day')`, id, slug, tier, managedBy); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

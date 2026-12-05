@@ -62,9 +62,21 @@ its window does not stamp its watermark, because runs at the old end were not
 read. The planner then halves the next window of that repository once for each
 such unit among its newest 24 units, down to one hour, so the following units
 fit the budget and the watermark moves again. It logs
-`sync.plan.testops_window_narrowed` with the window before and after. Only the
-run listing counts: the artifact listing always starts at least a day before the
-window, so a smaller window does not bring it under its budget.
+`sync.plan.testops_window_narrowed` with the window before and after. A unit
+that stops at the artifact listing budget, or at the walk record bound, counts
+the same way: a smaller window lists fewer runs while it is wider than a day,
+and its runs always hold fewer report rows to read.
+
+The report artifacts of one run can hold the same test cases but disagree on an
+outcome: an aggregate and its parts, or two copies of one report. Every artifact
+is then kept and committed whole, and the run is reported with the reason
+`aggregate_mismatch`. Nothing is lost, and a later walk reads the same
+artifacts the same way, so the unit still stamps its watermark; the test-results
+window stays a coverage gap with that reason. The unit logs one warning:
+
+`provider run report artifacts match by case identity but disagree on outcome; all are kept and the watermark advances`
+
+and counts in `dev_health_cicd_partial_success_total{reason="aggregate_mismatch"}`.
 
 The work-item family of every provider (GitHub, GitLab, Jira, Linear) is capped
 the same way, and a work-items unit holds exactly the half-open window

@@ -186,11 +186,11 @@ func TestGitHubTestsRunReportsCopyRepresentativeIsChosenByContent(t *testing.T) 
 			{"exact-total-beside-an-independent-mismatch",
 				[]string{"plain", "covered", "right-b", "total-b", "left-a", "right-a", "total-a"},
 				[][]fxSuite{{leftB}, {leftB}, {rightB}, {leftB, rightB}, {leftA}, {rightA}, {badA, rightA}},
-				map[string]string{"plain": drop, "covered": "kept", "right-b": "kept", "total-b": drop, "left-a": "kept", "right-a": "kept", "total-a": mismatch}, 6, false},
+				map[string]string{"plain": drop, "covered": "kept", "right-b": "kept", "total-b": drop, "left-a": "kept", "right-a": "kept", "total-a": mismatch}, 6, true},
 			// The copies are totals of two shards; the covered total disagrees with its shards (coverage), so it and its plain copy
 			// are kept and reported: 2 + 2 + 1 + 1 = 6 suites.
 			{"copies-of-a-total", []string{"plain", "covered", "left-b", "right-b"}, [][]fxSuite{{leftB, rightB}, {leftB, rightB}, {leftB}, {rightB}},
-				map[string]string{"plain": mismatch, "covered": mismatch, "left-b": "kept", "right-b": "kept"}, 6, false},
+				map[string]string{"plain": mismatch, "covered": mismatch, "left-b": "kept", "right-b": "kept"}, 6, true},
 		} {
 			t.Run(coverage.name+"/"+layout.name, func(t *testing.T) {
 				for _, coveredFirst := range []bool{false, true} {
@@ -234,7 +234,7 @@ func matrixJobLog() string {
 // CHAOS-14045 round 1 P2(1): the run's report rows are admitted on the final kept set, after the drops. Dropping leg B's exact
 // total frees budget, which an unrelated report of 199,966 rows then fills; leg A's mismatched total (it carries a large test log,
 // so it sorts last) no longer fits and is refused with per_run_cap, the committed rows stay within the run bound (199,982 held),
-// and the watermark is withheld.
+// and the watermark advances: per_run_cap, aggregate_of_parts and aggregate_mismatch all advance (CHAOS-14927).
 func TestGitHubTestsRunReportsAdmitOnTheFinalKeptSet(t *testing.T) {
 	artifacts, late, goodTotal := matrixLegs(matrixLegsLayout{shards: 2}, true, false)
 	for index := range artifacts {
@@ -260,8 +260,8 @@ func TestGitHubTestsRunReportsAdmitOnTheFinalKeptSet(t *testing.T) {
 	if observed(walk, githubTestsPerRunCapCause) != 1 {
 		t.Fatalf("observations %+v, want per_run_cap once", walk.cursor.Incomplete)
 	}
-	if walk.final.Watermark != nil {
-		t.Fatal("the watermark advanced although the run was cut by the bound")
+	if walk.final.Watermark == nil {
+		t.Fatal("the watermark was withheld although every observation of the run advances")
 	}
 }
 
@@ -287,7 +287,7 @@ func coveragePayload(format string, hit bool) map[string]string {
 }
 
 // markedCopyRole walks two timed copies of one JUnit report (ids 1 and 2; swapped puts the second role at id 1) and returns the
-// role marked aggregate_mismatch; both must be kept and the watermark withheld.
+// role marked aggregate_mismatch; both must be kept and the watermark advanced (CHAOS-14927).
 func markedCopyRole(t *testing.T, first, second map[string]string, swapped, reversed bool) string {
 	t.Helper()
 	body := fxJUnit([]fxSuite{{name: "left", cases: []fxCase{{name: "a", dur: "0.25"}}}})
@@ -314,8 +314,8 @@ func markedCopyRole(t *testing.T, first, second map[string]string, swapped, reve
 			t.Fatalf("decisions %v: a coverage-bearing copy was dropped", got)
 		}
 	}
-	if marked == "" || walk.cursor.Suites != 2 || walk.final.Watermark != nil {
-		t.Fatalf("decisions %v, %d suites, advanced %t: want both copies kept, one reported, the watermark withheld",
+	if marked == "" || walk.cursor.Suites != 2 || walk.final.Watermark == nil {
+		t.Fatalf("decisions %v, %d suites, advanced %t: want both copies kept, one reported, the watermark advanced",
 			got, walk.cursor.Suites, walk.final.Watermark != nil)
 	}
 	return marked

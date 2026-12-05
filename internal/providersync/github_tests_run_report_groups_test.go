@@ -28,7 +28,7 @@ func groupRows(t *testing.T, artifact rowsArtifact) int {
 }
 
 // assertGroupDecision: the markers are exactly want; every artifact not marked aggregate_of_parts is committed whole; each cause
-// in want is observed once; the unit advances only when nothing is marked aggregate_mismatch.
+// in want is observed once; the unit advances, because no decision here loses a row (CHAOS-14927: aggregate_mismatch advances).
 func assertGroupDecision(t *testing.T, artifacts []rowsArtifact, want map[string]string) {
 	t.Helper()
 	walk, _, _ := rowsWalk(t, 1, artifacts...)
@@ -53,8 +53,8 @@ func assertGroupDecision(t *testing.T, artifacts []rowsArtifact, want map[string
 			t.Fatalf("observations %+v, want %s x%d", walk.cursor.Incomplete, cause, causes[cause])
 		}
 	}
-	if advanced := walk.final.Watermark != nil; advanced != (causes[githubTestsAggregateMismatchCause] == 0) {
-		t.Fatalf("watermark advanced=%t with markers %v: only a run without a mismatch advances", advanced, want)
+	if walk.final.Watermark == nil {
+		t.Fatalf("watermark nil with markers %v: every decision here loses nothing, so the run advances", want)
 	}
 }
 

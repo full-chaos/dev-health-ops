@@ -429,8 +429,8 @@ const (
 	githubTestsPerRunCapCause = "per_run_cap"
 	// githubTestsAggregateOfPartsCause marks a report artifact dropped because its cases equal those of other artifacts of the run
 	// (CHAOS-13794): the parts carry the same rows, so nothing is lost and the watermark advances. githubTestsAggregateMismatchCause
-	// marks an aggregate whose cases match its parts but whose outcomes differ: every artifact is kept and the run is not advanced
-	// past, so the disagreement stays visible instead of one side being dropped.
+	// marks an aggregate whose cases match its parts but whose outcomes differ: every artifact is kept, so the disagreement stays
+	// visible instead of one side being dropped, and nothing is lost, so the watermark advances too (CHAOS-14927).
 	githubTestsAggregateOfPartsCause  = "aggregate_of_parts"
 	githubTestsAggregateMismatchCause = "aggregate_mismatch"
 	// githubTestsPerRunPageBudgetCause is the nested paginator running out of
@@ -632,10 +632,15 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // that route's own comment) -- the oracle stays conservative for
 // malformed/unreadable exactly as it already was for the three whole-artifact
 // causes.
+//
+// run_reports' aggregate_mismatch advances for the same reason (CHAOS-14927). Every artifact of the run is kept and
+// committed whole, so no row is lost, and the artifacts of a completed run never change, so a later walk of the window
+// computes the same mismatch: withholding recovered nothing and walked the same window on every cycle. The disagreement
+// stays visible: reports_complete stays false, the aggregate keeps its marker and the run its completeness row.
 var githubTestsWatermarkAdvancingPairs = map[string]map[string]struct{}{
 	githubTestsRunJobsComponent:      {githubTestsPerRunCapCause: {}},
 	githubTestsRunArtifactsComponent: {githubTestsPerRunCapCause: {}},
-	githubTestsRunReportsComponent:   {githubTestsPerRunCapCause: {}, githubTestsAggregateOfPartsCause: {}},
+	githubTestsRunReportsComponent:   {githubTestsPerRunCapCause: {}, githubTestsAggregateOfPartsCause: {}, githubTestsAggregateMismatchCause: {}},
 	// The deep range is a second look at runs older than the window; a stop
 	// there leaves no part of the window unread.
 	githubTestsLateRerunRunsComponent: {githubTestsPageBudgetCause: {}, githubTestsListingSaturatedCause: {}},

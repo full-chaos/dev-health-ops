@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
+	"github.com/full-chaos/dev-health-ops/internal/api/tierintent"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
@@ -220,40 +221,27 @@ WHERE id = $1`, id, name, description, settings, tier, managedBy, isActive, now)
 }
 
 // updateOrganizationTier is updateOrganization while auth-service owns the organization writes (AUTH_ORG_WRITES_OWNED):
-// name, description and settings went to auth-service and is_active to its suspend or reactivate, so go-api writes only
-// a tier change here (tier, the managed_by it implies, updated_at and the org_licenses lockstep), until the tier moves to
-// auth-service too. A nil tier, or the stored one, writes nothing; the answer is the row read after.
-func (s pgStore) updateOrganizationTier(ctx context.Context, id uuid.UUID, tier *string) (*organization, error) {
-	existing, err := s.orgByID(ctx, id)
-	if err != nil || existing == nil || tier == nil {
-		return existing, err
+// name, description and settings went to auth-service and is_active to its suspend or reactivate, so the PATCH's own
+// write is a tier change only. It records an admin tier intent (the tier and the managed_by it implies) and the
+// org_licenses lockstep in one transaction, against the tier columns as the pending intents leave them, then delivers
+// the organization's intents. A nil tier, or the effective one, records nothing; the answer is the row read after
+// (the old tier while the intent waits for the loop). An intent auth-service refuses is errTierNotApplied.
+func (s pgStore) updateOrganizationTier(ctx context.Context, id uuid.UUID, tier *string, intents TierIntentDelivery) (*organization, error) {
+	if tier == nil {
+		return s.orgByID(ctx, id)
 	}
-	managedBy := "stripe"
-	if *tier != "community" {
-		managedBy = "manual"
-	}
-	tierChanged := *tier != existing.Tier
-	if !tierChanged && managedBy == existing.ManagedBy {
-		return existing, nil
-	}
-	now := s.now().UTC()
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
+	seq, found, err := s.recordAdminTierIntent(ctx, id, *tier)
+	if err != nil || !found {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = $2, managed_by = $3, updated_at = $4 WHERE id = $1`,
-		id, *tier, managedBy, now); err != nil {
-		return nil, err
-	}
-	if tierChanged {
-		if _, err := tx.Exec(ctx, `UPDATE org_licenses SET tier = $2, managed_by = $3, updated_at = $4 WHERE org_id = $1`,
-			id, *tier, managedBy, now); err != nil {
+	if seq != 0 && intents != nil {
+		outcome, err := intents.Deliver(ctx, id, seq)
+		switch {
+		case err != nil:
 			return nil, err
+		case outcome == tierintent.DeadLettered:
+			return nil, errTierNotApplied
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
 	}
 	return s.orgByID(ctx, id)
 }

@@ -377,6 +377,9 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	updated, err := h.updateOrganizationRow(ctx, orgID, patch, authActive)
+	if h.answeredTierNotApplied(w, r, err) {
+		return
+	}
 	if err != nil {
 		h.logger.ErrorContext(ctx, "admin: update organization failed", "error", err)
 		policy.WriteInternal(w)

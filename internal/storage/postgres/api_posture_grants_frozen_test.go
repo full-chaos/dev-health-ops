@@ -36,11 +36,13 @@ func apiGrantInputs(posture RolePosture) string {
 // (the org deletion record); the rest is byte-equal to the CHAOS-10014 digests.
 // CHAOS-10161 adds one last line under every switch, "function " + MintSyncManualTriggerFunction (EXECUTE on the
 // manual-trigger definer function); the rest is byte-equal to the CHAOS-11730 digests.
+// CHAOS-14911 adds one line under every switch, "table organization_tier_intents insert=true update=true delete=false"
+// (the tier intent queue of AUTH_ORG_WRITES_OWNED); the rest is byte-equal to the CHAOS-10161 digests.
 var mainAPIGrantInputs = map[[2]bool]string{
-	{false, false}: "f7cb22d0a38700fa10cbca9d1bb0c4a075d911d1c5d6a9213de9ed8f33d81bac",
-	{true, false}:  "9e7a6f450b8426550562bc2b61918147b3f37595ded76324e40c5ff46860b0ea",
-	{false, true}:  "039e91600846f5183f7e5c26dde5fe07fe1f53b3ad8650311d756478286fdc3d",
-	{true, true}:   "4da395392a103bf732e82bc8114db03a93540c09266065c03358939338481232",
+	{false, false}: "67b95321a6ff2d5f715febd3961e4f3185acb0ab599806ecd73def0fb87b7784",
+	{true, false}:  "1241324a6a301290af80f27d8655606c92f9d887c66fb8eecc507e9b8a24163f",
+	{false, true}:  "821804a9cf250ba90aad900f5109dd9d143a9a929246864bc3c0d8f6254a7d9c",
+	{true, true}:   "e4a174c2436365de26c5f5e6d2611e6c483dc5c6318653bc68a692e82a9eeee5",
 }
 
 // mainSSOProvidersGrant is main's sso_providers line of apiGrantInputs, under every switch.

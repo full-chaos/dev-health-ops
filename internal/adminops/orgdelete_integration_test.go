@@ -158,8 +158,9 @@ var orgDeleteTablesAfterThePythonFreeze = map[string]string{
 // it. The frozen state cannot hold it, so it is left out of the Go side before the comparison; the rows of
 // such a table are proven by their own test (TestOrgsDeleteRemovesTheOrgActivityRowOfTheDeletedOrganization).
 var orgDeletePostgresTablesAfterThePythonFreeze = map[string]string{
-	"org_activity.org_id":             "0162_add_org_activity.sql",
-	"sync_run_cancel_requests.org_id": "0169_add_sync_run_cancel_requests.sql",
+	"org_activity.org_id":              "0162_add_org_activity.sql",
+	"sync_run_cancel_requests.org_id":  "0169_add_sync_run_cancel_requests.sql",
+	"organization_tier_intents.org_id": "0176_add_organization_tier_intents.sql",
 }
 
 // orgDeleteTablesDroppedAfterThePythonFreeze names each ClickHouse table a migration dropped after

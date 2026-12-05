@@ -87,6 +87,7 @@ var isolatedTests = map[string][]string{
 		"TestPreflightIsReadOnly",
 		"TestPreflightMatchesTheHookOverTheStateGrid",
 		"TestReadersSeeOneSnapshotWhileAnUpgradeCommits",
+		"TestRetiredGrantS3GateProofs",
 		"TestRevision0155KeepsAProvidersSubjectsUniqueAndUnbindsOnProviderDelete",
 		"TestRevision0157ChecksRefuseBothActorsAndALongPrincipal",
 		"TestRevision0162AddsTheOrgActivityProjection",

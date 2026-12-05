@@ -82,6 +82,8 @@ func (tx *tierTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	switch {
 	case strings.HasPrefix(line, "SELECT o.managed_by, o.tier"):
 		return tierStateRow{tx.d}
+	case strings.HasPrefix(line, "SELECT COALESCE(max(intent_seq)"):
+		return seqRow(int64(len(tx.d.pending)))
 	case strings.HasPrefix(line, "INSERT INTO organization_tier_intents"):
 		tx.d.intents = append(tx.d.intents, [3]any{args[1], args[2], args[3]})
 		return seqRow(int64(len(tx.d.intents)))
@@ -133,6 +135,9 @@ func (f *fakeDelivery) Deliver(_ context.Context, org uuid.UUID, seq int64) (tie
 	if f.outcome == tierintent.Applied && len(f.d.intents) > 0 {
 		last := f.d.intents[len(f.d.intents)-1]
 		f.d.tier, f.d.managedBy = last[0].(string), *last[1].(*string)
+	} else if f.outcome == tierintent.Applied && len(f.d.pending) > 0 {
+		last := f.d.pending[len(f.d.pending)-1]
+		f.d.tier, f.d.managedBy = *last[0], *last[1]
 	}
 	return f.outcome, nil
 }
@@ -241,6 +246,42 @@ func TestAdminTierPatchAnswerUnderTheSwitch(t *testing.T) {
 		code, text := patchOrg(tierHandlers(db, &fakeDelivery{d: db, outcome: c.outcome}, true), `{"tier": "enterprise"}`)
 		if code != c.code || !strings.Contains(text, c.body) {
 			t.Errorf("%s: answer %d %s, want %d %s", name, code, text, c.code, c.body)
+		}
+	}
+}
+
+// A PATCH that repeats the tier of the organization's newest pending intent records nothing, but it still answers for
+// that intent: delivered through the same path, so a dead letter in front of it is 503, never a silent 200.
+func TestAdminTierPatchBehindADeadLetterIsNot200(t *testing.T) {
+	pendingTier, manual, admin := "enterprise", "manual", tierintent.SourceAdmin
+	db := &tierDB{tier: "team", managedBy: "manual", pending: [][3]*string{{&pendingTier, &manual, &admin}}}
+	delivery := &fakeDelivery{d: db, outcome: tierintent.DeadLettered}
+	code, text := patchOrg(tierHandlers(db, delivery, true), `{"tier": "enterprise"}`)
+	if code != http.StatusServiceUnavailable || !strings.Contains(text, `{"detail":"Tier change recorded but not applied"}`) {
+		t.Fatalf("repeat behind a dead letter: answer %d %s, want 503 Tier change recorded but not applied", code, text)
+	}
+	if len(delivery.calls) != 1 || delivery.calls[0] != 1 || len(db.intents) != 0 || db.commits != 0 || hasStatement(db.sqls, "UPDATE") {
+		t.Fatalf("deliveries %v, intents %v, commits %d, statements %q; want seq 1 delivered, nothing recorded or written",
+			delivery.calls, db.intents, db.commits, db.sqls)
+	}
+}
+
+// The same repeat follows the newest pending intent's outcome: waiting (auth down or a backoff) answers 200 with the
+// stored row, applied answers 200 with the new tier.
+func TestAdminTierPatchRepeatOverPendingFollowsTheOutcome(t *testing.T) {
+	for name, c := range map[string]struct {
+		outcome tierintent.Outcome
+		body    string
+	}{
+		"pending": {tierintent.Pending, `"tier":"team"`},
+		"applied": {tierintent.Applied, `"tier":"enterprise"`},
+	} {
+		pendingTier, manual, admin := "enterprise", "manual", tierintent.SourceAdmin
+		db := &tierDB{tier: "team", managedBy: "manual", pending: [][3]*string{{&pendingTier, &manual, &admin}}}
+		delivery := &fakeDelivery{d: db, outcome: c.outcome}
+		code, text := patchOrg(tierHandlers(db, delivery, true), `{"tier": "enterprise"}`)
+		if code != http.StatusOK || !strings.Contains(text, c.body) || len(delivery.calls) != 1 || delivery.calls[0] != 1 || len(db.intents) != 0 {
+			t.Errorf("%s: answer %d %s, deliveries %v, intents %v; want 200 %s, seq 1 delivered, nothing recorded", name, code, text, delivery.calls, db.intents, c.body)
 		}
 	}
 }

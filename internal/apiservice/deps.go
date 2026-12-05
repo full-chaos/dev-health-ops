@@ -239,6 +239,9 @@ type Deps struct {
 	// OrgWriter writes the organization row through auth-service when AUTH_ORG_WRITES_OWNED is on; nil leaves go-api the
 	// writer of the profile, the onboarding skip, the admin PATCH and is_active.
 	OrgWriter orgreactivate.OrgWriter
+	// TierIntents delivers the tier intents the billing webhooks and the admin PATCH record, set with OrgWriter; nil
+	// leaves them the writers of organizations.tier.
+	TierIntents admin.TierIntentDelivery
 	// SSOProvidersOwned is AUTH_SSO_PROVIDERS_OWNED: auth-service owns the SSO providers, so the provider routes call it
 	// through SSOProviders. SSOProviders is nil when it is off.
 	SSOProvidersOwned bool

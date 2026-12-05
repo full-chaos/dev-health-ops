@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/full-chaos/dev-health-ops/internal/audit"
+	"github.com/full-chaos/dev-health-ops/internal/platform/tierfold"
 )
 
 // ErrTierInvalid refuses a tier apply outside the billing tiers, the managed_by values or the sources.
@@ -25,8 +26,8 @@ var (
 // The sources of a tier apply: a Stripe webhook (tier only; an organization managed manually keeps its tier) or the
 // platform admin PATCH (tier and managed_by).
 const (
-	TierSourceStripe = "stripe"
-	TierSourceAdmin  = "admin"
+	TierSourceStripe = tierfold.SourceStripe
+	TierSourceAdmin  = tierfold.SourceAdmin
 )
 
 // AdminPatch is the platform admin PATCH of go-api's public.organizations row, minus tier and is_active (tier goes by
@@ -189,11 +190,13 @@ func (s *Store) ApplyTier(ctx context.Context, id uuid.UUID, in TierApply, a Act
 			}
 			next := stored
 			next.IntentSeq = in.IntentSeq
-			switch {
-			case in.Source == TierSourceAdmin:
-				next.Tier, next.ManagedBy = in.Tier, *in.ManagedBy
-			case stored.ManagedBy != "manual":
-				next.Tier = in.Tier
+			intentManagedBy := ""
+			if in.ManagedBy != nil {
+				intentManagedBy = *in.ManagedBy
+			}
+			next.Tier, next.ManagedBy = tierfold.Apply(stored.Tier, stored.ManagedBy, in.Source, in.Tier, intentManagedBy)
+			if in.Source != TierSourceAdmin && stored.ManagedBy == "manual" { // PLANT C2-3: a copy in auth ApplyTier
+				next.Tier = stored.Tier
 			}
 			var at time.Time
 			if err := tx.QueryRow(ctx, `UPDATE `+s.q+`.organizations SET tier_intent_seq = $2, updated_at = clock_timestamp() WHERE id = $1

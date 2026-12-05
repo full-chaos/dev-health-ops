@@ -317,6 +317,10 @@ func (unavailableOrgWriter) AdminUpdate(context.Context, uuid.UUID, uuid.UUID, *
 	return fmt.Errorf("%w: %s needs %s", orgreactivate.ErrUnavailable, EnvOrgWritesOwned, EnvAuthProxyOrgProvisioning)
 }
 
+func (unavailableOrgWriter) TierApply(context.Context, uuid.UUID, orgreactivate.TierIntent) (orgreactivate.TierApplied, error) {
+	return orgreactivate.TierApplied{}, fmt.Errorf("%w: %s needs %s", orgreactivate.ErrUnavailable, EnvOrgWritesOwned, EnvAuthProxyOrgProvisioning)
+}
+
 // orgWriter is the organization writer when AUTH_ORG_WRITES_OWNED is on: the organization client (the same workload
 // credential), or, without AUTH_PROXY_ORG_PROVISIONING, one that refuses every write. That combination logs one ERROR
 // line and sets the config gauge; it does not stop the start-up (D6465). Nil when off.

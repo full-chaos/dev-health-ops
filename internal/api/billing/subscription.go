@@ -91,7 +91,7 @@ func asDict(value pyjson.Value) *pyjson.Object { return ensureDict(value) }
 // (a named divergence from the Python route, which runs them again,
 // CHAOS-6525).
 func (h handlers) processSubscriptionEvent(ctx context.Context, event pyjson.Value, eventType string, subscription pyjson.Value) (replayed bool) {
-	err := h.inTxFunc(ctx, func(tx pgx.Tx) error {
+	err := h.inTxDelivering(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		replayed, err = h.subscriptionEventTx(ctx, tx, event, eventType, subscription)
 		return err
@@ -489,6 +489,12 @@ func unixUTC(seconds, micro int64) (time.Time, error) {
 // the subscription is cancelled. A missing plan leaves the license as it
 // is; an org or license managed manually is left as it is.
 func (h handlers) syncOrgLicense(ctx context.Context, tx pgx.Tx, org uuid.UUID, row upsertedSubscription, now time.Time) error {
+	// AUTH_ORG_WRITES_OWNED: the guards and the change test read the tier columns as the pending intents leave them,
+	// and a change is an intent, not a write of organizations.tier.
+	intents, err := h.tierIntentState(ctx, tx, org)
+	if err != nil {
+		return err
+	}
 	status := row.status
 	if status == "" {
 		status = "active"
@@ -527,11 +533,15 @@ func (h handlers) syncOrgLicense(ctx context.Context, tx pgx.Tx, org uuid.UUID, 
 	}
 	var orgManagedBy, orgTier *string
 	orgFound := true
-	switch err := tx.QueryRow(ctx, `SELECT managed_by, tier FROM organizations WHERE id = $1`, org).Scan(&orgManagedBy, &orgTier); {
-	case errors.Is(err, pgx.ErrNoRows):
-		orgFound = false
-	case err != nil:
-		return err
+	if intents != nil {
+		orgFound, orgManagedBy, orgTier = intents.Found, intents.ManagedBy, intents.Tier
+	} else {
+		switch err := tx.QueryRow(ctx, `SELECT managed_by, tier FROM organizations WHERE id = $1`, org).Scan(&orgManagedBy, &orgTier); {
+		case errors.Is(err, pgx.ErrNoRows):
+			orgFound = false
+		case err != nil:
+			return err
+		}
 	}
 	if (orgFound && orgManagedBy != nil && *orgManagedBy == "manual") ||
 		(licenseFound && licenseManagedBy != nil && *licenseManagedBy == "manual") {
@@ -565,7 +575,11 @@ func (h handlers) syncOrgLicense(ctx context.Context, tx pgx.Tx, org uuid.UUID, 
 		return err
 	}
 	if orgFound && (orgTier == nil || *orgTier != tier) {
-		if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = $2, updated_at = $3 WHERE id = $1`, org, tier, now); err != nil {
+		if intents != nil {
+			if _, err := h.recordStripeIntent(ctx, tx, org, tier, now); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = $2, updated_at = $3 WHERE id = $1`, org, tier, now); err != nil {
 			return err
 		}
 	}

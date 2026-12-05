@@ -248,7 +248,7 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 		billing.LogUnconfigured(logger, deps.StripeWebhookSecret, deps.StripeSecretKey)
 		routes = append(routes, billing.Routes(billing.Deps{
 			Pool: deps.Pool, Guard: deps.Guard, Stripe: deps.Stripe, Config: deps.BillingConfig, Logger: logger,
-			WebhookSecret: deps.StripeWebhookSecret, LicensePrivateKey: deps.LicensePrivateKey, StripeKey: deps.StripeSecretKey, Producer: deps.Producer,
+			WebhookSecret: deps.StripeWebhookSecret, LicensePrivateKey: deps.LicensePrivateKey, StripeKey: deps.StripeSecretKey, Producer: deps.Producer, TierIntents: deps.TierIntents,
 			// Threaded through like every other area's Now above (deps.Now nil
 			// in production defaults to time.Now, both here and inside
 			// billing.Deps itself); CHAOS-7032's frozen webhook goldens are the
@@ -280,7 +280,7 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 			OrgDeletionAuth:    deps.OrgDeletionAuth,
 			OrgDeprovisioner:   deps.OrgDeprovisioner, ACROrgRevoker: deps.ACROrgRevoker,
 			OrgSuspender: deps.OrgSuspender,
-			OrgState:     deps.OrgState, OrgWriter: deps.OrgWriter,
+			OrgState:     deps.OrgState, OrgWriter: deps.OrgWriter, TierIntents: deps.TierIntents,
 			Delegator:          deps.Delegator,
 			ServiceAccountKeys: deps.ServiceAccountKeys,
 			ServiceAccounts:    deps.ServiceAccounts,
@@ -453,7 +453,7 @@ func configureWith(
 	if deps.OrgWriter = orgWriter(ctx, authProxy, orgClient, logger); orgClient != nil {
 		deps.OrgReactivator, deps.OrgSuspender, deps.OrgState = orgClient, orgClient, orgClient
 	}
-	depComponents = append(depComponents, orgStateReconciler(deps, logger)...)
+	depComponents = append(append(depComponents, orgStateReconciler(deps, logger)...), tierIntentDelivery(&deps, orgClient, logger)...)
 	deps.OrgProvisioner, err = orgProvisioner(authProxy, provisioningCred)
 	if err != nil {
 		closeComponents(depComponents)
@@ -568,7 +568,7 @@ func configureWith(
 		edge, err := NewEdgeServer(cfg, logger, billing.EdgeRoutes(billing.Deps{
 			Pool: deps.Pool, Stripe: deps.Stripe, Config: deps.BillingConfig, Logger: logger.With(slog.String("listener", "billing-edge")),
 			WebhookSecret: deps.StripeWebhookSecret, LicensePrivateKey: deps.LicensePrivateKey, StripeKey: deps.StripeSecretKey, Producer: deps.Producer,
-			PlatformRoles: deps.platformRoles(),
+			PlatformRoles: deps.platformRoles(), TierIntents: deps.TierIntents,
 		}))
 		if err != nil {
 			return nil, dependencyFailure(ctx, logger, "api_server", "api_billing_edge_server_config_failed", err)

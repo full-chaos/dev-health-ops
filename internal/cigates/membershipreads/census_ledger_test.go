@@ -95,6 +95,7 @@ internal/api/telemetry/report.go	handlers.recordHeartbeat	SELECT	organizations	i
 internal/api/telemetry/report.go	usageStats	SELECT	organizations	?	2
 internal/api/telemetry/report.go	usageStats	SELECT	organizations	id,tier	1
 internal/api/telemetry/report.go	usageStats	SELECT	users	?	2
+internal/api/tierintent/tierintent.go	const stateSQL	SELECT	organizations	id,managed_by,tier	1
 internal/apiservice/acr/store.go	organizationActive	SELECT	organizations	is_active	1
 internal/apiservice/acr/store.go	organizationExists	SELECT	organizations	-	1
 internal/apiservice/admin/auditlogs.go	const auditLogFrom	SELECT	memberships	org_id,user_id	1
@@ -165,7 +166,6 @@ internal/apiservice/admin/orgstore.go	pgStore.updateMembershipRole	UPDATE	member
 internal/apiservice/admin/orgstore.go	pgStore.updateOrganization	DYNAMIC-UPDATE	(dynamic)	-	1
 internal/apiservice/admin/orgstore.go	pgStore.updateOrganization	SELECT	organizations	created_at,description,id,is_active,managed_by,name,settings,slug,tier,updated_at	1
 internal/apiservice/admin/orgstore.go	pgStore.updateOrganization	UPDATE	organizations	description,is_active,managed_by,name,settings,tier,updated_at	1
-internal/apiservice/admin/orgstore.go	pgStore.updateOrganizationTier	UPDATE	organizations	managed_by,tier,updated_at	1
 internal/apiservice/admin/pagerduty.go	var pagerDutyDatasetFamilies	NAME	users	-	2
 internal/apiservice/admin/pagerduty.go	var pagerDutyDatasetScopes	NAME	users	-	1
 internal/apiservice/admin/platformstats.go	pgStore.platformStats	SELECT	memberships	-	1

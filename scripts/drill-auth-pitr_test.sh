@@ -165,5 +165,172 @@ else
 fi
 check "no export of \"\$@\" outside a non-empty guard" "$r"
 
+# preflight (CHAOS-14915): a host without an executable capper, a writable Go cache root or /proc/loadavg stops loud (exit 2)
+pre_fn="$(awk '/^preflight\(\) \{/{p=1} p{print} p&&/^\}/{exit}' "$script")"
+[[ -n "$pre_fn" ]] || { echo "drill-auth-pitr_test: the preflight() helper was not found" >&2; exit 1; }
+printf '0.10 0.10 0.10 1/100 1\n' >"$root/loadavg"
+: >"$root/afile"
+run_preflight() { # capped, cache root, loadavg file
+  local o rc
+  # shellcheck disable=SC2034 # read by the evaluated preflight() helper
+  o="$( (eval "$pre_fn"; capped="$1"; cache_root="$2"; loadavg_file="$3"; preflight) 2>&1 )" && rc=0 || rc=$?
+  printf '%s\nrc=%s\n' "$o" "$rc"
+}
+out="$(run_preflight "$root/capped.sh" "$root/cache" "$root/loadavg")"
+[[ "$out" == *rc=0 && -d "$root/cache/go-mod" && -d "$root/cache/go-build" && -d "$root/cache/go-tmp" ]] && r=ok || r=bad
+check "preflight passes and makes the three Go cache directories" "$r"
+out="$(run_preflight "$root/no-such-capper.sh" "$root/cache" "$root/loadavg")"
+[[ "$out" == *"is not executable"* && "$out" == *rc=2 ]] && r=ok || r=bad
+check "preflight stops when the capper is not executable" "$r"
+out="$(run_preflight "$root/capped.sh" "$root/afile/cache" "$root/loadavg")"
+[[ "$out" == *"is not writable"* && "$out" == *rc=2 ]] && r=ok || r=bad
+check "preflight stops when the Go cache root is not writable" "$r"
+out="$(run_preflight "$root/capped.sh" "$root/cache" "$root/no-such-loadavg")"
+[[ "$out" == *"is missing"* && "$out" == *rc=2 ]] && r=ok || r=bad
+check "preflight stops when /proc/loadavg is missing" "$r"
+# shellcheck disable=SC2016 # the literal text of the script
+grep -q 'cache_root="${DRILL_GO_CACHE_ROOT:-/var/lib/oci-cache}"' "$script" && grep -q 'export GOMODCACHE="$cache_root/go-mod" GOCACHE="$cache_root/go-build" GOTMPDIR="$cache_root/go-tmp"' "$script" && r=ok || r=bad
+check "the Go caches follow DRILL_GO_CACHE_ROOT and default to the oci root" "$r"
+
+# the timeout wrapper a runner passes as DRILL_CAPPED: -t SECONDS -- CMD [ARGS...]
+cap="$PWD/drill-capped-timeout.sh"
+rc=0
+bash "$cap" -t 1 -- sleep 5 >/dev/null 2>&1 || rc=$?
+[[ "$rc" -eq 124 ]] && r=ok || r=bad
+check "the wrapper ends a command at its time limit with 124" "$r"
+rc=0
+bash "$cap" -t 5 -- bash -c 'exit 7' >/dev/null 2>&1 || rc=$?
+[[ "$rc" -eq 7 ]] && r=ok || r=bad
+check "the wrapper passes the command's exit status" "$r"
+r=ok
+for bad_args in "-- true" "-t abc -- true" "-t 0 -- true" "-t 5 true" "-t 5 --" "-m 5 -t 5 -- true"; do
+  rc=0
+  # shellcheck disable=SC2086 # the words of one case
+  bash "$cap" $bad_args >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 2 ]] || r=bad
+done
+check "the wrapper refuses a call that is not -t SECONDS -- CMD (exit 2)" "$r"
+
+# the CI verdict (ci/check_auth_pitr_drill.sh): PASS only on exit 0, the exact result line, the exact password line and the evidence
+ci="$PWD/../ci/check_auth_pitr_drill.sh"
+[[ -f "$ci" ]] || { echo "drill-auth-pitr_test: ci/check_auth_pitr_drill.sh was not found" >&2; exit 1; }
+good_result='DRILL RESULT: PASS (b revokes-after-T-back=0, c reissued-different=0, p passwords-after-T-back=0, r reset-required=1)'
+good_pw='AUTH PASSWORD on the restored copy: old password accepted=0 of 1, new password accepted=0 of 1 (fenced must be 0 and 0; the unfenced baseline shows the gap)'
+mkfix() { # name, result line, password line, attempts json
+  mkdir -p "$root/v-$1"
+  printf 'noise\n%s\n%s\n' "$2" "$3" >"$root/v-$1/console.txt"
+  printf '%s\n' "$4" >"$root/v-$1/attempt-password-T-pitr.json"
+}
+good_json='{"attempts":[{"name":"auth-old"},{"name":"auth-new"}],"hash_null_rows":1}'
+verdict_of() { # name, rc
+  local o rc=0
+  # shellcheck disable=SC1090 # the CI script path is a variable
+  o="$( (source "$ci"; drill_verdict "$2" "$root/v-$1/console.txt" "$root/v-$1") 2>&1 )" || rc=$?
+  printf '%s|rc=%s\n' "$o" "$rc"
+}
+mkfix good "$good_result" "$good_pw" "$good_json"
+[[ "$(verdict_of good 0)" == "PASS|rc=0" ]] && r=ok || r=bad
+check "the verdict is PASS on exit 0, both exact lines and the evidence" "$r"
+[[ "$(verdict_of good 1)" == FAIL*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when the drill exited non-zero" "$r"
+mkfix r2 "${good_result/reset-required=1/reset-required=2}" "$good_pw" "$good_json"
+[[ "$(verdict_of r2 0)" == FAIL*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when r reset-required is not 1" "$r"
+mkfix sub "x $good_result" "$good_pw" "$good_json"
+[[ "$(verdict_of sub 0)" == FAIL*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when the result line is only part of a line" "$r"
+mkfix pw2 "$good_result" "${good_pw/of 1, new/of 2, new}" "$good_json"
+[[ "$(verdict_of pw2 0)" == FAIL*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when the password line says of 2" "$r"
+mkfix four "$good_result" "$good_pw" '{"attempts":[1,2,3,4],"hash_null_rows":1}'
+[[ "$(verdict_of four 0)" == FAIL*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when the evidence holds four attempts" "$r"
+mkfix hash3 "$good_result" "$good_pw" '{"attempts":[1,2],"hash_null_rows":3}'
+[[ "$(verdict_of hash3 0)" == FAIL*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when the evidence shows 3 hash rows" "$r"
+mkfix nojson "$good_result" "$good_pw" "$good_json"
+rm "$root/v-nojson/attempt-password-T-pitr.json"
+[[ "$(verdict_of nojson 0)" == FAIL*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when the password evidence file is missing" "$r"
+
+# the whole CI script with a fake drill: exit status, VERDICT file, and no secrets file in the artifact directory
+cat >"$root/fakedrill.sh" <<FAKE
+#!/usr/bin/env bash
+mkdir -p "\$DRILL_DIR/evidence"
+printf '%s\n' '$good_json' >"\$DRILL_DIR/evidence/attempt-password-T-pitr.json"
+printf '%s\n' '{"auth":{"old":"canary-not-a-credential"}}' >"\$DRILL_DIR/evidence/drill-password-secrets.json"
+printf 'summary\n' >"\$DRILL_DIR/evidence/summary.txt"
+if [ -n "\${DRILL_LEAK_VALUES_FILE:-}" ]; then printf '%s\n' 'fake-pg-password-0123456789ab' >"\$DRILL_LEAK_VALUES_FILE"; fi
+if [ "\${FAKE_LEAK:-}" = 1 ]; then printf '%s\n' 'leaked fake-pg-password-0123456789ab'; fi
+printf '%s\n%s\n' '$good_result' '$good_pw'
+exit "\${FAKE_RC:-0}"
+FAKE
+chmod 755 "$root/fakedrill.sh"
+rc=0
+DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run1" DRILL_ARTIFACT_DIR="$root/art1" bash "$ci" >"$root/out1" 2>&1 || rc=$?
+[[ "$rc" -eq 0 && "$(cat "$root/art1/VERDICT")" == PASS && -f "$root/art1/console.txt" && -f "$root/art1/evidence/summary.txt" && ! -e "$root/art1/evidence/drill-password-secrets.json" ]] && r=ok || r=bad
+check "the CI script passes on a good run and keeps no secrets file" "$r"
+rc=0
+FAKE_RC=3 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run2" DRILL_ARTIFACT_DIR="$root/art2" bash "$ci" >/dev/null 2>&1 || rc=$?
+[[ "$rc" -eq 1 && "$(head -n1 "$root/art2/VERDICT")" == FAIL* && -f "$root/art2/console.txt" ]] && r=ok || r=bad
+check "the CI script fails the step and keeps the console when the drill is red" "$r"
+
+# the leak scan of the artifact directory (CHAOS-14915): a clean directory passes; a planted secret value, DSN or JWT is caught,
+# the file is named (never printed) and a principal id is not a secret
+mkdir -p "$root/leak/evidence" "$root/leakev"
+printf 'fake-pg-password-0123456789ab\n' >"$root/leak-extra"
+printf '{"auth":{"email":"drill@example.test","principal_id":"11111111-2222-3333-4444-555555555555","old":"oldpass-0123456789abcd","new":"newpass-0123456789abcd"}}\n' >"$root/leakev/drill-password-secrets.json"
+printf '{"credential":{"name":"cred-one","value":"workload-secret-0123456789"}}\n' >"$root/leakev/attempt-secrets.json"
+printf 'DRILL RESULT: PASS\nprincipal 11111111-2222-3333-4444-555555555555 and drill@example.test\n' >"$root/leak/console.txt"
+printf 'summary\n' >"$root/leak/evidence/summary.txt"
+# shellcheck disable=SC1090
+(source "$ci"; leak_values "$root/leak-values" "$root/leak-extra" "$root/leakev")
+[[ "$(stat -c '%a' "$root/leak-values" 2>/dev/null || stat -f '%Lp' "$root/leak-values")" == 600 ]] && r=ok || r=bad
+check "the leak values file is mode 0600" "$r"
+r=ok
+for v in fake-pg-password-0123456789ab oldpass-0123456789abcd newpass-0123456789abcd workload-secret-0123456789; do
+  grep -qxF -- "$v" "$root/leak-values" || r=bad
+done
+! grep -qE 'example.test|11111111-2222|cred-one' "$root/leak-values" || r=bad
+check "the leak values hold the drill values and not the ids, e-mail or names" "$r"
+leak_of() { # directory
+  local o rc=0
+  # shellcheck disable=SC1090
+  o="$( (source "$ci"; leak_scan "$1" "$root/leak-values") 2>&1 )" || rc=$?
+  printf '%s|rc=%s\n' "$o" "$rc"
+}
+[[ "$(leak_of "$root/leak")" == "|rc=0" ]] && r=ok || r=bad
+check "a clean artifact directory passes the leak scan" "$r"
+plant_case() { # name, line planted in evidence/x.txt, expected output
+  printf 'ok line\n%s\n' "$2" >"$root/leak/evidence/x.txt"
+  local got
+  got="$(leak_of "$root/leak")"
+  rm -f "$root/leak/evidence/x.txt"
+  [[ "$got" == "evidence/x.txt|rc=1" ]] && r=ok || r=bad
+  check "the leak scan catches $1, names the file and prints no line" "$r"
+}
+plant_case "a Postgres password value" "pg=fake-pg-password-0123456789ab"
+plant_case "a drill password value" "x oldpass-0123456789abcd y"
+plant_case "a workload secret value" "workload-secret-0123456789"
+plant_case "a DSN with a password" "postgres://postgres:hunter22@127.0.0.1:55432/postgres?sslmode=disable"
+plant_case "a JWT" "token eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ4In0.c2ln"
+
+# the whole CI script when the drill leaks a value into its console: red, the console is removed, the VERDICT names the file only
+rc=0
+FAKE_LEAK=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run3" DRILL_ARTIFACT_DIR="$root/art3" bash "$ci" >"$root/out3" 2>&1 || rc=$?
+[[ "$rc" -eq 1 && "$(head -n1 "$root/art3/VERDICT")" == FAIL*console.txt* && ! -e "$root/art3/console.txt" && -f "$root/art3/evidence/summary.txt" ]] && r=ok || r=bad
+check "a value in the console fails the run and removes the console from the artifact" "$r"
+! grep -rqF 'fake-pg-password-0123456789ab' "$root/art3" && r=ok || r=bad
+check "the artifact directory of a leaking run holds no copy of the value" "$r"
+! grep -qF 'fake-pg-password-0123456789ab' "$root/out3" && grep -qx 'FAIL: leak in console.txt' "$root/out3" && [[ "$(grep -c . "$root/out3")" -eq 1 ]] && r=ok || r=bad
+check "a leaking run prints only FAIL: leak in <file> to the job log (stdout and stderr), never the value" "$r"
+[[ ! -e "$root/art1/console.txt" ]] && r=bad || r=ok
+check "a clean run still keeps its console (the leak scan does not remove clean files)" "$r"
+grep -qxF "$good_result" "$root/out1" && grep -qx PASS "$root/out1" && r=ok || r=bad
+check "a clean run prints its console and the VERDICT to the job log after the scan" "$r"
+# shellcheck disable=SC2016 # the literal text of the script
+grep -q 'DRILL_LEAK_VALUES_FILE' "$script" && grep -q 'POSTGRES_PASSWORD" "$DRILL_RUNTIME_PASSWORD" >"$DRILL_LEAK_VALUES_FILE"' "$script" && r=ok || r=bad
+check "the drill writes its two passwords to the values file the CI script names" "$r"
+
 [[ "$fails" -eq 0 ]] || { echo "drill-auth-pitr_test: $fails failure(s)" >&2; exit 1; }
 echo "drill-auth-pitr_test: ok"

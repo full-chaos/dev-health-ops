@@ -183,12 +183,13 @@ func TestGitHubTestsRunReportsCopyRepresentativeIsChosenByContent(t *testing.T) 
 			{"touching-exact-total", []string{"plain", "covered", "right-b", "total-b"}, [][]fxSuite{{leftB}, {leftB}, {rightB}, {leftB, rightB}},
 				map[string]string{"plain": drop, "covered": "kept", "right-b": "kept", "total-b": drop}, 2, true},
 			// Leg B as above (2) plus leg A's two shards (2) and its mismatched total (2), which touches only leg A: 6 suites.
+			// It advances: a lossless mismatch advances since CHAOS-14927.
 			{"exact-total-beside-an-independent-mismatch",
 				[]string{"plain", "covered", "right-b", "total-b", "left-a", "right-a", "total-a"},
 				[][]fxSuite{{leftB}, {leftB}, {rightB}, {leftB, rightB}, {leftA}, {rightA}, {badA, rightA}},
 				map[string]string{"plain": drop, "covered": "kept", "right-b": "kept", "total-b": drop, "left-a": "kept", "right-a": "kept", "total-a": mismatch}, 6, true},
 			// The copies are totals of two shards; the covered total disagrees with its shards (coverage), so it and its plain copy
-			// are kept and reported: 2 + 2 + 1 + 1 = 6 suites.
+			// are kept and reported: 2 + 2 + 1 + 1 = 6 suites. It advances: a lossless mismatch advances since CHAOS-14927.
 			{"copies-of-a-total", []string{"plain", "covered", "left-b", "right-b"}, [][]fxSuite{{leftB, rightB}, {leftB, rightB}, {leftB}, {rightB}},
 				map[string]string{"plain": mismatch, "covered": mismatch, "left-b": "kept", "right-b": "kept"}, 6, true},
 		} {

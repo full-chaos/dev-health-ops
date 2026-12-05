@@ -72,11 +72,14 @@ outcome: an aggregate and its parts, or two copies of one report. Every artifact
 is then kept and committed whole, and the run is reported with the reason
 `aggregate_mismatch`. Nothing is lost, and a later walk reads the same
 artifacts the same way, so the unit still stamps its watermark; the test-results
-window stays a coverage gap with that reason. The unit logs one warning:
+window stays a coverage gap with that reason. The unit logs one warning per
+such run:
 
 `provider run report artifacts match by case identity but disagree on outcome; all are kept and the watermark advances`
 
-and counts in `dev_health_cicd_partial_success_total{reason="aggregate_mismatch"}`.
+and counts in `dev_health_cicd_partial_success_total` under the reason
+`aggregate_mismatch` when the mismatch is the unit's only cause, else under
+`mixed`.
 
 The work-item family of every provider (GitHub, GitLab, Jira, Linear) is capped
 the same way, and a work-items unit holds exactly the half-open window

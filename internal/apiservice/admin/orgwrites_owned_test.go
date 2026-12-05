@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
+	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 )
 
 type fakeOrgWritesClient struct {
@@ -40,6 +41,20 @@ func (f *fakeOrgWritesClient) AdminUpdate(_ context.Context, org, actor uuid.UUI
 	return f.err
 }
 
+// orgWritesActor is the session superuser of patchOrgAs: a uuid that is not the organization's (validUUID), so a call
+// that sends the organization id as the actor is told apart from one that sends the session principal.
+const orgWritesActor = "7b1e9a54-3c2d-4f6e-9a8b-1c2d3e4f5a6b"
+
+// patchOrgAs is patchOrg by the superuser orgWritesActor, on organization validUUID.
+func patchOrgAs(h *handlers, body string) (code int, text string) {
+	r := answerWith(h.updateOrganization, http.MethodPatch, func(req *http.Request) *http.Request {
+		req = req.WithContext(policy.WithUser(req.Context(), &policy.User{IsSuperuser: true, UserID: orgWritesActor, ID: uuid.MustParse(orgWritesActor)}))
+		req = pathValues("org_id", validUUID)(req)
+		return withBody(body)(req)
+	})
+	return r.Code, r.Body.String()
+}
+
 func orgWritesHandlers(db *reactivationDB, writer orgreactivate.OrgWriter) *handlers {
 	h := newLifecycleHandlers(db, nil, nil)
 	h.orgWriter = writer
@@ -53,11 +68,14 @@ func TestOwnedAdminPatchSendsTheProfileFieldsToAuthBeforeAnyWrite(t *testing.T) 
 	log := &orderLog{}
 	db := &reactivationDB{log: log, found: true, active: true}
 	writer := &fakeOrgWritesClient{log: log}
-	code, text := patchOrg(orgWritesHandlers(db, writer), `{"name": "N", "description": "D", "settings": {"b": 1, "a": [2]}}`)
+	code, text := patchOrgAs(orgWritesHandlers(db, writer), `{"name": "N", "description": "D", "settings": {"b": 1, "a": [2]}}`)
 	if code != http.StatusOK {
 		t.Fatalf("answer %d %s", code, text)
 	}
-	if writer.admins != 1 || writer.org != uuid.MustParse(validUUID) || writer.actor != uuid.MustParse(validUUID) ||
+	if writer.actor == writer.org {
+		t.Fatalf("admin-update sent the organization %v as the actor; want the session superuser %s", writer.org, orgWritesActor)
+	}
+	if writer.admins != 1 || writer.org != uuid.MustParse(validUUID) || writer.actor != uuid.MustParse(orgWritesActor) ||
 		writer.name == nil || *writer.name != "N" || writer.description == nil || *writer.description != "D" || string(writer.settings) != `{"b":1,"a":[2]}` {
 		t.Fatalf("admin-update calls %d: org %v actor %v name %v description %v settings %s", writer.admins, writer.org, writer.actor,
 			writer.name, writer.description, writer.settings)

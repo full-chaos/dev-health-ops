@@ -84,5 +84,4 @@ TestStartEndsALegacyOpenRow	6
 TestStartEndsALegacyRowWithNoTarget	6
 TestSupersedeRefusesADelegatedPredecessor	6
 TestSweptFallbackKeepsAFractionalRefreshTTL	6
-TestSwitchOffStillEndsThePublicRow	6
 TestTheOldBuildsWritesStillRunOutsideCommit	6

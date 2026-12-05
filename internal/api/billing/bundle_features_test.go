@@ -8,16 +8,16 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 )
 
-// CHAOS-14804: a sync after the grant copy keeps ask_dev and never rebuilds the retired agent_context_runtime key into
-// org_licenses.features_override.
-func TestAddBundleFeatureKeysStoresTheRetiredKeyAsAskDev(t *testing.T) {
+// CHAOS-14926: the sync stores a bundle's agent_context_runtime key as agent_context_runtime (hosted MCP), never as ask_dev
+// (the in-app chat): neither key grants the other.
+func TestAddBundleFeatureKeysStoresAgentContextRuntimeAsGiven(t *testing.T) {
 	for _, c := range []struct {
 		features string
 		want     []string
 	}{
-		{`["git_sync", "agent_context_runtime"]`, []string{"ask_dev", "git_sync"}},
-		{`{"agent_context_runtime": true}`, []string{"ask_dev"}},
-		{`["ask_dev", "agent_context_runtime"]`, []string{"ask_dev"}},
+		{`["git_sync", "agent_context_runtime"]`, []string{"agent_context_runtime", "git_sync"}},
+		{`{"agent_context_runtime": true}`, []string{"agent_context_runtime"}},
+		{`["ask_dev", "agent_context_runtime"]`, []string{"agent_context_runtime", "ask_dev"}},
 		{`["ask_dev"]`, []string{"ask_dev"}},
 		{`"agent_context_runtime"`, []string{}},
 		{`["not_a_registry_key", "webhooks"]`, []string{"webhooks"}},

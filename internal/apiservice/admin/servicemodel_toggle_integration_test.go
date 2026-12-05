@@ -68,7 +68,7 @@ func TestServiceModelSelfServiceToggle(t *testing.T) {
 	root := repoRoot(t)
 
 	orgTeam, orgEnterprise, orgCommunity, orgNoACR, orgBilling, orgFresh := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	orgSavedBYO := uuid.New()
+	orgSavedBYO, orgAskDevOnly := uuid.New(), uuid.New()
 	adminID, memberID, superID := uuid.New(), uuid.New(), uuid.New()
 	serviceModelFlag := uuid.New()
 
@@ -89,7 +89,7 @@ func TestServiceModelSelfServiceToggle(t *testing.T) {
 			}{
 				"team": {orgTeam, "team"}, "enterprise": {orgEnterprise, "enterprise"}, "community": {orgCommunity, "community"},
 				"noacr": {orgNoACR, "team"}, "billing": {orgBilling, "team"}, "fresh": {orgFresh, "team"},
-				"savedbyo": {orgSavedBYO, "team"},
+				"savedbyo": {orgSavedBYO, "team"}, "askdevonly": {orgAskDevOnly, "team"},
 			} {
 				exec(`INSERT INTO organizations (id, slug, name, tier, managed_by, is_active, created_at, updated_at)
 VALUES ($1, $2, $2, $3, 'stripe', true, now(), now())`, org.id, "svcmodel-"+slug, org.tier)
@@ -114,6 +114,7 @@ SELECT $1, $2, id, $3, '{}'::json, $5, now(), now() FROM feature_flags WHERE key
 			for _, org := range []uuid.UUID{orgTeam, orgEnterprise, orgCommunity, orgBilling, orgFresh, orgSavedBYO} {
 				override(org, "agent_context_runtime", true, nil)
 			}
+			override(orgAskDevOnly, "ask_dev", true, nil)
 			exec(`INSERT INTO settings (id, org_id, category, key, value, is_encrypted, created_at, updated_at)
 VALUES (gen_random_uuid(), $1, 'llm', 'provider', 'anthropic', false, now(), now())`, orgSavedBYO.String())
 			promo := "billing: annual contract"
@@ -123,7 +124,7 @@ VALUES (gen_random_uuid(), $1, 'llm', 'provider', 'anthropic', false, now(), now
 				"member": {"user_id": memberID.String(), "email": "svcmodel-member@example.com", "org_id": orgTeam.String(), "role": "member"},
 				"super":  {"user_id": superID.String(), "email": "svcmodel-super@example.com", "is_superuser": true},
 			}
-			for slug, org := range map[string]uuid.UUID{"team": orgTeam, "enterprise": orgEnterprise, "community": orgCommunity, "noacr": orgNoACR, "billing": orgBilling, "fresh": orgFresh, "savedbyo": orgSavedBYO} {
+			for slug, org := range map[string]uuid.UUID{"team": orgTeam, "enterprise": orgEnterprise, "community": orgCommunity, "noacr": orgNoACR, "billing": orgBilling, "fresh": orgFresh, "savedbyo": orgSavedBYO, "askdevonly": orgAskDevOnly} {
 				tokens[slug] = map[string]any{"user_id": adminID.String(), "email": "svcmodel-admin@example.com", "org_id": org.String(), "role": "admin"}
 			}
 			return tokens
@@ -298,6 +299,15 @@ WHERE org_id = $1 AND resource_id = 'acr_service_model' ORDER BY created_at DESC
 			t.Fatalf("PUT noacr: status=%d body=%s, want 403", resp.status, resp.body)
 		}
 		if _, _, _, found := overrideRow(orgNoACR); found {
+			t.Fatal("a refused PUT wrote an override")
+		}
+	})
+
+	t.Run("ask_dev without agent_context_runtime is refused (refused_no_acr)", func(t *testing.T) {
+		if resp := put("askdevonly", true); resp.status != 403 {
+			t.Fatalf("PUT askdevonly: status=%d body=%s, want 403", resp.status, resp.body)
+		}
+		if _, _, _, found := overrideRow(orgAskDevOnly); found {
 			t.Fatal("a refused PUT wrote an override")
 		}
 	})

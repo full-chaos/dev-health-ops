@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
 	"github.com/full-chaos/dev-health-ops/internal/entitlements"
 )
@@ -16,8 +15,7 @@ import (
 // `admin org entitlements list|grant|revoke` manage the per-organization feature
 // overrides through internal/entitlements, the code the admin API also calls.
 // Each action prints one JSON object per line (list: one per override, none when
-// the organization has none; revoke of the retired agent_context_runtime: one for
-// ask_dev, then one for the retired key); a message that is not JSON goes to stderr.
+// the organization has none); a message that is not JSON goes to stderr.
 
 func orgGroup() cli.Command {
 	return cli.Command{
@@ -124,13 +122,12 @@ func runEntitlementsGrant(ctx context.Context, env cli.Env) int {
 	if code != 0 {
 		return code
 	}
-	grantKey := licensing.CanonicalFeatureKey(featureKey.value)
-	featureID, found, err := entitlements.FeatureIDByKey(ctx, op.Pool, grantKey)
+	featureID, found, err := entitlements.FeatureIDByKey(ctx, op.Pool, featureKey.value)
 	if err != nil {
 		return databaseFailure(env, err)
 	}
 	if !found {
-		fmt.Fprintf(env.Stdout, "Error: Feature flag '%s' not found\n", grantKey)
+		fmt.Fprintf(env.Stdout, "Error: Feature flag '%s' not found\n", featureKey.value)
 		return cli.ExitFailure
 	}
 	if err := entitlements.Grant(ctx, op.Pool, entitlements.GrantParams{
@@ -138,7 +135,7 @@ func runEntitlementsGrant(ctx context.Context, env cli.Env) int {
 	}); err != nil {
 		return databaseFailure(env, err)
 	}
-	line := map[string]any{"action": "grant", "org_id": org.String(), "feature_key": grantKey, "expires_at": nil}
+	line := map[string]any{"action": "grant", "org_id": org.String(), "feature_key": featureKey.value, "expires_at": nil}
 	if expires != nil {
 		line["expires_at"] = isoUTC(*expires)
 	}
@@ -166,24 +163,13 @@ func runEntitlementsRevoke(ctx context.Context, env cli.Env) int {
 	if code != 0 {
 		return code
 	}
-	// A grant by the retired key is stored as ask_dev, and a grant made before the key was retired sits on the retired key:
-	// revoking the retired key removes both.
-	keys := []string{licensing.CanonicalFeatureKey(featureKey.value)}
-	if keys[0] != featureKey.value {
-		keys = append(keys, featureKey.value)
+	removed, err := entitlements.Revoke(ctx, op.Pool, org, nil, featureKey.value)
+	if err != nil {
+		return databaseFailure(env, err)
 	}
-	for _, key := range keys {
-		removed, err := entitlements.Revoke(ctx, op.Pool, org, nil, key)
-		if err != nil {
-			return databaseFailure(env, err)
-		}
-		result := "not_present"
-		if removed > 0 {
-			result = "removed"
-		}
-		if code := printJSONLine(env, map[string]any{"action": "revoke", "org_id": org.String(), "feature_key": key, "result": result}); code != cli.ExitOK {
-			return code
-		}
+	result := "not_present"
+	if removed > 0 {
+		result = "removed"
 	}
-	return cli.ExitOK
+	return printJSONLine(env, map[string]any{"action": "revoke", "org_id": org.String(), "feature_key": featureKey.value, "result": result})
 }

@@ -596,9 +596,7 @@ func setPlanFeatureFlags(flags *pyjson.Object, keys []string) {
 }
 
 // addBundleFeatureKeys adds one bundle's features (a dict's keys, a list's
-// strings, else none) to set when the registry knows them. The retired
-// agent_context_runtime key is stored as ask_dev (CHAOS-14804), so a sync
-// after the grant copy keeps ask_dev and never rebuilds the retired key.
+// strings, else none) to set when the registry knows them, each key as given.
 func addBundleFeatureKeys(set map[string]bool, features pyjson.Value) {
 	var candidates []string
 	switch typed := features.(type) {
@@ -613,7 +611,7 @@ func addBundleFeatureKeys(set map[string]bool, features pyjson.Value) {
 	}
 	for _, key := range candidates {
 		if licensing.IsStandardFeature(key) {
-			set[licensing.CanonicalFeatureKey(key)] = true
+			set[key] = true
 		}
 	}
 }

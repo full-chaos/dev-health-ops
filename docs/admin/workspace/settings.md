@@ -122,7 +122,7 @@ budget window. Budget writes are unavailable while impersonating.
 ## ACR AI features
 
 An organization owner or administrator on a team or enterprise plan with Agent
-Context Runtime can turn ACR AI features (for example MCP investigations) on or
+Context Runtime (Ask Dev alone does not make the organization eligible) can turn ACR AI features (for example MCP investigations) on or
 off for the organization under **AI Setup > BYO LLM**. Off stops ACR AI
 features for your org, including when you use your own key. On by default once
 a BYO key is saved. The features run on the organization's saved BYO model. The

@@ -120,9 +120,10 @@ VALUES (gen_random_uuid(), 'ent_x', 'x', 'community', true, now(), now()), (gen_
 	}
 }
 
-// A grant by the retired agent_context_runtime is stored as ask_dev; a revoke by the same key must remove it, and the row a
-// grant made before the key was retired left on the retired key, so the organization has no access afterwards.
-func TestEntitlementsRevokeOfTheRetiredKeyRemovesTheAskDevGrant(t *testing.T) {
+// CHAOS-14926: agent_context_runtime (hosted MCP) and ask_dev (the in-app chat) are two entitlements. A grant by
+// agent_context_runtime stores agent_context_runtime, a revoke by it removes only that row, and an ask_dev row the
+// organization holds is never touched.
+func TestEntitlementsGrantAndRevokeOfAgentContextRuntimeTouchOnlyThatKey(t *testing.T) {
 	db := startDatabase(t)
 	ctx := context.Background()
 	if _, err := db.conn.Exec(ctx, `INSERT INTO organizations (id, slug, name, tier, is_active, created_at, updated_at)
@@ -130,12 +131,8 @@ VALUES ($1::uuid, 'org-' || $1::text, 'org', 'community', true, now(), now())`, 
 		t.Fatal(err)
 	}
 	if _, err := db.conn.Exec(ctx, `INSERT INTO org_feature_overrides (id, org_id, feature_id, is_enabled, config, reason, created_at, updated_at)
-SELECT gen_random_uuid(), $1::uuid, id, true, '{}'::json, 'before the key was retired', now(), now() FROM feature_flags WHERE key = 'agent_context_runtime'`, entOrgC); err != nil {
+SELECT gen_random_uuid(), $1::uuid, id, true, '{}'::json, 'chat grant', now(), now() FROM feature_flags WHERE key = 'ask_dev'`, entOrgC); err != nil {
 		t.Fatal(err)
-	}
-	code, out := entVerb(t, db, "grant", "--org-id", entOrgC, "--feature-key", "agent_context_runtime")
-	if got := entLines(t, out); code != 0 || len(got) != 1 || got[0]["feature_key"] != "ask_dev" {
-		t.Fatalf("grant by the retired key: exit %d %v", code, got)
 	}
 	allowed := func(key string) bool {
 		state, err := licensing.LoadState(ctx, db.conn, entOrgC, key, time.Now())
@@ -144,20 +141,74 @@ SELECT gen_random_uuid(), $1::uuid, id, true, '{}'::json, 'before the key was re
 		}
 		return licensing.Decide(key, state).Allowed
 	}
-	if !allowed("ask_dev") || !allowed("agent_context_runtime") {
-		t.Fatal("setup: the organization holds no grant on both keys")
+	storedKeys := func() string {
+		var keys string
+		if err := db.conn.QueryRow(ctx, `SELECT coalesce(string_agg(f.key, ',' ORDER BY f.key), '') FROM org_feature_overrides o
+JOIN feature_flags f ON f.id = o.feature_id WHERE o.org_id = $1::uuid`, entOrgC).Scan(&keys); err != nil {
+			t.Fatal(err)
+		}
+		return keys
+	}
+
+	code, out := entVerb(t, db, "grant", "--org-id", entOrgC, "--feature-key", "agent_context_runtime")
+	if got := entLines(t, out); code != 0 || len(got) != 1 || got[0]["feature_key"] != "agent_context_runtime" {
+		t.Fatalf("grant of agent_context_runtime: exit %d %q", code, out)
+	}
+	if keys := storedKeys(); keys != "agent_context_runtime,ask_dev" {
+		t.Fatalf("stored keys %q, want agent_context_runtime,ask_dev", keys)
+	}
+	if !allowed("agent_context_runtime") || !allowed("ask_dev") {
+		t.Fatal("after the grant the organization does not hold both its own grants")
 	}
 
 	code, out = entVerb(t, db, "revoke", "--org-id", entOrgC, "--feature-key", "agent_context_runtime")
 	got := entLines(t, out)
-	if code != 0 || len(got) != 2 || got[0]["feature_key"] != "ask_dev" || got[0]["result"] != "removed" ||
-		got[1]["feature_key"] != "agent_context_runtime" || got[1]["result"] != "removed" {
-		t.Fatalf("revoke by the retired key: exit %d %v", code, got)
+	if code != 0 || len(got) != 1 || got[0]["feature_key"] != "agent_context_runtime" || got[0]["result"] != "removed" {
+		t.Fatalf("revoke of agent_context_runtime: exit %d %q", code, out)
 	}
-	if _, out = entVerb(t, db, "list", "--org-id", entOrgC); len(entLines(t, out)) != 0 {
-		t.Fatalf("an override is left after the revoke: %q", out)
+	if keys := storedKeys(); keys != "ask_dev" {
+		t.Fatalf("stored keys %q after the revoke, want ask_dev (the chat grant stays)", keys)
 	}
-	if allowed("ask_dev") || allowed("agent_context_runtime") {
-		t.Fatal("the organization still has access after the revoke by the retired key")
+	if allowed("agent_context_runtime") || !allowed("ask_dev") {
+		t.Fatal("after the revoke agent_context_runtime is still open or ask_dev is closed")
+	}
+}
+
+// CHAOS-14926: a bundle created with agent_context_runtime keeps that key, and an assign-org of agent_context_runtime
+// stores an agent_context_runtime override; neither becomes ask_dev.
+func TestBundlesKeepTheAgentContextRuntimeKey(t *testing.T) {
+	db := startDatabase(t)
+	ctx := context.Background()
+	if _, err := db.conn.Exec(ctx, `INSERT INTO organizations (id, slug, name, tier, is_active, created_at, updated_at)
+VALUES ($1::uuid, 'org-' || $1::text, 'org', 'community', true, now(), now())`, entOrgB); err != nil {
+		t.Fatal(err)
+	}
+	run := func(verb func(context.Context, cli.Env) int, args ...string) (int, string) {
+		env := map[string]string{"MIGRATION_DATABASE_URI": db.uri}
+		lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+		var stdout, stderr bytes.Buffer
+		code := verb(ctx, cli.Env{Args: args, Lookup: lookup, Stdout: &stdout, Stderr: &stderr})
+		return code, stdout.String() + stderr.String()
+	}
+	if code, out := run(runBundlesCreate, "--key", "mcp-plan", "--name", "MCP", "--features", "git_sync,agent_context_runtime"); code != 0 {
+		t.Fatalf("bundles create: exit %d %q", code, out)
+	}
+	var features string
+	if err := db.conn.QueryRow(ctx, `SELECT features::text FROM feature_bundles WHERE key = 'mcp-plan'`).Scan(&features); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(features, `"agent_context_runtime"`) || strings.Contains(features, `"ask_dev"`) {
+		t.Fatalf("bundle features %s, want agent_context_runtime and no ask_dev", features)
+	}
+	if code, out := run(runBundlesAssignOrg, "--org-id", entOrgB, "--feature-key", "agent_context_runtime"); code != 0 || !strings.Contains(out, "'agent_context_runtime'") {
+		t.Fatalf("bundles assign-org: exit %d %q", code, out)
+	}
+	var keys string
+	if err := db.conn.QueryRow(ctx, `SELECT coalesce(string_agg(f.key, ',' ORDER BY f.key), '') FROM org_feature_overrides o
+JOIN feature_flags f ON f.id = o.feature_id WHERE o.org_id = $1::uuid`, entOrgB).Scan(&keys); err != nil {
+		t.Fatal(err)
+	}
+	if keys != "agent_context_runtime" {
+		t.Fatalf("stored override keys %q, want agent_context_runtime", keys)
 	}
 }

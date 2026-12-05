@@ -53,6 +53,11 @@ organization-scoped `OrgFeatureOverride` for a support-approved grant or
 revocation. The global `FeatureFlag.is_enabled` kill switch still wins over both
 paths, and expired organization overrides are ignored.
 
+`ask_dev` (the in-app Ask Dev chat) is a separate entitlement: it does not grant
+`agent_context_runtime`, and `agent_context_runtime` does not grant it. Every
+write path (the billing bridge, the admin feature-overrides route, the `dho admin`
+grant and bundle verbs) stores the key it is given.
+
 Self-hosted default license payloads also report the key as `false`. A
 self-hosted deployment must not infer hosted ACR access from its license tier.
 

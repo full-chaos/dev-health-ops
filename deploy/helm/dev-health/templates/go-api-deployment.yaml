@@ -168,6 +168,7 @@ shell, no sleep binary): the native sleep action, a Kubernetes >= 1.30 feature (
 {{- end }}
 {{- range .Values.goApi.extraEnv }}
 {{- if hasPrefix "AUTH_PROXY_" (upper (trim .name)) }}{{- fail "goApi.extraEnv must not set AUTH_PROXY_*: authService.phase renders them, and the chart checks the phase" }}{{- end }}
+{{- if eq (upper (trim .name)) "AUTH_ORG_WRITES_OWNED" }}{{- fail "goApi.extraEnv must not set AUTH_ORG_WRITES_OWNED: authService.orgWritesOwned renders it, for auth-service and the auth-migrate and auth-grants Jobs too" }}{{- end }}
 {{- if eq (upper (trim .name)) "AUTH_USERS_OWNED" }}{{- fail "goApi.extraEnv must not set AUTH_USERS_OWNED: authService.phase renders it, for auth-service and the auth-migrate and auth-grants Jobs too" }}{{- end }}
 {{- if eq (upper (trim .name)) "AUTH_PLATFORM_ROLES_OWNED" }}{{- fail "goApi.extraEnv must not set AUTH_PLATFORM_ROLES_OWNED: authService.platformRolesOwned renders it, for auth-service, query-api and the auth Jobs too" }}{{- end }}
 {{- if and (eq (toString .name) "AUTH_SSO_PROVIDERS_OWNED") (not (include "dev-health.ssoProvidersOwned" $)) (or (not (hasKey . "value")) (eq (lower (trim (toString .value))) "true")) }}{{- fail "goApi.extraEnv sets AUTH_SSO_PROVIDERS_OWNED on (or by valueFrom, which the render cannot read) while authService.ssoProvidersOwned is false: auth-service then mounts none of the 7 SSO provider routes, go-api answers 503 on all 7, and activate and deactivate regress; set authService.ssoProvidersOwned first, or remove the entry" }}{{- end }}
@@ -406,6 +407,10 @@ spec:
             {{- include "dev-health.authTableSwitchEnv" . | trim | nindent 12 }}
             {{- if eq (include "dev-health.platformRolesOwned" .) "true" }}
             - name: AUTH_PLATFORM_ROLES_OWNED
+              value: "true"
+            {{- end }}
+            {{- if eq (include "dev-health.orgWritesOwned" .) "true" }}
+            - name: AUTH_ORG_WRITES_OWNED
               value: "true"
             {{- end }}
             {{- with (include "dev-health.authzEnforceGoApi" .) }}

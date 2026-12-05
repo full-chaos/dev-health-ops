@@ -351,11 +351,8 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 		if v, present := errs.OptionalBool(object, "is_active"); present {
 			patch.IsActive = &v
 		}
-		// settings is genuinely Optional here (`dict[str, Any] | None =
-		// None`, distinct from create's pydantic-default shape): absent or
-		// explicit null both mean "leave it alone"; a present non-object
-		// value is a dict_type 422, not silently accepted -- a live round
-		// found `{"settings":[]}` stored verbatim as an array.
+		// settings is genuinely Optional here (`dict[str, Any] | None = None`, distinct from create's pydantic-default shape):
+		// absent or explicit null both mean "leave it alone"; a present non-object value is a dict_type 422, not silently accepted -- a live round found `{"settings":[]}` stored verbatim as an array.
 		if value, present := errs.OptionalAnyDict(object, "settings"); present {
 			if encoded, err := pyjson.Marshal(value); err == nil {
 				patch.Settings = encoded
@@ -367,6 +364,9 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var authActive orgAuthStateFunc
+	if h.orgWriter != nil && !h.adminUpdateInAuth(w, r, orgID, patch) {
+		return
+	}
 	if patch.IsActive != nil {
 		accepted, ok := h.orgStatusInAuth(w, r, orgID, *patch.IsActive)
 		if !ok {
@@ -376,7 +376,7 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 			authActive = h.authStateHook(orgID, *accepted)
 		}
 	}
-	updated, err := h.store.updateOrganization(ctx, orgID, patch, authActive)
+	updated, err := h.updateOrganizationRow(ctx, orgID, patch, authActive)
 	if err != nil {
 		h.logger.ErrorContext(ctx, "admin: update organization failed", "error", err)
 		policy.WriteInternal(w)

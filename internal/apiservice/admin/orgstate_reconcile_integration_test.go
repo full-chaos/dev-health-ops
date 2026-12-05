@@ -994,3 +994,27 @@ func TestReconcileAResumedPassThatCoversARowKeepsItsCursor(t *testing.T) {
 		t.Fatalf("pass 3 read %v, want it to resume at %s", got, orgs[2])
 	}
 }
+
+// With the switch on (auth-service owns the organization writes), a pass writes nothing: a drift is one WARN line and
+// the row keeps its is_active and updated_at, and the row is never locked during the read.
+func TestReconcileWithTheWritesOwnedCountsADriftAndWritesNothing(t *testing.T) {
+	ctx, pool := startOrgsDB(t)
+	auth := newPassAuth()
+	org := seedOrg(ctx, t, pool, false)
+	auth.set(org, "active")
+	before := updatedAt(ctx, t, pool, org)
+	auth.onRead = func(int, uuid.UUID) {
+		if err := probeRow(ctx, t, pool, org, "UPDATE"); err != nil {
+			t.Errorf("the row is locked during the read with the writes owned: %v", err)
+		}
+	}
+	r, log := reconcilerFor(pool, auth)
+	r.WithWritesOwned(true)
+	boundedPass(ctx, r)
+	if storedActive(ctx, t, pool, org) || !updatedAt(ctx, t, pool, org).Equal(before) {
+		t.Fatal("the pass wrote the row with the writes owned")
+	}
+	if log.count(reconciledLine) != 0 || log.count("level=WARN") != 1 || log.count("org_id="+org.String()) != 1 {
+		t.Fatalf("want one WARN drift line and no fixed line:\n%s", log.text())
+	}
+}

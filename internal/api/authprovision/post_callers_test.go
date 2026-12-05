@@ -97,8 +97,13 @@ func TestEveryPostCallerKeepsItsNonSuccessOutcomes(t *testing.T) {
 		_, err := reactivate(t, s).State(ctx, org)
 		return err
 	}
-	if len(callers) < 19 {
-		t.Fatalf("%d callers in the table, want at least 19 (every one of the 16 Core.Post call sites, the shared ones through one method each)", len(callers))
+	callers["Profile"] = func(t *testing.T, s *usersServer) error { return reactivate(t, s).Profile(ctx, org, actor, nil, nil) }
+	callers["OnboardingSkip"] = func(t *testing.T, s *usersServer) error { return reactivate(t, s).OnboardingSkip(ctx, org, actor) }
+	callers["AdminUpdate"] = func(t *testing.T, s *usersServer) error {
+		return reactivate(t, s).AdminUpdate(ctx, org, actor, nil, nil, nil)
+	}
+	if len(callers) < 22 {
+		t.Fatalf("%d callers in the table, want at least 22 (every one of the 17 Core.Post call sites, the shared ones through one method each)", len(callers))
 	}
 	unavailable := func(err error) bool {
 		return errors.Is(err, authprovision.ErrUnavailable) || errors.Is(err, orgreactivate.ErrUnavailable)

@@ -43,6 +43,7 @@ var isolatedTests = map[string][]string{
 		"TestChainRevision",
 		"TestCommandEndToEnd",
 		"TestConcurrentUpgradesApplyEachChainRevisionOnce",
+		"TestDowngradeArchived0152RevertsTo0151OnARealDatabase",
 		"TestDowngradeFailureMidWalkRollsBackTheWholeWalk",
 		"TestDowngradeFloorCasesOnARealSingleHeadDatabase",
 		"TestDowngradeRefusalsLeaveTheDatabaseAlone",

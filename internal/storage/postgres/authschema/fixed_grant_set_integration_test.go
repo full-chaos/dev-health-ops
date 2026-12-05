@@ -13,8 +13,8 @@ import (
 // public rows named "public.<object>", deduplicated and sorted by the narrowing ratchet, and digested by it. The
 // digest does not depend on the role name, so FORM-13359-1 reads the same value on a live database.
 const (
-	fixedOwnedGrantSetDigest = "0000000000000000"
-	fixedOwnedGrantSetRows   = 0
+	fixedOwnedGrantSetDigest = "5a6cfb4129e78a27"
+	fixedOwnedGrantSetRows   = 297
 )
 
 func fixedOwnedGrantSet(t *testing.T, f *orderFixture, schema string) []GrantRecord {

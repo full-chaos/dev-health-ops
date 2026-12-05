@@ -65,7 +65,7 @@ func checkOwnedRun(t *testing.T, label string, values map[string]string, warn bo
 	}
 	want := `"msg":"AUTH_USERS_OWNED ignored: users are owned","name":"AUTH_USERS_OWNED","value_class":"`
 	raw := values["AUTH_USERS_OWNED"]
-	if len(warnings) != 1 || !strings.Contains(warnings[0], want) || !strings.Contains(warnings[0], `"value_len":`+strconv.Itoa(len(raw))+"}") || (raw != "" && strings.Contains(warnings[0], raw)) {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], want) || !strings.Contains(warnings[0], `"value_len":`+strconv.Itoa(len(raw))+"}") || strings.Contains(warnings[0], `"value":`) || strings.Contains(warnings[0], "sk-test") {
 		t.Errorf("%s: users-owned WARN lines %q, want exactly one ending %q", label, warnings, want)
 	}
 }

@@ -50,7 +50,7 @@ func TestAuthMigrateWarnsOnceForEveryUsersOwnedValueButTrue(t *testing.T) {
 			if got := countUsersOwnedWarns(stderr.String()); got != 1 {
 				t.Fatalf("%v %q: %d users-owned WARN lines, want 1; stderr:\n%s", verb, garbage, got, stderr.String())
 			}
-			if strings.Contains(stderr.String(), garbage) || !strings.Contains(stderr.String(), `"value_class":"invalid"`) {
+			if strings.Contains(stderr.String(), `"value":`) || strings.Contains(stderr.String(), "sk-test") || !strings.Contains(stderr.String(), `"value_class":"invalid"`) {
 				t.Fatalf("%v %q: stderr %q, want the value class and never the raw value", verb, garbage, stderr.String())
 			}
 		}

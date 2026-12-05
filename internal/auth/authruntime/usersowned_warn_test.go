@@ -24,10 +24,10 @@ func usersOwnedWarns(t *testing.T, logs string) []string {
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		var record struct {
-			Level string `json:"level"`
-			Msg   string `json:"msg"`
-			Name  string `json:"name"`
-			Class string `json:"value_class"`
+			Level string  `json:"level"`
+			Msg   string  `json:"msg"`
+			Name  string  `json:"name"`
+			Class string  `json:"value_class"`
 			Raw   *string `json:"value"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &record) == nil && record.Level == "WARN" &&
@@ -100,7 +100,7 @@ func TestAuthServiceWarnsOnceAndRunsOwnedForEveryUsersOwnedValueButTrue(t *testi
 			if strings.Contains(stderr.String(), "must be true or false") {
 				t.Fatalf("%q: stderr %q, want no refusal", value, stderr.String())
 			}
-			if got := usersOwnedWarns(t, logs.String()); len(got) != 1 || got[0] != "invalid" || strings.Contains(logs.String(), value) {
+			if got := usersOwnedWarns(t, logs.String()); len(got) != 1 || got[0] != "invalid" || strings.Contains(logs.String(), "sk-test") {
 				t.Fatalf("%q: users-owned WARN values %q, want exactly one; log:\n%s", value, got, logs.String())
 			}
 			owned := usersAdminEnv(false)

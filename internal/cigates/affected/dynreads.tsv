@@ -510,6 +510,7 @@ internal/mintcli/envelopekeys	main_test.go
 internal/operationalordering	finalreads_test.go
 internal/pgmigrate	archive_fixture_integration_test.go
 internal/pgmigrate	archive_test.go
+internal/pgmigrate	downgrade_integration_test.go
 internal/pgmigrate	indexbuild_test.go
 internal/pgmigrate	repo_inputs_test.go
 internal/pgmigrate	squash_test.go

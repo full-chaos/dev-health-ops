@@ -786,8 +786,11 @@
       "classification": "protected",
       "current_state_cache_behavior": "none: per-request read (internal/api/policy/request_reads.go:13)",
       "delegated_bearer": "denied",
-      "disclosure_behavior": "path domain, behaviour today: go-api passes the domain text to auth-service unchanged; auth-service reads only the caller organization's proof of that domain and answers sso_domain_proof_not_found for any other, so the answer does not tell another organization's proof from none (internal/auth/authapi/provisioning_ssodomain.go)",
-      "gaps": [],
+      "disclosure_behavior": null,
+      "gaps": [
+        "action: none on purpose: the SSO domain proof routes have no decision-point action; auth-service's actor rule (an active owner or admin of the organization, or a platform admin) decides each call, and go-api reads no role",
+        "disclosure_behavior: the path domain is passed to auth-service unchanged; auth-service reads only the caller organization's proof of that domain and answers sso_domain_proof_not_found for any other, so the answer names no other organization; the 404 site, the scoping lookup and the 403 guard are auth-service's and are not traced to anchors in this record"
+      ],
       "graphql_field_name": null,
       "id": "DELETE /api/v1/auth/sso/domains/{domain} [dev-health-ops-api @api]",
       "impersonation_policy": "subject_to_impersonation_override",
@@ -5482,7 +5485,9 @@
       "current_state_cache_behavior": "none: per-request read (internal/api/policy/request_reads.go:13)",
       "delegated_bearer": "allowed",
       "disclosure_behavior": "no path resource id, behaviour today: the route acts only in the caller's organization context; once any body-first validation has run, a caller with no organization context answers 403 unless the route is on the org-less list (internal/api/policy/guard.go:198; internal/api/policy/orgless.go:26); auth-service decides the caller's role (its actor rule) and answers only the caller organization's proofs",
-      "gaps": [],
+      "gaps": [
+        "action: none on purpose: the SSO domain proof routes have no decision-point action; auth-service's actor rule (an active owner or admin of the organization, or a platform admin) decides each call, and go-api reads no role"
+      ],
       "graphql_field_name": null,
       "id": "GET /api/v1/auth/sso/domains [dev-health-ops-api @api]",
       "impersonation_policy": "subject_to_impersonation_override",
@@ -13734,7 +13739,9 @@
       "current_state_cache_behavior": "none: per-request read (internal/api/policy/request_reads.go:13)",
       "delegated_bearer": "denied",
       "disclosure_behavior": "no path resource id, behaviour today: the route acts only in the caller's organization context; once any body-first validation has run, a caller with no organization context answers 403 unless the route is on the org-less list (internal/api/policy/guard.go:198; internal/api/policy/orgless.go:26); auth-service decides the caller's role (its actor rule) and answers only the caller organization's proofs",
-      "gaps": [],
+      "gaps": [
+        "action: none on purpose: the SSO domain proof routes have no decision-point action; auth-service's actor rule (an active owner or admin of the organization, or a platform admin) decides each call, and go-api reads no role"
+      ],
       "graphql_field_name": null,
       "id": "POST /api/v1/auth/sso/domains [dev-health-ops-api @api]",
       "impersonation_policy": "subject_to_impersonation_override",
@@ -13799,8 +13806,11 @@
       "classification": "protected",
       "current_state_cache_behavior": "none: per-request read (internal/api/policy/request_reads.go:13)",
       "delegated_bearer": "denied",
-      "disclosure_behavior": "path domain, behaviour today: go-api passes the domain text to auth-service unchanged; auth-service reads only the caller organization's proof of that domain and answers sso_domain_proof_not_found for any other, so the answer does not tell another organization's proof from none (internal/auth/authapi/provisioning_ssodomain.go)",
-      "gaps": [],
+      "disclosure_behavior": null,
+      "gaps": [
+        "action: none on purpose: the SSO domain proof routes have no decision-point action; auth-service's actor rule (an active owner or admin of the organization, or a platform admin) decides each call, and go-api reads no role",
+        "disclosure_behavior: the path domain is passed to auth-service unchanged; auth-service reads only the caller organization's proof of that domain and answers sso_domain_proof_not_found for any other, so the answer names no other organization; the 404 site, the scoping lookup and the 403 guard are auth-service's and are not traced to anchors in this record"
+      ],
       "graphql_field_name": null,
       "id": "POST /api/v1/auth/sso/domains/{domain}/verify [dev-health-ops-api @api]",
       "impersonation_policy": "subject_to_impersonation_override",

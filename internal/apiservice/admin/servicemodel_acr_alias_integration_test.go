@@ -16,10 +16,10 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 )
 
-// The self-service acr_service_model toggle's precondition stays ask_dev OR
-// agent_context_runtime (CHAOS-14926, acp C3: a guard, not a red cell), through
-// the real state load on migrated tables. The refusal reason keeps its wire string.
-func TestServiceModelACRPreconditionIsAskDevOrTheLegacyGrant(t *testing.T) {
+// The self-service acr_service_model toggle's precondition is agent_context_runtime
+// only (CHAOS-14926; owner decision, CHAOS-14922, 2026-12-05): ask_dev alone does not open it.
+// Through the real state load on migrated tables. The refusal reason keeps its wire string.
+func TestServiceModelACRPreconditionIsAgentContextRuntimeOnly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	instance, err := containers.StartPostgres(ctx)
@@ -60,7 +60,7 @@ func TestServiceModelACRPreconditionIsAskDevOrTheLegacyGrant(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := tc.askDev || tc.legacy
+			want := tc.legacy
 			if state.acrAllowed != want {
 				t.Fatalf("acrAllowed = %v, want %v", state.acrAllowed, want)
 			}

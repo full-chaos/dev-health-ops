@@ -243,7 +243,7 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 			// SSO_STATE_SECRET only (statePurposeSecrets);
 			// HKDF derives one key per protocol from it (state.go).
 			Cipher: deps.Decryptor, StateSecret: deps.SSOStateSecret, Inner: proxy.inner,
-			Issuer: deps.SessionIssuer, PlatformRoles: deps.platformRoles(), Providers: deps.SSOProviders, OrgEntitled: deps.SSOOrgEntitled,
+			Issuer: deps.SessionIssuer, PlatformRoles: deps.platformRoles(), Providers: deps.SSOProviders, Domains: deps.SSODomains, OrgEntitled: deps.SSOOrgEntitled,
 		})...)
 		billing.LogUnconfigured(logger, deps.StripeWebhookSecret, deps.StripeSecretKey)
 		routes = append(routes, billing.Routes(billing.Deps{
@@ -424,6 +424,7 @@ func configureWith(
 		return nil, dependencyFailure(ctx, logger, "api_users_owned", "api_users_owned_config_invalid", err)
 	}
 	deps.SSOProvidersOwned = ParseSSOProvidersOwned(envsecrets.ProcessLookup, authProxy, logger)
+	ssoDomainProofs := ParseSSODomainProofs(envsecrets.ProcessLookup, authProxy, logger)
 	deps.PlatformRolesOwned, err = rule.OwnedFromLookup(envsecrets.ProcessLookup)
 	if err != nil {
 		closeComponents(depComponents)
@@ -496,6 +497,7 @@ func configureWith(
 		return nil, dependencyFailure(ctx, logger, "api_access_verify", "api_access_verify_config_invalid", err)
 	}
 	deps.SSOProviders = ssoProvidersClient(authProxy, deps.SSOProvidersOwned, sharedWorkloadClient(provisioningCred, sessionCred), logger)
+	deps.SSODomains = ssoDomainsClient(authProxy, ssoDomainProofs, sharedWorkloadClient(provisioningCred, sessionCred), logger)
 	deps.UsersAdmin, err = usersAdminClient(authProxy, sharedWorkloadClient(provisioningCred, sessionCred))
 	if err != nil {
 		closeComponents(depComponents)

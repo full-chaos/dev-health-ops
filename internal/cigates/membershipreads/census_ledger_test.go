@@ -42,6 +42,7 @@ internal/api/orgs/orgs.go	handlers.entitlements	SELECT	organizations	id,tier	1
 internal/api/orgs/orgs.go	handlers.loadOrg	SELECT	organizations	description,id,is_active,name,slug,tier	1
 internal/api/orgs/orgs.go	handlers.updateOwnOrg	SELECT	memberships	role	1
 internal/api/orgs/orgs.go	handlers.updateOwnOrg	UPDATE	organizations	description,name,updated_at	1
+internal/api/orgs/orgs_owned.go	ownedOrgHandlers.updateOwnOrg	SELECT	memberships	role	1
 internal/api/policy/legacycounters.go	const kindReadImpersonation	NAME	impersonation_sessions	-	1
 internal/api/policy/legacycounters.go	const kindReadMemberships	NAME	memberships	-	1
 internal/api/policy/legacycounters.go	const kindReadUsers	NAME	users	-	1
@@ -119,7 +120,8 @@ internal/apiservice/admin/invites.go	handlers.createInvite	INSERT	org_invites	cr
 internal/apiservice/admin/invites.go	handlers.createInvite	SELECT	org_invites	-	1
 internal/apiservice/admin/invites.go	pgStore.inviterIdentity	SELECT	users	email,full_name	1
 internal/apiservice/admin/llmsettings.go	handlers.byoLLMAccessOrg	SELECT	organizations	id	1
-internal/apiservice/admin/org_acr_revoke.go	handlers.revokeACRBeforeDelete	UPDATE	organizations	is_active,updated_at	1
+internal/apiservice/admin/org_acr_revoke.go	handlers.disableBeforeDelete	SELECT	organizations	is_active	1
+internal/apiservice/admin/org_acr_revoke.go	handlers.disableBeforeDelete	UPDATE	organizations	is_active,updated_at	1
 internal/apiservice/admin/orgdeletion.go	const orgDeletionMembershipCountSQL	SELECT	memberships	-	1
 internal/apiservice/admin/orgdeletion.go	deletionTarget.countSQL	DYNAMIC-SELECT	(dynamic)	-	1
 internal/apiservice/admin/orgdeletion.go	deletionTarget.deleteSQL	DYNAMIC-DELETE	(dynamic)	-	1
@@ -139,6 +141,7 @@ internal/apiservice/admin/orgdeletion_targets.go	var orgDeletionTargets	NAME	org
 internal/apiservice/admin/orgs_provision.go	pgStore.inviteByID	SELECT	org_invites	accepted_at,created_at,email,expires_at,id,invited_by_id,org_id,role,status,updated_at	1
 internal/apiservice/admin/orgs_provision.go	pgStore.isSuperuserSQL	SELECT	users	?	1
 internal/apiservice/admin/orgs_provision.go	pgStore.soleOwner	SELECT	memberships	user_id	1
+internal/apiservice/admin/orgstate_reconcile.go	OrgStateReconciler.countDrift	SELECT	organizations	is_active	1
 internal/apiservice/admin/orgstate_reconcile.go	OrgStateReconciler.fix	SELECT	organizations	is_active	1
 internal/apiservice/admin/orgstate_reconcile.go	OrgStateReconciler.fix	UPDATE	organizations	is_active,updated_at	1
 internal/apiservice/admin/orgstate_reconcile.go	OrgStateReconciler.page	SELECT	organizations	id,is_active	1
@@ -162,6 +165,7 @@ internal/apiservice/admin/orgstore.go	pgStore.updateMembershipRole	UPDATE	member
 internal/apiservice/admin/orgstore.go	pgStore.updateOrganization	DYNAMIC-UPDATE	(dynamic)	-	1
 internal/apiservice/admin/orgstore.go	pgStore.updateOrganization	SELECT	organizations	created_at,description,id,is_active,managed_by,name,settings,slug,tier,updated_at	1
 internal/apiservice/admin/orgstore.go	pgStore.updateOrganization	UPDATE	organizations	description,is_active,managed_by,name,settings,tier,updated_at	1
+internal/apiservice/admin/orgstore.go	pgStore.updateOrganizationTier	UPDATE	organizations	managed_by,tier,updated_at	1
 internal/apiservice/admin/pagerduty.go	var pagerDutyDatasetFamilies	NAME	users	-	2
 internal/apiservice/admin/pagerduty.go	var pagerDutyDatasetScopes	NAME	users	-	1
 internal/apiservice/admin/platformstats.go	pgStore.platformStats	SELECT	memberships	-	1

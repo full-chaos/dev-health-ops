@@ -9,9 +9,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
+	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
 )
+
+// orgWriter is auth-service's organization write client (AUTH_ORG_WRITES_OWNED); nil leaves go-api the writer.
+type orgWriter = orgreactivate.OrgWriter
 
 // onboardingState is OnboardingStateResponse. The routes' `-> Any` return
 // annotation makes FastAPI serialize the returned model as its response
@@ -184,6 +189,14 @@ func (h handlers) skipIntegration(w http.ResponseWriter, r *http.Request) {
 		refuseText(w, http.StatusForbidden, "organization_membership_required")
 		return
 	}
+	if h.OrgWriter != nil {
+		_ = tx.Rollback(ctx)
+		if !h.skipIntegrationOwned(w, r, *orgID, *userID) {
+			return
+		}
+		h.writeOnboardingState(w, r)
+		return
+	}
 	var skippedAt *time.Time
 	err = tx.QueryRow(ctx, `SELECT onboarding_integration_skipped_at FROM organizations WHERE id = $1::uuid`, *orgID).Scan(&skippedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -208,7 +221,12 @@ func (h handlers) skipIntegration(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "commit", err)
 		return
 	}
-	read, err := h.Pool.Begin(ctx)
+	h.writeOnboardingState(w, r)
+}
+
+// writeOnboardingState answers the onboarding state, read in its own transaction after the skip is committed.
+func (h handlers) writeOnboardingState(w http.ResponseWriter, r *http.Request) {
+	read, err := h.Pool.Begin(r.Context())
 	if err != nil {
 		h.fail(w, r, "begin", err)
 		return
@@ -217,4 +235,25 @@ func (h handlers) skipIntegration(w http.ResponseWriter, r *http.Request) {
 	if state := h.buildOnboardingState(w, r, read); state != nil {
 		policy.WriteModel(w, http.StatusOK, state.object(), nil)
 	}
+}
+
+// skipIntegrationOwned stamps the skip through auth-service while it owns the organization writes (go-api's membership
+// rule ran first; auth-service runs its own under the row lock). An auth refusal of the actor is go-api's 403, an
+// organization auth-service does not hold is go-api's 404, any other answer or none is 503 with nothing written. It
+// answers and returns false on any of them.
+func (h handlers) skipIntegrationOwned(w http.ResponseWriter, r *http.Request, orgID, actor uuid.UUID) bool {
+	err := h.OrgWriter.OnboardingSkip(r.Context(), orgID, actor)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, orgreactivate.ErrForbidden):
+		refuseText(w, http.StatusForbidden, "organization_membership_required")
+	case errors.Is(err, orgreactivate.ErrNotFound):
+		refuseText(w, http.StatusNotFound, "organization_not_found")
+	default:
+		h.Logger.WarnContext(r.Context(), "session: auth-service did not stamp the onboarding skip; nothing was written",
+			"refused", errors.Is(err, orgreactivate.ErrRefused))
+		refuse(w, http.StatusServiceUnavailable, sessionissue.UnavailableText)
+	}
+	return false
 }

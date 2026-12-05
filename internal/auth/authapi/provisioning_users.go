@@ -537,6 +537,18 @@ func (h provisioningHandlers) usersForceDelete(w http.ResponseWriter, r *http.Re
 		h.answerUsersError(w, r, opUsersDelete, err)
 		return
 	}
+	// AdminForceDeleteUser returns nil only after the commit, so the count is never one a rollback undid.
+	var total int64
+	nulled := make([]nulledColumnAnswer, 0, len(result.NulledByErase))
+	columns := make([]any, 0, len(result.NulledByErase))
+	for _, c := range result.NulledByErase {
+		total += c.Rows
+		nulled = append(nulled, nulledColumnAnswer{Table: c.Table, Column: c.Column, Rows: c.Rows})
+		columns = append(columns, slog.Int64(c.Table+"."+c.Column, c.Rows))
+	}
+	h.rec.logger.InfoContext(ctx, "users force delete erased the user", slog.String("operation", opUsersDelete),
+		slog.Int64("rows_nulled_by_erase", total), slog.Group("nulled_by_erase", columns...),
+		slog.String("audit_request_id", requestid.Wire(ctx)))
 	h.rec.record(ctx, opUsersDelete, "success", reasonAccepted, nil)
-	writeJSON(w, http.StatusOK, usersDeleteAnswer{PrincipalID: target.String(), WasActive: result.WasActive})
+	writeJSON(w, http.StatusOK, usersDeleteAnswer{PrincipalID: target.String(), WasActive: result.WasActive, NulledByErase: nulled})
 }

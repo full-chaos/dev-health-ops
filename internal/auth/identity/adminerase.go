@@ -75,7 +75,11 @@ func (s *Store) AdminForceDeleteUser(ctx context.Context, req AdminForceDeleteRe
 		Events:   []audit.OutboxEvent{principalEvent(subject, "principal.disabled", false), userEvent(subject, "user.tokens_invalidated")},
 		Refusals: []error{ErrUserNotFound, ErrReferenceBlocked},
 	})
-	return result, err
+	if err != nil {
+		// Apply may have counted rows that the rollback put back.
+		return AdminForceDeleteResult{}, err
+	}
+	return result, nil
 }
 
 // eraseTx is the part of the audited transaction the erase runs on: audit.TxOps, or a test double.
@@ -130,18 +134,25 @@ FROM `+q+`.external_identities WHERE principal_id = $1`, principal).Scan(&identi
 	if err := tx.FlushAudit(ctx); err != nil {
 		return result, err
 	}
+	nulls, columns := publicNullStatements(), authschema.UserEraseNullColumns()
 	statements := []string{`DELETE FROM ` + q + `.memberships WHERE principal_id = $1`}
-	statements = append(statements, publicNullStatements()...)
-	for _, statement := range append(statements,
+	statements = append(statements, nulls...)
+	for i, statement := range append(statements,
 		`DELETE FROM public.users WHERE id = $1`,
 		`DELETE FROM `+q+`.users WHERE principal_id = $1`,
 		`DELETE FROM `+q+`.principals WHERE id = $1`,
 	) {
-		if _, err := tx.Exec(ctx, statement, principal); err != nil {
+		tag, err := tx.Exec(ctx, statement, principal)
+		if err != nil {
 			if isReferenceBlocked(err) {
-				return result, ErrReferenceBlocked
+				return AdminForceDeleteResult{}, ErrReferenceBlocked
 			}
-			return result, err
+			return AdminForceDeleteResult{}, err
+		}
+		// Statement i is the UPDATE of columns[i-1]: its tag is the rows this erase set to NULL there.
+		if n := i - 1; n >= 0 && n < len(nulls) && tag.RowsAffected() > 0 {
+			c := columns[n]
+			result.NulledByErase = append(result.NulledByErase, NulledColumn{Table: c.Table, Column: c.Column, Rows: tag.RowsAffected()})
 		}
 	}
 	return result, nil

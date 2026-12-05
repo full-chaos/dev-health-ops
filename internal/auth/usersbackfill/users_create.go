@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/full-chaos/dev-health-ops/internal/auth/authconfig"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
 	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 	"github.com/full-chaos/dev-health-ops/internal/auth/passwordpolicy"
@@ -27,7 +26,7 @@ func usersCreateCommand() cli.Command {
 	return cli.Command{
 		Name:    usersCreateVerb,
 		Kind:    cli.Verb,
-		Summary: "create a verified local user while auth-service owns users (refused unless AUTH_USERS_OWNED is true; the password comes on stdin only; never grants a platform role; prints the principal id)",
+		Summary: "create a verified local user in the auth schema, which owns users (the password comes on stdin only; never grants a platform role; prints the principal id)",
 		Run:     runUsersCreate,
 	}
 }
@@ -42,14 +41,8 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 	if code, ok := cli.ParseFlags(flags, env.Stderr, env.Args); !ok {
 		return code
 	}
-	owned, err := authconfig.UsersOwnedFromLookup(env.Lookup)
-	if err != nil {
-		fmt.Fprintf(env.Stderr, "%s: AUTH_USERS_OWNED must be true or false\n", usersCreateVerb)
+	if !checkUsersOwned(env, usersCreateVerb) {
 		return cli.ExitFailure
-	}
-	if !owned {
-		fmt.Fprintf(env.Stderr, "%s: refused: AUTH_USERS_OWNED is not true; auth-service owns users, so set AUTH_USERS_OWNED=true for this verb (the chart renders it at authService phase 4)\n", usersCreateVerb)
-		return cli.ExitRefused
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(*email) == "" || !*passwordStdin {
 		fmt.Fprintln(env.Stderr, "argument error: -email and -password-stdin are required and positional arguments are not accepted")

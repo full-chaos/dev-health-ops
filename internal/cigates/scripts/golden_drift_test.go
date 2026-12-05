@@ -99,7 +99,6 @@ func TestGoldenDriftRegistryMatchesRealTests(t *testing.T) {
 	must := map[string]bool{
 		"TestOrgsDeleteMatchesTheFrozenPythonOutput":              false,
 		"TestFinalizeSyntheticWritesTheFrozenPythonRows":          false,
-		"TestOrgsBackfillInsertsThenRerunChangesNothing":          false,
 		"TestReconcileAfterBackfillIsZeroDiffAndSeesPlantedDrift": false,
 	}
 	funcRe := regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)`)

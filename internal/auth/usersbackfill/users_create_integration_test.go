@@ -159,7 +159,6 @@ func TestUsersCreateRefusalsWriteNothingByRowCount(t *testing.T) {
 		want int
 		text string
 	}{
-		{"users not owned", map[string]string{"AUTH_USERS_OWNED": "false"}, []string{"-email", createEmail("a"), "-password-stdin"}, cli.ExitRefused, "AUTH_USERS_OWNED"},
 		{"duplicate auth email", ownedEnv, []string{"-email", taken, "-password-stdin"}, cli.ExitRefused, "email exists"},
 		{"an email only public.users holds (second write fails after the first two)", ownedEnv, []string{"-email", publicOnly, "-password-stdin"}, cli.ExitRefused, "email exists"},
 		{"superuser, roles not owned", map[string]string{"AUTH_USERS_OWNED": "true"}, []string{"-email", createEmail("b"), "-superuser", "-password-stdin"}, cli.ExitRefused, "AUTH_PLATFORM_ROLES_OWNED"},

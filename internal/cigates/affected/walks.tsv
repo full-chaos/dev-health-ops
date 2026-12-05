@@ -170,6 +170,8 @@ internal/auth/restorefence	platform_roles_test.go	internal/auth/restorefence	dir
 internal/auth/restorefence	specs_test.go	internal/pgmigrate/sql	dir	*
 internal/auth/session	liveness_census_test.go	cmd	tree	*
 internal/auth/session	liveness_census_test.go	internal	tree	*
+internal/auth/usersbackfill	usersowned_census_test.go	cmd/dho	dir	*
+internal/auth/usersbackfill	usersowned_census_test.go	internal/auth/usersbackfill	dir	*
 internal/auth/writerinventory	credential_registry_reader_census_test.go	internal	tree	*.go
 internal/auth/writerinventory	dynamic_enumerate_test.go	unexpressed	-	-
 internal/auth/writerinventory	link_tokens_dropped_test.go	cmd	tree	*.go

@@ -37,22 +37,7 @@ func usersCreateNoConnect(t *testing.T) {
 	t.Cleanup(func() { connectFn = orig })
 }
 
-const usersCreateRefusal = "users-create: refused: AUTH_USERS_OWNED is not true; auth-service owns users, so set AUTH_USERS_OWNED=true for this verb (the chart renders it at authService phase 4)\n"
-
 var createArgs = []string{"-email", "new@example.com", "-password-stdin"}
-
-func TestUsersCreateRefusesBeforeConnectUnlessUsersOwned(t *testing.T) {
-	usersCreateNoConnect(t)
-	for _, values := range []map[string]string{{}, {"AUTH_USERS_OWNED": "false"}, {"AUTH_USERS_OWNED": ""}} {
-		code, stdout, stderr := runUsersCreateVerb(t, values, goodPassword+"\n", createArgs...)
-		if code != cli.ExitRefused || stdout != "" || stderr != usersCreateRefusal {
-			t.Errorf("values %v: exit %d, stdout %q, stderr %q", values, code, stdout, stderr)
-		}
-	}
-	if code, _, _ := runUsersCreateVerb(t, map[string]string{"AUTH_USERS_OWNED": "maybe"}, goodPassword+"\n", createArgs...); code != cli.ExitFailure {
-		t.Errorf("malformed switch: exit %d, want %d", code, cli.ExitFailure)
-	}
-}
 
 func TestUsersCreateTakesThePasswordFromStdinOnly(t *testing.T) {
 	usersCreateNoConnect(t)

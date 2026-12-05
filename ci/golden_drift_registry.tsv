@@ -8,4 +8,4 @@
 # regex matches and fails when one matches none.
 internal/adminops	^TestOrgsDeleteMatchesTheFrozenPythonOutput$	@MIG;internal/adminops/*
 internal/fixturescli	^TestFinalizeSyntheticWritesTheFrozenPythonRows$	@MIG;internal/fixturescli/*
-internal/auth/usersbackfill	^(TestOrgsBackfill.*|TestReconcileAfterBackfillIsZeroDiffAndSeesPlantedDrift)$	@MIG;internal/auth/usersbackfill/*
+internal/auth/usersbackfill	^TestReconcileAfterBackfillIsZeroDiffAndSeesPlantedDrift$	@MIG;internal/auth/usersbackfill/*

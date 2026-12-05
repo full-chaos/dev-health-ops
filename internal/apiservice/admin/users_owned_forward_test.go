@@ -96,7 +96,6 @@ func activeStored() ownedStored { return ownedStored{email: "a@example.com", act
 
 func ownedHandlers(db *provisionDB, users authprovision.UsersAdmin, rolesOwned bool) *handlers {
 	h := newProvisionHandlers(db, nil)
-	h.store.UsersOwned = true
 	h.store.PlatformRolesOwned = rolesOwned
 	h.usersAdmin = users
 	return h

@@ -10,15 +10,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/full-chaos/dev-health-go/pep"
 
 	authv1 "github.com/full-chaos/dev-health-ops/contracts/auth/v1"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/authzenforce"
-	"github.com/full-chaos/dev-health-ops/internal/platform/config"
-	"github.com/full-chaos/dev-health-ops/internal/platform/health"
 )
 
 func enforceEnv(extra map[string]string) map[string]string {
@@ -95,23 +92,6 @@ func TestACellOnWithoutTheAuthServiceUpstreamStartsFailClosed(t *testing.T) {
 
 func TestACellOnWithoutAWorkloadCredentialStartsFailClosed(t *testing.T) {
 	assertStartsFailClosed(t, mustProxyConfig(t, map[string]string{EnvAuthProxyURL: "http://auth-service:8095"}), EnvAuthWorkloadSubjectFile+","+EnvAuthWorkloadBootstrapFile)
-}
-
-// The start is not refused: the switch with no decision point inputs leaves the rest of go-api serving.
-func TestConfigureACellOnWithoutDecisionPointInputsStillStarts(t *testing.T) {
-	t.Setenv("ENVIRONMENT", "development")
-	for _, key := range []string{EnvAuthProxyURL, EnvAuthWorkloadIssuer, EnvAuthWorkloadBootstrapFile, EnvAuthWorkloadSubjectFile, policy.EnvShadowPDP} {
-		t.Setenv(key, "")
-		os.Unsetenv(key)
-	}
-	t.Setenv(authzenforce.GoAPI.Env(), "teams")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	components, err := configureWith(ctx, reachableDatabase(config.Config{APIAddress: "127.0.0.1:0"}), health.NewRegistry(time.Second), quietLogger(), nil)
-	closeComponents(components)
-	if err != nil {
-		t.Fatalf("start with a cell on and no decision point inputs: %v, want a start", err)
-	}
 }
 
 func TestACellOnBuildsTheEnforcerFromTheWorkloadInputs(t *testing.T) {

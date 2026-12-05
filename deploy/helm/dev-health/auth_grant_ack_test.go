@@ -96,11 +96,11 @@ func TestPhase4RollbackCarriesTheGrantAcknowledgement(t *testing.T) {
 		t.Errorf("phase 3 rollback: auth-grants args = %v, want [grants %s -defer-narrowing] (CHAOS-11581: the flip-back release never narrows)", got, flag)
 	}
 	for _, target := range []struct{ kind, name string }{
-		{"Deployment", "a-dev-health-auth-service"}, {"Deployment", "a-dev-health-go-api"},
+		{"Deployment", "a-dev-health-auth-service"},
 		{"Job", "a-dev-health-auth-migrate"}, {"Job", "a-dev-health-auth-grants"},
 	} {
-		if value, set := containerEnvValue(t, authDoc(docs, target.kind, target.name), "AUTH_USERS_OWNED"); set && !(target.name == "a-dev-health-go-api" && value == "false") {
-			t.Errorf("phase 3 rollback: %s sets AUTH_USERS_OWNED=%q (only go-api's explicit \"false\" is allowed)", target.name, value)
+		if value, set := containerEnvValue(t, authDoc(docs, target.kind, target.name), "AUTH_USERS_OWNED"); set {
+			t.Errorf("phase 3 rollback: %s sets AUTH_USERS_OWNED=%q", target.name, value)
 		}
 	}
 }

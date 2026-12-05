@@ -16,7 +16,11 @@ func loginStageArgs(phase, stage string, extra ...string) []string {
 	if stage != "" {
 		sets = append(sets, "--set", "authService.loginStage="+stage)
 	}
-	return append(goAPIWithAuth(append(sets, phase3Secrets...)...), extra...)
+	args := goAPIWithAuth(append(sets, phase3Secrets...)...)
+	if phase != "4" {
+		args = append(args, "--set", "goApi.enabled=false") // go-api renders only at phase 4 (CHAOS-13357)
+	}
+	return append(args, extra...)
 }
 
 var socialEnvNames = []string{
@@ -46,33 +50,8 @@ func TestLoginStageAuthServiceRendersOnlyTheAuthServiceHalf(t *testing.T) {
 	if !login || !social {
 		t.Errorf("stage authService: auth-service lockout env=%v social env=%v; want both", login, social)
 	}
-	flags := proxyEnv(t, docs)
-	for _, name := range []string{"AUTH_PROXY_LOCAL_LOGIN", "AUTH_PROXY_SOCIAL"} {
-		if flags[name] != "false" {
-			t.Errorf("stage authService: go-api %s=%q; want false (go-api still logs in locally)", name, flags[name])
-		}
-	}
-	if flags["AUTH_PROXY_SESSIONS"] != "true" {
-		t.Errorf("stage authService: go-api AUTH_PROXY_SESSIONS=%q; want true (phase 2 stays)", flags["AUTH_PROXY_SESSIONS"])
-	}
-}
-
-func TestLoginStageGoAPIForwardsLoginAndSocial(t *testing.T) {
-	t.Parallel()
-
-	docs, out, err := renderAuth(t, loginStageArgs("3", "goApi")...)
-	if err != nil {
-		t.Fatalf("stage goApi: render: %v\n%.400s", err, out)
-	}
-	login, social := authServiceServesLogin(t, docs)
-	if !login || !social {
-		t.Errorf("stage goApi: auth-service lockout env=%v social env=%v; want both", login, social)
-	}
-	flags := proxyEnv(t, docs)
-	for _, name := range []string{"AUTH_PROXY_LOCAL_LOGIN", "AUTH_PROXY_SOCIAL"} {
-		if flags[name] != "true" {
-			t.Errorf("stage goApi: go-api %s=%q; want true", name, flags[name])
-		}
+	if authDoc(docs, "Deployment", "a-dev-health-go-api") != nil {
+		t.Error("stage authService: go-api rendered at phase 3")
 	}
 }
 
@@ -127,7 +106,6 @@ func TestNoRenderForwardsLoginToAnAuthServiceWithoutTheLoginRoute(t *testing.T) 
 		phase, stage string
 		extra        []string
 	}{
-		{"2", "", nil}, {"3", "authService", nil}, {"3", "goApi", nil},
 		{"4", "", []string{"--set", "authService.usersOwnedStage=goApi"}},
 		{"4", "", []string{"--set", "authService.usersOwnedStage=owned"}},
 	}

@@ -94,7 +94,7 @@ func releaseWidePolicies(t *testing.T) (labels map[string]string, policies []net
 		t.Fatalf("render: %v\n%.300s", err, out)
 	}
 	labels = jobPodLabels(backfillJobs(docs)[0], "np")
-	return labels, renderNetpols(t, backfillOn...)
+	return labels, renderNetpols(t, append(append([]string{}, backfillOn...), "--set", "goApi.enabled=false")...) // go-api is refused at phase 1
 }
 
 // (b) With networkPolicy.enabled no policy but the Job's own selects the Job pod.

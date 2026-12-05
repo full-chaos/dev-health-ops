@@ -113,8 +113,8 @@ func TestUsersVerbsRefuseBadArgumentsBeforeConnecting(t *testing.T) {
 }
 
 // --password-stdin takes the first line of standard input as the password and
-// never an empty one; a good line reaches the database step (no database here,
-// so a failure, not a usage refusal).
+// never an empty one; a good line reaches the owned-users refusal, not a usage
+// refusal.
 func TestUsersCreatePasswordStdin(t *testing.T) {
 	for in, want := range map[string]string{"pw12345678ab\n": "pw12345678ab", "pw12345678ab\r\nrest\n": "pw12345678ab", "pw12345678ab": "pw12345678ab", " sp ace \n": " sp ace ", "pw12345678ab\r": "pw12345678ab\r", "pw12345678ab\r\r\n": "pw12345678ab\r"} {
 		if got, err := readPasswordLine(strings.NewReader(in)); err != nil || got != want {
@@ -135,8 +135,8 @@ func TestUsersCreatePasswordStdin(t *testing.T) {
 		Args: []string{"--email", "a@example.com", "--password-stdin"}, Stdin: strings.NewReader("pw12345678ab\n"),
 		Stdout: &stdout, Stderr: &stderr, Lookup: noDatabase,
 	})
-	if code != cli.ExitFailure {
-		t.Errorf("a good stdin password gave exit %d, want %d (stderr %q)", code, cli.ExitFailure, stderr.String())
+	if code != cli.ExitRefused {
+		t.Errorf("a good stdin password gave exit %d, want %d (stderr %q)", code, cli.ExitRefused, stderr.String())
 	}
 	// Both given, with a good stdin line: still a usage refusal, not a silent pick.
 	stderr.Reset()
@@ -166,10 +166,10 @@ func TestSecretFlagsWarnAndStdinForms(t *testing.T) {
 		wantWarn string
 		wantErr  string
 	}{
-		{"create argv warns", runUsersCreate, []string{"--email", "a@example.com", "--password", secret}, "", cli.ExitFailure, "WARN: --password ", ""},
-		{"update argv warns", runUsersUpdate, []string{"--email", "a@example.com", "--password", secret}, "", cli.ExitFailure, "WARN: --password ", ""},
+		{"create argv warns", runUsersCreate, []string{"--email", "a@example.com", "--password", secret}, "", cli.ExitRefused, "WARN: --password ", ""},
+		{"update argv warns", runUsersUpdate, []string{"--email", "a@example.com", "--password", secret}, "", cli.ExitRefused, "WARN: --password ", ""},
 		{"llm set argv warns", runLLMSet, []string{"--org", "o", "--provider", "p", "--api-key", secret}, "", cli.ExitFailure, "WARN: --api-key ", ""},
-		{"update stdin reaches the database", runUsersUpdate, []string{"--email", "a@example.com", "--password-stdin"}, secret + "\n", cli.ExitFailure, "", ""},
+		{"update stdin reaches the refusal", runUsersUpdate, []string{"--email", "a@example.com", "--password-stdin"}, secret + "\n", cli.ExitRefused, "", ""},
 		{"update both forms refused", runUsersUpdate, []string{"--email", "a@example.com", "--password", secret, "--password-stdin"}, secret + "\n", cli.ExitUsage, "", "mutually exclusive"},
 		{"update empty stdin refused", runUsersUpdate, []string{"--email", "a@example.com", "--password-stdin"}, "\n", cli.ExitUsage, "", "first line of standard input"},
 		{"llm set stdin reaches the database", runLLMSet, []string{"--org", "o", "--provider", "p", "--api-key-stdin"}, secret + "\n", cli.ExitFailure, "", ""},

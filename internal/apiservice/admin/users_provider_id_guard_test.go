@@ -44,7 +44,7 @@ func (d touchedDB) QueryRow(context.Context, string, ...any) pgx.Row {
 func createUserWithBody(t *testing.T, body string) (code int, response, logs string, touched bool) {
 	t.Helper()
 	var logBuffer bytes.Buffer
-	h := &handlers{store: pgStore{Pool: touchedDB{&touched}}, logger: slog.New(slog.NewTextHandler(&logBuffer, nil))}
+	h := &handlers{store: pgStore{Pool: touchedDB{&touched}}, usersAdmin: &fakeUsersAdmin{}, logger: slog.New(slog.NewTextHandler(&logBuffer, nil))}
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	decoded, outcome, _, err := pybody.Read(request)

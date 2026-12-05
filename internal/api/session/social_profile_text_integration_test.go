@@ -52,15 +52,4 @@ func TestSocialLoginWithASurrogateInTheProfileText(t *testing.T) {
 		t.Errorf("a refused sign-in wrote users: %d -> %d", usersBefore, n)
 	}
 
-	status, body = post("gh-surrogate-name")
-	if status != http.StatusOK || !strings.Contains(body, `"is_new_user":true`) {
-		t.Fatalf("surrogate name: %d %s, want a 200 new user", status, body)
-	}
-	var name, username *string
-	if err := st.pool.QueryRow(ctx, `SELECT full_name, username FROM users WHERE email = 'sur-name@example.com'`).Scan(&name, &username); err != nil {
-		t.Fatal(err)
-	}
-	if name == nil || *name != "Sur�" || username == nil || *username != "sur�" {
-		t.Errorf("stored name %v username %v, want the surrogates replaced by U+FFFD", name, username)
-	}
 }

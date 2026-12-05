@@ -498,7 +498,7 @@ docker compose run --rm --no-deps -T migrate admin orgs create \
 
 `dho auth users-create` writes the principal, the verified local login and the `public.users` row in one commit, and prints `user_created principal=<id>`. It gives no organization, no membership and no platform role, and it refuses without `AUTH_USERS_OWNED=true`. It refuses `--superuser` before it writes anything, and names the next step: with no active platform administrator, `auth-migrate platform-role-bootstrap -principal <id> -confirm` after a plain create; with one, `dho auth platform-role-grant`. While `AUTH_PLATFORM_ROLES_OWNED` is not true, `public.users.is_superuser` is the authority and the auth runtime role cannot write it, so the refusal names the owner (migration) login step of the [platform roles runbook](../../operate/runbooks/auth-platform-roles-flip-and-rollback.md).
 
-With `AUTH_USERS_OWNED=false`, `dho admin users create` makes the user instead (`--superuser` works there while `AUTH_PLATFORM_ROLES_OWNED` is not true). While auth-service owns users, `dho admin users create` refuses and names `dho auth users-create`. On Kubernetes, `dho auth users-create` needs the auth runtime login (`AUTH_DATABASE_URI`), which the go-api pod does not have. Running it there is a later step (pm), not a recipe here. Remove the password file afterwards.
+auth-service always owns users, whatever `AUTH_USERS_OWNED` holds (the `dho admin` verbs do not read it): `dho admin users create` and `dho admin users delete` always refuse, and `create` names `dho auth users-create`; `dho admin users update` refuses a change to a user column (profile, password, active, verified, superuser) and runs only a membership change. On Kubernetes, `dho auth users-create` needs the auth runtime login (`AUTH_DATABASE_URI`), which the go-api pod does not have. Running it there is a later step (pm), not a recipe here. Remove the password file afterwards.
 
 ### `auth users-create`
 
@@ -519,7 +519,7 @@ Exit 3 (refused) with nothing written: users are not owned, the password fails t
 
 ### `admin users create`
 
-Create a new user.
+Create a new user. auth-service owns users, so this verb always refuses after its flags are read (exit 3). The refusal names the way to create the user: `dho auth users-create --email <email> --password-stdin`, or `POST /api/v1/admin/users` on go-api.
 
 ```bash
 dho admin users create \
@@ -580,7 +580,7 @@ dho admin orgs list --include-inactive
 
 ### `admin users update`
 
-Update an existing user (identified by `--id`, `--email`, or `--username`) and optionally manage org memberships.
+Update an existing user (identified by `--id`, `--email`, or `--username`) and optionally manage org memberships. auth-service owns users, so a change to a user column (profile, password, active, verified, superuser) refuses with exit 3 before any database work and names `PATCH /api/v1/admin/users/{user_id}` and `POST /api/v1/admin/users/{user_id}/password` on go-api; only the membership flags (`--org`, `--role`, `--remove-from-org`, `--actor`) run.
 
 ```bash
 dho admin users update \
@@ -611,6 +611,8 @@ dho admin users update \
 A membership change (`--org`, `--role`, `--remove-from-org`) is sent to the authentication service's membership routes, which write `public.memberships` and the auth copy and record the audit event in one commit. It needs `AUTH_PROXY_URL` and the admin API's own workload token inputs (`AUTH_WORKLOAD_SUBJECT_FILE` or `AUTH_WORKLOAD_BOOTSTRAP_FILE`, and `AUTH_WORKLOAD_ISSUER`; run the verb in a workload that holds them, such as the go-api pod). The `svc_authsess_` credential is retired on these routes. It does this whether or not `AUTH_PROXY_ORG_PROVISIONING` is on; the CLI writes no membership row itself. Without those variables or without `--actor` it refuses and writes nothing. One call makes one membership change (`--org` with `--remove-from-org` is a usage error, exit 2). The membership change is sent first; a refusal leaves the profile and password changes of the call unrun. If one of those then fails, the membership change stays.
 
 ### `admin users delete`
+
+auth-service owns users, so this verb always refuses after its flags are read (exit 3) and names the admin API route: `DELETE /api/v1/admin/users/{user_id}` on go-api (`?force=true` for a permanent delete), which forwards the delete to auth-service. The rest of this section describes the delete the API forwards.
 
 Delete a user (identified by `--id`, `--email`, or `--username`). The default is a **soft delete**: the user row and its profile stay, `is_active` becomes false (no login), access tokens stop working (`token_version` goes up), refresh tokens are revoked and password-reset and email-verification tokens are removed. `--force` is a **permanent delete**: the user row and every personal field are removed, together with the rows that belong to the user (memberships, tokens, Ask Dev conversations). The billing-audit log, the refund history, the impersonation sessions and the audit log are **kept**, with the user reference set to null (financial and security records that a legal or accounting duty keeps; GDPR Art. 17(3)(b), CCPA). The audit, impersonation, billing-audit and refund records keep their stored text verbatim after a delete (an enterprise audit feature); only the user reference is nulled, and rows that merely describe the deleted user (an admin's audit entry about them) are left as they are.
 
@@ -2499,7 +2501,7 @@ docker compose up -d clickhouse postgres
 docker compose run --rm migrate
 
 # Load a frozen synthetic world with its derived metrics and work graph
-# (analytics rows only: create the first user with `dho admin users create`)
+# (analytics rows only: create the first user with `dho auth users-create`)
 dho fixtures generate --sink "$CLICKHOUSE_URI" --provider synthetic \
   --repo-name acme/live-e2e --repo-count 1 --days 14 --commits-per-day 6 \
   --pr-count 24 --team-count 10 --seed 20260219 --with-metrics --with-work-graph

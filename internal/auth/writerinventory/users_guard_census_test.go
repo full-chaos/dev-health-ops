@@ -39,10 +39,6 @@ var providerGuards = []string{"RefuseInvalidProviderID", "refuseUnusableSubject"
 // UsersGuardRows lists every public.users writer of a provider id in the tree. A new writer needs a row; a row that
 // loses its guard call (or has it after the write) fails.
 var UsersGuardRows = []UsersGuardRow{
-	{File: "internal/api/session/social.go", Func: "handlers.createSocialUser", Verb: "INSERT",
-		GuardFile: "internal/api/session/social.go", GuardFunc: "handlers.createSocialUser", Guards: providerGuards},
-	{File: "internal/apiservice/admin/userstore.go", Func: "pgStore.insertUser", Verb: "INSERT",
-		GuardFile: "internal/apiservice/admin/users.go", GuardFunc: "handlers.createUser", Guards: providerGuards, Then: "insertUserWithMembership"},
 	{File: "internal/auth/identity/adminusers.go", Func: "applyAdminCreate", Verb: "INSERT",
 		GuardFile: "internal/auth/identity/adminusers.go", GuardFunc: "applyAdminCreate", Guards: providerGuards},
 	{File: "internal/auth/identity/publicusers.go", Func: "insertPublicUser", Verb: "INSERT",
@@ -73,10 +69,6 @@ type UsersCallerRow struct {
 func (r UsersCallerRow) Key() string { return r.Callee + "|" + r.File + "|" + r.Func }
 
 var UsersCallerRows = []UsersCallerRow{
-	{Callee: "insertUserWithMembership", File: "internal/apiservice/admin/users.go", Func: "handlers.createUser", Kind: "guard"},
-	{Callee: "insertUser", File: "internal/apiservice/admin/users.go", Func: "handlers.insertUserWithMembership", Kind: "pass"},
-	{Callee: "insertUser", File: "internal/apiservice/admin/operator.go", Func: "Operator.CreateUser", Kind: "local-literal",
-		Reason: "operator.go:204 store.insertUser(ctx, userCreateInput{Email, Username, FullName, PasswordHash, IsVerified, IsSuperuser}): no AuthProvider, so insertUser stores 'local'"},
 	{Callee: "insertPublicUser", File: "internal/auth/identity/identities.go", Func: "Store.provisionFederated", Kind: "ctor", Arg: "federatedPublicUser"},
 	{Callee: "insertPublicUser", File: "internal/auth/identity/local.go", Func: "Store.ProvisionLocal", Kind: "local-literal",
 		Reason: `local.go:99-100 provider := "local"; insertPublicUser(ctx, tx, publicUser{..., AuthProvider: provider})`},

@@ -323,8 +323,7 @@ func TestShadowReusesTheSharedWorkloadClient(t *testing.T) {
 func configureShadow(t *testing.T, env map[string]string) (enabled bool, err error) {
 	t.Helper()
 	t.Setenv("ENVIRONMENT", "development")
-	for _, key := range []string{policy.EnvShadowPDP, policy.EnvShadowPDPHighRisk, policy.EnvShadowPDPSample, policy.EnvShadowPDPInFlight, EnvAuthProxyURL,
-		EnvAuthWorkloadIssuer, EnvAuthWorkloadBootstrapFile, EnvAuthWorkloadSubjectFile} {
+	for _, key := range []string{policy.EnvShadowPDP, policy.EnvShadowPDPHighRisk, policy.EnvShadowPDPSample, policy.EnvShadowPDPInFlight} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}
@@ -340,14 +339,13 @@ func configureShadow(t *testing.T, env map[string]string) (enabled bool, err err
 }
 
 func TestConfigureShadowOffByDefaultAndBadInputNeverFailsAStart(t *testing.T) {
+	ownedUsersProxies(t)
 	if on, err := configureShadow(t, nil); err != nil || on {
 		t.Fatalf("unset: shadow %v, err %v; want off and no error", on, err)
 	}
 	for name, env := range map[string]map[string]string{
-		"on, no proxy":    {policy.EnvShadowPDP: "true"},
-		"bad switch":      {policy.EnvShadowPDP: "banana"},
-		"on, no workload": {policy.EnvShadowPDP: "true", EnvAuthProxyURL: "http://auth-service:8095"},
-		"bad sample":      {policy.EnvShadowPDP: "true", EnvAuthProxyURL: "http://auth-service:8095", policy.EnvShadowPDPSample: "500"},
+		"bad switch": {policy.EnvShadowPDP: "banana"},
+		"bad sample": {policy.EnvShadowPDP: "true", policy.EnvShadowPDPSample: "500"},
 	} {
 		if on, err := configureShadow(t, env); err != nil || on {
 			t.Errorf("%s: shadow %v, err %v; want off and no error", name, on, err)
@@ -356,6 +354,7 @@ func TestConfigureShadowOffByDefaultAndBadInputNeverFailsAStart(t *testing.T) {
 }
 
 func TestConfigureShadowOnInstallsTheShadow(t *testing.T) {
+	ownedUsersProxies(t)
 	env := map[string]string{policy.EnvShadowPDP: "true", EnvAuthProxyURL: "http://auth-service:8095",
 		EnvAuthWorkloadIssuer: testWorkloadIssuer, EnvAuthWorkloadBootstrapFile: bootstrapFile(t)}
 	if on, err := configureShadow(t, env); err != nil || !on {
@@ -426,18 +425,6 @@ func configureShadowLogged(t *testing.T, env map[string]string) (enabled bool, l
 		slog.New(slog.NewTextHandler(&buf, nil)), func(deps *Deps) { enabled = deps.Guard != nil && deps.Guard.ShadowEnabled() })
 	closeComponents(components)
 	return enabled, buf.String(), err
-}
-
-func TestConfigureMalformedProxyURLWithTheShadowOnTurnsOnlyTheShadowOff(t *testing.T) {
-	for name, raw := range malformedProxyURLs {
-		on, logs, err := configureShadowLogged(t, map[string]string{policy.EnvShadowPDP: "true", EnvAuthProxyURL: raw})
-		if err != nil || on {
-			t.Errorf("%s: shadow %v, err %v; want off and no start error", name, on, err)
-		}
-		if !strings.Contains(logs, "variable="+EnvAuthProxyURL) || strings.Contains(logs, "pw-planted") {
-			t.Errorf("%s: log %q, want an ERROR naming %s and no credential", name, logs, EnvAuthProxyURL)
-		}
-	}
 }
 
 // Without the shadow, or with a flag that needs the URL, a malformed AUTH_PROXY_URL still stops the start (authproxy.go ParseAuthProxyConfig).

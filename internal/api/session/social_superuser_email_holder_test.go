@@ -217,7 +217,6 @@ func socialWrites(statements []string) []string {
 // is refused exactly as for any other account: the same 409 status and body, no session and no write. The email
 // is never a link to an existing account.
 func TestSocialLoginRefusesAnEmailAPlatformAdminHoldsAsItRefusesAnyAccount(t *testing.T) {
-	t.Setenv("AUTH_USERS_OWNED", "false")
 	answers := map[bool]string{}
 	for _, superuser := range []bool{true, false} {
 		holder := socialHolder{id: uuid.New(), email: "root.admin@allowed.example", authProvider: "local", superuser: superuser}
@@ -243,7 +242,6 @@ func TestSocialLoginRefusesAnEmailAPlatformAdminHoldsAsItRefusesAnyAccount(t *te
 // A platform admin whose account holds the GitHub identity still signs in by it, with no organization and no
 // onboarding (product rule 1: a platform admin needs no membership).
 func TestSocialLoginOfAPlatformAdminByItsIdentityStillSignsIn(t *testing.T) {
-	t.Setenv("AUTH_USERS_OWNED", "false")
 	admin := socialHolder{id: uuid.New(), email: "root.admin@allowed.example", authProvider: "github", subject: "7", superuser: true}
 	code, body, server := socialLoginAgainst(t, admin, "root.admin@allowed.example")
 	if code != http.StatusOK {

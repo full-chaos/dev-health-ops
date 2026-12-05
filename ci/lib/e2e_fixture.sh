@@ -18,14 +18,24 @@ e2e_dho_admin() {
   MIGRATION_DATABASE_URI="${POSTGRES_URI}" "${BIN_DIR}/dho" admin "$@"
 }
 
+# e2e_seed_user EMAIL SUPERUSER prints the id of a new verified local public.users row. A raw write, the test double of
+# the account auth-service creates (users are owned by auth-service: go-api and `dho admin users create` write no user).
+# The e2e never signs in with a password, so the row has none.
+e2e_seed_user() {
+  e2e_psql -c "
+    INSERT INTO users (id, email, auth_provider, is_active, is_verified, is_superuser, token_version, created_at, updated_at)
+      VALUES (gen_random_uuid(), '$1', 'local', true, true, $2, 0, now(), now())
+      RETURNING id;" | tail -n 1
+}
+
 # Seeds the e2e organization, user and admin membership and prints the access token the api's /health check sends.
-# The organization (with the fixed uuid E2E_ORG_ID the ClickHouse fixtures and the envelope tokens already name) and
-# the user go through the dho verbs, so the writers' invariants apply. The membership and the user's session are the raw
+# The organization (with the fixed uuid E2E_ORG_ID the ClickHouse fixtures and the envelope tokens already name) goes
+# through the dho verb, so the writer's invariants apply. The user, the membership and the user's session are the raw
 # writes: an access token is accepted only for a live session of its user, pinned to the user's token_version, which
 # auth-service writes at login (no login runs here). The session row is the test double of that login; the token is
 # minted by the CI issuer stub's key.
 generate_auth_token() {
-  local created user_id password session_id
+  local created user_id session_id
   # A rerun against the same database finds the organization (a read) and the verb, which refuses an existing id, is skipped.
   if [ -z "$(e2e_psql -c "SELECT 1 FROM organizations WHERE id = '${E2E_ORG_ID}'")" ]; then
     created="$(e2e_dho_admin orgs create --id "${E2E_ORG_ID}" --name "E2E Org" --slug e2e-org --tier enterprise)" || {
@@ -36,17 +46,10 @@ generate_auth_token() {
   # A rerun against the same database reuses the user (a read), the way the fixed-id seed did.
   user_id="$(e2e_psql -c "SELECT id FROM users WHERE email = 'e2e@test.local'")"; user_id="${user_id%%$'\n'*}"
   if [ -z "${user_id}" ]; then
-    # "Aa1-" keeps a letter and a digit in the password whatever the random hex is (shared password policy, 12+ chars).
-    password="Aa1-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-    created="$(printf '%s\n' "${password}" | e2e_dho_admin users create --email e2e@test.local --password-stdin)" || {
-      echo "ERROR: dho admin users create failed: ${created}" >&2
+    user_id="$(e2e_seed_user e2e@test.local false)" || {
+      echo "ERROR: could not seed the e2e user" >&2
       return 1
     }
-    user_id="$(sed -n '/^Created user: .* (id: \([0-9a-fA-F-]*\))$/{s//\1/p;q;}' <<<"${created}")"
-    if [ -z "${user_id}" ]; then
-      echo "ERROR: could not read the user id from: ${created}" >&2
-      return 1
-    fi
   fi
   case "${user_id}" in
     *[!0-9a-fA-F-]* | "")
@@ -80,19 +83,17 @@ generate_auth_token() {
 }
 
 # generate_platform_admin_token OUT_FILE writes, into a new 0600 file, a user access token of the e2e platform admin:
-# a superuser created through the dho verb, an admin member of the e2e organization, with a live session row, minted
+# a superuser (a raw public.users row, as e2e_seed_user), an admin member of the e2e organization, with a live session row, minted
 # by the CI issuer stub's key. The prove tools read /buildinfo with it (query-api serves /buildinfo to a platform admin
 # only). The token never reaches stdout or argv.
 generate_platform_admin_token() {
-  local out_file="$1" created user_id password session_id
+  local out_file="$1" user_id session_id
   user_id="$(e2e_psql -c "SELECT id FROM users WHERE email = 'e2e-platform-admin@test.local'")"; user_id="${user_id%%$'\n'*}"
   if [ -z "${user_id}" ]; then
-    password="Aa1-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-    created="$(printf '%s\n' "${password}" | e2e_dho_admin users create --email e2e-platform-admin@test.local --superuser --password-stdin)" || {
-      echo "ERROR: dho admin users create --superuser failed: ${created}" >&2
+    user_id="$(e2e_seed_user e2e-platform-admin@test.local true)" || {
+      echo "ERROR: could not seed the e2e platform admin" >&2
       return 1
     }
-    user_id="$(sed -n '/^Created user: .* (id: \([0-9a-fA-F-]*\))$/{s//\1/p;q;}' <<<"${created}")"
   fi
   case "${user_id}" in
     *[!0-9a-fA-F-]* | "")

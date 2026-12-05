@@ -86,13 +86,12 @@ deploy/helm/dev-health	TestGoAPISSOProvidersOwnedRenderedStates	2
 deploy/helm/dev-health	TestGoAPITrustedProxiesNeedTheNodeExclusions	3
 deploy/helm/dev-health	TestGoAPITrustedProxiesRefuseWhatGoAPIRefuses	3
 deploy/helm/dev-health	TestGoAPITrustedProxyValuesRenderOnlyWhatGoAPIParses	3
-deploy/helm/dev-health	TestGoAPIUsersOwnedSwitchIsUnsetBelowPhase4	2
 deploy/helm/dev-health	TestGoCatchAllRenderGuards	2
 deploy/helm/dev-health	TestHookConnectWaitCensus	2
-deploy/helm/dev-health	TestImpersonationOffRendersByteEqualToNoValueAtAllPhases	3
+deploy/helm/dev-health	TestImpersonationOffRendersByteEqualToNoValueAtPhase4	3
 deploy/helm/dev-health	TestImpersonationOnRendersTheSwitchTrueAndNothingElse	3
 deploy/helm/dev-health	TestMigrateJobClickHouseCloudDSN	3
-deploy/helm/dev-health	TestOrgProvisioningOffRendersByteEqualToNoValueAtAllPhases	3
+deploy/helm/dev-health	TestOrgProvisioningOffRendersByteEqualToNoValueAtPhase4	3
 deploy/helm/dev-health	TestOrgsOwnedHasNoRenderedOrTemplatedConsumer	2
 deploy/helm/dev-health	TestPerHostPythonAllowList	3
 deploy/helm/dev-health	TestPgbouncerRollingUpdateExplicitNullRendersAsUnset	1

@@ -19,7 +19,6 @@ internal/auth/contracts	contracts.go	internal/api/session
 internal/auth/contracts	contracts.go	internal/api/sso
 internal/auth/contracts	contracts.go	internal/api/syncadmin
 internal/auth/contracts	contracts.go	internal/api/teamsidentity/adminstampvenue
-internal/auth/contracts	contracts.go	internal/api/usersowned
 internal/auth/contracts	contracts.go	internal/api/webhookintake
 internal/auth/contracts	contracts.go	internal/apiservice
 internal/auth/contracts	contracts.go	internal/apiservice/acr

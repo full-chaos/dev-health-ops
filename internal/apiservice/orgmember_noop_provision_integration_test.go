@@ -120,6 +120,7 @@ VALUES ($1, $2, NULL, 'local', true, true, false, 0, now(), now())`, []any{membe
 	t.Setenv(EnvAuthProxyURL, authService.URL)
 	t.Setenv(EnvAuthWorkloadSubjectFile, subjectFile(t))
 	t.Setenv(EnvAuthWorkloadIssuer, testWorkloadIssuer)
+	ownedUsersFlagsOn(t)
 	issuer := edtokens.New(t)
 	serve := func(provisioning string) http.Handler {
 		t.Helper()

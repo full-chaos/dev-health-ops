@@ -23,7 +23,17 @@ var ssoKeyNames = map[string]string{
 	"encryptionKey": "SETTINGS_ENCRYPTION_KEY", "encryptionSalt": "SETTINGS_ENCRYPTION_SALT",
 }
 
-// ssoSets turns the switches on at phase 2 with the Secret that holds the four settings and the IdP egress peers.
+// ssoPhaseArgs renders SSO at phase 4 (it needs go-api, which renders only at phase 4), with the mail block reading the
+// SSO Secret so APP_BASE_URL has one source.
+func ssoPhaseArgs(extra ...string) []string {
+	return phaseArgs(4, ssoMailSecret(extra...)...)
+}
+
+func ssoMailSecret(extra ...string) []string {
+	return append([]string{"--set", "authService.mail.secretName=a-sso"}, extra...)
+}
+
+// ssoSets turns the switches on with the Secret that holds the four settings and the IdP egress peers.
 func ssoSets(modes []string, extra ...string) []string {
 	out := []string{"--set", "authService.sso.secretName=a-sso", "--set-json", ssoPeers}
 	for _, mode := range modes {
@@ -88,7 +98,7 @@ func TestSSOCompleteSetRendersSecretRefsAndProxyFlags(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			docs, out, err := renderAuth(t, phaseArgs(2, ssoSets(tc.modes)...)...)
+			docs, out, err := renderAuth(t, ssoPhaseArgs(ssoSets(tc.modes)...)...)
 			if err != nil {
 				t.Fatalf("render: %v\n%.500s", err, out)
 			}
@@ -126,14 +136,20 @@ func TestSSOCompleteSetRendersSecretRefsAndProxyFlags(t *testing.T) {
 func TestSSOOffRendersNothing(t *testing.T) {
 	t.Parallel()
 
-	docs, out, err := renderAuth(t, phaseArgs(2, "--set", "authService.sso.secretName=a-sso", "--set-json", ssoPeers)...)
+	docs, out, err := renderAuth(t, phaseArgs(4, "--set", "authService.sso.secretName=a-sso", "--set-json", ssoPeers)...)
 	if err != nil {
 		t.Fatalf("render: %v\n%.400s", err, out)
 	}
 	env := ssoEnv(t, docs)
-	for _, name := range []string{"AUTH_SSO_STATE_KEY", "APP_BASE_URL", "SETTINGS_ENCRYPTION_KEY", "SETTINGS_ENCRYPTION_SALT"} {
+	for _, name := range []string{"AUTH_SSO_STATE_KEY", "SETTINGS_ENCRYPTION_KEY", "SETTINGS_ENCRYPTION_SALT"} {
 		if len(envNamed(env, name)) != 0 {
 			t.Errorf("%s rendered with both switches off", name)
+		}
+	}
+	// At phase 4 the mail block renders APP_BASE_URL; the SSO Secret is read by none.
+	for _, e := range env {
+		if at(e, "valueFrom", "secretKeyRef", "name") == "a-sso" {
+			t.Errorf("%v reads the SSO Secret with both switches off", e["name"])
 		}
 	}
 	if strings.Contains(out, "idp-egress") {
@@ -157,7 +173,7 @@ func TestSSOMissingSettingFailsClosed(t *testing.T) {
 			t.Run(mode+"/"+key, func(t *testing.T) {
 				t.Parallel()
 
-				_, out, err := renderAuth(t, phaseArgs(2, ssoSets([]string{mode}, "--set", "authService.sso.keys."+key+"=")...)...)
+				_, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{mode}, "--set", "authService.sso.keys."+key+"=")...)...)
 				if err == nil || !strings.Contains(out, "authService.sso.keys."+key) || !strings.Contains(out, ssoKeyNames[key]) {
 					t.Fatalf("rendered or the refusal does not name the key: err=%v out=%.400s", err, out)
 				}
@@ -166,14 +182,14 @@ func TestSSOMissingSettingFailsClosed(t *testing.T) {
 		t.Run(mode+"/secretName", func(t *testing.T) {
 			t.Parallel()
 
-			_, out, err := renderAuth(t, phaseArgs(2, ssoSets([]string{mode}, "--set", "authService.sso.secretName=")...)...)
+			_, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{mode}, "--set", "authService.sso.secretName=")...)...)
 			if err == nil || !strings.Contains(out, "authService.sso.secretName") {
 				t.Fatalf("rendered or the refusal does not name the Secret: err=%v out=%.400s", err, out)
 			}
 		})
 	}
 	// saml does not read the state key: an empty name is fine.
-	if _, out, err := renderAuth(t, phaseArgs(2, ssoSets([]string{"saml"}, "--set", "authService.sso.keys.stateKey=")...)...); err != nil {
+	if _, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{"saml"}, "--set", "authService.sso.keys.stateKey=")...)...); err != nil {
 		t.Errorf("saml refused for an empty state key name: %v\n%.300s", err, out)
 	}
 }
@@ -192,18 +208,6 @@ func TestSSONeedsGoAPIToReachAuthService(t *testing.T) {
 func TestSSOAppBaseURLHasOneSource(t *testing.T) {
 	t.Parallel()
 
-	t.Run("below phase 4 the SSO Secret is the source", func(t *testing.T) {
-		t.Parallel()
-
-		docs, out, err := renderAuth(t, phaseArgs(2, ssoSets([]string{"saml"})...)...)
-		if err != nil {
-			t.Fatalf("render: %v\n%.300s", err, out)
-		}
-		got := envNamed(ssoEnv(t, docs), "APP_BASE_URL")
-		if len(got) != 1 || at(got[0], "valueFrom", "secretKeyRef", "name") != "a-sso" {
-			t.Errorf("APP_BASE_URL: %v; want one reference to a-sso", got)
-		}
-	})
 	t.Run("phase 4 with the mail Secret as the SSO Secret renders it once", func(t *testing.T) {
 		t.Parallel()
 
@@ -230,11 +234,11 @@ func TestSSOAppBaseURLHasOneSource(t *testing.T) {
 func TestSSOEgress(t *testing.T) {
 	t.Parallel()
 
-	_, out, err := renderAuth(t, phaseArgs(2, "--set", "authService.sso.secretName=a-sso", "--set", "authService.sso.saml=true")...)
+	_, out, err := renderAuth(t, ssoPhaseArgs("--set", "authService.sso.secretName=a-sso", "--set", "authService.sso.saml=true")...)
 	if err == nil || !strings.Contains(out, "authService.networkPolicy.egress.sso.to") {
 		t.Fatalf("policy on, no peers: rendered or wrong refusal: err=%v out=%.300s", err, out)
 	}
-	docs, out, err := renderAuth(t, phaseArgs(2, ssoSets([]string{"saml"})...)...)
+	docs, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{"saml"})...)...)
 	if err != nil {
 		t.Fatalf("render: %v\n%.300s", err, out)
 	}
@@ -249,7 +253,7 @@ func TestSSOExtraEnvCannotSetTheSettings(t *testing.T) {
 	t.Parallel()
 
 	for _, name := range []string{"AUTH_SSO_STATE_KEY", "APP_BASE_URL", "SETTINGS_ENCRYPTION_KEY", "SETTINGS_ENCRYPTION_SALT"} {
-		_, out, err := renderAuth(t, phaseArgs(2, ssoSets([]string{"oidc"}, "--set-json", fmt.Sprintf(`authService.extraEnv=[{"name":%q,"valueFrom":{"secretKeyRef":{"name":"x","key":"y"}}}]`, name))...)...)
+		_, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{"oidc"}, "--set-json", fmt.Sprintf(`authService.extraEnv=[{"name":%q,"valueFrom":{"secretKeyRef":{"name":"x","key":"y"}}}]`, name))...)...)
 		if err == nil || !strings.Contains(out, "authService.extraEnv must not set "+name) {
 			t.Errorf("%s: rendered or wrong refusal: err=%v out=%.300s", name, err, out)
 		}
@@ -266,7 +270,7 @@ func TestSSOChartRequiredSetMatchesTheLoader(t *testing.T) {
 	}
 	for mode, needs := range loaderNeeds {
 		t.Run(mode, func(t *testing.T) {
-			docs, out, err := renderAuth(t, phaseArgs(2, ssoSets([]string{mode})...)...)
+			docs, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{mode})...)...)
 			if err != nil {
 				t.Fatalf("render: %v\n%.300s", err, out)
 			}
@@ -326,7 +330,7 @@ func ssoSnapshot(t *testing.T, docs []map[string]any) map[string]string {
 func TestSSOGoldens(t *testing.T) {
 	for name, modes := range map[string][]string{"oidc": {"oidc"}, "saml": {"saml"}, "both": {"oidc", "saml"}} {
 		t.Run(name, func(t *testing.T) {
-			raw, err := json.MarshalIndent(ssoSnapshot(t, renderPhase(t, 2, ssoSets(modes)...)), "", "  ")
+			raw, err := json.MarshalIndent(ssoSnapshot(t, renderPhase(t, 4, ssoMailSecret(ssoSets(modes)...)...)), "", "  ")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -350,7 +354,7 @@ func TestSSOGoldens(t *testing.T) {
 		})
 	}
 	t.Run("missing key is refused", func(t *testing.T) {
-		_, out, err := renderAuth(t, phaseArgs(2, ssoSets([]string{"oidc"}, "--set", "authService.sso.keys.encryptionKey=")...)...)
+		_, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{"oidc"}, "--set", "authService.sso.keys.encryptionKey=")...)...)
 		want := "authService.sso.keys.encryptionKey"
 		if err == nil || !strings.Contains(out, want) {
 			t.Fatalf("rendered or wrong refusal: err=%v out=%.300s", err, out)
@@ -373,7 +377,7 @@ func TestSSOGoldens(t *testing.T) {
 // A value the other plane (go-api and the workers, which read SETTINGS_ENCRYPTION_KEY today) encrypts with the default salt
 // decrypts in auth-service with the salt reference unset; a different salt does not, so the cell is not vacuous.
 func TestSSOUnsetSaltDecryptsWhatTheOtherPlaneEncrypted(t *testing.T) {
-	docs, out, err := renderAuth(t, phaseArgs(2, ssoSets([]string{"oidc"})...)...)
+	docs, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{"oidc"})...)...)
 	if err != nil {
 		t.Fatalf("render: %v\n%.300s", err, out)
 	}

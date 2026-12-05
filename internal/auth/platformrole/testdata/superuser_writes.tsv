@@ -3,7 +3,5 @@
 # refused or the column left out while AUTH_PLATFORM_ROLES_OWNED, or "fixture" under internal/testsupport.
 # TestEverySuperuserWriteIsProvenWhileOwned holds this list.
 # file	function	values	proof
-internal/apiservice/admin/userstore.go	pgStore.insertUser	$10	TestAdminStoreRefusesASuperuserWriteWhileOwned,TestAdminSuperuserWritesRefuseWhileOwned
-internal/apiservice/admin/userstore.go	pgStore.updateUser	$8	TestAdminProfileUpdateWritesNoSuperuserWhileOwned,TestAdminStoreRefusesASuperuserWriteWhileOwned
 internal/testsupport/pgseed/pgseed.go	SetUserState	$3	fixture
 internal/testsupport/sessionscenario/sessionscenario.go	Seed	$10	fixture

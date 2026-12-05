@@ -211,6 +211,14 @@ With `AUTH_SSO_DOMAIN_PROOFS=true` and `AUTH_MEMBERSHIP_ROUTES=true`, auth-servi
 - `verify` looks up the TXT record now. `outcome` is `verified` (the proof counts for 365 days), `not_verified` with `reason` `no_record`, `mismatch` or `expired` (a verified proof whose record is gone lapses to pending at once), or `indeterminate` (the lookup failed; nothing changes and the error is not shown). One verified organization per domain: a verify of a domain another organization holds verified and current is `409 sso_domain_claimed`, which names no organization; a claim past its 365 days no longer holds the domain, and the verify lapses it to pending (with its own `lapsed` audit row) before it verifies. Each organization has 10 verifies per hour (`auth_svc_sso_domain_verify`); past it the answer is `429 rate_limited` with no lookup, and a rate-limit store error is `503`, never a pass.
 - A proof of another organization reads as no proof (`404 sso_domain_proof_not_found`). `list` returns the domain, state and times, never a token or its digest.
 
+### Users owned (go-api)
+
+go-api always acts as if auth-service owns users. It writes no `public.users` row: the admin users writes go to the user-admin routes above, and the credential routes go to auth-service.
+
+- `AUTH_USERS_OWNED` (go-api): `true` is accepted. Unset, empty or `false` is ignored: go-api writes one WARN line per process (`AUTH_USERS_OWNED ignored: users are owned`, with the name and the value) and acts as owned. Any other value is a start-up error.
+- go-api does not start unless `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and `AUTH_PROXY_CREDENTIALS` are `true`. The start error names all three, the ones that are off, and the fix: set them, with `AUTH_PROXY_URL` naming a running auth-service and the workload inputs (the chart does this at `authService.phase` 4).
+- There is no go-api flip-back to local users writes. To roll back go-api, revert the go-api image.
+
 ### Delegated impersonation (go-api)
 
 - `AUTH_PROXY_IMPERSONATION` (go-api; chart value `goApi.authProxy.impersonation`, default off; `true` or `false`, or any other value `strconv.ParseBool` reads (`1`, `t`, `T`, `TRUE`, `True`; `0`, `f`, `F`, `FALSE`, `False`), as for every `AUTH_PROXY_*` flag; any other value leaves the switch off and go-api starts, with one WARN line that names the variable and the value's length, never the value). On, go-api's `POST /api/v1/admin/impersonate` asks auth-service to start a [delegated session](delegated-sessions.md) of the caller's own session, and `POST /api/v1/admin/impersonate/stop` ends it there. auth-service writes go-api's impersonation row and its audit rows; go-api writes neither. Off (or unset), go-api starts and ends its own impersonation row as before.

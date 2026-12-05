@@ -26,9 +26,6 @@ type pgDB interface {
 
 type pgStore struct {
 	Pool pgDB
-	// UsersOwned is AUTH_USERS_OWNED: auth-service owns users, so every
-	// public.users writer of the store refuses before it writes.
-	UsersOwned bool
 	// PlatformRolesOwned is AUTH_PLATFORM_ROLES_OWNED: auth-service owns the
 	// platform roles, so a write of public users.is_superuser refuses.
 	PlatformRolesOwned bool
@@ -222,21 +219,5 @@ func parseUUID(value string) (uuid.UUID, error) {
 	return uuid.Parse(value)
 }
 
-// ErrUsersOwned is the refusal of a public.users write while auth-service owns
-// users; the routes answer the moved operation and the operator verbs exit refused.
+// ErrUsersOwned is the operator verbs' refusal of a public.users write: auth-service owns users.
 var ErrUsersOwned = usersowned.ErrRefused
-
-// ErrPlatformRolesOwned is the refusal of an is_superuser write while
-// auth-service owns the platform roles.
-var ErrPlatformRolesOwned = usersowned.ErrPlatformRolesRefused
-
-func (s pgStore) refuseWhileUsersOwned() error { return usersowned.RefuseWhileUsersOwned(s.UsersOwned) }
-
-// refuseSuperuserWhileOwned is the guard of a write that sets is_superuser:
-// while auth-service owns the platform roles, it refuses before it writes.
-func refuseSuperuserWhileOwned(owned, writesSuperuser bool) error {
-	if owned && writesSuperuser {
-		return ErrPlatformRolesOwned
-	}
-	return nil
-}

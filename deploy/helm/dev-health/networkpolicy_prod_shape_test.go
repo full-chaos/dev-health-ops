@@ -299,7 +299,7 @@ func TestExtraEgressReachesEveryEntryFromEverySharedEgressPod(t *testing.T) {
 	t.Parallel()
 
 	_, egress, _ := renderPolicySet(t, append([]string{"--set", "queryApi.mcp.enabled=true", "--set", "queryApi.internal.enabled=true",
-		"--set-json", "networkPolicy.extraEgress=" + prodExtraEgressJSON}, authBase...)...)
+		"--set-json", "networkPolicy.extraEgress=" + prodExtraEgressJSON}, goAPIPhase4Inputs...)...)
 	controller := map[string]string{"app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller"}
 	nginxNamespace := map[string]string{namespaceNameLabel: "ingress-nginx"}
 	allow := []egressTarget{
@@ -352,8 +352,8 @@ func TestExtraEgressLeavesTheAuthPoliciesUnchanged(t *testing.T) {
 		}
 		return strings.Join(kept, "\n---")
 	}
-	_, _, without := renderPolicySet(t, authBase...)
-	_, _, with := renderPolicySet(t, append([]string{"--set-json", "networkPolicy.extraEgress=" + prodExtraEgressJSON}, authBase...)...)
+	_, _, without := renderPolicySet(t, goAPIPhase4Inputs...)
+	_, _, with := renderPolicySet(t, append([]string{"--set-json", "networkPolicy.extraEgress=" + prodExtraEgressJSON}, goAPIPhase4Inputs...)...)
 	if authPolicies(without) == "" {
 		t.Fatal("no auth NetworkPolicy rendered")
 	}

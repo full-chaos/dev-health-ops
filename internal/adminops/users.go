@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -180,25 +179,21 @@ func accountOperator(ctx context.Context, env cli.Env) (admin.Operator, func(), 
 	return operatorFor(ctx, env, accountDSN)
 }
 
-// usersOwnedFromEnv reads AUTH_USERS_OWNED the way go-api and auth-service do.
-func usersOwnedFromEnv(env cli.Env) (bool, error) {
-	return usersowned.FromLookup(env.Lookup)
-}
+// The operator's way to make each users change auth-service owns: the auth verb, or the admin API routes, which
+// forward the write to auth-service.
+const (
+	usersCreateNextStep = "next step: dho auth users-create --email <email> --password-stdin (runs with the auth runtime login; it never grants a platform role), or POST /api/v1/admin/users on go-api"
+	usersUpdateNextStep = "next step: PATCH /api/v1/admin/users/{user_id} or POST /api/v1/admin/users/{user_id}/password on go-api (the admin API sends the change to auth-service); --org, --role and --remove-from-org still run here"
+	usersDeleteNextStep = "next step: DELETE /api/v1/admin/users/{user_id} on go-api (add ?force=true for a permanent delete); the admin API sends it to auth-service"
+)
 
-// usersWriteOperator is accountOperator for a verb that may write public.users:
-// with the users switch on and a users write ahead, or the platform roles
-// switch on and an is_superuser write ahead, the refusal answers before a DSN
-// is resolved or a pool is built.
-func usersWriteOperator(ctx context.Context, env cli.Env, writesUsers, writesSuperuser bool) (admin.Operator, func(), int) {
-	if owned, err := usersOwnedFromEnv(env); err == nil && owned && writesUsers {
-		return admin.Operator{}, func() {}, report(env, nil, admin.ErrUsersOwned)
-	}
-	platformRolesOwned, err := rule.OwnedFromLookup(env.Lookup)
-	if err != nil {
-		return admin.Operator{}, func() {}, writeError(env.Stderr, "platform_roles_owned_invalid", err.Error())
-	}
-	if platformRolesOwned && writesSuperuser {
-		return admin.Operator{}, func() {}, report(env, nil, admin.ErrPlatformRolesOwned)
+// usersWriteOperator is accountOperator for a verb that may write public.users: auth-service owns users, so a users
+// write refuses before a DSN is resolved or a pool is built.
+func usersWriteOperator(ctx context.Context, env cli.Env, writesUsers bool) (admin.Operator, func(), int) {
+	if writesUsers {
+		code := report(env, nil, admin.ErrUsersOwned)
+		fmt.Fprintln(env.Stderr, usersUpdateNextStep)
+		return admin.Operator{}, func() {}, code
 	}
 	return accountOperator(ctx, env)
 }
@@ -248,10 +243,6 @@ func provisionerFromEnv(env cli.Env) (authprovision.Provisioner, int) {
 }
 
 func operatorFor(ctx context.Context, env cli.Env, resolve dsnResolver) (admin.Operator, func(), int) {
-	owned, err := usersOwnedFromEnv(env)
-	if err != nil {
-		return admin.Operator{}, func() {}, writeError(env.Stderr, "users_owned_invalid", err.Error())
-	}
 	platformRolesOwned, err := rule.OwnedFromLookup(env.Lookup)
 	if err != nil {
 		return admin.Operator{}, func() {}, writeError(env.Stderr, "platform_roles_owned_invalid", err.Error())
@@ -273,7 +264,7 @@ func operatorFor(ctx context.Context, env cli.Env, resolve dsnResolver) (admin.O
 	if err != nil {
 		return admin.Operator{}, func() {}, writeError(env.Stderr, "postgres_unavailable", boundary.Redact(err).Error())
 	}
-	return admin.Operator{Pool: pool, Now: time.Now, UsersOwned: owned, PlatformRolesOwned: platformRolesOwned, AuthSchema: authSchema, OrgProvisioning: provisioning}, pool.Close, 0
+	return admin.Operator{Pool: pool, Now: time.Now, PlatformRolesOwned: platformRolesOwned, AuthSchema: authSchema, OrgProvisioning: provisioning}, pool.Close, 0
 }
 
 // report prints an operator-facing refusal the way the Python verbs did
@@ -281,10 +272,6 @@ func operatorFor(ctx context.Context, env cli.Env, resolve dsnResolver) (admin.O
 func report(env cli.Env, boundary func(error) error, err error) int {
 	if errors.Is(err, admin.ErrUsersOwned) {
 		fmt.Fprintf(env.Stderr, "refused: %s\n", usersowned.Message)
-		return cli.ExitRefused
-	}
-	if errors.Is(err, admin.ErrPlatformRolesOwned) {
-		fmt.Fprintf(env.Stderr, "refused: %s\n", usersowned.PlatformRolesMessage)
 		return cli.ExitRefused
 	}
 	if errors.Is(err, admin.ErrOneMembershipStep) {
@@ -328,14 +315,14 @@ func boundaryFor(env cli.Env, resolve dsnResolver) (secrets.Boundary, bool) {
 	return pgstorage.Boundary(dsn.Reveal()), true
 }
 
-func runUsersCreate(ctx context.Context, env cli.Env) int {
+func runUsersCreate(_ context.Context, env cli.Env) int {
 	flags := newAccountFlags(env, "dho admin users create")
 	var email, password, username, fullName optString
 	flags.Var(&email, "email", "user email address (required)")
 	flags.Var(&password, "password", "user password, at least 12 characters, with a letter and a digit, not a common password, at most 72 bytes (one of --password, --password-stdin is required; --password shows in the process list)")
 	flags.Var(&username, "username", "optional username")
 	flags.Var(&fullName, "full-name", "the user's full name")
-	superuser := flags.Bool("superuser", false, "grant superuser privileges")
+	flags.Bool("superuser", false, "grant superuser privileges")
 	passwordStdin := flags.Bool("password-stdin", false, "read the password from the first line of standard input (instead of --password, which shows in the process list)")
 	if code, ok := parseArgs(flags, env); !ok {
 		return code
@@ -347,24 +334,9 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 		fmt.Fprintln(env.Stderr, "argument error: --email and --password (or --password-stdin) are required")
 		return cli.ExitUsage
 	}
-	op, closePool, code := usersWriteOperator(ctx, env, true, *superuser)
-	defer closePool()
-	if code != 0 {
-		if owned, err := usersOwnedFromEnv(env); err == nil && owned {
-			fmt.Fprintln(env.Stderr, "next step: dho auth users-create --email <email> --password-stdin (runs with the auth runtime login; it never grants a platform role)")
-		}
-		return code
-	}
-	user, err := op.CreateUser(ctx, admin.CreateUserInput{Email: email.value, Password: password.value,
-		Username: username.ptr(), FullName: fullName.ptr(), Superuser: *superuser})
-	if err != nil {
-		return report(env, accountRedactor(env), err)
-	}
-	fmt.Fprintf(env.Stdout, "Created user: %s (id: %s)\n", user.Email, user.ID)
-	if *superuser {
-		fmt.Fprintln(env.Stdout, "  [superuser]")
-	}
-	return cli.ExitOK
+	code := report(env, nil, admin.ErrUsersOwned)
+	fmt.Fprintln(env.Stderr, usersCreateNextStep)
+	return code
 }
 
 // secretFlag is a string flag that holds a secret and also has a --<name>-stdin form.
@@ -512,7 +484,7 @@ func runUsersUpdate(ctx context.Context, env cli.Env) int {
 		Active: active.ptr(), Verified: verified.ptr(), Superuser: superuser.ptr(),
 		MembershipOrg: org.ptr(), Role: role.ptr(), RemoveFromOrg: removeFromOrg.ptr(), Actor: actor.ptr(),
 	}
-	op, closePool, code := usersWriteOperator(ctx, env, update.WritesUsers(), update.Superuser != nil)
+	op, closePool, code := usersWriteOperator(ctx, env, update.WritesUsers())
 	defer closePool()
 	if code != 0 {
 		return code
@@ -535,65 +507,22 @@ func runUsersUpdate(ctx context.Context, env cli.Env) int {
 	return cli.ExitOK
 }
 
-// runUsersDelete is `dho admin users delete`. There is no Python verb to port: the API's delete_user is the model.
-// By default the user is soft-deleted (the row stays, no login); --force deletes the row and every personal field for good and
-// keeps the billing-audit, refund and impersonation rows with a null user (CHAOS-10019, D6051).
-// Without --yes it reports what it would do and exits 1 (nothing was changed, and a script must not read it as done).
-func runUsersDelete(ctx context.Context, env cli.Env) int {
+// runUsersDelete is `dho admin users delete`: auth-service owns users, so after its flags it refuses (the admin API's
+// delete_user forwards the delete to auth-service).
+func runUsersDelete(_ context.Context, env cli.Env) int {
 	flags := newAccountFlags(env, "dho admin users delete")
 	var id, email, username optString
 	flags.Var(&id, "id", "user id to delete (identifier)")
 	flags.Var(&email, "email", "email of the user to delete (identifier)")
 	flags.Var(&username, "username", "username of the user to delete (identifier)")
-	yes := flags.Bool("yes", false, "confirm the deletion (without it the user is only reported)")
-	force := flags.Bool("force", false, "delete the user permanently (the default is a soft delete: the row stays and the login is off)")
+	flags.Bool("yes", false, "confirm the deletion (without it the user is only reported)")
+	flags.Bool("force", false, "delete the user permanently (the default is a soft delete: the row stays and the login is off)")
 	if code, ok := parseArgs(flags, env); !ok {
 		return code
 	}
-	op, closePool, code := usersWriteOperator(ctx, env, true, false)
-	defer closePool()
-	if code != 0 {
-		return code
-	}
-	logger := logging.NewJSON(env.Stderr, slog.LevelInfo)
-	op.Logger = logger
-	result, err := op.DeleteUser(ctx, admin.DeleteUserInput{ID: id.ptr(), Email: email.ptr(), Username: username.ptr(), Confirm: *yes, Force: *force})
-	if err != nil {
-		return report(env, accountRedactor(env), err)
-	}
-	if !result.Deleted {
-		verb := "deactivate (soft delete)"
-		if result.Mode == admin.DeleteForce {
-			verb = "PERMANENTLY delete"
-		}
-		fmt.Fprintf(env.Stdout, "Would %s user: %s (id: %s, superuser: %t, active: %t, memberships: %d). Nothing was changed; add --yes to run it.\n",
-			verb, result.User.Email, result.User.ID, result.User.IsSuperuser, result.User.IsActive, result.Memberships)
-		return cli.ExitFailure
-	}
-	logger.InfoContext(ctx, "admin: user delete by the operator CLI", "user_id", result.User.ID.String(), "mode", string(result.Mode),
-		"is_superuser", result.User.IsSuperuser, "was_active", result.User.IsActive, "memberships", result.Memberships)
-	if result.Mode == admin.DeleteForce {
-		fmt.Fprintf(env.Stdout, "Permanently deleted user: %s (id: %s)\n", result.User.Email, result.User.ID)
-		for _, key := range sortedKeys(result.KeptReferences) {
-			fmt.Fprintf(env.Stdout, "  kept %d row(s) in %s with the user reference set to null\n", result.KeptReferences[key], key)
-		}
-		return cli.ExitOK
-	}
-	if result.AlreadyInactive {
-		fmt.Fprintf(env.Stdout, "User already inactive: %s (id: %s). Credentials ended again (token version advanced). Use --force to delete it permanently.\n", result.User.Email, result.User.ID)
-		return cli.ExitOK
-	}
-	fmt.Fprintf(env.Stdout, "Soft-deleted user: %s (id: %s). The row is kept and the login is off; use --force to delete it permanently.\n", result.User.Email, result.User.ID)
-	return cli.ExitOK
-}
-
-func sortedKeys(m map[string]int64) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
+	code := report(env, nil, admin.ErrUsersOwned)
+	fmt.Fprintln(env.Stderr, usersDeleteNextStep)
+	return code
 }
 
 func runOrgsCreate(ctx context.Context, env cli.Env) int {

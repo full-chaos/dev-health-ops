@@ -20,7 +20,7 @@ const (
 var wbOwnEnv = []string{"AUTH_SESSION_ISSUE_CREDENTIAL", "AUTH_WORKLOAD_BOOTSTRAP_FILE", "AUTH_WORKLOAD_ISSUER"}
 
 func wbSessions() []string {
-	return append([]string{"--set", "authService.phase=2"}, riverHook...)
+	return append([]string{}, riverHook...)
 }
 
 func wbOn(extra ...string) []string {
@@ -155,8 +155,6 @@ func TestWorkloadBootstrapRefusals(t *testing.T) {
 		sets []string
 		want string
 	}{
-		"sessions off": {append(append([]string{}, "--set", "goApi.sessionIssue.workloadBootstrap.enabled=true", "--set", "goApi.sessionIssue.workloadBootstrap.secretName="+wbSecret,
-			"--set", "authService.accessToken.issuerURL="+wbIssuer), riverHook...), "goApi.sessionIssue.workloadBootstrap"},
 		"no issuer": {append(wbSessions(), "--set", "goApi.sessionIssue.workloadBootstrap.enabled=true", "--set", "goApi.sessionIssue.workloadBootstrap.secretName="+wbSecret),
 			"authService.accessToken.issuerURL"},
 		"no secret name": {append(wbSessions(), "--set", "authService.accessToken.issuerURL="+wbIssuer, "--set", "goApi.sessionIssue.workloadBootstrap.enabled=true"),

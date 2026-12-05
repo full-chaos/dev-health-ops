@@ -48,11 +48,11 @@ go_api_prove_e2e_pgx_uri() {
   printf '%s' "${POSTGRES_URI/+asyncpg/}"
 }
 
-# The proof service principal fixture, through the dho admin verbs of the caller (e2e_dho_admin) where one exists (the
-# membership is a raw write: the dho membership verbs go through auth-service), and
+# The proof service principal fixture, as raw writes of the caller (e2e_psql: the dho membership verbs go through
+# auth-service and the dho users verbs refuse a users write while auth-service owns users), and
 # a plain SELECT for the shape check (e2e_psql of the caller). The users row itself comes from the application schema
-# migration, never from this fixture. E2E_ORG_ID is a fixed uuid. The one raw write left is bump-token-version: no
-# dho verb: a credential revoke goes through auth-service (identity.Store + audit.Commit), a later ticket.
+# migration, never from this fixture. E2E_ORG_ID is a fixed uuid. bump-token-version and deactivate stand in for the
+# credential revoke and the deactivation auth-service makes (identity.Store + audit.Commit).
 go_api_prove_e2e_principal() {
   local id="${GO_API_PROVE_E2E_PRINCIPAL_ID}" shape session_id
   case "$1" in
@@ -98,7 +98,8 @@ go_api_prove_e2e_principal() {
       e2e_psql -c "UPDATE users SET token_version = token_version + 1 WHERE id = '${id}'" >/dev/null
       ;;
     deactivate)
-      e2e_dho_admin users update --id "${id}" --no-active >/dev/null
+      # A raw write: auth-service owns users, so `dho admin users update` refuses a users column change.
+      e2e_psql -c "UPDATE users SET is_active = false, updated_at = now() WHERE id = '${id}'" >/dev/null
       ;;
     *)
       echo "unknown action $1"

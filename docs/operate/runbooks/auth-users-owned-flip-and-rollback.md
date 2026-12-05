@@ -41,7 +41,7 @@ From the go-api image that removes the local users writes, go-api always acts as
 
 1. **U1.** Start the stage clock, after the low-traffic window and the status notice of the Rules. Set `authService.phase: 4` and `authService.usersOwnedStage: goApi`, and remove `authService.loginStage` (it exists only at phase 3). Upgrade. go-api forwards the credential routes and carries `AUTH_USERS_OWNED`. auth-service, its Jobs and the grants stay in the phase 3 form (credential stubs, nothing owned).
 2. Wait for the go-api rollout to finish. Run `RELEASE=<release> NAMESPACE=<ns> deploy/scripts/auth-users-owned-barrier.sh up-go-api`. Keep the `barrier_ok ... time=` line. It passes only when the go-api Deployment is settled, no old ReplicaSet has a pod, every go-api pod (a terminating one counts) has `AUTH_USERS_OWNED=true` and `AUTH_PROXY_CREDENTIALS=true`, and no other pod runs an `admin users` verb.
-3. **U2.** Same values, plus `authService.backfill.enabled: true`, `verb: users-backfill`, `dryRun: false` and a new `runId`. Upgrade. The Job copies the last users now that no local writer is left.
+3. **U2.** Same values, plus `authService.backfill.enabled: true`, `verb: users-backfill`, `dryRun: false` and a new `runId`. Upgrade. The Job runs the seed tool (`users-backfill` is insert-only, the full copy is removed): it creates the auth users that are still missing, now that no local writer is left, and never changes an existing auth user. A changed public row shows in the reconcile of step 4; it is not copied.
 4. Read the users-owned gap with the read-only reconcile Job. Upgrade once more at stage `goApi` with `authService.backfill.enabled: true`, `verb: users-reconcile` and a new `runId`. Then read its log (counts only, no values):
 
    ```bash

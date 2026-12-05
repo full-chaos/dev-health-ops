@@ -79,7 +79,7 @@ VALUES ($1, $2, $3, true, '{}'::json, now(), now())`, uuid.New(), orgWithChat, a
 		}
 		return keys
 	}
-	wantCreated := func(resp routeResponse) {
+	wantCreated := func(t *testing.T, resp routeResponse) {
 		t.Helper()
 		if resp.status != http.StatusCreated {
 			t.Fatalf("status=%d body=%s, want 201", resp.status, resp.body)
@@ -91,14 +91,14 @@ VALUES ($1, $2, $3, true, '{}'::json, now(), now())`, uuid.New(), orgWithChat, a
 	}
 
 	t.Run("agent_context_runtime flag id stores agent_context_runtime", func(t *testing.T) {
-		wantCreated(create(orgPlain, runtimeFlag))
+		wantCreated(t, create(orgPlain, runtimeFlag))
 		if keys := storedKeys(orgPlain); len(keys) != 1 || keys[0] != "agent_context_runtime" {
 			t.Fatalf("stored keys=%v, want [agent_context_runtime]", keys)
 		}
 	})
 
 	t.Run("an ask_dev override does not block or take the agent_context_runtime grant", func(t *testing.T) {
-		wantCreated(create(orgWithChat, runtimeFlag))
+		wantCreated(t, create(orgWithChat, runtimeFlag))
 		if keys := storedKeys(orgWithChat); len(keys) != 2 || keys[0] != "agent_context_runtime" || keys[1] != "ask_dev" {
 			t.Fatalf("stored keys=%v, want [agent_context_runtime ask_dev]", keys)
 		}
@@ -125,7 +125,7 @@ VALUES ($1, 'given-noask', 'given-noask', 'team', 'stripe', true, now(), now())`
 				t.Fatalf("seed: %v\n%s", err, step.sql)
 			}
 		}
-		wantCreated(create(org, runtimeFlag))
+		wantCreated(t, create(org, runtimeFlag))
 		if keys := storedKeys(org); len(keys) != 1 || keys[0] != "agent_context_runtime" {
 			t.Fatalf("stored keys=%v, want [agent_context_runtime]", keys)
 		}

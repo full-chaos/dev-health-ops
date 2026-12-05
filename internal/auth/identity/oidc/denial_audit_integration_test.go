@@ -83,7 +83,7 @@ func TestOAuthDomainRefusalWritesGoAPIsAuditRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	linked := fakeAccountWith("linked-"+uuid.NewString()[:8]+"@other.example", true)
-	h.seedOAuthMember(t, h.orgID, "oauth_gitlab", linked)
+	h.seedOAuthMember(t, provider, h.orgID, "oauth_gitlab", linked)
 	for name, account := range map[string]fakeAccount{
 		"new":    fakeAccountWith("new-"+uuid.NewString()[:8]+"@other.example", true),
 		"linked": linked,

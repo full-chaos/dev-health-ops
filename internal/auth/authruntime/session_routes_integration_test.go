@@ -27,6 +27,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/contracts"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
+	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 	"github.com/full-chaos/dev-health-ops/internal/auth/ratelimitvalkey"
 	"github.com/full-chaos/dev-health-ops/internal/auth/requestid"
 	"github.com/full-chaos/dev-health-ops/internal/auth/session"
@@ -276,6 +277,27 @@ VALUES ($1, $2, $3, 'Routes User', NULL, 'local', true, true, false, 2, now(), n
 		t.Fatalf("project the organization: %v", err)
 	}
 	return user, org
+}
+
+// setLogin gives the seeded user its login address (projected) and, unless password is "", an owned password verifier.
+func (e *routesEnv) setLogin(t *testing.T, ctx context.Context, user uuid.UUID, email, password string) {
+	t.Helper()
+	if _, err := e.admin.Exec(ctx, `UPDATE users SET email = $2 WHERE id = $1`, user, email); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.identity.Project(ctx, user); err != nil {
+		t.Fatalf("project the login address: %v", err)
+	}
+	if password == "" {
+		return
+	}
+	hash, err := passwordhash.Hash(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.identity.SetPasswordHash(ctx, user, hash, identity.Actor{}); err != nil {
+		t.Fatalf("set the password: %v", err)
+	}
 }
 
 func (e *routesEnv) start(t *testing.T, ctx context.Context, user uuid.UUID, org *uuid.UUID) session.Issued {

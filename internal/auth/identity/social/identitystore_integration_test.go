@@ -144,6 +144,16 @@ func (e *env) localUser(t *testing.T, ctx context.Context, email string) uuid.UU
 	return id
 }
 
+// passwordUser is localUser with its password verifier set through the owned store, as the users backfill carries it.
+func (e *env) passwordUser(t *testing.T, ctx context.Context, email string) uuid.UUID {
+	t.Helper()
+	id := e.localUser(t, ctx, email)
+	if err := e.store(true).SetPasswordHash(ctx, id, testVerifier(t), identity.Actor{}); err != nil {
+		t.Fatalf("SetPasswordHash: %v", err)
+	}
+	return id
+}
+
 // link binds key to principal through the identity store, as an explicit link does.
 func (e *env) link(t *testing.T, ctx context.Context, principal uuid.UUID, key identity.ExternalKey) uuid.UUID {
 	t.Helper()

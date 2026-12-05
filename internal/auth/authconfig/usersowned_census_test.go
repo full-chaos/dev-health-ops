@@ -41,11 +41,10 @@ var notOwnedNames = map[string]bool{
 
 // notOwnedAllowed are the uses of those names that stay, by file|declaration|name.
 var notOwnedAllowed = map[string]bool{
-	"internal/auth/authconfig/config.go|usersOwned|usersOwned":                                       true,
-	"internal/auth/authconfig/usersowned.go|CheckUsersOwned|usersOwned":                              true,
-	"internal/auth/authconfig/usersowned.go|UsersOwnedFromLookup|usersOwned":                         true,
-	"internal/auth/authapi/credentials_unowned.go|NotOwnedCredentialRoutes|NotOwnedCredentialRoutes": true,
-	"cmd/auth-migrate/main.go|execute|UsersOwned":                                                    true,
+	"internal/auth/authconfig/config.go|usersOwned|usersOwned":               true,
+	"internal/auth/authconfig/usersowned.go|CheckUsersOwned|usersOwned":      true,
+	"internal/auth/authconfig/usersowned.go|UsersOwnedFromLookup|usersOwned": true,
+	"cmd/auth-migrate/main.go|execute|UsersOwned":                            true,
 }
 
 type usersOwnedCensus struct {

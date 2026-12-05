@@ -27,7 +27,7 @@ func TestOAuthPKCEIsSentAndCheckedForEveryProvider(t *testing.T) {
 				t.Fatalf("authorize carried no S256 challenge: %v", s.query)
 			}
 			account := fakeAccountWith(uniqueEmail("pkce"), true)
-			h.seedOAuthMember(t, h.orgID, protocol, account)
+			h.seedOAuthMember(t, provider, h.orgID, protocol, account)
 			if _, failure := h.finishOAuth(t, provider, client, s, account, true); failure != nil {
 				t.Fatalf("callback: %v", failure)
 			}
@@ -123,7 +123,7 @@ func TestOAuthCallbackRefusesReplayedState(t *testing.T) {
 	provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
 	s := h.startOAuth(t, provider)
 	account := fakeAccountWith(uniqueEmail("replay"), true)
-	h.seedOAuthMember(t, h.orgID, "oauth_gitlab", account)
+	h.seedOAuthMember(t, provider, h.orgID, "oauth_gitlab", account)
 	if _, failure := h.finishOAuth(t, provider, client, s, account, true); failure != nil {
 		t.Fatalf("first callback: %v", failure)
 	}
@@ -151,7 +151,7 @@ func TestOAuthCallbackRefusesMissingLoginNonceCookie(t *testing.T) {
 	provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
 	s := h.startOAuth(t, provider)
 	account := fakeAccountWith(uniqueEmail("x"), true)
-	h.seedOAuthMember(t, h.orgID, "oauth_gitlab", account)
+	h.seedOAuthMember(t, provider, h.orgID, "oauth_gitlab", account)
 	before := h.snapshot(t)
 	_, failure := h.finishOAuth(t, provider, client, s, account, false)
 	wantDenied(t, failure, http.StatusBadRequest, ReasonMalformed)
@@ -179,7 +179,7 @@ func TestOAuthEmailCollisionIsAConflict(t *testing.T) {
 	h := newHarness(t, harnessOpts{signup: false})
 	provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_google", nil)
 	email := uniqueEmail("holder")
-	h.seedPublicUser(t, email, "local", "")
+	h.project(t, h.seedPublicUser(t, email, "local", ""))
 	before := h.snapshot(t)
 	_, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), fakeAccountWith(email, true), true)
 	wantDenied(t, failure, http.StatusConflict, ReasonEmailCollision)
@@ -190,7 +190,7 @@ func TestOAuthSubjectIsScopedByProviderRow(t *testing.T) {
 	h := newHarness(t, harnessOpts{signup: false})
 	first, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
 	account := fakeAccountWith(uniqueEmail("owner"), true)
-	user := h.seedOAuthMember(t, h.orgID, "oauth_gitlab", account)
+	user := h.seedOAuthMember(t, first, h.orgID, "oauth_gitlab", account)
 	owner, failure := h.finishOAuth(t, first, client, h.startOAuth(t, first), account, true)
 	if failure != nil || owner.PrincipalID != user {
 		t.Fatalf("first row: %v, principal %s want %s", failure, owner.PrincipalID, user)
@@ -207,8 +207,8 @@ func TestOAuthSubjectIsScopedByProviderRow(t *testing.T) {
 	wantUnchanged(t, h, before)
 }
 
-// A self-hosted instance's issuer is the scheme and host of the row's base_url, without its path; its legacy account
-// is the one bound to a GitLab row of that instance.
+// A self-hosted instance's issuer is the scheme and host of the row's base_url, without its path: the account linked
+// under that issuer signs in (under another issuer its held email would be a 409 email_collision).
 func TestOAuthSelfHostedGitLabIssuerIsTheInstanceHost(t *testing.T) {
 	h := newHarness(t, harnessOpts{signup: false})
 	base := h.idp.server.URL + "/gitlab/selfhosted"
@@ -216,33 +216,19 @@ func TestOAuthSelfHostedGitLabIssuerIsTheInstanceHost(t *testing.T) {
 	provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", map[string]any{"base_url": base})
 	s := h.startOAuth(t, provider)
 	account := fakeAccountWith(uniqueEmail("self"), true)
-	h.bindSSO(t, h.seedOAuthMember(t, h.orgID, "oauth_gitlab", account), provider)
+	user := h.seedPublicUser(t, account.Email, "gitlab", account.ID)
+	h.seedMembership(t, user, h.orgID, "member")
+	h.linkAccount(t, user, ExternalKey{Issuer: issuer, Provider: provider.String(), Subject: account.ID})
 	login, failure := h.finishOAuth(t, provider, client, s, account, true)
 	if failure != nil {
 		t.Fatalf("callback: %v", failure)
 	}
+	if login.PrincipalID != user {
+		t.Fatalf("signed in as %s, want %s", login.PrincipalID, user)
+	}
 	if n := h.count(t, `SELECT count(*) FROM auth.external_identities WHERE principal_id = $1 AND issuer = $2 AND provider = $3 AND subject = $4`,
 		login.PrincipalID, issuer, provider.String(), account.ID); n != 1 {
 		t.Fatalf("identity rows with the self-hosted issuer = %d", n)
-	}
-}
-
-func TestOAuthExistingSSOAccountSignsInBySubject(t *testing.T) {
-	h := newHarness(t, harnessOpts{signup: false})
-	provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
-	account := fakeAccountWith(uniqueEmail("legacy"), true)
-	user := h.seedPublicUser(t, account.Email, "gitlab", account.ID)
-	h.seedMembership(t, user, h.orgID, "admin")
-	login, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), account, true)
-	if failure != nil {
-		t.Fatalf("callback: %v", failure)
-	}
-	if login.PrincipalID != user || login.Role != "admin" {
-		t.Fatalf("login %+v, want user %s admin", login, user)
-	}
-	if n := h.count(t, `SELECT count(*) FROM auth.external_identities WHERE principal_id = $1 AND issuer = 'https://gitlab.com' AND provider = $2 AND subject = $3`,
-		user, provider.String(), account.ID); n != 1 {
-		t.Fatalf("projected identity rows = %d", n)
 	}
 }
 
@@ -255,20 +241,6 @@ func TestOAuthExistingAccountNeedsProviderOrgMembership(t *testing.T) {
 	before := h.snapshot(t)
 	_, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), account, true)
 	wantDenied(t, failure, http.StatusForbidden, ReasonMembershipRequired)
-	wantUnchanged(t, h, before)
-}
-
-func TestOAuthSubjectInTwoOrganizationsIsAConflict(t *testing.T) {
-	h := newHarness(t, harnessOpts{signup: false})
-	provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
-	account := fakeAccountWith(uniqueEmail("two-orgs"), true)
-	inOrg := h.seedPublicUser(t, account.Email, "gitlab", account.ID)
-	h.seedMembership(t, inOrg, h.orgID, "admin")
-	elsewhere := h.seedPublicUser(t, uniqueEmail("other-org"), "gitlab", account.ID)
-	h.seedMembership(t, elsewhere, h.seedOrg(t), "member")
-	before := h.snapshot(t)
-	_, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), account, true)
-	wantDenied(t, failure, http.StatusConflict, ReasonIdentityConflict)
 	wantUnchanged(t, h, before)
 }
 
@@ -396,7 +368,7 @@ func TestOAuthOutcomesRecordedOnce(t *testing.T) {
 	}
 	provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
 	counted := fakeAccountWith(uniqueEmail("counted"), true)
-	h.seedOAuthMember(t, h.orgID, "oauth_gitlab", counted)
+	h.seedOAuthMember(t, provider, h.orgID, "oauth_gitlab", counted)
 	if _, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), counted, true); failure != nil {
 		t.Fatalf("callback: %v", failure)
 	}
@@ -447,7 +419,7 @@ func TestOAuthHandlersRoundTrip(t *testing.T) {
 	}
 	code := "code-" + uuid.NewString()
 	account := fakeAccountWith(uniqueEmail("http"), true)
-	h.seedOAuthMember(t, org, "oauth_google", account)
+	h.seedOAuthMember(t, provider, org, "oauth_google", account)
 	h.idp.oauth.grant(code, fakeGrant{client: client, challenge: q.Get("code_challenge"), account: account})
 	body, _ := json.Marshal(map[string]string{"code": code, "state": authz["state"]})
 	req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/oauth/"+provider.String()+"/callback", bytes.NewReader(body))

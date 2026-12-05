@@ -657,6 +657,9 @@ func TestSAMLLegacyAccountSignsInBySubject(t *testing.T) {
 	nameID := "legacy-" + uuid.NewString()
 	legacy := h.goAPIUser(email, "saml", &nameID, false)
 	h.bindSSO(legacy)
+	if err := h.db.owned.Project(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Run("not a member of the provider's organization", func(t *testing.T) {
 		for asserted, address := range map[string]string{"the account's email": email, "a free email": uniqueEmail("free")} {
@@ -666,8 +669,14 @@ func TestSAMLLegacyAccountSignsInBySubject(t *testing.T) {
 				if !errors.Is(err, saml.ErrNotOrgMember) || saml.OutcomeReason(err) != "membership_required" {
 					t.Fatalf("err = %v, want ErrNotOrgMember (membership_required)", err)
 				}
-				if after := h.writeCounts(); after != before {
-					t.Fatalf("users, memberships, principals, auth users, identities %v -> %v, want no write", before, after)
+				// The owned re-link writes only the bound account's identity; the membership is left to the flow.
+				after := h.writeCounts()
+				after[4] = before[4]
+				if after != before {
+					t.Fatalf("users, memberships, principals, auth users %v -> %v, want no write", before, after)
+				}
+				if n := h.count(`SELECT count(*) FROM auth.external_identities WHERE principal_id = $1`, legacy); n != 1 {
+					t.Fatalf("identities of the re-linked account = %d, want 1", n)
 				}
 			})
 		}

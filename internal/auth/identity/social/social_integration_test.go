@@ -280,7 +280,7 @@ func TestLinkRequiresExplicitAuditedAction(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, ctx)
 	svc := e.service(t, false)
-	owner := e.localUser(t, ctx, "owner@example.com")
+	owner := e.passwordUser(t, ctx, "owner@example.com")
 	token := e.providers.token("owner-github", account{provider: GitHub, id: 800, email: "owner@example.com", verified: true, public: true})
 
 	t.Run("an exchange alone never links", func(t *testing.T) {
@@ -342,6 +342,10 @@ func TestLinkRequiresExplicitAuditedAction(t *testing.T) {
 	})
 	t.Run("an identity held by a go-api account stays with it", func(t *testing.T) {
 		legacy := e.goAPIUser(t, ctx, "legacy-link@example.com", GitHub, "801", true)
+		if err := e.store(true).Project(ctx, legacy); err != nil {
+			t.Fatalf("Project: %v", err)
+		}
+		e.link(t, ctx, legacy, github("801"))
 		other := e.localUser(t, ctx, "taker@example.com")
 		legacyToken := e.providers.token(t.Name(), account{provider: GitHub, id: 801, email: "legacy-link@example.com", verified: true, public: true})
 		if _, err := svc.Link(ctx, e.signedIn(other, time.Minute), GitHub, legacyToken); !errors.Is(err, identity.ErrIdentityConflict) {
@@ -425,7 +429,7 @@ func TestUnlinkIsExplicitAndAudited(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, ctx)
 	svc := e.service(t, false)
-	owner := e.localUser(t, ctx, "unlink@example.com")
+	owner := e.passwordUser(t, ctx, "unlink@example.com")
 	token := e.providers.token("unlink", account{provider: GitHub, id: 1000, email: "unlink@example.com", verified: true, public: true})
 	linked, err := svc.Link(ctx, e.signedIn(owner, time.Minute), GitHub, token)
 	if err != nil {
@@ -494,51 +498,6 @@ func TestDisabledPrincipalIsRefused(t *testing.T) {
 	token := e.providers.token("disabled", account{provider: GitHub, id: 1100, email: "disabled@example.com", verified: true, public: true})
 	if _, err := svc.Exchange(ctx, GitHub, token, nil); !errors.Is(err, ErrPrincipalDisabled) {
 		t.Fatalf("err = %v, want ErrPrincipalDisabled", err)
-	}
-	e.goAPIUser(t, ctx, "inactive@example.com", GitLab, "1101", false)
-	gitlab := e.providers.token("inactive", account{provider: GitLab, id: 1101, email: "inactive@example.com", verified: true})
-	// Before the users cutover the go-api account is found by its subject.
-	if _, err := e.service(t, false).Exchange(ctx, GitLab, gitlab, nil); !errors.Is(err, ErrPrincipalDisabled) {
-		t.Fatalf("go-api inactive account: err = %v, want ErrPrincipalDisabled", err)
-	}
-}
-
-func TestExistingGoAPISocialUserSignsIn(t *testing.T) {
-	ctx := context.Background()
-	e := newEnv(t, ctx)
-	svc := e.service(t, false)
-	for _, p := range Providers() {
-		t.Run(string(p), func(t *testing.T) {
-			subject := "1200"
-			acct := account{provider: p, id: 1200, email: string(p) + "-existing@example.com", verified: true, public: true}
-			if p == Google {
-				subject, acct.googleID = "g-1200", "g-1200"
-			}
-			existing := e.goAPIUser(t, ctx, acct.email, p, subject, true)
-			token := e.providers.token(t.Name(), acct)
-			before := e.state(t, ctx)
-			res, err := svc.Exchange(ctx, p, token, nil)
-			if err != nil || res.PrincipalID != existing || res.Created {
-				t.Fatalf("Exchange = %+v, %v; want the go-api account %v", res, err, existing)
-			}
-			id := key(p, subject)
-			if owner, ok := e.identityOwner(t, ctx, id); !ok || owner != existing {
-				t.Fatalf("projected identity owner = %v, %v", owner, ok)
-			}
-			after := e.state(t, ctx)
-			if after.identities != before.identities+1 {
-				t.Fatalf("projection rows before %+v, after %+v", before, after)
-			}
-			if n := e.count(t, ctx, `SELECT count(*) FROM auth.security_audit_events
-				WHERE event_type = 'auth.identity.projected' AND subject_principal_id = $1`, existing.String()); n != 1 {
-				t.Fatalf("identity projection audit rows = %d, want 1", n)
-			}
-			res, err = svc.Exchange(ctx, p, token, nil)
-			if err != nil || res.PrincipalID != existing {
-				t.Fatalf("second Exchange = %+v, %v", res, err)
-			}
-			e.unchanged(t, ctx, after)
-		})
 	}
 }
 
@@ -727,11 +686,6 @@ func TestInfoLogsCarryNoIds(t *testing.T) {
 		services[owns] = svc
 	}
 
-	legacy := e.goAPIUser(t, ctx, "logs-legacy@example.com", GitHub, "8100", true)
-	if res, err := services[false].Exchange(ctx, GitHub, e.providers.token("logs-legacy",
-		account{provider: GitHub, id: 8100, email: "logs-legacy@example.com", verified: true, public: true}), nil); err != nil || res.PrincipalID != legacy {
-		t.Fatalf("legacy Exchange = %+v, %v", res, err)
-	}
 	local := e.goAPIUser(t, ctx, "logs-local@example.com", "", "", true)
 	if err := stores[false].Project(ctx, local); err != nil {
 		t.Fatal(err)
@@ -739,6 +693,9 @@ func TestInfoLogsCarryNoIds(t *testing.T) {
 	e.exec(t, ctx, `UPDATE public.users SET email = 'logs-local-2@example.com' WHERE id = $1`, local)
 	if err := stores[false].Project(ctx, local); err != nil {
 		t.Fatal(err)
+	}
+	if err := stores[true].SetPasswordHash(ctx, local, testVerifier(t), identity.Actor{}); err != nil {
+		t.Fatalf("SetPasswordHash: %v", err)
 	}
 	linked, err := services[false].Link(ctx, e.signedIn(local, time.Minute), GitLab, e.providers.token("logs-link",
 		account{provider: GitLab, id: 8101, email: "logs-link@example.com", verified: true}))
@@ -768,7 +725,7 @@ func TestInfoLogsCarryNoIds(t *testing.T) {
 		t.Fatalf("ProjectOrganization update: %v", err)
 	}
 	for _, message := range []string{
-		"legacy external identity projected", "principal projected", "principal projection updated",
+		"principal projected", "principal projection updated",
 		"external identity linked", "external identity unlinked", "federated principal provisioned",
 		"local principal provisioned", "organization projected", "organization projection updated",
 		"organization slug not carried on the provisioning event",
@@ -809,35 +766,4 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
-}
-
-// A go-api account whose principal holds another identity at the provider is
-// not given a second one when the go-api subject signs in.
-func TestLegacyProjectionKeepsOneIdentityPerProvider(t *testing.T) {
-	ctx := context.Background()
-	e := newEnv(t, ctx)
-	svc := e.service(t, false)
-	user := e.goAPIUser(t, ctx, "legacy-one@example.com", GitHub, "8200", true)
-	if err := e.store(false).Project(ctx, user); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Link(ctx, e.signedIn(user, time.Minute), GitHub, e.providers.token(t.Name()+"-new",
-		account{provider: GitHub, id: 8201, email: "legacy-one-new@example.com", verified: true, public: true})); err != nil {
-		t.Fatalf("Link: %v", err)
-	}
-	before := e.state(t, ctx)
-	legacyToken := e.providers.token(t.Name()+"-legacy", account{provider: GitHub, id: 8200, email: "legacy-one@example.com", verified: true, public: true})
-	if _, err := svc.Exchange(ctx, GitHub, legacyToken, nil); !errors.Is(err, ErrProviderLinked) {
-		t.Fatalf("Exchange with the go-api subject: err = %v, want ErrProviderLinked", err)
-	}
-	e.unchanged(t, ctx, before)
-	if n := e.count(t, ctx, `SELECT count(*) FROM auth.external_identities WHERE principal_id = $1 AND provider = 'github'`, user); n != 1 {
-		t.Fatalf("github identities of the principal = %d, want 1", n)
-	}
-	body, _ := json.Marshal(map[string]string{"provider": "github", "provider_access_token": legacyToken.Reveal()})
-	rec := httptest.NewRecorder()
-	Handlers{Service: svc}.Exchange(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body))))
-	if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != `{"detail":{"message":"`+ConflictMessage+`","reason":"identity_conflict"}}` {
-		t.Fatalf("answer %d %q", rec.Code, rec.Body.String())
-	}
 }

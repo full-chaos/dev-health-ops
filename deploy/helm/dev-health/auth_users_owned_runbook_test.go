@@ -87,42 +87,11 @@ func TestUsersOwnedDocsPutNoDSNOnArgv(t *testing.T) {
 	}
 }
 
-// sixStubRoutes reads the routes the not-owned auth-service answers with 503 + Retry-After 1 from the Go source
-// (authapi.NotOwnedCredentialRoutes and the Pattern constants it names), so the runbook is pinned to the code.
-func sixStubRoutes(t *testing.T) []string {
-	t.Helper()
-	src, err := os.ReadFile("../../../internal/auth/authapi/credentials_unowned.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(src)
-	start := strings.Index(body, "func NotOwnedCredentialRoutes()")
-	end := strings.Index(body, "// UnavailableRetry")
-	if start < 0 || end < start {
-		t.Fatal("NotOwnedCredentialRoutes not found in credentials_unowned.go")
-	}
-	names := regexp.MustCompile(`Pattern\w+`).FindAllString(body[start:end], -1)
-	// Two literal reads, so the read is bounded (a concatenated path would need a dynreads.tsv row).
-	credentials, err := os.ReadFile("../../../internal/auth/authapi/credentials.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	register, err := os.ReadFile("../../../internal/auth/authapi/register.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var paths []string
-	for _, raw := range [][]byte{credentials, register} {
-		for _, name := range names {
-			if m := regexp.MustCompile(`\b` + name + `\s*=\s*"([^"]+)"`).FindStringSubmatch(string(raw)); m != nil {
-				paths = append(paths, m[1])
-			}
-		}
-	}
-	if len(paths) != 6 {
-		t.Fatalf("want six stub routes from the source, got %v", paths)
-	}
-	return paths
+// sixStubRoutes are the six credential routes the not-owned auth-service of the older images answered with 503 +
+// Retry-After 1 (authapi.NotOwnedCredentialRoutes at f5620aa1; deleted since).
+func sixStubRoutes(*testing.T) []string {
+	return []string{"/api/v1/auth/verify", "/api/v1/auth/resend-verification", "/api/v1/auth/forgot-password",
+		"/api/v1/auth/reset-password", "/api/v1/auth/change-password", "/api/v1/auth/register"}
 }
 
 // During the whole goApi stage the credential writes answer 503 + Retry-After 1 (go-api forwards them, and the not-owned

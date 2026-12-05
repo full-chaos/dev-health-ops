@@ -47,7 +47,12 @@ func newAccessStackTrusting(t *testing.T, trusted string) *accessStack {
 		t.Fatal(err)
 	}
 	cfg := authconfig.Config{TrustedProxies: trust}
-	routes := append([]httpapi.Route(nil), authapi.NotOwnedCredentialRoutes()...)
+	var routes []httpapi.Route
+	for _, pattern := range []string{"GET /api/v1/auth/verify", "POST /api/v1/auth/resend-verification", "POST /api/v1/auth/forgot-password",
+		"POST /api/v1/auth/reset-password", "POST /api/v1/auth/change-password", "POST /api/v1/auth/register"} {
+		method, path, _ := strings.Cut(pattern, " ")
+		routes = append(routes, httpapi.Route{Method: method, Pattern: path, Handler: authapi.UnavailableRetry(), Unthrottled: true})
+	}
 	routes = append(routes,
 		httpapi.Route{Method: http.MethodGet, Pattern: "/v1/access-ok", Unthrottled: true,
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })},

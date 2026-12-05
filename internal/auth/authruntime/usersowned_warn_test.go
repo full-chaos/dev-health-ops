@@ -5,10 +5,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/authconfig"
+	"github.com/full-chaos/dev-health-ops/internal/platform/health"
 )
 
 // usersOwnedWarns counts the WARN lines of the users switch in logs, by value.
@@ -88,6 +93,65 @@ func TestAuthServiceWarnsOnceAndRunsOwnedForEveryUsersOwnedValueButTrue(t *testi
 			authconfig.EnvUsersOwned:     value,
 		}), IO{Stderr: &stderr}); code != 1 || !strings.Contains(stderr.String(), "AUTH_USERS_OWNED must be true or false") {
 			t.Fatalf("%q: exit %d stderr %q, want 1 and the must-be-true-or-false error", value, code, stderr.String())
+		}
+	}
+}
+
+// readinessChecks is the sorted set of required readiness check names auth-service registers for env.
+func readinessChecks(t *testing.T, env map[string]string) []string {
+	t.Helper()
+	cfg, err := authconfig.Load(authconfig.Spec{LookupEnv: lookupFrom(env)})
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	components, err := configure(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	defer func() {
+		for _, component := range components {
+			_ = component.Shutdown(context.Background())
+		}
+	}()
+	for _, component := range components {
+		if gate, ok := component.(health.Gate); ok {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			var names []string
+			for _, check := range gate.Registry.CheckRequired(ctx).Checks {
+				names = append(names, check.Name)
+			}
+			sort.Strings(names)
+			return names
+		}
+	}
+	t.Fatal("configure returned no readiness gate")
+	return nil
+}
+
+// The readiness check set of auth-service is the same for AUTH_USERS_OWNED unset, false and true, and holds no
+// users_owned check: users are always owned, so nothing holds a pod not ready on the users copy.
+func TestAuthServiceReadinessChecksAreTheSameForEveryUsersOwnedValue(t *testing.T) {
+	var want []string
+	for _, value := range []*string{nil, ptr("false"), ptr("true")} {
+		env := usersAdminEnv(false)
+		label := "unset"
+		if value != nil {
+			env[authconfig.EnvUsersOwned], label = *value, *value
+		}
+		got := readinessChecks(t, env)
+		if len(got) == 0 {
+			t.Fatalf("%s: no readiness check: the cell would pass vacuously", label)
+		}
+		for _, name := range got {
+			if name == "users_owned" {
+				t.Errorf("%s: readiness checks %v hold users_owned", label, got)
+			}
+		}
+		if want == nil {
+			want = got
+		} else if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s: readiness checks %v, want %v (the unset set)", label, got, want)
 		}
 	}
 }

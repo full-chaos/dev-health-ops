@@ -56,20 +56,6 @@ func TestSignInStampsPublicLastLoginWhenUsersOwned(t *testing.T) {
 	}
 }
 
-// Users not owned: go-api stamps; auth-service writes nothing to public.users.
-func TestSignInWritesNothingToPublicUsersWhenNotOwned(t *testing.T) {
-	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, false)
-	principal := e.principal(t, ctx)
-	e.publicUser(t, ctx, principal)
-	if _, err := e.store.CreateAudited(WithSignIn(ctx), principal, nil, []string{"pwd"}, signInEvent(principal)); err != nil {
-		t.Fatalf("CreateAudited: %v", err)
-	}
-	if last, _ := e.lastLogin(t, ctx, principal); last != nil {
-		t.Fatalf("last_login_at = %v, want NULL", last)
-	}
-}
-
 // A sign-in whose audit row fails leaves no session and no stamp.
 func TestSignInStampRollsBackWithTheSession(t *testing.T) {
 	ctx := testContext(t)

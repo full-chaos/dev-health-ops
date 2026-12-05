@@ -164,6 +164,7 @@ internal/auth/restorefence	consumers_reader_test.go
 internal/auth/restorefence	consumers_test.go
 internal/auth/session	credential_test.go
 internal/auth/session	liveness_census_test.go
+internal/auth/usersbackfill	usersowned_census_test.go
 internal/auth/workloadexchange	tokenreview.go
 internal/auth/workloadinput	workloadinput.go
 internal/auth/writerinventory	dynamic_census_test.go

@@ -17,15 +17,40 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// DO NOT MERGE (CHAOS-14919 FORM exec leg). formExec14919SQL is FORM-14919-3.f0.pg.sql: the lane FORM with its org
+// DO NOT MERGE (CHAOS-14919 FORM exec leg). formExec14919SQL is FORM-14919-5.f0.pg.sql: the lane FORM with its org
 // prefix swapped to f0f0f0f0 and nothing else (its sha256 is checked). The cell runs every statement in one READ ONLY
 // transaction on a fresh database at the head chain over synthetic rows only: the pass path, every cap of every
 // statement's gate fired, the org STOP, mutants (another org, a fresh watermark, both sides of the 3-day edge, the key
 // kinds, the 24-row bound, the terminal-status and dataset filters, the walk count, the budget-blocked flag, the json
-// guard), the stmt2 detoast gate fired, the plan shape and the smallest sync_run_units tuple.
-const formExec14919SHA256 = "7f8716ffd7d01a268e3ffee5ed5f6c38eacf41caaee02ffa8a5424301689ebcc"
+// guard, the B1-B4 rows, the NARROW lines), both detoast gates fired, the plan shape and the smallest sync_run_units tuple.
+const formExec14919SHA256 = "5c7c41354e58bbd47a8646c04953f1f1493552e8fc22d63dab8bee9ad9a727ff"
 
-const formExec14919SQL = `-- FORM-14919-3 (lane chaos 14919 form) = FORM-14919-2 (714d557bd281) + the acp read form-14919-acp-1.md (a7e09984a848)
+const formExec14919SQL = `-- FORM-14919-5 (lane chaos 14919 form) = FORM-14919-4 (b370ed1fa4ad) + one NARROW line per (source, dataset) in stmt2
+--   (lead ask): after the RUN lines of each (source, dataset), "NARROW|src=<8>|ds=<ds>|units=<n>|narrowed=<n>
+--   |min_span_h=<h|none>|blk_sum=<n>" over the same newest-24 rows. before_at of a unit IS its planned end after the
+--   narrowing: planner.go:867-868 (latest = narrowTestOpsWindow(...); newPlannedUnit WindowEnd = latest), persisted as
+--   sync_run_units.before_at by materializer.go:2557 to :2559 (created_at = the plan instant). The natural end = least(plan
+--   instant (created_at), since_at + the HEAVY cap 7 d: planner.go:49, env SYNC_INCREMENTAL_HEAVY_MAX_WINDOW_DAYS,
+--   applyHeavyWindowRatchet :1117-1128); narrowed = before_at < natural end - 1 minute. Halving: span / 2 per
+--   budget-blocked unit, floor 1 h (testops_window_narrowing.go:88-109). The blocked count is read for GitHub only
+--   (materializer.go:2073 to :2076, provider "github", canonical dataset "cicd" planner.go:39): GitLab units never narrow.
+--   blk moved from the RUN projection into CTE walked (same predicate); no new table, no new scan: work math unchanged.
+-- -4 = FORM-14919-3 (fcf03acb4674) + rows B1-B4 of plan-14919 (lead GO): B1
+--   integrations.config exclude key ci_artifact_exclude_prefixes present + array length (artifactexclude.go:24,
+--   github_tests_artifact_exclude.go:15-24), stmt1; B2 sync_run_units cost_class, mode, processor_flags KEYS (writer
+--   scheduler/sync/materializer.go:2558), stmt2; B3 tier_limits backfill_days / min_sync_interval_hours (read at
+--   materializer.go:1183), new stmt5; B4 integration_datasets.options KEYS, stmt1. The walk record bound 4,100,000 is a
+--   code constant (github_tests_chunked_route.go:686), not a row. Also new: caps integrations heap 25165824 (3072 pages)
+--   and tier_limits heap 8388608 (1024 pages) in every gate; a stmt1 detoast gate (pg_column_size of the config + options
+--   read, sum <= 4194304, max <= 1048576, STOP "STOP-GATE stmt1 detoast"); the stmt2 detoast gate also sums
+--   processor_flags. Every json read (config, options, processor_flags, result) is behind pg_input_is_valid(..., 'jsonb').
+-- -4 WORK MATH (replaces the per-statement lines below): stmt0 595,968; stmt1 595,968 + 2,383,872 + 1,787,904 +
+--   integration_datasets 1,191,936 + integrations 3072 x 291 = 893,952 -> 6,853,632; stmt2 17,350,656 (unchanged);
+--   stmt3, stmt4 4,767,744; stmt5 organizations twice 2 x 595,968 + tier_limits 1024 x 291 = 297,984 -> 1,489,920.
+-- -4 OUT additions: stmt1 WM line, before stale_sources: |excl=<1|0|bad|none>|excl_n=<n|none>|opt_cicd=<key,..|none>
+--   |opt_tests=<key,..|none>|opt_bad=<n>; stmt2 RUN line, after unit: |cost=<code>|mode=<code>|flags=<key,..|none|bad|null>;
+--   stmt5 "TL|tier=<code>|key=<backfill_days|min_sync_interval_hours>|value=<code|other|none>|org_tier=<0|1>".
+-- -3 = FORM-14919-2 (714d557bd281) + the acp read form-14919-acp-1.md (a7e09984a848)
 --   changes: X1 a detoast gate in stmt2 (pg_column_size of the newest-24 results, before any result is read); X2
 --   unavailable_reason printed split at ':' (prefix code + class code, each through the code regex).
 -- -2 = FORM-14919-1 cut to section F of the acp read plan-14919-acp-1.md (24547fa409bf).
@@ -117,11 +142,13 @@ SELECT z.orgs,
              AND z.wm_heap <= 67108864
              AND z.src_heap <= 50331648
              AND z.ds_heap <= 33554432
+             AND z.int_heap <= 25165824
+             AND z.tl_heap <= 8388608
              AND z.sru_heap <= 1610612736
              AND z.sru_toast <= 17179869184
             THEN 0
             ELSE concat('STOP-GATE stmt0 orgs=', z.orgs, ' org_heap=', z.org_heap, ' wm_heap=', z.wm_heap,
-                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' sru_heap=', z.sru_heap,
+                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' int_heap=', z.int_heap, ' tl_heap=', z.tl_heap, ' sru_heap=', z.sru_heap,
                         ' sru_toast=', z.sru_toast)::int
        END AS ok
 FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 16777216
@@ -131,6 +158,8 @@ FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 
              pg_relation_size(to_regclass('public.sync_watermarks')) AS wm_heap,
              pg_relation_size(to_regclass('public.integration_sources')) AS src_heap,
              pg_relation_size(to_regclass('public.integration_datasets')) AS ds_heap,
+             pg_relation_size(to_regclass('public.integrations')) AS int_heap,
+             pg_relation_size(to_regclass('public.tier_limits')) AS tl_heap,
              pg_relation_size(to_regclass('public.sync_run_units')) AS sru_heap,
              (SELECT coalesce(sum(pg_relation_size(c.reltoastrelid)), 0) FROM pg_catalog.pg_class c
               WHERE c.oid = to_regclass('public.sync_run_units') AND c.reltoastrelid <> 0) AS sru_toast) z
@@ -146,11 +175,13 @@ SELECT z.orgs,
              AND z.wm_heap <= 67108864
              AND z.src_heap <= 50331648
              AND z.ds_heap <= 33554432
+             AND z.int_heap <= 25165824
+             AND z.tl_heap <= 8388608
              AND z.sru_heap <= 1610612736
              AND z.sru_toast <= 17179869184
             THEN 0
             ELSE concat('STOP-GATE stmt1 orgs=', z.orgs, ' org_heap=', z.org_heap, ' wm_heap=', z.wm_heap,
-                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' sru_heap=', z.sru_heap,
+                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' int_heap=', z.int_heap, ' tl_heap=', z.tl_heap, ' sru_heap=', z.sru_heap,
                         ' sru_toast=', z.sru_toast)::int
        END AS ok
 FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 16777216
@@ -160,6 +191,8 @@ FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 
              pg_relation_size(to_regclass('public.sync_watermarks')) AS wm_heap,
              pg_relation_size(to_regclass('public.integration_sources')) AS src_heap,
              pg_relation_size(to_regclass('public.integration_datasets')) AS ds_heap,
+             pg_relation_size(to_regclass('public.integrations')) AS int_heap,
+             pg_relation_size(to_regclass('public.tier_limits')) AS tl_heap,
              pg_relation_size(to_regclass('public.sync_run_units')) AS sru_heap,
              (SELECT coalesce(sum(pg_relation_size(c.reltoastrelid)), 0) FROM pg_catalog.pg_class c
               WHERE c.oid = to_regclass('public.sync_run_units') AND c.reltoastrelid <> 0) AS sru_toast) z
@@ -194,11 +227,41 @@ ORDER BY least(p.wm_cicd, p.wm_tests), p.id
 LIMIT 20
 ),
 ds AS MATERIALIZED (
-SELECT d.integration_id, d.dataset_key, d.is_enabled, d.unavailable_reason
+SELECT d.integration_id, d.dataset_key, d.is_enabled, d.unavailable_reason, d.options
 FROM public.integration_datasets d
 WHERE (SELECT gate.ok FROM gate) = 0
   AND starts_with(d.org_id, 'f0f0f0f0')
   AND d.dataset_key IN ('cicd', 'tests')
+),
+ints AS MATERIALIZED (
+SELECT i.id, i.config
+FROM public.integrations i
+WHERE (SELECT gate.ok FROM gate) = 0
+  AND starts_with(i.org_id, 'f0f0f0f0')
+  AND i.id = ANY (ARRAY(SELECT stale.integration_id FROM stale))
+),
+cfg_gate AS MATERIALIZED (
+SELECT CASE WHEN y.s <= 4194304 AND y.m <= 1048576 THEN 0
+            ELSE ('STOP-GATE stmt1 detoast sum=' || y.s || ' max=' || y.m)::int
+       END AS ok
+FROM (SELECT coalesce(sum(x.b), 0) AS s, coalesce(max(x.b), 0) AS m
+      FROM (SELECT pg_column_size(ints.config) AS b FROM ints
+            UNION ALL
+            SELECT pg_column_size(ds.options) FROM ds
+            WHERE ds.integration_id = ANY (ARRAY(SELECT stale.integration_id FROM stale))) x) y
+),
+cfg AS MATERIALIZED (
+SELECT ints.id,
+       CASE WHEN pg_input_is_valid(ints.config::text, 'jsonb') THEN ints.config::jsonb END AS cj
+FROM ints
+WHERE (SELECT cfg_gate.ok FROM cfg_gate) = 0
+),
+opts AS MATERIALIZED (
+SELECT ds.integration_id, ds.dataset_key,
+       CASE WHEN pg_input_is_valid(ds.options::text, 'jsonb') THEN ds.options::jsonb END AS oj
+FROM ds
+WHERE (SELECT cfg_gate.ok FROM cfg_gate) = 0
+  AND ds.integration_id = ANY (ARRAY(SELECT stale.integration_id FROM stale))
 )
 SELECT 'WM|src=' || left(t.id::text, 8) || '|provider=' || CASE WHEN t.provider IS NULL THEN 'none' WHEN t.provider ~ '^[a-z0-9_.-]{1,64}$' THEN t.provider ELSE 'other' END
        || '|int=' || left(t.integration_id::text, 8)
@@ -217,6 +280,20 @@ SELECT 'WM|src=' || left(t.id::text, 8) || '|provider=' || CASE WHEN t.provider 
                                    || CASE WHEN strpos(ds.unavailable_reason, ':') > 0 THEN ':' || CASE WHEN split_part(ds.unavailable_reason, ':', 2) IS NULL THEN 'none' WHEN split_part(ds.unavailable_reason, ':', 2) ~ '^[a-z0-9_.-]{1,64}$' THEN split_part(ds.unavailable_reason, ':', 2) ELSE 'other' END ELSE '' END, ',')
                 FROM ds WHERE ds.integration_id = t.integration_id AND ds.dataset_key = 'tests'
                  AND ds.unavailable_reason IS NOT NULL), 'none')
+       || '|excl=' || coalesce((SELECT CASE WHEN c.cj IS NULL THEN 'bad'
+                                            WHEN jsonb_typeof(c.cj) = 'object' AND c.cj ? 'ci_artifact_exclude_prefixes' THEN '1'
+                                            ELSE '0' END
+                FROM cfg c WHERE c.id = t.integration_id), 'none')
+       || '|excl_n=' || coalesce((SELECT CASE WHEN jsonb_typeof(c.cj -> 'ci_artifact_exclude_prefixes') = 'array'
+                                              THEN jsonb_array_length(c.cj -> 'ci_artifact_exclude_prefixes')::text END
+                FROM cfg c WHERE c.id = t.integration_id), 'none')
+       || '|opt_cicd=' || coalesce((SELECT string_agg(DISTINCT CASE WHEN ky.k IS NULL THEN 'none' WHEN ky.k ~ '^[a-z0-9_.-]{1,64}$' THEN ky.k ELSE 'other' END, ',' ORDER BY CASE WHEN ky.k IS NULL THEN 'none' WHEN ky.k ~ '^[a-z0-9_.-]{1,64}$' THEN ky.k ELSE 'other' END)
+                FROM opts o CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(o.oj) = 'object' THEN o.oj ELSE '{}'::jsonb END) AS ky(k)
+                WHERE o.integration_id = t.integration_id AND o.dataset_key = 'cicd'), 'none')
+       || '|opt_tests=' || coalesce((SELECT string_agg(DISTINCT CASE WHEN ky.k IS NULL THEN 'none' WHEN ky.k ~ '^[a-z0-9_.-]{1,64}$' THEN ky.k ELSE 'other' END, ',' ORDER BY CASE WHEN ky.k IS NULL THEN 'none' WHEN ky.k ~ '^[a-z0-9_.-]{1,64}$' THEN ky.k ELSE 'other' END)
+                FROM opts o CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(o.oj) = 'object' THEN o.oj ELSE '{}'::jsonb END) AS ky(k)
+                WHERE o.integration_id = t.integration_id AND o.dataset_key = 'tests'), 'none')
+       || '|opt_bad=' || (SELECT count(*) FROM opts o WHERE o.integration_id = t.integration_id AND o.oj IS NULL)
        || '|stale_sources=' || t.n_stale AS line
 FROM stale t
 ORDER BY least(t.wm_cicd, t.wm_tests), t.id;
@@ -229,11 +306,13 @@ SELECT z.orgs,
              AND z.wm_heap <= 67108864
              AND z.src_heap <= 50331648
              AND z.ds_heap <= 33554432
+             AND z.int_heap <= 25165824
+             AND z.tl_heap <= 8388608
              AND z.sru_heap <= 1610612736
              AND z.sru_toast <= 17179869184
             THEN 0
             ELSE concat('STOP-GATE stmt2 orgs=', z.orgs, ' org_heap=', z.org_heap, ' wm_heap=', z.wm_heap,
-                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' sru_heap=', z.sru_heap,
+                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' int_heap=', z.int_heap, ' tl_heap=', z.tl_heap, ' sru_heap=', z.sru_heap,
                         ' sru_toast=', z.sru_toast)::int
        END AS ok
 FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 16777216
@@ -243,6 +322,8 @@ FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 
              pg_relation_size(to_regclass('public.sync_watermarks')) AS wm_heap,
              pg_relation_size(to_regclass('public.integration_sources')) AS src_heap,
              pg_relation_size(to_regclass('public.integration_datasets')) AS ds_heap,
+             pg_relation_size(to_regclass('public.integrations')) AS int_heap,
+             pg_relation_size(to_regclass('public.tier_limits')) AS tl_heap,
              pg_relation_size(to_regclass('public.sync_run_units')) AS sru_heap,
              (SELECT coalesce(sum(pg_relation_size(c.reltoastrelid)), 0) FROM pg_catalog.pg_class c
               WHERE c.oid = to_regclass('public.sync_run_units') AND c.reltoastrelid <> 0) AS sru_toast) z
@@ -277,7 +358,8 @@ ORDER BY least(p.wm_cicd, p.wm_tests), p.id
 LIMIT 20
 ),
 runs AS MATERIALIZED (
-SELECT u.id, u.source_id, u.dataset_key, u.status, u.updated_at, u.since_at, u.before_at, u.result,
+SELECT u.id, u.source_id, u.dataset_key, u.status, u.updated_at, u.since_at, u.before_at, u.created_at, u.result,
+       u.cost_class, u.mode, u.processor_flags,
        row_number() OVER (PARTITION BY u.source_id, u.dataset_key ORDER BY u.updated_at DESC, u.id DESC) AS k
 FROM public.sync_run_units u
 WHERE (SELECT gate.ok FROM gate) = 0
@@ -290,21 +372,39 @@ detoast_gate AS MATERIALIZED (
 SELECT CASE WHEN z.s <= 12582912 AND z.m <= 1048576 THEN 0
             ELSE ('STOP-GATE stmt2 detoast sum=' || z.s || ' max=' || z.m)::int
        END AS ok
-FROM (SELECT coalesce(sum(pg_column_size(r.result)), 0) AS s, coalesce(max(pg_column_size(r.result)), 0) AS m
+FROM (SELECT coalesce(sum(coalesce(pg_column_size(r.result), 0) + coalesce(pg_column_size(r.processor_flags), 0)), 0) AS s,
+             coalesce(max(greatest(pg_column_size(r.result), pg_column_size(r.processor_flags))), 0) AS m
       FROM runs r
       WHERE r.k <= 24) z
 ),
 newest AS MATERIALIZED (
-SELECT r.id, r.source_id, r.dataset_key, r.k, r.status, r.updated_at, r.since_at, r.before_at,
-       r.result IS NULL AS no_result,
+SELECT r.id, r.source_id, r.dataset_key, r.k, r.status, r.updated_at, r.since_at, r.before_at, r.created_at,
+       r.cost_class, r.mode, r.result IS NULL AS no_result, r.processor_flags IS NULL AS no_flags,
+       CASE WHEN r.processor_flags IS NULL THEN NULL WHEN pg_input_is_valid(r.processor_flags::text, 'jsonb') THEN r.processor_flags::jsonb END AS fj,
        CASE WHEN r.result IS NULL THEN NULL WHEN pg_input_is_valid(r.result::text, 'jsonb') THEN r.result::jsonb END AS rj,
        r.k - row_number() OVER (PARTITION BY r.source_id, r.dataset_key, r.since_at ORDER BY r.updated_at DESC, r.id DESC) AS isl
 FROM runs r
 WHERE (SELECT detoast_gate.ok FROM detoast_gate) = 0
   AND r.k <= 24
+),
+walked AS MATERIALIZED (
+SELECT n.*, count(*) OVER (PARTITION BY n.source_id, n.dataset_key, n.since_at, n.isl) AS walk,
+       CASE WHEN n.status = 'success' AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(n.rj -> 'incomplete') = 'array' THEN n.rj -> 'incomplete' ELSE '[]'::jsonb END) AS b(v)
+              WHERE b.v ->> 'cause' = 'page_budget_exhausted' AND b.v ->> 'component' IN ('run_inventory', 'artifact_inventory'))
+            THEN 1 ELSE 0 END AS blk,
+       n.before_at < least(n.created_at, n.since_at + interval '7 days') - interval '1 minute' AS narrowed
+FROM newest n
 )
-SELECT 'RUN|src=' || left(t.source_id::text, 8) || '|ds=' || CASE WHEN t.dataset_key IS NULL THEN 'none' WHEN t.dataset_key ~ '^[a-z0-9_.-]{1,64}$' THEN t.dataset_key ELSE 'other' END
+SELECT x.line
+FROM (
+SELECT t.source_id, t.dataset_key, 0 AS part, t.k,
+       'RUN|src=' || left(t.source_id::text, 8) || '|ds=' || CASE WHEN t.dataset_key IS NULL THEN 'none' WHEN t.dataset_key ~ '^[a-z0-9_.-]{1,64}$' THEN t.dataset_key ELSE 'other' END
        || '|k=' || t.k || '|unit=' || left(t.id::text, 8)
+       || '|cost=' || CASE WHEN t.cost_class IS NULL THEN 'none' WHEN t.cost_class ~ '^[a-z0-9_.-]{1,64}$' THEN t.cost_class ELSE 'other' END || '|mode=' || CASE WHEN t.mode IS NULL THEN 'none' WHEN t.mode ~ '^[a-z0-9_.-]{1,64}$' THEN t.mode ELSE 'other' END
+       || '|flags=' || CASE WHEN t.no_flags THEN 'null' WHEN t.fj IS NULL THEN 'bad' ELSE coalesce((
+            SELECT string_agg(CASE WHEN f.k IS NULL THEN 'none' WHEN f.k ~ '^[a-z0-9_.-]{1,64}$' THEN f.k ELSE 'other' END, ',' ORDER BY f.k)
+            FROM jsonb_object_keys(CASE WHEN jsonb_typeof(t.fj) = 'object' THEN t.fj ELSE '{}'::jsonb END) AS f(k)), 'none') END
        || '|status=' || CASE WHEN t.status IS NULL THEN 'none' WHEN t.status ~ '^[a-z0-9_.-]{1,64}$' THEN t.status ELSE 'other' END
        || '|cat=' || CASE WHEN (t.rj ->> 'error_category') IS NULL THEN 'none' WHEN (t.rj ->> 'error_category') ~ '^[a-z0-9_.-]{1,64}$' THEN (t.rj ->> 'error_category') ELSE 'other' END
        || '|cause_class=' || CASE WHEN (t.rj ->> 'cause_class') IS NULL THEN 'none' WHEN (t.rj ->> 'cause_class') ~ '^[a-z0-9_.-]{1,64}$' THEN (t.rj ->> 'cause_class') ELSE 'other' END
@@ -313,10 +413,7 @@ SELECT 'RUN|src=' || left(t.source_id::text, 8) || '|ds=' || CASE WHEN t.dataset
        || '|before_age_d=' || coalesce(round((extract(epoch FROM (now() - t.before_at)) / 86400)::numeric, 2)::text, 'none')
        || '|span_h=' || coalesce(round((extract(epoch FROM (t.before_at - t.since_at)) / 3600)::numeric, 1)::text, 'none')
        || '|walk=' || t.walk
-       || '|blk=' || CASE WHEN t.status = 'success' AND EXISTS (
-            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.rj -> 'incomplete') = 'array' THEN t.rj -> 'incomplete' ELSE '[]'::jsonb END) AS b(v)
-            WHERE b.v ->> 'cause' = 'page_budget_exhausted' AND b.v ->> 'component' IN ('run_inventory', 'artifact_inventory'))
-          THEN 1 ELSE 0 END
+       || '|blk=' || t.blk
        || '|json=' || CASE WHEN t.no_result THEN 'null' WHEN t.rj IS NULL THEN 'bad' ELSE 'ok' END
        || '|complete=' || CASE WHEN jsonb_typeof(t.rj -> 'reports_complete') IN ('number', 'boolean') THEN (t.rj -> 'reports_complete')::text ELSE 'none' END
        || '|incomplete=' || coalesce((
@@ -338,9 +435,17 @@ SELECT 'RUN|src=' || left(t.source_id::text, 8) || '|ds=' || CASE WHEN t.dataset
             FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.rj -> 'inventory_truncated') = 'array' THEN t.rj -> 'inventory_truncated' ELSE '[]'::jsonb END) WITH ORDINALITY AS x(v, n)), 'none')
        || '|items=' || CASE WHEN jsonb_typeof(t.rj -> 'skipped_items') = 'array' THEN jsonb_array_length(t.rj -> 'skipped_items')::text ELSE 'none' END
        || '|items_overflow=' || CASE WHEN jsonb_typeof(t.rj -> 'skipped_items_overflow') IN ('number', 'boolean') THEN (t.rj -> 'skipped_items_overflow')::text ELSE 'none' END AS line
-FROM (SELECT n.*, count(*) OVER (PARTITION BY n.source_id, n.dataset_key, n.since_at, n.isl) AS walk
-      FROM newest n) t
-ORDER BY t.source_id, t.dataset_key, t.k;
+FROM walked t
+UNION ALL
+SELECT t.source_id, t.dataset_key, 1 AS part, 0 AS k,
+       'NARROW|src=' || left(t.source_id::text, 8) || '|ds=' || CASE WHEN t.dataset_key IS NULL THEN 'none' WHEN t.dataset_key ~ '^[a-z0-9_.-]{1,64}$' THEN t.dataset_key ELSE 'other' END
+       || '|units=' || count(*) || '|narrowed=' || count(*) FILTER (WHERE t.narrowed)
+       || '|min_span_h=' || coalesce(round((extract(epoch FROM min(t.before_at - t.since_at)) / 3600)::numeric, 1)::text, 'none')
+       || '|blk_sum=' || sum(t.blk) AS line
+FROM walked t
+GROUP BY t.source_id, t.dataset_key
+) x
+ORDER BY x.source_id, x.dataset_key, x.part, x.k;
 
 -- stmt3 ALL: every watermark of the org (any provider) older than 3 days or NULL, by provider + dataset. INFO.
 WITH gate AS MATERIALIZED (
@@ -350,11 +455,13 @@ SELECT z.orgs,
              AND z.wm_heap <= 67108864
              AND z.src_heap <= 50331648
              AND z.ds_heap <= 33554432
+             AND z.int_heap <= 25165824
+             AND z.tl_heap <= 8388608
              AND z.sru_heap <= 1610612736
              AND z.sru_toast <= 17179869184
             THEN 0
             ELSE concat('STOP-GATE stmt3 orgs=', z.orgs, ' org_heap=', z.org_heap, ' wm_heap=', z.wm_heap,
-                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' sru_heap=', z.sru_heap,
+                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' int_heap=', z.int_heap, ' tl_heap=', z.tl_heap, ' sru_heap=', z.sru_heap,
                         ' sru_toast=', z.sru_toast)::int
        END AS ok
 FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 16777216
@@ -364,6 +471,8 @@ FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 
              pg_relation_size(to_regclass('public.sync_watermarks')) AS wm_heap,
              pg_relation_size(to_regclass('public.integration_sources')) AS src_heap,
              pg_relation_size(to_regclass('public.integration_datasets')) AS ds_heap,
+             pg_relation_size(to_regclass('public.integrations')) AS int_heap,
+             pg_relation_size(to_regclass('public.tier_limits')) AS tl_heap,
              pg_relation_size(to_regclass('public.sync_run_units')) AS sru_heap,
              (SELECT coalesce(sum(pg_relation_size(c.reltoastrelid)), 0) FROM pg_catalog.pg_class c
               WHERE c.oid = to_regclass('public.sync_run_units') AND c.reltoastrelid <> 0) AS sru_toast) z
@@ -412,11 +521,13 @@ SELECT z.orgs,
              AND z.wm_heap <= 67108864
              AND z.src_heap <= 50331648
              AND z.ds_heap <= 33554432
+             AND z.int_heap <= 25165824
+             AND z.tl_heap <= 8388608
              AND z.sru_heap <= 1610612736
              AND z.sru_toast <= 17179869184
             THEN 0
             ELSE concat('STOP-GATE stmt4 orgs=', z.orgs, ' org_heap=', z.org_heap, ' wm_heap=', z.wm_heap,
-                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' sru_heap=', z.sru_heap,
+                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' int_heap=', z.int_heap, ' tl_heap=', z.tl_heap, ' sru_heap=', z.sru_heap,
                         ' sru_toast=', z.sru_toast)::int
        END AS ok
 FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 16777216
@@ -426,6 +537,8 @@ FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 
              pg_relation_size(to_regclass('public.sync_watermarks')) AS wm_heap,
              pg_relation_size(to_regclass('public.integration_sources')) AS src_heap,
              pg_relation_size(to_regclass('public.integration_datasets')) AS ds_heap,
+             pg_relation_size(to_regclass('public.integrations')) AS int_heap,
+             pg_relation_size(to_regclass('public.tier_limits')) AS tl_heap,
              pg_relation_size(to_regclass('public.sync_run_units')) AS sru_heap,
              (SELECT coalesce(sum(pg_relation_size(c.reltoastrelid)), 0) FROM pg_catalog.pg_class c
               WHERE c.oid = to_regclass('public.sync_run_units') AND c.reltoastrelid <> 0) AS sru_toast) z
@@ -448,6 +561,52 @@ SELECT 'C1|wm_rows=' || (SELECT count(*) FROM wm)
        || '|github_src=' || (SELECT count(*) FROM src WHERE src.provider = 'github')
        || '|gitlab_src=' || (SELECT count(*) FROM src WHERE src.provider = 'gitlab') AS line;
 
+
+-- stmt5 TL: tier_limits rows the scheduler reads for the window depth and interval (tier data, no org column; the org's
+-- tier is marked by org_tier). INFO.
+WITH gate AS MATERIALIZED (
+SELECT z.orgs,
+       CASE WHEN z.orgs = 1
+             AND z.org_heap <= 16777216
+             AND z.wm_heap <= 67108864
+             AND z.src_heap <= 50331648
+             AND z.ds_heap <= 33554432
+             AND z.int_heap <= 25165824
+             AND z.tl_heap <= 8388608
+             AND z.sru_heap <= 1610612736
+             AND z.sru_toast <= 17179869184
+            THEN 0
+            ELSE concat('STOP-GATE stmt5 orgs=', z.orgs, ' org_heap=', z.org_heap, ' wm_heap=', z.wm_heap,
+                        ' src_heap=', z.src_heap, ' ds_heap=', z.ds_heap, ' int_heap=', z.int_heap, ' tl_heap=', z.tl_heap, ' sru_heap=', z.sru_heap,
+                        ' sru_toast=', z.sru_toast)::int
+       END AS ok
+FROM (SELECT CASE WHEN pg_relation_size(to_regclass('public.organizations')) <= 16777216
+                  THEN (SELECT count(*) FROM public.organizations o WHERE starts_with(o.id::text, 'f0f0f0f0'))
+             END AS orgs,
+             pg_relation_size(to_regclass('public.organizations')) AS org_heap,
+             pg_relation_size(to_regclass('public.sync_watermarks')) AS wm_heap,
+             pg_relation_size(to_regclass('public.integration_sources')) AS src_heap,
+             pg_relation_size(to_regclass('public.integration_datasets')) AS ds_heap,
+             pg_relation_size(to_regclass('public.integrations')) AS int_heap,
+             pg_relation_size(to_regclass('public.tier_limits')) AS tl_heap,
+             pg_relation_size(to_regclass('public.sync_run_units')) AS sru_heap,
+             (SELECT coalesce(sum(pg_relation_size(c.reltoastrelid)), 0) FROM pg_catalog.pg_class c
+              WHERE c.oid = to_regclass('public.sync_run_units') AND c.reltoastrelid <> 0) AS sru_toast) z
+),
+org_tier AS MATERIALIZED (
+SELECT o.tier
+FROM public.organizations o
+WHERE (SELECT gate.ok FROM gate) = 0
+  AND starts_with(o.id::text, 'f0f0f0f0')
+)
+SELECT 'TL|tier=' || CASE WHEN tl.tier IS NULL THEN 'none' WHEN tl.tier ~ '^[a-z0-9_.-]{1,64}$' THEN tl.tier ELSE 'other' END || '|key=' || CASE WHEN tl.limit_key IS NULL THEN 'none' WHEN tl.limit_key ~ '^[a-z0-9_.-]{1,64}$' THEN tl.limit_key ELSE 'other' END
+       || '|value=' || CASE WHEN tl.limit_value IS NULL THEN 'none' WHEN tl.limit_value ~ '^[a-z0-9_.-]{1,64}$' THEN tl.limit_value ELSE 'other' END
+       || '|org_tier=' || (SELECT count(*) FROM org_tier WHERE org_tier.tier = tl.tier) AS line
+FROM public.tier_limits tl
+WHERE (SELECT gate.ok FROM gate) = 0
+  AND tl.limit_key IN ('backfill_days', 'min_sync_interval_hours')
+ORDER BY 1;
+
 ROLLBACK;
 `
 
@@ -459,7 +618,7 @@ type formExec14919Piece struct {
 // ends with ";". A data statement is named by its first comment line "-- stmtN "; BEGIN and ROLLBACK by their own word.
 func formExec14919Pieces(t *testing.T, text string) []formExec14919Piece {
 	t.Helper()
-	statementID := regexp.MustCompile(`^stmt[0-4]$`)
+	statementID := regexp.MustCompile(`^stmt[0-5]$`)
 	var pieces []formExec14919Piece
 	seen := map[string]bool{}
 	var current []string
@@ -621,7 +780,7 @@ func TestFormExec14919WatermarkReadListsTheStaleTestOpsUnits(t *testing.T) {
 
 	sum := sha256.Sum256([]byte(formExec14919SQL))
 	if got := hex.EncodeToString(sum[:]); got != formExec14919SHA256 {
-		t.Fatalf("sha256 of the embedded text = %s, want %s (FORM-14919-3.f0.pg.sql)", got, formExec14919SHA256)
+		t.Fatalf("sha256 of the embedded text = %s, want %s (FORM-14919-5.f0.pg.sql)", got, formExec14919SHA256)
 	}
 	const prefix = "f0f0f0f0"
 	pieces := formExec14919Pieces(t, formExec14919SQL)
@@ -643,13 +802,13 @@ func TestFormExec14919WatermarkReadListsTheStaleTestOpsUnits(t *testing.T) {
 		if !strings.Contains(sqlLines, "'STOP-GATE "+piece.id+" orgs='") {
 			t.Errorf("%s: no gate of its own", piece.id)
 		}
-		for _, table := range []string{"public.sync_run_units u", "public.sync_watermarks w", "public.integration_sources s", "public.integration_datasets d"} {
+		for _, table := range []string{"public.sync_run_units u", "public.sync_watermarks w", "public.integration_sources s", "public.integration_datasets d", "public.integrations i", "public.tier_limits tl"} {
 			if n := strings.Count(sqlLines, "FROM "+table); n > 1 {
 				t.Errorf("%s reads %s %d times", piece.id, table, n)
 			}
 		}
 	}
-	if got := strings.Join(ids, ","); got != "BEGIN,stmt0,stmt1,stmt2,stmt3,stmt4,ROLLBACK" {
+	if got := strings.Join(ids, ","); got != "BEGIN,stmt0,stmt1,stmt2,stmt3,stmt4,stmt5,ROLLBACK" {
 		t.Fatalf("pieces = %s", got)
 	}
 	// The verb guard itself: key and column names that hold a verb's letters pass, planted verbs fail.
@@ -664,11 +823,19 @@ func TestFormExec14919WatermarkReadListsTheStaleTestOpsUnits(t *testing.T) {
 		}
 	}
 	literals := strings.Count(sqlAll, "'[]'::jsonb") + strings.Count(sqlAll, "'{}'::jsonb")
-	if casts := strings.Count(sqlAll, "::jsonb"); casts != literals+1 {
-		t.Errorf("%d jsonb casts, want the %d literals and ONE guarded cast", casts, literals)
+	guarded := []string{
+		"WHEN pg_input_is_valid(r.result::text, 'jsonb') THEN r.result::jsonb END",
+		"WHEN pg_input_is_valid(r.processor_flags::text, 'jsonb') THEN r.processor_flags::jsonb END",
+		"WHEN pg_input_is_valid(ints.config::text, 'jsonb') THEN ints.config::jsonb END",
+		"WHEN pg_input_is_valid(ds.options::text, 'jsonb') THEN ds.options::jsonb END",
 	}
-	if !strings.Contains(sqlAll, "WHEN pg_input_is_valid(r.result::text, 'jsonb') THEN r.result::jsonb END") {
-		t.Error("the result cast is not behind the pg_input_is_valid guard")
+	if casts := strings.Count(sqlAll, "::jsonb"); casts != literals+len(guarded) {
+		t.Errorf("%d jsonb casts, want the %d literals and the %d guarded casts", casts, literals, len(guarded))
+	}
+	for _, cast := range guarded {
+		if strings.Count(sqlAll, cast) != 1 {
+			t.Errorf("the guarded cast %q is not there once", cast)
+		}
 	}
 
 	const org, other = prefix + "-1491-4000-8000-000000000001", "e0e0e0e0-1491-4000-8000-000000000002"
@@ -680,19 +847,22 @@ func TestFormExec14919WatermarkReadListsTheStaleTestOpsUnits(t *testing.T) {
 		}
 	}
 	uid := func(kind string, n int) string { return fmt.Sprintf("%s%06x-1491-4000-8000-%012x", kind, n, n) }
-	for _, o := range []string{org, other} {
+	for _, o := range [][2]string{{org, "fxtier"}, {other, "enterprise"}} {
 		exec(`INSERT INTO organizations (id, slug, name, tier, is_active, created_at, updated_at)
-VALUES ($1::uuid, 'org-' || $1::text, 'org', 'enterprise', true, now(), now())`, o)
+VALUES ($1::uuid, 'org-' || $1::text, 'org', $2, true, now(), now())`, o[0], o[1])
 	}
-	integration := func(n int, orgID, provider string) {
+	for _, limit := range [][2]string{{"backfill_days", "90"}, {"min_sync_interval_hours", "Two Hours"}, {"max_repos", "7"}} {
+		exec(`INSERT INTO tier_limits (id, tier, limit_key, limit_value, created_at, updated_at) VALUES (gen_random_uuid(), 'fxtier', $1, $2, now(), now())`, limit[0], limit[1])
+	}
+	integration := func(n int, orgID, provider, config string) {
 		exec(`INSERT INTO integrations (id, org_id, provider, name, config, is_active, created_at, updated_at)
-VALUES ($1::uuid, $2, $3, 'fx', '{}'::json, true, now(), now())`, uid("1a", n), orgID, provider)
+VALUES ($1::uuid, $2, $3, 'fx', $4::text::json, true, now(), now())`, uid("1a", n), orgID, provider, config)
 	}
 	datasets := 0
-	dataset := func(integrationN int, orgID, key string, reason any) {
+	dataset := func(integrationN int, orgID, key string, reason any, options string) {
 		datasets++
 		exec(`INSERT INTO integration_datasets (id, org_id, integration_id, dataset_key, is_enabled, options, unavailable_reason)
-VALUES ($1::uuid, $2, $3::uuid, $4, true, '{}'::json, $5::text)`, uid("da", datasets), orgID, uid("1a", integrationN), key, reason)
+VALUES ($1::uuid, $2, $3::uuid, $4, true, $6::text::json, $5::text)`, uid("da", datasets), orgID, uid("1a", integrationN), key, reason, options)
 	}
 	source := func(n, integrationN int, orgID, provider, externalID string, enabled bool) {
 		exec(`INSERT INTO integration_sources (id, org_id, integration_id, provider, source_type, external_id, name, full_name, metadata, is_enabled, discovered_at, last_seen_at)
@@ -713,20 +883,24 @@ VALUES ($1::uuid, $2, $3::uuid, 'schedule', 'incremental', 'running', 0, 0, 0, n
 	if err := conn.QueryRow(ctx, `SELECT now()::text`).Scan(&base); err != nil {
 		t.Fatal(err)
 	}
-	unit := func(n, sourceN, integrationN, runN int, orgID, key, status string, hours int, since string, errText, result any) {
-		exec(`INSERT INTO sync_run_units (id, org_id, sync_run_id, integration_id, source_id, provider, dataset_key, cost_class, mode, since_at, before_at, status, attempts, duration_seconds, error, result, created_at, updated_at)
-VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incremental', $12::text::timestamptz - $7::text::interval, $12::text::timestamptz - interval '1 hour', $8, 1, 60, $9::text, $10::text::json, $12::text::timestamptz - $11::text::interval, $12::text::timestamptz - $11::text::interval)`,
-			uid("b1", n), orgID, uid("7b", runN), uid("1a", integrationN), uid("5a", sourceN), key, since, status, errText, result, fmt.Sprintf("%d hours", hours), base)
+	unit := func(n, sourceN, integrationN, runN int, orgID, key, status string, hours int, since string, errText, result, flags any) {
+		exec(`INSERT INTO sync_run_units (id, org_id, sync_run_id, integration_id, source_id, provider, dataset_key, cost_class, mode, since_at, before_at, status, attempts, duration_seconds, error, result, created_at, updated_at, processor_flags)
+VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incremental', $12::text::timestamptz - $7::text::interval, $12::text::timestamptz - interval '1 hour', $8, 1, 60, $9::text, $10::text::json, $12::text::timestamptz - $11::text::interval, $12::text::timestamptz - $11::text::interval, $13::text::json)`,
+			uid("b1", n), orgID, uid("7b", runN), uid("1a", integrationN), uid("5a", sourceN), key, since, status, errText, result, fmt.Sprintf("%d hours", hours), base, flags)
 	}
-	integration(1, org, "github")
-	integration(2, org, "gitlab")
-	integration(3, other, "github")
-	integration(4, org, "jira")
-	dataset(1, org, "cicd", "needs_attention:provider_unit_exhausted")
-	dataset(1, org, "tests", "provider_dataset_unavailable")
-	dataset(1, org, "prs", "provider_dataset_unavailable")
-	dataset(2, org, "cicd", "Weird Reason")
-	dataset(3, other, "cicd", nil)
+	// Integration 1 holds the exclude list (2 entries) under a TOASTed pad; integration 2's config and its cicd options hold
+	// the NUL escape and the fake secret (excl=bad, opt_bad=1).
+	const excludeConfig = `{"ci_artifact_exclude_prefixes": ["ci-images-", "go-test-"]}`
+	integration(1, org, "github", excludeConfig)
+	integration(2, org, "gitlab", `{"x": "\u0000", "token": "` + secret + `"}`)
+	integration(3, other, "github", `{}`)
+	integration(4, org, "jira", `{}`)
+	exec(`UPDATE integrations SET config = ($2::text::jsonb || jsonb_build_object('pad', (SELECT string_agg(md5(i::text), '') FROM generate_series(1, 4000) AS i)))::json WHERE id = $1::uuid`, uid("1a", 1), excludeConfig)
+	dataset(1, org, "cicd", "needs_attention:provider_unit_exhausted", `{"all_refs": true, "Weird Key": 1}`)
+	dataset(1, org, "tests", "provider_dataset_unavailable", `{}`)
+	dataset(1, org, "prs", "provider_dataset_unavailable", `{}`)
+	dataset(2, org, "cicd", "Weird Reason", `{"x": "\u0000", "token": "` + secret + `"}`)
+	dataset(3, other, "cicd", nil, `{}`)
 	source(1, 1, org, "github", "acme/stale-a", true)
 	source(2, 1, org, "github", "acme/edge-old", true)
 	source(3, 1, org, "github", "acme/edge-new", true)
@@ -757,22 +931,24 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 	const odd = `{"reports_complete": false, "incomplete": [{"component": "run_inventory", "cause": "page_budget_exhausted", "count": 1}, {"component": "report_member", "cause": "Bad Cause!", "count": 1}], "skipped_artifacts": [], "skipped_artifacts_overflow": 3, "skipped_artifact_cause_count": {"Bad Cause!": 1}, "pipeline_runs_synced": 0, "test_cases_synced": 0, "open_runs_reread": 0, "open_runs_cap_reached": true}`
 	const complete = `{"reports_complete": true, "incomplete": [], "skipped_artifacts": [], "skipped_artifacts_overflow": 0, "skipped_artifact_cause_count": {}, "pipeline_runs_synced": 2, "test_cases_synced": 10, "open_runs_reread": 0, "open_runs_cap_reached": false}`
 	const gitlab = `{"reports_complete": false, "inventory_truncated": ["pipelines"], "skipped_items": [{"run_id": 99887768, "component": "junit", "cap_bytes": 1}], "skipped_items_overflow": 0, "pipeline_runs_synced": 5, "test_cases_synced": 50}`
-	unit(1, 1, 1, 1, org, "cicd", "success", 2, "10 days", nil, unavailable)
-	unit(2, 1, 1, 1, org, "cicd", "success", 4, "10 days", nil, nul)
-	unit(3, 1, 1, 1, org, "cicd", "failed", 6, "10 days", secret+" at https://example.invalid/?sig=zz9", failure)
-	unit(4, 1, 1, 1, org, "cicd", "running", 8, "10 days", nil, nil)
-	unit(5, 1, 1, 1, org, "cicd", "success", 10, "11 days", nil, odd)
+	unit(1, 1, 1, 1, org, "cicd", "success", 2, "10 days", nil, unavailable, `{"family_dataset_tests": true, "family_dataset_cicd": true}`)
+	unit(2, 1, 1, 1, org, "cicd", "success", 4, "10 days", nil, nul, nil)
+	unit(3, 1, 1, 1, org, "cicd", "failed", 6, "10 days", secret+" at https://example.invalid/?sig=zz9", failure, `{"Bad Flag": true}`)
+	unit(4, 1, 1, 1, org, "cicd", "running", 8, "10 days", nil, nil, nil)
+	unit(5, 1, 1, 1, org, "cicd", "success", 10, "11 days", nil, odd, `{"x": "\u0000", "token": "` + secret + `"}`)
 	for r := 5; r <= 30; r++ {
-		unit(r+1, 1, 1, 1, org, "cicd", "success", 2*r+2, "12 days", nil, complete)
+		unit(r+1, 1, 1, 1, org, "cicd", "success", 2*r+2, "12 days", nil, complete, nil)
 	}
-	unit(32, 1, 1, 1, org, "tests", "success", 5, "9 days", nil, complete)
-	unit(33, 1, 1, 1, org, "prs", "success", 1, "10 days", nil, complete)
-	unit(34, 2, 1, 1, org, "cicd", "success", 5, "3 days 10 minutes", nil, complete)
-	unit(35, 3, 1, 1, org, "cicd", "success", 5, "3 days", nil, complete)
-	unit(36, 4, 1, 1, org, "cicd", "success", 5, "3 days", nil, complete)
-	unit(37, 6, 2, 1, org, "cicd", "success", 7, "8 days", nil, gitlab)
-	unit(38, 7, 3, 2, other, "cicd", "success", 1, "20 days", nil, unavailable)
-	unit(39, 7, 3, 2, other, "cicd", "success", 2, "20 days", nil, complete)
+	unit(32, 1, 1, 1, org, "tests", "success", 5, "9 days", nil, complete, nil)
+	// A narrowed window: the tests unit ends 12 h after its start, far before its natural end.
+	exec(`UPDATE sync_run_units SET before_at = since_at + interval '12 hours' WHERE id = $1::uuid`, uid("b1", 32))
+	unit(33, 1, 1, 1, org, "prs", "success", 1, "10 days", nil, complete, nil)
+	unit(34, 2, 1, 1, org, "cicd", "success", 5, "3 days 10 minutes", nil, complete, nil)
+	unit(35, 3, 1, 1, org, "cicd", "success", 5, "3 days", nil, complete, nil)
+	unit(36, 4, 1, 1, org, "cicd", "success", 5, "3 days", nil, complete, nil)
+	unit(37, 6, 2, 1, org, "cicd", "success", 7, "8 days", nil, gitlab, nil)
+	unit(38, 7, 3, 2, other, "cicd", "success", 1, "20 days", nil, unavailable, nil)
+	unit(39, 7, 3, 2, other, "cicd", "success", 2, "20 days", nil, complete, nil)
 	// A result past the TOAST threshold (128,000 hex chars), so the TOAST size the gate reads is not 0.
 	exec(`UPDATE sync_run_units SET result = json_build_object('reports_complete', true, 'pad', (SELECT string_agg(md5(i::text), '') FROM generate_series(1, 4000) AS i)) WHERE id = $1::uuid`, uid("b1", 39))
 	// The same pad on A's rank-6 unit (in the scanned org, inside the newest 24): its printed line stays the complete one.
@@ -785,7 +961,7 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 	if toasted <= 2032 {
 		t.Errorf("rank-6 unit stored result size %d, want past the TOAST threshold", toasted)
 	}
-	for _, table := range []string{"organizations", "integrations", "integration_datasets", "integration_sources", "sync_runs", "sync_watermarks", "sync_run_units"} {
+	for _, table := range []string{"organizations", "integrations", "integration_datasets", "integration_sources", "sync_runs", "sync_watermarks", "sync_run_units", "tier_limits"} {
 		exec(`ANALYZE ` + table)
 	}
 
@@ -802,7 +978,7 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 				all.WriteString(pgErr.Detail + "\n" + pgErr.Where + "\n" + pgErr.Hint)
 			}
 		}
-		for _, stored := range []string{secret, "zz9", `\u0000`, "junit", "example.invalid", "acme/", "JIRA-1", "99887766", "55443322", "99887768", "Bad Cause", "Bad Class", "Weird Reason", "c4ca4238a0b9"} {
+		for _, stored := range []string{secret, "zz9", `\u0000`, "junit", "example.invalid", "acme/", "JIRA-1", "99887766", "55443322", "99887768", "Bad Cause", "Bad Class", "Weird Reason", "c4ca4238a0b9", "ci-images-", "go-test-", "Weird Key", "Bad Flag", "Two Hours"} {
 			if strings.Contains(all.String(), stored) {
 				t.Errorf("%s: the output or an error holds stored text %q", label, stored)
 			}
@@ -814,39 +990,43 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 	if err != nil {
 		t.Fatal(err)
 	}
-	statements := []string{"stmt0", "stmt1", "stmt2", "stmt3", "stmt4"}
+	statements := []string{"stmt0", "stmt1", "stmt2", "stmt3", "stmt4", "stmt5"}
 	for _, stmt := range statements {
 		for _, line := range results[stmt] {
-			t.Logf("FORM-14919-3 %s %s", stmt, line)
+			t.Logf("FORM-14919-5 %s %s", stmt, line)
 		}
 	}
 	const allNone = "complete=none|incomplete=none|markers=none|markers_overflow=none|cause_count=none|pipelines=none|cases=none|open_reread=none|open_cap=none|trunc=none|items=none|items_overflow=none"
 	const completeRest = "complete=true|incomplete=none|markers=0|markers_overflow=0|cause_count=none|pipelines=2|cases=10|open_reread=0|open_cap=false|trunc=none|items=none|items_overflow=none"
-	runLine := func(src, key string, k int, unitCut, status, category, causeClass, done, since, span string, walk, blk int, jsonFlag, rest string) string {
-		return fmt.Sprintf("RUN|src=%s|ds=%s|k=%d|unit=%s|status=%s|cat=%s|cause_class=%s|done_age_d=%s|since_age_d=%s|before_age_d=0.04|span_h=%s|walk=%d|blk=%d|json=%s|%s",
-			src, key, k, unitCut, status, category, causeClass, done, since, span, walk, blk, jsonFlag, rest)
+	runLine := func(src, key string, k int, unitCut, flags, status, category, causeClass, done, since, span string, walk, blk int, jsonFlag, rest string) string {
+		return fmt.Sprintf("RUN|src=%s|ds=%s|k=%d|unit=%s|cost=heavy|mode=incremental|flags=%s|status=%s|cat=%s|cause_class=%s|done_age_d=%s|since_age_d=%s|before_age_d=0.04|span_h=%s|walk=%d|blk=%d|json=%s|%s",
+			src, key, k, unitCut, flags, status, category, causeClass, done, since, span, walk, blk, jsonFlag, rest)
 	}
 	want := map[string][]string{}
 	want["stmt0"] = []string{"G0|0|orgs=1"}
 	want["stmt1"] = []string{
-		"WM|src=5a000001|provider=github|int=1a000001|enabled=1|cicd_age_d=10.00|tests_age_d=9.00|ds_cicd=on|ds_tests=on|unav_cicd=needs_attention:provider_unit_exhausted|unav_tests=provider_dataset_unavailable|stale_sources=3",
-		"WM|src=5a000006|provider=gitlab|int=1a000002|enabled=0|cicd_age_d=8.00|tests_age_d=none|ds_cicd=on|ds_tests=none|unav_cicd=other|unav_tests=none|stale_sources=3",
-		"WM|src=5a000002|provider=github|int=1a000001|enabled=1|cicd_age_d=3.01|tests_age_d=none|ds_cicd=on|ds_tests=on|unav_cicd=needs_attention:provider_unit_exhausted|unav_tests=provider_dataset_unavailable|stale_sources=3",
+		"WM|src=5a000001|provider=github|int=1a000001|enabled=1|cicd_age_d=10.00|tests_age_d=9.00|ds_cicd=on|ds_tests=on|unav_cicd=needs_attention:provider_unit_exhausted|unav_tests=provider_dataset_unavailable|excl=1|excl_n=2|opt_cicd=all_refs,other|opt_tests=none|opt_bad=0|stale_sources=3",
+		"WM|src=5a000006|provider=gitlab|int=1a000002|enabled=0|cicd_age_d=8.00|tests_age_d=none|ds_cicd=on|ds_tests=none|unav_cicd=other|unav_tests=none|excl=bad|excl_n=none|opt_cicd=none|opt_tests=none|opt_bad=1|stale_sources=3",
+		"WM|src=5a000002|provider=github|int=1a000001|enabled=1|cicd_age_d=3.01|tests_age_d=none|ds_cicd=on|ds_tests=on|unav_cicd=needs_attention:provider_unit_exhausted|unav_tests=provider_dataset_unavailable|excl=1|excl_n=2|opt_cicd=all_refs,other|opt_tests=none|opt_bad=0|stale_sources=3",
 	}
 	want["stmt2"] = []string{
-		runLine("5a000001", "cicd", 1, "b1000001", "success", "none", "none", "0.08", "10.00", "239.0", 3, 0, "ok", "complete=false|incomplete=report_member:artifact_unavailable:2|markers=2|markers_overflow=0|cause_count=artifact_unavailable=2|pipelines=40|cases=9000|open_reread=3|open_cap=false|trunc=none|items=none|items_overflow=none"),
-		runLine("5a000001", "cicd", 2, "b1000002", "success", "none", "none", "0.17", "10.00", "239.0", 3, 0, "bad", allNone),
-		runLine("5a000001", "cicd", 3, "b1000003", "failed", "report_cap", "other", "0.25", "10.00", "239.0", 3, 0, "ok", allNone),
-		runLine("5a000001", "cicd", 4, "b1000005", "success", "none", "none", "0.42", "11.00", "263.0", 1, 1, "ok", "complete=false|incomplete=run_inventory:page_budget_exhausted:1,report_member:other:1|markers=0|markers_overflow=3|cause_count=other=1|pipelines=0|cases=0|open_reread=0|open_cap=true|trunc=none|items=none|items_overflow=none"),
+		runLine("5a000001", "cicd", 1, "b1000001", "family_dataset_cicd,family_dataset_tests", "success", "none", "none", "0.08", "10.00", "239.0", 3, 0, "ok", "complete=false|incomplete=report_member:artifact_unavailable:2|markers=2|markers_overflow=0|cause_count=artifact_unavailable=2|pipelines=40|cases=9000|open_reread=3|open_cap=false|trunc=none|items=none|items_overflow=none"),
+		runLine("5a000001", "cicd", 2, "b1000002", "null", "success", "none", "none", "0.17", "10.00", "239.0", 3, 0, "bad", allNone),
+		runLine("5a000001", "cicd", 3, "b1000003", "other", "failed", "report_cap", "other", "0.25", "10.00", "239.0", 3, 0, "ok", allNone),
+		runLine("5a000001", "cicd", 4, "b1000005", "bad", "success", "none", "none", "0.42", "11.00", "263.0", 1, 1, "ok", "complete=false|incomplete=run_inventory:page_budget_exhausted:1,report_member:other:1|markers=0|markers_overflow=3|cause_count=other=1|pipelines=0|cases=0|open_reread=0|open_cap=true|trunc=none|items=none|items_overflow=none"),
 	}
 	for r := 5; r <= 24; r++ {
 		hours := 2*r + 2
-		want["stmt2"] = append(want["stmt2"], runLine("5a000001", "cicd", r, fmt.Sprintf("b1%06x", r+1), "success", "none", "none", fmt.Sprintf("%.2f", float64(hours)/24), "12.00", "287.0", 20, 0, "ok", completeRest))
+		want["stmt2"] = append(want["stmt2"], runLine("5a000001", "cicd", r, fmt.Sprintf("b1%06x", r+1), "null", "success", "none", "none", fmt.Sprintf("%.2f", float64(hours)/24), "12.00", "287.0", 20, 0, "ok", completeRest))
 	}
+	want["stmt2"] = append(want["stmt2"], "NARROW|src=5a000001|ds=cicd|units=24|narrowed=0|min_span_h=239.0|blk_sum=1")
 	want["stmt2"] = append(want["stmt2"],
-		runLine("5a000001", "tests", 1, "b1000020", "success", "none", "none", "0.21", "9.00", "215.0", 1, 0, "ok", completeRest),
-		runLine("5a000002", "cicd", 1, "b1000022", "success", "none", "none", "0.21", "3.01", "71.2", 1, 0, "ok", completeRest),
-		runLine("5a000006", "cicd", 1, "b1000025", "success", "none", "none", "0.29", "8.00", "191.0", 1, 0, "ok", "complete=false|incomplete=none|markers=none|markers_overflow=none|cause_count=none|pipelines=5|cases=50|open_reread=none|open_cap=none|trunc=pipelines|items=1|items_overflow=0"),
+		strings.Replace(runLine("5a000001", "tests", 1, "b1000020", "null", "success", "none", "none", "0.21", "9.00", "215.0", 1, 0, "ok", completeRest), "before_age_d=0.04|span_h=215.0", "before_age_d=8.50|span_h=12.0", 1),
+		"NARROW|src=5a000001|ds=tests|units=1|narrowed=1|min_span_h=12.0|blk_sum=0",
+		runLine("5a000002", "cicd", 1, "b1000022", "null", "success", "none", "none", "0.21", "3.01", "71.2", 1, 0, "ok", completeRest),
+		"NARROW|src=5a000002|ds=cicd|units=1|narrowed=0|min_span_h=71.2|blk_sum=0",
+		runLine("5a000006", "cicd", 1, "b1000025", "null", "success", "none", "none", "0.29", "8.00", "191.0", 1, 0, "ok", "complete=false|incomplete=none|markers=none|markers_overflow=none|cause_count=none|pipelines=5|cases=50|open_reread=none|open_cap=none|trunc=pipelines|items=1|items_overflow=0"),
+		"NARROW|src=5a000006|ds=cicd|units=1|narrowed=0|min_span_h=191.0|blk_sum=0",
 	)
 	want["stmt3"] = []string{
 		"ALL|provider=github|ds=cicd|stale=2|stale_enabled=2|null_wm=0|max_stale_age_d=10.00",
@@ -858,8 +1038,30 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 	}
 	want["stmt4"] = []string{"C1|wm_rows=10|wm_null=1|wm_stale=7|github_src=5|gitlab_src=1"}
 	for _, stmt := range statements {
+		if stmt == "stmt5" {
+			continue
+		}
 		if got, w := strings.Join(results[stmt], "\n"), strings.Join(want[stmt], "\n"); got != w {
 			t.Errorf("%s =\n%s\nwant\n%s", stmt, got, w)
+		}
+	}
+
+	// stmt5 reads the migration-seeded tier rows too: every line has the TL shape, the fixture tier's two keys are there
+	// marked as the org's tier, and no other tier is marked.
+	tierLine := regexp.MustCompile(`^TL\|tier=[a-z0-9_.-]+\|key=(backfill_days|min_sync_interval_hours)\|value=[a-z0-9_.-]+\|org_tier=[01]$`)
+	seenTier := map[string]bool{}
+	for _, line := range results["stmt5"] {
+		seenTier[line] = true
+		if !tierLine.MatchString(line) {
+			t.Errorf("stmt5 line %q has not the TL shape", line)
+		}
+		if !strings.HasPrefix(line, "TL|tier=fxtier|") && strings.HasSuffix(line, "|org_tier=1") {
+			t.Errorf("stmt5 line %q marks a tier the org does not have", line)
+		}
+	}
+	for _, line := range []string{"TL|tier=fxtier|key=backfill_days|value=90|org_tier=1", "TL|tier=fxtier|key=min_sync_interval_hours|value=other|org_tier=1"} {
+		if !seenTier[line] {
+			t.Errorf("stmt5 lacks %q", line)
 		}
 	}
 
@@ -887,6 +1089,13 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 		{"stmt3-key-kind", "stmt3", "src.external_id = wm.source_id", "src.external_id = wm.id::text"},
 		{"stmt4-other-org", "stmt4", prefix, "e0e0e0e0"},
 		{"stmt4-fresh-counts", "stmt4", "interval '3 days'", "interval '0 days'"},
+		{"stmt1-exclude-key", "stmt1", "c.cj ? 'ci_artifact_exclude_prefixes'", "c.cj ? 'ci_artifact_exclude_prefix'"},
+		{"stmt1-options-keys", "stmt1", "jsonb_typeof(o.oj) = 'object' THEN o.oj", "jsonb_typeof(o.oj) = 'array' THEN o.oj"},
+		{"stmt2-narrowed-rule", "stmt2", "n.before_at < least(", "n.before_at > least("},
+		{"stmt2-flags-keys", "stmt2", "jsonb_typeof(t.fj) = 'object' THEN t.fj", "jsonb_typeof(t.fj) = 'array' THEN t.fj"},
+		{"stmt5-any-key", "stmt5", "\n  AND tl.limit_key IN ('backfill_days', 'min_sync_interval_hours')", ""},
+		{"stmt5-org-tier", "stmt5", "org_tier.tier = tl.tier", "org_tier.tier <> tl.tier"},
+		{"stmt5-other-org", "stmt5", prefix, "e0e0e0e0"},
 	} {
 		mutated, err := formExec14919Run(ctx, t, conn, pieces, mutant.id, mutant.from, mutant.to)
 		leak("MUTANT "+mutant.name, mutated, err)
@@ -924,6 +1133,8 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 			{"33554432", "-1", "ds_heap="},
 			{"1610612736", "-1", "sru_heap="},
 			{"17179869184", "-1", "sru_toast="},
+			{"25165824", "-1", "int_heap="},
+			{"8388608", "-1", "tl_heap="},
 			{"starts_with(o.id::text, '" + prefix + "')", "starts_with(o.id::text, 'f0f0f0f1')", "orgs=0 "},
 		} {
 			fired, err := formExec14919Run(ctx, t, conn, pieces, stmt, cell.from, cell.to)
@@ -943,27 +1154,30 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 		}
 	}
 
-	// The stmt2 detoast gate: each of its caps set to -1 in a test copy fires 22P02 "STOP-GATE stmt2 detoast sum=..."
-	// before stmt2 returns a line (and before any result is read); its text holds the stored sizes only.
+	// The detoast gates (stmt1 on config + options, stmt2 on result + processor_flags): each cap set to -1 in a test copy
+	// fires 22P02 "STOP-GATE stmtN detoast sum=..." before the statement returns a line (and before any json is read);
+	// its text holds the stored sizes only, and the max is the TOASTed value's stored size.
 	detoastSizes := regexp.MustCompile(`detoast sum=([0-9]+) max=([0-9]+)`)
-	for _, cell := range []struct{ from, to string }{
-		{"z.s <= 12582912", "z.s <= -1"},
-		{"z.m <= 1048576", "z.m <= -1"},
+	for _, cell := range []struct{ stmt, from, to string }{
+		{"stmt1", "y.s <= 4194304", "y.s <= -1"},
+		{"stmt1", "y.m <= 1048576", "y.m <= -1"},
+		{"stmt2", "z.s <= 12582912", "z.s <= -1"},
+		{"stmt2", "z.m <= 1048576", "z.m <= -1"},
 	} {
-		fired, err := formExec14919Run(ctx, t, conn, pieces, "stmt2", cell.from, cell.to)
-		leak("DETOAST "+cell.from, fired, err)
+		fired, err := formExec14919Run(ctx, t, conn, pieces, cell.stmt, cell.from, cell.to)
+		leak("DETOAST "+cell.stmt+" "+cell.from, fired, err)
 		var pgErr *pgconn.PgError
-		if err == nil || !errors.As(err, &pgErr) || pgErr.Code != "22P02" || !strings.Contains(pgErr.Message, "STOP-GATE stmt2 detoast sum=") {
-			t.Errorf("DETOAST %s -> %s: err = %v, want 22P02 STOP-GATE stmt2 detoast", cell.from, cell.to, err)
+		if err == nil || !errors.As(err, &pgErr) || pgErr.Code != "22P02" || !strings.Contains(pgErr.Message, "STOP-GATE "+cell.stmt+" detoast sum=") {
+			t.Errorf("DETOAST %s %s -> %s: err = %v, want 22P02 STOP-GATE %s detoast", cell.stmt, cell.from, cell.to, err, cell.stmt)
 			continue
 		}
-		if _, ran := fired["stmt2"]; ran {
-			t.Errorf("DETOAST %s: stmt2 returned lines", cell.from)
+		if _, ran := fired[cell.stmt]; ran {
+			t.Errorf("DETOAST %s %s: the statement returned lines", cell.stmt, cell.from)
 		}
 		if match := detoastSizes.FindStringSubmatch(pgErr.Message); match == nil || len(match[2]) < 4 {
-			t.Errorf("DETOAST %s: the sizes read are %v, want the TOASTed row's stored size (>= 1000 bytes) as max", cell.from, match)
+			t.Errorf("DETOAST %s %s: the sizes read are %v, want the TOASTed value's stored size (>= 1000 bytes) as max", cell.stmt, cell.from, match)
 		}
-		t.Logf("DETOAST %s -> %s: fired: %s", cell.from, cell.to, pgErr.Message)
+		t.Logf("DETOAST %s %s -> %s: fired: %s", cell.stmt, cell.from, cell.to, pgErr.Message)
 	}
 
 	// Pass path: each statement reads every data table with at most ONE scan node of at most one loop, and each such
@@ -979,7 +1193,7 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 		for table, seen := range formExec14919PlanScans(t, raw) {
 			t.Logf("%s plan: %s scanned by %v node(s), max loops %v, ungated %v", piece.id, table, seen[0], seen[1], seen[2])
 			switch table {
-			case "sync_run_units", "sync_watermarks", "integration_sources", "integration_datasets":
+			case "sync_run_units", "sync_watermarks", "integration_sources", "integration_datasets", "integrations", "tier_limits":
 				if seen[0] != 1 || seen[1] > 1 || seen[2] != 0 {
 					t.Errorf("%s reads %s with %v scan node(s), up to %v loops, %v ungated: want one gated scan of at most one loop", piece.id, table, seen[0], seen[1], seen[2])
 				}

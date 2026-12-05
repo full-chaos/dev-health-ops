@@ -162,9 +162,9 @@ func (h *handlers) loadServiceModelState(ctx context.Context, q serviceModelQuer
 		tierAllowed: have >= want,
 		// The precondition is agent_context_runtime only: ask_dev alone does not
 		// open it (CHAOS-14926; owner decision, CHAOS-14922, 2026-12-05).
-		acrAllowed:  licensing.Decide(serviceModelACRFeature, acr).Allowed,
-		control:     control,
-		override:    overrideEnabled,
+		acrAllowed: licensing.Decide(serviceModelACRFeature, acr).Allowed,
+		control:    control,
+		override:   overrideEnabled,
 	}, nil
 }
 

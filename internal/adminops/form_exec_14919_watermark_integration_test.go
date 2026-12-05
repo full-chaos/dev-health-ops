@@ -17,15 +17,18 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// DO NOT MERGE (CHAOS-14919 FORM exec leg). formExec14919SQL is FORM-14919-2.f0.pg.sql: the lane FORM with its org
+// DO NOT MERGE (CHAOS-14919 FORM exec leg). formExec14919SQL is FORM-14919-3.f0.pg.sql: the lane FORM with its org
 // prefix swapped to f0f0f0f0 and nothing else (its sha256 is checked). The cell runs every statement in one READ ONLY
 // transaction on a fresh database at the head chain over synthetic rows only: the pass path, every cap of every
 // statement's gate fired, the org STOP, mutants (another org, a fresh watermark, both sides of the 3-day edge, the key
 // kinds, the 24-row bound, the terminal-status and dataset filters, the walk count, the budget-blocked flag, the json
-// guard), the plan shape and the smallest sync_run_units tuple.
-const formExec14919SHA256 = "9344da030f0e9bdfb829614e1a0aeb5a303ee8decfbfb30257b5c0e937b69cc6"
+// guard), the stmt2 detoast gate fired, the plan shape and the smallest sync_run_units tuple.
+const formExec14919SHA256 = "7f8716ffd7d01a268e3ffee5ed5f6c38eacf41caaee02ffa8a5424301689ebcc"
 
-const formExec14919SQL = `-- FORM-14919-2 (lane chaos 14919 form) = FORM-14919-1 cut to section F of the acp read plan-14919-acp-1.md (24547fa409bf).
+const formExec14919SQL = `-- FORM-14919-3 (lane chaos 14919 form) = FORM-14919-2 (714d557bd281) + the acp read form-14919-acp-1.md (a7e09984a848)
+--   changes: X1 a detoast gate in stmt2 (pg_column_size of the newest-24 results, before any result is read); X2
+--   unavailable_reason printed split at ':' (prefix code + class code, each through the code regex).
+-- -2 = FORM-14919-1 cut to section F of the acp read plan-14919-acp-1.md (24547fa409bf).
 -- PostgreSQL main DB (devhealth), READ ONLY. CHAOS-14919: the GitHub and GitLab cicd/tests units whose watermark is older
 -- than 3 days (the pinned units): per (source, dataset) the newest 24 TERMINAL sync_run_units rows (status, error
 -- category, window, walk count, budget-blocked flag, incomplete pairs, skip counts, synced counts), the watermarks of
@@ -55,8 +58,12 @@ const formExec14919SQL = `-- FORM-14919-2 (lane chaos 14919 form) = FORM-14919-1
 --     PostgreSQL); its input budget_blocked_units = the sum of blk over the 24 rows.
 --   GitHub result keys: github_tests_chunked_route.go:1631-1659, github_tests_run_listing.go:24-27; GitLab:
 --     gitlab_tests_chunked_route.go:764-779 (inventory_truncated, skipped_items, skipped_items_overflow).
---   integration_datasets.unavailable_reason writer: repository_postgres.go:1729 (category provider_dataset_unavailable,
---     lease.go:74), cleared by a success :1742.
+--   integration_datasets.unavailable_reason writers: repository_postgres.go:1729 (category provider_dataset_unavailable,
+--     lease.go:74, from :1129-1131) and the failure-streak stamp "needs_attention:<cause class>" (repository_postgres.go:
+--     1840-1841, failure_streak.go:15, :93-94); cleared by a success :1742. Printed as split_part(reason, ':', 1) and, when
+--     the value holds ':', ':' || split_part(reason, ':', 2), each part through the code regex (else "other").
+--   budget-blocked unavailable log: WARN "sync.materializer.testops_budget_blocked_unavailable" (log read, not in
+--     PostgreSQL; run beside the FORM).
 --   sync_run_units.result is type json: every key read goes through the guard
 --     CASE WHEN pg_input_is_valid(result::text, 'jsonb') (a stored \u0000 prints json=bad, never its text).
 -- COST GATE (every statement, the same CTE "gate"; reads pg_catalog sizes, then ONE count of organizations only when its
@@ -76,6 +83,12 @@ const formExec14919SQL = `-- FORM-14919-2 (lane chaos 14919 form) = FORM-14919-1
 --   stmt1: 595,968 + sync_watermarks 8192 x 291 = 2,383,872 + integration_sources 6144 x 291 = 1,787,904
 --     + integration_datasets 4096 x 291 = 1,191,936 -> 5,959,680 rows.
 --   stmt2: 595,968 + 2,383,872 + 1,787,904 + sync_run_units 196608 x 64 = 12,582,912 -> 17,350,656 rows <= 20,000,000.
+--   stmt2 DETOAST GATE (CTE detoast_gate, MATERIALIZED, over the runs rows with k <= 24, before newest reads any result):
+--     sum(pg_column_size(result)) <= 12582912 (12 MiB) and max <= 1048576 (1 MiB); pg_column_size reads the stored size
+--     from the datum / TOAST pointer, no TOAST fetch. Else the named cast error 22P02 "STOP-GATE stmt2 detoast sum=<s>
+--     max=<m>". newest holds (SELECT detoast_gate.ok FROM detoast_gate) = 0, so the gate runs before any rj.
+--     Detoasted bytes = 2 reads (pg_input_is_valid of result::text, then result::jsonb) x sum x the compression factor:
+--     uncompressed json = factor 1 -> <= 24 MiB; at a pglz factor of 4 -> <= 96 MiB; at 10 -> <= 240 MiB (stated bound).
 --   stmt3, stmt4: 595,968 + 2,383,872 + 1,787,904 = 4,767,744 rows.
 -- OUT (psql -A prints the column name "line", the rows, then "(N rows)"):
 --   stmt0 WANT exactly "G0|0|orgs=1".
@@ -196,10 +209,12 @@ SELECT 'WM|src=' || left(t.id::text, 8) || '|provider=' || CASE WHEN t.provider 
                 FROM ds WHERE ds.integration_id = t.integration_id AND ds.dataset_key = 'cicd'), 'none')
        || '|ds_tests=' || coalesce((SELECT CASE WHEN count(*) = 0 THEN NULL WHEN bool_or(ds.is_enabled) THEN 'on' ELSE 'off' END
                 FROM ds WHERE ds.integration_id = t.integration_id AND ds.dataset_key = 'tests'), 'none')
-       || '|unav_cicd=' || coalesce((SELECT string_agg(DISTINCT CASE WHEN ds.unavailable_reason IS NULL THEN 'none' WHEN ds.unavailable_reason ~ '^[a-z0-9_.-]{1,64}$' THEN ds.unavailable_reason ELSE 'other' END, ',')
+       || '|unav_cicd=' || coalesce((SELECT string_agg(DISTINCT CASE WHEN split_part(ds.unavailable_reason, ':', 1) IS NULL THEN 'none' WHEN split_part(ds.unavailable_reason, ':', 1) ~ '^[a-z0-9_.-]{1,64}$' THEN split_part(ds.unavailable_reason, ':', 1) ELSE 'other' END
+                                   || CASE WHEN strpos(ds.unavailable_reason, ':') > 0 THEN ':' || CASE WHEN split_part(ds.unavailable_reason, ':', 2) IS NULL THEN 'none' WHEN split_part(ds.unavailable_reason, ':', 2) ~ '^[a-z0-9_.-]{1,64}$' THEN split_part(ds.unavailable_reason, ':', 2) ELSE 'other' END ELSE '' END, ',')
                 FROM ds WHERE ds.integration_id = t.integration_id AND ds.dataset_key = 'cicd'
                  AND ds.unavailable_reason IS NOT NULL), 'none')
-       || '|unav_tests=' || coalesce((SELECT string_agg(DISTINCT CASE WHEN ds.unavailable_reason IS NULL THEN 'none' WHEN ds.unavailable_reason ~ '^[a-z0-9_.-]{1,64}$' THEN ds.unavailable_reason ELSE 'other' END, ',')
+       || '|unav_tests=' || coalesce((SELECT string_agg(DISTINCT CASE WHEN split_part(ds.unavailable_reason, ':', 1) IS NULL THEN 'none' WHEN split_part(ds.unavailable_reason, ':', 1) ~ '^[a-z0-9_.-]{1,64}$' THEN split_part(ds.unavailable_reason, ':', 1) ELSE 'other' END
+                                   || CASE WHEN strpos(ds.unavailable_reason, ':') > 0 THEN ':' || CASE WHEN split_part(ds.unavailable_reason, ':', 2) IS NULL THEN 'none' WHEN split_part(ds.unavailable_reason, ':', 2) ~ '^[a-z0-9_.-]{1,64}$' THEN split_part(ds.unavailable_reason, ':', 2) ELSE 'other' END ELSE '' END, ',')
                 FROM ds WHERE ds.integration_id = t.integration_id AND ds.dataset_key = 'tests'
                  AND ds.unavailable_reason IS NOT NULL), 'none')
        || '|stale_sources=' || t.n_stale AS line
@@ -271,13 +286,22 @@ WHERE (SELECT gate.ok FROM gate) = 0
   AND u.dataset_key IN ('cicd', 'tests')
   AND u.status IN ('success', 'failed')
 ),
+detoast_gate AS MATERIALIZED (
+SELECT CASE WHEN z.s <= 12582912 AND z.m <= 1048576 THEN 0
+            ELSE ('STOP-GATE stmt2 detoast sum=' || z.s || ' max=' || z.m)::int
+       END AS ok
+FROM (SELECT coalesce(sum(pg_column_size(r.result)), 0) AS s, coalesce(max(pg_column_size(r.result)), 0) AS m
+      FROM runs r
+      WHERE r.k <= 24) z
+),
 newest AS MATERIALIZED (
 SELECT r.id, r.source_id, r.dataset_key, r.k, r.status, r.updated_at, r.since_at, r.before_at,
        r.result IS NULL AS no_result,
        CASE WHEN r.result IS NULL THEN NULL WHEN pg_input_is_valid(r.result::text, 'jsonb') THEN r.result::jsonb END AS rj,
        r.k - row_number() OVER (PARTITION BY r.source_id, r.dataset_key, r.since_at ORDER BY r.updated_at DESC, r.id DESC) AS isl
 FROM runs r
-WHERE r.k <= 24
+WHERE (SELECT detoast_gate.ok FROM detoast_gate) = 0
+  AND r.k <= 24
 )
 SELECT 'RUN|src=' || left(t.source_id::text, 8) || '|ds=' || CASE WHEN t.dataset_key IS NULL THEN 'none' WHEN t.dataset_key ~ '^[a-z0-9_.-]{1,64}$' THEN t.dataset_key ELSE 'other' END
        || '|k=' || t.k || '|unit=' || left(t.id::text, 8)
@@ -575,12 +599,20 @@ func formExec14919PlanScans(t *testing.T, raw []byte) map[string][3]float64 {
 	return out
 }
 
+// formExec14919Verbs lists the write and session verbs in SQL as whole words, any case, outside quoted literals: a json
+// key such as 'inventory_truncated' or a column such as updated_at is not a verb.
+func formExec14919Verbs(sql string) []string {
+	literals := regexp.MustCompile(`'[^']*'`)
+	verbs := regexp.MustCompile(`(?i)\b(SET|INSERT|UPDATE|DELETE|MERGE|EXPLAIN|COPY|CREATE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|VACUUM|ANALYZE|LOCK|CALL)\b`)
+	return verbs.FindAllString(literals.ReplaceAllString(sql, "''"), -1)
+}
+
 // TestFormExec14919WatermarkReadListsTheStaleTestOpsUnits. Synthetic org f0f0f0f0-..., other org e0e0e0e0-....
 // Org sources: A github acme/stale-a (cicd 10 d, tests 9 d; 30 terminal cicd units, one running, one tests unit, one prs
 // unit), B github acme/edge-old (cicd 3 d 10 min), C github acme/edge-new (cicd 2 d 23 h 50 min), D github acme/fresh
 // (cicd 1 d, tests NULL), E github acme/prs-only (prs 7 d), F gitlab 4242 (disabled, cicd 8 d), H jira JIRA-1 (cicd
 // 6 d); a watermark acme/gone (cicd 5 d) with no source. Other org: G github acme/stale-a (cicd 20 d) with two units,
-// one with a TOASTed result. A's units hold a json result with a stored NUL escape and a fake secret, a failure document
+// one with a TOASTed result; A's rank-6 cicd unit holds a TOASTed result too (the detoast gate reads it). A's units hold a json result with a stored NUL escape and a fake secret, a failure document
 // with the secret, codes outside the vocabulary, and provider ids.
 func TestFormExec14919WatermarkReadListsTheStaleTestOpsUnits(t *testing.T) {
 	ctx := context.Background()
@@ -589,7 +621,7 @@ func TestFormExec14919WatermarkReadListsTheStaleTestOpsUnits(t *testing.T) {
 
 	sum := sha256.Sum256([]byte(formExec14919SQL))
 	if got := hex.EncodeToString(sum[:]); got != formExec14919SHA256 {
-		t.Fatalf("sha256 of the embedded text = %s, want %s (FORM-14919-2.f0.pg.sql)", got, formExec14919SHA256)
+		t.Fatalf("sha256 of the embedded text = %s, want %s (FORM-14919-3.f0.pg.sql)", got, formExec14919SHA256)
 	}
 	const prefix = "f0f0f0f0"
 	pieces := formExec14919Pieces(t, formExec14919SQL)
@@ -602,11 +634,8 @@ func TestFormExec14919WatermarkReadListsTheStaleTestOpsUnits(t *testing.T) {
 		if prefixes, filters := strings.Count(sqlLines, "'"+prefix+"'"), strings.Count(sqlLines, "starts_with("); prefixes != filters {
 			t.Errorf("%s: %d org prefix(es) for %d starts_with filter(s)", piece.id, prefixes, filters)
 		}
-		upper := strings.ToUpper(sqlLines)
-		for _, banned := range []string{"SET ", "INSERT ", "UPDATE ", "DELETE ", "EXPLAIN", "COPY ", "CREATE ", "DROP ", "ALTER ", "TRUNCATE"} {
-			if strings.Contains(upper, banned) {
-				t.Errorf("%s holds %q", piece.id, banned)
-			}
+		if verbs := formExec14919Verbs(sqlLines); len(verbs) != 0 {
+			t.Errorf("%s holds the verb(s) %v", piece.id, verbs)
 		}
 		if !strings.HasPrefix(piece.id, "stmt") {
 			continue
@@ -622,6 +651,17 @@ func TestFormExec14919WatermarkReadListsTheStaleTestOpsUnits(t *testing.T) {
 	}
 	if got := strings.Join(ids, ","); got != "BEGIN,stmt0,stmt1,stmt2,stmt3,stmt4,ROLLBACK" {
 		t.Fatalf("pieces = %s", got)
+	}
+	// The verb guard itself: key and column names that hold a verb's letters pass, planted verbs fail.
+	for _, clean := range []string{"SELECT 'x' AS inventory_truncated, r.inventory_truncated, t.updated_at FROM t", "SELECT 'TRUNCATE x; DELETE' AS line", "SELECT t.rj -> 'inventory_truncated' FROM t"} {
+		if verbs := formExec14919Verbs(clean); len(verbs) != 0 {
+			t.Errorf("verb guard: %q reads as holding %v", clean, verbs)
+		}
+	}
+	for _, planted := range []string{"TRUNCATE x", "truncate x", "SELECT 1;\nDELETE FROM x", "SET LOCAL statement_timeout = 0", "UPDATE x SET y = 1"} {
+		if verbs := formExec14919Verbs(planted); len(verbs) == 0 {
+			t.Errorf("verb guard: planted %q passes", planted)
+		}
 	}
 	literals := strings.Count(sqlAll, "'[]'::jsonb") + strings.Count(sqlAll, "'{}'::jsonb")
 	if casts := strings.Count(sqlAll, "::jsonb"); casts != literals+1 {
@@ -682,7 +722,7 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 	integration(2, org, "gitlab")
 	integration(3, other, "github")
 	integration(4, org, "jira")
-	dataset(1, org, "cicd", nil)
+	dataset(1, org, "cicd", "needs_attention:provider_unit_exhausted")
 	dataset(1, org, "tests", "provider_dataset_unavailable")
 	dataset(1, org, "prs", "provider_dataset_unavailable")
 	dataset(2, org, "cicd", "Weird Reason")
@@ -735,6 +775,16 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 	unit(39, 7, 3, 2, other, "cicd", "success", 2, "20 days", nil, complete)
 	// A result past the TOAST threshold (128,000 hex chars), so the TOAST size the gate reads is not 0.
 	exec(`UPDATE sync_run_units SET result = json_build_object('reports_complete', true, 'pad', (SELECT string_agg(md5(i::text), '') FROM generate_series(1, 4000) AS i)) WHERE id = $1::uuid`, uid("b1", 39))
+	// The same pad on A's rank-6 unit (in the scanned org, inside the newest 24): its printed line stays the complete one.
+	exec(`UPDATE sync_run_units SET result = ($2::text::jsonb || jsonb_build_object('pad', (SELECT string_agg(md5(i::text), '') FROM generate_series(1, 4000) AS i)))::json WHERE id = $1::uuid`, uid("b1", 7), complete)
+	var toasted int
+	if err := conn.QueryRow(ctx, `SELECT pg_column_size(result) FROM sync_run_units WHERE id = $1::uuid`, uid("b1", 7)).Scan(&toasted); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("rank-6 unit stored result size: %d bytes", toasted)
+	if toasted <= 2032 {
+		t.Errorf("rank-6 unit stored result size %d, want past the TOAST threshold", toasted)
+	}
 	for _, table := range []string{"organizations", "integrations", "integration_datasets", "integration_sources", "sync_runs", "sync_watermarks", "sync_run_units"} {
 		exec(`ANALYZE ` + table)
 	}
@@ -767,7 +817,7 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 	statements := []string{"stmt0", "stmt1", "stmt2", "stmt3", "stmt4"}
 	for _, stmt := range statements {
 		for _, line := range results[stmt] {
-			t.Logf("FORM-14919-2 %s %s", stmt, line)
+			t.Logf("FORM-14919-3 %s %s", stmt, line)
 		}
 	}
 	const allNone = "complete=none|incomplete=none|markers=none|markers_overflow=none|cause_count=none|pipelines=none|cases=none|open_reread=none|open_cap=none|trunc=none|items=none|items_overflow=none"
@@ -779,9 +829,9 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 	want := map[string][]string{}
 	want["stmt0"] = []string{"G0|0|orgs=1"}
 	want["stmt1"] = []string{
-		"WM|src=5a000001|provider=github|int=1a000001|enabled=1|cicd_age_d=10.00|tests_age_d=9.00|ds_cicd=on|ds_tests=on|unav_cicd=none|unav_tests=provider_dataset_unavailable|stale_sources=3",
+		"WM|src=5a000001|provider=github|int=1a000001|enabled=1|cicd_age_d=10.00|tests_age_d=9.00|ds_cicd=on|ds_tests=on|unav_cicd=needs_attention:provider_unit_exhausted|unav_tests=provider_dataset_unavailable|stale_sources=3",
 		"WM|src=5a000006|provider=gitlab|int=1a000002|enabled=0|cicd_age_d=8.00|tests_age_d=none|ds_cicd=on|ds_tests=none|unav_cicd=other|unav_tests=none|stale_sources=3",
-		"WM|src=5a000002|provider=github|int=1a000001|enabled=1|cicd_age_d=3.01|tests_age_d=none|ds_cicd=on|ds_tests=on|unav_cicd=none|unav_tests=provider_dataset_unavailable|stale_sources=3",
+		"WM|src=5a000002|provider=github|int=1a000001|enabled=1|cicd_age_d=3.01|tests_age_d=none|ds_cicd=on|ds_tests=on|unav_cicd=needs_attention:provider_unit_exhausted|unav_tests=provider_dataset_unavailable|stale_sources=3",
 	}
 	want["stmt2"] = []string{
 		runLine("5a000001", "cicd", 1, "b1000001", "success", "none", "none", "0.08", "10.00", "239.0", 3, 0, "ok", "complete=false|incomplete=report_member:artifact_unavailable:2|markers=2|markers_overflow=0|cause_count=artifact_unavailable=2|pipelines=40|cases=9000|open_reread=3|open_cap=false|trunc=none|items=none|items_overflow=none"),
@@ -826,7 +876,7 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 		{"stmt1-dataset-key-kind", "stmt1", "ds.integration_id = t.integration_id", "ds.integration_id = t.id"},
 		{"stmt2-other-org", "stmt2", prefix, "e0e0e0e0"},
 		{"stmt2-fresh-counts", "stmt2", "interval '3 days'", "interval '0 days'"},
-		{"stmt2-more-rows", "stmt2", "WHERE r.k <= 24", "WHERE r.k <= 30"},
+		{"stmt2-more-rows", "stmt2", "r.k <= 24", "r.k <= 30"},
 		{"stmt2-any-dataset", "stmt2", "\n  AND u.dataset_key IN ('cicd', 'tests')", ""},
 		{"stmt2-any-status", "stmt2", "\n  AND u.status IN ('success', 'failed')", ""},
 		{"stmt2-key-kind", "stmt2", "u.source_id = ANY", "u.integration_id = ANY"},
@@ -891,6 +941,29 @@ VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5::uuid, 'github', $6, 'heavy', 'incr
 			}
 			t.Logf("GATE %s %s -> %s: fired: %s", stmt, cell.from, cell.to, pgErr.Message)
 		}
+	}
+
+	// The stmt2 detoast gate: each of its caps set to -1 in a test copy fires 22P02 "STOP-GATE stmt2 detoast sum=..."
+	// before stmt2 returns a line (and before any result is read); its text holds the stored sizes only.
+	detoastSizes := regexp.MustCompile(`detoast sum=([0-9]+) max=([0-9]+)`)
+	for _, cell := range []struct{ from, to string }{
+		{"z.s <= 12582912", "z.s <= -1"},
+		{"z.m <= 1048576", "z.m <= -1"},
+	} {
+		fired, err := formExec14919Run(ctx, t, conn, pieces, "stmt2", cell.from, cell.to)
+		leak("DETOAST "+cell.from, fired, err)
+		var pgErr *pgconn.PgError
+		if err == nil || !errors.As(err, &pgErr) || pgErr.Code != "22P02" || !strings.Contains(pgErr.Message, "STOP-GATE stmt2 detoast sum=") {
+			t.Errorf("DETOAST %s -> %s: err = %v, want 22P02 STOP-GATE stmt2 detoast", cell.from, cell.to, err)
+			continue
+		}
+		if _, ran := fired["stmt2"]; ran {
+			t.Errorf("DETOAST %s: stmt2 returned lines", cell.from)
+		}
+		if match := detoastSizes.FindStringSubmatch(pgErr.Message); match == nil || len(match[2]) < 4 {
+			t.Errorf("DETOAST %s: the sizes read are %v, want the TOASTed row's stored size (>= 1000 bytes) as max", cell.from, match)
+		}
+		t.Logf("DETOAST %s -> %s: fired: %s", cell.from, cell.to, pgErr.Message)
 	}
 
 	// Pass path: each statement reads every data table with at most ONE scan node of at most one loop, and each such

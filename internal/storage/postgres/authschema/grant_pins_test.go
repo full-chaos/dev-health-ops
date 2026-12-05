@@ -10,17 +10,17 @@ import (
 const (
 	// ssoProvidersOffAckDigest: AUTH_SSO_PROVIDERS_OWNED true -> false. The runtime role loses SSOProviderOwn on
 	// public.sso_providers, less what the public read pass and SSOProviderWriteColumns still give it.
-	ssoProvidersOffAckDigest = "0000000000000000"
-	ssoProvidersOffLostRows  = 0
+	ssoProvidersOffAckDigest = "d56ff3cd55a05292"
+	ssoProvidersOffLostRows  = 30
 	// platformRolesOffAckDigest: AUTH_PLATFORM_ROLES_OWNED true -> false, with the chart's session readers (go-api's login,
 	// also a workload reader, and query-api's login). Each loses the PlatformRoleReaderColumns it does not also read as
 	// a workload reader. The runtime role loses nothing: RuntimePosture does not read the switch.
-	platformRolesOffAckDigest = "0000000000000000"
+	platformRolesOffAckDigest = "236087068e309f0f"
 	platformRolesOffLostRows  = 10
 	// publicPrivilegeSetDigest: everything the grants pass may give the runtime role in the ops schema (the migrator's
 	// WITH GRANT OPTION scope), digested like a narrowing, so a grant added to or dropped from it fails here first.
-	publicPrivilegeSetDigest = "0000000000000000"
-	publicPrivilegeSetRows   = 0
+	publicPrivilegeSetDigest = "e119eef780a32267"
+	publicPrivilegeSetRows   = 198
 )
 
 // privilegeRecords expands a PublicPrivilegeSet into grant records with bare table names.

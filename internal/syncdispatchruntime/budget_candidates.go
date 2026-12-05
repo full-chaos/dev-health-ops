@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/full-chaos/dev-health-ops/internal/syncdispatchruntime/synclog"
-	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,44 +42,92 @@ func scanBudgetUnit(rows pgx.Rows, syncRunID string) (budgetUnit, error) {
 	return unit, nil
 }
 
-// dispatchCandidateUnits ports _dispatch_candidate_units verbatim: every
-// unit in this run eligible for THIS pass -- PLANNED, due RETRYING, or
-// stale DISPATCHING (a claim that never completed and aged out) -- minus
-// whatever the caller has already decided on this pass (ignoredUnitIDs;
-// Python filters this in Python for the same reason the surplus query
-// does, see surplusRetryCandidates).
-func dispatchCandidateUnits(
-	ctx context.Context, tx pgx.Tx, syncRunID string, ignoredUnitIDs map[string]bool, now time.Time,
-) ([]budgetUnit, error) {
-	rows, err := tx.Query(ctx, `
-SELECT`+budgetUnitSelectColumns+`
+// loadBudgetUnitPage reads one keyset page of an id-ordered sync_run_units read: query (its WHERE clause last, with
+// args) narrowed to the rows after afterID, in id order, at most limit of them.
+func loadBudgetUnitPage(
+	ctx context.Context, tx pgx.Tx, syncRunID, query string, args []any, loadFailure, scanFailure string,
+) func(afterID string, limit int) ([]budgetUnit, error) {
+	return func(afterID string, limit int) ([]budgetUnit, error) {
+		pageArgs := args[:len(args):len(args)]
+		pageQuery := query
+		if afterID != "" {
+			pageArgs = append(pageArgs, afterID)
+			pageQuery += fmt.Sprintf("\n  AND id > $%d::uuid", len(pageArgs))
+		}
+		pageArgs = append(pageArgs, limit)
+		pageQuery += fmt.Sprintf("\nORDER BY id\nLIMIT $%d", len(pageArgs))
+		rows, err := tx.Query(ctx, pageQuery, pageArgs...)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", loadFailure, err)
+		}
+		defer rows.Close()
+		var units []budgetUnit
+		for rows.Next() {
+			unit, err := scanBudgetUnit(rows, syncRunID)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", scanFailure, err)
+			}
+			units = append(units, unit)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", loadFailure, err)
+		}
+		return units, nil
+	}
+}
+
+func budgetUnitID(unit budgetUnit) string { return unit.id }
+
+const dispatchCandidateQuery = `
+SELECT` + budgetUnitSelectColumns + `
 FROM public.sync_run_units
 WHERE sync_run_id = $1::uuid
   AND (
         status = $2
      OR (status = $3 AND available_at IS NOT NULL AND available_at <= $4)
      OR (status = $5 AND updated_at <= $6)
-      )
-ORDER BY id`,
-		syncRunID, syncRunUnitStatusPlanned, syncRunUnitStatusRetrying, now, syncRunUnitStatusDispatching, staleDispatchCutoff(now))
-	if err != nil {
-		return nil, fmt.Errorf("load dispatch candidate units: %w", err)
-	}
-	defer rows.Close()
+      )`
 
-	var units []budgetUnit
-	for rows.Next() {
-		unit, err := scanBudgetUnit(rows, syncRunID)
-		if err != nil {
-			return nil, fmt.Errorf("scan dispatch candidate unit: %w", err)
-		}
-		if ignoredUnitIDs[unit.id] {
-			continue
-		}
-		units = append(units, unit)
+// forEachDispatchCandidatePage ports _dispatch_candidate_units verbatim, a keyset page at a time: every unit in this
+// run eligible for THIS pass -- PLANNED, due RETRYING, or stale DISPATCHING (a claim that never completed and aged
+// out) -- minus whatever the caller has already decided on this pass (ignoredUnitIDs; Python filters this in Python
+// for the same reason the surplus query does, see surplusRetryCandidates). No statement returns more than
+// unitPageSize rows. visit sees the kept units of each page; a page whose units are all ignored does not end the walk.
+func forEachDispatchCandidatePage(
+	ctx context.Context, tx pgx.Tx, syncRunID string, ignoredUnitIDs map[string]bool, now time.Time,
+	visit func([]budgetUnit) error,
+) error {
+	args := []any{
+		syncRunID, syncRunUnitStatusPlanned, syncRunUnitStatusRetrying, now, syncRunUnitStatusDispatching, staleDispatchCutoff(now),
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("load dispatch candidate units: %w", err)
+	load := loadBudgetUnitPage(ctx, tx, syncRunID, dispatchCandidateQuery, args,
+		"load dispatch candidate units", "scan dispatch candidate unit")
+	return forEachUnitPage(unitPageSize, load, budgetUnitID, func(page []budgetUnit) error {
+		kept := make([]budgetUnit, 0, len(page))
+		for _, unit := range page {
+			if !ignoredUnitIDs[unit.id] {
+				kept = append(kept, unit)
+			}
+		}
+		if len(kept) == 0 {
+			return nil
+		}
+		return visit(kept)
+	})
+}
+
+// dispatchCandidateUnits is every dispatch candidate not in ignoredUnitIDs, in id order, read a page at a time. Only
+// the kept units are held, so a caller that ignores the capped units holds about the free slots, not the run.
+func dispatchCandidateUnits(
+	ctx context.Context, tx pgx.Tx, syncRunID string, ignoredUnitIDs map[string]bool, now time.Time,
+) ([]budgetUnit, error) {
+	var units []budgetUnit
+	err := forEachDispatchCandidatePage(ctx, tx, syncRunID, ignoredUnitIDs, now, func(page []budgetUnit) error {
+		units = append(units, page...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return units, nil
 }
@@ -115,13 +162,58 @@ func surplusRetryOrder(unit budgetUnit) (time.Time, time.Time, string) {
 	return firstDeferred, firstBlocked, unit.id
 }
 
+// surplusBefore is surplusRetryOrder as a total order: longest-deferred first, first_blocked_at as the tiebreak, the
+// unit id as the last one.
+func surplusBefore(left, right budgetUnit) bool {
+	firstDeferredLeft, firstBlockedLeft, idLeft := surplusRetryOrder(left)
+	firstDeferredRight, firstBlockedRight, idRight := surplusRetryOrder(right)
+	if !firstDeferredLeft.Equal(firstDeferredRight) {
+		return firstDeferredLeft.Before(firstDeferredRight)
+	}
+	if !firstBlockedLeft.Equal(firstBlockedRight) {
+		return firstBlockedLeft.Before(firstBlockedRight)
+	}
+	return idLeft < idRight
+}
+
+// surplusPick keeps the first limit units, in surplus order, of all the units it is offered, and counts the offers.
+// It never holds more than limit units.
+type surplusPick struct {
+	limit   int
+	offered int
+	best    []budgetUnit
+}
+
+func (pick *surplusPick) offer(unit budgetUnit) {
+	pick.offered++
+	at := len(pick.best)
+	for at > 0 && surplusBefore(unit, pick.best[at-1]) {
+		at--
+	}
+	if at >= pick.limit {
+		return
+	}
+	if len(pick.best) < pick.limit {
+		pick.best = append(pick.best, budgetUnit{})
+	}
+	copy(pick.best[at+1:], pick.best[at:])
+	pick.best[at] = unit
+}
+
+const surplusCandidateQuery = `
+SELECT` + budgetUnitSelectColumns + `
+FROM public.sync_run_units
+WHERE sync_run_id = $1::uuid AND status = $2 AND available_at IS NOT NULL AND available_at > $3`
+
 // surplusRetryCandidates ports _surplus_retry_candidates verbatim: the
 // units a surplus may be spent on. See that function's docstring for the
 // three deliberate exclusions (empty slotHeadroom -> no candidates at all;
 // FAILED units are unreachable by construction -- this query only ever
 // selects RETRYING; a unit whose own last cause is not budget_deferred is
 // skipped, since a cooldown-deferred unit is waiting on the provider, not
-// the budget).
+// the budget). The future-RETRYING units are read a keyset page at a time,
+// and only the first budgetSurplusMaxCandidates of the surplus order are
+// kept, so neither a statement nor a slice grows with the deferred units.
 func surplusRetryCandidates(
 	ctx context.Context, tx pgx.Tx, logger *synclog.Logger, syncRunID string, ignoredUnitIDs map[string]bool,
 	slotHeadroom map[dispatchBucket]int, now time.Time,
@@ -129,53 +221,30 @@ func surplusRetryCandidates(
 	if len(slotHeadroom) == 0 {
 		return nil, nil
 	}
-	rows, err := tx.Query(ctx, `
-SELECT`+budgetUnitSelectColumns+`
-FROM public.sync_run_units
-WHERE sync_run_id = $1::uuid AND status = $2 AND available_at IS NOT NULL AND available_at > $3
-ORDER BY id`,
-		syncRunID, syncRunUnitStatusRetrying, now)
-	if err != nil {
-		return nil, fmt.Errorf("load surplus retry candidates: %w", err)
-	}
-	defer rows.Close()
-
-	var deferred []budgetUnit
-	for rows.Next() {
-		unit, err := scanBudgetUnit(rows, syncRunID)
-		if err != nil {
-			return nil, fmt.Errorf("scan surplus retry candidate: %w", err)
-		}
-		if ignoredUnitIDs[unit.id] {
-			continue
-		}
-		if unit.lastErrorCategory() != budgetDeferredCategory {
-			continue
-		}
-		deferred = append(deferred, unit)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("load surplus retry candidates: %w", err)
-	}
-
-	sort.SliceStable(deferred, func(i, j int) bool {
-		firstDeferredI, firstBlockedI, idI := surplusRetryOrder(deferred[i])
-		firstDeferredJ, firstBlockedJ, idJ := surplusRetryOrder(deferred[j])
-		if !firstDeferredI.Equal(firstDeferredJ) {
-			return firstDeferredI.Before(firstDeferredJ)
-		}
-		if !firstBlockedI.Equal(firstBlockedJ) {
-			return firstBlockedI.Before(firstBlockedJ)
-		}
-		return idI < idJ
-	})
-
+	args := []any{syncRunID, syncRunUnitStatusRetrying, now}
+	load := loadBudgetUnitPage(ctx, tx, syncRunID, surplusCandidateQuery, args,
+		"load surplus retry candidates", "scan surplus retry candidate")
 	considered := budgetSurplusMaxCandidates()
-	if len(deferred) > considered {
+	pick := &surplusPick{limit: considered}
+	err := forEachUnitPage(unitPageSize, load, budgetUnitID, func(page []budgetUnit) error {
+		for _, unit := range page {
+			if ignoredUnitIDs[unit.id] {
+				continue
+			}
+			if unit.lastErrorCategory() != budgetDeferredCategory {
+				continue
+			}
+			pick.offer(unit)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if pick.offered > considered {
 		// A silent cap reads as "surplus considered everything and nothing
 		// else fitted", which is a different fact entirely.
-		logger.Info(ctx, synclog.MsgDispatchSyncRunBudgetSurplusCandidatesTruncated, synclog.Run(synclog.ParseID(syncRunID)), synclog.Count(synclog.KeyDeferredUnits, len(deferred)), synclog.Count(synclog.KeyConsideredUnits, considered))
-		deferred = deferred[:considered]
+		logger.Info(ctx, synclog.MsgDispatchSyncRunBudgetSurplusCandidatesTruncated, synclog.Run(synclog.ParseID(syncRunID)), synclog.Count(synclog.KeyDeferredUnits, pick.offered), synclog.Count(synclog.KeyConsideredUnits, considered))
 	}
-	return deferred, nil
+	return pick.best, nil
 }

@@ -298,10 +298,7 @@ func Execute(parent context.Context, args []string, lookup secrets.LookupEnv, st
 
 	logger := logging.NewJSON(streams.Stdout, cfg.LogLevel)
 	defer logging.InstallDefault(logger)()
-	if err := authconfig.CheckUsersOwned(spec.Lookup(), logger); err != nil {
-		writeConfigurationError(streams.Stderr, err)
-		return 1
-	}
+	_ = authconfig.CheckUsersOwned(spec.Lookup(), logger)
 	if len(cfg.EnvOnlySettings) > 0 {
 		logger.Warn(
 			"configuration supplied through environment variables",

@@ -84,9 +84,7 @@ func run(ctx context.Context, env cli.Env) int {
 		fmt.Fprintln(env.Stderr, "argument error: positional arguments are not accepted and -batch must be 1..10000")
 		return cli.ExitUsage
 	}
-	if !checkUsersOwned(env, "users-backfill") {
-		return cli.ExitFailure
-	}
+	checkUsersOwned(env)
 	opts, err := usersBackfillOptions(env.Lookup, *dryRun, *batch)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "users-backfill: %s must be true or false\n", platformrole.OwnedEnv)
@@ -159,13 +157,9 @@ func usersBackfillOptions(lookup secrets.LookupEnv, dryRun bool, batch int) (Opt
 	return Options{DryRun: dryRun, BatchSize: batch, PlatformRolesOwned: owned, InsertOnly: true}, nil
 }
 
-// checkUsersOwned reads AUTH_USERS_OWNED through authconfig.CheckUsersOwned. False means the reason is printed.
-func checkUsersOwned(env cli.Env, verb string) bool {
-	if err := authconfig.CheckUsersOwned(env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo)); err != nil {
-		fmt.Fprintf(env.Stderr, "%s: %v\n", verb, err)
-		return false
-	}
-	return true
+// checkUsersOwned reads AUTH_USERS_OWNED through authconfig.CheckUsersOwned: one WARN for any value but true, never a refusal.
+func checkUsersOwned(env cli.Env) {
+	_ = authconfig.CheckUsersOwned(env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo))
 }
 
 // connect resolves the schema and opens the auth runtime pool. A non-zero

@@ -160,7 +160,7 @@ func TestOnlyCheckUsersOwnedReadsTheUsersSwitchInAuthServiceAndAuthMigrate(t *te
 	}
 }
 
-// CheckUsersOwned never refuses a start: each caller discards its result, so no exit and no returned error hangs on
+// CheckUsersOwned never refuses a start: each caller discards its result (bare or into _), so no exit and no returned error hangs on
 // the switch.
 func TestNoCallerOfCheckUsersOwnedUsesItsResult(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
@@ -180,6 +180,12 @@ func TestNoCallerOfCheckUsersOwnedUsesItsResult(t *testing.T) {
 			case *ast.ExprStmt:
 				if call, ok := n.X.(*ast.CallExpr); ok && isCheck(call) {
 					discarded++
+				}
+			case *ast.AssignStmt:
+				if id, ok := n.Lhs[0].(*ast.Ident); ok && id.Name == "_" && len(n.Lhs) == 1 && len(n.Rhs) == 1 {
+					if call, ok := n.Rhs[0].(*ast.CallExpr); ok && isCheck(call) {
+						discarded++
+					}
 				}
 			case *ast.CallExpr:
 				if isCheck(n) {

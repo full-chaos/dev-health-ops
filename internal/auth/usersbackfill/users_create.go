@@ -41,9 +41,7 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 	if code, ok := cli.ParseFlags(flags, env.Stderr, env.Args); !ok {
 		return code
 	}
-	if !checkUsersOwned(env, usersCreateVerb) {
-		return cli.ExitFailure
-	}
+	checkUsersOwned(env)
 	if flags.NArg() != 0 || strings.TrimSpace(*email) == "" || !*passwordStdin {
 		fmt.Fprintln(env.Stderr, "argument error: -email and -password-stdin are required and positional arguments are not accepted")
 		return cli.ExitUsage

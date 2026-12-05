@@ -171,10 +171,7 @@ func execute(
 		return 0
 	}
 	if !*check {
-		if err := authconfig.CheckUsersOwned(lookup, logger); err != nil {
-			fmt.Fprintf(stderr, "configuration error: %v\n", err)
-			return 1
-		}
+		_ = authconfig.CheckUsersOwned(lookup, logger)
 	}
 
 	migrationURI, configured, err := secrets.ResolveDSNSetting(envMigrationURI, lookup)

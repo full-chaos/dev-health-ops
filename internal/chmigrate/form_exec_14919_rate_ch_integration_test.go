@@ -20,53 +20,59 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// DO NOT MERGE (CHAOS-14919 FORM exec leg). The three run files of FORM-14919-RATE-2, .f0 copies: the lane run files with
+// DO NOT MERGE (CHAOS-14919 FORM exec leg). The three run files of FORM-14919-RATE-3, .f0 copies: the lane run files with
 // the org prefix swapped to f0f0f0f0 and nothing else (each sha256 is checked). Each runs as ONE call, as the prod ClickHouse
 // connector runs it, on the chain head with synthetic rows (synthetic repo ids, days and hours relative to now): the pass
 // path, every gate fired (code 395 before any data), the org, window, version, retraction, distinct-run and LIMIT rules
 // mutated, and a second org under the prefix shown by the ORG-1 column.
-const rate14919Stmt1SHA256 = "b25ff07fb05c7a4a5d4108411b85dd4f4dc30539a2541e809690a6f36d648fa2"
+const rate14919Stmt1SHA256 = "74822450c27aa6e847bc9beeadd68c88a317a54d3b8e96417a869276294db878"
 
 const rate14919Stmt1 = `-- stmt1 R replica and size gate, controls. WANT "R|replicas=<1..10>|pr_rows_max=<n > 0>|md_rows_max=<n > 0>".
 WITH
+    (SELECT throwIf((SELECT count() FROM clusterAllReplicas('default', system.one)) NOT BETWEEN 1 AND 10, 'STOP-REPLICA-GATE')
+              + throwIf((SELECT max(r)
+               FROM (SELECT hostName() AS h, sum(rows) AS r
+                     FROM clusterAllReplicas('default', system.parts)
+                     WHERE database = currentDatabase() AND table = 'ci_pipeline_runs' AND active
+                     GROUP BY h)) >= 12000000, 'STOP-COST-GATE-PR')
+              + throwIf((SELECT max(r)
+               FROM (SELECT hostName() AS h, sum(rows) AS r
+                     FROM clusterAllReplicas('default', system.parts)
+                     WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active
+                     GROUP BY h)) >= 4000000, 'STOP-COST-GATE-MD')) AS cost_gate,
     (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-    (SELECT tuple(max(r), max(p))
-     FROM (SELECT hostName() AS h, sum(rows) AS r, count() AS p
+    (SELECT max(r)
+     FROM (SELECT hostName() AS h, sum(rows) AS r
            FROM clusterAllReplicas('default', system.parts)
            WHERE database = currentDatabase() AND table = 'ci_pipeline_runs' AND active
-           GROUP BY h)) AS pr_max,
-    (SELECT tuple(max(r), max(p))
-     FROM (SELECT hostName() AS h, sum(rows) AS r, count() AS p
+           GROUP BY h)) AS pr_rows_max,
+    (SELECT max(r)
+     FROM (SELECT hostName() AS h, sum(rows) AS r
            FROM clusterAllReplicas('default', system.parts)
            WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active
-           GROUP BY h)) AS md_max,
-    throwIf(n_rep < 1 OR n_rep > 10, 'STOP-REPLICA-GATE')
-      + throwIf(tupleElement(pr_max, 1) >= 12000000, 'STOP-COST-GATE-PR')
-      + throwIf(tupleElement(md_max, 1) >= 4000000, 'STOP-COST-GATE-MD') AS gates
-SELECT concat('R|replicas=', toString(n_rep), '|pr_rows_max=', toString(tupleElement(pr_max, 1)),
-              '|md_rows_max=', toString(tupleElement(md_max, 1))) AS line
-WHERE gates = 0
+           GROUP BY h)) AS md_rows_max
+SELECT concat('R|replicas=', toString(n_rep), '|pr_rows_max=', toString(pr_rows_max),
+              '|md_rows_max=', toString(md_rows_max)) AS line
+WHERE cost_gate = 0
 `
 
-const rate14919Stmt2SHA256 = "7424ed7717e2c7b57c75d79e484b08d89b8952fa379eff049b0916dae528e651"
+const rate14919Stmt2SHA256 = "98879eccf039f76a9aa603fed2641f73752922f395b4b6b39b1b3df8f20b1e29"
 
 const rate14919Stmt2 = `-- stmt2 DAY cases per day per repo over the last 30 days (newest row of each (repo, day), a retracted day reads absent). INFO.
 WITH
-    (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-    (SELECT tuple(max(r), max(p))
-     FROM (SELECT hostName() AS h, sum(rows) AS r, count() AS p
-           FROM clusterAllReplicas('default', system.parts)
-           WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active
-           GROUP BY h)) AS md_max,
-    throwIf(n_rep < 1 OR n_rep > 10, 'STOP-REPLICA-GATE')
-      + throwIf(tupleElement(md_max, 1) >= 4000000, 'STOP-COST-GATE-MD') AS gates
+    (SELECT throwIf((SELECT count() FROM clusterAllReplicas('default', system.one)) NOT BETWEEN 1 AND 10, 'STOP-REPLICA-GATE')
+              + throwIf((SELECT max(r)
+               FROM (SELECT hostName() AS h, sum(rows) AS r
+                     FROM clusterAllReplicas('default', system.parts)
+                     WHERE database = currentDatabase() AND table = 'testops_test_metrics_daily' AND active
+                     GROUP BY h)) >= 4000000, 'STOP-COST-GATE-MD')) AS cost_gate
 SELECT concat('DAY|repo=', left(toString(repo_id), 8), '|orgs=', toString(uniqExact(org_id)), '|days=', toString(count()),
               '|last_day_age_d=', toString(dateDiff('day', max(day), today())),
               '|cases_sum=', toString(sum(c)), '|cases_max_day=', toString(max(c)),
               '|cases_mean_day=', toString(round(avg(c)))) AS line
 FROM (SELECT org_id, repo_id, day, argMax(total_cases, computed_at) AS c, argMax(retracted, computed_at) AS rt
       FROM testops_test_metrics_daily
-      WHERE gates = 0 AND startsWith(org_id, 'f0f0f0f0') AND day >= today() - 30
+      WHERE cost_gate = 0 AND startsWith(org_id, 'f0f0f0f0') AND day >= today() - 30
       GROUP BY org_id, repo_id, day)
 WHERE rt = 0
 GROUP BY repo_id
@@ -74,24 +80,22 @@ ORDER BY sum(c) DESC, repo_id
 LIMIT 5
 `
 
-const rate14919Stmt3SHA256 = "338063d2b4d020c58e5431bad880b02837c543b54290eb1b3dfdc3017798e793"
+const rate14919Stmt3SHA256 = "5912e01a3062fbb5722b6fc596a2602377177ffc5fa42ed18024ca08fb5bdc13"
 
 const rate14919Stmt3 = `-- stmt3 RUNH runs started per hour per repo over the last 30 days (hours with >= 1 run). INFO.
 WITH
-    (SELECT count() FROM clusterAllReplicas('default', system.one)) AS n_rep,
-    (SELECT tuple(max(r), max(p))
-     FROM (SELECT hostName() AS h, sum(rows) AS r, count() AS p
-           FROM clusterAllReplicas('default', system.parts)
-           WHERE database = currentDatabase() AND table = 'ci_pipeline_runs' AND active
-           GROUP BY h)) AS pr_max,
-    throwIf(n_rep < 1 OR n_rep > 10, 'STOP-REPLICA-GATE')
-      + throwIf(tupleElement(pr_max, 1) >= 12000000, 'STOP-COST-GATE-PR') AS gates
+    (SELECT throwIf((SELECT count() FROM clusterAllReplicas('default', system.one)) NOT BETWEEN 1 AND 10, 'STOP-REPLICA-GATE')
+              + throwIf((SELECT max(r)
+               FROM (SELECT hostName() AS h, sum(rows) AS r
+                     FROM clusterAllReplicas('default', system.parts)
+                     WHERE database = currentDatabase() AND table = 'ci_pipeline_runs' AND active
+                     GROUP BY h)) >= 12000000, 'STOP-COST-GATE-PR')) AS cost_gate
 SELECT concat('RUNH|repo=', left(toString(repo_id), 8), '|orgs=', toString(uniqExact(org_id)), '|hours=', toString(count()), '|runs=', toString(sum(n)),
               '|runs_p50_h=', toString(quantileExact(0.5)(n)), '|runs_p95_h=', toString(quantileExact(0.95)(n)),
               '|runs_max_h=', toString(max(n)), '|last_run_age_d=', toString(dateDiff('day', max(hr), now()))) AS line
 FROM (SELECT org_id, repo_id, toStartOfHour(started_at) AS hr, uniqExact(run_id) AS n
       FROM ci_pipeline_runs
-      WHERE gates = 0 AND startsWith(org_id, 'f0f0f0f0') AND started_at >= now() - INTERVAL 30 DAY
+      WHERE cost_gate = 0 AND startsWith(org_id, 'f0f0f0f0') AND started_at >= now() - INTERVAL 30 DAY
       GROUP BY org_id, repo_id, hr)
 GROUP BY repo_id
 ORDER BY sum(n) DESC, repo_id
@@ -230,7 +234,7 @@ func TestFormExec14919RateClickHouse(t *testing.T) {
 		text := texts[id]
 		sum := sha256.Sum256([]byte(text))
 		if got := hex.EncodeToString(sum[:]); got != shas[id] {
-			t.Fatalf("%s sha256 = %s, want %s (run/FORM-14919-RATE-2-%s.f0.sql)", id, got, shas[id], id)
+			t.Fatalf("%s sha256 = %s, want %s (run/FORM-14919-RATE-3-%s.f0.sql)", id, got, shas[id], id)
 		}
 		if !strings.HasPrefix(text, "-- "+id+" ") || len(text) > 14000 || strings.Contains(text, ";") {
 			t.Errorf("%s: not one statement under its marker, <= 14,000 chars, without ';'", id)
@@ -324,8 +328,8 @@ func TestFormExec14919RateClickHouse(t *testing.T) {
 
 	pass1, readRows := h.run(t, "pass", "stmt1", rate14919Stmt1)
 	rate14919Same(t, "pass stmt1", pass1, []string{fmt.Sprintf("R|replicas=1|pr_rows_max=%d|md_rows_max=%d", prRows, mdRows)})
-	if readRows > 2*allParts+10 {
-		t.Errorf("pass stmt1 read_rows = %d, want <= 2P + 10 = %d", readRows, 2*allParts+10)
+	if readRows > 4*allParts+20 {
+		t.Errorf("pass stmt1 read_rows = %d, want <= 4P + 20 = %d", readRows, 4*allParts+20)
 	}
 	pass2, readRows := h.run(t, "pass", "stmt2", rate14919Stmt2)
 	rate14919Same(t, "pass stmt2", pass2, []string{
@@ -348,12 +352,12 @@ func TestFormExec14919RateClickHouse(t *testing.T) {
 	}
 
 	// Every gate fires before any data is read.
-	h.fire(t, "stmt1", rate14919Stmt1, "n_rep > 10", "n_rep > 0", "STOP-REPLICA-GATE")
+	h.fire(t, "stmt1", rate14919Stmt1, "NOT BETWEEN 1 AND 10", "NOT BETWEEN 0 AND 0", "STOP-REPLICA-GATE")
 	h.fire(t, "stmt1", rate14919Stmt1, ">= 12000000", ">= 0", "STOP-COST-GATE-PR")
 	h.fire(t, "stmt1", rate14919Stmt1, ">= 4000000", ">= 0", "STOP-COST-GATE-MD")
-	h.fire(t, "stmt2", rate14919Stmt2, "n_rep > 10", "n_rep > 0", "STOP-REPLICA-GATE")
+	h.fire(t, "stmt2", rate14919Stmt2, "NOT BETWEEN 1 AND 10", "NOT BETWEEN 0 AND 0", "STOP-REPLICA-GATE")
 	h.fire(t, "stmt2", rate14919Stmt2, ">= 4000000", ">= 0", "STOP-COST-GATE-MD")
-	h.fire(t, "stmt3", rate14919Stmt3, "n_rep > 10", "n_rep > 0", "STOP-REPLICA-GATE")
+	h.fire(t, "stmt3", rate14919Stmt3, "NOT BETWEEN 1 AND 10", "NOT BETWEEN 0 AND 0", "STOP-REPLICA-GATE")
 	h.fire(t, "stmt3", rate14919Stmt3, ">= 12000000", ">= 0", "STOP-COST-GATE-PR")
 
 	// Rule mutants: each changes the lines.

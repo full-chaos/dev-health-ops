@@ -437,7 +437,7 @@ func runUsersList(ctx context.Context, env cli.Env) int {
 			username = *user.Username
 		}
 		fmt.Fprintf(env.Stdout, "%s %s %s %s %s\n", pad(user.ID.String(), 40), pad(user.Email, 30), pad(username, 20),
-			pad(yesNo(user.IsSuperuser), 10), pad(yesNo(user.IsActive), 8))
+			pad(yesNo(!user.IsSuperuser), 10), pad(yesNo(user.IsActive), 8))
 	}
 	return cli.ExitOK
 }

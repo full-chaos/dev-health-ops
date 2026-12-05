@@ -158,6 +158,6 @@ SELECT 'GRP|' || s.role || '|' || s.kind || '|' || s.sch || '|' || s.obj || '|' 
        '|columns=' || count(*) FILTER (WHERE s.col <> '') AS line
 FROM s CROSS JOIN gm WHERE gm.ok = 0
 GROUP BY s.role, s.kind, s.sch, s.obj, s.priv, s.gr
-ORDER BY 1 COLLATE "C";
+ORDER BY line COLLATE "C";
 
 ROLLBACK;

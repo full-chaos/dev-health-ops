@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Throwaway (never merged): CHAOS-13359 PR-S grant read-back. Executes FORM-13359-1.pg.sql (a byte copy of the lane file,
+# Throwaway (never merged): CHAOS-13359 PR-S grant read-back. Executes FORM-13359-2.pg.sql (a byte copy of the lane file,
 # no literal swap: the role names are the chart's public defaults) in the pm venue's psql form on one PostgreSQL database
 # that the REAL binaries migrate:
 #   shape A = PRE: dho of this tree, then auth-migrate apply + grants of PIN_A (the A2 main merge commit, users-owned constant true);
@@ -13,8 +13,8 @@ root=$(cd "$here/../.." && pwd)
 CELL=form13359
 PIN_A=1c4f25f0443009293e813f97ca7108cc7b1afa0a
 PIN_S=40518cf1c20838ef6bfeca6ccc17f0a1b2734b06
-FORM_SHA12=cd33e1b20867
-FORM="$here/FORM-13359-1.pg.sql"
+FORM_SHA12=09de8484d781
+FORM="$here/FORM-13359-2.pg.sql"
 work=$(mktemp -d)
 status=0
 say() { echo "[$CELL] $*"; }
@@ -22,8 +22,8 @@ fail() { echo "[$CELL] FAIL: $*"; status=1; }
 die() { echo "[$CELL] FAIL: $*"; echo "[$CELL] RESULT FAIL"; exit 1; }
 
 # --- 0. inputs
-[ "$(sha256sum "$FORM" | cut -c1-12)" = "$FORM_SHA12" ] || die "FORM-13359-1 sha12 is not $FORM_SHA12"
-say "FORM-13359-1.pg.sql sha256 $(sha256sum "$FORM" | cut -c1-64)"
+[ "$(sha256sum "$FORM" | cut -c1-12)" = "$FORM_SHA12" ] || die "FORM-13359-2 sha12 is not $FORM_SHA12"
+say "FORM-13359-2.pg.sql sha256 $(sha256sum "$FORM" | cut -c1-64)"
 git -C "$root" fetch -q --no-tags --depth=1 origin "$PIN_A" "$PIN_S"
 changed=$(git -C "$root" diff --name-only "$PIN_S" HEAD)
 printf '%s\n' "$changed" | sed "s/^/[$CELL] diff-vs-S /"

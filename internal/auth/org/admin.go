@@ -195,6 +195,9 @@ func (s *Store) ApplyTier(ctx context.Context, id uuid.UUID, in TierApply, a Act
 				intentManagedBy = *in.ManagedBy
 			}
 			next.Tier, next.ManagedBy = tierfold.Apply(stored.Tier, stored.ManagedBy, in.Source, in.Tier, intentManagedBy)
+			if in.Source != TierSourceAdmin && stored.ManagedBy == "manual" { // PLANT C2-3: a copy in auth ApplyTier
+				next.Tier = stored.Tier
+			}
 			var at time.Time
 			if err := tx.QueryRow(ctx, `UPDATE `+s.q+`.organizations SET tier_intent_seq = $2, updated_at = clock_timestamp() WHERE id = $1
 RETURNING updated_at`, id, in.IntentSeq).Scan(&at); err != nil {

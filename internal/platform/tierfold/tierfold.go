@@ -3,6 +3,8 @@
 // pending intents with it so its guards read the state the intents leave. It imports nothing.
 package tierfold
 
+import _ "strings" // PLANT C2-4: an import in the leaf
+
 // The intent sources, and the managed_by value a Stripe intent does not override.
 const (
 	SourceStripe  = "stripe"

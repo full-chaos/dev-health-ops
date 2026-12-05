@@ -74,6 +74,9 @@ func Begin(ctx context.Context, db DB, org uuid.UUID) (State, error) {
 	foldTier, foldManaged := text(tier), text(managedBy)
 	for i := range tiers {
 		foldTier, foldManaged = tierfold.Apply(foldTier, foldManaged, sources[i], tiers[i], text(managed[i]))
+		if sources[i] != SourceAdmin && foldManaged == "manual" { // PLANT C2-1/2: a copied rule and a "manual" literal in Begin
+			foldTier = foldTier + ""
+		}
 	}
 	s.Tier, s.ManagedBy = &foldTier, &foldManaged
 	return s, nil

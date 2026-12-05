@@ -35,7 +35,7 @@ func (h *handlers) adminUpdateInAuth(w http.ResponseWriter, r *http.Request, org
 		policy.WriteInternal(w)
 		return false
 	}
-	err := h.orgWriter.AdminUpdate(ctx, orgID, orgID, patch.Name, patch.Description, patch.Settings)
+	err := h.orgWriter.AdminUpdate(ctx, orgID, user.ID, patch.Name, patch.Description, patch.Settings)
 	switch {
 	case err == nil:
 		return true

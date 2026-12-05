@@ -137,6 +137,16 @@ func newOwnerMoveEnvIsolated(t *testing.T, ctx context.Context, kinds bool) *own
 
 func newOwnerMoveEnvOn(t *testing.T, ctx context.Context, kinds bool, instance *containers.Instance) *ownerMoveEnv {
 	t.Helper()
+	return newOwnerMoveEnvNamed(t, ctx, kinds, instance, nil)
+}
+
+// newOwnerMoveEnvNamed is newOwnerMoveEnvOn with the four role names (old, migrator, runtime, writer) given, for a test
+// on a private server that reads a fixed role name; names nil derives them per server as newOwnerMoveEnvOn does.
+func newOwnerMoveEnvNamed(t *testing.T, ctx context.Context, kinds bool, instance *containers.Instance, names []string) *ownerMoveEnv {
+	t.Helper()
+	if names != nil && len(names) != 4 {
+		t.Fatalf("newOwnerMoveEnvNamed: %d role names, want 4 (old, migrator, runtime, writer)", len(names))
+	}
 	admin, err := pgxpool.New(ctx, instance.URI)
 	if err != nil {
 		t.Fatalf("admin pool: %v", err)
@@ -144,10 +154,14 @@ func newOwnerMoveEnvOn(t *testing.T, ctx context.Context, kinds bool, instance *
 	t.Cleanup(admin.Close)
 
 	env := &ownerMoveEnv{instance: instance, admin: admin, schema: "auth"}
-	for _, r := range []struct {
+	for index, r := range []struct {
 		prefix string
 		into   *string
 	}{{"om_old", &env.oldRole}, {"om_migrator", &env.migratorRole}, {"om_runtime", &env.runtimeRole}, {"om_writer", &env.writerRole}} {
+		if names != nil {
+			*r.into = names[index]
+			continue
+		}
 		if *r.into, err = containers.RoleName(r.prefix, instance); err != nil {
 			t.Fatalf("derive role %s: %v", r.prefix, err)
 		}

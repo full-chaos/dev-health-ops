@@ -1,7 +1,7 @@
 // Package usersbackfill copies public.users into auth.principals, auth.users
-// and auth.external_identities. It is a pre-cutover tool: public.users is the
-// source. It reports counts only; no id, address or verifier reaches a log,
-// an error or the report.
+// and auth.external_identities: public.users is the source. The users-backfill
+// verb, the seed tool, always runs it insert-only (CHAOS-13382). It reports
+// counts only; no id, address or verifier reaches a log, an error or the report.
 package usersbackfill
 
 import (
@@ -167,7 +167,7 @@ type Options struct {
 	// writes nothing and counts each difference.
 	PlatformRolesOwned bool
 	// InsertOnly creates the auth users that are missing and never changes an
-	// existing one (identity.BackfillTarget.InsertOnly; `-insert-only`).
+	// existing one (identity.BackfillTarget.InsertOnly). The verb always sets it.
 	InsertOnly bool
 }
 

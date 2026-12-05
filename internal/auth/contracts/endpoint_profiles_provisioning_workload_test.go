@@ -99,8 +99,9 @@ func TestTheRegistryNamesTheProvisioningRoutesAsWorkloadConsumersOnly(t *testing
 			// The eight read routes mount with the provisioning routes, on the same two switches.
 			// The seven SSO provider routes mount on the same two switches (AUTH_MEMBERSHIP_ROUTES).
 			// The two organization write routes and the two organization admin write routes mount on the same two switches
-			// with AUTH_ORG_WRITES_OWNED.
-			if want := len(provisioningRoutes) + len(ReadOperations()) + 7 + 2 + 2; named != want {
+			// with AUTH_ORG_WRITES_OWNED. The four SSO domain proof routes mount with AUTH_MEMBERSHIP_ROUTES and
+			// AUTH_SSO_DOMAIN_PROOFS.
+			if want := len(provisioningRoutes) + len(ReadOperations()) + 7 + 2 + 2 + 4; named != want {
 				t.Errorf("%d workload_token provisioning consumers name both variables, want %d", named, want)
 			}
 		case "internal_svc_authsess_token":

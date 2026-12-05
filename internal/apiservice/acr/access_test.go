@@ -463,7 +463,7 @@ func TestAccessStoreServesEveryFieldLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := PrincipalAccess{Member: true, Session: &SessionAccess{Live: true, Reason: sessionReasonLive},
-		AskDev: true, AgentContextRuntime: true, ACRBasis: "both", Repositories: []string{"acme/api", "acme/web"},
+		AskDev: true, AgentContextRuntime: true, Repositories: []string{"acme/api", "acme/web"},
 		ListingReason: "repositories"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("access = %+v (session %+v), want %+v", got, got.Session, want)
@@ -619,11 +619,11 @@ func TestAccessStoreEntitlements(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// ask_dev is its own decision; agent_context_runtime is ask_dev OR the
-			// legacy grant (CHAOS-3695), so with either one key off it stays on.
-			if got.AskDev == (key == "ask_dev") || !got.AgentContextRuntime {
-				t.Fatalf("ask_dev=%v agent_context_runtime=%v with %s off, want ask_dev=%v agent_context_runtime=true",
-					got.AskDev, got.AgentContextRuntime, key, key != "ask_dev")
+			// Each entitlement is its own decision (CHAOS-14926): the key that is
+			// off is off, and the other one stays on.
+			if got.AskDev == (key == "ask_dev") || got.AgentContextRuntime == (key == "agent_context_runtime") {
+				t.Fatalf("ask_dev=%v agent_context_runtime=%v with %s off, want ask_dev=%v agent_context_runtime=%v",
+					got.AskDev, got.AgentContextRuntime, key, key != "ask_dev", key != "agent_context_runtime")
 			}
 		})
 	}

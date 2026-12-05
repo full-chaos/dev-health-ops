@@ -98,9 +98,6 @@ type PrincipalAccess struct {
 	Session             *SessionAccess
 	AskDev              bool
 	AgentContextRuntime bool
-	// ACRBasis names the grant behind AgentContextRuntime (licensing.ACRBasis*);
-	// logged, never served (CHAOS-3695).
-	ACRBasis string
 	// Repositories is the user's own readable repository keys (auth-service's
 	// read listing for acr.context.read), sorted. Empty, with OrganizationWide
 	// false, means none.
@@ -255,7 +252,7 @@ func principalAccessHandler(store PrincipalAccessStore, auth routeAuth, logger *
 		attrs := []slog.Attr{
 			slog.String("org_id", orgRaw), slog.String("user_id", userRaw),
 			slog.Bool("member", access.Member), slog.Bool("impersonating", access.Impersonating), slog.Bool("ask_dev", access.AskDev),
-			slog.Bool("agent_context_runtime", access.AgentContextRuntime), slog.String("acr_entitlement_basis", access.ACRBasis),
+			slog.Bool("agent_context_runtime", access.AgentContextRuntime),
 			slog.Int("repositories", len(access.Repositories)), slog.Bool("organization_wide", access.OrganizationWide),
 			slog.String("listing", access.ListingReason), slog.Duration("elapsed", elapsed),
 		}

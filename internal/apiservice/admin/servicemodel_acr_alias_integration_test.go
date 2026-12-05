@@ -16,9 +16,9 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 )
 
-// CHAOS-3695: the self-service acr_service_model toggle's ACR precondition is
-// ask_dev OR the legacy agent_context_runtime grant, through the real state
-// load on migrated tables. The refusal reason keeps its wire string.
+// The self-service acr_service_model toggle's precondition stays ask_dev OR
+// agent_context_runtime (CHAOS-14926, acp C3: a guard, not a red cell), through
+// the real state load on migrated tables. The refusal reason keeps its wire string.
 func TestServiceModelACRPreconditionIsAskDevOrTheLegacyGrant(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -63,10 +63,6 @@ func TestServiceModelACRPreconditionIsAskDevOrTheLegacyGrant(t *testing.T) {
 			want := tc.askDev || tc.legacy
 			if state.acrAllowed != want {
 				t.Fatalf("acrAllowed = %v, want %v", state.acrAllowed, want)
-			}
-			wantBasis := map[[2]bool]string{{false, false}: "none", {true, false}: "ask_dev", {false, true}: "agent_context_runtime", {true, true}: "both"}[[2]bool{tc.askDev, tc.legacy}]
-			if state.acrBasis != wantBasis {
-				t.Fatalf("acrBasis = %q, want %q", state.acrBasis, wantBasis)
 			}
 			if wantReason := map[bool]string{true: "", false: "agent_context_runtime_required"}[want]; state.ineligibleReason() != wantReason {
 				t.Fatalf("ineligibleReason = %q, want %q", state.ineligibleReason(), wantReason)

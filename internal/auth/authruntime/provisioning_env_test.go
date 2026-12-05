@@ -8,6 +8,7 @@ func provisioningEnvironment(env map[string]string) map[string]string {
 	env[authconfig.EnvMembershipRoutes] = "true"
 	env[authconfig.EnvSSOProvidersOwned] = "true"
 	env[authconfig.EnvOrgWritesOwned] = "true"
+	env[authconfig.EnvSSODomainProofs] = "true"
 	env[authconfig.EnvInviteTokenSecret] = "probe-invite-signing-key"
 	env[authconfig.EnvInviteTokenSecretPrevious] = "probe-invite-previous-key"
 	return env

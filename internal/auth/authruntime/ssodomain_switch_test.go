@@ -17,33 +17,27 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 )
 
-// documentWithSSODomainRows is the embedded endpoint-profile document with rows planted for the four SSO domain proof
-// routes, copies of the rename row: the embedded document has none (they ship with the rows change).
-func documentWithSSODomainRows(t *testing.T) []byte {
+// documentWithoutSSODomainRows is the embedded endpoint-profile document without the four SSO domain proof rows.
+func documentWithoutSSODomainRows(t *testing.T) []byte {
 	t.Helper()
 	var document map[string]any
 	if err := json.Unmarshal(authv1.AuthServiceEndpointProfiles, &document); err != nil {
 		t.Fatal(err)
 	}
-	rows := document["rows"].([]any)
-	var base map[string]any
-	for _, item := range rows {
-		if row := item.(map[string]any); row["route"] == authapi.PatternOrgRename {
-			base = row
-		}
-	}
-	if base == nil {
-		t.Fatal("no rename row in the embedded document")
-	}
+	drop := map[string]bool{}
 	for _, route := range authapi.SSODomainPatterns() {
-		clone := map[string]any{}
-		for k, v := range base {
-			clone[k] = v
-		}
-		clone["route"], clone["id"] = route, "POST "+route+" [dev-health-auth-service @api]"
-		rows = append(rows, clone)
+		drop[route] = true
 	}
-	document["rows"] = rows
+	var kept []any
+	for _, item := range document["rows"].([]any) {
+		if route, _ := item.(map[string]any)["route"].(string); !drop[route] {
+			kept = append(kept, item)
+		}
+	}
+	if len(kept) != len(document["rows"].([]any))-authapi.SSODomainRouteCount() {
+		t.Fatalf("the embedded document does not hold exactly one row per SSO domain proof route")
+	}
+	document["rows"] = kept
 	raw, err := json.Marshal(document)
 	if err != nil {
 		t.Fatal(err)
@@ -60,13 +54,16 @@ func testDomainLimits(t *testing.T) *authapi.Limits {
 	return limits
 }
 
-// The switch is read first and, off, alone decides: with every other gate open (rows, AUTH_MEMBERSHIP_ROUTES, limits)
+// The switch is read first and, off, alone decides: with every other gate open (the embedded rows, AUTH_MEMBERSHIP_ROUTES, limits)
 // nothing mounts, and with every dependency absent (no pool, no identity store, no limits) the builder reads none of them
 // and refuses nothing. The start line names the switch. So the default (off) adds no start dependency.
 func TestSSODomainProofRoutesStayDarkWhileTheSwitchIsOff(t *testing.T) {
 	previous := provisioningProfileRows
 	t.Cleanup(func() { provisioningProfileRows = previous })
-	provisioningProfileRows = documentWithSSODomainRows(t)
+	provisioningProfileRows = nil
+	if err := authapi.SSODomainRowsError(nil); err != nil {
+		t.Fatalf("the embedded document lacks an SSO domain proof row: %v", err)
+	}
 	cfg := authconfig.Config{}
 	cfg.Provisioning.Routes = true
 	for name, limits := range map[string]*authapi.Limits{"every other gate open": testDomainLimits(t), "no dependency at all": nil} {
@@ -82,8 +79,8 @@ func TestSSODomainProofRoutesStayDarkWhileTheSwitchIsOff(t *testing.T) {
 	}
 }
 
-// The routes mount only with the switch, AUTH_MEMBERSHIP_ROUTES, the shared limits and their rows: with any one
-// missing none mounts, with no error, and the start line names why. The positive control proves the cell can see them.
+// The routes mount only with the switch, AUTH_MEMBERSHIP_ROUTES, the shared limits and their rows (on the embedded
+// document): with any one missing none mounts, with no error, and the start line names why.
 func TestSSODomainProofRoutesMountOnlyWithEveryGate(t *testing.T) {
 	previous := provisioningProfileRows
 	t.Cleanup(func() { provisioningProfileRows = previous })
@@ -107,7 +104,10 @@ func TestSSODomainProofRoutesMountOnlyWithEveryGate(t *testing.T) {
 		}
 		return len(routes), logs.String()
 	}
-	planted := documentWithSSODomainRows(t)
+	if err := authapi.SSODomainRowsError(nil); err != nil {
+		t.Fatalf("the embedded document lacks an SSO domain proof row: %v", err)
+	}
+	withoutRows := documentWithoutSSODomainRows(t)
 	for name, c := range map[string]struct {
 		rows       []byte
 		membership bool
@@ -115,10 +115,10 @@ func TestSSODomainProofRoutesMountOnlyWithEveryGate(t *testing.T) {
 		want       int
 		log        string
 	}{
-		"every gate (the positive control)": {planted, true, testDomainLimits(t), authapi.SSODomainRouteCount(), "mounted=4/4"},
-		"AUTH_MEMBERSHIP_ROUTES off":        {planted, false, testDomainLimits(t), 0, "reason=" + ssoDomainReasonMembershipRoutesOff},
-		"no shared limits":                  {planted, true, nil, 0, "reason=" + ssoDomainReasonNoLimits},
-		"the embedded document (no rows)":   {nil, true, testDomainLimits(t), 0, "reason=" + authapi.ProvisioningRowReason},
+		"every gate, the embedded rows (the positive control)": {nil, true, testDomainLimits(t), authapi.SSODomainRouteCount(), "mounted=4/4"},
+		"AUTH_MEMBERSHIP_ROUTES off":                           {nil, false, testDomainLimits(t), 0, "reason=" + ssoDomainReasonMembershipRoutesOff},
+		"no shared limits":                                     {nil, true, nil, 0, "reason=" + ssoDomainReasonNoLimits},
+		"a document without the rows":                          {withoutRows, true, testDomainLimits(t), 0, "reason=" + authapi.ProvisioningRowReason},
 	} {
 		n, logs := mount(c.rows, c.membership, c.limits)
 		if n != c.want || !strings.Contains(logs, "sso domain proof routes") || !strings.Contains(logs, c.log) {

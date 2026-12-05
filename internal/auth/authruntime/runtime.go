@@ -298,7 +298,6 @@ func Execute(parent context.Context, args []string, lookup secrets.LookupEnv, st
 
 	logger := logging.NewJSON(streams.Stdout, cfg.LogLevel)
 	defer logging.InstallDefault(logger)()
-	_ = authconfig.CheckUsersOwned(spec.Lookup(), logger)
 	if len(cfg.EnvOnlySettings) > 0 {
 		logger.Warn(
 			"configuration supplied through environment variables",
@@ -310,6 +309,7 @@ func Execute(parent context.Context, args []string, lookup secrets.LookupEnv, st
 	if _, err := apimetrics.Install(); err != nil {
 		logger.Warn("install the OTel meter provider", "error", err)
 	}
+	_ = authconfig.CheckUsersOwned(spec.Lookup(), logger)
 	removedenv.ObserveOrgsOwned(parent, lookup, logger)
 	warnRetiredHS256Settings(parent, lookup, logger)
 

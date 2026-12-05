@@ -154,10 +154,10 @@ gm AS MATERIALIZED (
               AND (SELECT count(*) FROM s WHERE NOT (s.obj ~ '^[a-z0-9_]+$' AND s.col ~ '^[a-z0-9_]*$' AND s.priv ~ '^[A-Z]+$')) = 0
          THEN 0 ELSE concat('STOP-G stmt2 roles=', (SELECT count(*) FROM r),
                             ' badnames=', (SELECT count(*) FROM s WHERE NOT (s.obj ~ '^[a-z0-9_]+$' AND s.col ~ '^[a-z0-9_]*$' AND s.priv ~ '^[A-Z]+$')))::int END AS ok)
-SELECT 'GRP|' || s.role || '|' || s.kind || '|' || s.sch || '|' || s.obj || '|' || s.priv || '|grantable=' || s.gr ||
-       '|columns=' || count(*) FILTER (WHERE s.col <> '') AS line
+SELECT ('GRP|' || s.role || '|' || s.kind || '|' || s.sch || '|' || s.obj || '|' || s.priv || '|grantable=' || s.gr ||
+       '|columns=' || count(*) FILTER (WHERE s.col <> '')) COLLATE "C" AS line
 FROM s CROSS JOIN gm WHERE gm.ok = 0
 GROUP BY s.role, s.kind, s.sch, s.obj, s.priv, s.gr
-ORDER BY line COLLATE "C";
+ORDER BY line;
 
 ROLLBACK;

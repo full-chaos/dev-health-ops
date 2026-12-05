@@ -1,4 +1,4 @@
-# Throwaway (never merged): CHAOS-13359 PR-S grant read-back cell. FORM-13359-2.pg.sql on shape A (auth-migrate of the A2
+# Throwaway (never merged): CHAOS-13359 PR-S grant read-back cell. FORM-13359-3.pg.sql on shape A (auth-migrate of the A2
 # head) and shape B (auth-migrate of the PR-S head, this tree), the Go cell TestTheFixedOwnedGrantSetDigest on the same
 # server, plus mutants. Delete with the draft PR.
 name: form13359-sqlcheck

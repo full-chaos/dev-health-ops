@@ -18,6 +18,8 @@ import (
 // by usersGoldenFileSHA256). It holds the Python stdout of the five `users list` steps and the rows the session had
 // left before each. The cell below rebuilds those rows on a real PostgreSQL and runs the real list verb on them: the
 // Python answer is the reference, the Go code is the producer. A Go-written golden would only compare Go with itself.
+// Every step number below is a 0-based index into the golden's 68 steps (1-based they are 16, 17, 41, 42 and 68).
+// The golden masks an id after the verb padded it to 40 columns, so a real id is replaced by <idNN> with no re-pad.
 
 // frozenStep is one step of the frozen users session.
 type frozenStep struct {
@@ -36,6 +38,9 @@ type frozenUser struct {
 	IsSuperuser bool    `json:"is_superuser"`
 	IsVerified  bool    `json:"is_verified"`
 }
+
+// uuidShaped finds an id the mask did not replace.
+var uuidShaped = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
 // frozenListRow is a masked id and the email of a row of a frozen list answer.
 var frozenListRow = regexp.MustCompile(`(?m)^<id(\d\d)> +(\S+)`)
@@ -148,10 +153,16 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)`, frozenUserID(number), user.Email, 
 		mask := strings.NewReplacer(masks...)
 		for _, index := range group.lists {
 			want := steps[index]
-			code, stdout := goVerb(t, db, want.Args)
-			if got := mask.Replace(stdout); code != want.Exit || got != want.Stdout {
-				t.Errorf("%s: step %d %v: exit %d, want %d\n got  %q\n want %q", group.name, index, want.Args, code, want.Exit, got, want.Stdout)
-			}
+			t.Run(fmt.Sprintf("step_%d", index), func(t *testing.T) {
+				code, stdout := goVerb(t, db, want.Args)
+				got := mask.Replace(stdout)
+				if code != want.Exit || got != want.Stdout {
+					t.Errorf("%s: step %d %v: exit %d, want %d\n got  %q\n want %q", group.name, index, want.Args, code, want.Exit, got, want.Stdout)
+				}
+				if found := uuidShaped.FindString(got); found != "" {
+					t.Errorf("%s: step %d: the answer holds an id the mask did not map: %s", group.name, index, found)
+				}
+			})
 			compared++
 			dataRows += len(frozenListRow.FindAllString(want.Stdout, -1))
 		}

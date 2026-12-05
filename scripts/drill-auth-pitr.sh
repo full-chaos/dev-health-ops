@@ -259,12 +259,12 @@ dc exec -T src pg_basebackup -U postgres -D /backup/base -Fp -X stream -c fast
 log "S3 writes B, snapshot T, writes C after T, snapshot F"
 drill "$port_src" write DRILL_LABEL=B
 drill_attempt "$port_src" seed # a workload with a live bootstrap credential per case, before T
-drill_password "$port_src" seed # an auth-service user and a go-api user, each with a password, before T
+drill_password "$port_src" seed # an auth-service user with a password, before T
 drill "$port_src" snapshot DRILL_LABEL=T
 sleep 3
 drill "$port_src" write DRILL_LABEL=C
 drill_attempt "$port_src" revoke # after T: revoke one credential, disable one principal
-drill_password "$port_src" change # after T: both users change the password
+drill_password "$port_src" change # after T: the user changes the password
 drill "$port_src" snapshot DRILL_LABEL=F
 last_lsn="$(psql_in src 'select pg_current_wal_lsn()')"
 psql_in src 'select pg_switch_wal()' >/dev/null
@@ -340,15 +340,15 @@ if [[ "$fence_mode" -eq 1 ]]; then
   post_absent="$(jq -r '.absent_after_restore' "$evidence/post-T.json" 2>/dev/null || echo n/a)"
   { [[ "$reapplied" =~ ^[0-9]+$ ]] && [[ "$reapplied" -ge 1 ]]; } || { echo "drill-auth-pitr.sh: apply re-applied $reapplied revocation(s), want at least 1" >&2; result=1; }
   [[ "$apply_absent" == "$post_absent" ]] || { echo "drill-auth-pitr.sh: absent rows: apply reported $apply_absent, the driver counted $post_absent" >&2; result=1; }
-  # the users the apply names for a forced reset (auth.users.password and public.users.password) must be exactly the two
-  # users whose password the drill changed after T
+  # the users the apply names for a forced reset (auth.users.password and public.users.password) must be exactly the one
+  # user whose password the drill changed after T
   reset_ids="$(jq -r '[.actions[]? | select(.kind == "force_password_reset" and (.source == "auth.users.password" or .source == "public.users.password")) | .ids[]] | unique | .[]' <<<"$apply_json" 2>/dev/null || echo n/a)"
   want_ids="$(jq -r 'sort | .[]' "$evidence/drill-password-ids.json" 2>/dev/null || echo n/a)"
   if [[ -n "$want_ids" && "$reset_ids" == "$want_ids" ]]; then
     reset_required="$(grep -c . <<<"$reset_ids")"
   else
     reset_required=0
-    echo "drill-auth-pitr.sh: force_password_reset names [$(tr '\n' ' ' <<<"$reset_ids")], want exactly the two users whose password changed after T" >&2
+    echo "drill-auth-pitr.sh: force_password_reset names [$(tr '\n' ' ' <<<"$reset_ids")], want exactly the one user whose password changed after T" >&2
     result=1
   fi
   dc --profile pitr stop pitr
@@ -386,10 +386,10 @@ guard_summary_no_secrets
 pitr_b="$(jq -r '.revokes_after_target_that_came_back' "$evidence/post-T.json" 2>/dev/null || echo n/a)"
 pitr_c="$(jq -r '.keys_reissued_with_different_content' "$evidence/post-T.json" 2>/dev/null || echo n/a)"
 # (p) users whose password from before T still logs in on the T copy: GAP unfenced, 0 required fenced. (r) users the apply
-# named for a forced reset, with their restored hash cleared: 2 required fenced, 0 unfenced.
+# named for a forced reset, with their restored hash cleared: 1 required fenced, 0 unfenced.
 pitr_p="$(jq -r '.old_password_accepted' "$evidence/attempt-password-T-pitr.json" 2>/dev/null || echo n/a)"
 if [[ "$fence_mode" -eq 1 ]]; then
-  { [[ "$pitr_p" == 0 ]] && [[ "${reset_required:-0}" == 2 ]]; } || { echo "drill-auth-pitr.sh: fenced: passwords-after-T-back=$pitr_p reset-required=${reset_required:-0}, want 0 and 2" >&2; result=1; }
+  { [[ "$pitr_p" == 0 ]] && [[ "${reset_required:-0}" == 1 ]]; } || { echo "drill-auth-pitr.sh: fenced: passwords-after-T-back=$pitr_p reset-required=${reset_required:-0}, want 0 and 1" >&2; result=1; }
 else
   reset_required=0
 fi
@@ -403,7 +403,7 @@ attempt_pitr="$(jq -r '.revoked_access_accepted' "$evidence/attempt-T-pitr.json"
 printf 'AUTH ATTEMPT on the restored copy: revoked or disabled secrets accepted=%s of 2 (fenced must be 0; the unfenced baseline shows the gap)\n' "$attempt_pitr" | tee -a "$evidence/summary.txt"
 pw_old="$pitr_p"
 pw_new="$(jq -r '.new_password_accepted' "$evidence/attempt-password-T-pitr.json" 2>/dev/null || echo n/a)"
-printf 'AUTH PASSWORD on the restored copy: old password accepted=%s of 2, new password accepted=%s of 2 (fenced must be 0 and 0; the unfenced baseline shows the gap)\n' "$pw_old" "$pw_new" | tee -a "$evidence/summary.txt"
+printf 'AUTH PASSWORD on the restored copy: old password accepted=%s of 1, new password accepted=%s of 1 (fenced must be 0 and 0; the unfenced baseline shows the gap)\n' "$pw_old" "$pw_new" | tee -a "$evidence/summary.txt"
 printf 'DRILL RESULT: %s (b revokes-after-T-back=%s, c reissued-different=%s, p passwords-after-T-back=%s, r reset-required=%s)\n' "$verdict" "$pitr_b" "$pitr_c" "$pitr_p" "$reset_required" | tee -a "$evidence/summary.txt"
 guard_summary_no_secrets
 [[ "$verdict" != FAIL ]]

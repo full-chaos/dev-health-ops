@@ -20,8 +20,9 @@ func TestGrantsRefusesCheckBeforeTouchingTheDatabase(t *testing.T) {
 }
 
 // The grants pass has no deferral: -defer-narrowing is a removed Job flag, an unknown flag in both forms, refused as
-// an argument error (exit 2) before any configuration or database is read. The chart never renders it
-// (deploy/helm/dev-health TestNoAuthJobDefersTheGrantNarrowing); this is no configuration refusal of a service.
+// an argument error (exit 2) before any configuration or database is read. After any -h, help wins (flag.ErrHelp,
+// exit 0) and the flag is not reached. The chart never renders it (deploy/helm/dev-health
+// TestNoAuthJobDefersTheGrantNarrowing); this is no configuration refusal of a service.
 func TestDeferNarrowingIsRefusedByBothForms(t *testing.T) {
 	lookup := func(string) (string, bool) { return "", false }
 	for _, args := range [][]string{

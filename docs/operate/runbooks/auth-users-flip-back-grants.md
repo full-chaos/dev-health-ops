@@ -19,7 +19,7 @@ go-api image with the local users writes (see
 [the users-owned flip and rollback runbook](auth-users-owned-flip-and-rollback.md#go-api-without-local-users-writes)).
 
 `auth-migrate` has no deferral from the image that makes the grant set fixed: it has no `-defer-narrowing` flag (a run
-that passes it exits 2), and the chart of that change has no `authService.migrate.narrowAfterFlipBack` and renders no
+that passes it stops with an argument error, exit 2; a `-h` before it prints the help and exits 0), and the chart of that change has no `authService.migrate.narrowAfterFlipBack` and renders no
 `-defer-narrowing`. That grants pass always gives the users-owned grants. A switch turned off (organization writes, SSO
 providers, platform roles) narrows in its own roll, with the acknowledgement digest its test pins (see
 [configuration](../../reference/auth/configuration.md#users-owned)). The two releases below apply only to an older chart

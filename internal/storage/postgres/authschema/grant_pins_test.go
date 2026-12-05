@@ -13,7 +13,7 @@ const (
 	ssoProvidersOffAckDigest = "d56ff3cd55a05292"
 	ssoProvidersOffLostRows  = 30
 	// platformRolesOffAckDigest: AUTH_PLATFORM_ROLES_OWNED true -> false, with the session readers devhealth_api (go-api's
-	// login) and devhealth_query_api (query-api's login) and workloadReaderRoles [devhealth_api] (the prod set). Each
+	// login) and devhealth_query_api (query-api's login) and workloadReaderRoles [devhealth_api] (the go-api login as workload reader). Each
 	// reader loses the PlatformRoleReaderColumns it does not also read as a workload reader. The runtime role loses
 	// nothing: RuntimePosture does not read the switch.
 	platformRolesOffAckDigest = "236087068e309f0f"

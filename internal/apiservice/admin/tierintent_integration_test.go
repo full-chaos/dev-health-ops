@@ -47,8 +47,7 @@ func tierColumn(row, name string) string {
 
 // Differential for the admin PATCH's tier (W8): per class, today's write (switch off) and the admin intent delivered
 // through auth-service (switch on) leave the same organizations row (every column but the keys and the name;
-// updated_at moved on both or on neither) and the same org_licenses row (every column but the keys and updated_at,
-// which go-api's clock writes on both sides). A PATCH that repeats the tier and managed_by is no class here: today's
+// updated_at moved on both or on neither) and the same org_licenses row (every column but the keys; updated_at moved on both or on neither). A PATCH that repeats the tier and managed_by is no class here: today's
 // write still moves updated_at, the owned path writes nothing (as since CHAOS-14896). An intent auth refuses answers
 // errTierNotApplied; with auth down the answer is the stored row.
 func TestDifferentialAdminTierWriteSwitchOffVersusOn(t *testing.T) {
@@ -76,6 +75,7 @@ func TestDifferentialAdminTierWriteSwitchOffVersusOn(t *testing.T) {
 			env.License(ctx, t, on, c.seedTier, "stripe")
 		}
 		beforeOff, beforeOn := env.Row(ctx, t, "organizations", "id", off), env.Row(ctx, t, "organizations", "id", on)
+		licenseBeforeOff, licenseBeforeOn := env.Row(ctx, t, "org_licenses", "org_id", off), env.Row(ctx, t, "org_licenses", "org_id", on)
 		tier := c.tier
 		if _, err := store.updateOrganization(ctx, off, orgUpdate{Tier: &tier}, nil); err != nil {
 			t.Fatalf("%s: off: %v", c.name, err)
@@ -92,10 +92,14 @@ func TestDifferentialAdminTierWriteSwitchOffVersusOn(t *testing.T) {
 			tierColumn(afterOn, "updated_at") != tierColumn(beforeOn, "updated_at"); movedOff != movedOn {
 			t.Errorf("%s: updated_at moved off %v, on %v", c.name, movedOff, movedOn)
 		}
-		licenseKeys := []string{"id", "org_id", "created_at"}
-		if a, b := tierRowWithout(t, env.Row(ctx, t, "org_licenses", "org_id", off), licenseKeys...),
-			tierRowWithout(t, env.Row(ctx, t, "org_licenses", "org_id", on), licenseKeys...); a != b {
+		licenseKeys := []string{"id", "org_id", "created_at", "updated_at"}
+		licenseOff, licenseOn := env.Row(ctx, t, "org_licenses", "org_id", off), env.Row(ctx, t, "org_licenses", "org_id", on)
+		if a, b := tierRowWithout(t, licenseOff, licenseKeys...), tierRowWithout(t, licenseOn, licenseKeys...); a != b {
 			t.Errorf("%s: org_licenses differ:\noff %s\non  %s", c.name, a, b)
+		}
+		if movedOff, movedOn := tierColumn(licenseOff, "updated_at") != tierColumn(licenseBeforeOff, "updated_at"),
+			tierColumn(licenseOn, "updated_at") != tierColumn(licenseBeforeOn, "updated_at"); movedOff != movedOn {
+			t.Errorf("%s: org_licenses updated_at moved off %v, on %v", c.name, movedOff, movedOn)
 		}
 	}
 	refused := tierOrg(ctx, t, env, "team", &stripe)

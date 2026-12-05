@@ -380,6 +380,7 @@ func TestDifferentialTierWritesSwitchOffVersusOn(t *testing.T) {
 				w.env.License(w.ctx, t, id, c.seed.license[0], c.seed.license[1])
 			}
 			ids[side], before[side] = id, w.orgRow(t, id)
+			before[side+"-license"] = w.licenseRow(t, id)
 		}
 		c.write(w.off, ids["off"])
 		c.write(w.on, ids["on"])
@@ -393,10 +394,17 @@ func TestDifferentialTierWritesSwitchOffVersusOn(t *testing.T) {
 		if movedOff != movedOn {
 			t.Errorf("%s: updated_at moved off %v, on %v", c.name, movedOff, movedOn)
 		}
-		licenseKeys := []string{"id", "org_id", "created_at"}
+		licenseKeys := []string{"id", "org_id", "created_at", "updated_at"}
 		offLicense, onLicense := w.licenseRow(t, ids["off"]), w.licenseRow(t, ids["on"])
 		if (offLicense == "") != (onLicense == "") || (offLicense != "" && rowWithout(t, offLicense, licenseKeys...) != rowWithout(t, onLicense, licenseKeys...)) {
 			t.Errorf("%s: org_licenses differ:\noff %s\non  %s", c.name, offLicense, onLicense)
+		}
+		if offLicense != "" && onLicense != "" && before["off-license"] != "" && before["on-license"] != "" {
+			movedOff := column(t, offLicense, "updated_at") != column(t, before["off-license"], "updated_at")
+			movedOn := column(t, onLicense, "updated_at") != column(t, before["on-license"], "updated_at")
+			if movedOff != movedOn {
+				t.Errorf("%s: org_licenses updated_at moved off %v, on %v", c.name, movedOff, movedOn)
+			}
 		}
 		if n := tierauth.Intents(w.ctx, t, w.env.Admin, ids["on"]); len(n) > 0 && !n[len(n)-1].Delivered {
 			t.Errorf("%s: the on side's intent is not delivered: %+v", c.name, n)

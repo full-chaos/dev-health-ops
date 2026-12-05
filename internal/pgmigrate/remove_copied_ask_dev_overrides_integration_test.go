@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // CHAOS-14922: the removal of the 2 ask_dev override rows that revision 0171 copied (census/remove_copied_ask_dev_overrides.sql)

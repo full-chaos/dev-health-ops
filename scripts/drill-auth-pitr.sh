@@ -25,11 +25,23 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 compose_file="$repo_root/scripts/drill-auth-pitr.compose.yml"
 project=drill-11232
 capped="${DRILL_CAPPED:-/home/ubuntu/devhealth/scripts/capped.sh}"
+cache_root="${DRILL_GO_CACHE_ROOT:-/var/lib/oci-cache}"
+loadavg_file=/proc/loadavg
 : "${DRILL_DIR:?set DRILL_DIR to a new directory for the drill data and evidence}"
 if [[ -e "$DRILL_DIR" ]] && [[ -n "$(ls -A "$DRILL_DIR" 2>/dev/null)" ]]; then
   echo "drill-auth-pitr.sh: $DRILL_DIR exists and is not empty" >&2
   exit 1
 fi
+# preflight stops loud (exit 2) on a host this drill cannot run on: no executable capper, no writable Go cache root, no loadavg.
+preflight() {
+  local d
+  [[ -x "$capped" ]] || { echo "drill-auth-pitr.sh: DRILL_CAPPED $capped is not executable" >&2; exit 2; }
+  [[ -r "$loadavg_file" ]] || { echo "drill-auth-pitr.sh: $loadavg_file is missing (this drill needs Linux)" >&2; exit 2; }
+  for d in "$cache_root" "$cache_root/go-mod" "$cache_root/go-build" "$cache_root/go-tmp"; do
+    { mkdir -p "$d" 2>/dev/null && [[ -w "$d" ]]; } || { echo "drill-auth-pitr.sh: cache root $cache_root is not writable ($d)" >&2; exit 2; }
+  done
+}
+preflight
 mkdir -p "$DRILL_DIR"
 DRILL_DIR="$(cd "$DRILL_DIR" && pwd -P)"
 export DRILL_DIR
@@ -46,13 +58,17 @@ export DRILL_PORT_SRC="$port_src" DRILL_PORT_PITR="$port_pitr" DRILL_PORT_LATEST
 POSTGRES_PASSWORD="$(openssl rand -hex 16)"
 DRILL_RUNTIME_PASSWORD="$(openssl rand -hex 16)"
 export POSTGRES_PASSWORD DRILL_RUNTIME_PASSWORD
+# the CI job scans its artifact for these values: they go to a file it names (mode 0600 by umask), never to the console
+if [[ -n "${DRILL_LEAK_VALUES_FILE:-}" ]]; then
+  printf '%s\n%s\n' "$POSTGRES_PASSWORD" "$DRILL_RUNTIME_PASSWORD" >"$DRILL_LEAK_VALUES_FILE"
+fi
 
 fence_mode=0
 [[ "${DRILL_FENCE:-}" == "1" ]] && fence_mode=1
 unset DRILL_FENCE # forwarded to the driver only for the fenced post phase, by drill() arguments
 runtime_role="${DRILL_RUNTIME_ROLE:-drill_runtime}"
 
-export GOMODCACHE=/var/lib/oci-cache/go-mod GOCACHE=/var/lib/oci-cache/go-build GOTMPDIR=/var/lib/oci-cache/go-tmp GOMAXPROCS=8
+export GOMODCACHE="$cache_root/go-mod" GOCACHE="$cache_root/go-build" GOTMPDIR="$cache_root/go-tmp" GOMAXPROCS=8
 
 dc() { docker compose -f "$compose_file" -p "$project" "$@"; }
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$evidence/drill.log"; }
@@ -168,7 +184,7 @@ guard_summary_no_secrets() {
 load_gate() {
   local load1 i
   for i in $(seq 0 20); do
-    load1="$(cut -d' ' -f1 /proc/loadavg)"
+    load1="$(cut -d' ' -f1 "$loadavg_file")"
     if [[ "${load1%.*}" -lt 64 ]]; then return 0; fi
     log "load gate: 1-min load $load1 >= 64, waiting (try $i of 20)"
     sleep 30

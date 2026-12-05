@@ -295,6 +295,18 @@ content, every aggregate continuing at `max(restored revision, floor) + 1` and e
 for the live timeline. Run it with `DRILL_FENCE=1 DRILL_DIR=<new dir> scripts/drill-auth-pitr.sh`; the result line
 is `DRILL RESULT: PASS (b revokes-after-T-back=0, c reissued-different=0, p passwords-after-T-back=0, r reset-required=1)`.
 
+CI runs the fenced drill: `.github/workflows/drill-auth-pitr.yml` (`ci/check_auth_pitr_drill.sh`) on a hosted runner, for a pull
+request that touches the drill files and on `workflow_dispatch`. It is a proof, not a required check. The job fails unless the
+VERDICT is `PASS`: the drill exited 0, the console has the exact line `DRILL RESULT: PASS (b revokes-after-T-back=0,
+c reissued-different=0, p passwords-after-T-back=0, r reset-required=1)`, the console has the line `AUTH PASSWORD on the restored
+copy: old password accepted=0 of 1, new password accepted=0 of 1 (...)`, and `attempt-password-T-pitr.json` shows 2 attempts and
+`hash_null_rows` = 1. The artifact `auth-pitr-drill-<run id>` holds `console.txt`, `VERDICT` and the evidence result files
+(`*.txt`, `*.json`, `drill.log`; never a `*secrets*` file). Before the upload the job scans the artifact directory for the Postgres passwords, the values of the
+`*secrets*.json` files, a DSN with a password and a JWT; a file with a hit is removed from the artifact, named in `VERDICT` (the
+name only) and the job fails. The drill console goes to a file, not to the job log of a public repository: a clean console is printed to the job log after the scan, and a hit prints only `FAIL: leak in <file>` lines. On a host without `capped.sh` set `DRILL_CAPPED` to
+`scripts/drill-capped-timeout.sh` (`-t SECONDS -- CMD`), and `DRILL_GO_CACHE_ROOT` to a writable directory for the Go caches
+(default `/var/lib/oci-cache`); the drill stops with exit 2 when the capper, the cache root or `/proc/loadavg` is not usable.
+
 How `b` is counted: in the unfenced drill it is every credential revoked (or principal disabled) after T that is not revoked on
 the PITR copy, absent rows included (a credential created and revoked after T does not exist on the copy). In the fenced drill
 only rows that are present on the copy and still active count; the absent ones are reported separately

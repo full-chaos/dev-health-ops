@@ -107,8 +107,16 @@ grants back exactly the manifest. Highlights:
 - There is no field in the manifest type for a DDL privilege.
 - `sso_domain_proofs` (migration 0060) holds the per-domain DNS TXT proof record of the SSO domain-proof gate:
   select, insert, update and delete for the runtime role, written only inside `audit.Commit`. The row keeps the
-  SHA-256 hex digest of the proof token, never the token. Nothing writes or reads it yet: the checker
-  (`internal/auth/ssodomainproof`) is dark until the routes and the sign-in gate land in later steps.
+  SHA-256 hex digest of the proof token, never the token. Its one writer and reader is `ssodomainproof.Store`
+  (`internal/auth/ssodomainproof/store.go`), behind the dark SSO domain proof routes (`AUTH_SSO_DOMAIN_PROOFS`, off by
+  default; see the auth configuration reference). Each write has one audit row (`auth.sso_domain_proof.issued`,
+  `checked`, `verified`, `lapsed` or `deleted`) and no outbox event. Migration 0061 adds the unique partial index
+  `sso_domain_proofs_verified_domain_key` on `domain` where the state is verified: one verified organization per
+  domain, any number pending. A pending token lapses 7 days after its issue; a verified proof counts for 365 days from
+  its last check, and a check that finds the record gone lapses it to pending. The index has no time term, so a verify
+  first moves another organization's verified proof past its 365 days back to pending, with a `lapsed` audit row of
+  that organization, in the same transaction. No sign-in reads the table yet, so it
+  is excluded from the restore fence; the restore-fence tripwire fails if any other production file names it.
 - In the ops (`public`) schema the role reads the columns of
   `authschema.PublicReadColumns()` and nothing else. It holds no privilege on
   go-api's `refresh_tokens`: each grants pass revokes the column grant the

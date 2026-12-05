@@ -284,6 +284,8 @@ type Config struct {
 	// OrgWritesOwned is AUTH_ORG_WRITES_OWNED: the internal organization write routes mount only with it on (its grants
 	// are the grants pass's, with the same switch).
 	OrgWritesOwned bool
+	// SSODomainProofs is AUTH_SSO_DOMAIN_PROOFS: the internal SSO domain proof routes mount only with it on.
+	SSODomainProofs bool
 
 	// RevisionFeed is AUTH_REVISION_FEED=on: the outbox publisher has a Valkey sink and this replica subscribes.
 	RevisionFeed bool
@@ -626,6 +628,9 @@ func Load(spec Spec) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.OrgWritesOwned, err = OrgWritesOwnedFromLookup(lookup); err != nil {
+		return Config{}, err
+	}
+	if cfg.SSODomainProofs, err = SSODomainProofsFromLookup(lookup); err != nil {
 		return Config{}, err
 	}
 	if cfg.UsersOwned, err = usersOwned(lookup); err != nil {

@@ -303,18 +303,23 @@ func tierOrg(ctx context.Context, t *testing.T, env *tierauth.Env, tier string, 
 	return id
 }
 
-// NewestPending is the highest sequence of the intents the effective state folds: undelivered and not dead-lettered;
-// 0 with none.
-func TestNewestPendingReadsTheLatestUndeliveredNotDeadLetteredSeq(t *testing.T) {
+// State.NewestPending is the highest sequence of the intents the effective state folds (undelivered and not
+// dead-lettered), read in the same statement as the fold; 0 with none.
+func TestBeginReadsTheNewestPendingSeqWithTheFold(t *testing.T) {
 	ctx, env := startEnv(t)
 	id := tierOrg(ctx, t, env, "community", strp("stripe"))
 	newest := func() int64 {
 		t.Helper()
-		got, err := NewestPending(ctx, env.Admin, id)
+		tx, err := env.Admin.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return got
+		defer func() { _ = tx.Rollback(ctx) }()
+		state, err := Begin(ctx, tx, id)
+		if err != nil || !state.Found {
+			t.Fatalf("Begin: %+v, %v", state, err)
+		}
+		return state.NewestPending
 	}
 	if got := newest(); got != 0 {
 		t.Fatalf("no intent: %d, want 0", got)

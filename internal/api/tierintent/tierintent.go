@@ -30,10 +30,12 @@ type DB interface {
 
 // State is the organization's tier columns as they will be once its pending intents apply: the organizations row,
 // then each undelivered, not dead-lettered intent in sequence order under auth-service's own rule (tierfold.Apply).
-// After a fold a NULL column reads as "". Found is false with no row.
+// After a fold a NULL column reads as "". NewestPending is the sequence of the newest of those pending intents (0 with
+// none), read in the same statement as the fold. Found is false with no row.
 type State struct {
 	Found           bool
 	Tier, ManagedBy *string
+	NewestPending   int64
 }
 
 const (
@@ -42,12 +44,11 @@ const (
 	stateSQL = `SELECT o.managed_by, o.tier,
 	COALESCE(array_agg(i.tier ORDER BY i.intent_seq) FILTER (WHERE i.id IS NOT NULL), '{}'),
 	COALESCE(array_agg(i.managed_by ORDER BY i.intent_seq) FILTER (WHERE i.id IS NOT NULL), '{}'),
-	COALESCE(array_agg(i.source ORDER BY i.intent_seq) FILTER (WHERE i.id IS NOT NULL), '{}')
+	COALESCE(array_agg(i.source ORDER BY i.intent_seq) FILTER (WHERE i.id IS NOT NULL), '{}'),
+	COALESCE(max(i.intent_seq), 0)
 	FROM organizations o LEFT JOIN organization_tier_intents i
 	ON i.org_id = o.id AND i.delivered_at IS NULL AND i.dead_lettered_at IS NULL
 	WHERE o.id = $1 GROUP BY o.id`
-	newestPendingSQL = `SELECT COALESCE(max(intent_seq), 0) FROM organization_tier_intents
-	WHERE org_id = $1 AND delivered_at IS NULL AND dead_lettered_at IS NULL`
 	recordSQL = `INSERT INTO organization_tier_intents (org_id, intent_seq, tier, managed_by, source, created_at)
 	SELECT $1, COALESCE(max(intent_seq), 0) + 1, $2, $3, $4, $5 FROM organization_tier_intents WHERE org_id = $1
 	RETURNING intent_seq`
@@ -63,13 +64,14 @@ func Begin(ctx context.Context, db DB, org uuid.UUID) (State, error) {
 	var managedBy, tier *string
 	var tiers, sources []string
 	var managed []*string
-	switch err := db.QueryRow(ctx, stateSQL, org).Scan(&managedBy, &tier, &tiers, &managed, &sources); {
+	var newest int64
+	switch err := db.QueryRow(ctx, stateSQL, org).Scan(&managedBy, &tier, &tiers, &managed, &sources, &newest); {
 	case errors.Is(err, pgx.ErrNoRows):
 		return State{}, nil
 	case err != nil:
 		return State{}, err
 	}
-	s := State{Found: true, Tier: tier, ManagedBy: managedBy}
+	s := State{Found: true, Tier: tier, ManagedBy: managedBy, NewestPending: newest}
 	if len(tiers) == 0 {
 		return s, nil
 	}
@@ -79,14 +81,6 @@ func Begin(ctx context.Context, db DB, org uuid.UUID) (State, error) {
 	}
 	s.Tier, s.ManagedBy = &foldTier, &foldManaged
 	return s, nil
-}
-
-// NewestPending is the sequence of the organization's newest pending intent (undelivered, not dead-lettered: the ones
-// Begin folds), 0 with none. Call it after Begin, under the intent lock.
-func NewestPending(ctx context.Context, db DB, org uuid.UUID) (int64, error) {
-	var seq int64
-	err := db.QueryRow(ctx, newestPendingSQL, org).Scan(&seq)
-	return seq, err
 }
 
 // Record inserts the organization's next intent in the writer's transaction (after Begin) and returns its sequence.

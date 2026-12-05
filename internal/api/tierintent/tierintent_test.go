@@ -48,6 +48,7 @@ func (r stateRow) Scan(dest ...any) error {
 		tiers, managed, sources = append(tiers, *p[0]), append(managed, p[1]), append(sources, *p[2])
 	}
 	*dest[2].(*[]string), *dest[3].(*[]*string), *dest[4].(*[]string) = tiers, managed, sources
+	*dest[5].(*int64) = int64(len(r.d.pending))
 	return nil
 }
 
@@ -81,6 +82,9 @@ func TestEffectiveStateFoldsThePendingIntentsUnderAuthsRule(t *testing.T) {
 		if err != nil || !got.Found || show(got.Tier) != c.tier || show(got.ManagedBy) != c.managed {
 			t.Errorf("%s: state %v tier %s managed_by %s (%v), want tier %s managed_by %s", name, got.Found, show(got.Tier), show(got.ManagedBy), err, c.tier, c.managed)
 		}
+		if got.NewestPending != int64(len(c.db.pending)) {
+			t.Errorf("%s: newest pending seq %d, want %d (read in the same statement as the fold)", name, got.NewestPending, len(c.db.pending))
+		}
 		if len(c.db.sqls) != 2 || c.db.sqls[0] != lockSQL || c.db.sqls[1] != stateSQL {
 			t.Errorf("%s: statements %q, want the lock then the state read", name, c.db.sqls)
 		}
@@ -91,6 +95,9 @@ func TestEffectiveStateFoldsThePendingIntentsUnderAuthsRule(t *testing.T) {
 	}
 	if !strings.Contains(stateSQL, "i.delivered_at IS NULL AND i.dead_lettered_at IS NULL") || !strings.Contains(stateSQL, "ORDER BY i.intent_seq") {
 		t.Fatalf("the state read does not take the pending intents in order: %s", stateSQL)
+	}
+	if !strings.Contains(stateSQL, "COALESCE(max(i.intent_seq), 0)") {
+		t.Fatalf("the state read does not carry the newest pending seq: %s", stateSQL)
 	}
 	if !strings.Contains(lockSQL, "pg_advisory_xact_lock") {
 		t.Fatalf("the intent lock is not a transaction lock: %s", lockSQL)

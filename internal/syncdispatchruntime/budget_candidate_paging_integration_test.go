@@ -107,14 +107,21 @@ func assertStatementsAtMostAPage(t *testing.T, statements []int, n int) {
 	}
 }
 
+// beginPagingTx opens a transaction; the caller defers rollbackPagingTx inside the pool callback, so a failed cell
+// releases the connection before withBudgetCandidatesPool closes the pool (pool.Close waits for every connection).
 func beginPagingTx(t *testing.T, ctx context.Context, pool *pgxpool.Pool) pgx.Tx {
 	t.Helper()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
 	return tx
+}
+
+func rollbackPagingTx(tx pgx.Tx) {
+	if tx != nil {
+		_ = tx.Rollback(context.Background())
+	}
 }
 
 // More dispatch candidates than one page: no statement returns more than a page, and every candidate comes back once,
@@ -129,7 +136,9 @@ func TestDispatchCandidateUnitsReadsAtMostAPagePerStatementOverPostgres(t *testi
 		}
 		seedPagingUnits(t, ctx, pool, fixtures)
 		var statements []int
-		tx := statementRowsTx{Tx: beginPagingTx(t, ctx, pool), statements: &statements}
+		opened := beginPagingTx(t, ctx, pool)
+		defer rollbackPagingTx(opened)
+		tx := statementRowsTx{Tx: opened, statements: &statements}
 		units, err := dispatchCandidateUnits(ctx, tx, budgetCandidatesRunID, nil, now)
 		if err != nil {
 			t.Fatal(err)
@@ -162,7 +171,9 @@ func TestInvalidClaimsAmongDispatchCandidatesReadsAtMostAPagePerStatementOverPos
 		}
 		seedPagingUnits(t, ctx, pool, fixtures)
 		var statements []int
-		tx := statementRowsTx{Tx: beginPagingTx(t, ctx, pool), statements: &statements}
+		opened := beginPagingTx(t, ctx, pool)
+		defer rollbackPagingTx(opened)
+		tx := statementRowsTx{Tx: opened, statements: &statements}
 		invalid, err := invalidClaimsAmongDispatchCandidates(ctx, tx, budgetCandidatesRunID, now)
 		if err != nil {
 			t.Fatal(err)
@@ -197,7 +208,9 @@ func TestSurplusRetryCandidatesReadsAtMostAPagePerStatementOverPostgres(t *testi
 		}
 		seedPagingUnits(t, ctx, pool, fixtures)
 		var statements []int
-		tx := statementRowsTx{Tx: beginPagingTx(t, ctx, pool), statements: &statements}
+		opened := beginPagingTx(t, ctx, pool)
+		defer rollbackPagingTx(opened)
+		tx := statementRowsTx{Tx: opened, statements: &statements}
 		headroom := map[dispatchBucket]int{{orgID: "org-1", provider: "github", costClass: "rest_core"}: 1}
 		picked, err := surplusRetryCandidates(ctx, tx, nil, budgetCandidatesRunID, nil, headroom, now)
 		if err != nil {
@@ -314,6 +327,8 @@ func pagingEqualityFixtures(n int, now time.Time) []candidateUnitFixture {
 func TestPagedBudgetReadsEqualTheUnpagedFormOverPostgres(t *testing.T) {
 	t.Setenv("SYNC_BUDGET_SURPLUS_MAX_CANDIDATES", "")
 	withBudgetCandidatesPool(t, func(ctx context.Context, pool *pgxpool.Pool) {
+		var tx pgx.Tx
+		defer func() { rollbackPagingTx(tx) }()
 		for _, n := range []int{0, unitPageSize, unitPageSize + 1, 10*unitPageSize + 7} {
 			_, err := pool.Exec(ctx, `DELETE FROM sync_run_units WHERE sync_run_id = $1::uuid`, budgetCandidatesRunID)
 			if err != nil {
@@ -321,7 +336,7 @@ func TestPagedBudgetReadsEqualTheUnpagedFormOverPostgres(t *testing.T) {
 			}
 			now := pgNow()
 			seedPagingUnits(t, ctx, pool, pagingEqualityFixtures(n, now))
-			tx := beginPagingTx(t, ctx, pool)
+			tx = beginPagingTx(t, ctx, pool)
 			label := fmt.Sprintf("N=%d", n)
 			ignored := map[string]bool{}
 			for index := 0; index < n; index += 11 {

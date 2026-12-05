@@ -163,9 +163,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, 0, now(), now())`,
 // email or username another user holds is ErrEmailTaken or ErrUsernameTaken; nothing is written then.
 func (s *Store) AdminCreateUser(ctx context.Context, req AdminCreateRequest) (_ AdminUser, err error) {
 	defer func() { s.countLink(ctx, "admin_create", err) }()
-	if !s.ownsUsers {
-		return AdminUser{}, ErrSignupNotAvailable
-	}
 	if req.Authorize == nil {
 		return AdminUser{}, errors.New("identity: an admin create needs its actor rule")
 	}
@@ -378,9 +375,6 @@ func (r AdminUpdateRequest) patch() AdminUpdatePatch {
 // is read again, and a different decision is ErrStateChangedUnderLock.
 func (s *Store) AdminUpdateUser(ctx context.Context, req AdminUpdateRequest, cur AdminUpdateCurrent) (err error) {
 	defer func() { s.countLink(ctx, "admin_update", err) }()
-	if !s.ownsUsers {
-		return ErrSignupNotAvailable
-	}
 	if req.Authorize == nil {
 		return errors.New("identity: an admin update needs its actor rule")
 	}
@@ -666,9 +660,6 @@ func (s *Store) VerifyAdminPassword(ctx context.Context, actor uuid.UUID, passwo
 // (CHAOS-10408). Reason password_changed, actor the admin.
 func (s *Store) AdminSetPassword(ctx context.Context, req AdminPasswordRequest) (err error) {
 	defer func() { s.countLink(ctx, "admin_set_password", err) }()
-	if !s.ownsUsers {
-		return ErrSignupNotAvailable
-	}
 	if req.Authorize == nil {
 		return errors.New("identity: an admin password set needs its actor rule")
 	}
@@ -742,9 +733,6 @@ type AdminSoftDeleteResult struct {
 // inactive user too, as go-api's does.
 func (s *Store) AdminSoftDeleteUser(ctx context.Context, req AdminSoftDeleteRequest) (result AdminSoftDeleteResult, err error) {
 	defer func() { s.countLink(ctx, "admin_soft_delete", err) }()
-	if !s.ownsUsers {
-		return result, ErrSignupNotAvailable
-	}
 	if req.Authorize == nil {
 		return result, errors.New("identity: an admin delete needs its actor rule")
 	}

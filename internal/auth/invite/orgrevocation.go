@@ -45,9 +45,6 @@ func (r *OrgRevocation) Events() []audit.OutboxEvent {
 
 // PlanRevokeAll plans the revocation of every pending invite of orgID.
 func (s *Store) PlanRevokeAll(ctx context.Context, orgID uuid.UUID) (*OrgRevocation, error) {
-	if !s.ownsUsers {
-		return nil, ErrNotOwned
-	}
 	query := func(sql string, args ...any) (idRows, error) { return s.pool.Query(ctx, sql, args...) }
 	return s.pendingOf(orgID, query, false)
 }

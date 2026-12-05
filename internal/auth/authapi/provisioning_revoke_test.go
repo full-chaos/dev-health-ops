@@ -126,7 +126,6 @@ func TestInviteRevokeAnswers(t *testing.T) {
 		invite.ErrNotFound:                      {http.StatusNotFound, reasonInviteNotFound},
 		invite.ErrNotPending:                    {http.StatusConflict, reasonInviteNotPending},
 		invite.ErrDenied:                        {http.StatusForbidden, reasonAdminRequired},
-		invite.ErrNotOwned:                      {http.StatusConflict, reasonUsersNotOwned},
 		invite.ErrOrgNotFound:                   {http.StatusNotFound, reasonOrganizationNotFound},
 		invite.ErrOrgSuspended:                  {http.StatusConflict, reasonOrganizationInactive},
 		fmt.Errorf("%w: boom", invite.ErrStore): {http.StatusServiceUnavailable, reasonStoreUnavailable},

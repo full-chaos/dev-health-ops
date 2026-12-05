@@ -125,7 +125,7 @@ func newFixture(t *testing.T) (*fixture, error) {
 	if err != nil {
 		return nil, err
 	}
-	owned, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	owned, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +527,7 @@ func TestSAMLExpiredAssertionIsRefusedBeforeAnyWrite(t *testing.T) {
 }
 
 func TestSAMLEmailCollisionIsAConflict(t *testing.T) {
-	for _, owned := range []bool{false, true} {
+	for _, owned := range []bool{true} {
 		t.Run(fmt.Sprintf("users owned by auth %v", owned), func(t *testing.T) {
 			h := newHarness(t, true)
 			ctx := context.Background()
@@ -652,11 +652,17 @@ func TestSAMLSubjectIsScopedByProviderAndIssuer(t *testing.T) {
 
 func TestSAMLLegacyAccountSignsInBySubject(t *testing.T) {
 	h := newHarness(t, true)
+	// Without the membership seam a re-linked account outside the provider's organization is refused; the JIT arm is
+	// TestSAMLLegacyAccountOutsideTheOrganizationJoinsItWithJIT.
+	h.withoutJoins()
 	ctx := context.Background()
 	email := uniqueEmail("legacy")
 	nameID := "legacy-" + uuid.NewString()
 	legacy := h.goAPIUser(email, "saml", &nameID, false)
 	h.bindSSO(legacy)
+	if err := h.db.owned.Project(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Run("not a member of the provider's organization", func(t *testing.T) {
 		for asserted, address := range map[string]string{"the account's email": email, "a free email": uniqueEmail("free")} {
@@ -666,8 +672,14 @@ func TestSAMLLegacyAccountSignsInBySubject(t *testing.T) {
 				if !errors.Is(err, saml.ErrNotOrgMember) || saml.OutcomeReason(err) != "membership_required" {
 					t.Fatalf("err = %v, want ErrNotOrgMember (membership_required)", err)
 				}
-				if after := h.writeCounts(); after != before {
-					t.Fatalf("users, memberships, principals, auth users, identities %v -> %v, want no write", before, after)
+				// The owned re-link writes only the bound account's identity; the membership is left to the flow.
+				after := h.writeCounts()
+				after[4] = before[4]
+				if after != before {
+					t.Fatalf("users, memberships, principals, auth users %v -> %v, want no write", before, after)
+				}
+				if n := h.count(`SELECT count(*) FROM auth.external_identities WHERE principal_id = $1`, legacy); n != 1 {
+					t.Fatalf("identities of the re-linked account = %d, want 1", n)
 				}
 			})
 		}
@@ -699,6 +711,46 @@ func TestSAMLLegacyAccountSignsInBySubject(t *testing.T) {
 			t.Fatalf("users, memberships, principals, auth users, identities %v -> %v, want no write", before, after)
 		}
 	})
+}
+
+// TestSAMLLegacyAccountOutsideTheOrganizationJoinsItWithJIT: with the membership seam (PGJIT) and auto-provisioning on,
+// a go-api SAML account bound to the provider row but no member of its organization is re-linked by its subject and
+// joined at sign-in: one membership in both schemas, the auth.membership.added audit row and the membership.activated
+// event.
+func TestSAMLLegacyAccountOutsideTheOrganizationJoinsItWithJIT(t *testing.T) {
+	h := newHarness(t, true)
+	ctx := context.Background()
+	if _, err := h.db.admin.Exec(ctx, `UPDATE public.sso_providers SET auto_provision_users = true, default_role = 'member' WHERE id = $1`, h.provider.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.withoutJoins()
+	h.svc.JIT = saml.PGJIT{Identities: h.db.owned}
+	email := uniqueEmail("legacy-jit")
+	nameID := "legacy-jit-" + uuid.NewString()
+	legacy := h.goAPIUser(email, "saml", &nameID, false)
+	h.bindSSO(legacy)
+	if err := h.db.owned.Project(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	events := `SELECT count(*) FROM auth.auth_outbox_events WHERE aggregate_type = 'membership' AND event_type = 'membership.activated'`
+	before := h.count(events)
+
+	signIn, err := h.consume(h.respond(resp{nameID: nid(nameID), email: email}), nil)
+	if err != nil || signIn.PrincipalID != legacy || signIn.OrganizationID == nil || *signIn.OrganizationID != h.provider.OrgID {
+		t.Fatalf("sign-in %+v err %v, want the account joined to the provider's organization", signIn, err)
+	}
+	if n := h.count(`SELECT count(*) FROM public.memberships WHERE user_id = $1 AND org_id = $2`, legacy, h.provider.OrgID); n != 1 {
+		t.Fatalf("public memberships = %d, want 1", n)
+	}
+	if n := h.count(`SELECT count(*) FROM auth.memberships WHERE principal_id = $1 AND organization_id = $2 AND status = 'active'`, legacy, h.provider.OrgID); n != 1 {
+		t.Fatalf("auth memberships = %d, want 1", n)
+	}
+	if n := h.count(`SELECT count(*) FROM auth.security_audit_events WHERE event_type = 'auth.membership.added' AND subject_principal_id::text = $1`, legacy.String()); n != 1 {
+		t.Fatalf("auth.membership.added audit rows = %d, want 1", n)
+	}
+	if after := h.count(events); after != before+1 {
+		t.Fatalf("membership.activated events %d -> %d, want one more", before, after)
+	}
 }
 
 // writeCounts counts the rows a sign-in can write: users, memberships,
@@ -855,7 +907,7 @@ func TestSAMLDisabledAccountIsRefused(t *testing.T) {
 func TestSAMLNewAccountIsRefusedWithoutWrites(t *testing.T) {
 	h := newHarness(t, true)
 	h.withoutJoins()
-	for _, owned := range []bool{false, true} {
+	for _, owned := range []bool{true} {
 		t.Run(fmt.Sprintf("users owned by auth %v", owned), func(t *testing.T) {
 			if owned {
 				h.ownUsers()

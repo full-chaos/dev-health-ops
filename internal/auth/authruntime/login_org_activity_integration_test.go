@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
-	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 )
 
 // A password login for a user who holds two organizations and names none lands
@@ -39,14 +37,8 @@ VALUES ($1, $2, 'Second Org', 'community', true, '{}', 'self', now(), now())`, [
 	if err := e.identity.ProjectOrganization(ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	hash, err := passwordhash.Hash("activity-login-password")
-	if err != nil {
-		t.Fatal(err)
-	}
 	email := "activity-" + user.String()[:8] + "@example.com"
-	if _, err := e.admin.Exec(ctx, `UPDATE users SET password_hash = $2, email = $3 WHERE id = $1`, user, hash, email); err != nil {
-		t.Fatal(err)
-	}
+	e.setLogin(t, ctx, user, email, "activity-login-password")
 	client := map[string]string{"X-Forwarded-For": "198.51.100.9", "Content-Type": "application/json"}
 	login := func() string {
 		t.Helper()

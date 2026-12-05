@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 )
 
 // TestLoginAuditRowsCarryTheUserAgent: through the handler configure builds, a
@@ -19,16 +17,9 @@ func TestLoginAuditRowsCarryTheUserAgent(t *testing.T) {
 	defer cancel()
 	e := newRoutesEnv(t, ctx)
 	user, _ := e.seed(t, ctx)
-	hash, err := passwordhash.Hash("user-agent-password")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var email string
 	// A non-special-use domain: the login refuses a reserved one (go-api parity).
-	if err := e.admin.QueryRow(ctx, `UPDATE users SET password_hash = $2, email = split_part(email, '@', 1) || '@example.com'
-		WHERE id = $1 RETURNING email`, user, hash).Scan(&email); err != nil {
-		t.Fatal(err)
-	}
+	email := "routes-" + user.String()[:8] + "@example.com"
+	e.setLogin(t, ctx, user, email, "user-agent-password")
 	// The header carries the UTF-8 bytes of "é"; each byte reads as one latin-1
 	// code point, so the stored value is "Ã©".
 	const sent, agent = "venue-oracle/1 (é)", "venue-oracle/1 (Ã©)"

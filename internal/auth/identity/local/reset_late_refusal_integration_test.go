@@ -96,7 +96,7 @@ func TestResetLateRefusalRollsBackEveryWriteAndTakesOneStatementShape(t *testing
 		}
 		t.Cleanup(traced.Close)
 		reader := sdkmetric.NewManualReader()
-		store, err := identity.New(identity.Config{Pool: traced, Schema: schema, UsersOwnedByAuth: true,
+		store, err := identity.New(identity.Config{Pool: traced, Schema: schema,
 			Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")})
 		if err != nil {
 			t.Fatal(err)
@@ -127,7 +127,7 @@ func TestResetLateRefusalRollsBackEveryWriteAndTakesOneStatementShape(t *testing
 		flows, err := NewFlows(FlowsConfig{
 			Accounts: peekThenWrite{IdentityAccounts: IdentityAccounts{Store: store, Sessions: rig.sessions, Links: links},
 				write: func() { actor(t, ctx, rig, id, link); afterActor = state() }},
-			Links: links, Sessions: rig.sessions, Mail: &liveMail{}, Locker: links, UsersOwnedByAuth: true, Hash: cheapHash})
+			Links: links, Sessions: rig.sessions, Mail: &liveMail{}, Locker: links, Hash: cheapHash})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +248,7 @@ func TestVerifyLateRefusalLogsOneWarnAndCountsLinkUnusable(t *testing.T) {
 		ctx := context.Background()
 		rig := newEndRig(t, ctx)
 		reader := sdkmetric.NewManualReader()
-		store, err := identity.New(identity.Config{Pool: rig.env.runtime, Schema: schema, UsersOwnedByAuth: true,
+		store, err := identity.New(identity.Config{Pool: rig.env.runtime, Schema: schema,
 			Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")})
 		if err != nil {
 			t.Fatal(err)
@@ -265,7 +265,7 @@ func TestVerifyLateRefusalLogsOneWarnAndCountsLinkUnusable(t *testing.T) {
 		flows, err := NewFlows(FlowsConfig{
 			Accounts: peekVerifyThen{IdentityAccounts: IdentityAccounts{Store: store, Sessions: rig.sessions, Links: rig.links},
 				write: func() { actor(t, ctx, rig, id, link); afterActor = verified() }},
-			Links: rig.links, Sessions: rig.sessions, Mail: &liveMail{}, Locker: rig.links, UsersOwnedByAuth: true, Hash: cheapHash})
+			Links: rig.links, Sessions: rig.sessions, Mail: &liveMail{}, Locker: rig.links, Hash: cheapHash})
 		if err != nil {
 			t.Fatal(err)
 		}

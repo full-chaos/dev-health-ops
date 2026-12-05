@@ -209,7 +209,7 @@ const (
 	flowPassword = "Correct-horse-battery-9"
 )
 
-func newFlowRig(t *testing.T, owned bool) *flowRig {
+func newFlowRig(t *testing.T) *flowRig {
 	t.Helper()
 	rec := &flowRecorder{}
 	rig := &flowRig{rec: rec,
@@ -222,9 +222,8 @@ func newFlowRig(t *testing.T, owned bool) *flowRig {
 	rig.accounts.locker = rig.locker
 	rig.accounts.links = rig.links
 	f, err := NewFlows(FlowsConfig{Accounts: rig.accounts, Links: rig.links, Sessions: rig.sessions, Mail: rig.mail, Locker: rig.locker,
-		UsersOwnedByAuth: owned,
-		Hash:             func(p string) (string, error) { return "hash-of:" + p, nil },
-		Compare:          func(hash, p string) bool { return hash == "hash-of:"+p },
+		Hash:    func(p string) (string, error) { return "hash-of:" + p, nil },
+		Compare: func(hash, p string) bool { return hash == "hash-of:"+p },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -246,28 +245,8 @@ func (r *flowRig) grant(secret string, principal uuid.UUID) {
 	r.links.redeem[sha256.Sum256([]byte(secret))] = principal
 }
 
-func TestFlagOffRefusesEveryFlowBeforeAnyCall(t *testing.T) {
-	rig := newFlowRig(t, false)
-	ctx := context.Background()
-	calls := map[string]error{}
-	_, calls["register"] = rig.f.Register(ctx, RegisterRequest{Email: "a@example.com", Password: flowPassword})
-	_, calls["verify"] = rig.f.Verify(ctx, "secret")
-	calls["resend"] = rig.f.Resend(ctx, "a@example.com")
-	calls["forgot"] = rig.f.Forgot(ctx, "a@example.com")
-	_, calls["reset"] = rig.f.Reset(ctx, "secret", flowPassword)
-	_, calls["change"] = rig.f.Change(ctx, ChangeRequest{PrincipalID: uuid.New(), Current: "x", New: flowPassword})
-	for name, err := range calls {
-		if !errors.Is(err, identity.ErrSignupNotAvailable) {
-			t.Errorf("%s: error = %v, want ErrSignupNotAvailable", name, err)
-		}
-	}
-	if got := rig.rec.names(); len(got) != 0 {
-		t.Errorf("calls with the switch off = %v, want none", got)
-	}
-}
-
 func TestRegisterCreatesThePrincipalAndSendsOneVerificationLink(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	out, err := rig.f.Register(context.Background(), RegisterRequest{Email: "  New@Example.COM ", Password: flowPassword})
 	if err != nil || out.Kind != FlowOK {
 		t.Fatalf("Register = %+v, %v", out, err)
@@ -291,7 +270,7 @@ func TestRegisterCreatesThePrincipalAndSendsOneVerificationLink(t *testing.T) {
 
 func TestRegisterRefusals(t *testing.T) {
 	t.Run("taken e-mail is answered like a new one and writes nothing", func(t *testing.T) {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		rig.user("taken@example.com", true)
 		out, err := rig.f.Register(context.Background(), RegisterRequest{Email: "Taken@Example.com", Password: flowPassword})
 		if err != nil || out.Kind != FlowOK {
@@ -306,7 +285,7 @@ func TestRegisterRefusals(t *testing.T) {
 		}
 	})
 	t.Run("race on the unique e-mail is the same answer", func(t *testing.T) {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		rig.accounts.taken = true
 		out, err := rig.f.Register(context.Background(), RegisterRequest{Email: "x@example.com", Password: flowPassword})
 		if err != nil || out.Kind != FlowOK {
@@ -318,7 +297,7 @@ func TestRegisterRefusals(t *testing.T) {
 	})
 	t.Run("an address with a refused form writes nothing and mails nothing", func(t *testing.T) {
 		for _, email := range []string{"a\ufffdb@example.com", "a\x00b@example.com", "a\tb@example.com"} {
-			rig := newFlowRig(t, true)
+			rig := newFlowRig(t)
 			_, err := rig.f.Register(context.Background(), RegisterRequest{Email: email, Password: flowPassword})
 			if !errors.Is(err, identity.ErrInvalidEmail) {
 				t.Fatalf("Register(%q) err = %v, want ErrInvalidEmail", email, err)
@@ -329,7 +308,7 @@ func TestRegisterRefusals(t *testing.T) {
 		}
 	})
 	t.Run("password policy comes first and writes nothing", func(t *testing.T) {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		out, err := rig.f.Register(context.Background(), RegisterRequest{Email: "x@example.com", Password: "short"})
 		if err != nil || out.Kind != FlowPolicy || len(out.Violations) == 0 {
 			t.Fatalf("Register = %+v, %v", out, err)
@@ -339,7 +318,7 @@ func TestRegisterRefusals(t *testing.T) {
 		}
 	})
 	t.Run("over 72 bytes is a policy refusal, not an error (deliberate divergence from the corpus row)", func(t *testing.T) {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		out, err := rig.f.Register(context.Background(), RegisterRequest{Email: "x@example.com", Password: "Aa1-" + strings.Repeat("x", 80)})
 		if err != nil || out.Kind != FlowPolicy || !reflect.DeepEqual(out.Violations, []string{ViolationTooLong}) {
 			t.Fatalf("Register = %+v, %v", out, err)
@@ -348,7 +327,7 @@ func TestRegisterRefusals(t *testing.T) {
 }
 
 func TestVerifyConsumesOnceAndMarksVerified(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("v@example.com", false)
 	rig.grant("good-secret", u.ID)
 	out, err := rig.f.Verify(context.Background(), "good-secret")
@@ -368,7 +347,7 @@ func TestVerifyConsumesOnceAndMarksVerified(t *testing.T) {
 }
 
 func TestVerifyOfALinkSpentAfterTheReadIsRefused(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("v@example.com", false)
 	rig.grant("raced", u.ID)
 	rig.accounts.afterVerifyPeek = func() { delete(rig.links.redeem, sha256.Sum256([]byte("raced"))) }
@@ -379,7 +358,7 @@ func TestVerifyOfALinkSpentAfterTheReadIsRefused(t *testing.T) {
 }
 
 func TestVerifyGarbageWritesNothing(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	out, err := rig.f.Verify(context.Background(), "garbage")
 	if err != nil || out.Kind != FlowInvalidToken || len(rig.accounts.verified) != 0 {
 		t.Fatalf("Verify = %+v, %v", out, err)
@@ -402,7 +381,7 @@ func TestResendAndForgotMakeOneCallSequenceForEveryAddress(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var sequences [][]string
 			for _, address := range []string{"nobody@example.com", "verified@example.com", "pending@example.com"} {
-				rig := newFlowRig(t, true)
+				rig := newFlowRig(t)
 				rig.user("verified@example.com", true)
 				rig.user("pending@example.com", false)
 				if err := flow.do(rig, " "+strings.ToUpper(address)); err != nil {
@@ -435,7 +414,7 @@ func TestResendAndForgotMakeOneCallSequenceForEveryAddress(t *testing.T) {
 func TestResetMakesOneCallSequenceForEveryRefusedLink(t *testing.T) {
 	sequences := map[string][]string{}
 	for _, name := range []string{"unknown", "service-provider", "gone"} {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		switch name {
 		case "service-provider":
 			provider := "service"
@@ -461,7 +440,7 @@ func TestResetMakesOneCallSequenceForEveryRefusedLink(t *testing.T) {
 }
 
 func TestResetSetsPasswordRevokesEverySessionAndIsSingleUse(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("r@example.com", true)
 	rig.grant("reset-secret", u.ID)
 	out, err := rig.f.Reset(context.Background(), "reset-secret", "A-new-pass-77")
@@ -481,7 +460,7 @@ func TestResetSetsPasswordRevokesEverySessionAndIsSingleUse(t *testing.T) {
 }
 
 func TestResetRefusesAnOverlongPasswordBeforeBurningTheCredential(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("r@example.com", true)
 	rig.grant("reset-secret", u.ID)
 	out, err := rig.f.Reset(context.Background(), "reset-secret", "Aa1-"+strings.Repeat("x", 76))
@@ -520,7 +499,7 @@ func TestChangePassword(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rig := newFlowRig(t, true)
+			rig := newFlowRig(t)
 			u := rig.user("c@example.com", true)
 			req := ChangeRequest{PrincipalID: u.ID, Current: flowPassword, New: "Brand-new-pass-42"}
 			if c.mutate != nil {
@@ -550,7 +529,7 @@ var _ = contracts.NewSecretString
 func TestFailedWriteLeavesTheLinkUsable(t *testing.T) {
 	boom := errors.New("store down")
 	t.Run("reset", func(t *testing.T) {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		u := rig.user("r@example.com", true)
 		rig.grant("s", u.ID)
 		rig.accounts.writeErr = boom
@@ -566,7 +545,7 @@ func TestFailedWriteLeavesTheLinkUsable(t *testing.T) {
 		}
 	})
 	t.Run("verify", func(t *testing.T) {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		u := rig.user("v@example.com", false)
 		rig.grant("s", u.ID)
 		rig.accounts.writeErr = boom
@@ -596,8 +575,8 @@ func TestMailFailureLogsAFixedClassNotTheErrorText(t *testing.T) {
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
-			rig := newFlowRig(t, true)
-			f, err := NewFlows(FlowsConfig{Accounts: rig.accounts, Links: rig.links, Sessions: rig.sessions, Mail: failingMail{cause}, Locker: rig.locker, UsersOwnedByAuth: true})
+			rig := newFlowRig(t)
+			f, err := NewFlows(FlowsConfig{Accounts: rig.accounts, Links: rig.links, Sessions: rig.sessions, Mail: failingMail{cause}, Locker: rig.locker})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -617,7 +596,7 @@ func TestMailFailureLogsAFixedClassNotTheErrorText(t *testing.T) {
 
 // The password write and the session cleanup run under the principal lock.
 func TestPasswordFlowsRunUnderThePrincipalLock(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("l@example.com", true)
 	rig.grant("s", u.ID)
 	if out, err := rig.f.Reset(context.Background(), "s", "A-new-pass-77"); err != nil || out.Kind != FlowOK {
@@ -639,7 +618,7 @@ func TestPasswordFlowsRunUnderThePrincipalLock(t *testing.T) {
 func TestAFailedPasswordWriteFailsTheFlowAndIssuesNoSession(t *testing.T) {
 	boom := errors.New("sessions down")
 	t.Run("change", func(t *testing.T) {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		u := rig.user("c@example.com", true)
 		rig.accounts.writeErr = boom
 		out, err := rig.f.Change(context.Background(), ChangeRequest{PrincipalID: u.ID, Current: flowPassword, New: "Brand-new-pass-42"})
@@ -678,7 +657,7 @@ func TestPasswordBoundsAreRefusedBeforeAnyConsumeInEveryFlow(t *testing.T) {
 	for flow, run := range flows {
 		for name, pw := range bounds {
 			t.Run(flow+"/"+name, func(t *testing.T) {
-				rig := newFlowRig(t, true)
+				rig := newFlowRig(t)
 				out, err := run(rig, pw)
 				if err != nil || out.Kind != FlowPolicy || len(out.Violations) == 0 {
 					t.Fatalf("%s = %+v, %v; want a policy refusal", flow, out, err)
@@ -715,7 +694,7 @@ func TestResetUsesSharedPasswordPolicy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rig := newFlowRig(t, true)
+			rig := newFlowRig(t)
 			u := rig.user("r@example.com", true)
 			rig.grant("reset-secret", u.ID)
 			out, err := rig.f.Reset(context.Background(), "reset-secret", tc.password)
@@ -732,7 +711,7 @@ func TestResetUsesSharedPasswordPolicy(t *testing.T) {
 }
 
 func TestVerifyAndResetRedeemOnlyTheirOwnPurpose(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("p@example.com", false)
 	rig.grant("verify-secret", u.ID)
 	rig.grant("reset-secret", u.ID)
@@ -754,12 +733,12 @@ func TestVerifyAndResetRedeemOnlyTheirOwnPurpose(t *testing.T) {
 }
 
 func TestRegisterOutcomeIsTheSameForNewAndExistingAddress(t *testing.T) {
-	fresh := newFlowRig(t, true)
+	fresh := newFlowRig(t)
 	newOut, err := fresh.f.Register(context.Background(), RegisterRequest{Email: "new@example.com", Password: flowPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
-	taken := newFlowRig(t, true)
+	taken := newFlowRig(t)
 	taken.user("taken@example.com", true)
 	oldOut, err := taken.f.Register(context.Background(), RegisterRequest{Email: "taken@example.com", Password: flowPassword})
 	if err != nil {
@@ -773,7 +752,7 @@ func TestRegisterOutcomeIsTheSameForNewAndExistingAddress(t *testing.T) {
 }
 
 func TestResetWhoseLinkWasUsedFirstChangesNothing(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("r@example.com", true)
 	rig.grant("reset-secret", u.ID)
 	digest := sha256.Sum256([]byte("reset-secret"))
@@ -785,7 +764,7 @@ func TestResetWhoseLinkWasUsedFirstChangesNothing(t *testing.T) {
 }
 
 func TestAFailedResetWriteLeavesTheLinkUsable(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("r@example.com", true)
 	rig.grant("reset-secret", u.ID)
 	rig.accounts.writeErr = errors.New("store down")
@@ -802,7 +781,7 @@ func TestAFailedResetWriteLeavesTheLinkUsable(t *testing.T) {
 }
 
 func TestAChangeIssuesItsSessionInTheSameWrite(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("c@example.com", true)
 	rig.accounts.writeErr = errors.New("store down")
 	out, err := rig.f.Change(context.Background(), ChangeRequest{PrincipalID: u.ID, Current: flowPassword, New: "Brand-new-pass-42"})
@@ -817,7 +796,7 @@ func TestAChangeIssuesItsSessionInTheSameWrite(t *testing.T) {
 }
 
 func TestForgotAndResetTreatAServiceProviderAccountAsUnknown(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	u := rig.user("svc@example.com", true)
 	service := "service"
 	u.AuthProvider = &service
@@ -853,7 +832,7 @@ func reissueFlows() map[string]func(*flowRig, string) error {
 }
 
 func TestResendCarriesTheDisplayNameToTheMail(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	name := "Pat Example"
 	rig.user("pending@example.com", false).FullName = &name
 	if err := reissueFlows()["resend"](rig, "pending@example.com"); err != nil {
@@ -865,7 +844,7 @@ func TestResendCarriesTheDisplayNameToTheMail(t *testing.T) {
 }
 
 func TestForgotCarriesTheDisplayNameToTheMail(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	name := "Pat Example"
 	rig.user("pat@example.com", true).FullName = &name
 	if err := reissueFlows()["forgot"](rig, "pat@example.com"); err != nil {
@@ -879,7 +858,7 @@ func TestForgotCarriesTheDisplayNameToTheMail(t *testing.T) {
 func TestResendAndForgotCarryANonASCIIDisplayName(t *testing.T) {
 	name := "Zoë Müller 山田"
 	for flow, do := range reissueFlows() {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		rig.user("zoe@example.com", false).FullName = &name
 		if err := do(rig, "zoe@example.com"); err != nil {
 			t.Fatal(err)
@@ -894,7 +873,7 @@ func TestResendAndForgotWithNoDisplayNameKeepTheAddressGreeting(t *testing.T) {
 	empty := ""
 	for flow, do := range reissueFlows() {
 		for label, fullName := range map[string]*string{"nil": nil, "empty": &empty} {
-			rig := newFlowRig(t, true)
+			rig := newFlowRig(t)
 			rig.user("none@example.com", false).FullName = fullName
 			if err := do(rig, "none@example.com"); err != nil {
 				t.Fatal(err)
@@ -909,7 +888,7 @@ func TestResendAndForgotWithNoDisplayNameKeepTheAddressGreeting(t *testing.T) {
 func TestResendAndForgotDecoysCarryNoName(t *testing.T) {
 	name := "Pat Example"
 	for flow, do := range reissueFlows() {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		rig.user("nobody-else@example.com", true).FullName = &name
 		if flow == "resend" {
 			rig.user("verified@example.com", true).FullName = &name

@@ -39,7 +39,6 @@ type env struct {
 	identity *identity.Store
 	sessions *session.Store
 	service  *Service
-	notOwned *Service
 	secret   string
 }
 
@@ -117,29 +116,17 @@ func newEnv(t *testing.T) (*env, error) {
 	if e.orgs, err = org.New(org.Config{Pool: runtime, Schema: schema, Sessions: e.sessions}); err != nil {
 		return nil, err
 	}
-	if e.members, err = membership.New(membership.Config{Pool: runtime, Schema: schema, OwnsUsers: true}); err != nil {
+	if e.members, err = membership.New(membership.Config{Pool: runtime, Schema: schema}); err != nil {
 		return nil, err
 	}
-	if e.invites, err = invite.New(invite.Config{Pool: runtime, Schema: schema, OwnsUsers: true, Memberships: e.members,
+	if e.invites, err = invite.New(invite.Config{Pool: runtime, Schema: schema, Memberships: e.members,
 		Secret: e.secret, AcceptSecrets: []string{e.secret}}); err != nil {
 		return nil, err
 	}
-	if e.identity, err = identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true}); err != nil {
+	if e.identity, err = identity.New(identity.Config{Pool: runtime, Schema: schema}); err != nil {
 		return nil, err
 	}
 	if e.service, err = New(Config{Pool: runtime, Schema: schema, Orgs: e.orgs, Memberships: e.members, Invites: e.invites, Sessions: e.sessions}); err != nil {
-		return nil, err
-	}
-	notOwnedMembers, err := membership.New(membership.Config{Pool: runtime, Schema: schema})
-	if err != nil {
-		return nil, err
-	}
-	notOwnedInvites, err := invite.New(invite.Config{Pool: runtime, Schema: schema, Memberships: notOwnedMembers,
-		Secret: e.secret, AcceptSecrets: []string{e.secret}})
-	if err != nil {
-		return nil, err
-	}
-	if e.notOwned, err = New(Config{Pool: runtime, Schema: schema, Orgs: e.orgs, Memberships: notOwnedMembers, Invites: notOwnedInvites}); err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -414,9 +401,6 @@ func TestDeprovisionRefusals(t *testing.T) {
 	}
 	if _, err := e.service.Deprovision(ctx, Input{OrgID: uuid.New(), Authorize: allowOrg}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing organization = %v, want ErrNotFound", err)
-	}
-	if _, err := e.notOwned.Deprovision(ctx, Input{OrgID: p.org, Authorize: allowOrg}); !errors.Is(err, ErrNotOwned) {
-		t.Fatalf("users not owned = %v, want ErrNotOwned", err)
 	}
 	if got := e.live(t, ctx, p.org); got != before {
 		t.Fatalf("after refusals = %+v, want %+v", got, before)

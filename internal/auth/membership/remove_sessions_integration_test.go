@@ -46,7 +46,7 @@ func newSessionEnv(t *testing.T) *sessionEnv {
 	}
 	reader := sdkmetric.NewManualReader()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("membership-remove-sessions")
-	members, err := New(Config{Pool: e.runtime, Schema: schema, OwnsUsers: true, Sessions: sessions, Meter: meter})
+	members, err := New(Config{Pool: e.runtime, Schema: schema, Sessions: sessions, Meter: meter})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +465,7 @@ func TestAnExchangeWaitingOnTheRemovalIsRefusedWhenTheRemovalCommits(t *testing.
 	var once sync.Once
 	release := func() { once.Do(func() { close(ender.proceed) }) }
 	defer release()
-	members, err := New(Config{Pool: s.runtime, Schema: schema, OwnsUsers: true, Sessions: ender})
+	members, err := New(Config{Pool: s.runtime, Schema: schema, Sessions: ender})
 	if err != nil {
 		t.Fatal(err)
 	}

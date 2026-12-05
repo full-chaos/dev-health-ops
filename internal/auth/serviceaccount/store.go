@@ -30,19 +30,14 @@ type Config struct {
 	Pool   *pgxpool.Pool
 	Schema authschema.ValidatedIdentifier
 	Locks  RowLocker
-	// OwnsUsers is AUTH_USERS_OWNED. Off, Create, Enable and SetOwner refuse
-	// with ErrNotOwned: their row locks on public.users need UPDATE, which the
-	// runtime role holds only when auth-service owns users.
-	OwnsUsers bool
-	Logger    *slog.Logger
-	Meter     metric.Meter
+	Logger *slog.Logger
+	Meter  metric.Meter
 }
 
 type Store struct {
 	pool      *pgxpool.Pool
 	q         string
 	locks     RowLocker
-	ownsUsers bool
 	commit    func(context.Context, audit.Mutation) error
 	read      func(context.Context, uuid.UUID) (*Info, error)
 	logger    *slog.Logger
@@ -62,7 +57,7 @@ func New(cfg Config) (*Store, error) {
 	case cfg.Locks == nil:
 		return nil, errors.New("serviceaccount: no row locker")
 	}
-	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), locks: cfg.Locks, ownsUsers: cfg.OwnsUsers, logger: cfg.Logger, mint: MintKey}
+	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), locks: cfg.Locks, logger: cfg.Logger, mint: MintKey}
 	s.commit = func(ctx context.Context, m audit.Mutation) error { return audit.Commit(ctx, cfg.Pool, cfg.Schema, m) }
 	s.read = s.Lookup
 	if s.logger == nil {
@@ -100,8 +95,6 @@ func outcomeLabel(err error) string {
 		return "not_found"
 	case errors.Is(err, ErrNameTaken), errors.Is(err, ErrAlreadyInState), errors.Is(err, audit.ErrNoStateChange):
 		return "taken"
-	case errors.Is(err, ErrNotOwned):
-		return "not_owned"
 	case errors.Is(err, ErrStore):
 		return "error"
 	}
@@ -130,11 +123,6 @@ func (s *Store) run(ctx context.Context, v verb, m audit.Mutation) (err error) {
 	}
 	s.logger.ErrorContext(ctx, "serviceaccount: store failure", "verb", string(v), logging.ErrorAttr(err))
 	return fmt.Errorf("%w: %s: %w", ErrStore, v, err)
-}
-
-func (s *Store) refuseNotOwned(ctx context.Context, v verb) error {
-	s.record(ctx, v, ErrNotOwned)
-	return ErrNotOwned
 }
 
 func wire(id uuid.UUID) string { return provisioning.WireID("service_account", id.String()) }
@@ -263,9 +251,6 @@ WHERE principal_id = $1 FOR UPDATE`, id).Scan(&r.org, &owner, &r.active)
 // Create inserts an active service account with its principal. The owner must
 // be an enabled user and an active member of the organization.
 func (s *Store) Create(ctx context.Context, in CreateInput, a Actor) (uuid.UUID, error) {
-	if !s.ownsUsers {
-		return uuid.Nil, s.refuseNotOwned(ctx, verbCreate)
-	}
 	if err := ValidateName(in.Name); err != nil {
 		s.record(ctx, verbCreate, err)
 		return uuid.Nil, err
@@ -316,8 +301,7 @@ VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING principal_id`, id, 
 
 // Disable sets the account's row and its principal disabled in one
 // transaction. It takes the principal row alone, never public.users: a
-// service account has no users row, so the kill switch works whether or not
-// auth-service owns users. Its Authorize is a plain read in the same
+// service account has no users row. Its Authorize is a plain read in the same
 // transaction: a demotion that commits during the transaction counts as after it.
 // The audit row names the owner read before the transaction; an owner or an
 // organization that moved by the time the account row is locked is
@@ -384,9 +368,6 @@ updated_at = clock_timestamp() WHERE principal_id = $1`, id); err != nil {
 // Enable clears the disabled state of the row and the principal. It refuses
 // while the owner is disabled, is not a user or is no active member.
 func (s *Store) Enable(ctx context.Context, id uuid.UUID, a Actor) error {
-	if !s.ownsUsers {
-		return s.refuseNotOwned(ctx, verbEnable)
-	}
 	info, err := s.read(ctx, id)
 	if err != nil {
 		s.record(ctx, verbEnable, err)
@@ -437,9 +418,6 @@ updated_at = clock_timestamp() WHERE principal_id = $1`, id); err != nil {
 // SetOwner names a new owner, who must pass the checks of Create. A disabled
 // account may change owner; Enable then checks the new one.
 func (s *Store) SetOwner(ctx context.Context, id, newOwner uuid.UUID, a Actor) error {
-	if !s.ownsUsers {
-		return s.refuseNotOwned(ctx, verbSetOwner)
-	}
 	info, err := s.read(ctx, id)
 	if err != nil {
 		s.record(ctx, verbSetOwner, err)

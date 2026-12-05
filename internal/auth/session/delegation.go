@@ -34,9 +34,8 @@ const maxDelegationReason = 500
 
 var (
 	// ErrNotOwned refuses a delegation while auth-service does not own the
-	// platform roles and the users. The locks of Start need the users-owned
-	// grants, and the authority it checks is the platform role assignment.
-	ErrNotOwned = errors.New("session: auth-service does not own platform roles and users")
+	// platform roles: the authority it checks is the platform role assignment.
+	ErrNotOwned = errors.New("session: auth-service does not own platform roles")
 	// ErrActorNotAuthorized refuses an actor that does not hold the action now.
 	ErrActorNotAuthorized = errors.New("session: the actor may not start a delegation")
 	// ErrActorUnavailable refuses an actor that is disabled or not a user.
@@ -121,7 +120,7 @@ func isDelegationRefusal(err error) bool {
 }
 
 func (s *Store) startDelegation(ctx context.Context, in StartInput) (Record, error) {
-	if !s.platformOwned || !s.usersOwned {
+	if !s.platformOwned {
 		return Record{}, ErrNotOwned
 	}
 	reason, ok := delegationReason(in.Reason)

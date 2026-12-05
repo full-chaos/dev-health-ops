@@ -20,14 +20,9 @@ var providerDefinition = regexp.MustCompile(`(?m)^\s*(?:(?:const|var)\s+)?\w*[Pp
 // theProviderDefinition is the one definition of the service provider (edgetokenmint.ServiceAuthProvider).
 const theProviderDefinition = "internal/edgetokenmint/edgetokenmint.go"
 
-// TestUsersOwnedGuardAndBackfillCarryNoCopyOfThePlaceholderRule keeps one definition: the guard and the backfill
-// name it through ServicePlaceholderSQL / IsServicePlaceholder and carry no literal of their own, so a planted copy
-// fails here even when it matches today.
-func TestUsersOwnedGuardAndBackfillCarryNoCopyOfThePlaceholderRule(t *testing.T) {
-	guard, err := filepath.Glob("../authruntime/*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+// TestTheUsersBackfillCarriesNoCopyOfThePlaceholderRule keeps one definition: the backfill names it through
+// IsServicePlaceholder and carries no literal of its own, so a planted copy fails here even when it matches today.
+func TestTheUsersBackfillCarriesNoCopyOfThePlaceholderRule(t *testing.T) {
 	backfill, err := filepath.Glob("../usersbackfill/*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +30,7 @@ func TestUsersOwnedGuardAndBackfillCarryNoCopyOfThePlaceholderRule(t *testing.T)
 	for _, pkg := range []struct {
 		dir, want string
 		files     []string
-	}{{"../authruntime", "ServicePlaceholderSQL(", guard}, {"../usersbackfill", "IsServicePlaceholder(", backfill}} {
+	}{{"../usersbackfill", "IsServicePlaceholder(", backfill}} {
 		dir, want, files := pkg.dir, pkg.want, pkg.files
 		if len(files) == 0 {
 			t.Fatalf("%s: no Go files", dir)

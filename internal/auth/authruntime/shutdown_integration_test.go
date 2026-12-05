@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/authconfig"
-	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 	"github.com/full-chaos/dev-health-ops/internal/platform/lifecycle"
 )
 
@@ -37,14 +36,8 @@ func TestShutdownInFlightRefreshNever500IntegrationClosedPool(t *testing.T) {
 	defer cancel()
 	e := newRoutesEnv(t, ctx)
 	user, org := e.seed(t, ctx)
-	hash, err := passwordhash.Hash("shutdown-password")
-	if err != nil {
-		t.Fatal(err)
-	}
 	email := "shutdown-" + user.String()[:8] + "@example.com"
-	if _, err := e.admin.Exec(ctx, `UPDATE users SET password_hash = $2, email = $3 WHERE id = $1`, user, hash, email); err != nil {
-		t.Fatal(err)
-	}
+	e.setLogin(t, ctx, user, email, "shutdown-password")
 	issued := e.start(t, ctx, user, &org)
 	client := map[string]string{"X-Forwarded-For": "198.51.100.9", "Content-Type": "application/json"}
 	login := e.doWith(t, "/api/v1/auth/login", `{"email":"`+email+`","password":"shutdown-password"}`, client)
@@ -82,14 +75,8 @@ func TestShutdownInFlightRefreshNever500IntegrationDuringShutdown(t *testing.T) 
 		authconfig.EnvShutdownTimeout: "10s",
 	})
 	user, org := e.seed(t, ctx)
-	hash, err := passwordhash.Hash("shutdown-password")
-	if err != nil {
-		t.Fatal(err)
-	}
 	email := "shutdown-" + user.String()[:8] + "@example.com"
-	if _, err := e.admin.Exec(ctx, `UPDATE users SET password_hash = $2, email = $3 WHERE id = $1`, user, hash, email); err != nil {
-		t.Fatal(err)
-	}
+	e.setLogin(t, ctx, user, email, "shutdown-password")
 	_ = org
 
 	runtime, err := lifecycle.New(lifecycle.Options{

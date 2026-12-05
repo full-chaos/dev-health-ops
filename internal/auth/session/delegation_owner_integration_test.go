@@ -170,7 +170,7 @@ func TestDelegationCounterHoldsStartedAndRefused(t *testing.T) {
 	ctx := testContext(t)
 	d := newDelegationEnv(t, ctx)
 	reader := sdkmetric.NewManualReader()
-	store := d.newStore(t, d.keyText, Config{UsersOwned: true, PlatformRolesOwned: true,
+	store := d.newStore(t, d.keyText, Config{PlatformRolesOwned: true,
 		Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")})
 	c := d.fixture(t, ctx)
 	if _, err := store.StartDelegation(ctx, c.input()); err != nil {

@@ -24,7 +24,7 @@ const (
 	EnvSettingsEncryptionSalt = "SETTINGS_ENCRYPTION_SALT"
 	// EnvSSOJIT lets a federated sign-in join a known account to the provider's
 	// organization and create a new account. A provider row must allow it too
-	// (auto_provision_users), and it needs AUTH_USERS_OWNED.
+	// (auto_provision_users).
 	EnvSSOJIT = "AUTH_SSO_JIT"
 )
 

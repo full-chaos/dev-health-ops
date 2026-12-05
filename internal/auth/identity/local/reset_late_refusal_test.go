@@ -25,7 +25,7 @@ func (l recordingLocker) WithPrincipalLock(ctx context.Context, id uuid.UUID, fn
 // lateRig records the principal lock and the password hash next to the store calls.
 func lateRig(t *testing.T) *flowRig {
 	t.Helper()
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	rig.f.locker = recordingLocker{Locker: rig.locker, rec: rig.rec}
 	rig.f.hash = func(p string) (string, error) {
 		rig.rec.add("Hash")

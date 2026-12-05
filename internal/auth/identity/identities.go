@@ -34,8 +34,7 @@ var (
 	// ErrPrincipalUnavailable reports a link to a principal that does not
 	// exist or is disabled.
 	ErrPrincipalUnavailable = errors.New("identity: principal missing or disabled")
-	// ErrSignupNotAvailable reports a ProvisionFederated before the users
-	// cutover (Config.UsersOwnedByAuth off): go-api still owns user creation.
+	// ErrSignupNotAvailable is the sign-up refusal the SSO and social seams map; this store no longer returns it.
 	ErrSignupNotAvailable = errors.New("identity: sign-up through auth-service is not available")
 	// ErrIdentityTaken reports a provisioning whose key is already linked.
 	ErrIdentityTaken = errors.New("identity: the external identity is already linked")
@@ -100,14 +99,9 @@ type Identity struct {
 }
 
 // IdentityBySubject returns the principal linked to (issuer, provider,
-// subject). It matches the full key and nothing else. Before the users
-// cutover, a miss with legacy set falls back to the provider subject go-api
-// stored in public.users: exactly one matching user is projected and the key
-// is linked to it under audit.Commit (reason identity_projected). found is
-// false when nothing matches; a disabled principal is found with DisabledAt
-// set. A legacy user that holds another identity at the key's provider is
-// ErrProviderAlreadyLinked with that user's ID. After the cutover the legacy
-// fallback is the SSO re-link only (relinkOwned).
+// subject). It matches the full key and nothing else. A miss with legacy set
+// falls back to the SSO re-link only (relinkOwned). found is false when
+// nothing matches; a disabled principal is found with DisabledAt set.
 func (s *Store) IdentityBySubject(ctx context.Context, issuer string, provider Provider, subject string, legacy *LegacyMatch) (Principal, bool, error) {
 	key := ExternalKey{Issuer: issuer, Provider: provider, Subject: subject}
 	if err := key.Validate(); err != nil {
@@ -117,27 +111,7 @@ func (s *Store) IdentityBySubject(ctx context.Context, issuer string, provider P
 	if err != nil || found || legacy == nil {
 		return p, found, err
 	}
-	if s.ownsUsers {
-		return s.relinkOwned(ctx, key, *legacy)
-	}
-	userID, found, err := s.legacyUser(ctx, key, *legacy)
-	if err != nil || !found {
-		return Principal{}, false, err
-	}
-	if err := s.projectChecked(ctx, userID, &key); err != nil {
-		if errors.Is(err, ErrProviderAlreadyLinked) {
-			return Principal{ID: userID}, false, err
-		}
-		return Principal{}, false, err
-	}
-	if err := s.projectIdentity(ctx, key, userID, legacy.AuthProvider); err != nil {
-		if errors.Is(err, ErrProviderAlreadyLinked) {
-			// The refusal concerns the projected user: name it.
-			return Principal{ID: userID}, false, err
-		}
-		return Principal{}, false, err
-	}
-	return s.principalByKey(ctx, key)
+	return s.relinkOwned(ctx, key, *legacy)
 }
 
 func (s *Store) principalByKey(ctx context.Context, key ExternalKey) (Principal, bool, error) {
@@ -154,75 +128,6 @@ WHERE e.issuer = $1 AND e.provider = $2 AND e.subject = $3`, key.Issuer, string(
 	}
 	p.IsActive = p.DisabledAt == nil
 	return p, true, nil
-}
-
-// legacyUser finds the one public.users row go-api provisioned for key. The
-// subject is counted across all users first; membership is checked after.
-func (s *Store) legacyUser(ctx context.Context, key ExternalKey, legacy LegacyMatch) (uuid.UUID, bool, error) {
-	var rows pgx.Rows
-	var err error
-	stored := key.Subject
-	if legacy.Subject != "" {
-		stored = legacy.Subject
-	}
-	switch {
-	case key.Provider.IsSocial():
-		if legacy.AuthProvider != string(key.Provider) || legacy.MembershipOrg != nil {
-			return uuid.Nil, false, ErrInvalidLegacyMatch
-		}
-		rows, err = s.pool.Query(ctx, `SELECT u.id, true, true FROM public.users u WHERE u.auth_provider = $1 AND u.auth_provider_id = $2 AND `+NotSelfHostedGitLabSQL("u"),
-			legacy.AuthProvider, stored)
-	default:
-		if legacy.AuthProvider == "" || legacy.MembershipOrg == nil {
-			return uuid.Nil, false, ErrInvalidLegacyMatch
-		}
-		bound, scope := `true`, `true`
-		args := []any{legacy.AuthProvider, stored, string(key.Provider), *legacy.MembershipOrg}
-		switch {
-		case isSSORelinkProtocol(legacy.AuthProvider):
-			bound, scope = ssoBoundToKeySQL("u", "$3"), ssoCarrierScopeSQL("u", "$3")
-		case key.Provider.IsSSO() && legacy.AuthProvider == string(ProviderGitLab):
-			// An OAuth key's issuer is the social issuer, or for GitLab the instance host of the row's base_url: the
-			// numeric id is that instance's, so only the account of that instance carries it.
-			var needsIssuer bool
-			scope, needsIssuer = OAuthAccountScopeSQL("u", key.Issuer, "$5")
-			if needsIssuer {
-				args = append(args, key.Issuer)
-			}
-		}
-		rows, err = s.pool.Query(ctx, `SELECT u.id, EXISTS (SELECT 1 FROM public.sso_providers sp
-    JOIN public.memberships m ON m.org_id = sp.org_id
-    WHERE sp.id = $3::uuid AND sp.org_id = $4 AND m.user_id = u.id), `+bound+`
-FROM public.users u
-WHERE u.auth_provider = $1 AND u.auth_provider_id = $2 AND `+scope, args...)
-	}
-	if err != nil {
-		return uuid.Nil, false, s.storeErr(ctx, "read legacy user", err)
-	}
-	defer rows.Close()
-	var found []uuid.UUID
-	var member, bound bool
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id, &member, &bound); err != nil {
-			return uuid.Nil, false, s.storeErr(ctx, "scan legacy user", err)
-		}
-		found = append(found, id)
-	}
-	if err := rows.Err(); err != nil {
-		return uuid.Nil, false, s.storeErr(ctx, "read legacy user", err)
-	}
-	switch {
-	case len(found) == 0:
-		return uuid.Nil, false, nil
-	case len(found) > 1:
-		return uuid.Nil, false, ErrMultipleUsers
-	case !bound:
-		return uuid.Nil, false, ErrRelinkRefused
-	case !member:
-		return uuid.Nil, false, ErrLegacyNotMember
-	}
-	return found[0], true, nil
 }
 
 // projectIdentity links key to the projected legacy user. A principal that
@@ -305,8 +210,7 @@ type SAMLNameIDParts struct{ Format, SPNameQualifier string }
 
 // ProvisionFederated creates a user principal, its auth.users row and its
 // external identity in one audit.Commit (reason principal_provisioned). It
-// writes the auth schema only and is available only after the users cutover
-// (ErrSignupNotAvailable before). A key already linked is ErrIdentityTaken; an
+// writes the auth schema only. A key already linked is ErrIdentityTaken; an
 // email another principal holds is ErrEmailTaken, and nothing is linked to that
 // principal.
 func (s *Store) ProvisionFederated(ctx context.Context, req ProvisionRequest) (uuid.UUID, error) {
@@ -317,9 +221,6 @@ func (s *Store) ProvisionFederated(ctx context.Context, req ProvisionRequest) (u
 // join and after in its commit (ProvisionAndJoin).
 func (s *Store) provisionFederated(ctx context.Context, req ProvisionRequest, join *SSOJoin, after AfterJoin) (_ uuid.UUID, err error) {
 	defer func() { s.countLink(ctx, "provision", err) }()
-	if !s.ownsUsers {
-		return uuid.Nil, ErrSignupNotAvailable
-	}
 	if err := req.Key.Validate(); err != nil {
 		return uuid.Nil, err
 	}
@@ -531,10 +432,7 @@ func (s *Store) HasPassword(ctx context.Context, principal uuid.UUID) (bool, err
 }
 
 func (s *Store) hasPassword(ctx context.Context, queryRow func(context.Context, string, ...any) pgx.Row, principal uuid.UUID) (bool, error) {
-	sql := `SELECT password_hash IS NOT NULL FROM public.users WHERE id = $1`
-	if s.ownsUsers {
-		sql = `SELECT password_hash IS NOT NULL FROM ` + s.q + `.users WHERE principal_id = $1`
-	}
+	sql := `SELECT password_hash IS NOT NULL FROM ` + s.q + `.users WHERE principal_id = $1`
 	var has bool
 	err := queryRow(ctx, sql, principal).Scan(&has)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -650,8 +548,6 @@ func (s *Store) countLink(ctx context.Context, action string, err error) {
 		outcome = "last_sign_in_method"
 	case errors.Is(err, ErrPrincipalUnavailable):
 		outcome = "principal_unavailable"
-	case errors.Is(err, ErrSignupNotAvailable):
-		outcome = "signup_not_available"
 	case errors.Is(err, ErrIdentityTaken):
 		outcome = "identity_taken"
 	case errors.Is(err, ErrEmailTaken):

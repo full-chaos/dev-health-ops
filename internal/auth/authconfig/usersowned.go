@@ -6,17 +6,15 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 )
 
-// UsersOwnedFromLookup reads AUTH_USERS_OWNED with the rule auth-service
-// applies: unset or empty is false, anything but true or false is refused. The
-// grants pass and the operator verbs use it so every process agrees on the
-// switch.
+// UsersOwnedFromLookup reads AUTH_USERS_OWNED: unset or empty is false, anything but true or false is refused. No
+// process reads it to decide anything; the chart tests read the rendered value with it.
 func UsersOwnedFromLookup(lookup secrets.LookupEnv) (bool, error) {
 	return usersOwned(lookup)
 }
 
-// CheckUsersOwned is the dho verbs' one reader of AUTH_USERS_OWNED (CHAOS-13382). Users are always owned, so a value
-// other than true (unset and empty too) is ignored with one WARN that names the switch and the value; a value that is
-// not true or false is an error. A verb calls it once per process.
+// CheckUsersOwned is the one reader of AUTH_USERS_OWNED in auth-service, auth-migrate and the dho verbs. Users are
+// always owned, so a value other than true (unset and empty too) is ignored with one WARN that names the switch and the
+// value; a value that is not true or false is an error. A process calls it once at start.
 func CheckUsersOwned(lookup secrets.LookupEnv, logger *slog.Logger) error {
 	owned, err := usersOwned(lookup)
 	if err != nil || owned {

@@ -44,7 +44,6 @@ func TestEveryLimitedRouteNeedsTheValkeyURI(t *testing.T) {
 	mount := map[string]func(map[string]string){
 		"session":     func(map[string]string) {},
 		"login":       func(env map[string]string) { env[EnvLoginLockoutKey] = testLockoutKey },
-		"credentials": func(env map[string]string) { env[EnvUsersOwned] = "true" },
 		"social link": func(env map[string]string) { env[EnvSocialLinkRoutes] = "true" },
 	}
 	for name, set := range mount {
@@ -61,12 +60,6 @@ func TestEveryLimitedRouteNeedsTheValkeyURI(t *testing.T) {
 		if err != nil || !cfg.LimitedRoutesMounted() || cfg.ValkeyURI.Reveal() != testLimitedValkeyURI {
 			t.Errorf("%s with the URI: err %v, mounted %v", name, err, cfg.LimitedRoutesMounted())
 		}
-	}
-	// users-owned without the session secrets mounts nothing.
-	env := baseEnv()
-	env[EnvUsersOwned] = "true"
-	if cfg, err := Load(Spec{LookupEnv: lookupFrom(env)}); err != nil || cfg.LimitedRoutesMounted() {
-		t.Errorf("users-owned without session secrets: err %v, mounted %v", err, cfg.LimitedRoutesMounted())
 	}
 }
 

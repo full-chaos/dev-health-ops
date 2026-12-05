@@ -60,7 +60,7 @@ func tracedOwnedStore(t *testing.T, e *env) (*Store, *statementLog) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := New(Config{Pool: pool, Schema: schema, UsersOwnedByAuth: true})
+	store, err := New(Config{Pool: pool, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -68,7 +68,7 @@ VALUES ($1, $2, $3, 'saml', 'active', true, $4::json, '["example.com"]'::json)`,
 	if err != nil {
 		t.Fatal(err)
 	}
-	owned, err := identity.New(identity.Config{Pool: e.runtime, Schema: authschemaIdent(t), UsersOwnedByAuth: true})
+	owned, err := identity.New(identity.Config{Pool: e.runtime, Schema: authschemaIdent(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,8 +641,7 @@ func TestJITAuditRows(t *testing.T) {
 	})
 
 	t.Run("oidc", func(t *testing.T) {
-		sessions, err := session.New(session.Config{Pool: e.runtime, Schema: authschemaIdent(t), SuccessorKey: contracts.NewSecretString(testSuccessorKey),
-			UsersOwned: true})
+		sessions, err := session.New(session.Config{Pool: e.runtime, Schema: authschemaIdent(t), SuccessorKey: contracts.NewSecretString(testSuccessorKey)})
 		if err != nil {
 			t.Fatal(err)
 		}

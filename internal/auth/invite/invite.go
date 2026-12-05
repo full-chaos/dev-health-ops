@@ -1,5 +1,5 @@
 // Package invite is the auth-service Invite aggregate: the write authority for
-// auth.invites while auth-service owns users. An invite token is single
+// auth.invites. An invite token is single
 // purpose (org_invite_token), stored as its SHA-256 digest only, and consumed
 // once; every verb commits through audit.Commit with go-api's org_invites row.
 package invite
@@ -192,8 +192,6 @@ func outcomeLabel(err error) string {
 		return "org_conflict"
 	case errors.Is(err, ErrDenied):
 		return "denied"
-	case errors.Is(err, ErrNotOwned):
-		return "not_owned"
 	}
 	return "error"
 }

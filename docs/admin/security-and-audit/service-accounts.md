@@ -29,7 +29,6 @@ user, and `public.users` is the record of that user.
 - If the owner is disabled or leaves the organization, the account keeps its state. Name a new owner before you enable it again.
 - You are an owner or admin member of the organization, or an active superuser. Only a superuser may name a superuser as owner.
 - A suspended organization refuses create, enable and change of owner.
-- Create, enable, change of owner and the issue and rotate of a key need auth-service to own users (`AUTH_USERS_OWNED`).
 
 ## Create
 

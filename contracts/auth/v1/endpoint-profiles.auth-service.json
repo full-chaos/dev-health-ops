@@ -17,7 +17,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 587,
+            "line": 585,
             "note": "INSERT INTO `+s.q+`.refresh_credentials (",
             "path": "internal/auth/session/store.go"
           },
@@ -32,7 +32,7 @@
       "method": "POST",
       "primary_validator": {
         "anchor": {
-          "line": 456,
+          "line": 454,
           "note": "func (s *Store) Exchange",
           "path": "internal/auth/session/store.go"
         },
@@ -289,7 +289,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 587,
+            "line": 585,
             "note": "INSERT INTO `+s.q+`.refresh_credentials (",
             "path": "internal/auth/session/store.go"
           },
@@ -304,7 +304,7 @@
       "method": "POST",
       "primary_validator": {
         "anchor": {
-          "line": 456,
+          "line": 454,
           "note": "func (s *Store) Exchange",
           "path": "internal/auth/session/store.go"
         },
@@ -697,7 +697,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 193
+        "line": 192
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -726,7 +726,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 194
+        "line": 193
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -755,7 +755,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 195
+        "line": 194
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -784,7 +784,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 196
+        "line": 195
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -803,7 +803,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 265,
+            "line": 257,
             "note": "signedtoken.Build(id, s.secret)",
             "path": "internal/auth/invite/store.go"
           },
@@ -828,7 +828,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 197
+        "line": 196
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -857,7 +857,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 198
+        "line": 197
       },
       "surface_kind": "rest",
       "tenant_requirement": "none"
@@ -1034,7 +1034,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 360,
+            "line": 357,
             "note": "func (s *Store) IssueKey",
             "path": "internal/auth/serviceaccount/keys.go"
           },
@@ -1081,7 +1081,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 398,
+            "line": 395,
             "note": "func (s *Store) RotateKey",
             "path": "internal/auth/serviceaccount/keys.go"
           },
@@ -1290,7 +1290,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 199
+        "line": 198
       },
       "surface_kind": "rest",
       "tenant_requirement": "cross_org_superuser_only"
@@ -1319,7 +1319,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 200
+        "line": 199
       },
       "surface_kind": "rest",
       "tenant_requirement": "cross_org_superuser_only"
@@ -2551,7 +2551,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 356,
+            "line": 354,
             "note": "func (s *Store) Create",
             "path": "internal/auth/session/store.go"
           },

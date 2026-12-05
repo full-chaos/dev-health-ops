@@ -67,7 +67,6 @@ func TestOrgCreateRoutesRefusals(t *testing.T) {
 		{"onboard inactive", PatternOrgOnboard, func(f *provFixture) string { return onboardBody(f.target) }, identity.ErrAccountInactive, 403, reasonDeactivated, 1},
 		{"onboard unknown", PatternOrgOnboard, func(f *provFixture) string { return onboardBody(f.target) }, identity.ErrUserNotFound, 403, reasonDeactivated, 1},
 		{"onboard collision", PatternOrgOnboard, func(f *provFixture) string { return onboardBody(f.target) }, identity.ErrOrganizationSlugCollision, 409, reasonOrganizationConflict, 1},
-		{"onboard not owned", PatternOrgOnboard, func(f *provFixture) string { return onboardBody(f.target) }, identity.ErrSignupNotAvailable, 409, reasonUsersNotOwned, 1},
 		{"onboard store down", PatternOrgOnboard, func(f *provFixture) string { return onboardBody(f.target) }, failed, 503, reasonStoreUnavailable, 1},
 		{"create admin refused first", PatternOrgCreate, func(f *provFixture) string { return createBody(f.admin, "") }, nil, 403, reasonSuperuserRequired, 0},
 		{"create malformed", PatternOrgCreate, func(f *provFixture) string { return `{"organization_name":"Acme"}` }, nil, 400, reasonMalformed, 0},

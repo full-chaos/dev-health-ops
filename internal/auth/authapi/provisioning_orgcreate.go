@@ -58,8 +58,6 @@ func birthRefusal(err error, notFound refusal) refusal {
 		return notFound
 	case errors.Is(err, identity.ErrOrganizationSlugCollision):
 		return refusal{http.StatusConflict, reasonOrganizationConflict}
-	case errors.Is(err, identity.ErrSignupNotAvailable):
-		return refusal{http.StatusConflict, reasonUsersNotOwned}
 	}
 	return unavailable(reasonStoreUnavailable)
 }

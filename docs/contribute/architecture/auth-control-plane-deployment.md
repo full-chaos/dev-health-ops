@@ -253,7 +253,9 @@ The credential routes move with users owned, not with login. go-api always acts 
 `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and `AUTH_PROXY_CREDENTIALS` are
 on, and it ignores an unset, empty or `false` `AUTH_USERS_OWNED` with one WARN
 line per process (any other value stops the start). auth-service mounts the
-credential routes from phase 2 and answers 503 until users are owned.
+credential routes from phase 2 and serves them: it always owns users, ignores an
+unset, empty or `false` `AUTH_USERS_OWNED` with the same one WARN line, and has
+no users readiness check and no 503 credentials stub.
 
 Before each upgrade that turns on a forwarded route, the running auth-service
 release must already mount that route and answer 503 with `Retry-After` until it

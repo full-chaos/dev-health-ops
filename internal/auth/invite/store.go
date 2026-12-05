@@ -28,9 +28,6 @@ import (
 type Config struct {
 	Pool   *pgxpool.Pool
 	Schema authschema.ValidatedIdentifier
-	// OwnsUsers is AUTH_USERS_OWNED. Off, go-api writes invites and every verb
-	// refuses with ErrNotOwned.
-	OwnsUsers bool
 	// Memberships writes the membership an accept creates, in the accept's commit.
 	Memberships *membership.Store
 	// Secret signs new tokens; AcceptSecrets verify them (the current secret
@@ -102,7 +99,6 @@ type RevokeInput struct {
 type Store struct {
 	pool          *pgxpool.Pool
 	q             string
-	ownsUsers     bool
 	members       *membership.Store
 	secret        string
 	acceptSecrets []string
@@ -123,7 +119,7 @@ func New(cfg Config) (*Store, error) {
 	case cfg.Secret == "" || len(cfg.AcceptSecrets) == 0:
 		return nil, errors.New("invite: no token secret")
 	}
-	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), ownsUsers: cfg.OwnsUsers, members: cfg.Memberships,
+	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), members: cfg.Memberships,
 		secret: cfg.Secret, acceptSecrets: append([]string(nil), cfg.AcceptSecrets...), now: cfg.Now, logger: cfg.Logger}
 	s.commit = func(ctx context.Context, m audit.Mutation) error { return audit.Commit(ctx, cfg.Pool, cfg.Schema, m) }
 	if s.now == nil {
@@ -149,7 +145,7 @@ func (s *Store) record(ctx context.Context, v verb, err error) {
 }
 
 // refusals are the store's named outcomes: returned as they are, never wrapped.
-var refusals = []error{ErrNotOwned, ErrInviteInvalid, ErrAccountInactive, ErrEmailUnverified, ErrEmailMismatch, ErrEmailInvalid, ErrRoleInvalid,
+var refusals = []error{ErrInviteInvalid, ErrAccountInactive, ErrEmailUnverified, ErrEmailMismatch, ErrEmailInvalid, ErrRoleInvalid,
 	ErrTTLInvalid, ErrPendingExists, ErrNotFound, ErrNotPending, ErrAlreadyMember, ErrOrgNotFound, ErrOrgSuspended, ErrOrgConflict,
 	ErrInviterNotFound, ErrDenied, membership.ErrStateMoved}
 
@@ -245,10 +241,6 @@ func (s *Store) publicAuditRow(ctx context.Context, tx audit.TxOps, orgID uuid.U
 // the audit row, the event and go-api's member_invited audit_logs row, in one
 // commit. One pending, unexpired invite per organization and address.
 func (s *Store) Create(ctx context.Context, in CreateInput) (*Created, error) {
-	if !s.ownsUsers {
-		s.record(ctx, verbCreate, ErrNotOwned)
-		return nil, ErrNotOwned
-	}
 	email, err := normalizeEmail(in.Email)
 	if err == nil && !identity.IsOrganizationRole(in.Role) {
 		err = ErrRoleInvalid
@@ -384,10 +376,6 @@ func (s *Store) readInvite(ctx context.Context, rowOf func(string, ...any) pgx.R
 // go-api's member_joined audit_logs row, in one commit. An unusable token is
 // ErrInviteInvalid and nothing else.
 func (s *Store) Accept(ctx context.Context, in AcceptInput) (*Accepted, error) {
-	if !s.ownsUsers {
-		s.record(ctx, verbAccept, ErrNotOwned)
-		return nil, ErrNotOwned
-	}
 	if ok, err := signedtoken.ValidAny(in.Token, s.acceptSecrets); err != nil || !ok {
 		s.record(ctx, verbAccept, ErrInviteInvalid)
 		return nil, ErrInviteInvalid
@@ -540,8 +528,6 @@ func acceptRefusal(err error) error {
 		return ErrAlreadyMember
 	case errors.Is(err, membership.ErrOrgNotFound), errors.Is(err, membership.ErrOrgSuspended):
 		return ErrInviteInvalid
-	case errors.Is(err, membership.ErrNotOwned):
-		return ErrNotOwned
 	}
 	return err
 }
@@ -549,10 +535,6 @@ func acceptRefusal(err error) error {
 // Revoke ends a pending invite: both rows revoked, in one commit. A repeat is
 // a no-op; an accepted invite stays accepted (ErrNotPending).
 func (s *Store) Revoke(ctx context.Context, in RevokeInput) error {
-	if !s.ownsUsers {
-		s.record(ctx, verbRevoke, ErrNotOwned)
-		return ErrNotOwned
-	}
 	return s.run(ctx, verbRevoke, audit.Mutation{
 		Apply: func(ctx context.Context, tx audit.TxOps) error {
 			// The auth lock order (membership.Store readPairs), step -1: Authorize decides under this lock.

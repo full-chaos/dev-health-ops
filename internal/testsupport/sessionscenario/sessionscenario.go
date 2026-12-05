@@ -107,7 +107,7 @@ type SeedUser struct {
 // SeedDifferences are the seed differences of the leg that owns users, declared once.
 var SeedDifferences = []struct{ User, Column, Value, Reason string }{
 	{User: olga, Column: "auth_provider_id", Value: "300",
-		Reason: "a github user with no provider id cannot be copied to the auth schema (usersbackfill skips it as an invalid identity and the users_owned guard then refuses the switch); prod has no github user without a provider id at flip time (CHAOS-11452). 300 is the id the github stub gives her (the sessions scenario)"},
+		Reason: "a github user with no provider id cannot be copied to the auth schema (usersbackfill skips it as an invalid identity, so it cannot sign in through auth-service); prod has no github user without a provider id at flip time (CHAOS-11452). 300 is the id the github stub gives her (the sessions scenario)"},
 }
 
 func SeedUsers(owned bool) []SeedUser {

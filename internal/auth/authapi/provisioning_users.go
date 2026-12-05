@@ -474,9 +474,17 @@ func (h provisioningHandlers) usersPassword(w http.ResponseWriter, r *http.Reque
 }
 
 type usersDeleteAnswer struct {
-	PrincipalID string `json:"principal_id"`
-	WasActive   bool   `json:"was_active"`
-	AlreadyDone bool   `json:"already_done"`
+	PrincipalID   string               `json:"principal_id"`
+	WasActive     bool                 `json:"was_active"`
+	AlreadyDone   bool                 `json:"already_done"`
+	NulledByErase []nulledColumnAnswer `json:"nulled_by_erase,omitempty"`
+}
+
+// nulledColumnAnswer is one reference column a force delete's own UPDATE set to NULL, with its row count.
+type nulledColumnAnswer struct {
+	Table  string `json:"table"`
+	Column string `json:"column"`
+	Rows   int64  `json:"rows"`
 }
 
 func (h provisioningHandlers) usersDelete(w http.ResponseWriter, r *http.Request) {

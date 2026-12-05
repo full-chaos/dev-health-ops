@@ -31,9 +31,18 @@ type AdminForceDeleteRequest struct {
 	RevokeRoles func(ctx context.Context, tx audit.TxOps) error
 }
 
-// AdminForceDeleteResult is what the erase found: WasActive is the public.users is_active it deleted.
+// NulledColumn is one authschema.UserEraseNullColumns column and the rows the erase's own UPDATE set to NULL in it.
+type NulledColumn struct {
+	Table, Column string
+	Rows          int64
+}
+
+// AdminForceDeleteResult is what the erase found: WasActive is the public.users is_active it deleted. NulledByErase
+// holds, in the order of authschema.UserEraseNullColumns, each column whose UPDATE set rows to NULL (a column with none
+// is left out; nil when none). Rows the database sets to NULL by ON DELETE SET NULL are not counted.
 type AdminForceDeleteResult struct {
-	WasActive bool
+	WasActive     bool
+	NulledByErase []NulledColumn
 }
 
 // AdminForceDeleteUser erases the user in one audit.Commit with the soft delete's events (principal.disabled,

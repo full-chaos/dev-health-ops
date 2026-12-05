@@ -28,6 +28,9 @@ type eraseFakeTx struct {
 	identities     []string
 	providers      []string
 	publicIsActive bool
+
+	// tags answers each statement that starts with a key with that command tag; any other statement is "DELETE 1".
+	tags map[string]string
 }
 
 type eraseRow struct {
@@ -47,6 +50,11 @@ func (f *eraseFakeTx) Exec(_ context.Context, sql string, _ ...any) (pgconn.Comm
 	f.steps = append(f.steps, "exec:"+sql)
 	if f.failOn != "" && strings.HasPrefix(sql, f.failOn) {
 		return pgconn.CommandTag{}, &pgconn.PgError{Code: f.code}
+	}
+	for prefix, tag := range f.tags {
+		if strings.HasPrefix(sql, prefix) {
+			return pgconn.NewCommandTag(tag), nil
+		}
 	}
 	return pgconn.NewCommandTag("DELETE 1"), nil
 }
@@ -126,6 +134,79 @@ func TestAdminForceDeleteApplyOrder(t *testing.T) {
 	for _, e := range f.events {
 		if err := provisioning.CheckEvent(e.AggregateType, e.AggregateID, e.EventType, e.Change); err != nil {
 			t.Errorf("event %s: %v", e.EventType, err)
+		}
+	}
+}
+
+// nullTags are the command tags of the four null UPDATEs (billing, impersonation admin, impersonation target, refunds)
+// and of the memberships DELETE, whose rows are no null rows.
+func nullTags(billing, admin, target, refunds string) map[string]string {
+	return map[string]string{
+		`UPDATE "public"."billing_audit_log"`:                           billing,
+		`UPDATE "public"."impersonation_sessions" SET "admin_user_id"`:  admin,
+		`UPDATE "public"."impersonation_sessions" SET "target_user_id"`: target,
+		`UPDATE "public"."refunds"`:                                     refunds,
+		`DELETE FROM "auth".memberships`:                                "DELETE 7",
+	}
+}
+
+// The erase counts, per null column and in its order, the rows its own UPDATE set to NULL (the UPDATE's tag, never a
+// DELETE's). A column with no row is left out; no row at all is nil. The count is per column: an impersonation row that
+// named the user in both columns counts in both entries.
+func TestApplyAdminEraseCountsTheRowsEachNullUpdateSets(t *testing.T) {
+	all := []NulledColumn{
+		{Table: "billing_audit_log", Column: "actor_id", Rows: 1},
+		{Table: "impersonation_sessions", Column: "admin_user_id", Rows: 2},
+		{Table: "impersonation_sessions", Column: "target_user_id", Rows: 3},
+		{Table: "refunds", Column: "initiated_by", Rows: 4},
+	}
+	for _, c := range []struct {
+		name string
+		tags map[string]string
+		want []NulledColumn
+	}{
+		{"every column", nullTags("UPDATE 1", "UPDATE 2", "UPDATE 3", "UPDATE 4"), all},
+		{"a column with no row", nullTags("UPDATE 1", "UPDATE 2", "UPDATE 3", "UPDATE 0"), all[:3]},
+		{"one row in both impersonation columns", nullTags("UPDATE 0", "UPDATE 1", "UPDATE 1", "UPDATE 0"), []NulledColumn{
+			{Table: "impersonation_sessions", Column: "admin_user_id", Rows: 1},
+			{Table: "impersonation_sessions", Column: "target_user_id", Rows: 1},
+		}},
+		{"no row", nullTags("UPDATE 0", "UPDATE 0", "UPDATE 0", "UPDATE 0"), nil},
+	} {
+		f := newEraseFake()
+		f.tags = c.tags
+		result, err := applyAdminErase(context.Background(), f, `"auth"`, uuid.New(), func(context.Context) error { return nil })
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !reflect.DeepEqual(result.NulledByErase, c.want) {
+			t.Errorf("%s: nulled by the erase %+v, want %+v", c.name, result.NulledByErase, c.want)
+		}
+	}
+}
+
+// A statement that fails after the null UPDATEs (the principal's delete) leaves no count: the transaction rolls back,
+// so the result names no nulled row, for a refusing key and for any other database error.
+func TestApplyAdminEraseAnswersNoCountWhenAStatementFails(t *testing.T) {
+	for _, c := range []struct {
+		code string
+		want error
+	}{
+		{"23001", ErrReferenceBlocked},
+		{"40001", nil},
+	} {
+		f := newEraseFake()
+		f.tags = nullTags("UPDATE 1", "UPDATE 2", "UPDATE 3", "UPDATE 4")
+		f.failOn, f.code = `DELETE FROM "auth".principals`, c.code
+		result, err := applyAdminErase(context.Background(), f, `"auth"`, uuid.New(), func(context.Context) error { return nil })
+		if c.want != nil && !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.code, err, c.want)
+		}
+		if c.want == nil && (err == nil || errors.Is(err, ErrReferenceBlocked)) {
+			t.Errorf("%s: %v, want the database error itself", c.code, err)
+		}
+		if result.NulledByErase != nil {
+			t.Errorf("%s: nulled by the erase %+v after a failed statement, want none", c.code, result.NulledByErase)
 		}
 	}
 }

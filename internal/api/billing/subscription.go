@@ -543,8 +543,7 @@ func (h handlers) syncOrgLicense(ctx context.Context, tx pgx.Tx, org uuid.UUID, 
 			return err
 		}
 	}
-	if (orgFound && orgManagedBy != nil && *orgManagedBy == "manual") ||
-		(licenseFound && licenseManagedBy != nil && *licenseManagedBy == "manual") {
+	if licenseFound && licenseManagedBy != nil && *licenseManagedBy == "manual" { // PLANT 9
 		h.logger.InfoContext(ctx, "Skipping Stripe org-license sync for manually-managed org", "org_id", org.String())
 		return nil
 	}

@@ -210,7 +210,7 @@ func (h handlers) revokeLicense(ctx context.Context, orgID pyjson.Value) {
 		now := h.nowUTC()
 		if intents != nil {
 			if orgFound && (intents.Tier == nil || *intents.Tier != "community") {
-				if seq, err = h.recordStripeIntent(ctx, tx, org, "community", now); err != nil {
+				if seq, err = h.recordStripeIntent(ctx, tx, org, "team", now); err != nil { // PLANT 16
 					return err
 				}
 			}

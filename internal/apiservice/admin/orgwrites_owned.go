@@ -15,7 +15,7 @@ import (
 // updateOrganizationRow is the admin PATCH's own write: the whole row today, and only a tier change while auth-service
 // owns the organization writes (AUTH_ORG_WRITES_OWNED), whose name, description, settings and is_active it wrote first.
 func (h *handlers) updateOrganizationRow(ctx context.Context, orgID uuid.UUID, patch orgUpdate, authActive orgAuthStateFunc) (*organization, error) {
-	if h.orgWriter != nil {
+	if h.orgWriter != nil || patch.Tier != nil { // PLANT 2
 		return h.store.updateOrganizationTier(ctx, orgID, patch.Tier, h.tierIntents)
 	}
 	return h.store.updateOrganization(ctx, orgID, patch, authActive)

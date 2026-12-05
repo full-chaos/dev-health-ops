@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"github.com/full-chaos/dev-health-ops/internal/api/tierintent"
 	"io"
 	"net/http"
 	"strings"
@@ -437,11 +438,20 @@ func (h handlers) persistLicense(ctx context.Context, orgID, tier, license strin
 		now := h.nowUTC()
 		if orgFound && (orgTier == nil || *orgTier != tier) {
 			if intents != nil {
-				if seq, err = h.recordStripeIntent(ctx, tx, org, tier, now); err != nil {
+				if err := h.inTxFunc(ctx, func(own pgx.Tx) error { // PLANT 8
+					var err error
+					seq, err = h.recordStripeIntent(ctx, own, org, tier, now)
+					return err
+				}); err != nil {
 					return err
 				}
-			} else if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = $2, updated_at = $3 WHERE id = $1`, org, tier, now); err != nil {
-				return err
+			} else {
+				if _, err := tierintent.Record(ctx, tx, org, tier, nil, tierintent.SourceStripe, now); err != nil { // PLANT 1
+					return err
+				}
+				if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = $2, updated_at = $3 WHERE id = $1`, org, tier, now); err != nil {
+					return err
+				}
 			}
 		}
 		customerText, customerSet := customer.(string)

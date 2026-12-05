@@ -20,6 +20,15 @@ From the go-api image that removes the local users writes, go-api always acts as
 - go-api has no local users writes, so there is no flip-back for go-api: this go-api never serves the credential routes or the admin users writes itself.
 - To roll back go-api, revert the go-api image to the previous image. The rollback steps below apply only to an older go-api image that still has the local users writes.
 
+## auth-service and auth-migrate without the switch
+
+From the image that removes the not-owned branches of auth-service and `auth-migrate` (one build, one roll of both), they always act as if auth-service owns users:
+
+- auth-service and `auth-migrate` (the migrate Job and the grants Job) read `AUTH_USERS_OWNED` once at start, only to check it. `true` is accepted. Unset, empty or `false` is ignored with one WARN line per process (`AUTH_USERS_OWNED ignored: users are owned`, with the name and the value). Any other value stops the start.
+- auth-service always serves the credential routes and the user-admin routes. It has no users readiness check and no `503` credentials stub, so the stage outage below does not apply to it.
+- `auth-migrate` and the grants pass always apply the users-owned grants. With the chart rendering `AUTH_USERS_OWNED=true`, the grant set does not change.
+- There is no flip-back for auth-service: setting the switch off changes nothing. To roll back auth-service and `auth-migrate`, revert both images together and roll. The rollback steps below apply only to older images that still have the switch.
+
 ## Rules
 
 - Read the cluster only with `kubectl get ... -o jsonpath`, through `deploy/scripts/auth-users-owned-barrier.sh`, and with `kubectl logs` of the Jobs a step names. Every kubectl call has `--request-timeout=30s`. Never run `kubectl exec` (the one read-only psql readback of D3 is the only exception), `kubectl get secret` or an env dump.

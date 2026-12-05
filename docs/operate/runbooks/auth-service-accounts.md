@@ -23,7 +23,6 @@ covers no credential: a service account holds none yet, so it cannot sign in or 
 - Names are unique inside an organization. A name is 1 to 63 characters of `a-z`, `0-9`, `.`, `_` and `-`, and starts
   with a letter or a digit.
 - Nothing deletes a service account. Disable it.
-- Create, enable and change of owner need auth-service to own users (`AUTH_USERS_OWNED`). Disable works either way.
 - A suspended organization refuses create, enable and change of owner.
 
 ## Routes
@@ -51,7 +50,7 @@ A key is `fcsak_` and 32 random bytes. The registry keeps its SHA-256 digest, ne
 
 A key authenticates nowhere yet: no route accepts one.
 
-Issue and rotate need auth-service to own users (`AUTH_USERS_OWNED`). Revoke works either way.
+auth-service always owns users, so issue, rotate and revoke are always served.
 
 | Route | Body | Answer |
 | --- | --- | --- |

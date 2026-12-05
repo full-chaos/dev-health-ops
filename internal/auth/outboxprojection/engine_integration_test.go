@@ -110,7 +110,7 @@ func newEnv(t *testing.T, fence bool) (*env, error) {
 			return nil, err
 		}
 	}
-	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		return nil, err
 	}

@@ -47,7 +47,7 @@ func TestAnErasedUsersEventEvictsTheAllowAndTheNextReadIsUnknown(t *testing.T) {
 	}
 
 	// The erase as the table owner: this package's runtime role is not given the users-owned grants.
-	store, err := identity.New(identity.Config{Pool: e.admin, Schema: e.schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: e.admin, Schema: e.schema})
 	if err != nil {
 		t.Fatal(err)
 	}

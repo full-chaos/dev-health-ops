@@ -110,8 +110,8 @@ func usersAdminEnv(owned bool) map[string]string {
 }
 
 // The split the users routes ride on: with AUTH_MEMBERSHIP_ROUTES absent (prod) and users owned, the four user-admin
-// routes mount with their rows and no membership, invite, organization, service account or grant route mounts. With
-// users not owned, or without the rows, none of the four mounts.
+// routes mount with their rows and no membership, invite, organization, service account or grant route mounts. Users
+// are always owned, so AUTH_USERS_OWNED unset mounts them too; without the rows none of the four mounts.
 func TestUsersAdminRoutesMountOnUsersOwnedApartFromTheProvisioningSwitch(t *testing.T) {
 	provisioning := []string{authapi.PatternMembershipAdd, authapi.PatternMembershipRole, authapi.PatternMembershipRemove,
 		authapi.PatternMembershipTransfer, authapi.PatternInviteCreate, authapi.PatternInviteAccept, authapi.PatternInviteRevoke,
@@ -133,8 +133,8 @@ func TestUsersAdminRoutesMountOnUsersOwnedApartFromTheProvisioningSwitch(t *test
 		}
 	}
 	for _, pattern := range usersAdminRoutePatterns {
-		if got := apiAnswers(t, usersAdminEnv(false), []string{pattern})[pattern]; got != http.StatusNotFound {
-			t.Errorf("users not owned, rows: %s answered %d, want 404 (not mounted)", pattern, got)
+		if got := apiAnswers(t, usersAdminEnv(false), []string{pattern})[pattern]; got == http.StatusNotFound {
+			t.Errorf("AUTH_USERS_OWNED unset, rows: %s is not mounted", pattern)
 		}
 	}
 	plantEmbeddedWithout(t, authapi.PatternUsersDelete)
@@ -216,8 +216,8 @@ func usersRoutesLine(t *testing.T, logs string) map[string]any {
 	return found[0]
 }
 
-// The start log says how many user-admin routes are mounted and, when none is, why: users not owned, or the route
-// whose endpoint-profile row is missing. The gate is all or nothing, so the count is 4/4 or 0/4. There is no start
+// The start log says how many user-admin routes are mounted and, when none is, why: the route whose endpoint-profile
+// row is missing; AUTH_USERS_OWNED unset mounts them all. The gate is all or nothing, so the count is 4/4 or 0/4. There is no start
 // refusal (product rule 3).
 func TestUsersAdminStartLineNamesTheMountCountAndTheReason(t *testing.T) {
 	provisioningProfileRows = nil
@@ -225,9 +225,9 @@ func TestUsersAdminStartLineNamesTheMountCountAndTheReason(t *testing.T) {
 	if mounted["mounted"] != "4/4" || mounted["reason"] != nil {
 		t.Errorf("owned, embedded document: %v, want mounted 4/4 and no reason", mounted)
 	}
-	off := usersRoutesLine(t, startLog(t, usersAdminEnv(false)))
-	if off["mounted"] != "0/4" || off["reason"] != "users_not_owned" {
-		t.Errorf("not owned: %v, want mounted 0/4 reason users_not_owned", off)
+	unset := usersRoutesLine(t, startLog(t, usersAdminEnv(false)))
+	if unset["mounted"] != "4/4" || unset["reason"] != nil {
+		t.Errorf("AUTH_USERS_OWNED unset: %v, want mounted 4/4 and no reason", unset)
 	}
 	plantEmbeddedWithout(t, authapi.PatternUsersDelete)
 	missing := usersRoutesLine(t, startLog(t, usersAdminEnv(true)))

@@ -119,20 +119,19 @@ func orgDeleteAuthService(t *testing.T, runtime *pgxpool.Pool, usersOwned bool) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// authruntime builds the provisioning routes' identity store with UsersOwnedByAuth (identityConfig); organization
-	// create refuses 409 users_not_owned without it. The returned store only projects, as before.
+	// The provisioning routes' identity store; the returned store only projects, as before.
 	births := identities
 	if usersOwned {
-		if births, err = identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true}); err != nil {
+		if births, err = identity.New(identity.Config{Pool: runtime, Schema: schema}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	members, err := membership.New(membership.Config{Pool: runtime, Schema: schema, OwnsUsers: true, Sessions: sessions})
+	members, err := membership.New(membership.Config{Pool: runtime, Schema: schema, Sessions: sessions})
 	if err != nil {
 		t.Fatal(err)
 	}
 	inviteSecret := "orgdelete-r1-invite-" + uuid.NewString()
-	invites, err := invite.New(invite.Config{Pool: runtime, Schema: schema, OwnsUsers: true, Memberships: members,
+	invites, err := invite.New(invite.Config{Pool: runtime, Schema: schema, Memberships: members,
 		Secret: inviteSecret, AcceptSecrets: []string{inviteSecret}})
 	if err != nil {
 		t.Fatal(err)
@@ -146,11 +145,11 @@ func orgDeleteAuthService(t *testing.T, runtime *pgxpool.Pool, usersOwned bool) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounts, err := serviceaccount.New(serviceaccount.Config{Pool: runtime, Schema: schema, Locks: members, OwnsUsers: true})
+	accounts, err := serviceaccount.New(serviceaccount.Config{Pool: runtime, Schema: schema, Locks: members})
 	if err != nil {
 		t.Fatal(err)
 	}
-	grants, err := grant.New(grant.Config{Pool: runtime, Schema: schema, OwnsUsers: true, Members: members})
+	grants, err := grant.New(grant.Config{Pool: runtime, Schema: schema, Members: members})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +160,7 @@ func orgDeleteAuthService(t *testing.T, runtime *pgxpool.Pool, usersOwned bool) 
 		t.Fatal(err)
 	}
 	routes, err := authapi.ProvisioningRoutes(authapi.ProvisioningDeps{
-		Users: authapi.PGUsers{Pool: runtime, AuthSchema: schema, UsersOwned: true}, Reader: runtime, Organizations: births,
+		Users: authapi.PGUsers{Pool: runtime, AuthSchema: schema}, Reader: runtime, Organizations: births,
 		Memberships: members, Invites: invites, Deprovision: deprovision, Orgs: orgs, ServiceAccounts: accounts, Grants: grants,
 		Workload: workload, Logger: quietLogger(),
 	})

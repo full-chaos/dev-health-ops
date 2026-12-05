@@ -259,8 +259,8 @@ func newHarness(t *testing.T, opts harnessOpts) *harness {
 		requestID: uuid.NewString()}
 	h.issuer = idp.server.URL + "/tenant/" + uuid.NewString()
 	stores := [2]*identity.Store{}
-	for i, owns := range []bool{false, true} {
-		store, err := identity.New(identity.Config{Pool: env.runtime, Schema: env.schema, UsersOwnedByAuth: owns})
+	for i := range stores {
+		store, err := identity.New(identity.Config{Pool: env.runtime, Schema: env.schema})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -78,7 +78,6 @@ const (
 	reasonEmailInvalid         = "email_invalid"
 	reasonTTLInvalid           = "ttl_invalid"
 	reasonInvitePending        = "invite_pending"
-	reasonUsersNotOwned        = "users_not_owned"
 	reasonStateChanged         = "state_changed"
 )
 
@@ -524,7 +523,6 @@ func membershipRefusal(err error) refusal {
 	}{
 		{membership.ErrDenied, refusal{http.StatusForbidden, reasonAdminRequired}},
 		{membership.ErrSuperuserRequired, refusal{http.StatusForbidden, reasonSuperuserRequired}},
-		{membership.ErrNotOwned, refusal{http.StatusConflict, reasonUsersNotOwned}},
 		{membership.ErrRoleInvalid, refusal{http.StatusBadRequest, reasonRoleInvalid}},
 		{membership.ErrRoleMissing, refusal{http.StatusConflict, reasonRoleMissing}},
 		{membership.ErrNotMember, refusal{http.StatusNotFound, reasonMembershipNotFound}},
@@ -671,7 +669,6 @@ func inviteRefusal(err error) refusal {
 		{invite.ErrInviteInvalid, refusal{http.StatusBadRequest, reasonInviteInvalid}},
 		{invite.ErrAccountInactive, refusal{http.StatusForbidden, reasonDeactivated}},
 		{invite.ErrDenied, refusal{http.StatusForbidden, reasonAdminRequired}},
-		{invite.ErrNotOwned, refusal{http.StatusConflict, reasonUsersNotOwned}},
 		{invite.ErrEmailUnverified, refusal{http.StatusForbidden, reasonEmailUnverified}},
 		{invite.ErrEmailMismatch, refusal{http.StatusForbidden, reasonEmailMismatch}},
 		{invite.ErrEmailInvalid, refusal{http.StatusBadRequest, reasonEmailInvalid}},
@@ -735,8 +732,6 @@ func (h provisioningHandlers) orgDeprovision(w http.ResponseWriter, r *http.Requ
 			answer = refusal{http.StatusForbidden, reasonSuperuserRequired}
 		case errors.Is(err, orgdeprovision.ErrNotFound):
 			answer = refusal{http.StatusNotFound, reasonOrganizationNotFound}
-		case errors.Is(err, orgdeprovision.ErrNotOwned):
-			answer = refusal{http.StatusConflict, reasonUsersNotOwned}
 		case errors.Is(err, orgdeprovision.ErrStateMoved):
 			answer = refusal{http.StatusConflict, reasonStateChanged}
 		}

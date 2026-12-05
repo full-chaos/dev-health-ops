@@ -122,7 +122,7 @@ const (
 	// _FILE only.
 	EnvRateLimitKey = "AUTH_RATE_LIMIT_KEY"
 
-	// EnvUsersOwned is the D3c users-owned switch (true or false, default false).
+	// EnvUsersOwned is the retired users-owned switch: users are always owned, and only CheckUsersOwned reads it.
 	EnvUsersOwned = "AUTH_USERS_OWNED"
 	// EnvRevisionFeed is the revision feed switch (on or off, default off).
 	EnvRevisionFeed = "AUTH_REVISION_FEED"
@@ -275,9 +275,6 @@ type Config struct {
 	// provider without both values answers go-api's 503.
 	Social map[string]SocialClient
 
-	// UsersOwned is AUTH_USERS_OWNED: auth-service owns user creation and the
-	// local credential links.
-	UsersOwned bool
 	// SSOProvidersOwned is AUTH_SSO_PROVIDERS_OWNED: the internal SSO provider routes mount only with it on (its grants
 	// are the grants pass's, with the same switch).
 	SSOProvidersOwned bool
@@ -435,6 +432,15 @@ func (c Config) SafeAttrs() []slog.Attr {
 type Spec struct {
 	Overrides map[string]string
 	LookupEnv secrets.LookupEnv
+}
+
+// Lookup is the layered lookup Load reads: a flag value over the environment.
+func (s Spec) Lookup() secrets.LookupEnv {
+	environment := s.LookupEnv
+	if environment == nil {
+		environment = envsecrets.ProcessLookup
+	}
+	return layered(s.Overrides, environment)
 }
 
 // Load resolves and validates the configuration. See the package doc for what
@@ -631,9 +637,6 @@ func Load(spec Spec) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.SSODomainProofs, err = SSODomainProofsFromLookup(lookup); err != nil {
-		return Config{}, err
-	}
-	if cfg.UsersOwned, err = usersOwned(lookup); err != nil {
 		return Config{}, err
 	}
 	if cfg.PlatformRolesOwned, err = rule.OwnedFromLookup(lookup); err != nil {
@@ -1213,8 +1216,8 @@ func tokenIssuerURL(lookup secrets.LookupEnv) (string, error) {
 	return value, nil
 }
 
-// usersOwned reads AUTH_USERS_OWNED: unset or empty is false; anything but
-// true or false is refused.
+// usersOwned reads AUTH_USERS_OWNED for CheckUsersOwned and UsersOwnedFromLookup: unset or empty is false;
+// anything but true or false is refused.
 func usersOwned(lookup secrets.LookupEnv) (bool, error) { return ownedSwitch(lookup, EnvUsersOwned) }
 
 func ownedSwitch(lookup secrets.LookupEnv, name string) (bool, error) {

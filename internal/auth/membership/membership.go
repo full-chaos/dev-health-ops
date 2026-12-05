@@ -1,5 +1,5 @@
 // Package membership is the auth-service Membership aggregate: the write
-// authority for auth.memberships while auth-service owns users. Every verb
+// authority for auth.memberships. Every verb
 // commits through audit.Commit, so the auth row, go-api's public.memberships
 // row, the audit row, the provisioning event and the revision change together
 // or not at all.
@@ -280,8 +280,6 @@ func outcomeLabel(err error) string {
 		return "not_found"
 	case errors.Is(err, ErrDenied), errors.Is(err, ErrSuperuserRequired):
 		return "denied"
-	case errors.Is(err, ErrNotOwned):
-		return "not_owned"
 	case errors.Is(err, errStateMoved), errors.Is(err, errSessionsBusy):
 		return "replanned"
 	}

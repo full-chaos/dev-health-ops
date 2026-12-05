@@ -319,7 +319,6 @@ func TestLoadRejectsAnUndeclaredOverride(t *testing.T) {
 // site reads is exactly the four-surface drift CHAOS-3942 was.
 func TestEveryDeclaredOptionResolves(t *testing.T) {
 	distinct := map[string]string{
-		EnvUsersOwned:                   "true",
 		EnvRevisionFeed:                 "on",
 		EnvPushProjection:               "on",
 		EnvRepoIdentityProjection:       "on",
@@ -365,7 +364,6 @@ func TestEveryDeclaredOptionResolves(t *testing.T) {
 		"SOCIAL_GOOGLE_CLIENT_ID":       "google-client",
 	}
 	read := map[string]func(Config) string{
-		EnvUsersOwned:                   func(c Config) string { return strconv.FormatBool(c.UsersOwned) },
 		EnvRevisionFeed:                 func(c Config) string { return strconv.FormatBool(c.RevisionFeed) },
 		EnvPushProjection:               func(c Config) string { return strconv.FormatBool(c.PushProjection) },
 		EnvRepoIdentityProjection:       func(c Config) string { return strconv.FormatBool(c.RepoIdentityProjection) },
@@ -419,7 +417,8 @@ func TestEveryDeclaredOptionResolves(t *testing.T) {
 	}
 
 	for _, option := range Options() {
-		if option.Secret {
+		// AUTH_USERS_OWNED resolves in CheckUsersOwned only (TestCheckUsersOwnedWarnsOnceForEveryValueButTrue).
+		if option.Secret || option.Env == EnvUsersOwned {
 			continue
 		}
 		t.Run(option.Env, func(t *testing.T) {
@@ -550,16 +549,6 @@ func TestIssuerURLPatternIsTheDiscoverySchemaPattern(t *testing.T) {
 	}
 	if schema.Properties.Issuer.Pattern != issuerURLPattern.String() {
 		t.Fatalf("issuer pattern drifted from discovery.v1: %q vs %q", issuerURLPattern.String(), schema.Properties.Issuer.Pattern)
-	}
-}
-
-func TestUsersOwnedRefusesAnythingButTrueOrFalse(t *testing.T) {
-	for _, value := range []string{"yes", "1", "on"} {
-		env := baseEnv()
-		env[EnvUsersOwned] = value
-		if _, err := Load(Spec{LookupEnv: lookupFrom(env)}); err == nil {
-			t.Fatalf("%s=%s loaded; want a refusal", EnvUsersOwned, value)
-		}
 	}
 }
 

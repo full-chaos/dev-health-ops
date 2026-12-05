@@ -13,8 +13,7 @@ import (
 
 func TestIdentityBySubjectFlagsAServiceProviderPrincipalAndTheStoreStillLinksIt(t *testing.T) {
 	for name, store := range map[string]func(*env) *Store{
-		"before the users cutover": func(e *env) *Store { return e.store },
-		"users owned":              func(e *env) *Store { return e.owned },
+		"users owned": func(e *env) *Store { return e.owned },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := getEnv(t)

@@ -29,7 +29,6 @@ type env struct {
 	runtime  *pgxpool.Pool
 	members  *membership.Store
 	store    *Store
-	notOwned *Store
 	identity *identity.Store
 }
 
@@ -99,23 +98,19 @@ func newEnv(t *testing.T) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	members, err := membership.New(membership.Config{Pool: runtime, Schema: schema, OwnsUsers: true})
+	members, err := membership.New(membership.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		return nil, err
 	}
-	store, err := New(Config{Pool: runtime, Schema: schema, OwnsUsers: true, Members: members})
+	store, err := New(Config{Pool: runtime, Schema: schema, Members: members})
 	if err != nil {
 		return nil, err
 	}
-	notOwned, err := New(Config{Pool: runtime, Schema: schema, Members: members})
+	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		return nil, err
 	}
-	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
-	if err != nil {
-		return nil, err
-	}
-	return &env{admin: admin, runtime: runtime, members: members, store: store, notOwned: notOwned, identity: id}, nil
+	return &env{admin: admin, runtime: runtime, members: members, store: store, identity: id}, nil
 }
 
 func allowAll(context.Context, audit.TxOps, Locked) error { return nil }
@@ -438,17 +433,6 @@ func TestAuthorizeRefusalWritesNothingAndDisclosesNothing(t *testing.T) {
 	}
 	if n := e.count(t, ctx, `SELECT count(*) FROM auth.resource_grants WHERE organization_id = $1`, s.org); n != 1 {
 		t.Fatalf("rows = %d, want only the first grant", n)
-	}
-}
-
-// With users not owned every verb refuses (U7's database twin).
-func TestVerbsRefuseWhenUsersAreNotOwned(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	s := e.setup(t, ctx)
-	actor := s.admin
-	if _, err := e.notOwned.Create(ctx, CreateInput{OrgID: s.org, PrincipalID: s.user, Role: "viewer", Key: "a/b", Actor: Actor{PrincipalID: &actor}, Authorize: allowAll}); !errors.Is(err, ErrNotOwned) {
-		t.Fatalf("Create = %v, want ErrNotOwned", err)
 	}
 }
 

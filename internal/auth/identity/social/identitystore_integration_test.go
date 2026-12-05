@@ -89,7 +89,7 @@ func newEnv(t *testing.T, ctx context.Context) *env {
 	e := &env{admin: admin, runtime: runtime, schema: schema, stores: map[bool]*identity.Store{},
 		providers: newFakeProviders(t), now: time.Now()}
 	for _, owns := range []bool{false, true} {
-		store, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: owns})
+		store, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,7 +98,7 @@ func newEnv(t *testing.T, ctx context.Context) *env {
 	return e
 }
 
-// store is the identity store; ownsUsers is its UsersOwnedByAuth.
+// store is the identity store; both keys hold the same owned store.
 func (e *env) store(ownsUsers bool) *identity.Store { return e.stores[ownsUsers] }
 
 func (e *env) service(t *testing.T, ownsUsers bool) *Service {

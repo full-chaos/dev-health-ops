@@ -74,7 +74,7 @@ func (e *env) authPlaneOn(pool *pgxpool.Pool, schema authschema.ValidatedIdentif
 	if err != nil {
 		return nil, err
 	}
-	sessions, err := session.New(session.Config{Pool: pool, Schema: schema, Logger: logger, UsersOwned: true,
+	sessions, err := session.New(session.Config{Pool: pool, Schema: schema, Logger: logger,
 		SuccessorKey: contracts.NewSecretString(successor)})
 	if err != nil {
 		return nil, fmt.Errorf("session store: %w", err)

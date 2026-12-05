@@ -137,34 +137,13 @@ func TestLockRowsForMergesIdsKeepingTheStrongestMode(t *testing.T) {
 }
 
 // captured is a Store whose commit records the mutation and never runs Apply.
-func captured(t *testing.T, ownsUsers bool, info *Info) (*Store, *[]audit.Mutation) {
+func captured(t *testing.T, info *Info) (*Store, *[]audit.Mutation) {
 	t.Helper()
 	var got []audit.Mutation
-	s := &Store{ownsUsers: ownsUsers, logger: nopLogger(), mutations: nopCounter(t),
+	s := &Store{logger: nopLogger(), mutations: nopCounter(t),
 		commit: func(_ context.Context, m audit.Mutation) error { got = append(got, m); return nil },
 		read:   func(context.Context, uuid.UUID) (*Info, error) { return info, nil }}
 	return s, &got
-}
-
-func TestOwnedGuardRefusesBeforeAnyTransaction(t *testing.T) {
-	info := &Info{ID: uuid.New(), OrgID: uuid.New(), Owner: uuid.New()}
-	s, got := captured(t, false, info)
-	ctx := context.Background()
-	if _, err := s.Create(ctx, CreateInput{OrgID: info.OrgID, Name: "bot", Owner: info.Owner}, Actor{}); !errors.Is(err, ErrNotOwned) {
-		t.Errorf("Create: %v", err)
-	}
-	if err := s.Enable(ctx, info.ID, Actor{}); !errors.Is(err, ErrNotOwned) {
-		t.Errorf("Enable: %v", err)
-	}
-	if err := s.SetOwner(ctx, info.ID, uuid.New(), Actor{}); !errors.Is(err, ErrNotOwned) {
-		t.Errorf("SetOwner: %v", err)
-	}
-	if len(*got) != 0 {
-		t.Fatalf("%d transactions started, want none", len(*got))
-	}
-	if err := s.Disable(ctx, info.ID, Actor{}); err != nil || len(*got) != 1 {
-		t.Fatalf("Disable must not need users owned: err %v, mutations %d", err, len(*got))
-	}
 }
 
 func checkMutation(t *testing.T, m audit.Mutation, event, reason string, id uuid.UUID, change map[string]any) {
@@ -204,7 +183,7 @@ func checkMutation(t *testing.T, m audit.Mutation, event, reason string, id uuid
 func TestCreateWritesOneAuditRowAndOneEvent(t *testing.T) {
 	org, owner, actor := uuid.New(), uuid.New(), uuid.New()
 	rid := uuid.NewString()
-	s, got := captured(t, true, nil)
+	s, got := captured(t, nil)
 	id, err := s.Create(context.Background(), CreateInput{OrgID: org, Name: "ci-bot", Owner: owner}, Actor{PrincipalID: &actor, RequestID: &rid})
 	if err != nil || id == uuid.Nil {
 		t.Fatalf("Create: %v %v", id, err)
@@ -224,7 +203,7 @@ func TestCreateWritesOneAuditRowAndOneEvent(t *testing.T) {
 }
 
 func TestCreateRefusesABadNameBeforeAnyTransaction(t *testing.T) {
-	s, got := captured(t, true, nil)
+	s, got := captured(t, nil)
 	if _, err := s.Create(context.Background(), CreateInput{OrgID: uuid.New(), Name: "Bad Name", Owner: uuid.New()}, Actor{}); !errors.Is(err, ErrNameInvalid) {
 		t.Fatal(err)
 	}
@@ -235,7 +214,7 @@ func TestCreateRefusesABadNameBeforeAnyTransaction(t *testing.T) {
 
 func TestDisableEnableAndSetOwnerWriteTheirAuditRowAndEvent(t *testing.T) {
 	info := &Info{ID: uuid.New(), OrgID: uuid.New(), Owner: uuid.New(), Active: true}
-	s, got := captured(t, true, info)
+	s, got := captured(t, info)
 	ctx := context.Background()
 	next := uuid.New()
 	if err := s.Disable(ctx, info.ID, Actor{}); err != nil {
@@ -294,7 +273,7 @@ func TestDisableReadsAgainOnceOnAStateChangeAndTheOthersDoNot(t *testing.T) {
 	info := &Info{ID: uuid.New(), OrgID: uuid.New(), Owner: uuid.New(), Active: true}
 	build := func(results ...error) (*Store, *int, *int) {
 		commits, reads := 0, 0
-		s := &Store{ownsUsers: true, logger: nopLogger(), mutations: nopCounter(t),
+		s := &Store{logger: nopLogger(), mutations: nopCounter(t),
 			commit: func(context.Context, audit.Mutation) error {
 				r := results[commits]
 				commits++
@@ -328,7 +307,7 @@ func TestDisableReadsAgainOnceOnAStateChangeAndTheOthersDoNot(t *testing.T) {
 
 func TestTheAuditRowNamesTheCallerCredential(t *testing.T) {
 	cred := uuid.NewString()
-	s, got := captured(t, true, nil)
+	s, got := captured(t, nil)
 	if _, err := s.Create(context.Background(), CreateInput{OrgID: uuid.New(), Name: "ci-bot", Owner: uuid.New()},
 		Actor{Caller: audit.Caller{CredentialID: cred}}); err != nil {
 		t.Fatal(err)

@@ -194,7 +194,7 @@ func proofEnv(t *testing.T, ctx context.Context, orgCount int) (*pgxpool.Pool, *
 VALUES ($1, $2, NULL, 'local', true, true, false, 0, now(), now())`, actor, "dp-actor-"+actor.String()[:8]+"@example.test"); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	ids, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

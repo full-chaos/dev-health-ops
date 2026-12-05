@@ -88,9 +88,8 @@ type Config struct {
 	// (go-api parity). With a cap, a credential never outlives its session.
 	SessionLifetime time.Duration
 	Logger          *slog.Logger
-	UsersOwned      bool // AUTH_USERS_OWNED: a sign-in stamps public.users.last_login_at
-	// PlatformRolesOwned is AUTH_PLATFORM_ROLES_OWNED. Off, or with UsersOwned
-	// off, StartDelegation refuses (ErrNotOwned).
+	// PlatformRolesOwned is AUTH_PLATFORM_ROLES_OWNED. Off, StartDelegation
+	// refuses (ErrNotOwned).
 	PlatformRolesOwned bool
 	// Meter registers the exchange and revocation counters; nil uses the
 	// process meter.
@@ -108,7 +107,6 @@ type Store struct {
 	// refreshTTL; the effective* methods below are its aliases for the row s.
 	rule            sessionrule.Rule
 	sessionLifetime time.Duration
-	usersOwned      bool
 	platformOwned   bool
 	logger          *slog.Logger
 	exchanges       metric.Int64Counter
@@ -141,7 +139,7 @@ func New(cfg Config) (*Store, error) {
 	}
 	s := &Store{
 		pool: cfg.Pool, schema: cfg.Schema, q: authschema.Quote(cfg.Schema), key: key,
-		refreshTTL: cfg.RefreshTTL, sessionLifetime: cfg.SessionLifetime, usersOwned: cfg.UsersOwned, platformOwned: cfg.PlatformRolesOwned, logger: cfg.Logger,
+		refreshTTL: cfg.RefreshTTL, sessionLifetime: cfg.SessionLifetime, platformOwned: cfg.PlatformRolesOwned, logger: cfg.Logger,
 	}
 	if s.refreshTTL <= 0 {
 		s.refreshTTL = DefaultRefreshTTL

@@ -50,7 +50,7 @@ func TestProviderEmailCollisionIsAConflict(t *testing.T) {
 	e := newEnv(t, ctx)
 	// A projected account carries no password verifier (the projection never
 	// copies one), so after the cutover its method is unknown ("").
-	for _, owns := range []bool{false, true} {
+	for _, owns := range []bool{true} {
 		svc := e.service(t, owns)
 		want := map[bool]string{false: "local", true: ""}[owns]
 		t.Run(fmt.Sprintf("local password account, users owned by auth %v", owns), func(t *testing.T) {
@@ -69,7 +69,7 @@ func TestProviderEmailCollisionIsAConflict(t *testing.T) {
 	}
 	// Before the users cutover the accounts are go-api's (public.users);
 	// after it they are auth-service's, every one projected by the backfill.
-	for _, owns := range []bool{false, true} {
+	for _, owns := range []bool{true} {
 		svc := e.service(t, owns)
 		seed := func(t *testing.T, email string, provider Provider, providerID string) uuid.UUID {
 			id := e.goAPIUser(t, ctx, email, provider, providerID, true)
@@ -542,17 +542,10 @@ func TestExistingGoAPISocialUserSignsIn(t *testing.T) {
 	}
 }
 
-func TestSignupNeedsUsersOwnedByAuth(t *testing.T) {
+func TestFirstSocialSignInsAgreeOnOneAccount(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, ctx)
 	token := e.providers.token("signup", account{provider: GitHub, id: 1300, email: "New.User@example.com", verified: true, public: true})
-	t.Run("off", func(t *testing.T) {
-		before := e.state(t, ctx)
-		if _, err := e.service(t, false).Exchange(ctx, GitHub, token, nil); !errors.Is(err, identity.ErrSignupNotAvailable) {
-			t.Fatalf("err = %v, want ErrSignupNotAvailable", err)
-		}
-		e.unchanged(t, ctx, before)
-	})
 	t.Run("on, concurrent first sign-ins agree", func(t *testing.T) {
 		svc := e.service(t, true)
 		const n = 8
@@ -722,7 +715,7 @@ func TestInfoLogsCarryNoIds(t *testing.T) {
 	stores := map[bool]*identity.Store{}
 	services := map[bool]*Service{}
 	for _, owns := range []bool{false, true} {
-		store, err := identity.New(identity.Config{Pool: e.runtime, Schema: e.schema, UsersOwnedByAuth: owns, Logger: logger})
+		store, err := identity.New(identity.Config{Pool: e.runtime, Schema: e.schema, Logger: logger})
 		if err != nil {
 			t.Fatal(err)
 		}

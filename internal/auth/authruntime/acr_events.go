@@ -33,7 +33,7 @@ func acrEventRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpool.Po
 	if err != nil {
 		return nil, err
 	}
-	identities, err := identity.New(identityConfig(cfg, logger, pool, schema))
+	identities, err := identity.New(identity.Config{Pool: pool, Schema: schema, Logger: logger})
 	if err != nil {
 		return nil, err
 	}

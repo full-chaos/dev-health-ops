@@ -6,10 +6,9 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 )
 
-// NotOwnedCredentialRoutes mounts go-api's six credential routes on one stub
-// while users are not owned by auth-service, so a go-api that already proxies
-// them never meets a 404 from an auth-service pod of an older phase. The stub
-// answers the retryable 503 before any limiter, flow, store or mail sender.
+// NotOwnedCredentialRoutes is go-api's six credential routes on one stub that
+// answers the retryable 503 before any limiter, flow, store or mail sender. No
+// runtime mounts it: users are always owned; the chart runbook test still reads it.
 func NotOwnedCredentialRoutes() []httpapi.Route {
 	stub := UnavailableRetry()
 	return []httpapi.Route{

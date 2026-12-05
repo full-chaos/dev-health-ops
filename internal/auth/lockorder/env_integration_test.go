@@ -170,15 +170,15 @@ func newEnv(t *testing.T) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	if e.members, err = membership.New(membership.Config{Pool: e.runtime, Schema: schema, OwnsUsers: true}); err != nil {
+	if e.members, err = membership.New(membership.Config{Pool: e.runtime, Schema: schema}); err != nil {
 		return nil, err
 	}
 	e.inviteKey = "lockorder-invite-key-" + uuid.NewString()
-	if e.invites, err = invite.New(invite.Config{Pool: e.runtime, Schema: schema, OwnsUsers: true, Memberships: e.members,
+	if e.invites, err = invite.New(invite.Config{Pool: e.runtime, Schema: schema, Memberships: e.members,
 		Secret: e.inviteKey, AcceptSecrets: []string{e.inviteKey}}); err != nil {
 		return nil, err
 	}
-	if e.identity, err = identity.New(identity.Config{Pool: e.runtime, Schema: schema, UsersOwnedByAuth: true}); err != nil {
+	if e.identity, err = identity.New(identity.Config{Pool: e.runtime, Schema: schema}); err != nil {
 		return nil, err
 	}
 	successor, err := randomText(32)
@@ -186,7 +186,7 @@ func newEnv(t *testing.T) (*env, error) {
 		return nil, err
 	}
 	if e.sessions, err = authsession.New(authsession.Config{Pool: e.runtime, Schema: schema,
-		SuccessorKey: contracts.NewSecretString(successor), UsersOwned: true, PlatformRolesOwned: true}); err != nil {
+		SuccessorKey: contracts.NewSecretString(successor), PlatformRolesOwned: true}); err != nil {
 		return nil, err
 	}
 	if e.platform, err = platformrole.New(platformrole.Config{Pool: e.runtime, Schema: schema}); err != nil {

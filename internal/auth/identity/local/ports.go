@@ -40,9 +40,7 @@ type ProvisionLocalRequest struct {
 }
 
 // Accounts is the B2 identity store as the link flows use it. ByEmail and
-// ByID read the live user. The three writes are D3-gated inside B2
-// (identity.ErrSignupNotAvailable while Config.UsersOwnedByAuth is off) and
-// each commits through audit.Commit.
+// ByID read the live user. The three writes each commit through audit.Commit.
 type Accounts interface {
 	ByEmail(ctx context.Context, normalizedEmail string) (*User, error)
 	ByID(ctx context.Context, id uuid.UUID) (*User, error)

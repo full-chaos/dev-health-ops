@@ -43,7 +43,7 @@ func TestNamedPrincipalUnknownOrErasedIsDeniedForAHighRiskAction(t *testing.T) {
 	}
 	// The admin force delete as the table owner, as the erase decision cell runs it: this harness's runtime role
 	// holds no users-owned grants.
-	store, err := identity.New(identity.Config{Pool: a.admin, Schema: schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: a.admin, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

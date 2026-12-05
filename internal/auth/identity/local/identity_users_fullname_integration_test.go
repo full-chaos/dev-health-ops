@@ -23,7 +23,7 @@ func TestIdentityUsersByEmailCarriesTheStoredFullNameInBothReadModes(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	owned, err := identity.New(identity.Config{Pool: rig.env.runtime, Schema: schema, UsersOwnedByAuth: true})
+	owned, err := identity.New(identity.Config{Pool: rig.env.runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -366,7 +366,7 @@ func (m *liveMail) last(t *testing.T) Message {
 
 func liveFlows(t *testing.T, links *PGLinks, accounts *liveAccounts, mail *liveMail, rec *flowRecorder) *Flows {
 	t.Helper()
-	f, err := NewFlows(FlowsConfig{Accounts: accounts, Links: links, Sessions: &flowSessions{rec: rec}, Mail: mail, Locker: links, UsersOwnedByAuth: true,
+	f, err := NewFlows(FlowsConfig{Accounts: accounts, Links: links, Sessions: &flowSessions{rec: rec}, Mail: mail, Locker: links,
 		Hash:    func(p string) (string, error) { return "hash-of:" + p, nil },
 		Compare: func(h, p string) bool { return h == "hash-of:"+p }})
 	if err != nil {
@@ -385,7 +385,7 @@ func TestRaceResetReplay(t *testing.T) {
 	accounts := &liveAccounts{users: map[string]*User{}, byID: map[uuid.UUID]*User{p: {ID: p, IsActive: true, AuthProvider: &provider}}, links: links}
 	rec := &flowRecorder{}
 	sessions := &flowSessions{rec: rec}
-	f, err := NewFlows(FlowsConfig{Accounts: accounts, Links: links, Sessions: sessions, Mail: &liveMail{}, Locker: links, UsersOwnedByAuth: true})
+	f, err := NewFlows(FlowsConfig{Accounts: accounts, Links: links, Sessions: sessions, Mail: &liveMail{}, Locker: links})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -762,7 +762,7 @@ func TestRaceConcurrentChangeKeepsTheReturnedSession(t *testing.T) {
 	provider := "local"
 	sessions := &stateSessions{live: map[uuid.UUID]bool{uuid.New(): true}}
 	accounts := &statefulAccounts{user: &User{ID: p, IsActive: true, PasswordHash: &start0, AuthProvider: &provider}, sessions: sessions}
-	f, err := NewFlows(FlowsConfig{Accounts: accounts, Links: links, Sessions: sessions, Mail: &liveMail{}, Locker: links, UsersOwnedByAuth: true,
+	f, err := NewFlows(FlowsConfig{Accounts: accounts, Links: links, Sessions: sessions, Mail: &liveMail{}, Locker: links,
 		Hash:    func(pw string) (string, error) { time.Sleep(20 * time.Millisecond); return "hash-of:" + pw, nil },
 		Compare: func(h, pw string) bool { return h == "hash-of:"+pw }})
 	if err != nil {

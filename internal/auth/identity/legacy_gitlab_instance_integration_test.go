@@ -4,7 +4,6 @@ package identity
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -36,42 +35,6 @@ VALUES ($1, $2, 'gitlab', $3, $4, true, true, false, 0, now(), now())`, id, uniq
 	e.seedMembership(t, ctx, id, org)
 	e.project(t, ctx, id)
 	return id
-}
-
-// A GitLab numeric id is unique per instance: before the users cutover the same id on gitlab.com and on a
-// self-hosted host resolves to two accounts, each at its own key; the membership binding of the row key stays.
-func TestLegacyGitLabKeyIsScopedToItsInstance(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	org := e.seedOrg(t, ctx)
-	row := e.seedGitLabProvider(t, ctx, org, "https://Git.Corp.Example/")
-	subject := "gl-" + uuid.NewString()
-	social := e.seedGitLabUser(t, ctx, subject, nil, org)
-	hosted := e.seedGitLabUser(t, ctx, subject, &row, org)
-
-	hostedKey := ExternalKey{Issuer: "https://git.corp.example", Provider: row, Subject: subject}
-	legacy := &LegacyMatch{AuthProvider: "gitlab", MembershipOrg: &org}
-	if p, found, err := e.store.IdentityBySubject(ctx, hostedKey.Issuer, hostedKey.Provider, hostedKey.Subject, legacy); err != nil || !found || p.ID != hosted {
-		t.Fatalf("self-hosted key = %+v, %v, %v; want the self-hosted account %v", p, found, err, hosted)
-	}
-	socialKey := ExternalKey{Issuer: "https://gitlab.com", Provider: ProviderGitLab, Subject: subject}
-	if p, found, err := e.store.IdentityBySubject(ctx, socialKey.Issuer, socialKey.Provider, socialKey.Subject, socialLegacy(ProviderGitLab)); err != nil || !found || p.ID != social {
-		t.Fatalf("gitlab.com social key = %+v, %v, %v; want the gitlab.com account %v", p, found, err, social)
-	}
-}
-
-// The membership binding stays: the self-hosted account must belong to the provider's organization.
-func TestLegacyGitLabInstanceKeyKeepsTheMembershipBinding(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	org, other := e.seedOrg(t, ctx), e.seedOrg(t, ctx)
-	row := e.seedGitLabProvider(t, ctx, org, "https://git.corp.example")
-	subject := "gl-" + uuid.NewString()
-	e.seedGitLabUser(t, ctx, subject, &row, other)
-	legacy := &LegacyMatch{AuthProvider: "gitlab", MembershipOrg: &org}
-	if p, found, err := e.store.IdentityBySubject(ctx, "https://git.corp.example", row, subject, legacy); !errors.Is(err, ErrLegacyNotMember) || found {
-		t.Fatalf("non-member self-hosted account = %+v, %v, %v; want ErrLegacyNotMember", p, found, err)
-	}
 }
 
 // GitLabInstanceIssuerSQL is the twin of GitLabInstanceIssuer: the same issuer for every base_url, NULL where Go refuses.

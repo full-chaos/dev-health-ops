@@ -45,11 +45,11 @@ func provisioningRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpoo
 	if !cfg.Provisioning.Routes {
 		return nil, nil
 	}
-	members, err := membership.New(membership.Config{Pool: pool, Schema: schema, OwnsUsers: cfg.UsersOwned, Sessions: sessions, Logger: logger})
+	members, err := membership.New(membership.Config{Pool: pool, Schema: schema, Sessions: sessions, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
-	invites, err := invite.New(invite.Config{Pool: pool, Schema: schema, OwnsUsers: cfg.UsersOwned, Memberships: members,
+	invites, err := invite.New(invite.Config{Pool: pool, Schema: schema, Memberships: members,
 		Secret: cfg.Provisioning.InviteSecret.Reveal(), AcceptSecrets: cfg.InviteAcceptSecrets(), Logger: logger})
 	if err != nil {
 		return nil, err
@@ -63,11 +63,11 @@ func provisioningRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpoo
 	if err != nil {
 		return nil, err
 	}
-	accounts, err := serviceaccount.New(serviceaccount.Config{Pool: pool, Schema: schema, Locks: members, OwnsUsers: cfg.UsersOwned, Logger: logger})
+	accounts, err := serviceaccount.New(serviceaccount.Config{Pool: pool, Schema: schema, Locks: members, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
-	grants, err := grant.New(grant.Config{Pool: pool, Schema: schema, OwnsUsers: cfg.UsersOwned, Members: members, Logger: logger})
+	grants, err := grant.New(grant.Config{Pool: pool, Schema: schema, Members: members, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
@@ -91,16 +91,11 @@ func provisioningRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpoo
 	return append(routes, reads...), nil
 }
 
-// usersAdminRoutes builds the user-admin routes go-api calls for its admin users writes while auth-service owns users
-// (AUTH_USERS_OWNED), and none otherwise. They are not behind AUTH_MEMBERSHIP_ROUTES: they mount only with their
+// usersAdminRoutes builds the user-admin routes go-api calls for its admin users writes. They are not behind AUTH_MEMBERSHIP_ROUTES: they mount only with their
 // endpoint-profile rows (authapi.UsersAdminRoutes), on the provisioning routes' workload path. A missing row is no
 // start refusal (product rule 3): the one INFO line "users routes" says how many are mounted and, when none is, why.
 func usersAdminRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpool.Pool, schema authschema.ValidatedIdentifier,
 	identities *identity.Store, workload *authapi.SessionIssueWorkload) ([]httpapi.Route, error) {
-	if !cfg.UsersOwned {
-		logUsersAdminMount(logger, 0, "reason", "users_not_owned")
-		return nil, nil
-	}
 	roles, err := platformrole.New(platformrole.Config{Pool: pool, Schema: schema, Logger: logger})
 	if err != nil {
 		return nil, err

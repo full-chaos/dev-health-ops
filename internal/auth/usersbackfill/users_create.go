@@ -97,7 +97,7 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 		fmt.Fprintf(env.Stderr, "%s: refused: this verb never grants a platform role and no active platform_admin exists. Run it without --superuser, then `auth-migrate platform-role-bootstrap -principal <id> -confirm`; nothing was written\n", usersCreateVerb)
 		return cli.ExitRefused
 	}
-	store, err := identity.New(identity.Config{Pool: pool, Schema: schema, UsersOwnedByAuth: true, Logger: quiet})
+	store, err := identity.New(identity.Config{Pool: pool, Schema: schema, Logger: quiet})
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: could not build the identity store\n", usersCreateVerb)
 		return cli.ExitFailure

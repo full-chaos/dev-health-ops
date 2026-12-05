@@ -806,27 +806,6 @@ VALUES ($1, $2, 'workload_bootstrap_credential', decode(md5($1::uuid::text), 'he
 	}
 }
 
-// With auth-service not owning users, the routes are served and the verbs that need users refuse: create is 409
-// users_not_owned and writes nothing, while disable still works.
-func TestProvisioningServiceAccountsWhileUsersAreNotOwned(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	w := newWorkloadProvisioningEnvWith(t, ctx, func(env map[string]string) { delete(env, authconfig.EnvUsersOwned) })
-	e := w.routesEnv
-	header, _ := w.mint(t, ctx, nil)
-	header["Content-Type"] = "application/json"
-	boss, org := e.seed(t, ctx)
-	got := e.doWith(t, authapi.PatternServiceAccountCreate, jsonBody(t, map[string]any{"organization_id": org.String(), "actor_principal_id": boss.String(),
-		"owner_principal_id": boss.String(), "name": "not-owned"}), header)
-	if got.status != http.StatusConflict || object(t, got)["reason_code"] != "users_not_owned" {
-		t.Fatalf("create while users are not owned: %d %s", got.status, got.body)
-	}
-	var n int
-	if err := e.admin.QueryRow(ctx, `SELECT count(*) FROM auth.service_accounts`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("%d accounts after a refused create (%v)", n, err)
-	}
-}
-
 // The grant routes, mounted by a row document the test plants, drive the real stores: create, create over a tuple whose only
 // row has expired (the expired row is ended in the same transaction), update, revoke, and the audit rows and events of each.
 func TestProvisioningGrantsThroughConfigure(t *testing.T) {

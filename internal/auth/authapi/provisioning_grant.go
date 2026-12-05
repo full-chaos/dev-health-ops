@@ -118,7 +118,6 @@ func grantRefusal(err error, denied errActorRefused) refusal {
 		err    error
 		answer refusal
 	}{
-		{grant.ErrNotOwned, refusal{http.StatusConflict, reasonUsersNotOwned}},
 		{grant.ErrNotFound, refusal{http.StatusNotFound, reasonGrantNotFound}},
 		{grant.ErrOrgNotFound, refusal{http.StatusNotFound, reasonOrganizationNotFound}},
 		{grant.ErrOrgSuspended, refusal{http.StatusConflict, reasonOrganizationInactive}},

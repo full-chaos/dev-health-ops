@@ -29,9 +29,6 @@ import (
 type Config struct {
 	Pool   *pgxpool.Pool
 	Schema authschema.ValidatedIdentifier
-	// OwnsUsers is AUTH_USERS_OWNED. Off, go-api writes memberships and every
-	// verb refuses with ErrNotOwned.
-	OwnsUsers bool
 	// Sessions ends a removed member's sessions of the organization in the
 	// removal's transaction; nil ends none.
 	Sessions SessionEnder
@@ -90,7 +87,6 @@ type Membership struct {
 type Store struct {
 	pool      *pgxpool.Pool
 	q         string
-	ownsUsers bool
 	sessions  SessionEnder
 	commit    func(context.Context, audit.Mutation) error
 	logger    *slog.Logger
@@ -104,7 +100,7 @@ func New(cfg Config) (*Store, error) {
 	if cfg.Schema.String() == "" {
 		return nil, errors.New("membership: no auth schema")
 	}
-	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), ownsUsers: cfg.OwnsUsers, sessions: cfg.Sessions, logger: cfg.Logger}
+	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), sessions: cfg.Sessions, logger: cfg.Logger}
 	s.commit = func(ctx context.Context, m audit.Mutation) error { return audit.Commit(ctx, cfg.Pool, cfg.Schema, m) }
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -127,7 +123,7 @@ func (s *Store) record(ctx context.Context, v verb, err error) {
 
 // refusals are the store's named outcomes: returned as they are, never
 // wrapped in ErrStore.
-var refusals = []error{ErrNotOwned, ErrRoleInvalid, ErrNotMember, ErrAlreadyMember, ErrSuspended, ErrLastOwner,
+var refusals = []error{ErrRoleInvalid, ErrNotMember, ErrAlreadyMember, ErrSuspended, ErrLastOwner,
 	ErrNotOwner, ErrTargetNotMember, ErrRoleMissing, ErrRevisionConflict, ErrOrgNotFound, ErrOrgSuspended,
 	ErrPrincipalNotFound, ErrInviterNotFound, ErrDenied, ErrSuperuserRequired, errStateMoved, errSessionsBusy}
 
@@ -600,10 +596,6 @@ func (pl pairPlan) matches(p *pairRows) bool {
 
 // mutate runs one verb on one pair.
 func (s *Store) mutate(ctx context.Context, v verb, c Change) (*Membership, error) {
-	if !s.ownsUsers {
-		s.record(ctx, v, ErrNotOwned)
-		return nil, ErrNotOwned
-	}
 	if (v == verbAdd || v == verbChangeRole) && !isOrganizationRole(c.Role) {
 		s.record(ctx, v, ErrRoleInvalid)
 		return nil, ErrRoleInvalid
@@ -775,10 +767,6 @@ func (s *Store) Remove(ctx context.Context, c Change) (*Membership, error) {
 // source owner becomes admin and the target member becomes owner (go-api
 // transferOwnership). A transfer to the source itself changes nothing.
 func (s *Store) TransferOwnership(ctx context.Context, t Transfer) error {
-	if !s.ownsUsers {
-		s.record(ctx, verbTransfer, ErrNotOwned)
-		return ErrNotOwned
-	}
 	ids := []uuid.UUID{t.From, t.To}
 	var err error
 	for range planAttempts {
@@ -851,9 +839,6 @@ func (p *AddPlan) Event() audit.OutboxEvent { return eventFor(verbAdd, p.plan.id
 // PlanAdd plans an add of c from a lock-free read. A refusal the read already
 // shows (already a member, a suspended membership) is returned at once.
 func (s *Store) PlanAdd(ctx context.Context, c Change) (*AddPlan, error) {
-	if !s.ownsUsers {
-		return nil, ErrNotOwned
-	}
 	if !isOrganizationRole(c.Role) {
 		return nil, ErrRoleInvalid
 	}
@@ -944,9 +929,6 @@ func (p PairState) Active() bool { return p.Status == StatusActive }
 // (grants, step 6d) after it. ErrPrincipalNotFound, ErrOrgNotFound and
 // ErrOrgSuspended are the lookup refusals; ErrStateMoved: plan again.
 func (s *Store) ReadPair(ctx context.Context, tx audit.TxOps, orgID, principalID uuid.UUID, actor *uuid.UUID) (PairState, error) {
-	if !s.ownsUsers {
-		return PairState{}, ErrNotOwned
-	}
 	ids := []uuid.UUID{principalID}
 	free, err := s.readPairs(ctx, poolQuerier{s.pool}, orgID, ids, nil, actor, nil, false, nil)
 	if err != nil {

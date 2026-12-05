@@ -3,7 +3,6 @@ package invite
 import "errors"
 
 var (
-	ErrNotOwned = errors.New("invite: auth-service does not own users, so go-api writes invites")
 	// ErrInviteInvalid is the one refusal of a token that is unknown, badly
 	// signed, expired, accepted or revoked: a caller learns nothing else.
 	ErrInviteInvalid   = errors.New("invite: the invite is invalid or expired")

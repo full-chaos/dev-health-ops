@@ -125,7 +125,7 @@ func newFixture(t *testing.T) (*fixture, error) {
 	if err != nil {
 		return nil, err
 	}
-	owned, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	owned, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +527,7 @@ func TestSAMLExpiredAssertionIsRefusedBeforeAnyWrite(t *testing.T) {
 }
 
 func TestSAMLEmailCollisionIsAConflict(t *testing.T) {
-	for _, owned := range []bool{false, true} {
+	for _, owned := range []bool{true} {
 		t.Run(fmt.Sprintf("users owned by auth %v", owned), func(t *testing.T) {
 			h := newHarness(t, true)
 			ctx := context.Background()
@@ -855,7 +855,7 @@ func TestSAMLDisabledAccountIsRefused(t *testing.T) {
 func TestSAMLNewAccountIsRefusedWithoutWrites(t *testing.T) {
 	h := newHarness(t, true)
 	h.withoutJoins()
-	for _, owned := range []bool{false, true} {
+	for _, owned := range []bool{true} {
 		t.Run(fmt.Sprintf("users owned by auth %v", owned), func(t *testing.T) {
 			if owned {
 				h.ownUsers()

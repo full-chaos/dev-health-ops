@@ -72,7 +72,7 @@ func TestEffectiveStateFoldsThePendingIntentsUnderAuthsRule(t *testing.T) {
 		"no intents":                       {stateDB{found: true, managedBy: s("stripe"), tier: s("team")}, "team", "stripe"},
 		"stripe intent on a stripe org":    {stateDB{found: true, managedBy: s("stripe"), tier: s("team"), pending: [][3]*string{{s("enterprise"), nil, stripe}}}, "enterprise", "stripe"},
 		"stripe intent on a manual org":    {stateDB{found: true, managedBy: s("manual"), tier: s("team"), pending: [][3]*string{{s("community"), nil, stripe}}}, "team", "manual"},
-		"stripe intent on a NULL managed":  {stateDB{found: true, tier: s("team"), pending: [][3]*string{{s("community"), nil, stripe}}}, "community", "<nil>"},
+		"stripe intent on a NULL managed":  {stateDB{found: true, tier: s("team"), pending: [][3]*string{{s("community"), nil, stripe}}}, "community", ""},
 		"admin manual then stripe":         {stateDB{found: true, managedBy: s("stripe"), tier: s("community"), pending: [][3]*string{{s("team"), s("manual"), admin}, {s("enterprise"), nil, stripe}}}, "team", "manual"},
 		"admin stripe frees a manual org":  {stateDB{found: true, managedBy: s("manual"), tier: s("team"), pending: [][3]*string{{s("community"), s("stripe"), admin}, {s("enterprise"), nil, stripe}}}, "enterprise", "stripe"},
 		"the newest pending intent counts": {stateDB{found: true, managedBy: s("stripe"), tier: s("community"), pending: [][3]*string{{s("team"), nil, stripe}, {s("enterprise"), nil, stripe}}}, "enterprise", "stripe"},

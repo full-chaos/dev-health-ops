@@ -12,12 +12,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/full-chaos/dev-health-ops/internal/platform/tierfold"
 )
 
 // The intent sources auth-service accepts.
 const (
-	SourceStripe = "stripe"
-	SourceAdmin  = "admin"
+	SourceStripe = tierfold.SourceStripe
+	SourceAdmin  = tierfold.SourceAdmin
 )
 
 // DB is a transaction of the writer (pgx.Tx satisfies it).
@@ -27,8 +29,8 @@ type DB interface {
 }
 
 // State is the organization's tier columns as they will be once its pending intents apply: the organizations row,
-// then each undelivered, not dead-lettered intent in sequence order under auth-service's rule (an admin intent sets
-// the tier and managed_by; a Stripe intent sets the tier unless managed_by is manual). Found is false with no row.
+// then each undelivered, not dead-lettered intent in sequence order under auth-service's own rule (tierfold.Apply).
+// After a fold a NULL column reads as "". Found is false with no row.
 type State struct {
 	Found           bool
 	Tier, ManagedBy *string
@@ -66,14 +68,14 @@ func Begin(ctx context.Context, db DB, org uuid.UUID) (State, error) {
 		return State{}, err
 	}
 	s := State{Found: true, Tier: tier, ManagedBy: managedBy}
-	for i := range tiers {
-		switch {
-		case sources[i] == SourceAdmin:
-			s.Tier, s.ManagedBy = &tiers[i], managed[i]
-		case s.ManagedBy == nil || *s.ManagedBy != "manual":
-			s.Tier = &tiers[i]
-		}
+	if len(tiers) == 0 {
+		return s, nil
 	}
+	foldTier, foldManaged := text(tier), text(managedBy)
+	for i := range tiers {
+		foldTier, foldManaged = tierfold.Apply(foldTier, foldManaged, sources[i], tiers[i], text(managed[i]))
+	}
+	s.Tier, s.ManagedBy = &foldTier, &foldManaged
 	return s, nil
 }
 
@@ -83,4 +85,12 @@ func Record(ctx context.Context, db DB, org uuid.UUID, tier string, managedBy *s
 	var seq int64
 	err := db.QueryRow(ctx, recordSQL, org, tier, managedBy, source, now).Scan(&seq)
 	return seq, err
+}
+
+// text is a nullable column as the fold reads it: NULL is "".
+func text(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }

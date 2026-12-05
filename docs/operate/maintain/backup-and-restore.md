@@ -305,7 +305,7 @@ copy: old password accepted=0 of 1, new password accepted=0 of 1 (...)`, and `at
 `*secrets*.json` files, a DSN with a password and a JWT; a file with a hit is removed from the artifact, named in `VERDICT` (the
 name only) and the job fails. The drill console goes to a file, not to the job log of a public repository: a clean console is printed to the job log after the scan, and a hit prints only `FAIL: leak in <file>` lines. On a host without `capped.sh` set `DRILL_CAPPED` to
 `scripts/drill-capped-timeout.sh` (`-t SECONDS -- CMD`), and `DRILL_GO_CACHE_ROOT` to a writable directory for the Go caches
-(default `/var/lib/oci-cache`); the drill stops with exit 2 when the capper, the cache root or `/proc/loadavg` is not usable.
+(default: the Go cache root of the drill host); the drill stops with exit 2 when the capper, the cache root or `/proc/loadavg` is not usable.
 
 How `b` is counted: in the unfenced drill it is every credential revoked (or principal disabled) after T that is not revoked on
 the PITR copy, absent rows included (a credential created and revoked after T does not exist on the copy). In the fenced drill

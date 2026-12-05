@@ -181,6 +181,7 @@ With `AUTH_MEMBERSHIP_ROUTES=true` and `AUTH_SSO_PROVIDERS_OWNED=true`, auth-ser
 
 - Each route has a row in `contracts/auth/v1/endpoint-profiles.auth-service.json` that admits the go-api workload token (`workload_token`) only. The seven routes mount together or not at all. They also need a provider secret key that opens (`SETTINGS_ENCRYPTION_KEY`). A missing gate is no start refusal.
 - At start, auth-service logs one line `sso provider routes` with `mounted` (`7/7` or `0/7`). With `0/7` it adds `reason`: `membership_routes_off`, `sso_providers_not_owned`, `sso_cipher_unusable` (a WARN line; every other form is INFO), or `auth_provisioning_profile_row_missing` with the `route` that has no row.
+- A switch-off roll after a switch-on period narrows the auth runtime role's grants on `public.sso_providers`: that roll sets `authService.migrate.acknowledgeGrantNarrowing` to the digest `TestTheSSOProvidersOffAckDigest` pins, and the next deploy change clears it. A switch-on roll widens and needs no acknowledgement.
 
 ### Organization write routes
 
@@ -227,6 +228,8 @@ With `AUTH_SSO_DOMAIN_PROOFS=true` and `AUTH_MEMBERSHIP_ROUTES=true`, auth-servi
 auth-service, `auth-migrate` and the grants pass always run as if auth-service owns users: the credential routes, the user-admin routes and every membership, invite, grant and service account verb are served, a sign-in stamps `public.users.last_login_at`, and the runtime role gets the users-owned grants. There is no users readiness check and no `503` credentials stub.
 
 - `AUTH_USERS_OWNED` (auth-service, `auth-migrate`): read once at start. `true` (any case) is accepted and logs nothing. Any other value (unset, empty, `false` or a value that is not a bool) is ignored with one WARN line per process (`AUTH_USERS_OWNED ignored: users are owned`, with the name, a `value_class` of `unset`, `empty`, `false` or `invalid`, and the value length; never the value); auth-service also ticks the counter `auth_users_owned_ignored_total{value_class}` once, `auth-migrate` writes the WARN only (it has no metrics provider); the process acts as owned and never refuses to start. `auth-migrate -check` does not read it.
+- The grants pass gives one fixed users-owned grant set: the `public.users` column writes, the organization and owner membership inserts, the membership, invite, delegated Start and user erase grants. No switch removes them, and `auth-migrate` has no `-defer-narrowing` (a run that passes it exits 2).
+- A switch turned off (`AUTH_ORG_WRITES_OWNED`, `AUTH_SSO_PROVIDERS_OWNED`, `AUTH_PLATFORM_ROLES_OWNED`) narrows in that roll's own grants pass. Set `authService.migrate.acknowledgeGrantNarrowing` for that one roll to the digest its test pins (`TestTheOrgWritesOffAckDigest`, `TestTheSSOProvidersOffAckDigest`, `TestThePlatformRolesOffAckDigest` in `internal/storage/postgres/authschema`), and clear it in the next deploy change. Old pods of that roll may answer `42501` on the switched-off writes until they are gone.
 - To roll back auth-service or `auth-migrate`, revert the image.
 
 go-api always acts as if auth-service owns users. It writes no `public.users` row: the admin users writes go to the user-admin routes above, and the credential routes go to auth-service.

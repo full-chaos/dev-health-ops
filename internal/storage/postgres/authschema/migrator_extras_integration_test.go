@@ -173,10 +173,10 @@ func TestMigratorLeftoverRevokeKeepsWhatAnotherRoleHoldsFromTheMigrator(t *testi
 	if after := aclOfRole(t, ctx, env, env.runtimeRole); strings.Join(after, "\n") != strings.Join(runtimeBefore, "\n") {
 		t.Errorf("the runtime role's rows changed:\nbefore %v\nafter  %v", runtimeBefore, after)
 	}
-	if _, err := Apply(ctx, env.migrator, env.options(true)); err == nil {
+	if _, err := Apply(ctx, env.migrator, env.options()); err == nil {
 		t.Fatal("Apply without the acknowledgement was not refused: the runtime rows should be a narrowing")
 	}
-	options := env.options(true)
+	options := env.options()
 	options.AcknowledgeNarrowing = retiredRefreshTokensAckDigest
 	if _, err := Apply(ctx, env.migrator, options); err != nil {
 		t.Fatalf("Apply with the acknowledgement: %v", err)

@@ -5,16 +5,14 @@ package authschema
 import (
 	"bytes"
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// TestPublicRowGrants: with the switch off the runtime role keeps the end of a
-// row and cannot start one; on, it holds the start's columns. No other column,
-// no DELETE, whatever the switch.
+// TestPublicRowGrants: the runtime role holds the end of a row and the start's
+// columns, on every run. No other column, no DELETE.
 func TestPublicRowGrants(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -25,13 +23,11 @@ func TestPublicRowGrants(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	offReads := sorted("admin_user_id", "ended_at", "expires_at", "id")
 	onReads := sorted("admin_user_id", "ended_at", "expires_at", "id", "target_org_id", "target_user_id")
 	inserts := sorted("id", "admin_user_id", "target_user_id", "target_org_id", "target_role", "created_at", "expires_at")
 	check := func(owned bool, reads, wantInsert []string) {
 		t.Helper()
 		options := env.options(&bytes.Buffer{})
-		options.UsersOwned = owned
 		conn, err := env.migration.Acquire(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -85,25 +81,13 @@ func TestPublicRowGrants(t *testing.T) {
 			}
 		}
 	}
-	off := env.options(&bytes.Buffer{})
-	if _, err := Apply(ctx, env.migration, off); err != nil {
-		t.Fatalf("Apply off: %v", err)
-	}
-	check(false, offReads, nil)
 	on := env.options(&bytes.Buffer{})
-	on.UsersOwned = true
 	if _, err := Apply(ctx, env.migration, on); err != nil {
-		t.Fatalf("Apply on: %v", err)
+		t.Fatalf("Apply: %v", err)
 	}
 	check(true, onReads, inserts)
-	_, err := Apply(ctx, env.migration, off)
-	var narrowed *NarrowingError
-	if !errors.As(err, &narrowed) {
-		t.Fatalf("turning the switch off: err = %v, want the narrowing refusal", err)
+	if _, err := Apply(ctx, env.migration, on); err != nil {
+		t.Fatalf("Apply again: %v", err)
 	}
-	off.AcknowledgeNarrowing = narrowed.Digest
-	if _, err := Apply(ctx, env.migration, off); err != nil {
-		t.Fatalf("Apply off with the acknowledgement: %v", err)
-	}
-	check(false, offReads, nil)
+	check(true, onReads, inserts)
 }

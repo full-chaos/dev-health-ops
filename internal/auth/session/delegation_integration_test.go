@@ -34,7 +34,7 @@ type delegationEnv struct {
 
 func newDelegationEnv(t *testing.T, ctx context.Context) *delegationEnv {
 	t.Helper()
-	e := newEnvOwned(t, ctx, true)
+	e := newEnv(t, ctx)
 	id, err := identity.New(identity.Config{Pool: e.runtime, Schema: e.schema})
 	if err != nil {
 		t.Fatal(err)

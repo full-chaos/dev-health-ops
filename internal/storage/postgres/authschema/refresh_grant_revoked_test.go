@@ -39,7 +39,7 @@ func (q heldQuerier) QueryRow(ctx context.Context, sql string, args ...any) pgx.
 // removal loses the old grant. Where the role holds nothing it sends no statement
 // on the table: the migration login holds no GRANT OPTION there any more.
 func TestTheGrantsPassRevokesTheRetiredRefreshTokensGrant(t *testing.T) {
-	options := Options{Schema: "auth", RuntimeRole: "rt", UsersOwned: true, RequirePublicTables: true}
+	options := Options{Schema: "auth", RuntimeRole: "rt", RequirePublicTables: true}
 	table := `"public"."refresh_tokens"`
 	for _, held := range []bool{true, false} {
 		statements, err := publicReadStatements(context.Background(), heldQuerier{held: held}, options, slog.New(slog.DiscardHandler))

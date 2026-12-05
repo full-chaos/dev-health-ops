@@ -11,7 +11,7 @@ import (
 // still holds there (the column grant PublicReadColumns gave before the table was retired), so a database the live
 // release migrated loses it. Where the role holds nothing it sends no statement on the table.
 func TestTheGrantsPassRevokesTheRetiredServiceCredentialsGrant(t *testing.T) {
-	options := Options{Schema: "auth", RuntimeRole: "rt", UsersOwned: true, RequirePublicTables: true}
+	options := Options{Schema: "auth", RuntimeRole: "rt", RequirePublicTables: true}
 	table := `"public"."internal_service_credentials"`
 	for _, held := range []bool{true, false} {
 		statements, err := publicReadStatements(context.Background(), heldQuerier{held: held}, options, slog.New(slog.DiscardHandler))

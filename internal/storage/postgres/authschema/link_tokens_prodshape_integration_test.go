@@ -45,7 +45,7 @@ func TestAMigratorOnTheNewAnchorSetRevokesTheOldLinkTokenGrantOrIssuesNothing(t 
 					t.Fatalf("the migrator holds a privilege beyond the anchor on public.%s after the move", table)
 				}
 			}
-			options := env.options(true)
+			options := env.options()
 			if !held {
 				if _, err := Apply(ctx, env.migrator, options); err != nil {
 					t.Fatalf("Apply as the migrator, runtime role holding nothing on the link-token tables: %v", err)

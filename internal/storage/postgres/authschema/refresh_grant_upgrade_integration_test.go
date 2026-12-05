@@ -60,7 +60,7 @@ func TestTheLiveReleaseRefreshTokensGrantLeavesWithTheAcknowledgedDigest(t *test
 		t.Fatalf("the live release state is not seeded: runtime holds %v", got)
 	}
 
-	options := env.options(true)
+	options := env.options()
 	_, err := Apply(ctx, env.migrator, options)
 	var narrowed *NarrowingError
 	if !errors.As(err, &narrowed) {
@@ -84,7 +84,7 @@ func TestTheLiveReleaseRefreshTokensGrantLeavesWithTheAcknowledgedDigest(t *test
 		t.Error("the runtime role still reads public.refresh_tokens")
 	}
 
-	if _, err := Apply(ctx, env.migrator, env.options(true)); err != nil {
+	if _, err := Apply(ctx, env.migrator, env.options()); err != nil {
 		t.Fatalf("the next Apply, without the acknowledgement: %v", err)
 	}
 }

@@ -207,7 +207,7 @@ func newOwnerMoveEnvOn(t *testing.T, ctx context.Context, kinds bool, instance *
 	env.migrator = env.pool(t, ctx, env.migratorRole)
 	env.runtime = env.pool(t, ctx, env.runtimeRole)
 
-	options := env.options(false)
+	options := env.options()
 	migrations, err := Migrations()
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +260,7 @@ func newOwnerMoveEnvOn(t *testing.T, ctx context.Context, kinds bool, instance *
 	if len(heldBack) > 0 && len(leftOut) == 0 {
 		t.Fatalf("the held-back migration creates %d table(s) and none is in the runtime posture: the filter would prove nothing", len(heldBack))
 	}
-	if err := applyRuntimeGrants(ctx, oldConn.Conn(), appliedPosture, env.options(true), nil); err != nil {
+	if err := applyRuntimeGrants(ctx, oldConn.Conn(), appliedPosture, env.options()); err != nil {
 		t.Fatalf("runtime grants as the superuser owner: %v", err)
 	}
 	return env
@@ -276,8 +276,8 @@ func (e *ownerMoveEnv) pool(t *testing.T, ctx context.Context, role string) *pgx
 	return pool
 }
 
-func (e *ownerMoveEnv) options(usersOwned bool) Options {
-	return Options{Schema: e.schema, RuntimeRole: e.runtimeRole, UsersOwned: usersOwned}
+func (e *ownerMoveEnv) options() Options {
+	return Options{Schema: e.schema, RuntimeRole: e.runtimeRole}
 }
 
 func (e *ownerMoveEnv) moveOptions(apply bool) OwnerMoveOptions {
@@ -407,7 +407,7 @@ func TestOwnerMoveUpgradeFromSuperuserOwned(t *testing.T) {
 		t.Fatalf("the new owner is a superuser (%v)", err)
 	}
 
-	options := env.options(true)
+	options := env.options()
 	result, err := Apply(ctx, env.migrator, options)
 	if err != nil {
 		t.Fatalf("Apply as the migrator after the move: %v", err)
@@ -695,7 +695,7 @@ func TestSchemaOwnerPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.move(t, ctx, env.moveOptions(true))
-	pinned := env.options(true)
+	pinned := env.options()
 	pinned.SchemaOwnerRole = env.migratorRole
 	if _, err := Apply(ctx, env.migrator, pinned); err != nil {
 		t.Fatalf("Apply under the pin after the move: %v", err)
@@ -776,7 +776,7 @@ func TestRollbackToTheOldLoginNeedsTheReverseMove(t *testing.T) {
 	defer cancel()
 	env := newOwnerMoveEnv(t, ctx, false)
 	env.move(t, ctx, env.moveOptions(true))
-	if _, err := Apply(ctx, env.migrator, env.options(true)); err != nil {
+	if _, err := Apply(ctx, env.migrator, env.options()); err != nil {
 		t.Fatalf("Apply as the migrator: %v", err)
 	}
 	var held bool
@@ -784,9 +784,11 @@ func TestRollbackToTheOldLoginNeedsTheReverseMove(t *testing.T) {
 	if err := env.admin.QueryRow(ctx, probe, env.runtimeRole).Scan(&held); err != nil || !held {
 		t.Fatalf("the runtime role lacks INSERT (email) on public.users before the narrowing (%v)", err)
 	}
-	// users-owned off narrows the runtime role; on the old login the REVOKE reaches only rows the old login granted.
-	narrow := env.options(false)
-	_, _ = Grants(ctx, env.old, narrow)
+	// A narrowing on the old login (the runtime role loses INSERT (email) on public.users) reaches only rows the old
+	// login granted: the REVOKE ALL of the grants pass leaves the migrator-granted row.
+	if _, err := env.old.Exec(ctx, fmt.Sprintf(`REVOKE ALL ON TABLE public.users FROM %s`, Quote(mustValidatedIdentifier(env.runtimeRole)))); err != nil {
+		t.Fatal(err)
+	}
 	if err := env.admin.QueryRow(ctx, probe, env.runtimeRole).Scan(&held); err != nil {
 		t.Fatal(err)
 	}
@@ -874,7 +876,7 @@ func TestMigratorKeepsThePlatformOwnerRowRightAfterTheMove(t *testing.T) {
 	defer cancel()
 	env := newOwnerMoveEnv(t, ctx, false)
 	env.move(t, ctx, env.moveOptions(true))
-	if _, err := Apply(ctx, env.migrator, env.options(true)); err != nil {
+	if _, err := Apply(ctx, env.migrator, env.options()); err != nil {
 		t.Fatalf("Apply as the migrator: %v", err)
 	}
 	const holder = "00000000-0000-4000-8000-000000103521"
@@ -896,7 +898,7 @@ func TestWidenedManifestFailsClosedUntilGrantsOnlyRuns(t *testing.T) {
 	defer cancel()
 	env := newOwnerMoveEnv(t, ctx, false)
 	env.move(t, ctx, env.moveOptions(true))
-	options := env.options(true)
+	options := env.options()
 	if _, err := Apply(ctx, env.migrator, options); err != nil {
 		t.Fatalf("Apply as the migrator: %v", err)
 	}
@@ -936,7 +938,7 @@ func TestSchemaOwnerPinExceptsOnlyThePushLifecycleFunctionOfTheWriter(t *testing
 	defer cancel()
 	env := newOwnerMoveEnv(t, ctx, false)
 	env.move(t, ctx, env.moveOptions(true))
-	if _, err := Apply(ctx, env.migrator, env.options(true)); err != nil {
+	if _, err := Apply(ctx, env.migrator, env.options()); err != nil {
 		t.Fatalf("Apply as the migrator: %v", err)
 	}
 	const function = "auth." + PushLifecycleFunction + PushLifecycleFunctionSignature
@@ -948,7 +950,7 @@ func TestSchemaOwnerPinExceptsOnlyThePushLifecycleFunctionOfTheWriter(t *testing
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	pinned := env.options(true)
+	pinned := env.options()
 	pinned.SchemaOwnerRole = env.migratorRole
 
 	pinned.PushLifecycleWriterRole = env.writerRole
@@ -978,7 +980,7 @@ func TestPinFailsAfterARestoreBringsTheOldOwnerBackAndOwnerMoveFixesIt(t *testin
 	defer cancel()
 	env := newOwnerMoveEnv(t, ctx, false)
 	env.move(t, ctx, env.moveOptions(true))
-	pinned := env.options(true)
+	pinned := env.options()
 	pinned.SchemaOwnerRole = env.migratorRole
 	if _, err := Apply(ctx, env.migrator, pinned); err != nil {
 		t.Fatalf("Apply under the pin after the move: %v", err)

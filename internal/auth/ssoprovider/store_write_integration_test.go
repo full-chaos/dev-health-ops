@@ -53,7 +53,7 @@ func TestEveryProviderWriteCommitsAsTheRuntimeRoleWithOneAuditRowAndNoOutboxRow(
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true, SSOProvidersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, SSOProvidersOwned: true}); err != nil {
 		t.Fatalf("authschema.Apply: %v", err)
 	}
 	cfg := admin.Config().Copy()

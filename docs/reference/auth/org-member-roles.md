@@ -123,7 +123,6 @@ is consumed once.
 | 409 | `organization_suspended` | The organization is suspended. |
 | 409 | `invite_pending`, `invite_not_pending` | An invite state rule. |
 | 409 | `state_changed` | The row moved while the write ran. |
-| 409 | `users_not_owned` | Reserved: auth-service always owns users, so no verb answers it. |
 
 Each write puts one audit row and one provisioning event in its commit. The audit events are
 `auth.membership.added`, `auth.membership.role_changed`, `auth.membership.ownership_transferred` and

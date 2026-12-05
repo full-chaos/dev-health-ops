@@ -87,7 +87,6 @@ A blind margin restore cannot undo a revocation or a shortened expiry made after
 | 409 | `key_none` | Rotate on an account with no live key. |
 | 409 | `key_rotating` | Rotate during an overlap. |
 | 409 | `state_changed` | The owner or organization changed while the verb ran. Disable reads again once before it answers this. |
-| 409 | `users_not_owned` | Reserved: auth-service always owns users, so no verb answers it. |
 | 503 | `store_unavailable` | The store failed. Nothing was written. |
 
 ## Audit and events

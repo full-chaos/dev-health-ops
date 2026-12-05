@@ -12,7 +12,7 @@ name_bad_form	422 detail[] string_unicode body.<field> (python and the earlier g
 email_taken	forwarded to auth-service: its answer	202 {message} Check your email to continue	same	-	TestRegisterRouteRefusalsMatchTheCheckedInTable
 rate_limited	429 detail{message} Rate limit exceeded. Please try again later.	429 detail{message} Rate limit exceeded. Please try again later.	same	-	TestRegisterRouteRefusalsMatchTheCheckedInTable
 spoofed_forwarded_header	client address from the trusted-proxy rule	client address from the trusted-proxy rule	same	-	TestRegisterRouteIgnoresAForwardedHeaderFromAnUntrustedPeer
-users_owned_moved_refusal	moved-operation refusal without the credentials forward, on every AUTH_USERS_OWNED value	route exists only when AUTH_USERS_OWNED is on	same	-	TestRegisterRouteIsMountedAsGoAPIsPattern
+users_owned_moved_refusal	moved-operation refusal without the credentials forward, on every AUTH_USERS_OWNED value	route is mounted with the credential routes: users are always owned	same	-	TestRegisterRouteIsMountedAsGoAPIsPattern
 org_created_at_register	forwarded to auth-service: its answer	the same rows, new rows only, in the user's transaction	same	-	identity/local:TestRegisterCreatesTheOrganizationAndOwnerMembershipWithTheUser
 org_setting_off	forwarded to auth-service: its answer	the same, parsed by the same function	same	-	TestRegisterRouteOrganizationSettingParsesAsGoAPIDoes
 email_collision_rolls_back_org	forwarded to auth-service: its answer	one transaction	same	-	identity/local:TestAnEmailCollisionRollsBackTheOrganizationAndMembership

@@ -128,7 +128,6 @@ The answer is the same for all three: `grant_id`, `organization_id`, `principal_
 | 400 | `nothing_to_change` | An update names no role and no expiry, or both `expires_at` and `clear_expiry`. |
 | 403 | `admin_required`, `principal_deactivated`, `superuser_required` | The actor rule refuses. A grant that does not exist and a grant of another organization answer an actor the same way. |
 | 404 | `grant_not_found`, `organization_not_found`, `principal_not_found` | The row is not there, for an actor the rule allows. |
-| 409 | `users_not_owned` | Reserved: auth-service always owns users, so no verb answers it. |
 | 409 | `organization_suspended` | The organization is suspended. |
 | 409 | `grantee_not_member` | The grantee is not an active member of the organization. |
 | 409 | `already_granted` | A live grant of the same principal, role and key exists. |

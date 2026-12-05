@@ -1880,6 +1880,122 @@
         "workload_token"
       ],
       "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and organization role, the organization and the proof row are read live for each request.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and domain, at most 4 KiB. The domain is trimmed, one trailing dot is cut and it is lower-cased; a name that is not a public DNS name (one label, an IP address, a non-ASCII name, or a name under a local-use suffix) is 400 sso_domain_not_public before any row is read. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not an active superuser or an owner or admin of the organization gets 403 (principal_deactivated or admin_required) before any proof is read; an unknown organization is 404 organization_not_found to an actor the rule allows; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. A domain whose proof in the organization is verified and current is 409 sso_domain_already_verified; a pending proof is re-issued with a new token. The token is 32 bytes from crypto/rand in unpadded base64url; it is in this answer only, and only its SHA-256 is stored; the write commits with one audit row (auth.sso_domain_proof.issued). The answer is domain, record_name (_devhealth-sso. followed by the domain), record_value (devhealth-sso= followed by the token), state pending and expires_at (7 days).",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/sso/domains/issue [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer, a workload token of any other subject or audience included, is refused before any read and before the body is read; then the actor must be an active superuser or an owner or admin of the organization (provisioningHandlers.precheck), checked on the live users and membership rows before any proof is read. The routes mount only with AUTH_SSO_DOMAIN_PROOFS (default off), AUTH_MEMBERSHIP_ROUTES and the shared rate-limit store."
+      },
+      "route": "/internal/v1/sso/domains/issue",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_ssodomain.go",
+        "line": 26
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and organization role, the organization and the proof row are read live for each request.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and domain, at most 4 KiB. The domain is trimmed, one trailing dot is cut and it is lower-cased; a name that is not a public DNS name (one label, an IP address, a non-ASCII name, or a name under a local-use suffix) is 400 sso_domain_not_public before any row is read. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not an active superuser or an owner or admin of the organization gets 403 (principal_deactivated or admin_required) before any proof is read; an unknown organization is 404 organization_not_found to an actor the rule allows; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. Each organization has 10 verifies per hour (auth_svc_sso_domain_verify), charged before any proof is read: past it 429 rate_limited with no lookup, and a rate-limit store error is 503, never a pass. A proof that is not in the organization (one of another organization included) is 404 sso_domain_proof_not_found. The check is one DNS TXT lookup of the rooted record name (5 s bound): outcome verified (valid 365 days; another organization's claim past its validity is first lapsed to pending), not_verified with reason no_record, mismatch or expired (a verified proof whose record is gone lapses to pending), or indeterminate (the lookup failed: nothing is written and the error text is not shown). A domain another organization holds verified and current is 409 sso_domain_claimed, which names no organization; a proof that changed during the check is 409 sso_domain_proof_changed. A written check commits with its audit row. The answer is domain, state, checked_at, verified_at, expires_at, created_at, updated_at, outcome and reason.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/sso/domains/verify [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer, a workload token of any other subject or audience included, is refused before any read and before the body is read; then the actor must be an active superuser or an owner or admin of the organization (provisioningHandlers.precheck), checked on the live users and membership rows before any proof is read. The routes mount only with AUTH_SSO_DOMAIN_PROOFS (default off), AUTH_MEMBERSHIP_ROUTES and the shared rate-limit store."
+      },
+      "route": "/internal/v1/sso/domains/verify",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_ssodomain.go",
+        "line": 27
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and organization role, the organization and the proof row are read live for each request.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and the optional limit (1 to 100, default 50) and offset, at most 4 KiB. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not an active superuser or an owner or admin of the organization gets 403 (principal_deactivated or admin_required) before any proof is read; an unknown organization is 404 organization_not_found to an actor the rule allows; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. The answer is items (domain, state, checked_at, verified_at, expires_at, created_at, updated_at), total, limit and offset; no token and no token digest is in it.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/sso/domains/list [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer, a workload token of any other subject or audience included, is refused before any read and before the body is read; then the actor must be an active superuser or an owner or admin of the organization (provisioningHandlers.precheck), checked on the live users and membership rows before any proof is read. The routes mount only with AUTH_SSO_DOMAIN_PROOFS (default off), AUTH_MEMBERSHIP_ROUTES and the shared rate-limit store."
+      },
+      "route": "/internal/v1/sso/domains/list",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_ssodomain.go",
+        "line": 28
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and organization role, the organization and the proof row are read live for each request.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and domain, at most 4 KiB. The domain is trimmed, one trailing dot is cut and it is lower-cased; a name that is not a public DNS name (one label, an IP address, a non-ASCII name, or a name under a local-use suffix) is 400 sso_domain_not_public before any row is read. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not an active superuser or an owner or admin of the organization gets 403 (principal_deactivated or admin_required) before any proof is read; an unknown organization is 404 organization_not_found to an actor the rule allows; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. A proof that is not in the organization (one of another organization included) is 404 sso_domain_proof_not_found and nothing is written. The delete commits with one audit row (auth.sso_domain_proof.deleted). The answer is 204 with no body.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/sso/domains/delete [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer, a workload token of any other subject or audience included, is refused before any read and before the body is read; then the actor must be an active superuser or an owner or admin of the organization (provisioningHandlers.precheck), checked on the live users and membership rows before any proof is read. The routes mount only with AUTH_SSO_DOMAIN_PROOFS (default off), AUTH_MEMBERSHIP_ROUTES and the shared rate-limit store."
+      },
+      "route": "/internal/v1/sso/domains/delete",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_ssodomain.go",
+        "line": 29
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the organization's status and aggregate revision are read live, in one statement, on every call.",
       "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials; a body that is not exactly one canonical organization_id is 400 malformed; an organization that does not exist is 404 organization_not_found, named to any holder of the service credential or of the go-api workload token; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. The answer is the organization_id, its status and its revision read in one statement. The route writes nothing and no audit row.",
       "gaps": [],
@@ -2960,5 +3076,5 @@
     }
   ],
   "schema_version": "endpoint-profile.v1",
-  "source_commit": "187f4ed7748fd5f1875882d70536a85cfe99ca41"
+  "source_commit": "1c9006bb6db91e675f442cd2112044d781413e3d"
 }

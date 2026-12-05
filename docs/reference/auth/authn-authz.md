@@ -268,6 +268,10 @@ auth-service has 48 profile rows. Its routes do not carry an `action` field. The
 | `POST /internal/v1/sso/providers/delete` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/sso/providers/activate` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/sso/providers/deactivate` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/sso/domains/issue` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/sso/domains/verify` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/sso/domains/list` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/sso/domains/delete` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/service-accounts/create` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/service-accounts/disable` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/service-accounts/enable` | protected | `workload_token` | `org_scoped` |

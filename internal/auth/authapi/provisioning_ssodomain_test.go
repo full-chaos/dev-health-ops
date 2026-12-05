@@ -230,9 +230,16 @@ func newDomainFixture(t *testing.T, rows []byte, store httpapi.CounterStore) *do
 	return d
 }
 
+// domainRows is the embedded document: it holds the four rows.
 func domainRows(t *testing.T) []byte {
 	t.Helper()
-	return docWithRows(t, SSODomainPatterns()...)
+	return nil
+}
+
+// domainDocWithoutRows is the embedded document without the four rows.
+func domainDocWithoutRows(t *testing.T) []byte {
+	t.Helper()
+	return embeddedDocWithoutRoutes(t, SSODomainPatterns()...)
 }
 
 func newMountedDomainFixture(t *testing.T) *domainFixture {
@@ -276,14 +283,18 @@ func decodeJSON(t *testing.T, response *httptest.ResponseRecorder) map[string]an
 	return doc
 }
 
-// The routes stay dark on the embedded document: it holds no row for them, so none mounts and no refusal is raised.
-func TestSSODomainRoutesStayUnmountedWithoutTheirRows(t *testing.T) {
-	d := newDomainFixture(t, nil, httpapi.NewMemoryCounters(nil))
-	if d.routes != 0 {
-		t.Fatalf("%d SSO domain proof routes mounted on the embedded document, want none (the rows ship later)", d.routes)
+// The embedded document holds a row for each route, admitting the go-api workload token only, so the four mount on it;
+// without the rows (a document that drops them) none mounts and no refusal is raised.
+func TestSSODomainRoutesMountOnTheEmbeddedDocument(t *testing.T) {
+	if err := SSODomainRowsError(nil); err != nil {
+		t.Fatalf("the embedded document lacks an SSO domain proof row: %v", err)
 	}
-	if err := SSODomainRowsError(nil); err == nil {
-		t.Fatal("the embedded document holds every SSO domain proof row: this change must not ship them")
+	if d := newDomainFixture(t, nil, httpapi.NewMemoryCounters(nil)); d.routes != SSODomainRouteCount() {
+		t.Fatalf("%d SSO domain proof routes mounted on the embedded document, want %d", d.routes, SSODomainRouteCount())
+	}
+	d := newDomainFixture(t, domainDocWithoutRows(t), httpapi.NewMemoryCounters(nil))
+	if d.routes != 0 {
+		t.Fatalf("%d SSO domain proof routes mounted without their rows, want none", d.routes)
 	}
 	for _, c := range domainRouteCases() {
 		if response := d.post(c.path, c.body(d, d.owner), nil); response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
@@ -292,10 +303,6 @@ func TestSSODomainRoutesStayUnmountedWithoutTheirRows(t *testing.T) {
 	}
 	if d.proofs.calls != 0 || d.txt.lookups() != 0 {
 		t.Fatalf("an unmounted route reached the store (%d) or the resolver (%d)", d.proofs.calls, d.txt.lookups())
-	}
-	// The positive control: the same fixture with the rows mounts all four.
-	if mounted := newDomainFixture(t, domainRows(t), httpapi.NewMemoryCounters(nil)); mounted.routes != SSODomainRouteCount() {
-		t.Fatalf("with their rows %d routes mounted, want %d", mounted.routes, SSODomainRouteCount())
 	}
 }
 
@@ -694,10 +701,10 @@ func TestSSODomainStoreFaultIsUnavailable(t *testing.T) {
 	}
 }
 
-// A request with no Authorization header is 404 while the routes are dark (no rows: nothing is mounted) and the one 401
+// A request with no Authorization header is 404 while the routes are not mounted (no rows) and the one 401
 // invalid_credentials once they mount, before any actor, store or resolver read.
 func TestSSODomainRoutesWithNoBearerAre404WhileDarkAnd401Mounted(t *testing.T) {
-	dark := newDomainFixture(t, nil, httpapi.NewMemoryCounters(nil))
+	dark := newDomainFixture(t, domainDocWithoutRows(t), httpapi.NewMemoryCounters(nil))
 	mounted := newMountedDomainFixture(t)
 	for _, c := range domainRouteCases() {
 		if response := dark.post(c.path, c.body(dark, dark.owner), map[string]string{}); response.Code != http.StatusNotFound {

@@ -90,3 +90,29 @@ func TestSSODomainRoutesAreUnregisteredWithTheSwitchUnsetOrFalse(t *testing.T) {
 		t.Fatalf("true: %d SSO domain proof routes registered, want 4 (the cell cannot see the routes)", got)
 	}
 }
+
+// A value that is neither true nor false ticks devhealth_api_sso_domain_proofs_ignored_total{value_class="invalid"} once on
+// the operator /metrics, and its WARN carries value_class and value_len, never the value; unset, empty, false and true tick
+// nothing (product rule 3: WARN + counter, never a start refusal).
+func TestSSODomainProofsGarbageValueTicksTheIgnoredCounterAndNeverLogsTheValue(t *testing.T) {
+	const series = `devhealth_api_sso_domain_proofs_ignored_total{value_class="invalid"}`
+	const garbage = "garbage-synthetic-14958"
+	proxied := func(value string) map[string]string {
+		return map[string]string{SSODomainProofsEnv: value, "AUTH_PROXY_URL": "http://auth-service:8095", "AUTH_PROXY_SESSIONS": "true"}
+	}
+	for _, values := range []map[string]string{nil, proxied(""), proxied("false"), proxied("true")} {
+		before := seriesValue(proxyMetrics(t), series)
+		parseSSODomainProofsFor(t, values)
+		if delta := seriesValue(proxyMetrics(t), series) - before; delta != 0 {
+			t.Errorf("%v: counter delta %v, want 0", values, delta)
+		}
+	}
+	before := seriesValue(proxyMetrics(t), series)
+	on, logs := parseSSODomainProofsFor(t, proxied(garbage))
+	if delta := seriesValue(proxyMetrics(t), series) - before; on || delta != 1 {
+		t.Fatalf("garbage value: on=%v counter delta %v, want off and 1", on, delta)
+	}
+	if !strings.Contains(logs, "value_class=invalid") || !strings.Contains(logs, "value_len=23") || strings.Contains(logs, garbage) {
+		t.Fatalf("garbage value WARN %q, want value_class=invalid and value_len=23 and never the value", logs)
+	}
+}

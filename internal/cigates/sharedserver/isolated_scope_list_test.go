@@ -84,6 +84,7 @@ var isolatedTests = map[string][]string{
 		"TestLedgerTheRealChainRecordsItsRevisions",
 		"TestLedgerTwoRowAlembicVersion",
 		"TestLegacyGrantCensusProofs",
+		"TestMCPRightOnlyAsAskDevProofs",
 		"TestPreflightCommand",
 		"TestPreflightIsReadOnly",
 		"TestPreflightMatchesTheHookOverTheStateGrid",

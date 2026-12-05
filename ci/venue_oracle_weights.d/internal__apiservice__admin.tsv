@@ -1,5 +1,6 @@
 internal/apiservice/admin	TestAProviderChangeNeverKeepsTheOldVendorsKey	30
 internal/apiservice/admin	TestAdminFeatureOverrideCreateStoresCanonicalAskDevKey	28
+internal/apiservice/admin	TestAdminFeatureOverrideCreateStoresTheGivenFlag	28
 internal/apiservice/admin	TestAuditLogDisplayNamesVenueOracle	60
 internal/apiservice/admin	TestCreateOrgInviteVenueOracle	62
 internal/apiservice/admin	TestCredentialDeleteVenueOracle	61

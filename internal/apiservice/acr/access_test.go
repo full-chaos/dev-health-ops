@@ -760,36 +760,30 @@ func TestAccessStoreFailsClosedOnASessionStateFault(t *testing.T) {
 	}
 }
 
-// CHAOS-3695 (chris 2026-08-10, "ACR = Ask Dev"): the access read's
-// agent_context_runtime is ask_dev OR the legacy agent_context_runtime grant,
-// so no org loses ACR while the legacy grants retire (CHAOS-12292), and an
-// org with ask_dev alone gains it. ask_dev itself is unchanged.
-func TestPrincipalAccessAgentContextRuntimeIsAskDevOrTheLegacyGrant(t *testing.T) {
-	for _, tc := range []struct{ askDev, legacy bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		t.Run(fmt.Sprintf("ask_dev=%v agent_context_runtime=%v", tc.askDev, tc.legacy), func(t *testing.T) {
+// CHAOS-14926 (owner decision on CHAOS-14922: hosted MCP and Ask Dev are two entitlements): the access read serves each entitlement
+// from its own grant. agent_context_runtime is the agent_context_runtime decision only; ask_dev does not open it, and
+// agent_context_runtime does not open ask_dev. The answer line logs no ACR basis.
+func TestPrincipalAccessAgentContextRuntimeIsItsOwnGrant(t *testing.T) {
+	for _, tc := range []struct{ askDev, runtime bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("ask_dev=%v agent_context_runtime=%v", tc.askDev, tc.runtime), func(t *testing.T) {
 			f := newAccessFixture()
-			f.features.allowed = map[string]bool{"ask_dev": tc.askDev, "agent_context_runtime": tc.legacy}
+			f.features.allowed = map[string]bool{"ask_dev": tc.askDev, "agent_context_runtime": tc.runtime}
 			got, err := f.store().Access(context.Background(), AccessQuery{OrgID: accessOrg, UserID: accessUser})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.AskDev != tc.askDev || got.AgentContextRuntime != (tc.askDev || tc.legacy) {
-				t.Fatalf("ask_dev=%v agent_context_runtime=%v, want %v and %v", got.AskDev, got.AgentContextRuntime, tc.askDev, tc.askDev || tc.legacy)
-			}
-			// The basis (CHAOS-12292 counts the orgs on the legacy grant alone)
-			// is on the Info answer line, and only there: never in the body.
-			wantBasis := map[[2]bool]string{{false, false}: "none", {true, false}: "ask_dev", {false, true}: "agent_context_runtime", {true, true}: "both"}[[2]bool{tc.askDev, tc.legacy}]
-			if got.ACRBasis != wantBasis {
-				t.Fatalf("ACRBasis = %q, want %q", got.ACRBasis, wantBasis)
+			if got.AskDev != tc.askDev || got.AgentContextRuntime != tc.runtime {
+				t.Fatalf("ask_dev=%v agent_context_runtime=%v, want %v and %v", got.AskDev, got.AgentContextRuntime, tc.askDev, tc.runtime)
 			}
 			var logs bytes.Buffer
 			rec := do(accessServer(t, f.store(), accessCreds(), Deps{Logger: slog.New(slog.NewJSONHandler(&logs, nil))}),
 				accessPath(accessOrg.String(), accessUser.String(), ""), "Bearer "+accessToken)
-			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "acr_entitlement_basis") {
-				t.Fatalf("status %d body %s, want 200 without the basis", rec.Code, rec.Body.String())
+			wantEntitlements := fmt.Sprintf(`"entitlements":{"ask_dev":%v,"agent_context_runtime":%v}`, tc.askDev, tc.runtime)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantEntitlements) {
+				t.Fatalf("status %d body %s, want 200 with %s", rec.Code, rec.Body.String(), wantEntitlements)
 			}
-			if !strings.Contains(logs.String(), `"acr_entitlement_basis":"`+wantBasis+`"`) {
-				t.Fatalf("the Info answer line lacks acr_entitlement_basis=%s:\n%s", wantBasis, logs.String())
+			if strings.Contains(logs.String(), "acr_entitlement_basis") {
+				t.Fatalf("the answer line still logs an ACR basis:\n%s", logs.String())
 			}
 		})
 	}

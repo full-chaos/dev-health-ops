@@ -294,7 +294,7 @@ var optionRegistry = []Option{
 	},
 	{
 		Flag: "users-owned", Env: EnvUsersOwned, Kind: KindString, Default: "false", Group: GroupSession,
-		Usage: "ignored: users are always owned. Unset, empty or false logs one WARN at start; true (any case) logs none; any other value refuses to start before the database connect",
+		Usage: "ignored: users are always owned. true (any case) logs nothing; any other value, flag or environment (unset, empty, false or not a bool), logs one WARN at start (value class and length, never the value) and the start goes on",
 	},
 	{
 		Flag: "sso-jit", Env: EnvSSOJIT, Kind: KindString, Default: "false", Group: GroupSession,

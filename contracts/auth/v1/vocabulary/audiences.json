@@ -1,5 +1,5 @@
 {
-  "description": "Every token audience the Auth Control Plane names, with the credential class that may carry it. A user access token (access-token.v1) carries only an audience whose classes include user_access_token; any other value is refused. A workload token (workload-token.v1) carries only an audience whose classes include workload_token. A service account token (service-account-token.v1) carries only an audience whose classes include service_account_token: dev-health-api alone. Further workload audiences are added with the workload registration that uses them (no speculative values, CHAOS-10194).",
+  "description": "Every token audience the Auth Control Plane names, with the credential class that may carry it. A user access token (access-token.v1) carries only an audience whose classes include user_access_token; any other value is refused. A workload token (workload-token.v1) carries only an audience whose classes include workload_token. A service account token (service-account-token.v1) carries only an audience whose classes include service_account_token: dev-health-api alone. Further workload audiences are added with the workload registration that uses them (no speculative values, CHAOS-10194). The audience query-api lists no class: its only class, the effective-principal envelope, is deleted, and no token may carry it.",
   "audiences": [
     {
       "audience": "dev-health-api",
@@ -43,9 +43,7 @@
     },
     {
       "audience": "query-api",
-      "classes": [
-        "effective_principal_envelope"
-      ],
+      "classes": [],
       "services": [
         "dev-health-query-api"
       ]

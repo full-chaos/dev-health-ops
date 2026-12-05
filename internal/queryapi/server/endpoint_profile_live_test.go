@@ -355,7 +355,7 @@ func newLiveREST(t *testing.T, pattern string, shape func(*accessStore)) *liveRE
 	})
 	return &liveREST{
 		handler:  mux,
-		envelope: iaEnvelope(t, priv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"}),
+		envelope: iaEnvelope(t, priv, retiredEnvelope{OrgID: ecOrg.String(), Role: "admin"}),
 		user:     minter.mint(ecUser, nil, nil),
 		orgless:  minter.mint(ecUser, map[string]any{"org_id": nil}, nil),
 		store:    store,

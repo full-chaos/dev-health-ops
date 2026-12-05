@@ -69,11 +69,10 @@ func orgAdminWriteRouteCases() []orgWriteRouteCase {
 	}
 }
 
-// orgAdminWriteDoc is the embedded document with planted rows for the two organization admin write routes: the embedded
-// document has none yet (they ship with the rows PR), so every cell that needs the routes mounted plants them.
+// orgAdminWriteDoc is the embedded endpoint-profile document (nil), which holds the two organization admin write rows.
 func orgAdminWriteDoc(t testing.TB) []byte {
 	t.Helper()
-	return docWithRows(t, PatternOrgAdminUpdate, PatternOrgTierApply)
+	return nil
 }
 
 func TestOrgAdminWriteRoutesAreWorkloadOperationsWithTheirRows(t *testing.T) {
@@ -87,27 +86,25 @@ func TestOrgAdminWriteRoutesAreWorkloadOperationsWithTheirRows(t *testing.T) {
 		}
 	}
 	if err := OrgAdminWriteRowsError(orgAdminWriteDoc(t)); err != nil {
-		t.Fatalf("the planted document: %v", err)
+		t.Fatalf("the embedded document: %v", err)
 	}
 }
 
-// The embedded document carries no row for the organization admin write routes yet, so they are not mounted: a request
-// is answered as an unknown route and reaches no store, actor or key set. The profile and onboarding routes, whose rows
-// the embedded document holds, stay mounted.
-func TestOrgAdminWriteRoutesAreNotMountedWithTheEmbeddedDocument(t *testing.T) {
+// The embedded document holds both organization admin write rows, each admitting exactly the go-api workload token: the
+// routes mount on it, both together, and serve the go-api workload token; the profile and onboarding routes stay mounted.
+func TestOrgAdminWriteRoutesMountOnTheEmbeddedDocument(t *testing.T) {
 	t.Parallel()
-	var missing *ProvisioningRowError
-	if err := OrgAdminWriteRowsError(nil); !errors.As(err, &missing) {
-		t.Fatalf("OrgAdminWriteRowsError(embedded) = %v, want a missing row", err)
+	if err := OrgAdminWriteRowsError(nil); err != nil {
+		t.Fatalf("OrgAdminWriteRowsError(embedded) = %v, want nil", err)
 	}
 	f := newProvFixtureFor(t, nil, nil)
 	for _, c := range orgAdminWriteRouteCases() {
-		if response := f.post(c.path, c.body(f, f.super), nil); response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
-			t.Errorf("%s with the embedded document: %d, want unmounted", c.op, response.Code)
+		if response := f.post(c.path, c.body(f, f.super), nil); response.Code != http.StatusOK {
+			t.Errorf("%s with the embedded document: %d %s, want 200", c.op, response.Code, response.Body)
 		}
 	}
-	if f.orgAdminWriter.calls() != 0 || f.users.reads != 0 || f.w.keys.reads != 0 {
-		t.Fatalf("an unmounted route reached the store (%d), an actor (%d) or the key set (%d)", f.orgAdminWriter.calls(), f.users.reads, f.w.keys.reads)
+	if f.orgAdminWriter.calls() != OrgAdminWriteRouteCount() {
+		t.Fatalf("store calls %d, want %d", f.orgAdminWriter.calls(), OrgAdminWriteRouteCount())
 	}
 	if response := f.post(PatternOrgProfile, orgWriteRouteCases()[0].body(f, f.owner), nil); response.Code != http.StatusOK {
 		t.Fatalf("the profile route with the embedded document: %d %s, want 200", response.Code, response.Body)
@@ -159,7 +156,13 @@ func TestOrgAdminWriteRoutesRefuseUserTokens(t *testing.T) {
 func TestOrgAdminWriteRoutesMountOnlyWithTheirRows(t *testing.T) {
 	t.Parallel()
 	for _, c := range orgAdminWriteRouteCases() {
-		f := newProvFixtureFor(t, docWithRows(t, c.path), nil)
+		var others []string
+		for _, other := range orgAdminWriteRouteCases() {
+			if other.path != c.path {
+				others = append(others, other.path)
+			}
+		}
+		f := newProvFixtureFor(t, embeddedDocWithoutRoutes(t, others...), nil)
 		for _, other := range orgAdminWriteRouteCases() {
 			if response := f.post(other.path, other.body(f, f.super), nil); response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
 				t.Fatalf("with the %s row alone, %s: %d, want both routes unmounted", c.op, other.op, response.Code)

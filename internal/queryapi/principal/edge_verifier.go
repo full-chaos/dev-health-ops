@@ -1,3 +1,5 @@
+// Package principal holds query-api's edge verifier for user access tokens. query-api has no verifier for the retired
+// effective-principal envelope: it refuses one like any unaccepted bearer.
 package principal
 
 import (

@@ -226,3 +226,27 @@ func TestTheRealRegistryPresentsTheWebAssertionInBothHeaders(t *testing.T) {
 		}
 	}
 }
+
+// A deleted class still reaches every gate: LoadClasses appends it with its Bearer EdDSA typ jwt carrier, and refuses a
+// registry that names it again.
+func TestLoadClassesKeepsTheDeletedEnvelopeCarrier(t *testing.T) {
+	classes, err := LoadClasses(authv1.CredentialClasses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(classes, func(c Class) bool { return c.ID == "effective_principal_envelope" })
+	if index < 0 {
+		t.Fatal("the deleted envelope class is not among the gate classes")
+	}
+	carrier, ok, err := CarrierFor(classes[index], Options{Mint: fakeMint})
+	if err != nil || !ok {
+		t.Fatalf("the envelope has no carrier: ok %v, err %v", ok, err)
+	}
+	if carrier.Header != Authorization || carrier.Value != "Bearer "+fakeMint("EdDSA", "jwt") {
+		t.Fatalf("envelope carrier %+v, want Authorization: Bearer of an EdDSA typ jwt token", carrier)
+	}
+	again := map[string]any{"class_id": "effective_principal_envelope", "markers": []map[string]any{{"kind": "authorization_scheme", "name": "Bearer"}}}
+	if _, err := LoadClasses(classesFrom(t, again)); err == nil {
+		t.Fatal("a registry that names the deleted envelope class loaded")
+	}
+}

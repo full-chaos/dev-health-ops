@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/internalidentity"
@@ -47,20 +45,9 @@ func iaKey(t *testing.T) ed25519.PrivateKey {
 	return priv
 }
 
-func iaEnvelope(t *testing.T, priv ed25519.PrivateKey, claims principal.Claims) string {
+func iaEnvelope(t *testing.T, priv ed25519.PrivateKey, claims retiredEnvelope) string {
 	t.Helper()
-	claims.SchemaVersion = principal.SupportedSchemaVersion
-	claims.RegisteredClaims = jwt.RegisteredClaims{
-		Issuer: iaIssuer, Audience: jwt.ClaimStrings{iaAudience}, Subject: "user-1",
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-	}
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
-	token.Header["kid"] = iaKID
-	signed, err := token.SignedString(priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return signed
+	return signRetiredEnvelope(t, priv, iaKID, claims.mapClaims(iaIssuer, iaAudience, "user-1", time.Now().Add(time.Hour)))
 }
 
 // iaDispatch builds the real /query dispatch handler around a probe that
@@ -147,7 +134,7 @@ func TestQueryAnswersTheHeaderClaimsAndRefusesTheEnvelope(t *testing.T) {
 	} {
 		t.Run(identity.name, func(t *testing.T) {
 			handler, seen := iaDispatch(t)
-			envelope := iaEnvelope(t, priv, principal.Claims{
+			envelope := iaEnvelope(t, priv, retiredEnvelope{
 				OrgID: identity.org, Role: identity.role, IsSuperuser: identity.super, IsSuperuserVerified: identity.super, ImpersonationActive: identity.imp,
 			})
 			if code := iaPost(t, handler, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+envelope) }); code != http.StatusUnauthorized {
@@ -196,7 +183,7 @@ func TestQueryRefusesTheHeaderCarriersElevatedClaims(t *testing.T) {
 
 func TestQueryRefusesEveryAmbiguousOrMalformedCarrier(t *testing.T) {
 	priv := iaKey(t)
-	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "admin"})
+	envelope := iaEnvelope(t, priv, retiredEnvelope{OrgID: "org-1", Role: "admin"})
 	bearer := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+envelope) }
 
 	for _, tc := range []struct {
@@ -249,7 +236,7 @@ func TestBuildInfoTakesTheHeaderCarrierAndRefusesTheEnvelopeAndBoth(t *testing.T
 		handler(rec, req)
 		return rec.Code
 	}
-	envelope := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "admin"})
+	envelope := iaEnvelope(t, priv, retiredEnvelope{OrgID: "org-1", Role: "admin"})
 	if code := get(func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+envelope) }); code != http.StatusUnauthorized {
 		t.Fatalf("envelope: %d, want 401 (a retired class)", code)
 	}
@@ -369,7 +356,7 @@ func sameSet(a, b map[string]bool) bool {
 func TestQueryDecidesTheCarrierBeforeTheDocumentLookup(t *testing.T) {
 	priv := iaKey(t)
 	handler, seen := iaDispatch(t)
-	token := iaEnvelope(t, priv, principal.Claims{OrgID: "org-1", Role: "member"})
+	token := iaEnvelope(t, priv, retiredEnvelope{OrgID: "org-1", Role: "member"})
 	carriers := map[string]func(*http.Request){
 		"both": func(r *http.Request) {
 			r.Header.Set("Authorization", "Bearer "+token)
@@ -604,8 +591,8 @@ func TestJWTHeaderAlgMarkersMatchTheCarrierSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"ops_access_token_hs256":       principal.EdgeAlgorithm,
-		"effective_principal_envelope": "EdDSA",
+		"ops_access_token_hs256": principal.EdgeAlgorithm,
+		"user_access_token":      "EdDSA",
 	}
 	for _, class := range document.Classes {
 		alg, ok := want[class.ClassID]

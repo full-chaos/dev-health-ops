@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -88,21 +87,16 @@ func (c matrixClassDef) has(kind, name string) bool { return slices.Contains(c.m
 
 func loadQueryMatrixClasses(t *testing.T) []matrixClassDef {
 	t.Helper()
-	var document struct {
-		Classes []struct {
-			ClassID string `json:"class_id"`
-			Markers []struct {
-				Kind string `json:"kind"`
-				Name string `json:"name"`
-			} `json:"markers"`
-		} `json:"classes"`
+	classes, err := wrongclass.LoadClasses(authv1.CredentialClasses)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(authv1.CredentialClasses, &document); err != nil {
+	if err := wrongclass.CarriesTheDeletedClasses(classes); err != nil {
 		t.Fatal(err)
 	}
 	var out []matrixClassDef
-	for _, entry := range document.Classes {
-		class := matrixClassDef{id: entry.ClassID, markers: map[string][]string{}}
+	for _, entry := range classes {
+		class := matrixClassDef{id: entry.ID, markers: map[string][]string{}}
 		for _, marker := range entry.Markers {
 			class.markers[marker.Kind] = append(class.markers[marker.Kind], marker.Name)
 		}
@@ -180,7 +174,7 @@ func TestCredentialClassMatrixQueryAPI(t *testing.T) {
 			}
 		})
 	}
-	restEnvelope := iaEnvelope(t, restPriv, principal.Claims{OrgID: ecOrg.String(), Role: "admin"})
+	restEnvelope := iaEnvelope(t, restPriv, retiredEnvelope{OrgID: ecOrg.String(), Role: "admin"})
 
 	filler := strings.Repeat("A", 43)
 	carrierFor := func(class matrixClassDef, envelope string) (queryMatrixCell, bool) {
@@ -263,7 +257,7 @@ func TestCredentialClassMatrixQueryAPI(t *testing.T) {
 					if got.Status == http.StatusUnauthorized || !served(got.Status) {
 						t.Errorf("%s @%s: accepted class %s answered %d", c.row.id, c.listener, class.id, got.Status)
 					}
-					if class.id != "effective_principal_envelope" && keys+store == 0 {
+					if keys+store == 0 {
 						t.Errorf("%s @%s: accepted class %s made no lookup: the counters do not see it", c.row.id, c.listener, class.id)
 					}
 					continue

@@ -2,9 +2,14 @@ package apiservice
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 )
 
 func parseSSODomainProofsFor(t *testing.T, values map[string]string) (bool, string) {
@@ -44,5 +49,44 @@ func TestSSODomainProofsSwitchWithoutSessionsProxyWarnsAndStaysOff(t *testing.T)
 	on, logs := parseSSODomainProofsFor(t, map[string]string{SSODomainProofsEnv: "true"})
 	if on || !strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "AUTH_PROXY_SESSIONS") || strings.Count(logs, "level=WARN") != 1 {
 		t.Fatalf("no sessions proxy: on=%v logs=%q, want off and one WARN naming AUTH_PROXY_SESSIONS", on, logs)
+	}
+}
+
+// With AUTH_SSO_DOMAIN_PROOFS unset, empty or false (the default) go-api builds no client and registers none of the four SSO
+// domain proof routes; true (with the sessions proxy) registers all four, so the cell can see them.
+func TestSSODomainRoutesAreUnregisteredWithTheSwitchUnsetOrFalse(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/db?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	domainRoutes := func(value *string) int {
+		values := map[string]string{"AUTH_PROXY_URL": "http://auth-service:8095", "AUTH_PROXY_SESSIONS": "true"}
+		if value != nil {
+			values[SSODomainProofsEnv] = *value
+		}
+		lookup := usersOwnedLookup(values)
+		proxy, err := ParseAuthProxyConfig(lookup)
+		if err != nil {
+			t.Fatalf("proxy config: %v", err)
+		}
+		client := ssoDomainsClient(proxy, ParseSSODomainProofs(lookup, proxy, quietLogger()), nil, quietLogger())
+		count := 0
+		for _, route := range Routes(Deps{Pool: pool, Guard: policy.NewGuard(nil, quietLogger()), ClickHouse: nilConn{}, SSODomains: client}, quietLogger()) {
+			if strings.HasPrefix(route.Pattern, "/api/v1/auth/sso/domains") {
+				count++
+			}
+		}
+		return count
+	}
+	empty, off := "", "false"
+	for name, value := range map[string]*string{"unset": nil, "empty": &empty, "false": &off} {
+		if got := domainRoutes(value); got != 0 {
+			t.Errorf("%s: %d SSO domain proof routes registered, want 0", name, got)
+		}
+	}
+	on := "true"
+	if got := domainRoutes(&on); got != 4 {
+		t.Fatalf("true: %d SSO domain proof routes registered, want 4 (the cell cannot see the routes)", got)
 	}
 }

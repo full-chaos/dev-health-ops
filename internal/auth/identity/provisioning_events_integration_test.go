@@ -101,6 +101,7 @@ func TestEachProducerWritesItsMappedEvent(t *testing.T) {
 	e.wantEvents(t, ctx, "user", "prn_"+inactive.String(), wireEvent{Verb: "user.created"})
 
 	// Link and unlink.
+	e.keepSignIn(t, ctx, user)
 	key := googleKey("map-" + uuid.NewString())
 	// The link is made by another principal: the event names the linked
 	// principal, never the actor.

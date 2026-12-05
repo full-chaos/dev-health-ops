@@ -145,7 +145,6 @@ internal/auth/entitlement	repo_inputs_test.go
 internal/auth/httpapi	query_census_test.go
 internal/auth/httpapi	transport_error_contract_test.go
 internal/auth/identity	externalkey_test.go
-internal/auth/identity	placeholder_copies_test.go
 internal/auth/identity	sp_callsite_ast_test.go
 internal/auth/keyrotation	rotation_integration_test.go
 internal/auth/keystore	keystore_test.go

@@ -187,6 +187,16 @@ func (e *env) lookup(ctx context.Context, key ExternalKey) (uuid.UUID, error) {
 	return p.ID, nil
 }
 
+// keepSignIn links a GitHub identity to user, so an unlink of its other identity is not the last sign-in method: a
+// projected account has no password in auth.users.
+func (e *env) keepSignIn(t *testing.T, ctx context.Context, user uuid.UUID) {
+	t.Helper()
+	issuer, _ := SocialIssuer(ProviderGitHub)
+	if _, err := e.store.LinkIdentity(ctx, ExternalKey{Issuer: issuer, Provider: ProviderGitHub, Subject: "keep-" + uuid.NewString()}, user, Actor{}); err != nil {
+		t.Fatalf("link the kept sign-in method: %v", err)
+	}
+}
+
 func googleKey(subject string) ExternalKey {
 	return ExternalKey{Issuer: "https://accounts.google.com", Provider: ProviderGoogle, Subject: subject}
 }
@@ -203,46 +213,27 @@ func TestRuntimeRoleUsesItsDefaultSearchPath(t *testing.T) {
 	}
 }
 
-func TestByEmailReadsPublicUsersLive(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	email := uniqueEmail("live")
-	id := e.seedUser(t, ctx, email, true, false)
-
-	got, err := e.store.ByEmail(ctx, email)
-	if err != nil || got == nil {
-		t.Fatalf("ByEmail = %v, %v", got, err)
-	}
-	if got.ID != id || !got.IsActive || got.IsVerified || got.PasswordHash == nil || got.AuthProvider == nil || *got.AuthProvider != "local" {
-		t.Fatalf("ByEmail = %+v", got)
-	}
-	// go-api changes the password and state; the next read sees it at once.
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = NULL, is_active = false, is_verified = true WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	got, err = e.store.ByEmail(ctx, email)
-	if err != nil || got == nil || got.PasswordHash != nil || got.IsActive || !got.IsVerified {
-		t.Fatalf("ByEmail after a go-api write = %+v, %v", got, err)
-	}
-
-	unknown, err := e.store.ByEmail(ctx, uniqueEmail("nobody"))
-	if unknown != nil || err != nil {
-		t.Fatalf("ByEmail(unknown) = %v, %v; want nil, nil", unknown, err)
-	}
-}
-
+// ByEmail matches the lower-case login key; a second account of another case of the same address is refused, so
+// there is never a second row to read.
 func TestByEmailMatchesLowerEmailAndRefusesTwoRows(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
 	lower := uniqueEmail("case")
 	upper := "CASE" + lower[len("case"):]
-	e.seedUser(t, ctx, upper, true, true)
-	if got, err := e.store.ByEmail(ctx, lower); err != nil || got == nil {
-		t.Fatalf("ByEmail(%q) over a stored %q = %v, %v", lower, upper, got, err)
+	hash := testBcrypt
+	id, err := e.store.ProvisionLocal(ctx, LocalProvisionRequest{Email: upper, PasswordHash: &hash})
+	if err != nil {
+		t.Fatalf("ProvisionLocal(%q): %v", upper, err)
 	}
-	e.seedUser(t, ctx, lower, true, true)
-	if _, err := e.store.ByEmail(ctx, lower); !errors.Is(err, ErrMultipleUsers) {
-		t.Fatalf("ByEmail over two case variants = %v, want ErrMultipleUsers", err)
+	key, _ := NormalizeEmail(lower)
+	if got, err := e.store.ByEmail(ctx, key); err != nil || got == nil || got.ID != id {
+		t.Fatalf("ByEmail(%q) over a stored %q = %v, %v", key, upper, got, err)
+	}
+	if _, err := e.store.ProvisionLocal(ctx, LocalProvisionRequest{Email: lower, PasswordHash: &hash}); !errors.Is(err, ErrEmailTaken) {
+		t.Fatalf("ProvisionLocal of another case of a held address = %v, want ErrEmailTaken", err)
+	}
+	if n := e.count(t, ctx, `SELECT count(*) FROM auth.users WHERE email_lower = $1`, key); n != 1 {
+		t.Fatalf("auth users of the login key = %d, want 1", n)
 	}
 }
 
@@ -502,6 +493,9 @@ func TestUnlinkIsAudited(t *testing.T) {
 	ctx := context.Background()
 	id := e.seedUser(t, ctx, uniqueEmail("unlink"), true, true)
 	e.project(t, ctx, id)
+	if err := e.store.SetPasswordHash(ctx, id, testBcrypt, Actor{}); err != nil {
+		t.Fatalf("SetPasswordHash: %v", err)
+	}
 	key := ExternalKey{Issuer: "https://github.com", Provider: ProviderGitHub, Subject: uuid.NewString()}
 	linkID, err := e.store.LinkIdentity(ctx, key, id, Actor{})
 	if err != nil {
@@ -753,9 +747,6 @@ func TestProvisionFederated(t *testing.T) {
 	request := uuid.NewString()
 	req := ProvisionRequest{Key: key, Email: email, FullName: "New User", Actor: SelfSignUp(&request), LegacyProvider: "oidc", LegacySubject: key.Subject}
 
-	if _, err := e.store.ProvisionFederated(ctx, req); !errors.Is(err, ErrSignupNotAvailable) {
-		t.Fatalf("provision before the cutover = %v, want ErrSignupNotAvailable", err)
-	}
 	id, err := e.owned.ProvisionFederated(ctx, req)
 	if err != nil {
 		t.Fatalf("ProvisionFederated: %v", err)
@@ -824,12 +815,12 @@ func TestUnlinkOfTheLastSignInMethodIsRefused(t *testing.T) {
 	if n := e.auditRows(t, ctx, "auth.identity.unlinked", user.String()); n != 1 {
 		t.Fatalf("unlink audit rows = %d, want 1 (the refused one writes none)", n)
 	}
-	// go-api sets a password: HasPassword reads it live, and the unlink is allowed.
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = 'x' WHERE id = $1`, user); err != nil {
-		t.Fatal(err)
+	// A password set through the store: HasPassword reads auth.users, and the unlink is allowed.
+	if err := e.store.SetPasswordHash(ctx, user, testBcrypt, Actor{}); err != nil {
+		t.Fatalf("SetPasswordHash: %v", err)
 	}
 	if has, err := e.store.HasPassword(ctx, user); err != nil || !has {
-		t.Fatalf("HasPassword after a go-api write = %v, %v", has, err)
+		t.Fatalf("HasPassword after a password set = %v, %v", has, err)
 	}
 	if err := e.store.UnlinkIdentity(ctx, second, user, Actor{}); err != nil {
 		t.Fatalf("unlink with a password: %v", err)
@@ -911,9 +902,6 @@ func TestProvisionLocalAndByEmailAfterTheCutover(t *testing.T) {
 	request := uuid.NewString()
 	req := LocalProvisionRequest{Email: email, FullName: strPtr("Local User"), PasswordHash: &hash, Actor: SelfSignUp(&request)}
 
-	if _, err := e.store.ProvisionLocal(ctx, req); !errors.Is(err, ErrSignupNotAvailable) {
-		t.Fatalf("ProvisionLocal before the cutover = %v, want ErrSignupNotAvailable", err)
-	}
 	id, err := e.owned.ProvisionLocal(ctx, req)
 	if err != nil {
 		t.Fatalf("ProvisionLocal: %v", err)
@@ -954,17 +942,16 @@ WHERE aggregate_id = 'prn_' || $1 ORDER BY id)`, id.String()).Scan(&outboxTypes)
 		got.AuthProvider == nil || *got.AuthProvider != "local" {
 		t.Fatalf("owned ByEmail = %+v, %v", got, err)
 	}
-	// The two stores read different tables: change the public.users verifier
-	// alone, and each store answers with its own table's value.
+	// ByEmail reads auth.users: a verifier changed in public.users alone is not read.
 	publicHash := testBcrypt + "-public-only"
 	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = $2 WHERE id = $1`, id, publicHash); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.store.ByEmail(ctx, key); err != nil || got == nil || got.ID != id || got.PasswordHash == nil || *got.PasswordHash != publicHash {
-		t.Fatalf("pre-cutover ByEmail did not read public.users: %+v, %v", got, err)
-	}
 	if got, err := e.owned.ByEmail(ctx, key); err != nil || got == nil || got.PasswordHash == nil || *got.PasswordHash != hash {
-		t.Fatalf("post-cutover ByEmail did not read auth.users: %+v, %v", got, err)
+		t.Fatalf("ByEmail did not read auth.users: %+v, %v", got, err)
+	}
+	if got, err := e.owned.ByEmail(ctx, uniqueEmail("nobody")); got != nil || err != nil {
+		t.Fatalf("ByEmail(unknown) = %v, %v; want nil, nil", got, err)
 	}
 
 	if _, err := e.owned.ProvisionLocal(ctx, LocalProvisionRequest{Email: strings.ToUpper(email), PasswordHash: &hash}); !errors.Is(err, ErrEmailTaken) {
@@ -984,11 +971,8 @@ func TestByEmailAfterTheCutoverIgnoresPublicUsers(t *testing.T) {
 	ctx := context.Background()
 	email := "legacy-only-" + uuid.NewString()[:8] + "@example.com"
 	e.seedUser(t, ctx, email, true, true)
-	if got, err := e.store.ByEmail(ctx, email); err != nil || got == nil {
-		t.Fatalf("pre-cutover ByEmail = %v, %v", got, err)
-	}
 	if got, err := e.owned.ByEmail(ctx, email); err != nil || got != nil {
-		t.Fatalf("post-cutover ByEmail read public.users: %+v, %v", got, err)
+		t.Fatalf("ByEmail read public.users: %+v, %v", got, err)
 	}
 }
 
@@ -1008,9 +992,6 @@ func TestSetEmailVerifiedAndSetPasswordHash(t *testing.T) {
 	}
 
 	at := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	if err := e.store.SetEmailVerified(ctx, id, at, Actor{}); !errors.Is(err, ErrSignupNotAvailable) {
-		t.Fatalf("SetEmailVerified before the cutover = %v", err)
-	}
 	if err := e.owned.SetEmailVerified(ctx, id, at, SelfSignUp(nil)); err != nil {
 		t.Fatalf("SetEmailVerified: %v", err)
 	}
@@ -1025,9 +1006,6 @@ AND subject_principal_id::text = $1 AND attributes->>'reason_code' = 'email_veri
 		t.Fatalf("email_verified audit rows = %d, want 1 (the repeat writes none)", n)
 	}
 
-	if err := e.store.SetPasswordHash(ctx, id, testBcrypt, Actor{}); !errors.Is(err, ErrSignupNotAvailable) {
-		t.Fatalf("SetPasswordHash before the cutover = %v", err)
-	}
 	if err := e.owned.SetPasswordHash(ctx, id, "plain-text", Actor{}); !errors.Is(err, ErrInvalidPasswordHash) {
 		t.Fatalf("SetPasswordHash with a non-bcrypt value = %v", err)
 	}
@@ -1040,11 +1018,8 @@ AND subject_principal_id::text = $1 AND attributes->>'reason_code' = 'email_veri
 	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = NULL WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if has, err := e.store.HasPassword(ctx, id); err != nil || has {
-		t.Fatalf("pre-cutover HasPassword did not read public.users (hash nulled there only): %v, %v", has, err)
-	}
 	if has, err := e.owned.HasPassword(ctx, id); err != nil || !has {
-		t.Fatalf("post-cutover HasPassword did not read auth.users (hash nulled in public only): %v, %v", has, err)
+		t.Fatalf("HasPassword did not read auth.users (hash nulled in public only): %v, %v", has, err)
 	}
 	got, err := e.owned.ByEmail(ctx, email)
 	if err != nil || got == nil || !got.IsVerified || got.PasswordHash == nil || *got.PasswordHash != testBcrypt {
@@ -1227,19 +1202,8 @@ func TestByIDFollowsTheLiveReadRule(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
 	legacy := e.seedUser(t, ctx, uniqueEmail("byid"), true, false)
-	got, err := e.store.ByID(ctx, legacy)
-	if err != nil || got == nil || got.ID != legacy || !got.IsActive || got.IsVerified || got.PasswordHash == nil ||
-		got.AuthProvider == nil || *got.AuthProvider != "local" {
-		t.Fatalf("pre-cutover ByID = %+v, %v", got, err)
-	}
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = NULL, is_active = false WHERE id = $1`, legacy); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := e.store.ByID(ctx, legacy); err != nil || got == nil || got.PasswordHash != nil || got.IsActive {
-		t.Fatalf("pre-cutover ByID after a go-api write = %+v, %v", got, err)
-	}
 	if got, err := e.owned.ByID(ctx, legacy); err != nil || got != nil {
-		t.Fatalf("post-cutover ByID read public.users: %+v, %v", got, err)
+		t.Fatalf("ByID read public.users: %+v, %v", got, err)
 	}
 
 	hash := testBcrypt
@@ -1247,7 +1211,7 @@ func TestByIDFollowsTheLiveReadRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = e.owned.ByID(ctx, owned)
+	got, err := e.owned.ByID(ctx, owned)
 	if err != nil || got == nil || got.ID != owned || !got.IsActive || got.IsVerified || got.PasswordHash == nil || *got.PasswordHash != hash {
 		t.Fatalf("post-cutover ByID = %+v, %v", got, err)
 	}
@@ -1255,11 +1219,8 @@ func TestByIDFollowsTheLiveReadRule(t *testing.T) {
 	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = $2 WHERE id = $1`, owned, publicHash); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.store.ByID(ctx, owned); err != nil || got == nil || got.ID != owned || got.PasswordHash == nil || *got.PasswordHash != publicHash {
-		t.Fatalf("pre-cutover ByID did not read public.users: %+v, %v", got, err)
-	}
 	if got, err := e.owned.ByID(ctx, owned); err != nil || got == nil || got.PasswordHash == nil || *got.PasswordHash != hash {
-		t.Fatalf("post-cutover ByID did not read auth.users: %+v, %v", got, err)
+		t.Fatalf("ByID did not read auth.users: %+v, %v", got, err)
 	}
 	for _, s := range []*Store{e.store, e.owned} {
 		if got, err := s.ByID(ctx, uuid.New()); err != nil || got != nil {
@@ -1312,6 +1273,7 @@ func TestEveryOutboxRowIsAProvisioningEvent(t *testing.T) {
 	if _, _, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitHub, subject, socialLegacy(ProviderGitHub)); err != nil {
 		t.Fatal(err)
 	}
+	e.keepSignIn(t, ctx, user)
 	key := googleKey("wire-" + uuid.NewString())
 	if _, err := e.store.LinkIdentity(ctx, key, user, Actor{PrincipalID: &user}); err != nil {
 		t.Fatal(err)
@@ -1373,21 +1335,6 @@ func TestByEmailReturnsTheStoredFullNameInBothReadModes(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
 
-	legacyEmail := uniqueEmail("fullname-legacy")
-	legacyID := e.seedUser(t, ctx, legacyEmail, true, true)
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET full_name = $2 WHERE id = $1`, legacyID, "Zoë Müller 山田"); err != nil {
-		t.Fatal(err)
-	}
-	got, err := e.store.ByEmail(ctx, legacyEmail)
-	if err != nil || got == nil || got.FullName == nil || *got.FullName != "Zoë Müller 山田" {
-		t.Fatalf("legacy ByEmail = %+v, %v; want full name from public.users.full_name", got, err)
-	}
-	unnamed := uniqueEmail("fullname-null")
-	e.seedUser(t, ctx, unnamed, true, true)
-	if got, err := e.store.ByEmail(ctx, unnamed); err != nil || got == nil || got.FullName != nil {
-		t.Fatalf("legacy ByEmail of a NULL full_name = %+v, %v; want a nil name", got, err)
-	}
-
 	ownedEmail := "fullname-owned-" + uuid.NewString()[:8] + "@example.com"
 	hash := testBcrypt
 	request := uuid.NewString()
@@ -1396,7 +1343,7 @@ func TestByEmailReturnsTheStoredFullNameInBothReadModes(t *testing.T) {
 		t.Fatalf("ProvisionLocal: %v", err)
 	}
 	key, _ := NormalizeEmail(ownedEmail)
-	got, err = e.owned.ByEmail(ctx, key)
+	got, err := e.owned.ByEmail(ctx, key)
 	if err != nil || got == nil || got.ID != id || got.FullName == nil || *got.FullName != "Zoë Müller 山田" {
 		t.Fatalf("owned ByEmail = %+v, %v; want full name from auth.principals.display_name", got, err)
 	}

@@ -111,7 +111,7 @@ func TestStageOutageIsNamedAndBounded(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"credentials_unowned.go",
+		"NotOwnedCredentialRoutes",
 		"whole goApi stage",
 		"a valid request answers `503` with `Retry-After: 1`",
 		"go-api validates the body first and answers `422` to an invalid one",

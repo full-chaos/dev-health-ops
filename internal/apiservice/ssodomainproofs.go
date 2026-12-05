@@ -8,6 +8,9 @@ import (
 
 	"github.com/full-chaos/dev-health-go/workloadtoken"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/authprovision"
 )
@@ -19,7 +22,8 @@ const SSODomainProofsEnv = "AUTH_SSO_DOMAIN_PROOFS"
 // ParseSSODomainProofs reads AUTH_SSO_DOMAIN_PROOFS for go-api: unset, empty or false is off, true is on. A value that is
 // neither, or an on switch without AUTH_PROXY_SESSIONS (go-api reaches auth-service with the workload token that aggregate
 // builds), is a WARN and the safe default, off: the routes are not registered. No start is refused for a config hygiene
-// fault (product rule 3).
+// fault (product rule 3): the value that is neither ticks devhealth_api_sso_domain_proofs_ignored_total{value_class="invalid"},
+// and its WARN carries the value's length, never the value.
 func ParseSSODomainProofs(lookup func(string) (string, bool), proxy AuthProxyConfig, logger *slog.Logger) bool {
 	raw, _ := lookup(SSODomainProofsEnv)
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -28,7 +32,8 @@ func ParseSSODomainProofs(lookup func(string) (string, bool), proxy AuthProxyCon
 	case "true":
 	default:
 		logger.Warn("api sso domains: the switch is neither true nor false; the SSO domain proof routes are not registered (off)",
-			slog.String("env", SSODomainProofsEnv))
+			slog.String("env", SSODomainProofsEnv), slog.String("value_class", "invalid"), slog.Int("value_len", len(raw)))
+		ssoDomainProofsIgnored.Add(context.Background(), 1, metric.WithAttributes(attribute.String("value_class", "invalid")))
 		return false
 	}
 	if !proxy.Enabled(AuthSessions) {
@@ -38,6 +43,15 @@ func ParseSSODomainProofs(lookup func(string) (string, bool), proxy AuthProxyCon
 	}
 	return true
 }
+
+var ssoDomainProofsIgnored = func() metric.Int64Counter {
+	counter, err := authProxyMeter.Int64Counter("devhealth_api_sso_domain_proofs_ignored_total",
+		metric.WithDescription("AUTH_SSO_DOMAIN_PROOFS values go-api ignored at start (neither true nor false), by value_class; the routes stay off."))
+	if err != nil {
+		counter, _ = otel.GetMeterProvider().Meter("noop").Int64Counter("devhealth_api_sso_domain_proofs_ignored_total")
+	}
+	return counter
+}()
 
 // ssoDomainsClient is the client of auth-service's SSO domain proof routes over the one workload client; nil (the routes are
 // not registered) when the switch is off. On with no workload client, every route answers the named 503. A client that cannot

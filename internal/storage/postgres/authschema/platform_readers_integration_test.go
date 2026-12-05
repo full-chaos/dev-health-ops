@@ -159,7 +159,7 @@ func newNamedSessionReader(t *testing.T, ctx context.Context, env *authFixture, 
 }
 
 // Turning the switch off takes the platform read from the readers: a narrowing that is refused (nothing changed)
-// unless acknowledged. With the session readers named as on prod (devhealth_api, devhealth_query_api), the guard's
+// unless acknowledged. With the session readers named as the chart's logins (devhealth_api, devhealth_query_api), the guard's
 // digest is the pinned one for the workload reader setting: platformRolesOffAckDigest with workloadReaderRoles
 // [devhealth_api], platformRolesOffNoWorkloadReaderAckDigest with none. The run then passes with that pinned value.
 func TestTurningTheSwitchOffIsANarrowing(t *testing.T) {

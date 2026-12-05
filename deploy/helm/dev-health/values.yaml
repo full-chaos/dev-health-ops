@@ -644,7 +644,10 @@ authService:
     #    it, a run that narrows a different set is refused. A switch turned off
     #    narrows in that roll; its digest is pinned by a test of the grants
     #    pass (authschema TestTheOrgWritesOffAckDigest,
-    #    TestTheSSOProvidersOffAckDigest, TestThePlatformRolesOffAckDigest).
+    #    TestTheSSOProvidersOffAckDigest; platform roles:
+    #    TestThePlatformRolesOffAckDigest with workloadReaderRoles
+    #    [devhealth_api], TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader
+    #    with workloadReaderRoles empty).
     acknowledgeGrantNarrowing: ""
     hookEvents: [pre-install, pre-upgrade]
     # -- CHAOS-10581: the grants-only pass (`auth-migrate grants`) after the ops

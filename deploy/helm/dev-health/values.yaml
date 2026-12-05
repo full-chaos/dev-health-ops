@@ -256,6 +256,12 @@ authService:
   #    pass gives the auth runtime role the column INSERT, UPDATE and SELECT and the DELETE the internal SSO provider
   #    routes write public.sso_providers with. Off (the default) it holds none of them. Turning it on is a grants-hook roll.
   ssoProvidersOwned: false
+  # -- Organization writes owned (CHAOS-14763): renders AUTH_ORG_WRITES_OWNED=true on auth-service, the auth-migrate and
+  #    auth-grants Jobs and go-api, so auth-service writes go-api's organization row (profile, onboarding skip, admin
+  #    PATCH name/description/settings, is_active) and go-api calls it. Off (the default) renders the name nowhere.
+  #    Refused unless goApi.authProxy.orgProvisioning is on (go-api's workload client). Turning it on is a grants-hook roll
+  #    after `auth-migrate owner-move -grants-only` (docs/reference/auth/configuration.md).
+  orgWritesOwned: false
   # -- Enforcement switch, per action namespace and service. goApi lists the namespaces whose routes the policy
   #    decision point decides instead of go-api's legacy guard, rendered as GO_API_AUTHZ_ENFORCE (one comma list).
   #    Empty renders nothing: every namespace is off. Dark: turning a namespace on is its own decision, after the shadow

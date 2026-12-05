@@ -61,6 +61,10 @@ for issuers, consumers, storage and expiry.
 | Auth migration command | `AUTH_MIGRATION_DATABASE_URI` or `AUTH_MIGRATION_DATABASE_URI_FILE`. Never inject it into a long-running service. |
 
 `AUTH_ACCESS_TOKEN_CLASS` defaults to `eddsa`. The retired `hs256_compat` value is a startup error.
+
+`AUTH_ORG_WRITES_OWNED` is one switch for auth-service, the auth migration and grants jobs, and go-api: on, auth-service
+writes the organization row and go-api calls it. Keep it off (the default) unless the owner turns it on; the chart
+renders it from `authService.orgWritesOwned` on all four together.
 The former HS256 edge secret and `JWT_SECRET_KEY` signing paths are retired.
 auth-service ignores the retired `AUTH_JWT_SECRET_KEY`, `AUTH_JWT_SECRET_KEY_FILE`, `AUTH_JWT_ISSUER` and
 `AUTH_LEGACY_JWT_AUDIENCE` settings and warns when they are set. They are not installation requirements.

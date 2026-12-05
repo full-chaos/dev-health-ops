@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 )
@@ -46,7 +48,30 @@ type OrgStateReconciler struct {
 
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	// writesOwned (AUTH_ORG_WRITES_OWNED): auth-service writes is_active itself, so a drift is counted and logged, never
+	// written here.
+	writesOwned bool
 }
+
+// WithWritesOwned makes the pass read-only while auth-service owns the organization writes (AUTH_ORG_WRITES_OWNED).
+func (r *OrgStateReconciler) WithWritesOwned(owned bool) *OrgStateReconciler {
+	r.writesOwned = owned
+	return r
+}
+
+// WritesOwned reports whether the pass is read-only.
+func (r *OrgStateReconciler) WritesOwned() bool { return r.writesOwned }
+
+var orgStateDrift = func() metric.Int64Counter {
+	meter := otel.Meter("github.com/full-chaos/dev-health-ops/internal/apiservice/admin")
+	counter, err := meter.Int64Counter("devhealth_api_org_state_drift_total",
+		metric.WithDescription("Organizations whose go-api is_active differs from auth-service's state while auth-service owns the organization writes; go-api writes nothing."))
+	if err != nil {
+		counter, _ = otel.GetMeterProvider().Meter("noop").Int64Counter("devhealth_api_org_state_drift_total")
+	}
+	return counter
+}()
 
 // NewOrgStateReconciler builds the reconciler over go-api's pool and its auth state client.
 func NewOrgStateReconciler(pool *pgxpool.Pool, state orgreactivate.StateReader, logger *slog.Logger) *OrgStateReconciler {
@@ -250,6 +275,9 @@ func (r *OrgStateReconciler) read(ctx context.Context, id uuid.UUID) orgStateRea
 // skipped, and that PATCH reads auth itself. FOR NO KEY UPDATE leaves foreign key inserts free during the read. A 429
 // returns at once, so the lock is released before the caller waits.
 func (r *OrgStateReconciler) fix(ctx context.Context, id uuid.UUID) (orgStateRead, error) {
+	if r.writesOwned {
+		return r.countDrift(ctx, id)
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return orgStateRead{}, err
@@ -274,5 +302,26 @@ func (r *OrgStateReconciler) fix(ctx context.Context, id uuid.UUID) (orgStateRea
 		return orgStateRead{}, err
 	}
 	r.logger.InfoContext(ctx, "admin: organization is_active reconciled to auth state", "org_id", id.String(), "from", stored, "to", read.active)
+	return read, nil
+}
+
+// countDrift is fix while auth-service owns the organization writes: it reads the row without a lock, re-reads auth,
+// and counts and logs a drift; it writes nothing.
+func (r *OrgStateReconciler) countDrift(ctx context.Context, id uuid.UUID) (orgStateRead, error) {
+	var stored bool
+	err := r.pool.QueryRow(ctx, `SELECT is_active FROM organizations WHERE id = $1`, id).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return orgStateRead{}, nil
+	}
+	if err != nil {
+		return orgStateRead{}, err
+	}
+	read := r.read(ctx, id)
+	if read.stop || read.refused || read.rateLimited || read.active == stored {
+		return read, nil
+	}
+	orgStateDrift.Add(ctx, 1)
+	r.logger.WarnContext(ctx, "admin: organization is_active differs from auth state; auth-service owns the write, nothing was written",
+		"org_id", id.String(), "stored", stored, "auth", read.active)
 	return read, nil
 }

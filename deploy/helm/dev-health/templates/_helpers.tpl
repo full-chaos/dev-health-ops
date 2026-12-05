@@ -916,6 +916,20 @@ true
 render AUTH_SSO_PROVIDERS_OWNED from it, and the grants pass then gives the auth runtime role the column grants (and the
 DELETE) the internal SSO provider routes write public.sso_providers with. Off (the default) the role holds none of them.
 */}}
+{{/*
+"true" when authService.orgWritesOwned is on, else "". The one read of the switch: auth-service, the auth-migrate and
+auth-grants Jobs and go-api render AUTH_ORG_WRITES_OWNED from it. On needs goApi.authProxy.orgProvisioning (go-api's
+workload client of the organization write routes).
+*/}}
+{{- define "dev-health.orgWritesOwned" -}}
+{{- $v := .Values.authService.orgWritesOwned -}}
+{{- if not (kindIs "bool" $v) }}{{- fail "authService.orgWritesOwned must be true or false" }}{{- end -}}
+{{- if $v -}}
+{{- if ne (default false (default dict .Values.goApi.authProxy).orgProvisioning) true }}{{- fail "authService.orgWritesOwned needs goApi.authProxy.orgProvisioning: go-api calls auth-service's organization write routes with the workload client that switch builds" }}{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "dev-health.ssoProvidersOwned" -}}
 {{- $v := .Values.authService.ssoProvidersOwned -}}
 {{- if not (kindIs "bool" $v) }}{{- fail "authService.ssoProvidersOwned must be true or false" }}{{- end -}}

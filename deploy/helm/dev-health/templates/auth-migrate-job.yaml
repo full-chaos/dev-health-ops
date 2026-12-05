@@ -70,6 +70,10 @@ spec:
             - name: AUTH_SSO_PROVIDERS_OWNED
               value: "true"
             {{- end }}
+            {{- if eq (include "dev-health.orgWritesOwned" .) "true" }}
+            - name: AUTH_ORG_WRITES_OWNED
+              value: "true"
+            {{- end }}
             {{- $readers := concat $m.sessionReaderRoles (compact (list (trim (toString $m.sessionReaders.goApi)) (trim (toString $m.sessionReaders.queryApi)))) | uniq }}
             {{- with $readers }}
             - name: AUTH_SESSION_READER_ROLES

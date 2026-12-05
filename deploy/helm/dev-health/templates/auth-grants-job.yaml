@@ -72,6 +72,10 @@ spec:
             - name: AUTH_SSO_PROVIDERS_OWNED
               value: "true"
             {{- end }}
+            {{- if eq (include "dev-health.orgWritesOwned" .) "true" }}
+            - name: AUTH_ORG_WRITES_OWNED
+              value: "true"
+            {{- end }}
             {{- with $m.sessionReaderRoles }}
             - name: AUTH_SESSION_READER_ROLES
               value: {{ join "," . | quote }}

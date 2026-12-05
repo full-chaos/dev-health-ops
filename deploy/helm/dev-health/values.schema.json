@@ -245,6 +245,10 @@
           "description": "CHAOS-13636: render AUTH_SSO_PROVIDERS_OWNED=true on the auth-migrate and auth-grants Jobs (the SSO provider write grants). Default false: no new grant.",
           "type": "boolean"
         },
+        "orgWritesOwned": {
+          "description": "CHAOS-14763: render AUTH_ORG_WRITES_OWNED=true on auth-service, the auth-migrate and auth-grants Jobs and go-api (auth-service writes go-api's organization row). Default false: rendered nowhere. Needs goApi.authProxy.orgProvisioning.",
+          "type": "boolean"
+        },
         "platformRolesOwned": {
           "description": "CHAOS-12191: render AUTH_PLATFORM_ROLES_OWNED=true on every reader. Refused unless users are owned (the templates check it).",
           "type": "boolean"

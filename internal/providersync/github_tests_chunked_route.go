@@ -853,7 +853,7 @@ func recordGitHubTestsPerRunTruncation(
 
 // recordGitHubTestsRunReportsDuplicate records, once per run and cause, that report artifacts of the run were dropped as the aggregate
 // of their parts (aggregate_of_parts: nothing is lost, the watermark advances) or kept although an aggregate disagrees with its parts
-// on outcomes (aggregate_mismatch: the run is not advanced past). The artifact ids go to the markers, the run id to the log line.
+// on outcomes (aggregate_mismatch: nothing is lost, the watermark advances). The artifact ids go to the markers, the run id to the log line.
 func recordGitHubTestsRunReportsDuplicate(
 	cursor githubTestsChunkCursor,
 	client *providerfoundation.HTTPClient,
@@ -3217,7 +3217,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					}
 					if len(mismatchIDs) > 0 {
 						slog.Warn(
-							"provider run report artifacts match by case identity but disagree on outcome; all are kept and the unit is not advanced",
+							"provider run report artifacts match by case identity but disagree on outcome; all are kept and the watermark advances",
 							"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
 							"repository", logging.ProviderText(cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID),
 							"artifact_ids", logging.ProviderText(strings.Join(mismatchIDs, ",")),

@@ -37,7 +37,7 @@ import (
 // and sink, and every served reader of its rows runs: the daily testops_test and testops_risk families, testopsTestWindow,
 // testOpsRisk and the pooled suite durations. With leg B's total in the listing (BOTH) every served number equals the run
 // without it (WITHOUT): the exact total is dropped, not counted a second time as its own report slot. Leg A's mismatch still
-// keeps the run partial and the unit's watermark withheld.
+// keeps the run partial; it loses nothing, so the unit's watermark advances (CHAOS-14927).
 
 type matrixTotalsCase struct{ name, status, dur string }
 
@@ -292,10 +292,10 @@ func TestTestopsMatrixLegExactTotalIsNotCountedTwice(t *testing.T) {
 		t.Errorf("served numbers %+v, want suites 6, cases 6, slots 5, total_cases 6, passed 5, total_suites 6, pass_rate 5/6, "+
 			"p50 1, 6 pooled samples, confidence 0.775, drag 0.75 h, riskScore 0.225", got)
 	}
-	// Leg A's mismatch keeps the run partial and the watermark withheld, with or without leg B's total.
+	// Leg A's mismatch keeps the run partial and the watermark advances, with or without leg B's total.
 	for name, served := range arms {
-		if !served.watermarkWithheld || served.complete != 0 || served.reasons != "aggregate_mismatch" {
-			t.Errorf("%s: watermark withheld %t, complete %d, reasons %q; want withheld, 0, aggregate_mismatch",
+		if served.watermarkWithheld || served.complete != 0 || served.reasons != "aggregate_mismatch" {
+			t.Errorf("%s: watermark withheld %t, complete %d, reasons %q; want advanced, 0, aggregate_mismatch",
 				name, served.watermarkWithheld, served.complete, served.reasons)
 		}
 	}

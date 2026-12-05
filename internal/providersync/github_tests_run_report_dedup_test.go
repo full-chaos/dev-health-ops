@@ -187,7 +187,8 @@ func TestGitHubTestsRunReportsDropAnExactDuplicateByHigherID(t *testing.T) {
 	}
 }
 
-// An aggregate whose cases match its parts but whose outcomes differ stays, with every part, and is reported; it does not advance.
+// An aggregate whose cases match its parts but whose outcomes differ stays, with every part, and is reported; nothing is lost, so
+// it advances (CHAOS-14927).
 func TestGitHubTestsRunReportsKeepAllAndMarkAMismatch(t *testing.T) {
 	first, second := part("x", 2, 100), part("y", 2, 100)
 	all := append(append([]fxSuite(nil), first...), second...)
@@ -226,8 +227,8 @@ func TestGitHubTestsRunReportsKeepAllAndMarkAMismatch(t *testing.T) {
 	if !strings.Contains(rendered, `component="run_reports",cause="aggregate_mismatch"} 1`) {
 		t.Fatalf("metric missing in:\n%s", rendered)
 	}
-	if walk.final.Watermark != nil {
-		t.Fatalf("watermark %v, want none: a mismatch must not advance", walk.final.Watermark)
+	if walk.final.Watermark == nil {
+		t.Fatal("watermark nil, want the window close: a lossless mismatch advances")
 	}
 }
 
@@ -478,7 +479,7 @@ func rowsWalkCommitted(t *testing.T, artifacts ...rowsArtifact) committedRows {
 }
 
 // assertLossKeptAsMismatch: every artifact is committed, the one holding the distinct data is marked aggregate_mismatch, nothing is
-// marked aggregate_of_parts, and the unit does not advance.
+// marked aggregate_of_parts, and the unit advances: nothing is lost (CHAOS-14927).
 func assertLossKeptAsMismatch(t *testing.T, cell lossCell, artifacts []rowsArtifact, wantRows int, lossy string) {
 	t.Helper()
 	walk, _, rendered := rowsWalk(t, 1, artifacts...)
@@ -495,8 +496,8 @@ func assertLossKeptAsMismatch(t *testing.T, cell lossCell, artifacts []rowsArtif
 		strings.Contains(rendered, `cause="aggregate_of_parts"`) {
 		t.Fatalf("%s: metrics want aggregate_mismatch 1 and no aggregate_of_parts in:\n%s", cell.name, rendered)
 	}
-	if walk.final.Watermark != nil {
-		t.Fatalf("%s: watermark %v, want none: a mismatch must not advance", cell.name, walk.final.Watermark)
+	if walk.final.Watermark == nil {
+		t.Fatalf("%s: watermark nil, want the window close: a lossless mismatch advances", cell.name)
 	}
 	if rows := rowsWalkCommitted(t, artifacts...); !cell.holds(rows) {
 		t.Fatalf("%s: the committed rows (%d suites, %d cases, %d coverage) lack the distinct data", cell.name, len(rows.suites), len(rows.cases), len(rows.coverage))

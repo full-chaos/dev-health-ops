@@ -109,6 +109,10 @@ Read these separately from run status:
 - A collapsed record family reports one entry per child dataset, not one for the
   family as a whole. Each child carries its own watermark, so a family that
   looks current overall can still hold a badly stale child.
+- A test-results pair whose watermark moves while its coverage still shows a gap
+  with the reason `aggregate_mismatch` is expected: a run's report artifacts
+  disagree on an outcome, every artifact is kept, and the next window is read.
+  A backfill of the window does not change it; the artifacts read the same way.
 - The estimate of remaining ticks accounts for the configured watermark overlap.
   Each window re-reads that overlap, so one tick's forward progress is the
   window span minus the overlap; a large overlap means many more ticks than the

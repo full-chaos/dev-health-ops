@@ -64,14 +64,13 @@ var ErrGitHubTestsArtifactUnavailable = fmt.Errorf("%w: artifact unavailable", E
 // -- this is now a per-artifact SKIP, handled like
 // ErrGitHubTestsArtifactUnavailable above (skipped with its own durable
 // cause githubTestsArtifactOversizedCause and its own counter reason, walk
-// continues) but with ONE deliberate divergence: it is also a
-// WATERMARK-ADVANCING cause (githubTestsWatermarkAdvancingPairs), while
-// artifact_unavailable stays withholding. The two causes differ in kind, not
-// just in name: an unavailable/unreadable artifact is a TRANSIENT fact about
-// this one attempt -- the redirect, the connection, the bytes obtained THIS
-// time -- so a later re-walk of the same window might genuinely observe it
-// differently, and withholding buys a real chance at recovering full
-// coverage. An oversized artifact is DETERMINISTIC: the same artifact is the
+// continues) and it was the first WATERMARK-ADVANCING report_member cause
+// (githubTestsWatermarkAdvancingPairs). CHAOS-4315 kept artifact_unavailable
+// withholding on the theory that an unavailable/unreadable artifact is a
+// TRANSIENT fact about one attempt; CHAOS-4394 found the same artifacts failing
+// the same way on every walk and made artifact_unavailable and
+// unreadable_archive advance too, so today every report_member cause advances
+// once its skips are durably marked. An oversized artifact is DETERMINISTIC: the same artifact is the
 // same number of bytes on every future re-walk of the same window, so
 // withholding buys nothing -- it only pins sync_watermarks on that window
 // forever, re-walking an unrecoverable loss hourly until GitHub's retention

@@ -514,7 +514,7 @@ func MetricPerRunComponentLabel(value string) string {
 var metricPerRunCauseVocabulary = map[string]struct{}{
 	"per_run_cap": {}, "per_run_page_budget": {},
 	// aggregate_of_parts and aggregate_mismatch (CHAOS-13794): a report artifact dropped as the aggregate of its parts (advances),
-	// and an aggregate whose outcomes disagree with its parts (kept, withholds).
+	// and an aggregate whose outcomes disagree with its parts (kept, advances since CHAOS-14927).
 	"aggregate_of_parts": {}, "aggregate_mismatch": {},
 }
 
@@ -739,6 +739,7 @@ var metricCicdPartialSuccessReasonVocabulary = map[string]struct{}{
 	"archive_entry_cap":  {},
 	"per_run_cap":        {},
 	"aggregate_of_parts": {},
+	"aggregate_mismatch": {},
 	"mixed":              {},
 }
 

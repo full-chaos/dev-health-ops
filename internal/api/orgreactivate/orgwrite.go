@@ -88,3 +88,55 @@ func (c *Client) write(ctx context.Context, path string, orgID uuid.UUID, body p
 	}
 	return nil
 }
+
+// TierApplyPath is auth-service's tier intent route (AUTH_ORG_WRITES_OWNED).
+const TierApplyPath = "/internal/v1/organizations/tier-apply"
+
+// TierIntent is one go-api tier intent: the tier, the managed_by an admin intent sets (nil from Stripe), its source
+// (stripe or admin) and its per-organization sequence. The go-api workload sends it; there is no actor.
+type TierIntent struct {
+	Tier      string
+	ManagedBy *string
+	Source    string
+	IntentSeq int64
+}
+
+// TierApplied is auth-service's answer: applied false is a stale intent (a newer one is already applied).
+type TierApplied struct {
+	Applied, Changed bool
+}
+
+// TierApplier sends one tier intent to auth-service.
+type TierApplier interface {
+	TierApply(ctx context.Context, orgID uuid.UUID, in TierIntent) (TierApplied, error)
+}
+
+// TierRefusedError is a 4xx answer of the tier route. 400, 403 and 404 are permanent: the same intent is refused again.
+type TierRefusedError struct {
+	Status int
+	Reason string
+}
+
+func (e *TierRefusedError) Error() string { return fmt.Sprintf("%s: status %d", ErrRefused, e.Status) }
+
+// Unwrap is ErrRefused, and also ErrForbidden for 403 and ErrNotFound for 404 organization_not_found (a 404 with no such
+// reason is a route that is not mounted).
+func (e *TierRefusedError) Unwrap() []error {
+	switch {
+	case e.Status == http.StatusForbidden:
+		return []error{ErrRefused, ErrForbidden}
+	case e.Status == http.StatusNotFound && e.Reason == "organization_not_found":
+		return []error{ErrRefused, ErrNotFound}
+	}
+	return []error{ErrRefused}
+}
+
+// Permanent says the route refuses the intent itself (400, 403, 404), so a retry cannot apply it.
+func (e *TierRefusedError) Permanent() bool {
+	return e.Status == http.StatusBadRequest || e.Status == http.StatusForbidden || e.Status == http.StatusNotFound
+}
+
+// TierApply sends one tier intent (red stub: sends nothing).
+func (c *Client) TierApply(ctx context.Context, orgID uuid.UUID, in TierIntent) (TierApplied, error) {
+	return TierApplied{}, ErrUnavailable
+}

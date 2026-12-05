@@ -128,8 +128,8 @@ func TestOwnedAdminPatchFailsClosedOnAnAuthRefusal(t *testing.T) {
 	}
 }
 
-// With the switch on, a tier change is still go-api's write (until the tier moves to auth-service): it opens the one
-// transaction, and the profile fields are not in it.
+// With the switch on, a tier change is go-api's intent write (CHAOS-14911): it opens the one transaction, and the
+// profile fields are not in it.
 func TestOwnedAdminPatchKeepsATierChangeInGoAPI(t *testing.T) {
 	log := &orderLog{}
 	db := &reactivationDB{log: log, found: true, active: true}

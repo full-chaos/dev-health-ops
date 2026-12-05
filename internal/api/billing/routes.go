@@ -38,10 +38,11 @@ type Deps struct {
 	LicensePrivateKey secrets.Value
 	// StripeKey is STRIPE_SECRET_KEY, read by the billing edge's /health only (the routes call Stripe through Stripe).
 	StripeKey secrets.Value
-	// Producer publishes the billing notification handoffs the webhook queues
-	// (nil: an enqueue fails and is logged, as a route failure is in Python).
+	// Producer publishes the billing notification handoffs the webhook queues (nil: an enqueue fails and is logged).
 	Producer *joboutbox.Producer
-	Logger   *slog.Logger
+	// TierIntents (AUTH_ORG_WRITES_OWNED) delivers the tier intents the webhooks record; nil: they write the tier.
+	TierIntents TierIntentDelivery
+	Logger      *slog.Logger
 	// Now is the clock (nil = time.Now).
 	Now func() time.Time
 	// PlatformRoles is how the entitlement access check reads is_superuser (AUTH_PLATFORM_ROLES_OWNED).
@@ -60,12 +61,12 @@ type handlers struct {
 	logger        *slog.Logger
 	now           func() time.Time
 	platformRoles policy.PlatformRoleRead
+	tierIntents   TierIntentDelivery
 }
 
-// newHandlers is the handlers of deps, with the defaults a nil logger and
-// clock take.
+// newHandlers is the handlers of deps, with the defaults a nil logger and clock take.
 func newHandlers(deps Deps) handlers {
-	h := handlers{pool: deps.Pool, db: querierOf(deps.Pool), stripe: deps.Stripe, config: deps.Config, webhookSecret: newWebhookCredential(deps.WebhookSecret), licenseKey: deps.LicensePrivateKey, stripeKey: deps.StripeKey, producer: deps.Producer, logger: deps.Logger, now: deps.Now, platformRoles: deps.PlatformRoles}
+	h := handlers{pool: deps.Pool, db: querierOf(deps.Pool), stripe: deps.Stripe, config: deps.Config, webhookSecret: newWebhookCredential(deps.WebhookSecret), licenseKey: deps.LicensePrivateKey, stripeKey: deps.StripeKey, producer: deps.Producer, logger: deps.Logger, now: deps.Now, platformRoles: deps.PlatformRoles, tierIntents: deps.TierIntents}
 	if h.logger == nil {
 		h.logger = slog.Default()
 	}
@@ -75,9 +76,8 @@ func newHandlers(deps Deps) handlers {
 	return h
 }
 
-// Routes returns the area's routes, in the Python router's registration
-// order. Allow names the first route Starlette would find for a path, which
-// is the method its 405 reports.
+// Routes returns the area's routes, in the Python router's registration order. Allow names the first route Starlette
+// would find for a path, which is the method its 405 reports.
 func Routes(deps Deps) []httpapi.Route {
 	h := newHandlers(deps)
 	g := deps.Guard

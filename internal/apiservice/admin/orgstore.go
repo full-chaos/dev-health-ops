@@ -219,11 +219,8 @@ WHERE id = $1`, id, name, description, settings, tier, managedBy, isActive, now)
 	return s.orgByID(ctx, id)
 }
 
-// updateOrganizationTier is updateOrganization while auth-service owns the organization writes (AUTH_ORG_WRITES_OWNED):
-// name, description and settings went to auth-service and is_active to its suspend or reactivate, so go-api writes only
-// a tier change here (tier, the managed_by it implies, updated_at and the org_licenses lockstep), until the tier moves to
-// auth-service too. A nil tier, or the stored one, writes nothing; the answer is the row read after.
-func (s pgStore) updateOrganizationTier(ctx context.Context, id uuid.UUID, tier *string) (*organization, error) {
+// updateOrganizationTier: red stub, the S3 direct write with the S4 signature.
+func (s pgStore) updateOrganizationTier(ctx context.Context, id uuid.UUID, tier *string, intents TierIntentDelivery) (*organization, error) {
 	existing, err := s.orgByID(ctx, id)
 	if err != nil || existing == nil || tier == nil {
 		return existing, err

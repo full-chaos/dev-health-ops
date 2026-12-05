@@ -16,7 +16,7 @@ import (
 // owns the organization writes (AUTH_ORG_WRITES_OWNED), whose name, description, settings and is_active it wrote first.
 func (h *handlers) updateOrganizationRow(ctx context.Context, orgID uuid.UUID, patch orgUpdate, authActive orgAuthStateFunc) (*organization, error) {
 	if h.orgWriter != nil {
-		return h.store.updateOrganizationTier(ctx, orgID, patch.Tier)
+		return h.store.updateOrganizationTier(ctx, orgID, patch.Tier, h.tierIntents)
 	}
 	return h.store.updateOrganization(ctx, orgID, patch, authActive)
 }
@@ -51,4 +51,14 @@ func (h *handlers) adminUpdateInAuth(w http.ResponseWriter, r *http.Request, org
 		policy.WriteDetail(w, http.StatusServiceUnavailable, policy.ErrorDetail(sessionissue.UnavailableText), nil)
 	}
 	return false
+}
+
+// answeredTierNotApplied answers 503 for errTierNotApplied: the tier change is recorded, and auth-service refused it.
+func (h *handlers) answeredTierNotApplied(w http.ResponseWriter, r *http.Request, err error) bool {
+	if !errors.Is(err, errTierNotApplied) {
+		return false
+	}
+	h.logger.WarnContext(r.Context(), "admin: auth-service refused the tier intent; the change is recorded, not applied")
+	policy.WriteDetail(w, http.StatusServiceUnavailable, tierNotAppliedText, nil)
+	return true
 }

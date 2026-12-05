@@ -21,7 +21,7 @@ import (
 )
 
 // The self-service acr_service_model toggle (CHAOS-10243): an org admin on a
-// team or enterprise plan with ask_dev or agent_context_runtime
+// team or enterprise plan with agent_context_runtime (ask_dev alone does not count)
 // turns ACR AI features on or off for their own org. It writes the org's org_feature_overrides row,
 // which the acr entitlement route (internal/apiservice/acr) already serves.
 const (
@@ -126,11 +126,6 @@ func (s serviceModelState) ineligibleReason() string {
 	return ""
 }
 
-// serviceModelAskDevFeature is the Ask Dev feature: with agent_context_runtime, it
-// is the toggle's precondition. The toggle switches the org's AI features for both
-// surfaces (hosted MCP and the in-app chat) and grants neither (CHAOS-14926, acp C3).
-const serviceModelAskDevFeature = "ask_dev"
-
 func (h *handlers) loadServiceModelState(ctx context.Context, q serviceModelQueryer, org uuid.UUID, override *serviceModelOverride) (serviceModelState, error) {
 	now := h.store.now().UTC()
 	tier, err := licensing.ResolveOrgTier(ctx, q, org)
@@ -146,10 +141,6 @@ func (h *handlers) loadServiceModelState(ctx context.Context, q serviceModelQuer
 	acr, err := licensing.LoadState(ctx, q, org.String(), serviceModelACRFeature, now)
 	if err != nil {
 		return serviceModelState{}, &llmStepError{"load agent_context_runtime state", err}
-	}
-	askDev, err := licensing.LoadState(ctx, q, org.String(), serviceModelAskDevFeature, now)
-	if err != nil {
-		return serviceModelState{}, &llmStepError{"load ask_dev state", err}
 	}
 	enabled, err := llmorgsettings.EffectiveServiceModel(ctx, q, org.String(), licensing.Decide(serviceModelFeature, service))
 	if err != nil {
@@ -169,12 +160,11 @@ func (h *handlers) loadServiceModelState(ctx context.Context, q serviceModelQuer
 		registered:  service.Registered,
 		tier:        tier,
 		tierAllowed: have >= want,
-		// The precondition is ask_dev OR agent_context_runtime: either surface's
-		// grant lets an org admin switch its AI features (CHAOS-14926, acp C3).
-		acrAllowed: licensing.Decide(serviceModelAskDevFeature, askDev).Allowed ||
-			licensing.Decide(serviceModelACRFeature, acr).Allowed,
-		control:  control,
-		override: overrideEnabled,
+		// The precondition is agent_context_runtime only: ask_dev alone does not
+		// open it (CHAOS-14926; owner decision, CHAOS-14922, 2026-12-05).
+		acrAllowed:  licensing.Decide(serviceModelACRFeature, acr).Allowed,
+		control:     control,
+		override:    overrideEnabled,
 	}, nil
 }
 

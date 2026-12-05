@@ -137,9 +137,8 @@ func TestReaderRolesHoldNoPlatformReadWhileNotOwned(t *testing.T) {
 }
 
 // Turning the switch off takes the platform read from the readers: a narrowing
-// that is refused (nothing changed) unless acknowledged; with DeferNarrowing
-// and the acknowledgement the readers keep it (old owned pods still read) and
-// the posture excuses it.
+// that is refused (nothing changed) unless acknowledged; with the
+// acknowledgement the read goes and the posture is clean.
 func TestTurningTheSwitchOffIsANarrowing(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -156,15 +155,6 @@ func TestTurningTheSwitchOffIsANarrowing(t *testing.T) {
 	}
 	if err := readerStatement(ctx, pool, platformReadStatement); err != nil {
 		t.Fatalf("the refused run changed the reader's grants: %v", err)
-	}
-
-	deferred := off
-	deferred.AcknowledgeNarrowing, deferred.DeferNarrowing = narrowing.Digest, true
-	if _, err := Apply(ctx, env.migration, deferred); err != nil {
-		t.Fatalf("Apply off, deferred and acknowledged: %v", err)
-	}
-	if err := readerStatement(ctx, pool, platformReadStatement); err != nil {
-		t.Fatalf("a deferred narrowing removed the platform read: %v", err)
 	}
 
 	acknowledged := off

@@ -178,7 +178,7 @@ func runtimeSequences() []string {
 // deliberately not rewritten here, and are caught instead by
 // VerifyRuntimePosture, which Apply calls and fails on.
 func ApplyRuntimeGrants(ctx context.Context, conn *pgx.Conn, options Options) error {
-	return applyRuntimeGrants(ctx, conn, RuntimePosture(), options, nil)
+	return applyRuntimeGrants(ctx, conn, RuntimePosture(), options)
 }
 
 // applyRuntimeGrants takes the manifest as a parameter so a test can hand it a
@@ -197,11 +197,7 @@ func ApplyRuntimeGrants(ctx context.Context, conn *pgx.Conn, options Options) er
 // says the manifest has not regressed from the previous deployment, not that
 // the manifest is right (CHAOS-4885 is the functional half). Only DIRECT grants
 // are compared; see snapshotDirectGrants.
-//
-// With Options.DeferNarrowing it stores in *retained (when not nil) the
-// acknowledged lost records it kept (retainUsersOwnedGrants), which the
-// posture check then excuses.
-func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivilege, options Options, retained *[]GrantRecord) error {
+func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivilege, options Options) error {
 	schemaID, err := NewValidatedIdentifier(options.Schema)
 	if err != nil {
 		return err
@@ -467,7 +463,6 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 		}
 	}
 	sort.Slice(lost, func(i, j int) bool { return lost[i].less(lost[j]) })
-	var deferred []GrantRecord
 	if len(lost) > 0 {
 		digest := narrowingDigest(lost)
 		if options.AcknowledgeNarrowing != digest {
@@ -478,32 +473,11 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 			)
 			return &NarrowingError{Schema: options.Schema, Role: options.RuntimeRole, Lost: lost, Digest: digest}
 		}
-		var kept []GrantRecord
-		if options.DeferNarrowing {
-			kept, err = retainUsersOwnedGrants(ctx, tx, lost, roleID)
-			if err != nil {
-				return err
-			}
-			readers, err := retainReaderPlatformGrants(ctx, tx, lost, options.SessionReaderRoles, schemaID)
-			if err != nil {
-				return err
-			}
-			kept = append(kept, readers...)
-			logger.WarnContext(
-				ctx, "runtime grants narrowing deferred with operator acknowledgement",
-				"schema", options.Schema, "runtime_role", options.RuntimeRole,
-				"deferred", len(kept), "digest", digest,
-			)
-		}
 		logger.WarnContext(
 			ctx, "runtime grants narrowed with operator acknowledgement",
 			"schema", options.Schema, "runtime_role", options.RuntimeRole,
-			"narrowed", len(lost)-len(kept), "digest", digest,
+			"narrowed", len(lost), "digest", digest,
 		)
-		deferred = kept
-		if retained != nil {
-			*retained = kept
-		}
 	}
 	// A reader that cannot hold exactly its declared reads is refused here,
 	// inside the transaction, so the reader revokes roll back with the refusal.
@@ -516,7 +490,7 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 		return err
 	}
 	readerViolations = append(readerViolations, projectionViolations...)
-	if readerViolations = excuseRetained(readerViolations, deferred); len(readerViolations) > 0 {
+	if len(readerViolations) > 0 {
 		logger.ErrorContext(
 			ctx, "session readers cannot hold exactly their declared reads; refusing and rolling back",
 			"schema", options.Schema, "violations", len(readerViolations),

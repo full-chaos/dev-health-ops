@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -185,13 +186,21 @@ func TestPublicReadsRuntimeReadsExactlyTheManifestColumns(t *testing.T) {
 		extra := Quote(mustValidatedIdentifier(env.extraColumn(t, ctx, table)))
 		first := Quote(mustValidatedIdentifier(columns[0]))
 		quotedTable := Quote(mustValidatedIdentifier(table))
-		for name, statement := range map[string]string{
+		statements := map[string]string{
 			"another column": fmt.Sprintf(`SELECT %s FROM public.%s`, extra, quotedTable),
 			"every column":   fmt.Sprintf(`SELECT * FROM public.%s`, quotedTable),
-			"an insert":      fmt.Sprintf(`INSERT INTO public.%s DEFAULT VALUES`, quotedTable),
-			"an update":      fmt.Sprintf(`UPDATE public.%s SET %s = %s`, quotedTable, first, first),
-			"a delete":       fmt.Sprintf(`DELETE FROM public.%s`, quotedTable),
-		} {
+		}
+		// The users-owned write grants (always given) open some writes; each other write stays refused.
+		if !publicSetGrants(table, "INSERT", "") {
+			statements["an insert"] = fmt.Sprintf(`INSERT INTO public.%s DEFAULT VALUES`, quotedTable)
+		}
+		if !publicSetGrants(table, "UPDATE", columns[0]) {
+			statements["an update"] = fmt.Sprintf(`UPDATE public.%s SET %s = %s`, quotedTable, first, first)
+		}
+		if !publicSetGrants(table, "DELETE", "") {
+			statements["a delete"] = fmt.Sprintf(`DELETE FROM public.%s`, quotedTable)
+		}
+		for name, statement := range statements {
 			if err := env.runtimeStatement(ctx, statement); err == nil || !strings.Contains(err.Error(), "permission denied") {
 				t.Errorf("%s on public.%s: err = %v, want permission denied for the runtime role", name, table, err)
 			}
@@ -236,7 +245,7 @@ func TestPublicReadsExtraColumnPrivilegesAreViolationsAndNarrowingNeedsAcknowled
 
 	for name, statement := range map[string]string{
 		"SELECT on a column outside the manifest": `GRANT SELECT (` + usersExtra + `) ON public.users TO ` + role,
-		"UPDATE on a manifest column":             `GRANT UPDATE (email) ON public.users TO ` + role,
+		"UPDATE on a manifest column":             `GRANT UPDATE (auth_provider) ON public.users TO ` + role,
 		"SELECT on an unrelated public table":     `CREATE TABLE public.ops_unrelated (id text); GRANT SELECT (id) ON public.ops_unrelated TO ` + role,
 	} {
 		if _, err := env.migration.Exec(ctx, statement); err != nil {
@@ -258,8 +267,8 @@ func TestPublicReadsExtraColumnPrivilegesAreViolationsAndNarrowingNeedsAcknowled
 		t.Errorf("the refusal does not name the table: %v", narrowing)
 	}
 	var stillHeld bool
-	if err := env.admin.QueryRow(ctx, `SELECT has_column_privilege($1, 'public.users', 'email', 'UPDATE')`, env.runtimeRole).Scan(&stillHeld); err != nil || !stillHeld {
-		t.Errorf("a refused run changed the grants (UPDATE on users.email held = %v, %v)", stillHeld, err)
+	if err := env.admin.QueryRow(ctx, `SELECT has_column_privilege($1, 'public.users', 'auth_provider', 'UPDATE')`, env.runtimeRole).Scan(&stillHeld); err != nil || !stillHeld {
+		t.Errorf("a refused run changed the grants (UPDATE on users.auth_provider held = %v, %v)", stillHeld, err)
 	}
 
 	// An unrelated public table is not on the manifest: Apply leaves it, and the
@@ -440,4 +449,18 @@ WHERE table_schema = 'public' AND table_name = 'internal_service_credentials' AN
 	if held != 0 {
 		t.Errorf("the runtime role holds %d privilege(s) on the credentials table", held)
 	}
+}
+
+// publicSetGrants reports whether PublicPrivilegeSet gives privilege on table: on column, or with column "" on any
+// column or the whole table.
+func publicSetGrants(table, privilege, column string) bool {
+	for _, entry := range PublicPrivilegeSet() {
+		if entry.Table != table || entry.Privilege != privilege {
+			continue
+		}
+		if entry.Columns == nil || column == "" || slices.Contains(entry.Columns, column) {
+			return true
+		}
+	}
+	return false
 }

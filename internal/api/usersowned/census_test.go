@@ -20,7 +20,6 @@ var goAPIProductionDirs = []string{"internal/api", "internal/apiservice", "inter
 // file:line, with the reason each may.
 var switchReaderRows = map[string]string{
 	"internal/api/usersowned/usersowned.go:19": "the WARN helper (const Env, read by Check)",
-	"internal/rivermigrate/api_posture.go:16":  "until PR-S (13359)",
 }
 
 // emitterRows are the only production sites that hold a users-switch reason code (users_not_owned, operation_moved) or

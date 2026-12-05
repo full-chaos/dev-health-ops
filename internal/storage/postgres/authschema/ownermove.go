@@ -30,12 +30,12 @@ type PublicPrivilege struct {
 // the one list the migrator's own authority there is cut from. A unit test holds it equal to what the grant builders
 // emit, both ways.
 func PublicPrivilegeSet() []PublicPrivilege {
-	return publicPrivilegeSetFor(true, true, true)
+	return publicPrivilegeSetFor(true, true)
 }
 
-// publicPrivilegeSetFor is the part of PublicPrivilegeSet the grants pass gives under the users-owned, SSO providers and
-// organization writes switches: with them off, only the grants no switch gates remain.
-func publicPrivilegeSetFor(usersOwned, ssoProvidersOwned, orgWritesOwned bool) []PublicPrivilege {
+// publicPrivilegeSetFor is the part of PublicPrivilegeSet the grants pass gives under the SSO providers and organization
+// writes switches: with them off, only the grants no switch gates remain.
+func publicPrivilegeSetFor(ssoProvidersOwned, orgWritesOwned bool) []PublicPrivilege {
 	type key struct{ table, privilege string }
 	columns := map[key][]string{}
 	tableLevel := map[key]bool{}
@@ -50,30 +50,28 @@ func publicPrivilegeSetFor(usersOwned, ssoProvidersOwned, orgWritesOwned bool) [
 	for _, entry := range PublicReadColumns() {
 		add(entry.Table, "SELECT", entry.Columns)
 	}
-	if usersOwned {
-		usersInsert, usersUpdate := UsersWriteGrant()
-		add("users", "INSERT", usersInsert)
-		add("users", "UPDATE", usersUpdate)
-		for _, grant := range RegisterOrganizationGrants() {
-			add(grant.Table, "INSERT", grant.Columns)
-		}
-		member := MembershipWriteGrants()
-		if member.Delete {
-			tableLevel[key{member.Table, "DELETE"}] = true
-		}
-		tableLevel[key{userEraseTable, "DELETE"}] = true
-		for _, table := range userEraseTables() {
-			add(table, "UPDATE", userEraseColumns(table, "UPDATE"))
-			add(table, "SELECT", userEraseColumns(table, "SELECT"))
-		}
-		add(member.Table, "SELECT", member.Select)
-		add(member.Table, "UPDATE", member.Update)
-		add(member.Table, "INSERT", member.Insert)
-		for _, grant := range InviteWriteGrants() {
-			add(grant.Table, "SELECT", grant.Select)
-			add(grant.Table, "INSERT", grant.Insert)
-			add(grant.Table, "UPDATE", grant.Update)
-		}
+	usersInsert, usersUpdate := UsersWriteGrant()
+	add("users", "INSERT", usersInsert)
+	add("users", "UPDATE", usersUpdate)
+	for _, grant := range RegisterOrganizationGrants() {
+		add(grant.Table, "INSERT", grant.Columns)
+	}
+	member := MembershipWriteGrants()
+	if member.Delete {
+		tableLevel[key{member.Table, "DELETE"}] = true
+	}
+	tableLevel[key{userEraseTable, "DELETE"}] = true
+	for _, table := range userEraseTables() {
+		add(table, "UPDATE", userEraseColumns(table, "UPDATE"))
+		add(table, "SELECT", userEraseColumns(table, "SELECT"))
+	}
+	add(member.Table, "SELECT", member.Select)
+	add(member.Table, "UPDATE", member.Update)
+	add(member.Table, "INSERT", member.Insert)
+	for _, grant := range InviteWriteGrants() {
+		add(grant.Table, "SELECT", grant.Select)
+		add(grant.Table, "INSERT", grant.Insert)
+		add(grant.Table, "UPDATE", grant.Update)
 	}
 	add(publicAuditTable, "INSERT", PublicAuditWriteColumns())
 	add(ssoProvidersTable, "UPDATE", SSOProviderWriteColumns())
@@ -92,10 +90,8 @@ func publicPrivilegeSetFor(usersOwned, ssoProvidersOwned, orgWritesOwned bool) [
 		add(org.Table, "SELECT", org.Select)
 	}
 	add(impersonationTable, "UPDATE", ImpersonationEndColumns())
-	if usersOwned {
-		add(impersonationTable, "INSERT", ImpersonationStartColumns())
-		add(impersonationTable, "SELECT", ImpersonationLegacyReadColumns())
-	}
+	add(impersonationTable, "INSERT", ImpersonationStartColumns())
+	add(impersonationTable, "SELECT", ImpersonationLegacyReadColumns())
 
 	var set []PublicPrivilege
 	for k, names := range columns {

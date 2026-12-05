@@ -5,7 +5,6 @@ package authschema
 import (
 	"bytes"
 	"context"
-	"errors"
 	"reflect"
 	"sort"
 	"strings"
@@ -43,24 +42,18 @@ func (e *publicReadsEnv) tablePrivilege(t *testing.T, ctx context.Context, table
 	return held
 }
 
-func TestRegisterOrganizationGrantIsExactlyTheDeclaredInsertColumnsWhenOwnedAndNoneWhenOff(t *testing.T) {
+func TestRegisterOrganizationGrantIsExactlyTheDeclaredInsertColumns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	env := newPublicReadsFixture(t, ctx)
-	for _, grant := range RegisterOrganizationGrants() {
-		if got := env.heldColumns(t, ctx, grant.Table, "INSERT"); len(got) != 0 {
-			t.Fatalf("%s: INSERT held with the switch off: %v", grant.Table, got)
-		}
-	}
 	owned := env.options(&bytes.Buffer{})
-	owned.UsersOwned = true
 	if _, err := Apply(ctx, env.migration, owned); err != nil {
-		t.Fatalf("Apply with the switch on: %v", err)
+		t.Fatalf("Apply: %v", err)
 	}
 	for _, grant := range RegisterOrganizationGrants() {
 		want := append([]string(nil), grant.Columns...)
 		if grant.Table == MembershipWriteGrants().Table {
-			// MembershipWriteGrants' INSERT (invited_by_id), switch-gated: acp ruling 10-29 01:2xZ.
+			// MembershipWriteGrants' INSERT (invited_by_id): acp ruling 10-29 01:2xZ.
 			want = append(want, MembershipWriteGrants().Insert...)
 		}
 		sort.Strings(want)
@@ -68,7 +61,7 @@ func TestRegisterOrganizationGrantIsExactlyTheDeclaredInsertColumnsWhenOwnedAndN
 			t.Fatalf("%s: INSERT columns = %v, want %v", grant.Table, got, want)
 		}
 		// memberships also carries MembershipWriteGrants (PLAN-v4 section 2, CHAOS-10982):
-		// UPDATE (role, updated_at) and table DELETE, with the switch on only.
+		// UPDATE (role, updated_at) and table DELETE.
 		member := grant.Table == MembershipWriteGrants().Table
 		for _, privilege := range []string{"UPDATE", "REFERENCES"} {
 			var want []string
@@ -94,28 +87,7 @@ func TestRegisterOrganizationGrantIsExactlyTheDeclaredInsertColumnsWhenOwnedAndN
 	found, err := VerifyRuntimePosture(ctx, conn.Conn(), owned)
 	conn.Release()
 	if err != nil || len(found) > 0 {
-		t.Fatalf("posture with the switch on: %v\n%s", err, describe(found))
-	}
-
-	off := env.options(&bytes.Buffer{})
-	_, err = Apply(ctx, env.migration, off)
-	var narrowed *NarrowingError
-	if !errors.As(err, &narrowed) {
-		t.Fatalf("turning the switch off: err = %v, want the narrowing refusal", err)
-	}
-	off.AcknowledgeNarrowing = narrowed.Digest
-	if _, err := Apply(ctx, env.migration, off); err != nil {
-		t.Fatalf("turning the switch off with the acknowledgement: %v", err)
-	}
-	for _, grant := range RegisterOrganizationGrants() {
-		for _, privilege := range []string{"INSERT", "UPDATE"} {
-			if got := env.heldColumns(t, ctx, grant.Table, privilege); len(got) != 0 {
-				t.Fatalf("%s: %s held after the switch went off: %v", grant.Table, privilege, got)
-			}
-		}
-		if env.tablePrivilege(t, ctx, grant.Table, "DELETE") {
-			t.Fatalf("%s: table-level DELETE held after the switch went off", grant.Table)
-		}
+		t.Fatalf("posture: %v\n%s", err, describe(found))
 	}
 }
 
@@ -124,9 +96,8 @@ func TestRegisterOrganizationGrantRefusesAnUndeclaredColumnAndAnyUpdate(t *testi
 	defer cancel()
 	env := newPublicReadsFixture(t, ctx)
 	owned := env.options(&bytes.Buffer{})
-	owned.UsersOwned = true
 	if _, err := Apply(ctx, env.migration, owned); err != nil {
-		t.Fatalf("Apply with the switch on: %v", err)
+		t.Fatalf("Apply: %v", err)
 	}
 	for name, statement := range map[string]string{
 		"organizations.stripe_customer_id": `INSERT INTO public.organizations (id, slug, name, stripe_customer_id) VALUES (gen_random_uuid(), 's-2', 'n', 'x')`,

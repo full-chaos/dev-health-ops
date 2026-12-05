@@ -91,7 +91,7 @@ func newEnv(t *testing.T, fence bool) (*env, error) {
 		return nil, err
 	}
 	closers = append(closers, func() { containers.DropRole(admin, role, func(string, ...any) {}) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		return nil, err
 	}
 	cfg := admin.Config().Copy()

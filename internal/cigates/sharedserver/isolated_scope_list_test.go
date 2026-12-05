@@ -150,6 +150,7 @@ var isolatedTests = map[string][]string{
 		"TestSchemaOwnerPin",
 		"TestSessionReaderPostureNamesSetOnlyMembershipsAndRiskyAttributes",
 		"TestSuperuserRuntimeRoleIsReportedAsSuperuserNotAsFifteenMemberships",
+		"TestTurningTheSwitchOffIsANarrowing",
 	},
 	"internal/storage/postgres/ownermove": {
 		"TestALockWaitPastTheTimeoutRollsBack",

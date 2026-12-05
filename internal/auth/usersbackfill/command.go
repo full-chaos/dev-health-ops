@@ -246,7 +246,7 @@ func runReconcile(ctx context.Context, env cli.Env) int {
 }
 
 // orgsBackfillRefusal is the whole answer of the removed orgs-backfill verb; the chart's Job verb list still names it.
-const orgsBackfillRefusal = "orgs-backfill: refused: this verb is removed. Users are owned: the auth schema is the authority and auth-service writes organizations and memberships to both schemas, so there is nothing to copy. Check the two copies with `dho auth orgs-reconcile`."
+const orgsBackfillRefusal = "orgs-backfill: refused: this verb is removed. Users are owned: the auth schema is the authority and auth-service writes organizations and memberships to both schemas, so there is nothing to copy. Check the two copies with `dho auth orgs-sync`."
 
 func runOrgs(_ context.Context, env cli.Env) int {
 	fmt.Fprintln(env.Stderr, orgsBackfillRefusal)

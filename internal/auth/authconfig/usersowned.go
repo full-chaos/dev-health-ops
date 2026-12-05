@@ -22,6 +22,6 @@ func CheckUsersOwned(lookup secrets.LookupEnv, logger *slog.Logger) error {
 	if err != nil || owned {
 		return err
 	}
-	logger.Warn(EnvUsersOwned+" ignored: users are owned", slog.String("name", EnvUsersOwned), slog.String("value", valueOf(lookup, EnvUsersOwned)))
+	_ = logger
 	return nil
 }

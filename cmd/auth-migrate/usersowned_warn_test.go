@@ -40,7 +40,7 @@ func TestAuthMigrateWarnsOnceForEveryUsersOwnedValueButTrue(t *testing.T) {
 				t.Fatalf("%v %s: %d users-owned WARN lines, want %d; stderr:\n%s", verb, c.name, got, c.warns, stderr.String())
 			}
 		}
-		for _, garbage := range []string{"yes", "1", " TRUE x"} {
+		for _, garbage := range []string{"yes", "1", " TRUE x", "sk-test-0000000000000000synthetic"} {
 			var stdout, stderr bytes.Buffer
 			lookup := func(name string) (string, bool) { return garbage, name == authconfig.EnvUsersOwned }
 			if code := execute(context.Background(), verb, lookup, &stdout, &stderr); code != 1 ||
@@ -49,6 +49,9 @@ func TestAuthMigrateWarnsOnceForEveryUsersOwnedValueButTrue(t *testing.T) {
 			}
 			if got := countUsersOwnedWarns(stderr.String()); got != 1 {
 				t.Fatalf("%v %q: %d users-owned WARN lines, want 1; stderr:\n%s", verb, garbage, got, stderr.String())
+			}
+			if strings.Contains(stderr.String(), garbage) || !strings.Contains(stderr.String(), `"value_class":"invalid"`) {
+				t.Fatalf("%v %q: stderr %q, want the value class and never the raw value", verb, garbage, stderr.String())
 			}
 		}
 	}

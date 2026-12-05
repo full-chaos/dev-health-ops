@@ -63,8 +63,9 @@ func checkOwnedRun(t *testing.T, label string, values map[string]string, warn bo
 		}
 		return
 	}
-	want := `"msg":"AUTH_USERS_OWNED ignored: users are owned","name":"AUTH_USERS_OWNED","value":` + strconv.Quote(values["AUTH_USERS_OWNED"]) + ","
-	if len(warnings) != 1 || !strings.Contains(warnings[0], want) || !strings.Contains(warnings[0], `"value_class":`) {
+	want := `"msg":"AUTH_USERS_OWNED ignored: users are owned","name":"AUTH_USERS_OWNED","value_class":"`
+	raw := values["AUTH_USERS_OWNED"]
+	if len(warnings) != 1 || !strings.Contains(warnings[0], want) || !strings.Contains(warnings[0], `"value_len":`+strconv.Itoa(len(raw))+"}") || (raw != "" && strings.Contains(warnings[0], raw)) {
 		t.Errorf("%s: users-owned WARN lines %q, want exactly one ending %q", label, warnings, want)
 	}
 }
@@ -98,7 +99,7 @@ func TestUsersOwnedVerbsWarnOnAMalformedSwitchAndRunOwned(t *testing.T) {
 		if verb == usersCreateVerb {
 			args = createArgs
 		}
-		values := map[string]string{"AUTH_USERS_OWNED": "maybe"}
+		values := map[string]string{"AUTH_USERS_OWNED": "sk-test-0000000000000000synthetic"}
 		code, reached, _, stderr := verbRun(t, verb, values, goodPassword+"\n", args...)
 		checkOwnedRun(t, verb, values, true, code, reached, stderr)
 		if strings.Contains(stderr, "must be true or false") {

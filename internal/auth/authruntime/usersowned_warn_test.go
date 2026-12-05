@@ -16,7 +16,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
 )
 
-// usersOwnedWarns counts the WARN lines of the users switch in logs, by value.
+// usersOwnedWarns returns the value_class of each WARN line of the users switch in logs; a WARN with a raw value field fails.
 func usersOwnedWarns(t *testing.T, logs string) []string {
 	t.Helper()
 	var values []string
@@ -27,18 +27,22 @@ func usersOwnedWarns(t *testing.T, logs string) []string {
 			Level string `json:"level"`
 			Msg   string `json:"msg"`
 			Name  string `json:"name"`
-			Value string `json:"value"`
+			Class string `json:"value_class"`
+			Raw   *string `json:"value"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &record) == nil && record.Level == "WARN" &&
 			record.Msg == "AUTH_USERS_OWNED ignored: users are owned" && record.Name == authconfig.EnvUsersOwned {
-			values = append(values, record.Value)
+			if record.Raw != nil {
+				t.Errorf("WARN carries a value field: %s", scanner.Text())
+			}
+			values = append(values, record.Class)
 		}
 	}
 	return values
 }
 
 // auth-service reads AUTH_USERS_OWNED once at start through authconfig.CheckUsersOwned: unset, empty or false (in the
-// environment or as --users-owned) logs exactly one WARN naming the switch and the value, true logs none, and every
+// environment or as --users-owned) logs exactly one WARN naming the switch and the value class (never the value), true logs none, and every
 // value serves the users routes (owned); a value that is not true or false is one WARN too and runs owned.
 func TestAuthServiceWarnsOnceAndRunsOwnedForEveryUsersOwnedValueButTrue(t *testing.T) {
 	for _, c := range []struct {
@@ -82,7 +86,7 @@ func TestAuthServiceWarnsOnceAndRunsOwnedForEveryUsersOwnedValueButTrue(t *testi
 			}
 		})
 	}
-	for _, value := range []string{"yes", "1", "on", " TRUE x"} {
+	for _, value := range []string{"yes", "1", "on", " TRUE x", "sk-test-0000000000000000synthetic"} {
 		t.Run("garbage "+value, func(t *testing.T) {
 			var logs, stderr bytes.Buffer
 			ctx, cancel := context.WithCancel(context.Background())
@@ -96,7 +100,7 @@ func TestAuthServiceWarnsOnceAndRunsOwnedForEveryUsersOwnedValueButTrue(t *testi
 			if strings.Contains(stderr.String(), "must be true or false") {
 				t.Fatalf("%q: stderr %q, want no refusal", value, stderr.String())
 			}
-			if got := usersOwnedWarns(t, logs.String()); len(got) != 1 || got[0] != value {
+			if got := usersOwnedWarns(t, logs.String()); len(got) != 1 || got[0] != "invalid" || strings.Contains(logs.String(), value) {
 				t.Fatalf("%q: users-owned WARN values %q, want exactly one; log:\n%s", value, got, logs.String())
 			}
 			owned := usersAdminEnv(false)

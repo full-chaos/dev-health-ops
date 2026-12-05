@@ -69,6 +69,7 @@ func TestCheckUsersOwnedWarnsOnceForEveryValueButTrue(t *testing.T) {
 		{"one", map[string]string{EnvUsersOwned: "1"}, "invalid"},
 		{"yes", map[string]string{EnvUsersOwned: "yes"}, "invalid"},
 		{"true with trailing word", map[string]string{EnvUsersOwned: " TRUE x"}, "invalid"},
+		{"secret shaped", map[string]string{EnvUsersOwned: "sk-test-0000000000000000synthetic"}, "invalid"},
 		{"true", map[string]string{EnvUsersOwned: "true"}, ""},
 		{"padded and upper case true", map[string]string{EnvUsersOwned: " TRUE "}, ""},
 	} {
@@ -87,7 +88,10 @@ func TestCheckUsersOwnedWarnsOnceForEveryValueButTrue(t *testing.T) {
 				}
 				return
 			}
-			want := `"level":"WARN","msg":"AUTH_USERS_OWNED ignored: users are owned","name":"AUTH_USERS_OWNED","value":` + strconv.Quote(tc.values[EnvUsersOwned]) + `,"value_class":"` + tc.class + `"}` + "\n"
+			want := `"level":"WARN","msg":"AUTH_USERS_OWNED ignored: users are owned","name":"AUTH_USERS_OWNED","value_class":"` + tc.class + `","value_len":` + strconv.Itoa(len(tc.values[EnvUsersOwned])) + `}` + "\n"
+			if raw := tc.values[EnvUsersOwned]; strings.Contains(raw, "sk-test") && strings.Contains(out.String(), raw) {
+				t.Fatalf("WARN carries the raw value: %q", out.String())
+			}
 			if strings.Count(out.String(), "\n") != 1 || !strings.HasSuffix(out.String(), want) {
 				t.Fatalf("logged %q, want one WARN line ending %q", out.String(), want)
 			}

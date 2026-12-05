@@ -682,8 +682,16 @@ func remainingPageBudget(budget, spent int) (int, error) {
 // maxEffectRows, which the executor splits into 100-row chunks, so a walk of a busy repository could prepare chunks for many
 // hours while it held its cost-class slot. The value is 2x the largest successful backfill walk on prod, Nov 2026 (2,002,076
 // records; the largest incremental walk was 593,667), rounded up to the next 100,000. Two prod backfill walks that ran for 13+
-// hours without an end held about 8,000,000.
+// hours without an end held about 8,000,000. An incremental cicd claim walks up to githubTestsScheduledCicdMaxWalkRecords.
 const githubTestsMaxWalkRecords = 4_100_000
+
+// githubTestsScheduledCicdMaxWalkRecords is the walk record bound of an incremental cicd claim, 2x githubTestsMaxWalkRecords.
+// A dense repository's run reports can pass 4,100,000 records inside the narrowed window's one-hour floor
+// (TestOpsWindowHalvingFloor): the walk then stopped at the bound on every unit, withheld the watermark and re-walked the same
+// window. The bound is a counter, not a buffer (one run's rows are held at a time, maxEffectRows), so a higher bound costs slot
+// time, not memory: a walk at it holds its medium slot longer. full_resync and the tests dataset (a heavy bucket of cap 1 with
+// no reserve) keep githubTestsMaxWalkRecords.
+const githubTestsScheduledCicdMaxWalkRecords = 8_200_000
 
 // A backfill claim of dataset cicd (one day per unit) gets higher bounds: a large repository can pass 10,000 CI runs in one
 // backfill window, and these bounds are sized with margin. Its medium bucket (cap 2) keeps one slot from backfill
@@ -1809,6 +1817,9 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 	runsCeiling, walkCeiling := githubTestsMaxRuns, githubTestsMaxWalkRecords
 	if claim.Mode == "backfill" && claim.Dataset == "cicd" {
 		runsCeiling, walkCeiling = githubTestsBackfillMaxRuns, githubTestsBackfillMaxWalkRecords
+	}
+	if claim.Mode == "incremental" && claim.Dataset == "cicd" {
+		walkCeiling = githubTestsScheduledCicdMaxWalkRecords
 	}
 	maxRuns := handler.MaxRuns
 	if maxRuns == 0 {

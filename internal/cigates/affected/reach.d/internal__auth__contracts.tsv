@@ -19,6 +19,7 @@ internal/auth/contracts	contracts.go	internal/api/session
 internal/auth/contracts	contracts.go	internal/api/sso
 internal/auth/contracts	contracts.go	internal/api/syncadmin
 internal/auth/contracts	contracts.go	internal/api/teamsidentity/adminstampvenue
+internal/auth/contracts	contracts.go	internal/api/tierintent
 internal/auth/contracts	contracts.go	internal/api/webhookintake
 internal/auth/contracts	contracts.go	internal/apiservice
 internal/auth/contracts	contracts.go	internal/apiservice/acr
@@ -106,6 +107,7 @@ internal/auth/contracts	contracts.go	internal/queryapi/server
 internal/auth/contracts	contracts.go	internal/storage/postgres/authschema
 internal/auth/contracts	contracts.go	internal/testsupport/authrows
 internal/auth/contracts	contracts.go	internal/testsupport/idpstub
+internal/auth/contracts	contracts.go	internal/testsupport/tierauth
 internal/auth/contracts	contracts.go	internal/testsupport/usertokens
 internal/auth/contracts	contracts.go	internal/testsupport/wrongclass
 internal/auth/contracts	contracts.go	internal/workerservice

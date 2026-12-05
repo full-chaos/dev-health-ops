@@ -66,6 +66,14 @@ fit the budget and the watermark moves again. It logs
 run listing counts: the artifact listing always starts at least a day before the
 window, so a smaller window does not bring it under its budget.
 
+A GitHub CI/CD walk also stops at a record bound: a scheduled incremental CI/CD
+unit writes at most 8,200,000 records, a full resync or test-results-only unit at
+most 4,100,000, and a backfill unit at most 40,000,000. A unit stopped at its
+bound does not stamp its watermark and counts as one blocked unit for the halving
+above. The incremental CI/CD bound is the higher one because a busy repository
+can produce more than 4,100,000 test-case rows inside the one-hour floor. A walk
+near the bound holds its worker slot for several hours.
+
 The work-item family of every provider (GitHub, GitLab, Jira, Linear) is capped
 the same way, and a work-items unit holds exactly the half-open window
 `[since, before)`. The GitLab `updated_before` bound is inclusive and the Jira

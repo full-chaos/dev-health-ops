@@ -142,8 +142,8 @@ func githubTestsHeapWalk(t *testing.T, claim Claim, archive []byte, resume strin
 // run serves one JUnit report of 2,000 cases; the live heap is read after a collection at every emission. WANT per arm: each
 // walk writes the same rows as the unchanged walk on top of its preset, with no truncation, and the peak HeapInuse grows by
 // at most 16 MiB from the 4,150,000 walk to the 8,150,000 walk. The arm "planted per-record structure" keeps 8 bytes per
-// counted record (about 32 MiB more at 8,150,000): it is the planted red that shows the cell fails when the walk holds a
-// structure that grows with its records.
+// counted record (about 32 MiB more at 8,150,000): the negative control, it must show growth over the bound, so the cell
+// can fail when a walk holds a structure that grows with its records.
 func TestGitHubTestsWalkPastTheOldBoundHoldsTheSameHeap(t *testing.T) {
 	const growthBound = 16 << 20
 	archive := githubTestsZip(t, map[string]string{"junit.xml": githubTestsHeapJUnit(2000)})
@@ -185,7 +185,14 @@ func TestGitHubTestsWalkPastTheOldBoundHoldsTheSameHeap(t *testing.T) {
 						arm.name, preset, got, past.Incomplete, githubTestsWalkRecords(base)+preset, walked)
 				}
 			}
-			if growth := int64(peaks[8_150_000]) - int64(peaks[4_150_000]); growth > growthBound {
+			growth := int64(peaks[8_150_000]) - int64(peaks[4_150_000])
+			if arm.plant {
+				if growth <= growthBound {
+					t.Errorf("%s: growth %d <= %d (16 MiB): the cell does not see a structure that grows with the records", arm.name, growth, growthBound)
+				}
+				return
+			}
+			if growth > growthBound {
 				t.Errorf("%s: peak HeapInuse %d at 4,150,000 counted records, %d at 8,150,000: growth %d > %d (16 MiB); the walk holds a structure that grows with its records",
 					arm.name, peaks[4_150_000], peaks[8_150_000], growth, growthBound)
 			}

@@ -192,6 +192,7 @@ func TestP2InviteAcceptAndTransferBetweenAccountAndInviter(t *testing.T) {
 	e.add(t, ctx, org2, lo, "owner", nil)
 	e.add(t, ctx, org2, hi, "member", nil)
 	_, token := e.goInvite(t, ctx, org, inviter, email(acceptor))
+	bearer, _ := e.signedIn(t, ctx, acceptor)
 
 	blocker, err := e.admin.Begin(ctx)
 	if err != nil {
@@ -205,7 +206,7 @@ func TestP2InviteAcceptAndTransferBetweenAccountAndInviter(t *testing.T) {
 		return e.members.TransferOwnership(ctx, membership.Transfer{OrgID: org2, From: lo, To: hi, Authorize: allowAll})
 	})
 	e.awaitWaiters(t, ctx, cell, 1, s)
-	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, acceptor, token) })
+	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, bearer, token) })
 	e.awaitWaiters(t, ctx, cell, 2, s, g)
 	if err := blocker.Rollback(ctx); err != nil {
 		t.Fatal(err)
@@ -366,9 +367,10 @@ func TestP6GoAPIInviteAcceptAndOrganizationDelete(t *testing.T) {
 	owner, acceptor := e.seedPair(t, ctx)
 	e.add(t, ctx, org, owner, "owner", nil)
 	_, token := e.goInvite(t, ctx, org, owner, email(acceptor))
+	bearer, _ := e.signedIn(t, ctx, acceptor)
 
 	reached := e.goBarrier.Arm("UPDATE org_invites SET status = 'accepted'")
-	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, acceptor, token) })
+	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, bearer, token) })
 	awaitReached(t, cell, "accept-invite's update of the invite row", reached, g)
 	d := goAPI("go-api delete organization", func() response { return e.deleteOrg(ctx, org) })
 	e.awaitWaiters(t, ctx, cell, 1, g, d)

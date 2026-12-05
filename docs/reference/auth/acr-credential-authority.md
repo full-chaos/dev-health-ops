@@ -138,4 +138,4 @@ For workload exchange and binding settings, see [Workload registry](workload-reg
 - `cmd/auth-migrate/main.go`
 - `internal/storage/postgres/authschema/publicreads.go`
 - `internal/storage/postgres/authschema/apply.go`
-- `internal/storage/postgres/authschema/defer_narrowing.go`
+- `internal/storage/postgres/authschema/reader_narrowing.go`

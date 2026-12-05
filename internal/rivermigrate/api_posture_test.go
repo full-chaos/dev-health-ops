@@ -94,16 +94,17 @@ func TestMigrateNamesTheAPIManifestOnlyThroughAPIPostureFromLookup(t *testing.T)
 	}
 }
 
-// CHAOS-10867 (PR-3): the api role loses its direct writes on memberships, org_invites and organizations only with
-// AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED both on; any other combination grants as main. The manifest is the one
-// go-api's readiness accepts as the reduced grant.
-func TestRivermigrateReducesTheAuthTableGrantsOnlyWithBothSwitchesOn(t *testing.T) {
+// CHAOS-10867 (PR-3): the api role loses its direct writes on memberships, org_invites and organizations exactly when
+// AUTH_PROXY_ORG_PROVISIONING is on: users are always owned, so AUTH_USERS_OWNED (any value, the chart's included) changes
+// nothing. The manifest is the one go-api's readiness accepts as the reduced grant.
+func TestRivermigrateReducesTheAuthTableGrantsWithOrgProvisioning(t *testing.T) {
 	for _, c := range []struct {
 		provisioning, usersOwned string
 		reduced                  bool
 	}{
-		{"", "", false}, {"true", "", false}, {"", "true", false}, {"true", "false", false}, {"false", "true", false},
-		{"true", "true", true}, {" TRUE ", " True ", true}, {"1", "true", true},
+		{"", "", false}, {"", "true", false}, {"false", "true", false}, {"false", "", false},
+		{"true", "", true}, {"true", "false", true}, {"true", "true", true}, {" TRUE ", " True ", true}, {"1", "true", true},
+		{"true", "garbage", true},
 	} {
 		values := map[string]string{"AUTH_PROXY_SESSIONS": "true", "AUTH_PLATFORM_ROLES_OWNED": "true"}
 		if c.provisioning != "" {
@@ -132,7 +133,7 @@ func TestRivermigrateReducesTheAuthTableGrantsOnlyWithBothSwitchesOn(t *testing.
 						t.Errorf("%+v: memberships still writable: %+v", c, table)
 					}
 				} else if !c.reduced {
-					t.Errorf("%+v: memberships lost its writes without both switches", c)
+					t.Errorf("%+v: memberships lost its writes with org provisioning off", c)
 				}
 			}
 		}
@@ -140,10 +141,9 @@ func TestRivermigrateReducesTheAuthTableGrantsOnlyWithBothSwitchesOn(t *testing.
 }
 
 // A malformed switch is a configuration error, never read as off.
-func TestRivermigrateRefusesABadOrgProvisioningOrUsersOwned(t *testing.T) {
+func TestRivermigrateRefusesABadOrgProvisioning(t *testing.T) {
 	for name, values := range map[string]map[string]string{
 		"AUTH_PROXY_ORG_PROVISIONING": {"AUTH_PROXY_ORG_PROVISIONING": "yes"},
-		"AUTH_USERS_OWNED":            {"AUTH_USERS_OWNED": "1"},
 	} {
 		_, _, err := apiPostureFromLookup(envLookup(values))
 		if err == nil || !strings.Contains(err.Error(), name) {

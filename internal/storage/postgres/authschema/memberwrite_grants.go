@@ -10,15 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// MembershipWriteGrant is the switch-gated access beyond
-// RegisterOrganizationGrants that the auth runtime role needs to keep go-api's
-// public.memberships equal to auth.memberships while it owns users
-// (AUTH_USERS_OWNED; internal/auth/membership): DELETE a row whose membership
+// MembershipWriteGrant is the access beyond RegisterOrganizationGrants that the
+// auth runtime role needs to keep go-api's public.memberships equal to
+// auth.memberships (internal/auth/membership): DELETE a row whose membership
 // left active, UPDATE its role, SELECT its id (the verbs read and lock the row
 // they change), and INSERT invited_by_id (go-api's admin member list returns
 // the inviter; readers stay public-only, D6358; acp ruling 10-29 01:2xZ). No
-// TRUNCATE, no other column and no other table. Off, the REVOKE ALL that
-// publicReadStatements issues on the table removes it.
+// TRUNCATE, no other column and no other table.
 type MembershipWriteGrant struct {
 	Table  string
 	Delete bool
@@ -37,11 +35,8 @@ func MembershipWriteGrants() MembershipWriteGrant {
 	}
 }
 
-// membershipWriteStatements grants MembershipWriteGrants when the switch is on.
+// membershipWriteStatements grants MembershipWriteGrants.
 func membershipWriteStatements(ctx context.Context, conn querier, options Options, logger *slog.Logger) ([]string, error) {
-	if !options.UsersOwned {
-		return nil, nil
-	}
 	g := MembershipWriteGrants()
 	exists, err := publicTableState(ctx, conn, g.Table)
 	if err != nil {
@@ -111,17 +106,14 @@ func isMembershipWriteColumn(table, privilege, column string) bool {
 }
 
 // membershipWriteMissing reports each privilege of MembershipWriteGrants the
-// runtime role does not hold while the switch is on.
+// runtime role does not hold.
 func membershipWriteMissing(ctx context.Context, conn *pgx.Conn, options Options) ([]Violation, error) {
-	if !options.UsersOwned {
-		return nil, nil
-	}
 	g := MembershipWriteGrants()
 	exists, err := publicTableState(ctx, conn, g.Table)
 	if err != nil || !exists {
 		return nil, err
 	}
-	const detail = "declared in MembershipWriteGrants (the switch is on) but the runtime role does not hold it (missing grant)"
+	const detail = "declared in MembershipWriteGrants but the runtime role does not hold it (missing grant)"
 	var violations []Violation
 	var deleteHeld bool
 	if err := conn.QueryRow(ctx, `SELECT has_table_privilege($1, format('%I.%I', $2::text, $3::text), 'DELETE')`,

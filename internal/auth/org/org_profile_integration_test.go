@@ -69,7 +69,7 @@ func newWritesEnv(t *testing.T) (*writesEnv, error) {
 		return nil, fmt.Errorf("create role: %w", err)
 	}
 	closers = append(closers, func() { containers.DropRole(admin, role, func(string, ...any) {}) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true, OrgWritesOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, OrgWritesOwned: true}); err != nil {
 		return nil, fmt.Errorf("authschema.Apply: %w", err)
 	}
 	cfg := admin.Config().Copy()

@@ -55,7 +55,7 @@ func sortedLost(lost []GrantRecord) []GrantRecord {
 }
 
 func TestTheSSOProvidersOffAckDigest(t *testing.T) {
-	lost := narrowedGrants(privilegeRecords(publicPrivilegeSetFor(true, true, false)), privilegeRecords(publicPrivilegeSetFor(true, false, false)))
+	lost := narrowedGrants(privilegeRecords(publicPrivilegeSetFor(true, false)), privilegeRecords(publicPrivilegeSetFor(false, false)))
 	for i := range lost {
 		lost[i].Object = publicSchema + "." + lost[i].Object
 	}

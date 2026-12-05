@@ -228,13 +228,8 @@ func RegisterOrganizationGrants() []InsertGrant {
 	}
 }
 
-// registerOrganizationStatements grants RegisterOrganizationGrants when the
-// switch is on. Off, the REVOKE ALL that publicReadStatements issues on both
-// tables already removed any write privilege.
+// registerOrganizationStatements grants RegisterOrganizationGrants.
 func registerOrganizationStatements(ctx context.Context, conn querier, options Options, logger *slog.Logger) ([]string, error) {
-	if !options.UsersOwned {
-		return nil, nil
-	}
 	roleID, err := NewValidatedIdentifier(options.RuntimeRole)
 	if err != nil {
 		return nil, err
@@ -267,13 +262,8 @@ func registerOrganizationStatements(ctx context.Context, conn querier, options O
 	return statements, nil
 }
 
-// usersWriteStatements grants UsersWriteGrant when the switch is on. Off, the
-// REVOKE ALL that publicReadStatements issues on the table already removed any
-// write privilege.
+// usersWriteStatements grants UsersWriteGrant.
 func usersWriteStatements(ctx context.Context, conn querier, options Options, logger *slog.Logger) ([]string, error) {
-	if !options.UsersOwned {
-		return nil, nil
-	}
 	exists, err := publicTableState(ctx, conn, "users")
 	if err != nil {
 		return nil, err
@@ -576,65 +566,63 @@ func publicReadViolations(ctx context.Context, conn *pgx.Conn, options Options) 
 	}
 
 	var violations []Violation
-	if options.UsersOwned {
-		for _, grant := range RegisterOrganizationGrants() {
-			exists, err := publicTableState(ctx, conn, grant.Table)
-			if err != nil {
-				return nil, err
-			}
-			if !exists {
-				continue
-			}
-			for _, column := range grant.Columns {
-				var held bool
-				if err := conn.QueryRow(ctx,
-					`SELECT has_column_privilege($1, format('%I.%I', $2::text, $3::text), $4, 'INSERT')`,
-					options.RuntimeRole, publicSchema, grant.Table, column,
-				).Scan(&held); err != nil {
-					return nil, fmt.Errorf("%w: column %s.%s.%s is missing or unreadable to the posture check",
-						ErrMigrationFailed, publicSchema, grant.Table, column)
-				}
-				if !held {
-					violations = append(violations, Violation{
-						Kind: "column", Schema: publicSchema, Object: grant.Table + "." + column, Privilege: "INSERT",
-						Detail: "declared in RegisterOrganizationGrants (the switch is on) but the runtime role does not hold it (missing grant)",
-					})
-				}
-			}
-		}
-		usersExist, err := publicTableState(ctx, conn, "users")
+	for _, grant := range RegisterOrganizationGrants() {
+		exists, err := publicTableState(ctx, conn, grant.Table)
 		if err != nil {
 			return nil, err
 		}
-		if usersExist {
-			for _, privilege := range []string{"INSERT", "UPDATE"} {
-				for column := range usersDeclared[privilege] {
-					present, err := publicColumnExists(ctx, conn, "users", column)
-					if err != nil {
-						return nil, err
+		if !exists {
+			continue
+		}
+		for _, column := range grant.Columns {
+			var held bool
+			if err := conn.QueryRow(ctx,
+				`SELECT has_column_privilege($1, format('%I.%I', $2::text, $3::text), $4, 'INSERT')`,
+				options.RuntimeRole, publicSchema, grant.Table, column,
+			).Scan(&held); err != nil {
+				return nil, fmt.Errorf("%w: column %s.%s.%s is missing or unreadable to the posture check",
+					ErrMigrationFailed, publicSchema, grant.Table, column)
+			}
+			if !held {
+				violations = append(violations, Violation{
+					Kind: "column", Schema: publicSchema, Object: grant.Table + "." + column, Privilege: "INSERT",
+					Detail: "declared in RegisterOrganizationGrants but the runtime role does not hold it (missing grant)",
+				})
+			}
+		}
+	}
+	usersExist, err := publicTableState(ctx, conn, "users")
+	if err != nil {
+		return nil, err
+	}
+	if usersExist {
+		for _, privilege := range []string{"INSERT", "UPDATE"} {
+			for column := range usersDeclared[privilege] {
+				present, err := publicColumnExists(ctx, conn, "users", column)
+				if err != nil {
+					return nil, err
+				}
+				if !present {
+					// PENDING: a DEFERRED write grant of a column a later ops revision adds.
+					if options.Logger != nil {
+						options.Logger.InfoContext(ctx, "users-owned write grant PENDING: the column does not exist yet",
+							"schema", publicSchema, "table", "users", "column", column, "privilege", privilege, "state", "PENDING")
 					}
-					if !present {
-						// PENDING: a DEFERRED write grant of a column a later ops revision adds.
-						if options.Logger != nil {
-							options.Logger.InfoContext(ctx, "users-owned write grant PENDING: the column does not exist yet",
-								"schema", publicSchema, "table", "users", "column", column, "privilege", privilege, "state", "PENDING")
-						}
-						continue
-					}
-					var held bool
-					if err := conn.QueryRow(ctx,
-						`SELECT has_column_privilege($1, format('%I.%I', $2::text, $3::text), $4, $5)`,
-						options.RuntimeRole, publicSchema, "users", column, privilege,
-					).Scan(&held); err != nil {
-						return nil, fmt.Errorf("%w: column %s.users.%s is missing or unreadable to the posture check",
-							ErrMigrationFailed, publicSchema, column)
-					}
-					if !held {
-						violations = append(violations, Violation{
-							Kind: "column", Schema: publicSchema, Object: "users." + column, Privilege: privilege,
-							Detail: "declared in UsersWriteGrant (the switch is on) but the runtime role does not hold it (missing grant)",
-						})
-					}
+					continue
+				}
+				var held bool
+				if err := conn.QueryRow(ctx,
+					`SELECT has_column_privilege($1, format('%I.%I', $2::text, $3::text), $4, $5)`,
+					options.RuntimeRole, publicSchema, "users", column, privilege,
+				).Scan(&held); err != nil {
+					return nil, fmt.Errorf("%w: column %s.users.%s is missing or unreadable to the posture check",
+						ErrMigrationFailed, publicSchema, column)
+				}
+				if !held {
+					violations = append(violations, Violation{
+						Kind: "column", Schema: publicSchema, Object: "users." + column, Privilege: privilege,
+						Detail: "declared in UsersWriteGrant but the runtime role does not hold it (missing grant)",
+					})
 				}
 			}
 		}
@@ -707,20 +695,20 @@ func publicReadViolations(ctx context.Context, conn *pgx.Conn, options Options) 
 				continue
 			}
 		}
-		if options.UsersOwned && schema == publicSchema && table == "users" && (kind == "r" || kind == "p") {
+		if schema == publicSchema && table == "users" && (kind == "r" || kind == "p") {
 			if _, ok := usersDeclared[privilege][column]; ok {
 				continue
 			}
 		}
-		if options.UsersOwned && schema == publicSchema && privilege == "INSERT" && (kind == "r" || kind == "p") {
+		if schema == publicSchema && privilege == "INSERT" && (kind == "r" || kind == "p") {
 			if _, ok := registerDeclared[table][column]; ok {
 				continue
 			}
 		}
-		if options.UsersOwned && schema == publicSchema && (kind == "r" || kind == "p") && isMembershipWriteColumn(table, privilege, column) {
+		if schema == publicSchema && (kind == "r" || kind == "p") && isMembershipWriteColumn(table, privilege, column) {
 			continue
 		}
-		if options.UsersOwned && schema == publicSchema && (kind == "r" || kind == "p") && isInviteWriteColumn(table, privilege, column) {
+		if schema == publicSchema && (kind == "r" || kind == "p") && isInviteWriteColumn(table, privilege, column) {
 			continue
 		}
 		if schema == publicSchema && (kind == "r" || kind == "p") && isPublicAuditWriteColumn(table, privilege, column) {
@@ -732,10 +720,10 @@ func publicReadViolations(ctx context.Context, conn *pgx.Conn, options Options) 
 		if options.SSOProvidersOwned && schema == publicSchema && (kind == "r" || kind == "p") && isSSOProviderOwnColumn(table, privilege, column) {
 			continue
 		}
-		if schema == publicSchema && (kind == "r" || kind == "p") && isImpersonationWriteColumn(options.UsersOwned, table, privilege, column) {
+		if schema == publicSchema && (kind == "r" || kind == "p") && isImpersonationWriteColumn(table, privilege, column) {
 			continue
 		}
-		if options.UsersOwned && schema == publicSchema && (kind == "r" || kind == "p") && isUserEraseColumn(table, privilege, column) {
+		if schema == publicSchema && (kind == "r" || kind == "p") && isUserEraseColumn(table, privilege, column) {
 			continue
 		}
 		if options.OrgWritesOwned && schema == publicSchema && (kind == "r" || kind == "p") && isOrganizationWriteColumn(table, privilege, column) {

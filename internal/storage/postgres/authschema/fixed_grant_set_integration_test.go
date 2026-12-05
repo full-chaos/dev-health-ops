@@ -45,7 +45,7 @@ func TestTheFixedOwnedGrantSetDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	options := Options{Schema: "auth", RuntimeRole: f.role, UsersOwned: true, SSOProvidersOwned: true, PlatformRolesOwned: true}
+	options := Options{Schema: "auth", RuntimeRole: f.role, SSOProvidersOwned: true, PlatformRolesOwned: true}
 	if _, err := Apply(f.ctx, pool, options); err != nil {
 		t.Fatalf("apply: %v", err)
 	}

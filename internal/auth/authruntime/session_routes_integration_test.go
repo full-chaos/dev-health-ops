@@ -118,7 +118,7 @@ func newRoutesEnvDialing(t *testing.T, ctx context.Context, extra map[string]str
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
 	// auth-service always owns users, so the runtime role holds the users-owned grants.
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		t.Fatalf("authschema.Apply: %v", err)
 	}
 	for _, grant := range publicReadGrants() {

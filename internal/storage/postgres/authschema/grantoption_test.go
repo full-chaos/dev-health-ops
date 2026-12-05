@@ -53,24 +53,26 @@ func TestGrantOptionGapListIsSortedCompleteAndFormatted(t *testing.T) {
 }
 
 func TestPublicPrivilegeSetForSwitchOffDropsOnlyTheOwnedGrants(t *testing.T) {
-	if !slices.EqualFunc(PublicPrivilegeSet(), publicPrivilegeSetFor(true, true, true), func(a, b PublicPrivilege) bool {
+	if !slices.EqualFunc(PublicPrivilegeSet(), publicPrivilegeSetFor(true, true), func(a, b PublicPrivilege) bool {
 		return a.Table == b.Table && a.Privilege == b.Privilege && slices.Equal(a.Columns, b.Columns)
 	}) {
 		t.Fatal("PublicPrivilegeSet is not the switch-on set")
 	}
-	for _, entry := range publicPrivilegeSetFor(false, false, false) {
-		if entry.Table == "users" && entry.Privilege != "SELECT" {
-			t.Errorf("switch off still needs %s on users", entry.Privilege)
-		}
-		if entry.Privilege == "DELETE" {
-			t.Errorf("switch off still needs table-level DELETE on %s", entry.Table)
-		}
-	}
-	var sawAudit bool
-	for _, entry := range publicPrivilegeSetFor(false, false, false) {
-		if entry.Table == publicAuditTable && entry.Privilege == "INSERT" {
+	var sawUsersUpdate, sawMembershipDelete, sawAudit bool
+	for _, entry := range publicPrivilegeSetFor(false, false) {
+		switch {
+		case entry.Table == ssoProvidersTable && entry.Privilege != "SELECT" && entry.Privilege != "UPDATE":
+			t.Errorf("SSO providers off still needs %s on %s", entry.Privilege, entry.Table)
+		case entry.Table == "users" && entry.Privilege == "UPDATE":
+			sawUsersUpdate = true
+		case entry.Table == "memberships" && entry.Privilege == "DELETE":
+			sawMembershipDelete = true
+		case entry.Table == publicAuditTable && entry.Privilege == "INSERT":
 			sawAudit = true
 		}
+	}
+	if !sawUsersUpdate || !sawMembershipDelete {
+		t.Error("the switches off dropped a users-owned grant: users are always owned")
 	}
 	if !sawAudit {
 		t.Error("switch off dropped the ungated audit INSERT")

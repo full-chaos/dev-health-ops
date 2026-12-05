@@ -296,10 +296,10 @@ func relationViolations(
 			return nil, fmt.Errorf("%w: reading a relation privilege", ErrMigrationFailed)
 		}
 		if schema != options.Schema {
-			if options.UsersOwned && schema == publicSchema && privilege == "DELETE" && isMembershipWriteDelete(object) {
+			if schema == publicSchema && privilege == "DELETE" && isMembershipWriteDelete(object) {
 				continue
 			}
-			if options.UsersOwned && schema == publicSchema && privilege == "DELETE" && isUserEraseDelete(object) {
+			if schema == publicSchema && privilege == "DELETE" && isUserEraseDelete(object) {
 				continue
 			}
 			if options.SSOProvidersOwned && schema == publicSchema && privilege == "DELETE" && isSSOProviderOwnDelete(object) {

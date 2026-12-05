@@ -21,10 +21,10 @@ import (
 )
 
 // CHAOS-10867 (PR-3): the api role loses its direct writes on memberships, org_invites and organizations through the real
-// command, over the real ops schema, only with AUTH_PROXY_ORG_PROVISIONING and AUTH_USERS_OWNED both on. Writes as the api
-// role then fail with SQLSTATE 42501, the writes go-api still makes run, go-api's readiness (the main manifest or the reduced
+// command, over the real ops schema, exactly when AUTH_PROXY_ORG_PROVISIONING is on (users are always owned: AUTH_USERS_OWNED
+// changes nothing). Writes as the api role then fail with SQLSTATE 42501, the writes go-api still makes run, go-api's readiness (the main manifest or the reduced
 // one) holds, and an excess grant is named and repaired by the next run. Off again, a migrate run grants the writes back.
-func TestMigrateRiverAuthTableGrantsFollowOrgProvisioningAndUsersOwned(t *testing.T) {
+func TestMigrateRiverAuthTableGrantsFollowOrgProvisioning(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	instance, err := containers.StartPostgresIsolated(ctx)
@@ -178,7 +178,7 @@ func TestMigrateRiverAuthTableGrantsFollowOrgProvisioningAndUsersOwned(t *testin
 	noGaps("both unset", base)
 
 	run("provisioning only", "true", "")
-	check("provisioning only", wide, wide, wide, false)
+	check("provisioning only", none, "--D", "--D", true)
 	run("users owned only", "", "true")
 	check("users owned only", wide, wide, wide, false)
 	run("provisioning off, users owned on", "false", "true")
@@ -223,9 +223,6 @@ func TestMigrateRiverAuthTableGrantsFollowOrgProvisioningAndUsersOwned(t *testin
 
 	if code, stderr := migrate("yes", "true"); code != 1 || !strings.Contains(stderr, "AUTH_PROXY_ORG_PROVISIONING") {
 		t.Fatalf("an unparsable provisioning switch: exit %d, stderr:\n%s", code, stderr)
-	}
-	if code, stderr := migrate("true", "1"); code != 1 || !strings.Contains(stderr, "AUTH_USERS_OWNED") {
-		t.Fatalf("an unparsable users owned switch: exit %d, stderr:\n%s", code, stderr)
 	}
 	check("after refused runs", none, "--D", "--D", true)
 

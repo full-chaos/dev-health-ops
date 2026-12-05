@@ -248,6 +248,26 @@ check "the verdict is FAIL when the evidence holds four attempts" "$r"
 mkfix hash3 "$good_result" "$good_pw" '{"attempts":[1,2],"hash_null_rows":3}'
 [[ "$(verdict_of hash3 0)" == FAIL*rc=1 ]] && r=ok || r=bad
 check "the verdict is FAIL when the evidence shows 3 hash rows" "$r"
+# every FAIL reason prints the wanted value from its variable, so a wrong want is visible in the job log
+want_of() { # variable name of the check script
+  # shellcheck disable=SC1090
+  (source "$ci"; printf '%s' "${!1}")
+}
+[[ "$(verdict_of r2 0)" == *"FAIL: the console has no exact line: $(want_of want_result)|"* ]] && r=ok || r=bad
+check "the FAIL reason for the result line prints the wanted line from want_result" "$r"
+[[ "$(verdict_of pw2 0)" == *"FAIL: the console has no exact line: $(want_of want_password)|"* ]] && r=ok || r=bad
+check "the FAIL reason for the password line prints the wanted line from want_password" "$r"
+mkfix hashreason "$good_result" "$good_pw" '{"attempts":[1,2],"hash_null_rows":3}'
+[[ "$(verdict_of hashreason 0)" == *"attempts=$(want_of want_attempts) and hash_null_rows=$(want_of want_hash_null)|"* ]] && r=ok || r=bad
+check "the FAIL reason for the evidence names the wanted attempts and hash_null_rows from their variables" "$r"
+sed "s/r reset-required=1)'/r reset-required=2)'/" "$ci" >"$root/ci-planted.sh"
+# shellcheck disable=SC1090,SC1091
+planted="$( (source "$root/ci-planted.sh"; drill_verdict 0 "$root/v-good/console.txt" "$root/v-good") 2>&1 )" || true
+[[ "$planted" == "FAIL: the console has no exact line: "*"r reset-required=2)" ]] && r=ok || r=bad
+check "a planted want of r reset-required=2 prints =2 in the FAIL reason" "$r"
+! grep -nE 'FAIL: .*(reset-required=[0-9]|of [0-9]|[0-9] attempts|1 hash)' "$ci" >/dev/null && r=ok || r=bad
+check "no FAIL reason of the check script hard-codes a wanted number" "$r"
+
 mkfix nojson "$good_result" "$good_pw" "$good_json"
 rm "$root/v-nojson/attempt-password-T-pitr.json"
 [[ "$(verdict_of nojson 0)" == FAIL*rc=1 ]] && r=ok || r=bad

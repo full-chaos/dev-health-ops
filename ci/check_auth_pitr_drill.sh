@@ -12,6 +12,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 want_result='DRILL RESULT: PASS (b revokes-after-T-back=0, c reissued-different=0, p passwords-after-T-back=0, r reset-required=1)'
 want_password='AUTH PASSWORD on the restored copy: old password accepted=0 of 1, new password accepted=0 of 1 (fenced must be 0 and 0; the unfenced baseline shows the gap)'
+want_attempts=2
+want_hash_null=1
 
 # leak_shapes: a JWT, and a postgres DSN that carries a password.
 leak_shapes='eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.|postgres(ql)?://[^[:space:]/@]+:[^[:space:]@]+@'
@@ -51,15 +53,15 @@ drill_verdict() { # drill exit status, console file, evidence directory
     return 1
   fi
   if ! grep -Fxq -- "$want_result" "$console"; then
-    echo "FAIL: the console has no exact DRILL RESULT line with r reset-required=1"
+    echo "FAIL: the console has no exact line: $want_result"
     return 1
   fi
   if ! grep -Fxq -- "$want_password" "$console"; then
-    echo "FAIL: the console has no exact AUTH PASSWORD line with old and new accepted=0 of 1"
+    echo "FAIL: the console has no exact line: $want_password"
     return 1
   fi
-  if ! jq -e '(.attempts | length) == 2 and .hash_null_rows == 1' "$evidence/attempt-password-T-pitr.json" >/dev/null 2>&1; then
-    echo "FAIL: attempt-password-T-pitr.json does not show 2 attempts and 1 hash-null row"
+  if ! jq -e --argjson attempts "$want_attempts" --argjson hash_null "$want_hash_null" '(.attempts | length) == $attempts and .hash_null_rows == $hash_null' "$evidence/attempt-password-T-pitr.json" >/dev/null 2>&1; then
+    echo "FAIL: attempt-password-T-pitr.json does not show attempts=$want_attempts and hash_null_rows=$want_hash_null"
     return 1
   fi
   echo PASS

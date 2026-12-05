@@ -22,7 +22,7 @@ const SSODomainProofsEnv = "AUTH_SSO_DOMAIN_PROOFS"
 // ParseSSODomainProofs reads AUTH_SSO_DOMAIN_PROOFS for go-api: unset, empty or false is off, true is on. A value that is
 // neither, or an on switch without AUTH_PROXY_SESSIONS (go-api reaches auth-service with the workload token that aggregate
 // builds), is a WARN and the safe default, off: the routes are not registered. No start is refused for a config hygiene
-// fault (product rule 3): the value that is neither ticks devhealth_api_sso_domain_proofs_ignored_total{value_class="invalid"},
+// fault (product rule 3): the value that is neither ticks devhealth_api_sso_domain_proof_switch_ignored_total{value_class="invalid"},
 // and its WARN carries the value's length, never the value.
 func ParseSSODomainProofs(lookup func(string) (string, bool), proxy AuthProxyConfig, logger *slog.Logger) bool {
 	raw, _ := lookup(SSODomainProofsEnv)
@@ -45,10 +45,10 @@ func ParseSSODomainProofs(lookup func(string) (string, bool), proxy AuthProxyCon
 }
 
 var ssoDomainProofsIgnored = func() metric.Int64Counter {
-	counter, err := authProxyMeter.Int64Counter("devhealth_api_sso_domain_proofs_ignored_total",
+	counter, err := authProxyMeter.Int64Counter("devhealth_api_sso_domain_proof_switch_ignored_total",
 		metric.WithDescription("AUTH_SSO_DOMAIN_PROOFS values go-api ignored at start (neither true nor false), by value_class; the routes stay off."))
 	if err != nil {
-		counter, _ = otel.GetMeterProvider().Meter("noop").Int64Counter("devhealth_api_sso_domain_proofs_ignored_total")
+		counter, _ = otel.GetMeterProvider().Meter("noop").Int64Counter("devhealth_api_sso_domain_proof_switch_ignored_total")
 	}
 	return counter
 }()

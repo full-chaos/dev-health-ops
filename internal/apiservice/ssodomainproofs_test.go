@@ -91,11 +91,11 @@ func TestSSODomainRoutesAreUnregisteredWithTheSwitchUnsetOrFalse(t *testing.T) {
 	}
 }
 
-// A value that is neither true nor false ticks devhealth_api_sso_domain_proofs_ignored_total{value_class="invalid"} once on
+// A value that is neither true nor false ticks devhealth_api_sso_domain_proof_switch_ignored_total{value_class="invalid"} once on
 // the operator /metrics, and its WARN carries value_class and value_len, never the value; unset, empty, false and true tick
 // nothing (product rule 3: WARN + counter, never a start refusal).
 func TestSSODomainProofsGarbageValueTicksTheIgnoredCounterAndNeverLogsTheValue(t *testing.T) {
-	const series = `devhealth_api_sso_domain_proofs_ignored_total{value_class="invalid"}`
+	const series = `devhealth_api_sso_domain_proof_switch_ignored_total{value_class="invalid"}`
 	const garbage = "garbage-synthetic-14958"
 	proxied := func(value string) map[string]string {
 		return map[string]string{SSODomainProofsEnv: value, "AUTH_PROXY_URL": "http://auth-service:8095", "AUTH_PROXY_SESSIONS": "true"}

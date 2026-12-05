@@ -48,7 +48,7 @@ devhealth_api_org_tier_intent_delivery_failures_total	class	code: internal/api/t
 devhealth_api_org_tier_intents_dead_lettered		code: internal/api/tierintent/deliver.go
 devhealth_api_org_tier_intents_pending		code: internal/api/tierintent/deliver.go
 devhealth_api_orgdelete_auth_deprovision_skipped_total	reason	code: internal/apiservice/admin/orgdeletion_auth.go
-devhealth_api_sso_domain_proofs_ignored_total	value_class	code: internal/apiservice/ssodomainproofs.go
+devhealth_api_sso_domain_proof_switch_ignored_total	value_class	code: internal/apiservice/ssodomainproofs.go
 devhealth_auth_access_token_accepted_total	class,profile,service	code: internal/auth/accessverify/accessverify.go
 devhealth_auth_access_token_refused_total	profile,reason,service	code: internal/auth/accessverify/accessverify.go
 devhealth_auth_jwks_fetch_total	document,result,service	code: internal/auth/accessverify/jwks_metrics.go

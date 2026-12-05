@@ -22,9 +22,10 @@ var errTierNotApplied = errors.New("admin: tier change recorded but not applied"
 const tierNotAppliedText = "Tier change recorded but not applied"
 
 // recordAdminTierIntent records the admin tier intent of a PATCH: managed_by is stripe for community, manual for any
-// other tier (as updateOrganization derives it). A tier and managed_by equal to the effective ones record nothing
-// (seq 0); an actual tier change keeps an existing org_licenses row in lockstep, in the same transaction. found is
-// false with no organization row.
+// other tier (as updateOrganization derives it). A tier and managed_by equal to the effective ones record nothing; the
+// seq returned is then the organization's newest pending intent (0 with none), so the caller answers for it. An actual
+// tier change keeps an existing org_licenses row in lockstep, in the same transaction. found is false with no
+// organization row.
 func (s pgStore) recordAdminTierIntent(ctx context.Context, id uuid.UUID, tier string) (seq int64, found bool, err error) {
 	managedBy := "stripe"
 	if tier != "community" {
@@ -41,7 +42,8 @@ func (s pgStore) recordAdminTierIntent(ctx context.Context, id uuid.UUID, tier s
 	}
 	tierChanged := state.Tier == nil || tier != *state.Tier
 	if !tierChanged && state.ManagedBy != nil && managedBy == *state.ManagedBy {
-		return 0, true, nil
+		pending, err := tierintent.NewestPending(ctx, tx, id)
+		return pending, true, err
 	}
 	now := s.now().UTC()
 	if seq, err = tierintent.Record(ctx, tx, id, tier, &managedBy, tierintent.SourceAdmin, now); err != nil {

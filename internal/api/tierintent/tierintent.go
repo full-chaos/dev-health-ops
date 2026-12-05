@@ -46,6 +46,8 @@ const (
 	FROM organizations o LEFT JOIN organization_tier_intents i
 	ON i.org_id = o.id AND i.delivered_at IS NULL AND i.dead_lettered_at IS NULL
 	WHERE o.id = $1 GROUP BY o.id`
+	newestPendingSQL = `SELECT COALESCE(max(intent_seq), 0) FROM organization_tier_intents
+	WHERE org_id = $1 AND delivered_at IS NULL AND dead_lettered_at IS NULL`
 	recordSQL = `INSERT INTO organization_tier_intents (org_id, intent_seq, tier, managed_by, source, created_at)
 	SELECT $1, COALESCE(max(intent_seq), 0) + 1, $2, $3, $4, $5 FROM organization_tier_intents WHERE org_id = $1
 	RETURNING intent_seq`
@@ -77,6 +79,14 @@ func Begin(ctx context.Context, db DB, org uuid.UUID) (State, error) {
 	}
 	s.Tier, s.ManagedBy = &foldTier, &foldManaged
 	return s, nil
+}
+
+// NewestPending is the sequence of the organization's newest pending intent (undelivered, not dead-lettered: the ones
+// Begin folds), 0 with none. Call it after Begin, under the intent lock.
+func NewestPending(ctx context.Context, db DB, org uuid.UUID) (int64, error) {
+	var seq int64
+	err := db.QueryRow(ctx, newestPendingSQL, org).Scan(&seq)
+	return seq, err
 }
 
 // Record inserts the organization's next intent in the writer's transaction (after Begin) and returns its sequence.

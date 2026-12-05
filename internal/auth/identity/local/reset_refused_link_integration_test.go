@@ -50,13 +50,13 @@ func TestResetOfARefusedLinkTakesTheStatementsOfAnUnknownOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(traced.Close)
-	store, err := identity.New(identity.Config{Pool: traced, Schema: schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: traced, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}
 	links := NewPGLinks(traced, schema)
 	flows, err := NewFlows(FlowsConfig{Accounts: IdentityAccounts{Store: store, Sessions: rig.sessions, Links: links},
-		Links: links, Sessions: rig.sessions, Mail: &liveMail{}, Locker: links, UsersOwnedByAuth: true, Hash: cheapHash})
+		Links: links, Sessions: rig.sessions, Mail: &liveMail{}, Locker: links, Hash: cheapHash})
 	if err != nil {
 		t.Fatal(err)
 	}

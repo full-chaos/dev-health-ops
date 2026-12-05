@@ -170,6 +170,9 @@ func execute(
 		}
 		return 0
 	}
+	if !*check {
+		_ = authconfig.CheckUsersOwned(lookup, logger)
+	}
 
 	migrationURI, configured, err := secrets.ResolveDSNSetting(envMigrationURI, lookup)
 	if err != nil {
@@ -226,12 +229,6 @@ func execute(
 	}
 
 	readers, err := sessionReaderRoles(lookup)
-	if err != nil {
-		fmt.Fprintf(stderr, "configuration error: %v\n", err)
-		return 1
-	}
-
-	usersOwned, err := authconfig.UsersOwnedFromLookup(lookup)
 	if err != nil {
 		fmt.Fprintf(stderr, "configuration error: %v\n", err)
 		return 1
@@ -307,7 +304,7 @@ func execute(
 			PushLifecycleCallerRoles: pushCallers,
 			RepoIdentityWriterRole:   repoIdentityWriter,
 			RepoIdentityCallerRoles:  repoIdentityCallers,
-			UsersOwned:               usersOwned,
+			UsersOwned:               true,
 			PlatformRolesOwned:       platformRolesOwned,
 			SSOProvidersOwned:        ssoProvidersOwned,
 			OrgWritesOwned:           orgWritesOwned,
@@ -334,7 +331,7 @@ func execute(
 		PushLifecycleCallerRoles: pushCallers,
 		RepoIdentityWriterRole:   repoIdentityWriter,
 		RepoIdentityCallerRoles:  repoIdentityCallers,
-		UsersOwned:               usersOwned,
+		UsersOwned:               true,
 		PlatformRolesOwned:       platformRolesOwned,
 		SSOProvidersOwned:        ssoProvidersOwned,
 		OrgWritesOwned:           orgWritesOwned,

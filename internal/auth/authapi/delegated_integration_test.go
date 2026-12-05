@@ -75,7 +75,7 @@ const goAPIDelegatedRow = "GET /api/v1/auth/me"
 func newDelegatedLiveWith(t *testing.T, ctx context.Context, issuer *Issuer) *delegatedLive {
 	t.Helper()
 	p := newPreflightStoreOwned(t, ctx, true)
-	id, err := identity.New(identity.Config{Pool: p.runtime, Schema: p.schema, UsersOwnedByAuth: true})
+	id, err := identity.New(identity.Config{Pool: p.runtime, Schema: p.schema})
 	if err != nil {
 		t.Fatal(err)
 	}

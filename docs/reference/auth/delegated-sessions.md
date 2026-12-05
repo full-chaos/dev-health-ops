@@ -88,16 +88,15 @@ session and leaves the public row: the row stays open to its `expires_at`, at
 most 15 minutes, and writes no `impersonation_stop` row. Until then the actor's
 acr mint refuses. The `auth.session.delegation_ended` row holds the end.
 
-The runtime role holds `UPDATE (ended_at)` and `SELECT (id)` on the table
-whatever `AUTH_USERS_OWNED` says, so a security end works with the switch off.
-The `INSERT` and the read of `target_user_id` and `target_org_id` follow the
-switch.
+The runtime role holds `UPDATE (ended_at)` and `SELECT (id)` on the table, so
+a security end works whatever the platform roles switch says. auth-service
+always owns users, so `auth-migrate` always grants the `INSERT` and the read of
+`target_user_id` and `target_org_id`.
 
 ### Rollback
 
-Before `AUTH_USERS_OWNED` or `AUTH_PLATFORM_ROLES_OWNED` goes off, end the live
-delegated sessions: their tokens stay valid to `expires_at`, and Start refuses
-from then on. This is for live tokens only. A row left open still ends on every
+Before `AUTH_PLATFORM_ROLES_OWNED` goes off, end the live delegated sessions:
+their tokens stay valid to `expires_at`, and Start refuses from then on. This is for live tokens only. A row left open still ends on every
 end path, because its end follows no switch.
 
 ## Tokens

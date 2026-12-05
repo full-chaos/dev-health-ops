@@ -50,7 +50,7 @@ func registerOver(t *testing.T, h http.Handler, email string) (int, string, http
 func TestRegisterHTTPAnswerBytesAreEqualAndTheWorkMatches(t *testing.T) {
 	var hashes atomic.Int32
 	run := func(email string, existing bool) (int, string, http.Header, *flowRig) {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		rig.f.hash = func(p string) (string, error) { hashes.Add(1); return "hash-of:" + p, nil }
 		if existing {
 			rig.user(email, true)
@@ -82,7 +82,7 @@ func TestRegisterHTTPAnswerBytesAreEqualAndTheWorkMatches(t *testing.T) {
 // A slug collision that survives the free-slug read rolls the sign-up back. The
 // answer is the accepted one, for any address: no mail, nothing to tell apart.
 func TestRegisterSlugCollisionAnswersTheUniformAnswer(t *testing.T) {
-	rig := newFlowRig(t, true)
+	rig := newFlowRig(t)
 	rig.f.accounts = collidingAccounts{Accounts: rig.f.accounts}
 	status, body, _ := registerOver(t, registerHandler(rig.f, nil), "fresh@example.com")
 	if status != http.StatusAccepted || body != registerAcceptedBody {

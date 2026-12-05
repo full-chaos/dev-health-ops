@@ -358,7 +358,6 @@ func TestKeyRouteRefusalAnswers(t *testing.T) {
 		serviceaccount.ErrOrgNotActive:    {409, reasonOrganizationInactive},
 		serviceaccount.ErrOwnerDisabled:   {409, "owner_invalid"},
 		serviceaccount.ErrOwnerNotMember:  {409, "owner_not_member"},
-		serviceaccount.ErrNotOwned:        {409, reasonUsersNotOwned},
 		serviceaccount.ErrStateChanged:    {409, reasonStateChanged},
 		serviceaccount.ErrStore:           {503, reasonStoreUnavailable},
 	} {

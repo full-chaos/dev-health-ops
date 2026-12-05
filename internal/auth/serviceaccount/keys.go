@@ -337,9 +337,6 @@ ORDER BY created_at, id FOR UPDATE`, id)
 // keyInputs runs the checks issue and rotate share before any transaction, and
 // mints the value.
 func (s *Store) keyInputs(ctx context.Context, v verb, id uuid.UUID, expiresIn time.Duration) (*Info, string, error) {
-	if !s.ownsUsers {
-		return nil, "", s.refuseNotOwned(ctx, v)
-	}
 	if !validKeyExpiry(expiresIn) {
 		return nil, "", s.refuseKey(ctx, v, ErrKeyExpiry)
 	}

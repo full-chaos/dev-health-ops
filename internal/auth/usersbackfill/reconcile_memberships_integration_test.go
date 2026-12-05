@@ -217,7 +217,7 @@ VALUES ($1, $2, $3, 'oidc', 'active', '{}'::json)`, row, org, "oidc-"+row.String
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	owned, err := identity.New(identity.Config{Pool: pool, Schema: e.schema, UsersOwnedByAuth: true})
+	owned, err := identity.New(identity.Config{Pool: pool, Schema: e.schema})
 	if err != nil {
 		t.Fatal(err)
 	}

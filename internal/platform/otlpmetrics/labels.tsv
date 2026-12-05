@@ -68,6 +68,7 @@ dev_health_api_stripe_refund_event_decisions_total	reason	code: internal/api/bil
 dev_health_api_stripe_webhook_signature_failures_total	class	code: internal/api/billing/webhook.go
 dev_health_api_stripe_webhook_unhandled_events_total	event_type	code: internal/api/billing/webhook.go
 dev_health_auth_orgs_owned_ignored		code: internal/platform/removedenv/removedenv.go
+auth_users_owned_ignored_total	value_class	code: internal/auth/authconfig/usersowned.go
 devhealth_auth_linkmail_sends_total	outcome,purpose	code: internal/auth/linkmail/linkmail.go
 devhealth_auth_credential_projection_total	domain,outcome	code: internal/auth/outboxprojection/project.go
 devhealth_auth_push_projection_final_rows		code: internal/auth/pushprojection/reader.go

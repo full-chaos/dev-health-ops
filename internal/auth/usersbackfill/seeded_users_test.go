@@ -7,9 +7,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/sessionscenario"
 )
 
-// A github user with no provider id is skipped by the users copy (the users_owned guard then refuses the switch); with the
-// owned leg's provider id it is carried. The guard itself refusing such a user in a live PostgreSQL is
-// TestUsersOwnedGuardCountsEachGapInLivePostgres (internal/auth/authruntime, container).
+// A github user with no provider id is skipped by the users copy, so it cannot sign in through auth-service; with the
+// owned leg's provider id it is carried.
 func TestOwnedLegSeedMakesEveryGithubUserCarryableAndTheOtherLegsKeepOlgaUncarried(t *testing.T) {
 	skipped := func(owned bool) []string {
 		var emails []string

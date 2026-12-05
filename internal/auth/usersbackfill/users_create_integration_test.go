@@ -78,7 +78,7 @@ func (readOnlyUsers) Project(context.Context, uuid.UUID) error { return nil }
 
 func (e *reconEnv) loginKind(t *testing.T, ctx context.Context, email, password string) local.Kind {
 	t.Helper()
-	store, err := identity.New(identity.Config{Pool: e.ownedRuntime(t), Schema: e.schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: e.ownedRuntime(t), Schema: e.schema})
 	if err != nil {
 		t.Fatal(err)
 	}

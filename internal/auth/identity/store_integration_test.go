@@ -34,7 +34,7 @@ type env struct {
 	admin   *pgxpool.Pool
 	runtime *pgxpool.Pool
 	store   *Store
-	// owned is a Store after the users cutover (UsersOwnedByAuth).
+	// owned is a second owned Store over the same pool.
 	owned *Store
 }
 
@@ -123,7 +123,7 @@ func newEnv(t *testing.T) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	owned, err := New(Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	owned, err := New(Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		return nil, err
 	}
@@ -187,6 +187,16 @@ func (e *env) lookup(ctx context.Context, key ExternalKey) (uuid.UUID, error) {
 	return p.ID, nil
 }
 
+// keepSignIn links a GitHub identity to user, so an unlink of its other identity is not the last sign-in method: a
+// projected account has no password in auth.users.
+func (e *env) keepSignIn(t *testing.T, ctx context.Context, user uuid.UUID) {
+	t.Helper()
+	issuer, _ := SocialIssuer(ProviderGitHub)
+	if _, err := e.store.LinkIdentity(ctx, ExternalKey{Issuer: issuer, Provider: ProviderGitHub, Subject: "keep-" + uuid.NewString()}, user, Actor{}); err != nil {
+		t.Fatalf("link the kept sign-in method: %v", err)
+	}
+}
+
 func googleKey(subject string) ExternalKey {
 	return ExternalKey{Issuer: "https://accounts.google.com", Provider: ProviderGoogle, Subject: subject}
 }
@@ -203,46 +213,27 @@ func TestRuntimeRoleUsesItsDefaultSearchPath(t *testing.T) {
 	}
 }
 
-func TestByEmailReadsPublicUsersLive(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	email := uniqueEmail("live")
-	id := e.seedUser(t, ctx, email, true, false)
-
-	got, err := e.store.ByEmail(ctx, email)
-	if err != nil || got == nil {
-		t.Fatalf("ByEmail = %v, %v", got, err)
-	}
-	if got.ID != id || !got.IsActive || got.IsVerified || got.PasswordHash == nil || got.AuthProvider == nil || *got.AuthProvider != "local" {
-		t.Fatalf("ByEmail = %+v", got)
-	}
-	// go-api changes the password and state; the next read sees it at once.
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = NULL, is_active = false, is_verified = true WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	got, err = e.store.ByEmail(ctx, email)
-	if err != nil || got == nil || got.PasswordHash != nil || got.IsActive || !got.IsVerified {
-		t.Fatalf("ByEmail after a go-api write = %+v, %v", got, err)
-	}
-
-	unknown, err := e.store.ByEmail(ctx, uniqueEmail("nobody"))
-	if unknown != nil || err != nil {
-		t.Fatalf("ByEmail(unknown) = %v, %v; want nil, nil", unknown, err)
-	}
-}
-
+// ByEmail matches the lower-case login key; a second account of another case of the same address is refused, so
+// there is never a second row to read.
 func TestByEmailMatchesLowerEmailAndRefusesTwoRows(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
-	lower := uniqueEmail("case")
+	lower := uniqueEmailCom("case")
 	upper := "CASE" + lower[len("case"):]
-	e.seedUser(t, ctx, upper, true, true)
-	if got, err := e.store.ByEmail(ctx, lower); err != nil || got == nil {
-		t.Fatalf("ByEmail(%q) over a stored %q = %v, %v", lower, upper, got, err)
+	hash := testBcrypt
+	id, err := e.store.ProvisionLocal(ctx, LocalProvisionRequest{Email: upper, PasswordHash: &hash})
+	if err != nil {
+		t.Fatalf("ProvisionLocal(%q): %v", upper, err)
 	}
-	e.seedUser(t, ctx, lower, true, true)
-	if _, err := e.store.ByEmail(ctx, lower); !errors.Is(err, ErrMultipleUsers) {
-		t.Fatalf("ByEmail over two case variants = %v, want ErrMultipleUsers", err)
+	key, _ := NormalizeEmail(lower)
+	if got, err := e.store.ByEmail(ctx, key); err != nil || got == nil || got.ID != id {
+		t.Fatalf("ByEmail(%q) over a stored %q = %v, %v", key, upper, got, err)
+	}
+	if _, err := e.store.ProvisionLocal(ctx, LocalProvisionRequest{Email: lower, PasswordHash: &hash}); !errors.Is(err, ErrEmailTaken) {
+		t.Fatalf("ProvisionLocal of another case of a held address = %v, want ErrEmailTaken", err)
+	}
+	if n := e.count(t, ctx, `SELECT count(*) FROM auth.users WHERE email_lower = $1`, key); n != 1 {
+		t.Fatalf("auth users of the login key = %d, want 1", n)
 	}
 }
 
@@ -502,6 +493,9 @@ func TestUnlinkIsAudited(t *testing.T) {
 	ctx := context.Background()
 	id := e.seedUser(t, ctx, uniqueEmail("unlink"), true, true)
 	e.project(t, ctx, id)
+	if err := e.store.SetPasswordHash(ctx, id, testBcrypt, Actor{}); err != nil {
+		t.Fatalf("SetPasswordHash: %v", err)
+	}
 	key := ExternalKey{Issuer: "https://github.com", Provider: ProviderGitHub, Subject: uuid.NewString()}
 	linkID, err := e.store.LinkIdentity(ctx, key, id, Actor{})
 	if err != nil {
@@ -731,202 +725,6 @@ func TestProjectKeepsARefusedAddressAsItsPythonLowerKey(t *testing.T) {
 	}
 }
 
-func TestIdentityBySubjectProjectsALegacySocialUser(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	subject := "gh-" + uuid.NewString()
-	user := e.seedLegacy(t, ctx, uniqueEmail("gh"), "github", subject, false)
-	issuer, _ := SocialIssuer(ProviderGitHub)
-
-	if _, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitHub, subject, nil); err != nil || found {
-		t.Fatalf("no legacy match: found %v, %v; want a miss", found, err)
-	}
-	p, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitHub, subject, socialLegacy(ProviderGitHub))
-	if err != nil || !found || p.ID != user || !p.IsActive || p.DisabledAt != nil {
-		t.Fatalf("legacy social = %+v, %v, %v; want user %v", p, found, err, user)
-	}
-	if n := e.count(t, ctx, `SELECT count(*) FROM auth.external_identities WHERE principal_id = $1 AND issuer = $2 AND provider = 'github' AND subject = $3`,
-		user, issuer, subject); n != 1 {
-		t.Fatal("the legacy identity was not linked")
-	}
-	if n := e.count(t, ctx, `SELECT count(*) FROM auth.security_audit_events WHERE event_type = 'auth.identity.projected'
-AND subject_principal_id::text = $1 AND attributes->>'reason_code' = 'identity_projected' AND attributes->>'provider' = 'github'`, user.String()); n != 1 {
-		t.Fatalf("projection audit rows = %d, want 1", n)
-	}
-	// The second call hits auth.external_identities and writes nothing.
-	if p, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitHub, subject, socialLegacy(ProviderGitHub)); err != nil || !found || p.ID != user {
-		t.Fatalf("second lookup = %+v, %v, %v", p, found, err)
-	}
-	if n := e.auditRows(t, ctx, "auth.identity.projected", user.String()); n != 1 {
-		t.Fatalf("a hit wrote audit rows: %d", n)
-	}
-}
-
-// A refused identity projection leaves the go-api account's auth principal
-// and user rows, and their audit rows, as they were: the refusal comes before
-// any projection of the account's changed go-api row.
-func TestARefusedIdentityProjectionWritesNoPrincipalOrUserRow(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	issuer, _ := SocialIssuer(ProviderGitHub)
-	held, wanted := "gh-held-"+uuid.NewString(), "gh-wanted-"+uuid.NewString()
-	email := uniqueEmail("refused")
-	user := e.seedLegacy(t, ctx, email, "github", wanted, false)
-	e.project(t, ctx, user)
-	if _, err := e.store.LinkIdentity(ctx, ExternalKey{Issuer: issuer, Provider: ProviderGitHub, Subject: held}, user, Actor{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET email = $2, is_active = false, is_verified = false, updated_at = now() WHERE id = $1`,
-		user, uniqueEmail("changed")); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := func() [8]int {
-		return [8]int{
-			e.count(t, ctx, `SELECT count(*) FROM auth.principals WHERE id = $1`, user),
-			e.count(t, ctx, `SELECT count(*) FROM auth.principals WHERE id = $1 AND disabled_at IS NULL`, user),
-			e.count(t, ctx, `SELECT count(*) FROM auth.users WHERE principal_id = $1 AND email_lower = lower($2)`, user, email),
-			e.count(t, ctx, `SELECT count(*) FROM auth.users WHERE principal_id = $1 AND email_verified_at IS NOT NULL`, user),
-			e.auditRows(t, ctx, "auth.principal.projection_updated", user.String()),
-			e.count(t, ctx, `SELECT count(*) FROM auth.external_identities WHERE principal_id = $1`, user),
-			e.auditRows(t, ctx, "auth.identity.projected", user.String()),
-			e.count(t, ctx, `SELECT count(*) FROM auth.auth_outbox_events WHERE aggregate_id LIKE '%' || $1::text`, user.String()),
-		}
-	}
-	before := snapshot()
-	if before[0] != 1 || before[1] != 1 || before[2] != 1 || before[3] != 1 || before[5] != 1 || before[6] != 0 {
-		t.Fatalf("fixture rows = %v, want a live verified projected user", before)
-	}
-	p, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitHub, wanted, socialLegacy(ProviderGitHub))
-	if !errors.Is(err, ErrProviderAlreadyLinked) || found || p.ID != user {
-		t.Fatalf("IdentityBySubject = %+v, %v, %v; want the refusal naming %v", p, found, err, user)
-	}
-	if after := snapshot(); after != before {
-		t.Fatalf("a refused projection changed the account's rows: before %v, after %v", before, after)
-	}
-}
-
-// A projection that waits for the account's row lock re-reads the account's
-// identities after it holds the lock: an identity at the provider that
-// committed meanwhile makes the lookup refuse, and the account rows stay as
-// they were.
-func TestAProjectionChecksTheProviderIdentitiesUnderTheAccountLock(t *testing.T) {
-	e := getEnv(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	issuer, _ := SocialIssuer(ProviderGitHub)
-	held, wanted := "gh-held-"+uuid.NewString(), "gh-wanted-"+uuid.NewString()
-	email := uniqueEmail("locked")
-	user := e.seedLegacy(t, ctx, email, "github", wanted, false)
-	e.project(t, ctx, user)
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET email = $2, is_active = false, updated_at = now() WHERE id = $1`,
-		user, uniqueEmail("changed")); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := func() [7]int {
-		return [7]int{
-			e.count(t, ctx, `SELECT count(*) FROM auth.principals WHERE id = $1 AND disabled_at IS NULL`, user),
-			e.count(t, ctx, `SELECT count(*) FROM auth.users WHERE principal_id = $1 AND email_lower = lower($2)`, user, email),
-			e.auditRows(t, ctx, "auth.principal.projection_updated", user.String()),
-			e.auditRows(t, ctx, "auth.identity.projected", user.String()),
-			e.count(t, ctx, `SELECT count(*) FROM auth.external_identities WHERE principal_id = $1 AND subject = $2`, user, wanted),
-			e.count(t, ctx, `SELECT count(*) FROM auth.external_identities WHERE principal_id = $1`, user),
-			e.count(t, ctx, `SELECT count(*) FROM auth.auth_outbox_events WHERE aggregate_id LIKE '%' || $1::text`, user.String()),
-		}
-	}
-	before := snapshot()
-
-	holder, err := e.admin.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(context.Background()) }()
-	if _, err := holder.Exec(ctx, `SELECT 1 FROM auth.principals WHERE id = $1 FOR NO KEY UPDATE`, user); err != nil {
-		t.Fatal(err)
-	}
-	type result struct {
-		principal Principal
-		found     bool
-		err       error
-	}
-	done := make(chan result, 1)
-	go func() {
-		p, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitHub, wanted, socialLegacy(ProviderGitHub))
-		done <- result{p, found, err}
-	}()
-	deadline := time.Now().Add(20 * time.Second)
-	for e.count(t, ctx, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%principals%' AND query NOT LIKE '%pg_stat_activity%'`) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the lookup never waited for the account's row lock")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	linked, principal := uuid.NewString(), user.String()
-	if err := audit.Commit(ctx, e.runtime, e.store.schema, audit.Mutation{
-		Apply: func(ctx context.Context, tx audit.TxOps) error {
-			_, err := tx.Exec(ctx, `INSERT INTO auth.external_identities (id, principal_id, issuer, provider, subject) VALUES ($1, $2, $3, 'github', $4)`,
-				linked, user, issuer, held)
-			return err
-		},
-		Audit: audit.AuditEvent{EventType: "auth.identity.linked", Outcome: audit.OutcomeAllowed, SubjectPrincipalID: &principal,
-			Attributes: map[string]any{"reason_code": "identity_linked", "target_kind": "external_identity", "target_id": linked}},
-		Events: []audit.OutboxEvent{{AggregateType: "external_identity", AggregateID: "idn_" + linked, EventType: "external_identity.linked",
-			Change: map[string]any{"provider": "github", "principal_id": "prn_" + principal}}},
-	}); err != nil {
-		t.Fatalf("commit the competing link: %v", err)
-	}
-	if err := holder.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case r := <-done:
-		if !errors.Is(r.err, ErrProviderAlreadyLinked) || r.found || r.principal.ID != user {
-			t.Fatalf("IdentityBySubject = %+v, %v, %v; want the refusal naming %v", r.principal, r.found, r.err, user)
-		}
-	case <-ctx.Done():
-		t.Fatal("the lookup did not return")
-	}
-	after := snapshot()
-	want := before
-	want[5]++
-	if after != want {
-		t.Fatalf("account rows before %v, after %v; want only the committed identity added", before, after)
-	}
-}
-
-func TestIdentityBySubjectLegacyRefusals(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	issuer, _ := SocialIssuer(ProviderGitLab)
-
-	// The legacy row of another provider never matches.
-	subject := "gl-" + uuid.NewString()
-	e.seedLegacy(t, ctx, uniqueEmail("gl"), "github", subject, false)
-	if _, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitLab, subject, socialLegacy(ProviderGitLab)); err != nil || found {
-		t.Fatalf("another provider's subject matched: %v, %v", found, err)
-	}
-	// A LegacyMatch that does not fit the key is refused.
-	if _, _, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitLab, subject, socialLegacy(ProviderGitHub)); !errors.Is(err, ErrInvalidLegacyMatch) {
-		t.Fatalf("mismatched AuthProvider = %v, want ErrInvalidLegacyMatch", err)
-	}
-	org := uuid.New()
-	if _, _, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitLab, subject, &LegacyMatch{AuthProvider: "gitlab", MembershipOrg: &org}); !errors.Is(err, ErrInvalidLegacyMatch) {
-		t.Fatalf("social with an org = %v, want ErrInvalidLegacyMatch", err)
-	}
-	// Two users with one provider subject: no guess.
-	dup := "dup-" + uuid.NewString()
-	e.seedLegacy(t, ctx, uniqueEmail("dup1"), "gitlab", dup, false)
-	e.seedLegacy(t, ctx, uniqueEmail("dup2"), "gitlab", dup, false)
-	if _, _, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitLab, dup, socialLegacy(ProviderGitLab)); !errors.Is(err, ErrMultipleUsers) {
-		t.Fatalf("two legacy users = %v, want ErrMultipleUsers", err)
-	}
-	// After the users cutover there is no fallback.
-	owned := "own-" + uuid.NewString()
-	e.seedLegacy(t, ctx, uniqueEmail("own"), "gitlab", owned, false)
-	if _, found, err := e.owned.IdentityBySubject(ctx, issuer, ProviderGitLab, owned, socialLegacy(ProviderGitLab)); err != nil || found {
-		t.Fatalf("fallback after the cutover: %v, %v", found, err)
-	}
-}
-
 // TestIdentityBySubjectNeverMatchesByEmail: a legacy user whose email equals
 // the asserted subject, or whose auth_provider_id is empty, is not found.
 func TestIdentityBySubjectNeverMatchesByEmail(t *testing.T) {
@@ -941,105 +739,6 @@ func TestIdentityBySubjectNeverMatchesByEmail(t *testing.T) {
 	}
 }
 
-func TestIdentityBySubjectSSOLegacyNeedsTheProviderOrgAndMembership(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	org, otherOrg := e.seedOrg(t, ctx), e.seedOrg(t, ctx)
-	provider := e.seedSSOProvider(t, ctx, org, "oidc")
-	issuer := "https://idp.example.com/realms/" + uuid.NewString()[:8]
-
-	member := "sso-" + uuid.NewString()
-	user := e.seedLegacy(t, ctx, uniqueEmail("sso"), "oidc", member, false)
-	e.bindSSO(t, ctx, user, provider)
-	e.seedMembership(t, ctx, user, org)
-
-	outsider := "out-" + uuid.NewString()
-	stranger := e.seedLegacy(t, ctx, uniqueEmail("out"), "oidc", outsider, false)
-	e.bindSSO(t, ctx, stranger, provider)
-	e.seedMembership(t, ctx, stranger, otherOrg)
-
-	for name, legacy := range map[string]*LegacyMatch{
-		"no membership in the provider org": {AuthProvider: "oidc", MembershipOrg: &org},
-		"org is not the provider row's org": {AuthProvider: "oidc", MembershipOrg: &otherOrg},
-	} {
-		if _, found, err := e.store.IdentityBySubject(ctx, issuer, provider, outsider, legacy); !errors.Is(err, ErrLegacyNotMember) || found {
-			t.Errorf("%s: found %v, %v; want ErrLegacyNotMember", name, found, err)
-		}
-	}
-	if _, found, err := e.store.IdentityBySubject(ctx, issuer, provider, member, &LegacyMatch{AuthProvider: "saml", MembershipOrg: &org}); err != nil || found {
-		t.Errorf("another protocol: found %v, %v; want a miss", found, err)
-	}
-	if _, _, err := e.store.IdentityBySubject(ctx, issuer, provider, member, &LegacyMatch{AuthProvider: "oidc"}); !errors.Is(err, ErrInvalidLegacyMatch) {
-		t.Fatalf("SSO without an org = %v, want ErrInvalidLegacyMatch", err)
-	}
-	p, found, err := e.store.IdentityBySubject(ctx, issuer, provider, member, &LegacyMatch{AuthProvider: "oidc", MembershipOrg: &org})
-	if err != nil || !found || p.ID != user {
-		t.Fatalf("SSO legacy = %+v, %v, %v; want %v", p, found, err, user)
-	}
-	// The same subject under another provider row is another identity.
-	other := e.seedSSOProvider(t, ctx, org, "oidc")
-	if _, found, err := e.store.IdentityBySubject(ctx, issuer, other, member, nil); err != nil || found {
-		t.Fatalf("another provider row matched: %v, %v", found, err)
-	}
-}
-
-// TestIdentityBySubjectSSOLegacyCountsTheSubjectInEveryOrg: one stored
-// subject is unique across all organizations; a second account carrying it in
-// any organization is ErrMultipleUsers, never the provider org's account.
-func TestIdentityBySubjectSSOLegacyCountsTheSubjectInEveryOrg(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	org, otherOrg := e.seedOrg(t, ctx), e.seedOrg(t, ctx)
-	provider := e.seedSSOProvider(t, ctx, org, "oidc")
-	issuer := "https://idp.example.com/realms/" + uuid.NewString()[:8]
-
-	subject := "two-orgs-" + uuid.NewString()
-	inOrg := e.seedLegacy(t, ctx, uniqueEmail("in-org"), "oidc", subject, false)
-	e.seedMembership(t, ctx, inOrg, org)
-	elsewhere := e.seedLegacy(t, ctx, uniqueEmail("other-org"), "oidc", subject, false)
-	e.seedMembership(t, ctx, elsewhere, otherOrg)
-
-	if p, found, err := e.store.IdentityBySubject(ctx, issuer, provider, subject, &LegacyMatch{AuthProvider: "oidc", MembershipOrg: &org}); !errors.Is(err, ErrMultipleUsers) || found {
-		t.Fatalf("subject in two orgs = %+v, %v, %v; want ErrMultipleUsers", p, found, err)
-	}
-	if n := e.count(t, ctx, `SELECT count(*) FROM auth.external_identities WHERE subject = $1`, subject); n != 0 {
-		t.Fatalf("identity rows = %d, want none", n)
-	}
-}
-
-func TestIdentityBySubjectReturnsADisabledPrincipal(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	subject := "off-" + uuid.NewString()
-	user := e.seedLegacy(t, ctx, uniqueEmail("off"), "google", subject, false)
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET is_active = false WHERE id = $1`, user); err != nil {
-		t.Fatal(err)
-	}
-	issuer, _ := SocialIssuer(ProviderGoogle)
-	p, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGoogle, subject, socialLegacy(ProviderGoogle))
-	if err != nil || !found || p.ID != user || p.IsActive || p.DisabledAt == nil {
-		t.Fatalf("disabled legacy = %+v, %v, %v", p, found, err)
-	}
-}
-
-func TestIdentityBySubjectLegacyKeyHeldByAnotherPrincipalIsAConflict(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	subject := "held-" + uuid.NewString()
-	holder := e.seedUser(t, ctx, uniqueEmail("holder"), true, true)
-	e.project(t, ctx, holder)
-	issuer, _ := SocialIssuer(ProviderGoogle)
-	key := ExternalKey{Issuer: issuer, Provider: ProviderGoogle, Subject: subject}
-	if _, err := e.store.LinkIdentity(ctx, key, holder, Actor{}); err != nil {
-		t.Fatal(err)
-	}
-	// A hit returns the holder; the legacy row of another user is never read.
-	e.seedLegacy(t, ctx, uniqueEmail("legacy"), "google", subject, false)
-	if p, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGoogle, subject, socialLegacy(ProviderGoogle)); err != nil || !found || p.ID != holder {
-		t.Fatalf("held key = %+v, %v, %v; want the holder", p, found, err)
-	}
-}
-
 func TestProvisionFederated(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
@@ -1048,9 +747,6 @@ func TestProvisionFederated(t *testing.T) {
 	request := uuid.NewString()
 	req := ProvisionRequest{Key: key, Email: email, FullName: "New User", Actor: SelfSignUp(&request), LegacyProvider: "oidc", LegacySubject: key.Subject}
 
-	if _, err := e.store.ProvisionFederated(ctx, req); !errors.Is(err, ErrSignupNotAvailable) {
-		t.Fatalf("provision before the cutover = %v, want ErrSignupNotAvailable", err)
-	}
 	id, err := e.owned.ProvisionFederated(ctx, req)
 	if err != nil {
 		t.Fatalf("ProvisionFederated: %v", err)
@@ -1119,12 +815,12 @@ func TestUnlinkOfTheLastSignInMethodIsRefused(t *testing.T) {
 	if n := e.auditRows(t, ctx, "auth.identity.unlinked", user.String()); n != 1 {
 		t.Fatalf("unlink audit rows = %d, want 1 (the refused one writes none)", n)
 	}
-	// go-api sets a password: HasPassword reads it live, and the unlink is allowed.
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = 'x' WHERE id = $1`, user); err != nil {
-		t.Fatal(err)
+	// A password set through the store: HasPassword reads auth.users, and the unlink is allowed.
+	if err := e.store.SetPasswordHash(ctx, user, testBcrypt, Actor{}); err != nil {
+		t.Fatalf("SetPasswordHash: %v", err)
 	}
 	if has, err := e.store.HasPassword(ctx, user); err != nil || !has {
-		t.Fatalf("HasPassword after a go-api write = %v, %v", has, err)
+		t.Fatalf("HasPassword after a password set = %v, %v", has, err)
 	}
 	if err := e.store.UnlinkIdentity(ctx, second, user, Actor{}); err != nil {
 		t.Fatalf("unlink with a password: %v", err)
@@ -1180,70 +876,6 @@ func TestRaceUnlinksNeverRemoveTheLastSignInMethod(t *testing.T) {
 	}
 }
 
-func TestRaceLegacyProjectionOfOneSubjectWritesOneAuditRow(t *testing.T) {
-	if raceEnabled {
-		t.Logf("%s %s", raceMarker, t.Name())
-	}
-	e := getEnv(t)
-	ctx := context.Background()
-	subject := "lrace-" + uuid.NewString()
-	user := e.seedLegacy(t, ctx, uniqueEmail("lrace"), "gitlab", subject, false)
-	issuer, _ := SocialIssuer(ProviderGitLab)
-	errs := make([]error, 8)
-	var wg sync.WaitGroup
-	start := make(chan struct{})
-	for i := range errs {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			<-start
-			p, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitLab, subject, socialLegacy(ProviderGitLab))
-			if err == nil && (!found || p.ID != user) {
-				err = fmt.Errorf("found %v principal %v", found, p.ID)
-			}
-			errs[i] = err
-		}(i)
-	}
-	close(start)
-	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			t.Errorf("lookup %d: %v", i, err)
-		}
-	}
-	if n := e.auditRows(t, ctx, "auth.identity.projected", user.String()); n != 1 {
-		t.Fatalf("concurrent legacy projections wrote %d audit rows, want 1", n)
-	}
-}
-
-func TestIdentityBySubjectSAMLLegacySubjectIsMatchedRawAndStoredComposite(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	org := e.seedOrg(t, ctx)
-	provider := e.seedSSOProvider(t, ctx, org, "saml")
-	issuer := "urn:example:idp:" + uuid.NewString()[:8]
-	raw := "nameid-" + uuid.NewString()
-	composite := "saml1|urn:oasis:names:tc:SAML:2.0:nameid-format:persistent|sp|" + raw
-	user := e.seedLegacy(t, ctx, uniqueEmail("saml"), "saml", raw, false)
-	e.bindSSO(t, ctx, user, provider)
-	e.seedMembership(t, ctx, user, org)
-
-	if _, found, err := e.store.IdentityBySubject(ctx, issuer, provider, composite, &LegacyMatch{AuthProvider: "saml", MembershipOrg: &org}); err != nil || found {
-		t.Fatalf("composite subject matched go-api's raw column: %v, %v", found, err)
-	}
-	p, found, err := e.store.IdentityBySubject(ctx, issuer, provider, composite, &LegacyMatch{AuthProvider: "saml", MembershipOrg: &org, Subject: raw})
-	if err != nil || !found || p.ID != user {
-		t.Fatalf("SAML legacy with Subject = %+v, %v, %v; want %v", p, found, err, user)
-	}
-	if n := e.count(t, ctx, `SELECT count(*) FROM auth.external_identities WHERE principal_id = $1 AND provider = $2 AND subject = $3`,
-		user, string(provider), composite); n != 1 {
-		t.Fatal("the identity was not stored under the key's composite subject")
-	}
-	if p, found, err := e.store.IdentityBySubject(ctx, issuer, provider, composite, nil); err != nil || !found || p.ID != user {
-		t.Fatalf("hit by the composite key = %+v, %v, %v", p, found, err)
-	}
-}
-
 func TestLinkWithoutAnActorRecordsNone(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
@@ -1270,9 +902,6 @@ func TestProvisionLocalAndByEmailAfterTheCutover(t *testing.T) {
 	request := uuid.NewString()
 	req := LocalProvisionRequest{Email: email, FullName: strPtr("Local User"), PasswordHash: &hash, Actor: SelfSignUp(&request)}
 
-	if _, err := e.store.ProvisionLocal(ctx, req); !errors.Is(err, ErrSignupNotAvailable) {
-		t.Fatalf("ProvisionLocal before the cutover = %v, want ErrSignupNotAvailable", err)
-	}
 	id, err := e.owned.ProvisionLocal(ctx, req)
 	if err != nil {
 		t.Fatalf("ProvisionLocal: %v", err)
@@ -1313,17 +942,16 @@ WHERE aggregate_id = 'prn_' || $1 ORDER BY id)`, id.String()).Scan(&outboxTypes)
 		got.AuthProvider == nil || *got.AuthProvider != "local" {
 		t.Fatalf("owned ByEmail = %+v, %v", got, err)
 	}
-	// The two stores read different tables: change the public.users verifier
-	// alone, and each store answers with its own table's value.
+	// ByEmail reads auth.users: a verifier changed in public.users alone is not read.
 	publicHash := testBcrypt + "-public-only"
 	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = $2 WHERE id = $1`, id, publicHash); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.store.ByEmail(ctx, key); err != nil || got == nil || got.ID != id || got.PasswordHash == nil || *got.PasswordHash != publicHash {
-		t.Fatalf("pre-cutover ByEmail did not read public.users: %+v, %v", got, err)
-	}
 	if got, err := e.owned.ByEmail(ctx, key); err != nil || got == nil || got.PasswordHash == nil || *got.PasswordHash != hash {
-		t.Fatalf("post-cutover ByEmail did not read auth.users: %+v, %v", got, err)
+		t.Fatalf("ByEmail did not read auth.users: %+v, %v", got, err)
+	}
+	if got, err := e.owned.ByEmail(ctx, uniqueEmail("nobody")); got != nil || err != nil {
+		t.Fatalf("ByEmail(unknown) = %v, %v; want nil, nil", got, err)
 	}
 
 	if _, err := e.owned.ProvisionLocal(ctx, LocalProvisionRequest{Email: strings.ToUpper(email), PasswordHash: &hash}); !errors.Is(err, ErrEmailTaken) {
@@ -1343,11 +971,8 @@ func TestByEmailAfterTheCutoverIgnoresPublicUsers(t *testing.T) {
 	ctx := context.Background()
 	email := "legacy-only-" + uuid.NewString()[:8] + "@example.com"
 	e.seedUser(t, ctx, email, true, true)
-	if got, err := e.store.ByEmail(ctx, email); err != nil || got == nil {
-		t.Fatalf("pre-cutover ByEmail = %v, %v", got, err)
-	}
 	if got, err := e.owned.ByEmail(ctx, email); err != nil || got != nil {
-		t.Fatalf("post-cutover ByEmail read public.users: %+v, %v", got, err)
+		t.Fatalf("ByEmail read public.users: %+v, %v", got, err)
 	}
 }
 
@@ -1367,9 +992,6 @@ func TestSetEmailVerifiedAndSetPasswordHash(t *testing.T) {
 	}
 
 	at := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	if err := e.store.SetEmailVerified(ctx, id, at, Actor{}); !errors.Is(err, ErrSignupNotAvailable) {
-		t.Fatalf("SetEmailVerified before the cutover = %v", err)
-	}
 	if err := e.owned.SetEmailVerified(ctx, id, at, SelfSignUp(nil)); err != nil {
 		t.Fatalf("SetEmailVerified: %v", err)
 	}
@@ -1384,9 +1006,6 @@ AND subject_principal_id::text = $1 AND attributes->>'reason_code' = 'email_veri
 		t.Fatalf("email_verified audit rows = %d, want 1 (the repeat writes none)", n)
 	}
 
-	if err := e.store.SetPasswordHash(ctx, id, testBcrypt, Actor{}); !errors.Is(err, ErrSignupNotAvailable) {
-		t.Fatalf("SetPasswordHash before the cutover = %v", err)
-	}
 	if err := e.owned.SetPasswordHash(ctx, id, "plain-text", Actor{}); !errors.Is(err, ErrInvalidPasswordHash) {
 		t.Fatalf("SetPasswordHash with a non-bcrypt value = %v", err)
 	}
@@ -1399,11 +1018,8 @@ AND subject_principal_id::text = $1 AND attributes->>'reason_code' = 'email_veri
 	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = NULL WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if has, err := e.store.HasPassword(ctx, id); err != nil || has {
-		t.Fatalf("pre-cutover HasPassword did not read public.users (hash nulled there only): %v, %v", has, err)
-	}
 	if has, err := e.owned.HasPassword(ctx, id); err != nil || !has {
-		t.Fatalf("post-cutover HasPassword did not read auth.users (hash nulled in public only): %v, %v", has, err)
+		t.Fatalf("HasPassword did not read auth.users (hash nulled in public only): %v, %v", has, err)
 	}
 	got, err := e.owned.ByEmail(ctx, email)
 	if err != nil || got == nil || !got.IsVerified || got.PasswordHash == nil || *got.PasswordHash != testBcrypt {
@@ -1586,19 +1202,8 @@ func TestByIDFollowsTheLiveReadRule(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
 	legacy := e.seedUser(t, ctx, uniqueEmail("byid"), true, false)
-	got, err := e.store.ByID(ctx, legacy)
-	if err != nil || got == nil || got.ID != legacy || !got.IsActive || got.IsVerified || got.PasswordHash == nil ||
-		got.AuthProvider == nil || *got.AuthProvider != "local" {
-		t.Fatalf("pre-cutover ByID = %+v, %v", got, err)
-	}
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = NULL, is_active = false WHERE id = $1`, legacy); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := e.store.ByID(ctx, legacy); err != nil || got == nil || got.PasswordHash != nil || got.IsActive {
-		t.Fatalf("pre-cutover ByID after a go-api write = %+v, %v", got, err)
-	}
 	if got, err := e.owned.ByID(ctx, legacy); err != nil || got != nil {
-		t.Fatalf("post-cutover ByID read public.users: %+v, %v", got, err)
+		t.Fatalf("ByID read public.users: %+v, %v", got, err)
 	}
 
 	hash := testBcrypt
@@ -1606,7 +1211,7 @@ func TestByIDFollowsTheLiveReadRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = e.owned.ByID(ctx, owned)
+	got, err := e.owned.ByID(ctx, owned)
 	if err != nil || got == nil || got.ID != owned || !got.IsActive || got.IsVerified || got.PasswordHash == nil || *got.PasswordHash != hash {
 		t.Fatalf("post-cutover ByID = %+v, %v", got, err)
 	}
@@ -1614,11 +1219,8 @@ func TestByIDFollowsTheLiveReadRule(t *testing.T) {
 	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET password_hash = $2 WHERE id = $1`, owned, publicHash); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.store.ByID(ctx, owned); err != nil || got == nil || got.ID != owned || got.PasswordHash == nil || *got.PasswordHash != publicHash {
-		t.Fatalf("pre-cutover ByID did not read public.users: %+v, %v", got, err)
-	}
 	if got, err := e.owned.ByID(ctx, owned); err != nil || got == nil || got.PasswordHash == nil || *got.PasswordHash != hash {
-		t.Fatalf("post-cutover ByID did not read auth.users: %+v, %v", got, err)
+		t.Fatalf("ByID did not read auth.users: %+v, %v", got, err)
 	}
 	for _, s := range []*Store{e.store, e.owned} {
 		if got, err := s.ByID(ctx, uuid.New()); err != nil || got != nil {
@@ -1671,6 +1273,7 @@ func TestEveryOutboxRowIsAProvisioningEvent(t *testing.T) {
 	if _, _, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitHub, subject, socialLegacy(ProviderGitHub)); err != nil {
 		t.Fatal(err)
 	}
+	e.keepSignIn(t, ctx, user)
 	key := googleKey("wire-" + uuid.NewString())
 	if _, err := e.store.LinkIdentity(ctx, key, user, Actor{PrincipalID: &user}); err != nil {
 		t.Fatal(err)
@@ -1728,46 +1331,9 @@ FROM auth.auth_outbox_events WHERE id > $1 ORDER BY id`, since)
 	}
 }
 
-// A legacy subject whose user already holds another identity at the provider
-// is refused (ErrProviderAlreadyLinked) and the refusal names that user's
-// principal, so the sign-in's refusal row can name it.
-func TestIdentityBySubjectNamesThePrincipalOfAProviderAlreadyLinkedRefusal(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	first := "gl-" + uuid.NewString()
-	user := e.seedLegacy(t, ctx, uniqueEmail("gl-linked"), "gitlab", first, false)
-	issuer, _ := SocialIssuer(ProviderGitLab)
-	if _, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitLab, first, socialLegacy(ProviderGitLab)); err != nil || !found {
-		t.Fatalf("first projection: %v, %v", found, err)
-	}
-	second := "gl-" + uuid.NewString()
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET auth_provider_id = $2 WHERE id = $1`, user, second); err != nil {
-		t.Fatal(err)
-	}
-	p, found, err := e.store.IdentityBySubject(ctx, issuer, ProviderGitLab, second, socialLegacy(ProviderGitLab))
-	if !errors.Is(err, ErrProviderAlreadyLinked) || found || p.ID != user {
-		t.Fatalf("second subject = %+v, %v, %v; want ErrProviderAlreadyLinked naming %v", p, found, err, user)
-	}
-}
-
 func TestByEmailReturnsTheStoredFullNameInBothReadModes(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
-
-	legacyEmail := uniqueEmail("fullname-legacy")
-	legacyID := e.seedUser(t, ctx, legacyEmail, true, true)
-	if _, err := e.admin.Exec(ctx, `UPDATE public.users SET full_name = $2 WHERE id = $1`, legacyID, "Zoë Müller 山田"); err != nil {
-		t.Fatal(err)
-	}
-	got, err := e.store.ByEmail(ctx, legacyEmail)
-	if err != nil || got == nil || got.FullName == nil || *got.FullName != "Zoë Müller 山田" {
-		t.Fatalf("legacy ByEmail = %+v, %v; want full name from public.users.full_name", got, err)
-	}
-	unnamed := uniqueEmail("fullname-null")
-	e.seedUser(t, ctx, unnamed, true, true)
-	if got, err := e.store.ByEmail(ctx, unnamed); err != nil || got == nil || got.FullName != nil {
-		t.Fatalf("legacy ByEmail of a NULL full_name = %+v, %v; want a nil name", got, err)
-	}
 
 	ownedEmail := "fullname-owned-" + uuid.NewString()[:8] + "@example.com"
 	hash := testBcrypt
@@ -1777,7 +1343,7 @@ func TestByEmailReturnsTheStoredFullNameInBothReadModes(t *testing.T) {
 		t.Fatalf("ProvisionLocal: %v", err)
 	}
 	key, _ := NormalizeEmail(ownedEmail)
-	got, err = e.owned.ByEmail(ctx, key)
+	got, err := e.owned.ByEmail(ctx, key)
 	if err != nil || got == nil || got.ID != id || got.FullName == nil || *got.FullName != "Zoë Müller 山田" {
 		t.Fatalf("owned ByEmail = %+v, %v; want full name from auth.principals.display_name", got, err)
 	}

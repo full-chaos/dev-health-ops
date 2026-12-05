@@ -322,7 +322,7 @@ AND payload->'change'->>'status' = 'revoked' AND payload->'change'->>'credential
 	}
 }
 
-func TestSAKeyRevokeAllowedDisabledSuspendedLostOwnerNotOwned(t *testing.T) {
+func TestSAKeyRevokeAllowedDisabledSuspendedLostOwner(t *testing.T) {
 	e := getEnv(t)
 	for name, set := range map[string]func(t *testing.T, orgID, owner, id uuid.UUID) *Store{
 		"disabled": func(t *testing.T, _, _, id uuid.UUID) *Store {
@@ -333,7 +333,6 @@ func TestSAKeyRevokeAllowedDisabledSuspendedLostOwnerNotOwned(t *testing.T) {
 		},
 		"suspended":  func(t *testing.T, orgID, _, _ uuid.UUID) *Store { e.suspend(t, orgID); return e.sa },
 		"lost owner": func(t *testing.T, orgID, owner, _ uuid.UUID) *Store { e.removeMember(t, orgID, owner); return e.sa },
-		"not owned":  func(*testing.T, uuid.UUID, uuid.UUID, uuid.UUID) *Store { return e.notOwned },
 	} {
 		t.Run(name, func(t *testing.T) {
 			orgID, owner, id := e.account(t)
@@ -346,12 +345,6 @@ func TestSAKeyRevokeAllowedDisabledSuspendedLostOwnerNotOwned(t *testing.T) {
 				t.Fatal("not revoked")
 			}
 		})
-	}
-	if _, err := e.notOwned.IssueKey(ctxT(t), uuid.New(), keyDay, okActor()); !errors.Is(err, ErrNotOwned) {
-		t.Fatalf("IssueKey not owned: %v", err)
-	}
-	if _, err := e.notOwned.RotateKey(ctxT(t), uuid.New(), time.Hour, keyDay, okActor()); !errors.Is(err, ErrNotOwned) {
-		t.Fatalf("RotateKey not owned: %v", err)
 	}
 	if err := e.sa.RevokeKey(ctxT(t), uuid.New(), KeyReasonOwnerRequest, okActor()); !errors.Is(err, ErrKeyNotFound) {
 		t.Fatalf("RevokeKey of no key: %v", err)

@@ -294,11 +294,11 @@ var optionRegistry = []Option{
 	},
 	{
 		Flag: "users-owned", Env: EnvUsersOwned, Kind: KindString, Default: "false", Group: GroupSession,
-		Usage: "true when auth-service owns user creation and local credential links; with the session secrets it mounts the password and e-mail verification routes",
+		Usage: "ignored: users are always owned. true (any case) logs nothing; any other value, flag or environment (unset, empty, false or not a bool), logs one WARN at start (value class and length, never the value) and the start goes on",
 	},
 	{
 		Flag: "sso-jit", Env: EnvSSOJIT, Kind: KindString, Default: "false", Group: GroupSession,
-		Usage: "\"true\" lets a federated sign-in join a known account to the provider's organization and create a new account. A provider row must allow it too (auto_provision_users), and it needs " + EnvUsersOwned,
+		Usage: "\"true\" lets a federated sign-in join a known account to the provider's organization and create a new account. A provider row must allow it too (auto_provision_users)",
 	},
 	{
 		Flag: "platform-roles-owned", Env: rule.OwnedEnv, Kind: KindString, Default: "false", Group: GroupSession,

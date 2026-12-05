@@ -66,7 +66,7 @@ func usersOracleAuthService(t *testing.T, runtime *pgxpool.Pool) *httptest.Serve
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities, err := identity.New(identity.Config{Pool: runtime, Schema: schema, Logger: quietLogger(), UsersOwnedByAuth: true})
+	identities, err := identity.New(identity.Config{Pool: runtime, Schema: schema, Logger: quietLogger()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func usersOracleAuthService(t *testing.T, runtime *pgxpool.Pool) *httptest.Serve
 		t.Fatal(err)
 	}
 	routes, err := authapi.UsersAdminRoutes(authapi.ProvisioningDeps{
-		Users:  authapi.PGUsers{Pool: runtime, AuthSchema: schema, PlatformRolesOwned: true, UsersOwned: true},
+		Users:  authapi.PGUsers{Pool: runtime, AuthSchema: schema, PlatformRolesOwned: true},
 		Reader: runtime, Organizations: identities, Workload: workload, Logger: quietLogger(),
 		UsersAdminStores: authapi.UsersAdminStores{UsersAdmin: identities, PlatformRoles: authapi.PlatformRoleStore{Store: roles}},
 	})

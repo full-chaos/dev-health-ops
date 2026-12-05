@@ -62,9 +62,6 @@ func (s *Store) LockPrincipals(ctx context.Context, tx audit.TxOps, ids []uuid.U
 
 // PlanRemoveAll plans the removal of every live membership of orgID.
 func (s *Store) PlanRemoveAll(ctx context.Context, orgID uuid.UUID) (*OrgRemoval, error) {
-	if !s.ownsUsers {
-		return nil, ErrNotOwned
-	}
 	pairs, err := s.orgPairs(ctx, poolQuerier{s.pool}, orgID, false)
 	if err != nil {
 		return nil, err

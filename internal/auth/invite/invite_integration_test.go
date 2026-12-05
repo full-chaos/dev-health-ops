@@ -29,7 +29,6 @@ type env struct {
 	admin    *pgxpool.Pool
 	runtime  *pgxpool.Pool
 	store    *Store
-	notOwned *Store
 	members  *membership.Store
 	identity *identity.Store
 	secret   string
@@ -111,7 +110,7 @@ func newEnv(t *testing.T) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	members, err := membership.New(membership.Config{Pool: runtime, Schema: schema, OwnsUsers: true})
+	members, err := membership.New(membership.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		return nil, err
 	}
@@ -122,15 +121,11 @@ func newEnv(t *testing.T) (*env, error) {
 		defer e.clockMu.Unlock()
 		return e.now
 	}
-	if e.store, err = New(Config{Pool: runtime, Schema: schema, OwnsUsers: true, Memberships: members,
+	if e.store, err = New(Config{Pool: runtime, Schema: schema, Memberships: members,
 		Secret: e.secret, AcceptSecrets: []string{e.secret}, Now: clock}); err != nil {
 		return nil, err
 	}
-	if e.notOwned, err = New(Config{Pool: runtime, Schema: schema, Memberships: members,
-		Secret: e.secret, AcceptSecrets: []string{e.secret}, Now: clock}); err != nil {
-		return nil, err
-	}
-	if e.identity, err = identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true}); err != nil {
+	if e.identity, err = identity.New(identity.Config{Pool: runtime, Schema: schema}); err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -453,18 +448,6 @@ BEGIN RAISE EXCEPTION 'planted failure' USING ERRCODE = 'P0001'; END $$`, fn),
 	}
 	if n := e.count(t, ctx, `SELECT count(*) FROM public.audit_logs WHERE org_id = $1 AND action = 'member_joined'`, f.org); n != 0 {
 		t.Fatalf("member_joined rows = %d, want 0", n)
-	}
-}
-
-func TestEveryVerbRefusesWhenUsersAreNotOwned(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	org, inviter := e.seedOrg(t, ctx), e.seedUser(t, ctx, address(), true)
-	if _, err := e.notOwned.Create(ctx, CreateInput{OrgID: org, Email: address(), Role: "member", InvitedBy: inviter, Authorize: allow, PublicAudit: &PublicAudit{}}); !errors.Is(err, ErrNotOwned) {
-		t.Fatalf("Create = %v, want ErrNotOwned", err)
-	}
-	if n := e.count(t, ctx, `SELECT count(*) FROM public.org_invites WHERE org_id = $1`, org); n != 0 {
-		t.Fatalf("invites = %d, want 0", n)
 	}
 }
 

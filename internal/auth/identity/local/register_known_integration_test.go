@@ -29,7 +29,7 @@ func TestRegisterForAKnownAddressInAnotherCaseAnswersOKAndStoresNothing(t *testi
  + (SELECT count(*) FROM public.organizations) + (SELECT count(*) FROM auth.auth_outbox_events) + (SELECT count(*) FROM auth.security_audit_events)`
 	mail := &liveMail{}
 	flows, err := NewFlows(FlowsConfig{Accounts: rig.accounts, Links: rig.links, Sessions: rig.sessions, Mail: mail,
-		Locker: rig.links, UsersOwnedByAuth: true, Hash: cheapHash})
+		Locker: rig.links, Hash: cheapHash})
 	if err != nil {
 		t.Fatal(err)
 	}

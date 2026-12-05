@@ -161,7 +161,7 @@ func TestInviteCreateWaitsForTheActorsDemotion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	members, err := membership.New(membership.Config{Pool: e.runtime, Schema: schema, OwnsUsers: true})
+	members, err := membership.New(membership.Config{Pool: e.runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

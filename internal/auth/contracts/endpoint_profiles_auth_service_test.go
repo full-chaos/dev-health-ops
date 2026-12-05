@@ -108,3 +108,19 @@ func TestTheRefreshRowAcceptsTheOpaqueCredentialOnly(t *testing.T) {
 		t.Fatal("refresh row not found in endpoint-profiles.auth-service.json")
 	}
 }
+
+// auth-service always owns users, so no row of its profiles discloses the removed users_not_owned answer.
+func TestNoAuthServiceProfileRowNamesTheRemovedUsersNotOwnedAnswer(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(ContractsDir(testRoot(t)), "endpoint-profiles.auth-service.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) == 0 {
+		t.Fatal("empty profile document: the cell would pass vacuously")
+	}
+	for i, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, "users_not_owned") || strings.Contains(line, "users not owned by auth-service") {
+			t.Errorf("endpoint-profiles.auth-service.json:%d names the removed users_not_owned answer", i+1)
+		}
+	}
+}

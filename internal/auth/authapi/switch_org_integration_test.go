@@ -25,16 +25,15 @@ import (
 // real session store, PGUsers and the identity projections.
 type switchOrgLive struct {
 	*preflightStore
-	owned  bool
 	ids    *identity.Store
 	issuer *Issuer
 	server http.Handler
 }
 
-func newSwitchOrgLive(t *testing.T, ctx context.Context, owned bool, wrap func(SwitchOrgReads) SwitchOrgReads) *switchOrgLive {
+func newSwitchOrgLive(t *testing.T, ctx context.Context, wrap func(SwitchOrgReads) SwitchOrgReads) *switchOrgLive {
 	t.Helper()
-	p := newPreflightStoreOwned(t, ctx, owned)
-	ids, err := identity.New(identity.Config{Pool: p.runtime, Schema: p.schema, UsersOwnedByAuth: owned})
+	p := newPreflightStoreOwned(t, ctx, true)
+	ids, err := identity.New(identity.Config{Pool: p.runtime, Schema: p.schema})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +46,7 @@ func newSwitchOrgLive(t *testing.T, ctx context.Context, owned bool, wrap func(S
 	}
 	issuer := newEdDSAIssuer(t, signer, testAudience).WithAccessCheck(check)
 	bearers := newEdDSAIssuer(t, signer, AccessTokenAudience)
-	users := PGUsers{Pool: p.runtime, AuthSchema: p.schema, UsersOwned: owned}
+	users := PGUsers{Pool: p.runtime, AuthSchema: p.schema}
 	var reads SwitchOrgReads = users
 	if wrap != nil {
 		reads = wrap(users)
@@ -61,7 +60,7 @@ func newSwitchOrgLive(t *testing.T, ctx context.Context, owned bool, wrap func(S
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &switchOrgLive{preflightStore: p, owned: owned, ids: ids, issuer: bearers, server: serveRoutes(routes)}
+	return &switchOrgLive{preflightStore: p, ids: ids, issuer: bearers, server: serveRoutes(routes)}
 }
 
 func (l *switchOrgLive) exec(t *testing.T, ctx context.Context, sql string, args ...any) {
@@ -140,33 +139,26 @@ func (l *switchOrgLive) switchCase(t *testing.T, ctx context.Context) switchCase
 	return c
 }
 
-// TestSwitchOrgIntegration runs the switch cells on real rows, with the users
-// owned (the membership read FOR SHARE) and not owned (a plain read: the role
-// has no UPDATE on public.memberships, which a row lock needs).
+// TestSwitchOrgIntegration runs the switch cells on real rows (the membership
+// read FOR SHARE).
 func TestSwitchOrgIntegration(t *testing.T) {
-	for _, owned := range []bool{false, true} {
-		name := "users not owned"
-		if owned {
-			name = "users owned"
+	t.Run("users owned", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		l := newSwitchOrgLive(t, ctx, nil)
+		for _, cell := range []struct {
+			name string
+			run  func(*testing.T, context.Context, *switchOrgLive)
+		}{
+			{"SupersedesOnlyTheCallersSession", testSwitchOrgIntegrationSupersedesOnlyTheCallersSession},
+			{"RemovedMemberRefused", testSwitchOrgIntegrationRemovedMemberRefused},
+			{"SuspendedOrgRefused", testSwitchOrgIntegrationSuspendedOrgRefused},
+			{"TwoSwitchesOneSession", testSwitchOrgIntegrationTwoSwitchesOneSession},
+			{"SwitchBackAndForth", testSwitchOrgIntegrationSwitchBackAndForth},
+		} {
+			t.Run(cell.name, func(t *testing.T) { cell.run(t, ctx, l) })
 		}
-		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-			defer cancel()
-			l := newSwitchOrgLive(t, ctx, owned, nil)
-			for _, cell := range []struct {
-				name string
-				run  func(*testing.T, context.Context, *switchOrgLive)
-			}{
-				{"SupersedesOnlyTheCallersSession", testSwitchOrgIntegrationSupersedesOnlyTheCallersSession},
-				{"RemovedMemberRefused", testSwitchOrgIntegrationRemovedMemberRefused},
-				{"SuspendedOrgRefused", testSwitchOrgIntegrationSuspendedOrgRefused},
-				{"TwoSwitchesOneSession", testSwitchOrgIntegrationTwoSwitchesOneSession},
-				{"SwitchBackAndForth", testSwitchOrgIntegrationSwitchBackAndForth},
-			} {
-				t.Run(cell.name, func(t *testing.T) { cell.run(t, ctx, l) })
-			}
-		})
-	}
+	})
 }
 
 // O-D2: the switch supersedes the bearer's session only; the user's other
@@ -313,7 +305,7 @@ func (h *heldEnder) EndOrgInTx(ctx context.Context, tx audit.TxOps, principalID,
 // FOR UPDATE (5) and its delete, the auth copy (6), then the pair's sessions
 // ended NOWAIT (6a). held and proceed pause it before 6a (heldEnder).
 func (l *switchOrgLive) remove(ctx context.Context, user, org uuid.UUID, held, proceed chan struct{}) error {
-	members, err := membership.New(membership.Config{Pool: l.runtime, Schema: l.schema, OwnsUsers: l.owned,
+	members, err := membership.New(membership.Config{Pool: l.runtime, Schema: l.schema,
 		Sessions: &heldEnder{Store: l.store, held: held, proceed: proceed}, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		return err
@@ -332,7 +324,7 @@ func TestSwitchOrgIntegrationRaceWithRemoval(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	t.Run("removal first", func(t *testing.T) {
-		l := newSwitchOrgLive(t, ctx, true, nil)
+		l := newSwitchOrgLive(t, ctx, nil)
 		c := l.switchCase(t, ctx)
 		held, proceed := make(chan struct{}), make(chan struct{})
 		removed := make(chan error, 1)
@@ -362,7 +354,7 @@ func TestSwitchOrgIntegrationRaceWithRemoval(t *testing.T) {
 	})
 	t.Run("switch first", func(t *testing.T) {
 		read, release := make(chan struct{}), make(chan struct{})
-		l := newSwitchOrgLive(t, ctx, true, func(r SwitchOrgReads) SwitchOrgReads {
+		l := newSwitchOrgLive(t, ctx, func(r SwitchOrgReads) SwitchOrgReads {
 			return pausedReads{SwitchOrgReads: r, read: read, release: release}
 		})
 		c := l.switchCase(t, ctx)

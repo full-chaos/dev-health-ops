@@ -15,7 +15,7 @@ func registerSequences(t *testing.T) (map[string][]string, map[string]*flowRig) 
 	t.Helper()
 	seqs, rigs := map[string][]string{}, map[string]*flowRig{}
 	for _, name := range []string{"new", "known", "taken-on-write"} {
-		rig := newFlowRig(t, true)
+		rig := newFlowRig(t)
 		email := name + "@example.com"
 		switch name {
 		case "known":
@@ -75,7 +75,7 @@ func TestRegisterSlugCollisionMakesOneCallSequenceForEveryAddressState(t *testin
 	seqs := map[string][]string{}
 	for _, name := range []string{"new", "known", "taken-on-write"} {
 		for _, collision := range []bool{false, true} {
-			rig := newFlowRig(t, true)
+			rig := newFlowRig(t)
 			email := name + "@example.com"
 			switch name {
 			case "known":

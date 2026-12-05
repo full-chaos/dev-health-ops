@@ -39,7 +39,7 @@ func (e *env) flipBackPreRoll(t *testing.T, ctx context.Context, role string) st
 func TestOwnedSignInAfterThePreRollNarrowingIsNotADependencyFailure(t *testing.T) {
 	ctx := testContext(t)
 	e := newEnvOwned(t, ctx, true)
-	owned := e.newStore(t, e.keyText, Config{UsersOwned: true})
+	owned := e.newStore(t, e.keyText, Config{})
 	var role string
 	if err := e.runtime.QueryRow(ctx, `SELECT current_user`).Scan(&role); err != nil {
 		t.Fatal(err)

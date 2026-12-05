@@ -496,7 +496,7 @@ docker compose run --rm --no-deps -T migrate admin orgs create \
   --name "My Organization" --owner-email admin@example.com
 ```
 
-`dho auth users-create` writes the principal, the verified local login and the `public.users` row in one commit, and prints `user_created principal=<id>`. It gives no organization, no membership and no platform role. Users are always owned: an `AUTH_USERS_OWNED` value other than `true` (unset and empty too) is ignored with one WARN line that names the switch and the value, and a value other than `true` or `false` stops the verb (exit 1). It refuses `--superuser` before it writes anything, and names the next step: with no active platform administrator, `auth-migrate platform-role-bootstrap -principal <id> -confirm` after a plain create; with one, `dho auth platform-role-grant`. While `AUTH_PLATFORM_ROLES_OWNED` is not true, `public.users.is_superuser` is the authority and the auth runtime role cannot write it, so the refusal names the owner (migration) login step of the [platform roles runbook](../../operate/runbooks/auth-platform-roles-flip-and-rollback.md).
+`dho auth users-create` writes the principal, the verified local login and the `public.users` row in one commit, and prints `user_created principal=<id>`. It gives no organization, no membership and no platform role. Users are always owned: an `AUTH_USERS_OWNED` value other than `true` (unset and empty too) is ignored with one WARN line that names the switch, its `value_class` and the value length (never the value) (WARN only: the verb has no metrics provider, so no counter ticks); the verb never stops on it, a value that is not a bool included. It refuses `--superuser` before it writes anything, and names the next step: with no active platform administrator, `auth-migrate platform-role-bootstrap -principal <id> -confirm` after a plain create; with one, `dho auth platform-role-grant`. While `AUTH_PLATFORM_ROLES_OWNED` is not true, `public.users.is_superuser` is the authority and the auth runtime role cannot write it, so the refusal names the owner (migration) login step of the [platform roles runbook](../../operate/runbooks/auth-platform-roles-flip-and-rollback.md).
 
 auth-service always owns users, whatever `AUTH_USERS_OWNED` holds (the `dho admin` verbs do not read it): `dho admin users create` and `dho admin users delete` always refuse, and `create` names `dho auth users-create`; `dho admin users update` refuses a change to a user column (profile, password, active, verified, superuser) and runs only a membership change. On Kubernetes, `dho auth users-create` needs the auth runtime login (`AUTH_DATABASE_URI`), which the go-api pod does not have. Running it there is a later step (pm), not a recipe here. Remove the password file afterwards.
 
@@ -531,7 +531,7 @@ dho auth users-backfill -insert-only
 | `-batch` | Users read per page, 1 to 10000 (default 500) |
 | `-insert-only` | Accepted. The seed tool is always insert-only: the full copy from `public.users` is removed |
 
-`AUTH_USERS_OWNED` is read as for `auth users-create`: a value other than `true` is one WARN line, and a value other than `true` or `false` stops the verb (exit 1). Exit 1 also when a user is skipped or a page fails.
+`AUTH_USERS_OWNED` is read as for `auth users-create`: a value other than `true` is one WARN line (any value, a value that is not a bool included) and the verb goes on. Exit 1 only when a user is skipped or a page fails.
 
 ### `auth orgs-backfill` (removed)
 

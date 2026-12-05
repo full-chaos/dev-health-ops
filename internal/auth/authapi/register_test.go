@@ -447,3 +447,17 @@ func TestRegisterAcceptsEscapedSurrogatePairsInNames(t *testing.T) {
 		t.Fatalf("the pairs did not decode to the characters: %+v", got)
 	}
 }
+
+// auth-service mounts the register route whenever it mounts the credential routes: no row names the removed
+// AUTH_USERS_OWNED mount condition.
+func TestRegisterParityRowsNameNoUsersOwnedMountCondition(t *testing.T) {
+	rows := registerParityRows(t)
+	if len(rows) == 0 {
+		t.Fatal("no parity rows: the cell would pass vacuously")
+	}
+	for id, row := range rows {
+		if strings.Contains(row.authService, "AUTH_USERS_OWNED") {
+			t.Errorf("row %s: auth_service column %q names the removed AUTH_USERS_OWNED mount condition", id, row.authService)
+		}
+	}
+}

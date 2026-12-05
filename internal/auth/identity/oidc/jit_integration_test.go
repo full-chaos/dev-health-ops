@@ -39,7 +39,7 @@ func newJITHarness(t *testing.T, opts harnessOpts) *jitHarness {
 		opts.allowedDomains = []string{"example.com"}
 	}
 	h := newHarness(t, opts)
-	sessions, err := session.New(session.Config{Pool: h.env.runtime, Schema: h.env.schema, UsersOwned: true,
+	sessions, err := session.New(session.Config{Pool: h.env.runtime, Schema: h.env.schema,
 		SuccessorKey: contracts.NewSecretString(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))})
 	if err != nil {
 		t.Fatal(err)

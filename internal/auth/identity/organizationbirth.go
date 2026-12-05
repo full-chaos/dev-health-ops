@@ -179,9 +179,6 @@ func (s *Store) birthResult(ctx context.Context, what string, b organizationBirt
 // the principal, then public.users (the auth lock order), so two onboardings or
 // an onboarding and an invite accept of one account run one after the other.
 func (s *Store) OnboardOrganization(ctx context.Context, req OnboardOrganizationRequest) (*BornOrganization, error) {
-	if !s.ownsUsers {
-		return nil, ErrSignupNotAvailable
-	}
 	slug, err := s.freeOrganizationSlug(ctx, registerorg.OnboardSlug(req.Name, req.Principal))
 	if err != nil {
 		return s.birthResult(ctx, "read the organization slug", organizationBirth{}, err)
@@ -261,9 +258,6 @@ func insertOrganizationCreatedLog(ctx context.Context, tx publicaudit.Tx, b orga
 // so the role write lock comes first (step -1), then the principal and
 // public.users rows of the actor and the owner.
 func (s *Store) CreateOrganization(ctx context.Context, req CreateOrganizationRequest) (*BornOrganization, error) {
-	if !s.ownsUsers {
-		return nil, ErrSignupNotAvailable
-	}
 	if req.Authorize == nil || req.LockRoles == nil {
 		return nil, ErrOrganizationDenied
 	}

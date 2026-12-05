@@ -40,18 +40,14 @@ type LocalProvisionRequest struct {
 type NewOrganization struct{ Name string }
 
 // ProvisionLocal creates a user principal and its auth.users row in one
-// audit.Commit (reason principal_provisioned). It writes the auth schema only
-// and is available only after the users cutover (ErrSignupNotAvailable
-// before). An email another principal holds is ErrEmailTaken. The email is
+// audit.Commit (reason principal_provisioned). It writes the auth schema only.
+// An email another principal holds is ErrEmailTaken. The email is
 // stored as its login key (NormalizeEmail), as the go-api register route
 // stores it. With req.Organization the organization and the owner membership
 // of both schemas are written in the same transaction, so an email collision
 // leaves neither. A slug collision is ErrOrganizationSlugCollision.
 func (s *Store) ProvisionLocal(ctx context.Context, req LocalProvisionRequest) (_ uuid.UUID, err error) {
 	defer func() { s.countLink(ctx, "provision", err) }()
-	if !s.ownsUsers {
-		return uuid.Nil, ErrSignupNotAvailable
-	}
 	email, err := provisionEmail(ctx, req.Email)
 	if err != nil {
 		return uuid.Nil, err
@@ -147,9 +143,6 @@ func (s *Store) SetEmailVerified(ctx context.Context, principal uuid.UUID, at ti
 // holds a guarded write, so its one audit row is written.
 func (s *Store) SetEmailVerifiedWith(ctx context.Context, principal uuid.UUID, at time.Time, actor Actor, end func(context.Context, audit.TxOps) error) (err error) {
 	defer func() { s.countLink(ctx, "verify_email", err) }()
-	if !s.ownsUsers {
-		return ErrSignupNotAvailable
-	}
 	org, err := AuditOrganization(ctx, s.pool, s.q, principal)
 	if err != nil {
 		return s.storeErr(ctx, "read the membership of a verified user", err)
@@ -217,9 +210,6 @@ var (
 // reason of cause. It returns the new public.users.token_version.
 func (s *Store) SetPasswordHashFor(ctx context.Context, principal uuid.UUID, hash string, actor Actor, cause PasswordCause, end func(context.Context, audit.TxOps) error) (version int64, err error) {
 	defer func() { s.countLink(ctx, "set_password", err) }()
-	if !s.ownsUsers {
-		return 0, ErrSignupNotAvailable
-	}
 	if !validBcrypt(hash) {
 		return 0, ErrInvalidPasswordHash
 	}

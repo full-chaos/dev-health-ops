@@ -45,7 +45,7 @@ func TestAuditRowIsInTheAllowlist(t *testing.T) {
 
 func TestOutcomeLabels(t *testing.T) {
 	for err, want := range map[error]string{
-		nil: "ok", ErrNotFound: "not_found", ErrDenied: "denied", ErrNotOwned: "not_owned", ErrStateMoved: "state_moved",
+		nil: "ok", ErrNotFound: "not_found", ErrDenied: "denied", ErrStateMoved: "state_moved",
 		fmt.Errorf("%w: x", ErrStore): "error", errors.New("other"): "error",
 	} {
 		if got := outcomeLabel(err); got != want {

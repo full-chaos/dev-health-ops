@@ -96,7 +96,7 @@ func TestOAuthEmailCollisionWritesGoAPIsIdentityConflictRow(t *testing.T) {
 	h := newHarness(t, harnessOpts{signup: false})
 	provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
 	email := uniqueEmail("held")
-	h.seedPublicUser(t, email, "local", "")
+	h.project(t, h.seedPublicUser(t, email, "local", ""))
 	before := h.snapshot(t)
 	_, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), fakeAccountWith(email, true), true)
 	wantDenied(t, failure, http.StatusConflict, ReasonEmailCollision)

@@ -37,8 +37,8 @@ type orgState struct {
 
 // ProjectOrganization makes auth.organizations agree with public.organizations
 // for one org (id, slug, name, and disabled_at from is_active). go-api stays
-// the organizations writer until Wave 4; this is a read projection, so it is
-// not gated by UsersOwnedByAuth. auth.organizations is guarded on every write,
+// the organizations writer until Wave 4; this is a read projection.
+// auth.organizations is guarded on every write,
 // so the first projection (reason organization_created) and a change (reason
 // organization_updated) each commit through audit.Commit with one audit row
 // and one outbox event. An unchanged org writes nothing.

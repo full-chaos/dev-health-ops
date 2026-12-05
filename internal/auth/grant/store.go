@@ -27,10 +27,6 @@ import (
 type Config struct {
 	Pool   *pgxpool.Pool
 	Schema authschema.ValidatedIdentifier
-	// OwnsUsers is AUTH_USERS_OWNED. Off, every write verb refuses with
-	// ErrNotOwned before it opens a transaction: the pair locks need UPDATE on
-	// public.users and public.memberships, which the runtime holds only then.
-	OwnsUsers bool
 	// Members locks and reads the (organization, principal) pair.
 	Members *membership.Store
 	// Catalog names the actions of a role for the grant events; nil is the
@@ -44,7 +40,6 @@ type Config struct {
 type Store struct {
 	pool      *pgxpool.Pool
 	q         string
-	ownsUsers bool
 	members   *membership.Store
 	catalog   *policycatalog.Catalog
 	commit    func(context.Context, audit.Mutation) error
@@ -64,7 +59,7 @@ func New(cfg Config) (*Store, error) {
 	case cfg.Members == nil:
 		return nil, errors.New("grant: no membership store")
 	}
-	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), ownsUsers: cfg.OwnsUsers, members: cfg.Members, catalog: cfg.Catalog, logger: cfg.Logger}
+	s := &Store{pool: cfg.Pool, q: authschema.Quote(cfg.Schema), members: cfg.Members, catalog: cfg.Catalog, logger: cfg.Logger}
 	s.commit = func(ctx context.Context, m audit.Mutation) error { return audit.Commit(ctx, cfg.Pool, cfg.Schema, m) }
 	if s.catalog == nil {
 		s.catalog = policycatalog.Default()
@@ -89,7 +84,7 @@ var errStateMoved = membership.ErrStateMoved
 const planAttempts = 5
 
 // refusals are the store's named outcomes, returned as they are.
-var refusals = []error{ErrNotOwned, ErrDenied, ErrSuperuserRequired, ErrOrgNotFound, ErrOrgSuspended, ErrPrincipalNotFound,
+var refusals = []error{ErrDenied, ErrSuperuserRequired, ErrOrgNotFound, ErrOrgSuspended, ErrPrincipalNotFound,
 	ErrRevisionConflict, ErrKeyInvalid, ErrRoleInvalid, ErrOriginInvalid, ErrActorRequired, ErrNotMember, ErrAlreadyGranted,
 	ErrNotFound, ErrRevoked, ErrExpiryPast, ErrNothingToSet}
 
@@ -101,8 +96,6 @@ func outcomeLabel(err error) string {
 		return "noop"
 	case errors.Is(err, ErrDenied), errors.Is(err, ErrSuperuserRequired):
 		return "denied"
-	case errors.Is(err, ErrNotOwned):
-		return "not_owned"
 	case errors.Is(err, ErrStore):
 		return "store_error"
 	}
@@ -224,9 +217,6 @@ func auditRow(eventType, reason string, orgID, principalID, id uuid.UUID, a Acto
 // the organization. A live grant with the same role and key is
 // ErrAlreadyGranted; a revoked one is history, so a re-grant is a new row.
 func (s *Store) Create(ctx context.Context, in CreateInput) (*Grant, error) {
-	if !s.ownsUsers {
-		return nil, s.refuse(ctx, "create", ErrNotOwned)
-	}
 	in, err := checkCreate(in)
 	if err != nil {
 		return nil, s.refuse(ctx, "create", err)
@@ -372,9 +362,6 @@ func (s *Store) planPrincipal(ctx context.Context, orgID, id uuid.UUID) (uuid.UU
 
 // Update changes the role or the expiry of a live grant.
 func (s *Store) Update(ctx context.Context, in UpdateInput) (*Grant, error) {
-	if !s.ownsUsers {
-		return nil, s.refuse(ctx, "update", ErrNotOwned)
-	}
 	if err := checkUpdate(in); err != nil {
 		return nil, s.refuse(ctx, "update", err)
 	}
@@ -490,9 +477,6 @@ func (t txRow) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 
 // Revoke ends a grant. Revoking a revoked grant changes nothing.
 func (s *Store) Revoke(ctx context.Context, in RevokeInput) (*Grant, error) {
-	if !s.ownsUsers {
-		return nil, s.refuse(ctx, "revoke", ErrNotOwned)
-	}
 	var err error
 	for range planAttempts {
 		var principal uuid.UUID

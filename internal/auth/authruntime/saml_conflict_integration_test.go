@@ -201,9 +201,9 @@ VALUES ($1, $2, $3, 'saml', 'active', true, $4::json)`, row, e.org, "idp-"+row.S
 	return e
 }
 
-func (e *samlConflictEnv) store(t *testing.T, owned bool) *identity.Store {
+func (e *samlConflictEnv) store(t *testing.T) *identity.Store {
 	t.Helper()
-	store, err := identity.New(identity.Config{Pool: e.runtime, Schema: e.schema, UsersOwnedByAuth: owned})
+	store, err := identity.New(identity.Config{Pool: e.runtime, Schema: e.schema})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,14 +261,14 @@ func wantSAMLConflictRefusal(t *testing.T, rec *httptest.ResponseRecorder) {
 }
 
 // A SAML account whose principal already holds another subject at the provider row is an identity conflict through
-// the production adapter (samlIdentities) and the SAML service authruntime builds: after the users cutover (the
-// owned re-link) and before it (the legacy projection). The ACS answer is the refusal, never a 500.
+// the production adapter (samlIdentities) and the SAML service authruntime builds (the owned re-link). The ACS answer is
+// the refusal, never a 500.
 func TestProductionSAMLWiringRefusesAnAccountHoldingAnotherSubject(t *testing.T) {
 	e := newSAMLConflictEnv(t)
 	ctx := context.Background()
 
 	t.Run("owned re-link", func(t *testing.T) {
-		owned := e.store(t, true)
+		owned := e.store(t)
 		held := "held-" + uuid.NewString()
 		principal, err := owned.ProvisionFederated(ctx, identity.ProvisionRequest{Key: e.key(t, held), Email: held + "@example.com",
 			Actor: identity.SelfSignUp(nil), LegacyProvider: "saml", LegacySubject: held})
@@ -290,24 +290,5 @@ func TestProductionSAMLWiringRefusesAnAccountHoldingAnotherSubject(t *testing.T)
 			t.Fatalf("samlIdentities.IdentityBySubject = %v, %v; want saml.ErrIdentityAmbiguous", found, err)
 		}
 		wantSAMLConflictRefusal(t, e.acs(t, owned, second))
-	})
-
-	t.Run("switch off: legacy projection", func(t *testing.T) {
-		legacy := e.store(t, false)
-		first := "first-" + uuid.NewString()
-		user := uuid.New()
-		if _, err := e.admin.Exec(ctx, `INSERT INTO public.users (id, email, auth_provider, auth_provider_id, sso_provider_id, is_active, is_verified)
-VALUES ($1, $2, 'saml', $3, $4, true, true)`, user, first+"@example.com", first, e.provider.ID); err != nil {
-			t.Fatal(err)
-		}
-		e.member(t, user)
-		if rec := e.acs(t, legacy, first); rec.Code != http.StatusOK {
-			t.Fatalf("first sign-in = %d %s; want 200 (projected and linked)", rec.Code, rec.Body.String())
-		}
-		second := "second-" + uuid.NewString()
-		if _, err := e.admin.Exec(ctx, `UPDATE public.users SET auth_provider_id = $2 WHERE id = $1`, user, second); err != nil {
-			t.Fatal(err)
-		}
-		wantSAMLConflictRefusal(t, e.acs(t, legacy, second))
 	})
 }

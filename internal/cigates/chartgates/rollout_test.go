@@ -207,13 +207,13 @@ func goAPIProbeHandlerRefused(g *guard) {
 		setJSON(`goApi.livenessProbe.grpc={"port":9090}`),
 		setJSON(`goApi.readinessProbe.grpc={"port":9090}`),
 	} {
-		stderr := g.refusal("a probe handler in goApi values", "handler-contract", join(o, set("goApi.enabled=true"))...)
+		stderr := g.refusal("a probe handler in goApi values", "handler-contract", join(o, set("goApi.enabled=true"), goAPIPhase4)...)
 		g.expect(strings.Contains(stderr, probeOwned), "%v: the refusal does not say %q: %s", o, probeOwned, firstLines(stderr, 2))
 	}
 }
 
 func goAPIProbeTimingHonoured(g *guard) {
-	docs := g.docs("timing-contract", join(set("goApi.enabled=true", "goApi.readinessProbe.periodSeconds=7", "goApi.livenessProbe.failureThreshold=9"), []string{"--show-only", "templates/go-api-deployment.yaml"})...)
+	docs := g.docs("timing-contract", join(set("goApi.enabled=true", "goApi.readinessProbe.periodSeconds=7", "goApi.livenessProbe.failureThreshold=9"), goAPIPhase4, []string{"--show-only", "templates/go-api-deployment.yaml"})...)
 	deps := ofKind(docs, "Deployment")
 	if len(deps) == 0 {
 		g.failf("no go-api Deployment decoded")

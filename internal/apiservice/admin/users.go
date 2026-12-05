@@ -7,16 +7,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/bcrypt"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/audit"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
-	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 	"github.com/full-chaos/dev-health-ops/internal/auth/passwordpolicy"
 )
 
@@ -278,10 +274,6 @@ func (h *handlers) createUser(w http.ResponseWriter, r *http.Request) {
 		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
 		return
 	}
-	if !h.store.UsersOwned && refuseSuperuserWhileOwned(h.store.PlatformRolesOwned, isSuperuser) != nil {
-		writePlatformRolesOwned(w)
-		return
-	}
 	if password != "" && refusePasswordPolicy(w, password) {
 		return
 	}
@@ -332,44 +324,7 @@ func (h *handlers) createUser(w http.ResponseWriter, r *http.Request) {
 	if authProviderIDPresent {
 		in.AuthProviderID = &authProviderID
 	}
-	if h.store.UsersOwned {
-		h.createUserInAuth(ctx, w, r, caller, in, password, orgID, role)
-		return
-	}
-	h.superuserGuardedWrite(ctx, w, policy.UserFrom(ctx), &isSuperuser, "create_user", func(g *superuserTx) func() {
-		if g.refuse() {
-			return nil
-		}
-		if password != "" {
-			hashed, hashErr := passwordhash.Hash(password)
-			if hashErr != nil {
-				h.logger.ErrorContext(ctx, "admin: password hash failed", "error", hashErr)
-				policy.WriteInternal(w)
-				return nil
-			}
-			in.PasswordHash = &hashed
-		}
-		created, err := h.insertUserWithMembership(ctx, r, g.tx, g.store, in, orgID, role, caller.ID)
-		switch {
-		case err == ErrUsersOwned:
-			writeUsersOwned(w)
-			return nil
-		case err == ErrPlatformRolesOwned:
-			writePlatformRolesOwned(w)
-			return nil
-		case err == errEmailExists:
-			policy.WriteDetail(w, http.StatusBadRequest, "User with email "+email+" already exists", nil)
-			return nil
-		case err == errUsernameExists:
-			policy.WriteDetail(w, http.StatusBadRequest, "User with username "+username+" already exists", nil)
-			return nil
-		case err != nil:
-			h.logger.ErrorContext(ctx, "admin: create user failed", "error", err)
-			policy.WriteInternal(w)
-			return nil
-		}
-		return func() { policy.WriteModel(w, http.StatusCreated, userResponseObject(created), nil) }
-	})
+	h.createUserInAuth(ctx, w, r, caller, in, password, orgID, role)
 }
 
 // createUserOrg is the organization an add joins the new user to: X-Org-Id
@@ -403,36 +358,6 @@ func (h *handlers) createUserOrg(ctx context.Context, w http.ResponseWriter, r *
 	return orgID, true
 }
 
-// insertUserWithMembership writes, in the caller's transaction, the user and,
-// when orgID is set, its membership and the admin audit row: the transaction
-// commits all of them or none. A platform create (orgID nil) writes no audit
-// row: audit_logs.org_id is NOT NULL.
-func (h *handlers) insertUserWithMembership(ctx context.Context, r *http.Request, tx pgx.Tx, store pgStore, in userCreateInput, orgID uuid.UUID, role string, actor uuid.UUID) (*fullUser, error) {
-	created, err := store.insertUser(ctx, in)
-	if err != nil || orgID == uuid.Nil {
-		return created, err
-	}
-	if _, err := store.insertMembershipTx(ctx, tx, orgID, created.ID, role, &actor); err != nil {
-		return nil, err
-	}
-	changes := pyjson.NewObject()
-	changes.Set("email", created.Email)
-	changes.Set("role", role)
-	encodedChanges, err := pyjson.Marshal(changes)
-	if err != nil {
-		return nil, err
-	}
-	description := "User created and added to organization"
-	if _, err := h.audit.Write(ctx, tx, requestAuditEntry(r, audit.Entry{
-		OrgID: orgID, UserID: &actor, Action: audit.ActionCreate,
-		ResourceType: audit.ResourceUser, ResourceID: created.ID.String(),
-		Description: &description, Changes: encodedChanges,
-	})); err != nil {
-		return nil, err
-	}
-	return created, nil
-}
-
 // updateUser is users.py's update_user.
 func (h *handlers) updateUser(w http.ResponseWriter, r *http.Request) {
 	user := policy.UserFrom(r.Context())
@@ -449,10 +374,6 @@ func (h *handlers) updateUser(w http.ResponseWriter, r *http.Request) {
 	patch := parseUserUpdate(&errs, bodyFromContext(ctx))
 	if len(errs) > 0 {
 		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
-		return
-	}
-	if !h.store.UsersOwned && refuseSuperuserWhileOwned(h.store.PlatformRolesOwned, patch.IsSuperuser != nil) != nil {
-		writePlatformRolesOwned(w)
 		return
 	}
 	existing, err := h.store.fullUserByID(ctx, targetID)
@@ -473,40 +394,7 @@ func (h *handlers) updateUser(w http.ResponseWriter, r *http.Request) {
 	if !h.ensureUserInScope(ctx, w, user, orgID, targetID) {
 		return
 	}
-	if h.store.UsersOwned {
-		h.updateUserInAuth(ctx, w, user, orgID, existing, patch)
-		return
-	}
-
-	h.superuserGuardedWrite(ctx, w, user, patch.IsSuperuser, "update_user", func(g *superuserTx) func() {
-		if g.refuse(targetID) {
-			return nil
-		}
-		updated, err := g.store.updateUser(ctx, targetID, patch)
-		switch {
-		case err == ErrUsersOwned:
-			writeUsersOwned(w)
-			return nil
-		case err == ErrPlatformRolesOwned:
-			writePlatformRolesOwned(w)
-			return nil
-		case err == errEmailExists:
-			policy.WriteDetail(w, http.StatusBadRequest, "Email "+deref(patch.Email)+" already in use", nil)
-			return nil
-		case err == errUsernameExists:
-			policy.WriteDetail(w, http.StatusBadRequest, "Username "+deref(patch.Username)+" already in use", nil)
-			return nil
-		case err != nil:
-			h.logger.ErrorContext(ctx, "admin: update user failed", "error", err)
-			policy.WriteInternal(w)
-			return nil
-		}
-		if updated == nil {
-			policy.WriteDetail(w, http.StatusNotFound, "User not found", nil)
-			return nil
-		}
-		return func() { policy.WriteModel(w, http.StatusOK, userResponseObject(updated), nil) }
-	})
+	h.updateUserInAuth(ctx, w, user, orgID, existing, patch)
 }
 
 // setUserPassword is users.py's set_user_password: rate-limited
@@ -560,104 +448,7 @@ func (h *handlers) setUserPassword(w http.ResponseWriter, r *http.Request) {
 	if !h.ensureUserInScope(ctx, w, user, orgID, targetID) {
 		return
 	}
-	if h.store.UsersOwned {
-		h.setUserPasswordInAuth(ctx, w, r, user, target, orgID, adminPassword, newPassword)
-		return
-	}
-	// The guard, the password UPDATE, the refresh_tokens revocation, and the
-	// audit write all go through ONE transaction: Python's set_password and
-	// revoke_all_for_user share the request's own SQLAlchemy session with
-	// the router's own emit_audit_log call, one implicit commit for all
-	// three.
-	h.superuserGuardedWrite(ctx, w, user, nil, "set_user_password", func(g *superuserTx) func() {
-		if g.refuse(targetID) {
-			return nil
-		}
-
-		actingID, parseErr := uuid.Parse(user.UserID)
-		if parseErr != nil {
-			policy.WriteDetail(w, http.StatusForbidden, "Admin password verification failed", nil)
-			return nil
-		}
-		admin, err := g.store.actorByID(ctx, actingID)
-		if err != nil {
-			h.logger.ErrorContext(ctx, "admin: set password acting-admin lookup failed", "error", err)
-			policy.WriteInternal(w)
-			return nil
-		}
-		if admin == nil || admin.PasswordHash == nil {
-			policy.WriteDetail(w, http.StatusForbidden, "Admin password verification failed", nil)
-			return nil
-		}
-		if len(adminPassword) > 72 {
-			// Python's route calls bcrypt.checkpw directly (not the
-			// try/except-wrapped _verify_password helper), so a plaintext
-			// longer than 72 bytes RAISES ValueError there -- unhandled, the
-			// generic 500, never "verification failed" (verified live:
-			// bcrypt.checkpw(b"a"*73, hash) raises "password cannot be longer
-			// than 72 bytes"). Go's bcrypt.CompareHashAndPassword has no such
-			// check (blowfish's own key expansion silently processes the
-			// extra bytes and the compare just falls through to an ordinary
-			// mismatch), so this route checks the length itself to match.
-			h.logger.ErrorContext(ctx, "admin: set password acting-admin password exceeds bcrypt's 72-byte limit")
-			policy.WriteInternal(w)
-			return nil
-		}
-		if bcrypt.CompareHashAndPassword([]byte(*admin.PasswordHash), []byte(adminPassword)) != nil {
-			policy.WriteDetail(w, http.StatusForbidden, "Admin password verification failed", nil)
-			return nil
-		}
-
-		newHash, hashErr := passwordhash.Hash(newPassword)
-		if hashErr != nil {
-			h.logger.ErrorContext(ctx, "admin: password hash failed", "error", hashErr)
-			policy.WriteInternal(w)
-			return nil
-		}
-
-		auditOrgID, orgErr := parseOptionalOrgID(orgIDRaw)
-		if orgErr == nil && auditOrgID == uuid.Nil {
-			if fallback, err := g.store.membershipOrgIDForUser(ctx, targetID); err == nil && fallback != nil {
-				auditOrgID = *fallback
-			}
-		}
-
-		success, err := h.store.setUserPassword(ctx, g.tx, targetID, newHash)
-		if err == ErrUsersOwned {
-			writeUsersOwned(w)
-			return nil
-		}
-		if err != nil {
-			h.logger.ErrorContext(ctx, "admin: set password failed", "error", err)
-			policy.WriteInternal(w)
-			return nil
-		}
-		if !success {
-			policy.WriteDetail(w, http.StatusNotFound, "User not found", nil)
-			return nil
-		}
-		if err := h.store.revokeAllRefreshTokens(ctx, g.tx, targetID); err != nil {
-			h.logger.ErrorContext(ctx, "admin: revoke refresh tokens failed", "error", err)
-			policy.WriteInternal(w)
-			return nil
-		}
-		if auditOrgID != uuid.Nil {
-			description := "Admin changed user password"
-			if _, err := h.audit.Write(ctx, g.tx, requestAuditEntry(r, audit.Entry{
-				OrgID: auditOrgID, UserID: &actingID, Action: audit.ActionPasswordChanged,
-				ResourceType: audit.ResourceUser, ResourceID: target.ID.String(), Description: &description,
-			})); err != nil {
-				h.logger.ErrorContext(ctx, "admin: password-change audit write failed", "error", err)
-				policy.WriteInternal(w)
-				return nil
-			}
-		}
-		return func() {
-			out := pyjson.NewObject()
-			out.Set("success", true)
-			policy.WriteModel(w, http.StatusOK, out, nil)
-		}
-	})
+	h.setUserPasswordInAuth(ctx, w, r, user, target, orgID, adminPassword, newPassword)
 }
 
 // deleteUser is users.py's delete_user, with the two modes of CHAOS-10019 (D6051): by default the user is soft-deleted (the row
@@ -704,57 +495,7 @@ func (h *handlers) deleteUser(w http.ResponseWriter, r *http.Request) {
 	if !h.ensureUserInScope(ctx, w, user, orgID, targetID) {
 		return
 	}
-	if h.store.UsersOwned {
-		h.deleteUserInAuth(ctx, w, user, orgID, existing, mode)
-		return
-	}
-	h.superuserGuardedWrite(ctx, w, user, nil, "delete_user", func(g *superuserTx) func() {
-		if g.refuse(targetID) {
-			return nil
-		}
-		var deleted bool
-		var err error
-		var forceRefs []userRefDecision
-		var softResult softDeleteResult
-		if mode == DeleteForce {
-			deleted, forceRefs, err = g.store.forceDeleteUser(ctx, h.logger, targetID)
-		} else {
-			var soft softDeleteResult
-			soft, err = g.store.softDeleteUser(ctx, h.logger, targetID)
-			deleted = soft.Found
-			if err == nil && soft.AlreadyDone {
-				// already soft-deleted: gone from the API's view, as a deleted user was (404); the credential cleanup still commits
-				return func() {
-					logSoftDeleted(ctx, h.logger, targetID, soft)
-					policy.WriteDetail(w, http.StatusNotFound, "User not found", nil)
-				}
-			}
-			softResult = soft
-		}
-		if err == ErrUsersOwned {
-			writeUsersOwned(w)
-			return nil
-		}
-		if err != nil {
-			h.logger.ErrorContext(ctx, "admin: delete user failed", "mode", string(mode), "error", err)
-			policy.WriteInternal(w)
-			return nil
-		}
-		if !deleted {
-			policy.WriteDetail(w, http.StatusNotFound, "User not found", nil)
-			return nil
-		}
-		return func() {
-			if mode == DeleteForce {
-				logForceDeleted(ctx, h.logger, targetID, forceRefs)
-			} else {
-				logSoftDeleted(ctx, h.logger, targetID, softResult)
-			}
-			out := pyjson.NewObject()
-			out.Set("deleted", true)
-			policy.WriteModel(w, http.StatusOK, out, nil)
-		}
-	})
+	h.deleteUserInAuth(ctx, w, user, orgID, existing, mode)
 }
 
 // parseUserUpdate reads the optional fields of a user update body.

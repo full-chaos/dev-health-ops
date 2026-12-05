@@ -97,7 +97,6 @@ func TestGoldenDriftRegistryMatchesRealTests(t *testing.T) {
 		t.Fatal(err)
 	}
 	must := map[string]bool{
-		"TestUsersMatchTheFrozenPythonOutput":                     false,
 		"TestOrgsDeleteMatchesTheFrozenPythonOutput":              false,
 		"TestFinalizeSyntheticWritesTheFrozenPythonRows":          false,
 		"TestOrgsBackfillInsertsThenRerunChangesNothing":          false,

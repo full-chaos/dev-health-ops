@@ -19,16 +19,17 @@ func impersonationArgs(phase string, sets ...string) []string {
 	switch phase {
 	case "3":
 		head = append(head, "--set", "authService.loginStage=goApi")
-	case "4":
-		head = append(head, "--set", "authService.usersOwnedStage=owned")
+	}
+	if phase != "4" {
+		head = append(head, "--set", "authService.usersOwnedStage=") // go-api is refused below 4; the refusal cases render there
 	}
 	return goAPIWithAuth(append(append(head, phase3Secrets...), sets...)...)
 }
 
-func TestImpersonationOffRendersByteEqualToNoValueAtAllPhases(t *testing.T) {
+func TestImpersonationOffRendersByteEqualToNoValueAtPhase4(t *testing.T) {
 	t.Parallel()
 
-	for _, phase := range []string{"0", "1", "2", "3", "4"} {
+	for _, phase := range []string{"4"} {
 		base, baseOut, err := renderAuth(t, impersonationArgs(phase)...)
 		if err != nil {
 			t.Fatalf("phase %s: render failed: %v\n%.400s", phase, err, baseOut)
@@ -52,7 +53,7 @@ func TestImpersonationOffRendersByteEqualToNoValueAtAllPhases(t *testing.T) {
 func TestImpersonationOnRendersTheSwitchTrueAndNothingElse(t *testing.T) {
 	t.Parallel()
 
-	for _, phase := range []string{"2", "3", "4"} {
+	for _, phase := range []string{"4"} {
 		_, offOut, err := renderAuth(t, impersonationArgs(phase)...)
 		if err != nil {
 			t.Fatalf("phase %s: render failed: %v\n%.400s", phase, err, offOut)
@@ -97,21 +98,21 @@ func TestImpersonationRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		"on at phase 0": {goAPIWithAuth("--set", "goApi.authProxy.impersonation=true"),
+		"on at phase 0": {impersonationArgs("0", "--set", "goApi.authProxy.impersonation=true"),
 			"goApi.authProxy.impersonation needs authService.phase 2"},
-		"on at phase 1": {goAPIWithAuth("--set", "authService.phase=1", "--set", "goApi.authProxy.impersonation=true"),
+		"on at phase 1": {impersonationArgs("1", "--set", "goApi.authProxy.impersonation=true"),
 			"goApi.authProxy.impersonation needs authService.phase 2"},
-		"a string": {impersonationArgs("2", "--set-string", "goApi.authProxy.impersonation=true"),
+		"a string": {impersonationArgs("4", "--set-string", "goApi.authProxy.impersonation=true"),
 			"goApi.authProxy.impersonation must be true or false"},
-		"a number": {impersonationArgs("2", "--set", "goApi.authProxy.impersonation=1"),
+		"a number": {impersonationArgs("4", "--set", "goApi.authProxy.impersonation=1"),
 			"goApi.authProxy.impersonation must be true or false"},
-		"null": {impersonationArgs("2", "--set", "goApi.authProxy.impersonation=null", "--set", "goApi.authProxy.orgProvisioning=false"),
+		"null": {impersonationArgs("4", "--set", "goApi.authProxy.impersonation=null", "--set", "goApi.authProxy.orgProvisioning=false"),
 			"goApi.authProxy.impersonation must be true or false"},
-		"another key beside it": {impersonationArgs("2", "--set", "goApi.authProxy.impersonation=true", "--set", "goApi.authProxy.sessions=true"),
+		"another key beside it": {impersonationArgs("4", "--set", "goApi.authProxy.impersonation=true", "--set", "goApi.authProxy.sessions=true"),
 			"goApi.authProxy is replaced by authService.phase"},
-		"a near-miss key": {impersonationArgs("2", "--set", "goApi.authProxy.Impersonation=true"),
+		"a near-miss key": {impersonationArgs("4", "--set", "goApi.authProxy.Impersonation=true"),
 			"goApi.authProxy is replaced by authService.phase"},
-		"extraEnv": {impersonationArgs("2", "--set", "goApi.extraEnv[0].name="+impersonationEnv, "--set", "goApi.extraEnv[0].value=true"),
+		"extraEnv": {impersonationArgs("4", "--set", "goApi.extraEnv[0].name="+impersonationEnv, "--set", "goApi.extraEnv[0].value=true"),
 			"goApi.extraEnv must not set AUTH_PROXY_*"},
 		// r1 P2 (CHAOS-12914): without the go-api Deployment the switch would be accepted and silently absent.
 		"on with go-api off at phase 2": {impersonationArgs("2", "--set", "goApi.enabled=false", "--set", "goApi.authProxy.impersonation=true"),

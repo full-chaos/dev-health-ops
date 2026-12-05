@@ -43,11 +43,13 @@ func (b *lockedBuffer) String() string {
 }
 
 // TestOnlySuperusersGrantOrWriteToSuperusers runs the admin user and member
-// routes on a migrated Postgres. An org admin can neither grant nor change
-// is_superuser, nor write to a superuser account or its memberships (profile,
-// password, deletion, add, role, removal, ownership transfer to or from). A
-// superuser can do each of these. An org admin's writes that touch no
-// superuser are served as before.
+// routes on a migrated Postgres, with the users writes forwarded to a stand-in
+// of auth-service. An org admin can neither write to a superuser account nor
+// its memberships (profile, password, deletion, add, role, removal, ownership
+// transfer to or from): refused before any forward. A grant or change of
+// is_superuser is the moved operation for every caller. A superuser's users
+// writes and an org admin's writes that touch no superuser are forwarded, and
+// go-api itself writes no users row.
 func TestOnlySuperusersGrantOrWriteToSuperusers(t *testing.T) {
 	ctx := context.Background()
 	pool, _ := migratedPostgres(t, ctx)
@@ -93,8 +95,9 @@ VALUES ($1, $2, $3, $4, now(), now(), now())`, uuid.New(), m.org, users[m.user],
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	auth := tokens.Authenticator(t, policy.PGStore{Pool: pool}, logger)
+	forwards := &usersAdminFake{pool: pool}
 	mux := http.NewServeMux()
-	for _, route := range admin.Routes(admin.Deps{Pool: pool, Guard: policy.NewGuard(auth, logger), Logger: logger}) {
+	for _, route := range admin.Routes(admin.Deps{Pool: pool, Guard: policy.NewGuard(auth, logger), Logger: logger, UsersAdmin: forwards}) {
 		if strings.HasPrefix(route.Pattern, "/api/v1/admin/users") || strings.HasPrefix(route.Pattern, "/api/v1/admin/orgs/{org_id}/") {
 			mux.Handle(route.Method+" "+route.Pattern, route.Handler)
 		}
@@ -173,6 +176,8 @@ FROM users u WHERE u.id = $1`, users[name]).Scan(&out)
 		watch string
 		check func() string
 		want  string
+		// forward is the call auth-service must get ("" none).
+		forward string
 	}
 	unchanged := func(name string) (func() string, string) { return func() string { return state(name) }, state(name) }
 	refused := func(s step) step {
@@ -182,37 +187,49 @@ FROM users u WHERE u.id = $1`, users[name]).Scan(&out)
 		}
 		return s
 	}
+	moved := func(s step) step {
+		s.status = http.StatusConflict
+		if s.check == nil {
+			s.check, s.want = unchanged(s.watch)
+		}
+		return s
+	}
+	forwarded := func(s step, verb string) step {
+		s.status, s.forward = http.StatusOK, verb+" "+users[s.watch].String()
+		s.check, s.want = unchanged(s.watch)
+		return s
+	}
 	steps := []func() step{
 		func() step {
-			return refused(step{name: "org admin creates a superuser", bearer: orgAdmin, method: "POST", path: "/api/v1/admin/users",
+			return moved(step{name: "org admin creates a superuser", bearer: orgAdmin, method: "POST", path: "/api/v1/admin/users",
 				body:  `{"email":"su-new-root@example.com","password":"a long enough password 1","is_superuser":true}`,
 				check: func() string { return emailState("su-new-root@example.com") }, want: "absent"})
 		},
 		func() step {
 			return step{name: "org admin creates a user without the flag", bearer: orgAdmin, method: "POST", path: "/api/v1/admin/users",
 				body: `{"email":"su-plain@example.com","password":"a long enough password 2"}`, status: http.StatusCreated,
-				check: func() string { return emailState("su-plain@example.com") }, want: "is_superuser=false"}
+				check: func() string { return emailState("su-plain@example.com") }, want: "is_superuser=false", forward: "create su-plain@example.com"}
 		},
 		func() step {
 			return step{name: "org admin creates a user with the flag false", bearer: orgAdmin, method: "POST", path: "/api/v1/admin/users",
 				body: `{"email":"su-false@example.com","is_superuser":false}`, status: http.StatusCreated,
-				check: func() string { return emailState("su-false@example.com") }, want: "is_superuser=false"}
+				check: func() string { return emailState("su-false@example.com") }, want: "is_superuser=false", forward: "create su-false@example.com"}
 		},
 		func() step {
-			return step{name: "superuser creates a superuser", bearer: root, method: "POST", path: "/api/v1/admin/users",
-				body: `{"email":"su-by-root@example.com","password":"a long enough password 3","is_superuser":true}`, status: http.StatusCreated,
-				check: func() string { return emailState("su-by-root@example.com") }, want: "is_superuser=true"}
+			return moved(step{name: "superuser creates a superuser", bearer: root, method: "POST", path: "/api/v1/admin/users",
+				body:  `{"email":"su-by-root@example.com","password":"a long enough password 3","is_superuser":true}`,
+				check: func() string { return emailState("su-by-root@example.com") }, want: "absent"})
 		},
 		func() step {
-			return refused(step{name: "org admin promotes a member", bearer: orgAdmin, method: "PATCH", path: users2 + users["member"].String(),
+			return moved(step{name: "org admin promotes a member", bearer: orgAdmin, method: "PATCH", path: users2 + users["member"].String(),
 				body: `{"is_superuser":true}`, watch: "member"})
 		},
 		func() step {
-			return refused(step{name: "org admin promotes itself", bearer: orgAdmin, method: "PATCH", path: users2 + users["admin"].String(),
+			return moved(step{name: "org admin promotes itself", bearer: orgAdmin, method: "PATCH", path: users2 + users["admin"].String(),
 				body: `{"full_name":"Self","is_superuser":true}`, watch: "admin"})
 		},
 		func() step {
-			return refused(step{name: "org admin demotes a superuser", bearer: orgAdmin, method: "PATCH", path: users2 + users["orgroot"].String() + "?force=true",
+			return moved(step{name: "org admin demotes a superuser", bearer: orgAdmin, method: "PATCH", path: users2 + users["orgroot"].String() + "?force=true",
 				body: `{"is_superuser":false}`, watch: "orgroot"})
 		},
 		func() step {
@@ -248,20 +265,16 @@ FROM users u WHERE u.id = $1`, users[name]).Scan(&out)
 				body: fmt.Sprintf(`{"new_owner_user_id":%q}`, users["member2"]), watch: "ownerroot"})
 		},
 		func() step {
-			return step{name: "org admin patches a member without the flag", bearer: orgAdmin, method: "PATCH", path: users2 + users["member"].String(),
-				body: `{"full_name":"A New Name"}`, status: http.StatusOK,
-				check: func() string { return field("member", 2) }, want: "A New Name"}
+			return forwarded(step{name: "org admin patches a member without the flag", bearer: orgAdmin, method: "PATCH", path: users2 + users["member"].String(),
+				body: `{"full_name":"A New Name"}`, watch: "member"}, "update")
 		},
 		func() step {
-			return step{name: "org admin sends a member's unchanged false flag", bearer: orgAdmin, method: "PATCH", path: users2 + users["member"].String(),
-				body: `{"is_superuser":false}`, status: http.StatusOK,
-				check: func() string { return field("member", 0) }, want: "false"}
+			return forwarded(step{name: "org admin sends a member's unchanged false flag", bearer: orgAdmin, method: "PATCH", path: users2 + users["member"].String(),
+				body: `{"is_superuser":false}`, watch: "member"}, "update")
 		},
 		func() step {
-			before := field("member", 3)
-			return step{name: "org admin sets a member's password", bearer: orgAdmin, method: "POST", path: users2 + users["member"].String() + "/password",
-				body: setPassword, status: http.StatusOK,
-				check: func() string { return fmt.Sprint(field("member", 3) != before) }, want: "true"}
+			return forwarded(step{name: "org admin sets a member's password", bearer: orgAdmin, method: "POST", path: users2 + users["member"].String() + "/password",
+				body: setPassword, watch: "member"}, "password")
 		},
 		func() step {
 			return step{name: "org admin changes a member's role", bearer: orgAdmin, method: "PATCH", path: members(orgID) + "/" + users["spare"].String(),
@@ -278,19 +291,16 @@ FROM users u WHERE u.id = $1`, users[name]).Scan(&out)
 				status: http.StatusOK, check: func() string { return field("outsider", 4) }, want: "-"}
 		},
 		func() step {
-			return step{name: "org admin deletes a member", bearer: orgAdmin, method: "DELETE", path: users2 + users["spare"].String() + "?force=true",
-				status: http.StatusOK, check: func() string { return state("spare") }, want: "absent"}
+			return forwarded(step{name: "org admin deletes a member", bearer: orgAdmin, method: "DELETE", path: users2 + users["spare"].String() + "?force=true",
+				watch: "spare"}, "delete")
 		},
 		func() step {
-			return step{name: "superuser patches a superuser's profile", bearer: root, method: "PATCH", path: users2 + users["orgroot"].String() + "?force=true",
-				body: `{"full_name":"Root Renamed"}`, status: http.StatusOK,
-				check: func() string { return field("orgroot", 2) }, want: "Root Renamed"}
+			return forwarded(step{name: "superuser patches a superuser's profile", bearer: root, method: "PATCH", path: users2 + users["orgroot"].String() + "?force=true",
+				body: `{"full_name":"Root Renamed"}`, watch: "orgroot"}, "update")
 		},
 		func() step {
-			before := field("orgroot", 3)
-			return step{name: "superuser sets a superuser's password", bearer: root, method: "POST", path: users2 + users["orgroot"].String() + "/password",
-				body: setPassword, status: http.StatusOK,
-				check: func() string { return fmt.Sprint(field("orgroot", 3) != before) }, want: "true"}
+			return forwarded(step{name: "superuser sets a superuser's password", bearer: root, method: "POST", path: users2 + users["orgroot"].String() + "/password",
+				body: setPassword, watch: "orgroot"}, "password")
 		},
 		func() step {
 			return step{name: "superuser changes a superuser's role", bearer: root, method: "PATCH", path: members(orgID) + "/" + users["orgroot"].String(),
@@ -312,9 +322,8 @@ FROM users u WHERE u.id = $1`, users[name]).Scan(&out)
 				check: func() string { return field("member2", 4) }, want: org2ID.String() + ":owner"}
 		},
 		func() step {
-			return step{name: "superuser promotes a member", bearer: root, method: "PATCH", path: users2 + users["member"].String(),
-				body: `{"is_superuser":true}`, status: http.StatusOK,
-				check: func() string { return field("member", 0) }, want: "true"}
+			return moved(step{name: "superuser promotes a member", bearer: root, method: "PATCH", path: users2 + users["member"].String(),
+				body: `{"is_superuser":true}`, watch: "member"})
 		},
 		func() step {
 			return step{name: "org admin transfers ownership to a member", bearer: orgAdmin, method: "POST", path: "/api/v1/admin/orgs/" + orgID.String() + "/transfer-ownership",
@@ -322,8 +331,8 @@ FROM users u WHERE u.id = $1`, users[name]).Scan(&out)
 				check: func() string { return fmt.Sprint(strings.Contains(state("admin"), orgID.String()+":owner")) }, want: "true"}
 		},
 		func() step {
-			return step{name: "superuser deletes a superuser", bearer: root, method: "DELETE", path: users2 + users["orgroot"].String() + "?force=true",
-				status: http.StatusOK, check: func() string { return state("orgroot") }, want: "absent"}
+			return forwarded(step{name: "superuser deletes a superuser", bearer: root, method: "DELETE", path: users2 + users["orgroot"].String() + "?force=true",
+				watch: "orgroot"}, "delete")
 		},
 	}
 	for _, build := range steps {
@@ -337,6 +346,9 @@ FROM users u WHERE u.id = $1`, users[name]).Scan(&out)
 		}
 		if logged := refusals() - before; (logged == 1) != s.refused || logged > 1 {
 			t.Errorf("%s: %d refusal log lines, want refused=%v", s.name, logged, s.refused)
+		}
+		if got := strings.Join(forwards.take(), ","); got != s.forward {
+			t.Errorf("%s: auth-service got %q, want %q", s.name, got, s.forward)
 		}
 	}
 }

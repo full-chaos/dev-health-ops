@@ -289,6 +289,7 @@ VALUES ($1, $2, NULL, 'local', true, true, true, 0, now(), now())`, []any{super,
 	t.Setenv(EnvAuthProxyURL, authService.URL)
 	t.Setenv(EnvAuthWorkloadSubjectFile, subjectFile(t))
 	t.Setenv(EnvAuthWorkloadIssuer, testWorkloadIssuer)
+	ownedUsersFlagsOn(t)
 	var deps Deps
 	components, err := configureWith(ctx, apiTestConfig(), health.NewRegistry(time.Second), quietLogger(), func(built *Deps) { deps = *built })
 	for index := len(components) - 1; index >= 0; index-- {

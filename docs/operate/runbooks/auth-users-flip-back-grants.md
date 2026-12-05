@@ -9,6 +9,15 @@ lifecycle: active
 
 # Auth users flip-back grants
 
+## Scope: older go-api images only
+
+go-api has no flip-back from the go-api image that removes the local users writes: it always acts as if users are
+owned. To roll that go-api back, revert the go-api image to the previous image; do not change the phase. The chart of
+that change refuses `goApi.enabled=true` at `authService.phase` 0 to 3, so the flip-back release of
+step 2 below does not render with it. This page applies only to a release that still runs an older chart and an older
+go-api image with the local users writes (see
+[the users-owned flip and rollback runbook](auth-users-owned-flip-and-rollback.md#go-api-without-local-users-writes)).
+
 The users flip-back is the release from `authService.phase=4` (users owned by auth-service) to phase 3. Phase 3 does not
 give the auth runtime role the users-owned grants: the column writes on `public.users`, the register inserts on
 `public.organizations` and `public.memberships`, and the legacy link purge on the two link-token tables. While that

@@ -11,6 +11,15 @@ lifecycle: active
 
 Phase 4 moves ownership of users from go-api to auth-service. While the roll runs, old and new go-api pods and old and new auth-service pods serve at the same time. An old go-api pod writes `public.users` itself. If one is still alive when auth-service owns users, its password changes and new users are lost to auth-service. The fix is the roll order below, and a script that fails when the order is not true.
 
+## go-api without local users writes
+
+From the go-api image that removes the local users writes, go-api always acts as if auth-service owns users:
+
+- go-api reads `AUTH_USERS_OWNED` only to check it. `true` is accepted. Unset, empty or `false` is ignored: go-api writes one WARN line per process (`AUTH_USERS_OWNED ignored: users are owned`, with the name and the value) and acts as owned. Any other value stops the start.
+- go-api does not start unless `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and `AUTH_PROXY_CREDENTIALS` are on. The start error names all three and the ones that are off.
+- go-api has no local users writes, so there is no flip-back for go-api: this go-api never serves the credential routes or the admin users writes itself.
+- To roll back go-api, revert the go-api image to the previous image. The rollback steps below apply only to an older go-api image that still has the local users writes.
+
 ## Rules
 
 - Read the cluster only with `kubectl get ... -o jsonpath`, through `deploy/scripts/auth-users-owned-barrier.sh`, and with `kubectl logs` of the Jobs a step names. Every kubectl call has `--request-timeout=30s`. Never run `kubectl exec` (the one read-only psql readback of D3 is the only exception), `kubectl get secret` or an env dump.
@@ -61,6 +70,8 @@ Phase 4 moves ownership of users from go-api to auth-service. While the roll run
 ## Rollback: owned to phase 3
 
 Roll back in the opposite order. auth-service stops owning users first, so no owned pod writes while a local writer exists.
+
+With a go-api image without local users writes, revert the go-api image first ([go-api without local users writes](#go-api-without-local-users-writes)). D2 does not make that go-api serve the credential routes.
 
 **The 4 to 3 mixed window.** A one-step rollback (phase 4 straight to 3) opens a window where a go-api pod with the switch off (go-api-next) serves the credential routes itself beside an old owned auth-service. A password change through go-api-next does not reach that owned auth-service: the old password still signs in there and the new one answers 401. This runbook closes that window by order: D1 and the `down-auth` barrier come before D2, so no go-api pod serves credentials locally while an owned auth-service pod is alive. Make no credential writes (no password change, no registration) from the start of D1 until D2 has finished; during D1 the new unowned auth-service pods answer the stub `503` with `Retry-After: 1` and the old owned ones still serve (see the D1 overlap).
 

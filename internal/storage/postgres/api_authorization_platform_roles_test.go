@@ -380,31 +380,13 @@ func funcNameOf(decl *ast.FuncDecl) string {
 	return decl.Name.Name
 }
 
-// goAPISuperuserWriters are the only go-api functions whose users statements
-// may name is_superuser. Neither runs it while the platform roles are owned:
-// insertUser refuses a true value and omits a false one, updateUser takes its
-// owned branch (internal/auth/platformrole/testdata/superuser_writes.tsv holds
-// the proof tests).
-var goAPISuperuserWriters = map[string]bool{
-	"internal/apiservice/admin/userstore.go\tpgStore.insertUser": true,
-	"internal/apiservice/admin/userstore.go\tpgStore.updateUser": true,
-}
-
 // goAPIUsersWriteSites is the count of users INSERT and UPDATE statements per
-// go-api file, so a probe that goes blind fails, and a new statement in a known
-// file is looked at here once.
-var goAPIUsersWriteSites = map[string]int{
-	"internal/api/session/changepassword.go":  1,
-	"internal/api/session/social.go":          1,
-	"internal/api/session/store.go":           1,
-	"internal/apiservice/admin/userdelete.go": 1,
-	"internal/apiservice/admin/userstore.go":  5,
-}
+// go-api file: none, since auth-service owns users (CHAOS-13357).
+var goAPIUsersWriteSites = map[string]int{}
 
-// Every users INSERT and UPDATE that go-api (internal/api, internal/apiservice)
-// runs as the api role names only columns the owned posture grants, so no
-// go-api write fails 42501 after the REVOKE. is_superuser is named only by the
-// two admin functions that never run it while owned.
+// go-api (internal/api, internal/apiservice) holds no users INSERT or UPDATE
+// (CHAOS-13357); a new one fails the count, and any it holds names only columns
+// the owned posture grants and never is_superuser.
 func TestGoAPIUsersWritesStayWithinTheOwnedGrant(t *testing.T) {
 	root, err := moduleroot.Root()
 	if err != nil {
@@ -417,7 +399,7 @@ func TestGoAPIUsersWritesStayWithinTheOwnedGrant(t *testing.T) {
 			granted[privilege][column] = true
 		}
 	}
-	sites := map[string]int{}
+	sites, files := map[string]int{}, 0
 	fset := token.NewFileSet()
 	for _, dir := range []string{"internal/api", "internal/apiservice"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
@@ -428,6 +410,7 @@ func TestGoAPIUsersWritesStayWithinTheOwnedGrant(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			files++
 			rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
 			for _, decl := range file.Decls {
 				scope := "-"
@@ -451,12 +434,6 @@ func TestGoAPIUsersWritesStayWithinTheOwnedGrant(t *testing.T) {
 					}
 					for privilege, columns := range map[string][]string{"INSERT": insert, "UPDATE": update} {
 						for _, column := range columns {
-							if column == "is_superuser" {
-								if !goAPISuperuserWriters[rel+"\t"+scope] {
-									t.Errorf("%s %s: %s names is_superuser; the owned posture refuses it", rel, scope, privilege)
-								}
-								continue
-							}
 							if !granted[privilege][column] {
 								t.Errorf("%s %s: %s (%s) is not in the owned users grant", rel, scope, privilege, column)
 							}
@@ -470,6 +447,9 @@ func TestGoAPIUsersWritesStayWithinTheOwnedGrant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if files < 100 {
+		t.Fatalf("the probe read %d go-api files: it measured nothing", files)
 	}
 	if !reflect.DeepEqual(sites, goAPIUsersWriteSites) {
 		t.Errorf("go-api users write statements per file = %v, want %v: check the new statement's columns, then update the count", sites, goAPIUsersWriteSites)

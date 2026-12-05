@@ -26,7 +26,6 @@ import (
 	authv1 "github.com/full-chaos/dev-health-ops/contracts/auth/v1"
 	"github.com/full-chaos/dev-health-ops/internal/api/authprovision"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
-	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
 	"github.com/full-chaos/dev-health-ops/internal/apiservice/accessrouting"
 	"github.com/full-chaos/dev-health-ops/internal/audit"
 	"github.com/full-chaos/dev-health-ops/internal/auth/acrrevoke"
@@ -345,7 +344,7 @@ func (w *wcWorld) goAPI(t *testing.T, plane *authplane.Authorize, enforce string
 	protected.guard.SetEnforcer(enf)
 	admin := &wcUsersAdmin{}
 	deps := Deps{Pool: w.env.Admin, ClickHouse: unreachableClickHouse(t), Auth: protected.auth, Guard: protected.guard,
-		PlatformRolesOwned: w.mode.goOwned, UsersOwned: true, UsersAdmin: admin, AuthSchema: authplane.Schema, ACRRevoker: wcRevoker{},
+		PlatformRolesOwned: w.mode.goOwned, UsersAdmin: admin, AuthSchema: authplane.Schema, ACRRevoker: wcRevoker{},
 		AuthProxy: proxy}
 	layers := []func(http.Handler) http.Handler{protected.auth.ReadOnce, protected.scope.Principal, protected.scope.OrgScope, protected.scope.Impersonation}
 	// As service.go builds it: newServer skips the scope layers on the proxied routes auth-service authenticates.
@@ -754,13 +753,6 @@ func (w *wcWorld) cellOn(t *testing.T, sides wcSides, c *wcCaller, rowIndex int)
 		for _, d := range out.sides[wcOff].decisions {
 			if strings.HasPrefix(d, "admin.") {
 				t.Errorf("off side asked %q: the admin cell is off there", d)
-			}
-		}
-	}
-	if out.row.superuserBody {
-		for side := range 2 {
-			if strings.Contains(out.sides[side].body, usersowned.PlatformRolesMessage) {
-				t.Errorf("%s side answered the users.go:281/:454 refusal: with users owned it must not fire", wcSideName[side])
 			}
 		}
 	}

@@ -6,9 +6,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
-	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,35 +21,27 @@ import (
 var storedUserLookups = map[string]bool{"fullUserByID": true, "userByEmail": true, "userByUsername": true}
 
 // actorUserLookups read only what an acting user's lookup needs, with no is_superuser.
-var actorUserLookups = map[string]bool{"actorByID": true, "actorByEmail": true}
+var actorUserLookups = map[string]bool{"actorByEmail": true}
 
 // storedUserLookupClass is every call of a stored lookup in the package, by file:func:callee(id arg).
 // A target read shows the stored holding; a uniqueness check reads only nil or not nil.
 var storedUserLookupClass = map[string]string{
-	"operator.go:CreateUser:userByEmail(in.Email)":                                           "uniqueness",
-	"operator.go:CreateUser:userByUsername(*in.Username)":                                    "uniqueness",
-	"operator.go:findUser:fullUserByID(parsed)":                                              "target",
-	"operator.go:findUser:userByEmail(*email)":                                               "target",
-	"operator.go:findUser:userByUsername(*username)":                                         "target",
-	"operator.go:CreateOrg:userByEmail(*in.OwnerEmail)":                                      "target",
-	"userstore.go:insertUser:userByEmail(pythonparity.Strip(pythonparity.Lower(*in.Email)))": "uniqueness",
-	"userstore.go:insertUser:userByUsername(*in.Username)":                                   "uniqueness",
-	"userstore.go:updateUser:fullUserByID(id)":                                               "target",
-	"userstore.go:updateUser:userByEmail(*patch.Email)":                                      "uniqueness",
-	"userstore.go:updateUser:userByUsername(*patch.Username)":                                "uniqueness",
-	"users.go:getUser:fullUserByID(targetID)":                                                "target",
-	"users.go:updateUser:fullUserByID(targetID)":                                             "target",
-	"users.go:setUserPassword:fullUserByID(targetID)":                                        "target",
-	"users.go:deleteUser:fullUserByID(targetID)":                                             "target",
-	"users_owned_forward.go:writeUserReadBack:fullUserByID(id)":                              "target",
-	"users_owned_forward.go:refuseIfTaken:userByEmail(emailLookup)":                          "uniqueness",
-	"users_owned_forward.go:refuseIfTaken:userByUsername(username)":                          "uniqueness",
-	"users_owned_forward.go:updateUserInAuth:fullUserByID(existing.ID)":                      "target",
+	"operator.go:findUser:fullUserByID(parsed)":                         "target",
+	"operator.go:findUser:userByEmail(*email)":                          "target",
+	"operator.go:findUser:userByUsername(*username)":                    "target",
+	"operator.go:CreateOrg:userByEmail(*in.OwnerEmail)":                 "target",
+	"users.go:getUser:fullUserByID(targetID)":                           "target",
+	"users.go:updateUser:fullUserByID(targetID)":                        "target",
+	"users.go:setUserPassword:fullUserByID(targetID)":                   "target",
+	"users.go:deleteUser:fullUserByID(targetID)":                        "target",
+	"users_owned_forward.go:writeUserReadBack:fullUserByID(id)":         "target",
+	"users_owned_forward.go:refuseIfTaken:userByEmail(emailLookup)":     "uniqueness",
+	"users_owned_forward.go:refuseIfTaken:userByUsername(username)":     "uniqueness",
+	"users_owned_forward.go:updateUserInAuth:fullUserByID(existing.ID)": "target",
 }
 
 // actorOnlyLookupSites are the lookups of the acting user: each calls an actor lookup, never a stored one.
 var actorOnlyLookupSites = map[string]string{
-	"users.go:setUserPassword:actingID":           "actorByID",
 	"operator_membership.go:resolveActorOn:actor": "actorByEmail",
 }
 
@@ -261,20 +250,6 @@ func platformRoleModes() map[string]pgStore {
 	return map[string]pgStore{"public users": {}, "platform roles owned": {PlatformRolesOwned: true}}
 }
 
-func setPasswordActingLookup(t *testing.T, store pgStore) (*lookupRecordDB, int, string) {
-	t.Helper()
-	db := &lookupRecordDB{}
-	store.Pool = db
-	h := &handlers{store: store, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	target := uuid.New()
-	rec := answerWith(h.setUserPassword, http.MethodPost, func(req *http.Request) *http.Request {
-		req.SetPathValue("user_id", target.String())
-		return req.WithContext(context.WithValue(req.Context(), setPasswordInputKey{},
-			setPasswordInput{AdminPassword: "Admin-current-pass-1", Password: "New-strong-pass-1"}))
-	})
-	return db, rec.Code, rec.Body.String()
-}
-
 // C2a: the operator --actor email lookup reads no stored is_superuser.
 func TestResolveActorEmailLookupReadsNoStoredSuperuser(t *testing.T) {
 	for mode, store := range platformRoleModes() {
@@ -290,35 +265,6 @@ func TestResolveActorEmailLookupReadsNoStoredSuperuser(t *testing.T) {
 			if strings.Contains(db.sql[0], read) {
 				t.Errorf("%s: the --actor lookup reads %q: %s", mode, read, db.sql[0])
 			}
-		}
-	}
-}
-
-// C2b: the set-password acting-admin lookup reads no stored is_superuser; the target read keeps it.
-func TestSetUserPasswordActingAdminLookupReadsNoStoredSuperuser(t *testing.T) {
-	for mode, store := range platformRoleModes() {
-		db, _, _ := setPasswordActingLookup(t, store)
-		if len(db.sql) != 2 {
-			t.Fatalf("%s: %d reads, want 2 (target, acting admin): %q", mode, len(db.sql), db.sql)
-		}
-		reads := storedSuperuserReads(t, store)
-		if !strings.Contains(db.sql[0], reads[len(reads)-1]) {
-			t.Errorf("%s: the target read lost the stored is_superuser: %s", mode, db.sql[0])
-		}
-		for _, read := range reads {
-			if strings.Contains(db.sql[1], read) {
-				t.Errorf("%s: the acting-admin lookup reads %q: %s", mode, read, db.sql[1])
-			}
-		}
-	}
-}
-
-// C3: an acting admin with no password hash still gets the same 403 bytes.
-func TestSetUserPasswordActingAdminWithoutPasswordHashKeepsThe403(t *testing.T) {
-	for mode, store := range platformRoleModes() {
-		_, code, body := setPasswordActingLookup(t, store)
-		if code != http.StatusForbidden || body != `{"detail":"Admin password verification failed"}` {
-			t.Errorf("%s: %d %s, want 403 {\"detail\":\"Admin password verification failed\"}", mode, code, body)
 		}
 	}
 }

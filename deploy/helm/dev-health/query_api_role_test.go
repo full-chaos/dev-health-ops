@@ -8,7 +8,7 @@ import (
 )
 
 var queryAPIRoleBase = []string{
-	"--set", "goApi.enabled=true", "--set", "queryApi.enabled=true",
+	"--set", "queryApi.enabled=true",
 	"--set", "authService.migrate.sessionReaders.goApi=devhealth_api",
 }
 

@@ -31,6 +31,11 @@ func stubbedSeedEnv(t *testing.T) (bin, state string) {
 case "$*" in
   *"SELECT 1 FROM organizations"*) [ -f "$STUB_STATE/org" ] && echo 1; exit 0 ;;
   *"SELECT id FROM users WHERE email"*) [ -f "$STUB_STATE/user" ] && cat "$STUB_STATE/user"; exit 0 ;;
+  *"INSERT INTO users"*)
+    echo "psql $*" >> "$STUB_STATE/psql.log"
+    echo "bbbbbbbb-1111-4222-8333-444444444444" > "$STUB_STATE/user"
+    echo "bbbbbbbb-1111-4222-8333-444444444444"
+    exit 0 ;;
   *"INSERT INTO auth.sessions"*)
     echo "psql $*" >> "$STUB_STATE/psql.log"
     echo "cccccccc-1111-4222-8333-444444444444"
@@ -39,7 +44,8 @@ esac
 echo "psql $*" >> "$STUB_STATE/psql.log"
 exit 0
 `)
-	// dho refuses a second `users create` and a second `orgs create --id` the way the verbs do, and logs every verb it runs.
+	// dho refuses a second `orgs create --id` the way the verb does, refuses `users create` (auth-service owns users), and
+	// logs every verb it runs.
 	writeStub(t, bin, "dho", `
 echo "dho $*" >> "$STUB_STATE/dho.log"
 cat > /dev/null
@@ -50,10 +56,8 @@ case "$*" in
     echo "Created organization: E2E Org (slug: e2e-org, id: 11111111-2222-4333-8444-555555555555)"
     exit 0 ;;
   *"users create"*)
-    if [ -f "$STUB_STATE/user" ]; then echo "Error: User with email e2e@test.local already exists"; exit 1; fi
-    echo "bbbbbbbb-1111-4222-8333-444444444444" > "$STUB_STATE/user"
-    echo "Created user: e2e@test.local (id: bbbbbbbb-1111-4222-8333-444444444444)"
-    exit 0 ;;
+    echo "refused: This operation is served by the authentication service while it owns users" >&2
+    exit 3 ;;
 esac
 echo "Updated user: e2e@test.local (id: bbbbbbbb-1111-4222-8333-444444444444)"
 `)
@@ -88,15 +92,18 @@ func TestSeedIdentityIsIdempotentAndWritesTheMembershipRaw(t *testing.T) {
 		t.Fatalf("a rerun against the same database must converge: rc=%d stdout=%q stderr=%q", second.code, second.stdout, tail(second.stderr, 400))
 	}
 	log, _ := os.ReadFile(filepath.Join(state, "dho.log"))
-	if n := strings.Count(string(log), "users create"); n != 1 {
-		t.Errorf("users create ran %d times, want 1 (the second run must reuse the existing user):\n%s", n, log)
+	if strings.Contains(string(log), "users create") {
+		t.Errorf("the user is a raw write (auth-service owns users, the dho verb refuses); the verb ran:\n%s", log)
 	}
 	if strings.Contains(string(log), "users update") {
 		t.Errorf("the membership is a raw write (the dho membership verbs go through auth-service, CHAOS-11799); the verb ran:\n%s", log)
 	}
 	psqlLog, _ := os.ReadFile(filepath.Join(state, "psql.log"))
-	if strings.Contains(string(psqlLog), "INSERT INTO organizations") || strings.Contains(string(psqlLog), "INSERT INTO users") {
-		t.Errorf("the membership and the session rows may be raw writes, the organization and the user may not:\n%s", psqlLog)
+	if strings.Contains(string(psqlLog), "INSERT INTO organizations") {
+		t.Errorf("the user, the membership and the session rows may be raw writes, the organization may not:\n%s", psqlLog)
+	}
+	if n := strings.Count(string(psqlLog), "INSERT INTO users"); n != 1 {
+		t.Errorf("the user row was written %d times, want 1 (the second run must reuse the existing user):\n%s", n, psqlLog)
 	}
 	if n := strings.Count(string(log), "orgs create --id 11111111-2222-4333-8444-555555555555 "); n != 1 {
 		t.Errorf("orgs create --id ran %d times, want 1 (the second run must find the organization and skip the verb):\n%s", n, log)

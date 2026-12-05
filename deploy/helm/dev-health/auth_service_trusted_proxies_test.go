@@ -27,7 +27,7 @@ func envValue(container any, name string) (string, bool) {
 func TestAuthServiceTrustedProxiesRenderWithTheProxyOnAndTheBoundary(t *testing.T) {
 	t.Parallel()
 
-	docs, out, err := renderAuth(t, goAPIWithAuth("--set", "authService.phase=2")...)
+	docs, out, err := renderAuth(t, goAPIWithAuth()...)
 	if err != nil {
 		t.Fatalf("render: %v\n%.500s", err, out)
 	}
@@ -46,23 +46,22 @@ func TestAuthServiceTrustedProxiesRenderWithTheProxyOnAndTheBoundary(t *testing.
 }
 
 func TestAuthServiceProxyOnWithNoTrustedProxiesFailsTheRender(t *testing.T) {
-	for _, phase := range []string{"2", "3"} {
-		args := append(append([]string{"--set", "goApi.enabled=true"}, authBase...), sessionReaders...)
-		args = append(args, "--set", "authService.sessionKeys.successor.secretName=auth-session")
-		args = append(args, authValkey...)
-		args = append(args, phase3Secrets...)
-		args = append(args, "--set", "authService.phase="+phase)
-		_, out, err := renderAuth(t, args...)
-		if err == nil || !strings.Contains(out, "authService.trustedProxies is required") {
-			t.Errorf("phase %s with no trusted proxies: err=%v\n%.400s", phase, err, out)
-		}
+	args := append(append([]string{"--set", "goApi.enabled=true"}, authBase...), sessionReaders...)
+	args = append(args, "--set", "authService.sessionKeys.successor.secretName=auth-session")
+	args = append(args, authValkey...)
+	args = append(args, phase3Secrets...)
+	args = append(args, roleEnv("devhealth_query")...)
+	args = append(args, "--set", "authService.phase=4", "--set", "authService.usersOwnedStage=owned")
+	_, out, err := renderAuth(t, args...)
+	if err == nil || !strings.Contains(out, "authService.trustedProxies is required") {
+		t.Errorf("phase 4 with no trusted proxies: err=%v\n%.400s", err, out)
 	}
 }
 
 func TestAuthServiceProxyOffRendersWithoutTrustedProxies(t *testing.T) {
 	t.Parallel()
 
-	args := append(append([]string{"--set", "goApi.enabled=true"}, authBase...), sessionReaders...)
+	args := append(append([]string{}, authBase...), sessionReaders...)
 	docs, out, err := renderAuth(t, append(args, sessionSuccessor...)...)
 	if err != nil {
 		t.Fatalf("render: %v\n%.500s", err, out)
@@ -77,7 +76,7 @@ func TestAuthServiceTrustedProxiesRefuseTheWholeInternet(t *testing.T) {
 	t.Parallel()
 
 	for _, entry := range []string{"0.0.0.0/0", "::/0", "::ffff:0.0.0.0/96", "::ffff:10.0.0.0/104", "10.0.0.0/8, 0.0.0.0/0", "*", "0:0:0:0:0:ffff:10.0.0.9", "0:0:0:0:0:FFFF:a00:9", "::0:ffff:10.0.0.9", "0::ffff:10.0.0.9", "::0000:ffff:a00:9", "0:0:0:0:0:ffff:a00:9", "::FFFF:a00:9", "0000:0:0:0:0:ffff:a00:9", "::ffff:a00:9", "0:0:0:0:0:ffff:0:0/96", "::0:ffff:0:0/96", "0:0:0:0:0:FFFF::/96"} {
-		args := append(goAPIWithAuth("--set", "authService.phase=2"), "--set-json", `authService.trustedProxies=["`+entry+`"]`)
+		args := append(goAPIWithAuth(), "--set-json", `authService.trustedProxies=["`+entry+`"]`)
 		_, out, err := renderAuth(t, args...)
 		if err == nil || !strings.Contains(out, "authService.trustedProxies") {
 			t.Errorf("entry %q rendered or named the wrong key: err=%v\n%.300s", entry, err, out)
@@ -121,7 +120,7 @@ func TestAuthServiceStoreIsRequiredExactlyWhenTheSessionRoutesAreOn(t *testing.T
 func TestAuthServiceTrustedProxiesRenderIffTheServiceParses(t *testing.T) {
 
 	render := func(entry string) bool {
-		args := append(goAPIWithAuth("--set", "authService.phase=2"), "--set-json", `authService.trustedProxies=["`+entry+`"]`)
+		args := append(goAPIWithAuth(), "--set-json", `authService.trustedProxies=["`+entry+`"]`)
 		_, _, err := renderAuth(t, args...)
 		return err == nil
 	}
@@ -176,7 +175,7 @@ func TestAuthServiceProxyOnRefusesAnExtraAPIPortPeer(t *testing.T) {
 	t.Parallel()
 
 	extra := []string{"--set-json", `authService.networkPolicy.allowedFrom=[{"matchLabels":{"app":"other-pod"}}]`}
-	_, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=2"}, extra...)...)...)
+	_, out, err := renderAuth(t, goAPIWithAuth(extra...)...)
 	if err == nil || !strings.Contains(out, "authService.networkPolicy.allowedFrom") {
 		t.Fatalf("proxy on with an extra API-port peer rendered or named the wrong key: err=%v\n%.400s", err, out)
 	}
@@ -185,7 +184,7 @@ func TestAuthServiceProxyOnRefusesAnExtraAPIPortPeer(t *testing.T) {
 func TestAuthServiceProxyOffKeepsAllowedFromAndMetricsFromOnTheirPorts(t *testing.T) {
 	t.Parallel()
 
-	args := append(append([]string{"--set", "goApi.enabled=true"}, authBase...),
+	args := append(append([]string{}, authBase...),
 		"--set-json", `authService.networkPolicy.allowedFrom=[{"matchLabels":{"app":"consumer"}}]`,
 		"--set-json", `authService.networkPolicy.metricsFrom=[{"matchLabels":{"app":"scraper"}}]`)
 	docs, out, err := renderAuth(t, args...)
@@ -212,7 +211,7 @@ func TestAuthServiceProxyOffKeepsAllowedFromAndMetricsFromOnTheirPorts(t *testin
 func TestAuthServiceProxyOnKeepsMetricsFromOnTheOperatorPort(t *testing.T) {
 	t.Parallel()
 
-	args := goAPIWithAuth("--set", "authService.phase=2", "--set-json", `authService.networkPolicy.metricsFrom=[{"matchLabels":{"app":"scraper"}}]`)
+	args := goAPIWithAuth("--set-json", `authService.networkPolicy.metricsFrom=[{"matchLabels":{"app":"scraper"}}]`)
 	docs, out, err := renderAuth(t, args...)
 	if err != nil {
 		t.Fatalf("render: %v\n%.400s", err, out)
@@ -236,7 +235,7 @@ func TestAuthServiceProxyOnKeepsMetricsFromOnTheOperatorPort(t *testing.T) {
 func TestAuthServiceProxyOnRefusesADisabledNetworkPolicy(t *testing.T) {
 	t.Parallel()
 
-	_, out, err := renderAuth(t, goAPIWithAuth("--set", "authService.phase=2", "--set", "authService.networkPolicy.enabled=false")...)
+	_, out, err := renderAuth(t, goAPIWithAuth("--set", "authService.networkPolicy.enabled=false")...)
 	if err == nil || !strings.Contains(out, "authService.networkPolicy.enabled") {
 		t.Fatalf("proxy on with the policy disabled rendered or named the wrong key: err=%v\n%.400s", err, out)
 	}
@@ -245,7 +244,7 @@ func TestAuthServiceProxyOnRefusesADisabledNetworkPolicy(t *testing.T) {
 func TestAuthServiceProxyOffRendersWithADisabledNetworkPolicy(t *testing.T) {
 	t.Parallel()
 
-	args := append(append([]string{"--set", "goApi.enabled=true"}, authBase...), "--set", "authService.networkPolicy.enabled=false")
+	args := append(append([]string{}, authBase...), "--set", "authService.networkPolicy.enabled=false")
 	docs, out, err := renderAuth(t, args...)
 	if err != nil {
 		t.Fatalf("proxy off with the policy disabled: %v\n%.400s", err, out)
@@ -294,7 +293,7 @@ func listJSON(entries []string) string {
 
 func renderList(t *testing.T, entries []string, extra ...string) ([]map[string]any, string, error) {
 	t.Helper()
-	args := append(goAPIWithAuth("--set", "authService.phase=2"), "--set-json", "authService.trustedProxies="+listJSON(entries))
+	args := append(goAPIWithAuth(), "--set-json", "authService.trustedProxies="+listJSON(entries))
 	return renderAuth(t, append(args, extra...)...)
 }
 
@@ -498,7 +497,7 @@ func TestAuthServiceWideTrustedProxiesAckIsAPermissionNotARequirement(t *testing
 	if _, out, err := renderWide(t, "10.42.0.0/28", "--set", wideAckKey+"=true"); err != nil {
 		t.Errorf("ack with a narrow entry: %v\n%.400s", err, out)
 	}
-	args := append(append([]string{"--set", "goApi.enabled=true"}, authBase...), sessionReaders...)
+	args := append(append([]string{}, authBase...), sessionReaders...)
 	docs, out, err := renderAuth(t, append(append(args, sessionSuccessor...), "--set", wideAckKey+"=true")...)
 	if err != nil {
 		t.Fatalf("ack at phase 1 with no list: %v\n%.400s", err, out)
@@ -666,7 +665,7 @@ func TestAuthServiceWideTrustedProxiesNeedTheAckAtEveryPhase(t *testing.T) {
 	t.Parallel()
 
 	phase1 := func(entry string, extra ...string) (string, error) {
-		args := append(append([]string{"--set", "goApi.enabled=true"}, authBase...), sessionReaders...)
+		args := append(append([]string{}, authBase...), sessionReaders...)
 		args = append(append(args, sessionSuccessor...), "--set", "authService.phase=1", "--set-json", `authService.trustedProxies=["`+entry+`"]`)
 		_, out, err := renderAuth(t, append(args, extra...)...)
 		return out, err

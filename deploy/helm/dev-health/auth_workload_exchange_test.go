@@ -179,11 +179,6 @@ func TestWorkloadExchangeNetworkPolicy(t *testing.T) {
 		t.Errorf("exchange adds %d egress rules, want exactly 1", len(egress)-len(npRules(t, off, "egress")))
 	}
 
-	// Phase 1: go-api has no route to auth-service, but go-api presents its workload token to the exchange.
-	p1 := npDoc(renderPhase(t, 1, append(issuerSets("", hs256Issuer), exchangeInputs()...)...))
-	if !hasPortRule(npRules(t, p1, "ingress"), 8095) {
-		t.Errorf("exchange on at phase 1 admits nobody on the API port: %v", npRules(t, p1, "ingress"))
-	}
 	if hasPortRule(npRules(t, npDoc(renderPhase(t, 1)), "ingress"), 8095) {
 		t.Error("exchange off at phase 1 admits a caller on the API port")
 	}

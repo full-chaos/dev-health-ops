@@ -18,8 +18,8 @@ type authProxySwitch struct {
 
 var authProxySwitches = []authProxySwitch{
 	{"orgProvisioning", orgProvisioningEnv, "4", true},
-	{"impersonation", impersonationEnv, "2", false},
-	{"serviceAccountKeys", serviceAccountKeysEnv, "2", true},
+	{"impersonation", impersonationEnv, "4", false},
+	{"serviceAccountKeys", serviceAccountKeysEnv, "4", true},
 }
 
 const (

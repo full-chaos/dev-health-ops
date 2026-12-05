@@ -17,6 +17,7 @@ import (
 // TestGoAPIWarnsOnceWhenTheRetiredJWTSecretKeyIsSet: a JWT_SECRET_KEY left in go-api's environment never stops the
 // start (D6465); it logs exactly one WARN that names it, and an unset key logs none.
 func TestGoAPIWarnsOnceWhenTheRetiredJWTSecretKeyIsSet(t *testing.T) {
+	ownedUsersProxies(t)
 	leftover := strings.Repeat("leftover-hs256-", 3)
 	for name, want := range map[string]int{"set": 1, "unset": 0} {
 		t.Run(name, func(t *testing.T) {

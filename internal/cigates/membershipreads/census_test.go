@@ -39,11 +39,17 @@ func TestTheLedgerHoldsTheKnownWritersSoItIsNotVacuous(t *testing.T) {
 	for _, want := range []string{
 		"SELECT users", "SELECT memberships", "SELECT organizations", "SELECT org_invites", "SELECT impersonation_sessions",
 		"INSERT memberships", "UPDATE memberships", "DELETE memberships", "INSERT organizations", "UPDATE organizations",
-		"INSERT org_invites", "UPDATE org_invites", "INSERT users", "UPDATE users", "DELETE users",
+		"INSERT org_invites", "UPDATE org_invites",
 		"INSERT impersonation_sessions", "UPDATE impersonation_sessions", "DYNAMIC-DELETE (dynamic)", "NAME memberships",
 	} {
 		if !have[want] {
 			t.Errorf("the ledger holds no %s row", want)
+		}
+	}
+	// CHAOS-13357: auth-service owns users; go-api holds no public.users write.
+	for _, banned := range []string{"INSERT users", "UPDATE users", "DELETE users"} {
+		if have[banned] {
+			t.Errorf("the ledger holds a %s row: go-api writes no public.users", banned)
 		}
 	}
 }

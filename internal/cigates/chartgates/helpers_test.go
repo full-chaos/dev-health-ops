@@ -230,6 +230,28 @@ func setJSON(kv ...string) []string {
 	return out
 }
 
+// goAPIPhase4 is every auth-service input of authService.phase 4, stage owned: the chart refuses goApi.enabled=true
+// below phase 4 (CHAOS-13357), so a render with go-api names them.
+var goAPIPhase4 = join(
+	set(
+		"authService.phase=4", "authService.usersOwnedStage=owned",
+		"authService.database.secretName=auth-db", "authService.signingKey.secretName=auth-key",
+		"authService.signingKey.keyId=auth-2026-10", "authService.migrate.secretName=auth-migrate-db",
+		"authService.migrate.secretKey=MIGRATION_URI", "authService.sessionKeys.successor.secretName=auth-session",
+		"authService.valkey.secretName=auth-valkey", "authService.migrate.sessionReaders.goApi=devhealth_api",
+		"authService.migrate.sessionReaders.queryApi=devhealth_query",
+		"authService.sessionKeys.loginLockout.secretName=auth-lockout", "authService.social.secretName=auth-social",
+		"authService.mail.secretName=auth-mail",
+	),
+	setJSON(
+		`authService.networkPolicy.egress.database.to=[{"podSelector":{"matchLabels":{"app":"auth-postgres"}}}]`,
+		`authService.networkPolicy.egress.valkey.to=[{"podSelector":{"matchLabels":{"app":"auth-valkey"}}}]`,
+		`authService.networkPolicy.egress.mail.to=[{"podSelector":{"matchLabels":{"app":"mail-relay"}}}]`,
+		`authService.trustedProxies=["10.8.0.0/28"]`,
+		`queryApi.extraEnv=[{"name":"QUERY_API_DATABASE_ROLE","value":"devhealth_query"}]`,
+	),
+)
+
 func join(parts ...[]string) []string {
 	var out []string
 	for _, p := range parts {

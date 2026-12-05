@@ -9,6 +9,9 @@ const usersOwnedLabel = "dev-health.io/auth-users-owned"
 
 func authServicePodLabels(t *testing.T, phase string, sets ...string) map[string]any {
 	t.Helper()
+	if phase != "4" {
+		sets = append(sets, "--set", "goApi.enabled=false") // go-api renders only at phase 4
+	}
 	docs, out, err := renderAuth(t, goAPIWithAuth(append(append([]string{"--set", "authService.phase=" + phase}, sets...), phase3Secrets...)...)...)
 	if err != nil {
 		t.Fatalf("phase %s: render: %v\n%.400s", phase, err, out)

@@ -36,6 +36,7 @@ func configuredAccessVerify(t *testing.T) (built bool, err error) {
 }
 
 func TestConfigure_ConstructsAccessVerifyWhenIssuerIsSet(t *testing.T) {
+	ownedUsersProxies(t)
 	t.Setenv(envAccessTokenIssuer, "https://auth.example.test")
 	built, err := configuredAccessVerify(t)
 	if err != nil || !built {
@@ -44,6 +45,7 @@ func TestConfigure_ConstructsAccessVerifyWhenIssuerIsSet(t *testing.T) {
 }
 
 func TestConfigure_NoAccessVerifyWithoutIssuer(t *testing.T) {
+	ownedUsersProxies(t)
 	t.Setenv(envAccessTokenIssuer, "")
 	built, err := configuredAccessVerify(t)
 	if err != nil || built {
@@ -63,6 +65,7 @@ func TestConfigure_RefusesInvalidAccessTokenIssuer(t *testing.T) {
 // configured (the pool is lazy) and the issuer set or unset.
 func configureForAccessVerify(t *testing.T, issuerSet bool) Deps {
 	t.Helper()
+	ownedUsersProxies(t)
 	issuer := ""
 	if issuerSet {
 		issuer = "https://auth.example.test"

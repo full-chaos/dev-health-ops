@@ -347,10 +347,6 @@ func (h handlers) loginInTx(w http.ResponseWriter, r *http.Request, tx pgx.Tx, e
 		return
 	}
 
-	if err := touchLastLogin(ctx, tx, user.ID, h.Now()); err != nil {
-		h.fail(w, r, "last login", err)
-		return
-	}
 	successOrg := requested
 	if successOrg == nil {
 		if membership != nil {

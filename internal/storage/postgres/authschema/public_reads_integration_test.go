@@ -113,23 +113,48 @@ func (e *publicReadsEnv) rename(t *testing.T, ctx context.Context, from, to stri
 // role adds one in this test's database, so a new column must stay unreadable.
 func (e *publicReadsEnv) extraColumn(t *testing.T, ctx context.Context, table string) string {
 	t.Helper()
+	column, _ := e.ungrantedColumn(t, ctx, table)
+	return column
+}
+
+// ungrantedColumn is the first column of public.table that neither the manifest reads nor any switch of
+// PublicPrivilegeSet gives SELECT on, so a SELECT of it must be refused. A table with no such column gets one added
+// (probed true).
+func (e *publicReadsEnv) ungrantedColumn(t *testing.T, ctx context.Context, table string) (string, bool) {
+	t.Helper()
+	excluded := append([]string(nil), publicReadOracle[table]...)
+	for _, entry := range PublicPrivilegeSet() {
+		if entry.Table == table && entry.Privilege == "SELECT" {
+			if entry.Columns == nil {
+				t.Fatalf("PublicPrivilegeSet gives table-level SELECT on public.%s: no column can be refused", table)
+			}
+			excluded = append(excluded, entry.Columns...)
+		}
+	}
 	var column string
 	err := e.admin.QueryRow(ctx, `SELECT column_name FROM information_schema.columns
 		WHERE table_schema = 'public' AND table_name = $1 AND column_name <> ALL($2::text[])
-		ORDER BY ordinal_position LIMIT 1`, table, publicReadOracle[table]).Scan(&column)
+		ORDER BY ordinal_position LIMIT 1`, table, excluded).Scan(&column)
 	if errors.Is(err, pgx.ErrNoRows) {
 		column = "ops_unlisted_probe"
 		if _, err := e.migration.Exec(ctx, fmt.Sprintf(`ALTER TABLE public.%s ADD COLUMN %s text`,
 			Quote(mustValidatedIdentifier(table)), Quote(mustValidatedIdentifier(column)))); err != nil {
 			t.Fatalf("add a column outside the manifest to public.%s: %v", table, err)
 		}
-		return column
+		return column, true
 	}
 	if err != nil {
 		t.Fatalf("a column of public.%s outside the manifest: %v", table, err)
 	}
-	return column
+	if publicSetGrants(table, "SELECT", column) {
+		t.Fatalf("the refused-column pick on public.%s is %s, which PublicPrivilegeSet grants", table, column)
+	}
+	return column, false
 }
+
+// probedPublicTables are the manifest tables whose every column the manifest reads or a switch grants SELECT on, so
+// the refused SELECT runs on an added probe column. A change of the list fails TestPublicReadsRuntimeReadsExactlyTheManifestColumns.
+var probedPublicTables = []string{"memberships", "sso_providers"}
 
 func (e *publicReadsEnv) violations(t *testing.T, ctx context.Context) []Violation {
 	t.Helper()
@@ -174,6 +199,7 @@ func TestPublicReadsRuntimeReadsExactlyTheManifestColumns(t *testing.T) {
 	if found := env.violations(t, ctx); len(found) > 0 {
 		t.Fatalf("posture after Apply is not clean:\n%s", describe(found))
 	}
+	var probed []string
 	for table, columns := range publicReadOracle {
 		quoted := make([]string, len(columns))
 		for i, column := range columns {
@@ -183,7 +209,11 @@ func TestPublicReadsRuntimeReadsExactlyTheManifestColumns(t *testing.T) {
 		if err := env.runtimeStatement(ctx, query); err != nil {
 			t.Errorf("runtime cannot read the manifest columns of %s: %v", table, err)
 		}
-		extra := Quote(mustValidatedIdentifier(env.extraColumn(t, ctx, table)))
+		extraName, wasProbed := env.ungrantedColumn(t, ctx, table)
+		if wasProbed {
+			probed = append(probed, table)
+		}
+		extra := Quote(mustValidatedIdentifier(extraName))
 		first := Quote(mustValidatedIdentifier(columns[0]))
 		quotedTable := Quote(mustValidatedIdentifier(table))
 		statements := map[string]string{
@@ -205,6 +235,10 @@ func TestPublicReadsRuntimeReadsExactlyTheManifestColumns(t *testing.T) {
 				t.Errorf("%s on public.%s: err = %v, want permission denied for the runtime role", name, table, err)
 			}
 		}
+	}
+	slices.Sort(probed)
+	if !slices.Equal(probed, probedPublicTables) {
+		t.Errorf("manifest tables with no refusable column (probe added) = %v, want %v", probed, probedPublicTables)
 	}
 	// A public table outside the manifest stays unreachable.
 	if _, err := env.migration.Exec(ctx, `CREATE TABLE public.ops_unrelated (id text)`); err != nil {

@@ -21,25 +21,25 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// DO NOT MERGE. Executes the CHAOS-14433 read-back FORM-14433-rb-2 on the real chain head: every statement byte for byte
+// DO NOT MERGE. Executes the CHAOS-14433 read-back FORM-14433-rb-3 on the real chain head: every statement byte for byte
 // as the FORM text from its stmtR line to its end, with two swaps only (the org prefix -> f0f0f0f0, one fixed day shift);
 // rb14433SHA256 = the sha256 of that swapped text. Fixtures in ci_pipeline_runs with merges stopped; every statement runs on
 // its pass path, every gate is fired once (cap literal -> 0, code 395 before any data), and the org, provider and window
 // rules are mutated.
-const rb14433SHA256 = "c9432056623c6f7464391bd784d3376f1d44d168f0768b215574a4aefa7bc9cd"
+const rb14433SHA256 = "38aa1cc58833994b838daba06bdef50c2e8c100b988fc79fbe6eacaec70101c5"
 
 const rb14433SQL = `-- stmtR replica count; WANT 1 row, replicas >= 1 (N recorded)
 WITH (SELECT throwIf((SELECT count() FROM system.one) != 1, 'STOP-COST-GATE')) AS cost_gate
 SELECT count() AS replicas FROM clusterAllReplicas('default', system.one) WHERE cost_gate = 0;
 
--- S0 the read table; WANT 1 row, table ci_pipeline_runs, parts > 0, rows > 0 (rows > 19000000 = S1 and S2 stop at their gate)
+-- S0 the read table and its engine; WANT 1 row, table ci_pipeline_runs, parts > 0, total_rows > 0 (> 19000000 = S1 and S1o stop at their gate)
 WITH (SELECT throwIf((SELECT count() FROM system.one) != 1, 'STOP-COST-GATE')) AS cost_gate
-SELECT table, count() AS parts, sum(rows) AS rows, sum(bytes_on_disk) AS bytes_on_disk, max(rows) AS max_part_rows
+SELECT table, count() AS parts, sum(rows) AS total_rows, sum(bytes_on_disk) AS total_bytes, max(rows) AS max_part_rows, any(engine) AS table_engine
 FROM system.parts
 WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs' AND cost_gate = 0
 GROUP BY table;
 
--- S1 rows written per full UTC hour of the GitHub runs phase, org prefix only; WANT the 3 OFF hours runs > 0, orgs = 1 on every row
+-- S1 rows written per full UTC hour of the GitHub runs phase, org prefix only; WANT the OFF hour runs > 0, orgs = 1 on every row
 WITH (SELECT throwIf(
   (SELECT sum(rows) FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') > 19000000
   OR (SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') > 4000000000,
@@ -47,20 +47,20 @@ WITH (SELECT throwIf(
 SELECT toString(toStartOfHour(last_synced)) AS hour, count() AS row_versions, uniqExact(repo_id, run_id) AS runs, uniqExact(org_id) AS orgs
 FROM ci_pipeline_runs
 WHERE startsWith(org_id, 'f0f0f0f0') AND provider = 'github_actions'
-  AND last_synced >= toDateTime64('2001-02-03 12:00:00', 3, 'UTC') AND last_synced < toStartOfHour(now('UTC'))
+  AND last_synced >= toDateTime64('2001-02-03 14:00:00', 3, 'UTC') AND last_synced < toStartOfHour(now('UTC'))
   AND cost_gate = 0
 GROUP BY hour
 ORDER BY hour;
 
--- S2 org-count gate of W1, counts only (no org id); WANT orgs_all = 1 AND orgs_prefix = 1 (else W1 = INFO)
+-- S1o the W1 org-count gate, no org filter, count only; WANT orgs = 1 (else W1 = INFO-ORGS)
 WITH (SELECT throwIf(
   (SELECT sum(rows) FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') > 19000000
   OR (SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs') > 4000000000,
   'STOP-COST-GATE')) AS cost_gate
-SELECT uniqExact(org_id) AS orgs_all, uniqExactIf(org_id, startsWith(org_id, 'f0f0f0f0')) AS orgs_prefix, count() AS row_versions
+SELECT uniqExact(org_id) AS orgs
 FROM ci_pipeline_runs
 WHERE provider = 'github_actions'
-  AND last_synced >= toDateTime64('2001-02-03 12:00:00', 3, 'UTC') AND last_synced < toStartOfHour(now('UTC'))
+  AND last_synced >= toDateTime64('2001-02-03 14:00:00', 3, 'UTC') AND last_synced < toStartOfHour(now('UTC'))
   AND cost_gate = 0;
 `
 
@@ -98,7 +98,7 @@ type rb14433CH struct {
 
 func rb14433Statements(t *testing.T) ([]string, map[string]string) {
 	t.Helper()
-	marker := regexp.MustCompile(`^-- (stmtR|S0|S1|S2) `)
+	marker := regexp.MustCompile(`^-- (stmtR|S0|S1|S1o) `)
 	var ids []string
 	out := map[string]string{}
 	for _, piece := range strings.Split(rb14433SQL, ";\n") {
@@ -268,7 +268,7 @@ func TestFormExecAcp14433RbClickHouse(t *testing.T) {
 		t.Fatalf("FORM text sha256 = %s, want %s", got, rb14433SHA256)
 	}
 	ids, stmts := rb14433Statements(t)
-	if got := strings.Join(ids, ","); got != "stmtR,S0,S1,S2" {
+	if got := strings.Join(ids, ","); got != "stmtR,S0,S1,S1o" {
 		t.Fatalf("statements = %s", got)
 	}
 
@@ -310,15 +310,15 @@ func TestFormExecAcp14433RbClickHouse(t *testing.T) {
 	}
 
 	// Fixtures, one part per INSERT (merges stopped; one INSERT block would collapse equal keys): before the window
-	// (excluded), hour 12 = 25 runs + 5 of them again later in the hour (30 row versions), hour 13 = 20 runs + 9 rows of
-	// another provider (excluded), hour 14 = 10 runs, the next day 01 = 40 runs.
+	// (excluded), hour 14 (the OFF hour) = 25 runs + 5 of them again later in the hour (30 row versions), hour 15 = 20 runs
+	// + 9 rows of another provider (excluded), hour 16 = 10 runs, the next day 01 = 40 runs.
 	h.exec(t, "SYSTEM STOP MERGES ci_pipeline_runs")
-	h.insert(t, rb14433Org, "github_actions", "2001-02-03 11:30:00", 500, 7)
-	h.insert(t, rb14433Org, "github_actions", "2001-02-03 12:00:00", 0, 25)
-	h.insert(t, rb14433Org, "github_actions", "2001-02-03 12:30:00", 0, 5)
-	h.insert(t, rb14433Org, "github_actions", "2001-02-03 13:00:00", 100, 20)
-	h.insert(t, rb14433Org, "gitlab_ci", "2001-02-03 13:00:00", 200, 9)
-	h.insert(t, rb14433Org, "github_actions", "2001-02-03 14:00:00", 300, 10)
+	h.insert(t, rb14433Org, "github_actions", "2001-02-03 13:30:00", 500, 7)
+	h.insert(t, rb14433Org, "github_actions", "2001-02-03 14:00:00", 0, 25)
+	h.insert(t, rb14433Org, "github_actions", "2001-02-03 14:30:00", 0, 5)
+	h.insert(t, rb14433Org, "github_actions", "2001-02-03 15:00:00", 100, 20)
+	h.insert(t, rb14433Org, "gitlab_ci", "2001-02-03 15:00:00", 200, 9)
+	h.insert(t, rb14433Org, "github_actions", "2001-02-03 16:00:00", 300, 10)
 	h.insert(t, rb14433Org, "github_actions", "2001-02-04 01:00:00", 400, 40)
 	total := h.count(t, "SELECT count() FROM ci_pipeline_runs")
 	parts := h.count(t, "SELECT count() FROM system.parts WHERE active AND database = currentDatabase() AND table = 'ci_pipeline_runs'")
@@ -326,7 +326,7 @@ func TestFormExecAcp14433RbClickHouse(t *testing.T) {
 		t.Fatalf("fixture: ci_pipeline_runs %d rows %d parts, want 116 rows 7 parts", total, parts)
 	}
 	allParts := h.count(t, "SELECT count() FROM system.parts")
-	base := [][4]string{{"2001-02-03 12", "30", "25", "1"}, {"2001-02-03 13", "20", "20", "1"}, {"2001-02-03 14", "10", "10", "1"}, {"2001-02-04 01", "40", "40", "1"}}
+	base := [][4]string{{"2001-02-03 14", "30", "25", "1"}, {"2001-02-03 15", "20", "20", "1"}, {"2001-02-03 16", "10", "10", "1"}, {"2001-02-04 01", "40", "40", "1"}}
 
 	r, _ := h.run(t, "pass", "stmtR", h.text(t, "stmtR"))
 	if len(r.rows) != 1 {
@@ -337,7 +337,8 @@ func TestFormExecAcp14433RbClickHouse(t *testing.T) {
 	if len(r.rows) != 1 {
 		t.Fatalf("S0 rows = %d, want 1", len(r.rows))
 	}
-	for column, want := range map[string]string{"table": "ci_pipeline_runs", "parts": "7", "rows": "116", "max_part_rows": "40"} {
+	// The local server has no SharedMergeTree; the prod connector's S0 prints the Shared engine (the FORM header replica reason).
+	for column, want := range map[string]string{"table": "ci_pipeline_runs", "parts": "7", "total_rows": "116", "max_part_rows": "40", "table_engine": "ReplacingMergeTree"} {
 		h.want(t, "pass S0", r, 0, column, want)
 	}
 	r, readRows := h.run(t, "pass", "S1", h.text(t, "S1"))
@@ -346,19 +347,20 @@ func TestFormExecAcp14433RbClickHouse(t *testing.T) {
 	if readRows == 0 || readRows > total+2*allParts+1 {
 		t.Errorf("pass S1 read_rows = %d, want in [1, R + 2P + 1 = %d]", readRows, total+2*allParts+1)
 	}
-	r, readRows = h.run(t, "pass", "S2", h.text(t, "S2"))
-	for column, want := range map[string]string{"orgs_all": "1", "orgs_prefix": "1", "row_versions": "100"} {
-		h.want(t, "pass S2", r, 0, column, want)
+	r, readRows = h.run(t, "pass", "S1o", h.text(t, "S1o"))
+	if len(r.rows) != 1 {
+		t.Fatalf("S1o rows = %d, want 1", len(r.rows))
 	}
+	h.want(t, "pass S1o", r, 0, "orgs", "1")
 	if readRows == 0 || readRows > total+2*allParts+1 {
-		t.Errorf("pass S2 read_rows = %d, want in [1, R + 2P + 1 = %d]", readRows, total+2*allParts+1)
+		t.Errorf("pass S1o read_rows = %d, want in [1, R + 2P + 1 = %d]", readRows, total+2*allParts+1)
 	}
 
 	// Every gate fires before any data is read.
 	for _, id := range []string{"stmtR", "S0"} {
 		h.fire(t, id, "!= 1, 'STOP-COST-GATE'", "!= 0, 'STOP-COST-GATE'")
 	}
-	for _, id := range []string{"S1", "S2"} {
+	for _, id := range []string{"S1", "S1o"} {
 		h.fire(t, id, "> 19000000\n", "> 0\n")
 		h.fire(t, id, "> 4000000000,", "> 0,")
 	}
@@ -368,30 +370,23 @@ func TestFormExecAcp14433RbClickHouse(t *testing.T) {
 	h.wantHours(t, "mut_org S1", r, nil)
 	r, _ = h.run(t, "mut_provider", "S1", rb14433Mutate(t, "S1 provider", h.text(t, "S1"), "provider = 'github_actions'", "provider = 'github'", 1))
 	h.wantHours(t, "mut_provider S1", r, nil)
-	r, _ = h.run(t, "mut_window", "S1", rb14433Mutate(t, "S1 window", h.text(t, "S1"), "'2001-02-03 12:00:00'", "'2001-02-03 13:00:00'", 1))
+	r, _ = h.run(t, "mut_window", "S1", rb14433Mutate(t, "S1 window", h.text(t, "S1"), "'2001-02-03 14:00:00'", "'2001-02-03 15:00:00'", 1))
 	h.wantHours(t, "mut_window S1", r, base[1:])
-	r, _ = h.run(t, "mut_provider", "S2", rb14433Mutate(t, "S2 provider", h.text(t, "S2"), "provider = 'github_actions'", "provider = 'github'", 1))
-	for column, want := range map[string]string{"orgs_all": "0", "orgs_prefix": "0", "row_versions": "0"} {
-		h.want(t, "mut_provider S2", r, 0, column, want)
-	}
-	r, _ = h.run(t, "mut_org", "S2", rb14433Mutate(t, "S2 org", h.text(t, "S2"), "'f0f0f0f0'", "'e2e2e2e2'", 1))
-	h.want(t, "mut_org S2", r, 0, "orgs_all", "1")
-	h.want(t, "mut_org S2", r, 0, "orgs_prefix", "0")
+	r, _ = h.run(t, "mut_provider", "S1o", rb14433Mutate(t, "S1o provider", h.text(t, "S1o"), "provider = 'github_actions'", "provider = 'github'", 1))
+	h.want(t, "mut_provider S1o", r, 0, "orgs", "0")
+	r, _ = h.run(t, "mut_window", "S1o", rb14433Mutate(t, "S1o window", h.text(t, "S1o"), "'2001-02-03 14:00:00'", "'2001-02-04 02:00:00'", 1))
+	h.want(t, "mut_window S1o", r, 0, "orgs", "0")
 
-	// Another org with GitHub rows in the window: S1 does not move (prefix), S2 counts 2 orgs (W1 = INFO).
-	h.insert(t, rb14433OrgOther, "github_actions", "2001-02-03 13:10:00", 600, 3)
+	// Another org with GitHub rows in the window: S1 does not move (prefix), S1o counts 2 orgs (W1 = INFO-ORGS).
+	h.insert(t, rb14433OrgOther, "github_actions", "2001-02-03 15:10:00", 600, 3)
 	r, _ = h.run(t, "other_org", "S1", h.text(t, "S1"))
 	h.wantHours(t, "other_org S1", r, base)
-	r, _ = h.run(t, "other_org", "S2", h.text(t, "S2"))
-	for column, want := range map[string]string{"orgs_all": "2", "orgs_prefix": "1", "row_versions": "103"} {
-		h.want(t, "other_org S2", r, 0, column, want)
-	}
-	// A second org under the prefix: the ORG-1 control of S1 shows orgs = 2 on its hour, S2 orgs_prefix = 2.
-	h.insert(t, rb14433OrgTwin, "github_actions", "2001-02-03 13:20:00", 700, 2)
+	r, _ = h.run(t, "other_org", "S1o", h.text(t, "S1o"))
+	h.want(t, "other_org S1o", r, 0, "orgs", "2")
+	// A second org under the prefix: the ORG-1 column of S1 shows orgs = 2 on its hour, S1o counts 3.
+	h.insert(t, rb14433OrgTwin, "github_actions", "2001-02-03 15:20:00", 700, 2)
 	r, _ = h.run(t, "twin_org", "S1", h.text(t, "S1"))
-	h.wantHours(t, "twin_org S1", r, [][4]string{base[0], {"2001-02-03 13", "22", "22", "2"}, base[2], base[3]})
-	r, _ = h.run(t, "twin_org", "S2", h.text(t, "S2"))
-	for column, want := range map[string]string{"orgs_all": "3", "orgs_prefix": "2", "row_versions": "105"} {
-		h.want(t, "twin_org S2", r, 0, column, want)
-	}
+	h.wantHours(t, "twin_org S1", r, [][4]string{base[0], {"2001-02-03 15", "22", "22", "2"}, base[2], base[3]})
+	r, _ = h.run(t, "twin_org", "S1o", h.text(t, "S1o"))
+	h.want(t, "twin_org S1o", r, 0, "orgs", "3")
 }

@@ -290,7 +290,7 @@ func (h *handlers) createFeatureOverride(w http.ResponseWriter, r *http.Request)
 		policy.WriteInternal(w)
 		return
 	}
-	flag, err := h.canonicalFeatureFlagByID(ctx, featureID)
+	flag, err := scanFeatureFlag(h.store.Pool.QueryRow(ctx, `SELECT `+featureFlagColumns+` FROM feature_flags WHERE id = $1`, featureID))
 	if err != nil {
 		h.internalError(ctx, w, "look up feature flag", err)
 		return
@@ -299,7 +299,7 @@ func (h *handlers) createFeatureOverride(w http.ResponseWriter, r *http.Request)
 		policy.WriteDetail(w, http.StatusNotFound, "Feature flag not found", nil)
 		return
 	}
-	exists, err := entitlements.Exists(ctx, h.store.Pool, orgID, flag.ID)
+	exists, err := entitlements.Exists(ctx, h.store.Pool, orgID, featureID)
 	if err != nil {
 		h.internalError(ctx, w, "look up feature override", err)
 		return
@@ -325,7 +325,7 @@ func (h *handlers) createFeatureOverride(w http.ResponseWriter, r *http.Request)
 	}
 	now := h.store.now().UTC()
 	override := &featureOverride{
-		ID: uuid.New(), OrgID: orgID, FeatureID: flag.ID, FeatureKey: flag.Key, IsEnabled: isEnabled,
+		ID: uuid.New(), OrgID: orgID, FeatureID: featureID, FeatureKey: flag.Key, IsEnabled: isEnabled,
 		Expires: expires, Config: configValue, Reason: reason, CreatedBy: &creator, CreatedAt: now,
 	}
 	var expiresAt *time.Time
@@ -334,7 +334,7 @@ func (h *handlers) createFeatureOverride(w http.ResponseWriter, r *http.Request)
 		expiresAt = &instant
 	}
 	if err := entitlements.Grant(ctx, h.store.Pool, entitlements.GrantParams{
-		ID: override.ID, OrgID: orgID, FeatureID: flag.ID, IsEnabled: isEnabled, ExpiresAt: expiresAt,
+		ID: override.ID, OrgID: orgID, FeatureID: featureID, IsEnabled: isEnabled, ExpiresAt: expiresAt,
 		ConfigJSON: string(configText), Reason: reason, CreatedBy: &creator, Now: now,
 	}); err != nil {
 		h.internalError(ctx, w, "insert feature override", err)

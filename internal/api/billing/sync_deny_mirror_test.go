@@ -87,19 +87,19 @@ func decision(t *testing.T, feature string, overrideEnabled *bool, licenseJSON [
 	return licensing.Decide(feature, state).Allowed
 }
 
-// CHAOS-14804: the sync rewrites a plan bundle's retired key as ask_dev: true in the license JSON. An organization whose admin
-// denied the retired grant on an override stays denied only because migration 0171 mirrored that deny as an ask_dev deny
-// override (an active override wins over the license JSON). Without the mirror the same rewrite opens it.
-func TestSyncRewriteKeepsAMirroredLegacyDenyDenied(t *testing.T) {
+// CHAOS-14926: the sync rewrites a plan bundle's agent_context_runtime key as agent_context_runtime: true in the license
+// JSON. Through the real licensing.LoadState and Decide that opens hosted MCP (agent_context_runtime) and not the chat
+// (ask_dev), and an admin's agent_context_runtime deny override still wins over the rewrite.
+func TestSyncRewriteOfAnMCPBundleOpensAgentContextRuntimeNotAskDev(t *testing.T) {
 	licenseJSON := rewrittenLicenseJSON(t, `["git_sync", "agent_context_runtime"]`)
 	deny := false
-	if !decision(t, "ask_dev", nil, licenseJSON) {
-		t.Fatalf("control: the rewrite %s does not open ask_dev for an organization with no ask_dev row", licenseJSON)
+	if !decision(t, "agent_context_runtime", nil, licenseJSON) {
+		t.Fatalf("the rewrite %s does not open agent_context_runtime for an organization with no override row", licenseJSON)
 	}
-	if decision(t, "ask_dev", &deny, licenseJSON) {
-		t.Fatalf("the rewrite %s opened ask_dev over a mirrored ask_dev deny override", licenseJSON)
+	if decision(t, "ask_dev", nil, licenseJSON) {
+		t.Fatalf("the rewrite %s opened ask_dev from an agent_context_runtime bundle", licenseJSON)
 	}
 	if decision(t, "agent_context_runtime", &deny, licenseJSON) {
-		t.Fatalf("the legacy deny override no longer denies after the rewrite %s", licenseJSON)
+		t.Fatalf("an agent_context_runtime deny override no longer denies after the rewrite %s", licenseJSON)
 	}
 }

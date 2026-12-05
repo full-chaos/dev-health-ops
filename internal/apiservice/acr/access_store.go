@@ -283,11 +283,9 @@ func (s AccessStore) postgresFacts(ctx context.Context, query AccessQuery) (Prin
 	if err != nil {
 		return PrincipalAccess{}, policy.UserState{}, false, fmt.Errorf("%s decision: %w", agentContextRuntimeFeatureKey, err)
 	}
-	// CHAOS-3695 (chris 2026-08-10, "ACR = Ask Dev"): agent_context_runtime is
-	// ask_dev OR the legacy agent_context_runtime grant. No org loses ACR while
-	// the legacy grants retire (CHAOS-12292); an org with ask_dev alone gains it.
-	access.AskDev, access.AgentContextRuntime = askDev.Allowed, askDev.Allowed || runtime.Allowed
-	access.ACRBasis = licensing.ACREntitlementBasis(askDev.Allowed, runtime.Allowed)
+	// CHAOS-14926 (owner decision on CHAOS-14922): hosted MCP (agent_context_runtime) and the
+	// in-app chat (ask_dev) are two entitlements; each comes from its own grant.
+	access.AskDev, access.AgentContextRuntime = askDev.Allowed, runtime.Allowed
 	return access, user, userFound, nil
 }
 

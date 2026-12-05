@@ -21,7 +21,7 @@ import (
 )
 
 // The self-service acr_service_model toggle (CHAOS-10243): an org admin on a
-// team or enterprise plan with ACR (ask_dev or agent_context_runtime, CHAOS-3695)
+// team or enterprise plan with ask_dev or agent_context_runtime
 // turns ACR AI features on or off for their own org. It writes the org's org_feature_overrides row,
 // which the acr entitlement route (internal/apiservice/acr) already serves.
 const (
@@ -110,7 +110,6 @@ type serviceModelState struct {
 	tier        string
 	tierAllowed bool
 	acrAllowed  bool
-	acrBasis    string
 	control     string
 	override    *bool
 }
@@ -127,8 +126,9 @@ func (s serviceModelState) ineligibleReason() string {
 	return ""
 }
 
-// serviceModelAskDevFeature is the Ask Dev feature: with the legacy
-// agent_context_runtime grant, it is the toggle's ACR precondition (CHAOS-3695).
+// serviceModelAskDevFeature is the Ask Dev feature: with agent_context_runtime, it
+// is the toggle's precondition. The toggle switches the org's AI features for both
+// surfaces (hosted MCP and the in-app chat) and grants neither (CHAOS-14926, acp C3).
 const serviceModelAskDevFeature = "ask_dev"
 
 func (h *handlers) loadServiceModelState(ctx context.Context, q serviceModelQueryer, org uuid.UUID, override *serviceModelOverride) (serviceModelState, error) {
@@ -169,12 +169,10 @@ func (h *handlers) loadServiceModelState(ctx context.Context, q serviceModelQuer
 		registered:  service.Registered,
 		tier:        tier,
 		tierAllowed: have >= want,
-		// CHAOS-3695 ("ACR = Ask Dev"): the ACR precondition is ask_dev OR the
-		// legacy agent_context_runtime grant (CHAOS-12292 retires the latter).
+		// The precondition is ask_dev OR agent_context_runtime: either surface's
+		// grant lets an org admin switch its AI features (CHAOS-14926, acp C3).
 		acrAllowed: licensing.Decide(serviceModelAskDevFeature, askDev).Allowed ||
 			licensing.Decide(serviceModelACRFeature, acr).Allowed,
-		acrBasis: licensing.ACREntitlementBasis(licensing.Decide(serviceModelAskDevFeature, askDev).Allowed,
-			licensing.Decide(serviceModelACRFeature, acr).Allowed),
 		control:  control,
 		override: overrideEnabled,
 	}, nil
@@ -302,8 +300,7 @@ func (h *handlers) putServiceModel(w http.ResponseWriter, r *http.Request) {
 	logOutcome := func(outcome string, after bool) {
 		h.logger.InfoContext(ctx, "admin: acr_service_model self-service toggle",
 			"org_id", org.String(), "actor_user_id", actor.String(), "requested_enabled", enabled,
-			"old_enabled", before.enabled, "new_enabled", after, "control", before.control, "outcome", outcome,
-			"acr_entitlement_basis", before.acrBasis)
+			"old_enabled", before.enabled, "new_enabled", after, "control", before.control, "outcome", outcome)
 	}
 	if override != nil && before.control != serviceModelControlSelfService {
 		logOutcome("refused_managed", before.enabled)

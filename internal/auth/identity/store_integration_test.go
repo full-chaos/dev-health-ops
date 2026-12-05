@@ -218,7 +218,7 @@ func TestRuntimeRoleUsesItsDefaultSearchPath(t *testing.T) {
 func TestByEmailMatchesLowerEmailAndRefusesTwoRows(t *testing.T) {
 	e := getEnv(t)
 	ctx := context.Background()
-	lower := uniqueEmail("case")
+	lower := uniqueEmailCom("case")
 	upper := "CASE" + lower[len("case"):]
 	hash := testBcrypt
 	id, err := e.store.ProvisionLocal(ctx, LocalProvisionRequest{Email: upper, PasswordHash: &hash})

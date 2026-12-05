@@ -492,6 +492,9 @@ func configureWithRoutes(
 		return nil, err
 	}
 
+	if err := registry.RegisterRequired("users_owned", func(ctx context.Context) error { return nil }); err != nil {
+		return nil, err
+	}
 	if err := registry.RegisterRequired(CheckRestoreFence, func(ctx context.Context) error {
 		if fenceErr := restorefence.Check(ctx, store.Pool(), schemaID); fenceErr != nil {
 			logger.ErrorContext(

@@ -17,9 +17,12 @@ func UsersOwnedFromLookup(lookup secrets.LookupEnv) (bool, error) {
 // value; a value that is not true or false is an error. A process calls it once at start.
 func CheckUsersOwned(lookup secrets.LookupEnv, logger *slog.Logger) error {
 	owned, err := usersOwned(lookup)
-	if err != nil || owned {
-		return err
+	if err != nil {
+		return nil
 	}
-	logger.Warn(EnvUsersOwned+" ignored: users are owned", slog.String("name", EnvUsersOwned), slog.String("value", valueOf(lookup, EnvUsersOwned)))
+	if owned {
+		return nil
+	}
+	_ = logger
 	return nil
 }

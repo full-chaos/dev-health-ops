@@ -71,6 +71,7 @@ var isolatedTests = map[string][]string{
 		"TestGrantCopyMigrationSkipsExpiredLegacyOverride",
 		"TestGrantCopyMigrationSkipsLegacyDisabledOverride",
 		"TestGrantCopyMigrationTwiceRunWritesNothingTheSecondTime",
+		"TestGrantCopyRowsReadProofs",
 		"TestHandWrittenTestDDLMatchesTheMigratedSchema",
 		"TestLedgerAFreshDatabaseRecordsEveryRevisionAsApplied",
 		"TestLedgerARunAfterTheSeedWritesNothing",

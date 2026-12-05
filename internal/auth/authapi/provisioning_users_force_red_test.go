@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -94,6 +95,18 @@ func TestUsersForceDeleteAnswersAndLogsTheRowsNulledByTheErase(t *testing.T) {
 	if len(lines) != 1 || lines[0]["rows_nulled_by_erase"] != float64(10) || !reflect.DeepEqual(lines[0]["nulled_by_erase"], columns) ||
 		lines[0]["operation"] != opUsersDelete {
 		t.Errorf("count log lines %v, want one with rows_nulled_by_erase 10 and nulled_by_erase %v", lines, columns)
+	}
+	if len(lines) == 1 {
+		// The line holds the fixed column names and their counts only: no principal id, email or other user data.
+		var lineKeys []string
+		for key := range lines[0] {
+			lineKeys = append(lineKeys, key)
+		}
+		sort.Strings(lineKeys)
+		wantKeys := []string{"audit_request_id", "level", "msg", "nulled_by_erase", "operation", "rows_nulled_by_erase", "time"}
+		if !reflect.DeepEqual(lineKeys, wantKeys) {
+			t.Errorf("count log line keys %v, want %v", lineKeys, wantKeys)
+		}
 	}
 
 	none := newUsersAdminFixture(t)

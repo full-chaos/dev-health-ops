@@ -305,8 +305,27 @@ func TestFormExecAcpT45dGoprePostgres(t *testing.T) {
 	if err := env.admin.QueryRow(ctx, `SELECT max(version) FROM auth.schema_migrations`).Scan(&version); err != nil {
 		t.Fatalf("read the auth schema version: %v", err)
 	}
-	if version != 58 || env.lastVersion != 58 {
-		t.Fatalf("the auth schema is at %d (last embedded %d), want 58 (0058_principal_user_delete_guard)", version, env.lastVersion)
+	// CI tests the merge ref (ops main + this branch), whose auth lineage may run past 0058: at origin/main 1bcda3fdfac,
+	// 0059_organization_tier_intent_seq.sql:7 (ALTER TABLE organizations ADD COLUMN tier_intent_seq) and
+	// 0060_sso_domain_proofs.sql:13-34 (CREATE TABLE sso_domain_proofs and its two audit_commit_guard triggers), both in
+	// the auth schema. Apply takes no target version, so the leg applies the lineage head and holds that no migration
+	// past 0058 names a table of the 7 rows or grants or revokes anything.
+	if version < 58 || version != env.lastVersion {
+		t.Fatalf("the auth schema is at %d (last embedded %d), want the lineage head, at least 58 (0058_principal_user_delete_guard)", version, env.lastVersion)
+	}
+	migrations, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	touches := regexp.MustCompile(`(?i)\b(users|billing_audit_log|impersonation_sessions|refunds|grant|revoke)\b`)
+	for _, m := range migrations {
+		if m.Version <= 58 {
+			continue
+		}
+		if hit := touches.FindString(m.SQL); hit != "" {
+			t.Fatalf("auth migration %04d_%s names %q: it may change the 7 grant-option rows; read it before this leg passes", m.Version, m.Name, hit)
+		}
+		t.Logf("T45DGOPRE auth migration %04d_%s (past 0058) names no table of the 7 rows and no GRANT / REVOKE", m.Version, m.Name)
 	}
 	t.Logf("T45DGOPRE auth schema version %d, users owned + SSO providers owned grants applied", version)
 

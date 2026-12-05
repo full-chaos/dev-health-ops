@@ -63,8 +63,8 @@ func checkOwnedRun(t *testing.T, label string, values map[string]string, warn bo
 		}
 		return
 	}
-	want := `"msg":"AUTH_USERS_OWNED ignored: users are owned","name":"AUTH_USERS_OWNED","value":` + strconv.Quote(values["AUTH_USERS_OWNED"]) + "}"
-	if len(warnings) != 1 || !strings.HasSuffix(warnings[0], want) {
+	want := `"msg":"AUTH_USERS_OWNED ignored: users are owned","name":"AUTH_USERS_OWNED","value":` + strconv.Quote(values["AUTH_USERS_OWNED"]) + ","
+	if len(warnings) != 1 || !strings.Contains(warnings[0], want) || !strings.Contains(warnings[0], `"value_class":`) {
 		t.Errorf("%s: users-owned WARN lines %q, want exactly one ending %q", label, warnings, want)
 	}
 }
@@ -91,16 +91,18 @@ func TestUsersCreateWarnsAndRunsOwnedForEveryValueButTrue(t *testing.T) {
 	}
 }
 
-// A value that is not true or false still stops each verb before any database access, with the existing sentence.
-func TestUsersOwnedVerbsRefuseAMalformedSwitchBeforeConnect(t *testing.T) {
+// A value that is not true or false is one WARN and the verb runs owned: it goes on to connect, never refuses.
+func TestUsersOwnedVerbsWarnOnAMalformedSwitchAndRunOwned(t *testing.T) {
 	for _, verb := range []string{"users-backfill", usersCreateVerb} {
 		var args []string
 		if verb == usersCreateVerb {
 			args = createArgs
 		}
-		code, reached, stdout, stderr := verbRun(t, verb, map[string]string{"AUTH_USERS_OWNED": "maybe"}, goodPassword+"\n", args...)
-		if want := verb + ": AUTH_USERS_OWNED must be true or false\n"; code != cli.ExitFailure || reached || stdout != "" || stderr != want {
-			t.Errorf("%s: exit %d, connect reached %v, stdout %q, stderr %q; want exit %d and stderr %q", verb, code, reached, stdout, stderr, cli.ExitFailure, want)
+		values := map[string]string{"AUTH_USERS_OWNED": "maybe"}
+		code, reached, _, stderr := verbRun(t, verb, values, goodPassword+"\n", args...)
+		checkOwnedRun(t, verb, values, true, code, reached, stderr)
+		if strings.Contains(stderr, "must be true or false") {
+			t.Errorf("%s: stderr %q, want no refusal", verb, stderr)
 		}
 	}
 }

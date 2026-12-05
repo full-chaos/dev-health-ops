@@ -159,3 +159,37 @@ func TestOnlyCheckUsersOwnedReadsTheUsersSwitchInAuthServiceAndAuthMigrate(t *te
 		t.Errorf("%s: a users-not-owned branch name; users are always owned", use)
 	}
 }
+
+// CheckUsersOwned never refuses a start: each caller discards its result, so no exit and no returned error hangs on
+// the switch.
+func TestNoCallerOfCheckUsersOwnedUsesItsResult(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	fset := token.NewFileSet()
+	for _, rel := range []string{"cmd/auth-migrate/main.go", "internal/auth/authruntime/runtime.go", "internal/auth/usersbackfill/command.go"} {
+		file, err := parser.ParseFile(fset, filepath.Join(root, filepath.FromSlash(rel)), nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		isCheck := func(call *ast.CallExpr) bool {
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			return ok && sel.Sel.Name == "CheckUsersOwned"
+		}
+		discarded, all := 0, 0
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.ExprStmt:
+				if call, ok := n.X.(*ast.CallExpr); ok && isCheck(call) {
+					discarded++
+				}
+			case *ast.CallExpr:
+				if isCheck(n) {
+					all++
+				}
+			}
+			return true
+		})
+		if all != 1 || discarded != 1 {
+			t.Errorf("%s: %d calls of CheckUsersOwned, %d with the result discarded, want 1 and 1", rel, all, discarded)
+		}
+	}
+}

@@ -40,11 +40,16 @@ func TestAuthMigrateWarnsOnceForEveryUsersOwnedValueButTrue(t *testing.T) {
 				t.Fatalf("%v %s: %d users-owned WARN lines, want %d; stderr:\n%s", verb, c.name, got, c.warns, stderr.String())
 			}
 		}
-		var stdout, stderr bytes.Buffer
-		lookup := func(name string) (string, bool) { return "yes", name == authconfig.EnvUsersOwned }
-		if code := execute(context.Background(), verb, lookup, &stdout, &stderr); code != 1 ||
-			!strings.Contains(stderr.String(), "configuration error: AUTH_USERS_OWNED must be true or false") {
-			t.Fatalf("%v yes: exit %d stderr %q, want 1 and the must-be-true-or-false error", verb, code, stderr.String())
+		for _, garbage := range []string{"yes", "1", " TRUE x"} {
+			var stdout, stderr bytes.Buffer
+			lookup := func(name string) (string, bool) { return garbage, name == authconfig.EnvUsersOwned }
+			if code := execute(context.Background(), verb, lookup, &stdout, &stderr); code != 1 ||
+				strings.Contains(stderr.String(), "must be true or false") {
+				t.Fatalf("%v %q: exit %d stderr %q, want the run to go on to the missing-URI exit and no refusal", verb, garbage, code, stderr.String())
+			}
+			if got := countUsersOwnedWarns(stderr.String()); got != 1 {
+				t.Fatalf("%v %q: %d users-owned WARN lines, want 1; stderr:\n%s", verb, garbage, got, stderr.String())
+			}
 		}
 	}
 	var stdout, stderr bytes.Buffer

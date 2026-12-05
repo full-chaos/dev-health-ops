@@ -39,7 +39,7 @@ func usersOwnedWarns(t *testing.T, logs string) []string {
 
 // auth-service reads AUTH_USERS_OWNED once at start through authconfig.CheckUsersOwned: unset, empty or false (in the
 // environment or as --users-owned) logs exactly one WARN naming the switch and the value, true logs none, and every
-// value serves the users routes (owned); a value that is not true or false refuses to start.
+// value serves the users routes (owned); a value that is not true or false is one WARN too and runs owned.
 func TestAuthServiceWarnsOnceAndRunsOwnedForEveryUsersOwnedValueButTrue(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -82,18 +82,29 @@ func TestAuthServiceWarnsOnceAndRunsOwnedForEveryUsersOwnedValueButTrue(t *testi
 			}
 		})
 	}
-	for _, value := range []string{"yes", "1", "on"} {
-		var stderr bytes.Buffer
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		if code := Execute(ctx, nil, lookupFrom(map[string]string{
-			authconfig.EnvDatabaseURI:    "postgres://auth@127.0.0.1:1/devhealth",
-			authconfig.EnvSigningKeyFile: "/nonexistent",
-			authconfig.EnvSigningKeyID:   "users-owned-warn-test",
-			authconfig.EnvUsersOwned:     value,
-		}), IO{Stderr: &stderr}); code != 1 || !strings.Contains(stderr.String(), "AUTH_USERS_OWNED must be true or false") {
-			t.Fatalf("%q: exit %d stderr %q, want 1 and the must-be-true-or-false error", value, code, stderr.String())
-		}
+	for _, value := range []string{"yes", "1", "on", " TRUE x"} {
+		t.Run("garbage "+value, func(t *testing.T) {
+			var logs, stderr bytes.Buffer
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			Execute(ctx, nil, lookupFrom(map[string]string{
+				authconfig.EnvDatabaseURI:    "postgres://auth@127.0.0.1:1/devhealth",
+				authconfig.EnvSigningKeyFile: "/nonexistent",
+				authconfig.EnvSigningKeyID:   "users-owned-warn-test",
+				authconfig.EnvUsersOwned:     value,
+			}), IO{Stdout: &logs, Stderr: &stderr})
+			if strings.Contains(stderr.String(), "must be true or false") {
+				t.Fatalf("%q: stderr %q, want no refusal", value, stderr.String())
+			}
+			if got := usersOwnedWarns(t, logs.String()); len(got) != 1 || got[0] != value {
+				t.Fatalf("%q: users-owned WARN values %q, want exactly one; log:\n%s", value, got, logs.String())
+			}
+			owned := usersAdminEnv(false)
+			owned[authconfig.EnvUsersOwned] = value
+			if line := usersRoutesLine(t, startLog(t, owned)); line["mounted"] != "4/4" || line["reason"] != nil {
+				t.Fatalf("users routes %v, want mounted 4/4 and no reason (owned)", line)
+			}
+		})
 	}
 }
 

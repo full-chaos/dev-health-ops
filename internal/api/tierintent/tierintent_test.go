@@ -164,3 +164,25 @@ func TestIntentGaugesEmitZeroWithTheSwitchOff(t *testing.T) {
 		}
 	}
 }
+
+// The loop's batch takes each organization's oldest undelivered intent (the head step sends), keeps the heads that are
+// not dead-lettered and are due, and only then orders and limits: a blocked organization takes no place in the batch.
+func TestDueOrgsReadsEachOrganizationsHeadBeforeTheLimit(t *testing.T) {
+	heads, filter, ok := strings.Cut(dueOrgsSQL, ") heads")
+	if !ok {
+		t.Fatalf("the batch read has no per-organization head sub-select: %s", dueOrgsSQL)
+	}
+	for _, part := range []string{"DISTINCT ON (org_id)", "WHERE delivered_at IS NULL ORDER BY org_id, intent_seq"} {
+		if !strings.Contains(heads, part) {
+			t.Errorf("the head sub-select lacks %q: %s", part, heads)
+		}
+	}
+	if strings.Contains(heads, "dead_lettered_at IS NULL") || strings.Contains(heads, "next_attempt_at <=") {
+		t.Errorf("the head sub-select filters before it picks the head: %s", heads)
+	}
+	for _, part := range []string{"WHERE dead_lettered_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= $1)", "ORDER BY created_at, org_id LIMIT $2"} {
+		if !strings.Contains(filter, part) {
+			t.Errorf("the batch read does not filter, order and limit the heads with %q: %s", part, filter)
+		}
+	}
+}

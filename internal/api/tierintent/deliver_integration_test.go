@@ -339,3 +339,123 @@ func TestBeginReadsTheNewestPendingSeqWithTheFold(t *testing.T) {
 		t.Fatalf("seq 2 delivered, seq 1 dead: %d, want 0", got)
 	}
 }
+
+// seedSQL runs one statement of a test seed.
+func seedSQL(ctx context.Context, t *testing.T, env *tierauth.Env, sql string, args ...any) {
+	t.Helper()
+	if _, err := env.Admin.Exec(ctx, sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// blockedHeads gives the test its organizations by the state of their oldest undelivered intent: dead (dead-lettered,
+// a due intent behind it), backoff (waiting out a backoff, a due intent behind it), due (recorded first), retried (a
+// backoff that has passed, recorded after due) and done (every intent delivered).
+func blockedHeads(ctx context.Context, t *testing.T, env *tierauth.Env) (dead, backoff, due, retried, done uuid.UUID) {
+	t.Helper()
+	dead, backoff = tierOrg(ctx, t, env, "community", strp("stripe")), tierOrg(ctx, t, env, "community", strp("stripe"))
+	due, retried = tierOrg(ctx, t, env, "community", strp("stripe")), tierOrg(ctx, t, env, "community", strp("stripe"))
+	done = tierOrg(ctx, t, env, "community", strp("stripe"))
+	for _, id := range []uuid.UUID{dead, backoff} {
+		record(ctx, t, env, id, "team", nil, SourceStripe)
+		record(ctx, t, env, id, "enterprise", nil, SourceStripe)
+	}
+	seedSQL(ctx, t, env, `UPDATE organization_tier_intents SET dead_lettered_at = now(), attempts = 1 WHERE org_id = $1 AND intent_seq = 1`, dead)
+	seedSQL(ctx, t, env, `UPDATE organization_tier_intents SET next_attempt_at = now() + interval '1 hour', attempts = 1 WHERE org_id = $1 AND intent_seq = 1`, backoff)
+	record(ctx, t, env, due, "team", nil, SourceStripe)
+	record(ctx, t, env, retried, "team", nil, SourceStripe)
+	seedSQL(ctx, t, env, `UPDATE organization_tier_intents SET next_attempt_at = now() - interval '1 minute', attempts = 1 WHERE org_id = $1`, retried)
+	record(ctx, t, env, done, "team", nil, SourceStripe)
+	seedSQL(ctx, t, env, `UPDATE organization_tier_intents SET delivered_at = now(), attempts = 1 WHERE org_id = $1`, done)
+	return dead, backoff, due, retried, done
+}
+
+// The loop's batch holds only organizations whose oldest undelivered intent can be sent now, oldest head first: an
+// organization whose head is dead-lettered or waiting out a backoff takes no place, even with a due intent behind it.
+func TestDueOrgsSkipsAnOrganizationWhoseOldestIntentIsBlocked(t *testing.T) {
+	ctx, env := startEnv(t)
+	dead, backoff, due, retried, _ := blockedHeads(ctx, t, env)
+	d := NewDeliverer(env.Admin, &tierauth.Applier{Env: env}, nil)
+	got, err := d.dueOrgs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != due || got[1] != retried {
+		t.Fatalf("batch %v, want [due %v, retried %v] (dead-lettered head %v and backoff head %v take no place)", got, due, retried, dead, backoff)
+	}
+}
+
+// Every organization in the batch has, under the head read step sends from (oldestSQL), a head that is not
+// dead-lettered and is due, and that head is its oldest undelivered intent.
+func TestDueOrgsReturnsOnlyOrganizationsWhoseOldestIntentIsSendable(t *testing.T) {
+	ctx, env := startEnv(t)
+	dead, backoff, due, retried, done := blockedHeads(ctx, t, env)
+	d := NewDeliverer(env.Admin, &tierauth.Applier{Env: env}, nil)
+	got, err := d.dueOrgs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[uuid.UUID]bool{}
+	for _, org := range got {
+		seen[org] = true
+		tx, err := env.Admin.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id, seq, oldest int64
+		var tier, source string
+		var managedBy *string
+		var attempts int
+		var isDead bool
+		var next *time.Time
+		err = tx.QueryRow(ctx, oldestSQL, org).Scan(&id, &seq, &tier, &managedBy, &source, &attempts, &isDead, &next)
+		if err == nil {
+			err = tx.QueryRow(ctx, `SELECT min(intent_seq) FROM organization_tier_intents WHERE org_id = $1 AND delivered_at IS NULL`, org).Scan(&oldest)
+		}
+		_ = tx.Rollback(ctx)
+		if err != nil {
+			t.Fatalf("%v: head read: %v", org, err)
+		}
+		if isDead || (next != nil && next.After(d.now().UTC())) || seq != oldest {
+			t.Errorf("%v in the batch: head seq %d (oldest undelivered %d) dead %v next %v; want a head step can send now", org, seq, oldest, isDead, next)
+		}
+	}
+	for name, org := range map[string]uuid.UUID{"dead-lettered head": dead, "backoff head": backoff, "all delivered": done} {
+		if seen[org] {
+			t.Errorf("%s %v is in the batch %v", name, org, got)
+		}
+	}
+	if !seen[due] || !seen[retried] || len(got) != 2 {
+		t.Fatalf("batch %v, want exactly the due %v and retried %v organizations", got, due, retried)
+	}
+}
+
+// A full batch of blocked organizations (each a dead-lettered head with a due intent behind it) does not starve a
+// due organization: one pass delivers it and sends nothing for the blocked ones.
+func TestBlockedOrganizationsDoNotStarveADueOrganization(t *testing.T) {
+	ctx, env := startEnv(t)
+	seedSQL(ctx, t, env, `WITH o AS (INSERT INTO public.organizations (id, slug, name, tier, managed_by, is_active, created_at, updated_at)
+		SELECT gen_random_uuid(), 'blocked-org-' || g, 'blocked-org-' || g, 'community', 'stripe', true, now(), now() FROM generate_series(1, $1::int) g RETURNING id)
+		INSERT INTO organization_tier_intents (org_id, intent_seq, tier, source, created_at, attempts, dead_lettered_at)
+		SELECT o.id, s, 'team', 'stripe', now(), CASE WHEN s = 1 THEN 1 ELSE 0 END, CASE WHEN s = 1 THEN now() END FROM o CROSS JOIN generate_series(1, 2) s`, loopOrgs)
+	id := tierOrg(ctx, t, env, "community", strp("stripe"))
+	applier := &tierauth.Applier{Env: env, Down: true}
+	d := NewDeliverer(env.Admin, applier, nil)
+	record(ctx, t, env, id, "team", nil, SourceStripe)
+	if err := d.DeliverOrg(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	applier.Set(false, 0)
+	d.now = func() time.Time { return time.Now().Add(31 * time.Second) }
+	d.Pass(ctx)
+	if intents := tierauth.Intents(ctx, t, env.Admin, id); len(intents) != 1 || !intents[0].Delivered {
+		t.Fatalf("intents %+v, want the due organization's intent delivered by one pass behind %d blocked organizations", intents, loopOrgs)
+	}
+	if tier, _ := env.Tier(ctx, t, id); tier != "team" {
+		t.Fatalf("organizations.tier = %s, want team", tier)
+	}
+	var touched int
+	if err := env.Admin.QueryRow(ctx, `SELECT count(*) FROM organization_tier_intents WHERE org_id <> $1 AND (delivered_at IS NOT NULL OR attempts > CASE WHEN intent_seq = 1 THEN 1 ELSE 0 END)`, id).Scan(&touched); err != nil || touched != 0 {
+		t.Fatalf("blocked intents sent or marked: %d (%v), want 0", touched, err)
+	}
+}

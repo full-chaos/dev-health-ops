@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
@@ -19,6 +20,20 @@ func (h *handlers) updateOrganizationRow(ctx context.Context, orgID uuid.UUID, p
 		return h.store.updateOrganizationTier(ctx, orgID, patch.Tier, h.tierIntents)
 	}
 	return h.store.updateOrganization(ctx, orgID, patch, authActive)
+}
+
+// refusedUnknownTier answers 400 and returns true while auth-service owns the organization writes (AUTH_ORG_WRITES_OWNED)
+// and the PATCH names a tier outside community, team and enterprise: auth-service would refuse the intent, and the dead
+// letter would hold the organization's later intents. It runs before anything is written, so a refusal writes nothing.
+func (h *handlers) refusedUnknownTier(w http.ResponseWriter, patch orgUpdate) bool {
+	if h.orgWriter == nil || patch.Tier == nil {
+		return false
+	}
+	if _, known := licensing.TierRank(*patch.Tier); known {
+		return false
+	}
+	policy.WriteDetail(w, http.StatusBadRequest, "Invalid tier", nil)
+	return true
 }
 
 // adminUpdateInAuth sends the PATCH's name, description and settings to auth-service while it owns the organization

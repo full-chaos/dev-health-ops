@@ -143,6 +143,7 @@ var isolatedTests = map[string][]string{
 		"TestRuntimeLoginIsolationMatrix",
 	},
 	"internal/storage/postgres/authschema": {
+		"TestFormerReaderPassKeepsTheLostSetAndDigest",
 		"TestOwnerMoveRefusals",
 		"TestPredefinedRoleReachableThroughAnIntermediaryIsDetected",
 		"TestPrivilegedPredefinedRoleMembershipIsReported",

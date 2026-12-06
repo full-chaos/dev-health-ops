@@ -2755,7 +2755,8 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					// collection passes no MaxItems, so ItemCapReached can
 					// never fire here and the item cap is necessarily
 					// len-based. MaxPages is 1, so PageBudgetExhausted means a
-					// second artifact page existed and was never fetched.
+					// second artifact page existed and was never fetched. The two
+					// facts are recorded on their own: a run can hit both.
 					// Decode-then-filter BEFORE the per-run cap: a name-filtered
 					// non-report artifact (CHAOS-4588) must not consume the
 					// cap ahead of a real report artifact in the same run.
@@ -2825,7 +2826,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					// excluded, never a loss.
 					// The checks' own wire count replaces the Do calls they made, so a transport resend is counted too.
 					requestsBeforeAdmission := requests
-					artifactItems, noReportItems, artifactsCapped, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifactItems, maxArtifacts)
+					artifactItems, noReportItems, refusedItems, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifactItems, maxArtifacts)
 					requests = requestsBeforeAdmission + admitRequests
 					cursor.Requests = invocationBaseRequests + requests
 					if admitErr != nil {
@@ -2836,13 +2837,27 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					for _, artifact := range noReportItems {
 						cursor.ExcludedArtifactSample = githubTestsAddExcludedSample(cursor.ExcludedArtifactSample, githubTestsNoReportSampleRecord(artifact))
 					}
-					switch {
-					case artifactsCapped:
+					if len(refusedItems) > 0 {
 						cursor = recordGitHubTestsPerRunTruncation(
 							cursor, client, claim, githubTestsRunArtifactsComponent,
 							githubTestsPerRunCapCause, pipeline.RunID, len(artifactItems),
 						)
-					case artPage.PageBudgetExhausted:
+						// One marker per refused artifact, so a refused copy or part of a reported group is located; a re-read
+						// of the run whose marker is still in the sample does not count it again.
+						for _, artifact := range refusedItems {
+							if githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsPerRunCapCause) {
+								continue
+							}
+							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
+								GitHubTestsSkippedArtifact{
+									RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+									Cause: githubTestsPerRunCapCause,
+								},
+							)
+						}
+					}
+					if artPage.PageBudgetExhausted {
 						cursor = recordGitHubTestsPerRunTruncation(
 							cursor, client, claim, githubTestsRunArtifactsComponent,
 							githubTestsPerRunPageBudgetCause, pipeline.RunID, len(artifactItems),

@@ -552,7 +552,8 @@ func (handler GitHubTestsRouteHandler) Collect(
 		// any ChunkedCompleteRouteHandler to CollectChunks, so nothing reaches
 		// this cap. It survives as the oracle/comparison implementation. If a
 		// fixture ever crosses this cap, mirror recordGitHubTestsPerRunTruncation
-		// here rather than treating the refusal as intended behavior.
+		// here rather than treating the refusal as intended behavior. It fails
+		// closed, so it records no marker for a refused artifact.
 		artifacts := make([]githubTestsArtifactPayload, 0, len(artPage.Items))
 		for _, artifactRaw := range artPage.Items {
 			artifact, err := decodeGitHubTestsArtifact(artifactRaw)
@@ -594,13 +595,13 @@ func (handler GitHubTestsRouteHandler) Collect(
 		if artPage.PageBudgetExhausted {
 			return false, ErrPaginationCapExceeded
 		}
-		artifacts, noReportItems, artifactsCapped, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifacts, maxArtifacts)
+		artifacts, noReportItems, refused, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifacts, maxArtifacts)
 		expected -= len(noReportItems)
 		requests += admitRequests
 		if admitErr != nil {
 			return false, admitErr
 		}
-		if artifactsCapped {
+		if len(refused) > 0 {
 			return false, ErrPaginationCapExceeded
 		}
 		for _, artifact := range artifacts {

@@ -89,8 +89,9 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 	}
 	pin := regexp.MustCompile(`^[A-Za-z0-9._/-]+@[0-9a-f]{40}$`)
 	runSteps, uploadSteps := 0, 0
+	drillAt, uploadAt := -1, -1
 	steps, _ := job["steps"].([]any)
-	for _, raw := range steps {
+	for i, raw := range steps {
 		st := authPitrMap(raw)
 		name := fmt.Sprint(st["name"])
 		if st["continue-on-error"] != nil {
@@ -102,6 +103,7 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 			}
 			if strings.HasPrefix(uses, "actions/upload-artifact@") {
 				uploadSteps++
+				uploadAt = i
 				if st["if"] != authPitrUploadIf {
 					add("the upload step must run if: %s (an incomplete scan uploads nothing), got %v", authPitrUploadIf, st["if"])
 				}
@@ -115,6 +117,7 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 		}
 		if run, _ := st["run"].(string); run != "" {
 			runSteps++
+			drillAt = i
 			if strings.TrimSpace(run) != "bash ci/check_auth_pitr_drill.sh" {
 				add("the run step must be exactly bash ci/check_auth_pitr_drill.sh, got %q", run)
 			}
@@ -131,6 +134,8 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 	}
 	if runSteps != 1 || uploadSteps != 1 {
 		add("want exactly one run step and one upload step, got %d and %d", runSteps, uploadSteps)
+	} else if uploadAt < drillAt {
+		add("the upload step must come after the drill step (it reads steps.drill.outputs.scan_complete; before the drill the output is empty and the upload skips)")
 	}
 	for _, m := range regexp.MustCompile(`\$\{\{\s*(.*?)\s*\}\}`).FindAllStringSubmatch(text, -1) {
 		if !slices.Contains(authPitrExprAllowed, m[1]) {

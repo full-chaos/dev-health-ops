@@ -2,10 +2,13 @@ package workerservice
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/jobcontract"
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
+	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/remaining"
 	riverstore "github.com/full-chaos/dev-health-ops/internal/storage/river"
 )
 
@@ -124,5 +127,79 @@ func TestLeaseWaitDoesNotHideAnIdleConsumerWithBacklog(t *testing.T) {
 	got := leaseTestJudge(claim, leaseTestSnapshot(4, 0, 900), leaseTestPolls(t0))
 	if got != verdictStalledBacklog {
 		t.Fatalf("backlog, free capacity, nothing running: verdict %d, want stalled-backlog", got)
+	}
+}
+
+// The prod shape: two remaining-metrics jobs of one organization on a
+// two-slot queue. One runs a long handler while holding the org semaphore; the
+// other waits for it in the remaining budget. That wait is lease contention,
+// so the queue stays healthy for as long as the holder runs.
+func TestRemainingBudgetWaitBehindLongHandlerStaysHealthy(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 6, 2, 30, 12, 0, time.UTC)
+	claim := newClaimLiveness(t0, []string{"metrics"})
+	claim.SetStaleWindow(leaseTestWindow)
+	claim.markRuntimeLive()
+	observer := claimLivenessObserver{liveness: claim}
+	labels := jobruntime.JobLabels{Queue: "metrics", Kind: jobcontract.KindRemainingWorkItemAttribution}
+
+	inventory, err := remaining.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget, err := remaining.NewBudget(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	organizationID := "00000000-0000-4000-8000-000000000301"
+	request := jobruntime.BudgetRequest{
+		Kind:             jobcontract.KindRemainingWorkItemAttribution,
+		OrganizationID:   &organizationID,
+		ConcurrencyScope: "organization",
+		ConcurrencyLimit: 1,
+	}
+	holder, err := budget.Acquire(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+	claim.handlerInvoked("metrics", t0)
+
+	contended := make(chan struct{})
+	var reported sync.Once
+	waiting := request
+	waiting.OnContended = func() {
+		reported.Do(func() {
+			observer.BudgetContended(context.Background(), labels, t0.Add(300*time.Millisecond))
+			close(contended)
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if lease, acquireErr := budget.Acquire(ctx, waiting); acquireErr == nil {
+			lease.Release()
+		}
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	select {
+	case <-contended:
+	case <-time.After(2 * time.Second):
+		t.Error("the remaining budget wait reported no contention")
+	}
+
+	snapshot := riverstore.QueueTelemetrySnapshot{
+		Jobs:            []riverstore.QueueJobTelemetry{{Queue: "metrics", Kind: jobcontract.KindRemainingWorkItemAttribution}},
+		QueueCapacities: []riverstore.QueueCapacityTelemetry{{Queue: "metrics", Capacity: 2, Running: 2}},
+	}
+	for _, at := range []time.Time{t0.Add(10 * time.Second), t0.Add(80 * time.Second), t0.Add(150 * time.Second), t0.Add(344 * time.Second)} {
+		facts := collectQueueFacts(snapshot, claim, at, false)
+		if got := judgeQueue(facts[0]); got != verdictHealthy {
+			t.Fatalf("at +%s (inside %d, lease_waiting %d): verdict %d, want healthy", at.Sub(t0), facts[0].inside, facts[0].leaseWaiting, got)
+		}
 	}
 }

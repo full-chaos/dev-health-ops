@@ -235,7 +235,11 @@ missing is two check FAMILIES no existing dependency probe reproduced:
    its `Begin`): a slot seen stuck before its handler on every poll for longer
    than the window, with no handler activity on the queue for that window, turns
    it red; a job merely between claim and handler, or a busy queue whose handlers
-   keep running, never does. `HandlerInvoked` fires only after every pre-handler gate,
+   keep running, never does. A slot waiting on a full concurrency budget (the
+   Postgres organization lease, or the remaining-metrics in-process organization
+   and ClickHouse read/write semaphores) counts as accounted for, like a slot
+   inside a handler, but only up to the lease TTL plus the window (16 minutes); a
+   longer wait still reads as `slot_stuck_before_handler`. `HandlerInvoked` fires only after every pre-handler gate,
    including the idempotency claim's `Begin` on the WORK pool, so **a job that
    fails at `Begin` produces no evidence: failing jobs are how a stale or
    recreated pooler (CHAOS-4029) turns readiness red**. This replaced the

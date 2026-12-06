@@ -1,0 +1,177 @@
+package authschema
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// The former workload reader read and revoke belong to the Apply pass (auth-migrate, the reader lists' union) only:
+// the auth-grants Job runs Grants without the reader lists, where every session reader would look like a former one.
+// The census pins that by source: Options.formerReaderPass is set in exactly one place, func apply, and every call into
+// the former-reader code sits in applyRuntimeGrants under "if options.formerReaderPass".
+
+var formerReaderFuncs = []string{"formerWorkloadReaders", "formerReaderRevokes", "formerReaderNarrowing"}
+
+func TestFormerReaderCodeRunsOnlyInTheApplyPass(t *testing.T) {
+	paths, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	files := map[string]*ast.File{}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[path] = file
+	}
+	if len(files) == 0 {
+		t.Fatal("no package sources found")
+	}
+	for _, finding := range formerReaderPassFindings(files) {
+		t.Error(finding)
+	}
+}
+
+// TestFormerReaderCensusCatchesAGrantsPassCall runs the census over planted source, so a census that stopped matching
+// cannot pass unnoticed.
+func TestFormerReaderCensusCatchesAGrantsPassCall(t *testing.T) {
+	const planted = `package p
+func apply(options Options) { options.formerReaderPass = true }
+func grants(options Options) { options.formerReaderPass = true }
+func applyRuntimeGrants(options Options) {
+	if options.formerReaderPass {
+		formerWorkloadReaders()
+		formerReaderRevokes()
+		formerReaderNarrowing()
+	}
+	formerReaderNarrowing()
+}
+func applyGrantsAndVerify() { formerWorkloadReaders() }
+`
+	file, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := formerReaderPassFindings(map[string]*ast.File{"apply.go": file})
+	want := []string{
+		"apply.go: formerReaderNarrowing called outside \"if options.formerReaderPass\" in applyRuntimeGrants",
+		"apply.go: formerReaderPass is set in apply.go/apply, apply.go/grants; want only apply.go/apply",
+		"apply.go: formerWorkloadReaders called in applyGrantsAndVerify; want only applyRuntimeGrants",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	clean := `package p
+func apply(options Options) { options.formerReaderPass = true }
+func applyRuntimeGrants(options Options) {
+	if options.formerReaderPass {
+		formerWorkloadReaders()
+		formerReaderRevokes()
+		formerReaderNarrowing()
+	}
+}
+`
+	file, err = parser.ParseFile(token.NewFileSet(), "clean.go", clean, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := formerReaderPassFindings(map[string]*ast.File{"apply.go": file}); len(got) != 0 {
+		t.Fatalf("findings on clean source: %v", got)
+	}
+}
+
+// formerReaderPassFindings names every place where the former-reader code could run outside the Apply pass.
+func formerReaderPassFindings(files map[string]*ast.File) []string {
+	var findings, setters []string
+	called := map[string]bool{}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		for _, decl := range files[name].Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			var stack []ast.Node
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if n == nil {
+					stack = stack[:len(stack)-1]
+					return true
+				}
+				stack = append(stack, n)
+				switch node := n.(type) {
+				case *ast.AssignStmt:
+					for _, lhs := range node.Lhs {
+						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "formerReaderPass" {
+							setters = append(setters, name+"/"+fn.Name.Name)
+						}
+					}
+				case *ast.KeyValueExpr:
+					if key, ok := node.Key.(*ast.Ident); ok && key.Name == "formerReaderPass" {
+						setters = append(setters, name+"/"+fn.Name.Name)
+					}
+				case *ast.CallExpr:
+					ident, ok := node.Fun.(*ast.Ident)
+					if !ok || !slices.Contains(formerReaderFuncs, ident.Name) {
+						return true
+					}
+					called[ident.Name] = true
+					if fn.Name.Name != "applyRuntimeGrants" {
+						findings = append(findings, name+": "+ident.Name+" called in "+fn.Name.Name+"; want only applyRuntimeGrants")
+						return true
+					}
+					if !underFormerReaderPass(stack) {
+						findings = append(findings, name+": "+ident.Name+" called outside \"if options.formerReaderPass\" in applyRuntimeGrants")
+					}
+				}
+				return true
+			})
+		}
+	}
+	if len(setters) != 1 || setters[0] != "apply.go/apply" {
+		where := strings.Join(setters, ", ")
+		if where == "" {
+			where = "no function"
+		}
+		findings = append(findings, "apply.go: formerReaderPass is set in "+where+"; want only apply.go/apply")
+	}
+	for _, name := range formerReaderFuncs {
+		if !called[name] {
+			findings = append(findings, "census: no call of "+name+" found; a rename leaves the census blind")
+		}
+	}
+	sort.Strings(findings)
+	return findings
+}
+
+// underFormerReaderPass reports whether a node on stack is the body of "if options.formerReaderPass".
+func underFormerReaderPass(stack []ast.Node) bool {
+	for i, n := range stack {
+		ifStmt, ok := n.(*ast.IfStmt)
+		if !ok || i+1 >= len(stack) || stack[i+1] != ifStmt.Body {
+			continue
+		}
+		sel, ok := ifStmt.Cond.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "formerReaderPass" {
+			continue
+		}
+		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "options" {
+			return true
+		}
+	}
+	return false
+}

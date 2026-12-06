@@ -52,7 +52,7 @@ leak_scan() { # directory, values file, optional file for the names cleared
     echo "FAIL: scanner error on the cleared list" >&2
     return 2
   fi
-  if ! list="$(mktemp "/proc/drill-plant/list.XXXXXX")"; then
+  if ! list="$(mktemp "$dir.list.XXXXXX")"; then
     echo "FAIL: scanner error on the file list" >&2
     return 2
   fi

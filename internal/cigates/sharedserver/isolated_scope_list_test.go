@@ -144,6 +144,7 @@ var isolatedTests = map[string][]string{
 	},
 	"internal/storage/postgres/authschema": {
 		"TestFormerReaderPassKeepsTheLostSetAndDigest",
+		"TestFormerWorkloadReaderWithAnUnusableRoleNameIsSkipped",
 		"TestOwnerMoveRefusals",
 		"TestPredefinedRoleReachableThroughAnIntermediaryIsDetected",
 		"TestPrivilegedPredefinedRoleMembershipIsReported",

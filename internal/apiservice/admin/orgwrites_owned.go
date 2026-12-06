@@ -22,25 +22,19 @@ func (h *handlers) updateOrganizationRow(ctx context.Context, orgID uuid.UUID, p
 	return h.store.updateOrganization(ctx, orgID, patch, authActive)
 }
 
-// refusedUnknownTier answers 400 and returns true while auth-service owns the organization writes (AUTH_ORG_WRITES_OWNED)
-// and the PATCH names a tier outside community, team and enterprise: auth-service would refuse the intent, and the dead
-// letter would hold the organization's later intents. It runs before anything is written, so a refusal writes nothing.
-func (h *handlers) refusedUnknownTier(w http.ResponseWriter, patch orgUpdate) bool {
-	if h.orgWriter == nil || patch.Tier == nil {
-		return false
-	}
-	if _, known := licensing.TierRank(*patch.Tier); known {
-		return false
-	}
-	policy.WriteDetail(w, http.StatusBadRequest, "Invalid tier", nil)
-	return true
-}
-
 // adminUpdateInAuth sends the PATCH's name, description and settings to auth-service while it owns the organization
-// writes (AUTH_ORG_WRITES_OWNED), before anything else is written: a refusal writes nothing. A PATCH that names none of
-// them makes no call. It answers and returns false on any refusal: auth's actor refusal is go-api's superuser 403, an
-// organization auth-service does not hold is 404, a name outside 1 to 255 characters is 422, anything else is 503.
+// writes (AUTH_ORG_WRITES_OWNED), before anything else is written: a refusal writes nothing. A tier outside community,
+// team and enterprise is refused first with 400 (auth-service would refuse the intent and its dead letter would hold the
+// organization's later intents). A PATCH that names none of them makes no call. It answers and returns false on any
+// refusal: auth's actor refusal is go-api's superuser 403, an organization auth-service does not hold is 404, a name
+// outside 1 to 255 characters is 422, anything else is 503.
 func (h *handlers) adminUpdateInAuth(w http.ResponseWriter, r *http.Request, orgID uuid.UUID, patch orgUpdate) bool {
+	if patch.Tier != nil {
+		if _, known := licensing.TierRank(*patch.Tier); !known {
+			policy.WriteDetail(w, http.StatusBadRequest, "Invalid tier", nil)
+			return false
+		}
+	}
 	if patch.Name == nil && patch.Description == nil && patch.Settings == nil {
 		return true
 	}

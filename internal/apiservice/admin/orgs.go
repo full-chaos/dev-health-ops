@@ -363,9 +363,6 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
 		return
 	}
-	if h.refusedUnknownTier(w, patch) {
-		return
-	}
 	var authActive orgAuthStateFunc
 	if h.orgWriter != nil && !h.adminUpdateInAuth(w, r, orgID, patch) {
 		return

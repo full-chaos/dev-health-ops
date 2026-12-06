@@ -171,3 +171,78 @@ func TestHealthcheckLogsNothingForAGarbageOwnedSwitch(t *testing.T) {
 		}
 	}
 }
+
+// platformRolesSwitch is AUTH_PLATFORM_ROLES_OWNED; platformRolesChildEnv carries its value to
+// TestAuthServiceGarbagePlatformRolesSwitchStartChild, which runs only in a child process.
+const (
+	platformRolesSwitch   = "AUTH_PLATFORM_ROLES_OWNED"
+	platformRolesChildEnv = "AUTHRUNTIME_PLATFORM_ROLES_CHILD"
+)
+
+// A value of AUTH_PLATFORM_ROLES_OWNED that is not true or false starts auth-service with the switch on (fail closed):
+// one WARN naming the switch with value_class invalid, the value length and resolved on, never the value, and one tick
+// of auth_owned_switch_ignored_total for it per start. Each value runs in a new process, so the meter provider is the
+// one Execute installs.
+func TestAuthServiceStartsOnAGarbagePlatformRolesSwitchWithOneWarnAndATick(t *testing.T) {
+	for _, value := range []string{"maybe", "sk-test-0000000000000000synthetic"} {
+		child := exec.Command(os.Args[0], "-test.run=^TestAuthServiceGarbagePlatformRolesSwitchStartChild$", "-test.v", "-test.count=1")
+		child.Env = append(os.Environ(), platformRolesChildEnv+"="+value)
+		out, err := child.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: TestAuthServiceGarbagePlatformRolesSwitchStartChild") {
+			t.Errorf("%s=%q: child start %v; output:\n%s", platformRolesSwitch, value, err, out)
+		}
+	}
+}
+
+// The child of TestAuthServiceStartsOnAGarbagePlatformRolesSwitchWithOneWarnAndATick: nothing installs a meter provider
+// before Execute.
+func TestAuthServiceGarbagePlatformRolesSwitchStartChild(t *testing.T) {
+	value := os.Getenv(platformRolesChildEnv)
+	if value == "" {
+		t.Skip("runs only as the child of TestAuthServiceStartsOnAGarbagePlatformRolesSwitchWithOneWarnAndATick")
+	}
+	var logs bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	Execute(ctx, nil, lookupFrom(ownedSwitchEnv(platformRolesSwitch, &value)), IO{Stdout: &logs, Stderr: &logs})
+	if strings.Contains(logs.String(), "must be true or false") {
+		t.Fatalf("%s=%q: the start refused the value; log:\n%s", platformRolesSwitch, value, logs.String())
+	}
+	raw := ""
+	if len(value) > 8 {
+		raw = value
+	}
+	records := ownedSwitchRecords(t, logs.String(), platformRolesSwitch, raw)
+	if len(records) != 1 {
+		t.Fatalf("%s=%q: %d records name the switch, want 1; log:\n%s", platformRolesSwitch, value, len(records), logs.String())
+	}
+	r := records[0]
+	if r["level"] != "WARN" || r["msg"] != platformRolesSwitch+" ignored: not true or false, the switch is on" || r["name"] != platformRolesSwitch ||
+		r["value_class"] != "invalid" || r["value_len"] != float64(len(value)) || r["resolved"] != "on" {
+		t.Errorf("%s=%q: record %v, want the WARN with value_class invalid, value_len %d and resolved on", platformRolesSwitch, value, r, len(value))
+	}
+	if ticks := ownedSwitchTicks(t, platformRolesSwitch); ticks != 1 {
+		t.Errorf("%s=%q: counter %v after one start, want 1", platformRolesSwitch, value, ticks)
+	}
+}
+
+// Unset, empty, true and false are valid: no record names AUTH_PLATFORM_ROLES_OWNED, at any level, and no tick.
+func TestAuthServiceLogsNothingForAValidPlatformRolesSwitch(t *testing.T) {
+	for _, value := range []*string{nil, ownedSwitchValue(""), ownedSwitchValue("true"), ownedSwitchValue(" FALSE ")} {
+		before := ownedSwitchTicks(t, platformRolesSwitch)
+		var logs bytes.Buffer
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		Execute(ctx, nil, lookupFrom(ownedSwitchEnv(platformRolesSwitch, value)), IO{Stdout: &logs, Stderr: &logs})
+		shown := "<unset>"
+		if value != nil {
+			shown = *value
+		}
+		if records := ownedSwitchRecords(t, logs.String(), platformRolesSwitch, ""); len(records) != 0 {
+			t.Errorf("%s=%q: records %v name the switch, want none", platformRolesSwitch, shown, records)
+		}
+		if after := ownedSwitchTicks(t, platformRolesSwitch); after != before {
+			t.Errorf("%s=%q: counter %v -> %v, want no tick", platformRolesSwitch, shown, before, after)
+		}
+	}
+}

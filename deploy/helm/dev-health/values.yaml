@@ -651,8 +651,9 @@ authService:
     #    devhealth_api and devhealth_query_api are the session readers before and
     #    after the roll and both held the platform role reads before it, with an
     #    unchanged workloadReaderRoles and a platform-only loss in that roll;
-    #    otherwise use the digest the refusal prints, after checking its lost
-    #    list (never edit a pin by hand).
+    #    otherwise leave it empty: if the grants pass succeeds, proceed; use
+    #    the digest a narrowing refusal prints only after that refusal and a
+    #    check of its lost list (never edit a pin by hand).
     acknowledgeGrantNarrowing: ""
     hookEvents: [pre-install, pre-upgrade]
     # -- CHAOS-10581: the grants-only pass (`auth-migrate grants`) after the ops

@@ -156,6 +156,12 @@ func Execute(
 		}
 		return 0
 	}
+	// A value of AUTH_PLATFORM_ROLES_OWNED that is not a bool reads as on, as go-api reads it: one WARN, before the
+	// database settings are read and before any refusal (the query-api leg's "is on: AUTH_PROXY_SESSIONS must be on too"
+	// included).
+	if on, valid := rule.OwnedFromLookup(lookup); !valid {
+		ownedswitch.Warn(lookup, logging.NewJSON(stderr, slog.LevelInfo), false, rule.OwnedEnv, on)
+	}
 
 	migrationURI, source, ok := resolveMigrationDatabaseURI(lookup, stderr, *applyAndCheck)
 	if !ok {
@@ -217,11 +223,6 @@ func Execute(
 	apiRole := defaultAPIRole
 	if value, present := lookup("API_DATABASE_ROLE"); present && strings.TrimSpace(value) != "" {
 		apiRole = value
-	}
-	// A value of AUTH_PLATFORM_ROLES_OWNED that is not a bool reads as on, as go-api reads it: one WARN, before any
-	// refusal (the query-api leg's "is on: AUTH_PROXY_SESSIONS must be on too" included).
-	if on, valid := rule.OwnedFromLookup(lookup); !valid {
-		ownedswitch.Warn(lookup, infoLogger, false, rule.OwnedEnv, on)
 	}
 	apiPosture, sessionsOwnedByAuth, err := apiPostureFromLookup(lookup)
 	if err != nil {

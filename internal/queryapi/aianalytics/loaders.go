@@ -266,22 +266,26 @@ func scopeFilter(bindings *[]clickhouse.Binding, repoID string, repoIDs []string
 	return out
 }
 
-// dedupedPRs collapses git_pull_requests to the latest version of each
-// (repo, number) inside the event window. The candidate stage keeps every key
-// with ANY version in the window because merged_at changes between versions.
+// dedupedPRs reads git_pull_requests FINAL: one whole stored version of each
+// (repo, number), the one a merge keeps. A per-column argMax would skip a NULL
+// a newer version states and refill it from an older version (CHAOS-15003).
+// Every WHERE term next to FINAL stays on a sort-key column (org_id, repo_id,
+// number) so FINAL never sees a version removed by a non-key filter. The
+// candidate stage keeps every key with ANY version in the window because
+// merged_at changes between versions; it only builds a key set, so it is raw.
 func dedupedPRs(bindings *[]clickhouse.Binding, repoID string, repoIDs []string, useIDs bool) string {
 	sf := scopeFilter(bindings, repoID, repoIDs, useIDs)
 	return `SELECT
         pr.repo_id AS repo_id,
         pr.number AS number,
-        argMax(pr.created_at, pr.last_synced) AS created_at,
-        argMax(pr.merged_at, pr.last_synced) AS merged_at,
-        argMax(pr.first_review_at, pr.last_synced) AS first_review_at,
-        argMax(pr.comments_count, pr.last_synced) AS comments_count,
-        argMax(pr.additions, pr.last_synced) AS additions,
-        argMax(pr.deletions, pr.last_synced) AS deletions,
-        argMax(pr.author_name, pr.last_synced) AS author_name
-    FROM git_pull_requests AS pr
+        pr.created_at AS created_at,
+        pr.merged_at AS merged_at,
+        pr.first_review_at AS first_review_at,
+        pr.comments_count AS comments_count,
+        pr.additions AS additions,
+        pr.deletions AS deletions,
+        pr.author_name AS author_name
+    FROM git_pull_requests AS pr FINAL
     WHERE 1 = 1
       ` + sf + `
       AND pr.org_id = {org_id:String}
@@ -291,8 +295,7 @@ func dedupedPRs(bindings *[]clickhouse.Binding, repoID string, repoIDs []string,
           WHERE ` + eventWindowFilter() + `
             ` + sf + `
             AND pr.org_id = {org_id:String}
-      )
-    GROUP BY pr.repo_id, pr.number`
+      )`
 }
 
 // prAttributionSubquery is the deduplicated (repo, number, kind) map over

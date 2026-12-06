@@ -2,6 +2,8 @@ package devhealth_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -76,9 +78,12 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 		}
 		// The Valkey Deployment gained its Recreate strategy after the base: that one block is left out of
 		// both sides, and the rest of the document is compared like every other document.
-		base, baseValkey := splitValkeyDeployment(t, render(baseDir+"/deploy/helm/dev-health"))
-		base = withoutRetiredHS256Key(t, name, base, strings.Count(render("."), "kind: Deployment\nmetadata:\n  name: a-dev-health-go-api\n"))
-		tip, tipValkey := splitValkeyDeployment(t, render("."))
+		rawBase, rawTip := render(baseDir+"/deploy/helm/dev-health"), render(".")
+		baseDigest := workerConfigDigest(t, name+" base", rawBase)
+		tipDigest := workerConfigDigest(t, name+" tip", rawTip)
+		base, baseValkey := splitValkeyDeployment(t, rawBase)
+		base = withoutRetiredHS256Key(t, name, base, strings.Count(rawTip, "kind: Deployment\nmetadata:\n  name: a-dev-health-go-api\n"))
+		tip, tipValkey := splitValkeyDeployment(t, rawTip)
 		// The auth-service container gained an always-rendered OTEL_ENABLED "false" (tracing off by
 		// default) after the base: that one entry is left out of the tip, exactly once where auth-service renders.
 		otelOff := "            - name: OTEL_ENABLED\n              value: \"false\"\n"
@@ -87,12 +92,17 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 		}
 		tip = strings.ReplaceAll(tip, otelOff, "")
 		// The chart default config.OTEL_ENABLED moved from "true" to "false" after the base (CHAOS-15035): the
-		// ConfigMap entries are restored to the base's.
-		tip = strings.ReplaceAll(tip, "  OTEL_ENABLED: \"false\"\n", "  OTEL_ENABLED: \"true\"\n")
-		// The pod-template checksum of that ConfigMap changes with it, on both sides: the digests are blanked.
-		configSum := regexp.MustCompile(`checksum/config: [0-9a-f]{64}`)
-		base = configSum.ReplaceAllString(base, "checksum/config: sum")
-		tip = configSum.ReplaceAllString(tip, "checksum/config: sum")
+		// ConfigMap entries are restored to the base's, in ConfigMap documents only.
+		tipDocs := strings.Split(tip, "\n---\n")
+		for i, doc := range tipDocs {
+			if strings.Contains(doc, "\nkind: ConfigMap\n") {
+				tipDocs[i] = strings.ReplaceAll(doc, "\n  OTEL_ENABLED: \"false\"\n", "\n  OTEL_ENABLED: \"true\"\n")
+			}
+		}
+		tip = strings.Join(tipDocs, "\n---\n")
+		// Every worker group's checksum/config was proven above to hash its own side's ConfigMap output; the tip's
+		// digest follows the ConfigMap change, so it is mapped to the base's validated digest.
+		tip = strings.ReplaceAll(tip, "checksum/config: "+tipDigest+"\n", "checksum/config: "+baseDigest+"\n")
 		// The chart-owned PgBouncer Secret gained helm.sh/resource-policy: keep after the base: that one annotation is
 		// left out of the tip, exactly once where the Secret renders.
 		keepAnn := "  annotations:\n    helm.sh/resource-policy: keep\ntype: Opaque\n"
@@ -503,4 +513,47 @@ func withoutRetiredHS256Key(t *testing.T, name, base string, goAPIs int) string 
 		t.Errorf("%s render: %d checksum/hs256 annotations in the base, want one per go-api Deployment (%d)", name, n, goAPIs)
 	}
 	return ann.ReplaceAllString(out, "")
+}
+
+// workerConfigDigest checks that every go-worker group Deployment's checksum/config equals the sha256 of the
+// rendered configmap.yaml of the same render, and returns that digest.
+func workerConfigDigest(t *testing.T, label, render string) string {
+	t.Helper()
+	const configSrc = "# Source: dev-health/templates/configmap.yaml\n"
+	const workersSrc = "# Source: dev-health/templates/go-workers.yaml\n"
+	var configOut, workersOut string
+	for _, part := range strings.Split(render, "\n---\n") {
+		if _, body, ok := strings.Cut(part, configSrc); ok && strings.HasPrefix(part, configSrc) {
+			configOut = body
+		}
+		if _, body, ok := strings.Cut(part, workersSrc); ok && strings.HasPrefix(part, workersSrc) {
+			workersOut += "\n---\n" + body
+		}
+	}
+	if configOut == "" {
+		t.Fatalf("%s render: no configmap.yaml section", label)
+	}
+	sum := sha256.Sum256([]byte(configOut))
+	want := hex.EncodeToString(sum[:])
+	groupName := regexp.MustCompile(`(?m)^kind: Deployment\nmetadata:\n  name: (\S+)\n`)
+	checksum := regexp.MustCompile(`checksum/config: (\S+)`)
+	groups := 0
+	for _, doc := range strings.Split(workersOut, "\n---\n") {
+		sumMatch := checksum.FindStringSubmatch(doc)
+		if sumMatch == nil {
+			continue
+		}
+		groups++
+		group := "unknown"
+		if m := groupName.FindStringSubmatch(doc); m != nil {
+			group = m[1]
+		}
+		if sumMatch[1] != want {
+			t.Errorf("%s render: worker group %s checksum/config = %s, want sha256 of the rendered ConfigMap %s", label, group, sumMatch[1], want)
+		}
+	}
+	if groups == 0 {
+		t.Errorf("%s render: no worker group carries checksum/config", label)
+	}
+	return want
 }

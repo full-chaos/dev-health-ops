@@ -98,3 +98,37 @@ func TestFormerReaderRevokesKeepUsageOfAFunctionCallerOnly(t *testing.T) {
 		}
 	}
 }
+
+// The reader shape is the union of the reader manifests: USAGE on the schema and the reader columns' SELECT, none with
+// a grant option. Each other kind of record is outside it.
+func TestReaderShapeOutsideNamesEveryNonReaderRecord(t *testing.T) {
+	var readers []GrantRecord
+	readers = append(readers, GrantRecord{Kind: "schema", Object: "auth", Privilege: "USAGE"})
+	for _, read := range SessionReaderReadsWith(true, true) {
+		for _, column := range read.Columns {
+			readers = append(readers, GrantRecord{Kind: "column", Object: read.Table, Column: column, Privilege: "SELECT"})
+		}
+	}
+	if got := readerShapeOutside(readers); len(got) != 0 {
+		t.Fatalf("the reader grants are outside the reader shape: %+v", got)
+	}
+	for _, c := range []struct {
+		name   string
+		record GrantRecord
+	}{
+		{"a table-level SELECT", GrantRecord{Kind: "relation", Object: "workloads", Privilege: "SELECT"}},
+		{"an INSERT", GrantRecord{Kind: "relation", Object: "sessions", Privilege: "INSERT"}},
+		{"a column UPDATE on a reader column", GrantRecord{Kind: "column", Object: "sessions", Column: "revoked_at", Privilege: "UPDATE"}},
+		{"a SELECT of a non-reader column", GrantRecord{Kind: "column", Object: "users", Column: "email", Privilege: "SELECT"}},
+		{"a projection reader column", GrantRecord{Kind: "column", Object: "credential_projection", Column: "domain_owner", Privilege: "SELECT"}},
+		{"a sequence USAGE", GrantRecord{Kind: "relation", Object: "auth_outbox_events_id_seq", Privilege: "USAGE"}},
+		{"CREATE on the schema", GrantRecord{Kind: "schema", Object: "auth", Privilege: "CREATE"}},
+		{"a reader column SELECT with the grant option", GrantRecord{Kind: "column", Object: "workloads", Column: "principal_id", Privilege: "SELECT", Grantable: true}},
+		{"USAGE on the schema with the grant option", GrantRecord{Kind: "schema", Object: "auth", Privilege: "USAGE", Grantable: true}},
+	} {
+		got := readerShapeOutside(append(append([]GrantRecord(nil), readers...), c.record))
+		if len(got) != 1 || got[0] != c.record {
+			t.Errorf("%s: outside = %+v, want exactly %+v", c.name, got, c.record)
+		}
+	}
+}

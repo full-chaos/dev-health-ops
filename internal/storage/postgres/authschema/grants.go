@@ -364,27 +364,36 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 			return err
 		}
 	}
-	formerReaders, err := formerWorkloadReaders(ctx, tx, options)
-	if err != nil {
-		return err
-	}
-	beforeFormer := make(map[string][]GrantRecord, len(formerReaders))
+	beforeFormer := map[string][]GrantRecord{}
 	var revokedFormer []string
-	for _, reader := range formerReaders {
-		if reader.OwnerAuthority {
-			logger.WarnContext(ctx, "former reader "+reader.Role+" holds owner authority; not revoked",
-				"schema", options.Schema, "role", reader.Role)
-			continue
-		}
-		if beforeFormer[reader.Role], err = snapshotDirectGrants(ctx, tx, options.Schema, reader.Role); err != nil {
-			return err
-		}
-		revokes, err := formerReaderRevokes(ctx, tx, options, schemaID, reader.Role)
+	if options.formerReaderPass {
+		formerReaders, err := formerWorkloadReaders(ctx, tx, options)
 		if err != nil {
 			return err
 		}
-		statements = append(statements, revokes...)
-		revokedFormer = append(revokedFormer, reader.Role)
+		for _, reader := range formerReaders {
+			if reader.OwnerAuthority {
+				logger.WarnContext(ctx, "former reader "+reader.Role+" holds owner authority; not revoked",
+					"schema", options.Schema, "role", reader.Role)
+				continue
+			}
+			held, err := snapshotDirectGrants(ctx, tx, options.Schema, reader.Role)
+			if err != nil {
+				return err
+			}
+			if len(readerShapeOutside(held)) > 0 {
+				logger.WarnContext(ctx, "role "+reader.Role+" has a direct workloads grant but holds non-reader privileges; not treated as a former reader",
+					"schema", options.Schema, "role", reader.Role)
+				continue
+			}
+			beforeFormer[reader.Role] = held
+			revokes, err := formerReaderRevokes(ctx, tx, options, schemaID, reader.Role)
+			if err != nil {
+				return err
+			}
+			statements = append(statements, revokes...)
+			revokedFormer = append(revokedFormer, reader.Role)
+		}
 	}
 	statements = append(statements, publicStatements...)
 
@@ -432,12 +441,14 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 		lost = append(lost, projectionReaderNarrowing(reader, beforeProjection[reader], afterReader)...)
 	}
 	// A former workload reader is in no list, so its revokes are a loss of every grant it held, named by it.
-	for _, reader := range revokedFormer {
-		afterReader, err := snapshotDirectGrants(ctx, tx, options.Schema, reader)
-		if err != nil {
-			return err
+	if options.formerReaderPass {
+		for _, reader := range revokedFormer {
+			afterReader, err := snapshotDirectGrants(ctx, tx, options.Schema, reader)
+			if err != nil {
+				return err
+			}
+			lost = append(lost, formerReaderNarrowing(reader, beforeFormer[reader], afterReader)...)
 		}
-		lost = append(lost, formerReaderNarrowing(reader, beforeFormer[reader], afterReader)...)
 	}
 	sort.Slice(lost, func(i, j int) bool { return lost[i].less(lost[j]) })
 	var deferred []GrantRecord

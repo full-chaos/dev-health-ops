@@ -95,6 +95,37 @@ func formerReaderRevokes(ctx context.Context, conn querier, options Options, sch
 	return readerRevokes(ctx, conn, options, schemaID, reader, "former workload reader", slices.Contains(options.functionCallers(), reader))
 }
 
+// readerShapeOutside is every record of held (a role's direct auth-schema grants) that no reader grant gives. The
+// reader grants are the union of the reader manifests over both platform-role modes: USAGE on the schema and a column
+// SELECT on each column of SessionReaderReadsWith(true, true). No reader grant carries a grant option, so a grantable
+// record is outside too. A role with any record outside is not a former workload reader.
+func readerShapeOutside(held []GrantRecord) []GrantRecord {
+	var outside []GrantRecord
+	for _, g := range held {
+		if g.Grantable || !isReaderGrant(g) {
+			outside = append(outside, g)
+		}
+	}
+	return outside
+}
+
+func isReaderGrant(g GrantRecord) bool {
+	switch g.Kind {
+	case "schema":
+		return g.Privilege == "USAGE"
+	case "column":
+		if g.Privilege != "SELECT" {
+			return false
+		}
+		for _, read := range SessionReaderReadsWith(true, true) {
+			if read.Table == g.Object && slices.Contains(read.Columns, g.Column) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // formerReaderNarrowing is every direct grant a former workload reader lost between before and after, named by the
 // reader: the registry read, the session read and USAGE alike, since the revokes strip them all and each must be in
 // the acknowledged digest.

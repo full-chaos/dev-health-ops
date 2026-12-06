@@ -604,6 +604,9 @@ func emitCursorPair(
 	if err != nil {
 		return err
 	}
+	if err := emit(ChunkRouteEmission{Batch: batch, CursorBefore: raw, CursorAfter: raw, Final: true}); err != nil {
+		return err
+	}
 	return emit(ChunkRouteEmission{Batch: batch, CursorBefore: raw, CursorAfter: raw, Final: true})
 }
 

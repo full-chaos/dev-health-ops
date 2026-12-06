@@ -27,6 +27,12 @@ project=drill-11232
 capped="${DRILL_CAPPED:-/home/ubuntu/devhealth/scripts/capped.sh}"
 cache_root="${DRILL_GO_CACHE_ROOT:-/var/lib/oci-cache}"
 loadavg_file=/proc/loadavg
+# resolve_paths makes DRILL_CAPPED and DRILL_GO_CACHE_ROOT absolute against the caller's directory: the build runs after a cd
+# to the repository root, and a relative path would then name another place than the one preflight checked.
+resolve_paths() {
+  [[ "$capped" == /* ]] || capped="$PWD/$capped"
+  [[ "$cache_root" == /* ]] || cache_root="$PWD/$cache_root"
+}
 : "${DRILL_DIR:?set DRILL_DIR to a new directory for the drill data and evidence}"
 if [[ -e "$DRILL_DIR" ]] && [[ -n "$(ls -A "$DRILL_DIR" 2>/dev/null)" ]]; then
   echo "drill-auth-pitr.sh: $DRILL_DIR exists and is not empty" >&2
@@ -41,6 +47,7 @@ preflight() {
     { mkdir -p "$d" 2>/dev/null && [[ -w "$d" ]]; } || { echo "drill-auth-pitr.sh: cache root $cache_root is not writable ($d)" >&2; exit 2; }
   done
 }
+resolve_paths
 preflight
 mkdir -p "$DRILL_DIR"
 DRILL_DIR="$(cd "$DRILL_DIR" && pwd -P)"

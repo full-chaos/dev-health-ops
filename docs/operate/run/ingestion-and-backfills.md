@@ -76,7 +76,7 @@ recognized copy or aggregate relationship fails the lossless check. One run can
 have both kinds of group. A run's
 reports pass three bounds: a per-run artifact cap of 25, which may also refuse
 unclassified ZIPs (refused with `per_run_cap` for the component `run_artifacts`,
-with no per-artifact marker), at most 200,000 parsed rows are
+and each refused artifact gets its own `per_run_cap` marker), at most 200,000 parsed rows are
 held, and the kept reports are written only while the run's budget has room:
 about 200,000 rows and 115 MiB of JSON per destination table. A report refused
 by the last two bounds is not written and is reported with the reason
@@ -84,7 +84,9 @@ by the last two bounds is not written and is reported with the reason
 not the marked aggregate. A run lists its artifacts on one page of 100. When a run has more, the artifacts past
 that page are never read, and the unit reports it with the reason `per_run_page_budget` for `run_artifacts`:
 `reports_complete` is false and the run's completeness record names the reason. This reason does not hold the
-watermark, because each walk lists the same first page. (The same reason for `run_jobs` does hold it.) The reasons are in the `incomplete` list of the unit
+watermark, because each walk lists the same first page. (The same reason for `run_jobs` does hold it.) A run over
+the artifact cap that also has a second page reports both reasons for `run_artifacts`. A `per_run_cap` marker
+names an artifact refused by either per-run bound: the marker carries no component. The reasons are in the `incomplete` list of the unit
 result, merged by component and reason over the whole unit, so two reasons can
 come from different runs; the stored per-run completeness record is the retained
 verdict for that attempt, not proof that a later walk passed. The coverage gap

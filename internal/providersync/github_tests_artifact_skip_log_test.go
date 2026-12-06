@@ -2,10 +2,12 @@ package providersync
 
 import (
 	"bytes"
+	"fmt"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/fakehttp"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -82,7 +84,7 @@ func TestGitHubTestsSkipSummaryLogsOverflowedCauses(t *testing.T) {
 		githubTestsUnreadableArchiveCause:       true,
 		githubTestsLegacyReportOverflowSentinel: true, // must NOT appear in the surfaced list
 	}
-	githubTestsLogArtifactSkipSummary(claim, "acme/api", incomplete, nil, causeOverflow, 0, 0, nil, 0)
+	githubTestsLogArtifactSkipSummary(claim, "acme/api", incomplete, nil, causeOverflow, 0, 0, 0, nil, 0)
 
 	var summaries []slog.Record
 	for _, record := range *records {
@@ -377,5 +379,92 @@ func TestGitHubTestsOversizedArtifactLogsExactlyOneLine(t *testing.T) {
 	}
 	if attrs["report_member_artifact_oversized"] != int64(1) {
 		t.Fatalf("report_member_artifact_oversized=%v, want 1", attrs["report_member_artifact_oversized"])
+	}
+}
+
+// artifactSkipSummaries returns the unit's artifact-skip summary records.
+func artifactSkipSummaries(records []slog.Record) []slog.Record {
+	var summaries []slog.Record
+	for _, record := range records {
+		if record.Message == "provider artifacts skipped this unit; inventory continued" {
+			summaries = append(summaries, record)
+		}
+	}
+	return summaries
+}
+
+// readableRunArtifacts returns count distinct readable JUnit artifacts.
+func readableRunArtifacts(t *testing.T, count int) []completenessArtifact {
+	t.Helper()
+	artifacts := make([]completenessArtifact, 0, count)
+	for index := 1; index <= count; index++ {
+		artifacts = append(artifacts, completenessArtifact{
+			name: fmt.Sprintf("test-results-%02d", index),
+			body: githubTestsZip(t, map[string]string{"junit.xml": completenessJUnit(fmt.Sprintf("r%02d-", index), 2)}),
+		})
+	}
+	return artifacts
+}
+
+// assertCapRefusalSummary checks the one summary line of a unit whose run refused artifacts at the per-run artifact cap: it
+// counts every refused artifact, samples the markers and says the per_run_cap sample overflowed.
+func assertCapRefusalSummary(t *testing.T, records []slog.Record, wantTotal int64) {
+	t.Helper()
+	summaries := artifactSkipSummaries(records)
+	if len(summaries) != 1 {
+		t.Fatalf("got %d skip-summary log records, want exactly 1 for the unit's cap-refused artifacts", len(summaries))
+	}
+	attrs := membershipLogAttrs(summaries[0])
+	if attrs["artifact_skip_total"] != wantTotal {
+		t.Fatalf("artifact_skip_total=%v, want %d (attrs %v)", attrs["artifact_skip_total"], wantTotal, attrs)
+	}
+	sample, ok := attrs["skipped_sample"].([]string)
+	refusals := 0
+	for _, entry := range sample {
+		if strings.Contains(entry, "("+githubTestsPerRunCapCause) {
+			refusals++
+		}
+	}
+	if !ok || len(sample) != githubTestsMaxExcludedArtifactSampleRecords || refusals == 0 {
+		t.Fatalf("skipped_sample=%#v, want %d entries with the per_run_cap markers", attrs["skipped_sample"], githubTestsMaxExcludedArtifactSampleRecords)
+	}
+	overflowed, ok := attrs["skipped_sample_cause_overflow"].([]string)
+	if !ok || len(overflowed) != 1 || overflowed[0] != githubTestsPerRunCapCause {
+		t.Fatalf("skipped_sample_cause_overflow=%#v, want exactly [%s]", attrs["skipped_sample_cause_overflow"], githubTestsPerRunCapCause)
+	}
+}
+
+// CHAOS-14974: one run lists 32 readable report artifacts on one page and nothing else is skipped: 25 are admitted and 7 refused
+// at the per-run artifact cap (5 markers in the sample, 2 in the overflow). The unit's artifact-skip summary opens for them and
+// counts all 7.
+func TestGitHubTestsArtifactSkipSummaryCountsCapRefusals(t *testing.T) {
+	records := captureMembershipLogs(t)
+	_, final := completenessRows(t, GitHubTestsRouteHandler{}, &completenessDoer{t: t, runs: completenessRuns(1, 1), artifacts: readableRunArtifacts(t, 32)})
+	if overflow, _ := final.Result["skipped_artifacts_overflow"].(int); overflow != 2 {
+		t.Fatalf("premise: skipped_artifacts_overflow=%v, want 2", final.Result["skipped_artifacts_overflow"])
+	}
+	assertCapRefusalSummary(t, *records, 7)
+}
+
+// CHAOS-14974: the same run plus one expired artifact: the summary counts the expired artifact and the 7 refused ones.
+func TestGitHubTestsArtifactSkipSummaryCountsCapRefusalsBesideAnExpiredArtifact(t *testing.T) {
+	records := captureMembershipLogs(t)
+	artifacts := append(readableRunArtifacts(t, 32), completenessArtifact{name: "test-results-expired", expired: true, body: []byte("gone")})
+	completenessRows(t, GitHubTestsRouteHandler{}, &completenessDoer{t: t, runs: completenessRuns(1, 1), artifacts: artifacts})
+	assertCapRefusalSummary(t, *records, 8)
+}
+
+// CHAOS-14974: a run whose only truncation is a second artifact page (no cap, nothing skipped) records no per-artifact marker, so
+// the artifact-skip summary stays closed.
+func TestGitHubTestsArtifactPageBudgetAloneKeepsTheSkipSummaryClosed(t *testing.T) {
+	records := captureMembershipLogs(t)
+	_, final := completenessRows(t, GitHubTestsRouteHandler{}, &completenessDoer{t: t, runs: completenessRuns(1, 1), artifacts: readableRunArtifacts(t, 3), nextPage: true})
+	incomplete, _ := final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	want := []GitHubTestsIncomplete{{Component: githubTestsRunArtifactsComponent, Cause: githubTestsPerRunPageBudgetCause, Count: 1}}
+	if !slices.Equal(incomplete, want) {
+		t.Fatalf("premise: incomplete %+v, want exactly %+v", incomplete, want)
+	}
+	if summaries := artifactSkipSummaries(*records); len(summaries) != 0 {
+		t.Fatalf("a page-budget-only unit logged the artifact-skip summary: %+v", summaries)
 	}
 }

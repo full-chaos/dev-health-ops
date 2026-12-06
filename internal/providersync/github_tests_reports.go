@@ -639,7 +639,8 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // unexpired artifacts, the newest per name, the same row sizes) a later walk computes the same mismatch, so withholding
 // recovered nothing and walked the same window on every cycle. The keep decision is per group of related reports: a report is
 // dropped only when it is a proven lossless copy or partition of reports whose rows survive admission. Reports can be refused
-// before that decision (githubTestsMaxArtifacts per run, recorded as run_artifacts per_run_cap with no per-artifact marker;
+// before that decision (githubTestsMaxArtifacts per run, recorded as run_artifacts per_run_cap with a per_run_cap marker per
+// refused artifact, beside run_artifacts per_run_page_budget when the run also has a second artifact page;
 // githubTestsMaxHeldReportRowsPerRun parsed rows held) and after it (githubTestsMaxReportRowsPerRun rows and
 // githubTestsMaxReportPayloadBytesPerDestination bytes per destination); the run_reports refusals are recorded as run_reports
 // per_run_cap, which advances too (CHAOS-14952). A refusal marker is independent of the mismatch marker (a refused report can

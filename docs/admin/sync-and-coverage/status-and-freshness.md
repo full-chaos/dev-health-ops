@@ -119,7 +119,10 @@ Read these separately from run status:
   retained verdict for that attempt, not proof that a later walk passed. A
   `per_run_cap` for `run_reports` means reports of a run were over its report
   bounds and were not written. A `per_run_cap` for `run_artifacts` means the
-  per-run artifact cap was reached; it may refuse unclassified ZIPs.
+  per-run artifact cap was reached; it may refuse unclassified ZIPs. Each
+  refused artifact has a `per_run_cap` marker in `skipped_artifacts`, or is
+  counted in `skipped_artifacts_overflow` and `skipped_artifact_cause_overflow`
+  when the sample of five is full.
 - The estimate of remaining ticks accounts for the configured watermark overlap.
   Each window re-reads that overlap, so one tick's forward progress is the
   window span minus the overlap; a large overlap means many more ticks than the

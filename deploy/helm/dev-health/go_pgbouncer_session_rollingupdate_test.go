@@ -2,6 +2,7 @@ package devhealth_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -64,6 +65,16 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 	if out, err := untar.CombinedOutput(); err != nil {
 		t.Fatalf("tar: %v %s", err, out)
 	}
+	baseChart := baseDir + "/deploy/helm/dev-health"
+	tipChart := t.TempDir() + "/dev-health"
+	if out, err := exec.Command("cp", "-R", ".", tipChart).CombinedOutput(); err != nil {
+		t.Fatalf("cp chart: %v %s", err, out)
+	}
+	for _, chart := range []string{baseChart, tipChart} {
+		if err := os.WriteFile(chart+"/templates/zz-config-digest.yaml", []byte(configDigestOverlay), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, args := range map[string][]string{"default": goldenRenderArgs, "prod-like": goldenProdArgs} {
 		render := func(dir string) string {
 			cmd := helmCommand(append([]string{"template", "a", "."}, args...)...)
@@ -76,9 +87,11 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 		}
 		// The Valkey Deployment gained its Recreate strategy after the base: that one block is left out of
 		// both sides, and the rest of the document is compared like every other document.
-		base, baseValkey := splitValkeyDeployment(t, render(baseDir+"/deploy/helm/dev-health"))
-		base = withoutRetiredHS256Key(t, name, base, strings.Count(render("."), "kind: Deployment\nmetadata:\n  name: a-dev-health-go-api\n"))
-		tip, tipValkey := splitValkeyDeployment(t, render("."))
+		baseDigest, rawBase := workerConfigDigest(t, name+" base", render(baseChart))
+		tipDigest, rawTip := workerConfigDigest(t, name+" tip", render(tipChart))
+		base, baseValkey := splitValkeyDeployment(t, rawBase)
+		base = withoutRetiredHS256Key(t, name, base, strings.Count(rawTip, "kind: Deployment\nmetadata:\n  name: a-dev-health-go-api\n"))
+		tip, tipValkey := splitValkeyDeployment(t, rawTip)
 		// The auth-service container gained an always-rendered OTEL_ENABLED "false" (tracing off by
 		// default) after the base: that one entry is left out of the tip, exactly once where auth-service renders.
 		otelOff := "            - name: OTEL_ENABLED\n              value: \"false\"\n"
@@ -86,6 +99,18 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 			t.Errorf("%s render: %d OTEL_ENABLED \"false\" entries, want one per auth-service Deployment", name, n)
 		}
 		tip = strings.ReplaceAll(tip, otelOff, "")
+		// The chart default config.OTEL_ENABLED moved from "true" to "false" after the base (CHAOS-15035): the
+		// ConfigMap entries are restored to the base's, in ConfigMap documents only.
+		tipDocs := strings.Split(tip, "\n---\n")
+		for i, doc := range tipDocs {
+			if strings.Contains(doc, "\nkind: ConfigMap\n") {
+				tipDocs[i] = strings.ReplaceAll(doc, "\n  OTEL_ENABLED: \"false\"\n", "\n  OTEL_ENABLED: \"true\"\n")
+			}
+		}
+		tip = strings.Join(tipDocs, "\n---\n")
+		// Every worker group's checksum/config was proven above to hash its own side's ConfigMap output; the tip's
+		// digest follows the ConfigMap change, so it is mapped to the base's validated digest.
+		tip = strings.ReplaceAll(tip, "checksum/config: "+tipDigest+"\n", "checksum/config: "+baseDigest+"\n")
 		// The chart-owned PgBouncer Secret gained helm.sh/resource-policy: keep after the base: that one annotation is
 		// left out of the tip, exactly once where the Secret renders.
 		keepAnn := "  annotations:\n    helm.sh/resource-policy: keep\ntype: Opaque\n"
@@ -496,4 +521,73 @@ func withoutRetiredHS256Key(t *testing.T, name, base string, goAPIs int) string 
 		t.Errorf("%s render: %d checksum/hs256 annotations in the base, want one per go-api Deployment (%d)", name, n, goAPIs)
 	}
 	return ann.ReplaceAllString(out, "")
+}
+
+// configDigestOverlay is a test-only template added to a temporary copy of each chart: it carries the digest the worker
+// groups hash and the include text it is the digest of, so the check does not depend on how helm prints a manifest.
+const configDigestOverlay = `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zz-config-digest
+data:
+  digest: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum | quote }}
+  text: {{ include (print $.Template.BasePath "/configmap.yaml") $ | b64enc | quote }}
+`
+
+// workerConfigDigest checks, on a render of a chart carrying configDigestOverlay, that every go-worker group
+// Deployment's checksum/config equals the overlay digest and that the overlay text is the printed configmap.yaml
+// section (modulo outer whitespace). It returns the digest and the render without the overlay document.
+func workerConfigDigest(t *testing.T, label, render string) (string, string) {
+	t.Helper()
+	const configSrc = "# Source: dev-health/templates/configmap.yaml\n"
+	const workersSrc = "# Source: dev-health/templates/go-workers.yaml\n"
+	const overlaySrc = "# Source: dev-health/templates/zz-config-digest.yaml\n"
+	var printed, workersOut, overlay string
+	var kept []string
+	for _, part := range strings.Split(render, "\n---\n") {
+		switch {
+		case strings.HasPrefix(part, overlaySrc):
+			overlay = strings.TrimPrefix(part, overlaySrc)
+			continue
+		case strings.HasPrefix(part, configSrc):
+			printed = strings.TrimPrefix(part, configSrc)
+		case strings.HasPrefix(part, workersSrc):
+			workersOut += "\n---\n" + strings.TrimPrefix(part, workersSrc)
+		}
+		kept = append(kept, part)
+	}
+	digestMatch := regexp.MustCompile(`(?m)^  digest: "([0-9a-f]{64})"$`).FindStringSubmatch(overlay)
+	textMatch := regexp.MustCompile(`(?m)^  text: "([A-Za-z0-9+/=]+)"$`).FindStringSubmatch(overlay)
+	if digestMatch == nil || textMatch == nil || printed == "" {
+		t.Fatalf("%s render: overlay, digest or configmap.yaml section missing", label)
+	}
+	text, err := base64.StdEncoding.DecodeString(textMatch[1])
+	if err != nil {
+		t.Fatalf("%s render: overlay text: %v", label, err)
+	}
+	if strings.TrimSpace(string(text)) != strings.TrimSpace(printed) {
+		t.Errorf("%s render: the include text of configmap.yaml differs from the printed section", label)
+	}
+	want := digestMatch[1]
+	groupName := regexp.MustCompile(`(?m)^kind: Deployment\nmetadata:\n  name: (\S+)\n`)
+	checksum := regexp.MustCompile(`checksum/config: (\S+)`)
+	groups := 0
+	for _, doc := range strings.Split(workersOut, "\n---\n") {
+		sumMatch := checksum.FindStringSubmatch(doc)
+		if sumMatch == nil {
+			continue
+		}
+		groups++
+		group := "unknown"
+		if m := groupName.FindStringSubmatch(doc); m != nil {
+			group = m[1]
+		}
+		if sumMatch[1] != want {
+			t.Errorf("%s render: worker group %s checksum/config = %s, want sha256 of the rendered ConfigMap %s", label, group, sumMatch[1], want)
+		}
+	}
+	if groups == 0 {
+		t.Errorf("%s render: no worker group carries checksum/config", label)
+	}
+	return want, strings.Join(kept, "\n---\n")
 }

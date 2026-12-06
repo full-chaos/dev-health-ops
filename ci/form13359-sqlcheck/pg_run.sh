@@ -158,7 +158,7 @@ else
 fi
 
 # --- 6. mutants: copies of B, each changes ONE thing
-for db in fg_k1 fg_k2 fg_k3 fg_k5; do psql_adm postgres -c "CREATE DATABASE $db TEMPLATE devhealth"; done
+for db in fg_k1 fg_k2 fg_k3 fg_k5 fg_k6; do psql_adm postgres -c "CREATE DATABASE $db TEMPLATE devhealth"; done
 psql_adm fg_k1 -c 'GRANT TRUNCATE ON TABLE auth.sessions TO devhealth_auth'
 psql_adm fg_k2 -c 'CREATE TABLE public."BadName" (id int)' -c 'GRANT SELECT ON TABLE public."BadName" TO devhealth_auth'
 psql_adm fg_k5 -c 'GRANT SELECT ON TABLE auth.sessions TO devhealth_auth_migrator WITH GRANT OPTION'
@@ -184,6 +184,27 @@ check_ok k5-migrator-grant
 [ "$(lines k5-migrator-grant | grep '^RT|')" = "$RT_WANT" ] || fail "k5: RT moved on a migrator grant"
 [ "$(lines k5-migrator-grant | grep '^MIG|')" != "$(lines B-post | grep '^MIG|')" ] && say "PASS k5: MIG line moved" || fail "k5: MIG line did not move"
 
+# --- 7. FORM-13359-PRE-1: the PRE-roll reader read (both canonical session readers hold the six platform role reads)
+PRE="$here/FORM-13359-PRE-1.pg.sql"
+[ "$(sha256sum "$PRE" | cut -c1-12)" = 4f539b194feb ] || die "FORM-13359-PRE-1 sha12 is not 4f539b194feb"
+say "FORM-13359-PRE-1.pg.sql sha256 $(sha256sum "$PRE" | cut -c1-64)"
+pre_lines() { grep -E '^(G0|READER)\|' "$work/$1.out" || true; }
+check_pre() {
+  local label=$1 want=$2 ok=1
+  [ "$(cat "$work/$label.rc")" = 0 ] || { fail "$label: psql rc $(cat "$work/$label.rc")"; ok=0; }
+  [ ! -s "$work/$label.err" ] || { fail "$label: psql wrote to stderr"; ok=0; }
+  if ! diff <(printf '%s\n' "$want") <(pre_lines "$label") > "$work/$label.diff"; then
+    sed "s/^/[$CELL $label want-vs-got] /" "$work/$label.diff"; fail "$label: the READER lines differ from the WANT"; ok=0
+  fi
+  [ "$ok" = 1 ] && say "PASS $label"
+  return 0
+}
+run pre-B devhealth "$PRE"
+check_pre pre-B "$(printf '%s\n' 'G0|0' 'READER|devhealth_api|platform_reads=6/6' 'READER|devhealth_query_api|platform_reads=6/6')"
+psql_adm fg_k6 -c 'REVOKE SELECT (kind) ON auth.principals FROM devhealth_query_api'
+run k6-pre-revoked-column fg_k6 "$PRE"
+check_pre k6-pre-revoked-column "$(printf '%s\n' 'G0|0' 'READER|devhealth_api|platform_reads=6/6' 'READER|devhealth_query_api|platform_reads=5/6')"
+
 docker rm -f pg >/dev/null
-if [ "$status" = 0 ]; then say "RESULT PASS (gocell, A-pre, B-post, A==B, k1, k2, k3, k4, k5)"; else say "RESULT FAIL"; fi
+if [ "$status" = 0 ]; then say "RESULT PASS (gocell, A-pre, B-post, A==B, k1, k2, k3, k4, k5, pre-B, k6)"; else say "RESULT FAIL"; fi
 exit "$status"

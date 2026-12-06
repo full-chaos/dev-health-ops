@@ -5,9 +5,11 @@ package authschema
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -201,18 +203,21 @@ func TestTurningTheSwitchOffIsANarrowing(t *testing.T) {
 			if narrowing.Digest != c.digest || len(narrowing.Lost) != c.rows {
 				t.Fatalf("the guard's switch-off digest = %s over %d grants, want the pinned %s over %d", narrowing.Digest, len(narrowing.Lost), c.digest, c.rows)
 			}
-			// What the operator sees: the printed acknowledgement token and the structured refusal line carry the pin.
-			if !strings.Contains(err.Error(), "-ack-grant-narrowing="+c.digest) {
-				t.Fatalf("the refusal does not print -ack-grant-narrowing=%s:\n%v", c.digest, err)
+			// What the operator sees: the printed acknowledgement token and the structured refusal record carry the pin,
+			// each as the complete value.
+			tokens := ackTokenPattern.FindAllStringSubmatch(err.Error(), -1)
+			if len(tokens) != 1 || tokens[0][1] != c.digest {
+				t.Fatalf("the refusal prints the acknowledgement tokens %q, want exactly one -ack-grant-narrowing=%s:\n%v", tokens, c.digest, err)
 			}
-			refusalLine := ""
-			for _, line := range strings.Split(logs.String(), "\n") {
-				if strings.Contains(line, `"msg":"runtime grants would narrow; refusing and rolling back"`) {
-					refusalLine = line
-				}
+			records := refusalRecords(t, logs.String())
+			if len(records) != 1 {
+				t.Fatalf("%d structured refusal records, want exactly 1:\n%s", len(records), logs.String())
 			}
-			if !strings.Contains(refusalLine, `"digest":"`+c.digest+`"`) {
-				t.Fatalf("the structured refusal line does not carry \"digest\":%q: %q", c.digest, refusalLine)
+			if records[0].level != "ERROR" {
+				t.Fatalf("the structured refusal record is at level %q, want ERROR", records[0].level)
+			}
+			if len(records[0].digests) != 1 || records[0].digests[0] != c.digest {
+				t.Fatalf("the structured refusal record's top-level digest fields = %q, want exactly one %q", records[0].digests, c.digest)
 			}
 			if err := readerStatement(ctx, pool, platformReadStatement); err != nil {
 				t.Fatalf("the refused run changed the reader's grants: %v", err)
@@ -231,4 +236,55 @@ func TestTurningTheSwitchOffIsANarrowing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ackTokenPattern takes the complete value after -ack-grant-narrowing= (up to a space or the ':' the refusal prints next).
+var ackTokenPattern = regexp.MustCompile(`-ack-grant-narrowing=([^\s:]*)`)
+
+type refusalRecord struct {
+	level   string
+	digests []string
+}
+
+// refusalRecords decodes each JSON log line whose top-level msg is the narrowing refusal, keeping its top-level level and
+// every top-level digest field (a duplicated key is kept twice; a nested digest is not top-level).
+func refusalRecords(t *testing.T, logs string) []refusalRecord {
+	t.Helper()
+	var records []refusalRecord
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(line))
+		if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+			t.Fatalf("log line is not a JSON object: %q", line)
+		}
+		var record refusalRecord
+		msg := ""
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				t.Fatalf("decode log line %q: %v", line, err)
+			}
+			key, _ := keyTok.(string)
+			var value json.RawMessage
+			if err := dec.Decode(&value); err != nil {
+				t.Fatalf("decode log line %q: %v", line, err)
+			}
+			var text string
+			_ = json.Unmarshal(value, &text)
+			switch key {
+			case "msg":
+				msg = text
+			case "level":
+				record.level = text
+			case "digest":
+				record.digests = append(record.digests, text)
+			}
+		}
+		if msg == "runtime grants would narrow; refusing and rolling back" {
+			records = append(records, record)
+		}
+	}
+	return records
 }

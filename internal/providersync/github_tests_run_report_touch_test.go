@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -304,6 +305,63 @@ func TestGitHubTestsRunReportsCappedMismatchParticipantStaysMarkedOnTheAdvance(t
 	}
 	if !slices.Contains(lateCauses, githubTestsPerRunCapCause) || !slices.Contains(lateCauses, githubTestsAggregateMismatchCause) {
 		t.Fatalf("final markers of the late artifact %s: %v, want per_run_cap beside aggregate_mismatch", late, lateCauses)
+	}
+}
+
+// markersOf returns the causes of the final batch's markers for one artifact.
+func markersOf(walk githubTestsWalk, id string) []string {
+	markers, _ := walk.final.Result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	var causes []string
+	for _, marker := range markers {
+		if marker.ArtifactID == id {
+			causes = append(causes, marker.Cause)
+		}
+	}
+	return causes
+}
+
+// CHAOS-14952 r1 P1-1: three copy families fill the 5-slot marker sample before the cap reaches the late artifact.
+func TestGitHubTestsRunReportsCapMarkerPastTheSampleIsCounted(t *testing.T) {
+	artifacts, late, _ := matrixLegs(matrixLegsLayout{shards: 2}, true, false)
+	for index := range artifacts {
+		if artifacts[index].id == late {
+			artifacts[index].extra = map[string]string{"test.log": matrixJobLog()}
+		}
+	}
+	roles := []string{"1", "2", "3", "4", "5", "6"}
+	next := 8
+	for _, name := range []string{"x", "y", "z"} {
+		body := fxJUnit([]fxSuite{{name: "copy-" + name, cases: []fxCase{{name: name, dur: "0.5"}}}})
+		for range 2 {
+			id := strconv.Itoa(next)
+			next++
+			artifacts = append(artifacts, rowsArtifact{id: id, body: body})
+			roles = append(roles, id)
+		}
+	}
+	artifacts = append(artifacts, rowsArtifact{id: "7", body: githubTestsNamedMultiSuiteJUnit("unrelated-", (githubTestsMaxReportRowsPerRun-9)/2-3)})
+	roles = append(roles, "7")
+	walk, _ := matrixRoleWalk(t, roles, artifacts)
+	causes := markersOf(walk, late)
+	if !slices.Contains(causes, githubTestsPerRunCapCause) || !slices.Contains(causes, githubTestsAggregateMismatchCause) {
+		t.Fatalf("final markers of the late artifact %s: %v, want per_run_cap beside aggregate_mismatch", late, causes)
+	}
+}
+
+// CHAOS-14952 r1 P1-2: the refused artifact is a part (shard a); the total is the marked aggregate.
+func TestGitHubTestsRunReportsRefusedPartCarriesOnlyTheCapMarker(t *testing.T) {
+	shardA := fxSuite{name: "shard-0", cases: []fxCase{{name: "shard-0", dur: "0.125"}}}
+	shardB := fxSuite{name: "shard-1", cases: []fxCase{{name: "shard-1", dur: "0.125"}}}
+	badA := fxSuite{name: "shard-0", cases: []fxCase{{name: "shard-0", dur: "0.125", status: "failed"}}}
+	walk, _, _ := rowsWalk(t, 1,
+		rowsArtifact{id: "4", size: 40, body: fxJUnit([]fxSuite{shardA})},
+		rowsArtifact{id: "3", size: 30, rows: githubTestsMaxReportRowsPerRun - 6, names: "unrelated-"},
+		rowsArtifact{id: "2", size: 20, body: fxJUnit([]fxSuite{badA, shardB})},
+		rowsArtifact{id: "1", size: 10, body: fxJUnit([]fxSuite{shardB})},
+	)
+	refused := markersOf(walk, "4")
+	if !slices.Contains(refused, githubTestsPerRunCapCause) || !slices.Contains(refused, githubTestsAggregateMismatchCause) {
+		t.Fatalf("final markers of the refused artifact 4: %v, want per_run_cap beside aggregate_mismatch", refused)
 	}
 }
 

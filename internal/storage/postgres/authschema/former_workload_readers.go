@@ -105,7 +105,7 @@ func formerReaderRevokes(ctx context.Context, conn querier, options Options, sch
 // only: a role with any such entry holds a privilege no reader grant gives, so it is not a former workload reader. The
 // narrowing snapshot (snapshotDirectGrants) and the digest do not read these. One entry the configuration explains is
 // not counted: plain (not grantable) EXECUTE on a configured writer's own append function ($3, $4: its regprocedure
-// text, or '' when the role is not a caller of that writer).
+// text, or the empty string when the role is not a caller of that writer).
 const routineAndTypeGrantsQuery = `
 	SELECT (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 	        CROSS JOIN LATERAL aclexplode(p.proacl) a

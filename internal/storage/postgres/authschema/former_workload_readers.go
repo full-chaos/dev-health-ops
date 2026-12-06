@@ -14,7 +14,11 @@ const workloadRegistryTable = "workloads"
 // else in the run rewrites: not PUBLIC, not a superuser, not the connected migration role, not a role in $7. The
 // second column is whether the role is, or inherits from, an owner of the schema or of any object in it: the owner pin's
 // inventory (schemaObjectOwners: relations, routines, types, collations, ... and the schema), $3-$6 as for the pin.
-const formerWorkloadReadersQuery = `
+const formerWorkloadReadersQuery = formerWorkloadReadersHead + schemaObjectOwners + formerWorkloadReadersTail
+
+// formerWorkloadReadersHead and formerWorkloadReadersTail are the two halves of formerWorkloadReadersQuery around the
+// owner inventory (schemaObjectOwners).
+const formerWorkloadReadersHead = `
 	WITH registry AS (
 		SELECT c.oid, c.relacl, n.oid AS nsp, n.nspowner
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -27,7 +31,9 @@ const formerWorkloadReadersQuery = `
 		CROSS JOIN LATERAL aclexplode(att.attacl) a
 	)
 	SELECT DISTINCT ro.rolname::text,
-	       EXISTS (SELECT 1 FROM (` + schemaObjectOwners + `) owned WHERE pg_has_role(ro.oid, owned.o, 'USAGE'))
+	       EXISTS (SELECT 1 FROM (`
+
+const formerWorkloadReadersTail = `) owned WHERE pg_has_role(ro.oid, owned.o, 'USAGE'))
 	FROM grantees g JOIN pg_roles ro ON ro.oid = g.grantee
 	WHERE g.grantee <> 0
 	  AND NOT ro.rolsuper

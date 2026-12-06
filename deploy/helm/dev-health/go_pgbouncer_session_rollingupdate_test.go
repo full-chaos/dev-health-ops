@@ -2,8 +2,7 @@ package devhealth_test
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -66,6 +65,16 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 	if out, err := untar.CombinedOutput(); err != nil {
 		t.Fatalf("tar: %v %s", err, out)
 	}
+	baseChart := baseDir + "/deploy/helm/dev-health"
+	tipChart := t.TempDir() + "/dev-health"
+	if out, err := exec.Command("cp", "-R", ".", tipChart).CombinedOutput(); err != nil {
+		t.Fatalf("cp chart: %v %s", err, out)
+	}
+	for _, chart := range []string{baseChart, tipChart} {
+		if err := os.WriteFile(chart+"/templates/zz-config-digest.yaml", []byte(configDigestOverlay), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, args := range map[string][]string{"default": goldenRenderArgs, "prod-like": goldenProdArgs} {
 		render := func(dir string) string {
 			cmd := helmCommand(append([]string{"template", "a", "."}, args...)...)
@@ -78,9 +87,8 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 		}
 		// The Valkey Deployment gained its Recreate strategy after the base: that one block is left out of
 		// both sides, and the rest of the document is compared like every other document.
-		rawBase, rawTip := render(baseDir+"/deploy/helm/dev-health"), render(".")
-		baseDigest := workerConfigDigest(t, name+" base", rawBase)
-		tipDigest := workerConfigDigest(t, name+" tip", rawTip)
+		baseDigest, rawBase := workerConfigDigest(t, name+" base", render(baseChart))
+		tipDigest, rawTip := workerConfigDigest(t, name+" tip", render(tipChart))
 		base, baseValkey := splitValkeyDeployment(t, rawBase)
 		base = withoutRetiredHS256Key(t, name, base, strings.Count(rawTip, "kind: Deployment\nmetadata:\n  name: a-dev-health-go-api\n"))
 		tip, tipValkey := splitValkeyDeployment(t, rawTip)
@@ -515,26 +523,52 @@ func withoutRetiredHS256Key(t *testing.T, name, base string, goAPIs int) string 
 	return ann.ReplaceAllString(out, "")
 }
 
-// workerConfigDigest checks that every go-worker group Deployment's checksum/config equals the sha256 of the
-// rendered configmap.yaml of the same render, and returns that digest.
-func workerConfigDigest(t *testing.T, label, render string) string {
+// configDigestOverlay is a test-only template added to a temporary copy of each chart: it carries the digest the worker
+// groups hash and the include text it is the digest of, so the check does not depend on how helm prints a manifest.
+const configDigestOverlay = `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zz-config-digest
+data:
+  digest: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum | quote }}
+  text: {{ include (print $.Template.BasePath "/configmap.yaml") $ | b64enc | quote }}
+`
+
+// workerConfigDigest checks, on a render of a chart carrying configDigestOverlay, that every go-worker group
+// Deployment's checksum/config equals the overlay digest and that the overlay text is the printed configmap.yaml
+// section (modulo outer whitespace). It returns the digest and the render without the overlay document.
+func workerConfigDigest(t *testing.T, label, render string) (string, string) {
 	t.Helper()
 	const configSrc = "# Source: dev-health/templates/configmap.yaml\n"
 	const workersSrc = "# Source: dev-health/templates/go-workers.yaml\n"
-	var configOut, workersOut string
+	const overlaySrc = "# Source: dev-health/templates/zz-config-digest.yaml\n"
+	var printed, workersOut, overlay string
+	var kept []string
 	for _, part := range strings.Split(render, "\n---\n") {
-		if _, body, ok := strings.Cut(part, configSrc); ok && strings.HasPrefix(part, configSrc) {
-			configOut = body
+		switch {
+		case strings.HasPrefix(part, overlaySrc):
+			overlay = strings.TrimPrefix(part, overlaySrc)
+			continue
+		case strings.HasPrefix(part, configSrc):
+			printed = strings.TrimPrefix(part, configSrc)
+		case strings.HasPrefix(part, workersSrc):
+			workersOut += "\n---\n" + strings.TrimPrefix(part, workersSrc)
 		}
-		if _, body, ok := strings.Cut(part, workersSrc); ok && strings.HasPrefix(part, workersSrc) {
-			workersOut += "\n---\n" + body
-		}
+		kept = append(kept, part)
 	}
-	if configOut == "" {
-		t.Fatalf("%s render: no configmap.yaml section", label)
+	digestMatch := regexp.MustCompile(`(?m)^  digest: "([0-9a-f]{64})"$`).FindStringSubmatch(overlay)
+	textMatch := regexp.MustCompile(`(?m)^  text: "([A-Za-z0-9+/=]+)"$`).FindStringSubmatch(overlay)
+	if digestMatch == nil || textMatch == nil || printed == "" {
+		t.Fatalf("%s render: overlay, digest or configmap.yaml section missing", label)
 	}
-	sum := sha256.Sum256([]byte(configOut))
-	want := hex.EncodeToString(sum[:])
+	text, err := base64.StdEncoding.DecodeString(textMatch[1])
+	if err != nil {
+		t.Fatalf("%s render: overlay text: %v", label, err)
+	}
+	if strings.TrimSpace(string(text)) != strings.TrimSpace(printed) {
+		t.Errorf("%s render: the include text of configmap.yaml differs from the printed section", label)
+	}
+	want := digestMatch[1]
 	groupName := regexp.MustCompile(`(?m)^kind: Deployment\nmetadata:\n  name: (\S+)\n`)
 	checksum := regexp.MustCompile(`checksum/config: (\S+)`)
 	groups := 0
@@ -555,5 +589,5 @@ func workerConfigDigest(t *testing.T, label, render string) string {
 	if groups == 0 {
 		t.Errorf("%s render: no worker group carries checksum/config", label)
 	}
-	return want
+	return want, strings.Join(kept, "\n---\n")
 }

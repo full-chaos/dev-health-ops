@@ -251,15 +251,15 @@ check "the verdict is FAIL when the evidence shows 3 hash rows" "$r"
 # every FAIL reason prints the wanted value from its variable, so a wrong want is visible in the job log
 want_of() { # variable name of the check script
   # shellcheck disable=SC1090
-  (source "$ci"; printf '%s' "${!1}")
+  (source "$ci"; printf '%s' "${!1:-unset}")
 }
 [[ "$(verdict_of r2 0)" == *"FAIL: the console has no exact line: $(want_of want_result)|"* ]] && r=ok || r=bad
 check "the FAIL reason for the result line prints the wanted line from want_result" "$r"
 [[ "$(verdict_of pw2 0)" == *"FAIL: the console has no exact line: $(want_of want_password)|"* ]] && r=ok || r=bad
 check "the FAIL reason for the password line prints the wanted line from want_password" "$r"
 mkfix hashreason "$good_result" "$good_pw" '{"attempts":[1,2],"hash_null_rows":3}'
-[[ "$(verdict_of hashreason 0)" == *"attempts=$(want_of want_attempts) and hash_null_rows=$(want_of want_hash_null)|"* ]] && r=ok || r=bad
-check "the FAIL reason for the evidence names the wanted attempts and hash_null_rows from their variables" "$r"
+[[ "$(verdict_of hashreason 0)" == *"attempts named $(want_of want_attempt_names) in order and hash_null_rows=$(want_of want_hash_null)|"* ]] && r=ok || r=bad
+check "the FAIL reason for the evidence names the wanted attempt names and hash_null_rows from their variables" "$r"
 sed "s/r reset-required=1)'/r reset-required=2)'/" "$ci" >"$root/ci-planted.sh"
 # shellcheck disable=SC1090,SC1091
 planted="$( (source "$root/ci-planted.sh"; drill_verdict 0 "$root/v-good/console.txt" "$root/v-good") 2>&1 )" || true
@@ -280,6 +280,7 @@ mkdir -p "\$DRILL_DIR/evidence"
 printf '%s\n' '$good_json' >"\$DRILL_DIR/evidence/attempt-password-T-pitr.json"
 printf '%s\n' '{"auth":{"old":"canary-not-a-credential"}}' >"\$DRILL_DIR/evidence/drill-password-secrets.json"
 printf 'summary\n' >"\$DRILL_DIR/evidence/summary.txt"
+if [ "\${FAKE_UNREADABLE:-}" = 1 ]; then printf 'x\n' >"\$DRILL_DIR/evidence/unreadable.txt"; chmod 000 "\$DRILL_DIR/evidence/unreadable.txt"; fi
 if [ -n "\${DRILL_LEAK_VALUES_FILE:-}" ]; then printf '%s\n' 'fake-pg-password-0123456789ab' >"\$DRILL_LEAK_VALUES_FILE"; fi
 if [ "\${FAKE_LEAK:-}" = 1 ]; then printf '%s\n' 'leaked fake-pg-password-0123456789ab'; fi
 printf '%s\n%s\n' '$good_result' '$good_pw'
@@ -354,6 +355,87 @@ check "a clean run prints its console and the VERDICT to the job log after the s
 # shellcheck disable=SC2016 # the literal text of the script
 grep -q 'DRILL_LEAK_VALUES_FILE' "$script" && grep -q 'POSTGRES_PASSWORD" "$DRILL_RUNTIME_PASSWORD" >"$DRILL_LEAK_VALUES_FILE"' "$script" && r=ok || r=bad
 check "the drill writes its two passwords to the values file the CI script names" "$r"
+
+# r2 findings (CHAOS-14915): the verdict fails closed, nothing reaches the upload directory before the scan, paths are absolute
+# P1-b: DRILL_CAPPED and DRILL_GO_CACHE_ROOT are made absolute against the caller's directory before preflight
+rp_fn="$(awk '/^resolve_paths\(\) \{/{p=1} p{print} p&&/^\}/{exit}' "$script")"
+if [[ -n "$rp_fn" ]]; then
+  got="$( (cd "$root" && eval "$rp_fn"; capped=./cap.sh; cache_root=rel/cache; resolve_paths; printf '%s|%s|%s' "$capped" "$cache_root" "$PWD") 2>&1 )"
+  pwd_in="${got##*|}"
+  [[ "$got" == "$pwd_in/./cap.sh|$pwd_in/rel/cache|$pwd_in" ]] && r=ok || r=bad
+  got="$( (cd "$root" && eval "$rp_fn"; capped=/abs/cap.sh; cache_root=/abs/cache; resolve_paths; printf '%s|%s' "$capped" "$cache_root") 2>&1 )"
+  [[ "$got" == "/abs/cap.sh|/abs/cache" && "$r" == ok ]] && r=ok || r=bad
+else
+  r=bad
+fi
+check "relative DRILL_CAPPED and DRILL_GO_CACHE_ROOT become absolute (resolve_paths) and absolute ones stay" "$r"
+res_line="$(grep -n '^resolve_paths$' "$script" | head -1 | cut -d: -f1 || true)"
+pre_line="$(grep -n '^preflight$' "$script" | head -1 | cut -d: -f1 || true)"
+[[ -n "$res_line" && -n "$pre_line" && "$res_line" -lt "$pre_line" ]] && r=ok || r=bad
+check "the drill script calls resolve_paths before preflight" "$r"
+
+# P2-3: the verdict fails closed by name
+mkfix strjson "$good_result" "$good_pw" '{"attempts":"ab","hash_null_rows":1}'
+[[ "$(verdict_of strjson 0)" == FAIL*"attempts named "*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when attempts is a string" "$r"
+mkfix dupname "$good_result" "$good_pw" '{"attempts":[{"name":"auth-old"},{"name":"auth-old"}],"hash_null_rows":1}'
+[[ "$(verdict_of dupname 0)" == FAIL*"attempts named "*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when the attempts are not named auth-old then auth-new" "$r"
+mkfix swapname "$good_result" "$good_pw" '{"attempts":[{"name":"auth-new"},{"name":"auth-old"}],"hash_null_rows":1}'
+[[ "$(verdict_of swapname 0)" == FAIL*"attempts named "*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when the attempts are in the wrong order" "$r"
+mkfix strhash "$good_result" "$good_pw" '{"attempts":[{"name":"auth-old"},{"name":"auth-new"}],"hash_null_rows":"1"}'
+[[ "$(verdict_of strhash 0)" == FAIL*"hash_null_rows="*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when hash_null_rows is a string" "$r"
+mkfix twoobj "$good_result" "$good_pw" '{"attempts":[1,2],"hash_null_rows":3}'
+printf '%s\n' "$good_json" >>"$root/v-twoobj/attempt-password-T-pitr.json"
+[[ "$(verdict_of twoobj 0)" == FAIL*"must be one object"*rc=1 ]] && r=ok || r=bad
+check "the verdict is FAIL when the evidence file holds two JSON objects" "$r"
+mkfix dupres "$good_result" "$good_pw" "$good_json"
+printf '%s\n' "$good_result" >>"$root/v-dupres/console.txt"
+[[ "$(verdict_of dupres 0)" == FAIL*"other or repeated DRILL RESULT lines, want exactly this one: $(want_of want_result)|"* ]] && r=ok || r=bad
+check "the verdict is FAIL when the wanted DRILL RESULT line appears twice" "$r"
+mkfix otherres "$good_result" "$good_pw" "$good_json"
+printf 'DRILL RESULT: FAIL (r reset-required=0)\n' >>"$root/v-otherres/console.txt"
+[[ "$(verdict_of otherres 0)" == FAIL*"other or repeated DRILL RESULT lines, want exactly this one: $(want_of want_result)|"* ]] && r=ok || r=bad
+check "the verdict is FAIL when another DRILL RESULT line follows the wanted one" "$r"
+mkfix otherpw "$good_result" "$good_pw" "$good_json"
+printf 'AUTH PASSWORD on the restored copy: old password accepted=1 of 1, new password accepted=0 of 1 (x)\n' >>"$root/v-otherpw/console.txt"
+[[ "$(verdict_of otherpw 0)" == FAIL*"other or repeated AUTH PASSWORD lines, want exactly this one: $(want_of want_password)|"* ]] && r=ok || r=bad
+check "the verdict is FAIL when another AUTH PASSWORD line follows the wanted one" "$r"
+
+# P2-4: nothing reaches the upload directory before the scan; every failure writes a VERDICT FAIL; fresh directories only
+rc=0
+FAKE_LEAK=1 FAKE_UNREADABLE=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run4" DRILL_ARTIFACT_DIR="$root/art4" bash "$ci" >"$root/out4" 2>&1 || rc=$?
+[[ "$rc" -eq 1 && "$(head -n1 "$root/art4/VERDICT" 2>/dev/null)" == FAIL* ]] && r=ok || r=bad
+check "a failed evidence copy ends in VERDICT FAIL and exit 1 (no early exit)" "$r"
+! grep -rqF 'fake-pg-password-0123456789ab' "$root/art4" "$root/out4" 2>/dev/null && r=ok || r=bad
+check "after a failed evidence copy no file of the upload directory and no job log line holds the registered value" "$r"
+mkdir -p "$root/art5"
+printf 'old\n' >"$root/art5/old.txt"
+rc=0
+DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run5" DRILL_ARTIFACT_DIR="$root/art5" bash "$ci" >"$root/out5" 2>&1 || rc=$?
+[[ "$rc" -eq 1 && "$(cat "$root/art5/old.txt")" == old && ! -e "$root/art5/VERDICT" && ! -e "$root/run5" ]] && grep -q 'is not empty' "$root/out5" && r=ok || r=bad
+check "a non-empty upload directory is refused (exit 1), untouched, and the drill does not run" "$r"
+mkdir -p "$root/scan-err/evidence"
+printf 'secret fake-pg-password-0123456789ab\n' >"$root/scan-err/evidence/x.txt"
+chmod 000 "$root/scan-err/evidence/x.txt"
+# shellcheck disable=SC1090
+o="$( (source "$ci"; leak_scan "$root/scan-err" "$root/leak-values") 2>&1 )" && rc=0 || rc=$?
+[[ "$rc" -eq 2 && "$o" == *"FAIL: scanner error on evidence/x.txt"* ]] && r=ok || r=bad
+check "a scanner error on an unreadable file is rc 2 and names the file (not a clean scan)" "$r"
+chmod 600 "$root/scan-err/evidence/x.txt"
+
+# P2-5: a keyword or URI password and a JWT whose claims start with spaces are caught
+mkdir -p "$root/clean2/evidence"
+printf 'noise\n%s\n%s\n' "$good_result" "$good_pw" >"$root/clean2/console.txt"
+[[ "$(leak_of "$root/clean2")" == "|rc=0" ]] && r=ok || r=bad
+check "a console with the two wanted drill lines passes the leak scan (no false positive)" "$r"
+plant_case "a keyword DSN with a password" "host=localhost user=postgres pass""word='fixture-only' dbname=postgres"
+plant_case "a URI with the password in the query string" "postgresql://localhost/postgres?user=postgres&pass""word=fixture-only"
+jh="$(printf '{"alg":"none"}' | base64 | tr '+/' '-_' | tr -d '=\n')"
+jc="$(printf '   {"sub":"x"}' | base64 | tr '+/' '-_' | tr -d '=\n')"
+plant_case "a JWT whose claims start with spaces" "token $jh.$jc.c2ln"
 
 [[ "$fails" -eq 0 ]] || { echo "drill-auth-pitr_test: $fails failure(s)" >&2; exit 1; }
 echo "drill-auth-pitr_test: ok"

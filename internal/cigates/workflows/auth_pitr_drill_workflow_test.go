@@ -24,6 +24,7 @@ var authPitrExprAllowed = []string{
 	"github.event.pull_request.number || github.ref",
 	"github.event_name == 'pull_request'",
 	"github.run_id",
+	"github.run_attempt",
 	"github.workspace",
 	"runner.temp",
 }
@@ -102,6 +103,9 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 				if st["if"] != "always()" {
 					add("the upload step must run if: always(), got %v", st["if"])
 				}
+				if name := fmt.Sprint(authPitrMap(st["with"])["name"]); !strings.Contains(name, "github.run_id") || !strings.Contains(name, "github.run_attempt") {
+					add("the upload name must carry the run id and the run attempt (a re-run uploads again and a same-name upload is refused), got %q", name)
+				}
 				if p := fmt.Sprint(authPitrMap(st["with"])["path"]); strings.Contains(strings.ToLower(p), "secret") || !strings.Contains(p, "drill-artifact-") {
 					add("the upload path must be the artifact directory only, got %q", p)
 				}
@@ -155,13 +159,14 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 	text := readAuthPitrDrillWorkflow(t)
 	type plant struct{ from, to, want string }
 	plants := map[string]plant{
-		"a push trigger":      {"  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n", "exactly pull_request and workflow_dispatch"},
-		"a masked drill step": {"        run: bash ci/check_auth_pitr_drill.sh\n", "        continue-on-error: true\n        run: bash ci/check_auth_pitr_drill.sh\n", "continue-on-error"},
-		"a skipped drill":     {"      - name: Run the auth PITR drill\n", "      - name: Run the auth PITR drill\n        if: false\n", "no if"},
-		"a skippable upload":  {"        if: always()\n", "        if: success()\n", "always()"},
-		"a private runner":    {"runs-on: ubuntu-latest", "runs-on: self-" + "hosted", "ubuntu-latest"},
-		"a token":             {"          DRILL_FENCE: \"1\"\n", "          DRILL_FENCE: \"1\"\n          GH_" + "TOKEN: x\n", "GH_" + "TOKEN"},
-		"a wider permission":  {"  contents: read\n", "  contents: write\n", "contents: read"},
+		"a push trigger":                         {"  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n", "exactly pull_request and workflow_dispatch"},
+		"a masked drill step":                    {"        run: bash ci/check_auth_pitr_drill.sh\n", "        continue-on-error: true\n        run: bash ci/check_auth_pitr_drill.sh\n", "continue-on-error"},
+		"a skipped drill":                        {"      - name: Run the auth PITR drill\n", "      - name: Run the auth PITR drill\n        if: false\n", "no if"},
+		"a skippable upload":                     {"        if: always()\n", "        if: success()\n", "always()"},
+		"a private runner":                       {"runs-on: ubuntu-latest", "runs-on: self-" + "hosted", "ubuntu-latest"},
+		"a token":                                {"          DRILL_FENCE: \"1\"\n", "          DRILL_FENCE: \"1\"\n          GH_" + "TOKEN: x\n", "GH_" + "TOKEN"},
+		"an upload name without the run attempt": {"auth-pitr-drill-${{ github.run_id }}-${{ github.run_attempt }}", "auth-pitr-drill-${{ github.run_id }}", "run attempt"},
+		"a wider permission":                     {"  contents: read\n", "  contents: write\n", "contents: read"},
 	}
 	for name, p := range plants {
 		if !strings.Contains(text, p.from) {

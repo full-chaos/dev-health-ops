@@ -23,8 +23,9 @@ that passes it stops with an argument error, exit 2; a `-h` before it prints the
 `-defer-narrowing`. That grants pass always gives the users-owned grants. A switch turned off (organization writes, SSO
 providers, platform roles) narrows in its own roll. A pinned acknowledgement digest applies only under the conditions
 [configuration](../../reference/auth/configuration.md#users-owned) names (for the platform roles: both canonical session
-readers held the switch-on reads before the roll and stay the readers); in every other case use the digest the refusal
-prints, after checking its lost list, and never edit a pin by hand. The two releases below apply only to an older chart
+readers held the switch-on reads before the roll and stay the readers); in every other case leave the acknowledgement
+empty: if the grants pass succeeds, proceed. Use the digest a narrowing refusal prints only after that refusal and a
+check of its lost list, and never edit a pin by hand. The two releases below apply only to an older chart
 with an older `auth-migrate` image.
 
 The users flip-back is the release from `authService.phase=4` (users owned by auth-service) to phase 3. Phase 3 does not

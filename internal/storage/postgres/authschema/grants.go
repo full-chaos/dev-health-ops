@@ -371,19 +371,32 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 		if err != nil {
 			return err
 		}
+		var warnedNonReader, warnedOwner, skippedBadName int
 		for _, reader := range formerReaders {
+			if _, err := NewValidatedIdentifier(reader.Role); err != nil {
+				logger.WarnContext(ctx, "former reader candidate skipped: the role name is not a usable identifier",
+					"schema", options.Schema, "role", fmt.Sprintf("%q", reader.Role))
+				skippedBadName++
+				continue
+			}
 			if reader.OwnerAuthority {
 				logger.WarnContext(ctx, "former reader "+reader.Role+" holds owner authority; not revoked",
 					"schema", options.Schema, "role", reader.Role)
+				warnedOwner++
 				continue
 			}
 			held, err := snapshotDirectGrants(ctx, tx, options.Schema, reader.Role)
 			if err != nil {
 				return err
 			}
-			if len(readerShapeOutside(held)) > 0 {
+			others, err := routineAndTypeGrants(ctx, tx, options, schemaID, reader.Role)
+			if err != nil {
+				return err
+			}
+			if len(readerShapeOutside(held)) > 0 || others > 0 {
 				logger.WarnContext(ctx, "role "+reader.Role+" has a direct workloads grant but holds non-reader privileges; not treated as a former reader",
 					"schema", options.Schema, "role", reader.Role)
+				warnedNonReader++
 				continue
 			}
 			beforeFormer[reader.Role] = held
@@ -394,6 +407,9 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 			statements = append(statements, revokes...)
 			revokedFormer = append(revokedFormer, reader.Role)
 		}
+		logger.InfoContext(ctx, "former reader scan",
+			"schema", options.Schema, "candidates", len(formerReaders), "revoked", len(revokedFormer),
+			"warned_non_reader", warnedNonReader, "warned_owner", warnedOwner, "skipped_bad_name", skippedBadName)
 	}
 	statements = append(statements, publicStatements...)
 

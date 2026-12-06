@@ -11,8 +11,9 @@ const workloadRegistryTable = "workloads"
 
 // formerWorkloadReadersQuery names each role with a DIRECT grant on the workloads table (its table ACL or a column
 // ACL; aclexplode names the grantee in the ACL, so a read inherited through a membership never shows) that nothing
-// else in the run rewrites: not PUBLIC, not a superuser, not the connected migration role, not a role in $3. The
-// second column is whether the role is, or inherits from, an owner of the schema or of an object in it.
+// else in the run rewrites: not PUBLIC, not a superuser, not the connected migration role, not a role in $7. The
+// second column is whether the role is, or inherits from, an owner of the schema or of any object in it: the owner pin's
+// inventory (schemaObjectOwners: relations, routines, types, collations, ... and the schema), $3-$6 as for the pin.
 const formerWorkloadReadersQuery = `
 	WITH registry AS (
 		SELECT c.oid, c.relacl, n.oid AS nsp, n.nspowner
@@ -26,14 +27,12 @@ const formerWorkloadReadersQuery = `
 		CROSS JOIN LATERAL aclexplode(att.attacl) a
 	)
 	SELECT DISTINCT ro.rolname::text,
-	       pg_has_role(ro.oid, g.nspowner, 'USAGE')
-	       OR EXISTS (SELECT 1 FROM pg_class o WHERE o.relnamespace = g.nsp
-	                  AND o.relkind IN ('r', 'p', 'S', 'v', 'm', 'f') AND pg_has_role(ro.oid, o.relowner, 'USAGE'))
+	       EXISTS (SELECT 1 FROM (` + schemaObjectOwners + `) owned WHERE pg_has_role(ro.oid, owned.o, 'USAGE'))
 	FROM grantees g JOIN pg_roles ro ON ro.oid = g.grantee
 	WHERE g.grantee <> 0
 	  AND NOT ro.rolsuper
 	  AND ro.rolname <> current_user
-	  AND NOT (ro.rolname::text = ANY ($3::text[]))
+	  AND NOT (ro.rolname::text = ANY ($7::text[]))
 	ORDER BY 1`
 
 // formerReader is a role formerWorkloadReaders found. OwnerAuthority: it is, or inherits from, an owner of the schema
@@ -57,7 +56,8 @@ func formerWorkloadReaders(ctx context.Context, q querier, options Options) ([]f
 			rewritten = append(rewritten, role)
 		}
 	}
-	rows, err := q.Query(ctx, formerWorkloadReadersQuery, options.Schema, workloadRegistryTable, rewritten)
+	rows, err := q.Query(ctx, formerWorkloadReadersQuery, options.Schema, workloadRegistryTable,
+		options.PushLifecycleWriterRole, PushLifecycleFunction, options.RepoIdentityWriterRole, RepoIdentityFunction, rewritten)
 	if err != nil {
 		return nil, fmt.Errorf("%w: reading the former workload readers: %v", ErrMigrationFailed, redactPGError(err))
 	}
@@ -93,6 +93,40 @@ func (o Options) functionCallers() []string {
 // back, and USAGE is never revoked in one transaction and granted in the next.
 func formerReaderRevokes(ctx context.Context, conn querier, options Options, schemaID ValidatedIdentifier, reader string) ([]string, error) {
 	return readerRevokes(ctx, conn, options, schemaID, reader, "former workload reader", slices.Contains(options.functionCallers(), reader))
+}
+
+// routineAndTypeGrantsQuery counts the direct ACL entries of role $2 on the routines and types of schema $1. Classification
+// only: a role with any such entry holds a privilege no reader grant gives, so it is not a former workload reader. The
+// narrowing snapshot (snapshotDirectGrants) and the digest do not read these. One entry the configuration explains is
+// not counted: plain (not grantable) EXECUTE on a configured writer's own append function ($3, $4: its regprocedure
+// text, or '' when the role is not a caller of that writer).
+const routineAndTypeGrantsQuery = `
+	SELECT (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+	        CROSS JOIN LATERAL aclexplode(p.proacl) a
+	        WHERE n.nspname = $1 AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = $2)
+	          AND NOT COALESCE(a.privilege_type = 'EXECUTE' AND NOT a.is_grantable
+	                           AND p.oid IN (to_regprocedure(NULLIF($3, '')), to_regprocedure(NULLIF($4, ''))), false))
+	     + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+	        CROSS JOIN LATERAL aclexplode(t.typacl) a
+	        WHERE n.nspname = $1 AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = $2))`
+
+// routineAndTypeGrants is how many direct privileges role holds on the routines (EXECUTE) and types (USAGE) of the schema,
+// less a plain EXECUTE on the append function of a configured writer whose callers name role (the writer pass grants
+// exactly that to its callers).
+func routineAndTypeGrants(ctx context.Context, q querier, options Options, schemaID ValidatedIdentifier, role string) (int, error) {
+	callerFunction := func(writer string, callers []string, function, signature string) string {
+		if writer == "" || !slices.Contains(callers, role) {
+			return ""
+		}
+		return quoteIdentifier(schemaID) + "." + function + signature
+	}
+	push := callerFunction(options.PushLifecycleWriterRole, options.PushLifecycleCallerRoles, PushLifecycleFunction, PushLifecycleFunctionSignature)
+	repo := callerFunction(options.RepoIdentityWriterRole, options.RepoIdentityCallerRoles, RepoIdentityFunction, RepoIdentityFunctionSignature)
+	var n int
+	if err := q.QueryRow(ctx, routineAndTypeGrantsQuery, options.Schema, role, push, repo).Scan(&n); err != nil {
+		return 0, fmt.Errorf("%w: reading the routine and type grants of a former workload reader candidate: %v", ErrMigrationFailed, redactPGError(err))
+	}
+	return n, nil
 }
 
 // readerShapeOutside is every record of held (a role's direct auth-schema grants) that no reader grant gives. The

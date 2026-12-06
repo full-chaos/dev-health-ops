@@ -44,6 +44,24 @@ var (
 // Authenticator before the routes are built.
 func mountedRoutesWith(t *testing.T, configure func(*policy.Authenticator)) []mountedRoute {
 	t.Helper()
+	deps := mountedDeps(t, configure)
+	var out []mountedRoute
+	for _, route := range Routes(deps, quietLogger()) {
+		out = append(out, mountedRoute{"api", route.Method, route.Pattern, route.Handler})
+	}
+	for _, route := range InternalRoutes(deps, quietLogger()) {
+		out = append(out, mountedRoute{"internal", route.Method, route.Pattern, route.Handler})
+	}
+	for _, route := range billing.EdgeRoutes(billing.Deps{Pool: deps.Pool, Logger: quietLogger()}) {
+		out = append(out, mountedRoute{"billing-edge", route.Method, route.Pattern, route.Handler})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].key() < out[j].key() })
+	return out
+}
+
+// mountedDeps is the Deps mountedRoutesWith builds every listener's routes from.
+func mountedDeps(t *testing.T, configure func(*policy.Authenticator)) Deps {
+	t.Helper()
 	auth := mountedTokens.AuthenticatorOver(t, memberScopeStore{scopeStore{admin: uuid.New(), target: uuid.New(), targetOrg: uuid.New()}, mountedUser, mountedOrg}, quietLogger())
 	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/db?sslmode=disable")
 	if err != nil {
@@ -58,17 +76,5 @@ func mountedRoutesWith(t *testing.T, configure func(*policy.Authenticator)) []mo
 	if configure != nil {
 		configure(auth)
 	}
-	deps := Deps{Pool: pool, ClickHouse: clickHouse, Auth: auth, Guard: policy.NewGuard(auth, quietLogger()), ServiceAccounts: stubAccounts{}}
-	var out []mountedRoute
-	for _, route := range Routes(deps, quietLogger()) {
-		out = append(out, mountedRoute{"api", route.Method, route.Pattern, route.Handler})
-	}
-	for _, route := range InternalRoutes(deps, quietLogger()) {
-		out = append(out, mountedRoute{"internal", route.Method, route.Pattern, route.Handler})
-	}
-	for _, route := range billing.EdgeRoutes(billing.Deps{Pool: pool, Logger: quietLogger()}) {
-		out = append(out, mountedRoute{"billing-edge", route.Method, route.Pattern, route.Handler})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].key() < out[j].key() })
-	return out
+	return Deps{Pool: pool, ClickHouse: clickHouse, Auth: auth, Guard: policy.NewGuard(auth, quietLogger()), ServiceAccounts: stubAccounts{}}
 }

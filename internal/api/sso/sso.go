@@ -100,6 +100,9 @@ type Deps struct {
 	// Providers is the client of auth-service's SSO provider routes while it owns the providers: the five provider CRUD
 	// routes and activate/deactivate call it. nil keeps the stub and the direct UPDATE.
 	Providers authprovision.SSOProviders
+	// Domains is the client of auth-service's SSO domain proof routes (AUTH_SSO_DOMAIN_PROOFS on go-api): the four domain proof
+	// routes are registered only with it. nil: none is registered.
+	Domains authprovision.SSODomains
 	// OrgEntitled reports whether the organization holds sso_saml; nil is licensing.OrgHasFeature over Pool.
 	OrgEntitled func(ctx context.Context, orgID string) (bool, error)
 
@@ -197,6 +200,17 @@ func Routes(deps Deps) []httpapi.Route {
 		// and GET /oauth/{provider_type}/authorize overlap, which net/http
 		// refuses to register; one pattern dispatches them as Starlette does
 		// (oauthPair).
+	}
+	// The SSO domain proof routes are registered only with auth-service's client (AUTH_SSO_DOMAIN_PROOFS on go-api). Their
+	// rows carry no decision-point action: auth-service holds the role rule, go-api the session, the 402 and the Guard's
+	// delegated refusal.
+	if h.Domains != nil {
+		routes = append(routes,
+			route(http.MethodGet, "/sso/domains", g.WrapLate(policy.Authenticated, h.domainGate, http.HandlerFunc(h.listDomains))),
+			route(http.MethodPost, "/sso/domains", g.BodyFirstLate(policy.Authenticated, h.domainGate, http.HandlerFunc(h.issueDomain))),
+			route(http.MethodPost, "/sso/domains/{domain}/verify", g.WrapLate(policy.Authenticated, h.domainGate, http.HandlerFunc(h.verifyDomain))),
+			route(http.MethodDelete, "/sso/domains/{domain}", g.WrapLate(policy.Authenticated, h.domainGate, http.HandlerFunc(h.deleteDomain))),
+		)
 	}
 	pair := h.oauthPair()
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,

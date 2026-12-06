@@ -11,8 +11,8 @@ import (
 // CHAOS-14927: an aggregate whose cases match its parts but whose outcomes differ keeps every artifact (nothing is lost) and
 // reads the same way on every walk of the window, so holding the watermark recovers nothing and the window is walked again
 // on every cycle. The unit must advance the watermark like aggregate_of_parts, and still report the disagreement: the
-// aggregate keeps its aggregate_mismatch marker and observation, reports_complete stays false, and the one WARN line says the
-// watermark advances.
+// aggregate keeps its aggregate_mismatch marker and observation, reports_complete stays false, and one WARN line names the run
+// and the artifacts; it makes no watermark claim (the unit decides that at finalization, CHAOS-14953).
 
 // aggregateMismatchArtifacts is two parts and an aggregate of them that disagrees on one outcome. Every id is synthetic.
 func aggregateMismatchArtifacts() (first, second, aggregate []fxSuite, artifacts []rowsArtifact) {
@@ -38,14 +38,13 @@ func TestGitHubTestsAggregateMismatchAdvancesTheWatermarkAndKeepsItsMarkers(t *t
 	walk, _, rendered := rowsWalk(t, 1, artifacts...)
 	var warnings []string
 	for _, line := range strings.Split(logged.String(), "\n") {
-		if strings.Contains(line, "disagree on outcome") {
+		if strings.Contains(line, "fail the lossless check") {
 			warnings = append(warnings, line)
 		}
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "all are kept and the watermark advances") ||
-		strings.Contains(warnings[0], "not advanced") || !strings.Contains(warnings[0], "run=") ||
+	if len(warnings) != 1 || strings.Contains(warnings[0], "watermark") || !strings.Contains(warnings[0], "run=") ||
 		!strings.Contains(warnings[0], "61") || !strings.Contains(warnings[0], "62") || !strings.Contains(warnings[0], "63") {
-		t.Fatalf("warnings %q, want one line with the run id, artifact ids 61, 62 and 63, saying the watermark advances", warnings)
+		t.Fatalf("warnings %q, want one line with the run id and artifact ids 61, 62 and 63, and no watermark claim", warnings)
 	}
 	if got, want := committedReportRows(walk), rowsOfSuites(first)+rowsOfSuites(second)+rowsOfSuites(aggregate); got != want {
 		t.Fatalf("committed %d rows, want all three artifacts (%d)", got, want)

@@ -312,3 +312,57 @@ func TestAdminTierPatchNoOpTakesTheNewestPendingFromTheStateRead(t *testing.T) {
 		t.Fatalf("deliveries %v, want the newest pending seq 1", delivery.calls)
 	}
 }
+
+// With the switch on, a tier outside community, team and enterprise answers 400 before anything is written: no intent,
+// no org_licenses write, no commit, no delivery, no auth-service call (auth refuses it, and the dead letter holds the
+// organization's later intents).
+func TestAdminTierPatchRefusesAnUnknownTierUnderTheSwitch(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown":     `{"tier": "platinum"}`,
+		"empty":       `{"tier": ""}`,
+		"case":        `{"tier": "Enterprise"}`,
+		"with a name": `{"name": "N", "tier": "platinum"}`,
+	} {
+		db := &tierDB{tier: "team", managedBy: "manual"}
+		delivery := &fakeDelivery{d: db, outcome: tierintent.DeadLettered}
+		h := tierHandlers(db, delivery, true)
+		code, text := patchOrg(h, body)
+		if code != http.StatusBadRequest || !strings.Contains(text, `{"detail":"Invalid tier"}`) {
+			t.Errorf("%s: answer %d %s, want 400 Invalid tier", name, code, text)
+		}
+		if len(db.intents) != 0 || len(db.licenses) != 0 || db.commits != 0 || len(delivery.calls) != 0 ||
+			hasStatement(db.sqls, "INSERT INTO organization_tier_intents") || hasStatement(db.sqls, "UPDATE org_licenses") {
+			t.Errorf("%s: intents %v, licenses %v, commits %d, deliveries %v, statements %q; want nothing written", name,
+				db.intents, db.licenses, db.commits, delivery.calls, db.sqls)
+		}
+		if writer := h.orgWriter.(*fakeOrgWritesClient); writer.admins != 0 {
+			t.Errorf("%s: %d admin-update calls to auth-service, want none", name, writer.admins)
+		}
+	}
+}
+
+// Every known tier still records under the switch (the three of auth's tier apply).
+func TestAdminTierPatchKnownTiersRecordUnderTheSwitch(t *testing.T) {
+	for _, tier := range []string{"community", "team", "enterprise"} {
+		db := &tierDB{tier: "other", managedBy: "manual"}
+		delivery := &fakeDelivery{d: db, outcome: tierintent.Applied}
+		if code, text := patchOrg(tierHandlers(db, delivery, true), `{"tier": "`+tier+`"}`); code != http.StatusOK || len(db.intents) != 1 {
+			t.Errorf("%s: answer %d %s, intents %v; want 200 and one intent", tier, code, text, db.intents)
+		}
+	}
+}
+
+// Flag off (prod today) is unchanged: an unknown tier is today's write, not a refusal (CHAOS-14997 holds that decision).
+func TestAdminTierPatchUnknownTierWithTheSwitchOffKeepsTodaysWrite(t *testing.T) {
+	log := &orderLog{}
+	db := &reactivationDB{log: log, found: true, active: true}
+	h := newLifecycleHandlers(db, nil, nil)
+	delivery := &fakeDelivery{d: &tierDB{}}
+	h.tierIntents = delivery
+	if code, text := patchOrg(h, `{"tier": "platinum"}`); code == http.StatusBadRequest {
+		t.Fatalf("switch off answered %d %s, want today's write", code, text)
+	}
+	if len(db.sqls) != 2 || db.sqls[1] != "BEGIN" || len(delivery.calls) != 0 {
+		t.Fatalf("database calls = %q, deliveries %v, want the organization read and updateOrganization's BEGIN", db.sqls, delivery.calls)
+	}
+}

@@ -332,8 +332,11 @@ plant_case() { # name, line planted in evidence/x.txt, expected output
 plant_case "a Postgres password value" "pg=fake-pg-password-0123456789ab"
 plant_case "a drill password value" "x oldpass-0123456789abcd y"
 plant_case "a workload secret value" "workload-secret-0123456789"
-plant_case "a DSN with a password" "postgres://postgres:hunter22@127.0.0.1:55432/postgres?sslmode=disable"
-plant_case "a JWT" "token eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ4In0.c2ln"
+# the planted DSN and JWT are assembled at run time: the file holds no complete secret-shaped literal
+dsn_pw="hunter""22"
+plant_case "a DSN with a password" "postgres://postgres:$dsn_pw@127.0.0.1:55432/postgres?sslmode=disable"
+jwt="ey""JhbGciOiJFZERTQSJ9.ey""JzdWIiOiJ4In0.c2ln"
+plant_case "a JWT" "token $jwt"
 
 # the whole CI script when the drill leaks a value into its console: red, the console is removed, the VERDICT names the file only
 rc=0

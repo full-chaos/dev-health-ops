@@ -1628,6 +1628,9 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 	for cause, count := range cursor.SkippedArtifactCauseCount {
 		causeCount[cause] = count
 	}
+	for i := range skippedArtifacts {
+		skippedArtifacts[i].SizeBytes = 7
+	}
 	githubTestsLogArtifactSkipSummary(
 		claim, cursor.Repo, incomplete, skippedArtifacts, causeOverflow,
 		cursor.ExcludedNonReportSuffix, cursor.ExcludedNonReportPrefix, cursor.ExcludedArtifactSample,

@@ -308,11 +308,11 @@ func TestGitHubTestsRunReportsCappedMismatchParticipantStaysMarkedOnTheAdvance(t
 	}
 }
 
-// finalMetadata is the whole final-batch evidence of one fixture: observations, the marker sample ("<artifact id> <cause>", in
-// order) and the overflow accounting.
+// finalMetadata is the whole final-batch evidence of one fixture: observations, the marker sample (every field, in order) and
+// the overflow accounting.
 type finalMetadata struct {
 	incomplete    []GitHubTestsIncomplete
-	markers       []string
+	markers       []GitHubTestsSkippedArtifact
 	overflow      int
 	causeOverflow map[string]bool
 	causeCount    map[string]int
@@ -331,17 +331,17 @@ func assertFinalMetadata(t *testing.T, walk githubTestsWalk, want finalMetadata)
 	if !slices.Equal(incomplete, want.incomplete) {
 		t.Fatalf("final incomplete %+v, want exactly %+v", incomplete, want.incomplete)
 	}
-	sample, _ := result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
-	markers := make([]string, 0, len(sample))
-	for _, marker := range sample {
-		markers = append(markers, marker.ArtifactID+" "+marker.Cause)
+	sample, ok := result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	if !ok || !slices.Equal(sample, want.markers) {
+		t.Fatalf("final marker sample %#v, want exactly %+v", result["skipped_artifacts"], want.markers)
 	}
-	if !slices.Equal(markers, want.markers) {
-		t.Fatalf("final marker sample %v, want exactly %v", markers, want.markers)
+	overflow, overflowOK := result["skipped_artifacts_overflow"].(int)
+	causeOverflow, causeOverflowOK := result["skipped_artifact_cause_overflow"].(map[string]bool)
+	causeCount, causeCountOK := result["skipped_artifact_cause_count"].(map[string]int)
+	if !overflowOK || !causeOverflowOK || causeOverflow == nil || !causeCountOK || causeCount == nil {
+		t.Fatalf("final overflow %#v, cause overflow %#v, cause count %#v; want an int, a non-nil map[string]bool and a non-nil map[string]int",
+			result["skipped_artifacts_overflow"], result["skipped_artifact_cause_overflow"], result["skipped_artifact_cause_count"])
 	}
-	overflow, _ := result["skipped_artifacts_overflow"].(int)
-	causeOverflow, _ := result["skipped_artifact_cause_overflow"].(map[string]bool)
-	causeCount, _ := result["skipped_artifact_cause_count"].(map[string]int)
 	if overflow != want.overflow || !maps.Equal(causeOverflow, want.causeOverflow) || !maps.Equal(causeCount, want.causeCount) {
 		t.Fatalf("final overflow %d, cause overflow %v, cause count %v; want %d, %v, %v",
 			overflow, causeOverflow, causeCount, want.overflow, want.causeOverflow, want.causeCount)
@@ -388,9 +388,12 @@ func TestGitHubTestsRunReportsCapMarkerPastTheSampleIsCounted(t *testing.T) {
 			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 1},
 			{Component: githubTestsRunReportsComponent, Cause: githubTestsPerRunCapCause, Count: 1},
 		},
-		markers: []string{
-			"6 " + githubTestsAggregateOfPartsCause, "9 " + githubTestsAggregateOfPartsCause, "11 " + githubTestsAggregateOfPartsCause,
-			"13 " + githubTestsAggregateOfPartsCause, late + " " + githubTestsAggregateMismatchCause,
+		markers: []GitHubTestsSkippedArtifact{
+			{RunID: "1", ArtifactID: "6", Name: "test-results-6", Cause: githubTestsAggregateOfPartsCause},
+			{RunID: "1", ArtifactID: "9", Name: "test-results-9", Cause: githubTestsAggregateOfPartsCause},
+			{RunID: "1", ArtifactID: "11", Name: "test-results-11", Cause: githubTestsAggregateOfPartsCause},
+			{RunID: "1", ArtifactID: "13", Name: "test-results-13", Cause: githubTestsAggregateOfPartsCause},
+			{RunID: "1", ArtifactID: late, Name: "test-results-" + late, Cause: githubTestsAggregateMismatchCause},
 		},
 		overflow:      1,
 		causeOverflow: map[string]bool{githubTestsPerRunCapCause: true},
@@ -414,7 +417,10 @@ func TestGitHubTestsRunReportsRefusedPartCarriesOnlyTheCapMarker(t *testing.T) {
 			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 1},
 			{Component: githubTestsRunReportsComponent, Cause: githubTestsPerRunCapCause, Count: 1},
 		},
-		markers:       []string{"2 " + githubTestsAggregateMismatchCause, "4 " + githubTestsPerRunCapCause},
+		markers: []GitHubTestsSkippedArtifact{
+			{RunID: "1", ArtifactID: "2", Name: "test-results-2", Cause: githubTestsAggregateMismatchCause},
+			{RunID: "1", ArtifactID: "4", Name: "test-results-4", Cause: githubTestsPerRunCapCause},
+		},
 		causeOverflow: map[string]bool{},
 		causeCount:    map[string]int{githubTestsAggregateMismatchCause: 1, githubTestsPerRunCapCause: 1},
 	})

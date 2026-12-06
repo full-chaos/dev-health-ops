@@ -114,6 +114,10 @@ func walkGitHubTestsChunks(
 			context.Background(), claim, providerfoundation.Credential{}, client, normalizedAt, resume,
 			func(emission ChunkRouteEmission) error {
 				last = emission.CursorAfter
+				if finalSeen {
+					t.Errorf("emission after the Final emission (final=%t, cursor %q): the route must emit exactly one Final", emission.Final, emission.CursorAfter)
+					return nil
+				}
 				if emission.Final {
 					walk.final = emission.Batch
 					finalSeen = true

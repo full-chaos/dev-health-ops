@@ -5,6 +5,7 @@
 # regex of this awk). Only tests of 1 s or more are listed; every other test weighs the awk default (20 ms: the 1,8xx tests
 # under 1 s add up to about 35 s). A new test of 1 s or more needs its row here, or the shard plan cannot see its cost.
 # Test name, TAB, milliseconds. Sorted (LC_ALL=C), no duplicates; `go test -list` names every row (see check_providersync_race_shard).
+TestARepoChildReadListsItsInputsAsTestInputs	4830
 TestAbsenceProofCensus	1880
 TestBuildEffectBatchSizeBoundsReportTheTypedError	9580
 TestCensusLoadSharesOneLoadAcrossPatterns	5380

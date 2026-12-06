@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	authv1 "github.com/full-chaos/dev-health-ops/contracts/auth/v1"
 	"github.com/full-chaos/dev-health-ops/internal/api/authprovision"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
@@ -180,6 +181,55 @@ func TestSSODomainRoutesForwardOrgAndActorFromTheSession(t *testing.T) {
 	}
 }
 
+// go-api holds no copy of the role rule (auth-service is its one owner): an owner's and a member's request reach
+// auth-service the same, byte for byte but the actor, and the four go-api rows carry no decision-point action, so the
+// enforcer is never asked.
+func TestSSODomainForwardedBodiesAreByteEqualAcrossRoles(t *testing.T) {
+	f := newDomainFixture(t, true)
+	user := uuid.New()
+	for op, handler := range f.handlersByOp() {
+		var seen []domainCall
+		for _, role := range []string{"owner", "member", "viewer", ""} {
+			f.fake.calls = nil
+			f.do(handler, user, role, "?limit=5&offset=2", "corp.example.test", domainBodyFor(op))
+			if len(f.fake.calls) != 1 {
+				t.Errorf("%s as %q: %d calls, want 1 (go-api refuses no role)", op, role, len(f.fake.calls))
+				continue
+			}
+			seen = append(seen, f.fake.calls[0])
+		}
+		for i := 1; i < len(seen); i++ {
+			a, b := seen[0], seen[i]
+			if a.org != b.org || a.actor != b.actor || a.domain != b.domain || string(a.list.Limit) != string(b.list.Limit) || string(a.list.Offset) != string(b.list.Offset) {
+				t.Errorf("%s: the forwarded request differs across roles: %+v vs %+v", op, a, b)
+			}
+		}
+	}
+	var document struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal(authv1.GoAPIEndpointProfiles, &document); err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, row := range document.Rows {
+		id, _ := row["id"].(string)
+		for op, pattern := range domainPatterns {
+			if id == pattern+" [dev-health-ops-api @api]" {
+				found[op] = true
+				if action, present := row["action"]; !present || action != nil {
+					t.Errorf("%s: the go-api row carries action %v, want null (no decision point: auth-service owns the role rule)", op, action)
+				}
+			}
+		}
+	}
+	for op := range domainPatterns {
+		if !found[op] {
+			t.Errorf("%s: no go-api endpoint-profile row", op)
+		}
+	}
+}
+
 // The list query's limit and offset go to auth-service raw (auth-service checks them).
 func TestSSODomainListForwardsLimitAndOffsetRaw(t *testing.T) {
 	f := newDomainFixture(t, true)
@@ -283,5 +333,37 @@ func TestSSODomainRoutesNeedTheSSOEntitlement(t *testing.T) {
 	ctx := policy.WithUser(request.Context(), &policy.User{ID: uuid.New(), OrgID: entitled.org.String(), Role: "owner"})
 	if !entitled.h.domainGate(httptest.NewRecorder(), request.WithContext(ctx)) {
 		t.Fatal("an entitled organization is refused by the gate")
+	}
+}
+
+// A delegated (impersonation) session's bearer is refused by the Guard on the three writes before any forward; the list
+// admits it. The rule is the go-api rows' delegated_bearer.
+func TestSSODomainDelegatedWritesAreRefusedBeforeAnyForward(t *testing.T) {
+	var document struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal(authv1.GoAPIEndpointProfiles, &document); err != nil {
+		t.Fatal(err)
+	}
+	delegated := map[string]string{}
+	for _, row := range document.Rows {
+		method, _ := row["method"].(string)
+		route, _ := row["route"].(string)
+		value, _ := row["delegated_bearer"].(string)
+		delegated[method+" "+route] = value
+	}
+	auth := &policy.Authenticator{}
+	auth.DelegatedRows(func(profile string) bool { return delegated[profile] == "allowed" })
+	g := policy.NewGuard(auth, slog.New(slog.DiscardHandler))
+	admin := uuid.NewString()
+	for op, pattern := range domainPatterns {
+		request := httptest.NewRequest(http.MethodPost, "/x", nil)
+		request.Pattern = pattern
+		recorder := httptest.NewRecorder()
+		refused := g.RefuseDelegated(recorder, request, &policy.User{ID: uuid.New(), ImpersonatedBy: &admin})
+		wantRefused := op != "list"
+		if refused != wantRefused || (wantRefused && recorder.Code != http.StatusForbidden) {
+			t.Errorf("%s (row delegated_bearer %q): refused %v (%d), want refused %v", op, delegated[pattern], refused, recorder.Code, wantRefused)
+		}
 	}
 }

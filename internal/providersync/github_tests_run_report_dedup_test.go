@@ -207,7 +207,7 @@ func TestGitHubTestsRunReportsKeepAllAndMarkAMismatch(t *testing.T) {
 	// ONE warning line, naming the run and every artifact involved.
 	var warnings []string
 	for _, line := range strings.Split(logged.String(), "\n") {
-		if strings.Contains(line, "disagree on outcome") {
+		if strings.Contains(line, "fail the lossless check") {
 			warnings = append(warnings, line)
 		}
 	}

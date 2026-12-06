@@ -7,8 +7,9 @@ import "github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 // the runtime role holds the proof table from migration 0060's posture. Default off.
 const EnvSSODomainProofs = "AUTH_SSO_DOMAIN_PROOFS"
 
-// SSODomainProofsFromLookup reads AUTH_SSO_DOMAIN_PROOFS: unset or empty is false, anything but true or false is
-// refused.
-func SSODomainProofsFromLookup(lookup secrets.LookupEnv) (bool, error) {
-	return ownedSwitch(lookup, EnvSSODomainProofs)
+// SSODomainProofsFromLookup reads AUTH_SSO_DOMAIN_PROOFS: true is on; unset, empty, false and any value that is not a
+// bool are off (WarnInvalidOwnedSwitches reports the last).
+func SSODomainProofsFromLookup(lookup secrets.LookupEnv) bool {
+	on, _ := ownedSwitchValue(lookup, EnvSSODomainProofs)
+	return on
 }

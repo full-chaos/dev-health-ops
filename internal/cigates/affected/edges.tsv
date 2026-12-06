@@ -37,6 +37,7 @@ internal/auth/accessverify	jwks_metrics_test.go	unexpressed
 internal/auth/authorization	imports_test.go	unexpressed
 internal/auth/authorization	repo_inputs_test.go	unexpressed
 internal/auth/authruntime	orgs_owned_removed_test.go	unexpressed
+internal/auth/authruntime	ownedswitch_warn_test.go	unexpressed
 internal/auth/authruntime	repo_inputs_test.go	unexpressed
 internal/auth/authruntime	wrong_class_gate_test.go	cmd/auth-service
 internal/auth/contracts	credential_anchor_history_test.go	unexpressed

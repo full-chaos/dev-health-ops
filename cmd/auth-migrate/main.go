@@ -172,6 +172,7 @@ func execute(
 	}
 	if !*check {
 		_ = authconfig.CheckUsersOwned(lookup, logger)
+		authconfig.WarnInvalidOwnedSwitches(lookup, logger, false, authconfig.EnvSSOProvidersOwned, authconfig.EnvOrgWritesOwned)
 	}
 
 	migrationURI, configured, err := secrets.ResolveDSNSetting(envMigrationURI, lookup)
@@ -234,16 +235,8 @@ func execute(
 		return 1
 	}
 
-	ssoProvidersOwned, err := authconfig.SSOProvidersOwnedFromLookup(lookup)
-	if err != nil {
-		fmt.Fprintf(stderr, "configuration error: %v\n", err)
-		return 1
-	}
-	orgWritesOwned, err := authconfig.OrgWritesOwnedFromLookup(lookup)
-	if err != nil {
-		fmt.Fprintf(stderr, "configuration error: %v\n", err)
-		return 1
-	}
+	ssoProvidersOwned := authconfig.SSOProvidersOwnedFromLookup(lookup)
+	orgWritesOwned := authconfig.OrgWritesOwnedFromLookup(lookup)
 	platformRolesOwned, err := rule.OwnedFromLookup(lookup)
 	if err != nil {
 		fmt.Fprintf(stderr, "configuration error: %v\n", err)

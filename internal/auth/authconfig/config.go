@@ -630,15 +630,9 @@ func Load(spec Spec) (Config, error) {
 	if cfg.Social, err = socialClients(lookup); err != nil {
 		return Config{}, err
 	}
-	if cfg.SSOProvidersOwned, err = SSOProvidersOwnedFromLookup(lookup); err != nil {
-		return Config{}, err
-	}
-	if cfg.OrgWritesOwned, err = OrgWritesOwnedFromLookup(lookup); err != nil {
-		return Config{}, err
-	}
-	if cfg.SSODomainProofs, err = SSODomainProofsFromLookup(lookup); err != nil {
-		return Config{}, err
-	}
+	cfg.SSOProvidersOwned = SSOProvidersOwnedFromLookup(lookup)
+	cfg.OrgWritesOwned = OrgWritesOwnedFromLookup(lookup)
+	cfg.SSODomainProofs = SSODomainProofsFromLookup(lookup)
 	if cfg.PlatformRolesOwned, err = rule.OwnedFromLookup(lookup); err != nil {
 		return Config{}, err
 	}
@@ -1221,11 +1215,21 @@ func tokenIssuerURL(lookup secrets.LookupEnv) (string, error) {
 func usersOwned(lookup secrets.LookupEnv) (bool, error) { return ownedSwitch(lookup, EnvUsersOwned) }
 
 func ownedSwitch(lookup secrets.LookupEnv, name string) (bool, error) {
+	on, valid := ownedSwitchValue(lookup, name)
+	if !valid {
+		return false, fmt.Errorf("%s must be true or false", name)
+	}
+	return on, nil
+}
+
+// ownedSwitchValue reads an owned switch: unset, empty or false (any case, padded) is off and true is on; any other
+// value is not valid and reads as off.
+func ownedSwitchValue(lookup secrets.LookupEnv, name string) (on, valid bool) {
 	switch strings.ToLower(strings.TrimSpace(valueOf(lookup, name))) {
 	case "", "false":
-		return false, nil
+		return false, true
 	case "true":
-		return true, nil
+		return true, true
 	}
-	return false, fmt.Errorf("%s must be true or false", name)
+	return false, false
 }

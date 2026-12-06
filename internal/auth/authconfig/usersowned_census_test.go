@@ -199,3 +199,107 @@ func TestNoCallerOfCheckUsersOwnedUsesItsResult(t *testing.T) {
 		}
 	}
 }
+
+// ownedSwitchWarnCallers are the only calls of authconfig.WarnInvalidOwnedSwitches, by file|declaration, the count
+// argument and the switch names: auth-service ticks the counter, auth-migrate (no metrics provider) writes the WARN
+// only, and every name is an authconfig switch constant, so the counter's name label holds one of three values.
+var ownedSwitchWarnCallers = []string{
+	"cmd/auth-migrate/main.go|execute count=false names=EnvSSOProvidersOwned,EnvOrgWritesOwned",
+	"internal/auth/authruntime/runtime.go|Execute count=true names=EnvSSOProvidersOwned,EnvOrgWritesOwned,EnvSSODomainProofs",
+}
+
+// One writer of auth_owned_switch_ignored_total: WarnInvalidOwnedSwitches in ownedswitch.go is the only declaration that
+// names the counter (its constant or its literal), and it is called once by auth-service (counting) and once by
+// auth-migrate (WARN only).
+func TestOnlyWarnInvalidOwnedSwitchesWritesTheOwnedSwitchCounter(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	files := map[string]int{}
+	var callers, namers []string
+	fset := token.NewFileSet()
+	for _, dir := range []string{"internal/auth", "cmd/auth-migrate", "cmd/auth-service"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			file, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				return err
+			}
+			files[dir]++
+			for _, decl := range file.Decls {
+				owner := rel + "|" + declName(decl)
+				ast.Inspect(decl, func(node ast.Node) bool {
+					switch n := node.(type) {
+					case *ast.BasicLit:
+						if value, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil && strings.Contains(value, OwnedSwitchIgnoredMetric) {
+							namers = append(namers, owner)
+						}
+					case *ast.Ident:
+						if n.Name == "OwnedSwitchIgnoredMetric" {
+							namers = append(namers, owner)
+						}
+					case *ast.CallExpr:
+						name := ""
+						switch fun := n.Fun.(type) {
+						case *ast.SelectorExpr:
+							name = fun.Sel.Name
+						case *ast.Ident:
+							name = fun.Name
+						}
+						if name == "WarnInvalidOwnedSwitches" {
+							count := "?"
+							if len(n.Args) > 2 {
+								if id, ok := n.Args[2].(*ast.Ident); ok {
+									count = id.Name
+								}
+							}
+							var names []string
+							for _, arg := range n.Args[min(3, len(n.Args)):] {
+								sel, ok := arg.(*ast.SelectorExpr)
+								if !ok {
+									names = append(names, "?")
+									continue
+								}
+								names = append(names, sel.Sel.Name)
+							}
+							callers = append(callers, owner+" count="+count+" names="+strings.Join(names, ","))
+						}
+					}
+					return true
+				})
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for dir, min := range usersOwnedCensusMin {
+		if files[dir] < min {
+			t.Fatalf("scanned %d production files under %s, want at least %d: the census would pass vacuously", files[dir], dir, min)
+		}
+	}
+	sort.Strings(callers)
+	if strings.Join(callers, ",") != strings.Join(ownedSwitchWarnCallers, ",") {
+		t.Errorf("authconfig.WarnInvalidOwnedSwitches is called from %v, want only %v", callers, ownedSwitchWarnCallers)
+	}
+	for _, namer := range namers {
+		if !strings.HasPrefix(namer, "internal/auth/authconfig/ownedswitch.go|") {
+			t.Errorf("%s names %s; only WarnInvalidOwnedSwitches writes it", namer, OwnedSwitchIgnoredMetric)
+		}
+	}
+	if len(namers) == 0 {
+		t.Errorf("no declaration names %s: the census read nothing", OwnedSwitchIgnoredMetric)
+	}
+}

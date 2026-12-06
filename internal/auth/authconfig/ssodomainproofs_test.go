@@ -3,20 +3,15 @@ package authconfig
 import "testing"
 
 func TestSSODomainProofsFromLookup(t *testing.T) {
-	for value, want := range map[string]bool{"": false, "false": false, " FALSE ": false, "true": true, " True ": true} {
-		got, err := SSODomainProofsFromLookup(func(name string) (string, bool) {
+	for value, want := range map[string]bool{"": false, "false": false, " FALSE ": false, "true": true, " True ": true, "1": false, "yes": false, "on": false, "maybe": false} {
+		got := SSODomainProofsFromLookup(func(name string) (string, bool) {
 			if name != "AUTH_SSO_DOMAIN_PROOFS" {
 				return "", false
 			}
 			return value, value != ""
 		})
-		if err != nil || got != want {
-			t.Errorf("%q: %v, %v; want %v", value, got, err, want)
-		}
-	}
-	for _, bad := range []string{"1", "yes", "on", "maybe"} {
-		if _, err := SSODomainProofsFromLookup(func(string) (string, bool) { return bad, true }); err == nil {
-			t.Errorf("%q is accepted", bad)
+		if got != want {
+			t.Errorf("%q: %v; want %v", value, got, want)
 		}
 	}
 }
@@ -37,8 +32,8 @@ func TestLoadReadsTheSSODomainProofsSwitchDefaultOff(t *testing.T) {
 	}
 	env := baseEnv()
 	env[EnvSSODomainProofs] = "yes"
-	if _, err := Load(Spec{LookupEnv: lookupFrom(env)}); err == nil {
-		t.Error("AUTH_SSO_DOMAIN_PROOFS=yes is accepted")
+	if cfg, err := Load(Spec{LookupEnv: lookupFrom(env)}); err != nil || cfg.SSODomainProofs {
+		t.Errorf("AUTH_SSO_DOMAIN_PROOFS=yes: SSODomainProofs %v, err %v; want off and no error", cfg.SSODomainProofs, err)
 	}
 }
 

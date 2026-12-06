@@ -310,6 +310,7 @@ func Execute(parent context.Context, args []string, lookup secrets.LookupEnv, st
 		logger.Warn("install the OTel meter provider", "error", err)
 	}
 	_ = authconfig.CheckUsersOwned(spec.Lookup(), logger)
+	authconfig.WarnInvalidOwnedSwitches(spec.Lookup(), logger, true, authconfig.EnvSSOProvidersOwned, authconfig.EnvOrgWritesOwned, authconfig.EnvSSODomainProofs)
 	removedenv.ObserveOrgsOwned(parent, lookup, logger)
 	warnRetiredHS256Settings(parent, lookup, logger)
 

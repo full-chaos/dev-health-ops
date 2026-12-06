@@ -26,23 +26,25 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
-// go-api builds no SSO domain proof client yet, so sso.Routes gets a nil Domains and the four domain proof routes are not
-// registered on any listener: every path answers what main answers. The routes mount with their switch and rows (CHAOS-14958).
+// With AUTH_SSO_DOMAIN_PROOFS off on go-api no SSO domain proof client is built, so sso.Routes gets a nil Domains and the
+// four domain proof routes are not registered on any listener: every path answers what it answers without them.
 //
 // The listeners are the ones startup assembles: configureWith's components (public, internal, billing-edge, built through
 // the intake gate and the scope middlewares) and shell.Execute's operator server. Each listener has a pinned control that
 // must reach its own route with its exact status, and every domain probe must get the listener's own no-route answer.
-func TestSSODomainRoutesAreNotMounted(t *testing.T) {
-	for _, route := range mountedRoutes(t) {
+func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
+	switchOff := mountedDeps(t, nil)
+	switchOff.SSODomains = nil
+	for _, route := range append(Routes(switchOff, quietLogger()), InternalRoutes(switchOff, quietLogger())...) {
 		if strings.Contains(route.Pattern, "/sso/domains") {
-			t.Errorf("%s %s %s is in the route census", route.Listener, route.Method, route.Pattern)
+			t.Errorf("%s %s is registered with the switch off", route.Method, route.Pattern)
 		}
 	}
 	sites, domainValues := listenerTypedCensus(t)
 	if got, want := strings.Join(sites, ","), "apiservice.NewEdgeServer,apiservice.NewInternalServer,apiservice.newServer,shell.Execute"; got != want {
 		t.Fatalf("the HTTP server constructor sites are %s, want %s: assemble and probe the new listener too", got, want)
 	}
-	// The route literals of the unmounted sso.Routes block and the auth-service client paths are the only "sso/domains"
+	// The route literals of the switch-gated sso.Routes block and the auth-service client paths are the only "sso/domains"
 	// values in go-api; one anywhere else is a route no fixed probe would reach.
 	if got, want := strings.Join(domainValues, "\n"), strings.Join(goAPIDomainValues, "\n"); got != want {
 		t.Errorf("the go-api \"sso/domains\" constant values are:\n%s\nwant:\n%s", got, want)

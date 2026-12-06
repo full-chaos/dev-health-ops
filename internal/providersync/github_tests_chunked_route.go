@@ -1601,6 +1601,12 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 		make([]GitHubTestsIncomplete, 0, len(cursor.Incomplete)), cursor.Incomplete...,
 	)
 	incomplete = append(incomplete, githubTestsSaturatedObservations(cursor)...)
+	// PLANT r2 P1-5: a duplicate run_reports per_run_cap entry (partial/odd final metadata).
+	for _, observation := range slices.Clone(incomplete) {
+		if observation.Component == githubTestsRunReportsComponent && observation.Cause == githubTestsPerRunCapCause {
+			incomplete = append(incomplete, observation)
+		}
+	}
 	// Same typed-nil-to-empty-slice normalization as `incomplete` above, and
 	// for the identical reason: a cursor that never skipped an oversized
 	// artifact carries a nil SkippedArtifacts, which marshals to JSON null,

@@ -308,6 +308,46 @@ func TestGitHubTestsRunReportsCappedMismatchParticipantStaysMarkedOnTheAdvance(t
 	}
 }
 
+// finalMetadata is the whole final-batch evidence of one fixture: observations, the marker sample ("<artifact id> <cause>", in
+// order) and the overflow accounting.
+type finalMetadata struct {
+	incomplete    []GitHubTestsIncomplete
+	markers       []string
+	overflow      int
+	causeOverflow map[string]bool
+	causeCount    map[string]int
+}
+
+func assertFinalMetadata(t *testing.T, walk githubTestsWalk, want finalMetadata) {
+	t.Helper()
+	result := walk.final.Result
+	if walk.final.Watermark == nil {
+		t.Fatal("the watermark was withheld; want the advance")
+	}
+	if complete, ok := result[GitHubTestsResultKeyReportsComplete].(bool); !ok || complete {
+		t.Fatalf("final reports_complete=%#v, want false", result[GitHubTestsResultKeyReportsComplete])
+	}
+	incomplete, _ := result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	if !slices.Equal(incomplete, want.incomplete) {
+		t.Fatalf("final incomplete %+v, want exactly %+v", incomplete, want.incomplete)
+	}
+	sample, _ := result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	markers := make([]string, 0, len(sample))
+	for _, marker := range sample {
+		markers = append(markers, marker.ArtifactID+" "+marker.Cause)
+	}
+	if !slices.Equal(markers, want.markers) {
+		t.Fatalf("final marker sample %v, want exactly %v", markers, want.markers)
+	}
+	overflow, _ := result["skipped_artifacts_overflow"].(int)
+	causeOverflow, _ := result["skipped_artifact_cause_overflow"].(map[string]bool)
+	causeCount, _ := result["skipped_artifact_cause_count"].(map[string]int)
+	if overflow != want.overflow || !maps.Equal(causeOverflow, want.causeOverflow) || !maps.Equal(causeCount, want.causeCount) {
+		t.Fatalf("final overflow %d, cause overflow %v, cause count %v; want %d, %v, %v",
+			overflow, causeOverflow, causeCount, want.overflow, want.causeOverflow, want.causeCount)
+	}
+}
+
 // markersOf returns the causes of the final batch's markers for one artifact.
 func markersOf(walk githubTestsWalk, id string) []string {
 	markers, _ := walk.final.Result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
@@ -342,22 +382,20 @@ func TestGitHubTestsRunReportsCapMarkerPastTheSampleIsCounted(t *testing.T) {
 	artifacts = append(artifacts, rowsArtifact{id: "7", body: githubTestsNamedMultiSuiteJUnit("unrelated-", (githubTestsMaxReportRowsPerRun-9)/2-3)})
 	roles = append(roles, "7")
 	walk, _ := matrixRoleWalk(t, roles, artifacts)
-	if walk.final.Watermark == nil {
-		t.Fatal("the watermark was withheld; want the advance")
-	}
-	incomplete, _ := walk.final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
-	if !slices.Contains(incomplete, GitHubTestsIncomplete{Component: githubTestsRunReportsComponent, Cause: githubTestsPerRunCapCause, Count: 1}) {
-		t.Fatalf("final incomplete %+v, want run_reports per_run_cap x1", incomplete)
-	}
-	if causes := markersOf(walk, late); !slices.Equal(causes, []string{githubTestsAggregateMismatchCause}) {
-		t.Fatalf("final markers of the late artifact %s: %v, want aggregate_mismatch only (its per_run_cap marker is past the sample)", late, causes)
-	}
-	overflow, _ := walk.final.Result["skipped_artifacts_overflow"].(int)
-	causeOverflow, _ := walk.final.Result["skipped_artifact_cause_overflow"].(map[string]bool)
-	if overflow < 1 || !causeOverflow[githubTestsPerRunCapCause] {
-		t.Fatalf("skipped_artifacts_overflow %d, skipped_artifact_cause_overflow %v: want the per_run_cap marker counted past the sample",
-			overflow, causeOverflow)
-	}
+	assertFinalMetadata(t, walk, finalMetadata{
+		incomplete: []GitHubTestsIncomplete{
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateOfPartsCause, Count: 1},
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 1},
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsPerRunCapCause, Count: 1},
+		},
+		markers: []string{
+			"6 " + githubTestsAggregateOfPartsCause, "9 " + githubTestsAggregateOfPartsCause, "11 " + githubTestsAggregateOfPartsCause,
+			"13 " + githubTestsAggregateOfPartsCause, late + " " + githubTestsAggregateMismatchCause,
+		},
+		overflow:      1,
+		causeOverflow: map[string]bool{githubTestsPerRunCapCause: true},
+		causeCount:    map[string]int{githubTestsAggregateMismatchCause: 1, githubTestsAggregateOfPartsCause: 4, githubTestsPerRunCapCause: 1},
+	})
 }
 
 // CHAOS-14952 r1 P1-2: the refused artifact is a part (shard a); the total is the marked aggregate.
@@ -371,20 +409,15 @@ func TestGitHubTestsRunReportsRefusedPartCarriesOnlyTheCapMarker(t *testing.T) {
 		rowsArtifact{id: "2", size: 20, body: fxJUnit([]fxSuite{badA, shardB})},
 		rowsArtifact{id: "1", size: 10, body: fxJUnit([]fxSuite{shardB})},
 	)
-	if walk.final.Watermark == nil {
-		t.Fatal("the watermark was withheld; want the advance")
-	}
-	incomplete, _ := walk.final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
-	for _, cause := range []string{githubTestsAggregateMismatchCause, githubTestsPerRunCapCause} {
-		if !slices.Contains(incomplete, GitHubTestsIncomplete{Component: githubTestsRunReportsComponent, Cause: cause, Count: 1}) {
-			t.Fatalf("final incomplete %+v, want run_reports %s x1", incomplete, cause)
-		}
-	}
-	if refused, total := markersOf(walk, "4"), markersOf(walk, "2"); !slices.Equal(refused, []string{githubTestsPerRunCapCause}) ||
-		!slices.Equal(total, []string{githubTestsAggregateMismatchCause}) {
-		t.Fatalf("final markers: refused part 4 %v, total 2 %v; want per_run_cap only on the part and aggregate_mismatch only on the total",
-			refused, total)
-	}
+	assertFinalMetadata(t, walk, finalMetadata{
+		incomplete: []GitHubTestsIncomplete{
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 1},
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsPerRunCapCause, Count: 1},
+		},
+		markers:       []string{"2 " + githubTestsAggregateMismatchCause, "4 " + githubTestsPerRunCapCause},
+		causeOverflow: map[string]bool{},
+		causeCount:    map[string]int{githubTestsAggregateMismatchCause: 1, githubTestsPerRunCapCause: 1},
+	})
 }
 
 const (

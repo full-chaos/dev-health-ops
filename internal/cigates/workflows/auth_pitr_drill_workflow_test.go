@@ -167,12 +167,6 @@ func TestAuthPitrDrillWorkflowShape(t *testing.T) {
 
 func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 	text := readAuthPitrDrillWorkflow(t)
-	drillAt := strings.Index(text, "      - name: Run the auth PITR drill\n")
-	uploadAt := strings.Index(text, "      - name: Upload the drill evidence\n")
-	if drillAt < 0 || uploadAt < drillAt {
-		t.Fatal("the drill step and then the upload step are not in the workflow")
-	}
-	drillBlock, uploadBlock := text[drillAt:uploadAt], text[uploadAt:]
 	type plant struct{ from, to, want string }
 	plants := map[string]plant{
 		"a push trigger":                         {"  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n", "exactly pull_request and workflow_dispatch"},
@@ -185,7 +179,6 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 		"a skippable upload":                     {"        if: always() && steps.drill.outputs.scan_complete == 'true'\n", "        if: success()\n", "scan_complete"},
 		"an upload that ignores the marker":      {"        if: always() && steps.drill.outputs.scan_complete == 'true'\n", "        if: always()\n", "scan_complete"},
 		"a drill step without its id":            {"        id: drill\n", "", "id: drill"},
-		"an upload before the drill":             {drillBlock + uploadBlock, uploadBlock + drillBlock, "after the drill step"},
 	}
 	for name, p := range plants {
 		t.Run(name, func(t *testing.T) {
@@ -195,6 +188,39 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 			expectViolation(t, authPitrDrillViolations(t, strings.Replace(text, p.from, p.to, 1)), p.want)
 		})
 	}
+	t.Run("an upload before the drill", func(t *testing.T) {
+		drillAt := strings.Index(text, "      - name: Run the auth PITR drill\n")
+		uploadAt := strings.Index(text, "      - name: Upload the drill evidence\n")
+		if drillAt < 0 || uploadAt < drillAt {
+			t.Fatal("the drill step and then the upload step are not in the workflow")
+		}
+		drillEnd, uploadEnd := authPitrStepEnd(text, drillAt), authPitrStepEnd(text, uploadAt)
+		if drillEnd > uploadAt {
+			t.Fatal("the drill step does not end before the upload step")
+		}
+		swapped := text[:drillAt] + text[uploadAt:uploadEnd] + text[drillEnd:uploadAt] + text[drillAt:drillEnd] + text[uploadEnd:]
+		if got := authPitrDrillViolations(t, swapped); len(got) != 1 || !strings.Contains(got[0], "after the drill step") {
+			t.Fatalf("want exactly the violation \"after the drill step\", got:\n%s", strings.Join(got, "\n"))
+		}
+	})
+}
+
+// authPitrStepEnd is the end of the step that starts at start: the next non-blank line indented no deeper than the step's
+// "- " line (the next step, or a key after the steps list), or the end of the text.
+func authPitrStepEnd(text string, start int) int {
+	indent := len(text[start:]) - len(strings.TrimLeft(text[start:], " "))
+	i := strings.IndexByte(text[start:], '\n')
+	if i < 0 {
+		return len(text)
+	}
+	for at := start + i + 1; at < len(text); {
+		line, _, _ := strings.Cut(text[at:], "\n")
+		if strings.TrimSpace(line) != "" && len(line)-len(strings.TrimLeft(line, " ")) <= indent {
+			return at
+		}
+		at += len(line) + 1
+	}
+	return len(text)
 }
 
 const authPitrLockPath = "ci/run_block_lock.tsv"

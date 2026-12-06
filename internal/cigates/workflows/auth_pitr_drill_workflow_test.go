@@ -220,9 +220,9 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 				if !strings.HasSuffix(src, "\n") {
 					src += "\n"
 				}
-				drillAt, uploadAt := strings.Index(src, drillName), strings.Index(src, uploadName)
+				drillAt, uploadAt := authPitrLineAt(src, drillName), authPitrLineAt(src, uploadName)
 				if drillAt < 0 || uploadAt < drillAt {
-					t.Fatal("the drill step and then the upload step are not in the workflow")
+					t.Fatal("the drill step and then the upload step are not each one line of the workflow, in that order")
 				}
 				drillEnd, uploadEnd := authPitrStepEnd(src, drillAt), authPitrStepEnd(src, uploadAt)
 				if drillEnd > uploadAt {
@@ -237,8 +237,17 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 	})
 }
 
-// authPitrTrimEOL removes the final newline of the text.
-func authPitrTrimEOL(s string) string { return strings.TrimSuffix(s, "\n") }
+// authPitrTrimEOL removes every line end (LF, CRLF, repeated) at the end of the text.
+func authPitrTrimEOL(s string) string { return strings.TrimRight(s, "\r\n") }
+
+// authPitrLineAt is the offset of the one line of text that is exactly line (a step header at its indent, never text inside a
+// comment or a scalar), or -1 when no line or more than one is.
+func authPitrLineAt(text, line string) int {
+	if strings.Count("\n"+text, "\n"+line) != 1 {
+		return -1
+	}
+	return strings.Index("\n"+text, "\n"+line)
+}
 
 // authPitrStepEnd is the end of the step that starts at start: the next non-blank, non-comment line indented no deeper than
 // the step's "- " line (the next step, or a key after the steps list), or the end of the text.

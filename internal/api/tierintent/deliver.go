@@ -119,8 +119,12 @@ const (
 	outcomeSQL    = `SELECT i.delivered_at IS NOT NULL, i.dead_lettered_at IS NOT NULL OR EXISTS (SELECT 1 FROM organization_tier_intents o
 	WHERE o.org_id = i.org_id AND o.intent_seq < i.intent_seq AND o.delivered_at IS NULL AND o.dead_lettered_at IS NOT NULL)
 	FROM organization_tier_intents i WHERE i.org_id = $1 AND i.intent_seq = $2`
-	dueOrgsSQL = `SELECT DISTINCT org_id FROM organization_tier_intents WHERE delivered_at IS NULL AND dead_lettered_at IS NULL
-	AND (next_attempt_at IS NULL OR next_attempt_at <= $1) LIMIT $2`
+	// dueOrgsSQL filters each organization's head (the intent step sends) after it picks it, so an organization held by a
+	// dead letter or a backoff takes no place in the batch, also with a due intent behind its head.
+	dueOrgsSQL = `SELECT org_id FROM (SELECT DISTINCT ON (org_id) org_id, created_at, dead_lettered_at, next_attempt_at
+	FROM organization_tier_intents WHERE delivered_at IS NULL ORDER BY org_id, intent_seq) heads
+	WHERE dead_lettered_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= $1)
+	ORDER BY created_at, org_id LIMIT $2`
 	backlogSQL = `SELECT count(*) FILTER (WHERE dead_lettered_at IS NULL), count(*) FILTER (WHERE dead_lettered_at IS NOT NULL)
 	FROM organization_tier_intents WHERE delivered_at IS NULL`
 )
@@ -274,8 +278,8 @@ func (d *Deliverer) Shutdown(ctx context.Context) error {
 	}
 }
 
-// Pass delivers every organization with a due intent once, then counts the backlog for the gauges. A store failure
-// ends the pass with one WARN line; the next pass starts over.
+// Pass delivers once every organization whose oldest undelivered intent is due, then counts the backlog for the
+// gauges. A store failure ends the pass with one WARN line; the next pass starts over.
 func (d *Deliverer) Pass(ctx context.Context) {
 	orgs, err := d.dueOrgs(ctx)
 	for _, org := range orgs {

@@ -23,3 +23,12 @@ func TestCicdPartialSuccessReasonLabelKeepsAggregateMismatch(t *testing.T) {
 		t.Fatalf("want the aggregate_mismatch reason counted in:\n%s", rendered.String())
 	}
 }
+
+// CHAOS-15031: a unit whose only incomplete evidence is a run_artifacts per_run_page_budget stop advances its watermark, so it is
+// a partial success. Its reason keeps its own label instead of collapsing to "other".
+func TestCicdPartialSuccessReasonLabelKeepsPerRunPageBudget(t *testing.T) {
+	t.Parallel()
+	if got := MetricCicdPartialSuccessReasonLabel("per_run_page_budget"); got != "per_run_page_budget" {
+		t.Fatalf("label %q, want per_run_page_budget", got)
+	}
+}

@@ -480,7 +480,9 @@ again, by design:
   `dev_health_provider_artifact_skipped_total` reads higher than the number of distinct artifacts. Only its rise above
   zero is meaningful (the `ProviderArtifactSkipsSustained` alert reads only that).
 - Run-level observations (`per_run_cap`, `per_run_page_budget`, `aggregate_of_parts`, `aggregate_mismatch`) count each
-  read of the run, and `reports_skipped` sums them with the rest.
+  read of the run, and `reports_skipped` sums them with the rest. `per_run_page_budget` for `run_artifacts` is the fixed
+  one-page artifact listing of a run: the same page comes back on every walk, so it does not hold the watermark;
+  for `run_jobs` it does.
 
 None of these change the watermark, `reports_complete`, the run's verdict or the partial-success reason.
 

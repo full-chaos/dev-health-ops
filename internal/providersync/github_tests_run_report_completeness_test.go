@@ -30,6 +30,10 @@ type completenessDoer struct {
 	t         *testing.T
 	runs      string
 	artifacts []completenessArtifact
+	// fillers are non-report artifacts (".dockerbuild") listed after artifacts; nextPage adds a Link rel="next" to the listing, so
+	// the one page the route reads ends at its page budget.
+	fillers  int
+	nextPage bool
 }
 
 func (doer *completenessDoer) Do(request *http.Request) (*http.Response, error) {
@@ -51,6 +55,16 @@ func (doer *completenessDoer) Do(request *http.Request) (*http.Response, error) 
 				size = len(artifact.body)
 			}
 			items = append(items, fmt.Sprintf(`{"id":%d,"name":%q,"expired":%t,"size_in_bytes":%d}`, index+1, artifact.name, artifact.expired, size))
+		}
+		for filler := range doer.fillers {
+			items = append(items, fmt.Sprintf(`{"id":%d,"name":"image-%d.dockerbuild","expired":false,"size_in_bytes":10}`, 1000+filler, filler))
+		}
+		if doer.nextPage {
+			next := *request.URL
+			query := next.Query()
+			query.Set("page", "2")
+			next.RawQuery = query.Encode()
+			header.Set("Link", "<"+next.String()+`>; rel="next"`)
 		}
 		return githubTestsHTTPResponse(request, header, `{"artifacts":[`+strings.Join(items, ",")+`]}`), nil
 	case strings.HasPrefix(path, "/repos/acme/api/actions/artifacts/") && strings.HasSuffix(path, "/zip"):
@@ -240,5 +254,40 @@ func TestGitHubTestsRunReportCompletenessRows(t *testing.T) {
 					got, cell.want, final.Result["reports_complete"], final.Result["incomplete"])
 			}
 		})
+	}
+}
+
+// CHAOS-15031: a run whose one listing page of 100 ends at the page budget while at most 25 of its artifacts are report candidates
+// (the rest are .dockerbuild bundles the selection seam drops before the cap) is not capped, so only the page budget is recorded.
+// That stop repeats on every walk with the same page, so it advances the watermark like a positively observed bound; the unit
+// still says the listing was cut: reports_complete false, the run_artifacts per_run_page_budget observation, and the run's
+// completeness reason, on every walk.
+func TestGitHubTestsArtifactListingPastTheFirstPageWithFewReportsAdvancesTheWatermark(t *testing.T) {
+	artifacts := make([]completenessArtifact, 0, 3)
+	for index := 1; index <= 3; index++ {
+		prefix := "r" + strconv.Itoa(index) + "-"
+		artifacts = append(artifacts, completenessArtifact{
+			name: "test-results-" + strconv.Itoa(index),
+			body: githubTestsZip(t, map[string]string{"junit.xml": completenessJUnit(prefix, 2)}),
+		})
+	}
+	for walkNumber := 1; walkNumber <= 2; walkNumber++ {
+		doer := &completenessDoer{t: t, runs: completenessRuns(1, 1), artifacts: artifacts, fillers: 97, nextPage: true}
+		rows, final := completenessRows(t, GitHubTestsRouteHandler{}, doer)
+		if final.Watermark == nil {
+			t.Fatalf("walk %d: the watermark was withheld for a run whose listing ended at its page budget", walkNumber)
+		}
+		if complete, ok := final.Result[GitHubTestsResultKeyReportsComplete].(bool); !ok || complete {
+			t.Fatalf("walk %d: reports_complete=%#v, want false", walkNumber, final.Result[GitHubTestsResultKeyReportsComplete])
+		}
+		incomplete, _ := final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+		wantIncomplete := []GitHubTestsIncomplete{{Component: githubTestsRunArtifactsComponent, Cause: githubTestsPerRunPageBudgetCause, Count: 1}}
+		if !slices.Equal(incomplete, wantIncomplete) {
+			t.Fatalf("walk %d: incomplete %+v, want exactly %+v", walkNumber, incomplete, wantIncomplete)
+		}
+		if len(rows) != 1 || rows[0].Complete || !slices.Equal(rows[0].Reasons, []string{githubTestsPerRunPageBudgetCause}) ||
+			rows[0].ReportsExpected != 3 || rows[0].ReportsAdmitted != 3 {
+			t.Fatalf("walk %d: completeness rows %+v, want one partial row, reason per_run_page_budget, 3 expected, 3 admitted", walkNumber, rows)
+		}
 	}
 }

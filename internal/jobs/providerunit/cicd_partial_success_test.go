@@ -293,3 +293,42 @@ func TestObserveGitHubTestsExpiredArtifactsCountsTheCommittedObservationOnce(t *
 		t.Error("another cause must not count as expired")
 	}
 }
+
+// CHAOS-15031: a completed unit whose only incomplete evidence is run_artifacts per_run_page_budget (the watermark advanced) is
+// counted under its own reason, through the completion observer and the JSON-round-tripped production shape, for both datasets.
+func TestObserveCicdPartialSuccessCountsTheArtifactPageBudgetUnderItsOwnReason(t *testing.T) {
+	t.Parallel()
+	watermark := time.Date(2026, 8, 28, 0, 0, 0, 0, time.UTC)
+	for _, dataset := range []string{"cicd", "tests"} {
+		t.Run(dataset, func(t *testing.T) {
+			t.Parallel()
+			claim := providersync.Claim{}
+			claim.Provider, claim.Dataset = "github", dataset
+			claim.ID = "66666666-6666-4666-8666-666666666666"
+			encoded, err := json.Marshal(map[string]any{
+				"repo": "acme/api",
+				"incomplete": []providersync.GitHubTestsIncomplete{
+					{Component: "run_artifacts", Cause: "per_run_page_budget", Count: 2},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var productionShaped map[string]any
+			if err := json.Unmarshal(encoded, &productionShaped); err != nil {
+				t.Fatal(err)
+			}
+			metrics := providerfoundation.NewMetrics()
+			handler := &Handler{ProviderMetrics: metrics}
+			handler.observeCicdPartialSuccess(claim, &watermark, productionShaped)
+			var output bytes.Buffer
+			if err := metrics.WritePrometheus(&output); err != nil {
+				t.Fatal(err)
+			}
+			line := `dev_health_cicd_partial_success_total{reason="per_run_page_budget"} 1`
+			if !strings.Contains(output.String(), line) {
+				t.Fatalf("want line %s in:\n%s", line, output.String())
+			}
+		})
+	}
+}

@@ -275,43 +275,86 @@ func controlRouteKeys(routes []httpapi.Route) []string {
 	return out
 }
 
+// startupRefusedBeforeRouting is, per httpapi listener, every route of its list whose probe a layer in front of the
+// router answers (no route recorded) instead of the route: on api-http the origin check refuses the register POST.
+var startupRefusedBeforeRouting = map[string][]string{
+	"api-http":          {"POST /api/v1/auth/register (403)"},
+	"internal-http":     nil,
+	"billing-edge-http": nil,
+}
+
+var routeWildcard = regexp.MustCompile(`\{[A-Za-z_][A-Za-z0-9_]*(\.\.\.)?\}`)
+
+// startupRouteProbeFailure probes every route of routes on handler (wildcards filled with "zz-probe-1"): each must answer
+// through its own pattern (its access-log route), except exactly the routes of refused, which a layer in front of the
+// router answers (route unmatched or none logged, not the router's own 404 or 405). A route answered by another route or
+// by the router's 404 / 405 is missing. It returns "" when both hold, else the failure text.
+func startupRouteProbeFailure(t *testing.T, handler http.Handler, logs *syncBuffer, routes []httpapi.Route, refused []string) string {
+	t.Helper()
+	if len(routes) == 0 {
+		return "no route list"
+	}
+	var missing, before []string
+	for _, route := range routes {
+		path := strings.ReplaceAll(routeWildcard.ReplaceAllString(route.Pattern, "zz-probe-1"), "{$}", "")
+		status, _, got := serveUnmountProbe(t, handler, logs, route.Method, path)
+		switch {
+		case got == route.Pattern:
+		case (got == httpapi.UnmatchedRoute || got == "") && status != http.StatusNotFound && status != http.StatusMethodNotAllowed:
+			before = append(before, fmt.Sprintf("%s %s (%d)", route.Method, route.Pattern, status))
+		default:
+			missing = append(missing, fmt.Sprintf("%s %s (%d via route %q)", route.Method, route.Pattern, status, got))
+		}
+	}
+	var failures []string
+	if len(missing) > 0 {
+		failures = append(failures, fmt.Sprintf("%d of the %d routes do not answer through their own pattern (first: %s)", len(missing), len(routes), missing[0]))
+	}
+	if got, want := strings.Join(before, ", "), strings.Join(refused, ", "); got != want {
+		failures = append(failures, fmt.Sprintf("answered before routing: [%s], want exactly [%s]", got, want))
+	}
+	return strings.Join(failures, "; ")
+}
+
 // TestSSOUnmountedStaticArmReadsStartupRoutes: the route list the static arm reads for each httpapi listener is the one
 // the startup assembly mounts there. The lists come from startupListeners (configureWith's own Deps); every route on them
-// must answer on that startup listener through its own pattern (access-log route = the pattern), so a route the list holds
-// and the listener lacks (the router's own 404 or 405) fails here; a probe a layer in front of the router refuses (the
-// origin check) is no evidence either way and is counted. A route the listener mounts and the list lacks cannot be seen
-// from a request (httpapi.Server keeps no route table, net/http's ServeMux has no walk);
-// TestSSOUnmountedStartupMountsTheBuilderRoutes pins that configureWith mounts exactly the builder calls the list repeats.
+// must answer on that startup listener through its own pattern, so a route the list holds and the listener lacks (the
+// router's own 404 or 405) fails here, and the routes a layer in front of the router answers must be exactly
+// startupRefusedBeforeRouting. A route the listener mounts and the list lacks cannot be seen from a request (httpapi.Server
+// keeps no route table, net/http's ServeMux has no walk); TestSSOUnmountedStartupMountsTheBuilderRoutes pins that
+// configureWith mounts exactly the builder calls the list repeats.
 func TestSSOUnmountedStaticArmReadsStartupRoutes(t *testing.T) {
 	logs := &syncBuffer{}
 	listeners, read := startupListeners(t, slog.New(slog.NewJSONHandler(logs, nil)))
-	wildcard := regexp.MustCompile(`{[A-Za-z_][A-Za-z0-9_]*(...)?}`)
 	for _, name := range []string{"api-http", "internal-http", "billing-edge-http"} {
-		if len(read[name]) == 0 {
-			t.Fatalf("%s: no route list", name)
+		if failure := startupRouteProbeFailure(t, listeners[name], logs, read[name], startupRefusedBeforeRouting[name]); failure != "" {
+			t.Errorf("%s: %s", name, failure)
 		}
-		var missing, refused []string
-		for _, route := range read[name] {
-			path := strings.ReplaceAll(wildcard.ReplaceAllString(route.Pattern, "zz-probe-1"), "{$}", "")
-			status, _, got := serveUnmountProbe(t, listeners[name], logs, route.Method, path)
-			switch {
-			case got == route.Pattern:
-			case got == httpapi.UnmatchedRoute && status != http.StatusNotFound && status != http.StatusMethodNotAllowed:
-				// A layer in front of the router (the origin check, for one) answered before any routing: no evidence either way.
-				refused = append(refused, fmt.Sprintf("%s %s (%d)", route.Method, route.Pattern, status))
-			default:
-				missing = append(missing, fmt.Sprintf("%s %s (%d via route %q)", route.Method, route.Pattern, status, got))
-			}
-		}
-		if len(missing) > 0 {
-			t.Errorf("%s: %d of the %d routes the static arm reads do not answer on the startup listener through their own pattern (first: %s)",
-				name, len(missing), len(read[name]), missing[0])
-		}
-		if len(refused) > len(read[name])/10 {
-			t.Errorf("%s: %d of the %d probes were answered before routing (first: %s); the probe measures too little", name, len(refused), len(read[name]), refused[0])
-		}
-		t.Logf("%s: %d routes read, %d answer through their own pattern, %d answered before routing %v", name, len(read[name]), len(read[name])-len(missing)-len(refused), len(refused), refused)
 	}
+}
+
+// TestSSOUnmountedStartupRouteProbeCatchesAnExtraRefusal wraps the startup api listener in a layer that answers one more
+// listed route (403) before routing: the probe must report it; the unwrapped listener passes.
+func TestSSOUnmountedStartupRouteProbeCatchesAnExtraRefusal(t *testing.T) {
+	logs := &syncBuffer{}
+	listeners, read := startupListeners(t, slog.New(slog.NewJSONHandler(logs, nil)))
+	handler, routes := listeners["api-http"], read["api-http"]
+	if failure := startupRouteProbeFailure(t, handler, logs, routes, startupRefusedBeforeRouting["api-http"]); failure != "" {
+		t.Fatalf("the unwrapped api listener fails the probe: %s", failure)
+	}
+	extra := ssoUnmountedAPIControl
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == extra.method && r.URL.Path == extra.path {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
+	failure := startupRouteProbeFailure(t, wrapped, logs, routes, startupRefusedBeforeRouting["api-http"])
+	if !strings.Contains(failure, extra.method+" "+extra.path+" (403)") {
+		t.Errorf("the probe missed %s %s answered before routing: %q", extra.method, extra.path, failure)
+	}
+	t.Logf("the extra refusal is reported: %s", failure)
 }
 
 // apiPlants builds the api listener as methodRoutes does and two plants of its control route: the GET route of the

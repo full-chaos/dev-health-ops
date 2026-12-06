@@ -93,6 +93,38 @@ func TestRiverStepReadsAGarbagePlatformRolesSwitchAsOn(t *testing.T) {
 	}
 }
 
+// A garbage AUTH_PLATFORM_ROLES_OWNED is reported before the River step reads its database settings: with no migration
+// database, or with no River roles, the run still refuses (exit 1), and the first line it prints is the one WARN.
+func TestRiverStepWarnsOnAGarbagePlatformRolesSwitchBeforeItsDatabaseSettings(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]map[string]string{
+		"no migration database": {},
+		"no River roles":        {"MIGRATION_DATABASE_URI": "postgres://migration:secret@127.0.0.1:1/app"},
+	}
+	for name, base := range cases {
+		for _, args := range [][]string{nil, {"--check"}, {"--apply-and-check"}} {
+			for _, value := range []string{"maybe", garbageRolesRaw} {
+				values := map[string]string{garbageRolesSwitch: value}
+				for key, v := range base {
+					values[key] = v
+				}
+				var stdout, stderr bytes.Buffer
+				status := execute(context.Background(), args, env(values), &stdout, &stderr)
+				logs := stderr.String()
+				if status != 1 || strings.Contains(logs, "must be true or false") {
+					t.Errorf("%s %v %s=%q: exit %d, stderr:\n%s\nwant exit 1 on the missing setting", name, args, garbageRolesSwitch, value, status, logs)
+					continue
+				}
+				garbageRolesWarnedOnce(t, garbageRolesRecords(t, logs, garbageRolesRawOf(value)), value, logs)
+				if first, _, _ := strings.Cut(logs, "\n"); !strings.Contains(first, garbageRolesWarn) {
+					t.Errorf("%s %v %s=%q: the first line is %q, want the WARN; stderr:\n%s", name, args, garbageRolesSwitch, value, first, logs)
+				}
+			}
+		}
+	}
+}
+
 // With AUTH_PROXY_SESSIONS off a garbage AUTH_PLATFORM_ROLES_OWNED reads as on, so the query-api leg keeps its refusal
 // (the platform role read needs the session read), and the one WARN for the value is printed before that refusal.
 func TestRiverStepKeepsTheSessionsRefusalOnAGarbagePlatformRolesSwitchAndWarnsFirst(t *testing.T) {

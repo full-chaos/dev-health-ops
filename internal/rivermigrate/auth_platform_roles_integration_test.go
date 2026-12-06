@@ -287,11 +287,19 @@ func TestMigrateRiverUsersGrantsFollowPlatformRolesOwned(t *testing.T) {
 	exact("flag on, repaired", true, true)
 	equalPosture("flag on, repaired", true)
 
+	// A flag that is not a bool reads as on: started from the off grants, the run takes the table-wide users writes and
+	// the is_superuser write away, as "true" does.
+	if code, stderr := migrate("false"); code != cli.ExitOK {
+		t.Fatalf("flag off before the non-bool run: exit %d\n%s", code, stderr)
+	}
+	check("flag off before the non-bool run", goAPIWritesAll)
+	exact("flag off before the non-bool run", false, true)
 	if code, stderr := migrate("yes"); code != cli.ExitOK || !strings.Contains(stderr, "AUTH_PLATFORM_ROLES_OWNED ignored: not true or false, the switch is on") {
 		t.Fatalf("a flag that is not a bool reads as on: exit %d, stderr:\n%s", code, stderr)
 	}
 	check("a flag that is not a bool (read as on)", ownedByAuth)
 	exact("a flag that is not a bool (read as on)", true, true)
+	equalPosture("a flag that is not a bool (read as on)", true)
 
 	if code, stderr := migrate("false"); code != cli.ExitOK {
 		t.Fatalf("flag off again: exit %d\n%s", code, stderr)

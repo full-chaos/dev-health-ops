@@ -647,7 +647,10 @@ authService:
     #    TestTheSSOProvidersOffAckDigest; platform roles:
     #    TestThePlatformRolesOffAckDigest with workloadReaderRoles
     #    [devhealth_api], TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader
-    #    with workloadReaderRoles empty).
+    #    with workloadReaderRoles empty). The platform roles pins hold only for
+    #    the session readers devhealth_api and devhealth_query_api, an unchanged
+    #    workloadReaderRoles and a platform-only loss in that roll; otherwise use
+    #    the digest the refusal prints, after checking its lost list.
     acknowledgeGrantNarrowing: ""
     hookEvents: [pre-install, pre-upgrade]
     # -- CHAOS-10581: the grants-only pass (`auth-migrate grants`) after the ops

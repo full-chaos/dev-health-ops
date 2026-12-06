@@ -102,16 +102,18 @@ func (h handlers) deleteDomain(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// passThrough writes auth-service's 200 body as it sent it, or the refusal.
+// passThrough writes auth-service's 200 value (JSON the client checked) through json.Encoder, or the refusal: the bytes
+// are compacted, with <, >, & escaped, and end in a newline, so the length is the encoder's, not auth-service's.
 func (h handlers) passThrough(w http.ResponseWriter, r *http.Request, step string, raw json.RawMessage, err error) {
 	if err != nil {
 		h.domainFault(w, r, step, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
+	if err := json.NewEncoder(w).Encode(raw); err != nil {
+		h.Logger.WarnContext(r.Context(), "api sso domains: writing the answer failed", "path", r.Pattern, "step", step, "error", err.Error())
+	}
 }
 
 // domainFault passes an auth-service refusal through with its status and reason_code (a 429 keeps its Retry-After). A 401

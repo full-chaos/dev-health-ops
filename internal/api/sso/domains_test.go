@@ -225,8 +225,8 @@ func TestSSODomainRefusalsPassThroughStatusAndReason(t *testing.T) {
 	}
 }
 
-// auth-service's success answers pass through unchanged: the issue answer (with the record to publish), the list, the
-// verify answer, and the delete's 204 with no body.
+// auth-service's success answers pass through with their value unchanged (a compact answer gains only the encoder's
+// newline): the issue answer (with the record to publish), the list, the verify answer, and the delete's 204 with no body.
 func TestSSODomainSuccessBodiesPassThroughUnchanged(t *testing.T) {
 	answer := `{"domain":"corp.example.test","record_name":"_devhealth-sso.corp.example.test","record_value":"devhealth-sso=synthetic-token-value","state":"pending","expires_at":"2026-12-12T10:00:00Z"}`
 	f := newDomainFixture(t, true)

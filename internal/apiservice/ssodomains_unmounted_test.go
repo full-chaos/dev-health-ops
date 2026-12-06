@@ -4,23 +4,26 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
+	"go/constant"
+	"go/types"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"golang.org/x/tools/go/packages"
+
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 // go-api builds no SSO domain proof client yet, so sso.Routes gets a nil Domains and the four domain proof routes are not
@@ -35,8 +38,14 @@ func TestSSODomainRoutesAreNotMounted(t *testing.T) {
 			t.Errorf("%s %s %s is in the route census", route.Listener, route.Method, route.Pattern)
 		}
 	}
-	if got, want := strings.Join(listenerConstructorSites(t), ","), "apiservice.NewEdgeServer,apiservice.NewInternalServer,apiservice.newServer,shell.Execute"; got != want {
-		t.Fatalf("the HTTP server constructor call sites are %s, want %s: assemble and probe the new listener too", got, want)
+	sites, domainValues := listenerTypedCensus(t)
+	if got, want := strings.Join(sites, ","), "apiservice.NewEdgeServer,apiservice.NewInternalServer,apiservice.newServer,shell.Execute"; got != want {
+		t.Fatalf("the HTTP server constructor sites are %s, want %s: assemble and probe the new listener too", got, want)
+	}
+	// The route literals of the unmounted sso.Routes block and the auth-service client paths are the only "sso/domains"
+	// values in go-api; one anywhere else is a route no fixed probe would reach.
+	if got, want := strings.Join(domainValues, "\n"), strings.Join(goAPIDomainValues, "\n"); got != want {
+		t.Errorf("the go-api \"sso/domains\" constant values are:\n%s\nwant:\n%s", got, want)
 	}
 
 	logs := &syncBuffer{}
@@ -72,6 +81,16 @@ func TestSSODomainRoutesAreNotMounted(t *testing.T) {
 			}
 		}
 	}
+}
+
+var goAPIDomainValues = []string{
+	"internal/api/authprovision/ssodomain.go: /internal/v1/sso/domains/delete x2",
+	"internal/api/authprovision/ssodomain.go: /internal/v1/sso/domains/issue x2",
+	"internal/api/authprovision/ssodomain.go: /internal/v1/sso/domains/list x2",
+	"internal/api/authprovision/ssodomain.go: /internal/v1/sso/domains/verify x2",
+	"internal/api/sso/sso.go: /sso/domains x2",
+	"internal/api/sso/sso.go: /sso/domains/{domain} x1",
+	"internal/api/sso/sso.go: /sso/domains/{domain}/verify x1",
 }
 
 type listenerControl struct {
@@ -134,64 +153,69 @@ func serveUnmountProbe(t *testing.T, handler http.Handler, logs *syncBuffer, met
 	return recorder.Code, strings.TrimSpace(recorder.Body.String()), route
 }
 
-// listenerConstructorSites names each function (or package-level initializer) of go-api's listener packages that calls
-// httpapi.NewServer or health.NewServer, resolving the import path whatever name the file imports it under.
-func listenerConstructorSites(t *testing.T) []string {
+// goAPIListenerScope is the go-api code the typed census loads: the listener packages, the route areas they mount and the
+// shell that builds the operator server.
+var goAPIListenerScope = []string{"./internal/apiservice/...", "./internal/api/...", "./internal/platform/shell", "./internal/platform/health", "./internal/auth/httpapi"}
+
+// listenerTypedCensus type-checks goAPIListenerScope (production files only). sites names each function (or package-level
+// initializer) that refers to httpapi.NewServer or health.NewServer, by the object the reference resolves to, whatever
+// name the file imports the package under. domainValues counts every constant string expression holding "sso/domains"
+// (a literal, a constant or a folded concatenation) as "file: value xN".
+func listenerTypedCensus(t *testing.T) (sites, domainValues []string) {
 	t.Helper()
-	constructors := map[string]bool{
-		"github.com/full-chaos/dev-health-ops/internal/auth/httpapi":    true,
-		"github.com/full-chaos/dev-health-ops/internal/platform/health": true,
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
 	}
-	found := map[string]bool{}
-	for _, dir := range []string{".", "../platform/shell"} {
-		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-		if err != nil {
-			t.Fatal(err)
+	loaded, err := packages.Load(&packages.Config{
+		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo,
+		Dir:  root,
+	}, goAPIListenerScope...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	constructors := map[string]bool{
+		"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.NewServer":    true,
+		"github.com/full-chaos/dev-health-ops/internal/platform/health.NewServer": true,
+	}
+	found, values := map[string]bool{}, map[string]int{}
+	for _, pkg := range loaded {
+		for _, e := range pkg.Errors {
+			t.Fatalf("load %s: %v", pkg.PkgPath, e)
 		}
-		for _, file := range files {
-			if strings.HasSuffix(file, "_test.go") {
-				continue
+		if pkg.TypesInfo == nil {
+			t.Fatalf("load %s: no type information", pkg.PkgPath)
+		}
+		for expr, tv := range pkg.TypesInfo.Types {
+			if tv.Value != nil && tv.Value.Kind() == constant.String && strings.Contains(constant.StringVal(tv.Value), "sso/domains") {
+				file, _ := filepath.Rel(root, pkg.Fset.Position(expr.Pos()).Filename)
+				values[file+": "+constant.StringVal(tv.Value)]++
 			}
-			parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			imported := map[string]string{}
-			for _, spec := range parsed.Imports {
-				path, _ := strconv.Unquote(spec.Path.Value)
-				name := filepath.Base(path)
-				if spec.Name != nil {
-					name = spec.Name.Name
+		}
+		for _, file := range pkg.Syntax {
+			for _, decl := range file.Decls {
+				site := pkg.Name + ".<package-level>"
+				if fn, ok := decl.(*ast.FuncDecl); ok {
+					site = pkg.Name + "." + fn.Name.Name
 				}
-				imported[name] = path
-			}
-			calls := func(node ast.Node) bool {
-				hit := false
-				ast.Inspect(node, func(n ast.Node) bool {
-					if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "NewServer" {
-						if pkg, ok := sel.X.(*ast.Ident); ok && constructors[imported[pkg.Name]] {
-							hit = true
+				ast.Inspect(decl, func(n ast.Node) bool {
+					if id, ok := n.(*ast.Ident); ok {
+						if fn, ok := pkg.TypesInfo.Uses[id].(*types.Func); ok && fn.Pkg() != nil && constructors[fn.Pkg().Path()+"."+fn.Name()] {
+							found[site] = true
 						}
 					}
 					return true
 				})
-				return hit
-			}
-			for _, decl := range parsed.Decls {
-				switch decl := decl.(type) {
-				case *ast.FuncDecl:
-					if calls(decl) {
-						found[parsed.Name.Name+"."+decl.Name.Name] = true
-					}
-				case *ast.GenDecl:
-					if calls(decl) {
-						found[parsed.Name.Name+".<package-level>"] = true
-					}
-				}
 			}
 		}
 	}
-	return listenerNames(found)
+	if len(found) == 0 || len(values) == 0 {
+		t.Fatalf("the typed census found %d constructor sites and %d domain values: it read nothing", len(found), len(values))
+	}
+	for _, key := range listenerNames(values) {
+		domainValues = append(domainValues, fmt.Sprintf("%s x%d", key, values[key]))
+	}
+	return listenerNames(found), domainValues
 }
 
 func listenerNames[V any](m map[string]V) []string {

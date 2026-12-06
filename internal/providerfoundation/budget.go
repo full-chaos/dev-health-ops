@@ -583,8 +583,9 @@ func MetricArtifactSkipReasonLabel(value string) string {
 // than a new cause label on it. That series carries the per_run_cap cause,
 // which is the one bounded, self-limiting condition allowed to ADVANCE the
 // watermark: the walk saw the whole window and the boundary was positively
-// observed. (Its other cause, per_run_page_budget, withholds -- the series is
-// not uniformly advancing, which is precisely why its cause label matters.)
+// observed. (Its other cause, per_run_page_budget, withholds for run_jobs and
+// advances for run_artifacts, a fixed one-page listing -- the series is not
+// uniformly advancing, which is precisely why its cause label matters.)
 //
 // A skipped artifact is different again: this series counts every skip
 // regardless of whether that skip's cause advances or withholds the

@@ -81,7 +81,10 @@ held, and the kept reports are written only while the run's budget has room:
 about 200,000 rows and 115 MiB of JSON per destination table. A report refused
 by the last two bounds is not written and is reported with the reason
 `per_run_cap` for `run_reports` and its own marker; it can be a part of a group,
-not the marked aggregate. The reasons are in the `incomplete` list of the unit
+not the marked aggregate. A run lists its artifacts on one page of 100. When a run has more, the artifacts past
+that page are never read, and the unit reports it with the reason `per_run_page_budget` for `run_artifacts`:
+`reports_complete` is false and the run's completeness record names the reason. This reason does not hold the
+watermark, because each walk lists the same first page. (The same reason for `run_jobs` does hold it.) The reasons are in the `incomplete` list of the unit
 result, merged by component and reason over the whole unit, so two reasons can
 come from different runs; the stored per-run completeness record is the retained
 verdict for that attempt, not proof that a later walk passed. The coverage gap

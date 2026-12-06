@@ -562,9 +562,11 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // observation added to the vocabulary and forgotten here fails SAFE -- it
 // stalls loudly instead of silently advancing over data nobody looked at.
 //
-// The single rule, which CHAOS-4142 established and codex's review forced us
-// to apply one level down: **a page budget stop withholds the watermark; a
-// positively observed item cap advances it.**
+// The rule: **a page budget stop of the window withholds the watermark; a positively observed item cap advances it; a fixed
+// per-run bound advances too** (CHAOS-4142: commit what was fetched, record the truncation, advance). The run_artifacts page
+// budget is such a fixed per-run bound: the route lists one page of 100 per run, so the same run gives the same page on every walk
+// and withholding recovers nothing. It advances, and the run still reports it (reports_complete false, the observation, the
+// run's completeness reason); the artifacts past the first page are never read. The run_jobs page budget still withholds.
 //
 // A page budget stop -- whether it is the runs LISTING hitting its cumulative
 // budget (CHAOS-4130) or a nested per-run paginator running out of pages --
@@ -649,7 +651,7 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // reports_complete stays false either way.
 var githubTestsWatermarkAdvancingPairs = map[string]map[string]struct{}{
 	githubTestsRunJobsComponent:      {githubTestsPerRunCapCause: {}},
-	githubTestsRunArtifactsComponent: {githubTestsPerRunCapCause: {}},
+	githubTestsRunArtifactsComponent: {githubTestsPerRunCapCause: {}, githubTestsPerRunPageBudgetCause: {}},
 	githubTestsRunReportsComponent:   {githubTestsPerRunCapCause: {}, githubTestsAggregateOfPartsCause: {}, githubTestsAggregateMismatchCause: {}},
 	// The deep range is a second look at runs older than the window; a stop
 	// there leaves no part of the window unread.
@@ -985,7 +987,11 @@ func DecodeGitHubTestsSkippedArtifactCauseOverflow(value any) (map[string]bool, 
 // bites. It does not make the branch impossible against a provider that
 // advertises a further page while returning SHORT pages, since then the walk
 // holds fewer than budget*perPage items. That residual is exactly why the
-// per-run page-budget branches STAY and keep withholding.
+// per-run page-budget branches STAY (the jobs branch keeps withholding).
+//
+// The artifacts listing has no knob to validate: one page of 100 is fixed. The selection seam drops non-report artifacts before
+// the item cap, so a run of more than 100 artifacts with at most 25 report candidates reaches the page budget with the cap not
+// reached. That branch advances (githubTestsWatermarkAdvancingPairs) and says so in the run's completeness reason.
 func validatePerRunPageBudget(setting string, budget, perPage, itemCap int) error {
 	if budget*perPage > itemCap {
 		return nil

@@ -303,7 +303,8 @@ func TestGitHubTestsWatermarkBlockingClassification(t *testing.T) {
 		// The SAME components withhold when the nested page budget was what
 		// stopped the walk, because the remainder was never observed.
 		{component: githubTestsRunJobsComponent, cause: githubTestsPerRunPageBudgetCause, blocking: true},
-		{component: githubTestsRunArtifactsComponent, cause: githubTestsPerRunPageBudgetCause, blocking: true},
+		// The artifacts listing is one fixed page per run: the same stop on every walk, so it advances (CHAOS-4142).
+		{component: githubTestsRunArtifactsComponent, cause: githubTestsPerRunPageBudgetCause, blocking: false},
 		// Fail-safe: anything not explicitly on the advancing allowlist
 		// withholds, so a future vocabulary entry forgotten there stalls
 		// loudly instead of silently advancing.

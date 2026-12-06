@@ -8,7 +8,9 @@
 # copied into DRILL_ARTIFACT_DIR. A file with a hit, or one the scanner could not read, is dropped: the run prints only
 # "FAIL: leak in <file>" or "FAIL: scanner error on <file>" lines (the job log of a public repository must not carry a value).
 # A clean console is then printed to the job log. Exits 0 only on PASS, so a red drill is a red job; every path after the drill
-# ends in a VERDICT. DRILL_SCRIPT replaces the drill for the test of this script.
+# ends in a VERDICT. A scan that could not finish (a listing, a read or the secret inventory failed) publishes nothing but the
+# VERDICT and sets no marker; a complete scan publishes only the files it cleared and, when GITHUB_OUTPUT is set, writes
+# scan_complete=true there: the workflow uploads only then. DRILL_SCRIPT replaces the drill for the test of this script.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -22,43 +24,62 @@ leak_shapes='eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{8,}\.|postgres(ql)?://[^[:space:]/
 
 # leak_values writes the secret values to look for into a 0600 file (never echoed, never in argv): the values the drill
 # wrote to its own file (the Postgres passwords) and the values of every *secrets*.json of the evidence directory, except
-# the identifiers and names that are not secret.
+# the identifiers and names that are not secret. Any failure to read or parse an input is a failure of the inventory (status 1):
+# a scan that does not know every secret has not checked anything.
 leak_values() { # output file, the drill's own values file (may be missing), evidence directory
-  local out="$1" extra="$2" evidence="$3" f
-  : >"$out"
-  chmod 600 "$out"
-  if [[ -f "$extra" ]]; then grep -v '^$' -- "$extra" >>"$out" || true; fi
+  local out="$1" extra="$2" evidence="$3" f rc
+  : >"$out" || return 1
+  chmod 600 "$out" || return 1
+  if [[ -e "$extra" ]]; then
+    grep -v '^$' -- "$extra" >>"$out"
+    rc=$?
+    [[ "$rc" -le 1 ]] || return 1
+  fi
   for f in "$evidence"/*secrets*.json; do
-    [[ -f "$f" ]] || continue
-    jq -r '.. | objects | to_entries[] | select(.key | IN("email", "principal_id", "credential_id", "name") | not) | .value | strings | select(length >= 12)' "$f" >>"$out" 2>/dev/null || true
+    [[ -e "$f" ]] || continue
+    jq -r '.. | objects | to_entries[] | select(.key | IN("email", "principal_id", "credential_id", "name") | not) | .value | strings | select(length >= 12)' "$f" >>"$out" || return 1
   done
+  return 0
 }
 
 # leak_scan prints the relative name of every file under a directory that holds a listed value or a secret shape, and
 # returns 1 when there is one. A file or a listing the scanner could not read prints "FAIL: scanner error on <name>" on stderr
-# and the status is 2 (an unreadable file is never a clean one). It never prints a line of a file.
-leak_scan() { # directory, values file
-  local dir="$1" values="$2" f hit=0 err=0 rc list found
-  list="$(mktemp)" || { echo "FAIL: scanner error on the file list" >&2; return 2; }
+# and the status is 2 (an unreadable file is never a clean one). With a third argument it writes there, NUL-separated, the
+# name of every file a COMPLETE scan found clean: only those files may be published. It never prints a line of a file.
+leak_scan() { # directory, values file, optional file for the names cleared
+  local dir="$1" values="$2" cleared="${3:-}" f rel hit=0 err=0 rc list found
+  if [[ -n "$cleared" ]] && ! : >"$cleared"; then
+    echo "FAIL: scanner error on the cleared list" >&2
+    return 2
+  fi
+  if ! list="$(mktemp "$dir.list.XXXXXX")"; then
+    echo "FAIL: scanner error on the file list" >&2
+    return 2
+  fi
   if ! find "$dir" -type f -print0 >"$list"; then
     echo "FAIL: scanner error on the file list" >&2
-    err=1
+    rm -f -- "$list"
+    return 2
   fi
   while IFS= read -r -d '' f; do
+    rel="${f#"$dir"/}"
     found=0
     if [[ -s "$values" ]]; then
       grep -qF -f "$values" -- "$f" 2>/dev/null
       rc=$?
-      if [[ "$rc" -eq 0 ]]; then found=1; elif [[ "$rc" -ne 1 ]]; then echo "FAIL: scanner error on ${f#"$dir"/}" >&2; err=1; continue; fi
+      if [[ "$rc" -eq 0 ]]; then found=1; elif [[ "$rc" -ne 1 ]]; then echo "FAIL: scanner error on $rel" >&2; err=1; continue; fi
     fi
     if [[ "$found" -eq 0 ]]; then
       grep -qE -- "$leak_shapes" "$f" 2>/dev/null
       rc=$?
-      if [[ "$rc" -eq 0 ]]; then found=1; elif [[ "$rc" -ne 1 ]]; then echo "FAIL: scanner error on ${f#"$dir"/}" >&2; err=1; continue; fi
+      if [[ "$rc" -eq 0 ]]; then found=1; elif [[ "$rc" -ne 1 ]]; then echo "FAIL: scanner error on $rel" >&2; err=1; continue; fi
     fi
     if [[ "$found" -eq 1 ]]; then
-      echo "${f#"$dir"/}"
+      echo "$rel"
       hit=1
+    elif [[ -n "$cleared" ]] && ! printf '%s\0' "$rel" >>"$cleared"; then
+      echo "FAIL: scanner error on the cleared list" >&2
+      err=1
     fi
   done <"$list"
   rm -f -- "$list"
@@ -109,7 +130,8 @@ main() {
   : "${DRILL_DIR:?set DRILL_DIR to a new directory for the drill data and evidence}"
   : "${DRILL_ARTIFACT_DIR:?set DRILL_ARTIFACT_DIR to a fresh directory the job uploads}"
   local drill_script="${DRILL_SCRIPT:-$here/../scripts/drill-auth-pitr.sh}"
-  local rc work stage console extra vals scan_err f name hits scan_rc verdict verdict_rc=0 copy_failed=""
+  local rc work stage console extra vals scan_err cleared f name rel hits scan_rc verdict verdict_rc=0 copy_failed=""
+  local scan_state=failed inventory_failed=0
   if [[ -e "$DRILL_ARTIFACT_DIR" && -n "$(ls -A "$DRILL_ARTIFACT_DIR" 2>/dev/null)" ]]; then
     echo "FAIL: $DRILL_ARTIFACT_DIR is not empty: the artifact directory is fresh for each run"
     return 1
@@ -123,6 +145,7 @@ main() {
   extra="$work/leak-extra"
   vals="$work/leak-vals"
   scan_err="$work/scan-err"
+  cleared="$work/cleared"
   mkdir -p "$stage/evidence"
   export DRILL_LEAK_VALUES_FILE="$extra"
   bash "$drill_script" >"$console" 2>&1
@@ -143,29 +166,50 @@ main() {
   else
     verdict_rc=1
   fi
-  leak_values "$vals" "$extra" "$DRILL_DIR/evidence"
-  hits="$(leak_scan "$stage" "$vals" 2>"$scan_err")"
-  scan_rc=$?
-  if [[ "$scan_rc" -ne 0 ]]; then
-    while IFS= read -r name; do
-      [[ -n "$name" ]] && rm -f -- "$stage/$name"
-    done <<<"$hits"
-    while IFS= read -r name; do
-      [[ "$name" == "FAIL: scanner error on "* ]] && rm -f -- "$stage/${name#FAIL: scanner error on }"
-    done <"$scan_err"
-    verdict="$(while IFS= read -r name; do [[ -n "$name" ]] && printf 'FAIL: leak in %s\n' "$name"; done <<<"$hits"; cat -- "$scan_err")"
-    [[ -n "$verdict" ]] || verdict="FAIL: the leak scan failed (status $scan_rc)"
-    verdict_rc=1
-  elif [[ -f "$stage/console.txt" ]]; then
-    cat -- "$stage/console.txt"
+  # a drill that failed before it made its passwords has no values file; a drill that exited 0 must have one
+  if [[ ! -e "$extra" ]]; then
+    if [[ "$rc" -eq 0 ]]; then inventory_failed=1; else : >"$extra" || inventory_failed=1; fi
   fi
-  if ! { mkdir -p "$DRILL_ARTIFACT_DIR" && cp -R "$stage/." "$DRILL_ARTIFACT_DIR/"; }; then
+  if [[ "$inventory_failed" -eq 1 ]] || ! leak_values "$vals" "$extra" "$DRILL_DIR/evidence"; then
+    verdict="FAIL: scanner error: the secret inventory could not be collected"
+    verdict_rc=1
+  else
+    hits="$(leak_scan "$stage" "$vals" "$cleared" 2>"$scan_err")"
+    scan_rc=$?
+    if [[ "$scan_rc" -eq 0 ]]; then
+      scan_state=complete
+      if [[ -f "$stage/console.txt" ]]; then cat -- "$stage/console.txt"; fi
+    elif [[ "$scan_rc" -eq 1 ]]; then
+      scan_state=complete
+      verdict="$(while IFS= read -r name; do [[ -n "$name" ]] && printf 'FAIL: leak in %s\n' "$name"; done <<<"$hits")"
+      verdict_rc=1
+    else
+      verdict="$(cat -- "$scan_err" 2>/dev/null)"
+      [[ -n "$verdict" ]] || verdict="FAIL: scanner error (status $scan_rc)"
+      verdict_rc=1
+    fi
+  fi
+  # only the files a complete scan cleared, and the VERDICT, reach the upload directory
+  if ! mkdir -p "$DRILL_ARTIFACT_DIR"; then
+    scan_state=failed
+  elif [[ "$scan_state" == complete ]]; then
+    while IFS= read -r -d '' rel; do
+      { mkdir -p "$DRILL_ARTIFACT_DIR/$(dirname -- "$rel")" && cp -- "$stage/$rel" "$DRILL_ARTIFACT_DIR/$rel"; } || scan_state=failed
+    done <"$cleared"
+  fi
+  if [[ "$scan_state" == failed && -d "$DRILL_ARTIFACT_DIR" ]]; then
     rm -rf -- "${DRILL_ARTIFACT_DIR:?}"/* 2>/dev/null
-    verdict="FAIL: publishing the staged files into the artifact directory failed"
+    case "$verdict" in
+    FAIL*) ;;
+    *) verdict="FAIL: publishing the cleared files into the artifact directory failed" ;;
+    esac
     verdict_rc=1
   fi
-  printf '%s\n' "$verdict" >"$DRILL_ARTIFACT_DIR/VERDICT" 2>/dev/null || verdict_rc=1
+  printf '%s\n' "$verdict" >"$DRILL_ARTIFACT_DIR/VERDICT" 2>/dev/null || { scan_state=failed; verdict_rc=1; }
   printf '%s\n' "$verdict"
+  if [[ "$scan_state" == complete && -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'scan_complete=true\n' >>"$GITHUB_OUTPUT" || verdict_rc=1
+  fi
   rm -rf -- "$work"
   return "$verdict_rc"
 }

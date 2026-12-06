@@ -300,7 +300,7 @@ request that touches the drill files and on `workflow_dispatch`. It is a proof, 
 VERDICT is `PASS`: the drill exited 0, the console has the exact line `DRILL RESULT: PASS (b revokes-after-T-back=0,
 c reissued-different=0, p passwords-after-T-back=0, r reset-required=1)`, the console has the line `AUTH PASSWORD on the restored
 copy: old password accepted=0 of 1, new password accepted=0 of 1 (...)`, and `attempt-password-T-pitr.json` shows 2 attempts and
-`hash_null_rows` = 1. The artifact `auth-pitr-drill-<run id>-<attempt>` holds `console.txt`, `VERDICT` and the evidence result files
+`hash_null_rows` = 1. The upload runs only after a complete scan (the `scan_complete` output of the drill step); a scan that could not finish publishes nothing, and the job log shows `FAIL:` lines. The artifact `auth-pitr-drill-<run id>-<attempt>` holds `console.txt`, `VERDICT` and the evidence result files
 (`*.txt`, `*.json`, `drill.log`; never a `*secrets*` file). Before the upload the job scans the artifact directory for the Postgres passwords, the values of the
 `*secrets*.json` files, a DSN with a password and a JWT; a file with a hit is removed from the artifact, named in `VERDICT` (the
 name only) and the job fails. The drill console goes to a file, not to the job log of a public repository: a clean console is printed to the job log after the scan, and a hit prints only `FAIL: leak in <file>` lines. On a host without `capped.sh` set `DRILL_CAPPED` to

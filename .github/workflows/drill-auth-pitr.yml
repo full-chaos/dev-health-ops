@@ -46,6 +46,7 @@ jobs:
           cache: false
 
       - name: Run the auth PITR drill
+        id: drill
         env:
           DRILL_FENCE: "1"
           DRILL_DIR: ${{ runner.temp }}/drill-${{ github.run_id }}
@@ -55,7 +56,7 @@ jobs:
         run: bash ci/check_auth_pitr_drill.sh
 
       - name: Upload the drill evidence
-        if: always()
+        if: always() && steps.drill.outputs.scan_complete == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: auth-pitr-drill-${{ github.run_id }}-${{ github.run_attempt }}

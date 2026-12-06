@@ -445,6 +445,7 @@ real_mktemp="$(command -v mktemp)"
 cat >"$root/fakebin/mktemp" <<FAKE
 #!/usr/bin/env bash
 for a in "\$@"; do [ "\$a" = -d ] && exec "$real_mktemp" "\$@"; done
+echo "mktemp: failed to create file via template: planted failure" >&2
 exit 1
 FAKE
 chmod 755 "$root/fakebin/mktemp"
@@ -462,6 +463,8 @@ check "a failing mktemp inside the scan publishes nothing but the VERDICT" "$r"
 check "a failing mktemp inside the scan writes no scan_complete marker" "$r"
 ! grep -rqF 'fake-pg-password-0123456789ab' "$root/art6a" "$root/out6a" 2>/dev/null && r=ok || r=bad
 check "a failing mktemp inside the scan leaves no registered value in the upload directory or the job log" "$r"
+[[ "$(head -n1 "$root/art6a/VERDICT" 2>/dev/null)" == "FAIL: scanner error on the file list" ]] && r=ok || r=bad
+check "a failing mktemp inside the scan puts exactly FAIL: scanner error on the file list first in the VERDICT" "$r"
 # (b) an inventory that cannot be read: an unreadable values file, a malformed *secrets*.json
 rc=0
 GITHUB_OUTPUT="$root/gh6b" FAKE_LEAK=1 FAKE_UNREADABLE_VALUES=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run6b" DRILL_ARTIFACT_DIR="$root/art6b" bash "$ci" >"$root/out6b" 2>&1 || rc=$?

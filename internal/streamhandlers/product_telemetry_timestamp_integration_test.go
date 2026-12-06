@@ -103,7 +103,7 @@ func TestProductTelemetryStoresTimestampsAtTheDriverRangeEdgesExactly(t *testing
 }
 
 // productTelemetryTTL is the TTL expression of product_telemetry_events as the CI ClickHouse shows the migrated table.
-const productTelemetryTTL = "toDateTime(occurred_at) + toIntervalDay(90)"
+const productTelemetryTTL = "toDateTime(occurred_at) + toIntervalDay(180)"
 
 // assertProductTelemetryTTLEdge pins the TTL wrap edge by value, with no table data, merge or clock: the migrated
 // table holds productTelemetryTTL, and that expression gives these UInt32 values at the edge.

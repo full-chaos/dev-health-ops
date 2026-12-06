@@ -3,6 +3,7 @@
 package jobruntime
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -251,6 +252,7 @@ func TestPostgresConcurrencyBudgetIsFleetWideAcrossOSProcesses(t *testing.T) {
 	dir := t.TempDir()
 	startFile := filepath.Join(dir, "start")
 	commands := make([]*exec.Cmd, 0, 2)
+	outputs := make([]*bytes.Buffer, 0, 2)
 	for i := 0; i < 2; i++ {
 		resultFile := filepath.Join(dir, "result-"+strconv.Itoa(i))
 		command := exec.Command(os.Args[0], "-test.run", "^TestPostgresConcurrencyBudgetProcessWorker$", "-test.v")
@@ -260,19 +262,22 @@ func TestPostgresConcurrencyBudgetIsFleetWideAcrossOSProcesses(t *testing.T) {
 			"CHAOS3844_START_FILE="+startFile,
 			"CHAOS3844_RESULT_FILE="+resultFile,
 		)
-		command.Stdout = os.Stdout
-		command.Stderr = os.Stderr
+		// The child's -test.v lines must not reach this test's stream: go-junit-report would read them as runs of its own.
+		output := &bytes.Buffer{}
+		command.Stdout = output
+		command.Stderr = output
 		if err := command.Start(); err != nil {
 			t.Fatal(err)
 		}
 		commands = append(commands, command)
+		outputs = append(outputs, output)
 	}
 	if err := os.WriteFile(startFile, []byte("start"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range commands {
+	for i, command := range commands {
 		if err := command.Wait(); err != nil {
-			t.Fatalf("worker process failed: %v", err)
+			t.Fatalf("worker process failed: %v\n%s", err, childOutputTail(outputs[i].String()))
 		}
 	}
 	acquired := 0

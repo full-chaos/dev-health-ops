@@ -195,6 +195,7 @@ jobs:
               - 'internal/storage/valkey/**'
               - 'internal/admincli/**'
               - 'internal/auth/platformrole/rule/**'
+              - 'internal/auth/ownedswitch/**'
               - 'internal/authzenforce/**'
               - 'contracts/auth/v1/vocabulary/**'
               - 'contracts/auth/v1/embed.go'

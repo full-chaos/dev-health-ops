@@ -7339,6 +7339,13 @@ func warnInvalidPlatformRolesSwitch(getenv getenvFunc) {
 	}
 }
 
+// warnInvalidStartSwitches writes the start WARNs of each Build: AUTH_PROXY_IMPERSONATION and AUTH_PLATFORM_ROLES_OWNED,
+// one each when its value does not parse.
+func warnInvalidStartSwitches(getenv getenvFunc) {
+	warnInvalidImpersonationSwitch(getenv)
+	warnInvalidPlatformRolesSwitch(getenv)
+}
+
 // queryAPIRiverSchema is the River schema the posture check asserts the role
 // holds NO privilege on: RIVER_DATABASE_SCHEMA, defaulting to "river" like every
 // other service (config.defaultRiverDatabaseSchema).

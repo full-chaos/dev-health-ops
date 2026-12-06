@@ -2,6 +2,8 @@ package pythonparity
 
 import (
 	"encoding/json"
+	"fmt"
+	"hash/fnv"
 	"math"
 	"os"
 	"strconv"
@@ -50,9 +52,9 @@ func loadParseFloatGolden(t *testing.T) parseFloatGolden {
 // elsewhere in this package's history (noted in the corpus generator).
 func TestParseFloatMatchesGoldenCorpus(t *testing.T) {
 	golden := loadParseFloatGolden(t)
-	for _, tc := range golden.StringCases {
+	for index, tc := range golden.StringCases {
 		input := string(codepointsToRunes(tc.InputCodepoints))
-		t.Run(tc.ResultRepr+"/"+input, func(t *testing.T) {
+		t.Run(parseFloatCaseName(index, tc.ResultRepr, input), func(t *testing.T) {
 			value, ok := ParseFloat(input)
 			if tc.FloatRaisesValueError {
 				if ok {
@@ -69,6 +71,48 @@ func TestParseFloatMatchesGoldenCorpus(t *testing.T) {
 				t.Fatalf("ParseFloat(%q) bits = %016x, want %016x (CPython repr %s)", input, gotBits, wantBits, tc.ResultRepr)
 			}
 		})
+	}
+}
+
+// parseFloatCaseName is the subtest name of one golden case: its index, CPython's repr of the result, the first codepoints of the
+// input in hex and a hash of the whole input. The input itself stays in the failure text, not in the name.
+func parseFloatCaseName(index int, resultRepr, input string) string {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(input))
+	head := ""
+	for position, r := range []rune(input) {
+		if position == 6 {
+			break
+		}
+		head += fmt.Sprintf("%x.", r)
+	}
+	return fmt.Sprintf("%03d/%s/%s/%08x", index, resultRepr, head, hash.Sum32())
+}
+
+// CHAOS-15041: go test -json splits an output line longer than 1024 bytes into several events, and the JUnit converter then
+// misses the result line of that subtest ("No test result found"). Every subtest name of the corpus keeps its "=== RUN" line
+// inside one event, is printable ASCII without spaces, and is unique.
+func TestParseFloatSubtestNamesStayUnderTheTestJSONLineLimit(t *testing.T) {
+	const prefix = "TestParseFloatMatchesGoldenCorpus/"
+	const lineLimit = 1024
+	golden := loadParseFloatGolden(t)
+	seen := map[string]int{}
+	for index, tc := range golden.StringCases {
+		input := string(codepointsToRunes(tc.InputCodepoints))
+		name := prefix + parseFloatCaseName(index, tc.ResultRepr, input)
+		if line := len("=== RUN   ") + len(name) + 1; line > lineLimit {
+			t.Errorf("case %d: the RUN line is %d bytes, over the %d-byte test2json output event", index, line, lineLimit)
+		}
+		for position := 0; position < len(name); position++ {
+			if name[position] < 0x21 || name[position] > 0x7e {
+				t.Errorf("case %d: the name has byte 0x%02x at %d, want printable ASCII without spaces", index, name[position], position)
+				break
+			}
+		}
+		if first, duplicate := seen[name]; duplicate {
+			t.Errorf("case %d: the name repeats case %d", index, first)
+		}
+		seen[name] = index
 	}
 }
 

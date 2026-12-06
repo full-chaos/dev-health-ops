@@ -75,7 +75,7 @@ whose rows are written. A group whose reports conflict is reported with the
 reason `aggregate_mismatch`. One run can have both kinds of group. A run's
 reports pass three bounds: a per-run artifact cap of 25, which may also refuse
 unclassified ZIPs (refused with `per_run_cap` for the component `run_artifacts`,
-with no per-artifact marker; see CHAOS-14974), at most 200,000 parsed rows are
+with no per-artifact marker), at most 200,000 parsed rows are
 held, and the kept reports are written only while the run's budget has room:
 about 200,000 rows and 115 MiB of JSON per destination table. A report refused
 by the last two bounds is not written and is reported with the reason

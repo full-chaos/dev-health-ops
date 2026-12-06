@@ -4,12 +4,16 @@ package admin
 
 import (
 	"context"
+	"io"
+	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/tierintent"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/tierauth"
 )
@@ -166,6 +170,45 @@ func TestRepeatedAdminTierPatchWithADeliveredIntentAnswersAsToday(t *testing.T) 
 		}
 	}
 	if intents := tierauth.Intents(ctx, t, env.Admin, org); len(intents) != 1 || !intents[0].Delivered {
+		t.Fatalf("intents %+v, want one delivered", intents)
+	}
+}
+
+// With the switch on, an unknown tier answers 400 and leaves no intent row and the org_licenses tier as it was; a later
+// valid tier then records and applies (the organization is not held behind a dead letter).
+func TestAdminTierPatchUnknownTierWritesNoIntentRow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	env := tierauth.Start(ctx, t)
+	applier := &tierauth.Applier{Env: env}
+	delivery := tierintent.NewDeliverer(env.Admin, applier, nil)
+	stripe := "stripe"
+	org := tierOrg(ctx, t, env, "team", &stripe)
+	env.License(ctx, t, org, "team", "stripe")
+	h := &handlers{store: pgStore{Pool: env.Admin}, tierIntents: delivery, orgWriter: &fakeOrgWritesClient{log: &orderLog{}},
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	patch := func(body string) (int, string) {
+		r := answerWith(h.updateOrganization, http.MethodPatch, func(req *http.Request) *http.Request {
+			req = req.WithContext(policy.WithUser(req.Context(), &policy.User{IsSuperuser: true, UserID: validUUID, ID: uuid.MustParse(validUUID)}))
+			req = pathValues("org_id", org.String())(req)
+			return withBody(body)(req)
+		})
+		return r.Code, r.Body.String()
+	}
+	licenseBefore := tierRowWithout(t, env.Row(ctx, t, "org_licenses", "org_id", org), "id", "org_id", "created_at")
+	if code, text := patch(`{"tier": "platinum"}`); code != http.StatusBadRequest || !strings.Contains(text, `{"detail":"Invalid tier"}`) {
+		t.Fatalf("unknown tier: answer %d %s, want 400 Invalid tier", code, text)
+	}
+	if intents := tierauth.Intents(ctx, t, env.Admin, org); len(intents) != 0 {
+		t.Fatalf("intents %+v after a refused tier, want none", intents)
+	}
+	if after := tierRowWithout(t, env.Row(ctx, t, "org_licenses", "org_id", org), "id", "org_id", "created_at"); after != licenseBefore {
+		t.Fatalf("org_licenses moved:\nbefore %s\nafter  %s", licenseBefore, after)
+	}
+	if code, text := patch(`{"tier": "enterprise"}`); code != http.StatusOK || !strings.Contains(text, `"tier":"enterprise"`) {
+		t.Fatalf("a later valid tier: answer %d %s, want 200 enterprise", code, text)
+	}
+	if intents := tierauth.Intents(ctx, t, env.Admin, org); len(intents) != 1 || !intents[0].Delivered || intents[0].Dead {
 		t.Fatalf("intents %+v, want one delivered", intents)
 	}
 }

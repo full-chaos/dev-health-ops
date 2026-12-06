@@ -1601,10 +1601,6 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 		make([]GitHubTestsIncomplete, 0, len(cursor.Incomplete)), cursor.Incomplete...,
 	)
 	incomplete = append(incomplete, githubTestsSaturatedObservations(cursor)...)
-	// PLANT CHAOS-14952 A: the run_reports per_run_cap observation is dropped from the advance.
-	incomplete = slices.DeleteFunc(incomplete, func(observation GitHubTestsIncomplete) bool {
-		return observation.Component == githubTestsRunReportsComponent && observation.Cause == githubTestsPerRunCapCause
-	})
 	// Same typed-nil-to-empty-slice normalization as `incomplete` above, and
 	// for the identical reason: a cursor that never skipped an oversized
 	// artifact carries a nil SkippedArtifacts, which marshals to JSON null,
@@ -1612,6 +1608,10 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 	skippedArtifacts := append(
 		make([]GitHubTestsSkippedArtifact, 0, len(cursor.SkippedArtifacts)), cursor.SkippedArtifacts...,
 	)
+	// PLANT CHAOS-14952 B: a participant's per_run_cap marker is dropped from the advance (aggregate_mismatch kept).
+	skippedArtifacts = slices.DeleteFunc(skippedArtifacts, func(marker GitHubTestsSkippedArtifact) bool {
+		return marker.Cause == githubTestsPerRunCapCause
+	})
 	// Same typed-nil-to-empty-slice normalization, same reason (CHAOS-3940
 	// discipline): a cursor that never excluded a non-report artifact carries
 	// a nil ExcludedArtifactSample.

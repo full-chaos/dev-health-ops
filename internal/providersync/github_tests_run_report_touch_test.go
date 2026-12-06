@@ -342,9 +342,21 @@ func TestGitHubTestsRunReportsCapMarkerPastTheSampleIsCounted(t *testing.T) {
 	artifacts = append(artifacts, rowsArtifact{id: "7", body: githubTestsNamedMultiSuiteJUnit("unrelated-", (githubTestsMaxReportRowsPerRun-9)/2-3)})
 	roles = append(roles, "7")
 	walk, _ := matrixRoleWalk(t, roles, artifacts)
-	causes := markersOf(walk, late)
-	if !slices.Contains(causes, githubTestsPerRunCapCause) || !slices.Contains(causes, githubTestsAggregateMismatchCause) {
-		t.Fatalf("final markers of the late artifact %s: %v, want per_run_cap beside aggregate_mismatch", late, causes)
+	if walk.final.Watermark == nil {
+		t.Fatal("the watermark was withheld; want the advance")
+	}
+	incomplete, _ := walk.final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	if !slices.Contains(incomplete, GitHubTestsIncomplete{Component: githubTestsRunReportsComponent, Cause: githubTestsPerRunCapCause, Count: 1}) {
+		t.Fatalf("final incomplete %+v, want run_reports per_run_cap x1", incomplete)
+	}
+	if causes := markersOf(walk, late); !slices.Equal(causes, []string{githubTestsAggregateMismatchCause}) {
+		t.Fatalf("final markers of the late artifact %s: %v, want aggregate_mismatch only (its per_run_cap marker is past the sample)", late, causes)
+	}
+	overflow, _ := walk.final.Result["skipped_artifacts_overflow"].(int)
+	causeOverflow, _ := walk.final.Result["skipped_artifact_cause_overflow"].(map[string]bool)
+	if overflow < 1 || !causeOverflow[githubTestsPerRunCapCause] {
+		t.Fatalf("skipped_artifacts_overflow %d, skipped_artifact_cause_overflow %v: want the per_run_cap marker counted past the sample",
+			overflow, causeOverflow)
 	}
 }
 
@@ -359,9 +371,19 @@ func TestGitHubTestsRunReportsRefusedPartCarriesOnlyTheCapMarker(t *testing.T) {
 		rowsArtifact{id: "2", size: 20, body: fxJUnit([]fxSuite{badA, shardB})},
 		rowsArtifact{id: "1", size: 10, body: fxJUnit([]fxSuite{shardB})},
 	)
-	refused := markersOf(walk, "4")
-	if !slices.Contains(refused, githubTestsPerRunCapCause) || !slices.Contains(refused, githubTestsAggregateMismatchCause) {
-		t.Fatalf("final markers of the refused artifact 4: %v, want per_run_cap beside aggregate_mismatch", refused)
+	if walk.final.Watermark == nil {
+		t.Fatal("the watermark was withheld; want the advance")
+	}
+	incomplete, _ := walk.final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	for _, cause := range []string{githubTestsAggregateMismatchCause, githubTestsPerRunCapCause} {
+		if !slices.Contains(incomplete, GitHubTestsIncomplete{Component: githubTestsRunReportsComponent, Cause: cause, Count: 1}) {
+			t.Fatalf("final incomplete %+v, want run_reports %s x1", incomplete, cause)
+		}
+	}
+	if refused, total := markersOf(walk, "4"), markersOf(walk, "2"); !slices.Equal(refused, []string{githubTestsPerRunCapCause}) ||
+		!slices.Equal(total, []string{githubTestsAggregateMismatchCause}) {
+		t.Fatalf("final markers: refused part 4 %v, total 2 %v; want per_run_cap only on the part and aggregate_mismatch only on the total",
+			refused, total)
 	}
 }
 

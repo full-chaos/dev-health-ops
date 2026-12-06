@@ -633,13 +633,16 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // malformed/unreadable exactly as it already was for the three whole-artifact
 // causes.
 //
-// run_reports' aggregate_mismatch advances for the same reason (CHAOS-14927). The artifacts of a completed run never change,
-// so a later walk of the window computes the same mismatch: withholding recovered nothing and walked the same window on every
-// cycle. The mismatched artifacts are kept and committed whole unless the run passes githubTestsMaxReportRowsPerRun: then a
-// participant can also be refused with per_run_cap and its rows are not written (the per_run_cap loss, which advances too,
-// CHAOS-14952). The disagreement and any cap loss stay visible on the advance: reports_complete stays false, the final batch
-// carries the run_reports observations and the participant's per_run_cap marker beside its aggregate_mismatch marker, and
-// the run keeps its incomplete completeness row.
+// run_reports' aggregate_mismatch advances for the same reason (CHAOS-14927): for the same readable inputs (the same unexpired
+// artifacts, the newest per name) a later walk of the window computes the same mismatch, so withholding recovered nothing and
+// walked the same window on every cycle. The keep decision is per group of related reports: a group with a mismatch keeps all
+// its reports, a group without one drops the reports its other reports already hold. A kept report is committed whole only
+// while the run's admission budget has room (githubTestsMaxReportRowsPerRun rows and
+// githubTestsMaxReportPayloadBytesPerDestination bytes per destination); a report refused there is not written and is
+// recorded as run_reports per_run_cap, which advances too (CHAOS-14952). Its marker is independent of the mismatch marker (a
+// refused report can be a part, not the marked aggregate), and both share the bounded marker sample: a marker past it is
+// counted in skipped_artifacts_overflow and skipped_artifact_cause_overflow instead. These pairs permit an advance only when
+// no observation of the unit blocks it (githubTestsBlocksWatermark); reports_complete stays false either way.
 var githubTestsWatermarkAdvancingPairs = map[string]map[string]struct{}{
 	githubTestsRunJobsComponent:      {githubTestsPerRunCapCause: {}},
 	githubTestsRunArtifactsComponent: {githubTestsPerRunCapCause: {}},

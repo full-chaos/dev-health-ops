@@ -67,17 +67,23 @@ that stops at the artifact listing budget, or at the walk record bound, counts
 the same way: a smaller window lists fewer runs while it is wider than a day,
 and its runs always hold fewer report rows to read.
 
-The report artifacts of one run can hold the same test cases but disagree on an
-outcome: an aggregate and its parts, or two copies of one report. Every artifact
-is then kept and committed whole, and the run is reported with the reason
-`aggregate_mismatch`. A later walk reads the same artifacts the same way, so
-the unit still stamps its watermark; the test-results window stays a coverage
-gap with that reason. Nothing is lost unless the run is also over its
-report-row cap (about 200,000 rows): then one of those artifacts can be refused
-with `per_run_cap`, its rows are not written, and the gap shows `per_run_cap`
-beside `aggregate_mismatch`. The watermark advances in that case too, because
-the cap refuses the same artifact on every walk. The unit logs one warning per
-such run:
+The report artifacts of one run can hold the same test cases: an aggregate and
+its parts, or copies of one report. The decision is per group of such reports.
+A group whose reports disagree (an outcome or a failure message differs) keeps
+every report and is reported with the reason `aggregate_mismatch`; a group that
+agrees drops the reports its other reports already hold. One run can have both
+kinds of group. A kept report is written only while the run's report budget has
+room: about 200,000 rows, and 115 MiB of JSON per destination table. A report
+refused by that budget is not written and is reported with the reason
+`per_run_cap` and its own marker; it can be a part of a group, not the marked
+aggregate. Both reasons are in the `incomplete` list of the unit result, with
+the component `run_reports`; the coverage gap holds only its interval, not the
+reasons. Per-artifact markers are a sample of five; a marker past the sample is
+counted in `skipped_artifacts_overflow` and `skipped_artifact_cause_overflow`.
+Neither reason holds the watermark: for the same readable artifacts (none
+expired, the newest per name) a later walk decides the same way, so the unit
+stamps its watermark unless another observation of the unit blocks it. The unit
+logs one warning per run with a mismatch:
 
 `provider run report artifacts match by case identity but disagree on outcome; all are kept and the watermark advances`
 

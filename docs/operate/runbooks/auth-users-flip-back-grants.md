@@ -21,8 +21,10 @@ go-api image with the local users writes (see
 `auth-migrate` has no deferral from the image that makes the grant set fixed: it has no `-defer-narrowing` flag (a run
 that passes it stops with an argument error, exit 2; a `-h` before it prints the help and exits 0), and the chart of that change has no `authService.migrate.narrowAfterFlipBack` and renders no
 `-defer-narrowing`. That grants pass always gives the users-owned grants. A switch turned off (organization writes, SSO
-providers, platform roles) narrows in its own roll, with the acknowledgement digest its test pins (see
-[configuration](../../reference/auth/configuration.md#users-owned)). The two releases below apply only to an older chart
+providers, platform roles) narrows in its own roll. A pinned acknowledgement digest applies only under the conditions
+[configuration](../../reference/auth/configuration.md#users-owned) names (for the platform roles: both canonical session
+readers held the switch-on reads before the roll and stay the readers); in every other case use the digest the refusal
+prints, after checking its lost list, and never edit a pin by hand. The two releases below apply only to an older chart
 with an older `auth-migrate` image.
 
 The users flip-back is the release from `authService.phase=4` (users owned by auth-service) to phase 3. Phase 3 does not

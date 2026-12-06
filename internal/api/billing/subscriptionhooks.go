@@ -60,7 +60,9 @@ func (h handlers) handlerOrgID(ctx context.Context, subscription pyjson.Value) p
 
 // orgTier reads organizations.tier for an org_id value the way the
 // handlers do inside their try: nil when the value is not a UUID string,
-// the org is missing, its tier is empty, or the read fails.
+// the org is missing, its tier is empty, or the read fails. With
+// AUTH_ORG_WRITES_OWNED on the tier is the one the organization's pending
+// intents leave (the row lags until auth-service applies them).
 func (h handlers) orgTier(ctx context.Context, orgID pyjson.Value) *string {
 	text, isText := orgID.(string)
 	if !isText || h.pool == nil {
@@ -71,7 +73,18 @@ func (h handlers) orgTier(ctx context.Context, orgID pyjson.Value) *string {
 		return nil
 	}
 	var tier *string
-	if err := h.pool.QueryRow(ctx, `SELECT tier FROM organizations WHERE id = $1`, org).Scan(&tier); err != nil {
+	if h.tierIntents != nil {
+		err := h.inTxFunc(ctx, func(tx pgx.Tx) error {
+			state, err := h.tierIntentState(ctx, tx, org)
+			if err == nil && state.Found {
+				tier = state.Tier
+			}
+			return err
+		})
+		if err != nil {
+			return nil
+		}
+	} else if err := h.pool.QueryRow(ctx, `SELECT tier FROM organizations WHERE id = $1`, org).Scan(&tier); err != nil {
 		return nil
 	}
 	if tier == nil || *tier == "" {

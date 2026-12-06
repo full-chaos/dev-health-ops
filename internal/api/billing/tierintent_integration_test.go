@@ -439,3 +439,119 @@ func tierOrg(ctx context.Context, t *testing.T, env *tierauth.Env, tier string, 
 	}
 	return id
 }
+
+// notifyTierOf is orgTier's answer as text: nil is "<nil>".
+func notifyTierOf(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
+}
+
+// The notification reader sees the tier the pending intents leave, not the organizations row that lags: a pending
+// intent to community (auth-service down) over a stored team row reads community; once delivered the row agrees.
+func TestNotificationTierReadsTheNewestIntentNotTheLaggingRow(t *testing.T) {
+	w := newTierWorld(t)
+	w.applier.Set(true, 0)
+	id := tierOrg(w.ctx, t, w.env, "team", strp("stripe"))
+	w.recordAdmin(t, id, "community", "stripe")
+	if got := notifyTierOf(w.on.orgTier(w.ctx, id.String())); got != "community" {
+		t.Fatalf("orgTier = %s, want community (the newest pending intent; the row still says team)", got)
+	}
+	w.deliverLater(t, id)
+	if tier, _ := w.env.Tier(w.ctx, t, id); tier != "community" {
+		t.Fatalf("delivered row tier %s, want community", tier)
+	}
+	if got := notifyTierOf(w.on.orgTier(w.ctx, id.String())); got != "community" {
+		t.Fatalf("orgTier after delivery = %s, want community", got)
+	}
+}
+
+// subscription.deleted records a community intent before its notification reads the tier: with delivery pending the
+// switch-on read is community, as the switch-off read is after its own write.
+func TestNotificationTierDeletedReadsTheSyncIntentNotTheRow(t *testing.T) {
+	w := newTierWorld(t)
+	w.applier.Set(true, 0)
+	on := tierOrg(w.ctx, t, w.env, "team", strp("stripe"))
+	off := tierOrg(w.ctx, t, w.env, "team", strp("stripe"))
+	w.w2(t, w.on, on)
+	w.w2(t, w.off, off)
+	if tier, _ := w.env.Tier(w.ctx, t, on); tier != "team" {
+		t.Fatalf("switch-on row tier %s, want team (delivery pending)", tier)
+	}
+	if got := notifyTierOf(w.off.orgTier(w.ctx, off.String())); got != "community" {
+		t.Fatalf("switch-off orgTier = %s, want community", got)
+	}
+	if got := notifyTierOf(w.on.orgTier(w.ctx, on.String())); got != "community" {
+		t.Fatalf("switch-on orgTier = %s, want community (the pending community intent; the row still says team)", got)
+	}
+}
+
+// Switch off: the notification reads the row and records and reads no intent.
+func TestNotificationTierSwitchOffReadsStoredRow(t *testing.T) {
+	w := newTierWorld(t)
+	id := tierOrg(w.ctx, t, w.env, "team", strp("stripe"))
+	if got := notifyTierOf(w.off.orgTier(w.ctx, id.String())); got != "team" {
+		t.Fatalf("orgTier = %s, want team", got)
+	}
+	if n := w.intentCount(t); n != 0 {
+		t.Fatalf("%d intents, want 0", n)
+	}
+}
+
+// Switch on with nothing pending: the row.
+func TestNotificationTierNoPendingIntentEqualsStoredRow(t *testing.T) {
+	w := newTierWorld(t)
+	id := tierOrg(w.ctx, t, w.env, "team", strp("stripe"))
+	if got := notifyTierOf(w.on.orgTier(w.ctx, id.String())); got != "team" {
+		t.Fatalf("orgTier = %s, want team", got)
+	}
+}
+
+// An empty tier and a missing organization read nil, switch off and on.
+func TestNotificationTierEmptyOrMissingIsNil(t *testing.T) {
+	w := newTierWorld(t)
+	empty := tierOrg(w.ctx, t, w.env, "", strp("stripe"))
+	for name, h := range map[string]handlers{"off": w.off, "on": w.on} {
+		if got := notifyTierOf(h.orgTier(w.ctx, empty.String())); got != "<nil>" {
+			t.Errorf("%s: empty tier orgTier = %s, want nil", name, got)
+		}
+		if got := notifyTierOf(h.orgTier(w.ctx, uuid.NewString())); got != "<nil>" {
+			t.Errorf("%s: missing org orgTier = %s, want nil", name, got)
+		}
+	}
+}
+
+// The notification read's transaction ends before it returns: the organization's intent lock is free, and the event's
+// own transaction (the next writer of the same request) takes it and records its intent within the bound.
+func TestNotificationTierReadReleasesTheOrgLockBeforeTheEventTx(t *testing.T) {
+	w := newTierWorld(t)
+	w.applier.Set(true, 0)
+	id := tierOrg(w.ctx, t, w.env, "community", strp("stripe"))
+	ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
+	defer cancel()
+	if got := notifyTierOf(w.on.orgTier(ctx, id.String())); got != "community" {
+		t.Fatalf("orgTier = %s, want community", got)
+	}
+	tx, err := w.env.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var free bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('org_tier_intent:' || $1::text, 0))`, id).Scan(&free); err != nil {
+		t.Fatal(err)
+	}
+	if !free {
+		t.Fatal("the organization's intent lock is still held after the notification read")
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	timed := *w
+	timed.ctx = ctx
+	timed.w1(t, w.on, id)
+	if intents := tierauth.Intents(ctx, t, w.env.Admin, id); len(intents) != 1 || intents[0].Source != "stripe" || intents[0].Tier != "team" {
+		t.Fatalf("intents %+v, want one Stripe team intent from the event's transaction", intents)
+	}
+}

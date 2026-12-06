@@ -18,8 +18,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/tools/go/packages"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/billing"
+	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
@@ -53,13 +56,21 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 	logs := &syncBuffer{}
 	listeners := startupListeners(t, slog.New(slog.NewJSONHandler(logs, nil)))
 	controls := map[string]listenerControl{
-		"api-http":          {http.MethodGet, "/api/v1/auth/sso/providers", http.StatusUnauthorized, "/api/v1/auth/sso/providers"},
+		"api-http":          ssoUnmountedAPIControl,
 		"internal-http":     {http.MethodGet, "/api/v1/internal/acr/health", http.StatusUnauthorized, "/api/v1/internal/acr/health"},
 		"billing-edge-http": {http.MethodPost, "/api/v1/billing/webhooks/stripe", http.StatusBadRequest, "/api/v1/billing/webhooks/stripe"},
 		"operator":          {http.MethodGet, "/healthz", http.StatusOK, ""},
 	}
 	if got, want := strings.Join(listenerNames(listeners), ","), strings.Join(listenerNames(controls), ","); got != want {
 		t.Fatalf("startup assembled the listeners %s; this cell has controls for %s", got, want)
+	}
+	// Each httpapi listener's own route list, from the builders configureWith mounts (Routes, InternalRoutes,
+	// billing.EdgeRoutes) over this cell's switch-off Deps; nil for the operator listener (status-only, see controlFailure).
+	routesByListener := map[string][]httpapi.Route{
+		"api-http":          Routes(switchOff, quietLogger()),
+		"internal-http":     InternalRoutes(switchOff, quietLogger()),
+		"billing-edge-http": billing.EdgeRoutes(billing.Deps{Pool: switchOff.Pool, Logger: quietLogger()}),
+		"operator":          nil,
 	}
 	probes := []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/auth/sso/domains"},
@@ -69,10 +80,8 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 	}
 	for _, name := range listenerNames(listeners) {
 		handler, control := listeners[name], controls[name]
-		status, _, route := serveUnmountProbe(t, handler, logs, control.method, control.path)
-		if status != control.status || route != control.route {
-			t.Errorf("%s: control %s %s answered %d via route %q, want %d via route %q (a 405 fallback or a missing route measures nothing)",
-				name, control.method, control.path, status, route, control.status, control.route)
+		if failure := controlFailure(t, handler, logs, control, routesByListener[name]); failure != "" {
+			t.Errorf("%s: %s", name, failure)
 		}
 		for _, probe := range probes {
 			wantStatus, wantBody, _ := serveUnmountProbe(t, handler, logs, probe.method, strings.Replace(probe.path, "/sso/domains", "/sso/zz-unmounted-14968", 1))
@@ -99,6 +108,130 @@ type listenerControl struct {
 	method, path string
 	status       int
 	route        string
+}
+
+// ssoUnmountedAPIControl is the api listener's control: an anonymous GET of the SSO provider list.
+var ssoUnmountedAPIControl = listenerControl{http.MethodGet, "/api/v1/auth/sso/providers", http.StatusUnauthorized, "/api/v1/auth/sso/providers"}
+
+// controlFailure checks one listener control and returns "" when it holds, else the failure text. Every listener: the
+// control request answers the control's status via the control's access-log route. An httpapi listener (routes, its own
+// route list, non-nil) also passes controlStaticArm and controlLiveArm, so a control that only reaches its handler through
+// a MethodFallback route fails. The operator listener (health.NewServer: its own ServeMux, no httpapi routes and no
+// MethodFallback) is checked by status only.
+func controlFailure(t *testing.T, handler http.Handler, logs *syncBuffer, control listenerControl, routes []httpapi.Route) string {
+	t.Helper()
+	var failures []string
+	status, _, route := serveUnmountProbe(t, handler, logs, control.method, control.path)
+	if status != control.status || route != control.route {
+		failures = append(failures, fmt.Sprintf("control %s %s answered %d via route %q, want %d via route %q (a 405 fallback or a missing route measures nothing)",
+			control.method, control.path, status, route, control.status, control.route))
+	}
+	if routes != nil {
+		for _, failure := range []string{controlStaticArm(routes, control), controlLiveArm(t, handler, logs, control)} {
+			if failure != "" {
+				failures = append(failures, failure)
+			}
+		}
+	}
+	return strings.Join(failures, "; ")
+}
+
+// controlStaticArm: the listener's own route list registers the control method on the control pattern (its access-log
+// route), and the pattern's first route has no MethodFallback (that route would take the control method unregistered).
+func controlStaticArm(routes []httpapi.Route, control listenerControl) string {
+	registered, first := false, -1
+	for index, route := range routes {
+		if route.Pattern != control.route {
+			continue
+		}
+		if first < 0 {
+			first = index
+		}
+		if route.Method == control.method {
+			registered = true
+		}
+	}
+	switch {
+	case first < 0:
+		return fmt.Sprintf("static: no route of the listener has the control pattern %s", control.route)
+	case !registered:
+		return fmt.Sprintf("static: the listener registers no %s %s route", control.method, control.route)
+	case routes[first].MethodFallback:
+		return fmt.Sprintf("static: the first route of %s (%s) has MethodFallback", control.route, routes[first].Method)
+	}
+	return ""
+}
+
+// controlLiveArm: a method no route registers (CUSTOM) on the control path gets the router's own 405: an Allow header
+// that lists the control method, the body {"detail":"Method Not Allowed"}, and the control's access-log route.
+func controlLiveArm(t *testing.T, handler http.Handler, logs *syncBuffer, control listenerControl) string {
+	t.Helper()
+	logs.Reset()
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest("CUSTOM", control.path, strings.NewReader("{}")))
+	allow, body, route := recorder.Header().Get("Allow"), strings.TrimSpace(recorder.Body.String()), accessRoute(logs)
+	allowed := false
+	for _, method := range strings.Split(allow, ",") {
+		if strings.TrimSpace(method) == control.method {
+			allowed = true
+		}
+	}
+	if recorder.Code != http.StatusMethodNotAllowed || !allowed || body != notAllowedBody || route != control.route {
+		return fmt.Sprintf("live: CUSTOM %s answered %d Allow %q body %s via route %q, want the router's own 405 with Allow listing %s, body %s, via route %q",
+			control.path, recorder.Code, allow, body, route, control.method, notAllowedBody, control.route)
+	}
+	return ""
+}
+
+// TestSSOUnmountedControlCatchesMethodFallbackPlant plants the api listener's control route out of its method: the GET
+// route of the control pattern is replaced in place (it stays the pattern's first route) by a POST route with
+// MethodFallback and the same handler, and the pattern's own POST route is dropped (a pattern registers each method once).
+// GET is then no route of the listener; it reaches the handler only through the method fallback. The control check must
+// report that listener: a control that still answers through a fallback measures nothing.
+func TestSSOUnmountedControlCatchesMethodFallbackPlant(t *testing.T) {
+	auth, err := policy.NewAuthenticator(newProbeStore(), quietLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := Routes(Deps{Pool: &pgxpool.Pool{}, Guard: policy.NewGuard(auth, quietLogger()), Auth: auth}, quietLogger())
+	control := ssoUnmountedAPIControl
+	build := func(routes []httpapi.Route) (http.Handler, *syncBuffer) {
+		t.Helper()
+		logs := &syncBuffer{}
+		server, err := NewServer(apiTestConfig(), slog.New(slog.NewJSONHandler(logs, nil)), routes, policy.NewScope(auth, quietLogger()).Layers()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return server.Handler(), logs
+	}
+	if handler, logs := build(routes); controlFailure(t, handler, logs, control, routes) != "" {
+		t.Fatalf("the unplanted api listener fails its own control: %s", controlFailure(t, handler, logs, control, routes))
+	}
+
+	planted, moved, dropped := make([]httpapi.Route, 0, len(routes)), 0, 0
+	for _, route := range routes {
+		switch {
+		case route.Pattern == control.path && route.Method == http.MethodGet:
+			route.Method, route.MethodFallback = http.MethodPost, true
+			moved++
+		case route.Pattern == control.path && route.Method == http.MethodPost:
+			dropped++
+			continue
+		}
+		planted = append(planted, route)
+	}
+	if moved != 1 || dropped != 1 {
+		t.Fatalf("the plant moved %d GET and dropped %d POST routes of %s, want 1 and 1", moved, dropped, control.path)
+	}
+	handler, logs := build(planted)
+	static, live := controlStaticArm(planted, control), controlLiveArm(t, handler, logs, control)
+	failure := controlFailure(t, handler, logs, control, planted)
+	if failure == "" || static == "" || live == "" {
+		status, _, route := serveUnmountProbe(t, handler, logs, control.method, control.path)
+		t.Errorf("the control check must catch the MethodFallback plant by each arm alone (%s %s answered %d via route %q): static arm %q, live arm %q, whole check %q",
+			control.method, control.path, status, route, static, live, failure)
+	}
+	t.Logf("the MethodFallback plant is caught by the static arm (%s) and by the live arm (%s)", static, live)
 }
 
 // startupListeners runs the production assembly (configureWith, every optional listener on) and builds the operator server
@@ -142,6 +275,11 @@ func serveUnmountProbe(t *testing.T, handler http.Handler, logs *syncBuffer, met
 	logs.Reset()
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(method, path, strings.NewReader("{}")))
+	return recorder.Code, strings.TrimSpace(recorder.Body.String()), accessRoute(logs)
+}
+
+// accessRoute is the route of the last access-log line in logs ("" when there is none).
+func accessRoute(logs *syncBuffer) string {
 	route := ""
 	for _, raw := range bytes.Split(logs.Bytes(), []byte("\n")) {
 		var line struct {
@@ -152,7 +290,7 @@ func serveUnmountProbe(t *testing.T, handler http.Handler, logs *syncBuffer, met
 			route = line.Route
 		}
 	}
-	return recorder.Code, strings.TrimSpace(recorder.Body.String()), route
+	return route
 }
 
 // goAPIListenerScope is the go-api code the typed census loads: the listener packages, the route areas they mount and the

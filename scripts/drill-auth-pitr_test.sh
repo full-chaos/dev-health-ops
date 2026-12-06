@@ -294,9 +294,11 @@ exit "\${FAKE_RC:-0}"
 FAKE
 chmod 755 "$root/fakedrill.sh"
 rc=0
-DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run1" DRILL_ARTIFACT_DIR="$root/art1" bash "$ci" >"$root/out1" 2>&1 || rc=$?
+GITHUB_OUTPUT="$root/gh1" DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run1" DRILL_ARTIFACT_DIR="$root/art1" bash "$ci" >"$root/out1" 2>&1 || rc=$?
 [[ "$rc" -eq 0 && "$(cat "$root/art1/VERDICT")" == PASS && -f "$root/art1/console.txt" && -f "$root/art1/evidence/summary.txt" && ! -e "$root/art1/evidence/drill-password-secrets.json" ]] && r=ok || r=bad
 check "the CI script passes on a good run and keeps no secrets file" "$r"
+[[ "$(grep -c . "$root/gh1" 2>/dev/null)" -eq 1 && "$(grep -cx 'scan_complete=true' "$root/gh1" 2>/dev/null)" -eq 1 ]] && r=ok || r=bad
+check "a good run writes exactly one scan_complete line to GITHUB_OUTPUT" "$r"
 rc=0
 FAKE_RC=3 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run2" DRILL_ARTIFACT_DIR="$root/art2" bash "$ci" >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 1 && "$(head -n1 "$root/art2/VERDICT")" == FAIL* && -f "$root/art2/console.txt" ]] && r=ok || r=bad
@@ -412,11 +414,13 @@ check "the verdict is FAIL when another AUTH PASSWORD line follows the wanted on
 
 # P2-4: nothing reaches the upload directory before the scan; every failure writes a VERDICT FAIL; fresh directories only
 rc=0
-FAKE_LEAK=1 FAKE_UNREADABLE=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run4" DRILL_ARTIFACT_DIR="$root/art4" bash "$ci" >"$root/out4" 2>&1 || rc=$?
+GITHUB_OUTPUT="$root/gh4" FAKE_LEAK=1 FAKE_UNREADABLE=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run4" DRILL_ARTIFACT_DIR="$root/art4" bash "$ci" >"$root/out4" 2>&1 || rc=$?
 [[ "$rc" -eq 1 && "$(head -n1 "$root/art4/VERDICT" 2>/dev/null)" == FAIL* ]] && r=ok || r=bad
 check "a failed evidence copy ends in VERDICT FAIL and exit 1 (no early exit)" "$r"
 ! grep -rqF 'fake-pg-password-0123456789ab' "$root/art4" "$root/out4" 2>/dev/null && r=ok || r=bad
 check "after a failed evidence copy no file of the upload directory and no job log line holds the registered value" "$r"
+! grep -qs 'scan_complete=true' "$root/gh4" && r=ok || r=bad
+check "a failed evidence copy writes no scan_complete marker" "$r"
 mkdir -p "$root/art5"
 printf 'old\n' >"$root/art5/old.txt"
 rc=0
@@ -597,6 +601,10 @@ check "R3c a copy failure after a leak reports the leak first and the publicatio
 run_ci r3d PATH="$fakepath" FAKE_CP_FAIL_PUB=summary.txt FAKE_RM_FAIL_OUTSIDE=1
 closed r3d "$root/c-r3d/art" && grep -qx 'FAIL: publishing: removing the private publication directory failed' "$root/c-r3d/out" && r=ok || r=bad
 check "R3d a failed cleanup leaves only the VERDICT in the upload directory and is reported" "$r"
+# R4a: a staging copy that failed (an unreadable evidence file) is no complete scan, even when the files that arrived are clean
+run_ci r4a FAKE_UNREADABLE=1
+closed r4a "$root/c-r4a/art" && [[ "$(first "$root/c-r4a/art")" == "FAIL: copying into the staging directory failed for: evidence/unreadable.txt" ]] && r=ok || r=bad
+check "R4a a failed staging copy is no complete scan: no marker, VERDICT only, the copy failure first" "$r"
 
 [[ "$fails" -eq 0 ]] || { echo "drill-auth-pitr_test: $fails failure(s)" >&2; exit 1; }
 echo "drill-auth-pitr_test: ok"

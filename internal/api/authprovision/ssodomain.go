@@ -3,7 +3,9 @@ package authprovision
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -76,10 +78,15 @@ func (c *SSODomainsClient) Delete(ctx context.Context, org, actor uuid.UUID, dom
 	return c.core.PostExpecting(ctx, PathSSODomainDelete, request, nil, http.StatusNoContent)
 }
 
+// answer is auth-service's JSON answer. json.Unmarshal into a RawMessage keeps a byte that is not UTF-8 inside a string,
+// so an answer that is not valid UTF-8 is checked here and is ErrUnavailable, as any other answer that is not JSON.
 func (c *SSODomainsClient) answer(ctx context.Context, path string, request map[string]any, status int) (json.RawMessage, error) {
 	var answer json.RawMessage
 	if err := c.core.PostExpecting(ctx, path, request, &answer, status); err != nil {
 		return nil, err
+	}
+	if !utf8.Valid(answer) {
+		return nil, fmt.Errorf("%w: answer is not UTF-8", ErrUnavailable)
 	}
 	return answer, nil
 }

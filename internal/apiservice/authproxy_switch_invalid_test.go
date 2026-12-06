@@ -2,6 +2,7 @@ package apiservice
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -151,5 +152,89 @@ func TestAGarbageSocialFlagStillForwardsSocialLoginToAuthService(t *testing.T) {
 	}
 	if seen := stub.last(t); seen.method != http.MethodPost || seen.path != "/api/v1/auth/social-login" {
 		t.Fatalf("auth-service saw %s %s, want POST /api/v1/auth/social-login", seen.method, seen.path)
+	}
+}
+
+func switchIgnoredSeries(name string) string {
+	return AuthProxySwitchIgnoredMetric + `{name="` + name + `"}`
+}
+
+// authSwitchNames are the go-api switches ParseAuthProxyConfig reads, with the side a value that is not a bool reads as.
+func authSwitchNames() map[string]bool {
+	names := map[string]bool{EnvAuthProxyOrgProvisioning: true, EnvAuthProxyServiceAccountKeys: true, EnvAuthProxyImpersonation: true, EnvOrgWritesOwned: false}
+	for _, aggregate := range AuthAggregates {
+		names[AuthProxyFlagEnv(aggregate)] = true
+	}
+	return names
+}
+
+// Each garbage switch writes one WARN (name, value_class invalid, value_len, the side it reads as; never the value) and
+// ticks devhealth_api_auth_proxy_switch_ignored_total{name} once on the operator /metrics.
+func TestEachGarbageAuthSwitchWarnsOnceAndTicksOnce(t *testing.T) {
+	const garbage = "garbage-synthetic"
+	for name, readsOn := range authSwitchNames() {
+		env := allOn(proxyURL)
+		env[name] = garbage
+		cfg := mustProxyConfig(t, env)
+		before := seriesValue(proxyMetrics(t), switchIgnoredSeries(name))
+		var out bytes.Buffer
+		cfg.WarnInvalidSwitches(context.Background(), slog.New(slog.NewJSONHandler(&out, nil)))
+		if delta := seriesValue(proxyMetrics(t), switchIgnoredSeries(name)) - before; delta != 1 {
+			t.Errorf("%s: counter delta %v, want 1", name, delta)
+		}
+		side := "read as off"
+		if readsOn {
+			side = "read as on"
+		}
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(lines) != 1 || !strings.Contains(lines[0], `"level":"WARN"`) || !strings.Contains(lines[0], `"name":"`+name+`"`) ||
+			!strings.Contains(lines[0], `"value_class":"invalid"`) || !strings.Contains(lines[0], `"value_len":17`) ||
+			!strings.Contains(lines[0], side) || strings.Contains(out.String(), garbage) {
+			t.Errorf("%s: log %q, want one WARN with the name, value_class invalid, value_len 17 and %q, never the value", name, out.String(), side)
+		}
+	}
+}
+
+// A valid value of any switch writes and ticks nothing.
+func TestValidAuthSwitchValuesWarnAndTickNothing(t *testing.T) {
+	proxyValues := []string{"", " ", "true", "false", "1", "0", "t", "f", "TRUE", "False"}
+	orgWritesValues := []string{"", " ", "true", "TRUE", " True ", "tRuE", "false", "FALSE"}
+	for name, readsOn := range authSwitchNames() {
+		values := proxyValues
+		if !readsOn {
+			values = orgWritesValues
+		}
+		for _, value := range values {
+			env := map[string]string{EnvAuthProxyURL: proxyURL, AuthProxyFlagEnv(AuthSessions): "true"}
+			env[name] = value
+			cfg, err := ParseAuthProxyConfig(lookupFrom(env))
+			if err != nil {
+				t.Errorf("%s=%q: %v", name, value, err)
+				continue
+			}
+			before := seriesValue(proxyMetrics(t), switchIgnoredSeries(name))
+			var out bytes.Buffer
+			cfg.WarnInvalidSwitches(context.Background(), slog.New(slog.NewJSONHandler(&out, nil)))
+			if delta := seriesValue(proxyMetrics(t), switchIgnoredSeries(name)) - before; delta != 0 || out.Len() != 0 {
+				t.Errorf("%s=%q: counter delta %v, log %q; want 0 and nothing", name, value, delta, out.String())
+			}
+		}
+	}
+}
+
+// The AUTH_PROXY_* flags keep strconv.ParseBool's value set: the River grant step, query-api and the dho CLI read
+// AUTH_PROXY_SESSIONS and AUTH_PROXY_ORG_PROVISIONING the same way, so no value is on in one process and off in another.
+func TestProxyFlagsKeepTheParseBoolSetOfTheirOtherReaders(t *testing.T) {
+	for _, value := range []string{"1", "t", "T", "TRUE", "True"} {
+		cfg := mustProxyConfig(t, map[string]string{EnvAuthProxyURL: proxyURL, AuthProxyFlagEnv(AuthSessions): value, EnvAuthProxyOrgProvisioning: value})
+		if !cfg.Enabled(AuthSessions) || !cfg.OrgProvisioningOn() || len(cfg.invalid) != 0 {
+			t.Errorf("%q: sessions %v, org provisioning %v, invalid %v; want on, on, none", value, cfg.Enabled(AuthSessions), cfg.OrgProvisioningOn(), cfg.invalid)
+		}
+	}
+	for _, value := range []string{"0", "f", "F", "FALSE", "False"} {
+		cfg := mustProxyConfig(t, map[string]string{EnvAuthProxyURL: proxyURL, AuthProxyFlagEnv(AuthSessions): value, EnvAuthProxyOrgProvisioning: value})
+		if cfg.Enabled(AuthSessions) || cfg.OrgProvisioningOn() || len(cfg.invalid) != 0 {
+			t.Errorf("%q: sessions %v, org provisioning %v, invalid %v; want off, off, none", value, cfg.Enabled(AuthSessions), cfg.OrgProvisioningOn(), cfg.invalid)
+		}
 	}
 }

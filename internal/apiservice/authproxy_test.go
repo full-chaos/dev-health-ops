@@ -138,7 +138,6 @@ func TestAuthProxyConfigRefusesUnsafeShapes(t *testing.T) {
 	}
 	refused := map[string]map[string]string{
 		"flag without url":   {AuthProxyFlagEnv(AuthSessions): "true"},
-		"not a boolean":      {EnvAuthProxyURL: "http://auth-service:8095", AuthProxyFlagEnv(AuthSessions): "yes"},
 		"scheme":             {EnvAuthProxyURL: "ftp://auth-service", AuthProxyFlagEnv(AuthSessions): "true"},
 		"no host":            {EnvAuthProxyURL: "http://", AuthProxyFlagEnv(AuthSessions): "true"},
 		"relative":           {EnvAuthProxyURL: "auth-service:8095", AuthProxyFlagEnv(AuthSessions): "true"},

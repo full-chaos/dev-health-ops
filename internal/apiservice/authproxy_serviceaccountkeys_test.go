@@ -31,7 +31,6 @@ func TestServiceAccountKeysFlagNameAndDefault(t *testing.T) {
 func TestServiceAccountKeysFlagIsStrictAndStandsAlone(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"without a url": {EnvAuthProxyServiceAccountKeys: "true"},
-		"not a boolean": {EnvAuthProxyURL: "http://auth-service:8095", EnvAuthProxyServiceAccountKeys: "yes"},
 	} {
 		if _, err := ParseAuthProxyConfig(lookupFrom(env)); err == nil {
 			t.Errorf("%s: accepted %v", name, env)

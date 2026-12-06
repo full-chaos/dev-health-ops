@@ -28,14 +28,12 @@ func TestOrgProvisioningFlagNameAndDefault(t *testing.T) {
 	}
 }
 
-// The switch is strict: a bool, and never without the upstream URL. It moves
-// no route, so it needs no sessions flag, and it is no aggregate.
+// The switch is never on without the upstream URL. It moves no route, so it
+// needs no sessions flag, and it is no aggregate.
 func TestOrgProvisioningFlagIsStrictAndStandsAlone(t *testing.T) {
 	for name, env := range map[string]map[string]string{
-		"without a url":   {EnvAuthProxyOrgProvisioning: "true"},
-		"not a boolean":   {EnvAuthProxyURL: "http://auth-service:8095", EnvAuthProxyOrgProvisioning: "yes"},
-		"bad url":         {EnvAuthProxyURL: "http://auth-service:8095/x", EnvAuthProxyOrgProvisioning: "true"},
-		"numeric garbage": {EnvAuthProxyURL: "http://auth-service:8095", EnvAuthProxyOrgProvisioning: "2"},
+		"without a url": {EnvAuthProxyOrgProvisioning: "true"},
+		"bad url":       {EnvAuthProxyURL: "http://auth-service:8095/x", EnvAuthProxyOrgProvisioning: "true"},
 	} {
 		if _, err := ParseAuthProxyConfig(lookupFrom(env)); err == nil {
 			t.Errorf("%s: accepted %v", name, env)

@@ -225,16 +225,16 @@ func TestSSODomainRefusalsPassThroughStatusAndReason(t *testing.T) {
 	}
 }
 
-// auth-service's success answers pass through with their value unchanged (a compact answer gains only the encoder's
-// newline): the issue answer (with the record to publish), the list, the verify answer, and the delete's 204 with no body.
-func TestSSODomainSuccessBodiesPassThroughUnchanged(t *testing.T) {
+// A compact auth-service success answer with no <, > or & comes out byte for byte plus the encoder's newline: the issue
+// answer (with the record to publish), the list, the verify answer; the delete is a 204 with no body.
+func TestSSODomainCompactSuccessBodiesGainOnlyTheEncoderNewline(t *testing.T) {
 	answer := `{"domain":"corp.example.test","record_name":"_devhealth-sso.corp.example.test","record_value":"devhealth-sso=synthetic-token-value","state":"pending","expires_at":"2026-12-12T10:00:00Z"}`
 	f := newDomainFixture(t, true)
 	f.fake.answer = answer
 	for _, op := range []string{"list", "issue", "verify"} {
 		response := f.do(f.handlersByOp()[op], uuid.New(), "owner", "", "corp.example.test", domainBodyFor(op))
-		if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != answer {
-			t.Errorf("%s: %d %q, want 200 and auth-service's body unchanged", op, response.Code, response.Body)
+		if response.Code != http.StatusOK || response.Body.String() != answer+"\n" {
+			t.Errorf("%s: %d %q, want 200 and auth-service's body plus a newline", op, response.Code, response.Body)
 		}
 	}
 	response := f.do(f.h.deleteDomain, uuid.New(), "owner", "", "corp.example.test", nil)

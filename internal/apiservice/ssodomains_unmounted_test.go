@@ -18,8 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/tools/go/packages"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
@@ -53,7 +55,7 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 	logs := &syncBuffer{}
 	listeners := startupListeners(t, slog.New(slog.NewJSONHandler(logs, nil)))
 	controls := map[string]listenerControl{
-		"api-http":          {http.MethodGet, "/api/v1/auth/sso/providers", http.StatusUnauthorized, "/api/v1/auth/sso/providers"},
+		"api-http":          ssoUnmountedAPIControl,
 		"internal-http":     {http.MethodGet, "/api/v1/internal/acr/health", http.StatusUnauthorized, "/api/v1/internal/acr/health"},
 		"billing-edge-http": {http.MethodPost, "/api/v1/billing/webhooks/stripe", http.StatusBadRequest, "/api/v1/billing/webhooks/stripe"},
 		"operator":          {http.MethodGet, "/healthz", http.StatusOK, ""},
@@ -69,10 +71,8 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 	}
 	for _, name := range listenerNames(listeners) {
 		handler, control := listeners[name], controls[name]
-		status, _, route := serveUnmountProbe(t, handler, logs, control.method, control.path)
-		if status != control.status || route != control.route {
-			t.Errorf("%s: control %s %s answered %d via route %q, want %d via route %q (a 405 fallback or a missing route measures nothing)",
-				name, control.method, control.path, status, route, control.status, control.route)
+		if failure := controlFailure(t, handler, logs, control); failure != "" {
+			t.Errorf("%s: %s", name, failure)
 		}
 		for _, probe := range probes {
 			wantStatus, wantBody, _ := serveUnmountProbe(t, handler, logs, probe.method, strings.Replace(probe.path, "/sso/domains", "/sso/zz-unmounted-14968", 1))
@@ -99,6 +99,69 @@ type listenerControl struct {
 	method, path string
 	status       int
 	route        string
+}
+
+// ssoUnmountedAPIControl is the api listener's control: an anonymous GET of the SSO provider list.
+var ssoUnmountedAPIControl = listenerControl{http.MethodGet, "/api/v1/auth/sso/providers", http.StatusUnauthorized, "/api/v1/auth/sso/providers"}
+
+// controlFailure checks one listener control: the control request must answer the control's status via the control's
+// access-log route. It returns "" when the control holds, else the failure text.
+func controlFailure(t *testing.T, handler http.Handler, logs *syncBuffer, control listenerControl) string {
+	t.Helper()
+	status, _, route := serveUnmountProbe(t, handler, logs, control.method, control.path)
+	if status != control.status || route != control.route {
+		return fmt.Sprintf("control %s %s answered %d via route %q, want %d via route %q (a 405 fallback or a missing route measures nothing)",
+			control.method, control.path, status, route, control.status, control.route)
+	}
+	return ""
+}
+
+// TestSSOUnmountedControlCatchesMethodFallbackPlant plants the api listener's control route out of its method: the GET
+// route of the control pattern is replaced in place (it stays the pattern's first route) by a POST route with
+// MethodFallback and the same handler, and the pattern's own POST route is dropped (a pattern registers each method once).
+// GET is then no route of the listener; it reaches the handler only through the method fallback. The control check must
+// report that listener: a control that still answers through a fallback measures nothing.
+func TestSSOUnmountedControlCatchesMethodFallbackPlant(t *testing.T) {
+	auth, err := policy.NewAuthenticator(newProbeStore(), quietLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := Routes(Deps{Pool: &pgxpool.Pool{}, Guard: policy.NewGuard(auth, quietLogger()), Auth: auth}, quietLogger())
+	control := ssoUnmountedAPIControl
+	build := func(routes []httpapi.Route) (http.Handler, *syncBuffer) {
+		t.Helper()
+		logs := &syncBuffer{}
+		server, err := NewServer(apiTestConfig(), slog.New(slog.NewJSONHandler(logs, nil)), routes, policy.NewScope(auth, quietLogger()).Layers()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return server.Handler(), logs
+	}
+	if handler, logs := build(routes); controlFailure(t, handler, logs, control) != "" {
+		t.Fatalf("the unplanted api listener fails its own control: %s", controlFailure(t, handler, logs, control))
+	}
+
+	planted, moved, dropped := make([]httpapi.Route, 0, len(routes)), 0, 0
+	for _, route := range routes {
+		switch {
+		case route.Pattern == control.path && route.Method == http.MethodGet:
+			route.Method, route.MethodFallback = http.MethodPost, true
+			moved++
+		case route.Pattern == control.path && route.Method == http.MethodPost:
+			dropped++
+			continue
+		}
+		planted = append(planted, route)
+	}
+	if moved != 1 || dropped != 1 {
+		t.Fatalf("the plant moved %d GET and dropped %d POST routes of %s, want 1 and 1", moved, dropped, control.path)
+	}
+	handler, logs := build(planted)
+	if failure := controlFailure(t, handler, logs, control); failure == "" {
+		status, _, route := serveUnmountProbe(t, handler, logs, control.method, control.path)
+		t.Errorf("the current control check passed a MethodFallback plant: %s %s is no route of the planted api listener (the pattern's first route is POST with MethodFallback), yet it answered %d via route %q and the check reported nothing",
+			control.method, control.path, status, route)
+	}
 }
 
 // startupListeners runs the production assembly (configureWith, every optional listener on) and builds the operator server

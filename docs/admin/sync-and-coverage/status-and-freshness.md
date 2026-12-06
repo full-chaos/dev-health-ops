@@ -112,6 +112,8 @@ Read these separately from run status:
 - A test-results pair whose watermark moves while its coverage still shows a gap
   with the reason `aggregate_mismatch` is expected: a run's report artifacts
   disagree on an outcome, every artifact is kept, and the next window is read.
+  If the gap also shows `per_run_cap`, the run was over its report-row cap and
+  the rows of the refused artifact were not written.
   A backfill of the window does not change it; the artifacts read the same way.
 - The estimate of remaining ticks accounts for the configured watermark overlap.
   Each window re-reads that overlap, so one tick's forward progress is the

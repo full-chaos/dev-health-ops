@@ -633,10 +633,13 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // malformed/unreadable exactly as it already was for the three whole-artifact
 // causes.
 //
-// run_reports' aggregate_mismatch advances for the same reason (CHAOS-14927). Every artifact of the run is kept and
-// committed whole, so no row is lost, and the artifacts of a completed run never change, so a later walk of the window
-// computes the same mismatch: withholding recovered nothing and walked the same window on every cycle. The disagreement
-// stays visible: reports_complete stays false, the aggregate keeps its marker and the run its completeness row.
+// run_reports' aggregate_mismatch advances for the same reason (CHAOS-14927). The artifacts of a completed run never change,
+// so a later walk of the window computes the same mismatch: withholding recovered nothing and walked the same window on every
+// cycle. The mismatched artifacts are kept and committed whole unless the run passes githubTestsMaxReportRowsPerRun: then a
+// participant can also be refused with per_run_cap and its rows are not written (the per_run_cap loss, which advances too,
+// CHAOS-14952). The disagreement and any cap loss stay visible on the advance: reports_complete stays false, the final batch
+// carries the run_reports observations and the participant's per_run_cap marker beside its aggregate_mismatch marker, and
+// the run keeps its incomplete completeness row.
 var githubTestsWatermarkAdvancingPairs = map[string]map[string]struct{}{
 	githubTestsRunJobsComponent:      {githubTestsPerRunCapCause: {}},
 	githubTestsRunArtifactsComponent: {githubTestsPerRunCapCause: {}},

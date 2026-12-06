@@ -1608,10 +1608,6 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 	skippedArtifacts := append(
 		make([]GitHubTestsSkippedArtifact, 0, len(cursor.SkippedArtifacts)), cursor.SkippedArtifacts...,
 	)
-	// PLANT CHAOS-14952 B: a participant's per_run_cap marker is dropped from the advance (aggregate_mismatch kept).
-	skippedArtifacts = slices.DeleteFunc(skippedArtifacts, func(marker GitHubTestsSkippedArtifact) bool {
-		return marker.Cause == githubTestsPerRunCapCause
-	})
 	// Same typed-nil-to-empty-slice normalization, same reason (CHAOS-3940
 	// discipline): a cursor that never excluded a non-report artifact carries
 	// a nil ExcludedArtifactSample.

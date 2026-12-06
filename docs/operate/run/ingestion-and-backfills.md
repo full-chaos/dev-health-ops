@@ -70,9 +70,13 @@ and its runs always hold fewer report rows to read.
 The report artifacts of one run can hold the same test cases but disagree on an
 outcome: an aggregate and its parts, or two copies of one report. Every artifact
 is then kept and committed whole, and the run is reported with the reason
-`aggregate_mismatch`. Nothing is lost, and a later walk reads the same
-artifacts the same way, so the unit still stamps its watermark; the test-results
-window stays a coverage gap with that reason. The unit logs one warning per
+`aggregate_mismatch`. A later walk reads the same artifacts the same way, so
+the unit still stamps its watermark; the test-results window stays a coverage
+gap with that reason. Nothing is lost unless the run is also over its
+report-row cap (about 200,000 rows): then one of those artifacts can be refused
+with `per_run_cap`, its rows are not written, and the gap shows `per_run_cap`
+beside `aggregate_mismatch`. The watermark advances in that case too, because
+the cap refuses the same artifact on every walk. The unit logs one warning per
 such run:
 
 `provider run report artifacts match by case identity but disagree on outcome; all are kept and the watermark advances`

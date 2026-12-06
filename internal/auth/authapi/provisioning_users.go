@@ -487,6 +487,17 @@ type nulledColumnAnswer struct {
 	Rows   int64  `json:"rows"`
 }
 
+// nulledLogKeys is the log key of each authschema.UserEraseNullColumns column in the force delete's count line. The
+// keys are fixed here, not built from the table name: the production logger hides every key that holds a protected
+// word, and impersonation_sessions holds "session". TestEveryErasedColumnHasALogKeyTheProductionLoggerKeeps holds the
+// map to the column list and to the logger.
+var nulledLogKeys = map[string]string{
+	"billing_audit_log.actor_id":            "billing_audit_log.actor_id",
+	"impersonation_sessions.admin_user_id":  "impersonation.admin_user_id",
+	"impersonation_sessions.target_user_id": "impersonation.target_user_id",
+	"refunds.initiated_by":                  "refunds.initiated_by",
+}
+
 func (h provisioningHandlers) usersDelete(w http.ResponseWriter, r *http.Request) {
 	body, caller, ok := h.admit(w, r, opUsersDelete, usersDeleteMembers...)
 	if !ok {
@@ -544,7 +555,7 @@ func (h provisioningHandlers) usersForceDelete(w http.ResponseWriter, r *http.Re
 	for _, c := range result.NulledByErase {
 		total += c.Rows
 		nulled = append(nulled, nulledColumnAnswer{Table: c.Table, Column: c.Column, Rows: c.Rows})
-		columns = append(columns, slog.Int64(c.Table+"."+c.Column, c.Rows))
+		columns = append(columns, slog.Int64(nulledLogKeys[c.Table+"."+c.Column], c.Rows))
 	}
 	h.rec.logger.InfoContext(ctx, "users force delete erased the user", slog.String("operation", opUsersDelete),
 		slog.Int64("rows_nulled_by_erase", total), slog.Group("nulled_by_erase", columns...),

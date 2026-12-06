@@ -90,8 +90,8 @@ func TestUsersForceDeleteAnswersAndLogsTheRowsNulledByTheErase(t *testing.T) {
 		t.Errorf("nulled_by_erase = %v, want %v", got, want)
 	}
 	lines := erasedLines(t, f)
-	columns := map[string]any{"billing_audit_log.actor_id": float64(1), "impersonation_sessions.admin_user_id": float64(2),
-		"impersonation_sessions.target_user_id": float64(3), "refunds.initiated_by": float64(4)}
+	columns := map[string]any{"billing_audit_log.actor_id": float64(1), "impersonation.admin_user_id": float64(2),
+		"impersonation.target_user_id": float64(3), "refunds.initiated_by": float64(4)}
 	if len(lines) != 1 || lines[0]["rows_nulled_by_erase"] != float64(10) || !reflect.DeepEqual(lines[0]["nulled_by_erase"], columns) ||
 		lines[0]["operation"] != opUsersDelete {
 		t.Errorf("count log lines %v, want one with rows_nulled_by_erase 10 and nulled_by_erase %v", lines, columns)

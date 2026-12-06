@@ -246,6 +246,9 @@ type Deps struct {
 	// through SSOProviders. SSOProviders is nil when it is off.
 	SSOProvidersOwned bool
 	SSOProviders      authprovision.SSOProviders
+	// SSODomains is the client of auth-service's SSO domain proof routes (AUTH_SSO_DOMAIN_PROOFS on go-api); nil when the
+	// switch is off, and then the go-api domain proof routes are not registered.
+	SSODomains authprovision.SSODomains
 	// SSOOrgEntitled replaces the provider routes' org entitlement read (sso.Deps.OrgEntitled) in tests; nil in production.
 	SSOOrgEntitled func(ctx context.Context, orgID string) (bool, error)
 	// UsersAdmin is the client of auth-service's user-admin routes, built from

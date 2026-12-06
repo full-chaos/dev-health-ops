@@ -76,5 +76,8 @@ func mountedDeps(t *testing.T, configure func(*policy.Authenticator)) Deps {
 	if configure != nil {
 		configure(auth)
 	}
-	return Deps{Pool: pool, ClickHouse: clickHouse, Auth: auth, Guard: policy.NewGuard(auth, quietLogger()), ServiceAccounts: stubAccounts{}}
+	// ServiceAccounts and SSODomains set: those routes mount only with their switch on (AUTH_PROXY_SERVICE_ACCOUNT_KEYS,
+	// AUTH_SSO_DOMAIN_PROOFS), and their rows are in the inventory.
+	return Deps{Pool: pool, ClickHouse: clickHouse, Auth: auth, Guard: policy.NewGuard(auth, quietLogger()), ServiceAccounts: stubAccounts{},
+		SSODomains: ssoDomainsDown{}}
 }

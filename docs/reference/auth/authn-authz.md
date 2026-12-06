@@ -183,6 +183,19 @@ With `AUTH_PROXY_IMPERSONATION` on (`AuthProxyConfig.ImpersonationOn` in `intern
 
 Each go-api row carries `impersonation_policy`: `subject_to_impersonation_override` (175), `exempt_no_org_context` (31), `not_applicable_non_main_app` (3), unset (33, the public rows).
 
+### SSO domain proof routes
+
+With `AUTH_SSO_DOMAIN_PROOFS=true` (see [configuration](configuration.md#sso-domain-proof-routes)), go-api registers four routes that pass the request to auth-service's `/internal/v1/sso/domains/*` routes:
+
+| Method and route | Level | Accepted credential classes | Delegated bearer | Action |
+| --- | --- | --- | --- | --- |
+| `GET /api/v1/auth/sso/domains` | `Authenticated` | `user_access_token` | allowed | none |
+| `POST /api/v1/auth/sso/domains` | `Authenticated` | `user_access_token` | denied | none |
+| `POST /api/v1/auth/sso/domains/{domain}/verify` | `Authenticated` | `user_access_token` | denied | none |
+| `DELETE /api/v1/auth/sso/domains/{domain}` | `Authenticated` | `user_access_token` | denied | none |
+
+The rows name no catalog action, so the decision point is never asked: auth-service's actor rule is the one role check (an active owner or admin, or a platform admin). go-api checks the session, the `402` of the `sso_saml` entitlement and the delegated refusal, and sends the session's organization and user as the actor; it reads no role. A delegated list sends the delegated session's subject as the actor, so the auth-service audit row names the subject, not the real admin.
+
 ## Platform authority
 
 A superuser is a caller with platform authority. Two sources exist, chosen by `AUTH_PLATFORM_ROLES_OWNED` (`internal/auth/platformrole/rule/`):

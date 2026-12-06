@@ -28,14 +28,14 @@ func TestSSODomainSuccessBodyIsTheEncoderFramedUpstreamJSON(t *testing.T) {
 	f.fake.answer = upstream
 	for _, op := range []string{"list", "issue", "verify"} {
 		response := f.do(f.handlersByOp()[op], uuid.New(), "owner", "", "corp.example.test", domainBodyFor(op))
-		body := response.Body.String()
+		body, header := response.Body.String(), response.Result().Header
 		if response.Code != http.StatusOK || body != want {
 			t.Errorf("%s: %d %q, want 200 %q", op, response.Code, body, want)
 		}
-		if got := response.Header().Get("Content-Type"); got != "application/json" {
+		if got := header.Get("Content-Type"); got != "application/json" {
 			t.Errorf("%s: Content-Type %q, want application/json", op, got)
 		}
-		if got := response.Header().Get("Content-Length"); got != "" && got != strconv.Itoa(len(body)) {
+		if got := header.Get("Content-Length"); got != "" && got != strconv.Itoa(len(body)) {
 			t.Errorf("%s: Content-Length %s for a %d-byte body", op, got, len(body))
 		}
 		var bodyValue any
@@ -52,10 +52,11 @@ func TestSSODomainNonJSONUpstreamIsTheNamed503(t *testing.T) {
 	f.fake.err = fmt.Errorf("%w: answer is not JSON", authprovision.ErrUnavailable)
 	for _, op := range []string{"list", "issue", "verify"} {
 		response := f.do(f.handlersByOp()[op], uuid.New(), "owner", "", "corp.example.test", domainBodyFor(op))
-		if response.Code != http.StatusServiceUnavailable || reasonCodeOf(t, response.Body.Bytes()) != domainsUnavailableReason ||
-			response.Header().Get("Retry-After") != "5" || !strings.HasPrefix(response.Header().Get("Content-Type"), "application/json") {
-			t.Errorf("%s: %d %s (Retry-After %q, Content-Type %q), want 503 %s with Retry-After 5", op, response.Code, response.Body,
-				response.Header().Get("Retry-After"), response.Header().Get("Content-Type"), domainsUnavailableReason)
+		header := response.Result().Header
+		if response.Code != http.StatusServiceUnavailable || reasonCodeOf(t, response.Body.Bytes()) != "sso_domain_proof_unavailable" ||
+			header.Get("Retry-After") != "5" || !strings.HasPrefix(header.Get("Content-Type"), "application/json") {
+			t.Errorf("%s: %d %s (Retry-After %q, Content-Type %q), want 503 sso_domain_proof_unavailable with Retry-After 5", op,
+				response.Code, response.Body, header.Get("Retry-After"), header.Get("Content-Type"))
 		}
 	}
 }

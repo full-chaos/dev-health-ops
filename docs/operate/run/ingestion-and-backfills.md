@@ -69,21 +69,30 @@ and its runs always hold fewer report rows to read.
 
 The report artifacts of one run can hold the same test cases: an aggregate and
 its parts, or copies of one report. The decision is per group of such reports.
-A group whose reports disagree (an outcome or a failure message differs) keeps
-every report and is reported with the reason `aggregate_mismatch`; a group that
-agrees drops the reports its other reports already hold. One run can have both
-kinds of group. A kept report is written only while the run's report budget has
-room: about 200,000 rows, and 115 MiB of JSON per destination table. A report
-refused by that budget is not written and is reported with the reason
-`per_run_cap` and its own marker; it can be a part of a group, not the marked
-aggregate. Both reasons are in the `incomplete` list of the unit result, with
-the component `run_reports`; the coverage gap holds only its interval, not the
-reasons. Per-artifact markers are a sample of five; a marker past the sample is
-counted in `skipped_artifacts_overflow` and `skipped_artifact_cause_overflow`.
-Neither reason holds the watermark: for the same readable artifacts (none
-expired, the newest per name) a later walk decides the same way, so the unit
-stamps its watermark unless another observation of the unit blocks it. The unit
-logs one warning per run with a mismatch:
+A report is dropped only when it is a proven lossless copy or partition of
+other reports of its group (the same suite and case rows, no coverage of its
+own) whose rows are written; otherwise every report of the group is kept and
+the group is reported with the reason `aggregate_mismatch`. One run can have
+both kinds of group. A run's reports pass three bounds: at most 25 report
+artifacts are read (more are refused with `per_run_cap` for the component
+`run_artifacts`, with no per-artifact marker: a known limit), at most 200,000
+parsed rows are held, and the kept reports are written only while the
+run's budget has room: about 200,000 rows and 115 MiB of JSON per destination
+table. A report refused by the last two bounds is not written and is reported
+with the reason `per_run_cap` for `run_reports` and its own marker; it can be
+a part of a group, not the marked aggregate. The reasons are in the
+`incomplete` list of the unit result, merged by component and reason over the
+whole unit, so two reasons can come from different runs; the per-run
+completeness record ties a loss to its run. The coverage gap holds only its
+interval. Per-artifact markers are a sample of five; a marker past the sample
+is counted in `skipped_artifacts_overflow` and
+`skipped_artifact_cause_overflow`. Neither reason holds the watermark: from
+the same admission inputs a later walk decides the same way, so the unit stamps
+its watermark unless another observation of the unit blocks it. The inputs can
+change between walks: an artifact can expire, a newer attempt can replace a
+report of the same name, and the row sizes include the sync time, so a run at a
+budget edge can be decided differently. The unit logs one warning per run with
+a mismatch:
 
 `provider run report artifacts match by case identity but disagree on outcome; all are kept and the watermark advances`
 

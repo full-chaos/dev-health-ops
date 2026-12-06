@@ -633,16 +633,19 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // malformed/unreadable exactly as it already was for the three whole-artifact
 // causes.
 //
-// run_reports' aggregate_mismatch advances for the same reason (CHAOS-14927): for the same readable inputs (the same unexpired
-// artifacts, the newest per name) a later walk of the window computes the same mismatch, so withholding recovered nothing and
-// walked the same window on every cycle. The keep decision is per group of related reports: a group with a mismatch keeps all
-// its reports, a group without one drops the reports its other reports already hold. A kept report is committed whole only
-// while the run's admission budget has room (githubTestsMaxReportRowsPerRun rows and
-// githubTestsMaxReportPayloadBytesPerDestination bytes per destination); a report refused there is not written and is
-// recorded as run_reports per_run_cap, which advances too (CHAOS-14952). Its marker is independent of the mismatch marker (a
-// refused report can be a part, not the marked aggregate), and both share the bounded marker sample: a marker past it is
-// counted in skipped_artifacts_overflow and skipped_artifact_cause_overflow instead. These pairs permit an advance only when
-// no observation of the unit blocks it (githubTestsBlocksWatermark); reports_complete stays false either way.
+// run_reports' aggregate_mismatch advances for the same reason (CHAOS-14927): from the same admission inputs (the same
+// unexpired artifacts, the newest per name, the same row sizes) a later walk computes the same mismatch, so withholding
+// recovered nothing and walked the same window on every cycle. The keep decision is per group of related reports: a report is
+// dropped only when it is a proven lossless copy or partition of reports whose rows survive admission; otherwise the group is
+// kept and reported as aggregate_mismatch. Reports can be refused before that decision (githubTestsMaxArtifacts per run,
+// recorded as run_artifacts per_run_cap with no per-artifact marker; githubTestsMaxHeldReportRowsPerRun parsed rows held) and
+// after it (githubTestsMaxReportRowsPerRun rows and githubTestsMaxReportPayloadBytesPerDestination bytes per destination); the
+// run_reports refusals are recorded as run_reports per_run_cap, which advances too (CHAOS-14952). A refusal marker is
+// independent of the mismatch marker (a refused report can be a part, not the marked aggregate), and the markers share the
+// bounded sample: one past it is counted in skipped_artifacts_overflow and skipped_artifact_cause_overflow. The unit's
+// observations merge by component and cause, so they can come from different runs; the per-run completeness row ties a loss
+// to its run. These pairs permit an advance only when no observation of the unit blocks it (githubTestsBlocksWatermark);
+// reports_complete stays false either way.
 var githubTestsWatermarkAdvancingPairs = map[string]map[string]struct{}{
 	githubTestsRunJobsComponent:      {githubTestsPerRunCapCause: {}},
 	githubTestsRunArtifactsComponent: {githubTestsPerRunCapCause: {}},

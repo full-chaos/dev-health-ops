@@ -111,12 +111,14 @@ Read these separately from run status:
   looks current overall can still hold a badly stale child.
 - A test-results pair whose watermark moves while its coverage still shows a gap
   is expected when the unit result lists `aggregate_mismatch` (component
-  `run_reports`) in `incomplete`: a group of a run's report artifacts
-  disagrees, that group is kept, and the next window is read. The gap itself
-  holds only its interval. If `incomplete` also lists `per_run_cap` for
-  `run_reports`, the run was over its report budget and the rows of the refused
-  reports were not written. A backfill of the window does not change it while
-  the same artifacts are readable.
+  `run_reports`) in `incomplete`: a group of a run's report artifacts could
+  not be proven redundant, so the group is kept, and the next window is read.
+  The gap itself holds only its interval. `incomplete` merges each component
+  and reason over the whole unit, so `aggregate_mismatch` and `per_run_cap` can
+  come from different runs; the per-run completeness record shows which run
+  lost rows. A `per_run_cap` for `run_reports` means reports of a run were over
+  its report bounds and were not written. A backfill of the window decides the
+  same way while the same artifacts are readable.
 - The estimate of remaining ticks accounts for the configured watermark overlap.
   Each window re-reads that overlap, so one tick's forward progress is the
   window span minus the overlap; a large overlap means many more ticks than the

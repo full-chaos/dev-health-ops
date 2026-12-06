@@ -14,6 +14,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -134,7 +135,7 @@ const AuthProxySwitchIgnoredMetric = "devhealth_api_auth_proxy_switch_ignored_to
 
 var authProxySwitchIgnored = func() metric.Int64Counter {
 	counter, err := authProxyMeter.Int64Counter(AuthProxySwitchIgnoredMetric,
-		metric.WithDescription("Starts that read an auth switch of go-api whose value is not a bool, by switch name: an AUTH_PROXY_* flag reads as on, AUTH_ORG_WRITES_OWNED as off."))
+		metric.WithDescription("Starts that read an auth switch of go-api whose value is not a bool, by switch name: an AUTH_PROXY_* flag reads as on where go-api can run with it on, else off; AUTH_ORG_WRITES_OWNED reads as off."))
 	if err != nil {
 		counter, _ = otel.GetMeterProvider().Meter("noop").Int64Counter(AuthProxySwitchIgnoredMetric)
 	}
@@ -142,9 +143,8 @@ var authProxySwitchIgnored = func() metric.Int64Counter {
 }()
 
 // WarnInvalidSwitches writes one WARN and ticks devhealth_api_auth_proxy_switch_ignored_total{name} once for each switch
-// whose value ParseAuthProxyConfig could not read: the line has the name, value_class invalid and the value length, never
-// the value. Such an AUTH_PROXY_* flag reads as on and AUTH_ORG_WRITES_OWNED as off, the side that owns the data in prod;
-// go-api starts (product rule 3).
+// whose value ParseAuthProxyConfig could not read, also when the parse returned an error: the line has the name,
+// value_class invalid, the value length (never the value) and the side the switch reads as (product rule 3).
 func (c AuthProxyConfig) WarnInvalidSwitches(ctx context.Context, logger *slog.Logger) {
 	for _, s := range c.invalid {
 		side := "off"
@@ -157,23 +157,46 @@ func (c AuthProxyConfig) WarnInvalidSwitches(ctx context.Context, logger *slog.L
 	}
 }
 
-// readAsOn names, for a start-up error, the flags that read as on because their value is not a bool; never a value.
-func (c AuthProxyConfig) readAsOn() string {
-	var names []string
-	for _, s := range c.invalid {
-		if s.on {
-			names = append(names, s.name+" read as on")
+// readInvalidAsOff turns the named invalid AUTH_PROXY_* flags (every one when names is empty) off: go-api cannot run
+// with them on (no usable AUTH_PROXY_URL, or an aggregate that issues refresh credentials without AUTH_PROXY_SESSIONS).
+func (c *AuthProxyConfig) readInvalidAsOff(names ...string) {
+	for index, s := range c.invalid {
+		if !s.on || (len(names) > 0 && !slices.Contains(names, s.name)) {
+			continue
+		}
+		c.invalid[index].on = false
+		switch s.name {
+		case EnvAuthProxyOrgProvisioning:
+			c.OrgProvisioning = false
+		case EnvAuthProxyImpersonation:
+			c.Impersonation = false
+		case EnvAuthProxyServiceAccountKeys:
+			c.ServiceAccountKeys = false
+		}
+		for _, aggregate := range AuthAggregates {
+			if AuthProxyFlagEnv(aggregate) == s.name {
+				c.On[aggregate] = false
+			}
 		}
 	}
-	if len(names) == 0 {
-		return ""
+}
+
+// anyProxyOn reports whether any AUTH_PROXY_* flag reads as on.
+func (c AuthProxyConfig) anyProxyOn() bool {
+	if c.OrgProvisioning || c.Impersonation || c.ServiceAccountKeys {
+		return true
 	}
-	return " (" + strings.Join(names, ", ") + ": the value is not a bool)"
+	for _, on := range c.On {
+		if on {
+			return true
+		}
+	}
+	return false
 }
 
 // proxySwitch reads one AUTH_PROXY_* flag. Unset or blank is off and not set; a value strconv.ParseBool reads is that
 // value; any other value reads as on, the side that owns the data in prod (the routes stay with auth-service), and is
-// listed for WarnInvalidSwitches.
+// listed for WarnInvalidSwitches. ParseAuthProxyConfig turns it off where go-api cannot run with it on.
 func (c *AuthProxyConfig) proxySwitch(lookup func(string) (string, bool), name string) (on, set bool) {
 	raw, ok := lookup(name)
 	if !ok || strings.TrimSpace(raw) == "" {
@@ -197,21 +220,16 @@ func (c AuthProxyConfig) ServiceAccountKeysOn() bool {
 // that is not a bare http(s) origin, and any aggregate that mints refresh
 // credentials while sessions stay in go-api: the credential would have no
 // owner able to rotate it. A switch value that is not a bool refuses nothing
-// (product rule 3): an AUTH_PROXY_* flag reads as on, AUTH_ORG_WRITES_OWNED
-// (read as auth-service reads it) as off, and WarnInvalidSwitches reports it.
+// (product rule 3): an AUTH_PROXY_* flag reads as on where go-api can run with
+// it on (a usable AUTH_PROXY_URL; for an aggregate that issues refresh
+// credentials, AUTH_PROXY_SESSIONS on), else off; AUTH_ORG_WRITES_OWNED (read as
+// auth-service reads it) reads as off. The returned config carries those
+// switches for WarnInvalidSwitches also with an error.
 func ParseAuthProxyConfig(lookup func(string) (string, bool)) (AuthProxyConfig, error) {
 	cfg := AuthProxyConfig{On: map[AuthAggregate]bool{}}
-	rawKey, _ := lookup(clientaddr.EnvSigningKey)
-	key, err := clientaddr.ParseSigningKey(rawKey)
-	if err != nil {
-		return AuthProxyConfig{}, err
-	}
-	cfg.ClientAddrKey = key
-	anyOn := false
 	for _, aggregate := range AuthAggregates {
 		if on, set := cfg.proxySwitch(lookup, AuthProxyFlagEnv(aggregate)); set {
 			cfg.On[aggregate] = on
-			anyOn = anyOn || on
 		}
 	}
 	cfg.OrgProvisioning, _ = cfg.proxySwitch(lookup, EnvAuthProxyOrgProvisioning)
@@ -226,25 +244,38 @@ func ParseAuthProxyConfig(lookup func(string) (string, bool)) (AuthProxyConfig, 
 	}
 	cfg.Impersonation, _ = cfg.proxySwitch(lookup, EnvAuthProxyImpersonation)
 	cfg.ServiceAccountKeys, _ = cfg.proxySwitch(lookup, EnvAuthProxyServiceAccountKeys)
-	anyOn = anyOn || cfg.OrgProvisioning || cfg.Impersonation || cfg.ServiceAccountKeys
+	reported := AuthProxyConfig{invalid: cfg.invalid}
+	rawKey, _ := lookup(clientaddr.EnvSigningKey)
+	key, err := clientaddr.ParseSigningKey(rawKey)
+	if err != nil {
+		return reported, err
+	}
+	cfg.ClientAddrKey = key
 	raw, _ := lookup(EnvAuthProxyURL)
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		if anyOn {
-			return AuthProxyConfig{}, fmt.Errorf("an AUTH_PROXY_* flag is on but %s is not set%s", EnvAuthProxyURL, cfg.readAsOn())
+		cfg.readInvalidAsOff()
+		if cfg.anyProxyOn() {
+			return AuthProxyConfig{invalid: cfg.invalid}, fmt.Errorf("an AUTH_PROXY_* flag is on but %s is not set", EnvAuthProxyURL)
 		}
 		return cfg, nil
 	}
 	upstream, ok := workloadinput.ParseOrigin(raw)
 	if !ok {
-		return AuthProxyConfig{}, fmt.Errorf("%s must be an http(s) origin such as http://auth-service:8095, with no path, query or credentials", EnvAuthProxyURL)
+		cfg.readInvalidAsOff()
+		return AuthProxyConfig{invalid: cfg.invalid}, fmt.Errorf("%s must be an http(s) origin such as http://auth-service:8095, with no path, query or credentials", EnvAuthProxyURL)
 	}
 	cfg.Upstream = upstream
 	if !cfg.On[AuthSessions] {
+		var minting []string
+		for _, aggregate := range AuthAggregates[1:] {
+			minting = append(minting, AuthProxyFlagEnv(aggregate))
+		}
+		cfg.readInvalidAsOff(minting...)
 		for _, aggregate := range AuthAggregates[1:] {
 			if cfg.On[aggregate] {
-				return AuthProxyConfig{}, fmt.Errorf("%s needs %s: the refresh credentials it issues are rotated only by the sessions owner%s",
-					AuthProxyFlagEnv(aggregate), AuthProxyFlagEnv(AuthSessions), cfg.readAsOn())
+				return AuthProxyConfig{invalid: cfg.invalid}, fmt.Errorf("%s needs %s: the refresh credentials it issues are rotated only by the sessions owner",
+					AuthProxyFlagEnv(aggregate), AuthProxyFlagEnv(AuthSessions))
 			}
 		}
 	}

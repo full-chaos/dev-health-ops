@@ -14,8 +14,9 @@ import (
 )
 
 // Product rule 3 (D6465): a value of a go-api auth switch that is not a bool never refuses the start. It reads as the
-// side that owns the data in prod today: an AUTH_PROXY_* flag reads as on (the routes stay with auth-service), and
-// AUTH_ORG_WRITES_OWNED reads as off (go-api writes the organization row), as auth-service reads it.
+// side that owns the data in prod today: an AUTH_PROXY_* flag reads as on (the routes stay with auth-service) where
+// go-api can run with it on, and AUTH_ORG_WRITES_OWNED reads as off (go-api writes the organization row), as
+// auth-service reads it.
 
 const garbageSwitchValue = "yes"
 
@@ -87,25 +88,6 @@ func TestAGarbageAggregateFlagStaysOnWithNoStartRefusal(t *testing.T) {
 				t.Errorf("%s is off, want on (auth-service serves it in prod)", AuthProxyFlagEnv(aggregate))
 			}
 		})
-	}
-}
-
-// A garbage flag reads as on, so without AUTH_PROXY_URL the start stops on the missing URL (a missing required config),
-// and the error names the flag that was read as on, never its value.
-func TestAGarbageProxyFlagWithoutTheURLNamesTheFlagAndTheURL(t *testing.T) {
-	names := []string{EnvAuthProxyOrgProvisioning, EnvAuthProxyServiceAccountKeys, EnvAuthProxyImpersonation}
-	for _, aggregate := range AuthAggregates {
-		names = append(names, AuthProxyFlagEnv(aggregate))
-	}
-	for _, name := range names {
-		_, err := ParseAuthProxyConfig(lookupFrom(map[string]string{name: garbageSwitchValue}))
-		if err == nil {
-			t.Errorf("%s: accepted without %s", name, EnvAuthProxyURL)
-			continue
-		}
-		if !strings.Contains(err.Error(), EnvAuthProxyURL) || !strings.Contains(err.Error(), name+" read as on") || strings.Contains(err.Error(), garbageSwitchValue) {
-			t.Errorf("%s: err %q, want %s and %q named, never the value", name, err, EnvAuthProxyURL, name+" read as on")
-		}
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -44,6 +45,14 @@ func TestGenerateVerbStartsTheRecommendationsBackstop(t *testing.T) {
 		return count
 	}
 
+	// generateClock is read several times per load (LoadWorld and the backstop): each load gets one constant
+	// instant. The plain load and the first backstop load run one second before the last 00:00Z, the second
+	// backstop load one second after it.
+	priorClock := generateClock
+	t.Cleanup(func() { generateClock = priorClock })
+	midnight := time.Now().UTC().Truncate(24 * time.Hour)
+	beforeMidnight, afterMidnight := midnight.Add(-time.Second), midnight.Add(time.Second)
+	generateClock = func() time.Time { return beforeMidnight }
 	code, _, stderr := runGenerateVerb(t, env, acrArgs(ch.instance.URI)...)
 	if code != cli.ExitOK {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -53,7 +62,12 @@ func TestGenerateVerbStartsTheRecommendationsBackstop(t *testing.T) {
 	}
 
 	var statuses []string
-	for range 2 {
+	for load := range 2 {
+		instant := beforeMidnight
+		if load == 1 {
+			instant = afterMidnight
+		}
+		generateClock = func() time.Time { return instant }
 		code, stdout, stderr := runGenerateVerb(t, env, acrArgs(ch.instance.URI, "--allow-mixed-org", "--backstop-database", instance.URI)...)
 		if code != cli.ExitOK {
 			t.Fatalf("exit %d: %s", code, stderr)

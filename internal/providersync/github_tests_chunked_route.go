@@ -949,7 +949,7 @@ func recordGitHubTestsSkippedArtifact(
 // admin view to reuse without a second data source.
 func githubTestsLogArtifactSkipSummary(
 	claim Claim, repo string, incomplete []GitHubTestsIncomplete,
-	skippedArtifacts []GitHubTestsSkippedArtifact, causeOverflow map[string]bool,
+	skippedArtifacts []GitHubTestsSkippedArtifact, causeOverflow map[string]bool, capRefused int,
 	excludedSuffix, excludedPrefix int, excludedSample []string,
 	notFoundExcluded int,
 ) {
@@ -970,7 +970,9 @@ func githubTestsLogArtifactSkipSummary(
 	// excludedPrefix either, so without this it silently logged nothing even
 	// though a real skip -- and its totality_excluded_not_found count -- did
 	// happen this attempt.
-	hasArtifactDisposition := excludedSuffix > 0 || excludedPrefix > 0 || notFoundExcluded > 0
+	// capRefused is the per_run_cap marker count (the cause count, so the overflow past the sample is in it): whole artifacts a
+	// per-run bound refused. Their run-level observation alone does not open the line; their markers do.
+	hasArtifactDisposition := excludedSuffix > 0 || excludedPrefix > 0 || notFoundExcluded > 0 || capRefused > 0
 	for _, observation := range incomplete {
 		if observation.Component == githubTestsReportMemberComponent && observation.Count > 0 {
 			hasArtifactDisposition = true
@@ -992,7 +994,7 @@ func githubTestsLogArtifactSkipSummary(
 	// what it says; incomplete_total keeps the full closed-vocabulary count
 	// available alongside it, broken down per (component, cause) in the
 	// attrs loop below regardless of kind.
-	artifactSkipTotal := 0
+	artifactSkipTotal := capRefused
 	// totalityExcludedOversized isolates the oversized share of
 	// artifactSkipTotal: every oversized skip (CHAOS-4315) is now excluded
 	// from the ArchivesSeen/ArchivesUnreadable totality gate (see the
@@ -1629,7 +1631,7 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 		causeCount[cause] = count
 	}
 	githubTestsLogArtifactSkipSummary(
-		claim, cursor.Repo, incomplete, skippedArtifacts, causeOverflow,
+		claim, cursor.Repo, incomplete, skippedArtifacts, causeOverflow, causeCount[githubTestsPerRunCapCause],
 		cursor.ExcludedNonReportSuffix, cursor.ExcludedNonReportPrefix, cursor.ExcludedArtifactSample,
 		cursor.ArtifactsExcludedNotFound,
 	)

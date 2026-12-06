@@ -96,7 +96,7 @@ report of the same name, and the row sizes include the sync time, so a run at a
 budget edge can be decided differently. The unit logs one warning per run with a
 mismatch:
 
-`provider run report artifacts match by case identity but disagree on outcome; all are kept and the watermark advances`
+`provider run report artifacts match by case identity but fail the lossless check`
 
 and counts in `dev_health_cicd_partial_success_total` under the reason
 `aggregate_mismatch` when the mismatch is the unit's only cause, else under

@@ -190,33 +190,37 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 	}
 	t.Run("an upload before the drill", func(t *testing.T) {
 		drillName := "      - name: Run the auth PITR drill\n"
+		uploadName := "      - name: Upload the drill evidence\n"
+		insertAfter := func(s, line, add string) string { return strings.Replace(s, line, line+add, 1) }
+		insertBefore := func(s, line, add string) string { return strings.Replace(s, line, add+line, 1) }
 		variants := []struct {
-			name, insert string
-			trim         bool
+			name  string
+			edit  func(string) string
+			noEOL bool
 		}{
-			{"as written", "", false},
-			{"a comment at step indent after the drill name", "      # Run the fenced drill.\n", false},
-			{"a comment at key indent after the drill name", "        # Run the fenced drill.\n", false},
-			{"no final newline", "", true},
+			{"as written", func(s string) string { return s }, false},
+			{"a comment at step indent after the drill name", func(s string) string { return insertAfter(s, drillName, "      # Run the fenced drill.\n") }, false},
+			{"a comment at key indent after the drill name", func(s string) string { return insertAfter(s, drillName, "        # Run the fenced drill.\n") }, false},
+			{"no final newline", func(s string) string { return authPitrTrimEOL(s) }, true},
+			{"no final newline after a trailing blank line", func(s string) string { return authPitrTrimEOL(s + "\n") }, true},
+			{"no final newline after a final CRLF", func(s string) string { return authPitrTrimEOL(strings.TrimSuffix(s, "\n") + "\r\n") }, true},
+			{"a commented drill name before the drill step", func(s string) string { return insertBefore(s, drillName, "      #"+drillName) }, false},
+			{"a commented upload name before the upload step", func(s string) string { return insertBefore(s, uploadName, "      #"+uploadName) }, false},
 		}
 		for _, v := range variants {
 			t.Run(v.name, func(t *testing.T) {
-				src := text
-				if v.insert != "" {
-					src = strings.Replace(src, drillName, drillName+v.insert, 1)
+				src := v.edit(text)
+				if v.noEOL && strings.TrimRight(src, "\r\n") != src {
+					t.Fatalf("%s: the edited workflow still ends in a line end", v.name)
 				}
-				if v.trim {
-					src = strings.TrimSuffix(src, "\n")
-				}
-				if (v.insert != "" || v.trim) && src == text {
+				if v.name != "as written" && src == text {
 					t.Fatalf("%s: the edit does not change the workflow", v.name)
 				}
 				expectNoViolations(t, authPitrDrillViolations(t, src))
 				if !strings.HasSuffix(src, "\n") {
 					src += "\n"
 				}
-				drillAt := strings.Index(src, drillName)
-				uploadAt := strings.Index(src, "      - name: Upload the drill evidence\n")
+				drillAt, uploadAt := strings.Index(src, drillName), strings.Index(src, uploadName)
 				if drillAt < 0 || uploadAt < drillAt {
 					t.Fatal("the drill step and then the upload step are not in the workflow")
 				}
@@ -232,6 +236,9 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 		}
 	})
 }
+
+// authPitrTrimEOL removes the final newline of the text.
+func authPitrTrimEOL(s string) string { return strings.TrimSuffix(s, "\n") }
 
 // authPitrStepEnd is the end of the step that starts at start: the next non-blank, non-comment line indented no deeper than
 // the step's "- " line (the next step, or a key after the steps list), or the end of the text.

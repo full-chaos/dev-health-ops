@@ -93,8 +93,8 @@ func TestEveryErasedColumnHasALogKeyTheProductionLoggerKeeps(t *testing.T) {
 	logged := map[float64]bool{}
 	for key, value := range nulled {
 		count, ok := value.(float64)
-		if !ok || logging.ProtectedKey(key) {
-			t.Errorf("log key %q = %v: the production logger hides it", key, value)
+		if !ok || key == "" || logging.ProtectedKey(key) {
+			t.Errorf("log key %q = %v: no key, or the production logger hides it", key, value)
 			continue
 		}
 		logged[count] = true
@@ -102,6 +102,9 @@ func TestEveryErasedColumnHasALogKeyTheProductionLoggerKeeps(t *testing.T) {
 	for count, column := range byCount {
 		if !logged[count] {
 			t.Errorf("column %s: no count under a kept log key", column)
+		}
+		if nulledLogKeys[column] == "" {
+			t.Errorf("column %s: no entry in nulledLogKeys", column)
 		}
 	}
 	if len(nulled) != len(columns) {

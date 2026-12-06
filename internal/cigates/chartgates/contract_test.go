@@ -749,8 +749,8 @@ func TestContractGuardsPlantedDefects(t *testing.T) {
 		{"dedicated-dsn-secret-renders-empty", chartOnly, mut(chartFile(mjob), `  {{- include "dev-health.migrationSecretData" . | trim | nindent 2 }}`, `  {}`), depHelmAcceptsDedicatedMigrationDSN, "exactly one Secret"},
 		{"migrate-job-reads-the-shared-secret", chartOnly, mut(chartFile(mjob), `name: {{ default (include "dev-health.secretName" .) .Values.migrations.hook.externalSecretName }}`, `name: {{ include "dev-health.secretName" . }}`), depMigrationJobUsesDedicatedExternalSecret, "reads secrets"},
 		{"compose-regains-a-bridge-flag", compose, mut("compose.yml", "      - reconciler\n      - --shutdown-timeout=60s\n", "      - reconciler\n      - --operational-bridge-url=http://x\n      - --shutdown-timeout=60s\n"), depNoRendererEmitsOperationalBridge, "operational-bridge flag"},
-		{"helm-values-regain-a-bridge-variable", chartAndCompose, mut(chartFile("values.yaml"), `  OTEL_ENABLED: "true"`, `  WORKER_OPERATIONAL_BRIDGE_URL: "http://x"
-  OTEL_ENABLED: "true"`), depNoRendererEmitsOperationalBridge, "WORKER_OPERATIONAL_BRIDGE_URL"},
+		{"helm-values-regain-a-bridge-variable", chartAndCompose, mut(chartFile("values.yaml"), `  OTEL_ENABLED: "false"`, `  WORKER_OPERATIONAL_BRIDGE_URL: "http://x"
+  OTEL_ENABLED: "false"`), depNoRendererEmitsOperationalBridge, "WORKER_OPERATIONAL_BRIDGE_URL"},
 		{"helm-helper-regains-the-bridge-url", chartAndCompose, appendText(chartFile(helpers), `{{- define "dev-health.operationalBridgeURL" -}}x{{- end }}`), depNoRendererEmitsOperationalBridge, "operationalBridgeURL"},
 		{"pagerduty-profile-unbound", chartOnly, mut(chartFile(workers), "{{- with $group.runtimeProfile }}", "{{- with $group.runtimeProfileX }}"), depPagerDutyProfileBinding, "must bind --profile"},
 		{"two-groups-run-the-pagerduty-profile", chartOnly, mut(chartFile("values.yaml"), "runtimeProfile: ingest", "runtimeProfile: pagerduty"), depPagerDutyProfileBinding, "exactly one"},

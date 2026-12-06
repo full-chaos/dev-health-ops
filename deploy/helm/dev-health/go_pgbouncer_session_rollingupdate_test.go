@@ -86,6 +86,13 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 			t.Errorf("%s render: %d OTEL_ENABLED \"false\" entries, want one per auth-service Deployment", name, n)
 		}
 		tip = strings.ReplaceAll(tip, otelOff, "")
+		// The chart default config.OTEL_ENABLED moved from "true" to "false" after the base (CHAOS-15035): the
+		// ConfigMap entries are restored to the base's.
+		tip = strings.ReplaceAll(tip, "  OTEL_ENABLED: \"false\"\n", "  OTEL_ENABLED: \"true\"\n")
+		// The pod-template checksum of that ConfigMap changes with it, on both sides: the digests are blanked.
+		configSum := regexp.MustCompile(`checksum/config: [0-9a-f]{64}`)
+		base = configSum.ReplaceAllString(base, "checksum/config: sum")
+		tip = configSum.ReplaceAllString(tip, "checksum/config: sum")
 		// The chart-owned PgBouncer Secret gained helm.sh/resource-policy: keep after the base: that one annotation is
 		// left out of the tip, exactly once where the Secret renders.
 		keepAnn := "  annotations:\n    helm.sh/resource-policy: keep\ntype: Opaque\n"

@@ -189,18 +189,43 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 		})
 	}
 	t.Run("an upload before the drill", func(t *testing.T) {
-		drillAt := strings.Index(text, "      - name: Run the auth PITR drill\n")
-		uploadAt := strings.Index(text, "      - name: Upload the drill evidence\n")
-		if drillAt < 0 || uploadAt < drillAt {
-			t.Fatal("the drill step and then the upload step are not in the workflow")
+		drillName := "      - name: Run the auth PITR drill\n"
+		variants := []struct {
+			name, insert string
+			trim         bool
+		}{
+			{"as written", "", false},
+			{"a comment at step indent after the drill name", "      # Run the fenced drill.\n", false},
+			{"a comment at key indent after the drill name", "        # Run the fenced drill.\n", false},
+			{"no final newline", "", true},
 		}
-		drillEnd, uploadEnd := authPitrStepEnd(text, drillAt), authPitrStepEnd(text, uploadAt)
-		if drillEnd > uploadAt {
-			t.Fatal("the drill step does not end before the upload step")
-		}
-		swapped := text[:drillAt] + text[uploadAt:uploadEnd] + text[drillEnd:uploadAt] + text[drillAt:drillEnd] + text[uploadEnd:]
-		if got := authPitrDrillViolations(t, swapped); len(got) != 1 || !strings.Contains(got[0], "after the drill step") {
-			t.Fatalf("want exactly the violation \"after the drill step\", got:\n%s", strings.Join(got, "\n"))
+		for _, v := range variants {
+			t.Run(v.name, func(t *testing.T) {
+				src := text
+				if v.insert != "" {
+					src = strings.Replace(src, drillName, drillName+v.insert, 1)
+				}
+				if v.trim {
+					src = strings.TrimSuffix(src, "\n")
+				}
+				if (v.insert != "" || v.trim) && src == text {
+					t.Fatalf("%s: the edit does not change the workflow", v.name)
+				}
+				expectNoViolations(t, authPitrDrillViolations(t, src))
+				drillAt := strings.Index(src, drillName)
+				uploadAt := strings.Index(src, "      - name: Upload the drill evidence\n")
+				if drillAt < 0 || uploadAt < drillAt {
+					t.Fatal("the drill step and then the upload step are not in the workflow")
+				}
+				drillEnd, uploadEnd := authPitrStepEnd(src, drillAt), authPitrStepEnd(src, uploadAt)
+				if drillEnd > uploadAt {
+					t.Fatal("the drill step does not end before the upload step")
+				}
+				swapped := src[:drillAt] + src[uploadAt:uploadEnd] + src[drillEnd:uploadAt] + src[drillAt:drillEnd] + src[uploadEnd:]
+				if got := authPitrDrillViolations(t, swapped); len(got) != 1 || !strings.Contains(got[0], "after the drill step") {
+					t.Fatalf("want exactly the violation \"after the drill step\", got:\n%s", strings.Join(got, "\n"))
+				}
+			})
 		}
 	})
 }

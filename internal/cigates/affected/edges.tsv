@@ -30,6 +30,7 @@ internal/api/policy	store_integration_test.go	unexpressed
 internal/api/restcore	environment_proxy_test.go	unexpressed
 internal/api/teamsidentity	environment_proxy_test.go	unexpressed
 internal/apiservice	environment_proxy_test.go	unexpressed
+internal/apiservice	ssodomains_unmounted_test.go	unexpressed
 internal/atlassianteams	environment_proxy_test.go	unexpressed
 internal/atlassianteams	vendored_redirect_test.go	unexpressed
 internal/auth/accessverify	jwks_metrics_test.go	unexpressed

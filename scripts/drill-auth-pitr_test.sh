@@ -280,8 +280,10 @@ mkdir -p "\$DRILL_DIR/evidence"
 printf '%s\n' '$good_json' >"\$DRILL_DIR/evidence/attempt-password-T-pitr.json"
 printf '%s\n' '{"auth":{"old":"canary-not-a-credential"}}' >"\$DRILL_DIR/evidence/drill-password-secrets.json"
 printf 'summary\n' >"\$DRILL_DIR/evidence/summary.txt"
+if [ "\${FAKE_BAD_SECRETS:-}" = 1 ]; then printf '{not json\n' >"\$DRILL_DIR/evidence/drill-password-secrets.json"; fi
 if [ "\${FAKE_UNREADABLE:-}" = 1 ]; then printf 'x\n' >"\$DRILL_DIR/evidence/unreadable.txt"; chmod 000 "\$DRILL_DIR/evidence/unreadable.txt"; fi
 if [ -n "\${DRILL_LEAK_VALUES_FILE:-}" ]; then printf '%s\n' 'fake-pg-password-0123456789ab' >"\$DRILL_LEAK_VALUES_FILE"; fi
+if [ "\${FAKE_UNREADABLE_VALUES:-}" = 1 ]; then chmod 000 "\$DRILL_LEAK_VALUES_FILE"; fi
 if [ "\${FAKE_LEAK:-}" = 1 ]; then printf '%s\n' 'leaked fake-pg-password-0123456789ab'; fi
 printf '%s\n%s\n' '$good_result' '$good_pw'
 exit "\${FAKE_RC:-0}"
@@ -436,6 +438,61 @@ plant_case "a URI with the password in the query string" "postgresql://localhost
 jh="$(printf '{"alg":"none"}' | base64 | tr '+/' '-_' | tr -d '=\n')"
 jc="$(printf '   {"sub":"x"}' | base64 | tr '+/' '-_' | tr -d '=\n')"
 plant_case "a JWT whose claims start with spaces" "token $jh.$jc.c2ln"
+
+# r3 findings (CHAOS-14915): a scan that did not finish publishes nothing but the VERDICT, and the upload follows a marker
+mkdir -p "$root/fakebin"
+real_mktemp="$(command -v mktemp)"
+cat >"$root/fakebin/mktemp" <<FAKE
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = -d ] && exec "$real_mktemp" "\$@"; done
+exit 1
+FAKE
+chmod 755 "$root/fakebin/mktemp"
+only_verdict() { # directory: holds exactly the file VERDICT
+  [[ "$(cd "$1" 2>/dev/null && find . -type f | sort | tr '\n' ' ')" == "./VERDICT " ]]
+}
+# (a) a failing mktemp inside the scan
+rc=0
+PATH="$root/fakebin:$PATH" GITHUB_OUTPUT="$root/gh6a" FAKE_LEAK=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run6a" DRILL_ARTIFACT_DIR="$root/art6a" bash "$ci" >"$root/out6a" 2>&1 || rc=$?
+[[ "$rc" -eq 1 && "$(head -n1 "$root/art6a/VERDICT" 2>/dev/null)" == FAIL* ]] && r=ok || r=bad
+check "a failing mktemp inside the scan ends in VERDICT FAIL and exit 1" "$r"
+only_verdict "$root/art6a" && r=ok || r=bad
+check "a failing mktemp inside the scan publishes nothing but the VERDICT" "$r"
+! grep -qs 'scan_complete=true' "$root/gh6a" && r=ok || r=bad
+check "a failing mktemp inside the scan writes no scan_complete marker" "$r"
+! grep -rqF 'fake-pg-password-0123456789ab' "$root/art6a" "$root/out6a" 2>/dev/null && r=ok || r=bad
+check "a failing mktemp inside the scan leaves no registered value in the upload directory or the job log" "$r"
+# (b) an inventory that cannot be read: an unreadable values file, a malformed *secrets*.json
+rc=0
+GITHUB_OUTPUT="$root/gh6b" FAKE_LEAK=1 FAKE_UNREADABLE_VALUES=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run6b" DRILL_ARTIFACT_DIR="$root/art6b" bash "$ci" >"$root/out6b" 2>&1 || rc=$?
+[[ "$rc" -eq 1 && "$(head -n1 "$root/art6b/VERDICT" 2>/dev/null)" == FAIL* ]] && only_verdict "$root/art6b" && ! grep -qs 'scan_complete=true' "$root/gh6b" && r=ok || r=bad
+check "an unreadable values file ends in VERDICT FAIL, nothing but the VERDICT published, no marker" "$r"
+! grep -qF 'fake-pg-password-0123456789ab' "$root/out6b" && r=ok || r=bad
+check "an unreadable values file leaves no registered value in the job log" "$r"
+rc=0
+GITHUB_OUTPUT="$root/gh6c" FAKE_BAD_SECRETS=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run6c" DRILL_ARTIFACT_DIR="$root/art6c" bash "$ci" >"$root/out6c" 2>&1 || rc=$?
+[[ "$rc" -eq 1 && "$(head -n1 "$root/art6c/VERDICT" 2>/dev/null)" == FAIL* ]] && only_verdict "$root/art6c" && ! grep -qs 'scan_complete=true' "$root/gh6c" && r=ok || r=bad
+check "a malformed *secrets*.json ends in VERDICT FAIL, nothing but the VERDICT published, no marker" "$r"
+mkdir -p "$root/inv/ev"
+printf 'x-0123456789abcdef\n' >"$root/inv/extra"
+chmod 000 "$root/inv/extra"
+# shellcheck disable=SC1090
+(source "$ci"; leak_values "$root/inv/vals" "$root/inv/extra" "$root/inv/ev") >/dev/null 2>&1 && r=bad || r=ok
+check "leak_values fails on an unreadable values file" "$r"
+chmod 600 "$root/inv/extra"
+printf '{not json\n' >"$root/inv/ev/drill-password-secrets.json"
+# shellcheck disable=SC1090
+(source "$ci"; leak_values "$root/inv/vals" "$root/inv/extra" "$root/inv/ev") >/dev/null 2>&1 && r=bad || r=ok
+check "leak_values fails on a malformed *secrets*.json" "$r"
+# (c) a complete scan sets the marker; a leak is dropped and the cleared files are still published
+rc=0
+GITHUB_OUTPUT="$root/gh6d" DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run6d" DRILL_ARTIFACT_DIR="$root/art6d" bash "$ci" >/dev/null 2>&1 || rc=$?
+[[ "$rc" -eq 0 && "$(cat "$root/gh6d" 2>/dev/null)" == "scan_complete=true" && -f "$root/art6d/console.txt" && -f "$root/art6d/evidence/summary.txt" ]] && r=ok || r=bad
+check "a clean complete scan publishes the cleared files and writes the scan_complete marker" "$r"
+rc=0
+GITHUB_OUTPUT="$root/gh6e" FAKE_LEAK=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run6e" DRILL_ARTIFACT_DIR="$root/art6e" bash "$ci" >/dev/null 2>&1 || rc=$?
+[[ "$rc" -eq 1 && "$(cat "$root/gh6e" 2>/dev/null)" == "scan_complete=true" && ! -e "$root/art6e/console.txt" && -f "$root/art6e/evidence/summary.txt" && "$(head -n1 "$root/art6e/VERDICT")" == FAIL* ]] && r=ok || r=bad
+check "a complete scan that found a leak drops that file, publishes the cleared files and writes the marker" "$r"
 
 [[ "$fails" -eq 0 ]] || { echo "drill-auth-pitr_test: $fails failure(s)" >&2; exit 1; }
 echo "drill-auth-pitr_test: ok"

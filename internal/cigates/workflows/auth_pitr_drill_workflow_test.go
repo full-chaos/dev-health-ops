@@ -19,6 +19,8 @@ import (
 
 const authPitrDrillWorkflow = ".github/workflows/drill-auth-pitr.yml"
 
+const authPitrUploadIf = "always() && steps.drill.outputs.scan_complete == 'true'"
+
 var authPitrExprAllowed = []string{
 	"github.workflow",
 	"github.event.pull_request.number || github.ref",
@@ -100,8 +102,8 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 			}
 			if strings.HasPrefix(uses, "actions/upload-artifact@") {
 				uploadSteps++
-				if st["if"] != "always()" {
-					add("the upload step must run if: always(), got %v", st["if"])
+				if st["if"] != authPitrUploadIf {
+					add("the upload step must run if: %s (an incomplete scan uploads nothing), got %v", authPitrUploadIf, st["if"])
 				}
 				if name := fmt.Sprint(authPitrMap(st["with"])["name"]); !strings.Contains(name, "github.run_id") || !strings.Contains(name, "github.run_attempt") {
 					add("the upload name must carry the run id and the run attempt (a re-run uploads again and a same-name upload is refused), got %q", name)
@@ -118,6 +120,9 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 			}
 			if st["if"] != nil {
 				add("the drill step must have no if: a skipped step is a green check")
+			}
+			if st["id"] != "drill" {
+				add("the drill step must have id: drill (the upload reads its scan_complete output)")
 			}
 			if fmt.Sprint(authPitrMap(st["env"])["DRILL_FENCE"]) != "1" {
 				add("the drill step must set DRILL_FENCE to 1")
@@ -162,11 +167,13 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 		"a push trigger":                         {"  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n", "exactly pull_request and workflow_dispatch"},
 		"a masked drill step":                    {"        run: bash ci/check_auth_pitr_drill.sh\n", "        continue-on-error: true\n        run: bash ci/check_auth_pitr_drill.sh\n", "continue-on-error"},
 		"a skipped drill":                        {"      - name: Run the auth PITR drill\n", "      - name: Run the auth PITR drill\n        if: false\n", "no if"},
-		"a skippable upload":                     {"        if: always()\n", "        if: success()\n", "always()"},
 		"a private runner":                       {"runs-on: ubuntu-latest", "runs-on: self-" + "hosted", "ubuntu-latest"},
 		"a token":                                {"          DRILL_FENCE: \"1\"\n", "          DRILL_FENCE: \"1\"\n          GH_" + "TOKEN: x\n", "GH_" + "TOKEN"},
 		"an upload name without the run attempt": {"auth-pitr-drill-${{ github.run_id }}-${{ github.run_attempt }}", "auth-pitr-drill-${{ github.run_id }}", "run attempt"},
 		"a wider permission":                     {"  contents: read\n", "  contents: write\n", "contents: read"},
+		"a skippable upload":                     {"        if: always() && steps.drill.outputs.scan_complete == 'true'\n", "        if: success()\n", "scan_complete"},
+		"an upload that ignores the marker":      {"        if: always() && steps.drill.outputs.scan_complete == 'true'\n", "        if: always()\n", "scan_complete"},
+		"a drill step without its id":            {"        id: drill\n", "", "id: drill"},
 	}
 	for name, p := range plants {
 		if !strings.Contains(text, p.from) {

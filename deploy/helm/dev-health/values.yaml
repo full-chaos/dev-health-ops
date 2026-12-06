@@ -647,7 +647,10 @@ authService:
     #    TestTheSSOProvidersOffAckDigest; platform roles:
     #    TestThePlatformRolesOffAckDigest with workloadReaderRoles
     #    [devhealth_api], TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader
-    #    with workloadReaderRoles empty). The platform roles pins hold only when
+    #    with workloadReaderRoles empty). A pin holds only when that roll's
+    #    exact loss set is known: the org writes and SSO providers pins when
+    #    the runtime role held the switch's grants before the roll and they
+    #    are the only loss; the platform roles pins only when
     #    devhealth_api and devhealth_query_api are the session readers before and
     #    after the roll and both held the platform role reads before it, with an
     #    unchanged workloadReaderRoles and a platform-only loss in that roll;

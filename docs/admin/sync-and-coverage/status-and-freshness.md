@@ -115,10 +115,12 @@ Read these separately from run status:
   not be proven redundant, so the group is kept, and the next window is read.
   The gap itself holds only its interval. `incomplete` merges each component
   and reason over the whole unit, so `aggregate_mismatch` and `per_run_cap` can
-  come from different runs; the per-run completeness record shows which run
-  lost rows. A `per_run_cap` for `run_reports` means reports of a run were over
-  its report bounds and were not written. A backfill of the window decides the
-  same way while the same artifacts are readable.
+  come from different runs; the stored per-run completeness record is the
+  retained verdict for that attempt, not proof that a later walk passed. A
+  `per_run_cap` for `run_reports` means reports of a run were over its report
+  bounds and were not written. A `per_run_cap` for `run_artifacts` means the
+  per-run artifact cap was reached; it may refuse unclassified ZIPs (see
+  CHAOS-14974).
 - The estimate of remaining ticks accounts for the configured watermark overlap.
   Each window re-reads that overlap, so one tick's forward progress is the
   window span minus the overlap; a large overlap means many more ticks than the

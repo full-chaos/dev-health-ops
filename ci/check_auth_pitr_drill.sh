@@ -184,7 +184,7 @@ main() {
       verdict="$(while IFS= read -r name; do [[ -n "$name" ]] && printf 'FAIL: leak in %s\n' "$name"; done <<<"$hits")"
       verdict_rc=1
     else
-      verdict="$(cat -- "$scan_err" 2>/dev/null)"
+      verdict="$(grep '^FAIL: ' -- "$scan_err" 2>/dev/null)"
       [[ -n "$verdict" ]] || verdict="FAIL: scanner error (status $scan_rc)"
       verdict_rc=1
     fi

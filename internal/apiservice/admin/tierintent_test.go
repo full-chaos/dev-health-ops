@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 	"github.com/full-chaos/dev-health-ops/internal/api/tierintent"
 )
 
@@ -364,5 +365,34 @@ func TestAdminTierPatchUnknownTierWithTheSwitchOffKeepsTodaysWrite(t *testing.T)
 	}
 	if len(db.sqls) != 2 || db.sqls[1] != "BEGIN" || len(delivery.calls) != 0 {
 		t.Fatalf("database calls = %q, deliveries %v, want the organization read and updateOrganization's BEGIN", db.sqls, delivery.calls)
+	}
+}
+
+// Which answer wins when the tier is unknown: a body shape error is 422 before the tier is read; any later refusal
+// (auth-service's name rule, the actor rule) never runs, because the tier is refused before the first auth-service call.
+func TestAdminTierPatchUnknownTierAnswerOrder(t *testing.T) {
+	for name, c := range map[string]struct {
+		body       string
+		authErr    error
+		code       int
+		adminCalls int
+	}{
+		"tier alone":                    {`{"tier": "platinum"}`, nil, http.StatusBadRequest, 0},
+		"tier and a shape error":        {`{"tier": "platinum", "is_active": "x"}`, nil, http.StatusUnprocessableEntity, 0},
+		"tier and a non-string name":    {`{"tier": "platinum", "name": 5}`, nil, http.StatusUnprocessableEntity, 0},
+		"tier and a name auth refuses":  {`{"tier": "platinum", "name": "N"}`, orgreactivate.ErrNameInvalid, http.StatusBadRequest, 0},
+		"known tier, name auth refuses": {`{"tier": "team", "name": "N"}`, orgreactivate.ErrNameInvalid, http.StatusUnprocessableEntity, 1},
+	} {
+		db := &tierDB{tier: "team", managedBy: "manual"}
+		delivery := &fakeDelivery{d: db, outcome: tierintent.Applied}
+		h := tierHandlers(db, delivery, true)
+		writer := h.orgWriter.(*fakeOrgWritesClient)
+		writer.err = c.authErr
+		if code, text := patchOrg(h, c.body); code != c.code {
+			t.Errorf("%s: answer %d %s, want %d", name, code, text, c.code)
+		}
+		if writer.admins != c.adminCalls || len(db.intents) != 0 || db.commits != 0 {
+			t.Errorf("%s: admin-update calls %d, intents %v, commits %d; want %d calls and nothing written", name, writer.admins, db.intents, db.commits, c.adminCalls)
+		}
 	}
 }

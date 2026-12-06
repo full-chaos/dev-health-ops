@@ -53,13 +53,13 @@ func TestUserEraseNullColumnsAreEveryRestrictKeyIntoPublicUsers(t *testing.T) {
 	}
 }
 
-// The erase grant while owned: DELETE on public.users, UPDATE on the four null columns, SELECT on the two erase-only
-// tables' columns (impersonation_sessions' two are read already), each erase-only table cleared first; it is in the
-// migrator's privilege set only then. Off: only the clearing of an erase-only table the role still holds rights on.
+// The erase grant: DELETE on public.users, UPDATE on the four null columns, SELECT on the two erase-only tables'
+// columns (impersonation_sessions' two are read already), each erase-only table cleared first; it is in the migrator's
+// privilege set with every other switch off.
 func TestUserEraseGrantWhileOwned(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.DiscardHandler)
-	on := Options{Schema: "auth", RuntimeRole: "rt", UsersOwned: true, RequirePublicTables: true}
+	on := Options{Schema: "auth", RuntimeRole: "rt", RequirePublicTables: true}
 	got, err := userEraseStatements(ctx, presentQuerier{}, on, logger)
 	if err != nil {
 		t.Fatal(err)
@@ -77,12 +77,6 @@ func TestUserEraseGrantWhileOwned(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("statements:\n got %q\nwant %q", got, want)
 	}
-	off := on
-	off.UsersOwned = false
-	got, err = userEraseStatements(ctx, presentQuerier{}, off, logger)
-	if want := []string{`REVOKE ALL ON TABLE "public"."billing_audit_log" FROM "rt"`, `REVOKE ALL ON TABLE "public"."refunds" FROM "rt"`}; err != nil || !slices.Equal(got, want) {
-		t.Errorf("switch off (the role still holds rights): %q, %v; want %q", got, err, want)
-	}
 	keys := func(set []PublicPrivilege) map[string]bool {
 		out := map[string]bool{}
 		for _, p := range set {
@@ -97,10 +91,10 @@ func TestUserEraseGrantWhileOwned(t *testing.T) {
 	}
 	erase := []string{"users|DELETE|", "impersonation_sessions|UPDATE|admin_user_id", "impersonation_sessions|UPDATE|target_user_id",
 		"billing_audit_log|UPDATE|actor_id", "billing_audit_log|SELECT|actor_id", "refunds|UPDATE|initiated_by", "refunds|SELECT|initiated_by"}
-	owned, unowned := keys(publicPrivilegeSetFor(true, false, false)), keys(publicPrivilegeSetFor(false, false, false))
+	set := keys(publicPrivilegeSetFor(false, false))
 	for _, k := range erase {
-		if !owned[k] || unowned[k] {
-			t.Errorf("%s: in the owned privilege set %v, in the not-owned set %v; want true, false", k, owned[k], unowned[k])
+		if !set[k] {
+			t.Errorf("%s: not in the privilege set with the switches off", k)
 		}
 	}
 	for _, table := range userEraseOnlyTables {

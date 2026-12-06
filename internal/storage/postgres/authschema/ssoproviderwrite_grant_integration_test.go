@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// TestSSOProviderWriteGrantIsTheRecordColumnsWhateverTheSwitch: with the users-owned switch off and on, the runtime
+// TestSSOProviderWriteGrantIsTheRecordColumnsWhateverTheSwitch: on the first apply and on a re-apply, the runtime
 // role holds UPDATE on exactly the SSOProviderWriteColumns of public.sso_providers, keeps its read columns, holds
 // no table-level write, and the posture is clean; the provider failure record and the sign-in record run, and an UPDATE
 // of the status or of any other column, an INSERT and a DELETE are refused.
@@ -23,11 +23,10 @@ func TestSSOProviderWriteGrantIsTheRecordColumnsWhateverTheSwitch(t *testing.T) 
 	slices.Sort(want)
 	read := slices.Clone(publicReadOracle[ssoProvidersTable])
 	slices.Sort(read)
-	for _, owned := range []bool{false, true} {
+	for _, run := range []string{"first apply", "re-apply"} {
 		options := env.options(&bytes.Buffer{})
-		options.UsersOwned = owned
 		if _, err := Apply(ctx, env.migration, options); err != nil {
-			t.Fatalf("Apply (users owned %v): %v", owned, err)
+			t.Fatalf("Apply (%s): %v", run, err)
 		}
 		conn, err := env.migration.Acquire(ctx)
 		if err != nil {
@@ -39,31 +38,31 @@ func TestSSOProviderWriteGrantIsTheRecordColumnsWhateverTheSwitch(t *testing.T) 
 			t.Fatalf("VerifyRuntimePosture: %v", err)
 		}
 		if len(found) > 0 {
-			t.Fatalf("posture (users owned %v) is not clean:\n%s", owned, describe(found))
+			t.Fatalf("posture (%s) is not clean:\n%s", run, describe(found))
 		}
 		if got := env.heldColumns(t, ctx, ssoProvidersTable, "UPDATE"); !slices.Equal(got, want) {
-			t.Errorf("users owned %v: UPDATE columns %v, want %v", owned, got, want)
+			t.Errorf("%s: UPDATE columns %v, want %v", run, got, want)
 		}
 		if got := env.heldColumns(t, ctx, ssoProvidersTable, "SELECT"); !slices.Equal(got, read) {
-			t.Errorf("users owned %v: SELECT columns %v, want %v", owned, got, read)
+			t.Errorf("%s: SELECT columns %v, want %v", run, got, read)
 		}
 		for _, privilege := range []string{"INSERT", "REFERENCES"} {
 			if got := env.heldColumns(t, ctx, ssoProvidersTable, privilege); len(got) != 0 {
-				t.Errorf("users owned %v: %s held on %v", owned, privilege, got)
+				t.Errorf("%s: %s held on %v", run, privilege, got)
 			}
 		}
 		for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE", "TRIGGER"} {
 			if env.tablePrivilege(t, ctx, ssoProvidersTable, privilege) {
-				t.Errorf("users owned %v: table-level %s held", owned, privilege)
+				t.Errorf("%s: table-level %s held", run, privilege)
 			}
 		}
 		if err := env.runtimeStatement(ctx, `UPDATE public.sso_providers SET last_error = 'x', last_error_at = now(), updated_at = now()
 WHERE id = '00000000-0000-0000-0000-000000000000'::uuid`); err != nil {
-			t.Errorf("users owned %v: the provider failure record by the runtime role: %v", owned, err)
+			t.Errorf("%s: the provider failure record by the runtime role: %v", run, err)
 		}
 		if err := env.runtimeStatement(ctx, `UPDATE public.sso_providers SET last_login_at = now(), updated_at = now()
 WHERE id = '00000000-0000-0000-0000-000000000000'::uuid`); err != nil {
-			t.Errorf("users owned %v: the sign-in record by the runtime role: %v", owned, err)
+			t.Errorf("%s: the sign-in record by the runtime role: %v", run, err)
 		}
 		for name, statement := range map[string]string{
 			"update status":            `UPDATE public.sso_providers SET status = 'error' WHERE false`,
@@ -73,7 +72,7 @@ WHERE id = '00000000-0000-0000-0000-000000000000'::uuid`); err != nil {
 			"delete":                   `DELETE FROM public.sso_providers WHERE false`,
 		} {
 			if err := env.runtimeStatement(ctx, statement); err == nil || !strings.Contains(err.Error(), "permission denied") {
-				t.Errorf("users owned %v: %s by the runtime role: err = %v, want permission denied", owned, name, err)
+				t.Errorf("%s: %s by the runtime role: err = %v, want permission denied", run, name, err)
 			}
 		}
 	}

@@ -4,16 +4,13 @@ package session
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/full-chaos/dev-health-ops/internal/audit"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole"
-	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
 )
 
@@ -280,46 +277,4 @@ func TestStartEndsALegacyRowWithNoTarget(t *testing.T) {
 		publicStop, c.actor); got != 1 {
 		t.Fatalf("impersonation_stop rows with no target = %d, want 1", got)
 	}
-}
-
-// Rolled back to the switch off, the runtime role cannot start a public row,
-// and a live delegated row still ends. A compromise runs as the migration login:
-// TestCompromiseAsAMigratorWithNoOpsWriteLeavesThePublicRow has its switch off.
-func TestSwitchOffStillEndsThePublicRow(t *testing.T) {
-	ctx := testContext(t)
-	d := newDelegationEnv(t, ctx)
-	c := d.fixture(t, ctx)
-	row := d.start(t, ctx, c)
-	bystander := d.fixture(t, ctx)
-	byRow := d.start(t, ctx, bystander)
-	other := d.user(t, ctx, true)
-	var role string
-	if err := d.runtime.QueryRow(ctx, `SELECT current_user`).Scan(&role); err != nil {
-		t.Fatal(err)
-	}
-	off := authschema.Options{Schema: "auth", RuntimeRole: role}
-	_, err := authschema.Apply(ctx, d.admin, off)
-	var narrowed *authschema.NarrowingError
-	if !errors.As(err, &narrowed) {
-		t.Fatalf("Apply with the switch off: %v, want the narrowing refusal", err)
-	}
-	off.AcknowledgeNarrowing = narrowed.Digest
-	if _, err := authschema.Apply(ctx, d.admin, off); err != nil {
-		t.Fatalf("Apply with the switch off: %v", err)
-	}
-	_, err = d.runtime.Exec(ctx, `INSERT INTO public.impersonation_sessions
-		(id, admin_user_id, target_user_id, target_org_id, target_role, created_at, expires_at)
-		VALUES ($1, $2, $3, $4, 'member', now(), now() + interval '1 minute')`, uuid.New(), c.actor, c.target, c.org)
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-		t.Fatalf("runtime INSERT with the switch off: %v, want 42501", err)
-	}
-	if err := d.platform.Revoke(ctx, platformrole.RevokeInput{Actor: other, Principal: c.actor, Role: platformrole.PlatformAdmin}); err != nil {
-		t.Fatalf("platform Revoke: %v", err)
-	}
-	d.wantPublicEnd(t, ctx, row, c)
-	if ok, err := d.owned.Revoke(ctx, byRow.ID, Actor{}); err != nil || !ok {
-		t.Fatalf("Revoke = %v, %v", ok, err)
-	}
-	d.wantPublicEnd(t, ctx, byRow, bystander)
 }

@@ -69,6 +69,7 @@ internal/auth/authapi	sid_mint_census_test.go	internal/auth/authapi	dir	*
 internal/auth/authconfig	usersowned_census_test.go	cmd/auth-migrate	tree	*.go
 internal/auth/authconfig	usersowned_census_test.go	cmd/auth-service	tree	*.go
 internal/auth/authconfig	usersowned_census_test.go	internal/auth	tree	*.go
+internal/auth/authconfig	usersowned_census_test.go	internal/storage/postgres/authschema	tree	*.go
 internal/auth/authorization	evaluate_test.go	internal/auth/authorization	dir	*
 internal/auth/authruntime	audit_request_id_scan_test.go	unexpressed	-	-
 internal/auth/authruntime	authorize_without_feed_callers_test.go	.	tree	*

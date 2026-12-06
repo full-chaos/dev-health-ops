@@ -641,17 +641,23 @@ authService:
     #    auth-grants Job, only when set. Set it for the one deploy that carries a
     #    migration which removes a grant (0019 drops DELETE on memberships) and
     #    clear it in the next deploy change: a run that narrows nothing ignores
-    #    it, a run that narrows a different set is refused.
+    #    it, a run that narrows a different set is refused. A switch turned off
+    #    narrows in that roll; its digest is pinned by a test of the grants
+    #    pass (authschema TestTheOrgWritesOffAckDigest,
+    #    TestTheSSOProvidersOffAckDigest; platform roles:
+    #    TestThePlatformRolesOffAckDigest with workloadReaderRoles
+    #    [devhealth_api], TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader
+    #    with workloadReaderRoles empty). A pin holds only when that roll's
+    #    exact loss set is known: the org writes and SSO providers pins when
+    #    the runtime role held the switch's grants before the roll and they
+    #    are the only loss; the platform roles pins only when
+    #    devhealth_api and devhealth_query_api are the session readers before and
+    #    after the roll and both held the platform role reads before it, with an
+    #    unchanged workloadReaderRoles and a platform-only loss in that roll;
+    #    otherwise leave it empty: if the grants pass succeeds, proceed; use
+    #    the digest a narrowing refusal prints only after that refusal and a
+    #    check of its lost list (never edit a pin by hand).
     acknowledgeGrantNarrowing: ""
-    # -- CHAOS-11581: while auth-service does not own users (today phase 3 or
-    #    lower) every Job that passes the acknowledgement also passes
-    #    -defer-narrowing, so the 4->3 flip-back
-    #    release keeps the users-owned grants while its old owned auth-service
-    #    pods still serve. Set true in a LATER release, after no pod of the old
-    #    owned ReplicaSet is left (runbook), with the acknowledgement of the
-    #    deferred grants: that release narrows them. Refused while auth-service
-    #    owns users.
-    narrowAfterFlipBack: false
     hookEvents: [pre-install, pre-upgrade]
     # -- CHAOS-10581: the grants-only pass (`auth-migrate grants`) after the ops
     #    migrate Job, on migrations.hook.events. It fails the release when a

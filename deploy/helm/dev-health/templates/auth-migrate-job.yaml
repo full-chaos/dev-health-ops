@@ -46,9 +46,8 @@ spec:
       containers:
         - name: auth-migrate
           image: {{ include "dev-health.authMigrateImage" . }}
-          {{- $defer := include "dev-health.authDeferGrantNarrowing" . }}
           {{- with include "dev-health.authAckGrantNarrowing" . }}
-          args: [{{ . | quote }}{{ with $defer }}, {{ . | quote }}{{ end }}]
+          args: [{{ . | quote }}]
           {{- end }}
           imagePullPolicy: {{ $m.image.pullPolicy }}
           env:

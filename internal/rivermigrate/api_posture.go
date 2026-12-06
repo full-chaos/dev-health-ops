@@ -27,10 +27,7 @@ func apiPostureFromLookup(lookup func(string) (string, bool)) (postgresstore.Rol
 	if err != nil {
 		return postgresstore.RolePosture{}, false, err
 	}
-	platformRolesOwned, err := rule.OwnedFromLookup(lookup)
-	if err != nil {
-		return postgresstore.RolePosture{}, false, err
-	}
+	platformRolesOwned, _ := rule.OwnedFromLookup(lookup)
 	orgProvisioning, err := orgProvisioningSwitch(lookup)
 	if err != nil {
 		return postgresstore.RolePosture{}, false, err

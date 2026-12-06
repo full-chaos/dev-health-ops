@@ -311,6 +311,7 @@ func Execute(parent context.Context, args []string, lookup secrets.LookupEnv, st
 	}
 	_ = authconfig.CheckUsersOwned(spec.Lookup(), logger)
 	authconfig.WarnInvalidOwnedSwitches(spec.Lookup(), logger, true, authconfig.EnvSSOProvidersOwned, authconfig.EnvOrgWritesOwned, authconfig.EnvSSODomainProofs)
+	authconfig.WarnInvalidPlatformRolesSwitch(spec.Lookup(), logger, true)
 	removedenv.ObserveOrgsOwned(parent, lookup, logger)
 	warnRetiredHS256Settings(parent, lookup, logger)
 

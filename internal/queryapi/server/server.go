@@ -381,6 +381,8 @@ func BuildWithLookup(lookup func(string) (string, bool)) (*Plane, error) {
 	// AUTH_PROXY_IMPERSONATION is read before the routes are: a value that does not parse starts the
 	// process with one WARN and refuses the legacy caller (fail closed), configured routes or not.
 	warnInvalidImpersonationSwitch(getenv)
+	// AUTH_PLATFORM_ROLES_OWNED likewise: a value that is not a bool reads as on (fail closed), with one WARN per Build.
+	warnInvalidPlatformRolesSwitch(getenv)
 	if routeCfg, ok := loadQueryRouteConfig(getenv); ok {
 		handlers, readyFn, cleanup, buildErr := buildQueryRoute(getenv, routeCfg)
 		if buildErr != nil {

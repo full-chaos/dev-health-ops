@@ -287,10 +287,11 @@ func TestMigrateRiverUsersGrantsFollowPlatformRolesOwned(t *testing.T) {
 	exact("flag on, repaired", true, true)
 	equalPosture("flag on, repaired", true)
 
-	if code, stderr := migrate("yes"); code != 1 || !strings.Contains(stderr, "AUTH_PLATFORM_ROLES_OWNED") {
-		t.Fatalf("an unparsable flag: exit %d, stderr:\n%s", code, stderr)
+	if code, stderr := migrate("yes"); code != cli.ExitOK || !strings.Contains(stderr, "AUTH_PLATFORM_ROLES_OWNED ignored: not true or false, the switch is on") {
+		t.Fatalf("a flag that is not a bool reads as on: exit %d, stderr:\n%s", code, stderr)
 	}
-	check("after a refused run", ownedByAuth)
+	check("a flag that is not a bool (read as on)", ownedByAuth)
+	exact("a flag that is not a bool (read as on)", true, true)
 
 	if code, stderr := migrate("false"); code != cli.ExitOK {
 		t.Fatalf("flag off again: exit %d\n%s", code, stderr)

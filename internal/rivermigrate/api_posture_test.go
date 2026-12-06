@@ -45,12 +45,12 @@ func TestRivermigrateReadsPlatformRolesOwned(t *testing.T) {
 	}
 }
 
-// A malformed switch is a configuration error, never read as off.
+// A switch that is not a bool reads as on (fail closed), never as off and never a configuration error.
 func TestRivermigrateRefusesABadPlatformRolesOwned(t *testing.T) {
 	for _, value := range []string{"yes", "1", "on"} {
-		_, _, err := apiPostureFromLookup(envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": value}))
-		if err == nil || !strings.Contains(err.Error(), "AUTH_PLATFORM_ROLES_OWNED") {
-			t.Errorf("AUTH_PLATFORM_ROLES_OWNED=%q was accepted: %v", value, err)
+		posture, _, err := apiPostureFromLookup(envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": value}))
+		if err != nil || !reflect.DeepEqual(posture, postgresstore.APIPostureFor(false, true)) {
+			t.Errorf("AUTH_PLATFORM_ROLES_OWNED=%q: %v, want the owned manifest", value, err)
 		}
 	}
 }

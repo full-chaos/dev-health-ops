@@ -18,6 +18,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
 	"github.com/full-chaos/dev-health-ops/internal/apiservice/admin"
+	"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/auth/workloadinput"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
@@ -243,11 +244,16 @@ func provisionerFromEnv(env cli.Env) (authprovision.Provisioner, int) {
 }
 
 func operatorFor(ctx context.Context, env cli.Env, resolve dsnResolver) (admin.Operator, func(), int) {
-	platformRolesOwned, err := rule.OwnedFromLookup(env.Lookup)
-	if err != nil {
-		return admin.Operator{}, func() {}, writeError(env.Stderr, "platform_roles_owned_invalid", err.Error())
+	platformRolesOwned, valid := rule.OwnedFromLookup(env.Lookup)
+	if !valid {
+		ownedswitch.Warn(env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo), false, rule.OwnedEnv, platformRolesOwned)
 	}
-	authSchema, err := policy.AuthSchemaFromEnv(func(name string) string { value, _ := env.Lookup(name); return value })
+	authSchema, err := policy.AuthSchemaFromEnv(func(name string) string {
+		if value, ok := env.Lookup(name); ok {
+			return value
+		}
+		return ""
+	})
 	if err != nil {
 		return admin.Operator{}, func() {}, writeError(env.Stderr, "auth_schema_invalid", err.Error())
 	}

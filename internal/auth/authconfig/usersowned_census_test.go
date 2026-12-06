@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch"
 )
 
 // usersOwnedCensusMin is the fewest production files each root must hold, so a scan that read (nearly) nothing fails.
@@ -208,9 +210,9 @@ var ownedSwitchWarnCallers = []string{
 	"internal/auth/authruntime/runtime.go|Execute count=true names=EnvSSOProvidersOwned,EnvOrgWritesOwned,EnvSSODomainProofs",
 }
 
-// One writer of auth_owned_switch_ignored_total: WarnInvalidOwnedSwitches in ownedswitch.go is the only declaration that
-// names the counter (its constant or its literal), and it is called once by auth-service (counting) and once by
-// auth-migrate (WARN only).
+// One writer of auth_owned_switch_ignored_total: the ownedswitch package (its constant and ownedswitch.Warn) is the only
+// code that names the counter (its constant or its literal), and WarnInvalidOwnedSwitches is called once by auth-service
+// (counting) and once by auth-migrate (WARN only). platformrole's owned_parse census pins every ownedswitch.Warn caller.
 func TestOnlyWarnInvalidOwnedSwitchesWritesTheOwnedSwitchCounter(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	files := map[string]int{}
@@ -242,11 +244,11 @@ func TestOnlyWarnInvalidOwnedSwitchesWritesTheOwnedSwitchCounter(t *testing.T) {
 				ast.Inspect(decl, func(node ast.Node) bool {
 					switch n := node.(type) {
 					case *ast.BasicLit:
-						if value, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil && strings.Contains(value, OwnedSwitchIgnoredMetric) {
+						if value, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil && strings.Contains(value, ownedswitch.IgnoredMetric) {
 							namers = append(namers, owner)
 						}
 					case *ast.Ident:
-						if n.Name == "OwnedSwitchIgnoredMetric" {
+						if n.Name == "IgnoredMetric" || n.Name == "OwnedSwitchIgnoredMetric" {
 							namers = append(namers, owner)
 						}
 					case *ast.CallExpr:
@@ -295,11 +297,11 @@ func TestOnlyWarnInvalidOwnedSwitchesWritesTheOwnedSwitchCounter(t *testing.T) {
 		t.Errorf("authconfig.WarnInvalidOwnedSwitches is called from %v, want only %v", callers, ownedSwitchWarnCallers)
 	}
 	for _, namer := range namers {
-		if !strings.HasPrefix(namer, "internal/auth/authconfig/ownedswitch.go|") {
-			t.Errorf("%s names %s; only WarnInvalidOwnedSwitches writes it", namer, OwnedSwitchIgnoredMetric)
+		if !strings.HasPrefix(namer, "internal/auth/ownedswitch/ownedswitch.go|") {
+			t.Errorf("%s names %s; only ownedswitch.Warn writes it", namer, ownedswitch.IgnoredMetric)
 		}
 	}
 	if len(namers) == 0 {
-		t.Errorf("no declaration names %s: the census read nothing", OwnedSwitchIgnoredMetric)
+		t.Errorf("no declaration names %s: the census read nothing", ownedswitch.IgnoredMetric)
 	}
 }

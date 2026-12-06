@@ -8,9 +8,10 @@
 # copied into DRILL_ARTIFACT_DIR. A file with a hit, or one the scanner could not read, is dropped: the run prints only
 # "FAIL: leak in <file>" or "FAIL: scanner error on <file>" lines (the job log of a public repository must not carry a value).
 # A clean console is then printed to the job log. Exits 0 only on PASS, so a red drill is a red job; every path after the drill
-# ends in a VERDICT. A scan that could not finish (a listing or a read not done to its end, the diagnostics file, or a secret
-# inventory that is empty or incomplete) publishes nothing but the VERDICT and sets no marker; a complete scan publishes only
-# the files it cleared. The publication (cleared files and VERDICT) is assembled in a private sibling of DRILL_ARTIFACT_DIR and
+# ends in a VERDICT. A scan that could not finish (a failed staging copy, a listing or a read not done to its end, the
+# diagnostics file, or a secret inventory that is empty or incomplete) publishes nothing but the VERDICT and sets no marker;
+# a complete scan publishes only the files it cleared. The publication (cleared files and VERDICT) is assembled in a private
+# sibling of DRILL_ARTIFACT_DIR and
 # committed by one rename; a failed write, copy, rename or cleanup adds a "FAIL: publishing: ..." line after any earlier FAIL and
 # sets no marker. Only a complete scan with a committed publication writes scan_complete=true to GITHUB_OUTPUT (when set): the
 # workflow uploads only then. DRILL_SCRIPT replaces the drill for the test of this script.
@@ -195,7 +196,7 @@ main() {
   : "${DRILL_DIR:?set DRILL_DIR to a new directory for the drill data and evidence}"
   : "${DRILL_ARTIFACT_DIR:?set DRILL_ARTIFACT_DIR to a fresh directory the job uploads}"
   local drill_script="${DRILL_SCRIPT:-$here/../scripts/drill-auth-pitr.sh}"
-  local rc work stage console extra vals scan_err cleared f name hits scan_rc verdict verdict_rc=0 copy_failed=""
+  local rc work stage console extra vals scan_err cleared f name hits scan_rc verdict verdict_rc=0 copy_failed="" copy_line=""
   local scan_state=failed inventory_failed=0 pub="" pub_rc pub_fails="" committed=0 art="${DRILL_ARTIFACT_DIR%/}"
   if [[ -e "$DRILL_ARTIFACT_DIR" && -n "$(ls -A "$DRILL_ARTIFACT_DIR" 2>/dev/null)" ]]; then
     echo "FAIL: $DRILL_ARTIFACT_DIR is not empty: the artifact directory is fresh for each run"
@@ -224,7 +225,8 @@ main() {
     cp -- "$f" "$stage/evidence/" 2>/dev/null || copy_failed="$copy_failed evidence/${f##*/}"
   done
   if [[ -n "$copy_failed" ]]; then
-    verdict="FAIL: copying into the staging directory failed for:$copy_failed"
+    copy_line="FAIL: copying into the staging directory failed for:$copy_failed"
+    verdict="$copy_line"
     verdict_rc=1
   elif verdict="$(drill_verdict "$rc" "$stage/console.txt" "$stage/evidence")"; then
     :
@@ -257,6 +259,11 @@ main() {
       [[ -n "$verdict" ]] || verdict="FAIL: scanner error (status $scan_rc)"
       verdict_rc=1
     fi
+  fi
+  # a stage that misses a file is no complete scan, however clean the files that arrived; the copy failure stays in the verdict
+  if [[ -n "$copy_failed" ]]; then
+    scan_state=failed
+    [[ "$verdict" == "$copy_line" ]] || verdict="$verdict"$'\n'"$copy_line"
   fi
   # publication is assembled in a private sibling of the upload directory (same filesystem) and committed by one rename: the
   # upload directory holds the cleared files of a complete scan and the VERDICT, or the VERDICT alone, never a partial set

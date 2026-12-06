@@ -170,3 +170,70 @@ func TestFormerWorkloadReaderWithAnUnusableRoleNameIsSkipped(t *testing.T) {
 		t.Errorf("the former reader scan summary does not count the skipped role (skipped_bad_name=1): %q", summary)
 	}
 }
+
+// r1WriterMove is the cell-1 move with the push lifecycle writer configured on both runs: before the move api reads the
+// session and the registry and callers names the writer's callers; grant gives api, before the move, what the cell is
+// about; the move takes api out of both reader lists and keeps the same callers. No acknowledgement.
+func r1WriterMove(t *testing.T, ctx context.Context, env *authFixture, callers func(api, query, peer string) []string, grant func(api string)) (api string, before []string, logs string, err error) {
+	t.Helper()
+	api, _ = newSessionReader(t, ctx, env, "auth_fwr_api")
+	query, _ := newSessionReader(t, ctx, env, "auth_fwr_query")
+	writer := newPlainRole(t, ctx, env, "auth_fwr_writer")
+	peer := newPlainRole(t, ctx, env, "auth_fwr_peer")
+	if _, err := env.admin.Exec(ctx, fmt.Sprintf("GRANT %s TO %s", Quote(mustValidatedIdentifier(writer)), Quote(mustValidatedIdentifier(env.migrationRole)))); err != nil {
+		t.Fatal(err)
+	}
+	withWriter := func(o Options) Options {
+		o.PushLifecycleWriterRole = writer
+		o.PushLifecycleCallerRoles = callers(api, query, peer)
+		return o
+	}
+	if _, err := Apply(ctx, env.migration, withWriter(formerReaderOptions(env, []string{api, query}, api))); err != nil {
+		t.Fatalf("Apply with both readers, the workload reader and the push writer: %v", err)
+	}
+	grant(api)
+	before = directAuthGrants(t, ctx, env, api)
+	var buffer bytes.Buffer
+	move := withWriter(formerReaderOptions(env, []string{query}))
+	move.Logger = slog.New(slog.NewTextHandler(&buffer, nil))
+	_, err = Apply(ctx, env.migration, move)
+	return api, before, buffer.String(), err
+}
+
+// A1: a role that is NOT a caller of the configured push writer holds EXECUTE on its append function next to the
+// reader grants. The configuration does not explain that EXECUTE, so it is outside the reader shape: the grants pass
+// logs the non-reader warning, revokes nothing and does not refuse. (The same run's writer pass takes the undeclared
+// EXECUTE away, base behaviour; the cell asserts the grants pass outcome only.)
+func TestFormerWorkloadReaderNonCallerWithTheAppendFunctionExecuteIsNotRevoked(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	env := newAuthFixture(t, ctx)
+	api, before, logs, err := r1WriterMove(t, ctx, env,
+		func(api, query, peer string) []string { return []string{query, peer} },
+		func(api string) {
+			function := "auth." + PushLifecycleFunction + PushLifecycleFunctionSignature
+			if _, err := env.admin.Exec(ctx, fmt.Sprintf("GRANT EXECUTE ON FUNCTION %s TO %s", function, Quote(mustValidatedIdentifier(api)))); err != nil {
+				t.Fatal(err)
+			}
+		})
+	requireNotRevokedNotRefused(t, ctx, env, api, before, logs, err, nonReaderWarning(api))
+}
+
+// A1: a CURRENT caller of the configured push writer holding EXECUTE on its append function WITH GRANT OPTION: the
+// grant option is no reader grant and no caller grant, so the role is outside the reader shape: the non-reader warning,
+// nothing revoked, no refusal.
+func TestFormerWorkloadReaderCallerWithAGrantableAppendFunctionExecuteIsNotRevoked(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	env := newAuthFixture(t, ctx)
+	api, before, logs, err := r1WriterMove(t, ctx, env,
+		func(api, query, peer string) []string { return []string{api, peer} },
+		func(api string) {
+			function := "auth." + PushLifecycleFunction + PushLifecycleFunctionSignature
+			if _, err := env.admin.Exec(ctx, fmt.Sprintf("GRANT EXECUTE ON FUNCTION %s TO %s WITH GRANT OPTION", function, Quote(mustValidatedIdentifier(api)))); err != nil {
+				t.Fatal(err)
+			}
+		})
+	requireNotRevokedNotRefused(t, ctx, env, api, before, logs, err, nonReaderWarning(api))
+}
+

@@ -236,4 +236,3 @@ func TestFormerWorkloadReaderCallerWithAGrantableAppendFunctionExecuteIsNotRevok
 		})
 	requireNotRevokedNotRefused(t, ctx, env, api, before, logs, err, nonReaderWarning(api))
 }
-

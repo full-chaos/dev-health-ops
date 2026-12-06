@@ -396,3 +396,58 @@ func TestAdminTierPatchUnknownTierAnswerOrder(t *testing.T) {
 		}
 	}
 }
+
+// drainingDelivery answers outcome for seq after it has also applied a later intent of the organization: the row then
+// holds later.
+type drainingDelivery struct {
+	d       *tierDB
+	later   string
+	outcome tierintent.Outcome
+	calls   []int64
+}
+
+func (f *drainingDelivery) Deliver(_ context.Context, _ uuid.UUID, seq int64) (tierintent.Outcome, error) {
+	f.calls = append(f.calls, seq)
+	f.d.tier = f.later
+	return f.outcome, nil
+}
+
+// An applied PATCH answers the tier of the intent it selected, not the row after its delivery: the same delivery can
+// apply a later intent of the organization, and the row then holds the later tier. A repeat over a Stripe intent the
+// fold skips (the organization is managed manually) selects that intent's seq and still owes the folded tier.
+func TestAdminTierPatchAppliedAnswersTheTierOfItsOwnIntent(t *testing.T) {
+	enterprise, team, manual, admin, stripe := "enterprise", "team", "manual", tierintent.SourceAdmin, tierintent.SourceStripe
+	for _, c := range []struct {
+		name    string
+		pending [][3]*string
+		later   string
+		seq     int64
+		intents int
+	}{
+		{"recorded intent, a later intent drained after it", nil, "community", 1, 1},
+		{"repeat of the pending intent, a later intent drained after it", [][3]*string{{&enterprise, &manual, &admin}}, "community", 1, 0},
+		{"repeat over a Stripe intent the fold skips", [][3]*string{{&enterprise, &manual, &admin}, {&team, nil, &stripe}}, "enterprise", 2, 0},
+	} {
+		db := &tierDB{tier: "team", managedBy: "manual", pending: c.pending}
+		h := tierHandlers(db, &fakeDelivery{d: db}, true)
+		delivery := &drainingDelivery{d: db, later: c.later, outcome: tierintent.Applied}
+		h.tierIntents = delivery
+		code, text := patchOrg(h, `{"tier": "enterprise"}`)
+		if code != http.StatusOK || !strings.Contains(text, `"tier":"enterprise"`) {
+			t.Errorf("%s: answer %d %s; want 200 with tier enterprise (its own intent), not the row after the delivery (%s)", c.name, code, text, c.later)
+		}
+		if len(delivery.calls) != 1 || delivery.calls[0] != c.seq || len(db.intents) != c.intents {
+			t.Errorf("%s: deliveries %v, intents %v; want seq %d delivered and %d intent(s) recorded", c.name, delivery.calls, db.intents, c.seq, c.intents)
+		}
+	}
+}
+
+// A PATCH whose intent waits answers the row as stored, also when another delivery moved it meanwhile.
+func TestAdminTierPatchPendingAnswersTheStoredRow(t *testing.T) {
+	db := &tierDB{tier: "team", managedBy: "manual"}
+	h := tierHandlers(db, &fakeDelivery{d: db}, true)
+	h.tierIntents = &drainingDelivery{d: db, later: "community", outcome: tierintent.Pending}
+	if code, text := patchOrg(h, `{"tier": "enterprise"}`); code != http.StatusOK || !strings.Contains(text, `"tier":"community"`) {
+		t.Fatalf("answer %d %s; want 200 with the stored row (tier community)", code, text)
+	}
+}

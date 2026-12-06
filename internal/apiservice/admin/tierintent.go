@@ -24,8 +24,8 @@ const tierNotAppliedText = "Tier change recorded but not applied"
 // recordAdminTierIntent records the admin tier intent of a PATCH: managed_by is stripe for community, manual for any
 // other tier (as updateOrganization derives it). A tier and managed_by equal to the effective ones record nothing; the
 // seq returned is then the organization's newest pending intent as the same state read saw it (0 with none), so the
-// caller answers for it. An actual tier change keeps an existing org_licenses row in lockstep, in the same
-// transaction. found is false with no organization row.
+// caller answers for it. A nonzero seq is one the fold leaves at tier. An actual tier change keeps an existing
+// org_licenses row in lockstep, in the same transaction. found is false with no organization row.
 func (s pgStore) recordAdminTierIntent(ctx context.Context, id uuid.UUID, tier string) (seq int64, found bool, err error) {
 	managedBy := "stripe"
 	if tier != "community" {

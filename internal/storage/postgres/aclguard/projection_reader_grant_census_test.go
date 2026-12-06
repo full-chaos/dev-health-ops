@@ -47,14 +47,49 @@ func TestOnlyTheKnownPassesGrantOnCredentialProjection(t *testing.T) {
 			naming = append(naming, filepath.Base(f))
 		}
 		if filepath.Base(f) == "session_readers.go" {
-			for _, m := range regexp.MustCompile(`\bGRANT\s+(\w+)`).FindAllStringSubmatch(string(raw), -1) {
-				if m[1] != "SELECT" && m[1] != "USAGE" {
-					t.Errorf("session_readers.go grants %s", m[1])
-				}
+			for _, word := range sessionReaderGrantWords(string(raw)) {
+				t.Errorf("session_readers.go grants %s", word)
 			}
 		}
 	}
 	if !slices.Equal(naming, []string{"grants.go", "publicreads.go"}) {
 		t.Fatalf("authschema sources naming credential_projection: %v, want grants.go and publicreads.go", naming)
+	}
+}
+
+// sessionReaderGrantWords names each privilege a GRANT in the session reader source gives other than SELECT and USAGE.
+// "REVOKE GRANT OPTION FOR <privilege>" takes a grant option away, so it is a revoke and is not named; a GRANT OPTION
+// without the REVOKE is.
+func sessionReaderGrantWords(src string) []string {
+	var words []string
+	for _, m := range regexp.MustCompile(`\b(REVOKE\s+)?GRANT\s+(OPTION\s+FOR\s+)?(\w+)`).FindAllStringSubmatch(src, -1) {
+		switch {
+		case m[2] != "" && m[1] != "":
+			continue
+		case m[2] != "":
+			words = append(words, "OPTION")
+		case m[3] != "SELECT" && m[3] != "USAGE":
+			words = append(words, m[3])
+		}
+	}
+	return words
+}
+
+// The census over planted text: a revoke of the grant option passes, a real GRANT of another privilege beside it and a
+// GRANT OPTION without the REVOKE are named, so the census cannot go blind to a grant hidden next to the revoke.
+func TestSessionReaderGrantCensusTellsARevokeOfTheGrantOptionFromAGrant(t *testing.T) {
+	planted := strings.Join([]string{
+		"REVOKE ALL ON SCHEMA %s FROM %s",
+		"REVOKE GRANT OPTION FOR USAGE ON SCHEMA %s FROM %s",
+		"GRANT USAGE ON SCHEMA %s TO %s",
+		"GRANT SELECT (%s) ON %s.%s TO %s",
+		"GRANT INSERT ON %s.%s TO %s",
+		"GRANT OPTION FOR USAGE ON SCHEMA %s TO %s",
+	}, "\n")
+	if got, want := sessionReaderGrantWords(planted), []string{"INSERT", "OPTION"}; !slices.Equal(got, want) {
+		t.Fatalf("sessionReaderGrantWords = %v, want %v", got, want)
+	}
+	if got := sessionReaderGrantWords("REVOKE GRANT OPTION FOR USAGE ON SCHEMA %s FROM %s"); len(got) != 0 {
+		t.Fatalf("a revoke of the grant option alone is named: %v", got)
 	}
 }

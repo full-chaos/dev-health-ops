@@ -93,8 +93,10 @@ same admission inputs a later walk decides the same way, so the unit stamps its
 watermark unless another observation of the unit blocks it. The inputs can
 change between walks: an artifact can expire, a newer attempt can replace a
 report of the same name, and the row sizes include the sync time, so a run at a
-budget edge can be decided differently. The unit logs one warning per run with a
-mismatch:
+budget edge can be decided differently. The unit logs a warning each time it
+reads a run with a mismatch. Such a run is not read whole, so the unit can read
+it again (the next range, a duplicate listing entry, a resumed page) and log the
+warning again:
 
 `provider run report artifacts match by case identity but fail the lossless check`
 

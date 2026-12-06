@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/fakehttp"
 )
 
@@ -288,6 +289,107 @@ func TestGitHubTestsArtifactListingPastTheFirstPageWithFewReportsAdvancesTheWate
 		if len(rows) != 1 || rows[0].Complete || !slices.Equal(rows[0].Reasons, []string{githubTestsPerRunPageBudgetCause}) ||
 			rows[0].ReportsExpected != 3 || rows[0].ReportsAdmitted != 3 {
 			t.Fatalf("walk %d: completeness rows %+v, want one partial row, reason per_run_page_budget, 3 expected, 3 admitted", walkNumber, rows)
+		}
+	}
+}
+
+// completenessRowsOf decodes the testops_run_report_completeness rows of a walk's effects.
+func completenessRowsOf(t *testing.T, effects []EffectBatch) []completenessRow {
+	t.Helper()
+	var rows []completenessRow
+	for _, effect := range effects {
+		if effect.Destination != "testops_run_report_completeness" {
+			continue
+		}
+		for _, raw := range effect.Rows {
+			var row completenessRow
+			if err := json.Unmarshal(raw, &row); err != nil {
+				t.Fatal(err)
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+func cappedRunArtifacts(t *testing.T) []completenessArtifact {
+	t.Helper()
+	readable := func(prefix string) []byte {
+		return githubTestsZip(t, map[string]string{"junit.xml": completenessJUnit(prefix, 2)})
+	}
+	return []completenessArtifact{
+		{name: "test-results-a", body: readable("a-")}, {name: "test-results-b", body: readable("b-")}, {name: "test-results-c", body: readable("c-")},
+	}
+}
+
+// CHAOS-14974: a run whose one listing page holds more report artifacts than the cap AND a next link records both truncations of
+// run_artifacts: the cap, with a marker for the refused artifact, and the page budget for the artifacts never listed. Both
+// advance the watermark; the run's completeness row names both reasons.
+func TestGitHubTestsArtifactPageBudgetPastTheCapIsRecordedOnItsOwn(t *testing.T) {
+	doer := &completenessDoer{t: t, runs: completenessRuns(1, 1), artifacts: cappedRunArtifacts(t), nextPage: true}
+	client := githubTestsClient(t, fakehttp.Client(doer))
+	client.Metrics = providerfoundation.NewMetrics()
+	claim := nativeTestClaim("github", "cicd")
+	final, effects := walkGitHubTestsChunksCapturingEffects(t, GitHubTestsRouteHandler{MaxArtifactsPerRun: 2}, claim, client, 4)
+	incomplete, _ := final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	wantIncomplete := []GitHubTestsIncomplete{
+		{Component: githubTestsRunArtifactsComponent, Cause: githubTestsPerRunCapCause, Count: 1},
+		{Component: githubTestsRunArtifactsComponent, Cause: githubTestsPerRunPageBudgetCause, Count: 1},
+	}
+	if !slices.Equal(incomplete, wantIncomplete) {
+		t.Fatalf("incomplete %+v, want exactly %+v", incomplete, wantIncomplete)
+	}
+	if !sameOptionalTime(final.Watermark, claim.BeforeAt) {
+		t.Fatalf("watermark %v, want the window end %v: both run_artifacts truncations advance", final.Watermark, claim.BeforeAt)
+	}
+	if complete, ok := final.Result[GitHubTestsResultKeyReportsComplete].(bool); !ok || complete {
+		t.Fatalf("reports_complete=%#v, want false", final.Result[GitHubTestsResultKeyReportsComplete])
+	}
+	markers, _ := final.Result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	wantMarkers := []GitHubTestsSkippedArtifact{{RunID: "1", ArtifactID: "3", Name: "test-results-c", Cause: githubTestsPerRunCapCause}}
+	if !slices.Equal(markers, wantMarkers) {
+		t.Fatalf("markers %+v, want exactly %+v", markers, wantMarkers)
+	}
+	rows := completenessRowsOf(t, effects)
+	if len(rows) != 1 || rows[0].Complete || !slices.Equal(rows[0].Reasons, []string{githubTestsPerRunCapCause, githubTestsPerRunPageBudgetCause}) ||
+		rows[0].ReportsExpected != 3 || rows[0].ReportsAdmitted != 2 {
+		t.Fatalf("completeness rows %+v, want one partial row, reasons per_run_cap and per_run_page_budget, 3 expected, 2 admitted", rows)
+	}
+	var rendered bytes.Buffer
+	if err := client.Metrics.WritePrometheus(&rendered); err != nil {
+		t.Fatal(err)
+	}
+	for _, cause := range []string{githubTestsPerRunCapCause, githubTestsPerRunPageBudgetCause} {
+		line := `dev_health_provider_per_run_truncation_total{provider="github",dataset="cicd",component="run_artifacts",cause="` + cause + `"} 1`
+		if !strings.Contains(rendered.String(), line) {
+			t.Fatalf("metrics lack %s:\n%s", line, rendered.String())
+		}
+	}
+}
+
+// CHAOS-14974: a run listed twice in one unit is read twice. The refused artifact's marker is in the sample after the first read,
+// so the second read does not count it again; the run-level observation counts each read.
+func TestGitHubTestsArtifactCapMarkerIsNotCountedAgainOnAReplay(t *testing.T) {
+	rows, final := completenessRows(t, GitHubTestsRouteHandler{MaxArtifactsPerRun: 2},
+		&completenessDoer{t: t, runs: completenessRuns(1, 1, 1), artifacts: cappedRunArtifacts(t)})
+	incomplete, _ := final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	markers, _ := final.Result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	causeCount, _ := final.Result["skipped_artifact_cause_count"].(map[string]int)
+	wantIncomplete := []GitHubTestsIncomplete{{Component: githubTestsRunArtifactsComponent, Cause: githubTestsPerRunCapCause, Count: 2}}
+	wantMarkers := []GitHubTestsSkippedArtifact{{RunID: "1", ArtifactID: "3", Name: "test-results-c", Cause: githubTestsPerRunCapCause}}
+	if !slices.Equal(incomplete, wantIncomplete) || !slices.Equal(markers, wantMarkers) || causeCount[githubTestsPerRunCapCause] != 1 {
+		t.Fatalf("incomplete %+v, markers %+v, cause count %v; want %+v, %+v and per_run_cap counted once",
+			incomplete, markers, causeCount, wantIncomplete, wantMarkers)
+	}
+	if final.Watermark == nil {
+		t.Fatal("the watermark was withheld; per_run_cap advances")
+	}
+	if len(rows) != 2 {
+		t.Fatalf("completeness rows %+v, want one per read (2)", rows)
+	}
+	for _, row := range rows {
+		if row.Complete || !slices.Equal(row.Reasons, []string{githubTestsPerRunCapCause}) {
+			t.Fatalf("completeness rows %+v, want each partial with the reason per_run_cap", rows)
 		}
 	}
 }

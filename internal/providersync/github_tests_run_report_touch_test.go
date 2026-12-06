@@ -649,3 +649,58 @@ func TestGitHubTestsRunReportsSyncTimeDoesNotChooseTheRepresentative(t *testing.
 		}
 	}
 }
+
+// CHAOS-14974: the per-run artifact cap (25) refuses the 26th report artifact of a run, a timed copy of a total that mismatches
+// its two shards. The refused copy is never read, so it carries its own per_run_cap marker beside the total's aggregate_mismatch
+// marker, and the run still advances.
+func TestGitHubTestsArtifactCapRefusedMismatchCopyCarriesAMarker(t *testing.T) {
+	shardA := fxSuite{name: "shard-0", cases: []fxCase{{name: "shard-0", dur: "0.125"}}}
+	shardB := fxSuite{name: "shard-1", cases: []fxCase{{name: "shard-1", dur: "0.125"}}}
+	badA := fxSuite{name: "shard-0", cases: []fxCase{{name: "shard-0", dur: "0.125", status: "failed"}}}
+	artifacts := []rowsArtifact{
+		{id: "1", size: 10, body: fxJUnit([]fxSuite{shardA})},
+		{id: "2", size: 20, body: fxJUnit([]fxSuite{shardB})},
+		{id: "3", size: 30, body: fxJUnit([]fxSuite{badA, shardB})},
+	}
+	for id := 4; id <= githubTestsMaxArtifacts; id++ {
+		artifacts = append(artifacts, rowsArtifact{id: strconv.Itoa(id), size: int64(id) * 10, rows: 2})
+	}
+	timedCopy := []fxSuite{
+		{name: "shard-0", ts: "2026-07-22T10:03:00", cases: []fxCase{{name: "shard-0", dur: "0.5", status: "failed"}}},
+		{name: "shard-1", ts: "2026-07-22T10:03:00", cases: []fxCase{{name: "shard-1", dur: "0.5"}}},
+	}
+	artifacts = append(artifacts, rowsArtifact{id: "26", size: 260, body: fxJUnit(timedCopy)})
+	walk, _, _ := rowsWalk(t, 1, artifacts...)
+	assertFinalMetadata(t, walk, finalMetadata{
+		incomplete: []GitHubTestsIncomplete{
+			{Component: githubTestsRunArtifactsComponent, Cause: githubTestsPerRunCapCause, Count: 1},
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 1},
+		},
+		markers: []GitHubTestsSkippedArtifact{
+			{RunID: "1", ArtifactID: "26", Name: "test-results-26", Cause: githubTestsPerRunCapCause},
+			{RunID: "1", ArtifactID: "3", Name: "test-results-3", Cause: githubTestsAggregateMismatchCause},
+		},
+		causeOverflow: map[string]bool{},
+		causeCount:    map[string]int{githubTestsPerRunCapCause: 1, githubTestsAggregateMismatchCause: 1},
+	})
+}
+
+// CHAOS-14974: seven artifacts past the cap: the first five refused ones fill the marker sample, the other two are counted in the
+// overflow fields, and the per-cause count holds all seven.
+func TestGitHubTestsArtifactCapMarkersPastTheSampleOverflow(t *testing.T) {
+	doer := &githubTestsOversizedRunDoer{t: t, jobs: 1, artifacts: githubTestsMaxArtifacts + 7, reportSuitesPerArtifact: 1}
+	walk := perRunWalk(t, doer)
+	var markers []GitHubTestsSkippedArtifact
+	for id := githubTestsMaxArtifacts + 1; id <= githubTestsMaxArtifacts+githubTestsMaxSkippedArtifactRecords; id++ {
+		markers = append(markers, GitHubTestsSkippedArtifact{
+			RunID: "1", ArtifactID: strconv.Itoa(id), Name: "test-results-" + strconv.Itoa(id), Cause: githubTestsPerRunCapCause,
+		})
+	}
+	assertFinalMetadata(t, walk, finalMetadata{
+		incomplete:    []GitHubTestsIncomplete{{Component: githubTestsRunArtifactsComponent, Cause: githubTestsPerRunCapCause, Count: 1}},
+		markers:       markers,
+		overflow:      2,
+		causeOverflow: map[string]bool{githubTestsPerRunCapCause: true},
+		causeCount:    map[string]int{githubTestsPerRunCapCause: 7},
+	})
+}

@@ -212,6 +212,9 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 					t.Fatalf("%s: the edit does not change the workflow", v.name)
 				}
 				expectNoViolations(t, authPitrDrillViolations(t, src))
+				if !strings.HasSuffix(src, "\n") {
+					src += "\n"
+				}
 				drillAt := strings.Index(src, drillName)
 				uploadAt := strings.Index(src, "      - name: Upload the drill evidence\n")
 				if drillAt < 0 || uploadAt < drillAt {
@@ -230,8 +233,8 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 	})
 }
 
-// authPitrStepEnd is the end of the step that starts at start: the next non-blank line indented no deeper than the step's
-// "- " line (the next step, or a key after the steps list), or the end of the text.
+// authPitrStepEnd is the end of the step that starts at start: the next non-blank, non-comment line indented no deeper than
+// the step's "- " line (the next step, or a key after the steps list), or the end of the text.
 func authPitrStepEnd(text string, start int) int {
 	indent := len(text[start:]) - len(strings.TrimLeft(text[start:], " "))
 	i := strings.IndexByte(text[start:], '\n')
@@ -240,7 +243,7 @@ func authPitrStepEnd(text string, start int) int {
 	}
 	for at := start + i + 1; at < len(text); {
 		line, _, _ := strings.Cut(text[at:], "\n")
-		if strings.TrimSpace(line) != "" && len(line)-len(strings.TrimLeft(line, " ")) <= indent {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") && len(line)-len(strings.TrimLeft(line, " ")) <= indent {
 			return at
 		}
 		at += len(line) + 1

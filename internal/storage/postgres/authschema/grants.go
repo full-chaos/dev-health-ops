@@ -409,10 +409,10 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 	if len(lost) > 0 {
 		digest := narrowingDigest(lost)
 		if options.AcknowledgeNarrowing != digest {
-			logger.ErrorContext(
+			logger.InfoContext(
 				ctx, "runtime grants would narrow; refusing and rolling back",
 				"schema", options.Schema, "runtime_role", options.RuntimeRole,
-				"narrowed", len(lost), "digest", digest,
+				"narrowed", len(lost), "digest", digest, "level", "ERROR",
 			)
 			return &NarrowingError{Schema: options.Schema, Role: options.RuntimeRole, Lost: lost, Digest: digest}
 		}

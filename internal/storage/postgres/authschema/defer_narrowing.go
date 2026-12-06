@@ -160,13 +160,14 @@ func readerNarrowing(reader string, before, after []GrantRecord) []GrantRecord {
 	return lost
 }
 
-// retainReaderPlatformGrants re-grants, in tx, every lost session reader
-// record that is a column SELECT of PlatformRoleReaderColumns (the platform
-// roles switch turned off while old owned pods still read), and returns them.
-func retainReaderPlatformGrants(ctx context.Context, tx pgx.Tx, lost []GrantRecord, schemaID ValidatedIdentifier) ([]GrantRecord, error) {
+// retainReaderPlatformGrants re-grants, in tx, every lost record of a listed
+// session reader (readers) that is a column SELECT of PlatformRoleReaderColumns
+// (the platform roles switch turned off while old owned pods still read), and
+// returns them. A former workload reader is in no list and keeps nothing.
+func retainReaderPlatformGrants(ctx context.Context, tx pgx.Tx, lost []GrantRecord, readers []string, schemaID ValidatedIdentifier) ([]GrantRecord, error) {
 	var retained []GrantRecord
 	for _, g := range lost {
-		if g.Role == "" || g.Grantable || g.Kind != "column" || g.Privilege != "SELECT" || !isPlatformReaderColumn(g.Object, g.Column) {
+		if !slices.Contains(readers, g.Role) || g.Grantable || g.Kind != "column" || g.Privilege != "SELECT" || !isPlatformReaderColumn(g.Object, g.Column) {
 			continue
 		}
 		roleID, err := NewValidatedIdentifier(g.Role)

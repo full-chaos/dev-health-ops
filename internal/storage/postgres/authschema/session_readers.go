@@ -71,42 +71,17 @@ func readerStatements(ctx context.Context, conn querier, options Options, schema
 	schema := quoteIdentifier(schemaID)
 	var statements []string
 	for _, reader := range roles {
+		revokes, err := readerRevokes(ctx, conn, options, schemaID, reader, label, false)
+		if err != nil {
+			return nil, err
+		}
 		roleID, err := NewValidatedIdentifier(reader)
 		if err != nil {
 			return nil, err
 		}
-		var exists bool
-		if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, reader).Scan(&exists); err != nil {
-			return nil, fmt.Errorf("%w: reading %s role %q: %v", ErrMigrationFailed, label, reader, redactPGError(err))
-		}
-		if !exists {
-			return nil, fmt.Errorf("%w: %s role %q does not exist", ErrInvalidOptions, label, reader)
-		}
-		// The revokes below strip every ACL entry the reader holds in the
-		// schema. For a reader that is, or inherits from, an owner of the
-		// schema or of one of its tables or sequences, that strips the owner's
-		// own entries; refuse before any statement runs.
-		var owner string
-		switch err := conn.QueryRow(ctx, `
-			SELECT r.rolname FROM pg_roles r
-			WHERE pg_has_role($1, r.oid, 'USAGE')
-			  AND (r.oid = (SELECT nspowner FROM pg_namespace WHERE nspname = $2)
-			       OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-			                  WHERE n.nspname = $2 AND c.relowner = r.oid AND c.relkind IN ('r', 'p', 'S', 'v', 'm', 'f')))
-			ORDER BY r.rolname LIMIT 1`, reader, options.Schema).Scan(&owner); {
-		case err == nil:
-			return nil, fmt.Errorf("%w: %s role %q is, or inherits from, %q, which owns objects in schema %q",
-				ErrInvalidOptions, label, reader, owner, options.Schema)
-		case !errors.Is(err, pgx.ErrNoRows):
-			return nil, fmt.Errorf("%w: reading ownership of %s role %q: %v", ErrMigrationFailed, label, reader, redactPGError(err))
-		}
 		role := quoteIdentifier(roleID)
-		statements = append(statements,
-			fmt.Sprintf(`REVOKE ALL ON ALL TABLES IN SCHEMA %s FROM %s`, schema, role),
-			fmt.Sprintf(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA %s FROM %s`, schema, role),
-			fmt.Sprintf(`REVOKE ALL ON SCHEMA %s FROM %s`, schema, role),
-			fmt.Sprintf(`GRANT USAGE ON SCHEMA %s TO %s`, schema, role),
-		)
+		statements = append(statements, revokes...)
+		statements = append(statements, fmt.Sprintf(`GRANT USAGE ON SCHEMA %s TO %s`, schema, role))
 		for i, read := range reads {
 			columns := make([]string, 0, len(read.Columns))
 			for _, name := range read.Columns {
@@ -121,6 +96,55 @@ func readerStatements(ctx context.Context, conn querier, options Options, schema
 		}
 	}
 	return statements, nil
+}
+
+// readerRevokes is the three statements that strip every privilege reader holds in the schema (table-level revokes
+// take the column privileges with them). With keepUsage the schema statement leaves plain USAGE and revokes CREATE
+// and the grant option of USAGE. A reader that does not exist, or is or inherits from an owner of the schema or of an
+// object in it, is refused by name.
+func readerRevokes(ctx context.Context, conn querier, options Options, schemaID ValidatedIdentifier, reader, label string, keepUsage bool) ([]string, error) {
+	schema := quoteIdentifier(schemaID)
+	roleID, err := NewValidatedIdentifier(reader)
+	if err != nil {
+		return nil, err
+	}
+	var exists bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, reader).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("%w: reading %s role %q: %v", ErrMigrationFailed, label, reader, redactPGError(err))
+	}
+	if !exists {
+		return nil, fmt.Errorf("%w: %s role %q does not exist", ErrInvalidOptions, label, reader)
+	}
+	// The revokes below strip every ACL entry the reader holds in the
+	// schema. For a reader that is, or inherits from, an owner of the
+	// schema or of one of its tables or sequences, that strips the owner's
+	// own entries; refuse before any statement runs.
+	var owner string
+	switch err := conn.QueryRow(ctx, `
+		SELECT r.rolname FROM pg_roles r
+		WHERE pg_has_role($1, r.oid, 'USAGE')
+		  AND (r.oid = (SELECT nspowner FROM pg_namespace WHERE nspname = $2)
+		       OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		                  WHERE n.nspname = $2 AND c.relowner = r.oid AND c.relkind IN ('r', 'p', 'S', 'v', 'm', 'f')))
+		ORDER BY r.rolname LIMIT 1`, reader, options.Schema).Scan(&owner); {
+	case err == nil:
+		return nil, fmt.Errorf("%w: %s role %q is, or inherits from, %q, which owns objects in schema %q",
+			ErrInvalidOptions, label, reader, owner, options.Schema)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, fmt.Errorf("%w: reading ownership of %s role %q: %v", ErrMigrationFailed, label, reader, redactPGError(err))
+	}
+	role := quoteIdentifier(roleID)
+	statements := []string{
+		fmt.Sprintf(`REVOKE ALL ON ALL TABLES IN SCHEMA %s FROM %s`, schema, role),
+		fmt.Sprintf(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA %s FROM %s`, schema, role),
+	}
+	if keepUsage {
+		return append(statements,
+			fmt.Sprintf(`REVOKE CREATE ON SCHEMA %s FROM %s`, schema, role),
+			fmt.Sprintf(`REVOKE GRANT OPTION FOR USAGE ON SCHEMA %s FROM %s`, schema, role),
+		), nil
+	}
+	return append(statements, fmt.Sprintf(`REVOKE ALL ON SCHEMA %s FROM %s`, schema, role)), nil
 }
 
 // sessionReaderViolations compares what each session reader role can do in

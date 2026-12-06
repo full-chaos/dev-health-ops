@@ -73,12 +73,11 @@ func TestPrincipalAndUserDeleteOutsideCommitIsRefused(t *testing.T) {
 	}
 }
 
-// With users NOT owned (UsersOwned false), the runtime role still holds DELETE on auth.principals, auth.users and
-// auth.memberships: the auth manifest (RuntimePosture) is switch-independent by design, as its INSERT and UPDATE on
-// principals and users are. The guard is the database's: a delete outside audit.Commit is refused by the 0058 delete
+// The runtime role holds DELETE on auth.principals, auth.users and auth.memberships: the auth manifest
+// (RuntimePosture) gives it, as it gives its INSERT and UPDATE on principals and users. The guard is the database's: a delete outside audit.Commit is refused by the 0058 delete
 // guard (principals, users) and the 0006 commit guard (memberships), one sub-cell per table. RED CONTROL: with that
 // table's trigger dropped, the same delete by the same role succeeds, so the refusal is the trigger's, not a grant's.
-func TestAuthEraseDeletesAreRefusedOutsideCommitWhileUsersAreNotOwned(t *testing.T) {
+func TestAuthEraseDeletesAreRefusedOutsideCommit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	env := newAuthFixture(t, ctx)
@@ -124,11 +123,11 @@ func TestAuthEraseDeletesAreRefusedOutsideCommitWhileUsersAreNotOwned(t *testing
 	for _, c := range cells {
 		t.Run("refused/"+c.table, func(t *testing.T) {
 			if !held(c.table) {
-				t.Fatalf("the runtime role holds no DELETE on auth.%s with users not owned: the cell proves nothing", c.table)
+				t.Fatalf("the runtime role holds no DELETE on auth.%s: the cell proves nothing", c.table)
 			}
 			tag, err := env.runtime.Exec(ctx, c.statement, id)
 			if err == nil || !strings.Contains(err.Error(), "only through audit.Commit") {
-				t.Fatalf("%s outside audit.Commit with users not owned: %v (rows %d), want the guard's refusal", c.statement, err, tag.RowsAffected())
+				t.Fatalf("%s outside audit.Commit: %v (rows %d), want the guard's refusal", c.statement, err, tag.RowsAffected())
 			}
 		})
 	}

@@ -78,4 +78,4 @@ If the workload path fails, keep `ACR_DEV_HEALTH_ENTITLEMENT_CREDENTIAL=workload
 - `cmd/auth-migrate/main.go`
 - `internal/storage/postgres/authschema/publicreads.go`
 - `internal/storage/postgres/authschema/apply.go`
-- `internal/storage/postgres/authschema/defer_narrowing.go`
+- `internal/storage/postgres/authschema/reader_narrowing.go`

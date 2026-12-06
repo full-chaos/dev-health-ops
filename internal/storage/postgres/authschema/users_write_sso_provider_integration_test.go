@@ -17,7 +17,7 @@ import (
 // Before 0155 the column grant is DEFERRED by Apply and PENDING in the posture check; from 0155 on it is granted, and
 // a missing grant FAILS the posture check.
 
-func (f *orderFixture) applyUsersOwned(t *testing.T, owned bool, ack string) (string, error) {
+func (f *orderFixture) applyUsersOwned(t *testing.T, ack string) (string, error) {
 	t.Helper()
 	pool, err := pgxpool.New(f.ctx, f.uri)
 	if err != nil {
@@ -25,7 +25,7 @@ func (f *orderFixture) applyUsersOwned(t *testing.T, owned bool, ack string) (st
 	}
 	defer pool.Close()
 	var logs bytes.Buffer
-	_, err = Apply(f.ctx, pool, Options{Schema: "auth", RuntimeRole: f.role, UsersOwned: owned, AcknowledgeNarrowing: ack,
+	_, err = Apply(f.ctx, pool, Options{Schema: "auth", RuntimeRole: f.role, AcknowledgeNarrowing: ack,
 		Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	return logs.String(), err
 }
@@ -46,7 +46,7 @@ func TestUsersOwnedApplyGrantsTheSSOProviderInsert(t *testing.T) {
 	if _, err := f.dhoMigrate(t); err != nil {
 		t.Fatalf("dho migrate: %v", err)
 	}
-	if _, err := f.applyUsersOwned(t, true, ""); err != nil {
+	if _, err := f.applyUsersOwned(t, ""); err != nil {
 		t.Fatalf("Apply users-owned: %v", err)
 	}
 	if !f.ssoProviderInsertable(t) {
@@ -56,7 +56,7 @@ func TestUsersOwnedApplyGrantsTheSSOProviderInsert(t *testing.T) {
 	if _, err := conn.Exec(f.ctx, fmt.Sprintf(`REVOKE INSERT (sso_provider_id) ON public.users FROM %s`, Quote(mustValidatedIdentifier(f.role)))); err != nil {
 		t.Fatal(err)
 	}
-	violations, err := VerifyRuntimePosture(f.ctx, conn, Options{Schema: "auth", RuntimeRole: f.role, UsersOwned: true})
+	violations, err := VerifyRuntimePosture(f.ctx, conn, Options{Schema: "auth", RuntimeRole: f.role})
 	if err != nil {
 		t.Fatalf("posture check with the INSERT grant revoked: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestUsersOwnedApplyGrantsTheSSOProviderInsert(t *testing.T) {
 func TestUsersOwnedApplyDefersTheSSOProviderInsertBefore0155(t *testing.T) {
 	f := newOrderFixture(t)
 	f.dhoMigrateWithoutSSOProviderColumn(t)
-	logs, err := f.applyUsersOwned(t, true, "")
+	logs, err := f.applyUsersOwned(t, "")
 	if err != nil {
 		t.Fatalf("Apply users-owned without users.sso_provider_id: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestUsersOwnedApplyDefersTheSSOProviderInsertBefore0155(t *testing.T) {
 		t.Fatalf("Apply without the column did not report the sso_provider_id write grant as DEFERRED:\n%s", logs)
 	}
 	var postureLogs bytes.Buffer
-	violations, err := VerifyRuntimePosture(f.ctx, orderConnect(t, f.ctx, f.uri), Options{Schema: "auth", RuntimeRole: f.role, UsersOwned: true,
+	violations, err := VerifyRuntimePosture(f.ctx, orderConnect(t, f.ctx, f.uri), Options{Schema: "auth", RuntimeRole: f.role,
 		Logger: slog.New(slog.NewTextHandler(&postureLogs, nil))})
 	if err != nil {
 		t.Fatalf("posture check without the column: %v", err)
@@ -103,36 +103,9 @@ func TestUsersOwnedApplyDefersTheSSOProviderInsertBefore0155(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	_, err = Grants(f.ctx, pool, Options{Schema: "auth", RuntimeRole: f.role, UsersOwned: true})
+	_, err = Grants(f.ctx, pool, Options{Schema: "auth", RuntimeRole: f.role})
 	if !errors.Is(err, ErrPublicColumnMissing) || !strings.Contains(err.Error(), "public.users.sso_provider_id") {
 		t.Fatalf("grants pass without users.sso_provider_id = %v, want ErrPublicColumnMissing naming public.users.sso_provider_id", err)
-	}
-}
-
-// TestSwitchOffNarrowingLosesTheSSOProviderInsert: switching users-owned off revokes the INSERT on
-// users.sso_provider_id with the other users-owned grants, so the flip-back acknowledgement digest covers it.
-func TestSwitchOffNarrowingLosesTheSSOProviderInsert(t *testing.T) {
-	f := newOrderFixture(t)
-	if _, err := f.dhoMigrate(t); err != nil {
-		t.Fatalf("dho migrate: %v", err)
-	}
-	if _, err := f.applyUsersOwned(t, true, ""); err != nil {
-		t.Fatalf("Apply users-owned: %v", err)
-	}
-	_, err := f.applyUsersOwned(t, false, "")
-	var narrowed *NarrowingError
-	if !errors.As(err, &narrowed) {
-		t.Fatalf("Apply with the switch off and no acknowledgement = %v, want a narrowing refusal", err)
-	}
-	t.Logf("flip-back narrowing digest %s over %d lost grants", narrowed.Digest, len(narrowed.Lost))
-	var lost bool
-	for _, g := range narrowed.Lost {
-		if g.Kind == "column" && strings.HasSuffix(g.Object, "users") && g.Column == "sso_provider_id" && g.Privilege == "INSERT" {
-			lost = true
-		}
-	}
-	if !lost {
-		t.Fatalf("the switch-off narrowing does not lose INSERT users.sso_provider_id: %v", narrowed.Lost)
 	}
 }
 
@@ -143,7 +116,7 @@ func TestUsersOwnedApplyGrantsTheSAMLNameIDPartsInsert(t *testing.T) {
 	if _, err := f.dhoMigrate(t); err != nil {
 		t.Fatalf("dho migrate: %v", err)
 	}
-	if _, err := f.applyUsersOwned(t, true, ""); err != nil {
+	if _, err := f.applyUsersOwned(t, ""); err != nil {
 		t.Fatalf("Apply users-owned: %v", err)
 	}
 	for _, column := range []string{"saml_nameid_format", "saml_sp_name_qualifier"} {

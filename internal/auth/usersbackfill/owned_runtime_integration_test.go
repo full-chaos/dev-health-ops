@@ -40,7 +40,7 @@ func (e *reconEnv) ownedRuntime(t *testing.T) *pgxpool.Pool {
 			return
 		}
 		reconClose = append(reconClose, func() { containers.DropRole(e.admin, role, func(string, ...any) {}) })
-		if _, err := authschema.Apply(ctx, e.admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+		if _, err := authschema.Apply(ctx, e.admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 			ownedRuntimeErr = fmt.Errorf("Apply with users owned: %w", err)
 			return
 		}

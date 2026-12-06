@@ -87,16 +87,16 @@ func Start(ctx context.Context, t testing.TB, owned bool) *Env {
 // Apply runs auth-migrate's apply with the reader role and the switch.
 func (e *Env) Apply(ctx context.Context, t testing.TB, owned bool, ack string) {
 	t.Helper()
-	if err := e.TryApply(ctx, owned, ack, false); err != nil {
+	if err := e.TryApply(ctx, owned, ack); err != nil {
 		t.Fatalf("authschema.Apply (owned %v): %v", owned, err)
 	}
 }
 
 // TryApply is Apply that returns the error.
-func (e *Env) TryApply(ctx context.Context, owned bool, ack string, deferNarrowing bool) error {
+func (e *Env) TryApply(ctx context.Context, owned bool, ack string) error {
 	_, err := authschema.Apply(ctx, e.Admin, authschema.Options{
 		Schema: "auth", RuntimeRole: e.RuntimeRole, SessionReaderRoles: []string{e.ReaderRole},
-		PlatformRolesOwned: owned, AcknowledgeNarrowing: ack, DeferNarrowing: deferNarrowing,
+		PlatformRolesOwned: owned, AcknowledgeNarrowing: ack,
 	})
 	return err
 }

@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// TestPublicAuditWriteGrantIsColumnInsertWhateverTheSwitch: with the users-owned
-// switch off and on, the runtime role holds INSERT on exactly the
+// TestPublicAuditWriteGrantIsColumnInsertWhateverTheSwitch: on the first apply and
+// on a re-apply, the runtime role holds INSERT on exactly the
 // PublicAuditWriteColumns of public.audit_logs and nothing else there (no
 // SELECT, UPDATE, DELETE, TRUNCATE, no table-level privilege), the posture is
 // clean, and an UPDATE, DELETE or SELECT by the runtime role is refused, and so
@@ -23,11 +23,10 @@ func TestPublicAuditWriteGrantIsColumnInsertWhateverTheSwitch(t *testing.T) {
 	env := newPublicReadsFixture(t, ctx)
 	want := slices.Clone(PublicAuditWriteColumns())
 	slices.Sort(want)
-	for _, owned := range []bool{false, true} {
+	for _, run := range []string{"first apply", "re-apply"} {
 		options := env.options(&bytes.Buffer{})
-		options.UsersOwned = owned
 		if _, err := Apply(ctx, env.migration, options); err != nil {
-			t.Fatalf("Apply (users owned %v): %v", owned, err)
+			t.Fatalf("Apply (%s): %v", run, err)
 		}
 		conn, err := env.migration.Acquire(ctx)
 		if err != nil {
@@ -39,19 +38,19 @@ func TestPublicAuditWriteGrantIsColumnInsertWhateverTheSwitch(t *testing.T) {
 			t.Fatalf("VerifyRuntimePosture: %v", err)
 		}
 		if len(found) > 0 {
-			t.Fatalf("posture (users owned %v) is not clean:\n%s", owned, describe(found))
+			t.Fatalf("posture (%s) is not clean:\n%s", run, describe(found))
 		}
 		if got := env.heldColumns(t, ctx, "audit_logs", "INSERT"); !slices.Equal(got, want) {
-			t.Errorf("users owned %v: INSERT columns %v, want %v", owned, got, want)
+			t.Errorf("%s: INSERT columns %v, want %v", run, got, want)
 		}
 		for _, privilege := range []string{"SELECT", "UPDATE", "REFERENCES"} {
 			if got := env.heldColumns(t, ctx, "audit_logs", privilege); len(got) != 0 {
-				t.Errorf("users owned %v: %s held on %v", owned, privilege, got)
+				t.Errorf("%s: %s held on %v", run, privilege, got)
 			}
 		}
 		for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
 			if env.tablePrivilege(t, ctx, "audit_logs", privilege) {
-				t.Errorf("users owned %v: table-level %s held", owned, privilege)
+				t.Errorf("%s: table-level %s held", run, privilege)
 			}
 		}
 		for name, statement := range map[string]string{
@@ -62,7 +61,7 @@ func TestPublicAuditWriteGrantIsColumnInsertWhateverTheSwitch(t *testing.T) {
 			"insert into public.org_licenses":  `INSERT INTO public.org_licenses DEFAULT VALUES`,
 		} {
 			if err := env.runtimeStatement(ctx, statement); err == nil || !strings.Contains(err.Error(), "permission denied") {
-				t.Errorf("users owned %v: %s by the runtime role: err = %v, want permission denied", owned, name, err)
+				t.Errorf("%s: %s by the runtime role: err = %v, want permission denied", run, name, err)
 			}
 		}
 	}

@@ -82,7 +82,7 @@ func TestPreWideningMigratorGrantSetFailsThePostureOnTheWidenedColumns(t *testin
 	defer cancel()
 	env := newOwnerMoveEnv(t, ctx, false)
 	env.move(t, ctx, env.moveOptions(true))
-	options := env.options(true)
+	options := env.options()
 	if _, err := Apply(ctx, env.migrator, options); err != nil {
 		t.Fatalf("Apply as the migrator with the current grant set: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestGrantsPassRefusesAMigratorWithoutTheWidenedGrantOptions(t *testing.T) {
 	defer cancel()
 	env := newOwnerMoveEnv(t, ctx, false)
 	env.move(t, ctx, env.moveOptions(true))
-	options := env.options(true)
+	options := env.options()
 	if _, err := Apply(ctx, env.migrator, options); err != nil {
 		t.Fatalf("Apply as the migrator with the current grant set: %v", err)
 	}
@@ -177,25 +177,6 @@ func TestGrantsPassRefusesAMigratorWithoutTheWidenedGrantOptions(t *testing.T) {
 	requireNothingGranted(t, aclBefore, env.aclSnapshot(t, ctx))
 }
 
-// E3: with the users-owned switch off the users write grant is not declared, so the missing options are no gap.
-func TestGrantOptionPrecheckSkipsGrantsTheSwitchTurnsOff(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
-	env := newOwnerMoveEnv(t, ctx, false)
-	env.move(t, ctx, env.moveOptions(true))
-	revokeWidenedUsersUpdate(t, ctx, env)
-	off := env.options(false)
-	_, err := Apply(ctx, env.migrator, off)
-	var narrowed *NarrowingError
-	if errors.Is(err, ErrMigratorGrantOptionMissing) || !errors.As(err, &narrowed) {
-		t.Fatalf("Apply with the switch off: err = %v, want only the narrowing refusal (the fixture's runtime role held the users write grant)", err)
-	}
-	off.AcknowledgeNarrowing = narrowed.Digest
-	if _, err := Apply(ctx, env.migrator, off); err != nil {
-		t.Fatalf("Apply with the switch off, no option on the users write columns, narrowing acknowledged: %v", err)
-	}
-}
-
 // E4: an absent column is DEFERRED, not a gap: the pre-check never asks PostgreSQL about a column that does not exist.
 func TestGrantOptionPrecheckDefersAnAbsentColumn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -205,7 +186,7 @@ func TestGrantOptionPrecheckDefersAnAbsentColumn(t *testing.T) {
 	if _, err := env.old.Exec(ctx, `ALTER TABLE public.users DROP COLUMN sso_provider_id`); err != nil {
 		t.Fatalf("build the schema before the revision that adds sso_provider_id: %v", err)
 	}
-	if _, err := Apply(ctx, env.migrator, env.options(true)); err != nil {
+	if _, err := Apply(ctx, env.migrator, env.options()); err != nil {
 		t.Fatalf("Apply on a schema without a column of the grant set: %v", err)
 	}
 }

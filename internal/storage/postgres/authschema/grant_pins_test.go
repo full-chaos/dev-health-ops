@@ -20,7 +20,7 @@ const (
 	platformRolesOffLostRows  = 10
 	// platformRolesOffNoWorkloadReaderAckDigest: the same switch-off with workloadReaderRoles empty (the chart default):
 	// each reader loses all six platform reads.
-	platformRolesOffNoWorkloadReaderAckDigest = "0000000000000000"
+	platformRolesOffNoWorkloadReaderAckDigest = "1189aa00e7c05f2e"
 	platformRolesOffNoWorkloadReaderLostRows  = 12
 	// publicPrivilegeSetDigest: everything the grants pass may give the runtime role in the ops schema (the migrator's
 	// WITH GRANT OPTION scope), digested like a narrowing, so a grant added to or dropped from it fails here first.

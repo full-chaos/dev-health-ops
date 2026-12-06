@@ -162,6 +162,12 @@ func TestAuthPitrDrillWorkflowShape(t *testing.T) {
 
 func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 	text := readAuthPitrDrillWorkflow(t)
+	drillAt := strings.Index(text, "      - name: Run the auth PITR drill\n")
+	uploadAt := strings.Index(text, "      - name: Upload the drill evidence\n")
+	if drillAt < 0 || uploadAt < drillAt {
+		t.Fatal("the drill step and then the upload step are not in the workflow")
+	}
+	drillBlock, uploadBlock := text[drillAt:uploadAt], text[uploadAt:]
 	type plant struct{ from, to, want string }
 	plants := map[string]plant{
 		"a push trigger":                         {"  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n", "exactly pull_request and workflow_dispatch"},
@@ -174,11 +180,59 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 		"a skippable upload":                     {"        if: always() && steps.drill.outputs.scan_complete == 'true'\n", "        if: success()\n", "scan_complete"},
 		"an upload that ignores the marker":      {"        if: always() && steps.drill.outputs.scan_complete == 'true'\n", "        if: always()\n", "scan_complete"},
 		"a drill step without its id":            {"        id: drill\n", "", "id: drill"},
+		"an upload before the drill":             {drillBlock + uploadBlock, uploadBlock + drillBlock, "after the drill step"},
 	}
 	for name, p := range plants {
-		if !strings.Contains(text, p.from) {
-			t.Fatalf("%s: the anchor is not in the workflow", name)
-		}
-		expectViolation(t, authPitrDrillViolations(t, strings.Replace(text, p.from, p.to, 1)), p.want)
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(text, p.from) {
+				t.Fatalf("%s: the anchor is not in the workflow", name)
+			}
+			expectViolation(t, authPitrDrillViolations(t, strings.Replace(text, p.from, p.to, 1)), p.want)
+		})
 	}
+}
+
+const authPitrLockPath = "ci/run_block_lock.tsv"
+
+// authPitrLockReasonViolations: the run-block lock row of the upload step names the whole upload predicate, so a reviewer of
+// the lock reads that the upload needs the scan_complete marker, not only always().
+func authPitrLockReasonViolations(lock string) []string {
+	var out []string
+	rows := 0
+	for _, line := range strings.Split(lock, "\n") {
+		cells := strings.Split(line, "\t")
+		if len(cells) != 7 || cells[0] != authPitrDrillWorkflow || cells[1] != "auth-pitr-drill" || !strings.HasSuffix(cells[2], " Upload the drill evidence") {
+			continue
+		}
+		rows++
+		if !strings.Contains(cells[6], "if: "+authPitrUploadIf) {
+			out = append(out, fmt.Sprintf("%s: the reason of row %q must name the whole upload predicate if: %s, got %q", authPitrLockPath, cells[2], authPitrUploadIf, cells[6]))
+		}
+	}
+	if rows != 1 {
+		out = append(out, fmt.Sprintf("%s: want exactly one row for the upload step of %s, got %d", authPitrLockPath, authPitrDrillWorkflow, rows))
+	}
+	return out
+}
+
+func TestAuthPitrDrillUploadLockReason(t *testing.T) {
+	t.Run("the lock row", func(t *testing.T) {
+		raw, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(authPitrLockPath)))
+		if err != nil {
+			t.Fatalf("read %s: %v", authPitrLockPath, err)
+		}
+		expectNoViolations(t, authPitrLockReasonViolations(string(raw)))
+	})
+	row := func(reason string) string {
+		return authPitrDrillWorkflow + "\tauth-pitr-drill\t#4 Upload the drill evidence\tdefault\tsha\tnone\t" + reason + "\n"
+	}
+	t.Run("a reason with always() only", func(t *testing.T) {
+		expectViolation(t, authPitrLockReasonViolations(row("setup only: uses x; if: always(), the path is the artifact directory only")), "scan_complete")
+	})
+	t.Run("a reason with the whole predicate", func(t *testing.T) {
+		expectNoViolations(t, authPitrLockReasonViolations(row("setup only: uses x; if: "+authPitrUploadIf+", the path is the artifact directory only")))
+	})
+	t.Run("no upload row", func(t *testing.T) {
+		expectViolation(t, authPitrLockReasonViolations(""), "exactly one row")
+	})
 }

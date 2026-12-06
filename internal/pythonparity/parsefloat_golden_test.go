@@ -2,6 +2,8 @@ package pythonparity
 
 import (
 	"encoding/json"
+	"fmt"
+	"hash/fnv"
 	"math"
 	"os"
 	"strconv"
@@ -72,9 +74,19 @@ func TestParseFloatMatchesGoldenCorpus(t *testing.T) {
 	}
 }
 
-// parseFloatCaseName is the subtest name of one golden case.
+// parseFloatCaseName is the subtest name of one golden case: its index, CPython's repr of the result, the first codepoints of the
+// input in hex and a hash of the whole input. The input itself stays in the failure text, not in the name.
 func parseFloatCaseName(index int, resultRepr, input string) string {
-	return resultRepr + "/" + input
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(input))
+	head := ""
+	for position, r := range []rune(input) {
+		if position == 6 {
+			break
+		}
+		head += fmt.Sprintf("%x.", r)
+	}
+	return fmt.Sprintf("%03d/%s/%s/%08x", index, resultRepr, head, hash.Sum32())
 }
 
 // CHAOS-15041: go test -json splits an output line longer than 1024 bytes into several events, and the JUnit converter then

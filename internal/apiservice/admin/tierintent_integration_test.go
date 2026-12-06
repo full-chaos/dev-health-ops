@@ -124,3 +124,48 @@ func tierOrg(ctx context.Context, t *testing.T, env *tierauth.Env, tier string, 
 	}
 	return id
 }
+
+// An intent auth refuses dead-letters, and every later PATCH of the organization answers errTierNotApplied while it
+// waits behind it, also the repeat of a tier that already has its intent recorded (the third PATCH records nothing).
+func TestRepeatedAdminTierPatchBehindADeadLetterAnswersNotApplied(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	env := tierauth.Start(ctx, t)
+	applier := &tierauth.Applier{Env: env}
+	delivery := tierintent.NewDeliverer(env.Admin, applier, nil)
+	store := pgStore{Pool: env.Admin, Now: func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }}
+	stripe := "stripe"
+	org := tierOrg(ctx, t, env, "team", &stripe)
+	applier.Set(false, 400)
+	tier := "enterprise"
+	for i := 1; i <= 3; i++ {
+		if got, err := store.updateOrganizationTier(ctx, org, &tier, delivery); err != errTierNotApplied {
+			t.Fatalf("PATCH %d behind a dead letter: %+v, %v; want errTierNotApplied", i, got, err)
+		}
+	}
+	intents := tierauth.Intents(ctx, t, env.Admin, org)
+	if len(intents) != 2 || !intents[0].Dead || intents[1].Dead || intents[1].Delivered {
+		t.Fatalf("intents %+v, want two: the first dead-lettered, the second waiting", intents)
+	}
+}
+
+// Control: with every intent delivered, a repeated PATCH answers 200 with the applied tier and records nothing.
+func TestRepeatedAdminTierPatchWithADeliveredIntentAnswersAsToday(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	env := tierauth.Start(ctx, t)
+	applier := &tierauth.Applier{Env: env}
+	delivery := tierintent.NewDeliverer(env.Admin, applier, nil)
+	store := pgStore{Pool: env.Admin, Now: func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }}
+	stripe := "stripe"
+	org := tierOrg(ctx, t, env, "team", &stripe)
+	tier := "enterprise"
+	for i := 1; i <= 2; i++ {
+		if got, err := store.updateOrganizationTier(ctx, org, &tier, delivery); err != nil || got == nil || got.Tier != tier {
+			t.Fatalf("PATCH %d: %+v, %v; want 200 with the applied tier", i, got, err)
+		}
+	}
+	if intents := tierauth.Intents(ctx, t, env.Admin, org); len(intents) != 1 || !intents[0].Delivered {
+		t.Fatalf("intents %+v, want one delivered", intents)
+	}
+}

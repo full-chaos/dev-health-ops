@@ -302,3 +302,40 @@ func tierOrg(ctx context.Context, t *testing.T, env *tierauth.Env, tier string, 
 	}
 	return id
 }
+
+// State.NewestPending is the highest sequence of the intents the effective state folds (undelivered and not
+// dead-lettered), read in the same statement as the fold; 0 with none.
+func TestBeginReadsTheNewestPendingSeqWithTheFold(t *testing.T) {
+	ctx, env := startEnv(t)
+	id := tierOrg(ctx, t, env, "community", strp("stripe"))
+	newest := func() int64 {
+		t.Helper()
+		tx, err := env.Admin.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		state, err := Begin(ctx, tx, id)
+		if err != nil || !state.Found {
+			t.Fatalf("Begin: %+v, %v", state, err)
+		}
+		return state.NewestPending
+	}
+	if got := newest(); got != 0 {
+		t.Fatalf("no intent: %d, want 0", got)
+	}
+	record(ctx, t, env, id, "team", nil, SourceStripe)
+	record(ctx, t, env, id, "enterprise", nil, SourceStripe)
+	if _, err := env.Admin.Exec(ctx, `UPDATE organization_tier_intents SET dead_lettered_at = now() WHERE org_id = $1 AND intent_seq = 1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := newest(); got != 2 {
+		t.Fatalf("dead seq 1, pending seq 2: %d, want 2", got)
+	}
+	if _, err := env.Admin.Exec(ctx, `UPDATE organization_tier_intents SET delivered_at = now() WHERE org_id = $1 AND intent_seq = 2`, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := newest(); got != 0 {
+		t.Fatalf("seq 2 delivered, seq 1 dead: %d, want 0", got)
+	}
+}

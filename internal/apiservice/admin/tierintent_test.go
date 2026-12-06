@@ -108,6 +108,7 @@ func (r tierStateRow) Scan(dest ...any) error {
 		tiers, managedBy, sources = append(tiers, *p[0]), append(managedBy, p[1]), append(sources, *p[2])
 	}
 	*dest[2].(*[]string), *dest[3].(*[]*string), *dest[4].(*[]string) = tiers, managedBy, sources
+	*dest[5].(*int64) = int64(len(r.d.pending))
 	return nil
 }
 
@@ -133,6 +134,9 @@ func (f *fakeDelivery) Deliver(_ context.Context, org uuid.UUID, seq int64) (tie
 	if f.outcome == tierintent.Applied && len(f.d.intents) > 0 {
 		last := f.d.intents[len(f.d.intents)-1]
 		f.d.tier, f.d.managedBy = last[0].(string), *last[1].(*string)
+	} else if f.outcome == tierintent.Applied && len(f.d.pending) > 0 {
+		last := f.d.pending[len(f.d.pending)-1]
+		f.d.tier, f.d.managedBy = *last[0], *last[1]
 	}
 	return f.outcome, nil
 }
@@ -242,5 +246,69 @@ func TestAdminTierPatchAnswerUnderTheSwitch(t *testing.T) {
 		if code != c.code || !strings.Contains(text, c.body) {
 			t.Errorf("%s: answer %d %s, want %d %s", name, code, text, c.code, c.body)
 		}
+	}
+}
+
+// A PATCH that repeats the tier of the organization's newest pending intent records nothing, but it still answers for
+// that intent: delivered through the same path, so a dead letter in front of it is 503, never a silent 200.
+func TestAdminTierPatchBehindADeadLetterIsNot200(t *testing.T) {
+	pendingTier, manual, admin := "enterprise", "manual", tierintent.SourceAdmin
+	db := &tierDB{tier: "team", managedBy: "manual", pending: [][3]*string{{&pendingTier, &manual, &admin}}}
+	delivery := &fakeDelivery{d: db, outcome: tierintent.DeadLettered}
+	code, text := patchOrg(tierHandlers(db, delivery, true), `{"tier": "enterprise"}`)
+	if code != http.StatusServiceUnavailable || !strings.Contains(text, `{"detail":"Tier change recorded but not applied"}`) {
+		t.Fatalf("repeat behind a dead letter: answer %d %s, want 503 Tier change recorded but not applied", code, text)
+	}
+	if len(delivery.calls) != 1 || delivery.calls[0] != 1 || len(db.intents) != 0 || db.commits != 0 || hasStatement(db.sqls, "UPDATE") {
+		t.Fatalf("deliveries %v, intents %v, commits %d, statements %q; want seq 1 delivered, nothing recorded or written",
+			delivery.calls, db.intents, db.commits, db.sqls)
+	}
+}
+
+// The same repeat follows the newest pending intent's outcome: waiting (auth down or a backoff) answers 200 with the
+// stored row, applied answers 200 with the new tier.
+func TestAdminTierPatchRepeatOverPendingFollowsTheOutcome(t *testing.T) {
+	for name, c := range map[string]struct {
+		outcome tierintent.Outcome
+		body    string
+	}{
+		"pending": {tierintent.Pending, `"tier":"team"`},
+		"applied": {tierintent.Applied, `"tier":"enterprise"`},
+	} {
+		pendingTier, manual, admin := "enterprise", "manual", tierintent.SourceAdmin
+		db := &tierDB{tier: "team", managedBy: "manual", pending: [][3]*string{{&pendingTier, &manual, &admin}}}
+		delivery := &fakeDelivery{d: db, outcome: c.outcome}
+		code, text := patchOrg(tierHandlers(db, delivery, true), `{"tier": "enterprise"}`)
+		if code != http.StatusOK || !strings.Contains(text, c.body) || len(delivery.calls) != 1 || delivery.calls[0] != 1 || len(db.intents) != 0 {
+			t.Errorf("%s: answer %d %s, deliveries %v, intents %v; want 200 %s, seq 1 delivered, nothing recorded", name, code, text, delivery.calls, db.intents, c.body)
+		}
+	}
+}
+
+// The no-op PATCH takes the newest pending seq from the state read itself: no statement follows it before the answer
+// (a second read leaves a window in which the delivery's dead letter commits between the two, CHAOS-14949).
+func TestAdminTierPatchNoOpTakesTheNewestPendingFromTheStateRead(t *testing.T) {
+	pendingTier, manual, admin := "enterprise", "manual", tierintent.SourceAdmin
+	db := &tierDB{tier: "team", managedBy: "manual", pending: [][3]*string{{&pendingTier, &manual, &admin}}}
+	delivery := &fakeDelivery{d: db, outcome: tierintent.DeadLettered}
+	if code, _ := patchOrg(tierHandlers(db, delivery, true), `{"tier": "enterprise"}`); code != http.StatusServiceUnavailable {
+		t.Fatalf("answer %d, want 503", code)
+	}
+	state := -1
+	for i, sql := range db.sqls {
+		if strings.HasPrefix(sql, "SELECT o.managed_by, o.tier") {
+			state = i
+		}
+	}
+	if state < 0 {
+		t.Fatalf("no state read in %q", db.sqls)
+	}
+	for _, sql := range db.sqls[state+1:] {
+		if strings.HasPrefix(sql, "SELECT") || strings.HasPrefix(sql, "INSERT") || strings.HasPrefix(sql, "UPDATE") {
+			t.Fatalf("statement %q after the state read: the no-op arm must read nothing more", sql)
+		}
+	}
+	if len(delivery.calls) != 1 || delivery.calls[0] != 1 {
+		t.Fatalf("deliveries %v, want the newest pending seq 1", delivery.calls)
 	}
 }

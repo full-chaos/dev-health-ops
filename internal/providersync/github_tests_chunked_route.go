@@ -1651,8 +1651,7 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 			// exact GitHub artifact behind an artifact_oversized count,
 			// bounded per githubTestsMaxSkippedArtifactRecords with overflow
 			// tracked separately rather than silently dropped.
-			"skipped_artifacts":          skippedArtifacts,
-			"skipped_artifacts_overflow": cursor.SkippedArtifactsOverflow,
+			"skipped_artifacts": skippedArtifacts,
 			// Per-cause overflow ledger (CHAOS-4592 codex review round 2,
 			// P1): which report_member causes had a marker dropped by the
 			// cap, so githubTestsReportMemberSkippedWithoutDurableMarker can

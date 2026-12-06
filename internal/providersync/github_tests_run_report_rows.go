@@ -763,7 +763,8 @@ func githubTestsRunReportEffects(room githubTestsRetractionRoom, retirement gith
 }
 
 // githubTestsContentWithin says whether every suite instance of the report at part (githubTestsReportContent) is also in the report
-// at whole, as many times, counting one work unit per instance read.
+// at whole, as many times, charging one work unit per distinct suite instance of part up front, so the charge does not depend on
+// the order the map gives.
 // githubTestsCoverageContent is the allow-list of coverageSnapshotRow fields that are report content, the coverage part of a copy
 // family's representative key. Every other field names the run, the artifact, the format, the attribution or the sync time and
 // must never steer the pick. TestGitHubTestsCoverageRowFieldsAreClassified classifies every field of coverageSnapshotRow and
@@ -844,8 +845,8 @@ func githubTestsContentWithin(content func(int) (githubTestsCaseCounts, error), 
 	if err != nil {
 		return false, err
 	}
+	*work += len(partContent)
 	for key, count := range partContent {
-		*work++
 		if wholeContent[key] < count {
 			return false, nil
 		}

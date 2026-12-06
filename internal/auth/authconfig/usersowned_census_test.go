@@ -200,11 +200,12 @@ func TestNoCallerOfCheckUsersOwnedUsesItsResult(t *testing.T) {
 	}
 }
 
-// ownedSwitchWarnCallers are the only calls of authconfig.WarnInvalidOwnedSwitches, by file|declaration and the count
-// argument: auth-service ticks the counter, auth-migrate (no metrics provider) writes the WARN only.
+// ownedSwitchWarnCallers are the only calls of authconfig.WarnInvalidOwnedSwitches, by file|declaration, the count
+// argument and the switch names: auth-service ticks the counter, auth-migrate (no metrics provider) writes the WARN
+// only, and every name is an authconfig switch constant, so the counter's name label holds one of three values.
 var ownedSwitchWarnCallers = []string{
-	"cmd/auth-migrate/main.go|execute count=false",
-	"internal/auth/authruntime/runtime.go|Execute count=true",
+	"cmd/auth-migrate/main.go|execute count=false names=EnvSSOProvidersOwned,EnvOrgWritesOwned",
+	"internal/auth/authruntime/runtime.go|Execute count=true names=EnvSSOProvidersOwned,EnvOrgWritesOwned,EnvSSODomainProofs",
 }
 
 // One writer of auth_owned_switch_ignored_total: WarnInvalidOwnedSwitches in ownedswitch.go is the only declaration that
@@ -263,7 +264,16 @@ func TestOnlyWarnInvalidOwnedSwitchesWritesTheOwnedSwitchCounter(t *testing.T) {
 									count = id.Name
 								}
 							}
-							callers = append(callers, owner+" count="+count)
+							var names []string
+							for _, arg := range n.Args[min(3, len(n.Args)):] {
+								sel, ok := arg.(*ast.SelectorExpr)
+								if !ok {
+									names = append(names, "?")
+									continue
+								}
+								names = append(names, sel.Sel.Name)
+							}
+							callers = append(callers, owner+" count="+count+" names="+strings.Join(names, ","))
 						}
 					}
 					return true

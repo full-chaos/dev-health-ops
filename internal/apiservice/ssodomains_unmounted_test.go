@@ -64,14 +64,7 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 	if got, want := strings.Join(listenerNames(listeners), ","), strings.Join(listenerNames(controls), ","); got != want {
 		t.Fatalf("startup assembled the listeners %s; this cell has controls for %s", got, want)
 	}
-	// Each httpapi listener's own route list, from the builders configureWith mounts (Routes, InternalRoutes,
-	// billing.EdgeRoutes) over this cell's switch-off Deps; nil for the operator listener (status-only, see controlFailure).
-	routesByListener := map[string][]httpapi.Route{
-		"api-http":          Routes(switchOff, quietLogger()),
-		"internal-http":     InternalRoutes(switchOff, quietLogger()),
-		"billing-edge-http": billing.EdgeRoutes(billing.Deps{Pool: switchOff.Pool, Logger: quietLogger()}),
-		"operator":          nil,
-	}
+	routesByListener := controlRoutes(switchOff)
 	probes := []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/auth/sso/domains"},
 		{http.MethodPost, "/api/v1/auth/sso/domains"},
@@ -108,6 +101,17 @@ type listenerControl struct {
 	method, path string
 	status       int
 	route        string
+}
+
+// controlRoutes is each listener's route list as the static arm reads it: the builders configureWith mounts (Routes,
+// InternalRoutes, billing.EdgeRoutes) over the given Deps; nil for the operator listener (status-only, see controlFailure).
+func controlRoutes(deps Deps) map[string][]httpapi.Route {
+	return map[string][]httpapi.Route{
+		"api-http":          Routes(deps, quietLogger()),
+		"internal-http":     InternalRoutes(deps, quietLogger()),
+		"billing-edge-http": billing.EdgeRoutes(billing.Deps{Pool: deps.Pool, Logger: quietLogger()}),
+		"operator":          nil,
+	}
 }
 
 // ssoUnmountedAPIControl is the api listener's control: an anonymous GET of the SSO provider list.
@@ -232,6 +236,200 @@ func TestSSOUnmountedControlCatchesMethodFallbackPlant(t *testing.T) {
 			control.method, control.path, status, route, static, live, failure)
 	}
 	t.Logf("the MethodFallback plant is caught by the static arm (%s) and by the live arm (%s)", static, live)
+}
+
+// assembledRoutes runs configureWith as startupListeners does and returns each httpapi listener's route list built by the
+// calls configureWith makes, over the Deps value it mounts them from: its adjust hook keeps a pointer to that value, which
+// after configureWith returns is the one Routes, InternalRoutes and billing.EdgeRoutes received.
+func assembledRoutes(t *testing.T) map[string][]httpapi.Route {
+	t.Helper()
+	ownedUsersProxies(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cfg := reachableDatabase(config.Config{APIAddress: "127.0.0.1:0", APIInternalAddress: "127.0.0.1:0", APIBillingEdgeAddress: "127.0.0.1:0"})
+	var assembled *Deps
+	components, err := configureWith(ctx, cfg, health.NewRegistry(time.Second), quietLogger(), func(deps *Deps) { assembled = deps })
+	t.Cleanup(func() {
+		for index := len(components) - 1; index >= 0; index-- {
+			_ = components[index].Shutdown(context.Background())
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assembled == nil {
+		t.Fatal("configureWith did not call adjust")
+	}
+	deps := *assembled
+	return map[string][]httpapi.Route{
+		"api-http":      Routes(deps, quietLogger()),
+		"internal-http": InternalRoutes(deps, quietLogger()),
+		"billing-edge-http": billing.EdgeRoutes(billing.Deps{
+			Pool: deps.Pool, Stripe: deps.Stripe, Config: deps.BillingConfig, Logger: quietLogger(),
+			WebhookSecret: deps.StripeWebhookSecret, LicensePrivateKey: deps.LicensePrivateKey, StripeKey: deps.StripeSecretKey, Producer: deps.Producer,
+			PlatformRoles: deps.platformRoles(), TierIntents: deps.TierIntents,
+		}),
+	}
+}
+
+// controlRouteKeys lists routes as "METHOD pattern" (+ " fallback" for a MethodFallback route), sorted.
+func controlRouteKeys(routes []httpapi.Route) []string {
+	out := make([]string, 0, len(routes))
+	for _, route := range routes {
+		key := route.Method + " " + route.Pattern
+		if route.MethodFallback {
+			key += " fallback"
+		}
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// TestSSOUnmountedStaticArmReadsStartupRoutes: the route list the real cell gives the static arm for each httpapi listener
+// must be the one the startup assembly mounts on that listener (same routes, same MethodFallback flags).
+func TestSSOUnmountedStaticArmReadsStartupRoutes(t *testing.T) {
+	switchOff := mountedDeps(t, nil)
+	switchOff.SSODomains = nil
+	read, startup := controlRoutes(switchOff), assembledRoutes(t)
+	for _, name := range []string{"api-http", "internal-http", "billing-edge-http"} {
+		got, want := controlRouteKeys(read[name]), controlRouteKeys(startup[name])
+		if strings.Join(got, "\n") == strings.Join(want, "\n") {
+			continue
+		}
+		in := map[string]bool{}
+		for _, key := range want {
+			in[key] = true
+		}
+		var only []string
+		for _, key := range got {
+			if !in[key] {
+				only = append(only, key)
+			}
+		}
+		t.Errorf("%s: the static arm reads %d routes, startup mounts %d; %d only in the list the static arm reads (first: %q)",
+			name, len(got), len(want), len(only), strings.Join(append(only, "")[:1], ""))
+	}
+}
+
+// apiPlants builds the api listener as methodRoutes does and two plants of its control route: the GET route of the
+// control pattern becomes POST with MethodFallback in place and the pattern's POST route is dropped; in mimic the moved
+// route's handler answers CUSTOM with the router's own 405 (Allow, envelope, route), in plain it is unchanged.
+func apiPlants(t *testing.T) (routes, mimic, plain []httpapi.Route, build func([]httpapi.Route) (http.Handler, *syncBuffer)) {
+	t.Helper()
+	auth, err := policy.NewAuthenticator(newProbeStore(), quietLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes = Routes(Deps{Pool: &pgxpool.Pool{}, Guard: policy.NewGuard(auth, quietLogger()), Auth: auth}, quietLogger())
+	control := ssoUnmountedAPIControl
+	for _, route := range routes {
+		switch {
+		case route.Pattern == control.path && route.Method == http.MethodGet:
+			original := route.Handler
+			route.Method, route.MethodFallback = http.MethodPost, true
+			plain = append(plain, route)
+			route.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "CUSTOM" {
+					w.Header().Set("Allow", "GET, POST")
+					WriteError(w, r, httpapi.CodeMethodNotAllowed)
+					return
+				}
+				original.ServeHTTP(w, r)
+			})
+			mimic = append(mimic, route)
+		case route.Pattern == control.path && route.Method == http.MethodPost:
+		default:
+			mimic, plain = append(mimic, route), append(plain, route)
+		}
+	}
+	if len(mimic) != len(routes)-1 || len(plain) != len(routes)-1 {
+		t.Fatalf("the plants hold %d and %d routes, want %d", len(mimic), len(plain), len(routes)-1)
+	}
+	build = func(routes []httpapi.Route) (http.Handler, *syncBuffer) {
+		t.Helper()
+		logs := &syncBuffer{}
+		server, err := NewServer(apiTestConfig(), slog.New(slog.NewJSONHandler(logs, nil)), routes, policy.NewScope(auth, quietLogger()).Layers()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return server.Handler(), logs
+	}
+	return routes, mimic, plain, build
+}
+
+// fallback405 is a listener with one MethodFallback route on /zz/control whose handler answers every method with 405, the
+// given Allow header and body; its control is fallback405Control.
+func fallback405(t *testing.T, allow, body string) (http.Handler, *syncBuffer) {
+	t.Helper()
+	logs := &syncBuffer{}
+	cfg := apiTestConfig()
+	cfg.APIBillingEdgeAddress = "127.0.0.1:0"
+	server, err := NewEdgeServer(cfg, slog.New(slog.NewJSONHandler(logs, nil)), []httpapi.Route{{Method: http.MethodGet, Pattern: "/zz/control", MethodFallback: true,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if allow != "" {
+				w.Header().Set("Allow", allow)
+			}
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_, _ = w.Write([]byte(body))
+		})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server.Handler(), logs
+}
+
+var fallback405Control = listenerControl{http.MethodGet, "/zz/control", http.StatusMethodNotAllowed, "/zz/control"}
+
+// TestSSOUnmountedControlCatchesFallbackHandler405: a MethodFallback handler that answers CUSTOM with the router's own 405
+// (the same writer, Allow and route) must fail the control check of the listener it is planted in, with the route list
+// the real cell would read for that listener.
+func TestSSOUnmountedControlCatchesFallbackHandler405(t *testing.T) {
+	routes, mimic, _, build := apiPlants(t)
+	handler, logs := build(mimic)
+	if failure := controlFailure(t, handler, logs, ssoUnmountedAPIControl, routes); failure == "" {
+		t.Errorf("the control check passed a MethodFallback handler that writes the router's 405 itself (live arm alone: %q)",
+			controlLiveArm(t, handler, logs, ssoUnmountedAPIControl))
+	}
+}
+
+// TestSSOUnmountedControlRefusesMissingInputs: a missing route list for an httpapi listener, empty control fields and an
+// empty Allow token must each fail the check, never pass it.
+func TestSSOUnmountedControlRefusesMissingInputs(t *testing.T) {
+	_, _, plain, build := apiPlants(t)
+	t.Run("no route list for an httpapi listener", func(t *testing.T) {
+		handler, logs := build(plain)
+		if failure := controlFailure(t, handler, logs, ssoUnmountedAPIControl, nil); failure == "" {
+			t.Error("a nil route list for an httpapi listener control skipped both arms")
+		}
+	})
+	t.Run("empty control fields", func(t *testing.T) {
+		if failure := controlStaticArm([]httpapi.Route{{}}, listenerControl{}); failure == "" {
+			t.Error("the static arm matched an empty control to an empty route")
+		}
+	})
+	t.Run("empty Allow token for a control with no method", func(t *testing.T) {
+		handler, logs := fallback405(t, "", notAllowedBody)
+		control := fallback405Control
+		control.method = ""
+		if failure := controlLiveArm(t, handler, logs, control); failure == "" {
+			t.Error("the live arm matched an empty Allow token to an empty control method")
+		}
+	})
+}
+
+// TestSSOUnmountedLiveArmComparesRawBody: the live arm takes the router's 405 body byte for byte; one byte more fails it.
+func TestSSOUnmountedLiveArmComparesRawBody(t *testing.T) {
+	handler, logs := fallback405(t, http.MethodGet, notAllowedBody)
+	if failure := controlLiveArm(t, handler, logs, fallback405Control); failure != "" {
+		t.Fatalf("the exact body is refused: %s", failure)
+	}
+	for _, extra := range []string{"\n", " "} {
+		handler, logs = fallback405(t, http.MethodGet, notAllowedBody+extra)
+		if failure := controlLiveArm(t, handler, logs, fallback405Control); failure == "" {
+			t.Errorf("the live arm accepted the 405 body with %q appended", extra)
+		}
+	}
 }
 
 // startupListeners runs the production assembly (configureWith, every optional listener on) and builds the operator server

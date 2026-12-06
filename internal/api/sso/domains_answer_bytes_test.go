@@ -15,11 +15,11 @@ import (
 )
 
 // A 200 answer is written by json.Encoder: auth-service's JSON compacted (whitespace outside strings removed), with <, >, &,
-// U+2028 and U+2029 inside strings escaped as <, >, &,  ,  , and one trailing newline. The value
+// U+2028 and U+2029 inside strings escaped as backslash-u sequences (u003c, u003e, u0026, u2028, u2029), and one trailing newline. The value
 // is auth-service's, unchanged; the Content-Type stays application/json and no Content-Length other than the body's is sent.
 func TestSSODomainSuccessBodyIsTheEncoderFramedUpstreamJSON(t *testing.T) {
-	upstream := "{ \"domain\" : \"corp.example.test\",\n  \"note\": \"<b>a & b</b>  \", \"n\": [1, 2] }"
-	want := `{"domain":"corp.example.test","note":"<b>a & b</b>  ","n":[1,2]}` + "\n"
+	upstream := "{ \"domain\" : \"corp.example.test\",\n  \"note\": \"<b>a & b</b>\u2028\u2029\", \"n\": [1, 2] }"
+	want := "{\"domain\":\"corp.example.test\",\"note\":\"\\u003cb\\u003ea \\u0026 b\\u003c/b\\u003e\\u2028\\u2029\",\"n\":[1,2]}\n"
 	var upstreamValue any
 	if err := json.Unmarshal([]byte(upstream), &upstreamValue); err != nil {
 		t.Fatalf("the fixture is not JSON: %v", err)

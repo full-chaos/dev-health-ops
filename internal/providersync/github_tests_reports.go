@@ -641,8 +641,9 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // githubTestsMaxHeldReportRowsPerRun parsed rows held) and after it (githubTestsMaxReportRowsPerRun rows and
 // githubTestsMaxReportPayloadBytesPerDestination bytes per destination); the run_reports refusals are recorded as run_reports
 // per_run_cap, which advances too (CHAOS-14952). A refusal marker is independent of the mismatch marker (a refused report can
-// be a part, not the marked aggregate), and the markers share the bounded sample: one past it is counted in
-// skipped_artifacts_overflow and skipped_artifact_cause_overflow. The unit's observations merge by component and cause, so they
+// be a part, not the marked aggregate), and the markers share the bounded sample: one past it increments
+// skipped_artifacts_overflow and sets its cause flag in skipped_artifact_cause_overflow. The unit's observations merge by
+// component and cause, so they
 // can come from different runs; the stored per-run completeness row is the retained verdict for that attempt, not proof that a
 // later walk passed. These pairs permit an advance only when no observation of the unit blocks it (githubTestsBlocksWatermark);
 // reports_complete stays false either way.

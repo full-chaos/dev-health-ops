@@ -285,6 +285,10 @@ if [ "\${FAKE_UNREADABLE:-}" = 1 ]; then printf 'x\n' >"\$DRILL_DIR/evidence/unr
 if [ -n "\${DRILL_LEAK_VALUES_FILE:-}" ]; then printf '%s\n' 'fake-pg-password-0123456789ab' >"\$DRILL_LEAK_VALUES_FILE"; fi
 if [ "\${FAKE_UNREADABLE_VALUES:-}" = 1 ]; then chmod 000 "\$DRILL_LEAK_VALUES_FILE"; fi
 if [ "\${FAKE_LEAK:-}" = 1 ]; then printf '%s\n' 'leaked fake-pg-password-0123456789ab'; fi
+if [ "\${FAKE_EMPTY_SECRETS:-}" = 1 ]; then : >"\$DRILL_DIR/evidence/drill-password-secrets.json"; fi
+if [ "\${FAKE_EMPTY_VALUES:-}" = 1 ]; then : >"\$DRILL_LEAK_VALUES_FILE"; fi
+if [ "\${FAKE_SCANERR_DIR:-}" = 1 ]; then mkdir "\$(dirname "\$DRILL_LEAK_VALUES_FILE")/scan-err"; fi
+if [ "\${FAKE_EVIDENCE_0300:-}" = 1 ]; then chmod 300 "\$DRILL_DIR/evidence"; fi
 printf '%s\n%s\n' '$good_result' '$good_pw'
 exit "\${FAKE_RC:-0}"
 FAKE
@@ -496,6 +500,103 @@ rc=0
 GITHUB_OUTPUT="$root/gh6e" FAKE_LEAK=1 DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$root/run6e" DRILL_ARTIFACT_DIR="$root/art6e" bash "$ci" >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 1 && "$(cat "$root/gh6e" 2>/dev/null)" == "scan_complete=true" && ! -e "$root/art6e/console.txt" && -f "$root/art6e/evidence/summary.txt" && "$(head -n1 "$root/art6e/VERDICT")" == FAIL* ]] && r=ok || r=bad
 check "a complete scan that found a leak drops that file, publishes the cleared files and writes the marker" "$r"
+
+# CHAOS-14993: the scan fails closed on I/O bookkeeping, an empty inventory and a failed publication. Each case plants one failure
+# and wants exit 1, a VERDICT naming the cause, no scan_complete marker and nothing published but the VERDICT.
+mkdir -p "$root/fakebin2"
+real_rm="$(command -v rm)"
+real_cp="$(command -v cp)"
+cat >"$root/fakebin2/rm" <<FAKE
+#!/usr/bin/env bash
+for a in "\$@"; do
+  case "\$a" in -*) continue ;; esac
+  if [ "\${FAKE_RM_FAIL_LIST:-}" = 1 ]; then case "\$a" in *.list.*) echo "rm: planted failure" >&2; exit 1 ;; esac; fi
+  if [ "\${FAKE_RM_FAIL_OUTSIDE:-}" = 1 ]; then case "\$a" in "\$TMPDIR"/*) ;; *) echo "rm: planted failure" >&2; exit 1 ;; esac; fi
+done
+exec "$real_rm" "\$@"
+FAKE
+cat >"$root/fakebin2/cp" <<FAKE
+#!/usr/bin/env bash
+dest="\${*: -1}"
+case "\$dest" in "\$TMPDIR"/*) exec "$real_cp" "\$@" ;; esac
+if [ -n "\${FAKE_CP_FAIL_PUB:-}" ] && [ "\${dest##*/}" = "\$FAKE_CP_FAIL_PUB" ]; then echo "cp: planted failure" >&2; exit 1; fi
+"$real_cp" "\$@" || exit \$?
+if [ "\${FAKE_CP_VERDICT_DIR:-}" = 1 ] && [ "\${dest##*/}" = console.txt ]; then mkdir -p "\$(dirname "\$dest")/VERDICT"; fi
+exit 0
+FAKE
+chmod 755 "$root/fakebin2/rm" "$root/fakebin2/cp"
+fakepath="$root/fakebin2:$PATH"
+# a read error at one record: bash imports this exported function in the CI script and it wins over the builtin read
+# shellcheck disable=SC2016 # the function body is expanded by the child bash
+read_fail_fn='() { builtin read "$@"; local __s=$? __n="${!#}"; if [[ $__s -eq 0 && -n "${FAKE_READ_FAIL_ON:-}" && "${!__n}" == $FAKE_READ_FAIL_ON ]]; then return 1; fi; return $__s; }'
+run_ci() { # case name, then NAME=value env words; sets rc; out, gh, art, run and tmp live under $root/c-<case>
+  local c="$root/c-$1"
+  shift
+  mkdir -p "$c/tmp"
+  rc=0
+  env TMPDIR="$c/tmp" GITHUB_OUTPUT="$c/gh" DRILL_SCRIPT="$root/fakedrill.sh" DRILL_DIR="$c/run" DRILL_ARTIFACT_DIR="${ART:-$c/art}" "$@" bash "$ci" >"$c/out" 2>&1 || rc=$?
+}
+closed() { # case name, artifact dir: exit 1, no marker, only VERDICT, no registered value in the artifact or the job log
+  local c="$root/c-$1"
+  [[ "$rc" -eq 1 ]] && ! grep -qs 'scan_complete=true' "$c/gh" && only_verdict "$2" && ! grep -rqsF 'fake-pg-password-0123456789ab' "$2" "$c/out"
+}
+first() { head -n1 "$1/VERDICT" 2>/dev/null; }
+# R1a: the scan diagnostics file cannot be opened (EIO): no scan ran, so it is no leak and no complete scan
+run_ci r1a FAKE_SCANERR_DIR=1
+closed r1a "$root/c-r1a/art" && [[ "$(first "$root/c-r1a/art")" == "FAIL: scanner error on the scan diagnostics file" ]] && r=ok || r=bad
+check "R1a a scan diagnostics file that cannot be opened is a scanner error, no marker, VERDICT only" "$r"
+# R1b: a read error on the enumerated list before the console record: the unscanned console is never replayed
+run_ci r1b "BASH_FUNC_read%%=$read_fail_fn" "FAKE_READ_FAIL_ON=*/console.txt" FAKE_LEAK=1
+closed r1b "$root/c-r1b/art" && [[ "$(first "$root/c-r1b/art")" == "FAIL: scanner error on the file list" ]] && r=ok || r=bad
+check "R1b a read error on the file list before console.txt is a scanner error, the console is not printed, no marker" "$r"
+# R1c: a read error on the cleared list stops publication: no partial artifact is authorized
+run_ci r1c "BASH_FUNC_read%%=$read_fail_fn" "FAKE_READ_FAIL_ON=evidence/summary.txt"
+closed r1c "$root/c-r1c/art" && [[ "$(first "$root/c-r1c/art")" == "FAIL: publishing: "* ]] && r=ok || r=bad
+check "R1c a read error on the cleared list fails publishing, no marker, VERDICT only" "$r"
+# R1c-rm: a failed removal of the file list after a clean walk is a scanner error
+# shellcheck disable=SC1090,SC2030 # the fake PATH is for this subshell only
+o="$( (export PATH="$fakepath" FAKE_RM_FAIL_LIST=1; source "$ci"; leak_scan "$root/leak" "$root/leak-values") 2>&1 )" && rc=0 || rc=$?
+[[ "$rc" -eq 2 && "$o" == *"FAIL: scanner error on the file list"* ]] && r=ok || r=bad
+check "R1c-rm a failed removal of the file list is rc 2, not a clean scan" "$r"
+# R2a: a zero-byte *secrets*.json (jq reads 0 documents and exits 0) is an inventory error, also on a red drill
+run_ci r2a FAKE_EMPTY_SECRETS=1 FAKE_RC=1
+closed r2a "$root/c-r2a/art" && [[ "$(first "$root/c-r2a/art")" == "FAIL: scanner error: the secret inventory could not be collected" ]] && r=ok || r=bad
+check "R2a a zero-byte secrets file is an inventory error, no marker, VERDICT only" "$r"
+# R2b: a searchable but unreadable evidence directory (0300): the secrets files cannot be listed
+run_ci r2b FAKE_EVIDENCE_0300=1
+chmod 700 "$root/c-r2b/run/evidence"
+closed r2b "$root/c-r2b/art" && [[ "$(first "$root/c-r2b/art")" == "FAIL: scanner error: the secret inventory could not be collected" ]] && r=ok || r=bad
+check "R2b an unreadable evidence directory is an inventory error, no marker, VERDICT only" "$r"
+# R2c: a values file that cannot be read is a scanner error, not an empty value list
+mkdir -p "$root/r2c"
+printf 'x fake-pg-password-0123456789ab\n' >"$root/r2c/x.txt"
+# shellcheck disable=SC1090
+o="$( (source "$ci"; leak_scan "$root/r2c" "$root/no-such-values") 2>&1 )" && rc=0 || rc=$?
+[[ "$rc" -eq 2 && "$o" == *"FAIL: scanner error on the values file"* ]] && r=ok || r=bad
+check "R2c a values file that cannot be read is rc 2, not a scan of the shapes only" "$r"
+# R2d: a drill that exited 0 with no registered value has an incomplete inventory
+run_ci r2d FAKE_EMPTY_VALUES=1
+closed r2d "$root/c-r2d/art" && [[ "$(first "$root/c-r2d/art")" == "FAIL: scanner error: the secret inventory could not be collected" ]] && r=ok || r=bad
+check "R2d a drill that exited 0 with an empty values file is an inventory error, no marker, VERDICT only" "$r"
+# R3a: the artifact directory cannot be made (a read-only parent, as ENOSPC): the job log says FAIL, never PASS
+mkdir -p "$root/c-r3a/ro"
+chmod 500 "$root/c-r3a/ro"
+ART="$root/c-r3a/ro/art" run_ci r3a
+chmod 700 "$root/c-r3a/ro"
+[[ "$rc" -eq 1 ]] && grep -q '^FAIL: publishing: ' "$root/c-r3a/out" && ! grep -qx PASS "$root/c-r3a/out" && ! grep -qs 'scan_complete=true' "$root/c-r3a/gh" && r=ok || r=bad
+check "R3a an artifact directory that cannot be made prints FAIL: publishing, not PASS, no marker" "$r"
+# R3b: VERDICT cannot be written after the copies: the job log says FAIL, the copies are not left behind
+run_ci r3b PATH="$fakepath" FAKE_CP_VERDICT_DIR=1
+closed r3b "$root/c-r3b/art" && grep -q '^FAIL: publishing: ' "$root/c-r3b/out" && ! grep -qx PASS "$root/c-r3b/out" && r=ok || r=bad
+check "R3b a VERDICT write that fails after the copies prints FAIL: publishing, not PASS, VERDICT only" "$r"
+# R3c: a copy that fails after a leak keeps the leak first and adds the publication failure
+run_ci r3c PATH="$fakepath" FAKE_CP_FAIL_PUB=summary.txt FAKE_LEAK=1
+closed r3c "$root/c-r3c/art" && [[ "$(first "$root/c-r3c/art")" == "FAIL: leak in console.txt" ]] && grep -q '^FAIL: publishing: ' "$root/c-r3c/art/VERDICT" && grep -qx 'FAIL: leak in console.txt' "$root/c-r3c/out" && grep -q '^FAIL: publishing: ' "$root/c-r3c/out" && r=ok || r=bad
+check "R3c a copy failure after a leak reports the leak first and the publication failure after it" "$r"
+# R3d: a cleanup that fails leaves no copied file in the upload directory and is reported
+run_ci r3d PATH="$fakepath" FAKE_CP_FAIL_PUB=summary.txt FAKE_RM_FAIL_OUTSIDE=1
+closed r3d "$root/c-r3d/art" && grep -qx 'FAIL: publishing: removing the private publication directory failed' "$root/c-r3d/out" && r=ok || r=bad
+check "R3d a failed cleanup leaves only the VERDICT in the upload directory and is reported" "$r"
 
 [[ "$fails" -eq 0 ]] || { echo "drill-auth-pitr_test: $fails failure(s)" >&2; exit 1; }
 echo "drill-auth-pitr_test: ok"

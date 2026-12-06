@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -205,16 +204,16 @@ func TestTurningTheSwitchOffIsANarrowing(t *testing.T) {
 			}
 			// What the operator sees: the printed acknowledgement token and the structured refusal record carry the pin,
 			// each as the complete value.
-			tokens := ackTokenPattern.FindAllStringSubmatch(err.Error(), -1)
-			if len(tokens) != 1 || tokens[0][1] != c.digest {
-				t.Fatalf("the refusal prints the acknowledgement tokens %q, want exactly one -ack-grant-narrowing=%s:\n%v", tokens, c.digest, err)
+			wantArgument := "-ack-grant-narrowing=" + c.digest
+			if arguments := ackArguments(err.Error()); len(arguments) != 1 || arguments[0] != wantArgument {
+				t.Fatalf("the refusal prints the re-run arguments %q, want exactly one %q:\n%v", arguments, wantArgument, err)
 			}
 			records := refusalRecords(t, logs.String())
 			if len(records) != 1 {
 				t.Fatalf("%d structured refusal records, want exactly 1:\n%s", len(records), logs.String())
 			}
-			if records[0].level != "ERROR" {
-				t.Fatalf("the structured refusal record is at level %q, want ERROR", records[0].level)
+			if len(records[0].levels) != 1 || records[0].levels[0] != "ERROR" {
+				t.Fatalf("the structured refusal record's top-level level fields = %q, want exactly one \"ERROR\"", records[0].levels)
 			}
 			if len(records[0].digests) != 1 || records[0].digests[0] != c.digest {
 				t.Fatalf("the structured refusal record's top-level digest fields = %q, want exactly one %q", records[0].digests, c.digest)
@@ -238,16 +237,33 @@ func TestTurningTheSwitchOffIsANarrowing(t *testing.T) {
 	}
 }
 
-// ackTokenPattern takes the complete value after -ack-grant-narrowing= (up to a space or the ':' the refusal prints next).
-var ackTokenPattern = regexp.MustCompile(`-ack-grant-narrowing=([^\s:]*)`)
+// ackArguments returns each whole argument the refusal prints between "re-run with " and the ":\n" that opens its lost
+// list (the rest of the message when no ":\n" follows).
+func ackArguments(message string) []string {
+	const lead = "re-run with "
+	var arguments []string
+	for rest := message; ; {
+		start := strings.Index(rest, lead)
+		if start < 0 {
+			return arguments
+		}
+		rest = rest[start+len(lead):]
+		end := strings.Index(rest, ":\n")
+		if end < 0 {
+			return append(arguments, rest)
+		}
+		arguments = append(arguments, rest[:end])
+		rest = rest[end+len(":\n"):]
+	}
+}
 
 type refusalRecord struct {
-	level   string
+	levels  []string
 	digests []string
 }
 
-// refusalRecords decodes each JSON log line whose top-level msg is the narrowing refusal, keeping its top-level level and
-// every top-level digest field (a duplicated key is kept twice; a nested digest is not top-level).
+// refusalRecords decodes each JSON log line whose top-level msg is the narrowing refusal, keeping every top-level level
+// and digest field (a duplicated key is kept twice; a nested one is not top-level).
 func refusalRecords(t *testing.T, logs string) []refusalRecord {
 	t.Helper()
 	var records []refusalRecord
@@ -277,7 +293,7 @@ func refusalRecords(t *testing.T, logs string) []refusalRecord {
 			case "msg":
 				msg = text
 			case "level":
-				record.level = text
+				record.levels = append(record.levels, text)
 			case "digest":
 				record.digests = append(record.digests, text)
 			}

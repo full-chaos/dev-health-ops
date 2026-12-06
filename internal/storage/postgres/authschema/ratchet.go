@@ -88,7 +88,7 @@ func (e *NarrowingError) Error() string {
 	}
 	return fmt.Sprintf(
 		"%v (schema %q, role %q); nothing was changed. If this narrowing is deliberate, "+
-			"re-run with -ack-grant-narrowing=%s:\n%s",
+			"re-run with x-ack-grant-narrowing=%s:\n%s",
 		ErrRuntimeGrantsNarrowed, e.Schema, e.Role, e.Digest, strings.Join(lines, "\n"),
 	)
 }

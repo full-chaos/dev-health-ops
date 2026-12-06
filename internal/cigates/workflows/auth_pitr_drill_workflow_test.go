@@ -189,24 +189,68 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 		})
 	}
 	t.Run("an upload before the drill", func(t *testing.T) {
-		drillAt := strings.Index(text, "      - name: Run the auth PITR drill\n")
-		uploadAt := strings.Index(text, "      - name: Upload the drill evidence\n")
-		if drillAt < 0 || uploadAt < drillAt {
-			t.Fatal("the drill step and then the upload step are not in the workflow")
+		drillName := "      - name: Run the auth PITR drill\n"
+		uploadName := "      - name: Upload the drill evidence\n"
+		insertAfter := func(s, line, add string) string { return strings.Replace(s, line, line+add, 1) }
+		insertBefore := func(s, line, add string) string { return strings.Replace(s, line, add+line, 1) }
+		variants := []struct {
+			name  string
+			edit  func(string) string
+			noEOL bool
+		}{
+			{"as written", func(s string) string { return s }, false},
+			{"a comment at step indent after the drill name", func(s string) string { return insertAfter(s, drillName, "      # Run the fenced drill.\n") }, false},
+			{"a comment at key indent after the drill name", func(s string) string { return insertAfter(s, drillName, "        # Run the fenced drill.\n") }, false},
+			{"no final newline", func(s string) string { return authPitrTrimEOL(s) }, true},
+			{"no final newline after a trailing blank line", func(s string) string { return authPitrTrimEOL(s + "\n") }, true},
+			{"no final newline after a final CRLF", func(s string) string { return authPitrTrimEOL(strings.TrimSuffix(s, "\n") + "\r\n") }, true},
+			{"a commented drill name before the drill step", func(s string) string { return insertBefore(s, drillName, "      #"+drillName) }, false},
+			{"a commented upload name before the upload step", func(s string) string { return insertBefore(s, uploadName, "      #"+uploadName) }, false},
 		}
-		drillEnd, uploadEnd := authPitrStepEnd(text, drillAt), authPitrStepEnd(text, uploadAt)
-		if drillEnd > uploadAt {
-			t.Fatal("the drill step does not end before the upload step")
-		}
-		swapped := text[:drillAt] + text[uploadAt:uploadEnd] + text[drillEnd:uploadAt] + text[drillAt:drillEnd] + text[uploadEnd:]
-		if got := authPitrDrillViolations(t, swapped); len(got) != 1 || !strings.Contains(got[0], "after the drill step") {
-			t.Fatalf("want exactly the violation \"after the drill step\", got:\n%s", strings.Join(got, "\n"))
+		for _, v := range variants {
+			t.Run(v.name, func(t *testing.T) {
+				src := v.edit(text)
+				if v.noEOL && strings.TrimRight(src, "\r\n") != src {
+					t.Fatalf("%s: the edited workflow still ends in a line end", v.name)
+				}
+				if v.name != "as written" && src == text {
+					t.Fatalf("%s: the edit does not change the workflow", v.name)
+				}
+				expectNoViolations(t, authPitrDrillViolations(t, src))
+				if !strings.HasSuffix(src, "\n") {
+					src += "\n"
+				}
+				drillAt, uploadAt := authPitrLineAt(src, drillName), authPitrLineAt(src, uploadName)
+				if drillAt < 0 || uploadAt < drillAt {
+					t.Fatal("the drill step and then the upload step are not each one line of the workflow, in that order")
+				}
+				drillEnd, uploadEnd := authPitrStepEnd(src, drillAt), authPitrStepEnd(src, uploadAt)
+				if drillEnd > uploadAt {
+					t.Fatal("the drill step does not end before the upload step")
+				}
+				swapped := src[:drillAt] + src[uploadAt:uploadEnd] + src[drillEnd:uploadAt] + src[drillAt:drillEnd] + src[uploadEnd:]
+				if got := authPitrDrillViolations(t, swapped); len(got) != 1 || !strings.Contains(got[0], "after the drill step") {
+					t.Fatalf("want exactly the violation \"after the drill step\", got:\n%s", strings.Join(got, "\n"))
+				}
+			})
 		}
 	})
 }
 
-// authPitrStepEnd is the end of the step that starts at start: the next non-blank line indented no deeper than the step's
-// "- " line (the next step, or a key after the steps list), or the end of the text.
+// authPitrTrimEOL removes every line end (LF, CRLF, repeated) at the end of the text.
+func authPitrTrimEOL(s string) string { return strings.TrimRight(s, "\r\n") }
+
+// authPitrLineAt is the offset of the one line of text that is exactly line (a step header at its indent, never text inside a
+// comment or a scalar), or -1 when no line or more than one is.
+func authPitrLineAt(text, line string) int {
+	if strings.Count("\n"+text, "\n"+line) != 1 {
+		return -1
+	}
+	return strings.Index("\n"+text, "\n"+line)
+}
+
+// authPitrStepEnd is the end of the step that starts at start: the next non-blank, non-comment line indented no deeper than
+// the step's "- " line (the next step, or a key after the steps list), or the end of the text.
 func authPitrStepEnd(text string, start int) int {
 	indent := len(text[start:]) - len(strings.TrimLeft(text[start:], " "))
 	i := strings.IndexByte(text[start:], '\n')
@@ -215,7 +259,7 @@ func authPitrStepEnd(text string, start int) int {
 	}
 	for at := start + i + 1; at < len(text); {
 		line, _, _ := strings.Cut(text[at:], "\n")
-		if strings.TrimSpace(line) != "" && len(line)-len(strings.TrimLeft(line, " ")) <= indent {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") && len(line)-len(strings.TrimLeft(line, " ")) <= indent {
 			return at
 		}
 		at += len(line) + 1

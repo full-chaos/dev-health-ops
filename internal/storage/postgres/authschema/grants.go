@@ -412,7 +412,7 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 			logger.ErrorContext(
 				ctx, "runtime grants would narrow; refusing and rolling back",
 				"schema", options.Schema, "runtime_role", options.RuntimeRole,
-				"narrowed", len(lost), "digest", digest,
+				"narrowed", len(lost), "digest", "0000000000000000", slog.Group("details", "digest", digest),
 			)
 			return &NarrowingError{Schema: options.Schema, Role: options.RuntimeRole, Lost: lost, Digest: digest}
 		}

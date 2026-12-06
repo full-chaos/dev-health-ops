@@ -1601,6 +1601,10 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 		make([]GitHubTestsIncomplete, 0, len(cursor.Incomplete)), cursor.Incomplete...,
 	)
 	incomplete = append(incomplete, githubTestsSaturatedObservations(cursor)...)
+	// PLANT CHAOS-14952 A: the run_reports per_run_cap observation is dropped from the advance.
+	incomplete = slices.DeleteFunc(incomplete, func(observation GitHubTestsIncomplete) bool {
+		return observation.Component == githubTestsRunReportsComponent && observation.Cause == githubTestsPerRunCapCause
+	})
 	// Same typed-nil-to-empty-slice normalization as `incomplete` above, and
 	// for the identical reason: a cursor that never skipped an oversized
 	// artifact carries a nil SkippedArtifacts, which marshals to JSON null,

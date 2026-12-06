@@ -266,6 +266,47 @@ func TestGitHubTestsRunReportsAdmitOnTheFinalKeptSet(t *testing.T) {
 	}
 }
 
+// CHAOS-14952: a mismatched participant refused with per_run_cap is not committed whole. The final batch, which carries the
+// advance, must still show that loss: reports_complete false, the run_reports per_run_cap observation, and the participant's
+// per_run_cap marker beside its aggregate_mismatch marker.
+func TestGitHubTestsRunReportsCappedMismatchParticipantStaysMarkedOnTheAdvance(t *testing.T) {
+	artifacts, late, _ := matrixLegs(matrixLegsLayout{shards: 2}, true, false)
+	for index := range artifacts {
+		if artifacts[index].id == late {
+			artifacts[index].extra = map[string]string{"test.log": matrixJobLog()}
+		}
+	}
+	artifacts = append(artifacts, rowsArtifact{id: "7", body: githubTestsNamedMultiSuiteJUnit("unrelated-", (githubTestsMaxReportRowsPerRun-9)/2)})
+	walk, _ := matrixRoleWalk(t, []string{"1", "2", "3", "4", "5", "6", "7"}, artifacts)
+	if walk.final.Watermark == nil {
+		t.Fatal("the watermark was withheld; want the advance (per_run_cap and aggregate_mismatch both advance)")
+	}
+	if complete, ok := walk.final.Result[GitHubTestsResultKeyReportsComplete].(bool); !ok || complete {
+		t.Fatalf("final reports_complete=%v, want false: the capped participant's rows were not written",
+			walk.final.Result[GitHubTestsResultKeyReportsComplete])
+	}
+	incomplete, _ := walk.final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	runReports := map[string]int{}
+	for _, observation := range incomplete {
+		if observation.Component == githubTestsRunReportsComponent {
+			runReports[observation.Cause] = observation.Count
+		}
+	}
+	if runReports[githubTestsPerRunCapCause] != 1 || runReports[githubTestsAggregateMismatchCause] == 0 {
+		t.Fatalf("final incomplete %+v, want run_reports per_run_cap x1 and aggregate_mismatch on the advance", incomplete)
+	}
+	markers, _ := walk.final.Result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	var lateCauses []string
+	for _, marker := range markers {
+		if marker.ArtifactID == late {
+			lateCauses = append(lateCauses, marker.Cause)
+		}
+	}
+	if !slices.Contains(lateCauses, githubTestsPerRunCapCause) || !slices.Contains(lateCauses, githubTestsAggregateMismatchCause) {
+		t.Fatalf("final markers of the late artifact %s: %v, want per_run_cap beside aggregate_mismatch", late, lateCauses)
+	}
+}
+
 const (
 	coverageMissLCOV      = "TN:\nSF:foo.go\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nend_of_record\n"
 	coverageMissCobertura = `<coverage lines-valid="2" lines-covered="1"><packages><package name="example"><classes><class filename="foo.go">` +

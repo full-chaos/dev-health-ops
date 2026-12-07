@@ -125,6 +125,12 @@ func issuerRefusedTheOrg(err error) bool {
 	return errors.As(err, &refused) && refused.Status == http.StatusForbidden && refused.Reason == "not_entitled"
 }
 
+// callerSessionEnded reports whether the issue route refused the new session
+// because the caller's own session (the predecessor) ended first.
+func callerSessionEnded(err error) bool {
+	return errors.Is(err, sessionissue.ErrSessionEnded)
+}
+
 // orgGone reports whether orgID has no organizations row. A failed read
 // reports false: the caller keeps its 503.
 func orgGone(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) bool {

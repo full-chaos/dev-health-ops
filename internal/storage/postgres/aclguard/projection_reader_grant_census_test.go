@@ -57,19 +57,33 @@ func TestOnlyTheKnownPassesGrantOnCredentialProjection(t *testing.T) {
 	}
 }
 
-// sessionReaderGrantWords names each privilege a GRANT in the session reader source gives other than SELECT and USAGE.
-// "REVOKE GRANT OPTION FOR <privilege>" takes a grant option away, so it is a revoke and is not named; a GRANT OPTION
-// without the REVOKE is.
+// sessionReaderGrantWords names each privilege a GRANT in the session reader source gives other than SELECT and USAGE,
+// every privilege of a comma list. "REVOKE GRANT OPTION FOR <privilege>" takes a grant option away, so it is a revoke
+// and is not named; a GRANT OPTION without the REVOKE, and WITH GRANT OPTION, are named OPTION.
 func sessionReaderGrantWords(src string) []string {
 	var words []string
-	for _, m := range regexp.MustCompile(`\b(REVOKE\s+)?GRANT\s+(OPTION\s+FOR\s+)?(\w+)`).FindAllStringSubmatch(src, -1) {
+	grant := regexp.MustCompile(`\bWITH\s+GRANT\s+OPTION\b|\b(REVOKE\s+)?GRANT\s+(OPTION\s+FOR\s+)?(?:([^\n;"\x60]*?)\s+(?:ON|TO)\b|(\w+))`)
+	columns := regexp.MustCompile(`\([^)]*\)`)
+	for _, m := range grant.FindAllStringSubmatch(src, -1) {
 		switch {
+		case strings.HasPrefix(m[0], "WITH"):
+			words = append(words, "OPTION")
+			continue
 		case m[2] != "" && m[1] != "":
 			continue
 		case m[2] != "":
 			words = append(words, "OPTION")
-		case m[3] != "SELECT" && m[3] != "USAGE":
-			words = append(words, m[3])
+			continue
+		}
+		list := m[3]
+		if list == "" {
+			list = m[4]
+		}
+		for _, part := range strings.Split(columns.ReplaceAllString(list, ""), ",") {
+			fields := strings.Fields(part)
+			if len(fields) > 0 && fields[0] != "SELECT" && fields[0] != "USAGE" {
+				words = append(words, fields[0])
+			}
 		}
 	}
 	return words
@@ -91,5 +105,23 @@ func TestSessionReaderGrantCensusTellsARevokeOfTheGrantOptionFromAGrant(t *testi
 	}
 	if got := sessionReaderGrantWords("REVOKE GRANT OPTION FOR USAGE ON SCHEMA %s FROM %s"); len(got) != 0 {
 		t.Fatalf("a revoke of the grant option alone is named: %v", got)
+	}
+}
+
+// Every privilege of a comma list is named, a GRANT OPTION given by WITH GRANT OPTION is named OPTION, and a revoke of
+// the grant option stays allowed.
+func TestSessionReaderGrantCensusNamesEveryPrivilegeInTheList(t *testing.T) {
+	for _, c := range []struct {
+		src  string
+		want []string
+	}{
+		{"GRANT SELECT (principal_id), UPDATE (principal_id) ON auth.workloads TO go_api", []string{"UPDATE"}},
+		{"GRANT SELECT, INSERT ON auth.workloads TO go_api", []string{"INSERT"}},
+		{"GRANT USAGE ON SCHEMA auth TO go_api WITH GRANT OPTION", []string{"OPTION"}},
+		{"REVOKE GRANT OPTION FOR USAGE ON SCHEMA auth FROM go_api", nil},
+	} {
+		if got := sessionReaderGrantWords(c.src); !slices.Equal(got, c.want) {
+			t.Errorf("sessionReaderGrantWords(%q) = %v, want %v", c.src, got, c.want)
+		}
 	}
 }

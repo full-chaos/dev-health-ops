@@ -19,6 +19,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/session"
 	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
 	"github.com/full-chaos/dev-health-ops/internal/auth/authapi"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
 // movedRuling retires, on the in-process run only, the steps of the go-api credential routes whose local body is gone
@@ -30,7 +31,7 @@ const movedRuling = "acp 2026-11-09T00:07Z Q9 (a2), CHAOS-13362: go-api serves n
 // no store, so a handler that would read or write answers something else (or panics) and is not moved.
 func movedRoutes(t *testing.T) map[string]bool {
 	t.Helper()
-	t.Setenv(usersowned.Env, "false")
+	t.Setenv(usersownedswitch.Env, "false")
 	auth := &policy.Authenticator{}
 	locals := map[string]http.Handler{}
 	routes := session.Routes(session.Deps{Pool: &pgxpool.Pool{}, Guard: policy.NewGuard(auth, slog.New(slog.DiscardHandler)), Auth: auth,

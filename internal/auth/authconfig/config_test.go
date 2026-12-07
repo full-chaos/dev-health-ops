@@ -417,7 +417,7 @@ func TestEveryDeclaredOptionResolves(t *testing.T) {
 	}
 
 	for _, option := range Options() {
-		// AUTH_USERS_OWNED resolves in CheckUsersOwned only (TestCheckUsersOwnedWarnsOnceForEveryValueButTrue).
+		// AUTH_USERS_OWNED resolves in usersownedswitch.Observe only (TestObserveWarnsOncePerCallForEveryValueButTrue).
 		if option.Secret || option.Env == EnvUsersOwned {
 			continue
 		}

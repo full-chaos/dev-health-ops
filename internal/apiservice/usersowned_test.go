@@ -38,7 +38,7 @@ func parseUsersOwnedFor(t *testing.T, values map[string]string) error {
 	if err != nil {
 		t.Fatalf("proxy config: %v", err)
 	}
-	return ParseUsersOwned(lookup, proxy, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	return ParseUsersOwned(proxy)
 }
 
 func withUsersOwned(value *string) map[string]string {

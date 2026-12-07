@@ -75,6 +75,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
 	"github.com/full-chaos/dev-health-ops/internal/platform/lifecycle"
 	"github.com/full-chaos/dev-health-ops/internal/platform/shell"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/platform/version"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	schedsync "github.com/full-chaos/dev-health-ops/internal/scheduler/sync"
@@ -398,6 +399,7 @@ func configureWith(
 	adjust func(*Deps),
 ) ([]lifecycle.Component, error) {
 	removedenv.ObserveOrgsOwned(ctx, envsecrets.ProcessLookup, logger)
+	usersownedswitch.Observe(ctx, envsecrets.ProcessLookup, logger)
 	warnRetiredJWTSecretKey(ctx, envsecrets.ProcessLookup, logger)
 	warnSharedStateSecret(ctx, cfg, logger)
 	if err := checkTrustedProxies(logger); err != nil {
@@ -420,7 +422,7 @@ func configureWith(
 		return nil, err
 	}
 	deps.ACRRevoker, deps.ACROrgRevoker = acrRevokers(envsecrets.ProcessLookup, logger)
-	if err := ParseUsersOwned(envsecrets.ProcessLookup, authProxy, logger); err != nil {
+	if err := ParseUsersOwned(authProxy); err != nil {
 		closeComponents(depComponents)
 		return nil, dependencyFailure(ctx, logger, "api_users_owned", "api_users_owned_config_invalid", err)
 	}

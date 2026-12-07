@@ -14,7 +14,7 @@ import (
 // happens only in the first Execute of a process, so no earlier cell may have installed the provider.
 //
 // auth-service ticks auth_users_owned_ignored_total{value_class} into the provider it installs at start: the tick is
-// read back from that provider's own source, so a CheckUsersOwned that runs before apimetrics.Install fails here.
+// read back from that provider's own source, so a usersownedswitch.Observe that runs before apimetrics.Install fails here.
 func TestAuthServiceExportsTheUsersOwnedIgnoredTickForAGarbageValue(t *testing.T) {
 	var logs, stderr bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())

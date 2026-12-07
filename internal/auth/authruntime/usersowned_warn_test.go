@@ -41,7 +41,7 @@ func usersOwnedWarns(t *testing.T, logs string) []string {
 	return values
 }
 
-// auth-service reads AUTH_USERS_OWNED once at start through authconfig.CheckUsersOwned: unset, empty or false (in the
+// auth-service reads AUTH_USERS_OWNED once at start through usersownedswitch.Observe: unset, empty or false (in the
 // environment or as --users-owned) logs exactly one WARN naming the switch and the value class (never the value), true logs none, and every
 // value serves the users routes (owned); a value that is not true or false is one WARN too and runs owned.
 func TestAuthServiceWarnsOnceAndRunsOwnedForEveryUsersOwnedValueButTrue(t *testing.T) {

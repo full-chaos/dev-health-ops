@@ -45,6 +45,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"github.com/full-chaos/dev-health-ops/internal/platform/removedenv"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/platform/version"
 	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
@@ -169,7 +170,7 @@ func execute(
 		return 0
 	}
 	if !*check {
-		_ = authconfig.CheckUsersOwned(lookup, logger)
+		usersownedswitch.Observe(parent, lookup, logger)
 		authconfig.WarnInvalidOwnedSwitches(lookup, logger, false, authconfig.EnvSSOProvidersOwned, authconfig.EnvOrgWritesOwned)
 		authconfig.WarnInvalidPlatformRolesSwitch(lookup, logger, false)
 	}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
 // go-api serves no local body on the six credential routes: whatever
@@ -17,7 +18,7 @@ func TestCredentialRoutesAnswerTheOwnedAnswerWhateverTheSwitch(t *testing.T) {
 	want := httptest.NewRecorder()
 	usersowned.Write(want)
 	for _, env := range []string{"", "false", "true"} {
-		t.Setenv(usersowned.Env, env)
+		t.Setenv(usersownedswitch.Env, env)
 		h := handlers{}
 		for name, serve := range map[string]http.HandlerFunc{
 			"register":            h.register,

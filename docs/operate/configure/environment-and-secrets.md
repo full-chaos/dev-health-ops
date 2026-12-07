@@ -55,7 +55,7 @@ for issuers, consumers, storage and expiry.
 | Process | Settings and purpose |
 | --- | --- |
 | auth-service | `AUTH_DATABASE_URI` or `AUTH_DATABASE_URI_FILE` for the unprivileged runtime login; `AUTH_SIGNING_KEY_FILE` or a key set for Ed25519 signing; `AUTH_TOKEN_ISSUER_URL` for the HTTPS issuer. |
-| go-api and query-api | `AUTH_ACCESS_TOKEN_ISSUER` must match the issuer exactly. They verify public JWKS keys. `AUTH_PROXY_SESSIONS=true` enables the auth-service session path. go-api always runs users-owned: it does not start unless `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and `AUTH_PROXY_CREDENTIALS` are `true`, and it ignores an unset or `false` `AUTH_USERS_OWNED` with one WARN line. |
+| go-api and query-api | `AUTH_ACCESS_TOKEN_ISSUER` must match the issuer exactly. They verify public JWKS keys. `AUTH_PROXY_SESSIONS=true` enables the auth-service session path. go-api always runs users-owned: it does not start unless `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and `AUTH_PROXY_CREDENTIALS` are `true`, and it ignores any `AUTH_USERS_OWNED` value but `true` with one WARN line (the value is never logged). |
 | go-api auth-service client | `AUTH_PROXY_URL`, `AUTH_WORKLOAD_ISSUER`, and exactly one of `AUTH_WORKLOAD_SUBJECT_FILE` or `AUTH_WORKLOAD_BOOTSTRAP_FILE`. The file supplies a workload-exchange subject, not a user token. |
 | Web | `AUTH_SECRET` or `NEXTAUTH_SECRET` protects its Auth.js session cookie. Keep it separate from backend signing and link secrets. |
 | Auth migration command | `AUTH_MIGRATION_DATABASE_URI` or `AUTH_MIGRATION_DATABASE_URI_FILE`. Never inject it into a long-running service. |

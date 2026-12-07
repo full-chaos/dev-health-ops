@@ -15,6 +15,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/passwordpolicy"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
+	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
 const usersCreateVerb = "users-create"
@@ -41,7 +43,7 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 	if code, ok := cli.ParseFlags(flags, env.Stderr, env.Args); !ok {
 		return code
 	}
-	checkUsersOwned(env)
+	usersownedswitch.Observe(ctx, env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo))
 	if flags.NArg() != 0 || strings.TrimSpace(*email) == "" || !*passwordStdin {
 		fmt.Fprintln(env.Stderr, "argument error: -email and -password-stdin are required and positional arguments are not accepted")
 		return cli.ExitUsage

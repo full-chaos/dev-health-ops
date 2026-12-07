@@ -243,7 +243,7 @@ auth-service, `auth-migrate` and the grants pass always run as if auth-service o
 
 go-api always acts as if auth-service owns users. It writes no `public.users` row: the admin users writes go to the user-admin routes above, and the credential routes go to auth-service.
 
-- `AUTH_USERS_OWNED` (go-api): `true` is accepted. Unset, empty or `false` is ignored: go-api writes one WARN line per process (`AUTH_USERS_OWNED ignored: users are owned`, with the name and the value) and acts as owned. Any other value is a start-up error.
+- `AUTH_USERS_OWNED` (go-api): read once at start. `true` (any case) is accepted and logs nothing. Any other value (unset, empty, `false` or a value that is not a bool) is ignored with one WARN line per process (`AUTH_USERS_OWNED ignored: users are owned`, with the name, a `value_class` of `unset`, `empty`, `false` or `invalid`, and the value length; never the value) and one tick of the counter `auth_users_owned_ignored_total{value_class}`; go-api starts and acts as owned. go-api still does not start while `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` or `AUTH_PROXY_CREDENTIALS` is off.
 - go-api does not start unless `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and `AUTH_PROXY_CREDENTIALS` are `true`. The start error names all three, the ones that are off, and the fix: set them, with `AUTH_PROXY_URL` naming a running auth-service and the workload inputs (the chart does this at `authService.phase` 4).
 - There is no go-api flip-back to local users writes. To roll back go-api, revert the go-api image.
 
@@ -268,7 +268,7 @@ An owned switch is `true` or `false` (any case, with or without spaces around it
 
 | Switch | Read by | A value that is not `true` or `false` reads as | WARN line and counter |
 | --- | --- | --- | --- |
-| `AUTH_USERS_OWNED` | auth-service, `auth-migrate` | owned (as every value but `true`) | See [Users owned](#users-owned). go-api refuses the start on it. |
+| `AUTH_USERS_OWNED` | auth-service, `auth-migrate` | owned (as every value but `true`) | See [Users owned](#users-owned). go-api ignores it the same way and refuses the start only for a proxy flag that is off. |
 | `AUTH_SSO_PROVIDERS_OWNED` | auth-service, `auth-migrate` | off | `AUTH_SSO_PROVIDERS_OWNED ignored: not true or false, the switch is off`; auth-service ticks `auth_owned_switch_ignored_total{name}`. go-api: one WARN line, off. |
 | `AUTH_ORG_WRITES_OWNED` | auth-service, `auth-migrate` | off | `AUTH_ORG_WRITES_OWNED ignored: not true or false, the switch is off`; auth-service ticks `auth_owned_switch_ignored_total{name}`. go-api: off, with its own WARN line and tick (see [go-api auth switch values](#go-api-auth-switch-values)). |
 | `AUTH_SSO_DOMAIN_PROOFS` | auth-service | off | `AUTH_SSO_DOMAIN_PROOFS ignored: not true or false, the switch is off`; auth-service ticks `auth_owned_switch_ignored_total{name}`. go-api: see [SSO domain proof routes](#sso-domain-proof-routes). |

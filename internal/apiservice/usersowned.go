@@ -2,19 +2,14 @@ package apiservice
 
 import (
 	"fmt"
-	"log/slog"
 	"strings"
-
-	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
 )
 
-// ParseUsersOwned checks the retired users switch (usersowned.Check: a value that is not a bool is an error, any value
-// but true is one WARN). Users are owned, so the routes that write public.users are served by auth-service: go-api
-// refuses to start unless the sessions, local login and credentials aggregates are proxied to it.
-func ParseUsersOwned(lookup func(string) (string, bool), proxy AuthProxyConfig, logger *slog.Logger) error {
-	if err := usersowned.Check(lookup, logger); err != nil {
-		return err
-	}
+// ParseUsersOwned checks what users-owned needs from the proxy config: the switch AUTH_USERS_OWNED is read once by
+// usersownedswitch.Observe at start and never refuses a start. Users are owned, so the routes that write public.users
+// are served by auth-service: go-api refuses to start unless the sessions, local login and credentials aggregates are
+// proxied to it.
+func ParseUsersOwned(proxy AuthProxyConfig) error {
 	var off []string
 	for _, aggregate := range []AuthAggregate{AuthSessions, AuthLocalLogin, AuthCredentials} {
 		if !proxy.Enabled(aggregate) {

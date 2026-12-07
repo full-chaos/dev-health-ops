@@ -7,8 +7,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
+	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
 )
 
@@ -19,6 +21,25 @@ func (h *handlers) updateOrganizationRow(ctx context.Context, orgID uuid.UUID, p
 		return h.store.updateOrganizationTier(ctx, orgID, patch.Tier, h.tierIntents)
 	}
 	return h.store.updateOrganization(ctx, orgID, patch, authActive)
+}
+
+// unknownTier is true for a tier outside community, team and enterprise; a nil tier (a PATCH that names none) is not.
+func unknownTier(tier *string) bool {
+	if tier == nil {
+		return false
+	}
+	_, known := licensing.TierRank(*tier)
+	return !known
+}
+
+// refuseBody answers the admin org create and PATCH body refusals: 422 for a body shape error, else 400 for a tier
+// outside the list, before any store or auth-service call. It sits in this file so orgs.go keeps its cited lines.
+func refuseBody(w http.ResponseWriter, errs pybody.Errors) {
+	if len(errs) > 0 {
+		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
+		return
+	}
+	policy.WriteDetail(w, http.StatusBadRequest, "Invalid tier", nil)
 }
 
 // adminUpdateInAuth sends the PATCH's name, description and settings to auth-service while it owns the organization

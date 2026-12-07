@@ -1,6 +1,7 @@
 package devhealth_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ var otelNonReaderImages = []string{"dev-health-web", "postgres", "valkey", "clic
 // otelReaderContainers must appear in the renders below: a render set that stops producing one of them fails.
 var otelReaderContainers = []string{
 	"go-api", "query-api", "auth-service", "auth-migrate", "auth-grants", "auth-backfill",
-	"provision-roles", "river-migrate", "route-activate-", "done",
+	"provision-roles", "river-migrate", "route-activate-", "done", "migrate", "streak-index", "open-units-index", "finalize-outbox-index",
 }
 
 type otelContainer struct {
@@ -24,10 +25,12 @@ type otelContainer struct {
 
 func otelRenderSets() map[string][]string {
 	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=orgs-backfill", "--set", "authService.backfill.runId=r1"}
+	indexHooks := []string{"--set", "migrations.hook.streakIndex.enabled=true", "--set", "migrations.hook.openUnitsIndex.enabled=true", "--set", "migrations.hook.finalizeOutboxIndex.enabled=true"}
 	return map[string][]string{
-		"default":  nil,
-		"phase 4":  phaseArgs(4),
-		"backfill": phaseArgs(4, backfill...),
+		"default":     nil,
+		"phase 4":     phaseArgs(4),
+		"backfill":    phaseArgs(4, backfill...),
+		"index hooks": phaseArgs(4, indexHooks...),
 	}
 }
 
@@ -183,6 +186,44 @@ func TestChartOtelEnabledExtraEnvWins(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: no container %s rendered", name, tc.container)
+		}
+	}
+}
+
+// Only the exact name OTEL_ENABLED in extraEnv replaces the chart entry: the binary reads that exact name, so a
+// variant spelling would leave the container with no binding. go-api refuses a variant at render (any case, like every
+// rendered name); query-api and the backfill Job keep the chart entry beside the variant.
+func TestChartOtelEnabledVariantSpellingNeverSuppressesTheChartEntry(t *testing.T) {
+	t.Parallel()
+
+	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=orgs-backfill", "--set", "authService.backfill.runId=r1"}
+	for _, spelling := range []string{"otel_enabled", " OTEL_ENABLED "} {
+		variant := fmt.Sprintf(`{"name":%q,"value":"true"}`, spelling)
+		_, out, err := renderAuth(t, append(phaseArgs(4, backfill...), "--set-json", "goApi.extraEnv=["+variant+"]")...)
+		if err == nil {
+			t.Errorf("go-api: extraEnv %q rendered; a variant spelling must be refused", spelling)
+		} else if !strings.Contains(out, "goApi.extraEnv must not set") {
+			t.Errorf("go-api: extraEnv %q: the refusal does not name extraEnv: %.300s", spelling, out)
+		}
+		cases := map[string]struct{ set, value, container string }{
+			"query":    {"queryApi.extraEnv", `[{"name":"QUERY_API_DATABASE_ROLE","value":"devhealth_query"},` + variant + "]", "query-api"},
+			"backfill": {"authService.backfill.extraEnv", "[" + variant + "]", "auth-backfill"},
+		}
+		for name, tc := range cases {
+			docs := renderRelease(t, "a", append(phaseArgs(4, backfill...), "--set-json", tc.set+"="+tc.value)...)
+			found := false
+			for _, c := range otelContainers(docs) {
+				if c.name != tc.container {
+					continue
+				}
+				found = true
+				if value, entries, _ := c.binding(); entries != 1 || value != "false" {
+					t.Errorf("%s: extraEnv %q: %d exact OTEL_ENABLED entries, value %v; want the chart entry, one, \"false\"", name, spelling, entries, value)
+				}
+			}
+			if !found {
+				t.Errorf("%s: no container %s rendered", name, tc.container)
+			}
 		}
 	}
 }

@@ -71,7 +71,7 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 		t.Fatalf("cp chart: %v %s", err, out)
 	}
 	for _, chart := range []string{baseChart, tipChart} {
-		if err := os.WriteFile(chart+"/templates/zz-config-digest.yaml", []byte(configDigestOverlay), 0o600); err != nil {
+		if err := installDigestOverlay(chart); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -535,14 +535,33 @@ data:
   text: {{ include (print $.Template.BasePath "/configmap.yaml") $ | b64enc | quote }}
 `
 
+
+const digestOverlayRel = "/templates/zz-config-digest.yaml"
+
+func installDigestOverlay(chart string) error {
+	return os.WriteFile(chart+digestOverlayRel, []byte(configDigestOverlay), 0o600)
+}
+
 // workerConfigDigest checks, on a render of a chart carrying configDigestOverlay, that every go-worker group
 // Deployment's checksum/config equals the overlay digest and that the overlay text is the printed configmap.yaml
 // section (modulo outer whitespace). It returns the digest and the render without the overlay document.
 func workerConfigDigest(t *testing.T, label, render string) (string, string) {
 	t.Helper()
+	digest, kept, problems := checkWorkerConfigDigest(label, render)
+	if digest == "" {
+		t.Fatal(strings.Join(problems, "\n"))
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+	return digest, kept
+}
+
+func checkWorkerConfigDigest(label, render string) (string, string, []string) {
 	const configSrc = "# Source: dev-health/templates/configmap.yaml\n"
 	const workersSrc = "# Source: dev-health/templates/go-workers.yaml\n"
 	const overlaySrc = "# Source: dev-health/templates/zz-config-digest.yaml\n"
+	var problems []string
 	var printed, workersOut, overlay string
 	var kept []string
 	for _, part := range strings.Split(render, "\n---\n") {
@@ -560,14 +579,14 @@ func workerConfigDigest(t *testing.T, label, render string) (string, string) {
 	digestMatch := regexp.MustCompile(`(?m)^  digest: "([0-9a-f]{64})"$`).FindStringSubmatch(overlay)
 	textMatch := regexp.MustCompile(`(?m)^  text: "([A-Za-z0-9+/=]+)"$`).FindStringSubmatch(overlay)
 	if digestMatch == nil || textMatch == nil || printed == "" {
-		t.Fatalf("%s render: overlay, digest or configmap.yaml section missing", label)
+		return "", "", []string{label + " render: overlay, digest or configmap.yaml section missing"}
 	}
 	text, err := base64.StdEncoding.DecodeString(textMatch[1])
 	if err != nil {
-		t.Fatalf("%s render: overlay text: %v", label, err)
+		return "", "", []string{fmt.Sprintf("%s render: overlay text: %v", label, err)}
 	}
 	if strings.TrimSpace(string(text)) != strings.TrimSpace(printed) {
-		t.Errorf("%s render: the include text of configmap.yaml differs from the printed section", label)
+		problems = append(problems, label+" render: the include text of configmap.yaml differs from the printed section")
 	}
 	want := digestMatch[1]
 	groupName := regexp.MustCompile(`(?m)^kind: Deployment\nmetadata:\n  name: (\S+)\n`)
@@ -584,11 +603,99 @@ func workerConfigDigest(t *testing.T, label, render string) (string, string) {
 			group = m[1]
 		}
 		if sumMatch[1] != want {
-			t.Errorf("%s render: worker group %s checksum/config = %s, want sha256 of the rendered ConfigMap %s", label, group, sumMatch[1], want)
+			problems = append(problems, fmt.Sprintf("%s render: worker group %s checksum/config = %s, want sha256 of the rendered ConfigMap %s", label, group, sumMatch[1], want))
 		}
 	}
 	if groups == 0 {
-		t.Errorf("%s render: no worker group carries checksum/config", label)
+		problems = append(problems, label+" render: no worker group carries checksum/config")
 	}
-	return want, strings.Join(kept, "\n---\n")
+	return want, strings.Join(kept, "\n---\n"), problems
+}
+
+// syntheticDigestRender builds a render shaped like the helm output for the overlay checks: the ConfigMap section, overlays
+// overlay documents (digest "a" x64) and the given worker Deployment documents.
+func syntheticDigestRender(overlays int, workers ...string) string {
+	printed := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\ndata:\n  K: v\n"
+	parts := []string{"# Source: dev-health/templates/configmap.yaml\n" + printed}
+	for i := 0; i < overlays; i++ {
+		parts = append(parts, "# Source: dev-health/templates/zz-config-digest.yaml\n"+
+			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: zz-config-digest\ndata:\n  digest: \""+strings.Repeat("a", 64)+"\"\n  text: \""+
+			base64.StdEncoding.EncodeToString([]byte(printed))+"\"\n")
+	}
+	for _, w := range workers {
+		parts = append(parts, "# Source: dev-health/templates/go-workers.yaml\n"+w)
+	}
+	return strings.Join(parts, "\n---\n")
+}
+
+// syntheticWorker is a worker group Deployment whose pod template carries annotationLines (already indented 8 spaces).
+func syntheticWorker(name, annotationLines string) string {
+	return "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: " + name + "\nspec:\n  template:\n    metadata:\n      annotations:\n" +
+		annotationLines + "        checksum/secret: bbbb\n      labels:\n        dev-health.io/worker-group: g\n"
+}
+
+func TestDigestOverlayIsCreatedExclusively(t *testing.T) {
+	t.Parallel()
+
+	chart := t.TempDir()
+	if err := os.MkdirAll(chart+"/templates", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := installDigestOverlay(chart); err != nil {
+		t.Fatalf("a chart without the file must take the overlay: %v", err)
+	}
+	if got, err := os.ReadFile(chart + digestOverlayRel); err != nil || string(got) != configDigestOverlay {
+		t.Fatalf("overlay content: %v", err)
+	}
+	const real = "a real template of the chart\n"
+	if err := os.WriteFile(chart+digestOverlayRel, []byte(real), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installDigestOverlay(chart); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("an existing templates/zz-config-digest.yaml must be refused with fs.ErrExist, got %v", err)
+	}
+	if got, _ := os.ReadFile(chart + digestOverlayRel); string(got) != real {
+		t.Errorf("the existing template was replaced: %q", got)
+	}
+}
+
+func TestDigestOverlayRequiresExactlyOneDocument(t *testing.T) {
+	t.Parallel()
+
+	ok := syntheticWorker("a-go-x", "        checksum/config: "+strings.Repeat("a", 64)+"\n")
+	if _, _, problems := checkWorkerConfigDigest("one", syntheticDigestRender(1, ok)); len(problems) != 0 {
+		t.Errorf("one overlay document, a matching worker: want no problem, got %v", problems)
+	}
+	_, _, problems := checkWorkerConfigDigest("two", syntheticDigestRender(2, ok))
+	if !strings.Contains(strings.Join(problems, "\n"), "2 overlay documents, want exactly 1") {
+		t.Errorf("two overlay documents must be reported as %q, got %v", "2 overlay documents, want exactly 1", problems)
+	}
+}
+
+func TestWorkerChecksumIsReadFromTheDeploymentAnnotation(t *testing.T) {
+	t.Parallel()
+
+	good := strings.Repeat("a", 64)
+	render := syntheticDigestRender(1,
+		syntheticWorker("a-go-good", "        checksum/config: "+good+"\n"),
+		syntheticWorker("a-go-spaced-good", "        checksum/config:    "+good+"\n"),
+		syntheticWorker("a-go-spaced-wrong", "        checksum/config:    "+strings.Repeat("c", 64)+"\n"),
+		syntheticWorker("a-go-quoted-wrong", "        \"checksum/config\": \""+strings.Repeat("d", 64)+"\"\n"),
+		syntheticWorker("a-go-missing", ""))
+	_, _, problems := checkWorkerConfigDigest("synthetic", render)
+	all := strings.Join(problems, "\n")
+	for _, name := range []string{"a-go-spaced-wrong", "a-go-quoted-wrong", "a-go-missing"} {
+		found := false
+		for _, p := range problems {
+			found = found || strings.Contains(p, "Deployment "+name+" ")
+		}
+		if !found {
+			t.Errorf("a problem must name Deployment %s: %v", name, problems)
+		}
+	}
+	for _, name := range []string{"a-go-good", "a-go-spaced-good"} {
+		if strings.Contains(all, "Deployment "+name+" ") {
+			t.Errorf("Deployment %s carries the right value and must not be reported: %v", name, problems)
+		}
+	}
 }

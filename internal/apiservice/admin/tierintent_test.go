@@ -353,21 +353,6 @@ func TestAdminTierPatchKnownTiersRecordUnderTheSwitch(t *testing.T) {
 	}
 }
 
-// Flag off (prod today) is unchanged: an unknown tier is today's write, not a refusal (CHAOS-14997 holds that decision).
-func TestAdminTierPatchUnknownTierWithTheSwitchOffKeepsTodaysWrite(t *testing.T) {
-	log := &orderLog{}
-	db := &reactivationDB{log: log, found: true, active: true}
-	h := newLifecycleHandlers(db, nil, nil)
-	delivery := &fakeDelivery{d: &tierDB{}}
-	h.tierIntents = delivery
-	if code, text := patchOrg(h, `{"tier": "platinum"}`); code == http.StatusBadRequest {
-		t.Fatalf("switch off answered %d %s, want today's write", code, text)
-	}
-	if len(db.sqls) != 2 || db.sqls[1] != "BEGIN" || len(delivery.calls) != 0 {
-		t.Fatalf("database calls = %q, deliveries %v, want the organization read and updateOrganization's BEGIN", db.sqls, delivery.calls)
-	}
-}
-
 // Which answer wins when the tier is unknown: a body shape error is 422 before the tier is read; any later refusal
 // (auth-service's name rule, the actor rule) never runs, because the tier is refused before the first auth-service call.
 func TestAdminTierPatchUnknownTierAnswerOrder(t *testing.T) {

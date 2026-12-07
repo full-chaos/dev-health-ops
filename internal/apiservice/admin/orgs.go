@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
@@ -236,6 +237,10 @@ func (h *handlers) createOrganization(w http.ResponseWriter, r *http.Request) {
 		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
 		return
 	}
+	if _, known := licensing.TierRank(tier); !known {
+		policy.WriteDetail(w, http.StatusBadRequest, "Invalid tier", nil)
+		return
+	}
 	// owner_user_id is checked before any store call: a malformed value
 	// answers the named 400 and nothing is written.
 	var ownerID uuid.UUID
@@ -362,6 +367,12 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 	if len(errs) > 0 {
 		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
 		return
+	}
+	if patch.Tier != nil {
+		if _, known := licensing.TierRank(*patch.Tier); !known {
+			policy.WriteDetail(w, http.StatusBadRequest, "Invalid tier", nil)
+			return
+		}
 	}
 	var authActive orgAuthStateFunc
 	if h.orgWriter != nil && !h.adminUpdateInAuth(w, r, orgID, patch) {

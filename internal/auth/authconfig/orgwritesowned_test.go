@@ -3,7 +3,7 @@ package authconfig
 import "testing"
 
 func TestOrgWritesOwnedFromLookup(t *testing.T) {
-	for value, want := range map[string]bool{"": false, "false": false, " FALSE ": false, "true": true, " True ": true, "1": false, "yes": false, "on": false, "maybe": false} {
+	for value, want := range map[string]bool{"": false, "false": false, " FALSE ": false, "fAlSe": false, "true": true, " True ": true, "tRuE": true, "1": false, "0": false, "t": false, "f": false, "yes": false, "on": false, "maybe": false} {
 		got := OrgWritesOwnedFromLookup(func(name string) (string, bool) {
 			if name != "AUTH_ORG_WRITES_OWNED" {
 				return "", false

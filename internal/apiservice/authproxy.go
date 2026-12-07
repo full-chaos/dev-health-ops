@@ -14,6 +14,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,9 +101,8 @@ type AuthProxyConfig struct {
 	OrgProvisioning bool
 	// Impersonation is AUTH_PROXY_IMPERSONATION.
 	Impersonation bool
-	// impersonationInvalidLength is the length of an AUTH_PROXY_IMPERSONATION value strconv.ParseBool does not read
-	// (the switch is then off); 0 when the value is valid or unset.
-	impersonationInvalidLength int
+	// invalid lists the switches whose value is not a bool, for WarnInvalidSwitches.
+	invalid []invalidSwitch
 	// ServiceAccountKeys is AUTH_PROXY_SERVICE_ACCOUNT_KEYS.
 	ServiceAccountKeys bool
 	// OrgWritesOwned is AUTH_ORG_WRITES_OWNED.
@@ -122,14 +122,92 @@ func (c AuthProxyConfig) OrgProvisioningOn() bool { return c.Upstream != nil && 
 // ImpersonationOn reports whether go-api starts and ends the admin impersonation session through auth-service.
 func (c AuthProxyConfig) ImpersonationOn() bool { return c.Upstream != nil && c.Impersonation }
 
-// WarnInvalidImpersonation logs one WARN when AUTH_PROXY_IMPERSONATION held a value strconv.ParseBool does not read:
-// the switch is off and go-api starts (D6465). The line names the variable and the value's length, never the value.
-func (c AuthProxyConfig) WarnInvalidImpersonation(ctx context.Context, logger *slog.Logger) {
-	if c.impersonationInvalidLength == 0 {
-		return
+// invalidSwitch is a switch whose value is not a bool: its name, the value's length (never the value) and the side it
+// reads as.
+type invalidSwitch struct {
+	name   string
+	length int
+	on     bool
+}
+
+// AuthProxySwitchIgnoredMetric counts the go-api starts that read an auth switch whose value is not a bool, by switch name.
+const AuthProxySwitchIgnoredMetric = "devhealth_api_auth_proxy_switch_ignored_total"
+
+var authProxySwitchIgnored = func() metric.Int64Counter {
+	counter, err := authProxyMeter.Int64Counter(AuthProxySwitchIgnoredMetric,
+		metric.WithDescription("Starts that read an auth switch of go-api whose value is not a bool, by switch name: an AUTH_PROXY_* flag reads as on where go-api can run with it on, else off; AUTH_ORG_WRITES_OWNED reads as off."))
+	if err != nil {
+		counter, _ = otel.GetMeterProvider().Meter("noop").Int64Counter(AuthProxySwitchIgnoredMetric)
 	}
-	logger.WarnContext(ctx, "AUTH_PROXY_IMPERSONATION is not a boolean; the impersonation switch is off",
-		slog.String("env", EnvAuthProxyImpersonation), slog.Int("value_length", c.impersonationInvalidLength))
+	return counter
+}()
+
+// WarnInvalidSwitches writes one WARN and ticks devhealth_api_auth_proxy_switch_ignored_total{name} once for each switch
+// whose value ParseAuthProxyConfig could not read, also when the parse returned an error: the line has the name,
+// value_class invalid, the value length (never the value) and the side the switch reads as (product rule 3).
+func (c AuthProxyConfig) WarnInvalidSwitches(ctx context.Context, logger *slog.Logger) {
+	for _, s := range c.invalid {
+		side := "off"
+		if s.on {
+			side = "on"
+		}
+		logger.WarnContext(ctx, s.name+" ignored: not a valid bool, read as "+side, slog.String("name", s.name),
+			slog.String("value_class", "invalid"), slog.Int("value_len", s.length))
+		authProxySwitchIgnored.Add(ctx, 1, metric.WithAttributes(attribute.String("name", s.name)))
+	}
+}
+
+// readInvalidAsOff turns the named invalid AUTH_PROXY_* flags (every one when names is empty) off: go-api cannot run
+// with them on (no usable AUTH_PROXY_URL, or an aggregate that issues refresh credentials without AUTH_PROXY_SESSIONS).
+func (c *AuthProxyConfig) readInvalidAsOff(names ...string) {
+	for index, s := range c.invalid {
+		if !s.on || (len(names) > 0 && !slices.Contains(names, s.name)) {
+			continue
+		}
+		c.invalid[index].on = false
+		switch s.name {
+		case EnvAuthProxyOrgProvisioning:
+			c.OrgProvisioning = false
+		case EnvAuthProxyImpersonation:
+			c.Impersonation = false
+		case EnvAuthProxyServiceAccountKeys:
+			c.ServiceAccountKeys = false
+		}
+		for _, aggregate := range AuthAggregates {
+			if AuthProxyFlagEnv(aggregate) == s.name {
+				c.On[aggregate] = false
+			}
+		}
+	}
+}
+
+// anyProxyOn reports whether any AUTH_PROXY_* flag reads as on.
+func (c AuthProxyConfig) anyProxyOn() bool {
+	if c.OrgProvisioning || c.Impersonation || c.ServiceAccountKeys {
+		return true
+	}
+	for _, on := range c.On {
+		if on {
+			return true
+		}
+	}
+	return false
+}
+
+// proxySwitch reads one AUTH_PROXY_* flag. Unset or blank is off and not set; a value strconv.ParseBool reads is that
+// value; any other value reads as on, the side that owns the data in prod (the routes stay with auth-service), and is
+// listed for WarnInvalidSwitches. ParseAuthProxyConfig turns it off where go-api cannot run with it on.
+func (c *AuthProxyConfig) proxySwitch(lookup func(string) (string, bool), name string) (on, set bool) {
+	raw, ok := lookup(name)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return false, false
+	}
+	on, err := strconv.ParseBool(strings.TrimSpace(raw))
+	if err != nil {
+		c.invalid = append(c.invalid, invalidSwitch{name: name, length: len(raw), on: true})
+		return true, true
+	}
+	return on, true
 }
 
 // ServiceAccountKeysOn reports whether the admin service account key routes call auth-service.
@@ -141,77 +219,62 @@ func (c AuthProxyConfig) ServiceAccountKeysOn() bool {
 // flags. Every flag defaults off. It refuses a flag without a URL, a URL
 // that is not a bare http(s) origin, and any aggregate that mints refresh
 // credentials while sessions stay in go-api: the credential would have no
-// owner able to rotate it.
+// owner able to rotate it. A switch value that is not a bool refuses nothing
+// (product rule 3): an AUTH_PROXY_* flag reads as on where go-api can run with
+// it on (a usable AUTH_PROXY_URL; for an aggregate that issues refresh
+// credentials, AUTH_PROXY_SESSIONS on), else off; AUTH_ORG_WRITES_OWNED (read as
+// auth-service reads it) reads as off. The returned config carries those
+// switches for WarnInvalidSwitches also with an error.
 func ParseAuthProxyConfig(lookup func(string) (string, bool)) (AuthProxyConfig, error) {
 	cfg := AuthProxyConfig{On: map[AuthAggregate]bool{}}
+	for _, aggregate := range AuthAggregates {
+		if on, set := cfg.proxySwitch(lookup, AuthProxyFlagEnv(aggregate)); set {
+			cfg.On[aggregate] = on
+		}
+	}
+	cfg.OrgProvisioning, _ = cfg.proxySwitch(lookup, EnvAuthProxyOrgProvisioning)
+	if raw, ok := lookup(EnvOrgWritesOwned); ok {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "", "false":
+		case "true":
+			cfg.OrgWritesOwned = true
+		default:
+			cfg.invalid = append(cfg.invalid, invalidSwitch{name: EnvOrgWritesOwned, length: len(raw)})
+		}
+	}
+	cfg.Impersonation, _ = cfg.proxySwitch(lookup, EnvAuthProxyImpersonation)
+	cfg.ServiceAccountKeys, _ = cfg.proxySwitch(lookup, EnvAuthProxyServiceAccountKeys)
+	reported := AuthProxyConfig{invalid: cfg.invalid}
 	rawKey, _ := lookup(clientaddr.EnvSigningKey)
 	key, err := clientaddr.ParseSigningKey(rawKey)
 	if err != nil {
-		return AuthProxyConfig{}, err
+		return reported, err
 	}
 	cfg.ClientAddrKey = key
-	anyOn := false
-	for _, aggregate := range AuthAggregates {
-		name := AuthProxyFlagEnv(aggregate)
-		raw, ok := lookup(name)
-		if !ok || strings.TrimSpace(raw) == "" {
-			continue
-		}
-		on, err := strconv.ParseBool(strings.TrimSpace(raw))
-		if err != nil {
-			return AuthProxyConfig{}, fmt.Errorf("%s must be true or false", name)
-		}
-		cfg.On[aggregate] = on
-		anyOn = anyOn || on
-	}
-	if raw, ok := lookup(EnvAuthProxyOrgProvisioning); ok && strings.TrimSpace(raw) != "" {
-		on, err := strconv.ParseBool(strings.TrimSpace(raw))
-		if err != nil {
-			return AuthProxyConfig{}, fmt.Errorf("%s must be true or false", EnvAuthProxyOrgProvisioning)
-		}
-		cfg.OrgProvisioning = on
-		anyOn = anyOn || on
-	}
-	if raw, ok := lookup(EnvOrgWritesOwned); ok && strings.TrimSpace(raw) != "" {
-		on, err := strconv.ParseBool(strings.TrimSpace(raw))
-		if err != nil {
-			return AuthProxyConfig{}, fmt.Errorf("%s must be true or false", EnvOrgWritesOwned)
-		}
-		cfg.OrgWritesOwned = on
-	}
-	if raw, ok := lookup(EnvAuthProxyImpersonation); ok && strings.TrimSpace(raw) != "" {
-		if on, err := strconv.ParseBool(strings.TrimSpace(raw)); err != nil {
-			cfg.impersonationInvalidLength = len(raw)
-		} else {
-			cfg.Impersonation = on
-			anyOn = anyOn || on
-		}
-	}
-	if raw, ok := lookup(EnvAuthProxyServiceAccountKeys); ok && strings.TrimSpace(raw) != "" {
-		on, err := strconv.ParseBool(strings.TrimSpace(raw))
-		if err != nil {
-			return AuthProxyConfig{}, fmt.Errorf("%s must be true or false", EnvAuthProxyServiceAccountKeys)
-		}
-		cfg.ServiceAccountKeys = on
-		anyOn = anyOn || on
-	}
 	raw, _ := lookup(EnvAuthProxyURL)
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		if anyOn {
-			return AuthProxyConfig{}, fmt.Errorf("an AUTH_PROXY_* flag is on but %s is not set", EnvAuthProxyURL)
+		cfg.readInvalidAsOff()
+		if cfg.anyProxyOn() {
+			return AuthProxyConfig{invalid: cfg.invalid}, fmt.Errorf("an AUTH_PROXY_* flag is on but %s is not set", EnvAuthProxyURL)
 		}
 		return cfg, nil
 	}
 	upstream, ok := workloadinput.ParseOrigin(raw)
 	if !ok {
-		return AuthProxyConfig{}, fmt.Errorf("%s must be an http(s) origin such as http://auth-service:8095, with no path, query or credentials", EnvAuthProxyURL)
+		cfg.readInvalidAsOff()
+		return AuthProxyConfig{invalid: cfg.invalid}, fmt.Errorf("%s must be an http(s) origin such as http://auth-service:8095, with no path, query or credentials", EnvAuthProxyURL)
 	}
 	cfg.Upstream = upstream
 	if !cfg.On[AuthSessions] {
+		var minting []string
+		for _, aggregate := range AuthAggregates[1:] {
+			minting = append(minting, AuthProxyFlagEnv(aggregate))
+		}
+		cfg.readInvalidAsOff(minting...)
 		for _, aggregate := range AuthAggregates[1:] {
 			if cfg.On[aggregate] {
-				return AuthProxyConfig{}, fmt.Errorf("%s needs %s: the refresh credentials it issues are rotated only by the sessions owner",
+				return AuthProxyConfig{invalid: cfg.invalid}, fmt.Errorf("%s needs %s: the refresh credentials it issues are rotated only by the sessions owner",
 					AuthProxyFlagEnv(aggregate), AuthProxyFlagEnv(AuthSessions))
 			}
 		}

@@ -13,8 +13,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/apiservice/admin"
 )
 
-// AUTH_ORG_WRITES_OWNED is the key auth-service and auth-migrate read: unset, empty and false are off, true is on, any
-// other value refuses the start, as AUTH_PROXY_ORG_PROVISIONING does. It moves no routing flag.
+// AUTH_ORG_WRITES_OWNED is the key auth-service and auth-migrate read, with their value set: unset, empty and false are
+// off, true is on, any other value is off and refuses nothing (product rule 3). It moves no routing flag.
 func TestOrgWritesOwnedFlagNameDefaultAndParse(t *testing.T) {
 	if EnvOrgWritesOwned != "AUTH_ORG_WRITES_OWNED" {
 		t.Fatalf("EnvOrgWritesOwned = %q", EnvOrgWritesOwned)
@@ -38,9 +38,8 @@ func TestOrgWritesOwnedFlagNameDefaultAndParse(t *testing.T) {
 			t.Errorf("the switch moved the %s routes", aggregate)
 		}
 	}
-	if _, err := ParseAuthProxyConfig(lookupFrom(map[string]string{EnvOrgWritesOwned: "yes"})); err == nil ||
-		!strings.Contains(err.Error(), EnvOrgWritesOwned) {
-		t.Fatalf("a non-boolean value: err = %v, want a refusal naming %s", err, EnvOrgWritesOwned)
+	if cfg, err := ParseAuthProxyConfig(lookupFrom(map[string]string{EnvOrgWritesOwned: "yes"})); err != nil || cfg.OrgWritesOwned {
+		t.Fatalf("a non-boolean value: on %v, err = %v, want off and no refusal", cfg.OrgWritesOwned, err)
 	}
 }
 

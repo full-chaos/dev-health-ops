@@ -15,7 +15,8 @@ it, plus one Secret key by reference (API_DATABASE_URI); no
 other platform Secret or ConfigMap is inherited unless goApi.envFrom lists
 one. The platform ConfigMap in particular is NOT inherited by default: it pins
 OTEL_SERVICE_NAME=dev-health-ops, and this service names itself
-dev-health-api.
+dev-health-api. OTEL_ENABLED is the one platform key rendered here, from
+config.OTEL_ENABLED, unless goApi.extraEnv names it (CHAOS-15069).
 */ -}}
 {{- /* CHAOS-11813: the legacy /api/v1/ingest/* routes of go-api are retired and go-api reads no legacy ingest setting.
 A value that asks for the routes fails the render whether go-api renders or not; the pin that keeps them off
@@ -435,6 +436,9 @@ spec:
             - name: ACR_REVOKE_ALLOW_CLUSTER_HTTP
               value: {{ ternary "true" "false" $arCluster | quote }}
             {{- end }}
+          {{- with include "dev-health.otelEnabledEnv" (dict "context" $ "extraEnv" .Values.goApi.extraEnv) }}
+            {{- . | trim | nindent 12 }}
+          {{- end }}
           {{- with .Values.goApi.extraEnv }}
             {{- toYaml . | nindent 12 }}
           {{- end }}

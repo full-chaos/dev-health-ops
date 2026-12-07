@@ -363,6 +363,9 @@ spec:
                   name: {{ $monitorSecretName | quote }}
                   key: {{ $monitorSecretKey | quote }}
 {{- end }}
+{{- with include "dev-health.otelEnabledEnv" (dict "context" . "extraEnv" (list)) }}
+            {{- . | trim | nindent 12 }}
+{{- end }}
           envFrom:
             - secretRef:
                 {{- if .Values.secrets.create }}
@@ -515,6 +518,9 @@ spec:
             {{- end }}
             {{- /* CHAOS-10867: both names always, with go-api's values: the River hook's api role loses its direct writes on memberships, org_invites and organizations only with both on (postgres.ReducedOrgAuthPosture). */}}
             {{- include "dev-health.authTableSwitchEnv" . | trim | nindent 12 }}
+            {{- with include "dev-health.otelEnabledEnv" (dict "context" . "extraEnv" (list)) }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
           envFrom:
             - secretRef:
                 {{- if .Values.secrets.create }}

@@ -2024,3 +2024,19 @@ CHAOS-13346: renders "true" when the in-chart Valkey has its own NetworkPolicy (
 {{- define "dev-health.valkeyOwnNetworkPolicy" -}}
 {{- if and .Values.networkPolicy.enabled .Values.valkey.enabled .Values.valkey.networkPolicy.enabled }}true{{- end }}
 {{- end }}
+
+{{/*
+The OTEL_ENABLED env entry of a container whose binary reads it (the dho family). The binary default is on, and the
+platform ConfigMap that carries config.OTEL_ENABLED is not an envFrom source of these containers, so each renders its
+own entry from the same chart value (default "false"). Renders nothing when the container's own extraEnv already names
+OTEL_ENABLED: one entry only, so extraEnv wins without a duplicate env name (server-side apply rejects duplicates).
+Call with a dict of "context" (the root) and "extraEnv" (the list the container appends after its rendered env).
+*/}}
+{{- define "dev-health.otelEnabledEnv" -}}
+{{- $named := false -}}
+{{- range .extraEnv }}{{- if eq (upper (trim (toString .name))) "OTEL_ENABLED" }}{{- $named = true }}{{- end }}{{- end -}}
+{{- if not $named }}
+- name: OTEL_ENABLED
+  value: {{ toString (default "false" .context.Values.config.OTEL_ENABLED) | quote }}
+{{- end -}}
+{{- end -}}

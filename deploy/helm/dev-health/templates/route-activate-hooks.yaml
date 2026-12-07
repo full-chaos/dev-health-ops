@@ -211,6 +211,9 @@ spec:
                   name: {{ $routeActivateSecretName }}
                   key: RIVER_{{ $role }}_DATABASE_PASSWORD
             {{- end }}
+            {{- with include "dev-health.otelEnabledEnv" (dict "context" $ "extraEnv" (list)) }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml $.Values.migrations.hook.resources | nindent 12 }}
         {{- end }}
@@ -226,6 +229,8 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
           args: ["version"]
+          env:
+            {{- include "dev-health.otelEnabledEnv" (dict "context" . "extraEnv" (list)) | trim | nindent 12 }}
           resources:
             {{- toYaml .Values.migrations.hook.resources | nindent 12 }}
 {{- end }}

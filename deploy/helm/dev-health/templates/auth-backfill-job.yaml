@@ -47,6 +47,9 @@ spec:
         - name: AUTH_PLATFORM_ROLES_OWNED
           value: "true"
         {{- end }}
+        {{- with include "dev-health.otelEnabledEnv" (dict "context" $ "extraEnv" $b.extraEnv) }}
+        {{- . | trim | nindent 8 }}
+        {{- end }}
         {{- with $b.extraEnv }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

@@ -61,10 +61,8 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 		return cli.ExitRefused
 	}
 	if *superuser {
-		if rolesOwned, err := platformrole.OwnedFromLookup(env.Lookup); err != nil {
-			fmt.Fprintf(env.Stderr, "%s: %s must be true or false\n", usersCreateVerb, platformrole.OwnedEnv)
-			return cli.ExitFailure
-		} else if !rolesOwned {
+		warnInvalidPlatformRolesSwitch(env)
+		if rolesOwned, _ := platformrole.OwnedFromLookup(env.Lookup); !rolesOwned {
 			fmt.Fprintf(env.Stderr, "%s: refused: --superuser needs %s=true; while it is not, public users.is_superuser is the platform authority and the auth runtime role cannot write it. Create the user without --superuser, then set it with the owner (migration) login (runbook auth-platform-roles-flip-and-rollback, Rollback step 1) or flip platform roles to owned\n", usersCreateVerb, platformrole.OwnedEnv)
 			return cli.ExitRefused
 		}

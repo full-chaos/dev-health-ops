@@ -85,9 +85,10 @@ func run(ctx context.Context, env cli.Env) int {
 		return cli.ExitUsage
 	}
 	checkUsersOwned(env)
+	warnInvalidPlatformRolesSwitch(env)
 	opts, err := usersBackfillOptions(env.Lookup, *dryRun, *batch)
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "users-backfill: %s must be true or false\n", platformrole.OwnedEnv)
+		fmt.Fprintf(env.Stderr, "users-backfill: %v\n", err)
 		return cli.ExitFailure
 	}
 	pool, schema, code := connectFn(ctx, env, "users-backfill")
@@ -149,17 +150,21 @@ func runOAuthSSOCount(ctx context.Context, env cli.Env) int {
 
 // usersBackfillOptions builds the users-backfill options from its flags and
 // the environment. The seed tool is insert-only: users are owned (CHAOS-13382).
+// An AUTH_PLATFORM_ROLES_OWNED that is not a bool reads as on.
 func usersBackfillOptions(lookup secrets.LookupEnv, dryRun bool, batch int) (Options, error) {
-	owned, err := platformrole.OwnedFromLookup(lookup)
-	if err != nil {
-		return Options{}, err
-	}
+	owned, _ := platformrole.OwnedFromLookup(lookup)
 	return Options{DryRun: dryRun, BatchSize: batch, PlatformRolesOwned: owned, InsertOnly: true}, nil
 }
 
 // checkUsersOwned reads AUTH_USERS_OWNED through authconfig.CheckUsersOwned: one WARN for any value but true, never a refusal.
 func checkUsersOwned(env cli.Env) {
 	_ = authconfig.CheckUsersOwned(env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo))
+}
+
+// warnInvalidPlatformRolesSwitch writes the verb's one WARN on stderr when AUTH_PLATFORM_ROLES_OWNED is not a bool: it
+// reads as on, never a refusal.
+func warnInvalidPlatformRolesSwitch(env cli.Env) {
+	authconfig.WarnInvalidPlatformRolesSwitch(env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo), false)
 }
 
 // connect resolves the schema and opens the auth runtime pool. A non-zero

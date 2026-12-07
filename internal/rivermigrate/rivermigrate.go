@@ -19,6 +19,7 @@ import (
 
 	jobsv1 "github.com/full-chaos/dev-health-ops/contracts/jobs/v1"
 	syncdispatchv1 "github.com/full-chaos/dev-health-ops/contracts/sync-dispatch/v1"
+	"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/chmigrate"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
@@ -154,6 +155,12 @@ func Execute(
 			return 1
 		}
 		return 0
+	}
+	// A value of AUTH_PLATFORM_ROLES_OWNED that is not a bool reads as on, as go-api reads it: one WARN, before the
+	// database settings are read and before any refusal (the query-api leg's "is on: AUTH_PROXY_SESSIONS must be on too"
+	// included).
+	if on, valid := rule.OwnedFromLookup(lookup); !valid {
+		ownedswitch.Warn(lookup, logging.NewJSON(stderr, slog.LevelInfo), false, rule.OwnedEnv, on)
 	}
 
 	migrationURI, source, ok := resolveMigrationDatabaseURI(lookup, stderr, *applyAndCheck)
@@ -547,10 +554,7 @@ func queryAPILeg(lookup func(string) (string, bool)) (string, []riverstore.Table
 // the session read. The schema is AUTH_DATABASE_SCHEMA (default "auth"), the
 // same value go-api and query-api read in.
 func queryAPISessionReadFor(lookup func(string) (string, bool), sessionsOwnedByAuth bool) (*riverstore.SessionReadGrant, error) {
-	platformRolesOwned, err := rule.OwnedFromLookup(lookup)
-	if err != nil {
-		return nil, err
-	}
+	platformRolesOwned, _ := rule.OwnedFromLookup(lookup)
 	if !sessionsOwnedByAuth {
 		if platformRolesOwned {
 			return nil, fmt.Errorf("%s is on: %s must be on too", rule.OwnedEnv, envAuthProxySessions)

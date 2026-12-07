@@ -378,9 +378,9 @@ func BuildWithLookup(lookup func(string) (string, bool)) (*Plane, error) {
 	var ready func(context.Context) error
 	var probes []ReadinessProbe
 	var registryPool *pgxpool.Pool
-	// AUTH_PROXY_IMPERSONATION is read before the routes are: a value that does not parse starts the
-	// process with one WARN and refuses the legacy caller (fail closed), configured routes or not.
-	warnInvalidImpersonationSwitch(getenv)
+	// AUTH_PROXY_IMPERSONATION and AUTH_PLATFORM_ROLES_OWNED are read before the routes are: a value that does not parse
+	// starts the process with one WARN and fails closed (legacy caller refused, platform roles read as on), routes or not.
+	warnInvalidStartSwitches(getenv)
 	if routeCfg, ok := loadQueryRouteConfig(getenv); ok {
 		handlers, readyFn, cleanup, buildErr := buildQueryRoute(getenv, routeCfg)
 		if buildErr != nil {

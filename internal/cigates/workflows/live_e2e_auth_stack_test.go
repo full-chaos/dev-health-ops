@@ -201,18 +201,18 @@ func TestLiveE2EQueryAPIEnvIsProdsFlagSet(t *testing.T) {
 func TestLiveE2EPlatformRolesOwnedOnEveryProdSide(t *testing.T) {
 	for _, side := range []string{"go-api", "query-api", "auth-service"} {
 		env := liveStackEnv(t, side)
-		owned, err := rule.OwnedFromLookup(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
-		if err != nil || !owned {
-			t.Errorf("FAIL: %s %s=%q (owned %v, %v); prod renders true", side, rule.OwnedEnv, env[rule.OwnedEnv], owned, err)
+		owned, valid := rule.OwnedFromLookup(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		if !valid || !owned {
+			t.Errorf("FAIL: %s %s=%q (owned %v, valid %v); prod renders true", side, rule.OwnedEnv, env[rule.OwnedEnv], owned, valid)
 		}
 	}
 	if value, ok := liveStackEnv(t, "web")[rule.OwnedEnv]; ok {
 		t.Errorf("FAIL: web carries %s=%q; prod renders it on no web workload", rule.OwnedEnv, value)
 	}
 	env := liveStackEnv(t, "go-api")
-	owned, err := rule.OwnedFromLookup(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
-	if err != nil {
-		t.Fatalf("FAIL: go-api refuses %s=%q: %v", rule.OwnedEnv, env[rule.OwnedEnv], err)
+	owned, valid := rule.OwnedFromLookup(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	if !valid {
+		t.Fatalf("FAIL: go-api reads %s=%q as no bool (prod renders true)", rule.OwnedEnv, env[rule.OwnedEnv])
 	}
 	expr, err := policy.PlatformRoleRead{Owned: owned, AuthSchema: env["AUTH_DATABASE_SCHEMA"]}.Superuser("is_superuser", "users.id")
 	if err != nil {

@@ -180,7 +180,7 @@ auth-service serves the writes of go-api's `/api/v1/admin/users` routes: `POST /
 
 With `AUTH_MEMBERSHIP_ROUTES=true` and `AUTH_SSO_PROVIDERS_OWNED=true`, auth-service serves the SSO provider writes and reads of go-api's `/api/v1/auth/sso/providers` routes: `POST /internal/v1/sso/providers/{list,create,get,update,delete,activate,deactivate}`.
 
-- `AUTH_SSO_PROVIDERS_OWNED` is `true` or `false` (unset or empty is `false`). auth-service and `auth-migrate` read it. Any other value reads as `false` and the start goes on: auth-service writes one WARN line (`AUTH_SSO_PROVIDERS_OWNED ignored: not true or false, the switch is off`, with the `name`, a `value_class` of `invalid` and the value length; never the value) and ticks the counter `auth_owned_switch_ignored_total{name}` once; `auth-migrate` writes the WARN line only. Unset, empty, `true` and `false` write and tick nothing, and `--healthcheck` writes nothing.
+- `AUTH_SSO_PROVIDERS_OWNED` is `true` or `false` (unset or empty is `false`). auth-service and `auth-migrate` read it. Any other value reads as `false` and the start goes on: auth-service writes one WARN line (`AUTH_SSO_PROVIDERS_OWNED ignored: not true or false, the switch is off`, with the `name`, a `value_class` of `invalid`, the value length and `resolved` `off`; never the value) and ticks the counter `auth_owned_switch_ignored_total{name}` once; `auth-migrate` writes the WARN line only. Unset, empty, `true` and `false` write and tick nothing, and `--healthcheck` writes nothing.
 - Each route has a row in `contracts/auth/v1/endpoint-profiles.auth-service.json` that admits the go-api workload token (`workload_token`) only. The seven routes mount together or not at all. They also need a provider secret key that opens (`SETTINGS_ENCRYPTION_KEY`). A missing gate is no start refusal.
 - At start, auth-service logs one line `sso provider routes` with `mounted` (`7/7` or `0/7`). With `0/7` it adds `reason`: `membership_routes_off`, `sso_providers_not_owned`, `sso_cipher_unusable` (a WARN line; every other form is INFO), or `auth_provisioning_profile_row_missing` with the `route` that has no row.
 
@@ -258,6 +258,23 @@ go-api reads its auth switches once at start. A value that is not a bool never r
 - The chart renders every one of these switches as `"true"` or `"false"` (or not at all), and `goApi.extraEnv` may not set them, so only a hand-set value reaches the last column.
 - Two effects outside a production install: a mistyped false value (such as `flase`) turns the flag on, not off; and where a flag is off on purpose (the compose stack runs `AUTH_PROXY_ORG_PROVISIONING` off by default), a value that is not a bool sends those routes to auth-service: if auth-service does not serve them, they answer `503` and nothing is written.
 - The River grant step, query-api and `dho` read `AUTH_PROXY_SESSIONS` and `AUTH_PROXY_ORG_PROVISIONING` with the same value set and still refuse a value that is not a bool.
+
+### Owned switch values
+
+An owned switch is `true` or `false` (any case, with or without spaces around it); unset or empty is `false`. A value that is neither never stops a process: it reads as the value below, with one WARN line per process start.
+
+| Switch | Read by | A value that is not `true` or `false` reads as | WARN line and counter |
+| --- | --- | --- | --- |
+| `AUTH_USERS_OWNED` | auth-service, `auth-migrate` | owned (as every value but `true`) | See [Users owned](#users-owned). go-api refuses the start on it. |
+| `AUTH_SSO_PROVIDERS_OWNED` | auth-service, `auth-migrate` | off | `AUTH_SSO_PROVIDERS_OWNED ignored: not true or false, the switch is off`; auth-service ticks `auth_owned_switch_ignored_total{name}`. go-api: one WARN line, off. |
+| `AUTH_ORG_WRITES_OWNED` | auth-service, `auth-migrate` | off | `AUTH_ORG_WRITES_OWNED ignored: not true or false, the switch is off`; auth-service ticks `auth_owned_switch_ignored_total{name}`. go-api: off, with its own WARN line and tick (see [go-api auth switch values](#go-api-auth-switch-values)). |
+| `AUTH_SSO_DOMAIN_PROOFS` | auth-service | off | `AUTH_SSO_DOMAIN_PROOFS ignored: not true or false, the switch is off`; auth-service ticks `auth_owned_switch_ignored_total{name}`. go-api: see [SSO domain proof routes](#sso-domain-proof-routes). |
+| `AUTH_PLATFORM_ROLES_OWNED` | auth-service, go-api, query-api, `auth-migrate` (apply, `grants`, `restore-fence apply`), the River step, `dho admin`, `dho auth users-backfill`, `platform-role-grant`, `platform-role-revoke`, `users-create --superuser`, `dho mint edge-token` | **on** | `AUTH_PLATFORM_ROLES_OWNED ignored: not true or false, the switch is on`; auth-service, go-api and query-api tick `auth_owned_switch_ignored_total{name}` once per start. The other readers write the WARN line only: they have no metrics provider. |
+
+- Each WARN line has the `name`, a `value_class` of `invalid`, the value length (`value_len`) and `resolved` (`on` or `off`); never the value. Unset, empty, `true` and `false` write and tick nothing, and `auth-migrate -check` and auth-service `--healthcheck` write nothing.
+- `AUTH_PLATFORM_ROLES_OWNED` reads as on because off would move the platform authority to the `public.users.is_superuser` copy, give the api role its table-wide `users` writes back (River step) and remove query-api's platform role read. On an environment that runs off, on fails closed: no platform administrator is found, and go-api and query-api are not ready until the River step runs.
+- The River step still refuses a switch that reads as on while `AUTH_PROXY_SESSIONS` is off (`AUTH_PLATFORM_ROLES_OWNED is on: AUTH_PROXY_SESSIONS must be on too`); its WARN line comes first.
+- The chart renders `AUTH_PLATFORM_ROLES_OWNED` only as `true`, from `authService.platformRolesOwned` (a bool), and refuses the name in each `extraEnv` list that reaches a reader, `migrations.hook.extraEnv` included.
 
 ### Delegated impersonation (go-api)
 

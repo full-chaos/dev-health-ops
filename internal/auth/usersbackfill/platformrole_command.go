@@ -19,12 +19,12 @@ func platformRoleVerbs() []cli.Command {
 	return []cli.Command{{
 		Name:    "platform-role-grant",
 		Kind:    cli.Verb,
-		Summary: "grant a platform role to a user principal (refused unless AUTH_PLATFORM_ROLES_OWNED is true; the granter must hold it now)",
+		Summary: "grant a platform role to a user principal (refused while AUTH_PLATFORM_ROLES_OWNED is off; the granter must hold it now)",
 		Run:     runPlatformRoleGrant,
 	}, {
 		Name:    "platform-role-revoke",
 		Kind:    cli.Verb,
-		Summary: "revoke a platform role (refused unless AUTH_PLATFORM_ROLES_OWNED is true; never the last active platform_admin)",
+		Summary: "revoke a platform role (refused while AUTH_PLATFORM_ROLES_OWNED is off; never the last active platform_admin)",
 		Run:     runPlatformRoleRevoke,
 	}, {
 		Name:    "platform-role-list",
@@ -37,12 +37,8 @@ func platformRoleVerbs() []cli.Command {
 // platformRoleOwnedGate refuses a write before any database access while
 // public users.is_superuser is still the authority.
 func platformRoleOwnedGate(env cli.Env, verb string) int {
-	owned, err := platformrole.OwnedFromLookup(env.Lookup)
-	if err != nil {
-		fmt.Fprintf(env.Stderr, "%s: %s must be true or false\n", verb, platformrole.OwnedEnv)
-		return cli.ExitFailure
-	}
-	if !owned {
+	warnInvalidPlatformRolesSwitch(env)
+	if owned, _ := platformrole.OwnedFromLookup(env.Lookup); !owned {
 		fmt.Fprintf(env.Stderr, "%s: refused: %s is not true, public users.is_superuser is still the platform authority\n", verb, platformrole.OwnedEnv)
 		return cli.ExitRefused
 	}

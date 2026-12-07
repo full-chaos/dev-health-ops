@@ -50,6 +50,7 @@ func TestExecStatusReadsOnlyAndPrintsThePlatformRoleLines(t *testing.T) {
 	}
 }
 
+// A value that is not a bool passes the switch on (fail closed): restore-fence apply never refuses on it.
 func TestExecApplyPassesTheStrictPlatformRolesSwitch(t *testing.T) {
 	path := platformRoleManifestFile(t)
 	for env, want := range map[string]bool{"": false, "false": false, "true": true, " TRUE ": true} {
@@ -64,12 +65,7 @@ func TestExecApplyPassesTheStrictPlatformRolesSwitch(t *testing.T) {
 	}
 	store := &stubStore{timeline: 2}
 	rc, _, errOut := runExecEnv(t, store, nil, map[string]string{"AUTH_PLATFORM_ROLES_OWNED": "yes"}, "apply", "-manifest", path)
-	if rc != 1 || !strings.Contains(errOut, "AUTH_PLATFORM_ROLES_OWNED must be true or false") {
-		t.Errorf("a bad value: rc %d stderr %q, want a configuration error", rc, errOut)
-	}
-	for _, c := range store.calls {
-		if c == "apply" {
-			t.Error("a bad switch reached Apply")
-		}
+	if rc != 0 || strings.Contains(errOut, "must be true or false") || !store.applyOpts.PlatformRolesOwned {
+		t.Errorf("a bad value: rc %d owned %v stderr %q, want Apply with the switch on and no configuration error", rc, store.applyOpts.PlatformRolesOwned, errOut)
 	}
 }

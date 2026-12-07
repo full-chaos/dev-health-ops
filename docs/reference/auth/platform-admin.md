@@ -45,6 +45,7 @@ The closed list is `contracts/auth/v1/vocabulary/roles.v1.json`.
 | --- | --- |
 | off (default) | `users.is_superuser` is true in the public schema. |
 | `true` | The caller holds `platform_admin` now in `auth.platform_role_assignments`. go-api and query-api read this in the same statement as the users read, so a failed auth read fails the request. |
+| any other value | Read as `true` (fail closed). The process starts and writes one WARN line; see [owned switch values](configuration.md#owned-switch-values). |
 
 The chart renders the switch from `authService.platformRolesOwned`, and it needs users owned. The flip and its rollback
 are in [Auth platform roles flip and rollback](../../operate/runbooks/auth-platform-roles-flip-and-rollback.md). While the switch is off, `dho auth platform-role-grant` and `platform-role-revoke`

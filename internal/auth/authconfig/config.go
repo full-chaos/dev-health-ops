@@ -633,9 +633,7 @@ func Load(spec Spec) (Config, error) {
 	cfg.SSOProvidersOwned = SSOProvidersOwnedFromLookup(lookup)
 	cfg.OrgWritesOwned = OrgWritesOwnedFromLookup(lookup)
 	cfg.SSODomainProofs = SSODomainProofsFromLookup(lookup)
-	if cfg.PlatformRolesOwned, err = rule.OwnedFromLookup(lookup); err != nil {
-		return Config{}, err
-	}
+	cfg.PlatformRolesOwned, _ = rule.OwnedFromLookup(lookup)
 	if cfg.Provisioning, err = provisioning(lookup, cfg.Session); err != nil {
 		return Config{}, err
 	}

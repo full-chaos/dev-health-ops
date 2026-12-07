@@ -7,14 +7,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/keyrotation"
+	"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/auth/restorefence"
+	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
@@ -183,10 +186,9 @@ func executeRestoreFence(parent context.Context, args []string, lookup secrets.L
 	var manifest *restorefence.Manifest
 	platformRolesOwned := false
 	if parsed.verb == "apply" {
-		platformRolesOwned, err = rule.OwnedFromLookup(lookup)
-		if err != nil {
-			fmt.Fprintf(stderr, "configuration error: %v\n", err)
-			return 1
+		var platformRolesValid bool
+		if platformRolesOwned, platformRolesValid = rule.OwnedFromLookup(lookup); !platformRolesValid {
+			ownedswitch.Warn(lookup, logging.NewJSON(stderr, slog.LevelInfo), false, rule.OwnedEnv, platformRolesOwned)
 		}
 		sourceURI, sourceSet, err = secrets.ResolveDSNSetting(envRevocationSource, lookup)
 		if err != nil {

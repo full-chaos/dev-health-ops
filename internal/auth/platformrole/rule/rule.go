@@ -8,7 +8,6 @@
 package rule
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
@@ -34,18 +33,23 @@ const SharedWriteLockSQL = `SELECT pg_advisory_xact_lock_shared(hashtextextended
 // users.is_superuser is the platform authority.
 const OwnedEnv = "AUTH_PLATFORM_ROLES_OWNED"
 
-// OwnedFromLookup reads OwnedEnv: unset, empty or false is off, true is on,
-// any other value is an error. Case and surrounding space are ignored, as for
-// AUTH_USERS_OWNED.
-func OwnedFromLookup(lookup secrets.LookupEnv) (bool, error) {
-	raw, _ := lookup(OwnedEnv)
+// OwnedFromLookup reads OwnedEnv: unset, empty or false is off, true is on
+// (case and surrounding space are ignored). Any other value is not valid and
+// reads as on: off would move the authority to the public users.is_superuser
+// copy and widen the api role's users grants, so a garbage value fails closed.
+// The process start reports it (one WARN); it never refuses.
+func OwnedFromLookup(lookup secrets.LookupEnv) (on, valid bool) {
+	raw, present := lookup(OwnedEnv)
+	if !present {
+		raw = ""
+	}
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "false":
-		return false, nil
+		return false, true
 	case "true":
-		return true, nil
+		return true, true
 	}
-	return false, fmt.Errorf("%s must be true or false", OwnedEnv)
+	return true, false
 }
 
 // ActiveRule is the current-state rule of an assignment, on the database

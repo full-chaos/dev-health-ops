@@ -72,26 +72,27 @@ func TestUsersBackfillOptionsReadThePlatformRolesSwitchStrictly(t *testing.T) {
 		}
 	}
 	for _, value := range []string{"yes", "1", "on"} {
-		if _, err := usersBackfillOptions(func(k string) (string, bool) { return value, k == "AUTH_PLATFORM_ROLES_OWNED" }, false, 1); err == nil {
-			t.Errorf("%q accepted", value)
+		if opts, err := usersBackfillOptions(func(k string) (string, bool) { return value, k == "AUTH_PLATFORM_ROLES_OWNED" }, false, 1); err != nil || !opts.PlatformRolesOwned {
+			t.Errorf("%q: %+v %v, want PlatformRolesOwned=true (fail closed)", value, opts, err)
 		}
 	}
 }
 
-// A malformed platform-roles switch stops users-backfill before any database
-// access.
+// A malformed platform-roles switch does not stop users-backfill: it reads as on, the verb names the switch on stderr
+// (its WARN) and goes on to connect.
 func TestUsersBackfillRefusesAMalformedPlatformRolesSwitchBeforeConnect(t *testing.T) {
 	orig := connectFn
+	reached := false
 	connectFn = func(context.Context, cli.Env, string) (*pgxpool.Pool, authschema.ValidatedIdentifier, int) {
-		t.Fatal("connect was reached with a malformed switch")
+		reached = true
 		return nil, authschema.ValidatedIdentifier{}, cli.ExitFailure
 	}
 	t.Cleanup(func() { connectFn = orig })
 	var stderr bytes.Buffer
 	code := Command().Children[0].Run(context.Background(), cli.Env{Args: []string{"-dry-run"},
 		Lookup: func(k string) (string, bool) { return "maybe", k == "AUTH_PLATFORM_ROLES_OWNED" }, Stdout: &bytes.Buffer{}, Stderr: &stderr})
-	if code != cli.ExitFailure || !strings.Contains(stderr.String(), "AUTH_PLATFORM_ROLES_OWNED") {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	if code != cli.ExitFailure || !reached || !strings.Contains(stderr.String(), "AUTH_PLATFORM_ROLES_OWNED") || strings.Contains(stderr.String(), "must be true or false") {
+		t.Fatalf("exit %d, connect reached %v, stderr %q", code, reached, stderr.String())
 	}
 }
 

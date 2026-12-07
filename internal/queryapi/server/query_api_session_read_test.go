@@ -53,8 +53,8 @@ func TestQueryAPIPlatformReadFollowsTheSwitch(t *testing.T) {
 	if err != nil || read == nil || len(read.Tables()) != 2 {
 		t.Fatalf("not owned: %+v %v", read, err)
 	}
-	if _, err := queryAPISessionRead(env(map[string]string{"AUTH_PROXY_SESSIONS": "true", "AUTH_PLATFORM_ROLES_OWNED": "yes"})); err == nil {
-		t.Error("a malformed switch must be an error")
+	if read, err := queryAPISessionRead(env(map[string]string{"AUTH_PROXY_SESSIONS": "true", "AUTH_PLATFORM_ROLES_OWNED": "yes"})); err != nil || read == nil || len(read.Tables()) != 4 {
+		t.Errorf("a malformed switch: %+v %v, want the owned read (fail closed)", read, err)
 	}
 	if _, err := queryAPISessionRead(env(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": "true"})); err == nil {
 		t.Error("platform roles owned with the session read off must be an error")

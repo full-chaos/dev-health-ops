@@ -1983,10 +1983,18 @@ migrations.hook.extraEnv (dev-health.refuseAuthTableSwitchEnv), which is appende
   value: {{ ternary "true" "false" $usersOwned | quote }}
 {{- end -}}
 
+{{- /*
+AUTH_PLATFORM_ROLES_OWNED is refused there too: the River step reads it for the api role's users grants, and the chart renders
+it from authService.platformRolesOwned only (dev-health.platformRolesOwned).
+*/ -}}
 {{- define "dev-health.refuseAuthTableSwitchEnv" -}}
 {{- range $entry := .Values.migrations.hook.extraEnv }}
-{{- if has (upper (trim (toString $entry.name))) (list "AUTH_PROXY_ORG_PROVISIONING" "AUTH_USERS_OWNED") }}
+{{- $name := upper (trim (toString $entry.name)) }}
+{{- if has $name (list "AUTH_PROXY_ORG_PROVISIONING" "AUTH_USERS_OWNED") }}
 {{- fail (printf "migrations.hook.extraEnv must not set %s: the chart renders it on go-api and on the River step from one place (goApi.authProxy.orgProvisioning and authService.phase), and a later entry would shadow the rendered value" $entry.name) }}
+{{- end }}
+{{- if eq $name "AUTH_PLATFORM_ROLES_OWNED" }}
+{{- fail (printf "migrations.hook.extraEnv must not set %s: the chart renders it on every reader, the River step included, from one place (authService.platformRolesOwned), and a later entry would shadow the rendered value" $entry.name) }}
 {{- end }}
 {{- end }}
 {{- end -}}

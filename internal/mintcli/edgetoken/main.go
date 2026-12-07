@@ -21,11 +21,13 @@ import (
 	"fmt"
 	envsecrets "github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
 	"github.com/full-chaos/dev-health-ops/internal/edgetokenmint"
@@ -137,11 +139,11 @@ func run(ctx context.Context, args []string, stdout, flagErrOutput io.Writer, op
 		return fmt.Errorf("%s: %w", edgetokenmint.SigningKeyFileEnvVar, err)
 	}
 
-	// The platform roles switch is read before the database is opened, so a
-	// malformed value refuses without a connection attempt.
-	platformRolesOwned, err := rule.OwnedFromLookup(envsecrets.ProcessLookup)
-	if err != nil {
-		return err
+	// The platform roles switch is read before the database is opened. A value
+	// that is not a bool reads as on, with one WARN on the default logger.
+	platformRolesOwned, valid := rule.OwnedFromLookup(envsecrets.ProcessLookup)
+	if !valid {
+		ownedswitch.Warn(envsecrets.ProcessLookup, slog.Default(), false, rule.OwnedEnv, platformRolesOwned)
 	}
 	authSchema, _ := envsecrets.ProcessLookup("AUTH_DATABASE_SCHEMA")
 

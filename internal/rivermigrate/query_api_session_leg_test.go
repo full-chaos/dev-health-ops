@@ -85,17 +85,28 @@ func TestQueryAPIAuthReadsEqualTheReaderColumnsInBothStates(t *testing.T) {
 	}
 }
 
-// The platform role read rides on the session read: owned with sessions off,
-// or a malformed switch, is a configuration error.
+// The platform role read rides on the session read: owned with sessions off is a configuration error. A switch that is
+// not a bool reads as on: with the session read it carries the platform role read, without it the same refusal.
 func TestQueryAPIPlatformReadNeedsTheSessionReadAndAReadableSwitch(t *testing.T) {
 	t.Parallel()
 	env := func(value string) func(string) (string, bool) {
-		return func(key string) (string, bool) { return value, key == "AUTH_PLATFORM_ROLES_OWNED" }
+		return func(key string) (string, bool) {
+			if key != "AUTH_PLATFORM_ROLES_OWNED" {
+				return "", false
+			}
+			return value, true
+		}
 	}
-	if _, err := queryAPISessionReadFor(env("true"), false); err == nil {
-		t.Error("platform roles owned with the session read off must be refused")
+	for _, value := range []string{"true", "yes"} {
+		if _, err := queryAPISessionReadFor(env(value), false); err == nil {
+			t.Errorf("%q: platform roles owned with the session read off must be refused", value)
+		}
 	}
-	if _, err := queryAPISessionReadFor(env("yes"), true); err == nil {
-		t.Error("a malformed switch must be refused")
+	want, err := queryAPISessionReadFor(env("true"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := queryAPISessionReadFor(env("yes"), true); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("a switch that is not a bool: %+v, %v; want the owned read %+v", got, err, want)
 	}
 }

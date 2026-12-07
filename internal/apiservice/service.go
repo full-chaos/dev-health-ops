@@ -66,6 +66,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/apiservice/customerpush"
 	"github.com/full-chaos/dev-health-ops/internal/auth/acraudience"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
+	"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/auth/pushevent"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
@@ -425,10 +426,9 @@ func configureWith(
 	}
 	deps.SSOProvidersOwned = ParseSSOProvidersOwned(envsecrets.ProcessLookup, authProxy, logger)
 	ssoDomainProofs := ParseSSODomainProofs(envsecrets.ProcessLookup, authProxy, logger)
-	deps.PlatformRolesOwned, err = rule.OwnedFromLookup(envsecrets.ProcessLookup)
-	if err != nil {
-		closeComponents(depComponents)
-		return nil, dependencyFailure(ctx, logger, "api_platform_roles_owned", "api_platform_roles_owned_config_invalid", err)
+	var platformRolesValid bool
+	if deps.PlatformRolesOwned, platformRolesValid = rule.OwnedFromLookup(envsecrets.ProcessLookup); !platformRolesValid {
+		ownedswitch.Warn(envsecrets.ProcessLookup, logger, true, rule.OwnedEnv, deps.PlatformRolesOwned)
 	}
 	deps.PushLifecycleEvents, err = pushevent.ParsePushLifecycleEvents(envsecrets.ProcessLookup)
 	if err != nil {

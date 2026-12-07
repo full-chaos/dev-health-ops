@@ -10,6 +10,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/orgreactivate"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
+	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
 )
 
@@ -22,19 +23,31 @@ func (h *handlers) updateOrganizationRow(ctx context.Context, orgID uuid.UUID, p
 	return h.store.updateOrganization(ctx, orgID, patch, authActive)
 }
 
+// unknownTier is true for a tier outside community, team and enterprise; a nil tier (a PATCH that names none) is not.
+func unknownTier(tier *string) bool {
+	if tier == nil {
+		return false
+	}
+	_, known := licensing.TierRank(*tier)
+	return !known
+}
+
+// refuseBody answers the admin org create and PATCH body refusals: 422 for a body shape error, else 400 for a tier
+// outside the list, before any store or auth-service call. It sits in this file so orgs.go keeps its cited lines.
+func refuseBody(w http.ResponseWriter, errs pybody.Errors) {
+	if len(errs) > 0 {
+		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
+		return
+	}
+	policy.WriteDetail(w, http.StatusBadRequest, "Invalid tier", nil)
+}
+
 // adminUpdateInAuth sends the PATCH's name, description and settings to auth-service while it owns the organization
-// writes (AUTH_ORG_WRITES_OWNED), before anything else is written: a refusal writes nothing. A tier outside community,
-// team and enterprise is refused first with 400 (auth-service would refuse the intent and its dead letter would hold the
-// organization's later intents). A PATCH that names none of them makes no call. It answers and returns false on any
+// writes (AUTH_ORG_WRITES_OWNED), before anything else is written: a refusal writes nothing. updateOrganization has
+// refused a tier outside community, team and enterprise with 400 before this call. A PATCH that names none of them makes no call. It answers and returns false on any
 // refusal: auth's actor refusal is go-api's superuser 403, an organization auth-service does not hold is 404, a name
 // outside 1 to 255 characters is 422, anything else is 503.
 func (h *handlers) adminUpdateInAuth(w http.ResponseWriter, r *http.Request, orgID uuid.UUID, patch orgUpdate) bool {
-	if patch.Tier != nil {
-		if _, known := licensing.TierRank(*patch.Tier); !known {
-			policy.WriteDetail(w, http.StatusBadRequest, "Invalid tier", nil)
-			return false
-		}
-	}
 	if patch.Name == nil && patch.Description == nil && patch.Settings == nil {
 		return true
 	}

@@ -232,8 +232,8 @@ func (h *handlers) createOrganization(w http.ResponseWriter, r *http.Request) {
 			settingsObj = value
 		}
 	}
-	if len(errs) > 0 {
-		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
+	if len(errs) > 0 || unknownTier(&tier) {
+		refuseBody(w, errs)
 		return
 	}
 	// owner_user_id is checked before any store call: a malformed value
@@ -359,8 +359,8 @@ func (h *handlers) updateOrganization(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if len(errs) > 0 {
-		policy.WriteJSON(w, http.StatusUnprocessableEntity, pybody.Detail(errs), nil)
+	if len(errs) > 0 || unknownTier(patch.Tier) {
+		refuseBody(w, errs)
 		return
 	}
 	var authActive orgAuthStateFunc

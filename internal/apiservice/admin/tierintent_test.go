@@ -353,21 +353,6 @@ func TestAdminTierPatchKnownTiersRecordUnderTheSwitch(t *testing.T) {
 	}
 }
 
-// Flag off (prod today) is unchanged: an unknown tier is today's write, not a refusal (CHAOS-14997 holds that decision).
-func TestAdminTierPatchUnknownTierWithTheSwitchOffKeepsTodaysWrite(t *testing.T) {
-	log := &orderLog{}
-	db := &reactivationDB{log: log, found: true, active: true}
-	h := newLifecycleHandlers(db, nil, nil)
-	delivery := &fakeDelivery{d: &tierDB{}}
-	h.tierIntents = delivery
-	if code, text := patchOrg(h, `{"tier": "platinum"}`); code == http.StatusBadRequest {
-		t.Fatalf("switch off answered %d %s, want today's write", code, text)
-	}
-	if len(db.sqls) != 2 || db.sqls[1] != "BEGIN" || len(delivery.calls) != 0 {
-		t.Fatalf("database calls = %q, deliveries %v, want the organization read and updateOrganization's BEGIN", db.sqls, delivery.calls)
-	}
-}
-
 // Which answer wins when the tier is unknown: a body shape error is 422 before the tier is read; any later refusal
 // (auth-service's name rule, the actor rule) never runs, because the tier is refused before the first auth-service call.
 func TestAdminTierPatchUnknownTierAnswerOrder(t *testing.T) {
@@ -449,5 +434,38 @@ func TestAdminTierPatchPendingAnswersTheStoredRow(t *testing.T) {
 	h.tierIntents = &drainingDelivery{d: db, later: "community", outcome: tierintent.Pending}
 	if code, text := patchOrg(h, `{"tier": "enterprise"}`); code != http.StatusOK || !strings.Contains(text, `"tier":"community"`) {
 		t.Fatalf("answer %d %s; want 200 with the stored row (tier community)", code, text)
+	}
+}
+
+// With the switch off an unknown tier answers 400 before any store call, as with the switch on (CHAOS-14997); the three
+// known tiers still reach updateOrganization's transaction.
+func TestAdminTierPatchUnknownTierWithTheSwitchOffAnswers400(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown":     `{"tier": "platinum"}`,
+		"empty":       `{"tier": ""}`,
+		"case":        `{"tier": "Enterprise"}`,
+		"with a name": `{"name": "N", "tier": "platinum"}`,
+	} {
+		log := &orderLog{}
+		db := &reactivationDB{log: log, found: true, active: true}
+		h := newLifecycleHandlers(db, nil, nil)
+		delivery := &fakeDelivery{d: &tierDB{}}
+		h.tierIntents = delivery
+		code, text := patchOrg(h, body)
+		if code != http.StatusBadRequest || !strings.Contains(text, `{"detail":"Invalid tier"}`) {
+			t.Errorf("%s: answer %d %s, want 400 Invalid tier", name, code, text)
+		}
+		if len(db.sqls) != 0 || len(delivery.calls) != 0 {
+			t.Errorf("%s: database calls %q, deliveries %v; want nothing", name, db.sqls, delivery.calls)
+		}
+	}
+	for _, tier := range []string{"community", "team", "enterprise"} {
+		log := &orderLog{}
+		db := &reactivationDB{log: log, found: true, active: true}
+		h := newLifecycleHandlers(db, nil, nil)
+		h.tierIntents = &fakeDelivery{d: &tierDB{}}
+		if code, text := patchOrg(h, `{"tier": "`+tier+`"}`); code == http.StatusBadRequest || len(db.sqls) != 2 || db.sqls[1] != "BEGIN" {
+			t.Errorf("%s: answer %d %s, database calls %q; want today's write", tier, code, text, db.sqls)
+		}
 	}
 }

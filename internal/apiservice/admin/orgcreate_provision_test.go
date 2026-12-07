@@ -196,3 +196,40 @@ func TestOperatorCreateOrgRefusedWithTheSwitchOn(t *testing.T) {
 		t.Fatalf("err %v, database calls %v; want ErrOrgProvisioningOn and none", err, db.log)
 	}
 }
+
+// POST /api/v1/admin/orgs with a tier outside community, team and enterprise answers 400 before any statement or auth
+// call, with the switch off and on (CHAOS-14997); an absent tier and the known tiers still create.
+func TestOrgCreateUnknownTierAnswers400(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown":    `{"name": "Acme", "tier": "platinum"}`,
+		"empty":      `{"name": "Acme", "tier": ""}`,
+		"case":       `{"name": "Acme", "tier": "Team"}`,
+		"with owner": `{"name": "Acme", "tier": "platinum", "owner_user_id": "` + provOwner.String() + `"}`,
+	} {
+		for plane, switchOn := range map[string]bool{"switch off": false, "switch on": true} {
+			db := newOrgCreateDB()
+			var auth authprovision.Provisioner
+			prov := &orgCreateProvisioner{fakeProvisioner: fakeProvisioner{db: db.provisionDB}}
+			if switchOn {
+				auth = prov
+			}
+			code, text, _ := callCreateOrg(db, auth, body)
+			if code != http.StatusBadRequest || !strings.Contains(text, `{"detail":"Invalid tier"}`) {
+				t.Errorf("%s, %s: answer %d %s, want 400 Invalid tier", name, plane, code, text)
+			}
+			if len(db.log) != 0 {
+				t.Errorf("%s, %s: statements %q, want none", name, plane, db.log)
+			}
+		}
+	}
+	for name, body := range map[string]string{
+		"absent":     `{"name": "Acme"}`,
+		"community":  `{"name": "Acme", "tier": "community"}`,
+		"team":       `{"name": "Acme", "tier": "team"}`,
+		"enterprise": `{"name": "Acme", "tier": "enterprise"}`,
+	} {
+		if code, text, _ := callCreateOrg(newOrgCreateDB(), nil, body); code != http.StatusCreated {
+			t.Errorf("%s: answer %d %s, want 201", name, code, text)
+		}
+	}
+}

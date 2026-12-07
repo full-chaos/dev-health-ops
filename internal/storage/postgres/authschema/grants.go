@@ -401,6 +401,8 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 				return err
 			}
 			statements = append(statements, revokes...)
+			statements = append(statements, fmt.Sprintf(`GRANT SELECT (principal_id) ON TABLE %s.workloads TO %s`,
+				quoteIdentifier(schemaID), quoteIdentifier(mustValidatedIdentifier(reader.Role))))
 			revokedFormer = append(revokedFormer, reader.Role)
 		}
 		logger.InfoContext(ctx, "former reader scan",

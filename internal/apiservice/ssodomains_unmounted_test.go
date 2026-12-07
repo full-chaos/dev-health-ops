@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -609,18 +610,28 @@ func operatorPattern(t *testing.T, handler http.Handler, method, path string) st
 // patternsOverlap reports a request path that matches both http.ServeMux path patterns a and b, if one exists. It unifies
 // the patterns segment by segment (a literal takes the other's wildcard, two wildcards take "x", a {name...} wildcard or a
 // trailing slash takes the rest of the other) and confirms the joint path against each pattern alone in a fresh ServeMux.
-// A pattern the ServeMux refuses fails the cell by name.
+// A literal segment is read as net/http reads it: decoded after the split (url.PathUnescape, the raw text on an error), so
+// %76 is v and a %2F stays in its segment; the joint path escapes each segment again. A pattern the ServeMux refuses fails
+// the cell by name.
 func patternsOverlap(t *testing.T, a, b string) (string, bool) {
 	t.Helper()
 	wild := func(s string) bool { return strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") }
 	rest := func(segments []string, i int) bool {
 		return strings.HasSuffix(segments[i], "...}") || (segments[i] == "" && i == len(segments)-1 && i > 0)
 	}
+	decode := func(s string) string {
+		if decoded, err := url.PathUnescape(s); err == nil {
+			return decoded
+		}
+		return s
+	}
 	fill := func(segments []string) []string {
 		out := make([]string, 0, len(segments))
 		for _, s := range segments {
 			if wild(s) {
 				s = "x"
+			} else {
+				s = decode(s)
 			}
 			out = append(out, s)
 		}
@@ -646,17 +657,21 @@ func patternsOverlap(t *testing.T, a, b string) (string, bool) {
 		}
 		switch x, y := as[i], bs[i]; {
 		case !wild(x):
-			if !wild(y) && x != y {
+			if !wild(y) && decode(x) != decode(y) {
 				return "", false
 			}
-			joint = append(joint, x)
+			joint = append(joint, decode(x))
 		case !wild(y):
-			joint = append(joint, y)
+			joint = append(joint, decode(y))
 		default:
 			joint = append(joint, "x")
 		}
 	}
-	path := "/" + strings.Join(joint, "/")
+	escaped := make([]string, 0, len(joint))
+	for _, segment := range joint {
+		escaped = append(escaped, url.PathEscape(segment))
+	}
+	path := "/" + strings.Join(escaped, "/")
 	matches := func(pattern string) (matched bool) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -728,12 +743,22 @@ func listenerTypedCensus(t *testing.T, overlay map[string][]byte) (sites, domain
 // censusListenerScope reads the loaded listener scope. sites names each function (or package-level initializer) that
 // refers to httpapi.NewServer or health.NewServer, by the object the reference resolves to, whatever name the file imports
 // the package under. domainValues counts every constant string expression holding "sso/domains" (a literal, a constant or
-// a folded concatenation) as "file: value xN". valueUses is empty: this census does not look for value uses yet.
+// a folded concatenation) as "file: value xN". valueUses names each use of a tracked function (the two constructors and
+// the four site functions) that is not the function of a call, as "file:line: pkg.Func is used as a value in site": an
+// alias called twice is one identifier use, so the site counts cannot see it.
 func censusListenerScope(t *testing.T, root string, loaded []*packages.Package) (sites, domainValues, mounts, valueUses []string) {
 	t.Helper()
 	constructors := map[string]bool{
 		"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.NewServer":    true,
 		"github.com/full-chaos/dev-health-ops/internal/platform/health.NewServer": true,
+	}
+	tracked := map[string]bool{
+		"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.NewServer":       true,
+		"github.com/full-chaos/dev-health-ops/internal/platform/health.NewServer":    true,
+		"github.com/full-chaos/dev-health-ops/internal/apiservice.newServer":         true,
+		"github.com/full-chaos/dev-health-ops/internal/apiservice.NewInternalServer": true,
+		"github.com/full-chaos/dev-health-ops/internal/apiservice.NewEdgeServer":     true,
+		"github.com/full-chaos/dev-health-ops/internal/platform/shell.Execute":       true,
 	}
 	found, values := map[string]int{}, map[string]int{}
 	mounted := map[string]string{"newServer": "", "NewInternalServer": "", "NewEdgeServer": ""}
@@ -745,6 +770,18 @@ func censusListenerScope(t *testing.T, root string, loaded []*packages.Package) 
 			}
 		}
 		for _, file := range pkg.Syntax {
+			callees := map[*ast.Ident]bool{}
+			ast.Inspect(file, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok {
+					switch fun := call.Fun.(type) {
+					case *ast.Ident:
+						callees[fun] = true
+					case *ast.SelectorExpr:
+						callees[fun.Sel] = true
+					}
+				}
+				return true
+			})
 			for _, decl := range file.Decls {
 				site := pkg.Name + ".<package-level>"
 				if fn, ok := decl.(*ast.FuncDecl); ok {
@@ -769,6 +806,11 @@ func censusListenerScope(t *testing.T, root string, loaded []*packages.Package) 
 						if fn, ok := pkg.TypesInfo.Uses[id].(*types.Func); ok && fn.Pkg() != nil && constructors[fn.Pkg().Path()+"."+fn.Name()] {
 							found[site]++
 						}
+						if fn, ok := pkg.TypesInfo.Uses[id].(*types.Func); ok && fn.Pkg() != nil && fn.Signature().Recv() == nil && tracked[fn.Pkg().Path()+"."+fn.Name()] && !callees[id] {
+							position := pkg.Fset.Position(id.Pos())
+							rel, _ := filepath.Rel(root, position.Filename)
+							valueUses = append(valueUses, fmt.Sprintf("%s:%d: %s.%s is used as a value in %s", rel, position.Line, fn.Pkg().Name(), fn.Name(), site))
+						}
 					}
 					return true
 				})
@@ -789,6 +831,7 @@ func censusListenerScope(t *testing.T, root string, loaded []*packages.Package) 
 	for _, key := range listenerNames(found) {
 		sites = append(sites, fmt.Sprintf("%s x%d", key, found[key]))
 	}
+	sort.Strings(valueUses)
 	return sites, domainValues, mounts, valueUses
 }
 
@@ -899,6 +942,7 @@ func TestSSOUnmountedCensusRefusesAliasedConstructors(t *testing.T) {
 		{"internal/platform/shell/shell.go", "health.NewServer", "shell.Execute"},
 		{"internal/platform/shell/zz_alias_plant.go", "shell.Execute", "shell.aliasPlant"},
 	}
+	t.Logf("the census names the value uses %q", valueUses)
 	if len(valueUses) != len(want) {
 		t.Errorf("the census names %d value uses %q, want %d (one per plant): an alias called twice is one identifier use", len(valueUses), valueUses, len(want))
 	}

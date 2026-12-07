@@ -654,10 +654,11 @@ func TestGoAPIExtraEnvRefusesEveryRenderedName(t *testing.T) {
 		t.Fatalf("only %d go-api env names rendered: %v", len(names), names)
 	}
 	for name, args := range names {
-		if name == "OTEL_ENABLED" { // extraEnv wins here by design: the chart entry is skipped (CHAOS-15069)
-			continue
+		spellings := []string{name, strings.ToLower(name)}
+		if name == "OTEL_ENABLED" { // the exact name replaces the chart entry by design (CHAOS-15069); variants are refused
+			spellings = spellings[1:]
 		}
-		for _, spelling := range []string{name, strings.ToLower(name)} {
+		for _, spelling := range spellings {
 			_, out, err := renderAuth(t, append(append([]string{}, args...),
 				"--set-json", fmt.Sprintf(`goApi.extraEnv=[{"name":%q,"value":"literal"}]`, spelling))...)
 			if err == nil {

@@ -449,3 +449,42 @@ func TestOneProveRunWritesOnePlatformRolesOwnedWarn(t *testing.T) {
 		t.Errorf("one prove run with 4 in-process edge-token mints wrote %d WARNs for AUTH_PLATFORM_ROLES_OWNED, want 1; log:\n%s", got, logs.String())
 	}
 }
+
+// Every in-process edge-token mint of a prove run uses the AUTH_PLATFORM_ROLES_OWNED value parseFlags resolved for the
+// run, the value the run warned for: no behaviour change, one read.
+func TestEveryProveMintUsesTheRunsResolvedPlatformRolesSwitch(t *testing.T) {
+	const org = "9d1e2c3b-4a5f-4b6c-8d7e-0f1a2b3c4d5e"
+	for value, want := range map[string]bool{"": false, "false": false, "true": true, "maybe": true} {
+		t.Setenv("AUTH_PLATFORM_ROLES_OWNED", value)
+		var seen []bool
+		withFakeMinter(t, func(ctx context.Context, _ string, _ []string) (string, error) {
+			on, set := goapiproof.MintPlatformRolesOwned(ctx)
+			if !set {
+				t.Errorf("%q: a mint got no resolved AUTH_PLATFORM_ROLES_OWNED value", value)
+			}
+			seen = append(seen, on)
+			return syntheticJWT(t, map[string]string{"sub": "edge", "org_id": org}), nil
+		})
+		f, err := parseFlags([]string{"-dry-run", "-admin-principal", "-org", org, "-documents", "documents.json", "-artifact-dir", t.TempDir(),
+			"-recorded-by", "r", "-review-evidence", "e", proofAccessTokenFileFlag, proofTokenFile(t, org)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.platformRolesOwned == nil || *f.platformRolesOwned != want {
+			t.Fatalf("%q: parseFlags resolved %v, want %v", value, f.platformRolesOwned, want)
+		}
+		edge, _, err := credentials(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, credential := range []*goapiproof.Credential{edge, adminEdgeCredentialFor(f)} {
+			request, _ := http.NewRequest(http.MethodPost, "http://edge.invalid/graphql", nil)
+			if err := credential.Apply(context.Background(), request); err != nil {
+				t.Fatalf("%q: %s: %v", value, credential.Kind(), err)
+			}
+		}
+		if len(seen) != 2 || seen[0] != want || seen[1] != want {
+			t.Errorf("%q: the mints used %v, want [%v %v] (the run's resolved value)", value, seen, want, want)
+		}
+	}
+}

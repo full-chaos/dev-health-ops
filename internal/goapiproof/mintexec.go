@@ -3,6 +3,7 @@ package goapiproof
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	mintedgetoken "github.com/full-chaos/dev-health-ops/internal/mintcli/edgetoken"
 )
@@ -40,4 +41,21 @@ func MintViaAllowlistedHelper(ctx context.Context, helperName string, args []str
 	default:
 		return "", fmt.Errorf("goapiproof: %q is not an allowlisted minting helper -- expected \"mint-edge-token\"; a user access token for query-api comes from a token file", helperName)
 	}
+}
+
+// ResolveMintPlatformRolesOwned reads AUTH_PLATFORM_ROLES_OWNED once for a run that mints more than once, with at most
+// one WARN on logger (the edge-token mint's own read); WithMintPlatformRolesOwned then passes the value to each mint.
+func ResolveMintPlatformRolesOwned(lookup func(string) (string, bool), logger *slog.Logger) bool {
+	return mintedgetoken.ResolvePlatformRolesOwned(lookup, logger)
+}
+
+// WithMintPlatformRolesOwned carries the run's resolved AUTH_PLATFORM_ROLES_OWNED to an in-process mint: the mint uses
+// it and does not read the switch or write its WARN again.
+func WithMintPlatformRolesOwned(ctx context.Context, on bool) context.Context {
+	return mintedgetoken.WithPlatformRolesOwned(ctx, on)
+}
+
+// MintPlatformRolesOwned is the value WithMintPlatformRolesOwned put in ctx; set is false when there is none.
+func MintPlatformRolesOwned(ctx context.Context) (on, set bool) {
+	return mintedgetoken.PlatformRolesOwnedFrom(ctx)
 }

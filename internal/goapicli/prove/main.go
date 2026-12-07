@@ -44,6 +44,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/signal"
@@ -127,6 +128,10 @@ type flags struct {
 	window      goapiproof.Window
 	reportPath  string
 	instanceIDs instanceIDFlag
+
+	// platformRolesOwned is AUTH_PLATFORM_ROLES_OWNED, read once for the run by parseFlags (at most one WARN); every
+	// in-process edge-token mint of the run uses it (mintContext). nil: each mint reads the switch itself.
+	platformRolesOwned *bool
 }
 
 // instanceIDFlag collects repeated -instance-id operation=value pairs into
@@ -208,6 +213,8 @@ func parseFlags(args []string) (flags, error) {
 	}
 	f := *fp
 	f.parsed = true
+	platformRolesOwned := goapiproof.ResolveMintPlatformRolesOwned(secrets.ProcessLookup, slog.Default())
+	f.platformRolesOwned = &platformRolesOwned
 	secrets.ResolveFlag(fs, &f.postgresURI, "postgres-uri", postgresURIEnvVar)
 
 	missing := map[string]string{
@@ -771,7 +778,7 @@ var mintCredential = goapiproof.MintViaAllowlistedHelper //nolint:gochecknogloba
 func credentials(f flags) (edge, proof *goapiproof.Credential, err error) {
 	edge = goapiproof.MintedCredential("Authorization", "edge access token", edgeCredentialFreshness,
 		func(ctx context.Context) (string, error) {
-			return mintCredential(ctx, "mint-edge-token", []string{"-org", f.orgID})
+			return mintCredential(f.mintContext(ctx), "mint-edge-token", []string{"-org", f.orgID})
 		}).WithShapeValidator(goapiproof.ValidateEnvelopeShape)
 
 	path := f.proofAccessTokenFile
@@ -792,6 +799,15 @@ func credentials(f flags) (edge, proof *goapiproof.Credential, err error) {
 	return edge, proof, nil
 }
 
+// mintContext carries the run's resolved AUTH_PLATFORM_ROLES_OWNED to an in-process edge-token mint, so the run reads the
+// switch and writes its WARN once, not once per mint. Flags not built by parseFlags carry none: the mint reads it itself.
+func (f flags) mintContext(ctx context.Context) context.Context {
+	if f.platformRolesOwned == nil {
+		return ctx
+	}
+	return goapiproof.WithMintPlatformRolesOwned(ctx, *f.platformRolesOwned)
+}
+
 // adminEdgeCredentialFor is the org-admin proof principal's edge access token, minted in process the same way the read-level one is
 // (the existing mint-edge-token verb with -principal admin-proof: the row must exist, hold exactly the admin role and not be a superuser,
 // all checked by the minter by name). nil unless -admin-principal was given: no flag, no widened credential exists in the run.
@@ -801,7 +817,7 @@ func adminEdgeCredentialFor(f flags) *goapiproof.Credential {
 	}
 	return goapiproof.MintedCredential("Authorization", "org-admin proof principal edge access token", edgeCredentialFreshness,
 		func(ctx context.Context) (string, error) {
-			return mintCredential(ctx, "mint-edge-token", []string{"-org", f.orgID, "-principal", "admin-proof"})
+			return mintCredential(f.mintContext(ctx), "mint-edge-token", []string{"-org", f.orgID, "-principal", "admin-proof"})
 		}).WithShapeValidator(goapiproof.ValidateEnvelopeShape)
 }
 

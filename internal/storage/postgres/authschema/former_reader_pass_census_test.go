@@ -268,6 +268,10 @@ func formerReaderPassFindings(files map[string]*ast.File) []string {
 					return true
 				}
 				called[ident.Name] = true
+				if where == "applyRuntimeGrants" && inFuncLit(stack) {
+					findings = append(findings, name+": "+ident.Name+" called in a func literal in "+where+"; want only a direct call in applyRuntimeGrants under \"if options.formerReaderPass\"")
+					return true
+				}
 				if where != "applyRuntimeGrants" {
 					findings = append(findings, name+": "+ident.Name+" called in "+where+"; want only applyRuntimeGrants")
 					return true
@@ -288,8 +292,13 @@ func formerReaderPassFindings(files map[string]*ast.File) []string {
 		for _, decl := range files[name].Decls {
 			switch decl := decl.(type) {
 			case *ast.FuncDecl:
+				// A method is never the package-level applyRuntimeGrants or apply, whatever its name.
+				where := decl.Name.Name
+				if decl.Recv != nil {
+					where = "method " + where
+				}
 				if decl.Body != nil {
-					walk(name, decl.Name.Name, decl.Body)
+					walk(name, where, decl.Body)
 				}
 			case *ast.GenDecl:
 				for _, spec := range decl.Specs {
@@ -318,6 +327,16 @@ func formerReaderPassFindings(files map[string]*ast.File) []string {
 	}
 	sort.Strings(findings)
 	return findings
+}
+
+// inFuncLit reports whether a func literal is on stack: a call in it runs when the literal runs, not in the guard.
+func inFuncLit(stack []ast.Node) bool {
+	for _, n := range stack {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // underFormerReaderPass reports whether a node on stack is the body of "if options.formerReaderPass".

@@ -44,6 +44,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/platform/netaddr"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
 // Service is this binary's process identity. It is a compile-time constant,
@@ -122,8 +123,8 @@ const (
 	// _FILE only.
 	EnvRateLimitKey = "AUTH_RATE_LIMIT_KEY"
 
-	// EnvUsersOwned is the retired users-owned switch: users are always owned, and only CheckUsersOwned reads it.
-	EnvUsersOwned = "AUTH_USERS_OWNED"
+	// EnvUsersOwned is the retired users-owned switch: users are always owned, and only usersownedswitch reads it.
+	EnvUsersOwned = usersownedswitch.Env
 	// EnvRevisionFeed is the revision feed switch (on or off, default off).
 	EnvRevisionFeed = "AUTH_REVISION_FEED"
 	// EnvPushProjection is the External Push projection switch (on or off, default off).
@@ -1207,10 +1208,6 @@ func tokenIssuerURL(lookup secrets.LookupEnv) (string, error) {
 	}
 	return value, nil
 }
-
-// usersOwned reads AUTH_USERS_OWNED for CheckUsersOwned and UsersOwnedFromLookup: unset or empty is false;
-// anything but true or false is refused.
-func usersOwned(lookup secrets.LookupEnv) (bool, error) { return ownedSwitch(lookup, EnvUsersOwned) }
 
 func ownedSwitch(lookup secrets.LookupEnv, name string) (bool, error) {
 	on, valid := ownedSwitchValue(lookup, name)

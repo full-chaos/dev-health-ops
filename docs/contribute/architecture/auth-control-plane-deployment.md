@@ -251,8 +251,9 @@ copies are never a decision input. Do not set phase 5 or `AUTH_ORGS_OWNED`: both
 refuses phase 5 and `AUTH_ORGS_OWNED` (in any `extraEnv` list) at render.
 The credential routes move with users owned, not with login. go-api always acts as if users are owned: it does not start unless
 `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and `AUTH_PROXY_CREDENTIALS` are
-on, and it ignores an unset, empty or `false` `AUTH_USERS_OWNED` with one WARN
-line per process (any other value stops the start). auth-service mounts the
+on, and it ignores any `AUTH_USERS_OWNED` value but `true` (unset, empty, `false` or
+garbage) with one WARN line per process (the value class and length, never the value) and one
+`auth_users_owned_ignored_total` count. auth-service mounts the
 credential routes from phase 2 and serves them: it always owns users, ignores any
 `AUTH_USERS_OWNED` value but `true` (unset, empty, `false` or garbage) with one WARN line and
 one `auth_users_owned_ignored_total` count, never refuses to start for it, and has

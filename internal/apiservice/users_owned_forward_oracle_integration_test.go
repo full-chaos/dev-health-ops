@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
-	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
 	"github.com/full-chaos/dev-health-ops/internal/auth/authapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
 	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
@@ -28,6 +27,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/edgetokenmint"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/edtokens"
@@ -206,14 +206,14 @@ VALUES ($1, $2, $3, 'local', $4, true, $5, 0, now(), now())`, u.id, u.email, u.h
 		t.Fatalf("backfill membership: %v", err)
 	}
 
-	for _, name := range []string{usersowned.Env, rule.OwnedEnv, EnvAuthProxyURL, EnvAuthWorkloadSubjectFile, EnvAuthWorkloadIssuer,
+	for _, name := range []string{usersownedswitch.Env, rule.OwnedEnv, EnvAuthProxyURL, EnvAuthWorkloadSubjectFile, EnvAuthWorkloadIssuer,
 		AuthProxyFlagEnv(AuthSessions), AuthProxyFlagEnv(AuthLocalLogin), AuthProxyFlagEnv(AuthCredentials), EnvAuthProxyOrgProvisioning} {
 		t.Setenv(name, "")
 	}
 	// go-api always behaves owned: only AUTH_USERS_OWNED differs between the legs (true, or unset and ignored).
 	authService := usersOracleAuthService(t, runtime)
 	if switchOn {
-		t.Setenv(usersowned.Env, "true")
+		t.Setenv(usersownedswitch.Env, "true")
 	}
 	t.Setenv(rule.OwnedEnv, "true")
 	ownedUsersFlagsOn(t)

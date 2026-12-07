@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/apiservice"
 	"github.com/full-chaos/dev-health-ops/internal/auth/authconfig"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
 // authService.phase is the one auth cutover key. These tests pin the exact auth environment each rendered phase gives
@@ -456,8 +456,11 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 			if err != nil {
 				t.Fatalf("go-api refuses the rendered proxy settings: %v", err)
 			}
-			if err := apiservice.ParseUsersOwned(goLookup, proxy, slog.New(slog.DiscardHandler)); err != nil {
+			if err := apiservice.ParseUsersOwned(proxy); err != nil {
 				t.Fatalf("go-api refuses the rendered users-owned setting: %v", err)
+			}
+			if class := usersownedswitch.Parse(goLookup); class != usersownedswitch.ClassOwned {
+				t.Errorf("go-api renders AUTH_USERS_OWNED as %q, want true", class)
 			}
 			service := authDoc(docs, "Deployment", "a-dev-health-auth-service")
 			if service == nil {
@@ -497,9 +500,10 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 					t.Errorf("auth-service mounts %s, but go-api does not forward it", aggregate)
 				}
 			}
-			serviceUsers, err := authconfig.UsersOwnedFromLookup(serviceLookup)
-			if err != nil || !serviceUsers {
-				t.Errorf("%s: auth-service renders AUTH_USERS_OWNED %v (err %v); go-api always runs users-owned", name, serviceUsers, err)
+			serviceClass := usersownedswitch.Parse(serviceLookup)
+			serviceUsers := serviceClass == usersownedswitch.ClassOwned
+			if !serviceUsers {
+				t.Errorf("%s: auth-service renders AUTH_USERS_OWNED %q; go-api always runs users-owned", name, serviceClass)
 			}
 			for _, job := range []string{"a-dev-health-auth-migrate", "a-dev-health-auth-grants"} {
 				doc := authDoc(docs, "Job", job)
@@ -507,9 +511,9 @@ func TestAuthPhaseStartupAgrees(t *testing.T) {
 					continue
 				}
 				lookup := containerLookup(t, doc, fmt.Sprint(at(podContainers(doc)[len(podContainers(doc))-1], "name")))
-				users, err := authconfig.UsersOwnedFromLookup(lookup)
-				if err != nil || users != serviceUsers {
-					t.Errorf("%s: AUTH_USERS_OWNED reads %v (err %v), auth-service %v", job, users, err, serviceUsers)
+				users := usersownedswitch.Parse(lookup) == usersownedswitch.ClassOwned
+				if users != serviceUsers {
+					t.Errorf("%s: AUTH_USERS_OWNED reads %v, auth-service %v", job, users, serviceUsers)
 				}
 			}
 			issuer, _ := goLookup("AUTH_ACCESS_TOKEN_ISSUER")

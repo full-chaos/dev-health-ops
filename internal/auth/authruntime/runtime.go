@@ -52,6 +52,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"github.com/full-chaos/dev-health-ops/internal/platform/removedenv"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/platform/version"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 	"github.com/full-chaos/dev-health-ops/internal/token"
@@ -309,7 +310,7 @@ func Execute(parent context.Context, args []string, lookup secrets.LookupEnv, st
 	if _, err := apimetrics.Install(); err != nil {
 		logger.Warn("install the OTel meter provider", "error", err)
 	}
-	_ = authconfig.CheckUsersOwned(spec.Lookup(), logger)
+	usersownedswitch.Observe(parent, spec.Lookup(), logger)
 	authconfig.WarnInvalidOwnedSwitches(spec.Lookup(), logger, true, authconfig.EnvSSOProvidersOwned, authconfig.EnvOrgWritesOwned, authconfig.EnvSSODomainProofs)
 	authconfig.WarnInvalidPlatformRolesSwitch(spec.Lookup(), logger, true)
 	removedenv.ObserveOrgsOwned(parent, lookup, logger)

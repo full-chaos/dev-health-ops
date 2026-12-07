@@ -207,7 +207,7 @@ func TestEveryVenueGoAPIStartSetsUsersOwned(t *testing.T) {
 	}
 }
 
-// CHAOS-13356 (acp read): auth-service reads the same switch, and unset is false for it too (authconfig.UsersOwnedFromLookup),
+// CHAOS-13356 (acp read): auth-service reads the same switch, and unset is false for it too (usersownedswitch.Parse),
 // so an auth-service start that omits it runs users not owned. The starts outside the chart are the compose service and the
 // live-e2e auth stack (its environment is the auth-service rows of ci/live_e2e_auth_flags.tsv). The chart venues
 // (ci/check_auth_k8s.sh, ci/rehearse_auth_key_rotation_k3s.sh, ci/pdp_load_k3s.sh) render through deploy/helm at authService.phase 1 or 2,

@@ -16,16 +16,10 @@ import (
 // binary that runs go-api, and the River migration that grants the api role.
 var goAPIProductionDirs = []string{"internal/api", "internal/apiservice", "internal/adminops", "cmd/dho", "internal/rivermigrate"}
 
-// switchReaderRows are the only production sites that name AUTH_USERS_OWNED (a string literal or usersowned.Env), by
-// file:line, with the reason each may.
-var switchReaderRows = map[string]string{
-	"internal/api/usersowned/usersowned.go:19": "the WARN helper (const Env, read by Check)",
-}
-
 // emitterRows are the only production sites that hold a users-switch reason code (users_not_owned, operation_moved) or
 // answer one (usersowned.Write, writeUsersOwned), by file:line and kind, with the reason each is kept (CHAOS-13357).
 var emitterRows = map[string]string{
-	"internal/api/usersowned/usersowned.go:22|literal operation_moved":          "the one definition of the reserved reason",
+	"internal/api/usersowned/usersowned.go:16|literal operation_moved":          "the one definition of the reserved reason",
 	"internal/api/session/social.go:162|call usersowned.Write":                  "no forward while AUTH_PROXY_SOCIAL is off",
 	"internal/api/session/register.go:82|call usersowned.Write":                 "owned refusal kept per CHAOS-13362",
 	"internal/api/session/verify.go:53|call usersowned.Write":                   "owned refusal kept per CHAOS-13362",
@@ -45,8 +39,6 @@ var reservedReasons = []string{"users_not_owned", "operation_moved"}
 
 type goAPIScan struct {
 	files int
-	// switchReaders is every file:line that names AUTH_USERS_OWNED.
-	switchReaders []string
 	// emitters is every "file:line|kind" that holds or answers a users-switch reason code.
 	emitters []string
 }
@@ -90,17 +82,10 @@ func scanGoAPI(t *testing.T, root string, dirs []string) goAPIScan {
 					if err != nil {
 						value = n.Value
 					}
-					if strings.Contains(value, Env) {
-						scan.switchReaders = append(scan.switchReaders, at(n))
-					}
 					for _, reason := range reservedReasons {
 						if strings.Contains(value, reason) {
 							scan.emitters = append(scan.emitters, at(n)+"|literal "+reason)
 						}
-					}
-				case *ast.SelectorExpr:
-					if x, ok := n.X.(*ast.Ident); ok && x.Name == "usersowned" && n.Sel.Name == "Env" {
-						scan.switchReaders = append(scan.switchReaders, at(n))
 					}
 				case *ast.CallExpr:
 					switch fun := n.Fun.(type) {
@@ -122,7 +107,6 @@ func scanGoAPI(t *testing.T, root string, dirs []string) goAPIScan {
 			t.Fatalf("scan %s: %v", dir, err)
 		}
 	}
-	sort.Strings(scan.switchReaders)
 	sort.Strings(scan.emitters)
 	return scan
 }
@@ -163,15 +147,6 @@ func requireScanned(t *testing.T, scan goAPIScan) {
 	t.Helper()
 	if scan.files < minScannedFiles {
 		t.Fatalf("scanned %d production files under %v, want at least %d: the census would pass vacuously", scan.files, goAPIProductionDirs, minScannedFiles)
-	}
-}
-
-// Only the WARN helper reads AUTH_USERS_OWNED in go-api; the one other site is a named row.
-func TestOnlyTheWarnHelperReadsTheUsersSwitch(t *testing.T) {
-	scan := scanGoAPI(t, repoRoot(t), goAPIProductionDirs)
-	requireScanned(t, scan)
-	for _, problem := range rowProblems(scan.switchReaders, switchReaderRows, "names "+Env+" outside the WARN helper") {
-		t.Error(problem)
 	}
 }
 

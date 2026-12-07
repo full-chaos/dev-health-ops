@@ -15,6 +15,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/cli"
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	pgstorage "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 )
@@ -84,7 +85,7 @@ func run(ctx context.Context, env cli.Env) int {
 		fmt.Fprintln(env.Stderr, "argument error: positional arguments are not accepted and -batch must be 1..10000")
 		return cli.ExitUsage
 	}
-	checkUsersOwned(env)
+	usersownedswitch.Observe(ctx, env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo))
 	warnInvalidPlatformRolesSwitch(env)
 	opts, err := usersBackfillOptions(env.Lookup, *dryRun, *batch)
 	if err != nil {
@@ -154,11 +155,6 @@ func runOAuthSSOCount(ctx context.Context, env cli.Env) int {
 func usersBackfillOptions(lookup secrets.LookupEnv, dryRun bool, batch int) (Options, error) {
 	owned, _ := platformrole.OwnedFromLookup(lookup)
 	return Options{DryRun: dryRun, BatchSize: batch, PlatformRolesOwned: owned, InsertOnly: true}, nil
-}
-
-// checkUsersOwned reads AUTH_USERS_OWNED through authconfig.CheckUsersOwned: one WARN for any value but true, never a refusal.
-func checkUsersOwned(env cli.Env) {
-	_ = authconfig.CheckUsersOwned(env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo))
 }
 
 // warnInvalidPlatformRolesSwitch writes the verb's one WARN on stderr when AUTH_PLATFORM_ROLES_OWNED is not a bool: it

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
 var switchValues = []string{"", "false", "true", "TRUE", " true ", "False", "yes", "0", "on", "1"}
@@ -26,9 +27,10 @@ func TestPlatformRolesOwnedIsParsedByOneFunction(t *testing.T) {
 func TestPlatformRolesOwnedParsesLikeUsersOwned(t *testing.T) {
 	for _, value := range switchValues {
 		on, valid := rule.OwnedFromLookup(func(name string) (string, bool) { return value, name == rule.OwnedEnv })
-		users, uerr := UsersOwnedFromLookup(func(name string) (string, bool) { return value, name == EnvUsersOwned })
-		if valid != (uerr == nil) || (valid && on != users) || (!valid && !on) {
-			t.Errorf("%q: platform roles on=%v valid=%v, users on=%v err=%v", value, on, valid, users, uerr)
+		class := usersownedswitch.Parse(func(name string) (string, bool) { return value, name == EnvUsersOwned })
+		usersValid, users := class != usersownedswitch.ClassInvalid, class == usersownedswitch.ClassOwned
+		if valid != usersValid || (valid && on != users) || (!valid && !on) {
+			t.Errorf("%q: platform roles on=%v valid=%v, users on=%v valid=%v", value, on, valid, users, usersValid)
 		}
 	}
 }

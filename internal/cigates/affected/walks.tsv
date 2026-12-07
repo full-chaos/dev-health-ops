@@ -173,8 +173,6 @@ internal/auth/restorefence	platform_roles_test.go	internal/auth/restorefence	dir
 internal/auth/restorefence	specs_test.go	internal/pgmigrate/sql	dir	*
 internal/auth/session	liveness_census_test.go	cmd	tree	*
 internal/auth/session	liveness_census_test.go	internal	tree	*
-internal/auth/usersbackfill	usersowned_census_test.go	cmd/dho	dir	*
-internal/auth/usersbackfill	usersowned_census_test.go	internal/auth/usersbackfill	dir	*
 internal/auth/writerinventory	credential_registry_reader_census_test.go	internal	tree	*.go
 internal/auth/writerinventory	dynamic_enumerate_test.go	unexpressed	-	-
 internal/auth/writerinventory	link_tokens_dropped_test.go	cmd	tree	*.go
@@ -442,6 +440,8 @@ internal/platform/tierfold	tierfold_test.go	cmd	tree	*.go
 internal/platform/tierfold	tierfold_test.go	internal	tree	*.go
 internal/platform/tierfold	tierfold_test.go	internal/platform/tierfold	dir	*
 internal/platform/timeoutclass	timeoutclass_test.go	internal/platform/timeoutclass	dir	*
+internal/platform/usersownedswitch	census_test.go	unexpressed	-	*.go
+internal/platform/usersownedswitch	imports_test.go	internal/platform/usersownedswitch	dir	*
 internal/processreadiness	readiness_timeout_test.go	internal/processreadiness	dir	*
 internal/providerfoundation	classify_call_sites_test.go	unexpressed	-	-
 internal/providerfoundation	wire_sites_census_test.go	internal/providerfoundation	dir	*

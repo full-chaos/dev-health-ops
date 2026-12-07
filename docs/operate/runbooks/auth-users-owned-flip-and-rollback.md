@@ -15,7 +15,7 @@ Phase 4 moves ownership of users from go-api to auth-service. While the roll run
 
 From the go-api image that removes the local users writes, go-api always acts as if auth-service owns users:
 
-- go-api reads `AUTH_USERS_OWNED` only to check it. `true` is accepted. Unset, empty or `false` is ignored: go-api writes one WARN line per process (`AUTH_USERS_OWNED ignored: users are owned`, with the name and the value) and acts as owned. Any other value stops the start.
+- go-api reads `AUTH_USERS_OWNED` only to check it. `true` (any case) is accepted and logs nothing. Any other value (unset, empty, `false`, or a value that is not a bool) is ignored with one WARN line per process (`AUTH_USERS_OWNED ignored: users are owned`, with the name, a `value_class` of `unset`, `empty`, `false` or `invalid`, and the value length; never the value) and one tick of the counter `auth_users_owned_ignored_total{value_class}`; go-api starts and acts as owned.
 - go-api does not start unless `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and `AUTH_PROXY_CREDENTIALS` are on. The start error names all three and the ones that are off.
 - go-api has no local users writes, so there is no flip-back for go-api: this go-api never serves the credential routes or the admin users writes itself.
 - To roll back go-api, revert the go-api image to the previous image. The rollback steps below apply only to an older go-api image that still has the local users writes.

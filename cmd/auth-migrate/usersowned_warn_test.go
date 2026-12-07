@@ -11,7 +11,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/authconfig"
 )
 
-// auth-migrate and the grants pass read AUTH_USERS_OWNED once, before any database, through authconfig.CheckUsersOwned:
+// auth-migrate and the grants pass read AUTH_USERS_OWNED once, before any database, through usersownedswitch.Observe:
 // unset, empty or false logs exactly one WARN naming the switch and the value, true logs none, and a value that is not
 // true or false is a configuration error. -check reads nothing.
 func TestAuthMigrateWarnsOnceForEveryUsersOwnedValueButTrue(t *testing.T) {

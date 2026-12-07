@@ -2892,6 +2892,11 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 								githubTestsPerRunCapCause, pipeline.RunID, heldRows,
 							)
 						}
+						// A re-read of the run whose marker is still in the sample does not count the refusal again; the
+						// run-level observation above counts each read.
+						if githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsPerRunCapCause) {
+							return
+						}
 						cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
 							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
 							GitHubTestsSkippedArtifact{
@@ -3214,10 +3219,13 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					recordedCauses := map[string]bool{}
 					markReport := func(index int, cause string) {
 						report := parsedReports[index]
-						cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-							GitHubTestsSkippedArtifact{RunID: pipeline.RunID, ArtifactID: string(report.ID), Name: report.Name, Cause: cause},
-						)
+						// As at the held-row bound: a per_run_cap refusal already in the sample is not counted again on a re-read.
+						if cause != githubTestsPerRunCapCause || !githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(report.ID), cause) {
+							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
+								GitHubTestsSkippedArtifact{RunID: pipeline.RunID, ArtifactID: string(report.ID), Name: report.Name, Cause: cause},
+							)
+						}
 						if cause == githubTestsPerRunCapCause {
 							if !reportRowsTruncated {
 								reportRowsTruncated = true

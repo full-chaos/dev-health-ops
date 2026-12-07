@@ -469,7 +469,7 @@ Two in-archive member skips are recorded the same way: `compression_ratio`
 cause); a second member of the same artifact with the same cause, or a second read of the same artifact, adds to the count
 but not to the sample. A walk that reads a run again inside one unit (a re-anchored page, or the inclusive boundary second
 of a peeled range) does not count a deterministic skip again while its marker is still in the sample: `artifact_expired`,
-`artifact_oversized`, `unreadable_archive`, `per_run_cap` of an artifact refused by the run's artifact cap, and the member
+`artifact_oversized`, `unreadable_archive`, `per_run_cap` of an artifact refused by the run's artifact cap or report bounds, and the member
 causes (`malformed`, `unreadable`, `unsafe_doctype`, `compression_ratio`, `archive_entry_cap`). The run's completeness
 row still carries the loss. These cases still count
 again, by design:

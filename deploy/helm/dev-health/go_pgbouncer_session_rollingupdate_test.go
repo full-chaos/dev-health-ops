@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 var sessionPoolers = map[string]string{"queueSession": queuePooler, "coordinatorSession": coordinatorPool}
@@ -535,11 +537,18 @@ data:
   text: {{ include (print $.Template.BasePath "/configmap.yaml") $ | b64enc | quote }}
 `
 
-
 const digestOverlayRel = "/templates/zz-config-digest.yaml"
 
 func installDigestOverlay(chart string) error {
-	return os.WriteFile(chart+digestOverlayRel, []byte(configDigestOverlay), 0o600)
+	f, err := os.OpenFile(chart+digestOverlayRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(configDigestOverlay); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // workerConfigDigest checks, on a render of a chart carrying configDigestOverlay, that every go-worker group
@@ -562,19 +571,25 @@ func checkWorkerConfigDigest(label, render string) (string, string, []string) {
 	const workersSrc = "# Source: dev-health/templates/go-workers.yaml\n"
 	const overlaySrc = "# Source: dev-health/templates/zz-config-digest.yaml\n"
 	var problems []string
-	var printed, workersOut, overlay string
+	var printed, overlay string
+	var workerDocs []string
+	overlays := 0
 	var kept []string
 	for _, part := range strings.Split(render, "\n---\n") {
 		switch {
 		case strings.HasPrefix(part, overlaySrc):
 			overlay = strings.TrimPrefix(part, overlaySrc)
+			overlays++
 			continue
 		case strings.HasPrefix(part, configSrc):
 			printed = strings.TrimPrefix(part, configSrc)
 		case strings.HasPrefix(part, workersSrc):
-			workersOut += "\n---\n" + strings.TrimPrefix(part, workersSrc)
+			workerDocs = append(workerDocs, strings.TrimPrefix(part, workersSrc))
 		}
 		kept = append(kept, part)
+	}
+	if overlays != 1 {
+		return "", "", []string{fmt.Sprintf("%s render: %d overlay documents, want exactly 1", label, overlays)}
 	}
 	digestMatch := regexp.MustCompile(`(?m)^  digest: "([0-9a-f]{64})"$`).FindStringSubmatch(overlay)
 	textMatch := regexp.MustCompile(`(?m)^  text: "([A-Za-z0-9+/=]+)"$`).FindStringSubmatch(overlay)
@@ -589,25 +604,40 @@ func checkWorkerConfigDigest(label, render string) (string, string, []string) {
 		problems = append(problems, label+" render: the include text of configmap.yaml differs from the printed section")
 	}
 	want := digestMatch[1]
-	groupName := regexp.MustCompile(`(?m)^kind: Deployment\nmetadata:\n  name: (\S+)\n`)
-	checksum := regexp.MustCompile(`checksum/config: (\S+)`)
+	type workerDeployment struct {
+		Kind     string `yaml:"kind"`
+		Metadata struct {
+			Name string `yaml:"name"`
+		} `yaml:"metadata"`
+		Spec struct {
+			Template struct {
+				Metadata struct {
+					Annotations map[string]string `yaml:"annotations"`
+				} `yaml:"metadata"`
+			} `yaml:"template"`
+		} `yaml:"spec"`
+	}
 	groups := 0
-	for _, doc := range strings.Split(workersOut, "\n---\n") {
-		sumMatch := checksum.FindStringSubmatch(doc)
-		if sumMatch == nil {
+	for _, doc := range workerDocs {
+		var d workerDeployment
+		if err := yaml.Unmarshal([]byte(doc), &d); err != nil {
+			problems = append(problems, fmt.Sprintf("%s render: a go-workers.yaml document is not YAML: %v", label, err))
+			continue
+		}
+		if d.Kind != "Deployment" {
 			continue
 		}
 		groups++
-		group := "unknown"
-		if m := groupName.FindStringSubmatch(doc); m != nil {
-			group = m[1]
-		}
-		if sumMatch[1] != want {
-			problems = append(problems, fmt.Sprintf("%s render: worker group %s checksum/config = %s, want sha256 of the rendered ConfigMap %s", label, group, sumMatch[1], want))
+		got, ok := d.Spec.Template.Metadata.Annotations["checksum/config"]
+		switch {
+		case !ok:
+			problems = append(problems, fmt.Sprintf("%s render: worker Deployment %s has no pod-template checksum/config annotation", label, d.Metadata.Name))
+		case got != want:
+			problems = append(problems, fmt.Sprintf("%s render: worker Deployment %s checksum/config = %s, want sha256 of the rendered ConfigMap %s", label, d.Metadata.Name, got, want))
 		}
 	}
 	if groups == 0 {
-		problems = append(problems, label+" render: no worker group carries checksum/config")
+		problems = append(problems, label+" render: no worker Deployment in go-workers.yaml")
 	}
 	return want, strings.Join(kept, "\n---\n"), problems
 }
@@ -647,14 +677,14 @@ func TestDigestOverlayIsCreatedExclusively(t *testing.T) {
 	if got, err := os.ReadFile(chart + digestOverlayRel); err != nil || string(got) != configDigestOverlay {
 		t.Fatalf("overlay content: %v", err)
 	}
-	const real = "a real template of the chart\n"
-	if err := os.WriteFile(chart+digestOverlayRel, []byte(real), 0o600); err != nil {
+	const existing = "a real template of the chart\n"
+	if err := os.WriteFile(chart+digestOverlayRel, []byte(existing), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := installDigestOverlay(chart); !errors.Is(err, fs.ErrExist) {
 		t.Errorf("an existing templates/zz-config-digest.yaml must be refused with fs.ErrExist, got %v", err)
 	}
-	if got, _ := os.ReadFile(chart + digestOverlayRel); string(got) != real {
+	if got, _ := os.ReadFile(chart + digestOverlayRel); string(got) != existing {
 		t.Errorf("the existing template was replaced: %q", got)
 	}
 }

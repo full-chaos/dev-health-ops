@@ -166,6 +166,57 @@ func applyRuntimeGrants(ctx context.Context, tx Tx, options Options, schemaID Va
 	}
 }
 
+// TestFormerReaderCensusStopsAtAFuncLitAndAMethod plants a helper call in a func literal inside the guard and a guarded
+// call in a method named applyRuntimeGrants, so a census that keys on the enclosing function name fails here.
+func TestFormerReaderCensusStopsAtAFuncLitAndAMethod(t *testing.T) {
+	const guarded = `
+func applyRuntimeGrants(options Options) {
+	if options.formerReaderPass {
+		formerWorkloadReaders()
+		routineAndTypeGrants()
+		formerReaderRevokes()
+		formerReaderNarrowing()
+	}
+}
+`
+	for _, c := range []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"defer func literal in the guard", `package p
+func apply(options Options) { options.formerReaderPass = true }
+func applyRuntimeGrants(ctx context.Context, conn Conn, options Options, schemaID ValidatedIdentifier) {
+	if options.formerReaderPass {
+		defer func() {
+			_, _ = routineAndTypeGrants(ctx, conn, options, schemaID, options.RuntimeRole)
+		}()
+		formerWorkloadReaders()
+		routineAndTypeGrants()
+		formerReaderRevokes()
+		formerReaderNarrowing()
+	}
+}
+`, []string{
+			"apply.go: routineAndTypeGrants called in a func literal in applyRuntimeGrants; want only a direct call in applyRuntimeGrants under \"if options.formerReaderPass\"",
+		}},
+		{"method named applyRuntimeGrants", `package p
+func apply(options Options) { options.formerReaderPass = true }
+func (options Options) applyRuntimeGrants(ctx context.Context, q Querier) {
+	if options.formerReaderPass {
+		_, _ = formerWorkloadReaders(ctx, q, options)
+	}
+}
+` + guarded, []string{
+			"apply.go: formerWorkloadReaders called in method applyRuntimeGrants; want only applyRuntimeGrants",
+		}},
+	} {
+		if got := plantedFormerReaderFindings(t, c.src); !slices.Equal(got, c.want) {
+			t.Errorf("%s: findings:\n%s\nwant:\n%s", c.name, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+		}
+	}
+}
+
 // plantedFormerReaderFindings runs the census over planted source keyed as apply.go.
 func plantedFormerReaderFindings(t *testing.T, src string) []string {
 	t.Helper()

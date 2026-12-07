@@ -136,6 +136,11 @@ type Options struct {
 	// LockAttempts is how many times in all a migration whose lock wait timed
 	// out is tried. Zero means DefaultMigrationLockAttempts.
 	LockAttempts int
+
+	// formerReaderPass turns on the former workload reader revoke (former_workload_readers.go). Only apply sets it: the
+	// auth-migrate run holds every reader list, while the auth-grants Job runs Grants without them, where a listed
+	// reader would look like a former one.
+	formerReaderPass bool
 }
 
 // lockPolicy is the lock timeout and the attempt count a migration runs with.
@@ -380,6 +385,7 @@ func apply(ctx context.Context, pool migrationPool, options Options) (Result, er
 		)
 	}
 
+	options.formerReaderPass = true
 	return applyGrantsAndVerify(ctx, conn, options, logger, result)
 }
 

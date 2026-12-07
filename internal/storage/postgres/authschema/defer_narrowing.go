@@ -227,15 +227,21 @@ func excuseRetained(violations []Violation, retained []GrantRecord) []Violation 
 	return kept
 }
 
-// projectionReaderNarrowing is what a projection reader lost of ProjectionReaderReads between before and after, named by the
-// reader. A grant it held outside the declared columns is one a re-apply removes without an acknowledgement.
+// projectionReaderNarrowing is what a projection reader lost of ProjectionReaderReads, of the platform role read and of the
+// workload registry read between before and after, named by the reader: a reader moved from the session reader list in
+// the same run loses the last two. A grant it held outside these columns is one a re-apply removes without an
+// acknowledgement.
 func projectionReaderNarrowing(reader string, before, after []GrantRecord) []GrantRecord {
 	var lost []GrantRecord
 	declared := ProjectionReaderReads()
 	for _, g := range narrowedGrants(before, after) {
-		if g.Kind != "column" || g.Privilege != "SELECT" || !slices.ContainsFunc(declared, func(r ColumnGrant) bool {
+		if g.Kind != "column" || g.Privilege != "SELECT" {
+			continue
+		}
+		projected := slices.ContainsFunc(declared, func(r ColumnGrant) bool {
 			return r.Table == g.Object && slices.Contains(r.Columns, g.Column)
-		}) {
+		})
+		if !projected && !isPlatformReaderColumn(g.Object, g.Column) && !isWorkloadReaderColumn(g.Object, g.Column) {
 			continue
 		}
 		g.Role = reader

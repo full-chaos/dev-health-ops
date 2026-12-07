@@ -2,6 +2,7 @@ package authschema
 
 import (
 	"reflect"
+	"sort"
 	"testing"
 )
 
@@ -61,5 +62,37 @@ func TestProjectionReaderNarrowingNamesTheLostDeclaredColumns(t *testing.T) {
 	}
 	if got := projectionReaderNarrowing("devhealth_worker", after, after); len(got) != 0 {
 		t.Fatalf("an unchanged grant narrowed: %+v", got)
+	}
+}
+
+// A reader moved from the session reader list to the projection readers in one run loses its platform role read and
+// its workload registry read; each lost column is counted and named by the reader. A lost session column is not.
+func TestProjectionReaderNarrowingCountsAMovedReadersPlatformAndWorkloadReads(t *testing.T) {
+	column := func(table, name string) GrantRecord {
+		return GrantRecord{Kind: "column", Object: table, Column: name, Privilege: "SELECT"}
+	}
+	before := []GrantRecord{
+		column("workloads", "name"),
+		column("platform_role_assignments", "principal_id"), column("platform_role_assignments", "role_key"),
+		column("platform_role_assignments", "expires_at"),
+		column("principals", "id"), column("principals", "kind"), column("principals", "disabled_at"),
+		column("sessions", "id"),
+		column("credential_projection", "status"),
+	}
+	after := []GrantRecord{column("credential_projection", "status")}
+	var want []GrantRecord
+	for _, g := range []GrantRecord{
+		column("platform_role_assignments", "expires_at"), column("platform_role_assignments", "principal_id"),
+		column("platform_role_assignments", "role_key"),
+		column("principals", "disabled_at"), column("principals", "id"), column("principals", "kind"),
+		column("workloads", "name"),
+	} {
+		g.Role = "devhealth_worker"
+		want = append(want, g)
+	}
+	got := projectionReaderNarrowing("devhealth_worker", before, after)
+	sort.Slice(got, func(i, j int) bool { return got[i].less(got[j]) })
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("projectionReaderNarrowing of a moved reader = %+v, want its 6 platform reads and workloads.name, named by the reader: %+v", got, want)
 	}
 }

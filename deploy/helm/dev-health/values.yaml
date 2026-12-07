@@ -1844,7 +1844,8 @@ config:
   # -- Telemetry export is off by default; set OTEL_ENABLED "true" to export. Every dho container reads this value: the
   #    workers through this ConfigMap, go-api, query-api and the hook and auth Jobs as an env entry of their own
   #    (auth-service has authService.tracing.enabled). A goApi.extraEnv or queryApi.extraEnv OTEL_ENABLED replaces
-  #    the entry (one entry only), and so does authService.backfill.extraEnv.
+  #    the entry (one entry only), and so does authService.backfill.extraEnv. An empty or removed value renders "false"
+  #    everywhere (one resolver for the ConfigMap and the env entries): tracing is never on by a missing value.
   OTEL_ENABLED: "false"
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4317"
   OTEL_SERVICE_NAME: "dev-health-ops"

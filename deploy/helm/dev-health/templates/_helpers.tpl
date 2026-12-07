@@ -338,9 +338,14 @@ chart's regular resources are created).
 {{- /* Keys whose empty placeholder is replaced by a computed value below. */}}
 {{- $derivedKeys := list "GO_API_QUERY_API_URL" }}
 {{- range $key, $value := .Values.config }}
-{{- if or $value (not (has $key $derivedKeys)) }}
+{{- if eq $key "OTEL_ENABLED" }}
+{{ $key }}: {{ include "dev-health.otelEnabled" $ | quote }}
+{{- else if or $value (not (has $key $derivedKeys)) }}
 {{ $key }}: {{ $value | quote }}
 {{- end }}
+{{- end }}
+{{- if not (hasKey .Values.config "OTEL_ENABLED") }}
+OTEL_ENABLED: {{ include "dev-health.otelEnabled" . | quote }}
 {{- end }}
 {{- if $redisAuto }}
 REDIS_URL: {{ include "dev-health.redisURL" . | quote }}
@@ -1996,6 +2001,14 @@ CHAOS-13346: renders "true" when the in-chart Valkey has its own NetworkPolicy (
 {{- end }}
 
 {{/*
+The one resolver of config.OTEL_ENABLED: an empty or removed value is "false", so the ConfigMap and the literal env
+entries never disagree and no reader falls to the binary default (on).
+*/}}
+{{- define "dev-health.otelEnabled" -}}
+{{- toString (default "false" .Values.config.OTEL_ENABLED) -}}
+{{- end -}}
+
+{{/*
 The OTEL_ENABLED env entry of a container whose binary reads it (the dho family). The binary default is on, and the
 platform ConfigMap that carries config.OTEL_ENABLED is not an envFrom source of these containers, so each renders its
 own entry from the same chart value (default "false"). Renders nothing when the container's own extraEnv already names
@@ -2007,6 +2020,6 @@ Call with a dict of "context" (the root) and "extraEnv" (the list the container 
 {{- range .extraEnv }}{{- if eq (toString .name) "OTEL_ENABLED" }}{{- $named = true }}{{- end }}{{- end -}}
 {{- if not $named }}
 - name: OTEL_ENABLED
-  value: {{ toString (default "false" .context.Values.config.OTEL_ENABLED) | quote }}
+  value: {{ include "dev-health.otelEnabled" .context | quote }}
 {{- end -}}
 {{- end -}}

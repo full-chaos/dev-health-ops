@@ -34,3 +34,27 @@ func TestTheEdDSAFlipGatesNameSwitchOrgUnderTheSessionsAggregate(t *testing.T) {
 		}
 	}
 }
+
+// The River step refuses AUTH_PLATFORM_ROLES_OWNED on with AUTH_PROXY_SESSIONS off only while it grants the query-api role
+// (internal/rivermigrate/rivermigrate.go: the queryAPIRole gate around queryAPISessionReadFor). Each line of the auth
+// configuration page that names that refusal must name the condition QUERY_API_DATABASE_ROLE.
+func TestTheSessionsRefusalNamesTheQueryAPIRoleCondition(t *testing.T) {
+	text, err := realTree(t).read(authConfigPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const refusal = "AUTH_PLATFORM_ROLES_OWNED is on: AUTH_PROXY_SESSIONS must be on too"
+	found := 0
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.Contains(line, refusal) {
+			continue
+		}
+		found++
+		if !strings.Contains(line, "QUERY_API_DATABASE_ROLE") {
+			t.Errorf("%s: the line that names the refusal %q does not name its condition QUERY_API_DATABASE_ROLE: %s", authConfigPage, refusal, line)
+		}
+	}
+	if found == 0 {
+		t.Fatalf("%s: no line names the refusal %q", authConfigPage, refusal)
+	}
+}

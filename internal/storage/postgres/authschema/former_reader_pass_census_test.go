@@ -91,6 +91,89 @@ func applyRuntimeGrants(options Options) {
 	}
 }
 
+// TestFormerReaderCensusCatchesAnAliasedHelper plants a helper taken as a value in Grants and called through the alias,
+// so a census that sees only direct calls fails here.
+func TestFormerReaderCensusCatchesAnAliasedHelper(t *testing.T) {
+	got := plantedFormerReaderFindings(t, `package p
+func apply(options Options) { options.formerReaderPass = true }
+func Grants(ctx context.Context, tx Tx, options Options) {
+	readFormer := formerWorkloadReaders
+	_, _ = readFormer(ctx, tx, options)
+}
+func applyRuntimeGrants(options Options) {
+	if options.formerReaderPass {
+		formerWorkloadReaders()
+		routineAndTypeGrants()
+		formerReaderRevokes()
+		formerReaderNarrowing()
+	}
+}
+`)
+	want := []string{
+		"apply.go: formerWorkloadReaders referenced in Grants, not called; want only a direct call in applyRuntimeGrants under \"if options.formerReaderPass\"",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestFormerReaderCensusCatchesAFileScopeSetter plants a package var whose func sets formerReaderPass, so a census that
+// reads only func bodies fails here.
+func TestFormerReaderCensusCatchesAFileScopeSetter(t *testing.T) {
+	got := plantedFormerReaderFindings(t, `package p
+func apply(options Options) { options.formerReaderPass = true }
+var setPass = func(o *Options) { o.formerReaderPass = true }
+func Grants(options Options) { setPass(&options) }
+func applyRuntimeGrants(options Options) {
+	if options.formerReaderPass {
+		formerWorkloadReaders()
+		routineAndTypeGrants()
+		formerReaderRevokes()
+		formerReaderNarrowing()
+	}
+}
+`)
+	want := []string{
+		"apply.go: formerReaderPass is set in apply.go/apply, apply.go/var setPass; want only apply.go/apply",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestFormerReaderCensusCatchesAnUnguardedRoutineAndTypeGrants plants a routineAndTypeGrants call before the guard in
+// applyRuntimeGrants, so a census that does not list routineAndTypeGrants fails here.
+func TestFormerReaderCensusCatchesAnUnguardedRoutineAndTypeGrants(t *testing.T) {
+	got := plantedFormerReaderFindings(t, `package p
+func apply(options Options) { options.formerReaderPass = true }
+func applyRuntimeGrants(ctx context.Context, tx Tx, options Options, schemaID ValidatedIdentifier) {
+	_, _ = routineAndTypeGrants(ctx, tx, options, schemaID, "go_api")
+	if options.formerReaderPass {
+		formerWorkloadReaders()
+		routineAndTypeGrants()
+		formerReaderRevokes()
+		formerReaderNarrowing()
+	}
+}
+`)
+	want := []string{
+		"apply.go: routineAndTypeGrants called outside \"if options.formerReaderPass\" in applyRuntimeGrants",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// plantedFormerReaderFindings runs the census over planted source keyed as apply.go.
+func plantedFormerReaderFindings(t *testing.T, src string) []string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), "planted.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return formerReaderPassFindings(map[string]*ast.File{"apply.go": file})
+}
+
 // formerReaderPassFindings names every place where the former-reader code could run outside the Apply pass.
 func formerReaderPassFindings(files map[string]*ast.File) []string {
 	var findings, setters []string

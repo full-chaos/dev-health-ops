@@ -93,3 +93,21 @@ func TestSessionReaderGrantCensusTellsARevokeOfTheGrantOptionFromAGrant(t *testi
 		t.Fatalf("a revoke of the grant option alone is named: %v", got)
 	}
 }
+
+// Every privilege of a comma list is named, a GRANT OPTION given by WITH GRANT OPTION is named OPTION, and a revoke of
+// the grant option stays allowed.
+func TestSessionReaderGrantCensusNamesEveryPrivilegeInTheList(t *testing.T) {
+	for _, c := range []struct {
+		src  string
+		want []string
+	}{
+		{"GRANT SELECT (principal_id), UPDATE (principal_id) ON auth.workloads TO go_api", []string{"UPDATE"}},
+		{"GRANT SELECT, INSERT ON auth.workloads TO go_api", []string{"INSERT"}},
+		{"GRANT USAGE ON SCHEMA auth TO go_api WITH GRANT OPTION", []string{"OPTION"}},
+		{"REVOKE GRANT OPTION FOR USAGE ON SCHEMA auth FROM go_api", nil},
+	} {
+		if got := sessionReaderGrantWords(c.src); !slices.Equal(got, c.want) {
+			t.Errorf("sessionReaderGrantWords(%q) = %v, want %v", c.src, got, c.want)
+		}
+	}
+}

@@ -56,7 +56,7 @@ func TestFormerWorkloadReaderGrantsPassWithTheProdSplitListsChangesNothing(t *te
 	env.move(t, ctx, env.moveOptions(true))
 	api := newOwnerMoveReader(t, ctx, env, "om_fwr_api")
 	query := newOwnerMoveReader(t, ctx, env, "om_fwr_query")
-	union := env.options(true)
+	union := env.options()
 	union.SessionReaderRoles = []string{api, query}
 	union.WorkloadReaderRoles = []string{api}
 	union.PlatformRolesOwned = true
@@ -69,7 +69,7 @@ func TestFormerWorkloadReaderGrantsPassWithTheProdSplitListsChangesNothing(t *te
 	}
 	queryBefore := directGrantLines(t, ctx, env.admin, env.schema, query)
 
-	split := env.options(true)
+	split := env.options()
 	split.PlatformRolesOwned = true
 	for _, ack := range []string{"", staleAcknowledgement} {
 		split.AcknowledgeNarrowing = ack

@@ -32,7 +32,7 @@ func (e *env) lastLogin(t *testing.T, ctx context.Context, id uuid.UUID) (*time.
 // with the session's issued_at, to the microsecond, once per sign-in.
 func TestSignInStampsPublicLastLoginWhenUsersOwned(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
+	e := newEnv(t, ctx)
 	e.store = e.newStore(t, e.keyText, Config{})
 	principal := e.principal(t, ctx)
 	e.publicUser(t, ctx, principal)
@@ -59,7 +59,7 @@ func TestSignInStampsPublicLastLoginWhenUsersOwned(t *testing.T) {
 // A sign-in whose audit row fails leaves no session and no stamp.
 func TestSignInStampRollsBackWithTheSession(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
+	e := newEnv(t, ctx)
 	e.store = e.newStore(t, e.keyText, Config{})
 	principal := e.principal(t, ctx)
 	e.publicUser(t, ctx, principal)
@@ -83,7 +83,7 @@ func TestSignInStampRollsBackWithTheSession(t *testing.T) {
 // no session and no audit row.
 func TestSignInWithoutPublicUserFailsWhenUsersOwned(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
+	e := newEnv(t, ctx)
 	e.store = e.newStore(t, e.keyText, Config{})
 	principal := uuid.New()
 	if _, err := e.admin.Exec(ctx, `INSERT INTO auth.principals (id, kind, display_name) VALUES ($1, 'user', 'auth-only')`, principal.String()); err != nil {
@@ -105,7 +105,7 @@ func TestSignInWithoutPublicUserFailsWhenUsersOwned(t *testing.T) {
 // CreateAudited (the issueSession exchange) is not a sign-in: it never stamps.
 func TestCreateAuditedLeavesLastLoginUnchangedWhenUsersOwned(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
+	e := newEnv(t, ctx)
 	e.store = e.newStore(t, e.keyText, Config{})
 	principal := e.principal(t, ctx)
 	e.publicUser(t, ctx, principal)
@@ -121,7 +121,7 @@ func TestCreateAuditedLeavesLastLoginUnchangedWhenUsersOwned(t *testing.T) {
 // stamp: no session, no audit row, public.users untouched.
 func TestSignInForADisabledPrincipalWritesNothingWhenUsersOwned(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
+	e := newEnv(t, ctx)
 	e.store = e.newStore(t, e.keyText, Config{})
 	principal := e.principal(t, ctx)
 	e.publicUser(t, ctx, principal)

@@ -71,7 +71,7 @@ func TestTheLiveReleaseServiceCredentialsGrantLeavesWithTheAcknowledgedNarrowing
 			t.Fatal(err)
 		}
 		defer conn.Release()
-		found, err := VerifyRuntimePosture(ctx, conn.Conn(), Options{Schema: env.schema, RuntimeRole: env.runtimeRole, UsersOwned: true})
+		found, err := VerifyRuntimePosture(ctx, conn.Conn(), Options{Schema: env.schema, RuntimeRole: env.runtimeRole})
 		if err != nil {
 			t.Fatalf("VerifyRuntimePosture: %v", err)
 		}
@@ -81,7 +81,7 @@ func TestTheLiveReleaseServiceCredentialsGrantLeavesWithTheAcknowledgedNarrowing
 		t.Fatalf("the live release state is not seeded: runtime holds %v", got)
 	}
 
-	options := env.options(true)
+	options := env.options()
 	_, err := Apply(ctx, env.migrator, options)
 	t.Logf("Apply as the migrator without the acknowledgement: err = %v", err)
 	var narrowed *NarrowingError
@@ -119,7 +119,7 @@ func TestTheLiveReleaseServiceCredentialsGrantLeavesWithTheAcknowledgedNarrowing
 	if found := posture(); len(found) != 0 {
 		t.Fatalf("VerifyRuntimePosture after the acknowledged Apply: %v", found)
 	}
-	if _, err := Apply(ctx, env.migrator, env.options(true)); err != nil {
+	if _, err := Apply(ctx, env.migrator, env.options()); err != nil {
 		t.Fatalf("the next Apply, without the acknowledgement: %v", err)
 	}
 }

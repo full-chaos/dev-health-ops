@@ -119,7 +119,7 @@ var isolatedTests = map[string][]string{
 	"internal/rivermigrate": {
 		"TestMigrateRiverAppliesTheQueryAPILegOnlyWhenNamed",
 		"TestMigrateRiverAsThePinnedNosuperuserDatabaseOwner",
-		"TestMigrateRiverAuthTableGrantsFollowOrgProvisioningAndUsersOwned",
+		"TestMigrateRiverAuthTableGrantsFollowOrgProvisioning",
 		"TestMigrateRiverRefreshTokensGrantsFollowAuthProxySessions",
 		"TestMigrateRiverUsersGrantsFollowPlatformRolesOwned",
 		"TestMigrateRolesFailsWhenAnExistingLoginHasADifferentPasswordAndChangesNothing",
@@ -152,6 +152,7 @@ var isolatedTests = map[string][]string{
 		"TestSchemaOwnerPin",
 		"TestSessionReaderPostureNamesSetOnlyMembershipsAndRiskyAttributes",
 		"TestSuperuserRuntimeRoleIsReportedAsSuperuserNotAsFifteenMemberships",
+		"TestTurningTheSwitchOffIsANarrowing",
 	},
 	"internal/storage/postgres/ownermove": {
 		"TestALockWaitPastTheTimeoutRollsBack",

@@ -124,7 +124,7 @@ func startUsersOracleStack(t *testing.T, ctx context.Context, switchOn bool) use
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true,
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role,
 		PlatformRolesOwned: true}); err != nil {
 		t.Fatalf("authschema.Apply: %v", err)
 	}

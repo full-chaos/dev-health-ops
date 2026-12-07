@@ -101,7 +101,7 @@ func TestFormerReaderPassKeepsTheLostSetAndDigest(t *testing.T) {
 		for _, pass := range []bool{false, true} {
 			options := arm.options
 			options.formerReaderPass = pass
-			got := equalityLiteral(t, applyRuntimeGrants(ctx, conn.Conn(), arm.manifest, options, nil))
+			got := equalityLiteral(t, applyRuntimeGrants(ctx, conn.Conn(), arm.manifest, options))
 			if want := baseEqualityLiterals[arm.name]; got != want {
 				t.Errorf("arm %s, formerReaderPass=%v:\n got %s\nwant %s (base c165d7d1)", arm.name, pass, got, want)
 			}
@@ -120,10 +120,10 @@ func TestFormerReaderPassKeepsTheLostSetAndDigest(t *testing.T) {
 	off := arms[1].options
 	on := off
 	on.formerReaderPass = true
-	if got := equalityLiteral(t, applyRuntimeGrants(ctx, conn.Conn(), arms[1].manifest, off, nil)); got != baseEqualityLiterals["B"] {
+	if got := equalityLiteral(t, applyRuntimeGrants(ctx, conn.Conn(), arms[1].manifest, off)); got != baseEqualityLiterals["B"] {
 		t.Errorf("plant, pass off: got %s, want the base B literal (the Grants pass never reads former readers)", got)
 	}
-	if got := equalityLiteral(t, applyRuntimeGrants(ctx, conn.Conn(), arms[1].manifest, on, nil)); got == baseEqualityLiterals["B"] {
+	if got := equalityLiteral(t, applyRuntimeGrants(ctx, conn.Conn(), arms[1].manifest, on)); got == baseEqualityLiterals["B"] {
 		t.Errorf("plant, pass on: the lost set and digest equal the base B literal; the comparison cannot see a former reader")
 	}
 }

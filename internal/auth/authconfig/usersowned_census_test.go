@@ -15,7 +15,7 @@ import (
 )
 
 // usersOwnedCensusMin is the fewest production files each root must hold, so a scan that read (nearly) nothing fails.
-var usersOwnedCensusMin = map[string]int{"internal/auth": 350, "cmd/auth-migrate": 10, "cmd/auth-service": 1}
+var usersOwnedCensusMin = map[string]int{"internal/auth": 350, "cmd/auth-migrate": 10, "cmd/auth-service": 1, "internal/storage/postgres/authschema": 20}
 
 // usersOwnedNamers are the only declarations that name AUTH_USERS_OWNED, by file|declaration: the constant, the parse,
 // the WARN helper, the chart tests' reader, and the --users-owned option row that keeps the flag accepted.
@@ -35,10 +35,13 @@ var usersOwnedWarnCallers = []string{
 }
 
 // notOwnedNames are the names of the deleted users-not-owned branches: the store switches, the refusal, the users
-// guard and the 503 credentials stub. session.ErrNotOwned is the platform-roles refusal and stays.
+// guard, the 503 credentials stub, the grants switch and the flip-back retention of the grants pass.
+// session.ErrNotOwned is the platform-roles refusal and stays.
 var notOwnedNames = map[string]bool{
 	"ErrNotOwned": true, "OwnsUsers": true, "ownsUsers": true, "UsersOwnedByAuth": true, "UsersOwned": true,
-	"usersOwned": true, "ErrUsersOwnedNotReady": true, "NotOwnedCredentialRoutes": true,
+	"usersOwned": true, "ErrUsersOwnedNotReady": true, "NotOwnedCredentialRoutes": true, "DeferNarrowing": true,
+	"deferNarrowing": true, "usersOwnedPublicGrant": true, "retainUsersOwnedGrants": true, "retainReaderPlatformGrants": true,
+	"excuseRetained": true,
 }
 
 // notOwnedAllowed are the uses of those names that stay, by file|declaration|name.
@@ -46,7 +49,6 @@ var notOwnedAllowed = map[string]bool{
 	"internal/auth/authconfig/config.go|usersOwned|usersOwned":               true,
 	"internal/auth/authconfig/usersowned.go|CheckUsersOwned|usersOwned":      true,
 	"internal/auth/authconfig/usersowned.go|UsersOwnedFromLookup|usersOwned": true,
-	"cmd/auth-migrate/main.go|execute|UsersOwned":                            true,
 }
 
 type usersOwnedCensus struct {
@@ -70,7 +72,7 @@ func scanUsersOwnedCensus(t *testing.T, root string) usersOwnedCensus {
 	t.Helper()
 	census := usersOwnedCensus{files: map[string]int{}}
 	fset := token.NewFileSet()
-	for _, dir := range []string{"internal/auth", "cmd/auth-migrate", "cmd/auth-service"} {
+	for _, dir := range []string{"internal/auth", "cmd/auth-migrate", "cmd/auth-service", "internal/storage/postgres/authschema"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -218,7 +220,7 @@ func TestOnlyWarnInvalidOwnedSwitchesWritesTheOwnedSwitchCounter(t *testing.T) {
 	files := map[string]int{}
 	var callers, namers []string
 	fset := token.NewFileSet()
-	for _, dir := range []string{"internal/auth", "cmd/auth-migrate", "cmd/auth-service"} {
+	for _, dir := range []string{"internal/auth", "cmd/auth-migrate", "cmd/auth-service", "internal/storage/postgres/authschema"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err

@@ -7,9 +7,8 @@ import (
 	"testing"
 )
 
-// CHAOS-11606: the D2 release (phase 3 after stage goApi) defers the narrowing only while it carries the
-// acknowledgement (dev-health.authDeferGrantNarrowing needs $ack). Without it no Job passes -defer-narrowing, so
-// auth-migrate would narrow while old owned pods may still serve, and the release is refused.
+// A phase 3 render without the acknowledgement passes no grant flag to either auth-migrate Job: no acknowledgement and
+// no -defer-narrowing (the chart has no deferral).
 func TestPhase3WithoutTheAcknowledgementRendersNoDefer(t *testing.T) {
 	t.Parallel()
 

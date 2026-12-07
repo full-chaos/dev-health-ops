@@ -56,7 +56,7 @@ func TestGrantsPassNeedsTheUserEraseGrantOptions(t *testing.T) {
 	defer cancel()
 	env := newOwnerMoveEnv(t, ctx, false)
 	env.move(t, ctx, env.moveOptions(true))
-	options := env.options(true)
+	options := env.options()
 	if _, err := Apply(ctx, env.migrator, options); err != nil {
 		t.Fatalf("Apply as the migrator with the whole set: %v", err)
 	}

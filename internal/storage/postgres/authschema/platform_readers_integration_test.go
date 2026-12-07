@@ -3,12 +3,17 @@
 package authschema
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const platformReadStatement = `SELECT a.principal_id, a.role_key, a.expires_at, p.id, p.kind, p.disabled_at
@@ -136,49 +141,166 @@ func TestReaderRolesHoldNoPlatformReadWhileNotOwned(t *testing.T) {
 	}
 }
 
-// Turning the switch off takes the platform read from the readers: a narrowing
-// that is refused (nothing changed) unless acknowledged; with DeferNarrowing
-// and the acknowledgement the readers keep it (old owned pods still read) and
-// the posture excuses it.
+// newNamedSessionReader is newSessionReader with the exact role name: only on a private server (newAuthFixtureIsolated),
+// so a cluster-global name cannot clash.
+func newNamedSessionReader(t *testing.T, ctx context.Context, env *authFixture, role string) *pgxpool.Pool {
+	t.Helper()
+	for _, statement := range []string{
+		fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s'", Quote(mustValidatedIdentifier(role)), fixturePassword),
+		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", Quote(mustValidatedIdentifier(env.database)), Quote(mustValidatedIdentifier(role))),
+	} {
+		if _, err := env.admin.Exec(ctx, statement); err != nil {
+			t.Fatalf("setup %q: %v", statement, err)
+		}
+	}
+	pool, err := pgxpool.New(ctx, fixtureDSN(t, env.instance.URI, role))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// Turning the switch off takes the platform read from the readers: a narrowing that is refused (nothing changed)
+// unless acknowledged. With the session readers named as the chart's logins (devhealth_api, devhealth_query_api), the guard's
+// digest is the pinned one for the workload reader setting: platformRolesOffAckDigest with workloadReaderRoles
+// [devhealth_api], platformRolesOffNoWorkloadReaderAckDigest with none. The run then passes with that pinned value.
 func TestTurningTheSwitchOffIsANarrowing(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-	defer cancel()
-	env := newAuthFixture(t, ctx)
-	reader, pool := newSessionReader(t, ctx, env, "auth_platform_reader")
-	if _, err := Apply(ctx, env.migration, platformReaderOptions(env, true, reader)); err != nil {
-		t.Fatalf("Apply owned: %v", err)
+	for _, c := range []struct {
+		name     string
+		workload []string
+		digest   string
+		rows     int
+	}{
+		{"workloadReaderRoles [devhealth_api]", []string{"devhealth_api"}, platformRolesOffAckDigest, platformRolesOffLostRows},
+		{"workloadReaderRoles empty", nil, platformRolesOffNoWorkloadReaderAckDigest, platformRolesOffNoWorkloadReaderLostRows},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+			defer cancel()
+			env := newAuthFixtureIsolated(t, ctx)
+			newNamedSessionReader(t, ctx, env, "devhealth_api")
+			pool := newNamedSessionReader(t, ctx, env, "devhealth_query_api")
+			options := func(owned bool, ack string) Options {
+				o := readerOptions(env, "devhealth_api", "devhealth_query_api")
+				o.WorkloadReaderRoles = c.workload
+				o.PlatformRolesOwned = owned
+				o.AcknowledgeNarrowing = ack
+				return o
+			}
+			if _, err := Apply(ctx, env.migration, options(true, "")); err != nil {
+				t.Fatalf("Apply owned: %v", err)
+			}
+			var logs bytes.Buffer
+			refused := options(false, "")
+			refused.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			_, err := Apply(ctx, env.migration, refused)
+			var narrowing *NarrowingError
+			if !errors.As(err, &narrowing) || !strings.Contains(err.Error(), "devhealth_query_api") || !strings.Contains(err.Error(), "kind") {
+				t.Fatalf("turning the switch off: %v, want a narrowing that names the readers' platform read", err)
+			}
+			if narrowing.Digest != c.digest || len(narrowing.Lost) != c.rows {
+				t.Fatalf("the guard's switch-off digest = %s over %d grants, want the pinned %s over %d", narrowing.Digest, len(narrowing.Lost), c.digest, c.rows)
+			}
+			// What the operator sees: the printed acknowledgement token and the structured refusal record carry the pin,
+			// each as the complete value.
+			wantArgument := "-ack-grant-narrowing=" + c.digest
+			if arguments := ackArguments(err.Error()); len(arguments) != 1 || arguments[0] != wantArgument {
+				t.Fatalf("the refusal prints the re-run arguments %q, want exactly one %q:\n%v", arguments, wantArgument, err)
+			}
+			records := refusalRecords(t, logs.String())
+			if len(records) != 1 {
+				t.Fatalf("%d structured refusal records, want exactly 1:\n%s", len(records), logs.String())
+			}
+			if len(records[0].levels) != 1 || records[0].levels[0] != "ERROR" {
+				t.Fatalf("the structured refusal record's top-level level fields = %q, want exactly one \"ERROR\"", records[0].levels)
+			}
+			if len(records[0].digests) != 1 || records[0].digests[0] != c.digest {
+				t.Fatalf("the structured refusal record's top-level digest fields = %q, want exactly one %q", records[0].digests, c.digest)
+			}
+			if err := readerStatement(ctx, pool, platformReadStatement); err != nil {
+				t.Fatalf("the refused run changed the reader's grants: %v", err)
+			}
+			if _, err := Apply(ctx, env.migration, options(false, c.digest)); err != nil {
+				t.Fatalf("Apply off with the pinned acknowledgement: %v", err)
+			}
+			if err := readerStatement(ctx, pool, platformReadStatement); err == nil || !strings.Contains(err.Error(), "permission denied") {
+				t.Fatalf("after the acknowledged narrowing: %v, want permission denied", err)
+			}
+			if found := readerViolationsWith(t, ctx, env, options(false, "")); len(found) != 0 {
+				t.Errorf("posture after the narrowing: %s", describe(found))
+			}
+			if _, err := Apply(ctx, env.migration, options(false, "")); err != nil {
+				t.Errorf("a second run off narrows nothing: %v", err)
+			}
+		})
 	}
-	off := platformReaderOptions(env, false, reader)
-	_, err := Apply(ctx, env.migration, off)
-	var narrowing *NarrowingError
-	if !errors.As(err, &narrowing) || !strings.Contains(err.Error(), reader) || !strings.Contains(err.Error(), "kind") {
-		t.Fatalf("turning the switch off: %v, want a narrowing that names the reader's platform read", err)
-	}
-	if err := readerStatement(ctx, pool, platformReadStatement); err != nil {
-		t.Fatalf("the refused run changed the reader's grants: %v", err)
-	}
+}
 
-	deferred := off
-	deferred.AcknowledgeNarrowing, deferred.DeferNarrowing = narrowing.Digest, true
-	if _, err := Apply(ctx, env.migration, deferred); err != nil {
-		t.Fatalf("Apply off, deferred and acknowledged: %v", err)
+// ackArguments returns each whole argument the refusal prints between "re-run with " and the ":\n" that opens its lost
+// list (the rest of the message when no ":\n" follows).
+func ackArguments(message string) []string {
+	const lead = "re-run with "
+	var arguments []string
+	for rest := message; ; {
+		start := strings.Index(rest, lead)
+		if start < 0 {
+			return arguments
+		}
+		rest = rest[start+len(lead):]
+		end := strings.Index(rest, ":\n")
+		if end < 0 {
+			return append(arguments, rest)
+		}
+		arguments = append(arguments, rest[:end])
+		rest = rest[end+len(":\n"):]
 	}
-	if err := readerStatement(ctx, pool, platformReadStatement); err != nil {
-		t.Fatalf("a deferred narrowing removed the platform read: %v", err)
-	}
+}
 
-	acknowledged := off
-	acknowledged.AcknowledgeNarrowing = narrowing.Digest
-	if _, err := Apply(ctx, env.migration, acknowledged); err != nil {
-		t.Fatalf("Apply off, acknowledged: %v", err)
+type refusalRecord struct {
+	levels  []string
+	digests []string
+}
+
+// refusalRecords decodes each JSON log line whose top-level msg is the narrowing refusal, keeping every top-level level
+// and digest field (a duplicated key is kept twice; a nested one is not top-level).
+func refusalRecords(t *testing.T, logs string) []refusalRecord {
+	t.Helper()
+	var records []refusalRecord
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(line))
+		if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+			t.Fatalf("log line is not a JSON object: %q", line)
+		}
+		var record refusalRecord
+		msg := ""
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				t.Fatalf("decode log line %q: %v", line, err)
+			}
+			key, _ := keyTok.(string)
+			var value json.RawMessage
+			if err := dec.Decode(&value); err != nil {
+				t.Fatalf("decode log line %q: %v", line, err)
+			}
+			var text string
+			_ = json.Unmarshal(value, &text)
+			switch key {
+			case "msg":
+				msg = text
+			case "level":
+				record.levels = append(record.levels, text)
+			case "digest":
+				record.digests = append(record.digests, text)
+			}
+		}
+		if msg == "runtime grants would narrow; refusing and rolling back" {
+			records = append(records, record)
+		}
 	}
-	if err := readerStatement(ctx, pool, platformReadStatement); err == nil || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("after the acknowledged narrowing: %v, want permission denied", err)
-	}
-	if found := readerViolationsWith(t, ctx, env, off); len(found) != 0 {
-		t.Errorf("posture after the narrowing: %s", describe(found))
-	}
-	if _, err := Apply(ctx, env.migration, off); err != nil {
-		t.Errorf("a second run off narrows nothing: %v", err)
-	}
+	return records
 }

@@ -220,7 +220,7 @@ func TestOnlyWarnInvalidOwnedSwitchesWritesTheOwnedSwitchCounter(t *testing.T) {
 	files := map[string]int{}
 	var callers, namers []string
 	fset := token.NewFileSet()
-	for _, dir := range []string{"internal/auth", "cmd/auth-migrate", "cmd/auth-service"} {
+	for _, dir := range []string{"internal/auth", "cmd/auth-migrate", "cmd/auth-service", "internal/storage/postgres/authschema"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err

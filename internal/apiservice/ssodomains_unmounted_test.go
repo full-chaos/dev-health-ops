@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"go/ast"
 	"go/constant"
+	"go/printer"
 	"go/types"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,9 +56,12 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 			t.Errorf("%s %s is registered with the switch off", route.Method, route.Pattern)
 		}
 	}
-	sites, domainValues, _ := listenerTypedCensus(t)
-	if got, want := strings.Join(sites, ","), "apiservice.NewEdgeServer x1,apiservice.NewInternalServer x1,apiservice.newServer x1,shell.Execute x1"; got != want {
+	sites, domainValues, _, valueUses := listenerTypedCensus(t, nil)
+	if got, want := strings.Join(sites, ","), ssoUnmountedConstructorSites; got != want {
 		t.Fatalf("the HTTP server constructor sites are %s, want %s: assemble and probe the new listener too", got, want)
+	}
+	for _, use := range valueUses {
+		t.Errorf("%s: want each listener constructor and site function called by its own name, so the sites above count every listener", use)
 	}
 	// The route literals of the switch-gated sso.Routes block and the auth-service client paths are the only "sso/domains"
 	// values in go-api; one anywhere else is a route no fixed probe would reach.
@@ -83,6 +89,7 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 	// each of the operator mux's patterns (health.Server.Handler) is unified with each domain pattern, and the joint path is
 	// confirmed against both in a fresh http.ServeMux.
 	operatorPatterns := []string{"/healthz", "/readyz", "/metrics"}
+	patternsByListener := map[string][]string{}
 	for _, name := range listenerNames(listeners) {
 		patterns := operatorPatterns
 		if name != "operator" {
@@ -91,13 +98,10 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 				patterns = append(patterns, route.Pattern)
 			}
 		}
-		for _, pattern := range patterns {
-			for _, domain := range domainPatterns {
-				if path, overlap := patternsOverlap(t, pattern, domain); overlap {
-					t.Errorf("%s: %s is registered with the switch off and matches %s, a path of the SSO domain proof route %s", name, pattern, path, domain)
-				}
-			}
-		}
+		patternsByListener[name] = patterns
+	}
+	for _, failure := range ssoOverlapFailures(t, patternsByListener, domainPatterns) {
+		t.Error(failure)
 	}
 	probes := []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/auth/sso/domains"},
@@ -130,6 +134,25 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 			}
 		}
 	}
+}
+
+// ssoUnmountedConstructorSites is each function that refers to an HTTP server constructor, with its reference count.
+const ssoUnmountedConstructorSites = "apiservice.NewEdgeServer x1,apiservice.NewInternalServer x1,apiservice.newServer x1,shell.Execute x1"
+
+// ssoOverlapFailures returns one line for each listener pattern that matches a path of an SSO domain proof pattern.
+func ssoOverlapFailures(t *testing.T, patternsByListener map[string][]string, domainPatterns []string) []string {
+	t.Helper()
+	var failures []string
+	for _, name := range listenerNames(patternsByListener) {
+		for _, pattern := range patternsByListener[name] {
+			for _, domain := range domainPatterns {
+				if path, overlap := patternsOverlap(t, pattern, domain); overlap {
+					failures = append(failures, fmt.Sprintf("%s: %s is registered with the switch off and matches %s, a path of the SSO domain proof route %s", name, pattern, path, domain))
+				}
+			}
+		}
+	}
+	return failures
 }
 
 var goAPIDomainValues = []string{
@@ -587,18 +610,28 @@ func operatorPattern(t *testing.T, handler http.Handler, method, path string) st
 // patternsOverlap reports a request path that matches both http.ServeMux path patterns a and b, if one exists. It unifies
 // the patterns segment by segment (a literal takes the other's wildcard, two wildcards take "x", a {name...} wildcard or a
 // trailing slash takes the rest of the other) and confirms the joint path against each pattern alone in a fresh ServeMux.
-// A pattern the ServeMux refuses fails the cell by name.
+// A literal segment is read as net/http reads it: decoded after the split (url.PathUnescape, the raw text on an error), so
+// %76 is v and a %2F stays in its segment; the joint path escapes each segment again. A pattern the ServeMux refuses fails
+// the cell by name.
 func patternsOverlap(t *testing.T, a, b string) (string, bool) {
 	t.Helper()
 	wild := func(s string) bool { return strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") }
 	rest := func(segments []string, i int) bool {
 		return strings.HasSuffix(segments[i], "...}") || (segments[i] == "" && i == len(segments)-1 && i > 0)
 	}
+	decode := func(s string) string {
+		if decoded, err := url.PathUnescape(s); err == nil {
+			return decoded
+		}
+		return s
+	}
 	fill := func(segments []string) []string {
 		out := make([]string, 0, len(segments))
 		for _, s := range segments {
 			if wild(s) {
 				s = "x"
+			} else {
+				s = decode(s)
 			}
 			out = append(out, s)
 		}
@@ -624,17 +657,21 @@ func patternsOverlap(t *testing.T, a, b string) (string, bool) {
 		}
 		switch x, y := as[i], bs[i]; {
 		case !wild(x):
-			if !wild(y) && x != y {
+			if !wild(y) && decode(x) != decode(y) {
 				return "", false
 			}
-			joint = append(joint, x)
+			joint = append(joint, decode(x))
 		case !wild(y):
-			joint = append(joint, y)
+			joint = append(joint, decode(y))
 		default:
 			joint = append(joint, "x")
 		}
 	}
-	path := "/" + strings.Join(joint, "/")
+	escaped := make([]string, 0, len(joint))
+	for _, segment := range joint {
+		escaped = append(escaped, url.PathEscape(segment))
+	}
+	path := "/" + strings.Join(escaped, "/")
 	matches := func(pattern string) (matched bool) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -669,29 +706,22 @@ func accessRoute(logs *syncBuffer) string {
 // shell that builds the operator server.
 var goAPIListenerScope = []string{"./internal/apiservice/...", "./internal/api/...", "./internal/platform/shell", "./internal/platform/health", "./internal/auth/httpapi"}
 
-// listenerTypedCensus type-checks goAPIListenerScope (production files only). sites names each function (or package-level
-// initializer) that refers to httpapi.NewServer or health.NewServer, by the object the reference resolves to, whatever
-// name the file imports the package under. domainValues counts every constant string expression holding "sso/domains"
-// (a literal, a constant or a folded concatenation) as "file: value xN".
-func listenerTypedCensus(t *testing.T) (sites, domainValues, mounts []string) {
+// loadListenerScope type-checks goAPIListenerScope (production files only) from the module root. overlay maps an absolute
+// file path to the content the load reads in place of the file on disk (nil: the files on disk); nothing is written.
+func loadListenerScope(t *testing.T, overlay map[string][]byte) (string, []*packages.Package) {
 	t.Helper()
 	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := packages.Load(&packages.Config{
-		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo,
-		Dir:  root,
+		Mode:    packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo,
+		Dir:     root,
+		Overlay: overlay,
 	}, goAPIListenerScope...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	constructors := map[string]bool{
-		"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.NewServer":    true,
-		"github.com/full-chaos/dev-health-ops/internal/platform/health.NewServer": true,
-	}
-	found, values := map[string]int{}, map[string]int{}
-	mounted := map[string]string{"newServer": "", "NewInternalServer": "", "NewEdgeServer": ""}
 	for _, pkg := range loaded {
 		for _, e := range pkg.Errors {
 			t.Fatalf("load %s: %v", pkg.PkgPath, e)
@@ -699,6 +729,40 @@ func listenerTypedCensus(t *testing.T) (sites, domainValues, mounts []string) {
 		if pkg.TypesInfo == nil {
 			t.Fatalf("load %s: no type information", pkg.PkgPath)
 		}
+	}
+	return root, loaded
+}
+
+// listenerTypedCensus loads goAPIListenerScope with overlay and runs censusListenerScope on it.
+func listenerTypedCensus(t *testing.T, overlay map[string][]byte) (sites, domainValues, mounts, valueUses []string) {
+	t.Helper()
+	root, loaded := loadListenerScope(t, overlay)
+	return censusListenerScope(t, root, loaded)
+}
+
+// censusListenerScope reads the loaded listener scope. sites names each function (or package-level initializer) that
+// refers to httpapi.NewServer or health.NewServer, by the object the reference resolves to, whatever name the file imports
+// the package under. domainValues counts every constant string expression holding "sso/domains" (a literal, a constant or
+// a folded concatenation) as "file: value xN". valueUses names each use of a tracked function (the two constructors and
+// the four site functions) that is not the function of a call, as "file:line: pkg.Func is used as a value in site": an
+// alias called twice is one identifier use, so the site counts cannot see it.
+func censusListenerScope(t *testing.T, root string, loaded []*packages.Package) (sites, domainValues, mounts, valueUses []string) {
+	t.Helper()
+	constructors := map[string]bool{
+		"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.NewServer":    true,
+		"github.com/full-chaos/dev-health-ops/internal/platform/health.NewServer": true,
+	}
+	tracked := map[string]bool{
+		"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.NewServer":       true,
+		"github.com/full-chaos/dev-health-ops/internal/platform/health.NewServer":    true,
+		"github.com/full-chaos/dev-health-ops/internal/apiservice.newServer":         true,
+		"github.com/full-chaos/dev-health-ops/internal/apiservice.NewInternalServer": true,
+		"github.com/full-chaos/dev-health-ops/internal/apiservice.NewEdgeServer":     true,
+		"github.com/full-chaos/dev-health-ops/internal/platform/shell.Execute":       true,
+	}
+	found, values := map[string]int{}, map[string]int{}
+	mounted := map[string]string{"newServer": "", "NewInternalServer": "", "NewEdgeServer": ""}
+	for _, pkg := range loaded {
 		for expr, tv := range pkg.TypesInfo.Types {
 			if tv.Value != nil && tv.Value.Kind() == constant.String && strings.Contains(constant.StringVal(tv.Value), "sso/domains") {
 				file, _ := filepath.Rel(root, pkg.Fset.Position(expr.Pos()).Filename)
@@ -706,6 +770,18 @@ func listenerTypedCensus(t *testing.T) (sites, domainValues, mounts []string) {
 			}
 		}
 		for _, file := range pkg.Syntax {
+			callees := map[*ast.Ident]bool{}
+			ast.Inspect(file, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok {
+					switch fun := call.Fun.(type) {
+					case *ast.Ident:
+						callees[fun] = true
+					case *ast.SelectorExpr:
+						callees[fun.Sel] = true
+					}
+				}
+				return true
+			})
 			for _, decl := range file.Decls {
 				site := pkg.Name + ".<package-level>"
 				if fn, ok := decl.(*ast.FuncDecl); ok {
@@ -730,6 +806,11 @@ func listenerTypedCensus(t *testing.T) (sites, domainValues, mounts []string) {
 						if fn, ok := pkg.TypesInfo.Uses[id].(*types.Func); ok && fn.Pkg() != nil && constructors[fn.Pkg().Path()+"."+fn.Name()] {
 							found[site]++
 						}
+						if fn, ok := pkg.TypesInfo.Uses[id].(*types.Func); ok && fn.Pkg() != nil && fn.Signature().Recv() == nil && tracked[fn.Pkg().Path()+"."+fn.Name()] && !callees[id] {
+							position := pkg.Fset.Position(id.Pos())
+							rel, _ := filepath.Rel(root, position.Filename)
+							valueUses = append(valueUses, fmt.Sprintf("%s:%d: %s.%s is used as a value in %s", rel, position.Line, fn.Pkg().Name(), fn.Name(), site))
+						}
 					}
 					return true
 				})
@@ -750,7 +831,8 @@ func listenerTypedCensus(t *testing.T) (sites, domainValues, mounts []string) {
 	for _, key := range listenerNames(found) {
 		sites = append(sites, fmt.Sprintf("%s x%d", key, found[key]))
 	}
-	return sites, domainValues, mounts
+	sort.Strings(valueUses)
+	return sites, domainValues, mounts, valueUses
 }
 
 // mountArgument renders a route list argument: a call with its arguments, a composite literal argument as its type and its
@@ -792,9 +874,124 @@ var configureWithMounts = []string{
 // listener scope): each listener gets exactly the builder call routesFromDeps repeats, so the static arm's lists cannot
 // miss a route configureWith adds to a listener outside those calls.
 func TestSSOUnmountedStartupMountsTheBuilderRoutes(t *testing.T) {
-	_, _, mounts := listenerTypedCensus(t)
+	_, _, mounts, _ := listenerTypedCensus(t, nil)
 	if got, want := strings.Join(mounts, "\n"), strings.Join(configureWithMounts, "\n"); got != want {
 		t.Errorf("configureWith mounts:\n%s\nwant (and routesFromDeps repeats):\n%s", got, want)
+	}
+}
+
+// aliasPlantEdgeSource and aliasPlantShellSource are the overlay files of TestSSOUnmountedCensusRefusesAliasedConstructors: each
+// takes a tracked function as a value and calls the value twice.
+const aliasPlantEdgeSource = `package apiservice
+
+import (
+	"log/slog"
+
+	"github.com/full-chaos/dev-health-ops/internal/platform/config"
+)
+
+func aliasPlant(cfg config.Config, logger *slog.Logger) {
+	build := NewEdgeServer
+	_, _ = build(cfg, logger, nil)
+	_, _ = build(cfg, logger, nil)
+}
+`
+
+const aliasPlantShellSource = `package shell
+
+import "context"
+
+func aliasPlant(spec Spec, streams IO) int {
+	run := Execute
+	return run(context.Background(), spec, nil, nil, streams) + run(context.Background(), spec, nil, nil, streams)
+}
+`
+
+// TestSSOUnmountedCensusRefusesAliasedConstructors plants three value uses in one overlay load (no file is written):
+// shell.go, printed from the first load, takes health.NewServer as a value and calls it twice; a new apiservice file does
+// the same with NewEdgeServer and a new shell file with Execute. Each site still counts x1, so the census must name each
+// value use by file, function and site. Control: with no overlay there is no value use and the sites are the main cell's.
+func TestSSOUnmountedCensusRefusesAliasedConstructors(t *testing.T) {
+	root, loaded := loadListenerScope(t, nil)
+	sites, _, _, valueUses := censusListenerScope(t, root, loaded)
+	if got := strings.Join(sites, ","); got != ssoUnmountedConstructorSites || len(valueUses) != 0 {
+		t.Fatalf("control (no overlay): sites %s and value uses %q, want %s and no value use", got, valueUses, ssoUnmountedConstructorSites)
+	}
+	shellPath := filepath.Join(root, "internal", "platform", "shell", "shell.go")
+	var shellSource bytes.Buffer
+	for _, pkg := range loaded {
+		for _, file := range pkg.Syntax {
+			if pkg.Fset.Position(file.Package).Filename == shellPath {
+				if err := (&printer.Config{Mode: printer.UseSpaces | printer.TabIndent, Tabwidth: 8}).Fprint(&shellSource, pkg.Fset, file); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	anchor := "operatorHTTP, err := health.NewServer("
+	if count := strings.Count(shellSource.String(), anchor); count != 1 {
+		t.Fatalf("the printed %s holds the anchor %q %d times, want 1", shellPath, anchor, count)
+	}
+	alias := "newOperator := health.NewServer\n\t_, _ = newOperator(health.ServerOptions{})\n\toperatorHTTP, err := newOperator("
+	overlay := map[string][]byte{shellPath: []byte(strings.Replace(shellSource.String(), anchor, alias, 1))}
+	overlay[filepath.Join(root, "internal", "apiservice", "zz_alias_plant.go")] = []byte(aliasPlantEdgeSource)
+	overlay[filepath.Join(root, "internal", "platform", "shell", "zz_alias_plant.go")] = []byte(aliasPlantShellSource)
+	_, _, _, valueUses = listenerTypedCensus(t, overlay)
+	want := []struct{ file, function, site string }{
+		{"internal/apiservice/zz_alias_plant.go", "apiservice.NewEdgeServer", "apiservice.aliasPlant"},
+		{"internal/platform/shell/shell.go", "health.NewServer", "shell.Execute"},
+		{"internal/platform/shell/zz_alias_plant.go", "shell.Execute", "shell.aliasPlant"},
+	}
+	t.Logf("the census names the value uses %q", valueUses)
+	if len(valueUses) != len(want) {
+		t.Errorf("the census names %d value uses %q, want %d (one per plant): an alias called twice is one identifier use", len(valueUses), valueUses, len(want))
+	}
+	for _, w := range want {
+		line := regexp.MustCompile("^" + regexp.QuoteMeta(w.file) + ":[0-9]+: " + regexp.QuoteMeta(w.function+" is used as a value in "+w.site) + "$")
+		named := false
+		for _, use := range valueUses {
+			named = named || line.MatchString(use)
+		}
+		if !named {
+			t.Errorf("the census does not name %s used as a value in %s (%s), want a line matching %s", w.function, w.site, w.file, line)
+		}
+	}
+}
+
+// TestSSOUnmountedOverlapDecodesPercentEscapes: net/http decodes each literal pattern segment after the split, so the
+// pattern segment %76erify serves the path segment verify. The overlap helper and the overlap check must see it; a %2F in
+// a segment does not split it, and another literal does not overlap.
+func TestSSOUnmountedOverlapDecodesPercentEscapes(t *testing.T) {
+	verify := "/api/v1/auth/sso/domains/{domain}/verify"
+	for _, c := range []struct {
+		pattern string
+		overlap bool
+	}{
+		{"/api/v1/auth/sso/domains/{domain}/%76erify", true},
+		{"/api/v1/auth/sso/domains%2Fx/verify", false},
+		{"/api/v1/auth/sso/domains/{domain}/verifx", false},
+	} {
+		if path, overlap := patternsOverlap(t, c.pattern, verify); overlap != c.overlap {
+			t.Errorf("patternsOverlap(%s, %s) = %t (path %q), want %t", c.pattern, verify, overlap, path, c.overlap)
+		}
+	}
+	var domainPatterns []string
+	for _, route := range Routes(mountedDeps(t, nil), quietLogger()) {
+		if strings.Contains(route.Pattern, "/sso/domains") {
+			domainPatterns = append(domainPatterns, route.Pattern)
+		}
+	}
+	if !slices.Contains(domainPatterns, verify) {
+		t.Fatalf("the switch-on SSO domain proof patterns are %q, want %s among them", domainPatterns, verify)
+	}
+	planted := "/api/v1/auth/sso/domains/acme.test/%76erify"
+	want := fmt.Sprintf("internal-http: %s is registered with the switch off and matches /api/v1/auth/sso/domains/acme.test/verify, a path of the SSO domain proof route %s", planted, verify)
+	if got := strings.Join(ssoOverlapFailures(t, map[string][]string{"internal-http": {planted}}, domainPatterns), "\n"); got != want {
+		t.Errorf("the overlap check over internal-http %s reports:\n%s\nwant:\n%s", planted, got, want)
+	}
+	control := "/api/v1/auth/sso/domains/acme.test/verifx"
+	if got := ssoOverlapFailures(t, map[string][]string{"internal-http": {control}}, domainPatterns); len(got) != 0 {
+		t.Errorf("control: the overlap check over internal-http %s reports %q, want nothing", control, got)
 	}
 }
 

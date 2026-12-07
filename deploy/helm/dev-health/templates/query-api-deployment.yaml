@@ -184,7 +184,8 @@ spec:
           Declared-only by design: unlike api/metrics-api, this
           container gets NO envFrom unless the operator asks for one -- it
           must not silently inherit every key in the platform Secret/
-          ConfigMap. Kubernetes gives explicit `env` entries precedence over
+          ConfigMap. OTEL_ENABLED is the one platform key rendered below, from
+          config.OTEL_ENABLED, unless queryApi.extraEnv names it (CHAOS-15069). Kubernetes gives explicit `env` entries precedence over
           `envFrom` on a name collision, so this can safely sit ahead of
           `env` below without risk of a platform key shadowing one of
           query-api's own.
@@ -296,6 +297,9 @@ spec:
             own go:embed'ed SDL at runtime, and an operator-supplied value can
             only ever disagree with the binary. Do not add it back.
             */}}
+            {{- with include "dev-health.otelEnabledEnv" (dict "context" $ "extraEnv" .Values.queryApi.extraEnv) }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
             {{- with .Values.queryApi.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

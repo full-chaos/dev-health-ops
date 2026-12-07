@@ -93,10 +93,11 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 		base = withoutRetiredHS256Key(t, name, base, strings.Count(rawTip, "kind: Deployment\nmetadata:\n  name: a-dev-health-go-api\n"))
 		tip, tipValkey := splitValkeyDeployment(t, rawTip)
 		// The auth-service container gained an always-rendered OTEL_ENABLED "false" (tracing off by
-		// default) after the base: that one entry is left out of the tip, exactly once where auth-service renders.
+		// default) after the base, and so did every other dho container (CHAOS-15069): those entries are left out
+		// of the tip, at least once where auth-service renders.
 		otelOff := "            - name: OTEL_ENABLED\n              value: \"false\"\n"
-		if n := strings.Count(tip, otelOff); n != strings.Count(tip, "kind: Deployment\nmetadata:\n  name: a-dev-health-auth-service\n") {
-			t.Errorf("%s render: %d OTEL_ENABLED \"false\" entries, want one per auth-service Deployment", name, n)
+		if n := strings.Count(tip, otelOff); n < strings.Count(tip, "kind: Deployment\nmetadata:\n  name: a-dev-health-auth-service\n") {
+			t.Errorf("%s render: %d OTEL_ENABLED \"false\" entries, want at least one per auth-service Deployment", name, n)
 		}
 		tip = strings.ReplaceAll(tip, otelOff, "")
 		// The chart default config.OTEL_ENABLED moved from "true" to "false" after the base (CHAOS-15035): the

@@ -1833,7 +1833,10 @@ config:
   GRAPHQL_QUERY_TIMEOUT: "30"
   BATCH_SIZE: "100"
   MAX_WORKERS: "4"
-  # -- Telemetry export is off by default; set OTEL_ENABLED "true" to export.
+  # -- Telemetry export is off by default; set OTEL_ENABLED "true" to export. Every dho container reads this value: the
+  #    workers through this ConfigMap, go-api, query-api and the hook and auth Jobs as an env entry of their own
+  #    (auth-service has authService.tracing.enabled). A goApi.extraEnv or queryApi.extraEnv OTEL_ENABLED replaces
+  #    the entry (one entry only), and so does authService.backfill.extraEnv.
   OTEL_ENABLED: "false"
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4317"
   OTEL_SERVICE_NAME: "dev-health-ops"

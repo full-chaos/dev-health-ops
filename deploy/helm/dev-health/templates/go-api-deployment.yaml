@@ -15,7 +15,8 @@ it, plus one Secret key by reference (API_DATABASE_URI); no
 other platform Secret or ConfigMap is inherited unless goApi.envFrom lists
 one. The platform ConfigMap in particular is NOT inherited by default: it pins
 OTEL_SERVICE_NAME=dev-health-ops, and this service names itself
-dev-health-api.
+dev-health-api. OTEL_ENABLED is the one platform key rendered here, from
+config.OTEL_ENABLED, unless goApi.extraEnv names it (CHAOS-15069).
 */ -}}
 {{- /* CHAOS-11813: the legacy /api/v1/ingest/* routes of go-api are retired and go-api reads no legacy ingest setting.
 A value that asks for the routes fails the render whether go-api renders or not; the pin that keeps them off
@@ -174,6 +175,7 @@ shell, no sleep binary): the native sleep action, a Kubernetes >= 1.30 feature (
 {{- if and (eq (toString .name) "AUTH_SSO_PROVIDERS_OWNED") (not (include "dev-health.ssoProvidersOwned" $)) (or (not (hasKey . "value")) (eq (lower (trim (toString .value))) "true")) }}{{- fail "goApi.extraEnv sets AUTH_SSO_PROVIDERS_OWNED on (or by valueFrom, which the render cannot read) while authService.ssoProvidersOwned is false: auth-service then mounts none of the 7 SSO provider routes, go-api answers 503 on all 7, and activate and deactivate regress; set authService.ssoProvidersOwned first, or remove the entry" }}{{- end }}
 {{- if eq (upper (trim .name)) "AUTH_ACCESS_TOKEN_ISSUER" }}{{- fail "goApi.extraEnv must not set AUTH_ACCESS_TOKEN_ISSUER: authService.accessToken.issuerURL renders it, for auth-service too" }}{{- end }}
 {{- if has (upper (trim (toString .name))) (include "dev-health.goApiEnvNames" $ | fromJsonArray) }}{{- fail (printf "goApi.extraEnv must not set %s: the chart renders it for go-api, and a later entry would shadow the rendered value (a Secret reference included)" .name) }}{{- end }}
+{{- if and (eq (upper (trim (toString .name))) "OTEL_ENABLED") (ne (toString .name) "OTEL_ENABLED") }}{{- fail (printf "goApi.extraEnv must not set %q: go-api reads only the exact name OTEL_ENABLED, which replaces the chart's entry; a variant spelling would leave go-api with no binding" .name) }}{{- end }}
 {{- if include "dev-health.retiredHS256Name" .name }}{{- fail (printf "goApi.extraEnv must not set %s: the HS256 access-token key is retired and go-api reads no such setting" .name) }}{{- end }}
 {{- if include "dev-health.secretLikeLiteralEnv" . }}{{- fail (printf "goApi.extraEnv must not set %s as a literal value: the name looks like a secret, and a literal would put it in the manifest; reference it with valueFrom.secretKeyRef" .name) }}{{- end }}
 {{- end }}
@@ -435,6 +437,9 @@ spec:
             - name: ACR_REVOKE_ALLOW_CLUSTER_HTTP
               value: {{ ternary "true" "false" $arCluster | quote }}
             {{- end }}
+          {{- with include "dev-health.otelEnabledEnv" (dict "context" $ "extraEnv" .Values.goApi.extraEnv) }}
+            {{- . | trim | nindent 12 }}
+          {{- end }}
           {{- with .Values.goApi.extraEnv }}
             {{- toYaml . | nindent 12 }}
           {{- end }}

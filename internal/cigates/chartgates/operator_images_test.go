@@ -508,7 +508,7 @@ func chainProvisioningEnvIsExactlyTheVerbs(g *guard) {
 			names = append(names, n)
 		}
 	}
-	g.expect(sameSet(names, []string{"RIVER_DOMAIN_DATABASE_ROLE", "RIVER_QUEUE_DATABASE_ROLE", "RIVER_COORDINATOR_DATABASE_ROLE", "RIVER_DOMAIN_DATABASE_PASSWORD", "RIVER_QUEUE_DATABASE_PASSWORD", "RIVER_COORDINATOR_DATABASE_PASSWORD"}), "the provisioning env is %v", names)
+	g.expect(sameSet(names, []string{"RIVER_DOMAIN_DATABASE_ROLE", "RIVER_QUEUE_DATABASE_ROLE", "RIVER_COORDINATOR_DATABASE_ROLE", "RIVER_DOMAIN_DATABASE_PASSWORD", "RIVER_QUEUE_DATABASE_PASSWORD", "RIVER_COORDINATOR_DATABASE_PASSWORD", "OTEL_ENABLED"}), "the provisioning env is %v", names)
 	g.expect(len(kedaPresent) == 0 || len(kedaPresent) == len(kedaEnv), "the KEDA trio must come together: %v", kedaPresent)
 	for n, e := range env {
 		if strings.HasSuffix(n, "_PASSWORD") {

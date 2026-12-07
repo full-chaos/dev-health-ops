@@ -16,7 +16,7 @@ import (
 // The census pins that by source: Options.formerReaderPass is set in exactly one place, func apply, and every call into
 // the former-reader code sits in applyRuntimeGrants under "if options.formerReaderPass".
 
-var formerReaderFuncs = []string{"formerWorkloadReaders", "formerReaderRevokes", "formerReaderNarrowing"}
+var formerReaderFuncs = []string{"formerWorkloadReaders", "routineAndTypeGrants", "formerReaderRevokes", "formerReaderNarrowing"}
 
 func TestFormerReaderCodeRunsOnlyInTheApplyPass(t *testing.T) {
 	paths, err := filepath.Glob("*.go")
@@ -52,6 +52,7 @@ func grants(options Options) { options.formerReaderPass = true }
 func applyRuntimeGrants(options Options) {
 	if options.formerReaderPass {
 		formerWorkloadReaders()
+		routineAndTypeGrants()
 		formerReaderRevokes()
 		formerReaderNarrowing()
 	}
@@ -77,6 +78,7 @@ func apply(options Options) { options.formerReaderPass = true }
 func applyRuntimeGrants(options Options) {
 	if options.formerReaderPass {
 		formerWorkloadReaders()
+		routineAndTypeGrants()
 		formerReaderRevokes()
 		formerReaderNarrowing()
 	}
@@ -174,10 +176,58 @@ func plantedFormerReaderFindings(t *testing.T, src string) []string {
 	return formerReaderPassFindings(map[string]*ast.File{"apply.go": file})
 }
 
-// formerReaderPassFindings names every place where the former-reader code could run outside the Apply pass.
+// formerReaderPassFindings names every place where the former-reader code could run outside the Apply pass. It reads
+// func bodies and package var and const values, by syntax only: a former-reader helper named anywhere but as the callee
+// of a direct call is a finding, so an alias or a func value cannot hide a call.
 func formerReaderPassFindings(files map[string]*ast.File) []string {
 	var findings, setters []string
 	called := map[string]bool{}
+	walk := func(name, where string, root ast.Node) {
+		var stack []ast.Node
+		ast.Inspect(root, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			stack = append(stack, n)
+			switch node := n.(type) {
+			case *ast.AssignStmt:
+				for _, lhs := range node.Lhs {
+					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "formerReaderPass" {
+						setters = append(setters, name+"/"+where)
+					}
+				}
+			case *ast.KeyValueExpr:
+				if key, ok := node.Key.(*ast.Ident); ok && key.Name == "formerReaderPass" {
+					setters = append(setters, name+"/"+where)
+				}
+			case *ast.Ident:
+				if !slices.Contains(formerReaderFuncs, node.Name) {
+					return true
+				}
+				if len(stack) >= 2 {
+					if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == node {
+						return true
+					}
+				}
+				findings = append(findings, name+": "+node.Name+" referenced in "+where+", not called; want only a direct call in applyRuntimeGrants under \"if options.formerReaderPass\"")
+			case *ast.CallExpr:
+				ident, ok := node.Fun.(*ast.Ident)
+				if !ok || !slices.Contains(formerReaderFuncs, ident.Name) {
+					return true
+				}
+				called[ident.Name] = true
+				if where != "applyRuntimeGrants" {
+					findings = append(findings, name+": "+ident.Name+" called in "+where+"; want only applyRuntimeGrants")
+					return true
+				}
+				if !underFormerReaderPass(stack) {
+					findings = append(findings, name+": "+ident.Name+" called outside \"if options.formerReaderPass\" in applyRuntimeGrants")
+				}
+			}
+			return true
+		})
+	}
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)
@@ -185,44 +235,22 @@ func formerReaderPassFindings(files map[string]*ast.File) []string {
 	sort.Strings(names)
 	for _, name := range names {
 		for _, decl := range files[name].Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+			switch decl := decl.(type) {
+			case *ast.FuncDecl:
+				if decl.Body != nil {
+					walk(name, decl.Name.Name, decl.Body)
+				}
+			case *ast.GenDecl:
+				for _, spec := range decl.Specs {
+					value, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for _, v := range value.Values {
+						walk(name, decl.Tok.String()+" "+value.Names[0].Name, v)
+					}
+				}
 			}
-			var stack []ast.Node
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if n == nil {
-					stack = stack[:len(stack)-1]
-					return true
-				}
-				stack = append(stack, n)
-				switch node := n.(type) {
-				case *ast.AssignStmt:
-					for _, lhs := range node.Lhs {
-						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "formerReaderPass" {
-							setters = append(setters, name+"/"+fn.Name.Name)
-						}
-					}
-				case *ast.KeyValueExpr:
-					if key, ok := node.Key.(*ast.Ident); ok && key.Name == "formerReaderPass" {
-						setters = append(setters, name+"/"+fn.Name.Name)
-					}
-				case *ast.CallExpr:
-					ident, ok := node.Fun.(*ast.Ident)
-					if !ok || !slices.Contains(formerReaderFuncs, ident.Name) {
-						return true
-					}
-					called[ident.Name] = true
-					if fn.Name.Name != "applyRuntimeGrants" {
-						findings = append(findings, name+": "+ident.Name+" called in "+fn.Name.Name+"; want only applyRuntimeGrants")
-						return true
-					}
-					if !underFormerReaderPass(stack) {
-						findings = append(findings, name+": "+ident.Name+" called outside \"if options.formerReaderPass\" in applyRuntimeGrants")
-					}
-				}
-				return true
-			})
 		}
 	}
 	if len(setters) != 1 || setters[0] != "apply.go/apply" {

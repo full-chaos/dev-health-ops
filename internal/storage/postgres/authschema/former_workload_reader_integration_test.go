@@ -291,9 +291,9 @@ func TestFormerWorkloadReaderInheritedReadIsNotNamed(t *testing.T) {
 	}
 }
 
-// Cell 6: DeferNarrowing (with the platform roles switch on, so the former reader's principals columns are platform
-// reader columns) keeps none of a former reader's grants.
-func TestFormerWorkloadReaderDeferNarrowingKeepsNothing(t *testing.T) {
+// Cell 6: with the platform roles switch on (so the former reader's principals columns are platform reader columns),
+// the acknowledged pass keeps none of a former reader's grants and leaves the listed reader unchanged.
+func TestFormerWorkloadReaderWithPlatformRolesOnKeepsNothing(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	env := newAuthFixture(t, ctx)
@@ -308,11 +308,10 @@ func TestFormerWorkloadReaderDeferNarrowingKeepsNothing(t *testing.T) {
 
 	move := formerReaderOptions(env, []string{query})
 	move.PlatformRolesOwned = true
-	move.DeferNarrowing = true
 	applyAcknowledged(t, ctx, env, move)
 
 	if got := directAuthGrants(t, ctx, env, api); len(got) != 0 {
-		t.Errorf("a deferred pass kept direct auth-schema grants of the former workload reader %s:\n%s", api, strings.Join(got, "\n"))
+		t.Errorf("the acknowledged pass with the platform roles switch on kept direct auth-schema grants of the former workload reader %s:\n%s", api, strings.Join(got, "\n"))
 	}
 	wantPermissionDenied(t, ctx, readerStatement(ctx, apiPool, `SELECT id, kind, disabled_at FROM auth.principals`), "the former workload reader reads principals")
 	if got := directAuthGrants(t, ctx, env, query); !slices.Equal(got, queryBefore) {

@@ -109,6 +109,31 @@ func Mint(ctx context.Context, args []string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
+type platformRolesOwnedKey struct{}
+
+// ResolvePlatformRolesOwned reads AUTH_PLATFORM_ROLES_OWNED through the one parse. A value that is not a bool reads as
+// on, with one WARN on logger. A caller that mints more than once in one run (dho goapi prove) calls it once and passes
+// the value to each mint with WithPlatformRolesOwned.
+func ResolvePlatformRolesOwned(lookup envsecrets.LookupEnv, logger *slog.Logger) bool {
+	on, valid := rule.OwnedFromLookup(lookup)
+	if !valid {
+		ownedswitch.Warn(lookup, logger, false, rule.OwnedEnv, on)
+	}
+	return on
+}
+
+// WithPlatformRolesOwned carries a value of AUTH_PLATFORM_ROLES_OWNED that the caller resolved for its run: a mint then
+// uses it, and neither reads the switch nor writes its WARN again.
+func WithPlatformRolesOwned(ctx context.Context, on bool) context.Context {
+	return context.WithValue(ctx, platformRolesOwnedKey{}, on)
+}
+
+// PlatformRolesOwnedFrom is the value WithPlatformRolesOwned put in ctx; set is false when there is none.
+func PlatformRolesOwnedFrom(ctx context.Context) (on, set bool) {
+	on, set = ctx.Value(platformRolesOwnedKey{}).(bool)
+	return on, set
+}
+
 func run(ctx context.Context, args []string, stdout, flagErrOutput io.Writer, open openFunc) error {
 	fs := flag.NewFlagSet("mint-edge-token", flag.ContinueOnError)
 	fs.SetOutput(flagErrOutput)
@@ -139,11 +164,12 @@ func run(ctx context.Context, args []string, stdout, flagErrOutput io.Writer, op
 		return fmt.Errorf("%s: %w", edgetokenmint.SigningKeyFileEnvVar, err)
 	}
 
-	// The platform roles switch is read before the database is opened. A value
-	// that is not a bool reads as on, with one WARN on the default logger.
-	platformRolesOwned, valid := rule.OwnedFromLookup(envsecrets.ProcessLookup)
-	if !valid {
-		ownedswitch.Warn(envsecrets.ProcessLookup, slog.Default(), false, rule.OwnedEnv, platformRolesOwned)
+	// The platform roles switch is read before the database is opened: from ctx when the caller resolved it once for
+	// its whole run (WithPlatformRolesOwned), else here, where a value that is not a bool reads as on with one WARN on
+	// the default logger.
+	platformRolesOwned, resolved := PlatformRolesOwnedFrom(ctx)
+	if !resolved {
+		platformRolesOwned = ResolvePlatformRolesOwned(envsecrets.ProcessLookup, slog.Default())
 	}
 	authSchema, _ := envsecrets.ProcessLookup("AUTH_DATABASE_SCHEMA")
 

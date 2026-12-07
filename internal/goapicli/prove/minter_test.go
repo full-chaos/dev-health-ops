@@ -3,9 +3,14 @@ package prove
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -383,5 +388,103 @@ func TestTheMintedEdgeCredentialIsShapeValidatedAndCounted(t *testing.T) {
 	}
 	if strings.Contains(printed, token) {
 		t.Fatalf("the report printed the edge token:\n%s", printed)
+	}
+}
+
+// useEdgeMintEnv gives the in-process edge-token mint an Ed25519 key file, kid and issuer, and no database: each mint
+// then reads AUTH_PLATFORM_ROLES_OWNED and stops at the missing POSTGRES_URI, with no token.
+func useEdgeMintEnv(t *testing.T) {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "edge-token.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EDGE_TOKEN_SIGNING_KEY_FILE", path)
+	t.Setenv("EDGE_TOKEN_KID", "k1")
+	t.Setenv("AUTH_ACCESS_TOKEN_ISSUER", "https://auth.example.test")
+	t.Setenv(postgresURIEnvVar, "")
+}
+
+// One prove run reads AUTH_PLATFORM_ROLES_OWNED once: a value that is not a bool writes one WARN for the whole run,
+// however many in-process edge-token mints the run makes (the read-level and the org-admin credential, each minted
+// again when the last mint gave no token).
+func TestOneProveRunWritesOnePlatformRolesOwnedWarn(t *testing.T) {
+	useEdgeMintEnv(t)
+	t.Setenv("AUTH_PLATFORM_ROLES_OWNED", "maybe")
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	const org = "9d1e2c3b-4a5f-4b6c-8d7e-0f1a2b3c4d5e"
+	f, err := parseFlags([]string{"-dry-run", "-admin-principal", "-org", org, "-documents", "documents.json", "-artifact-dir", t.TempDir(),
+		"-recorded-by", "r", "-review-evidence", "e", proofAccessTokenFileFlag, proofTokenFile(t, org)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge, _, err := credentials(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := adminEdgeCredentialFor(f)
+	if admin == nil {
+		t.Fatal("no org-admin credential with -admin-principal")
+	}
+	for _, credential := range []*goapiproof.Credential{edge, edge, admin, admin} {
+		request, _ := http.NewRequest(http.MethodPost, "http://edge.invalid/graphql", nil)
+		if err := credential.Apply(context.Background(), request); err == nil {
+			t.Fatalf("%s: a mint with no database gave a token", credential.Kind())
+		}
+	}
+	const warn = `"msg":"AUTH_PLATFORM_ROLES_OWNED ignored: not true or false, the switch is on"`
+	if got := strings.Count(logs.String(), warn); got != 1 {
+		t.Errorf("one prove run with 4 in-process edge-token mints wrote %d WARNs for AUTH_PLATFORM_ROLES_OWNED, want 1; log:\n%s", got, logs.String())
+	}
+}
+
+// Every in-process edge-token mint of a prove run uses the AUTH_PLATFORM_ROLES_OWNED value parseFlags resolved for the
+// run, the value the run warned for: no behaviour change, one read.
+func TestEveryProveMintUsesTheRunsResolvedPlatformRolesSwitch(t *testing.T) {
+	const org = "9d1e2c3b-4a5f-4b6c-8d7e-0f1a2b3c4d5e"
+	for value, want := range map[string]bool{"": false, "false": false, "true": true, "maybe": true} {
+		t.Setenv("AUTH_PLATFORM_ROLES_OWNED", value)
+		var seen []bool
+		withFakeMinter(t, func(ctx context.Context, _ string, _ []string) (string, error) {
+			on, set := goapiproof.MintPlatformRolesOwned(ctx)
+			if !set {
+				t.Errorf("%q: a mint got no resolved AUTH_PLATFORM_ROLES_OWNED value", value)
+			}
+			seen = append(seen, on)
+			return syntheticJWT(t, map[string]string{"sub": "edge", "org_id": org}), nil
+		})
+		f, err := parseFlags([]string{"-dry-run", "-admin-principal", "-org", org, "-documents", "documents.json", "-artifact-dir", t.TempDir(),
+			"-recorded-by", "r", "-review-evidence", "e", proofAccessTokenFileFlag, proofTokenFile(t, org)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.platformRolesOwned == nil || *f.platformRolesOwned != want {
+			t.Fatalf("%q: parseFlags resolved %v, want %v", value, f.platformRolesOwned, want)
+		}
+		edge, _, err := credentials(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, credential := range []*goapiproof.Credential{edge, adminEdgeCredentialFor(f)} {
+			request, _ := http.NewRequest(http.MethodPost, "http://edge.invalid/graphql", nil)
+			if err := credential.Apply(context.Background(), request); err != nil {
+				t.Fatalf("%q: %s: %v", value, credential.Kind(), err)
+			}
+		}
+		if len(seen) != 2 || seen[0] != want || seen[1] != want {
+			t.Errorf("%q: the mints used %v, want [%v %v] (the run's resolved value)", value, seen, want, want)
+		}
 	}
 }

@@ -63,7 +63,7 @@ var ownedSwitchWarnSites = []string{
 	"internal/auth/authconfig/ownedswitch.go|WarnInvalidPlatformRolesSwitch Warn count=count name=rule.OwnedEnv",
 	"internal/auth/authruntime/runtime.go|Execute WarnInvalidPlatformRolesSwitch count=true",
 	"internal/auth/usersbackfill/command.go|warnInvalidPlatformRolesSwitch WarnInvalidPlatformRolesSwitch count=false",
-	"internal/mintcli/edgetoken/main.go|run Warn count=false name=rule.OwnedEnv",
+	"internal/mintcli/edgetoken/main.go|ResolvePlatformRolesOwned Warn count=false name=rule.OwnedEnv",
 	"internal/queryapi/server/query_route.go|warnInvalidPlatformRolesSwitch Warn count=true name=rule.OwnedEnv",
 	"internal/rivermigrate/rivermigrate.go|Execute Warn count=false name=rule.OwnedEnv",
 }

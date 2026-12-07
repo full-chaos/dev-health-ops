@@ -90,3 +90,30 @@ func TestRunReadsAGarbagePlatformRolesSwitchAsOnWithOneWarn(t *testing.T) {
 		garbageRolesWarnedOnce(t, garbageRolesRecords(t, all, garbageRolesRawOf(value)), value, all)
 	}
 }
+
+// A mint whose caller resolved AUTH_PLATFORM_ROLES_OWNED for its run (WithPlatformRolesOwned) uses that value: it does
+// not read the switch again and writes no WARN for it, whatever the environment holds.
+func TestRunUsesAResolvedPlatformRolesSwitchWithoutAWarn(t *testing.T) {
+	useEdDSAEnv(t)
+	for env, resolved := range map[string]bool{"maybe": false, "false": true, garbageRolesRaw: true} {
+		t.Setenv(garbageRolesSwitch, env)
+		var logs, errOut bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+		db := &fakeDB{active: true}
+		var opened, closed bool
+		err := run(WithPlatformRolesOwned(context.Background(), resolved), []string{"-org", testOrg}, &bytes.Buffer{}, &errOut, opener(db, &opened, &closed))
+		slog.SetDefault(previous)
+		all := logs.String() + "\n" + errOut.String()
+		if err != nil {
+			t.Errorf("%s=%q, resolved %v: run = %v", garbageRolesSwitch, env, resolved, err)
+			continue
+		}
+		if got := strings.Contains(db.sql, "platform_role_assignments"); got != resolved {
+			t.Errorf("%s=%q, resolved %v: the lookup reads the auth platform roles = %v, want the resolved value", garbageRolesSwitch, env, resolved, got)
+		}
+		if records := garbageRolesRecords(t, all, garbageRolesRawOf(env)); len(records) != 0 {
+			t.Errorf("%s=%q, resolved %v: %d records name the switch, want none (the caller warned once for its run); log:\n%s", garbageRolesSwitch, env, resolved, len(records), all)
+		}
+	}
+}

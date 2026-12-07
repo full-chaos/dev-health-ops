@@ -5,9 +5,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
@@ -58,11 +64,156 @@ func TestUsersOwnedAnyBoolOrUnsetStartsOwned(t *testing.T) {
 	}
 }
 
-func TestUsersOwnedGarbageIsABootError(t *testing.T) {
-	garbage := "maybe"
-	err := parseUsersOwnedFor(t, withUsersOwned(&garbage))
-	if err == nil || !strings.Contains(err.Error(), "AUTH_USERS_OWNED") {
-		t.Fatalf("err = %v, want a boot error naming AUTH_USERS_OWNED", err)
+// startWithUsersOwned starts go-api through configure, the real start path, with the three owned-users proxies on,
+// AUTH_USERS_OWNED set to value (unset when nil), a capturing JSON logger and a test meter provider as the global one.
+// It returns the WARN lines about the switch, the whole log output, the auth_users_owned_ignored_total sums by value_class
+// and the start error.
+func startWithUsersOwned(t *testing.T, value *string) (warns []string, output string, ticks map[string]int64, err error) {
+	t.Helper()
+	t.Setenv("ENVIRONMENT", "development")
+	ownedUsersProxies(t)
+	if value == nil {
+		if err := os.Unsetenv("AUTH_USERS_OWNED"); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		t.Setenv("AUTH_USERS_OWNED", *value)
+	}
+	reader := sdkmetric.NewManualReader()
+	previous := otel.GetMeterProvider()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	t.Cleanup(func() { otel.SetMeterProvider(previous) })
+	var logs bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	components, err := configure(ctx, reachableDatabase(config.Config{APIAddress: "127.0.0.1:0"}), health.NewRegistry(time.Second), slog.New(slog.NewJSONHandler(&logs, nil)))
+	closeComponents(components)
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "AUTH_USERS_OWNED ignored") {
+			warns = append(warns, line)
+		}
+	}
+	var collected metricdata.ResourceMetrics
+	if collectErr := reader.Collect(context.Background(), &collected); collectErr != nil {
+		t.Fatalf("collect: %v", collectErr)
+	}
+	ticks = map[string]int64{}
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "auth_users_owned_ignored_total" {
+				continue
+			}
+			for _, point := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				class, _ := point.Attributes.Value("value_class")
+				ticks[class.AsString()] += point.Value
+			}
+		}
+	}
+	return warns, logs.String(), ticks, err
+}
+
+func usersOwnedValue(value string) *string { return &value }
+
+// A garbage AUTH_USERS_OWNED never refuses the start: go-api writes one WARN, ticks the counter and starts owned.
+func TestUsersOwnedGarbageWarnsAndStartsOwned(t *testing.T) {
+	warns, _, ticks, err := startWithUsersOwned(t, usersOwnedValue("maybe"))
+	if err != nil {
+		t.Fatalf("start = %v, want a start", err)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], `"value_class":"invalid"`) || !strings.Contains(warns[0], `"value_len":5`) {
+		t.Fatalf("WARN lines %q, want one with value_class invalid and value_len 5", warns)
+	}
+	if len(ticks) != 1 || ticks["invalid"] != 1 {
+		t.Fatalf("counter %v, want one tick with value_class invalid", ticks)
+	}
+}
+
+// The raw value of AUTH_USERS_OWNED never reaches the go-api log or a counter label, whatever it holds.
+func TestUsersOwnedNeverLogsTheRawValue(t *testing.T) {
+	const secretShaped = "sk-test-00000000000000000000synthetic"
+	for _, tc := range []struct {
+		name  string
+		value *string
+		warns int
+		class string
+		size  int
+	}{
+		{"unset", nil, 1, "unset", 0},
+		{"empty", usersOwnedValue(""), 1, "empty", 0},
+		{"false", usersOwnedValue("false"), 1, "false", 5},
+		{"padded false", usersOwnedValue("  False  "), 1, "false", 9},
+		{"true", usersOwnedValue("true"), 0, "", 0},
+		{"padded and upper case true", usersOwnedValue(" TRUE "), 0, "", 0},
+		{"true with a trailing space", usersOwnedValue("true "), 0, "", 0},
+		{"garbage", usersOwnedValue("1"), 1, "invalid", 1},
+		{"secret shaped", usersOwnedValue(secretShaped), 1, "invalid", len(secretShaped)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			warns, output, ticks, err := startWithUsersOwned(t, tc.value)
+			if err != nil {
+				t.Fatalf("start = %v, want a start", err)
+			}
+			if len(warns) != tc.warns {
+				t.Fatalf("%d WARN lines %q, want %d", len(warns), warns, tc.warns)
+			}
+			if tc.warns == 1 && (!strings.Contains(warns[0], `"value_class":"`+tc.class+`"`) || !strings.Contains(warns[0], `"value_len":`+strconv.Itoa(tc.size)+"}")) {
+				t.Errorf("WARN %q, want value_class %q and value_len %d", warns[0], tc.class, tc.size)
+			}
+			for _, line := range warns {
+				if strings.Contains(line, `"value":`) {
+					t.Errorf("a WARN line carries a value key: %q", line)
+				}
+			}
+			if tc.value != nil && strings.TrimSpace(*tc.value) == "False" && strings.Contains(output, "False") {
+				t.Errorf("the padded value reached the log")
+			}
+			if tc.value != nil && *tc.value == secretShaped {
+				for start := 0; start+8 <= len(secretShaped); start++ {
+					if strings.Contains(output, secretShaped[start:start+8]) {
+						t.Fatalf("a piece of the secret-shaped value reached the log")
+					}
+				}
+			}
+			want := map[string]int64{}
+			if tc.warns == 1 {
+				want[tc.class] = 1
+			}
+			if len(ticks) != len(want) || ticks[tc.class] != want[tc.class] {
+				t.Errorf("counter %v, want %v", ticks, want)
+			}
+		})
+	}
+}
+
+// The value of AUTH_USERS_OWNED changes no wiring: go-api starts with the same components for every value, because
+// users are always owned.
+func TestGoAPIStartsTheSameComponentsForEveryUsersOwnedValue(t *testing.T) {
+	var first []string
+	for _, value := range []*string{nil, usersOwnedValue(""), usersOwnedValue("false"), usersOwnedValue("true"), usersOwnedValue("garbage-synthetic")} {
+		t.Setenv("ENVIRONMENT", "development")
+		ownedUsersProxies(t)
+		if value == nil {
+			if err := os.Unsetenv("AUTH_USERS_OWNED"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			t.Setenv("AUTH_USERS_OWNED", *value)
+		}
+		components, err := configure(context.Background(), reachableDatabase(config.Config{APIAddress: "127.0.0.1:0"}), health.NewRegistry(time.Second), quietLogger())
+		if err != nil {
+			t.Fatalf("%v: start = %v, want a start", value, err)
+		}
+		var names []string
+		for _, component := range components {
+			names = append(names, component.Name())
+		}
+		closeComponents(components)
+		if first == nil {
+			first = names
+		}
+		if strings.Join(names, ",") != strings.Join(first, ",") {
+			t.Errorf("%v: components %v, want the same as the first value: %v", value, names, first)
+		}
 	}
 }
 

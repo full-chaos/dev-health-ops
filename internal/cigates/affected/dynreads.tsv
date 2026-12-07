@@ -164,7 +164,6 @@ internal/auth/restorefence	consumers_reader_test.go
 internal/auth/restorefence	consumers_test.go
 internal/auth/session	credential_test.go
 internal/auth/session	liveness_census_test.go
-internal/auth/usersbackfill	usersowned_census_test.go
 internal/auth/workloadexchange	tokenreview.go
 internal/auth/workloadinput	workloadinput.go
 internal/auth/writerinventory	dynamic_census_test.go
@@ -526,6 +525,7 @@ internal/platform/secrets	envreads_test.go
 internal/platform/secrets	source.go
 internal/platform/shell	startup_flush_test.go
 internal/platform/tierfold	tierfold_test.go
+internal/platform/usersownedswitch	census_test.go
 internal/providerfoundation	classify_call_sites_test.go
 internal/providerfoundation	clients.go
 internal/providerfoundation	wire_sites_census_test.go

@@ -851,6 +851,9 @@ VALUES ($1, $2, $3, now() - interval '1 hour', now() - interval '2 hours')`, exp
 	orgless := func(id, email string) map[string]any { return map[string]any{"user_id": id, "email": email} }
 	tokens["ivan"] = orgless(ivan, "ivan@example.com")
 	tokens["olive"] = orgless(olive, "olive@example.com")
+	// olive-go is olive's second Go-plane session: her onboard supersedes the session of tok["olive"] on the Go
+	// plane (go-api sends the caller's sid as the predecessor), so the Go step after it signs in again.
+	tokens["olive-go"] = orgless(olive, "olive@example.com")
 	tokens["oscar"] = orgless(oscar, "oscar@example.com")
 	tokens["uma"] = orgless(uma, "uma@example.com")
 	tokens["pia"] = orgless(pia, "pia@example.com")
@@ -1132,7 +1135,12 @@ func TestAuthFlowVenueOracle(t *testing.T) {
 		same("onboard: missing action", post, onboard, tok["pia"], `{}`),
 		same("onboard: no credential", post, onboard, "", `{"action": "create_org", "org_name": "X"}`),
 		same("onboard: olive creates an org", post, onboard, tok["olive"], `{"action": "create_org", "org_name": "  Olive's Ünicode Org!! "}`),
-		same("onboard: olive again", post, onboard, tok["olive"], `{"action": "create_org", "org_name": "Again"}`),
+		split("onboard: olive again", post, onboard, func(p string) string {
+			if p == "go" {
+				return tok["olive-go"]
+			}
+			return tok["olive"]
+		}, func(string) string { return `{"action": "create_org", "org_name": "Again"}` }),
 		same("onboard: oscar joins org D", post, onboard, tok["oscar"], `{"action": "join_org", "invite_code": "`+orgDInvite+`"}`),
 	})
 

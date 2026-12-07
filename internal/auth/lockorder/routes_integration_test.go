@@ -47,7 +47,8 @@ func TestGoAPIRoutesAnswerAsBefore(t *testing.T) {
 		inviter, acceptor := e.seedPair(t, ctx)
 		org := e.seedOrg(t, ctx)
 		inviteID, token := e.goInvite(t, ctx, org, inviter, email(acceptor))
-		accepted := e.acceptInvite(ctx, acceptor, token)
+		bearer, _ := e.signedIn(t, ctx, acceptor)
+		accepted := e.acceptInvite(ctx, bearer, token)
 		if accepted.status != http.StatusOK || accepted.body["org_id"] != org.String() || accepted.body["role"] != "member" {
 			t.Fatalf("accept: %d %s", accepted.status, accepted.raw)
 		}
@@ -59,7 +60,9 @@ WHERE org_id = $1 AND user_id = $2`, org, acceptor); got != "member:"+inviter.St
 			t.Fatalf("invite status = %q, want accepted", got)
 		}
 		// go-api answers a used token with the session routes' detail object.
-		again := e.acceptInvite(ctx, acceptor, token)
+		// A second sign-in: the first accept's issue may end the first session.
+		bearerAgain, _ := e.signedIn(t, ctx, acceptor)
+		again := e.acceptInvite(ctx, bearerAgain, token)
 		detail, _ := again.body["detail"].(map[string]any)
 		if again.status != http.StatusBadRequest || len(detail) != 1 || detail["message"] != "Invalid or expired invite" {
 			t.Fatalf("accept again: %d %s", again.status, again.raw)

@@ -516,11 +516,28 @@ func (e *env) deleteOrg(ctx context.Context, org uuid.UUID) response {
 	return e.call(ctx, e.root, http.MethodDelete, "/api/v1/admin/orgs/"+org.String(), nil)
 }
 
-func (e *env) acceptInvite(ctx context.Context, user uuid.UUID, token string) response {
-	bearer, err := e.token(user)
+// signedIn starts a real auth-service session of user (an auth.sessions row
+// with no organization) and returns a routed access token whose sid names it.
+// go-api's accept and onboard send that sid to the issue route as the session
+// the new one supersedes, so their bearer must name a session auth-service
+// holds. Call it before a cell arms a barrier or starts a party: the session
+// write must not join the choreography.
+func (e *env) signedIn(t *testing.T, ctx context.Context, user uuid.UUID) (string, authsession.Issued) {
+	t.Helper()
+	issued, err := e.sessions.Create(ctx, user, nil, []string{"pwd"})
 	if err != nil {
-		return response{status: -1, raw: err.Error()}
+		t.Fatalf("fixture: sign in %s: %v", user, err)
 	}
+	sid := issued.Session.ID
+	bearer, err := e.tokens.Mint(edtokens.Claims{UserID: user, SessionID: &sid})
+	if err != nil {
+		t.Fatalf("fixture: token of %s: %v", user, err)
+	}
+	return bearer, issued
+}
+
+// acceptInvite is go-api's accept-invite with bearer (see signedIn).
+func (e *env) acceptInvite(ctx context.Context, bearer, token string) response {
 	return e.call(ctx, bearer, http.MethodPost, "/api/v1/auth/accept-invite", map[string]any{"token": token})
 }
 

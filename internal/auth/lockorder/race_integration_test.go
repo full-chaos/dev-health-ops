@@ -54,7 +54,8 @@ func TestRacesOfEveryPairEndWithoutADeadlock(t *testing.T) {
 			e.add(t, ctx, org2, lo, "owner", nil)
 			e.add(t, ctx, org2, hi, "member", nil)
 			_, token := e.goInvite(t, ctx, org, inviter, email(acceptor))
-			g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, acceptor, token) })
+			bearer, _ := e.signedIn(t, ctx, acceptor)
+			g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, bearer, token) })
 			s := goAuth("membership TransferOwnership", func() error {
 				return e.members.TransferOwnership(ctx, membership.Transfer{OrgID: org2, From: lo, To: hi, Authorize: allowAll})
 			})

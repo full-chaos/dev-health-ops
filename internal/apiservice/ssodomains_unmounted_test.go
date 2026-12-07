@@ -37,6 +37,15 @@ import (
 // the intake gate and the scope middlewares) and shell.Execute's operator server. Each listener has a pinned control that
 // must reach its own route with its exact status, and every domain probe must get the listener's own no-route answer.
 func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
+	var domainPatterns []string
+	for _, route := range Routes(mountedDeps(t, nil), quietLogger()) {
+		if strings.Contains(route.Pattern, "/sso/domains") {
+			domainPatterns = append(domainPatterns, route.Pattern)
+		}
+	}
+	if len(domainPatterns) != 4 {
+		t.Fatalf("the switch-on routes hold %d SSO domain proof patterns %q, want 4", len(domainPatterns), domainPatterns)
+	}
 	switchOff := mountedDeps(t, nil)
 	switchOff.SSODomains = nil
 	for _, route := range append(Routes(switchOff, quietLogger()), InternalRoutes(switchOff, quietLogger())...) {
@@ -45,7 +54,7 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 		}
 	}
 	sites, domainValues, _ := listenerTypedCensus(t)
-	if got, want := strings.Join(sites, ","), "apiservice.NewEdgeServer,apiservice.NewInternalServer,apiservice.newServer,shell.Execute"; got != want {
+	if got, want := strings.Join(sites, ","), "apiservice.NewEdgeServer x1,apiservice.NewInternalServer x1,apiservice.newServer x1,shell.Execute x1"; got != want {
 		t.Fatalf("the HTTP server constructor sites are %s, want %s: assemble and probe the new listener too", got, want)
 	}
 	// The route literals of the switch-gated sso.Routes block and the auth-service client paths are the only "sso/domains"
@@ -70,6 +79,26 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 			t.Fatalf("%s: no route list from the startup assembly; an httpapi listener control needs its listener's own routes", name)
 		}
 	}
+	// No registered pattern of any listener may match a path of an SSO domain proof route: each startup route pattern and
+	// each of the operator mux's patterns (health.Server.Handler) is unified with each domain pattern, and the joint path is
+	// confirmed against both in a fresh http.ServeMux.
+	operatorPatterns := []string{"/healthz", "/readyz", "/metrics"}
+	for _, name := range listenerNames(listeners) {
+		patterns := operatorPatterns
+		if name != "operator" {
+			patterns = nil
+			for _, route := range routesByListener[name] {
+				patterns = append(patterns, route.Pattern)
+			}
+		}
+		for _, pattern := range patterns {
+			for _, domain := range domainPatterns {
+				if path, overlap := patternsOverlap(t, pattern, domain); overlap {
+					t.Errorf("%s: %s is registered with the switch off and matches %s, a path of the SSO domain proof route %s", name, pattern, path, domain)
+				}
+			}
+		}
+	}
 	probes := []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/auth/sso/domains"},
 		{http.MethodPost, "/api/v1/auth/sso/domains"},
@@ -81,12 +110,23 @@ func TestSSODomainRoutesAreNotMountedWithTheSwitchOff(t *testing.T) {
 		if failure := controlFailure(t, handler, logs, control, routesByListener[name], name == "operator"); failure != "" {
 			t.Errorf("%s: %s", name, failure)
 		}
+		unmatched := httpapi.UnmatchedRoute
+		if name == "operator" {
+			unmatched = ""
+			if pattern := operatorPattern(t, handler, control.method, control.path); pattern != control.path {
+				t.Errorf("operator: the mux matched control %s %s to pattern %q, want %q", control.method, control.path, pattern, control.path)
+			}
+		}
 		for _, probe := range probes {
-			wantStatus, wantBody, _ := serveUnmountProbe(t, handler, logs, probe.method, strings.Replace(probe.path, "/sso/domains", "/sso/zz-unmounted-14968", 1))
+			reference := strings.Replace(probe.path, "/sso/domains", "/sso/zz-unmounted-14968", 1)
+			wantStatus, wantBody, wantRoute := serveUnmountProbe(t, handler, logs, probe.method, reference)
 			gotStatus, gotBody, gotRoute := serveUnmountProbe(t, handler, logs, probe.method, probe.path)
-			if gotStatus != wantStatus || gotBody != wantBody || (name != "operator" && gotRoute != httpapi.UnmatchedRoute) {
-				t.Errorf("%s: %s %s answered %d via route %q, want the listener's no-route answer %d via %q; the SSO domain proof routes must stay unmounted until their switch and rows land",
-					name, probe.method, probe.path, gotStatus, gotRoute, wantStatus, httpapi.UnmatchedRoute)
+			if name == "operator" {
+				wantRoute, gotRoute = operatorPattern(t, handler, probe.method, reference), operatorPattern(t, handler, probe.method, probe.path)
+			}
+			if gotStatus != wantStatus || gotBody != wantBody || gotRoute != unmatched || wantRoute != unmatched {
+				t.Errorf("%s: %s %s answered %d via route %q (reference %q, body equal to the reference %t), want the listener's no-route answer %d via %q; the SSO domain proof routes must stay unmounted until their switch and rows land",
+					name, probe.method, probe.path, gotStatus, gotRoute, wantRoute, gotBody == wantBody, wantStatus, unmatched)
 			}
 		}
 	}
@@ -520,13 +560,94 @@ func startupListeners(t *testing.T, logger *slog.Logger) (map[string]http.Handle
 	return out, routesFromDeps(*assembled)
 }
 
-// serveUnmountProbe sends one request with no credential; route is the listener's own access-log route for it ("" when it logs none).
+// serveUnmountProbe sends one request with no credential; route is the listener's own access-log route for it ("" when it
+// logs none). The body is returned byte for byte.
 func serveUnmountProbe(t *testing.T, handler http.Handler, logs *syncBuffer, method, path string) (int, string, string) {
 	t.Helper()
 	logs.Reset()
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(method, path, strings.NewReader("{}")))
-	return recorder.Code, strings.TrimSpace(recorder.Body.String()), accessRoute(logs)
+	return recorder.Code, recorder.Body.String(), accessRoute(logs)
+}
+
+// operatorPattern is the pattern the operator listener's mux matches for a request ("" for none). The operator handler is
+// health.Server.Handler, a fresh *http.ServeMux of three fixed patterns, the same function shell.Execute serves; a handler
+// that is not a mux fails the cell, so a wrapped operator handler is never read as unrouted.
+func operatorPattern(t *testing.T, handler http.Handler, method, path string) string {
+	t.Helper()
+	mux, ok := handler.(*http.ServeMux)
+	if !ok {
+		t.Errorf("the operator handler is a %T, not the *http.ServeMux whose patterns this cell reads", handler)
+		return fmt.Sprintf("<%T>", handler)
+	}
+	_, pattern := mux.Handler(httptest.NewRequest(method, path, nil))
+	return pattern
+}
+
+// patternsOverlap reports a request path that matches both http.ServeMux path patterns a and b, if one exists. It unifies
+// the patterns segment by segment (a literal takes the other's wildcard, two wildcards take "x", a {name...} wildcard or a
+// trailing slash takes the rest of the other) and confirms the joint path against each pattern alone in a fresh ServeMux.
+// A pattern the ServeMux refuses fails the cell by name.
+func patternsOverlap(t *testing.T, a, b string) (string, bool) {
+	t.Helper()
+	wild := func(s string) bool { return strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") }
+	rest := func(segments []string, i int) bool {
+		return strings.HasSuffix(segments[i], "...}") || (segments[i] == "" && i == len(segments)-1 && i > 0)
+	}
+	fill := func(segments []string) []string {
+		out := make([]string, 0, len(segments))
+		for _, s := range segments {
+			if wild(s) {
+				s = "x"
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	as := strings.Split(strings.TrimPrefix(strings.ReplaceAll(a, "{$}", ""), "/"), "/")
+	bs := strings.Split(strings.TrimPrefix(strings.ReplaceAll(b, "{$}", ""), "/"), "/")
+	var joint []string
+	for i := 0; ; i++ {
+		if i >= len(as) || i >= len(bs) {
+			if len(as) != len(bs) {
+				return "", false
+			}
+			break
+		}
+		if rest(as, i) {
+			joint = append(joint, fill(bs[i:])...)
+			break
+		}
+		if rest(bs, i) {
+			joint = append(joint, fill(as[i:])...)
+			break
+		}
+		switch x, y := as[i], bs[i]; {
+		case !wild(x):
+			if !wild(y) && x != y {
+				return "", false
+			}
+			joint = append(joint, x)
+		case !wild(y):
+			joint = append(joint, y)
+		default:
+			joint = append(joint, "x")
+		}
+	}
+	path := "/" + strings.Join(joint, "/")
+	matches := func(pattern string) (matched bool) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("the http.ServeMux refuses the pattern %q: %v", pattern, r)
+				matched = false
+			}
+		}()
+		mux := http.NewServeMux()
+		mux.Handle(pattern, http.NotFoundHandler())
+		_, got := mux.Handler(httptest.NewRequest(http.MethodGet, path, nil))
+		return got != ""
+	}
+	return path, matches(a) && matches(b)
 }
 
 // accessRoute is the route of the last access-log line in logs ("" when there is none).
@@ -569,7 +690,7 @@ func listenerTypedCensus(t *testing.T) (sites, domainValues, mounts []string) {
 		"github.com/full-chaos/dev-health-ops/internal/auth/httpapi.NewServer":    true,
 		"github.com/full-chaos/dev-health-ops/internal/platform/health.NewServer": true,
 	}
-	found, values := map[string]bool{}, map[string]int{}
+	found, values := map[string]int{}, map[string]int{}
 	mounted := map[string]string{"newServer": "", "NewInternalServer": "", "NewEdgeServer": ""}
 	for _, pkg := range loaded {
 		for _, e := range pkg.Errors {
@@ -607,7 +728,7 @@ func listenerTypedCensus(t *testing.T) (sites, domainValues, mounts []string) {
 				ast.Inspect(decl, func(n ast.Node) bool {
 					if id, ok := n.(*ast.Ident); ok {
 						if fn, ok := pkg.TypesInfo.Uses[id].(*types.Func); ok && fn.Pkg() != nil && constructors[fn.Pkg().Path()+"."+fn.Name()] {
-							found[site] = true
+							found[site]++
 						}
 					}
 					return true
@@ -624,7 +745,12 @@ func listenerTypedCensus(t *testing.T) (sites, domainValues, mounts []string) {
 	for _, name := range listenerNames(mounted) {
 		mounts = append(mounts, name+": "+mounted[name])
 	}
-	return listenerNames(found), domainValues, mounts
+	// A site is a function and its reference count, not a file:line: two constructor references in one function (a second
+	// listener) change the count, and a line move changes nothing.
+	for _, key := range listenerNames(found) {
+		sites = append(sites, fmt.Sprintf("%s x%d", key, found[key]))
+	}
+	return sites, domainValues, mounts
 }
 
 // mountArgument renders a route list argument: a call with its arguments, a composite literal argument as its type and its

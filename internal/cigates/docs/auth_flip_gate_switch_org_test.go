@@ -35,9 +35,10 @@ func TestTheEdDSAFlipGatesNameSwitchOrgUnderTheSessionsAggregate(t *testing.T) {
 	}
 }
 
-// The River step refuses AUTH_PLATFORM_ROLES_OWNED on with AUTH_PROXY_SESSIONS off only while it grants the query-api role
-// (internal/rivermigrate/rivermigrate.go: the queryAPIRole gate around queryAPISessionReadFor). Each line of the auth
-// configuration page that names that refusal must name the condition QUERY_API_DATABASE_ROLE.
+// The River step refuses AUTH_PLATFORM_ROLES_OWNED on with AUTH_PROXY_SESSIONS off only with a nonblank
+// QUERY_API_DATABASE_ROLE (internal/rivermigrate/rivermigrate.go: queryAPILeg trims the value; the queryAPIRole gate around
+// queryAPISessionReadFor), and it does so before any grant is applied, --check included. Each line of the auth
+// configuration page that names that refusal must say both (markdown backticks aside).
 func TestTheSessionsRefusalNamesTheQueryAPIRoleCondition(t *testing.T) {
 	text, err := realTree(t).read(authConfigPage)
 	if err != nil {
@@ -50,8 +51,11 @@ func TestTheSessionsRefusalNamesTheQueryAPIRoleCondition(t *testing.T) {
 			continue
 		}
 		found++
-		if !strings.Contains(line, "QUERY_API_DATABASE_ROLE") {
-			t.Errorf("%s: the line that names the refusal %q does not name its condition QUERY_API_DATABASE_ROLE: %s", authConfigPage, refusal, line)
+		plain := strings.ReplaceAll(line, "`", "")
+		for _, want := range []string{"a nonblank QUERY_API_DATABASE_ROLE", "before any grant is applied, --check included"} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("%s: the line that names the refusal %q does not say %q: %s", authConfigPage, refusal, want, line)
+			}
 		}
 	}
 	if found == 0 {

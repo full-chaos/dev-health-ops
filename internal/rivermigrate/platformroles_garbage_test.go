@@ -150,7 +150,7 @@ func TestRiverStepKeepsTheSessionsRefusalOnAGarbagePlatformRolesSwitchAndWarnsFi
 	}
 }
 
-// With no query-api role (QUERY_API_DATABASE_ROLE unset) the River step grants no query-api session read, so it does not
+// With no query-api role (QUERY_API_DATABASE_ROLE unset or blank) the River step grants no query-api session read, so it does not
 // refuse AUTH_PLATFORM_ROLES_OWNED on with AUTH_PROXY_SESSIONS off: the run goes past the queryAPIRole gate and stops later
 // (here at the unreachable migration database). With the role set, the same run refuses (the control).
 func TestRiverStepWithoutAQueryAPIRoleSkipsTheSessionsRefusal(t *testing.T) {
@@ -158,7 +158,7 @@ func TestRiverStepWithoutAQueryAPIRoleSkipsTheSessionsRefusal(t *testing.T) {
 
 	const refusal = "AUTH_PLATFORM_ROLES_OWNED is on: AUTH_PROXY_SESSIONS must be on too"
 	for _, value := range []string{"true", garbageRolesRaw} {
-		for _, role := range []string{"", "qa"} {
+		for _, role := range []string{"", " ", "qa"} {
 			values := map[string]string{"MIGRATION_DATABASE_URI": "postgres://migration:secret@127.0.0.1:1/app", "RIVER_DOMAIN_DATABASE_ROLE": "domain"}
 			values["RIVER_QUEUE_DATABASE_ROLE"] = "queue"
 			values["AUTH_PROXY_SESSIONS"] = "false"
@@ -166,17 +166,18 @@ func TestRiverStepWithoutAQueryAPIRoleSkipsTheSessionsRefusal(t *testing.T) {
 			if role != "" {
 				values["QUERY_API_DATABASE_ROLE"] = role
 			}
+			noRole := strings.TrimSpace(role) == ""
 			var stdout, stderr bytes.Buffer
 			status := execute(context.Background(), nil, env(values), &stdout, &stderr)
 			logs := stderr.String()
 			refused := strings.Contains(logs, refusal)
-			if role == "" && !strings.Contains(logs, "migration error: PostgreSQL migration endpoint unavailable") {
+			if noRole && !strings.Contains(logs, "migration error: PostgreSQL migration endpoint unavailable") {
 				t.Errorf("%s=%q, no query-api role: exit %d, want the run past the queryAPIRole gate to the database wait (\"migration error: PostgreSQL migration endpoint unavailable\"); stderr:\n%s", garbageRolesSwitch, value, status, logs)
 			}
-			if role == "" && refused {
+			if noRole && refused {
 				t.Errorf("%s=%q, no query-api role: exit %d with the refusal %q, want no refusal (no query-api session read is granted); stderr:\n%s", garbageRolesSwitch, value, status, refusal, logs)
 			}
-			if role != "" && (status != 1 || !refused) {
+			if !noRole && (status != 1 || !refused) {
 				t.Errorf("%s=%q, query-api role set: exit %d, want exit 1 with the refusal %q; stderr:\n%s", garbageRolesSwitch, value, status, refusal, logs)
 			}
 			if status == 0 {

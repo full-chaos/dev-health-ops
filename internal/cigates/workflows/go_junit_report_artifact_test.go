@@ -233,6 +233,137 @@ func TestMergeKeepsEveryTestcase(t *testing.T) {
 	}
 }
 
+func TestGoQualityJUnitGuardWorkflow(t *testing.T) {
+	t.Run("green_legs_error", func(t *testing.T) {
+		const (
+			mergeName  = "Merge the leg JUnit parts into one report"
+			auditName  = "Check merged Go quality JUnit"
+			uploadName = "Upload the merged go-quality JUnit report"
+			fixture    = `<testsuites>
+	<testsuite name="example.test/pkg">
+		<testcase classname="example.test/pkg" name="TestFloat/negative_zero">
+			<error message="No test result found">synthetic error details</error>
+		</testcase>
+	</testsuite>
+</testsuites>
+`
+		)
+		workflow := loadWf(t, rootOf(t), "go-quality.yml")
+		steps := stepsOf(pinJob(workflow, "go-quality"))
+		stepIndex := func(name string) int {
+			index := -1
+			for i, step := range steps {
+				if asString(step["name"]) != name {
+					continue
+				}
+				if index >= 0 {
+					t.Fatalf("go-quality: duplicate step %q", name)
+				}
+				index = i
+			}
+			if index < 0 {
+				t.Fatalf("go-quality: missing step %q", name)
+			}
+			return index
+		}
+		mergeIndex := stepIndex(mergeName)
+		merge := steps[mergeIndex]
+		mergeRun := asString(merge["run"])
+		mergedName := asString(asMap(merge["env"])["JUNIT_MERGED_NAME"])
+		if mergeRun == "" || mergedName == "" {
+			t.Fatalf("%q: has run=%t, has JUNIT_MERGED_NAME=%t", mergeName, mergeRun != "", mergedName != "")
+		}
+		dir := t.TempDir()
+		part := filepath.Join(dir, "junit-parts", "go-junit-part-a", "a.xml")
+		if err := os.MkdirAll(filepath.Dir(part), 0o755); err != nil {
+			t.Fatalf("%q: fixture directory created=false", mergeName)
+		}
+		if err := os.WriteFile(part, []byte(fixture), 0o644); err != nil {
+			t.Fatalf("%q: fixture part written=false", mergeName)
+		}
+		cmd := exec.Command("bash", "-eo", "pipefail", "-c", mergeRun)
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/local/bin", "JUNIT_MERGED_NAME=" + mergedName}
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("%q: completed successfully=false", mergeName)
+		}
+		reportPath := filepath.Join("junit-merged", mergedName+".xml")
+		report, err := os.ReadFile(filepath.Join(dir, reportPath))
+		if err != nil {
+			t.Fatalf("%q: merged report readable=false", mergeName)
+		}
+		var merged struct {
+			XMLName xml.Name `xml:"testsuites"`
+			Cases   []struct {
+				Error *struct {
+					Message string `xml:"message,attr"`
+				} `xml:"error"`
+			} `xml:"testsuite>testcase"`
+		}
+		if err := xml.Unmarshal(report, &merged); err != nil {
+			t.Fatalf("%q: merged report well-formed=false", mergeName)
+		}
+		if len(merged.Cases) != 1 || merged.Cases[0].Error == nil || merged.Cases[0].Error.Message != "No test result found" {
+			t.Fatalf("%q: merged report contains the fixture testcase error=false", mergeName)
+		}
+
+		auditIndex := stepIndex(auditName)
+		uploadIndex := stepIndex(uploadName)
+		if !(mergeIndex < auditIndex && auditIndex < uploadIndex) {
+			t.Fatalf("%q between %q and %q=false", auditName, mergeName, uploadName)
+		}
+		condition := func(step yamlMap) string {
+			value := normalize(asString(step["if"]))
+			return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(value, "${{"), "}}"))
+		}
+		wantGate := "success() && needs.go-quality-plan.result == 'success' && needs.go-quality-leg.result == 'success' && " +
+			"needs.go-quality-plan.outputs.draft_skip != 'true' && needs.go-quality-plan.outputs.verdict != 'NONE' && " +
+			"needs.go-quality-plan.outputs.queue_run == ''"
+		audit := steps[auditIndex]
+		if condition(audit) != wantGate {
+			t.Errorf("%q: uses the green-legs gate=false", auditName)
+		}
+		if _, exists := audit["continue-on-error"]; exists {
+			t.Errorf("%q: has continue-on-error=true", auditName)
+		}
+		if condition(steps[uploadIndex]) != "always()" {
+			t.Errorf("%q: uses always()=false", uploadName)
+		}
+
+		planSetup, _ := stepNamed(pinJob(workflow, "go-quality-plan"), "Set up Go")
+		setupUses := asString(planSetup["uses"])
+		goSetup := false
+		for _, step := range steps[mergeIndex+1 : auditIndex] {
+			with := asMap(step["with"])
+			if asString(step["uses"]) == setupUses && strings.HasPrefix(setupUses, "actions/setup-go@") &&
+				pinnedAction.MatchString(setupUses) && condition(step) == wantGate &&
+				asString(with["go-version-file"]) == "go.mod" && with["cache"] == false {
+				goSetup = true
+				break
+			}
+		}
+		if !goSetup {
+			t.Errorf("%q: matching gated and pinned Go setup before audit=false", auditName)
+		}
+
+		auditEnv := asMap(audit["env"])
+		if asString(auditEnv["JUNIT_REPORT"]) != reportPath {
+			t.Errorf("%q: JUNIT_REPORT points to merged report=false", auditName)
+		}
+		const invocation = `"${RUNNER_TEMP}/cigate-junit" go-quality-junit --report "${JUNIT_REPORT}" --legs-passed=true`
+		invokesAudit := false
+		for _, line := range strings.Split(asString(audit["run"]), "\n") {
+			if normalize(line) == invocation {
+				invokesAudit = true
+				break
+			}
+		}
+		if !invokesAudit {
+			t.Errorf("%q: invokes cigate go-quality-junit on the merged report with green legs=false", auditName)
+		}
+	})
+}
+
 // CHAOS-14494: the auth merge step writes no report when no part came or the merge is not well-formed XML, and fails loudly (the
 // job is continue-on-error, so it still gates nothing).
 func TestAuthMergeWritesNoReportWithoutAWellFormedMerge(t *testing.T) {

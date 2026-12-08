@@ -3,6 +3,7 @@ package daily
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,51 @@ type failingQueryConn struct{ err error }
 
 func (conn failingQueryConn) Query(context.Context, string, ...any) (driver.Rows, error) {
 	return nil, conn.err
+}
+
+type defaultBranchVersionConn struct{}
+
+func (defaultBranchVersionConn) Query(_ context.Context, query string, _ ...any) (driver.Rows, error) {
+	switch {
+	case strings.Contains(query, "argMax(settings, last_synced)"):
+		return &defaultBranchVersionRows{branch: "main"}, nil
+	case strings.Contains(query, "FROM repos FINAL"):
+		return &defaultBranchVersionRows{}, nil
+	default:
+		return nil, fmt.Errorf("unexpected default branch query: %s", query)
+	}
+}
+
+type defaultBranchVersionRows struct {
+	driver.Rows
+	branch string
+	read   bool
+}
+
+func (rows *defaultBranchVersionRows) Next() bool {
+	if rows.read {
+		return false
+	}
+	rows.read = true
+	return true
+}
+
+func (rows *defaultBranchVersionRows) Scan(dest ...any) error {
+	*dest[0].(*string) = rows.branch
+	return nil
+}
+
+func (*defaultBranchVersionRows) Close() error { return nil }
+func (*defaultBranchVersionRows) Err() error   { return nil }
+
+func TestLoadNativeTestopsDefaultBranchUsesLatestNullSettings(t *testing.T) {
+	branch, err := loadNativeTestopsDefaultBranch(context.Background(), defaultBranchVersionConn{}, "org-1", uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if branch != "" {
+		t.Errorf("default branch = %q, want empty for the latest NULL settings", branch)
+	}
 }
 
 // A failed read returns its error and no counts: the caller writes no row.

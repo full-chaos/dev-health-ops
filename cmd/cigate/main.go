@@ -3,6 +3,7 @@
 //	cigate governance [flags]            PR test-evidence / risk-notes gate
 //	cigate plan-verdict [flags]          NONE / AFFECTED / FULL plan of a change set
 //	cigate plan-reads [flags]            guard of the declared-read table of the plan
+//	cigate go-quality-junit [flags]      final testcase outcomes after green Go quality legs
 //	cigate govulncheck [--exceptions F]  gate govulncheck JSON on stdin
 //	cigate scope-candidates [-sources] <module>  auth scope candidates (with their sources) from go list JSON on stdin
 //	cigate scope-verdict --gated F --sources F --exempt F  auth scope selftest decision
@@ -37,7 +38,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: cigate governance|plan-verdict|plan-reads|govulncheck|scope-candidates|scope-verdict|metrics-proof|ch-posture|docs|docs-build|docs-prepare|live-e2e|release [args]")
+		fmt.Fprintln(os.Stderr, "usage: cigate governance|plan-verdict|plan-reads|go-quality-junit|govulncheck|scope-candidates|scope-verdict|metrics-proof|ch-posture|docs|docs-build|docs-prepare|live-e2e|release [args]")
 		return 2
 	}
 	switch args[0] {
@@ -47,6 +48,8 @@ func run(args []string) int {
 		return affected.PlanVerdict(args[1:], os.Stdout, os.Stderr)
 	case "plan-reads":
 		return affected.PlanReads(args[1:], os.Stdout, os.Stderr)
+	case "go-quality-junit":
+		return cigates.GoQualityJUnit(args[1:], os.Stdout, os.Stderr)
 	case "govulncheck":
 		var exceptions []cigates.VulnException
 		if len(args) == 3 && args[1] == "--exceptions" {

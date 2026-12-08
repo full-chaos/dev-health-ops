@@ -93,7 +93,7 @@ func (ts phantomTokens) name() (string, phantomTokens, bool) {
 	if len(ts) == 0 || !ts[0].isName() {
 		return "", ts, false
 	}
-	if len(ts) >= 3 && ts[1].isSymbol(".") && ts[2].isName() {
+	for len(ts) >= 3 && ts[1].isSymbol(".") && ts[2].isName() {
 		ts = ts[2:]
 	}
 	return ts[0].value, ts[1:], true
@@ -576,8 +576,18 @@ func (ts phantomTokens) hasFinal() bool {
 	if ts.starts("FINAL") {
 		return true
 	}
-	ts = ts.skip("AS")
-	return len(ts) >= 2 && ts[0].isName() && ts[1:].starts("FINAL")
+	if len(ts) < 2 {
+		return false
+	}
+	switch ts[0].keyword() {
+	case "AS":
+		ts = ts[1:]
+	case "SAMPLE", "PREWHERE", "WHERE", "GROUP", "HAVING", "WINDOW", "QUALIFY", "ORDER", "LIMIT", "OFFSET", "FETCH",
+		"SETTINGS", "UNION", "INTERSECT", "EXCEPT", "INTO", "FORMAT", "ARRAY", "JOIN", "ON", "USING",
+		"LEFT", "RIGHT", "FULL", "INNER", "OUTER", "CROSS", "ANY", "ALL", "ASOF", "SEMI", "ANTI", "PASTE", "GLOBAL", "LOCAL":
+		return false
+	}
+	return ts[0].isName() && ts[1:].starts("FINAL")
 }
 
 func phantomReadNames(tables map[string]bool) []string {
@@ -793,6 +803,46 @@ func TestPhantomReadQuotedFinalAlias(t *testing.T) {
 	got := phantomFixture(t, "work_items", "description", "SELECT anyLast(description) FROM work_items AS `FINAL`")
 	if len(got) != 1 {
 		t.Errorf("backtick-quoted FINAL alias: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadSettingsFinalBare(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		"SELECT anyLast(description) FROM work_items SETTINGS final = 0")
+	if len(got) != 1 {
+		t.Errorf("bare SETTINGS final: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadSettingsFinalQuoted(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		`SELECT anyLast(description) FROM work_items SETTINGS "final" = 0`)
+	if len(got) != 1 {
+		t.Errorf("quoted SETTINGS final: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadQualifiedColumnBare(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		"SELECT anyLast(default.work_items.description) FROM default.work_items")
+	if len(got) != 1 {
+		t.Errorf("bare qualified column: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadQualifiedColumnQuoted(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		`SELECT anyLast("default"."work_items"."description") FROM "default"."work_items"`)
+	if len(got) != 1 {
+		t.Errorf("double-quoted qualified column: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadQualifiedColumnBacktick(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		"SELECT anyLast(`default`.`work_items`.`description`) FROM `default`.`work_items`")
+	if len(got) != 1 {
+		t.Errorf("backtick-quoted qualified column: %d finding(s) %q, want 1", len(got), got)
 	}
 }
 

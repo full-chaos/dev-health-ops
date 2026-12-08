@@ -135,6 +135,13 @@ The pull request rework ratio counts reviewed pull requests only: a pull request
 - **Reader contract.** Keep the newest `computed_at` per `(org_id, repo_id, day)` as a WHOLE row, sum the counts over the view's window and repositories, then apply the rule (`prrework.ViewSumsSQL` and `prrework.Evaluate`, or `prrework.WindowRateSQL`). The counts are Nullable and `argMax` skips a `NULL` argument, so a reader that takes each column with its own `argMax` would mix the counts of two versions of a day: take the row with `LIMIT 1 BY`, or `argMax(tuple(column), computed_at)`.
 - **DEPRECATED: `repo_metrics_daily.pr_rework_ratio`.** It stays `Float64`, not nullable, with its old meaning (changes requested / ALL merged pull requests, `0` when nothing merged). The writer keeps writing it. No reader of this release reads it.
 
+### Actor types: `git_pull_request_reviews.reviewer_type`, `git_pull_requests.author_type`
+
+- **What they hold.** The provider's own account kind of a review's reviewer and of a pull request's author (migration 178): `bot`, `user` or `other`. The empty string means the provider stated none; it never means a user. A row stored before 178 reads `''` until its pull request syncs again.
+- **Where they come from.** GitHub reviews: the GraphQL review author's `__typename`. GitHub pull requests: the REST `user.type`. GitLab merge requests: the author's `bot` flag. GitLab reviewers stay `''`, because notes and approvals carry no bot flag.
+- **Writers.** Provider sync states the type on every write. External ingest (`review.v1`, `pull_request.v1`) and local sync name no type: the column is `NoField` in their stored-version contracts, so their writes keep the held value.
+- **Readers.** `reviewEdges` drops a pair whose reviewer or author is flagged `bot` on that repository (`reviewedges.ExcludedIdentitiesFragment`), beside the `[bot]` login rule. It matches the identity the daily review edges job writes: for an author, the email with Python whitespace stripped when there is one, else the stripped name, and also the plain `author_name`; for a reviewer, the stripped and the plain `reviewer`. An empty value and the placeholder `unknown` never match. A GitHub review author's login has no `[bot]` suffix, so only this flag catches a GitHub bot reviewer.
+
 ### Rework churn ratio on `repo_metrics_daily`
 
 `rework_churn_ratio_30d` is the share of the 30-day window's changed lines on files that more than one commit touched. A window with no changed line of the repository has no ratio: the column is `NULL`, never `0`. Definition: [metric definitions](../../reference/metrics/definitions.md#rework-churn-ratio).

@@ -57,17 +57,17 @@ type finalizePendingVenue struct {
 type sqlRecorder struct {
 	mu         sync.Mutex
 	statements []string
-	// stall, when set, holds the next statement that contains it until the
-	// statement's context ends: a redrive slower than its per-run deadline.
-	stall string
+	// stall, when set, holds the next statement that contains it (and stallArg,
+	// when set, as an arg) until its context ends: a redrive past its deadline.
+	stall, stallArg string
 }
 
 func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	recorder.mu.Lock()
 	recorder.statements = append(recorder.statements, data.SQL)
-	stall := recorder.stall != "" && strings.Contains(data.SQL, recorder.stall)
+	stall := recorder.stall != "" && strings.Contains(data.SQL, recorder.stall) && recorder.stallArgIn(data.Args)
 	if stall {
-		recorder.stall = ""
+		recorder.stall, recorder.stallArg = "", ""
 	}
 	recorder.mu.Unlock()
 	if stall {
@@ -78,7 +78,7 @@ func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 
 func (recorder *sqlRecorder) stallNext(fragment string) {
 	recorder.mu.Lock()
-	recorder.stall = fragment
+	recorder.stall, recorder.stallArg = fragment, ""
 	recorder.mu.Unlock()
 }
 
@@ -946,13 +946,12 @@ func (venue *finalizePendingVenue) publishOrdinaryFinalize(t *testing.T, ctx con
 // failure, the newer candidate redriven in the same Step and the ordinary due
 // row delivered. After the lock is gone, a later pass redrives the run
 // (within staleFinalizePassBound passes, deadline misses only before it).
-func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
+func lockedRunDeadlineCell(t *testing.T, newerStall string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	venue := startFinalizePendingVenue(t, ctx)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	orgID := uuid.NewString()
-	locked, newer := uuid.NewString(), uuid.NewString()
+	orgID, locked, newer := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	venue.seedShapeD(t, ctx, orgID, locked, "2026-07-01", now.Add(-60*time.Hour))
 	venue.seedShapeD(t, ctx, orgID, newer, "2026-07-02", now.Add(-30*time.Hour))
 	ordinary := venue.publishOrdinaryFinalize(t, ctx, orgID, "2026-07-03")
@@ -983,6 +982,7 @@ func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
 		_ = lockTx.Rollback(context.WithoutCancel(ctx))
 	}()
 
+	venue.domainSQL.stallNextFor(newerStall, newer)
 	result, err := venue.relay.Step(ctx, time.Now().UTC().Add(time.Second), 10)
 	mark("step returned")
 	close(stepReturned)
@@ -1011,6 +1011,33 @@ func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
 	if rows := venue.redriveRows(t, ctx, locked); rows != 1 {
 		t.Fatalf("after the lock: %d redrive rows of the formerly locked run, want 1", rows)
 	}
+}
+
+// The newer run's redrive runs on the wall clock in one arm; in the other a
+// stall on its run lock read holds it past its own per-run deadline.
+func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
+	t.Run("newer_on_the_wall_clock", func(t *testing.T) { lockedRunDeadlineCell(t, "") })
+	t.Run("newer_stalled_past_its_deadline", func(t *testing.T) { lockedRunDeadlineCell(t, "FOR UPDATE OF run") })
+}
+
+// stallNextFor is stallNext for the next statement that also carries arg.
+func (recorder *sqlRecorder) stallNextFor(fragment, arg string) {
+	recorder.mu.Lock()
+	recorder.stall, recorder.stallArg = fragment, arg
+	recorder.mu.Unlock()
+}
+
+// stallArgIn reports whether args hold stallArg; the caller holds mu.
+func (recorder *sqlRecorder) stallArgIn(args []any) bool {
+	if recorder.stallArg == "" {
+		return true
+	}
+	for _, arg := range args {
+		if value, ok := arg.(string); ok && value == recorder.stallArg {
+			return true
+		}
+	}
+	return false
 }
 
 // staleFinalizePassBound is how many stage passes a cell gives one run. The

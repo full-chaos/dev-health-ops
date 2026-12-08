@@ -3219,8 +3219,9 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					recordedCauses := map[string]bool{}
 					markReport := func(index int, cause string) {
 						report := parsedReports[index]
-						// As at the held-row bound: a per_run_cap refusal already in the sample is not counted again on a re-read.
-						if cause != githubTestsPerRunCapCause || !githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(report.ID), cause) {
+						// A marker already in the sample is not counted again on a re-read of the run; the run-level observations below
+						// count each read.
+						if !githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(report.ID), cause) {
 							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
 								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
 								GitHubTestsSkippedArtifact{RunID: pipeline.RunID, ArtifactID: string(report.ID), Name: report.Name, Cause: cause},

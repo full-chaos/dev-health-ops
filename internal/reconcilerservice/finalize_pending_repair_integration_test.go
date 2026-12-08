@@ -950,8 +950,9 @@ func (venue *finalizePendingVenue) publishOrdinaryFinalize(t *testing.T, ctx con
 // (two). A failure is counted, never returned, and the pass goes on
 // (internal/joboutbox/stale_finalize_repair.go:54-55). The newer run redriven
 // in the SAME Step is not pinned: the 200 ms per-run deadline is a prod
-// constant with no seam (CHAOS-15174). After the lock is gone, later passes
-// redrive both runs, once each (within staleFinalizePassBound passes).
+// constant with no seam (CHAOS-15174). After the lock is gone, at most
+// staleFinalizePassBound passes end with exactly one redrive row per run,
+// read after each pass (a redrive past its deadline can commit late).
 func lockedRunDeadlineCell(t *testing.T, newerStall string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -1019,16 +1020,38 @@ func lockedRunDeadlineCell(t *testing.T, newerStall string) {
 		t.Fatalf("the locked run got %d redrive rows during the lock, want 0", got)
 	}
 
-	waiting := []string{locked}
-	if venue.redriveRows(t, ctx, newer) == 0 {
-		waiting = append(waiting, newer)
-	}
-	venue.stepUntilAllRedriven(t, ctx, time.Now().UTC().Add(11*time.Minute), 10, waiting...)
-	for _, runID := range []string{locked, newer} {
-		if rows := venue.redriveRows(t, ctx, runID); rows != 1 {
-			t.Fatalf("after the lock: run %s has %d redrive rows, want 1 (locked %s, newer %s)", runID, rows, locked, newer)
+	// After the release each pass is judged on the final row counts read after
+	// it, not on a snapshot: a redrive that reported a deadline can still
+	// commit, and its row can show up only after a later read.
+	var outcomes []string
+	var lockedFinal, newerFinal int
+	at := time.Now().UTC().Add(11 * time.Minute)
+	for pass := 1; pass <= staleFinalizePassBound; pass++ {
+		after, err := venue.relay.Step(ctx, at, 10)
+		if err != nil {
+			t.Fatalf("after the lock: Step %d: %v", pass, err)
 		}
+		outcomes = append(outcomes, fmt.Sprintf("{redriven %v failures %+v deferred %d}", after.StaleFinalizeRedriven, after.StaleFinalizeFailures, after.StaleFinalizeDeferred))
+		for _, redriven := range after.StaleFinalizeRedriven {
+			if redriven != locked && redriven != newer {
+				t.Fatalf("after the lock: pass %d redrove %s, not the locked or the newer run: %s", pass, redriven, strings.Join(outcomes, ", "))
+			}
+		}
+		for _, failure := range after.StaleFinalizeFailures {
+			if failure != deadline {
+				t.Fatalf("after the lock: pass %d failed with %+v, want redrive deadline failures only: %s", pass, failure, strings.Join(outcomes, ", "))
+			}
+		}
+		lockedFinal, newerFinal = venue.redriveRows(t, ctx, locked), venue.redriveRows(t, ctx, newer)
+		if lockedFinal > 1 || newerFinal > 1 {
+			t.Fatalf("after the lock: pass %d left locked %d and newer %d redrive rows, want at most 1 each: %s", pass, lockedFinal, newerFinal, strings.Join(outcomes, ", "))
+		}
+		if lockedFinal == 1 && newerFinal == 1 {
+			return
+		}
+		at = at.Add(staleFinalizeTestInterval)
 	}
+	t.Fatalf("after the lock: %d passes left locked %d and newer %d redrive rows, want 1 each: %s", staleFinalizePassBound, lockedFinal, newerFinal, strings.Join(outcomes, ", "))
 }
 
 // The newer run's redrive runs on the wall clock in one arm; in the other a

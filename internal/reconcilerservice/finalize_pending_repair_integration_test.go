@@ -57,17 +57,19 @@ type finalizePendingVenue struct {
 type sqlRecorder struct {
 	mu         sync.Mutex
 	statements []string
-	// stall, when set, holds the next statement that contains it until the
-	// statement's context ends: a redrive slower than its per-run deadline.
-	stall string
+	arguments  [][]any
+	// stall, when set, holds the next statement that contains it (and stallArg,
+	// when set, as an arg) until its context ends: a redrive past its deadline.
+	stall, stallArg string
 }
 
 func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	recorder.mu.Lock()
 	recorder.statements = append(recorder.statements, data.SQL)
-	stall := recorder.stall != "" && strings.Contains(data.SQL, recorder.stall)
+	recorder.arguments = append(recorder.arguments, data.Args)
+	stall := recorder.stall != "" && strings.Contains(data.SQL, recorder.stall) && recorder.stallArgIn(data.Args)
 	if stall {
-		recorder.stall = ""
+		recorder.stall, recorder.stallArg = "", ""
 	}
 	recorder.mu.Unlock()
 	if stall {
@@ -78,7 +80,7 @@ func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 
 func (recorder *sqlRecorder) stallNext(fragment string) {
 	recorder.mu.Lock()
-	recorder.stall = fragment
+	recorder.stall, recorder.stallArg = fragment, ""
 	recorder.mu.Unlock()
 }
 
@@ -86,7 +88,7 @@ func (*sqlRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndD
 
 func (recorder *sqlRecorder) reset() {
 	recorder.mu.Lock()
-	recorder.statements = nil
+	recorder.statements, recorder.arguments = nil, nil
 	recorder.mu.Unlock()
 }
 
@@ -942,17 +944,21 @@ func (venue *finalizePendingVenue) publishOrdinaryFinalize(t *testing.T, ctx con
 
 // F2 + F5: a redrive blocked on a held run row lock ends at its per-run
 // deadline. The Step returns while the lock is STILL held (so the deadline,
-// not the lock release, ended the wait), with no error, one {redrive, deadline}
-// failure, the newer candidate redriven in the same Step and the ordinary due
-// row delivered. After the lock is gone, a later pass redrives the run
-// (within staleFinalizePassBound passes, deadline misses only before it).
-func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
+// not the lock release, ended the wait), with no error, nothing deferred, the
+// ordinary due row delivered and the newer candidate TRIED in the same Step:
+// redriven (one {redrive, deadline} failure) or past its own per-run deadline
+// (two). A failure is counted, never returned, and the pass goes on
+// (internal/joboutbox/stale_finalize_repair.go:54-55). The newer run redriven
+// in the SAME Step is not pinned: the 200 ms per-run deadline is a prod
+// constant with no seam (CHAOS-15174). After the lock is gone, at most
+// staleFinalizePassBound passes end with exactly one redrive row per run,
+// read after each pass (a redrive past its deadline can commit late).
+func lockedRunDeadlineCell(t *testing.T, newerStall string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	venue := startFinalizePendingVenue(t, ctx)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	orgID := uuid.NewString()
-	locked, newer := uuid.NewString(), uuid.NewString()
+	orgID, locked, newer := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	venue.seedShapeD(t, ctx, orgID, locked, "2026-07-01", now.Add(-60*time.Hour))
 	venue.seedShapeD(t, ctx, orgID, newer, "2026-07-02", now.Add(-30*time.Hour))
 	ordinary := venue.publishOrdinaryFinalize(t, ctx, orgID, "2026-07-03")
@@ -983,6 +989,8 @@ func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
 		_ = lockTx.Rollback(context.WithoutCancel(ctx))
 	}()
 
+	venue.domainSQL.reset()
+	venue.domainSQL.stallNextFor(newerStall, newer)
 	result, err := venue.relay.Step(ctx, time.Now().UTC().Add(time.Second), 10)
 	mark("step returned")
 	close(stepReturned)
@@ -993,12 +1001,17 @@ func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
 	if strings.Join(order, ", ") != "step returned, lock released" {
 		t.Fatalf("order %v, want Step to return while the lock was still held", order)
 	}
-	wantFailures := []joboutbox.StaleFinalizeFailure{{Step: joboutbox.StaleFinalizeStepRedrive, Class: joboutbox.StaleFinalizeClassDeadline}}
-	if !equalFailures(result.StaleFinalizeFailures, wantFailures) {
-		t.Fatalf("failures %+v, want %+v", result.StaleFinalizeFailures, wantFailures)
-	}
-	if len(result.StaleFinalizeRedriven) != 1 || result.StaleFinalizeRedriven[0] != newer {
-		t.Fatalf("redriven %v, want the newer candidate in the same Step", result.StaleFinalizeRedriven)
+	deadline := joboutbox.StaleFinalizeFailure{Step: joboutbox.StaleFinalizeStepRedrive, Class: joboutbox.StaleFinalizeClassDeadline}
+	newerTried := venue.domainSQL.sawContainingFor("FOR UPDATE OF run", newer)
+	newerRows := venue.redriveRows(t, ctx, newer)
+	redrove := equalFailures(result.StaleFinalizeFailures, []joboutbox.StaleFinalizeFailure{deadline}) &&
+		len(result.StaleFinalizeRedriven) == 1 && result.StaleFinalizeRedriven[0] == newer
+	missed := equalFailures(result.StaleFinalizeFailures, []joboutbox.StaleFinalizeFailure{deadline, deadline}) &&
+		len(result.StaleFinalizeRedriven) == 0 && newerTried && newerRows <= 1
+	if result.StaleFinalizeDeferred != 0 || !(redrove || missed) || (newerStall != "" && !missed) {
+		t.Fatalf("failures %+v redriven %v deferred %d, newer tried %t with %d redrive rows; want nothing deferred and "+
+			"one deadline with the newer run redriven, or two deadlines with the newer run tried and at most 1 row (stalled: %t)",
+			result.StaleFinalizeFailures, result.StaleFinalizeRedriven, result.StaleFinalizeDeferred, newerTried, newerRows, newerStall != "")
 	}
 	if _, riverJobs := venue.finalizeTrace(t, ctx, ordinary); riverJobs != 1 || result.Delivered < 1 {
 		t.Fatalf("ordinary row: %d River jobs, %d delivered, want it delivered in the same Step", riverJobs, result.Delivered)
@@ -1007,10 +1020,79 @@ func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
 		t.Fatalf("the locked run got %d redrive rows during the lock, want 0", got)
 	}
 
-	venue.stepUntilRedriven(t, ctx, time.Now().UTC().Add(11*time.Minute), locked)
-	if rows := venue.redriveRows(t, ctx, locked); rows != 1 {
-		t.Fatalf("after the lock: %d redrive rows of the formerly locked run, want 1", rows)
+	// After the release each pass is judged on the final row counts read after
+	// it, not on a snapshot: a redrive that reported a deadline can still
+	// commit, and its row can show up only after a later read.
+	var outcomes []string
+	var lockedFinal, newerFinal int
+	at := time.Now().UTC().Add(11 * time.Minute)
+	for pass := 1; pass <= staleFinalizePassBound; pass++ {
+		after, err := venue.relay.Step(ctx, at, 10)
+		if err != nil {
+			t.Fatalf("after the lock: Step %d: %v", pass, err)
+		}
+		outcomes = append(outcomes, fmt.Sprintf("{redriven %v failures %+v deferred %d}", after.StaleFinalizeRedriven, after.StaleFinalizeFailures, after.StaleFinalizeDeferred))
+		for _, redriven := range after.StaleFinalizeRedriven {
+			if redriven != locked && redriven != newer {
+				t.Fatalf("after the lock: pass %d redrove %s, not the locked or the newer run: %s", pass, redriven, strings.Join(outcomes, ", "))
+			}
+		}
+		for _, failure := range after.StaleFinalizeFailures {
+			if failure != deadline {
+				t.Fatalf("after the lock: pass %d failed with %+v, want redrive deadline failures only: %s", pass, failure, strings.Join(outcomes, ", "))
+			}
+		}
+		lockedFinal, newerFinal = venue.redriveRows(t, ctx, locked), venue.redriveRows(t, ctx, newer)
+		if lockedFinal > 1 || newerFinal > 1 {
+			t.Fatalf("after the lock: pass %d left locked %d and newer %d redrive rows, want at most 1 each: %s", pass, lockedFinal, newerFinal, strings.Join(outcomes, ", "))
+		}
+		if lockedFinal == 1 && newerFinal == 1 {
+			return
+		}
+		at = at.Add(staleFinalizeTestInterval)
 	}
+	t.Fatalf("after the lock: %d passes left locked %d and newer %d redrive rows, want 1 each: %s", staleFinalizePassBound, lockedFinal, newerFinal, strings.Join(outcomes, ", "))
+}
+
+// The newer run's redrive runs on the wall clock in one arm; in the other a
+// stall on its run lock read holds it past its own per-run deadline.
+func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
+	t.Run("newer_on_the_wall_clock", func(t *testing.T) { lockedRunDeadlineCell(t, "") })
+	t.Run("newer_stalled_past_its_deadline", func(t *testing.T) { lockedRunDeadlineCell(t, "FOR UPDATE OF run") })
+}
+
+// stallNextFor is stallNext for the next statement that also carries arg.
+func (recorder *sqlRecorder) stallNextFor(fragment, arg string) {
+	recorder.mu.Lock()
+	recorder.stall, recorder.stallArg = fragment, arg
+	recorder.mu.Unlock()
+}
+
+// stallArgIn reports whether args hold stallArg; the caller holds mu.
+func (recorder *sqlRecorder) stallArgIn(args []any) bool {
+	return recorder.stallArg == "" || holdsStringArg(args, recorder.stallArg)
+}
+
+// sawContainingFor reports whether a statement holding fragment was sent with
+// arg among its args.
+func (recorder *sqlRecorder) sawContainingFor(fragment, arg string) bool {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	for index, statement := range recorder.statements {
+		if strings.Contains(statement, fragment) && holdsStringArg(recorder.arguments[index], arg) {
+			return true
+		}
+	}
+	return false
+}
+
+func holdsStringArg(args []any, want string) bool {
+	for _, arg := range args {
+		if value, ok := arg.(string); ok && value == want {
+			return true
+		}
+	}
+	return false
 }
 
 // staleFinalizePassBound is how many stage passes a cell gives one run. The

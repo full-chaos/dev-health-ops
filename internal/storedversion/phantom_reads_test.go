@@ -93,7 +93,7 @@ func (ts phantomTokens) name() (string, phantomTokens, bool) {
 	if len(ts) == 0 || !ts[0].isName() {
 		return "", ts, false
 	}
-	if len(ts) >= 3 && ts[1].isSymbol(".") && ts[2].isName() {
+	for len(ts) >= 3 && ts[1].isSymbol(".") && ts[2].isName() {
 		ts = ts[2:]
 	}
 	return ts[0].value, ts[1:], true
@@ -576,8 +576,18 @@ func (ts phantomTokens) hasFinal() bool {
 	if ts.starts("FINAL") {
 		return true
 	}
-	ts = ts.skip("AS")
-	return len(ts) >= 2 && ts[0].isName() && ts[1:].starts("FINAL")
+	if len(ts) < 2 {
+		return false
+	}
+	switch ts[0].keyword() {
+	case "AS":
+		ts = ts[1:]
+	case "SAMPLE", "PREWHERE", "WHERE", "GROUP", "HAVING", "WINDOW", "QUALIFY", "ORDER", "LIMIT", "OFFSET", "FETCH",
+		"SETTINGS", "UNION", "INTERSECT", "EXCEPT", "INTO", "FORMAT", "ARRAY", "JOIN", "ON", "USING",
+		"LEFT", "RIGHT", "FULL", "INNER", "OUTER", "CROSS", "ANY", "ALL", "ASOF", "SEMI", "ANTI", "PASTE", "GLOBAL", "LOCAL":
+		return false
+	}
+	return ts[0].isName() && ts[1:].starts("FINAL")
 }
 
 func phantomReadNames(tables map[string]bool) []string {

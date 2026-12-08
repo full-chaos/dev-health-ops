@@ -2,8 +2,12 @@ package providersync
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 )
 
 // CHAOS-13985: the shape of the acr go-coverage artifact header.
@@ -113,5 +117,17 @@ func TestGitHubTestsUnsafeXMLDirectivesParseErrorWrapsBothSentinels(t *testing.T
 	_, err := parseCoberturaRow([]byte(`<!DOCTYPE coverage [<!ENTITY a "b">]><coverage/>`), "c.xml", "a", "r", "1", "o", githubTestsDoctypeNow)
 	if !errors.Is(err, ErrGitHubTestsReportInvalid) || !errors.Is(err, ErrGitHubTestsUnsafeDoctype) {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestGitHubTestsPartialSuccessReasonCoversWatermarkAdvancingPairs(t *testing.T) {
+	t.Parallel()
+	for _, component := range slices.Sorted(maps.Keys(githubTestsWatermarkAdvancingPairs)) {
+		causes := githubTestsWatermarkAdvancingPairs[component]
+		for _, cause := range slices.Sorted(maps.Keys(causes)) {
+			if got := providerfoundation.MetricCicdPartialSuccessReasonLabel(cause); got != cause {
+				t.Errorf("component %q cause %q: partial success reason = %q, want %q", component, cause, got, cause)
+			}
+		}
 	}
 }

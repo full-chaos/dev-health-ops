@@ -37,6 +37,9 @@ func TestRepositoryTombstoneWinsTheMergeAndTheNextFetchClearsIt(t *testing.T) {
 	defer cancel()
 	harness := startRepositoryReadbackHarness(t, ctx)
 	claim, sink, now := harness.claim, harness.sink, harness.now
+	if err := harness.conn.Exec(ctx, "SYSTEM STOP MERGES repos"); err != nil {
+		t.Fatal(err)
+	}
 
 	held := repositoryFixtureRow(claim.OrgID, now.Add(-time.Hour))
 	held.ProviderRepoID, held.IdentityPath = "4567", "Acme/API"
@@ -67,13 +70,18 @@ func TestRepositoryTombstoneWinsTheMergeAndTheNextFetchClearsIt(t *testing.T) {
 		t.Fatalf("tombstone readback inspection=%s error=%v", inspection, err)
 	}
 
-	fetched := repositoryFixtureRow(claim.OrgID, now.Add(time.Hour))
-	fetched.ProviderRepoID, fetched.IdentityPath = "4567", "Acme/API"
-	if err := sink.WriteEffect(ctx, claim, repositoryEffect(t, claim, fetched)); err != nil {
+	reader := GitLabRepoIdentityClickHouseReader{Conn: harness.conn, Lease: sink.Lease, Provider: "github"}
+	restoredAt := now.Add(time.Hour)
+	restored := collectRestoredGitHubRepository(t, ctx, claim, reader, restoredAt)
+	if err := sink.WriteEffect(ctx, claim, restored); err != nil {
 		t.Fatal(err)
 	}
 	cleared := readReposFinal(t, ctx, harness, held.ID)
-	if cleared.isDeleted != 0 || cleared.deletedAt != nil {
-		t.Fatalf("the next good fetch must clear the tombstone, got is_deleted=%d deleted_at=%v", cleared.isDeleted, cleared.deletedAt)
+	if cleared.isDeleted != 0 || cleared.deletedAt != nil || !cleared.lastSynced.Equal(restoredAt) {
+		t.Fatalf("the next good fetch must clear the tombstone, got is_deleted=%d deleted_at=%v last_synced=%v", cleared.isDeleted, cleared.deletedAt, cleared.lastSynced)
+	}
+	inspection, err = sink.InspectEffect(ctx, claim, restored)
+	if err != nil || inspection != EffectExact {
+		t.Fatalf("restored repository readback inspection=%s error=%v, want %s", inspection, err, EffectExact)
 	}
 }

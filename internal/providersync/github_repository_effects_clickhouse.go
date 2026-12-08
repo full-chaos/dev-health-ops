@@ -223,7 +223,7 @@ SELECT
   argMax(provider_repo_id, last_synced)                AS winning_provider_repo_id,
   argMax(identity_path, last_synced)                   AS winning_identity_path,
   argMax(is_deleted, last_synced)                      AS winning_is_deleted,
-  argMax(deleted_at, last_synced)                      AS winning_deleted_at,
+  (argMax(tuple(deleted_at), last_synced)).1           AS winning_deleted_at,
   max(last_synced)                                     AS winning_version
 FROM repos
 WHERE org_id = ? AND id = ?`,

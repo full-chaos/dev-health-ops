@@ -3,6 +3,7 @@ package providersync
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	"github.com/full-chaos/dev-health-ops/internal/storedversion"
@@ -344,6 +346,77 @@ func TestRepositoryNextGoodFetchClearsTheTombstone(t *testing.T) {
 	if row.Values[positions["repo"]] != "Acme/API-renamed" || row.Values[positions["settings"]] != `{"source":"github","fresh":1}` {
 		t.Fatalf("a stated fetch must write its own repo and settings, got repo=%v settings=%v", row.Values[positions["repo"]], row.Values[positions["settings"]])
 	}
+}
+
+func collectRestoredGitHubRepository(t *testing.T, ctx context.Context, claim Claim, reader GitLabRepoIdentityReader, at time.Time) EffectBatch {
+	t.Helper()
+	client := gitHubRepositoryClient(t, &gitHubRepositoryDoer{t: t, body: gitHubRepositoryFixture}, "https://api.github.com")
+	batch, err := (GitHubRepositoryRouteHandler{RepoIdentity: reader}).Collect(ctx, claim, githubPATCredential(), client, at)
+	if err != nil || len(batch.Effects) != 1 {
+		t.Fatalf("restored repository collect: effects=%d error=%v", len(batch.Effects), err)
+	}
+	return batch.Effects[0]
+}
+
+func TestRepositoryReadbackClearsTheTombstone(t *testing.T) {
+	ctx := context.Background()
+	claim := nativeTestClaim("github", "repo-metadata")
+	reader := heldTombstoneReader("4567")
+	deleted := tombstoneRow(claim, reader.rows[0], "4567", tombstoneHeldAt.Add(time.Hour))
+	reader.rows[0].LastSynced = deleted.LastSynced
+	reader.tombstoned = true
+	effect := collectRestoredGitHubRepository(t, ctx, claim, reader, deleted.LastSynced.Add(time.Hour))
+	rows, err := decodeEffectRows[repositoryRow](effect)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("restored repository effect: rows=%d error=%v", len(rows), err)
+	}
+	fetched := rows[0]
+	if fetched.ID != deleted.ID || !fetched.LastSynced.After(deleted.LastSynced) || fetched.IsDeleted != 0 || fetched.DeletedAt != nil {
+		t.Fatalf("good fetch must emit a newer active version for the tombstoned key: %+v", fetched)
+	}
+	sink := repositoryClickHouseEffects{Conn: tombstoneReadbackConn{deleted: deleted, fetched: fetched}}
+	inspection, err := sink.inspectRepository(ctx, fetched)
+	if err != nil || inspection != EffectExact {
+		t.Fatalf("restored repository readback inspection=%s error=%v, want %s", inspection, err, EffectExact)
+	}
+}
+
+type tombstoneReadbackConn struct {
+	driver.Conn
+	deleted repositoryRow
+	fetched repositoryRow
+}
+
+func (conn tombstoneReadbackConn) Query(_ context.Context, query string, _ ...any) (driver.Rows, error) {
+	winner := conn.fetched
+	switch {
+	case strings.Contains(query, "argMax(deleted_at, last_synced)"):
+		winner.DeletedAt = conn.deleted.DeletedAt
+	case strings.Contains(query, "(argMax(tuple(deleted_at), last_synced)).1"):
+	default:
+		return nil, fmt.Errorf("unexpected repository readback query: %s", query)
+	}
+	return &tombstoneReadbackRows{row: winner}, nil
+}
+
+type tombstoneReadbackRows struct {
+	driver.Rows
+	row     repositoryRow
+	scanned bool
+}
+
+func (rows *tombstoneReadbackRows) Next() bool   { return !rows.scanned }
+func (rows *tombstoneReadbackRows) Close() error { return nil }
+func (rows *tombstoneReadbackRows) Err() error   { return nil }
+
+func (rows *tombstoneReadbackRows) Scan(dest ...any) error {
+	row := rows.row
+	*dest[0].(*string), *dest[1].(*string), *dest[2].(*time.Time) = row.Repo, "", row.CreatedAt
+	*dest[3].(*string), *dest[4].(*string), *dest[5].(*string) = row.Settings, row.Tags, row.Provider
+	*dest[6].(*string), *dest[7].(*string), *dest[8].(*string) = "", row.ProviderRepoID, row.IdentityPath
+	*dest[9].(*uint8), *dest[10].(**time.Time), *dest[11].(*time.Time) = row.IsDeleted, row.DeletedAt, row.LastSynced
+	rows.scanned = true
+	return nil
 }
 
 func TestRepositoryEffectDigestIsUnchangedForANormalRow(t *testing.T) {

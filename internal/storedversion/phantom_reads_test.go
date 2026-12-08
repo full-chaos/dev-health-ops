@@ -796,6 +796,46 @@ func TestPhantomReadQuotedFinalAlias(t *testing.T) {
 	}
 }
 
+func TestPhantomReadSettingsFinalBare(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		"SELECT anyLast(description) FROM work_items SETTINGS final = 0")
+	if len(got) != 1 {
+		t.Errorf("bare SETTINGS final: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadSettingsFinalQuoted(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		`SELECT anyLast(description) FROM work_items SETTINGS "final" = 0`)
+	if len(got) != 1 {
+		t.Errorf("quoted SETTINGS final: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadQualifiedColumnBare(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		"SELECT anyLast(default.work_items.description) FROM default.work_items")
+	if len(got) != 1 {
+		t.Errorf("bare qualified column: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadQualifiedColumnQuoted(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		`SELECT anyLast("default"."work_items"."description") FROM "default"."work_items"`)
+	if len(got) != 1 {
+		t.Errorf("double-quoted qualified column: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadQualifiedColumnBacktick(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		"SELECT anyLast(`default`.`work_items`.`description`) FROM `default`.`work_items`")
+	if len(got) != 1 {
+		t.Errorf("backtick-quoted qualified column: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
 func TestPhantomReadQuotedFromAlias(t *testing.T) {
 	if got := phantomReads(`SELECT 1 AS "FROM work_items"`); len(got) != 0 {
 		t.Errorf("quoted alias containing FROM: reads %q, want none", got)

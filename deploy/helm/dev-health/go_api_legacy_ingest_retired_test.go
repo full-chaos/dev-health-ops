@@ -32,9 +32,9 @@ func TestRetiredLegacyIngestChartRendersNoSetting(t *testing.T) {
 	}
 }
 
-// goAPIDisabled renders the same values with go-api off: the retired-setting refusal does not depend on it.
+// goAPIDisabled renders auth-service at phase 1 with go-api off: the retired-setting refusal does not depend on go-api.
 func goAPIDisabled(sets ...string) []string {
-	return append(goAPIWithAuth(sets...), "--set", "goApi.enabled=false")
+	return append(append(append([]string{}, authBase...), sets...), "--set", "goApi.enabled=false")
 }
 
 // A retired setting that would ask for the routes (the flag on, a sunset, an extraEnv entry in any case) fails the
@@ -72,7 +72,7 @@ func TestRetiredLegacyIngestChartAcceptsTheProdPinAndAnEmptySunset(t *testing.T)
 	}
 	for name, args := range map[string][]string{
 		"prod pin, go-api on":         {"-f", prod},
-		"prod pin, go-api off":        {"-f", prod, "--set", "goApi.enabled=false"},
+		"prod pin, go-api off":        {"-f", prod, "--set", "goApi.enabled=false", "--set", "authService.phase=1"},
 		"flag false and empty sunset": {"--set", "legacyIngest.enabled=false", "--set-string", "legacyIngest.sunset="},
 	} {
 		docs, out, err := renderAuth(t, goAPIWithAuth(args...)...)

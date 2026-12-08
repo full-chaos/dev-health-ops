@@ -49,7 +49,7 @@ func TestProviderEmailCollisionIsAConflict(t *testing.T) {
 	t.Run("local account, other letter case", func(t *testing.T) {
 		h := newHarness(t, harnessOpts{signup: false})
 		email := uniqueEmail("holder")
-		h.seedPublicUser(t, email, "local", "")
+		h.project(t, h.seedPublicUser(t, email, "local", ""))
 		before := h.snapshot(t)
 		s := h.start(t)
 		_, failure := h.finish(t, s, h.sign(t, h.claims(s.nonce, "sub-other", strings.ToUpper(email[:1])+email[1:])))
@@ -61,6 +61,7 @@ func TestProviderEmailCollisionIsAConflict(t *testing.T) {
 		email := uniqueEmail("member")
 		user := h.seedPublicUser(t, email, "local", "")
 		h.seedMembership(t, user, h.seedOrg(t), "owner")
+		h.project(t, user)
 		before := h.snapshot(t)
 		s := h.start(t)
 		_, failure := h.finish(t, s, h.sign(t, h.claims(s.nonce, "sub-foreign", email)))
@@ -178,6 +179,7 @@ func TestExistingSSOAccountSignsInBySubject(t *testing.T) {
 	user := h.seedPublicUser(t, email, "oidc", "sub-legacy")
 	h.bindSSO(t, user, h.providerID)
 	h.seedMembership(t, user, h.orgID, "admin")
+	h.project(t, user)
 	before := h.snapshot(t)
 	s := h.start(t)
 	login, failure := h.finish(t, s, h.sign(t, h.claims(s.nonce, "sub-legacy", email)))
@@ -192,12 +194,12 @@ func TestExistingSSOAccountSignsInBySubject(t *testing.T) {
 		t.Fatalf("legacy sign-in wrote %+v -> %+v, want one audited link and no public write", before, after)
 	}
 	if n := h.count(t, `SELECT count(*) FROM auth.security_audit_events
-WHERE subject_principal_id = $1 AND attributes->>'reason_code' = 'identity_projected'`, user); n != 1 {
-		t.Fatalf("identity_projected audit rows = %d, want 1", n)
+WHERE subject_principal_id = $1 AND attributes->>'reason_code' = 'identity_relinked'`, user); n != 1 {
+		t.Fatalf("identity_relinked audit rows = %d, want 1", n)
 	}
 	if n := h.count(t, `SELECT count(*) FROM auth.external_identities
 WHERE principal_id = $1 AND issuer = $2 AND provider = $3 AND subject = 'sub-legacy'`, user, h.issuer, h.providerID.String()); n != 1 {
-		t.Fatalf("projected identity rows = %d", n)
+		t.Fatalf("re-linked identity rows = %d", n)
 	}
 	s2 := h.start(t)
 	if _, failure := h.finish(t, s2, h.sign(t, h.claims(s2.nonce, "sub-legacy", email))); failure != nil {
@@ -209,17 +211,6 @@ WHERE principal_id = $1 AND issuer = $2 AND provider = $3 AND subject = 'sub-leg
 }
 
 func TestExistingSSOAccountNeedsProviderOrgMembership(t *testing.T) {
-	t.Run("member of another organization only", func(t *testing.T) {
-		h := newHarness(t, harnessOpts{signup: false})
-		user := h.seedPublicUser(t, uniqueEmail("elsewhere"), "oidc", "sub-elsewhere")
-		h.bindSSO(t, user, h.providerID)
-		h.seedMembership(t, user, h.seedOrg(t), "owner")
-		before := h.snapshot(t)
-		s := h.start(t)
-		_, failure := h.finish(t, s, h.sign(t, h.claims(s.nonce, "sub-elsewhere", uniqueEmail("asserted"))))
-		wantDenied(t, failure, http.StatusForbidden, ReasonMembershipRequired)
-		wantUnchanged(t, h, before)
-	})
 	t.Run("two organizations carry the subject", func(t *testing.T) {
 		h := newHarness(t, harnessOpts{signup: false})
 		inOrg := h.seedPublicUser(t, uniqueEmail("in-org"), "oidc", "sub-two-orgs")
@@ -458,6 +449,7 @@ func TestDisabledAccountIsRefused(t *testing.T) {
 	if _, err := h.env.admin.Exec(context.Background(), `UPDATE public.users SET is_active = false WHERE id = $1`, user); err != nil {
 		t.Fatal(err)
 	}
+	h.project(t, user)
 	s := h.start(t)
 	_, failure := h.finish(t, s, h.sign(t, h.claims(s.nonce, "sub-disabled", email)))
 	wantDenied(t, failure, http.StatusForbidden, ReasonPrincipalDeactivated)

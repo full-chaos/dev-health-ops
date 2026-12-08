@@ -18,7 +18,9 @@ webImage:
 # The Go api that takes over the Python api's REST routes one area at a time.
 # It mounts no business route yet and nothing routes to it: the ingress path
 # table that sends a ported path here is a deploy-repo change made per ported
-# area. Off by default.
+# area. Off by default. On needs authService.phase 4 with authService.usersOwnedStage
+# owned: go-api always runs users-owned (CHAOS-13357), and the render refuses
+# goApi.enabled=true at phase 0 to 3.
 goApi:
   enabled: false
   # -- This workload's own ServiceAccount (<fullname>-go-api). automountToken stays
@@ -213,18 +215,19 @@ authService:
     automountToken: false
   # -- The auth cutover phase, a whole number. It is the ONLY key that turns
   #    auth-service on and moves auth routes to it; rollback is phase minus 1.
-  #      0  go-api only: no auth-service.
+  #      0  no auth-service.
   #      1  auth-service runs dark: no route reaches it.
-  #      2  sessions: go-api forwards refresh and logout (AUTH_PROXY_SESSIONS).
-  #      3  login and social sign-in too (AUTH_PROXY_LOCAL_LOGIN, AUTH_PROXY_SOCIAL).
+  #      2  sessions: query-api and the hooks read AUTH_PROXY_SESSIONS.
+  #      3  login and social sign-in mounted on auth-service.
   #      4  users owned: the credential routes too (AUTH_PROXY_CREDENTIALS) and
   #         AUTH_USERS_OWNED. Meaning (D6358): auth-service writes the existing
   #         public users table; no auth-schema copy, no projection.
   #      5  cancelled (D6651): public.organizations and public.memberships stay the
   #         authority. Phase 5 and AUTH_ORGS_OWNED (any extraEnv list) are refused at render.
-  #    Phase 4 is the highest phase. Rollback from phase 4 is NOT one upgrade: stage goApi,
-  #    then deploy/scripts/auth-users-owned-barrier.sh down-auth, then phase 3 (runbook
-  #    docs/operate/runbooks/auth-users-owned-flip-and-rollback.md). The chart refuses the keys this replaces (goApi.authProxy,
+  #    Phase 4 is the highest phase, and the only phase go-api renders at (go-api enabled
+  #    with phase 0 to 3 fails the render, CHAOS-13357), so go-api forwards every route (AUTH_PROXY_SESSIONS,
+  #    AUTH_PROXY_LOCAL_LOGIN, AUTH_PROXY_SOCIAL, AUTH_PROXY_CREDENTIALS) only at phase 4. Rollback: runbook
+  #    docs/operate/runbooks/auth-users-owned-flip-and-rollback.md. The chart refuses the keys this replaces (goApi.authProxy,
   #    authService.enabled, authService.usersOwned, authService.orgsOwned).
   phase: 0
   # -- Phase 4 only (CHAOS-11606), required there and refused elsewhere: the roll order of users owned.
@@ -242,6 +245,7 @@ authService:
   #      goApi        go-api forwards login and social (AUTH_PROXY_LOCAL_LOGIN, AUTH_PROXY_SOCIAL true). Every
   #                   auth-service pod already serves them. Rollback runs the other way: stage authService, then phase 2.
   #    The roll to phase 4 and the rollback to phase 2 drop the value. Runbook: docs/contribute/architecture/auth-control-plane-deployment.md.
+  #    go-api does not render at phase 3 (CHAOS-13357), so both stages render the same.
   loginStage: ""
   # -- Platform roles owned: renders AUTH_PLATFORM_ROLES_OWNED=true on auth-service, go-api, query-api and the
   #    auth-migrate, auth-grants and auth-backfill Jobs, so platform authority moves from public.users.is_superuser
@@ -252,11 +256,17 @@ authService:
   #    pass gives the auth runtime role the column INSERT, UPDATE and SELECT and the DELETE the internal SSO provider
   #    routes write public.sso_providers with. Off (the default) it holds none of them. Turning it on is a grants-hook roll.
   ssoProvidersOwned: false
+  # -- Organization writes owned (CHAOS-14763): renders AUTH_ORG_WRITES_OWNED=true on auth-service, the auth-migrate and
+  #    auth-grants Jobs and go-api, so auth-service writes go-api's organization row (profile, onboarding skip, admin
+  #    PATCH name/description/settings, is_active) and go-api calls it. Off (the default) renders the name nowhere.
+  #    Refused unless goApi.authProxy.orgProvisioning is on (go-api's workload client). Turning it on is a grants-hook roll
+  #    after `auth-migrate owner-move -grants-only` (docs/reference/auth/configuration.md).
+  orgWritesOwned: false
   # -- Enforcement switch, per action namespace and service. goApi lists the namespaces whose routes the policy
   #    decision point decides instead of go-api's legacy guard, rendered as GO_API_AUTHZ_ENFORCE (one comma list).
   #    Empty renders nothing: every namespace is off. Dark: turning a namespace on is its own decision, after the shadow
   #    harness shows no mismatch and the decision point holds a per-caller limit. Needs go-api to reach auth-service
-  #    (phase 2 or higher) and the workload credential inputs go-api's startup names. Rollback: remove the name from
+  #    (phase 4) and the workload credential inputs go-api's startup names. Rollback: remove the name from
   #    the list and roll go-api; no policy data changes. goApi.extraEnv cannot set the variable.
   #    query-api has three keys, all unset by default (an unset key renders nothing, so a current install renders as before):
   #    queryApiPdpMode (off, shadow or enforce) renders QUERY_API_PDP_MODE; queryApi lists the namespaces (analytics, metrics,
@@ -631,17 +641,25 @@ authService:
     #    auth-grants Job, only when set. Set it for the one deploy that carries a
     #    migration which removes a grant (0019 drops DELETE on memberships) and
     #    clear it in the next deploy change: a run that narrows nothing ignores
-    #    it, a run that narrows a different set is refused.
+    #    it, a run that narrows a different set is refused. A switch turned off
+    #    narrows in that roll; its digest is pinned by a test of the grants
+    #    pass (authschema TestTheOrgWritesOffAckDigest,
+    #    TestTheSSOProvidersOffAckDigest; platform roles:
+    #    TestThePlatformRolesOffAckDigest with workloadReaderRoles
+    #    [devhealth_api], TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader
+    #    with workloadReaderRoles empty). A pin holds only when that roll's
+    #    exact loss set is known: the org writes pin when the runtime role
+    #    held the switch's grants before the roll and they are the only loss;
+    #    the SSO providers pin when it held them and the loss is exactly the
+    #    30 it covers (all but UPDATE updated_at, which the sign-in write grant
+    #    keeps); the platform roles pins only when
+    #    devhealth_api and devhealth_query_api are the session readers before and
+    #    after the roll and both held the platform role reads before it, with an
+    #    unchanged workloadReaderRoles and a platform-only loss in that roll;
+    #    otherwise leave it empty: if the grants pass succeeds, proceed; use
+    #    the digest a narrowing refusal prints only after that refusal and a
+    #    check of its lost list (never edit a pin by hand).
     acknowledgeGrantNarrowing: ""
-    # -- CHAOS-11581: while auth-service does not own users (today phase 3 or
-    #    lower) every Job that passes the acknowledgement also passes
-    #    -defer-narrowing, so the 4->3 flip-back
-    #    release keeps the users-owned grants while its old owned auth-service
-    #    pods still serve. Set true in a LATER release, after no pod of the old
-    #    owned ReplicaSet is left (runbook), with the acknowledgement of the
-    #    deferred grants: that release narrows them. Refused while auth-service
-    #    owns users.
-    narrowAfterFlipBack: false
     hookEvents: [pre-install, pre-upgrade]
     # -- CHAOS-10581: the grants-only pass (`auth-migrate grants`) after the ops
     #    migrate Job, on migrations.hook.events. It fails the release when a
@@ -1221,6 +1239,8 @@ goWorkers:
       queues: [investment, metrics, reports, workgraph]
       queueConcurrency: {investment: 1, metrics: 2, reports: 2, workgraph: 1}
       replicas: 1
+      # CHAOS-13346: opens a Valkey client (daily-finalize coverage-cache bump); admitted by the Valkey NetworkPolicy.
+      valkey: true
       terminationGracePeriodSeconds: 7260
       resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
       # CHAOS-5594: KEDA postgresql scaler on river_job backlog (available +
@@ -1821,7 +1841,12 @@ config:
   GRAPHQL_QUERY_TIMEOUT: "30"
   BATCH_SIZE: "100"
   MAX_WORKERS: "4"
-  OTEL_ENABLED: "true"
+  # -- Telemetry export is off by default; set OTEL_ENABLED "true" to export. Every dho container reads this value: the
+  #    workers through this ConfigMap, go-api, query-api and the hook and auth Jobs as an env entry of their own
+  #    (auth-service has authService.tracing.enabled). A goApi.extraEnv or queryApi.extraEnv OTEL_ENABLED replaces
+  #    the entry (one entry only), and so does authService.backfill.extraEnv. An empty or removed value renders "false"
+  #    everywhere (one resolver for the ConfigMap and the env entries): tracing is never on by a missing value.
+  OTEL_ENABLED: "false"
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4317"
   OTEL_SERVICE_NAME: "dev-health-ops"
   OTEL_METRIC_EXPORT_INTERVAL: "60000"

@@ -146,7 +146,7 @@ func startParityEnv(t *testing.T, ctx context.Context) *parityEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids, err := identity.New(identity.Config{Pool: admin, Schema: schema, UsersOwnedByAuth: true})
+	ids, err := identity.New(identity.Config{Pool: admin, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

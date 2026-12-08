@@ -68,7 +68,7 @@ func TestLiveRoleReadAsTheRuntimeRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := admin.Config().Copy()
@@ -86,7 +86,7 @@ func TestLiveRoleReadAsTheRuntimeRole(t *testing.T) {
 	if _, err := rand.Read(raw); err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := session.New(session.Config{Pool: runtime, Schema: schema, UsersOwned: true, PlatformRolesOwned: true,
+	sessions, err := session.New(session.Config{Pool: runtime, Schema: schema, PlatformRolesOwned: true,
 		SuccessorKey: contracts.NewSecretString(base64.RawURLEncoding.EncodeToString(raw))})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestLiveRoleReadAsTheRuntimeRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

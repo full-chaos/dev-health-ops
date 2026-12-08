@@ -44,7 +44,8 @@ func ownedLookup(value string) func(string) (string, bool) {
 }
 
 // While public users.is_superuser is the authority, a platform role write is
-// refused before any database access; a malformed switch fails.
+// refused before any database access. A malformed switch reads as on and passes
+// the gate (TestPlatformRoleWriteVerbsPassTheGateOnAGarbagePlatformRolesSwitch).
 func TestPlatformRoleWriteVerbsRefuseBeforeConnectWhileNotOwned(t *testing.T) {
 	orig := connectFn
 	connectFn = func(context.Context, cli.Env, string) (*pgxpool.Pool, authschema.ValidatedIdentifier, int) {
@@ -58,9 +59,6 @@ func TestPlatformRoleWriteVerbsRefuseBeforeConnectWhileNotOwned(t *testing.T) {
 			if code != cli.ExitRefused || !bytes.Contains([]byte(stderr), []byte("AUTH_PLATFORM_ROLES_OWNED")) || stdout != "" {
 				t.Errorf("%s with switch %q: exit %d, stderr %q, stdout %q", name, value, code, stderr, stdout)
 			}
-		}
-		if code, _, _ := runAuthVerb(t, name, ownedLookup("maybe"), args...); code != cli.ExitFailure {
-			t.Errorf("%s with a malformed switch: exit %d, want %d", name, code, cli.ExitFailure)
 		}
 	}
 }

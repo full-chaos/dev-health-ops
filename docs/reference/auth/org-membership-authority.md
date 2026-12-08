@@ -34,8 +34,8 @@ checks, rolls back and restores it. It states what the code does now. It links t
 
 - Orgs owned (phase 5) is **cancelled**. The chart refuses phase 5 and refuses
   `AUTH_ORGS_OWNED` in any `extraEnv` list ([deployment](../../contribute/architecture/auth-control-plane-deployment.md),
-  [configuration](configuration.md)). The name is still parsed in `internal/auth/authconfig/config.go:127` and
-  read by `orgs-backfill` (`internal/auth/usersbackfill/command.go:272`) at the time of writing.
+  [configuration](configuration.md)). The name is still parsed in `internal/auth/authconfig/config.go:127` at the time of
+  writing. `orgs-backfill` no longer reads it: the copy is removed and the verb only refuses.
 - auth-service writes through the public tables. One membership write changes `public.memberships` and
   `auth.memberships` in one transaction (`internal/auth/membership/store.go:501-525`). The organization create and onboard routes
   write both schemas in one commit ([provisioning routes](configuration.md#provisioning-routes)).
@@ -91,8 +91,8 @@ names, counts and organization ids, never a value (`internal/auth/usersbackfill/
   ([configuration](configuration.md#provisioning-routes)).
 - `dho auth users-reconcile` does the same for users. With `-platform-roles-gate` it also gates `no_active_platform_admin`
   (`command.go:46-48`).
-- Gap: the chart's `authService.backfill.verb` accepts `users-backfill`, `users-reconcile` and `orgs-backfill`
-  only (`deploy/helm/dev-health/templates/auth-backfill-job.yaml:63`). `orgs-reconcile` has no Job form. Run it with `dho`.
+- Gap: the chart's `authService.backfill.verb` accepts `users-backfill` (the seed tool), `users-reconcile` and `orgs-backfill`
+  (removed, it refuses and names `orgs-reconcile`) only (`deploy/helm/dev-health/templates/auth-backfill-job.yaml:63`). `orgs-reconcile` has no Job form. Run it with `dho`.
 
 ## Roll back and restore
 

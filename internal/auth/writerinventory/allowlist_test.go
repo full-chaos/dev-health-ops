@@ -10,26 +10,23 @@ func (e Entry) Key() string {
 }
 
 var Allowlist = []Entry{
-	// go-api organization writers, pre-existing. auth-service writes new rows (the births below) and, with AUTH_ORG_WRITES_OWNED, the profile and the onboarding stamp (internal/auth/org/profile.go).
+	// go-api organization writers, pre-existing. auth-service writes new rows (the births below) and, with AUTH_ORG_WRITES_OWNED, the profile and the onboarding stamp (internal/auth/org/profile.go), the admin columns and the tier (admin.go) and is_active (deprovision.go).
 	{File: "internal/api/billing/subscription.go", Func: "handlers.syncOrgLicense", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/api/billing/subscriptionhooks.go", Func: "handlers.revokeLicense", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/api/billing/webhook.go", Func: "handlers.persistLicense", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/api/orgs/orgs.go", Func: "handlers.updateOwnOrg", Table: "public.organizations", Verb: "UPDATE"},
-	{File: "internal/api/session/changepassword.go", Func: "handlers.changePassword", Table: "public.users", Verb: "UPDATE"},
 	{File: "internal/api/session/invites.go", Func: "handlers.acceptInvite", Table: "public.org_invites", Verb: "UPDATE"},
 	{File: "internal/api/session/lockout.go", Func: "clearAttempts", Table: "public.login_attempts", Verb: "DELETE"},
 	{File: "internal/api/session/lockout.go", Func: "handlers.recordFailedAttempt", Table: "public.login_attempts", Verb: "UPSERT"},
 	{File: "internal/api/session/onboarding.go", Func: "handlers.skipIntegration", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/api/session/register.go", Func: "insertMembership", Table: "public.memberships", Verb: "INSERT"},
 	{File: "internal/api/session/register.go", Func: "insertOrganization", Table: "public.organizations", Verb: "INSERT"},
-	{File: "internal/api/session/social.go", Func: "handlers.createSocialUser", Table: "public.users", Verb: "INSERT"},
-	{File: "internal/api/session/store.go", Func: "touchLastLogin", Table: "public.users", Verb: "UPDATE"},
 	{File: "internal/api/session/store.go", Func: "updateAttempt", Table: "public.login_attempts", Verb: "UPDATE"},
 	{File: "internal/api/session/verify.go", Func: "revokeAllForUser", Table: "public.refresh_tokens", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/invites.go", Func: "handlers.createInvite", Table: "public.org_invites", Verb: "INSERT"},
 	// CHAOS-13531 acp ruling Q2: a real org delete sets is_active false before the acr revoke, so acr refuses the
 	// organization's credentials at once.
-	{File: "internal/apiservice/admin/org_acr_revoke.go", Func: "handlers.revokeACRBeforeDelete", Table: "public.organizations", Verb: "UPDATE"},
+	{File: "internal/apiservice/admin/org_acr_revoke.go", Func: "handlers.disableBeforeDelete", Table: "public.organizations", Verb: "UPDATE"},
 	// D6528: the reconcile pass writes is_active to auth's state.
 	{File: "internal/apiservice/admin/orgstate_reconcile.go", Func: "OrgStateReconciler.fix", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/orgstore.go", Func: "pgStore.insertMembershipTx", Table: "public.memberships", Verb: "INSERT"},
@@ -43,13 +40,6 @@ var Allowlist = []Entry{
 	{File: "internal/apiservice/admin/store.go", Func: "pgStore.endActiveImpersonationSessions", Table: "public.impersonation_sessions", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/store.go", Func: "pgStore.endImpersonationSession", Table: "public.impersonation_sessions", Verb: "UPDATE"},
 	{File: "internal/apiservice/admin/store.go", Func: "pgStore.insertImpersonationSession", Table: "public.impersonation_sessions", Verb: "INSERT"},
-	{File: "internal/apiservice/admin/userdelete.go", Func: "pgStore.forceDeleteUser", Table: "public.users", Verb: "DELETE"},
-	{File: "internal/apiservice/admin/userdelete.go", Func: "pgStore.softDeleteUser", Table: "public.refresh_tokens", Verb: "UPDATE"},
-	{File: "internal/apiservice/admin/userdelete.go", Func: "pgStore.softDeleteUser", Table: "public.users", Verb: "UPDATE"},
-	{File: "internal/apiservice/admin/userstore.go", Func: "pgStore.insertUser", Table: "public.users", Verb: "INSERT"},
-	{File: "internal/apiservice/admin/userstore.go", Func: "pgStore.revokeAllRefreshTokens", Table: "public.refresh_tokens", Verb: "UPDATE"},
-	{File: "internal/apiservice/admin/userstore.go", Func: "pgStore.setUserPassword", Table: "public.users", Verb: "UPDATE"},
-	{File: "internal/apiservice/admin/userstore.go", Func: "pgStore.updateUser", Table: "public.users", Verb: "UPDATE"},
 	{File: "internal/audit/audit.go", Func: "bumpRevision", Table: "auth.aggregate_revisions", Verb: "UPSERT"},
 	{File: "internal/audit/audit.go", Func: "insertAuditEvent", Table: "auth.security_audit_events", Verb: "INSERT"},
 	{File: "internal/audit/audit.go", Func: "insertOutboxRow", Table: "auth.auth_outbox_events", Verb: "INSERT"},
@@ -191,6 +181,7 @@ var Allowlist = []Entry{
 	{File: "internal/auth/invite/orgrevocation.go", Func: "Store.ApplyRevokeAll", Table: "public.org_invites", Verb: "UPDATE"},
 	{File: "internal/auth/org/deprovision.go", Func: "Store.ApplyFreeSlug", Table: "auth.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/deprovision.go", Func: "Store.ApplySuspend", Table: "auth.organizations", Verb: "UPDATE"},
+	{File: "internal/auth/org/deprovision.go", Func: "Store.applyPublicActive", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/platformrole/store.go", Func: "Store.bootstrapApply", Table: "auth.platform_role_assignments", Verb: "DELETE"},
 	{File: "internal/auth/platformrole/store.go", Func: "Store.bootstrapApply", Table: "auth.platform_role_assignments", Verb: "INSERT"},
 	{File: "internal/auth/platformrole/store.go", Func: "Store.Grant", Table: "auth.platform_role_assignments", Verb: "INSERT"},
@@ -249,6 +240,12 @@ var Allowlist = []Entry{
 	{File: "internal/auth/serviceaccount/store.go", Func: "Store.Enable", Table: "auth.principals", Verb: "UPDATE"},
 	{File: "internal/auth/serviceaccount/store.go", Func: "Store.Enable", Table: "auth.service_accounts", Verb: "UPDATE"},
 	{File: "internal/auth/serviceaccount/store.go", Func: "Store.SetOwner", Table: "auth.service_accounts", Verb: "UPDATE"},
+	// CHAOS-14894: the dark SSO domain proof routes are the one writer of auth.sso_domain_proofs, each write one audit.Commit.
+	{File: "internal/auth/ssodomainproof/store.go", Func: "Store.Delete", Table: "auth.sso_domain_proofs", Verb: "DELETE"},
+	{File: "internal/auth/ssodomainproof/store.go", Func: "Store.Issue", Table: "auth.sso_domain_proofs", Verb: "UPDATE"},
+	{File: "internal/auth/ssodomainproof/store.go", Func: "Store.RecordCheck", Table: "auth.sso_domain_proofs", Verb: "UPDATE"},
+	{File: "internal/auth/ssodomainproof/store.go", Func: "Store.insert", Table: "auth.sso_domain_proofs", Verb: "INSERT"},
+	{File: "internal/auth/ssodomainproof/store.go", Func: "Store.lapseExpiredClaims", Table: "auth.sso_domain_proofs", Verb: "UPDATE"},
 	{File: "internal/auth/ssoprovider/ssoprovider.go", Func: "Store.Create", Table: "public.sso_providers", Verb: "INSERT"},
 	{File: "internal/auth/ssoprovider/ssoprovider.go", Func: "Store.Delete", Table: "public.sso_providers", Verb: "DELETE"},
 	{File: "internal/auth/ssoprovider/ssoprovider.go", Func: "Store.SetStatus", Table: "public.sso_providers", Verb: "UPDATE"},
@@ -278,6 +275,9 @@ var Allowlist = []Entry{
 	{File: "internal/auth/org/store.go", Func: "Store.Create", Table: "auth.organizations", Verb: "INSERT"},
 	{File: "internal/auth/org/store.go", Func: "Store.mutateOnce", Table: "auth.organizations", Verb: "UPDATE"},
 	// AUTH_ORG_WRITES_OWNED (owner decision 2026-12-03 on CHAOS-14763): auth-service writes go-api's organization profile and onboarding stamp in the verb's commit; touch stamps the auth row so the commit counts the change.
+	{File: "internal/auth/org/admin.go", Func: "Store.ApplyTier", Table: "auth.organizations", Verb: "UPDATE"},
+	{File: "internal/auth/org/admin.go", Func: "Store.ApplyTier", Table: "public.organizations", Verb: "UPDATE"},
+	{File: "internal/auth/org/admin.go", Func: "Store.UpdateAdminAuthorized", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/profile.go", Func: "Store.SkipOnboardingIntegrationAuthorized", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/profile.go", Func: "Store.UpdateProfileAuthorized", Table: "public.organizations", Verb: "UPDATE"},
 	{File: "internal/auth/org/profile.go", Func: "Store.touch", Table: "auth.organizations", Verb: "UPDATE"},

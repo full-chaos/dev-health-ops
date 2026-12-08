@@ -29,7 +29,7 @@ Ask Dev needs entitlement flags, a model for the organization, and an Ask Dev se
 | Flag | What it does | Default |
 | --- | --- | --- |
 | `ask_dev` | The in-app Ask Dev layer, and admission by the Ask Dev service | Off until enabled for an organization or license |
-| `agent_context_runtime` | The earlier grant for the same capability. The Ask Dev service also checks it for browser calls, but treats `ask_dev` as satisfying it, so a legacy grant alone does not admit browser calls | Off until enabled |
+| `agent_context_runtime` | Hosted MCP / ACR for coding agents. A separate entitlement: it does not admit browser (chat) calls, and `ask_dev` does not grant it. A grant written for it is stored on `agent_context_runtime` | Off until enabled |
 | `ask_dev_contextual_entrypoints` | The page-context chips on product pages | Off until enabled |
 | `ask_dev_wave_3_1` | Registered in the feature registry. No Ask Dev runtime reader for it was found on main, so enabling it has no effect on Ask Dev today | Off until enabled |
 
@@ -37,7 +37,7 @@ See [Feature flags and availability](../../reference/configuration/feature-flags
 
 ### The two gates differ
 
-For a browser call, which is what the web app makes, the Ask Dev service requires `ask_dev`. It also checks `agent_context_runtime`, but Dev Health sends that as `ask_dev` or the legacy grant, so `ask_dev` alone satisfies it, and a legacy grant alone does not. The web app shows the Ask Dev button only when `ask_dev` **and** `agent_context_runtime` are both on in its own feature map. The web app's feature map holds each flag's own grant and does not apply that rule, so an organization with only `ask_dev` is admitted by the service and is not shown the button. To make sure users see Ask Dev, enable both flags.
+For a browser call, which is what the web app makes, the Ask Dev service requires `ask_dev`. Dev Health serves `agent_context_runtime` from its own grant only, so `ask_dev` does not open hosted MCP and `agent_context_runtime` does not open the chat. The web app shows the Ask Dev button when `ask_dev` is on in its feature map. An organization that wants both the chat and hosted MCP holds both grants.
 
 ## The model
 
@@ -46,6 +46,7 @@ Ask Dev answers with a language model. It uses the `investigate` purpose of the 
 - An organization with a saved own model for investigations runs on it.
 - An organization with no saved own model uses the platform model only when the platform has turned on both `acr_service_model` and `platform_model_fallback` for it.
 - An organization whose saved keys are for other uses only is refused until a model is saved for investigations. It is not moved to the platform model.
+- `ask_dev` grants no model spend: the rules above decide every answer, as they do for MCP investigations.
 
 When the model cannot be used, users meet one of the refusals in [Ask Dev model refusals](../troubleshooting/provider-connections.md). The workspace LLM settings hold the **ACR AI features** and **Use your own model** switches.
 

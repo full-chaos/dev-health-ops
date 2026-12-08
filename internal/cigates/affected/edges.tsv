@@ -30,12 +30,14 @@ internal/api/policy	store_integration_test.go	unexpressed
 internal/api/restcore	environment_proxy_test.go	unexpressed
 internal/api/teamsidentity	environment_proxy_test.go	unexpressed
 internal/apiservice	environment_proxy_test.go	unexpressed
+internal/apiservice	ssodomains_unmounted_test.go	unexpressed
 internal/atlassianteams	environment_proxy_test.go	unexpressed
 internal/atlassianteams	vendored_redirect_test.go	unexpressed
 internal/auth/accessverify	jwks_metrics_test.go	unexpressed
 internal/auth/authorization	imports_test.go	unexpressed
 internal/auth/authorization	repo_inputs_test.go	unexpressed
 internal/auth/authruntime	orgs_owned_removed_test.go	unexpressed
+internal/auth/authruntime	ownedswitch_warn_test.go	unexpressed
 internal/auth/authruntime	repo_inputs_test.go	unexpressed
 internal/auth/authruntime	wrong_class_gate_test.go	cmd/auth-service
 internal/auth/contracts	credential_anchor_history_test.go	unexpressed

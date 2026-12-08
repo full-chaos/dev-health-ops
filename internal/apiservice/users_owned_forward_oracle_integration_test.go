@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
-	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
 	"github.com/full-chaos/dev-health-ops/internal/auth/authapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
 	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
@@ -28,6 +27,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/edgetokenmint"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/edtokens"
@@ -40,9 +40,9 @@ const (
 	usersOracleNewPassword   = "Oracle-new-Passw0rd!x"
 )
 
-// usersOracleStack is one Postgres with both schemas and go-api's handler over it, built by configureWith: users owned
-// (the prod path: AUTH_USERS_OWNED and AUTH_PLATFORM_ROLES_OWNED on, auth-service's user-admin routes in-process) or
-// not (the legacy local writes). Both stacks hold the same seed.
+// usersOracleStack is one Postgres with both schemas and go-api's handler over it, built by configureWith on the prod
+// path (AUTH_PLATFORM_ROLES_OWNED on, auth-service's user-admin routes in-process), with AUTH_USERS_OWNED true or
+// unset. Both stacks hold the same seed.
 type usersOracleStack struct {
 	handler                                    http.Handler
 	issuer                                     *edtokens.Issuer
@@ -66,7 +66,7 @@ func usersOracleAuthService(t *testing.T, runtime *pgxpool.Pool) *httptest.Serve
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities, err := identity.New(identity.Config{Pool: runtime, Schema: schema, Logger: quietLogger(), UsersOwnedByAuth: true})
+	identities, err := identity.New(identity.Config{Pool: runtime, Schema: schema, Logger: quietLogger()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func usersOracleAuthService(t *testing.T, runtime *pgxpool.Pool) *httptest.Serve
 		t.Fatal(err)
 	}
 	routes, err := authapi.UsersAdminRoutes(authapi.ProvisioningDeps{
-		Users:  authapi.PGUsers{Pool: runtime, AuthSchema: schema, PlatformRolesOwned: true, UsersOwned: true},
+		Users:  authapi.PGUsers{Pool: runtime, AuthSchema: schema, PlatformRolesOwned: true},
 		Reader: runtime, Organizations: identities, Workload: workload, Logger: quietLogger(),
 		UsersAdminStores: authapi.UsersAdminStores{UsersAdmin: identities, PlatformRoles: authapi.PlatformRoleStore{Store: roles}},
 	})
@@ -102,7 +102,7 @@ func usersOracleAuthService(t *testing.T, runtime *pgxpool.Pool) *httptest.Serve
 	return server
 }
 
-func startUsersOracleStack(t *testing.T, ctx context.Context, owned bool) usersOracleStack {
+func startUsersOracleStack(t *testing.T, ctx context.Context, switchOn bool) usersOracleStack {
 	t.Helper()
 	pg, err := containers.StartPostgres(ctx)
 	if err != nil {
@@ -124,9 +124,9 @@ func startUsersOracleStack(t *testing.T, ctx context.Context, owned bool) usersO
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: owned,
-		PlatformRolesOwned: owned}); err != nil {
-		t.Fatalf("authschema.Apply (owned %v): %v", owned, err)
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role,
+		PlatformRolesOwned: true}); err != nil {
+		t.Fatalf("authschema.Apply: %v", err)
 	}
 	for _, entry := range authschema.PublicReadColumns() {
 		if _, err := admin.Exec(ctx, fmt.Sprintf(`GRANT SELECT (%s) ON public.%s TO %q`, strings.Join(entry.Columns, ", "), entry.Table, role)); err != nil {
@@ -206,34 +206,32 @@ VALUES ($1, $2, $3, 'local', $4, true, $5, 0, now(), now())`, u.id, u.email, u.h
 		t.Fatalf("backfill membership: %v", err)
 	}
 
-	for _, name := range []string{usersowned.Env, rule.OwnedEnv, EnvAuthProxyURL, EnvAuthWorkloadSubjectFile, EnvAuthWorkloadIssuer,
+	for _, name := range []string{usersownedswitch.Env, rule.OwnedEnv, EnvAuthProxyURL, EnvAuthWorkloadSubjectFile, EnvAuthWorkloadIssuer,
 		AuthProxyFlagEnv(AuthSessions), AuthProxyFlagEnv(AuthLocalLogin), AuthProxyFlagEnv(AuthCredentials), EnvAuthProxyOrgProvisioning} {
 		t.Setenv(name, "")
 	}
-	if owned {
-		authService := usersOracleAuthService(t, runtime)
-		t.Setenv(usersowned.Env, "true")
-		t.Setenv(rule.OwnedEnv, "true")
-		for _, aggregate := range []AuthAggregate{AuthSessions, AuthLocalLogin, AuthCredentials} {
-			t.Setenv(AuthProxyFlagEnv(aggregate), "true")
-		}
-		t.Setenv(EnvAuthProxyURL, authService.URL)
-		t.Setenv(EnvAuthWorkloadSubjectFile, subjectFile(t))
-		t.Setenv(EnvAuthWorkloadIssuer, testWorkloadIssuer)
+	// go-api always behaves owned: only AUTH_USERS_OWNED differs between the legs (true, or unset and ignored).
+	authService := usersOracleAuthService(t, runtime)
+	if switchOn {
+		t.Setenv(usersownedswitch.Env, "true")
 	}
+	t.Setenv(rule.OwnedEnv, "true")
+	ownedUsersFlagsOn(t)
+	t.Setenv(EnvAuthProxyURL, authService.URL)
+	t.Setenv(EnvAuthWorkloadSubjectFile, subjectFile(t))
+	t.Setenv(EnvAuthWorkloadIssuer, testWorkloadIssuer)
 	var deps Deps
 	components, err := configureWith(ctx, apiTestConfig(), health.NewRegistry(time.Second), quietLogger(), func(built *Deps) { deps = *built })
 	for index := len(components) - 1; index >= 0; index-- {
 		_ = components[index].Shutdown(context.Background())
 	}
 	if err != nil {
-		t.Fatalf("configureWith (owned %v): %v", owned, err)
+		t.Fatalf("configureWith (AUTH_USERS_OWNED set %v): %v", switchOn, err)
 	}
-	if deps.UsersOwned != owned || deps.PlatformRolesOwned != owned || (deps.UsersAdmin != nil) != owned {
-		t.Fatalf("go-api built UsersOwned=%v PlatformRolesOwned=%v client=%v; want %v for all", deps.UsersOwned,
-			deps.PlatformRolesOwned, deps.UsersAdmin != nil, owned)
+	if !deps.PlatformRolesOwned || deps.UsersAdmin == nil {
+		t.Fatalf("go-api built PlatformRolesOwned=%v client=%v; want true for both", deps.PlatformRolesOwned, deps.UsersAdmin != nil)
 	}
-	auth := s.issuer.Authenticator(t, policy.PGStore{Pool: admin, AuthSchema: "auth", PlatformRolesOwned: owned}, quietLogger())
+	auth := s.issuer.Authenticator(t, policy.PGStore{Pool: admin, AuthSchema: "auth", PlatformRolesOwned: true}, quietLogger())
 	deps.Pool = admin
 	deps.Auth, deps.Guard = auth, policy.NewGuard(auth, quietLogger())
 	server, err := newServer(config.Config{APIAddress: "127.0.0.1:0"}, quietLogger(), Routes(deps, quietLogger()), nil,
@@ -363,16 +361,17 @@ func usersOracleUpdatedAt(t *testing.T, a usersOracleAnswer) time.Time {
 	return time.Time{}
 }
 
-// While users are owned, every /api/v1/admin/users write answers byte-equal to the not-owned (legacy) go-api for the
-// same request on the same seed, ids and timestamps compared by form only. The named parity answers are pinned: a
+// go-api always behaves owned: with AUTH_USERS_OWNED unset (ignored, one WARN) every /api/v1/admin/users write answers
+// byte-equal to the AUTH_USERS_OWNED=true go-api for the same request on the same seed, ids and timestamps compared by
+// form only. The named parity answers are pinned: a
 // create into a suspended org is 201 and is_superuser true on an inactive user is 200 (pm D6914), the repeat delete is
 // 404, and no owned write answers 409 operation_moved or a 5xx.
 func TestUsersOwnedForwardAnswerEqualsNotOwnedAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
 	var legacy, owned []usersOracleAnswer
-	t.Run("not owned", func(t *testing.T) { legacy = usersOracleRun(t, startUsersOracleStack(t, ctx, false)) })
-	t.Run("owned", func(t *testing.T) { owned = usersOracleRun(t, startUsersOracleStack(t, ctx, true)) })
+	t.Run("AUTH_USERS_OWNED unset", func(t *testing.T) { legacy = usersOracleRun(t, startUsersOracleStack(t, ctx, false)) })
+	t.Run("AUTH_USERS_OWNED=true", func(t *testing.T) { owned = usersOracleRun(t, startUsersOracleStack(t, ctx, true)) })
 	if len(owned) != usersOracleCases || len(legacy) != usersOracleCases {
 		t.Fatalf("owned ran %d cases, not owned %d; want %d each", len(owned), len(legacy), usersOracleCases)
 	}

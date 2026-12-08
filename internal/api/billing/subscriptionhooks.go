@@ -60,7 +60,9 @@ func (h handlers) handlerOrgID(ctx context.Context, subscription pyjson.Value) p
 
 // orgTier reads organizations.tier for an org_id value the way the
 // handlers do inside their try: nil when the value is not a UUID string,
-// the org is missing, its tier is empty, or the read fails.
+// the org is missing, its tier is empty, or the read fails. With
+// AUTH_ORG_WRITES_OWNED on the tier is the one the organization's pending
+// intents leave (the row lags until auth-service applies them).
 func (h handlers) orgTier(ctx context.Context, orgID pyjson.Value) *string {
 	text, isText := orgID.(string)
 	if !isText || h.pool == nil {
@@ -71,7 +73,18 @@ func (h handlers) orgTier(ctx context.Context, orgID pyjson.Value) *string {
 		return nil
 	}
 	var tier *string
-	if err := h.pool.QueryRow(ctx, `SELECT tier FROM organizations WHERE id = $1`, org).Scan(&tier); err != nil {
+	if h.tierIntents != nil {
+		err := h.inTxFunc(ctx, func(tx pgx.Tx) error {
+			state, err := h.tierIntentState(ctx, tx, org)
+			if err == nil && state.Found {
+				tier = state.Tier
+			}
+			return err
+		})
+		if err != nil {
+			return nil
+		}
+	} else if err := h.pool.QueryRow(ctx, `SELECT tier FROM organizations WHERE id = $1`, org).Scan(&tier); err != nil {
 		return nil
 	}
 	if tier == nil || *tier == "" {
@@ -177,14 +190,24 @@ func (h handlers) revokeLicense(ctx context.Context, orgID pyjson.Value) {
 	if err != nil {
 		return
 	}
+	var seq int64
 	err = h.inTxFunc(ctx, func(tx pgx.Tx) error {
+		// AUTH_ORG_WRITES_OWNED: the guard and the change test read the columns as the pending intents leave them.
+		intents, err := h.tierIntentState(ctx, tx, org)
+		if err != nil {
+			return err
+		}
 		var orgManagedBy, licenseManagedBy *string
 		orgFound, licenseFound := true, true
-		switch err := tx.QueryRow(ctx, `SELECT managed_by FROM organizations WHERE id = $1`, org).Scan(&orgManagedBy); {
-		case errors.Is(err, pgx.ErrNoRows):
-			orgFound = false
-		case err != nil:
-			return err
+		if intents != nil {
+			orgFound, orgManagedBy = intents.Found, intents.ManagedBy
+		} else {
+			switch err := tx.QueryRow(ctx, `SELECT managed_by FROM organizations WHERE id = $1`, org).Scan(&orgManagedBy); {
+			case errors.Is(err, pgx.ErrNoRows):
+				orgFound = false
+			case err != nil:
+				return err
+			}
 		}
 		switch err := tx.QueryRow(ctx, `SELECT managed_by FROM org_licenses WHERE org_id = $1`, org).Scan(&licenseManagedBy); {
 		case errors.Is(err, pgx.ErrNoRows):
@@ -198,17 +221,25 @@ func (h handlers) revokeLicense(ctx context.Context, orgID pyjson.Value) {
 			return nil
 		}
 		now := h.nowUTC()
-		if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = 'community', updated_at = $2
+		if intents != nil {
+			if orgFound && (intents.Tier == nil || *intents.Tier != "community") {
+				if seq, err = h.recordStripeIntent(ctx, tx, org, "community", now); err != nil {
+					return err
+				}
+			}
+		} else if _, err := tx.Exec(ctx, `UPDATE organizations SET tier = 'community', updated_at = $2
 			WHERE id = $1 AND tier IS DISTINCT FROM 'community'`, org, now); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE org_licenses SET is_valid = false, tier = 'community', updated_at = $2
+		_, err = tx.Exec(ctx, `UPDATE org_licenses SET is_valid = false, tier = 'community', updated_at = $2
 			WHERE org_id = $1 AND (is_valid OR tier IS DISTINCT FROM 'community')`, org, now)
 		return err
 	})
 	if err != nil {
 		h.logger.ErrorContext(ctx, "Failed to revoke license", "org_id", text, "error", err.Error())
+		return
 	}
+	h.deliverTierIntent(ctx, org, seq)
 }
 
 // trialWillEnd is _handle_trial_will_end: for an org in the metadata and a

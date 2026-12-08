@@ -79,9 +79,6 @@ type Deps struct {
 	// Invites configures create_org_invite's token signing, accept link and
 	// email sender; see InviteConfig. The zero value works (no email sent).
 	Invites InviteConfig
-	// UsersOwned is AUTH_USERS_OWNED: auth-service owns users, so the routes
-	// that write public.users answer the moved operation.
-	UsersOwned bool
 	// PlatformRolesOwned is AUTH_PLATFORM_ROLES_OWNED: a write of
 	// is_superuser answers the moved operation, and the users reads take
 	// is_superuser from the auth platform roles in AuthSchema.
@@ -110,6 +107,12 @@ type Deps struct {
 	OrgSuspender orgreactivate.Suspender
 	// OrgState reads the organization's state in auth-service; set with the two verbs above, nil with them.
 	OrgState orgreactivate.StateReader
+	// OrgWriter writes the organization row through auth-service while it owns the organization writes
+	// (AUTH_ORG_WRITES_OWNED): the admin PATCH's name, description and settings, and the delete reads is_active back
+	// instead of writing it. Nil leaves go-api the writer.
+	OrgWriter orgreactivate.OrgWriter
+	// TierIntents delivers the admin PATCH's tier intents to auth-service, set with OrgWriter (AUTH_ORG_WRITES_OWNED).
+	TierIntents TierIntentDelivery
 	// Delegator starts and ends the admin impersonation session at auth-service (AUTH_PROXY_IMPERSONATION). Nil leaves
 	// go-api the writer of the session.
 	Delegator sessionissue.Delegator
@@ -130,7 +133,7 @@ func Routes(deps Deps) []httpapi.Route {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	store := pgStore{Pool: deps.Pool, Now: deps.Now, UsersOwned: deps.UsersOwned, PlatformRolesOwned: deps.PlatformRolesOwned, AuthSchema: deps.AuthSchema}
+	store := pgStore{Pool: deps.Pool, Now: deps.Now, PlatformRolesOwned: deps.PlatformRolesOwned, AuthSchema: deps.AuthSchema}
 	auditWriter := audit.PGWriter{Now: deps.Now}
 	cache := newImpersonationCache(deps.Valkey, store, logger)
 	if deps.Now != nil {
@@ -164,12 +167,14 @@ func Routes(deps Deps) []httpapi.Route {
 		invites:            deps.Invites,
 		orgReactivator:     deps.OrgReactivator,
 		orgProvision:       deps.OrgProvisioner,
-		authTablesReduced:  deps.OrgProvisioner != nil && deps.UsersOwned,
+		authTablesReduced:  deps.OrgProvisioner != nil,
 		orgDeletionAuth:    deps.OrgDeletionAuth,
 		orgDeprovision:     deps.OrgDeprovisioner,
 		acrOrgRevoker:      deps.ACROrgRevoker,
 		orgSuspender:       deps.OrgSuspender,
 		orgState:           deps.OrgState,
+		orgWriter:          deps.OrgWriter,
+		tierIntents:        deps.TierIntents,
 		delegator:          deps.Delegator,
 		serviceAccountKeys: deps.ServiceAccountKeys,
 		serviceAccounts:    deps.ServiceAccounts,
@@ -251,7 +256,7 @@ type handlers struct {
 	// orgProvision is Deps.OrgProvisioner: when set, the member, invite and
 	// delete routes ask auth-service and write nothing of their own.
 	orgProvision authprovision.Provisioner
-	// authTablesReduced is AUTH_PROXY_ORG_PROVISIONING with AUTH_USERS_OWNED: the River step then grants the api role no write on
+	// authTablesReduced is AUTH_PROXY_ORG_PROVISIONING (users are owned): the River step then grants the api role no write on
 	// memberships, no INSERT or UPDATE on org_invites and only column UPDATE on organizations (postgres.ReducedOrgAuthPosture),
 	// so the org purge takes no row lock on the two child tables and never deletes memberships.
 	authTablesReduced bool
@@ -270,6 +275,10 @@ type handlers struct {
 	orgSuspender orgreactivate.Suspender
 	// orgState is Deps.OrgState: the read whose revision the is_active call sends.
 	orgState orgreactivate.StateReader
+	// orgWriter is Deps.OrgWriter; non-nil means auth-service owns the organization writes.
+	orgWriter orgreactivate.OrgWriter
+	// tierIntents is Deps.TierIntents.
+	tierIntents TierIntentDelivery
 	// delegator is Deps.Delegator; non-nil routes the impersonation start and stop through auth-service.
 	delegator sessionissue.Delegator
 	// serviceAccountKeys is Deps.ServiceAccountKeys; nil answers the key routes 503 config_missing.

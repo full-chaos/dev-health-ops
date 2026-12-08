@@ -114,6 +114,10 @@ func walkGitHubTestsChunks(
 			context.Background(), claim, providerfoundation.Credential{}, client, normalizedAt, resume,
 			func(emission ChunkRouteEmission) error {
 				last = emission.CursorAfter
+				if finalSeen {
+					t.Errorf("emission after the Final emission (final=%t, cursor %q): the route must emit exactly one Final", emission.Final, emission.CursorAfter)
+					return nil
+				}
 				if emission.Final {
 					walk.final = emission.Batch
 					finalSeen = true
@@ -436,7 +440,8 @@ func TestEveryRegisteredDatasetHasItsOwnMetricLabel(t *testing.T) {
 
 // githubTestsStalledBackfillCursor is shaped like the stored cursor of a prod GitHub cicd backfill unit that ran for 13+ hours
 // (route_version provider-chunk.v1, inventory_complete false): artifacts phase, both page budgets under 100, a peeled range end
-// and about 8M records. next_url points at a page the fake doer serves, so a walk that lists again is seen.
+// and about 8.4M records, past the incremental cicd bound (8,200,000). next_url points at a page the fake doer serves, so a
+// walk that lists again is seen.
 func githubTestsStalledBackfillCursor(t *testing.T, phase, host string) string {
 	t.Helper()
 	nextURL := "https://" + host + "/repos/acme/api/actions/runs?created=2026-06-30..2026-07-31T23%3A59%3A59Z&page=2&per_page=100"
@@ -445,7 +450,7 @@ func githubTestsStalledBackfillCursor(t *testing.T, phase, host string) string {
 	}
 	raw, err := encodeGitHubTestsChunkCursor(githubTestsChunkCursor{
 		Phase: phase, NextURL: nextURL, Index: 40,
-		Pipelines: 3090, Jobs: 30_000, Acceptance: 9_000, Suites: 120_000, Cases: 7_900_000, Coverage: 0,
+		Pipelines: 3090, Jobs: 30_000, Acceptance: 9_000, Suites: 120_000, Cases: 8_200_000, Coverage: 0,
 		Requests: 17_192, Pages: 9054, RunPages: 45, ArtifactPages: 58,
 		RangeHi: "2026-07-25T18:45:43Z", RangeItems: 236, Repo: "acme/api",
 	})

@@ -64,14 +64,13 @@ var ErrGitHubTestsArtifactUnavailable = fmt.Errorf("%w: artifact unavailable", E
 // -- this is now a per-artifact SKIP, handled like
 // ErrGitHubTestsArtifactUnavailable above (skipped with its own durable
 // cause githubTestsArtifactOversizedCause and its own counter reason, walk
-// continues) but with ONE deliberate divergence: it is also a
-// WATERMARK-ADVANCING cause (githubTestsWatermarkAdvancingPairs), while
-// artifact_unavailable stays withholding. The two causes differ in kind, not
-// just in name: an unavailable/unreadable artifact is a TRANSIENT fact about
-// this one attempt -- the redirect, the connection, the bytes obtained THIS
-// time -- so a later re-walk of the same window might genuinely observe it
-// differently, and withholding buys a real chance at recovering full
-// coverage. An oversized artifact is DETERMINISTIC: the same artifact is the
+// continues) and it was the first WATERMARK-ADVANCING report_member cause
+// (githubTestsWatermarkAdvancingPairs). CHAOS-4315 kept artifact_unavailable
+// withholding on the theory that an unavailable/unreadable artifact is a
+// TRANSIENT fact about one attempt; CHAOS-4394 found the same artifacts failing
+// the same way on every walk and made artifact_unavailable and
+// unreadable_archive advance too, so today every report_member cause advances
+// once its skips are durably marked. An oversized artifact is DETERMINISTIC: the same artifact is the
 // same number of bytes on every future re-walk of the same window, so
 // withholding buys nothing -- it only pins sync_watermarks on that window
 // forever, re-walking an unrecoverable loss hourly until GitHub's retention
@@ -336,8 +335,9 @@ type GitHubTestsRouteHandler struct {
 	// githubTestsLateRerunLookbackDefault and githubTestsLateRerunMaxPages.
 	LateRerunLookback time.Duration
 	LateRerunMaxPages int
-	// MaxWalkRecords lowers the walk record bound of the claim's mode (githubTestsMaxWalkRecords, or
-	// githubTestsBackfillMaxWalkRecords for a backfill claim of dataset cicd) when positive; zero keeps it.
+	// MaxWalkRecords lowers the walk record bound of the claim's mode (githubTestsMaxWalkRecords;
+	// githubTestsScheduledCicdMaxWalkRecords for an incremental claim of dataset cicd; githubTestsBackfillMaxWalkRecords for a
+	// backfill claim of dataset cicd) when positive; zero keeps it.
 	MaxWalkRecords int
 	// retractionRoom lowers the room a run's suite batch leaves for retraction rows (githubTestsRunReportEffects); the zero
 	// value keeps the effect contract.
@@ -552,7 +552,8 @@ func (handler GitHubTestsRouteHandler) Collect(
 		// any ChunkedCompleteRouteHandler to CollectChunks, so nothing reaches
 		// this cap. It survives as the oracle/comparison implementation. If a
 		// fixture ever crosses this cap, mirror recordGitHubTestsPerRunTruncation
-		// here rather than treating the refusal as intended behavior.
+		// here rather than treating the refusal as intended behavior. It fails
+		// closed, so it records no marker for a refused artifact.
 		artifacts := make([]githubTestsArtifactPayload, 0, len(artPage.Items))
 		for _, artifactRaw := range artPage.Items {
 			artifact, err := decodeGitHubTestsArtifact(artifactRaw)
@@ -594,13 +595,13 @@ func (handler GitHubTestsRouteHandler) Collect(
 		if artPage.PageBudgetExhausted {
 			return false, ErrPaginationCapExceeded
 		}
-		artifacts, noReportItems, artifactsCapped, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifacts, maxArtifacts)
+		artifacts, noReportItems, refused, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifacts, maxArtifacts)
 		expected -= len(noReportItems)
 		requests += admitRequests
 		if admitErr != nil {
 			return false, admitErr
 		}
-		if artifactsCapped {
+		if len(refused) > 0 {
 			return false, ErrPaginationCapExceeded
 		}
 		for _, artifact := range artifacts {
@@ -785,7 +786,7 @@ func (handler GitHubTestsRouteHandler) Collect(
 	// counters -- it has no persisted, resumable cursor to hang them off
 	// (same divergence as skippedArtifacts above; see the oversized-artifact
 	// doc comment).
-	githubTestsLogArtifactSkipSummary(claim, repo.FullName, incomplete, skippedArtifacts, skippedCauseOverflow, 0, 0, nil, 0)
+	githubTestsLogArtifactSkipSummary(claim, repo.FullName, incomplete, skippedArtifacts, skippedCauseOverflow, skippedCauseCount[githubTestsPerRunCapCause], 0, 0, nil, 0)
 	result := map[string]any{
 		"pipeline_runs_synced": len(pipelines), "job_runs_synced": len(jobs), "acceptance_checks_synced": len(acceptance),
 		"test_suites_synced": len(suites), "test_cases_synced": len(cases), "coverage_snapshots_synced": len(coverage), "repo": repo.FullName,

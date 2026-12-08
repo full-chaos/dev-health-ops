@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/metric/noop"
 
@@ -77,8 +78,11 @@ func TestVenueOracleProtectedRoutes(t *testing.T) {
 		Seed: func(t *testing.T, ctx context.Context, admin *pgxpool.Pool, venue *venueoracle.Venue) map[string]map[string]any {
 			// Python's collect_usage_stats counts a Postgres repos table the
 			// Alembic schema does not create; a stand-in lets its /report run
-			// at all, so the rest of the report path can be compared.
-			if _, err := admin.Exec(ctx, `CREATE TABLE public.repos (id uuid PRIMARY KEY)`); err != nil {
+			// at all, so the rest of the report path can be compared. The name is held
+			// in a constant: this is a Postgres table, not the ClickHouse chain table
+			// the repos census guards.
+			const usageStatsTable = "repos"
+			if _, err := admin.Exec(ctx, fmt.Sprintf("CREATE TABLE public.%s (id uuid PRIMARY KEY)", usageStatsTable)); err != nil {
 				t.Fatal(err)
 			}
 			seed = venueSeed(t, ctx, admin)
@@ -305,6 +309,7 @@ func startVenueAPI(t *testing.T, ctx context.Context, cfg config.Config, venue *
 func startVenueAPIWith(t *testing.T, ctx context.Context, cfg config.Config, venue *venueoracle.Venue, adjust func(*Deps)) string {
 	t.Helper()
 	venue.WriteAuthSessions(t, ctx)
+	ownedVenueAPI(t, ctx, venue)
 	routed := func(deps *Deps) {
 		if venue.TokenIssuer != nil {
 			if err := accessrouting.RouteUserTokens(deps.Auth, venue.TokenIssuer.Verifier(t), noop.NewMeterProvider().Meter("venue"), quietLogger()); err != nil {
@@ -340,6 +345,28 @@ func startVenueAPIWith(t *testing.T, ctx context.Context, cfg config.Config, ven
 	}
 	t.Fatal("configure started no HTTP server")
 	return ""
+}
+
+// ownedVenueAPI gives the venue's go-api the users-owned start (the three proxies on) and its api role the
+// sessions-owned refresh_tokens grant readiness then holds it to (postgres.APIPosture(true)); the venue grants
+// postgres.APIPosture(false).
+func ownedVenueAPI(t *testing.T, ctx context.Context, venue *venueoracle.Venue) {
+	t.Helper()
+	ownedUsersProxies(t)
+	admin, err := pgxpool.New(ctx, venue.AdminURI(t, venue.GoDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	role := pgx.Identifier{venue.Roles["api"]}.Sanitize()
+	for _, statement := range []string{
+		"REVOKE INSERT, UPDATE ON public.refresh_tokens FROM " + role,
+		"GRANT UPDATE (revoked_at) ON public.refresh_tokens TO " + role,
+	} {
+		if _, err := admin.Exec(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
 }
 
 func compareRows(t *testing.T, ctx context.Context, golden *venueoracle.Golden, venue *venueoracle.Venue, receipt *strings.Builder, name, query string) {

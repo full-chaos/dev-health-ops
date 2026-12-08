@@ -1487,6 +1487,68 @@ type FinalizeHandler struct {
 	// refreshFailed counts failed refreshes. It is created, and seeded at 0, when a refresher is attached, so the series
 	// exists before the first failure (a series created by its first Add loses that sample in an increase() query).
 	refreshFailed metric.Int64Counter
+	// coverageCache bumps the organization's cache epoch after a finalize
+	// committed (CHAOS-4238). Optional: nil is no bump.
+	coverageCache CoverageCacheInvalidator
+	// coverageCacheFailed counts failed bumps, seeded at 0 when an invalidator is attached (see refreshFailed).
+	coverageCacheFailed metric.Int64Counter
+}
+
+// CoverageCacheInvalidator makes every cached filter-scoped view of an
+// organization unreachable (internal/cacheinvalidation.OrgCacheInvalidator).
+type CoverageCacheInvalidator interface {
+	InvalidateOrg(ctx context.Context, orgID string) error
+}
+
+// coverageCacheInvalidationTimeout bounds the post-commit Valkey hop: the
+// finalize is already committed, so a slow Valkey only frees the worker slot.
+const coverageCacheInvalidationTimeout = 5 * time.Second
+
+// CoverageCacheInvalidationFailedLogMessage is the line of a finalize whose epoch bump failed.
+const CoverageCacheInvalidationFailedLogMessage = "daily finalize: coverage cache epoch bump failed after commit"
+
+// CoverageCacheInvalidationFailedCounter counts epoch bumps that failed after a finalize committed, the Valkey open
+// included. A failure never fails or retries the finalize.
+const CoverageCacheInvalidationFailedCounter = "daily_finalize_coverage_cache_bump_failed_total"
+
+// SetCoverageCacheInvalidator attaches the epoch bump that runs after a finalize commits.
+func (handler *FinalizeHandler) SetCoverageCacheInvalidator(invalidator CoverageCacheInvalidator) {
+	if handler == nil {
+		return
+	}
+	handler.coverageCache = invalidator
+	if invalidator == nil {
+		return
+	}
+	meter := otel.GetMeterProvider().Meter("github.com/full-chaos/dev-health-ops/internal/jobs/metrics/daily")
+	if counter, err := meter.Int64Counter(CoverageCacheInvalidationFailedCounter, metric.WithUnit("{bump}"),
+		metric.WithDescription("coverage cache epoch bumps that failed after a daily finalize committed")); err == nil {
+		counter.Add(context.Background(), 0)
+		handler.coverageCacheFailed = counter
+	}
+}
+
+// invalidateCoverageCache runs after CompleteFinalize committed. A failure is
+// logged and never fails the committed finalize: a retry would find the run
+// complete and skip this step anyway.
+func (handler *FinalizeHandler) invalidateCoverageCache(ctx context.Context, logger *slog.Logger, run Run) {
+	if handler.coverageCache == nil {
+		return
+	}
+	hopCtx, cancel := context.WithTimeout(ctx, coverageCacheInvalidationTimeout)
+	defer cancel()
+	if err := handler.coverageCache.InvalidateOrg(hopCtx, run.OrganizationID); err != nil {
+		if handler.coverageCacheFailed != nil {
+			handler.coverageCacheFailed.Add(context.WithoutCancel(ctx), 1)
+		}
+		logger.Warn(CoverageCacheInvalidationFailedLogMessage,
+			"dependency", "valkey",
+			"error", err,
+			"run_id", run.ID,
+			"organization_id", run.OrganizationID,
+			"target_day", run.TargetDay.Format("2006-01-02"),
+		)
+	}
 }
 
 // OrgActivityRefresher upserts the row of public.org_activity for one
@@ -2157,6 +2219,7 @@ func (handler *FinalizeHandler) Work(ctx context.Context, execution *jobruntime.
 		}
 		return jobruntime.Retryable(err)
 	}
+	handler.invalidateCoverageCache(ctx, finalizeExecutionLogger(execution), claim.Run)
 	// The run ended. One more pass of the touched-day drain (CHAOS-8846): the
 	// end of a run is what frees the slots of the pass before it, so a backlog
 	// drains batch after batch and stops when a pass starts no run.

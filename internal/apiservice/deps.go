@@ -236,18 +236,23 @@ type Deps struct {
 	OrgSuspender orgreactivate.Suspender
 	// OrgState reads the organization's state in auth-service whose revision the two verbs above send; set with them.
 	OrgState orgreactivate.StateReader
-	// UsersOwned is AUTH_USERS_OWNED: auth-service owns users, so the go-api
-	// routes and verbs that write public.users refuse; the admin users routes
-	// send their writes to auth-service through UsersAdmin.
-	UsersOwned bool
+	// OrgWriter writes the organization row through auth-service when AUTH_ORG_WRITES_OWNED is on; nil leaves go-api the
+	// writer of the profile, the onboarding skip, the admin PATCH and is_active.
+	OrgWriter orgreactivate.OrgWriter
+	// TierIntents delivers the tier intents the billing webhooks and the admin PATCH record, set with OrgWriter; nil
+	// leaves them the writers of organizations.tier.
+	TierIntents admin.TierIntentDelivery
 	// SSOProvidersOwned is AUTH_SSO_PROVIDERS_OWNED: auth-service owns the SSO providers, so the provider routes call it
 	// through SSOProviders. SSOProviders is nil when it is off.
 	SSOProvidersOwned bool
 	SSOProviders      authprovision.SSOProviders
+	// SSODomains is the client of auth-service's SSO domain proof routes (AUTH_SSO_DOMAIN_PROOFS on go-api); nil when the
+	// switch is off, and then the go-api domain proof routes are not registered.
+	SSODomains authprovision.SSODomains
 	// SSOOrgEntitled replaces the provider routes' org entitlement read (sso.Deps.OrgEntitled) in tests; nil in production.
 	SSOOrgEntitled func(ctx context.Context, orgID string) (bool, error)
-	// UsersAdmin is the client of auth-service's user-admin routes while users
-	// are owned, built from the shared workload token; nil otherwise.
+	// UsersAdmin is the client of auth-service's user-admin routes, built from
+	// the shared workload token; nil when there is none.
 	UsersAdmin authprovision.UsersAdmin
 	// PlatformRolesOwned is AUTH_PLATFORM_ROLES_OWNED: is_superuser is read
 	// from the auth platform role assignments and a public is_superuser write

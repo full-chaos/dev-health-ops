@@ -10,9 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// InviteWriteGrant is one switch-gated column grant set on a go-api table the
-// invite aggregate keeps equal to its own rows while auth-service owns users
-// (AUTH_USERS_OWNED; internal/auth/invite).
+// InviteWriteGrant is one column grant set on a go-api table the invite
+// aggregate keeps equal to its own rows (internal/auth/invite).
 type InviteWriteGrant struct {
 	Table  string
 	Select []string
@@ -22,8 +21,7 @@ type InviteWriteGrant struct {
 
 // InviteWriteGrants: go-api's org_invites row of each invite (insert, the
 // accept and revoke status update, and the read an accept or a take-over of a
-// go-api invite needs). No DELETE, no TRUNCATE, no other column. Off, every
-// privilege on the table is revoked. go-api's audit_logs row of a create and
+// go-api invite needs). No DELETE, no TRUNCATE, no other column. go-api's audit_logs row of a create and
 // an accept (one writer per audit row, acp ruling round1062 Q-D1) is inserted
 // under PublicAuditWriteColumns, which no switch gates.
 func InviteWriteGrants() []InviteWriteGrant {
@@ -56,9 +54,9 @@ func isInviteWriteColumn(table, privilege, column string) bool {
 	return false
 }
 
-// inviteWriteStatements grants InviteWriteGrants when the switch is on and
-// revokes everything the role holds on that table when it is off (it is not
-// in PublicReadColumns, so no other pass revokes it).
+// inviteWriteStatements revokes everything the role holds on each table (it is
+// not in PublicReadColumns, so no other pass revokes it) and grants
+// InviteWriteGrants.
 func inviteWriteStatements(ctx context.Context, conn querier, options Options, logger *slog.Logger) ([]string, error) {
 	roleID, err := NewValidatedIdentifier(options.RuntimeRole)
 	if err != nil {
@@ -72,7 +70,7 @@ func inviteWriteStatements(ctx context.Context, conn querier, options Options, l
 			return nil, err
 		}
 		if !exists {
-			if options.RequirePublicTables && options.UsersOwned {
+			if options.RequirePublicTables {
 				return nil, fmt.Errorf("%w: %s.%s", ErrPublicTableMissing, publicSchema, g.Table)
 			}
 			continue
@@ -82,22 +80,6 @@ func inviteWriteStatements(ctx context.Context, conn querier, options Options, l
 			return nil, err
 		}
 		table := quoteIdentifier(mustValidatedIdentifier(publicSchema)) + "." + quoteIdentifier(tableID)
-		if !options.UsersOwned {
-			// Off: revoke only what the role holds (the legacyLinkPurgeStatements shape), so a
-			// migrator without grant rights on a table the role holds nothing on issues nothing.
-			var held bool
-			if err := conn.QueryRow(ctx,
-				`SELECT has_table_privilege($1, format('%I.%I', $2::text, $3::text), 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-				     OR has_any_column_privilege($1, format('%I.%I', $2::text, $3::text), 'SELECT,INSERT,UPDATE,REFERENCES')`,
-				options.RuntimeRole, publicSchema, g.Table,
-			).Scan(&held); err != nil {
-				return nil, fmt.Errorf("%w: reading the invite write grant of %s.%s", ErrMigrationFailed, publicSchema, g.Table)
-			}
-			if held {
-				statements = append(statements, fmt.Sprintf(`REVOKE ALL ON TABLE %s FROM %s`, table, role))
-			}
-			continue
-		}
 		statements = append(statements, fmt.Sprintf(`REVOKE ALL ON TABLE %s FROM %s`, table, role))
 		selectColumns, err := quotedColumns(g.Select)
 		if err != nil {
@@ -126,12 +108,9 @@ func inviteWriteStatements(ctx context.Context, conn querier, options Options, l
 }
 
 // inviteWriteMissing reports each privilege of InviteWriteGrants the runtime
-// role does not hold while the switch is on.
+// role does not hold.
 func inviteWriteMissing(ctx context.Context, conn *pgx.Conn, options Options) ([]Violation, error) {
-	if !options.UsersOwned {
-		return nil, nil
-	}
-	const detail = "declared in InviteWriteGrants (the switch is on) but the runtime role does not hold it (missing grant)"
+	const detail = "declared in InviteWriteGrants but the runtime role does not hold it (missing grant)"
 	var violations []Violation
 	for _, g := range InviteWriteGrants() {
 		exists, err := publicTableState(ctx, conn, g.Table)

@@ -543,10 +543,10 @@ resolves to the COMMUNITY tier rather than to unrestricted
 (`gating.py:230-241`, `:302-304`, `registry.py:42-53`). Billing and licensing
 remain the entitlement authority; the control plane consumes a projection.
 
-The complication is already in the tree: the effective-principal envelope
-carries `tier` and `licensed_features[]` **as signed token claims**
-(`internal/queryapi/principal/claims.go:38-39`). That is entitlement
-travelling inside a credential, which G-14 forbids by name.
+The complication was in the tree: the effective-principal envelope
+carried `tier` and `licensed_features[]` **as signed token claims** (its
+claim schema is deleted with the class). That is entitlement travelling
+inside a credential, which G-14 forbids by name.
 
 ### Decision
 

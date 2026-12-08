@@ -92,14 +92,13 @@ auth-service:
 
 ## Access tokens
 
-go-api and query-api take a bearer access token. Four access-token shapes exist. The route's profile row names which shape it accepts. The validator picks one verifier from the row and the token's JOSE header (`alg`, and `typ` where the row names a `typ`). It never tries several (`internal/auth/accessverify/accessverify.go`).
+go-api and query-api take a bearer access token. Three access-token shapes exist. The route's profile row names which shape it accepts. The validator picks one verifier from the row and the token's JOSE header (`alg`, and `typ` where the row names a `typ`). It never tries several (`internal/auth/accessverify/accessverify.go`).
 
 | Shape | Class | Header | Used by |
 | --- | --- | --- | --- |
 | Legacy edge token | `ops_access_token_hs256` | `alg` HS256 | none: the class is `retired`, every row refuses it (`alg_not_allowed`) |
 | User access token | `user_access_token` | `alg` EdDSA, `typ` `at+jwt`, audience `dev-health-api` | go-api (196 rows), query-api only when `AUTH_ACCESS_TOKEN_ISSUER` is set, auth-service lists the class on 6 session, identity and change-password rows, but the validator text of those rows describes an HS256 token only |
 | Workload token | `workload_token` | `typ` `workload+jwt` | go-api (4 rows), auth-service internal routes |
-| Effective principal envelope | `effective_principal_envelope` | `alg` EdDSA | none: the class is `retired`, query-api refuses it on every route as an unaccepted bearer |
 
 Sources: `class_disambiguator` and `access_token_validation` in `endpoint-profiles.go-api.json`; the validator text of `endpoint-profiles.query-api.json`; `internal/queryapi/server/rest_error_response.go` (`authenticateRESTRequest`).
 
@@ -113,7 +112,7 @@ Token audiences and the classes that may carry them are in `contracts/auth/v1/vo
 | `auth-service` | `user_access_token`, `workload_token` | `dev-health-auth-service` |
 | `acr-api` | `user_access_token` | `dev-health-acr-api` |
 | `acr-mcp` | `user_access_token` | `dev-health-acr-mcp` |
-| `query-api` | `effective_principal_envelope` | `dev-health-query-api` |
+| `query-api` | none (its envelope class is deleted) | `dev-health-query-api` |
 
 ## Request order in go-api
 
@@ -183,6 +182,19 @@ A superuser with a live impersonation session acts in the target organization. `
 With `AUTH_PROXY_IMPERSONATION` on (`AuthProxyConfig.ImpersonationOn` in `internal/apiservice/authproxy.go`: the switch and `AUTH_PROXY_URL`), impersonation is a delegated session: its own bearer is the target, with the admin as its actor. auth-service still writes go-api's session row, so the `Impersonation` step refuses the legacy caller (the admin's own bearer while that row is live) with `403` `Not allowed in an impersonation session` before the route runs (`RefuseLegacyImpersonation`, wired in `newProtection` in `internal/apiservice/service.go`). Three routes are the exception, and the session applies there as before: `GET /api/v1/admin/impersonate/status`, `POST /api/v1/admin/impersonate/handoff/consume` and `POST /api/v1/admin/impersonate/stop`. They are the one set the guard's live-row refusals also exempt (`liveRowExemptPatterns`, `internal/api/policy/guard.go`). The match is the route template the request reaches and the request's own method, exactly: a `HEAD`, another method, a longer path or a path no route matches is refused. The refusal does not carry `X-Impersonating`. It follows the live row, not the caller's `admin.impersonate`: a caller whose action was revoked while its row is live is refused on a write too. Its row is read on writes only (the read limit of `RefuseImpersonation`); it is never applied to it, so its reads answer as the caller itself. A caller without a live row and the delegated bearer are not changed; a session read failure is `503` `Database temporarily unavailable`. With the switch off, nothing changes. query-api reads the same switch and refuses the same caller; see [query-api](#query-api). `POST /api/v1/auth/switch-org` is refused the same way, with the switch and the sessions proxy on or off, for an admin bearer with a live go-api session row, before auth-service is called (`Guard.RefuseImpersonatingCaller` when the route is proxied, `Guard.RefuseImpersonation` when go-api serves it), also when the caller no longer holds `admin.impersonate`.
 
 Each go-api row carries `impersonation_policy`: `subject_to_impersonation_override` (175), `exempt_no_org_context` (31), `not_applicable_non_main_app` (3), unset (33, the public rows).
+
+### SSO domain proof routes
+
+With `AUTH_SSO_DOMAIN_PROOFS=true` (see [configuration](configuration.md#sso-domain-proof-routes)), go-api registers four routes that pass the request to auth-service's `/internal/v1/sso/domains/*` routes:
+
+| Method and route | Level | Accepted credential classes | Delegated bearer | Action |
+| --- | --- | --- | --- | --- |
+| `GET /api/v1/auth/sso/domains` | `Authenticated` | `user_access_token` | allowed | none |
+| `POST /api/v1/auth/sso/domains` | `Authenticated` | `user_access_token` | denied | none |
+| `POST /api/v1/auth/sso/domains/{domain}/verify` | `Authenticated` | `user_access_token` | denied | none |
+| `DELETE /api/v1/auth/sso/domains/{domain}` | `Authenticated` | `user_access_token` | denied | none |
+
+The rows name no catalog action, so the decision point is never asked: auth-service's actor rule is the one role check (an active owner or admin, or a platform admin). go-api checks the session, the `402` of the `sso_saml` entitlement and the delegated refusal, and sends the session's organization and user as the actor; it reads no role. A delegated list sends the delegated session's subject as the actor, so the auth-service audit row names the subject, not the real admin.
 
 ## Platform authority
 
@@ -256,6 +268,8 @@ auth-service has 48 profile rows. Its routes do not carry an `action` field. The
 | `POST /internal/v1/organizations/rename` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/organizations/profile` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/organizations/onboarding/skip-integration` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/organizations/admin-update` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/organizations/tier-apply` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/users/create` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/users/update` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/users/password` | protected | `workload_token` | `org_scoped` |
@@ -267,6 +281,10 @@ auth-service has 48 profile rows. Its routes do not carry an `action` field. The
 | `POST /internal/v1/sso/providers/delete` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/sso/providers/activate` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/sso/providers/deactivate` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/sso/domains/issue` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/sso/domains/verify` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/sso/domains/list` | protected | `workload_token` | `org_scoped` |
+| `POST /internal/v1/sso/domains/delete` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/service-accounts/create` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/service-accounts/disable` | protected | `workload_token` | `org_scoped` |
 | `POST /internal/v1/service-accounts/enable` | protected | `workload_token` | `org_scoped` |

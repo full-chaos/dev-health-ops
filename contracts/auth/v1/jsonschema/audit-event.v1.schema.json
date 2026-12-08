@@ -313,7 +313,10 @@
               "username",
               "avatar_url",
               "description",
-              "onboarding_integration_skipped_at"
+              "onboarding_integration_skipped_at",
+              "settings",
+              "tier",
+              "managed_by"
             ]
           }
         },

@@ -514,7 +514,7 @@ func MetricPerRunComponentLabel(value string) string {
 var metricPerRunCauseVocabulary = map[string]struct{}{
 	"per_run_cap": {}, "per_run_page_budget": {},
 	// aggregate_of_parts and aggregate_mismatch (CHAOS-13794): a report artifact dropped as the aggregate of its parts (advances),
-	// and an aggregate whose outcomes disagree with its parts (kept, withholds).
+	// and an aggregate whose outcomes disagree with its parts (kept, advances since CHAOS-14927).
 	"aggregate_of_parts": {}, "aggregate_mismatch": {},
 }
 
@@ -583,8 +583,9 @@ func MetricArtifactSkipReasonLabel(value string) string {
 // than a new cause label on it. That series carries the per_run_cap cause,
 // which is the one bounded, self-limiting condition allowed to ADVANCE the
 // watermark: the walk saw the whole window and the boundary was positively
-// observed. (Its other cause, per_run_page_budget, withholds -- the series is
-// not uniformly advancing, which is precisely why its cause label matters.)
+// observed. (Its other cause, per_run_page_budget, withholds for run_jobs and
+// advances for run_artifacts, a fixed one-page listing -- the series is not
+// uniformly advancing, which is precisely why its cause label matters.)
 //
 // A skipped artifact is different again: this series counts every skip
 // regardless of whether that skip's cause advances or withholds the
@@ -719,8 +720,9 @@ func (m *Metrics) RecordSkippedArtifactCauseOverflow(provider, dataset, cause st
 }
 
 // metricCicdPartialSuccessReasonVocabulary bounds the reason label on
-// RecordCicdPartialSuccess to the report_member causes that can advance the
-// watermark (see githubTestsWatermarkAdvancingPairs), plus "mixed" for a unit
+// RecordCicdPartialSuccess to the causes that can advance the
+// watermark (see githubTestsWatermarkAdvancingPairs; per_run_page_budget is the
+// run_artifacts one), plus "mixed" for a unit
 // whose incomplete observations span more than one distinct cause. Anything
 // else -- including an as-yet-unregistered cause -- collapses to "other"
 // rather than opening the label.
@@ -732,14 +734,16 @@ var metricCicdPartialSuccessReasonVocabulary = map[string]struct{}{
 	// malformed/unreadable (CHAOS-4592): report-parse-time causes that now
 	// advance the watermark alongside the three whole-artifact causes above --
 	// see githubTestsWatermarkAdvancingPairs.
-	"malformed":          {},
-	"unreadable":         {},
-	"unsafe_doctype":     {},
-	"compression_ratio":  {},
-	"archive_entry_cap":  {},
-	"per_run_cap":        {},
-	"aggregate_of_parts": {},
-	"mixed":              {},
+	"malformed":           {},
+	"unreadable":          {},
+	"unsafe_doctype":      {},
+	"compression_ratio":   {},
+	"archive_entry_cap":   {},
+	"per_run_cap":         {},
+	"aggregate_of_parts":  {},
+	"aggregate_mismatch":  {},
+	"per_run_page_budget": {},
+	"mixed":               {},
 }
 
 // MetricCicdPartialSuccessReasonLabel bounds the RecordCicdPartialSuccess

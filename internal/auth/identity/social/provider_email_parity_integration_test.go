@@ -67,9 +67,8 @@ func unknownPassAnswer(row parityRow) string {
 // The full sign-in on a real identity store for every row of ci/social_provider_email_parity.tsv (PLAN-12026 Q6), for
 // an unknown identity and for one linked to a go-api account: a refused row answers the table's answer and writes
 // nothing, linked or not; a passing row signs the linked account in, and gives an unknown identity unknownPassAnswer:
-// a new account (users owned by auth-service: 200 and a session; not owned: the sign-up refusal, nothing written), or
-// the 403 or 500 with nothing written (the pinned non-text row among them). Each row serves its own address. ("id=" rows
-// serve one fixed id and stay unit cells.)
+// a new account (200 and a session), or the 403 or 500 with nothing written (the pinned non-text row among them). Each
+// row serves its own address. ("id=" rows serve one fixed id and stay unit cells.)
 func TestExchangeParityTableOnARealIdentityStore(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, ctx)
@@ -83,13 +82,9 @@ func TestExchangeParityTableOnARealIdentityStore(t *testing.T) {
 			for _, scenario := range []struct {
 				name   string
 				linked bool
-				owns   bool
-			}{{"unknown", false, false}, {"unknown, users owned", false, true}, {"linked", true, false}} {
-				n := 10000 + 3*i
-				switch {
-				case scenario.linked:
-					n += 2
-				case scenario.owns:
+			}{{"unknown, users owned", false}, {"linked", true}} {
+				n := 10000 + 3*i + 1
+				if scenario.linked {
 					n++
 				}
 				subject := strconv.Itoa(n)
@@ -97,10 +92,15 @@ func TestExchangeParityTableOnARealIdentityStore(t *testing.T) {
 					subject = "g" + subject
 				}
 				if scenario.linked {
-					e.goAPIUser(t, ctx, fmt.Sprintf("linked-%d@example.com", n), provider, subject, true)
+					// The go-api account as the users backfill carries it: projected, its provider subject linked.
+					linked := e.goAPIUser(t, ctx, fmt.Sprintf("linked-%d@example.com", n), provider, subject, true)
+					if err := e.store(true).Project(ctx, linked); err != nil {
+						t.Fatalf("Project: %v", err)
+					}
+					e.link(t, ctx, linked, key(provider, subject))
 				}
 				server := httptest.NewServer(subjectRewrite(rawProviders(row), n))
-				svc, err := New(Config{Store: e.store(scenario.owns), Providers: rawClient(server), Now: func() time.Time { return e.now }})
+				svc, err := New(Config{Store: e.store(true), Providers: rawClient(server), Now: func() time.Time { return e.now }})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -115,9 +115,6 @@ func TestExchangeParityTableOnARealIdentityStore(t *testing.T) {
 				want := row.want
 				if want == "pass" && !scenario.linked {
 					want = unknownPassAnswer(row)
-					if want == "new account" && !scenario.owns {
-						want = "403 Sign-up with " + providerLabel(provider) + " is not available"
-					}
 				}
 				switch {
 				case want == "new account":

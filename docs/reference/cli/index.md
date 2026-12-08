@@ -487,7 +487,7 @@ User and organization management commands. The `admin users`, `admin orgs` and `
 
 ### Create the first admin
 
-A stack on empty volumes has no user. While auth-service owns users (`AUTH_USERS_OWNED=true`, the Compose default), create the first user with `dho auth users-create`, then its organization with `dho admin orgs create`. On the Compose stack, run them in the `migrate` service: its image is `dho`, so the arguments after the service name are the `dho` arguments, and it has the logins these verbs use. Read the password from standard input (the first line of a file here), never from an argument:
+A stack on empty volumes has no user. auth-service owns users, so create the first user with `dho auth users-create`, then its organization with `dho admin orgs create`. On the Compose stack, run them in the `migrate` service: its image is `dho`, so the arguments after the service name are the `dho` arguments, and it has the logins these verbs use. Read the password from standard input (the first line of a file here), never from an argument:
 
 ```bash
 docker compose run --rm --no-deps -T migrate auth users-create \
@@ -496,13 +496,13 @@ docker compose run --rm --no-deps -T migrate admin orgs create \
   --name "My Organization" --owner-email admin@example.com
 ```
 
-`dho auth users-create` writes the principal, the verified local login and the `public.users` row in one commit, and prints `user_created principal=<id>`. It gives no organization, no membership and no platform role, and it refuses without `AUTH_USERS_OWNED=true`. It refuses `--superuser` before it writes anything, and names the next step: with no active platform administrator, `auth-migrate platform-role-bootstrap -principal <id> -confirm` after a plain create; with one, `dho auth platform-role-grant`. While `AUTH_PLATFORM_ROLES_OWNED` is not true, `public.users.is_superuser` is the authority and the auth runtime role cannot write it, so the refusal names the owner (migration) login step of the [platform roles runbook](../../operate/runbooks/auth-platform-roles-flip-and-rollback.md).
+`dho auth users-create` writes the principal, the verified local login and the `public.users` row in one commit, and prints `user_created principal=<id>`. It gives no organization, no membership and no platform role. Users are always owned: an `AUTH_USERS_OWNED` value other than `true` (unset and empty too) is ignored with one WARN line that names the switch, its `value_class` and the value length (never the value) (WARN only: the verb has no metrics provider, so no counter ticks); the verb never stops on it, a value that is not a bool included. It refuses `--superuser` before it writes anything, and names the next step: with no active platform administrator, `auth-migrate platform-role-bootstrap -principal <id> -confirm` after a plain create; with one, `dho auth platform-role-grant`. While `AUTH_PLATFORM_ROLES_OWNED` is off (unset, empty or `false`; any other value reads as on, with one WARN line), `public.users.is_superuser` is the authority and the auth runtime role cannot write it, so the refusal names the owner (migration) login step of the [platform roles runbook](../../operate/runbooks/auth-platform-roles-flip-and-rollback.md).
 
-With `AUTH_USERS_OWNED=false`, `dho admin users create` makes the user instead (`--superuser` works there while `AUTH_PLATFORM_ROLES_OWNED` is not true). While auth-service owns users, `dho admin users create` refuses and names `dho auth users-create`. On Kubernetes, `dho auth users-create` needs the auth runtime login (`AUTH_DATABASE_URI`), which the go-api pod does not have. Running it there is a later step (pm), not a recipe here. Remove the password file afterwards.
+auth-service always owns users, whatever `AUTH_USERS_OWNED` holds (the `dho admin` verbs do not read it): `dho admin users create` and `dho admin users delete` always refuse, and `create` names `dho auth users-create`; `dho admin users update` refuses a change to a user column (profile, password, active, verified, superuser) and runs only a membership change. On Kubernetes, `dho auth users-create` needs the auth runtime login (`AUTH_DATABASE_URI`), which the go-api pod does not have. Running it there is a later step (pm), not a recipe here. Remove the password file afterwards.
 
 ### `auth users-create`
 
-Create a verified local user while auth-service owns users. It connects with the auth runtime login (`AUTH_DATABASE_URI` or `AUTH_DATABASE_URI_FILE`, and `AUTH_DATABASE_SCHEMA`).
+Create a verified local user in the auth schema, which owns users. It connects with the auth runtime login (`AUTH_DATABASE_URI` or `AUTH_DATABASE_URI_FILE`, and `AUTH_DATABASE_SCHEMA`).
 
 ```bash
 dho auth users-create --email admin@example.com --full-name "Admin User" --password-stdin < password.txt
@@ -515,11 +515,31 @@ dho auth users-create --email admin@example.com --full-name "Admin User" --passw
 | `--password-stdin` | Read the password from the first line of standard input (required; there is no password argument and no password variable) |
 | `--superuser` | Always refused, before any write, with the next step named (see above) |
 
-Exit 3 (refused) with nothing written: users are not owned, the password fails the shared policy, the email exists, or `--superuser` was given.
+Exit 3 (refused) with nothing written: the password fails the shared policy, the email exists, or `--superuser` was given.
+
+### `auth users-backfill` (the seed tool)
+
+Create the auth users that `public.users` holds and the auth schema does not. It never changes an existing auth user, so it is safe to run while auth-service owns users; then it carries the OAuth-SSO row keys of those users. It is idempotent and prints counts only. It connects with the auth runtime login (`AUTH_DATABASE_URI` or `AUTH_DATABASE_URI_FILE`, and `AUTH_DATABASE_SCHEMA`). Compose's `auth-users-backfill` one-shot and the CI venues run it.
+
+```bash
+dho auth users-backfill -insert-only
+```
+
+| Option | Description |
+|--------|-------------|
+| `-dry-run` | Read and report; write nothing |
+| `-batch` | Users read per page, 1 to 10000 (default 500) |
+| `-insert-only` | Accepted. The seed tool is always insert-only: the full copy from `public.users` is removed |
+
+`AUTH_USERS_OWNED` is read as for `auth users-create`: a value other than `true` is one WARN line (any value, a value that is not a bool included) and the verb goes on. Exit 1 only when a user is skipped or a page fails.
+
+### `auth orgs-backfill` (removed)
+
+The copy of `public.organizations` and `public.memberships` into the auth schema is removed. Users are owned, and auth-service writes organizations and memberships to both schemas. The verb stays only because the chart's `authService.backfill.verb` list still names it: it connects to nothing and exits 3 with one line that names the way, `dho auth orgs-reconcile`, which compares the two copies.
 
 ### `admin users create`
 
-Create a new user.
+Create a new user. auth-service owns users, so this verb always refuses after its flags are read (exit 3). The refusal names the way to create the user: `dho auth users-create --email <email> --password-stdin`, or `POST /api/v1/admin/users` on go-api.
 
 ```bash
 dho admin users create \
@@ -580,7 +600,7 @@ dho admin orgs list --include-inactive
 
 ### `admin users update`
 
-Update an existing user (identified by `--id`, `--email`, or `--username`) and optionally manage org memberships.
+Update an existing user (identified by `--id`, `--email`, or `--username`) and optionally manage org memberships. auth-service owns users, so a change to a user column (profile, password, active, verified, superuser) refuses with exit 3 before any database work and names `PATCH /api/v1/admin/users/{user_id}` and `POST /api/v1/admin/users/{user_id}/password` on go-api; only the membership flags (`--org`, `--role`, `--remove-from-org`, `--actor`) run.
 
 ```bash
 dho admin users update \
@@ -612,9 +632,11 @@ A membership change (`--org`, `--role`, `--remove-from-org`) is sent to the auth
 
 ### `admin users delete`
 
+auth-service owns users, so this verb always refuses after its flags are read (exit 3) and names the admin API route: `DELETE /api/v1/admin/users/{user_id}` on go-api (`?force=true` for a permanent delete), which forwards the delete to auth-service. The rest of this section describes the delete the API forwards.
+
 Delete a user (identified by `--id`, `--email`, or `--username`). The default is a **soft delete**: the user row and its profile stay, `is_active` becomes false (no login), access tokens stop working (`token_version` goes up), refresh tokens are revoked and password-reset and email-verification tokens are removed. `--force` is a **permanent delete**: the user row and every personal field are removed, together with the rows that belong to the user (memberships, tokens, Ask Dev conversations). The billing-audit log, the refund history, the impersonation sessions and the audit log are **kept**, with the user reference set to null (financial and security records that a legal or accounting duty keeps; GDPR Art. 17(3)(b), CCPA). The audit, impersonation, billing-audit and refund records keep their stored text verbatim after a delete (an enterprise audit feature); only the user reference is nulled, and rows that merely describe the deleted user (an admin's audit entry about them) are left as they are.
 
-If a row that references the user cannot be kept with a null reference (its column is NOT NULL), `--force` fails with an error that names the table and column, nothing is changed, and the user stays. The API's `DELETE /api/v1/admin/users/{user_id}` does the same: soft by default, `?force=true` for the permanent delete (`{"deleted": true}` in both cases).
+If a row that references the user cannot be kept with a null reference (its column is NOT NULL), `--force` fails with an error that names the table and column, nothing is changed, and the user stays. The API's `DELETE /api/v1/admin/users/{user_id}` does the same: soft by default, `?force=true` for the permanent delete (`{"deleted": true}` in both cases). go-api's answer carries no row count: the authentication service's force answer (`nulled_by_erase`) and its log line (`rows_nulled_by_erase`) count the rows the erase set to NULL, see [the auth configuration reference](../auth/configuration.md#user-admin-routes).
 
 ```bash
 # Report what would happen (exit 1, nothing changed)
@@ -2499,7 +2521,7 @@ docker compose up -d clickhouse postgres
 docker compose run --rm migrate
 
 # Load a frozen synthetic world with its derived metrics and work graph
-# (analytics rows only: create the first user with `dho admin users create`)
+# (analytics rows only: create the first user with `dho auth users-create`)
 dho fixtures generate --sink "$CLICKHOUSE_URI" --provider synthetic \
   --repo-name acme/live-e2e --repo-count 1 --days 14 --commits-per-day 6 \
   --pr-count 24 --team-count 10 --seed 20260219 --with-metrics --with-work-graph

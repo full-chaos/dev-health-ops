@@ -9,20 +9,14 @@ const (
 	drillKindPasswordUnavailable = "password_unavailable"
 )
 
-// drillPasswordTryNames is the fixed order of the four tries on one copy: the password a user had before T, then the one
-// it set after T, for the auth-service user ("auth") and the go-api-only user ("legacy").
-var drillPasswordTryNames = []string{"auth-old", "auth-new", "legacy-old", "legacy-new"}
+// drillPasswordTryNames is the fixed order of the two tries on one copy: the password the auth-service user had before T,
+// then the one it set after T.
+var drillPasswordTryNames = []string{"auth-old", "auth-new"}
 
 type drillPasswordOutcome struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 }
-
-// drillGoAPIPasswordPin is the statement internal/api/session/changepassword.go runs to write a password. The drill's
-// legacy write (drillLegacyPasswordSQL) copies it; a unit cell fails when either side drifts.
-const drillGoAPIPasswordPin = "UPDATE users SET password_hash = $2, token_version = $3, updated_at = $4 WHERE id = $1::uuid"
-
-const drillLegacyPasswordSQL = "UPDATE public.users SET password_hash = $2, token_version = token_version + 1, updated_at = now() WHERE id = $1"
 
 // validExpect refuses an expect tag that is not T or F before any attempt is read; the message never prints the tag.
 func validExpect(expect string) error {

@@ -42,6 +42,7 @@ func TestParseACRAccessProjectScopeDefaultsOff(t *testing.T) {
 // value stops start-up with its own reason, "true" turns the project scope on,
 // and unset leaves it off.
 func TestConfigureReadsTheACRProjectScopeFlag(t *testing.T) {
+	ownedUsersProxies(t)
 	t.Setenv("ENVIRONMENT", "development")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

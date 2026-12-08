@@ -6,6 +6,6 @@
 # golden test and the paths of the writers it compares.
 # A row is added only after its test names are checked: internal/cigates/scripts/golden_drift_test.go lists the tests each
 # regex matches and fails when one matches none.
-internal/adminops	^(TestUsersMatchTheFrozenPythonOutput|TestOrgsDeleteMatchesTheFrozenPythonOutput)$	@MIG;internal/adminops/*
+internal/adminops	^TestOrgsDeleteMatchesTheFrozenPythonOutput$	@MIG;internal/adminops/*
 internal/fixturescli	^TestFinalizeSyntheticWritesTheFrozenPythonRows$	@MIG;internal/fixturescli/*
-internal/auth/usersbackfill	^(TestOrgsBackfill.*|TestReconcileAfterBackfillIsZeroDiffAndSeesPlantedDrift)$	@MIG;internal/auth/usersbackfill/*
+internal/auth/usersbackfill	^TestReconcileAfterBackfillIsZeroDiffAndSeesPlantedDrift$	@MIG;internal/auth/usersbackfill/*

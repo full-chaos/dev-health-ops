@@ -42,7 +42,7 @@ func newPreflightStore(t *testing.T, ctx context.Context) *preflightStore {
 }
 
 // newPreflightStoreOwned is newPreflightStore with auth-service owning the
-// users and the platform roles when owned is set.
+// platform roles when owned is set; the users are always owned.
 func newPreflightStoreOwned(t *testing.T, ctx context.Context, owned bool) *preflightStore {
 	t.Helper()
 	instance, err := containers.StartPostgres(ctx)
@@ -71,7 +71,7 @@ func newPreflightStoreOwned(t *testing.T, ctx context.Context, owned bool) *pref
 		t.Fatalf("create role: %v", err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: owned}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	cfg := admin.Config().Copy()
@@ -89,7 +89,7 @@ func newPreflightStoreOwned(t *testing.T, ctx context.Context, owned bool) *pref
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	store, err := session.New(session.Config{Pool: runtime, Schema: schema, UsersOwned: owned, PlatformRolesOwned: owned,
+	store, err := session.New(session.Config{Pool: runtime, Schema: schema, PlatformRolesOwned: owned,
 		SuccessorKey: contracts.NewSecretString(base64.RawURLEncoding.EncodeToString(key))})
 	if err != nil {
 		t.Fatal(err)

@@ -27,6 +27,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/contracts"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
+	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 	"github.com/full-chaos/dev-health-ops/internal/auth/ratelimitvalkey"
 	"github.com/full-chaos/dev-health-ops/internal/auth/requestid"
 	"github.com/full-chaos/dev-health-ops/internal/auth/session"
@@ -116,9 +117,8 @@ func newRoutesEnvDialing(t *testing.T, ctx context.Context, extra map[string]str
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	// A test that turns AUTH_USERS_OWNED on gets the switch-gated grants with it.
-	usersOwned := extra[authconfig.EnvUsersOwned] == "true"
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: usersOwned}); err != nil {
+	// auth-service always owns users, so the runtime role holds the users-owned grants.
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		t.Fatalf("authschema.Apply: %v", err)
 	}
 	for _, grant := range publicReadGrants() {
@@ -277,6 +277,27 @@ VALUES ($1, $2, $3, 'Routes User', NULL, 'local', true, true, false, 2, now(), n
 		t.Fatalf("project the organization: %v", err)
 	}
 	return user, org
+}
+
+// setLogin gives the seeded user its login address (projected) and, unless password is "", an owned password verifier.
+func (e *routesEnv) setLogin(t *testing.T, ctx context.Context, user uuid.UUID, email, password string) {
+	t.Helper()
+	if _, err := e.admin.Exec(ctx, `UPDATE users SET email = $2 WHERE id = $1`, user, email); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.identity.Project(ctx, user); err != nil {
+		t.Fatalf("project the login address: %v", err)
+	}
+	if password == "" {
+		return
+	}
+	hash, err := passwordhash.Hash(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.identity.SetPasswordHash(ctx, user, hash, identity.Actor{}); err != nil {
+		t.Fatalf("set the password: %v", err)
+	}
 }
 
 func (e *routesEnv) start(t *testing.T, ctx context.Context, user uuid.UUID, org *uuid.UUID) session.Issued {

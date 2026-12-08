@@ -24,6 +24,9 @@ type fakeUsersAdmin struct {
 	err       error
 	softDone  map[uuid.UUID]bool
 	createdID uuid.UUID
+
+	// forceResult, when set, is the force delete's result (returned with err); unset, it is {WasActive: true}.
+	forceResult *identity.AdminForceDeleteResult
 }
 
 func (f *fakeUsersAdmin) AdminCreateUser(ctx context.Context, req identity.AdminCreateRequest) (identity.AdminUser, error) {
@@ -98,6 +101,9 @@ func (f *fakeUsersAdmin) AdminForceDeleteUser(ctx context.Context, req identity.
 	}
 	if err := req.RevokeRoles(ctx, audit.TxOps{}); err != nil {
 		return identity.AdminForceDeleteResult{}, err
+	}
+	if f.forceResult != nil {
+		return *f.forceResult, f.err
 	}
 	return identity.AdminForceDeleteResult{WasActive: true}, f.err
 }

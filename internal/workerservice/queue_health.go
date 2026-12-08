@@ -153,20 +153,26 @@ func (monitor *queueHealthMonitor) report(
 		}
 	}
 	// Saturation has no Celery equivalent: Celery could not see how much of a
-	// worker's capacity was already committed. It is the earliest signal that a
-	// queue is about to build a backlog, so it is reported independently of
-	// depth.
+	// worker's capacity was already committed.
 	//
 	// This is a PER-PROCESS ratio -- this client's running jobs over its own
 	// MaxWorkers -- so the log line means "this replica is nearly full", which
 	// is the actionable statement a single process can make. Fleet utilization
 	// is the average across replicas, which is what the GoWorkerExecutionSaturated
 	// alert and the HPA targets compute (CHAOS-3867).
+	//
+	// A full replica with nothing waiting is busy, not behind (a queue with one
+	// slot is "saturated" by a single running job), so WARN needs due available
+	// jobs queued behind it (CHAOS-14869). Otherwise the line stays at DEBUG.
 	for _, capacity := range snapshot.QueueCapacities {
 		if capacity.Saturation <= queueSaturationWarnRatio {
 			continue
 		}
-		monitor.logger.WarnContext(ctx, "queue_saturation",
+		level := slog.LevelDebug
+		if depths[capacity.Queue] > 0 {
+			level = slog.LevelWarn
+		}
+		monitor.logger.Log(ctx, level, "queue_saturation",
 			"queue", capacity.Queue,
 			"execution_saturation", capacity.Saturation,
 		)

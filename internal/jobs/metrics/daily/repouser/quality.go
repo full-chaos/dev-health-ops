@@ -10,8 +10,10 @@ import (
 
 // ReworkChurnRatio mirrors compute_rework_churn_ratio (quality.py:16): the
 // fraction of a repo's 30-day window churn (additions+deletions) that landed
-// on a file touched by more than one commit in the window.
-func ReworkChurnRatio(repoID uuid.UUID, windowStats []CommitStatRow) float64 {
+// on a file touched by more than one commit in the window. It is nil when the
+// window holds no churned line of the repo: no file stats is unknown, not "no
+// rework". DECLARED DIVERGENCE, CHAOS-9889: Python returned 0.0 there.
+func ReworkChurnRatio(repoID uuid.UUID, windowStats []CommitStatRow) *float64 {
 	type fileStats struct {
 		churn   int
 		commits map[string]struct{}
@@ -37,9 +39,10 @@ func ReworkChurnRatio(repoID uuid.UUID, windowStats []CommitStatRow) float64 {
 		}
 	}
 	if totalChurn == 0 {
-		return 0.0
+		return nil
 	}
-	return float64(reworkChurn) / float64(totalChurn)
+	ratio := float64(reworkChurn) / float64(totalChurn)
+	return &ratio
 }
 
 // SingleOwnerFileRatio mirrors compute_single_owner_file_ratio (quality.py:52):

@@ -34,7 +34,7 @@ Each service has its own profile file. The row counts are:
 
 | Service | Protected | Public | Rows |
 | --- | --- | --- | --- |
-| auth-service | 69 | 28 | 97 |
+| auth-service | 75 | 28 | 103 |
 | go-api | 211 | 33 | 244 |
 | query-api | 37 | 8 | 45 |
 

@@ -252,30 +252,35 @@ func TestGitHubTestsDeepReportsWalkBoundIsNotCountedAsAPageBudgetStop(t *testing
 	}
 }
 
-// perRunArtifactPageDoer serves the listing fake, except that the artifacts of run blocked answer one non-report artifact and a
-// next link: the per-run artifact listing (one page) ends at its page budget, a per_run_page_budget blocker.
-type perRunArtifactPageDoer struct {
+// perRunJobPageDoer serves the listing fake, except that the jobs of run blocked answer one job per page and a next link on every
+// page: the per-run jobs listing ends at its page budget, a per_run_page_budget blocker (the run_jobs stop still holds the
+// watermark; the run_artifacts one advances, CHAOS-4142).
+type perRunJobPageDoer struct {
 	fake    *listingFake
 	blocked int
 }
 
-func (doer perRunArtifactPageDoer) Do(request *http.Request) (*http.Response, error) {
-	path := "/repos/acme/api/actions/runs/" + strconv.Itoa(doer.blocked) + "/artifacts"
+func (doer perRunJobPageDoer) Do(request *http.Request) (*http.Response, error) {
+	path := "/repos/acme/api/actions/runs/" + strconv.Itoa(doer.blocked) + "/jobs"
 	if request.URL.Path != path {
 		return doer.fake.Do(request)
 	}
 	if _, err := doer.fake.Do(request); err != nil {
 		return nil, err
 	}
+	page, err := strconv.Atoi(request.URL.Query().Get("page"))
+	if err != nil || page < 1 {
+		page = 1
+	}
 	next := *request.URL
 	query := next.Query()
-	query.Set("page", "2")
+	query.Set("page", strconv.Itoa(page+1))
 	next.RawQuery = query.Encode()
 	header := http.Header{"Content-Type": {"application/json"}, "Link": {"<" + next.String() + `>; rel="next"`}}
-	return doer.fake.respond(request, header, `{"artifacts":[{"id":77,"name":"image.dockerbuild","size_in_bytes":10,"archive_download_url":"https://api.github.com/repos/acme/api/actions/artifacts/77/zip"}]}`, 200), nil
+	return doer.fake.respond(request, header, `{"jobs":[`+floorJob(page)+`]}`, 200), nil
 }
 
-// A deep page-budget stop in the same walk as a per-run artifact page-budget blocker: the final watermark is held (main),
+// A deep page-budget stop in the same walk as a per-run jobs page-budget blocker: the final watermark is held (main),
 // and the deep stop still writes exactly one line and one count per listing. The line states only the listing fact; it
 // must not claim that the watermark advances.
 func TestGitHubTestsDeepStopLineMakesNoWatermarkClaim(t *testing.T) {
@@ -283,16 +288,16 @@ func TestGitHubTestsDeepStopLineMakesNoWatermarkClaim(t *testing.T) {
 	inWindow := listingRun{id: 9000, created: claim.SinceAt.Add(10 * time.Minute), updated: claim.SinceAt.Add(15 * time.Minute),
 		status: "completed", conclusion: "success"}
 	runs := append(lateRerunRuns(1, 150, claim.SinceAt.UTC()), inWindow)
-	walk := walkDeepStopWith(t, GitHubTestsRouteHandler{LateRerunMaxPages: 1}, claim, runs, func(fake *listingFake) providerfoundation.HTTPDoer {
-		return perRunArtifactPageDoer{fake: fake, blocked: inWindow.id}
+	walk := walkDeepStopWith(t, GitHubTestsRouteHandler{LateRerunMaxPages: 1, MaxJobPages: 6}, claim, runs, func(fake *listingFake) providerfoundation.HTTPDoer {
+		return perRunJobPageDoer{fake: fake, blocked: inWindow.id}
 	})
 	blocker := false
 	incomplete, _ := walk.final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
 	for _, observation := range incomplete {
-		blocker = blocker || observation.Component == githubTestsRunArtifactsComponent && observation.Cause == githubTestsPerRunPageBudgetCause
+		blocker = blocker || observation.Component == githubTestsRunJobsComponent && observation.Cause == githubTestsPerRunPageBudgetCause
 	}
 	if !blocker || walk.final.Watermark != nil {
-		t.Fatalf("premise: incomplete=%v watermark=%v, want the run_artifacts per_run_page_budget blocker and a held watermark (main)",
+		t.Fatalf("premise: incomplete=%v watermark=%v, want the run_jobs per_run_page_budget blocker and a held watermark (main)",
 			incomplete, walk.final.Watermark)
 	}
 	for listing, component := range map[string]string{"runs": githubTestsLateRerunRunsComponent, "reports": githubTestsLateRerunReportsComponent} {

@@ -44,6 +44,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/platform/netaddr"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
 // Service is this binary's process identity. It is a compile-time constant,
@@ -122,8 +123,8 @@ const (
 	// _FILE only.
 	EnvRateLimitKey = "AUTH_RATE_LIMIT_KEY"
 
-	// EnvUsersOwned is the D3c users-owned switch (true or false, default false).
-	EnvUsersOwned = "AUTH_USERS_OWNED"
+	// EnvUsersOwned is the retired users-owned switch: users are always owned, and only usersownedswitch reads it.
+	EnvUsersOwned = usersownedswitch.Env
 	// EnvRevisionFeed is the revision feed switch (on or off, default off).
 	EnvRevisionFeed = "AUTH_REVISION_FEED"
 	// EnvPushProjection is the External Push projection switch (on or off, default off).
@@ -275,15 +276,14 @@ type Config struct {
 	// provider without both values answers go-api's 503.
 	Social map[string]SocialClient
 
-	// UsersOwned is AUTH_USERS_OWNED: auth-service owns user creation and the
-	// local credential links.
-	UsersOwned bool
 	// SSOProvidersOwned is AUTH_SSO_PROVIDERS_OWNED: the internal SSO provider routes mount only with it on (its grants
 	// are the grants pass's, with the same switch).
 	SSOProvidersOwned bool
 	// OrgWritesOwned is AUTH_ORG_WRITES_OWNED: the internal organization write routes mount only with it on (its grants
 	// are the grants pass's, with the same switch).
 	OrgWritesOwned bool
+	// SSODomainProofs is AUTH_SSO_DOMAIN_PROOFS: the internal SSO domain proof routes mount only with it on.
+	SSODomainProofs bool
 
 	// RevisionFeed is AUTH_REVISION_FEED=on: the outbox publisher has a Valkey sink and this replica subscribes.
 	RevisionFeed bool
@@ -433,6 +433,15 @@ func (c Config) SafeAttrs() []slog.Attr {
 type Spec struct {
 	Overrides map[string]string
 	LookupEnv secrets.LookupEnv
+}
+
+// Lookup is the layered lookup Load reads: a flag value over the environment.
+func (s Spec) Lookup() secrets.LookupEnv {
+	environment := s.LookupEnv
+	if environment == nil {
+		environment = envsecrets.ProcessLookup
+	}
+	return layered(s.Overrides, environment)
 }
 
 // Load resolves and validates the configuration. See the package doc for what
@@ -622,18 +631,10 @@ func Load(spec Spec) (Config, error) {
 	if cfg.Social, err = socialClients(lookup); err != nil {
 		return Config{}, err
 	}
-	if cfg.SSOProvidersOwned, err = SSOProvidersOwnedFromLookup(lookup); err != nil {
-		return Config{}, err
-	}
-	if cfg.OrgWritesOwned, err = OrgWritesOwnedFromLookup(lookup); err != nil {
-		return Config{}, err
-	}
-	if cfg.UsersOwned, err = usersOwned(lookup); err != nil {
-		return Config{}, err
-	}
-	if cfg.PlatformRolesOwned, err = rule.OwnedFromLookup(lookup); err != nil {
-		return Config{}, err
-	}
+	cfg.SSOProvidersOwned = SSOProvidersOwnedFromLookup(lookup)
+	cfg.OrgWritesOwned = OrgWritesOwnedFromLookup(lookup)
+	cfg.SSODomainProofs = SSODomainProofsFromLookup(lookup)
+	cfg.PlatformRolesOwned, _ = rule.OwnedFromLookup(lookup)
 	if cfg.Provisioning, err = provisioning(lookup, cfg.Session); err != nil {
 		return Config{}, err
 	}
@@ -1208,16 +1209,22 @@ func tokenIssuerURL(lookup secrets.LookupEnv) (string, error) {
 	return value, nil
 }
 
-// usersOwned reads AUTH_USERS_OWNED: unset or empty is false; anything but
-// true or false is refused.
-func usersOwned(lookup secrets.LookupEnv) (bool, error) { return ownedSwitch(lookup, EnvUsersOwned) }
-
 func ownedSwitch(lookup secrets.LookupEnv, name string) (bool, error) {
+	on, valid := ownedSwitchValue(lookup, name)
+	if !valid {
+		return false, fmt.Errorf("%s must be true or false", name)
+	}
+	return on, nil
+}
+
+// ownedSwitchValue reads an owned switch: unset, empty or false (any case, padded) is off and true is on; any other
+// value is not valid and reads as off.
+func ownedSwitchValue(lookup secrets.LookupEnv, name string) (on, valid bool) {
 	switch strings.ToLower(strings.TrimSpace(valueOf(lookup, name))) {
 	case "", "false":
-		return false, nil
+		return false, true
 	case "true":
-		return true, nil
+		return true, true
 	}
-	return false, fmt.Errorf("%s must be true or false", name)
+	return false, false
 }

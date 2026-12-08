@@ -21,20 +21,6 @@ import (
 )
 
 const seededCatalogExtraDDL = `
-CREATE TABLE repos (
-    id UUID,
-    repo String,
-    ref Nullable(String),
-    created_at DateTime64(3, 'UTC'),
-    settings Nullable(String),
-    tags Nullable(String),
-    last_synced DateTime64(3, 'UTC'),
-    org_id String,
-    provider String,
-    source_id Nullable(UUID)
-) ENGINE = ReplacingMergeTree(last_synced)
-ORDER BY (org_id, id);
-
 CREATE TABLE teams (
     id String,
     team_uuid UUID,
@@ -75,7 +61,7 @@ func TestResolveCatalog_SeededRealClickHouse(t *testing.T) {
 			}
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_unit_investments")
+	chschema.CreateTables(ctx, t, conn, "work_unit_investments", "repos")
 
 	const orgID = "seeded-catalog"
 	const otherOrgID = "seeded-catalog-other"

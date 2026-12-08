@@ -293,7 +293,19 @@ copy starts read-only, `restore-fence status` says not fenced, `apply` runs as a
 read-only default is reset, and the post phase must show no revocation after T alive, no key re-issued with different
 content, every aggregate continuing at `max(restored revision, floor) + 1` and exactly one `restore_fence_state` row
 for the live timeline. Run it with `DRILL_FENCE=1 DRILL_DIR=<new dir> scripts/drill-auth-pitr.sh`; the result line
-is `DRILL RESULT: PASS (b revokes-after-T-back=0, c reissued-different=0, p passwords-after-T-back=0, r reset-required=2)`.
+is `DRILL RESULT: PASS (b revokes-after-T-back=0, c reissued-different=0, p passwords-after-T-back=0, r reset-required=1)`.
+
+CI runs the fenced drill: `.github/workflows/drill-auth-pitr.yml` (`ci/check_auth_pitr_drill.sh`) on a hosted runner, for a pull
+request that touches the drill files and on `workflow_dispatch`. It is a proof, not a required check. The job fails unless the
+VERDICT is `PASS`: the drill exited 0, the console has the exact line `DRILL RESULT: PASS (b revokes-after-T-back=0,
+c reissued-different=0, p passwords-after-T-back=0, r reset-required=1)`, the console has the line `AUTH PASSWORD on the restored
+copy: old password accepted=0 of 1, new password accepted=0 of 1 (...)`, and `attempt-password-T-pitr.json` shows 2 attempts and
+`hash_null_rows` = 1. The upload runs only after a complete scan (the `scan_complete` output of the drill step); a scan that could not finish publishes nothing but `VERDICT`, and the job log shows `FAIL:` lines. A scan is not complete when an evidence file could not be copied into the staging directory, when a file list was not read to its end, or when the secret inventory is empty or incomplete: a `*secrets*.json` that is not exactly one JSON document (a 0-byte file included), an evidence directory that cannot be listed, or a drill that exited 0 with no Postgres password or no `drill-password-secrets.json` value. The artifact is assembled in a private sibling directory and moved into place by one rename; a failed write, copy, rename or cleanup adds a `FAIL: publishing: ...` line after the first cause, and there is no upload. The artifact `auth-pitr-drill-<run id>-<attempt>` holds `console.txt`, `VERDICT` and the evidence result files
+(`*.txt`, `*.json`, `drill.log`; never a `*secrets*` file). Before the upload the job scans the artifact directory for the Postgres passwords, the values of the
+`*secrets*.json` files, a DSN with a password and a JWT; a file with a hit is removed from the artifact, named in `VERDICT` (the
+name only) and the job fails. The drill console goes to a file, not to the job log of a public repository: a clean console is printed to the job log after the scan, and a hit prints only `FAIL: leak in <file>` lines. On a host without `capped.sh` set `DRILL_CAPPED` to
+`scripts/drill-capped-timeout.sh` (`-t SECONDS -- CMD`), and `DRILL_GO_CACHE_ROOT` to a writable directory for the Go caches
+(default: the Go cache root of the drill host); the drill stops with exit 2 when the capper, the cache root or `/proc/loadavg` is not usable.
 
 How `b` is counted: in the unfenced drill it is every credential revoked (or principal disabled) after T that is not revoked on
 the PITR copy, absent rows included (a credential created and revoked after T does not exist on the copy). In the fenced drill
@@ -313,23 +325,21 @@ unfenced (`legacy_revokes_after_target_that_came_back` is 2, and they count in `
 So the unfenced baseline `b` is larger than in the fenced-drill run below. The attempt secrets live in
 `attempt-secrets.json` of the evidence directory (mode 0600, values made for the drill; nothing prints or passes them as an argument).
 
-The drill also proves the password reset. Before T it creates two users with a password: one through the
-auth-service identity store (`ProvisionLocal`: `auth.users` and its `public.users` row) and one go-api-only user
-(`public.users` only). After T both change the password: the first through `SetPasswordHashFor` (the real write:
-`password_updated_at`, `legacy_token_version` and the `public.users` row's `token_version`), the second with the statement of go-api's
-change-password route (`internal/api/session/changepassword.go`; a unit cell pins the statement, so a change of the handler
-turns it red). On each restored copy the drill runs the login decision of auth-service (`local.Service.Login`) as the
-unprivileged runtime role, four tries: the old and the new password of each user. The end-of-WAL copy must accept the new
-and refuse the old password. The unfenced PITR copy must accept the old password and refuse the new one: that is the gap
-(`attempt-password-T-pitr.json`, `old_password_accepted` = 2). The fenced PITR copy must refuse all four as
-`password_unavailable` (the restored hash is NULL, so the new password is refused too: a reset is required; go-api answers
-the same state with "Password login not available for this account"), the three restored hash rows
-(`auth.users` hash and algorithm, and the two `public.users` hashes) must be NULL (`hash_null_rows` = 3), and the users
-that `force_password_reset` names for the sections `auth.users.password` and `public.users.password` must be exactly the
-two users. In the result line `p` is the number of users whose old password still logs in on the PITR copy (GAP unfenced,
-must be 0 fenced) and `r` is the number of users named for a reset (2 fenced). The passwords live in
-`drill-password-secrets.json` of the evidence directory (mode 0600, made at run time; nothing prints or passes them as an
-argument). The fenced-drill run below was made before this check: their result line has two counts.
+The drill also proves the password reset. Before T it creates one user with a password through the auth-service identity
+store (`ProvisionLocal`: `auth.users` and its `public.users` row). After T the user changes the password through
+`SetPasswordHashFor` (the real write: `password_updated_at`, `legacy_token_version` and the `public.users` row's
+`token_version`). The drill has no go-api-only user: auth-service owns users, so the served login reads `auth.users`. On
+each restored copy the drill runs the login decision of auth-service (`local.Service.Login`) as the unprivileged runtime
+role, two tries: the old and the new password (`auth-old`, `auth-new`). The end-of-WAL copy must accept the new and
+refuse the old password. The unfenced PITR copy must accept the old password and refuse the new one: that is the gap
+(`attempt-password-T-pitr.json`, `old_password_accepted` = 1). The fenced PITR copy must refuse both tries as
+`password_unavailable` (the restored hash is NULL, so the new password is refused too: a reset is required), the restored
+`auth.users` hash and algorithm must be NULL (`hash_null_rows` = 1), and the users that `force_password_reset` names for the
+sections `auth.users.password` and `public.users.password` must be exactly that one user. In the result line `p` is the
+number of users whose old password still logs in on the PITR copy (GAP unfenced, must be 0 fenced) and `r` is the number
+of users named for a reset (1 fenced). The password lives in `drill-password-secrets.json` of the evidence directory (mode
+0600, made at run time; nothing prints or passes it as an argument). The results below were recorded with the earlier
+two-user drill (four tries, `hash_null_rows` = 3, `r` = 2).
 
 Result of the password drill: fenced `DRILL RESULT: PASS (b
 revokes-after-T-back=0, c reissued-different=0, p passwords-after-T-back=0, r reset-required=2)`; the fenced PITR copy

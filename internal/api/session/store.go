@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 )
@@ -115,18 +114,6 @@ func (h handlers) userByProvider(ctx context.Context, tx pgx.Tx, providerUserID,
 		return nil, err
 	}
 	return scanUsers(rows)
-}
-
-// touchLastLogin is setattr(user, "last_login_at", now) flushed: users has
-// an onupdate on updated_at, so the UPDATE writes it too. While auth-service
-// owns users it writes nothing: the sign-in goes on and auth-service owns the
-// last sign-in.
-func touchLastLogin(ctx context.Context, tx pgx.Tx, id uuid.UUID, now time.Time) error {
-	if usersowned.RefuseWhileUsersOwned(usersowned.On()) != nil {
-		return nil
-	}
-	_, err := tx.Exec(ctx, `UPDATE users SET last_login_at = $2, updated_at = $2 WHERE id = $1::uuid`, id, now.UTC())
-	return err
 }
 
 // membershipRow is the memberships columns the routes read.

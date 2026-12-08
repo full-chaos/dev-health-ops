@@ -46,9 +46,8 @@ spec:
       containers:
         - name: auth-migrate
           image: {{ include "dev-health.authMigrateImage" . }}
-          {{- $defer := include "dev-health.authDeferGrantNarrowing" . }}
           {{- with include "dev-health.authAckGrantNarrowing" . }}
-          args: [{{ . | quote }}{{ with $defer }}, {{ . | quote }}{{ end }}]
+          args: [{{ . | quote }}]
           {{- end }}
           imagePullPolicy: {{ $m.image.pullPolicy }}
           env:
@@ -68,6 +67,10 @@ spec:
             {{- end }}
             {{- if eq (include "dev-health.ssoProvidersOwned" .) "true" }}
             - name: AUTH_SSO_PROVIDERS_OWNED
+              value: "true"
+            {{- end }}
+            {{- if eq (include "dev-health.orgWritesOwned" .) "true" }}
+            - name: AUTH_ORG_WRITES_OWNED
               value: "true"
             {{- end }}
             {{- $readers := concat $m.sessionReaderRoles (compact (list (trim (toString $m.sessionReaders.goApi)) (trim (toString $m.sessionReaders.queryApi)))) | uniq }}
@@ -98,6 +101,9 @@ spec:
               value: {{ . | quote }}
             - name: AUTH_REPO_IDENTITY_CALLER_ROLES
               value: {{ join "," $m.repoIdentity.callerRoles | quote }}
+            {{- end }}
+            {{- with include "dev-health.otelEnabledEnv" (dict "context" $ "extraEnv" (list)) }}
+            {{- . | trim | nindent 12 }}
             {{- end }}
           resources:
             {{- toYaml $m.resources | nindent 12 }}

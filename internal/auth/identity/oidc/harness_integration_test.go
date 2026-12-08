@@ -102,7 +102,7 @@ func buildEnv(t *testing.T) (*itEnv, error) {
 		return nil, err
 	}
 	envRole = role
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		return nil, err
 	}
 	for _, grant := range testGrants {
@@ -259,8 +259,8 @@ func newHarness(t *testing.T, opts harnessOpts) *harness {
 		requestID: uuid.NewString()}
 	h.issuer = idp.server.URL + "/tenant/" + uuid.NewString()
 	stores := [2]*identity.Store{}
-	for i, owns := range []bool{false, true} {
-		store, err := identity.New(identity.Config{Pool: env.runtime, Schema: env.schema, UsersOwnedByAuth: owns})
+	for i := range stores {
+		store, err := identity.New(identity.Config{Pool: env.runtime, Schema: env.schema})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -379,14 +379,24 @@ VALUES ($1, $2, $3, $4)`, uuid.New(), userID, orgID, role); err != nil {
 }
 
 // seedOIDCMember seeds a go-api account of this subject, bound to the provider
-// row, as a member of the provider's organization, so its sign-in is a
-// membership hit.
+// row and projected into auth (as the users backfill holds it), as a member of
+// the provider's organization, so its sign-in re-links it and is a membership
+// hit.
 func (h *harness) seedOIDCMember(t *testing.T, subject, email string) uuid.UUID {
 	t.Helper()
 	user := h.seedPublicUser(t, email, "oidc", subject)
 	h.bindSSO(t, user, h.providerID)
 	h.seedMembership(t, user, h.orgID, "member")
+	h.project(t, user)
 	return user
+}
+
+// project copies a seeded go-api account into auth.principals and auth.users, as the users backfill does.
+func (h *harness) project(t *testing.T, user uuid.UUID) {
+	t.Helper()
+	if err := h.store.Project(context.Background(), user); err != nil {
+		t.Fatalf("project: %v", err)
+	}
 }
 
 // bindSSO binds a go-api OIDC or SAML account to its provider row, as go-api writes it since pgmigrate revision 0155.
@@ -401,16 +411,19 @@ func (h *harness) bindSSO(t *testing.T, user, provider uuid.UUID) {
 // the identity store's explicit audited link.
 func (h *harness) link(t *testing.T, key ExternalKey, email string) uuid.UUID {
 	t.Helper()
-	ctx := context.Background()
 	id := h.seedPublicUser(t, email, "local", "")
-	if err := h.store.Project(ctx, id); err != nil {
-		t.Fatalf("project: %v", err)
-	}
-	if _, err := h.store.LinkIdentity(ctx, identity.ExternalKey{Issuer: key.Issuer, Provider: identity.Provider(key.Provider),
-		Subject: key.Subject}, id, identity.Actor{}); err != nil {
+	h.linkAccount(t, id, key)
+	return id
+}
+
+// linkAccount projects a seeded go-api account and links key to it, as the users backfill carries its identity.
+func (h *harness) linkAccount(t *testing.T, user uuid.UUID, key ExternalKey) {
+	t.Helper()
+	h.project(t, user)
+	if _, err := h.store.LinkIdentity(context.Background(), identity.ExternalKey{Issuer: key.Issuer, Provider: identity.Provider(key.Provider),
+		Subject: key.Subject}, user, identity.Actor{}); err != nil {
 		t.Fatalf("link: %v", err)
 	}
-	return id
 }
 
 func (h *harness) count(t *testing.T, sql string, args ...any) int {

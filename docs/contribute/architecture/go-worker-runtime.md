@@ -469,8 +469,9 @@ Two in-archive member skips are recorded the same way: `compression_ratio`
 cause); a second member of the same artifact with the same cause, or a second read of the same artifact, adds to the count
 but not to the sample. A walk that reads a run again inside one unit (a re-anchored page, or the inclusive boundary second
 of a peeled range) does not count a deterministic skip again while its marker is still in the sample: `artifact_expired`,
-`artifact_oversized`, `unreadable_archive` and the member causes (`malformed`, `unreadable`, `unsafe_doctype`,
-`compression_ratio`, `archive_entry_cap`). The run's completeness row still carries the loss. These cases still count
+`artifact_oversized`, `unreadable_archive`, `per_run_cap` of an artifact refused by the run's artifact cap or report bounds, the aggregate markers (`aggregate_of_parts`, `aggregate_mismatch`), and the member
+causes (`malformed`, `unreadable`, `unsafe_doctype`, `compression_ratio`, `archive_entry_cap`). The run's completeness
+row still carries the loss. These cases still count
 again, by design:
 
 - `artifact_unavailable` is counted per failed look: a later look can read the artifact, so a replay is new information.
@@ -480,7 +481,9 @@ again, by design:
   `dev_health_provider_artifact_skipped_total` reads higher than the number of distinct artifacts. Only its rise above
   zero is meaningful (the `ProviderArtifactSkipsSustained` alert reads only that).
 - Run-level observations (`per_run_cap`, `per_run_page_budget`, `aggregate_of_parts`, `aggregate_mismatch`) count each
-  read of the run, and `reports_skipped` sums them with the rest.
+  read of the run, and `reports_skipped` sums them with the rest. `per_run_page_budget` for `run_artifacts` is the fixed
+  one-page artifact listing of a run: the same page comes back on every walk, so it does not hold the watermark;
+  for `run_jobs` it does.
 
 None of these change the watermark, `reports_complete`, the run's verdict or the partial-success reason.
 
@@ -1621,7 +1624,20 @@ topology](#queue-topology)):**
   `devhealth_sync_coverage_cache_invalidations_emitted_total{provider}` and
   `..._consumed_total{provider}`; `emitted - consumed > 0` is the alert.
   `invalidate_cache_for_event` now bumps the same epoch, so the webhook
-  producer clears the home cache too. **Deployment coupling:** the Python
+  producer clears the home cache too. The metrics_daily finalize
+  (`daily.FinalizeHandler`) bumps the same epoch after `CompleteFinalize`
+  commits, because the post-sync daily metrics land after the sync-run bump
+  (5s bound; failure logs
+  `daily finalize: coverage cache epoch bump failed after commit` with
+  `dependency=valkey`, counts
+  `daily_finalize_coverage_cache_bump_failed_total`, and never fails the
+  committed finalize). With `VALKEY_URI` set, the daily family opens Valkey on
+  the first finalize, not at boot: the bump is optional, so an
+  unreachable Valkey costs the bump only and never stops the worker group
+  that serves `metrics` (and with it its other queues). A failed open is tried
+  again on the next finalize. With `VALKEY_URI` unset, the family builds
+  without the bump and logs a warning.
+  **Deployment coupling:** the Python
   API reads `REDIS_URL`, the Go worker reads `VALKEY_URI`; both must name
   the SAME Valkey and DB — every checked-in deployment uses
   `redis://valkey:6379/1`, and `internal/storage/valkey/factory.go`'s

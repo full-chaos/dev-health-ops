@@ -910,11 +910,12 @@ func takeTimeTouchedDaysDrainAMissingCheckedColumnIsCountedNotFatal(t *testing.T
 }
 
 // A pass that stops leaves the runs it read unchecked: the next pass reads them
-// again.
+// again, and once the mark has landed it stamps them.
 func takeTimeTouchedDaysDrainAStopLeavesTheRunsUnchecked(t *testing.T, ctx context.Context, rig *drainRig) {
 	orgID := uuid.NewString()
 	day := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
-	touchedEvent(t, ctx, rig.touchedRig, orgID, day.AddDate(0, 0, -1), uuid.NewString(), "touched", time.Now().UTC().Add(-5*time.Hour))
+	repo := uuid.NewString()
+	touchedEvent(t, ctx, rig.touchedRig, orgID, day.AddDate(0, 0, -1), repo, "touched", time.Now().UTC().Add(-5*time.Hour))
 	_, newest := drainBatches(t, ctx, rig, orgID, 3)
 	rig.drain(t, nil, nil).DrainTouchedDays(ctx, orgID, "e:"+newest[0])
 	if got := rig.observer.count(drainEventChainStopped); got != 1 {
@@ -926,6 +927,41 @@ func takeTimeTouchedDaysDrainAStopLeavesTheRunsUnchecked(t *testing.T, ctx conte
 	}
 	if checked != 0 {
 		t.Fatalf("%d runs are stamped checked after a pass that stopped, want 0", checked)
+	}
+	runs, _, err := rig.productionRuns().store.TouchedMarkingRunsToCheck(ctx, orgID, "", 24*time.Hour, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := map[string]bool{}
+	for _, run := range runs {
+		read[run.RunID] = true
+	}
+	if !read[newest[0]] || !read[newest[1]] {
+		t.Fatalf("runs read after the stop = %v, want the runs the stopped pass read, %v", read, newest)
+	}
+	// markOfPassMissing stops while the key is pending; a later dispatched event ends the key, so pass 2 stamps.
+	touchedEvent(t, ctx, rig.touchedRig, orgID, day.AddDate(0, 0, -1), repo, "dispatched", time.Now().UTC())
+	rig.reset()
+	rig.drain(t, nil, nil).DrainTouchedDays(ctx, orgID, "e:"+newest[0])
+	if got := rig.observer.count(drainEventChainStopped); got != 0 {
+		t.Fatalf("chain_stopped_mark_missing = %d after the mark landed, want 0", got)
+	}
+	var unchecked int
+	if err := rig.touchedRig.pool.QueryRow(ctx, `SELECT count(*) FROM public.daily_metrics_runs WHERE org_id = $1::uuid AND touched_checked_at IS NULL AND touched_take_at IS NOT NULL`, orgID).Scan(&unchecked); err != nil {
+		t.Fatal(err)
+	}
+	if unchecked != 0 {
+		t.Fatalf("%d runs are still unchecked after the second pass, want 0", unchecked)
+	}
+	if stamp := checkedAt(t, ctx, rig.touchedRig, newest[1]); stamp == nil {
+		t.Fatal("the run read by the stopped pass has no touched_checked_at after the second pass")
+	}
+	runs, _, err = rig.productionRuns().store.TouchedMarkingRunsToCheck(ctx, orgID, "", 24*time.Hour, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("%d runs read after the second pass stamped them, want 0", len(runs))
 	}
 }
 

@@ -144,7 +144,7 @@ func newEnv(t *testing.T) (*env, error) {
 		return nil, fmt.Errorf("create role: %w", err)
 	}
 	closers = append(closers, func() { containers.DropRole(admin0, role, func(string, ...any) {}) })
-	if _, err := authschema.Apply(ctx, admin0, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin0, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		return nil, fmt.Errorf("authschema.Apply: %w", err)
 	}
 	e := &env{admin: admin0, authBarrier: &barrier{}, goBarrier: &barrier{}, goLog: &syncBuffer{}}
@@ -170,15 +170,15 @@ func newEnv(t *testing.T) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	if e.members, err = membership.New(membership.Config{Pool: e.runtime, Schema: schema, OwnsUsers: true}); err != nil {
+	if e.members, err = membership.New(membership.Config{Pool: e.runtime, Schema: schema}); err != nil {
 		return nil, err
 	}
 	e.inviteKey = "lockorder-invite-key-" + uuid.NewString()
-	if e.invites, err = invite.New(invite.Config{Pool: e.runtime, Schema: schema, OwnsUsers: true, Memberships: e.members,
+	if e.invites, err = invite.New(invite.Config{Pool: e.runtime, Schema: schema, Memberships: e.members,
 		Secret: e.inviteKey, AcceptSecrets: []string{e.inviteKey}}); err != nil {
 		return nil, err
 	}
-	if e.identity, err = identity.New(identity.Config{Pool: e.runtime, Schema: schema, UsersOwnedByAuth: true}); err != nil {
+	if e.identity, err = identity.New(identity.Config{Pool: e.runtime, Schema: schema}); err != nil {
 		return nil, err
 	}
 	successor, err := randomText(32)
@@ -186,7 +186,7 @@ func newEnv(t *testing.T) (*env, error) {
 		return nil, err
 	}
 	if e.sessions, err = authsession.New(authsession.Config{Pool: e.runtime, Schema: schema,
-		SuccessorKey: contracts.NewSecretString(successor), UsersOwned: true, PlatformRolesOwned: true}); err != nil {
+		SuccessorKey: contracts.NewSecretString(successor), PlatformRolesOwned: true}); err != nil {
 		return nil, err
 	}
 	if e.platform, err = platformrole.New(platformrole.Config{Pool: e.runtime, Schema: schema}); err != nil {
@@ -516,11 +516,28 @@ func (e *env) deleteOrg(ctx context.Context, org uuid.UUID) response {
 	return e.call(ctx, e.root, http.MethodDelete, "/api/v1/admin/orgs/"+org.String(), nil)
 }
 
-func (e *env) acceptInvite(ctx context.Context, user uuid.UUID, token string) response {
-	bearer, err := e.token(user)
+// signedIn starts a real auth-service session of user (an auth.sessions row
+// with no organization) and returns a routed access token whose sid names it.
+// go-api's accept and onboard send that sid to the issue route as the session
+// the new one supersedes, so their bearer must name a session auth-service
+// holds. Call it before a cell arms a barrier or starts a party: the session
+// write must not join the choreography.
+func (e *env) signedIn(t *testing.T, ctx context.Context, user uuid.UUID) (string, authsession.Issued) {
+	t.Helper()
+	issued, err := e.sessions.Create(ctx, user, nil, []string{"pwd"})
 	if err != nil {
-		return response{status: -1, raw: err.Error()}
+		t.Fatalf("fixture: sign in %s: %v", user, err)
 	}
+	sid := issued.Session.ID
+	bearer, err := e.tokens.Mint(edtokens.Claims{UserID: user, SessionID: &sid})
+	if err != nil {
+		t.Fatalf("fixture: token of %s: %v", user, err)
+	}
+	return bearer, issued
+}
+
+// acceptInvite is go-api's accept-invite with bearer (see signedIn).
+func (e *env) acceptInvite(ctx context.Context, bearer, token string) response {
 	return e.call(ctx, bearer, http.MethodPost, "/api/v1/auth/accept-invite", map[string]any{"token": token})
 }
 

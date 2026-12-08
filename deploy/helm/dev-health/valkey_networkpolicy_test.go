@@ -6,18 +6,18 @@ import (
 	"testing"
 )
 
-// CHAOS-13346: with networkPolicy.enabled the in-chart Valkey admits TCP 6379 from its 8 real clients (plus valkey.networkPolicy.extraPeers,
+// CHAOS-13346: with networkPolicy.enabled the in-chart Valkey admits TCP 6379 from its 9 real clients (plus valkey.networkPolicy.extraPeers,
 // default none), sends nothing, and leaves the release-wide policy. Pods that only envFrom the shared ConfigMap hold a URL but are not admitted.
 // Every check reads the render.
 
 var valkeyURLNames = []string{"VALKEY_URI", "REDIS_URL", "AUTH_VALKEY_URI"}
 
-var valkeyProdShape = append(append(append([]string{}, authBase...), authValkey...),
+var valkeyProdShape = append(append(append([]string{}, goAPIPhase4Inputs...), authValkey...),
 	"--set", "networkPolicy.enabled=true", "--set", "goWorkers.pgbouncer.postgres.networkPolicyCIDR=10.0.0.0/24",
 	"--set", "goApi.enabled=true", "--set", "goApi.internal.enabled=true", "--set", "queryApi.enabled=true", "--set", "valkey.networkPolicy.enabled=true")
 
 var valkeyClientWorkloads = []string{
-	"a-dev-health-auth-service", "a-dev-health-go-api", "a-dev-health-go-stream-external", "a-dev-health-go-stream-ingest",
+	"a-dev-health-auth-service", "a-dev-health-go-api", "a-dev-health-go-heavy", "a-dev-health-go-stream-external", "a-dev-health-go-stream-ingest",
 	"a-dev-health-go-stream-pagerduty", "a-dev-health-go-sync", "a-dev-health-go-sync-provider", "a-dev-health-web",
 }
 
@@ -110,7 +110,7 @@ func peerMatches(peer any, labels map[string]string) bool {
 	return true
 }
 
-func TestValkeyPolicyAdmitsExactlyTheEightClients(t *testing.T) {
+func TestValkeyPolicyAdmitsExactlyTheNineClients(t *testing.T) {
 	docs, workloads := valkeyRender(t, valkeyProdShape...)
 	policy := valkeyPolicy(docs)
 	if policy == nil {
@@ -143,7 +143,7 @@ func TestValkeyPolicyAdmitsExactlyTheEightClients(t *testing.T) {
 			t.Errorf("peer %v is not one pod selector with labels", p)
 		}
 	}
-	// (i) allowed set == the 8 clients
+	// (i) allowed set == the 9 clients
 	var allowed []string
 	for _, w := range workloads {
 		for _, p := range peers {
@@ -260,7 +260,7 @@ func TestValkeyGateRendersNetworkPolicyObjectsOnly(t *testing.T) {
 	}
 }
 
-func TestValkeyExtraPeersAreAdmittedAndDefaultKeepsTheEight(t *testing.T) {
+func TestValkeyExtraPeersAreAdmittedAndDefaultKeepsTheNine(t *testing.T) {
 	extra := append(append([]string{}, valkeyProdShape...), "--set-json", `valkey.networkPolicy.extraPeers=[{"matchLabels":{"app.kubernetes.io/component":"collector","app.kubernetes.io/name":"otel-collector"}}]`)
 	docs, _ := valkeyRender(t, extra...)
 	policy := valkeyPolicy(docs)

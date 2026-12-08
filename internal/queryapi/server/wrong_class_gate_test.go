@@ -418,6 +418,9 @@ func runQueryAPIGate(t *testing.T, divergences map[string]string, errorf func(fo
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := wrongclass.CarriesTheDeletedClasses(classes); err != nil {
+		t.Fatal(err)
+	}
 	a := newRigA(t)
 	var restB []string
 	for key := range a.unbuilt {

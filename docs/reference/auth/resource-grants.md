@@ -99,7 +99,7 @@ The decision gives one of these reasons when it denies: `grant_expired`, `grant_
 ## Write routes
 
 The three routes are dark: no go-api route calls them yet, and no read or list route for grants is on the main branch.
-They are served with the other provisioning routes (`AUTH_MEMBERSHIP_ROUTES`), they need `AUTH_USERS_OWNED`, and
+They are served with the other provisioning routes (`AUTH_MEMBERSHIP_ROUTES`) and
 they take the session issuer service credential or the go-api workload token. Their rows are in the
 [endpoint profiles](endpoint-profiles.md).
 
@@ -128,7 +128,6 @@ The answer is the same for all three: `grant_id`, `organization_id`, `principal_
 | 400 | `nothing_to_change` | An update names no role and no expiry, or both `expires_at` and `clear_expiry`. |
 | 403 | `admin_required`, `principal_deactivated`, `superuser_required` | The actor rule refuses. A grant that does not exist and a grant of another organization answer an actor the same way. |
 | 404 | `grant_not_found`, `organization_not_found`, `principal_not_found` | The row is not there, for an actor the rule allows. |
-| 409 | `users_not_owned` | Users are not owned by auth-service. |
 | 409 | `organization_suspended` | The organization is suspended. |
 | 409 | `grantee_not_member` | The grantee is not an active member of the organization. |
 | 409 | `already_granted` | A live grant of the same principal, role and key exists. |

@@ -29,13 +29,14 @@ func TestReportCompletenessNote(t *testing.T) {
 	}
 }
 
-// Every chart of the daily test rows that is not pooled gets the note; a chart of another table and a pooled chart of
-// the test table do not.
+// Every chart of the daily test rows that is not pooled gets the note; a pooled chart of the test table (suite duration) gets it too, from the daily rows of the same key range; a chart of
+// another table, pooled or not, does not.
 func TestReportCompletenessAppliesToTheDailyTestRateCharts(t *testing.T) {
 	asOf := time.Date(2026, 2, 20, 0, 0, 0, 0, time.UTC)
 	for metric, want := range map[string]bool{
 		"pass_rate": true, "flake_rate": true, "retry_dependency_rate": true, "failure_recurrence_score": true,
-		"suite_duration_p95_seconds": false, "success_rate": false,
+		"suite_duration_p95_seconds": true, "suite_duration_p50_seconds": true,
+		"p95_duration_seconds": false, "success_rate": false,
 	} {
 		definition, ok := supportedMetrics[metric]
 		if !ok {
@@ -79,5 +80,27 @@ func TestReportCompletenessQueryReadsTheChartRows(t *testing.T) {
 				t.Errorf("group %q: an alias shadows the column %s:\n%s", spec.GroupBy, column, statement)
 			}
 		}
+	}
+}
+
+// A pooled suite duration chart reads its completeness from the daily test rows (the pooled source holds samples, no
+// counts), with the owner join of a rate chart, and keeps a repository day whose stored percentile is NULL: that day's
+// samples are still a day of the chart.
+func TestReportCompletenessQueryOfAPooledSuiteChartReadsTheDailyRows(t *testing.T) {
+	asOf := time.Date(2026, 2, 20, 0, 0, 0, 0, time.UTC)
+	definition := chartDefinition(ChartSpec{Metric: "suite_duration_p95_seconds"}, supportedMetrics["suite_duration_p95_seconds"], asOf)
+	spec := ChartSpec{Metric: "suite_duration_p95_seconds", ChartType: "bar", GroupBy: "team", OrganizationID: "org-1", FilterTeams: []string{"team-1"}}
+	statement, _, err := reportCompletenessQuery(spec, definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(statement, "testops_suite_runs") || strings.Contains(statement, "pooled_durations") {
+		t.Errorf("the completeness read takes the pooled sample source:\n%s", statement)
+	}
+	if strings.Contains(statement, "suite_duration_p95_seconds IS NOT NULL") {
+		t.Errorf("a repository day with a NULL stored percentile is left out of the completeness read:\n%s", statement)
+	}
+	if !strings.Contains(statement, "own.owned_repo_id") {
+		t.Errorf("a team chart's completeness read has no owner join:\n%s", statement)
 	}
 }

@@ -67,6 +67,10 @@ func (handler GitLabRepositoryRouteHandler) Collect(
 	var payload repositoryPayload
 	path := providerRelativePath(&counted, "api", "v4", "projects", projectID)
 	if err := fetchObjectRoute(ctx, &counted, gitlabProjectRoute, path, &payload); err != nil {
+		numericID, _ := strconv.ParseInt(projectID, 10, 64)
+		if batch, tombstoned := gitlabRepositoryTombstone(ctx, handler.RepoIdentity, claim, numericID, &counted, err, normalizedAt, &requests); tombstoned {
+			return batch, nil
+		}
 		return CompleteRouteBatch{}, err
 	}
 	parsedProjectID, err := payload.ID.Int64()

@@ -26,7 +26,6 @@ type env struct {
 	admin    *pgxpool.Pool
 	runtime  *pgxpool.Pool
 	store    *Store
-	notOwned *Store
 	identity *identity.Store
 }
 
@@ -81,7 +80,7 @@ func newEnv(t *testing.T) (*env, error) {
 		return nil, fmt.Errorf("create role: %w", err)
 	}
 	closers = append(closers, func() { containers.DropRole(admin, role, func(string, ...any) {}) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		return nil, fmt.Errorf("authschema.Apply: %w", err)
 	}
 	cfg := admin.Config().Copy()
@@ -96,19 +95,15 @@ func newEnv(t *testing.T) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	store, err := New(Config{Pool: runtime, Schema: schema, OwnsUsers: true})
+	store, err := New(Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		return nil, err
 	}
-	notOwned, err := New(Config{Pool: runtime, Schema: schema})
+	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		return nil, err
 	}
-	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
-	if err != nil {
-		return nil, err
-	}
-	return &env{admin: admin, runtime: runtime, store: store, notOwned: notOwned, identity: id}, nil
+	return &env{admin: admin, runtime: runtime, store: store, identity: id}, nil
 }
 
 func allowAll(context.Context, audit.TxOps, Locked) error { return nil }
@@ -438,18 +433,6 @@ func TestRevisionConflictWritesNothing(t *testing.T) {
 	}
 	if got := e.rows(t, ctx, org, user); got != (rows{"member", "active", "member"}) {
 		t.Fatalf("rows after conflict = %+v", got)
-	}
-}
-
-func TestEveryVerbRefusesWhenUsersAreNotOwned(t *testing.T) {
-	e := getEnv(t)
-	ctx := context.Background()
-	org, user := e.seedOrg(t, ctx), e.seedUser(t, ctx)
-	if _, err := e.notOwned.Add(ctx, Change{OrgID: org, PrincipalID: user, Role: "member", Authorize: allowAll}); !errors.Is(err, ErrNotOwned) {
-		t.Fatalf("Add with users not owned = %v, want ErrNotOwned", err)
-	}
-	if got := e.rows(t, ctx, org, user); got != (rows{}) {
-		t.Fatalf("rows = %+v, want none", got)
 	}
 }
 

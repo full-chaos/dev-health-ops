@@ -3,8 +3,10 @@ package providersync
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -316,6 +318,41 @@ func TestGitHubTestsOracleReplayReportPlanner(t *testing.T) {
 	oracle, chunked := oracleReplayPlanner(t, "Collect"), oracleReplayPlanner(t, "CollectChunks")
 	if !reflect.DeepEqual(oracle, chunked) {
 		t.Errorf("artifact lists of %v: Collect %v, CollectChunks %v", cutDedupIDs, oracle, chunked)
+	}
+}
+
+// A run with an aggregate_mismatch is not read whole, so the unit reads it again and logs the mismatch warning on each read
+// (the ops guide says so). The warning holds only the keys its site writes.
+func TestGitHubTestsAggregateMismatchWarnsOnEachReadOfTheRun(t *testing.T) {
+	var logged bytes.Buffer
+	swapDefaultLogger(t, slog.New(slog.NewJSONHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	reads := oracleReplayPlanner(t, "CollectChunks")[slices.Index(cutDedupIDs, 5004)]
+	if reads < 2 {
+		t.Fatalf("run 5004 listed %d times, want at least 2: the layout must read the mismatch run again", reads)
+	}
+	wantKeys := []string{"artifact_ids", "dataset", "level", "msg", "provider", "repository", "run", "time", "unit"}
+	warnings := 0
+	for _, line := range strings.Split(strings.TrimSpace(logged.String()), "\n") {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if record["msg"] != "provider run report artifacts match by case identity but fail the lossless check" {
+			continue
+		}
+		warnings++
+		keys := make([]string, 0, len(record))
+		for key := range record {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		if !slices.Equal(keys, wantKeys) || record["level"] != "WARN" || fmt.Sprint(record["run"]) != "5004" || record["artifact_ids"] != "53,51,52" {
+			t.Fatalf("warning %q: want keys %v, level WARN, run 5004 and artifact ids 53,51,52", line, wantKeys)
+		}
+	}
+	t.Logf("run 5004: %d reads, %d mismatch warnings", reads, warnings)
+	if warnings != reads {
+		t.Fatalf("%d mismatch warnings for run 5004, want one per read (%d reads)", warnings, reads)
 	}
 }
 

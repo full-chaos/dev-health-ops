@@ -72,7 +72,7 @@ func TestPlatformRolesOwnedTrueNeedsUsersOwned(t *testing.T) {
 	for name, args := range map[string][]string{
 		"phase 3":       phaseArgs(3, "--set", "authService.platformRolesOwned=true"),
 		"phase 4 goApi": phaseArgs(4, "--set", "authService.usersOwnedStage=goApi", "--set", "authService.platformRolesOwned=true"),
-		"go-api only":   {"--set", "goApi.enabled=true", "--set", "authService.platformRolesOwned=true"},
+		"phase 0":       {"--set", "authService.phase=0", "--set", "authService.platformRolesOwned=true"},
 		"not a boolean": phaseArgs(4, "--set", "authService.platformRolesOwned=yes"),
 	} {
 		_, out, err := renderAuth(t, args...)
@@ -152,5 +152,33 @@ func TestPlatformRolesOwnedReachesTheRiverStepWithTheHookOff(t *testing.T) {
 		if value, set := containerEnvValue(t, job, platformRolesEnv); set != owned || (owned && value != "true") {
 			t.Errorf("owned=%v: migrate Job %s=%q set=%v", owned, platformRolesEnv, value, set)
 		}
+	}
+}
+
+// migrations.hook.extraEnv is appended after the entries the chart renders on the River step and would shadow the
+// switch rendered there, so the name is refused in it, whatever the value, with the River hook on, off, or the
+// migration hook disabled.
+func TestPlatformRolesOwnedIsRefusedInTheMigrationHookExtraEnv(t *testing.T) {
+	t.Parallel()
+
+	const want = "migrations.hook.extraEnv must not set " + platformRolesEnv
+	for _, value := range []string{"maybe", "true", "false"} {
+		for _, site := range riverOrgProvisioningSites {
+			extra := []string{"--set", "migrations.hook.extraEnv[0].name=" + platformRolesEnv, "--set-string", "migrations.hook.extraEnv[0].value=" + value}
+			_, out, err := renderAuth(t, riverSiteArgs(site.name, extra...)...)
+			if err == nil {
+				t.Errorf("%s: migrations.hook.extraEnv %s=%s rendered, want the refusal %q", site.name, platformRolesEnv, value, want)
+			} else if !strings.Contains(out, want) {
+				t.Errorf("%s: migrations.hook.extraEnv %s=%s: refusal %.300q, want %q", site.name, platformRolesEnv, value, out, want)
+			}
+		}
+	}
+	args := phaseArgs(4, "--set", "migrations.hook.enabled=false", "--set", "migrations.hook.extraEnv[0].name="+platformRolesEnv,
+		"--set-string", "migrations.hook.extraEnv[0].value=maybe")
+	_, out, err := renderAuth(t, args...)
+	if err == nil {
+		t.Errorf("migrations.hook.enabled=false: migrations.hook.extraEnv %s=maybe rendered, want the refusal %q", platformRolesEnv, want)
+	} else if !strings.Contains(out, want) {
+		t.Errorf("migrations.hook.enabled=false: refusal %.300q, want %q", out, want)
 	}
 }

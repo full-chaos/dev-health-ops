@@ -32,8 +32,8 @@ func (e *env) lastLogin(t *testing.T, ctx context.Context, id uuid.UUID) (*time.
 // with the session's issued_at, to the microsecond, once per sign-in.
 func TestSignInStampsPublicLastLoginWhenUsersOwned(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
-	e.store = e.newStore(t, e.keyText, Config{UsersOwned: true})
+	e := newEnv(t, ctx)
+	e.store = e.newStore(t, e.keyText, Config{})
 	principal := e.principal(t, ctx)
 	e.publicUser(t, ctx, principal)
 	for i := 0; i < 2; i++ {
@@ -56,25 +56,11 @@ func TestSignInStampsPublicLastLoginWhenUsersOwned(t *testing.T) {
 	}
 }
 
-// Users not owned: go-api stamps; auth-service writes nothing to public.users.
-func TestSignInWritesNothingToPublicUsersWhenNotOwned(t *testing.T) {
-	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, false)
-	principal := e.principal(t, ctx)
-	e.publicUser(t, ctx, principal)
-	if _, err := e.store.CreateAudited(WithSignIn(ctx), principal, nil, []string{"pwd"}, signInEvent(principal)); err != nil {
-		t.Fatalf("CreateAudited: %v", err)
-	}
-	if last, _ := e.lastLogin(t, ctx, principal); last != nil {
-		t.Fatalf("last_login_at = %v, want NULL", last)
-	}
-}
-
 // A sign-in whose audit row fails leaves no session and no stamp.
 func TestSignInStampRollsBackWithTheSession(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
-	e.store = e.newStore(t, e.keyText, Config{UsersOwned: true})
+	e := newEnv(t, ctx)
+	e.store = e.newStore(t, e.keyText, Config{})
 	principal := e.principal(t, ctx)
 	e.publicUser(t, ctx, principal)
 	if _, err := e.admin.Exec(ctx, `CREATE FUNCTION auth.refuse_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit refused'; END $$;
@@ -97,8 +83,8 @@ func TestSignInStampRollsBackWithTheSession(t *testing.T) {
 // no session and no audit row.
 func TestSignInWithoutPublicUserFailsWhenUsersOwned(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
-	e.store = e.newStore(t, e.keyText, Config{UsersOwned: true})
+	e := newEnv(t, ctx)
+	e.store = e.newStore(t, e.keyText, Config{})
 	principal := uuid.New()
 	if _, err := e.admin.Exec(ctx, `INSERT INTO auth.principals (id, kind, display_name) VALUES ($1, 'user', 'auth-only')`, principal.String()); err != nil {
 		t.Fatalf("seed principal: %v", err)
@@ -119,8 +105,8 @@ func TestSignInWithoutPublicUserFailsWhenUsersOwned(t *testing.T) {
 // CreateAudited (the issueSession exchange) is not a sign-in: it never stamps.
 func TestCreateAuditedLeavesLastLoginUnchangedWhenUsersOwned(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
-	e.store = e.newStore(t, e.keyText, Config{UsersOwned: true})
+	e := newEnv(t, ctx)
+	e.store = e.newStore(t, e.keyText, Config{})
 	principal := e.principal(t, ctx)
 	e.publicUser(t, ctx, principal)
 	if _, err := e.store.CreateAudited(ctx, principal, nil, []string{"pwd"}, signInEvent(principal)); err != nil {
@@ -135,8 +121,8 @@ func TestCreateAuditedLeavesLastLoginUnchangedWhenUsersOwned(t *testing.T) {
 // stamp: no session, no audit row, public.users untouched.
 func TestSignInForADisabledPrincipalWritesNothingWhenUsersOwned(t *testing.T) {
 	ctx := testContext(t)
-	e := newEnvOwned(t, ctx, true)
-	e.store = e.newStore(t, e.keyText, Config{UsersOwned: true})
+	e := newEnv(t, ctx)
+	e.store = e.newStore(t, e.keyText, Config{})
 	principal := e.principal(t, ctx)
 	e.publicUser(t, ctx, principal)
 	planted := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

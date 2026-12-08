@@ -109,6 +109,20 @@ Read these separately from run status:
 - A collapsed record family reports one entry per child dataset, not one for the
   family as a whole. Each child carries its own watermark, so a family that
   looks current overall can still hold a badly stale child.
+- A test-results pair whose watermark moves while its coverage still shows a gap
+  is expected when the unit result lists `aggregate_mismatch` (component
+  `run_reports`) in `incomplete`: a group of a run's report artifacts could
+  not be proven redundant, so the group is kept, and the next window is read.
+  The gap itself holds only its interval. `incomplete` merges each component
+  and reason over the whole unit, so `aggregate_mismatch` and `per_run_cap` can
+  come from different runs; the stored per-run completeness record is the
+  retained verdict for that attempt, not proof that a later walk passed. A
+  `per_run_cap` for `run_reports` means reports of a run were over its report
+  bounds and were not written. A `per_run_cap` for `run_artifacts` means the
+  per-run artifact cap was reached; it may refuse unclassified ZIPs. Each
+  refused artifact has a `per_run_cap` marker in `skipped_artifacts`, or is
+  counted in `skipped_artifacts_overflow` and `skipped_artifact_cause_overflow`
+  when the sample of five is full.
 - The estimate of remaining ticks accounts for the configured watermark overlap.
   Each window re-reads that overlap, so one tick's forward progress is the
   window span minus the overlap; a large overlap means many more ticks than the

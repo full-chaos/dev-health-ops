@@ -311,6 +311,9 @@ func (service *NativeFinalizeSyncRunService) finalize(
 	if aggregate.errorCategory != "" {
 		resultPayload["error_category"] = aggregate.errorCategory
 	}
+	if aggregate.degradedCount > 0 {
+		resultPayload["degraded_units"] = aggregate.degradedCount
+	}
 	if aggregate.reason != "" {
 		// The first failed unit's fixed-vocabulary, value-free reason (CHAOS-7132).
 		resultPayload["reason"] = aggregate.reason
@@ -747,8 +750,10 @@ func (service *NativeFinalizeSyncRunService) checkpointSuccessfulComputeInputsPa
 }
 
 type finalizeAggregate struct {
-	successCount         int
-	failedCount          int
+	successCount int
+	failedCount  int
+	// degradedCount is the units counted in failedCount that ended success with a tombstone (CHAOS-9235).
+	degradedCount        int
 	errorCategory        string
 	reason               string
 	firstFailedUnitError *string
@@ -776,6 +781,16 @@ func (fold *finalizeFold) add(unit finalizeSyncRunUnit) {
 	aggregate := &fold.aggregate
 	switch unit.status {
 	case syncRunUnitStatusSuccess:
+		if unit.errorCategory == providersync.RepositoryNotVisibleReason {
+			// A repository the provider no longer shows wrote its tombstone and ended success, but the run must not
+			// read as a clean success: it keeps the status a failed not_found unit gave before the tombstone.
+			aggregate.failedCount++
+			aggregate.degradedCount++
+			if aggregate.errorCategory == "" {
+				aggregate.errorCategory = unit.errorCategory
+			}
+			return
+		}
 		aggregate.successCount++
 	case syncRunUnitStatusFailed:
 		aggregate.failedCount++

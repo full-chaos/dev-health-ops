@@ -1,6 +1,6 @@
 {
   "accepted_credential_classes": [
-    "effective_principal_envelope",
+    "workload_token",
     "ops_access_token_hs256"
   ],
   "access_token_validation": {
@@ -23,22 +23,22 @@
   "tenant_requirement": "active_membership",
   "token": {
     "algorithm": "EdDSA",
-    "audience": "dev-health-query-api",
+    "audience": "dev-health-api",
     "issuer": "dev-health-ops",
-    "token_type": "jwt"
+    "token_type": "workload+jwt"
   },
   "tokens": {
-    "effective_principal_envelope": {
-      "algorithm": "EdDSA",
-      "audience": "dev-health-query-api",
-      "issuer": "dev-health-ops",
-      "token_type": "jwt"
-    },
     "ops_access_token_hs256": {
       "algorithm": "HS256",
       "audience": "dev-health-api",
       "issuer": "dev-health-ops",
       "token_type": "jwt"
+    },
+    "workload_token": {
+      "algorithm": "EdDSA",
+      "audience": "dev-health-api",
+      "issuer": "dev-health-ops",
+      "token_type": "workload+jwt"
     }
   }
 }

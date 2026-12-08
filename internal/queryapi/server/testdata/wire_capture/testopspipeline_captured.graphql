@@ -8,6 +8,13 @@ query TestOpsPipeline($orgId: String!, $batch: AnalyticsRequestInput!) {
       buckets {
         date
         value
+        reportCompleteness {
+          reportRuns
+          partialRuns
+          unmarkedRuns
+          unmeasuredDays
+          __typename
+        }
         __typename
       }
       __typename

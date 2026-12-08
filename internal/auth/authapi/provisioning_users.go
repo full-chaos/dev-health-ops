@@ -474,9 +474,28 @@ func (h provisioningHandlers) usersPassword(w http.ResponseWriter, r *http.Reque
 }
 
 type usersDeleteAnswer struct {
-	PrincipalID string `json:"principal_id"`
-	WasActive   bool   `json:"was_active"`
-	AlreadyDone bool   `json:"already_done"`
+	PrincipalID   string               `json:"principal_id"`
+	WasActive     bool                 `json:"was_active"`
+	AlreadyDone   bool                 `json:"already_done"`
+	NulledByErase []nulledColumnAnswer `json:"nulled_by_erase,omitempty"`
+}
+
+// nulledColumnAnswer is one reference column a force delete's own UPDATE set to NULL, with its row count.
+type nulledColumnAnswer struct {
+	Table  string `json:"table"`
+	Column string `json:"column"`
+	Rows   int64  `json:"rows"`
+}
+
+// nulledLogKeys is the log key of each authschema.UserEraseNullColumns column in the force delete's count line. The
+// keys are fixed here, not built from the table name: the production logger hides every key that holds a protected
+// word, and impersonation_sessions holds "session". TestEveryErasedColumnHasALogKeyTheProductionLoggerKeeps holds the
+// map to the column list and to the logger.
+var nulledLogKeys = map[string]string{
+	"billing_audit_log.actor_id":            "billing_audit_log.actor_id",
+	"impersonation_sessions.admin_user_id":  "impersonation.admin_user_id",
+	"impersonation_sessions.target_user_id": "impersonation.target_user_id",
+	"refunds.initiated_by":                  "refunds.initiated_by",
 }
 
 func (h provisioningHandlers) usersDelete(w http.ResponseWriter, r *http.Request) {
@@ -529,6 +548,18 @@ func (h provisioningHandlers) usersForceDelete(w http.ResponseWriter, r *http.Re
 		h.answerUsersError(w, r, opUsersDelete, err)
 		return
 	}
+	// AdminForceDeleteUser returns nil only after the commit, so the count is never one a rollback undid.
+	var total int64
+	nulled := make([]nulledColumnAnswer, 0, len(result.NulledByErase))
+	columns := make([]any, 0, len(result.NulledByErase))
+	for _, c := range result.NulledByErase {
+		total += c.Rows
+		nulled = append(nulled, nulledColumnAnswer{Table: c.Table, Column: c.Column, Rows: c.Rows})
+		columns = append(columns, slog.Int64(nulledLogKeys[c.Table+"."+c.Column], c.Rows))
+	}
+	h.rec.logger.InfoContext(ctx, "users force delete erased the user", slog.String("operation", opUsersDelete),
+		slog.Int64("rows_nulled_by_erase", total), slog.Group("nulled_by_erase", columns...),
+		slog.String("audit_request_id", requestid.Wire(ctx)))
 	h.rec.record(ctx, opUsersDelete, "success", reasonAccepted, nil)
-	writeJSON(w, http.StatusOK, usersDeleteAnswer{PrincipalID: target.String(), WasActive: result.WasActive})
+	writeJSON(w, http.StatusOK, usersDeleteAnswer{PrincipalID: target.String(), WasActive: result.WasActive, NulledByErase: nulled})
 }

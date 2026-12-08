@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -183,14 +184,15 @@ func TestGitHubTestsRunReportsCopyRepresentativeIsChosenByContent(t *testing.T) 
 			{"touching-exact-total", []string{"plain", "covered", "right-b", "total-b"}, [][]fxSuite{{leftB}, {leftB}, {rightB}, {leftB, rightB}},
 				map[string]string{"plain": drop, "covered": "kept", "right-b": "kept", "total-b": drop}, 2, true},
 			// Leg B as above (2) plus leg A's two shards (2) and its mismatched total (2), which touches only leg A: 6 suites.
+			// It advances: a lossless mismatch advances since CHAOS-14927.
 			{"exact-total-beside-an-independent-mismatch",
 				[]string{"plain", "covered", "right-b", "total-b", "left-a", "right-a", "total-a"},
 				[][]fxSuite{{leftB}, {leftB}, {rightB}, {leftB, rightB}, {leftA}, {rightA}, {badA, rightA}},
-				map[string]string{"plain": drop, "covered": "kept", "right-b": "kept", "total-b": drop, "left-a": "kept", "right-a": "kept", "total-a": mismatch}, 6, false},
+				map[string]string{"plain": drop, "covered": "kept", "right-b": "kept", "total-b": drop, "left-a": "kept", "right-a": "kept", "total-a": mismatch}, 6, true},
 			// The copies are totals of two shards; the covered total disagrees with its shards (coverage), so it and its plain copy
-			// are kept and reported: 2 + 2 + 1 + 1 = 6 suites.
+			// are kept and reported: 2 + 2 + 1 + 1 = 6 suites. It advances: a lossless mismatch advances since CHAOS-14927.
 			{"copies-of-a-total", []string{"plain", "covered", "left-b", "right-b"}, [][]fxSuite{{leftB, rightB}, {leftB, rightB}, {leftB}, {rightB}},
-				map[string]string{"plain": mismatch, "covered": mismatch, "left-b": "kept", "right-b": "kept"}, 6, false},
+				map[string]string{"plain": mismatch, "covered": mismatch, "left-b": "kept", "right-b": "kept"}, 6, true},
 		} {
 			t.Run(coverage.name+"/"+layout.name, func(t *testing.T) {
 				for _, coveredFirst := range []bool{false, true} {
@@ -234,7 +236,7 @@ func matrixJobLog() string {
 // CHAOS-14045 round 1 P2(1): the run's report rows are admitted on the final kept set, after the drops. Dropping leg B's exact
 // total frees budget, which an unrelated report of 199,966 rows then fills; leg A's mismatched total (it carries a large test log,
 // so it sorts last) no longer fits and is refused with per_run_cap, the committed rows stay within the run bound (199,982 held),
-// and the watermark is withheld.
+// and the watermark advances: per_run_cap, aggregate_of_parts and aggregate_mismatch all advance (CHAOS-14927).
 func TestGitHubTestsRunReportsAdmitOnTheFinalKeptSet(t *testing.T) {
 	artifacts, late, goodTotal := matrixLegs(matrixLegsLayout{shards: 2}, true, false)
 	for index := range artifacts {
@@ -260,9 +262,168 @@ func TestGitHubTestsRunReportsAdmitOnTheFinalKeptSet(t *testing.T) {
 	if observed(walk, githubTestsPerRunCapCause) != 1 {
 		t.Fatalf("observations %+v, want per_run_cap once", walk.cursor.Incomplete)
 	}
-	if walk.final.Watermark != nil {
-		t.Fatal("the watermark advanced although the run was cut by the bound")
+	if walk.final.Watermark == nil {
+		t.Fatal("the watermark was withheld although every observation of the run advances")
 	}
+}
+
+// CHAOS-14952: a mismatched participant refused with per_run_cap is not committed whole. The final batch, which carries the
+// advance, must still show that loss: reports_complete false, the run_reports per_run_cap observation, and the participant's
+// per_run_cap marker beside its aggregate_mismatch marker.
+func TestGitHubTestsRunReportsCappedMismatchParticipantStaysMarkedOnTheAdvance(t *testing.T) {
+	artifacts, late, _ := matrixLegs(matrixLegsLayout{shards: 2}, true, false)
+	for index := range artifacts {
+		if artifacts[index].id == late {
+			artifacts[index].extra = map[string]string{"test.log": matrixJobLog()}
+		}
+	}
+	artifacts = append(artifacts, rowsArtifact{id: "7", body: githubTestsNamedMultiSuiteJUnit("unrelated-", (githubTestsMaxReportRowsPerRun-9)/2)})
+	walk, _ := matrixRoleWalk(t, []string{"1", "2", "3", "4", "5", "6", "7"}, artifacts)
+	if walk.final.Watermark == nil {
+		t.Fatal("the watermark was withheld; want the advance (per_run_cap and aggregate_mismatch both advance)")
+	}
+	if complete, ok := walk.final.Result[GitHubTestsResultKeyReportsComplete].(bool); !ok || complete {
+		t.Fatalf("final reports_complete=%v, want false: the capped participant's rows were not written",
+			walk.final.Result[GitHubTestsResultKeyReportsComplete])
+	}
+	incomplete, _ := walk.final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	runReports := map[string]int{}
+	for _, observation := range incomplete {
+		if observation.Component == githubTestsRunReportsComponent {
+			runReports[observation.Cause] = observation.Count
+		}
+	}
+	if runReports[githubTestsPerRunCapCause] != 1 || runReports[githubTestsAggregateMismatchCause] == 0 {
+		t.Fatalf("final incomplete %+v, want run_reports per_run_cap x1 and aggregate_mismatch on the advance", incomplete)
+	}
+	markers, _ := walk.final.Result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	var lateCauses []string
+	for _, marker := range markers {
+		if marker.ArtifactID == late {
+			lateCauses = append(lateCauses, marker.Cause)
+		}
+	}
+	if !slices.Contains(lateCauses, githubTestsPerRunCapCause) || !slices.Contains(lateCauses, githubTestsAggregateMismatchCause) {
+		t.Fatalf("final markers of the late artifact %s: %v, want per_run_cap beside aggregate_mismatch", late, lateCauses)
+	}
+}
+
+// finalMetadata is the whole final-batch evidence of one fixture: observations, the marker sample (every field, in order) and
+// the overflow accounting.
+type finalMetadata struct {
+	incomplete    []GitHubTestsIncomplete
+	markers       []GitHubTestsSkippedArtifact
+	overflow      int
+	causeOverflow map[string]bool
+	causeCount    map[string]int
+}
+
+func assertFinalMetadata(t *testing.T, walk githubTestsWalk, want finalMetadata) {
+	t.Helper()
+	result := walk.final.Result
+	if walk.final.Watermark == nil {
+		t.Fatal("the watermark was withheld; want the advance")
+	}
+	if complete, ok := result[GitHubTestsResultKeyReportsComplete].(bool); !ok || complete {
+		t.Fatalf("final reports_complete=%#v, want false", result[GitHubTestsResultKeyReportsComplete])
+	}
+	incomplete, _ := result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	if !slices.Equal(incomplete, want.incomplete) {
+		t.Fatalf("final incomplete %+v, want exactly %+v", incomplete, want.incomplete)
+	}
+	sample, ok := result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	if !ok || !slices.Equal(sample, want.markers) {
+		t.Fatalf("final marker sample %#v, want exactly %+v", result["skipped_artifacts"], want.markers)
+	}
+	overflow, overflowOK := result["skipped_artifacts_overflow"].(int)
+	causeOverflow, causeOverflowOK := result["skipped_artifact_cause_overflow"].(map[string]bool)
+	causeCount, causeCountOK := result["skipped_artifact_cause_count"].(map[string]int)
+	if !overflowOK || !causeOverflowOK || causeOverflow == nil || !causeCountOK || causeCount == nil {
+		t.Fatalf("final overflow %#v, cause overflow %#v, cause count %#v; want an int, a non-nil map[string]bool and a non-nil map[string]int",
+			result["skipped_artifacts_overflow"], result["skipped_artifact_cause_overflow"], result["skipped_artifact_cause_count"])
+	}
+	if overflow != want.overflow || !maps.Equal(causeOverflow, want.causeOverflow) || !maps.Equal(causeCount, want.causeCount) {
+		t.Fatalf("final overflow %d, cause overflow %v, cause count %v; want %d, %v, %v",
+			overflow, causeOverflow, causeCount, want.overflow, want.causeOverflow, want.causeCount)
+	}
+}
+
+// markersOf returns the causes of the final batch's markers for one artifact.
+func markersOf(walk githubTestsWalk, id string) []string {
+	markers, _ := walk.final.Result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	var causes []string
+	for _, marker := range markers {
+		if marker.ArtifactID == id {
+			causes = append(causes, marker.Cause)
+		}
+	}
+	return causes
+}
+
+// CHAOS-14952 r1 P1-1: three copy families fill the 5-slot marker sample before the cap reaches the late artifact.
+func TestGitHubTestsRunReportsCapMarkerPastTheSampleIsCounted(t *testing.T) {
+	artifacts, late, _ := matrixLegs(matrixLegsLayout{shards: 2}, true, false)
+	for index := range artifacts {
+		if artifacts[index].id == late {
+			artifacts[index].extra = map[string]string{"test.log": matrixJobLog()}
+		}
+	}
+	roles := []string{"1", "2", "3", "4", "5", "6"}
+	next := 8
+	for _, name := range []string{"x", "y", "z"} {
+		body := fxJUnit([]fxSuite{{name: "copy-" + name, cases: []fxCase{{name: name, dur: "0.5"}}}})
+		for range 2 {
+			id := strconv.Itoa(next)
+			next++
+			artifacts = append(artifacts, rowsArtifact{id: id, body: body})
+			roles = append(roles, id)
+		}
+	}
+	artifacts = append(artifacts, rowsArtifact{id: "7", body: githubTestsNamedMultiSuiteJUnit("unrelated-", (githubTestsMaxReportRowsPerRun-9)/2-3)})
+	roles = append(roles, "7")
+	walk, _ := matrixRoleWalk(t, roles, artifacts)
+	assertFinalMetadata(t, walk, finalMetadata{
+		incomplete: []GitHubTestsIncomplete{
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateOfPartsCause, Count: 1},
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 1},
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsPerRunCapCause, Count: 1},
+		},
+		markers: []GitHubTestsSkippedArtifact{
+			{RunID: "1", ArtifactID: "6", Name: "test-results-6", Cause: githubTestsAggregateOfPartsCause},
+			{RunID: "1", ArtifactID: "9", Name: "test-results-9", Cause: githubTestsAggregateOfPartsCause},
+			{RunID: "1", ArtifactID: "11", Name: "test-results-11", Cause: githubTestsAggregateOfPartsCause},
+			{RunID: "1", ArtifactID: "13", Name: "test-results-13", Cause: githubTestsAggregateOfPartsCause},
+			{RunID: "1", ArtifactID: late, Name: "test-results-" + late, Cause: githubTestsAggregateMismatchCause},
+		},
+		overflow:      1,
+		causeOverflow: map[string]bool{githubTestsPerRunCapCause: true},
+		causeCount:    map[string]int{githubTestsAggregateMismatchCause: 1, githubTestsAggregateOfPartsCause: 4, githubTestsPerRunCapCause: 1},
+	})
+}
+
+// CHAOS-14952 r1 P1-2: the refused artifact is a part (shard a); the total is the marked aggregate.
+func TestGitHubTestsRunReportsRefusedPartCarriesOnlyTheCapMarker(t *testing.T) {
+	shardA := fxSuite{name: "shard-0", cases: []fxCase{{name: "shard-0", dur: "0.125"}}}
+	shardB := fxSuite{name: "shard-1", cases: []fxCase{{name: "shard-1", dur: "0.125"}}}
+	badA := fxSuite{name: "shard-0", cases: []fxCase{{name: "shard-0", dur: "0.125", status: "failed"}}}
+	walk, _, _ := rowsWalk(t, 1,
+		rowsArtifact{id: "4", size: 40, body: fxJUnit([]fxSuite{shardA})},
+		rowsArtifact{id: "3", size: 30, rows: githubTestsMaxReportRowsPerRun - 6, names: "unrelated-"},
+		rowsArtifact{id: "2", size: 20, body: fxJUnit([]fxSuite{badA, shardB})},
+		rowsArtifact{id: "1", size: 10, body: fxJUnit([]fxSuite{shardB})},
+	)
+	assertFinalMetadata(t, walk, finalMetadata{
+		incomplete: []GitHubTestsIncomplete{
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 1},
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsPerRunCapCause, Count: 1},
+		},
+		markers: []GitHubTestsSkippedArtifact{
+			{RunID: "1", ArtifactID: "2", Name: "test-results-2", Cause: githubTestsAggregateMismatchCause},
+			{RunID: "1", ArtifactID: "4", Name: "test-results-4", Cause: githubTestsPerRunCapCause},
+		},
+		causeOverflow: map[string]bool{},
+		causeCount:    map[string]int{githubTestsAggregateMismatchCause: 1, githubTestsPerRunCapCause: 1},
+	})
 }
 
 const (
@@ -287,7 +448,7 @@ func coveragePayload(format string, hit bool) map[string]string {
 }
 
 // markedCopyRole walks two timed copies of one JUnit report (ids 1 and 2; swapped puts the second role at id 1) and returns the
-// role marked aggregate_mismatch; both must be kept and the watermark withheld.
+// role marked aggregate_mismatch; both must be kept and the watermark advanced (CHAOS-14927).
 func markedCopyRole(t *testing.T, first, second map[string]string, swapped, reversed bool) string {
 	t.Helper()
 	body := fxJUnit([]fxSuite{{name: "left", cases: []fxCase{{name: "a", dur: "0.25"}}}})
@@ -314,8 +475,8 @@ func markedCopyRole(t *testing.T, first, second map[string]string, swapped, reve
 			t.Fatalf("decisions %v: a coverage-bearing copy was dropped", got)
 		}
 	}
-	if marked == "" || walk.cursor.Suites != 2 || walk.final.Watermark != nil {
-		t.Fatalf("decisions %v, %d suites, advanced %t: want both copies kept, one reported, the watermark withheld",
+	if marked == "" || walk.cursor.Suites != 2 || walk.final.Watermark == nil {
+		t.Fatalf("decisions %v, %d suites, advanced %t: want both copies kept, one reported, the watermark advanced",
 			got, walk.cursor.Suites, walk.final.Watermark != nil)
 	}
 	return marked
@@ -487,4 +648,59 @@ func TestGitHubTestsRunReportsSyncTimeDoesNotChooseTheRepresentative(t *testing.
 				earlyAtHigherID, plan.Mismatch)
 		}
 	}
+}
+
+// CHAOS-14974: the per-run artifact cap (25) refuses the 26th report artifact of a run, a timed copy of a total that mismatches
+// its two shards. The refused copy is never read, so it carries its own per_run_cap marker beside the total's aggregate_mismatch
+// marker, and the run still advances.
+func TestGitHubTestsArtifactCapRefusedMismatchCopyCarriesAMarker(t *testing.T) {
+	shardA := fxSuite{name: "shard-0", cases: []fxCase{{name: "shard-0", dur: "0.125"}}}
+	shardB := fxSuite{name: "shard-1", cases: []fxCase{{name: "shard-1", dur: "0.125"}}}
+	badA := fxSuite{name: "shard-0", cases: []fxCase{{name: "shard-0", dur: "0.125", status: "failed"}}}
+	artifacts := []rowsArtifact{
+		{id: "1", size: 10, body: fxJUnit([]fxSuite{shardA})},
+		{id: "2", size: 20, body: fxJUnit([]fxSuite{shardB})},
+		{id: "3", size: 30, body: fxJUnit([]fxSuite{badA, shardB})},
+	}
+	for id := 4; id <= githubTestsMaxArtifacts; id++ {
+		artifacts = append(artifacts, rowsArtifact{id: strconv.Itoa(id), size: int64(id) * 10, rows: 2})
+	}
+	timedCopy := []fxSuite{
+		{name: "shard-0", ts: "2026-07-22T10:03:00", cases: []fxCase{{name: "shard-0", dur: "0.5", status: "failed"}}},
+		{name: "shard-1", ts: "2026-07-22T10:03:00", cases: []fxCase{{name: "shard-1", dur: "0.5"}}},
+	}
+	artifacts = append(artifacts, rowsArtifact{id: "26", size: 260, body: fxJUnit(timedCopy)})
+	walk, _, _ := rowsWalk(t, 1, artifacts...)
+	assertFinalMetadata(t, walk, finalMetadata{
+		incomplete: []GitHubTestsIncomplete{
+			{Component: githubTestsRunArtifactsComponent, Cause: githubTestsPerRunCapCause, Count: 1},
+			{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 1},
+		},
+		markers: []GitHubTestsSkippedArtifact{
+			{RunID: "1", ArtifactID: "26", Name: "test-results-26", Cause: githubTestsPerRunCapCause},
+			{RunID: "1", ArtifactID: "3", Name: "test-results-3", Cause: githubTestsAggregateMismatchCause},
+		},
+		causeOverflow: map[string]bool{},
+		causeCount:    map[string]int{githubTestsPerRunCapCause: 1, githubTestsAggregateMismatchCause: 1},
+	})
+}
+
+// CHAOS-14974: seven artifacts past the cap: the first five refused ones fill the marker sample, the other two are counted in the
+// overflow fields, and the per-cause count holds all seven.
+func TestGitHubTestsArtifactCapMarkersPastTheSampleOverflow(t *testing.T) {
+	doer := &githubTestsOversizedRunDoer{t: t, jobs: 1, artifacts: githubTestsMaxArtifacts + 7, reportSuitesPerArtifact: 1}
+	walk := perRunWalk(t, doer)
+	var markers []GitHubTestsSkippedArtifact
+	for id := githubTestsMaxArtifacts + 1; id <= githubTestsMaxArtifacts+githubTestsMaxSkippedArtifactRecords; id++ {
+		markers = append(markers, GitHubTestsSkippedArtifact{
+			RunID: "1", ArtifactID: strconv.Itoa(id), Name: "test-results-" + strconv.Itoa(id), Cause: githubTestsPerRunCapCause,
+		})
+	}
+	assertFinalMetadata(t, walk, finalMetadata{
+		incomplete:    []GitHubTestsIncomplete{{Component: githubTestsRunArtifactsComponent, Cause: githubTestsPerRunCapCause, Count: 1}},
+		markers:       markers,
+		overflow:      2,
+		causeOverflow: map[string]bool{githubTestsPerRunCapCause: true},
+		causeCount:    map[string]int{githubTestsPerRunCapCause: 7},
+	})
 }

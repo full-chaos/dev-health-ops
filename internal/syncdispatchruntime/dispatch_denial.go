@@ -229,21 +229,34 @@ func invalidClaimReason(provider, dataset string, claimErr error) string {
 // capacity computation sees it, so it can never be capped in the first place
 // and always terminalizes on the very pass it becomes dispatch-eligible,
 // independent of concurrency/budget pressure.
+//
+// The candidates are read a keyset page at a time and only the invalid ones
+// are kept, each as the fields terminalizeInvalidClaimUnits reads, so the
+// result grows with the invalid claims, not with the run.
 func invalidClaimsAmongDispatchCandidates(ctx context.Context, tx pgx.Tx, syncRunID string, now time.Time) ([]invalidClaimUnit, error) {
-	candidates, err := dispatchCandidateUnits(ctx, tx, syncRunID, nil, now)
+	var invalid []invalidClaimUnit
+	err := forEachDispatchCandidatePage(ctx, tx, syncRunID, nil, now, func(page []budgetUnit) error {
+		for _, unit := range page {
+			if err := providerfamilycontract.ValidateClaim(unit.provider, unit.datasetKey, unit.processorFlags, true); err != nil {
+				invalid = append(invalid, invalidClaimUnit{
+					unit:   invalidClaimFields(unit),
+					reason: invalidClaimReason(unit.provider, unit.datasetKey, err),
+				})
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	var invalid []invalidClaimUnit
-	for _, unit := range candidates {
-		if err := providerfamilycontract.ValidateClaim(unit.provider, unit.datasetKey, unit.processorFlags, true); err != nil {
-			invalid = append(invalid, invalidClaimUnit{
-				unit:   unit,
-				reason: invalidClaimReason(unit.provider, unit.datasetKey, err),
-			})
-		}
-	}
 	return invalid, nil
+}
+
+// invalidClaimFields is the part of an invalid unit that terminalizeInvalidClaimUnits reads.
+func invalidClaimFields(unit budgetUnit) budgetUnit {
+	slim := budgetUnit{id: unit.id, syncRunID: unit.syncRunID, orgID: unit.orgID, status: unit.status}
+	slim.provider, slim.datasetKey, slim.costClass = unit.provider, unit.datasetKey, unit.costClass
+	return slim
 }
 
 // terminalizeInvalidClaimUnits fails units whose persisted

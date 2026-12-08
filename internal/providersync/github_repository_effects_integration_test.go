@@ -12,32 +12,11 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// reposDDL mirrors the production table after migrations 024 (org_id), 027
-// (sorting key), 028 (provider), 065 (source_id), 134 (provider_repo_id) and
-// 138 (identity_path). The engine and version
-// column are the point of this suite: the readback must resolve the winning
-// ReplacingMergeTree version rather than every physical row.
-const reposDDL = `
-CREATE TABLE repos (
-  id UUID,
-  org_id String DEFAULT 'default',
-  repo String,
-  ref Nullable(String),
-  created_at DateTime64(3, 'UTC'),
-  settings Nullable(String),
-  tags Nullable(String),
-  provider String DEFAULT 'unknown',
-  source_id Nullable(UUID) DEFAULT NULL,
-  last_synced DateTime64(3, 'UTC'),
-  provider_repo_id String DEFAULT '',
-  identity_path String DEFAULT ''
-) ENGINE = ReplacingMergeTree(last_synced)
-ORDER BY (org_id, id)`
 
 type repositoryReadbackHarness struct {
 	conn       driver.Conn
@@ -96,9 +75,7 @@ WHERE id = $1`, firstUnitID); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if err := conn.Exec(ctx, reposDDL); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 	now := time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC)
 	repository, err := NewPostgresRepository(pool)
 	if err != nil {

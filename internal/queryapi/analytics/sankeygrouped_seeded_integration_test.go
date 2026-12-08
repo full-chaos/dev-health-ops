@@ -194,6 +194,7 @@ func TestSankeyGrouped_SeededRealClickHouse_EqualsPerDimensionQueries(t *testing
 		t.Fatalf("open raw ClickHouse connection: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
+	chschema.CreateTables(ctx, t, conn, "repos")
 	for _, stmt := range splitSQLStatements(seededQualitySchemaDDL + seededCoverageExtraDDL + workItemCompletionDailyDDL) {
 		if err := conn.Exec(ctx, stmt); err != nil {
 			t.Fatalf("exec DDL %q: %v", stmt, err)

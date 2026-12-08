@@ -246,9 +246,10 @@ func TestAcceptHeldAndPurgeEndWithoutADeadlock(t *testing.T) {
 	owner, acceptor := e.seedPair(t, ctx)
 	e.add(t, ctx, org, owner, "owner", nil)
 	_, token := e.goInvite(t, ctx, org, owner, email(acceptor))
+	bearer, _ := e.signedIn(t, ctx, acceptor)
 
 	reached := e.goBarrier.Arm("INSERT INTO memberships")
-	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, acceptor, token) })
+	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, bearer, token) })
 	awaitReached(t, cell, "the accept's membership insert", reached, g)
 	d := goAPI("go-api delete organization", func() response { return e.deleteOrg(ctx, org) })
 	e.awaitWaiters(t, ctx, cell, 1, g, d)

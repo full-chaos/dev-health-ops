@@ -39,19 +39,6 @@ func usersCreateNoConnect(t *testing.T) {
 
 var createArgs = []string{"-email", "new@example.com", "-password-stdin"}
 
-func TestUsersCreateRefusesBeforeConnectUnlessUsersOwned(t *testing.T) {
-	usersCreateNoConnect(t)
-	for _, values := range []map[string]string{{}, {"AUTH_USERS_OWNED": "false"}, {"AUTH_USERS_OWNED": ""}} {
-		code, stdout, stderr := runUsersCreateVerb(t, values, goodPassword+"\n", createArgs...)
-		if code != cli.ExitRefused || stdout != "" || !strings.Contains(stderr, "AUTH_USERS_OWNED") || !strings.Contains(stderr, "dho admin users create") {
-			t.Errorf("values %v: exit %d, stdout %q, stderr %q", values, code, stdout, stderr)
-		}
-	}
-	if code, _, _ := runUsersCreateVerb(t, map[string]string{"AUTH_USERS_OWNED": "maybe"}, goodPassword+"\n", createArgs...); code != cli.ExitFailure {
-		t.Errorf("malformed switch: exit %d, want %d", code, cli.ExitFailure)
-	}
-}
-
 func TestUsersCreateTakesThePasswordFromStdinOnly(t *testing.T) {
 	usersCreateNoConnect(t)
 	owned := map[string]string{"AUTH_USERS_OWNED": "true"}

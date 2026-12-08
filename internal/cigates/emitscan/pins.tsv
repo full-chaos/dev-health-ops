@@ -1,4 +1,6 @@
 rule	file	func	detail	count	reason
 R2	internal/queryapi/analytics/sankeycoverage.go	defaultRecordInvestmentCoverageFailure	query_id	1	query_id is a span attribute; the function also records a metric whose labels are bounded
+R2	internal/apiservice/authproxy.go	WarnInvalidSwitches	name	1	name is one of the go-api switch name constants (the AUTH_PROXY_* aggregate flags, EnvAuthProxyOrgProvisioning, EnvAuthProxyImpersonation, EnvAuthProxyServiceAccountKeys, EnvOrgWritesOwned) that ParseAuthProxyConfig records; never the value
+R2	internal/auth/ownedswitch/ownedswitch.go	Warn	name	1	name is rule.OwnedEnv or one of three authconfig switch name constants (EnvSSOProvidersOwned, EnvOrgWritesOwned, EnvSSODomainProofs): TestPlatformRolesOwnedIsParsedByOneFunction pins every ownedswitch.Warn caller and its name argument, TestOnlyWarnInvalidOwnedSwitchesWritesTheOwnedSwitchCounter the two WarnInvalidOwnedSwitches callers; never the value
 R4	internal/auth/httpapi/server.go	NewServer	slog.NewJSONHandler	1	handler writes to a local type whose Write drops the output
 R4	internal/testsupport/chlogin/chlogin.go	Run	slog.NewTextHandler	1	test-only helper: the handler writes to an in-memory buffer

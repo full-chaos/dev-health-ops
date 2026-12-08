@@ -155,10 +155,16 @@ func compileBreakdownOver(req BreakdownRequest, dimCol, orgID string, timeoutSec
 		limitClause = ""
 	}
 
+	completeness := readsReportCompleteness(req.Measure)
+	completenessSQL := ""
+	if completeness {
+		completenessSQL = reportCompletenessColumns
+	}
+
 	sql := fmt.Sprintf(`
 SELECT
     %s AS dimension_value,
-    %s AS value
+    %s AS value%s
 FROM %s
 %s
 WHERE %s
@@ -168,7 +174,7 @@ GROUP BY %s
 ORDER BY value DESC, %s ASC
 %s
 %s
-`, dimOut, measureExpr, source, extraClauses, dateFilter, alias, fc.sql, keyFilter, dimGroup, dimGroup, limitClause, statementSettings(source, timeoutSeconds))
+`, dimOut, measureExpr, completenessSQL, source, extraClauses, dateFilter, alias, fc.sql, keyFilter, dimGroup, dimGroup, limitClause, statementSettings(source, timeoutSeconds))
 
 	bindings := []clickhouse.Binding{
 		{Name: "org_id", Value: orgID},
@@ -187,7 +193,7 @@ ORDER BY value DESC, %s ASC
 	bindings = append(bindings, fc.bindings...)
 	bindings = append(bindings, contextBindings...)
 
-	return compiledQuery{sql: sql, bindings: bindings}, nil
+	return compiledQuery{sql: sql, bindings: bindings, completeness: completeness}, nil
 }
 
 // breakdownRow is one row of the raw breakdown query result, before
@@ -243,6 +249,8 @@ ORDER BY value DESC, %s ASC
 type breakdownRow struct {
 	DimensionValue string
 	Value          *float64
+	// ReportCompleteness is set only when the statement carries the completeness columns.
+	ReportCompleteness *model.TestOpsReportCompleteness
 }
 
 // executeBreakdownRaw runs the compiled query and returns the raw rows;
@@ -258,14 +266,23 @@ func executeBreakdownRaw(ctx context.Context, client QueryClient, q compiledQuer
 	for rows.Next() {
 		var dimValueValue *string
 		var value *float64 // nullable scan destination -- see breakdownRow.Value's doc comment (CHAOS-4650)
-		if scanErr := rows.Scan(&dimValueValue, &value); scanErr != nil {
+		var completeness completenessScan
+		dest := []any{&dimValueValue, &value}
+		if q.completeness {
+			dest = append(dest, completeness.dest()...)
+		}
+		if scanErr := rows.Scan(dest...); scanErr != nil {
 			return nil, fmt.Errorf("scan: %w", scanErr)
 		}
 		var dimValue string
 		if dimValueValue != nil {
 			dimValue = *dimValueValue
 		}
-		out = append(out, breakdownRow{DimensionValue: dimValue, Value: value})
+		row := breakdownRow{DimensionValue: dimValue, Value: value}
+		if q.completeness {
+			row.ReportCompleteness = completeness.value()
+		}
+		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("rows: %w", err)
@@ -303,7 +320,7 @@ func ExecuteBreakdown(ctx context.Context, client QueryClient, orgID string, q c
 	labels := breakdownLabels(ctx, client, orgID, dimensionName, keys)
 	items := make([]model.BreakdownItem, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, model.BreakdownItem{Key: r.DimensionValue, Value: r.Value, Label: breakdownLabel(r.DimensionValue, labels)})
+		items = append(items, model.BreakdownItem{Key: r.DimensionValue, Value: r.Value, Label: breakdownLabel(r.DimensionValue, labels), ReportCompleteness: r.ReportCompleteness})
 	}
 	return model.BreakdownResult{Dimension: dimensionName, Measure: measureName, Items: items}, nil
 }

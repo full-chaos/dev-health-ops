@@ -54,6 +54,7 @@ func startRetiredLegacyIngest(t *testing.T, ctx context.Context) (string, error)
 // a signing secret), each of the six paths answers 404 and carries no
 // deprecation header: the routes are gone, not refused.
 func TestRetiredLegacyIngestRoutesAnswer404(t *testing.T) {
+	ownedUsersProxies(t)
 	for _, environment := range []string{"development", "production"} {
 		t.Run(environment, func(t *testing.T) {
 			t.Setenv("ENVIRONMENT", environment)
@@ -100,6 +101,7 @@ func TestRetiredLegacyIngestRoutesAnswer404(t *testing.T) {
 // (a flag that is not a boolean, a sunset that is not an HTTP-date, the flag on
 // with no credential outside development) start the process.
 func TestRetiredLegacyIngestSettingsAreUnread(t *testing.T) {
+	ownedUsersProxies(t)
 	for name, settings := range map[string]map[string]string{
 		"flag not a boolean":      {"DEV_HEALTH_LEGACY_INGEST_ENABLED": "maybe"},
 		"sunset not an HTTP-date": {"DEV_HEALTH_LEGACY_INGEST_SUNSET": "garbage"},

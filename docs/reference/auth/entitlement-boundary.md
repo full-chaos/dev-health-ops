@@ -31,8 +31,8 @@ The rules come from ACP-ADR-07 in the [Auth Control Plane ADRs](../../contribute
 | Rule | Meaning |
 | --- | --- |
 | Billing and licensing are the authority | The control plane holds a bounded projection with a source revision and an expiry. It is never a second source of truth. |
-| Entitlement is an input, never a claim | An authorization decision may carry an entitlement-derived obligation. An access token may not carry an entitlement. The envelope's `tier` and `licensed_features` are deprecated at its next schema version. |
-| Two independent gates | A paid entitlement grants no action. A role grants no product. `agent_context_runtime` stays a product entitlement, independent of ACR credential scope and of a repository grant. |
+| Entitlement is an input, never a claim | An authorization decision may carry an entitlement-derived obligation. An access token may not carry an entitlement. The deleted envelope's `tier` and `licensed_features` are gone with its claim schema. |
+| Two independent gates | A paid entitlement grants no action. A role grants no product. `agent_context_runtime` stays a product entitlement, independent of ACR credential scope and of a repository grant. `ask_dev` (the in-app chat) is a separate product entitlement: neither grants the other. |
 | Fail closed | An unavailable or expired entitlement state denies a gated action. The community tier is the model of "closed": a defined minimum, not a denial of service. |
 
 ## What a client does today
@@ -72,7 +72,7 @@ Three tests hold the boundary in code (`internal/auth/entitlement/deps_test.go`)
 | Entitlement-derived obligation | Not built. ACP-ADR-07 allows one. The decision schema defines none, so adding one is a schema change ([obligations](obligations.md#status)). |
 | Entitlement revision in the decision cache key | The key type has the field. The authorize route does not set it (`internal/auth/authapi/authorize_cache.go:123-133`), so it is 0, and no entitlement aggregate or feed event exists yet. When one exists it becomes a dependency like the others. |
 | `entitlement_requirement` of an endpoint profile | The field exists in the profile schema. No row of the go-api, query-api or auth-service profiles has a value on `main`. See [endpoint profiles](endpoint-profiles.md#absent-versus-null). |
-| Entitlement in tokens | The query-api principal envelope still has `tier` and `licensed_features` (`internal/queryapi/principal/claims.go`). ADR-07 removes them at the next version of the envelope. Until then the 60 s token lifetime is the compensating control. |
+| Entitlement in tokens | None. The query-api principal envelope carried `tier` and `licensed_features`; its class and claim schema are deleted (ADR-07 decision 2). |
 | Billing and licensing enforcement point | Planned. |
 
 When an entitlement obligation or an entitlement-aware decision lands, this page is the one to change first: the Status table, then the rules that moved from "planned" to "enforced".

@@ -17,7 +17,8 @@ import (
 // (for TestOps the shared package testopspooled, the very text the TestOps tiles read; for CI/CD the cicd daily writer's
 // rules below; for the deploy time, pull request size and MTTR metrics the writers' rules of delivery_pooled.go; for the
 // work item cycle and lead time percentiles the completed items of workitem_pooled.go; for the issue type lead median the
-// completed copies of issuetype_pooled.go), never as
+// completed copies of issuetype_pooled.go; for the WIP age percentiles the items in progress at each window end of
+// wipage_pooled.go), never as
 // the mean of the stored per-repository-day values: a percentile or a mean of a pool cannot be made from the values of
 // its parts.
 type pooledChart struct {
@@ -30,6 +31,9 @@ type pooledChart struct {
 	// teamArray names the source's Array(String) column of the teams of a sample. A source with one keys a team filter
 	// and a team group by it, not by the owners of a repository (repositoryOwnerJoin).
 	teamArray string
+	// windowEnds returns the WITH clause a source of point-in-time samples reads its window ends from, given the bucket
+	// expression of day ('total' for a chart that is no time series).
+	windowEnds func(bucket string) string
 }
 
 // pooledCharts maps a registry metric to its pooled definition. The registry keeps naming the daily table the metric is
@@ -55,6 +59,8 @@ var pooledCharts = map[string]pooledChart{
 	"lead_time_p50_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP50, teamArray: workItemOwnerTeams},
 	"lead_time_p90_hours":        {table: workItemPooledTable, source: workItemCompletionsSource, expression: workItemLeadP90, teamArray: workItemOwnerTeams},
 	"lead_p50_hours":             {table: "issue_type_metrics_daily", source: issueTypeLeadSource, expression: issueTypeLeadUpperMedian, teamArray: workItemOwnerTeams},
+	"wip_age_p50_hours":          {table: workItemPooledTable, source: workItemWIPAgeSource, expression: workItemWIPAgeP50, bind: bindAsOfDay, teamArray: workItemOwnerTeams, windowEnds: wipAgeWindowEndsClause},
+	"wip_age_p90_hours":          {table: workItemPooledTable, source: workItemWIPAgeSource, expression: workItemWIPAgeP90, bind: bindAsOfDay, teamArray: workItemOwnerTeams, windowEnds: wipAgeWindowEndsClause},
 }
 
 // The CI/CD pooled source holds the samples the cicd daily writer (internal/jobs/metrics/daily/cicd) stored with the
@@ -199,6 +205,14 @@ func buildPooledChartQuery(spec ChartSpec, definition metricDefinition) (string,
 	if spec.GroupBy == "" && (spec.ChartType == "line" || spec.ChartType == "heatmap") {
 		xExpression, xType, temporal = "toDate(day)", "Date", true
 	}
+	with := ""
+	if pooled.windowEnds != nil {
+		bucket := "'total'"
+		if temporal {
+			bucket = xExpression
+		}
+		with = pooled.windowEnds(bucket)
+	}
 	switch {
 	case len(spec.FilterTeams) == 0 || !definition.hasDimension("team") || spec.GroupBy == "team":
 	case pooled.teamArray != "" && len(spec.FilterTeams) == 1:
@@ -223,20 +237,20 @@ func buildPooledChartQuery(spec ChartSpec, definition metricDefinition) (string,
 	}
 	settings := fmt.Sprintf("SETTINGS max_rows_to_read = %d, read_overflow_mode = 'throw'", testopspooled.MaxRowsToRead)
 	if spec.GroupBy == "" && (spec.ChartType == "scorecard" || spec.ChartType == "trend_delta" || spec.ChartType == "table") {
-		return fmt.Sprintf(`SELECT
+		return fmt.Sprintf(`%sSELECT
         CAST('total', '%s') AS x,
         CAST(NULL, 'Nullable(String)') AS group_value,
         %s AS y
     FROM %s%s
     WHERE
         %s
-    %s`, xType, pooled.expression, pooled.source, join, strings.Join(where, " AND\n        "), settings), parameters, nil
+    %s`, with, xType, pooled.expression, pooled.source, join, strings.Join(where, " AND\n        "), settings), parameters, nil
 	}
 	order := "y DESC, x"
 	if temporal {
 		order = "x"
 	}
-	return fmt.Sprintf(`SELECT
+	return fmt.Sprintf(`%sSELECT
         %s AS x,
         CAST(NULL, 'Nullable(String)') AS group_value,
         %s AS y
@@ -246,7 +260,7 @@ func buildPooledChartQuery(spec ChartSpec, definition metricDefinition) (string,
     GROUP BY x
     HAVING y IS NOT NULL
     ORDER BY %s
-    %s`, xExpression, pooled.expression, pooled.source, join, strings.Join(where, " AND\n        "), order, settings), parameters, nil
+    %s`, with, xExpression, pooled.expression, pooled.source, join, strings.Join(where, " AND\n        "), order, settings), parameters, nil
 }
 
 // repositoryOwnerJoin is the join of a team group: one row per (owner team, owned repository) as of asOf, so a co-owned

@@ -10,13 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// While auth-service owns users (AUTH_USERS_OWNED), an admin force delete erases the user (identity.AdminForceDeleteUser)
+// An admin force delete erases the user (identity.AdminForceDeleteUser)
 // as go-api's own force delete does (apiservice/admin userdelete.go forceDeleteUser): each RESTRICT or NO ACTION foreign
 // key into public.users has its column set to NULL, so the record stays, and then the public.users row goes in the
 // commit that deletes the principal. The other keys delete or null their rows themselves, run by the database as the
 // table owner.
-// Off, the role holds none of it: users and impersonation_sessions are cleared by the public read pass, and the two
-// erase-only tables by userEraseStatements.
 
 // UserEraseNullColumn is one RESTRICT or NO ACTION foreign key column into public.users: the erase sets it to NULL.
 // TestUserEraseNullColumnsAreEveryRestrictKeyIntoPublicUsers holds the list equal to the baseline schema.
@@ -37,8 +35,8 @@ func UserEraseNullColumns() []UserEraseNullColumn {
 // userEraseTable is go-api's user table: the erase holds the table-level DELETE on it.
 const userEraseTable = "users"
 
-// userEraseOnlyTables are the tables the erase reaches that no other grant of this package names: the role holds a
-// privilege on them only while users are owned.
+// userEraseOnlyTables are the tables the erase reaches that no other grant of this package names: each grants pass
+// revokes everything the role holds on them before it grants the erase columns.
 var userEraseOnlyTables = []string{"billing_audit_log", "refunds"}
 
 // userEraseColumns is the column privileges of the erase on table: the UPDATE that sets the column to NULL and the
@@ -68,8 +66,7 @@ func userEraseTables() []string {
 	return tables
 }
 
-// userEraseStatements grants the erase while the switch is on. Off, it clears every privilege the role still holds on
-// the erase-only tables (the other two are cleared by the public read pass).
+// userEraseStatements grants the erase.
 func userEraseStatements(ctx context.Context, conn querier, options Options, logger *slog.Logger) ([]string, error) {
 	roleID, err := NewValidatedIdentifier(options.RuntimeRole)
 	if err != nil {
@@ -77,26 +74,6 @@ func userEraseStatements(ctx context.Context, conn querier, options Options, log
 	}
 	role := quoteIdentifier(roleID)
 	var statements []string
-	if !options.UsersOwned {
-		for _, table := range userEraseOnlyTables {
-			exists, err := publicTableState(ctx, conn, table)
-			if err != nil {
-				return nil, err
-			}
-			if !exists {
-				continue
-			}
-			held, err := runtimeHoldsPublicGrant(ctx, conn, table, options.RuntimeRole)
-			if err != nil {
-				return nil, err
-			}
-			if held {
-				qualified := quoteIdentifier(mustValidatedIdentifier(publicSchema)) + "." + quoteIdentifier(mustValidatedIdentifier(table))
-				statements = append(statements, fmt.Sprintf(`REVOKE ALL ON TABLE %s FROM %s`, qualified, role))
-			}
-		}
-		return statements, nil
-	}
 	for _, table := range append([]string{userEraseTable}, userEraseTables()...) {
 		exists, err := publicTableState(ctx, conn, table)
 		if err != nil {
@@ -142,12 +119,9 @@ func isUserEraseColumn(table, privilege, column string) bool {
 	return slices.Contains(userEraseColumns(table, privilege), column)
 }
 
-// userEraseMissing reports each privilege of the erase the runtime role does not hold while the switch is on.
+// userEraseMissing reports each privilege of the erase the runtime role does not hold.
 func userEraseMissing(ctx context.Context, conn *pgx.Conn, options Options) ([]Violation, error) {
-	if !options.UsersOwned {
-		return nil, nil
-	}
-	const detail = "declared by the user erase grant (the switch is on) but the runtime role does not hold it (missing grant)"
+	const detail = "declared by the user erase grant but the runtime role does not hold it (missing grant)"
 	var violations []Violation
 	exists, err := publicTableState(ctx, conn, userEraseTable)
 	if err != nil {

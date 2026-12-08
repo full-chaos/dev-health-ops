@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
@@ -49,6 +50,7 @@ var excluded = map[string]string{
 	"auth.policy_revisions":        "not access-bearing today: dormant, insert-only, no code reads or writes it (ADR-05/07); a reader needs a fence section (the tripwire test enforces it)",
 	"auth.workload_assertion_keys": "not access-bearing today: public key metadata for the operator list, no runtime reader and no runtime GRANT (CHAOS-11208); a reader needs a fence section (the tripwire test enforces it)",
 	"auth.entitlement_snapshots":   "not access-bearing today: dormant, insert-only, no code reads or writes it (ADR-05/07); a reader needs a fence section (the tripwire test enforces it)",
+	"auth.sso_domain_proofs":       "not access-bearing today: only the dark SSO domain proof routes write and read it (internal/auth/ssodomainproof/store.go, CHAOS-14894), and no sign-in admission reads it; the step that gates a new SSO account on a proof adds the fence section (the tripwire test enforces it)",
 }
 
 // accessStateColumns are the columns that carry an access-removing state in the legacy public schema.
@@ -132,49 +134,83 @@ func TestEveryAuthTableAndEveryLegacyAccessTableIsASectionOrExcluded(t *testing.
 	}
 }
 
-// Tripwire for the two dormant tables above: they are excluded from the fence only because no code reads or writes them.
-// A non-test, non-migration Go file that names either table (outside the grants list) fails this test, so the change
-// that adds a reader must give the table a fence section or a new, reasoned exclusion.
-func TestNoProductionCodeReadsOrWritesTheDormantPolicyAndEntitlementTables(t *testing.T) {
-	root, err := moduleroot.Root()
-	if err != nil {
-		t.Fatal(err)
-	}
-	allowed := map[string]bool{"internal/storage/postgres/authschema/grants.go": true}
+// dormantTables are the excluded tables no production code may name outside dormantAllowed: each is excluded from the
+// fence only because nothing that decides access reads it.
+var dormantTables = []string{"policy_revisions", "entitlement_snapshots", "sso_domain_proofs"}
+
+// dormantAllowed are the production files that may name a dormant table: the grants list, and the SSO domain proof
+// store, the one writer and reader of auth.sso_domain_proofs (no admission reads it yet).
+var dormantAllowed = map[string]bool{
+	"internal/storage/postgres/authschema/grants.go": true,
+	"internal/auth/ssodomainproof/store.go":          true,
+}
+
+// dormantHits lists the non-test, non-migration Go files of fsys that name a dormant table outside dormantAllowed.
+func dormantHits(fsys fs.FS) ([]string, error) {
 	var hits []string
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
 			n := d.Name()
 			if n == ".git" || n == "node_modules" || n == "testdata" || n == "migrations" || n == ".venv" {
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || dormantAllowed[path] {
 			return nil
 		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		if allowed[rel] {
-			return nil
-		}
-		raw, err := os.ReadFile(path)
+		raw, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			return err
 		}
-		text := string(raw)
-		if strings.Contains(text, "policy_revisions") || strings.Contains(text, "entitlement_snapshots") {
-			hits = append(hits, rel)
+		for _, table := range dormantTables {
+			if strings.Contains(string(raw), table) {
+				hits = append(hits, path)
+				break
+			}
 		}
 		return nil
 	})
+	return hits, err
+}
+
+// Tripwire for the dormant tables above: they are excluded from the fence only because no code that decides access
+// reads them. A non-test, non-migration Go file that names one (outside dormantAllowed) fails this test, so the change
+// that adds a reader must give the table a fence section or a new, reasoned exclusion.
+func TestNoProductionCodeReadsOrWritesTheDormantPolicyAndEntitlementTables(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, err := dormantHits(os.DirFS(root))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(hits) > 0 {
-		t.Errorf("production code now names auth.policy_revisions or auth.entitlement_snapshots, so they are no longer dormant: classify them for the fence (a section or a reasoned exclusion) before this passes: %v", hits)
+		t.Errorf("production code now names a dormant table (%s), so it is no longer dormant: classify it for the fence (a section or a reasoned exclusion) before this passes: %v",
+			strings.Join(dormantTables, ", "), hits)
+	}
+}
+
+// The tripwire sees a reader of each dormant table: a planted production file naming one is a hit, the same name in a
+// test file, a migration or an allowed file is not.
+func TestTheDormantTableTripwireFindsAPlantedReader(t *testing.T) {
+	for _, table := range []string{"policy_revisions", "entitlement_snapshots", "sso_domain_proofs"} {
+		fsys := fstest.MapFS{
+			"internal/auth/gate/gate.go":                            {Data: []byte("package gate\n\nconst q = `SELECT 1 FROM auth." + table + "`\n")},
+			"internal/auth/gate/gate_test.go":                       {Data: []byte("package gate\n// " + table + "\n")},
+			"internal/storage/postgres/authschema/migrations/x.sql": {Data: []byte(table)},
+			"internal/auth/ssodomainproof/store.go":                 {Data: []byte("package ssodomainproof\n// " + table + "\n")},
+		}
+		hits, err := dormantHits(fsys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 1 || hits[0] != "internal/auth/gate/gate.go" {
+			t.Errorf("%s: hits %v, want only the planted reader internal/auth/gate/gate.go", table, hits)
+		}
 	}
 }

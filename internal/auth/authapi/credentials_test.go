@@ -189,7 +189,7 @@ func newCredFixtureOn(t *testing.T, counters httpapi.CounterStore, f *fixture) *
 		user: &local.User{ID: f.principal, IsActive: true, IsVerified: false, PasswordHash: &hash, AuthProvider: &provider},
 	}
 	flows, err := local.NewFlows(local.FlowsConfig{
-		Accounts: fakes, Links: fakes, Sessions: fakes, Mail: fakes, Locker: fakes, UsersOwnedByAuth: true,
+		Accounts: fakes, Links: fakes, Sessions: fakes, Mail: fakes, Locker: fakes,
 		Compare: func(stored, given string) bool { return stored == "stored-hash" && given == "current-password-1" },
 		Hash:    func(string) (string, error) { return "new-hash", nil },
 	})

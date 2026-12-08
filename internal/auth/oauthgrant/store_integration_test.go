@@ -103,7 +103,7 @@ func newEnv(t *testing.T, ctx context.Context) *env {
 		t.Fatalf("create role: %v", err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	cfg := admin.Config().Copy()
@@ -118,7 +118,7 @@ func newEnv(t *testing.T, ctx context.Context) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	id, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func newEnv(t *testing.T, ctx context.Context) *env {
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := session.New(session.Config{Pool: runtime, Schema: schema, UsersOwned: true,
+	sessions, err := session.New(session.Config{Pool: runtime, Schema: schema,
 		SuccessorKey: contracts.NewSecretString(base64.RawURLEncoding.EncodeToString(key))})
 	if err != nil {
 		t.Fatal(err)

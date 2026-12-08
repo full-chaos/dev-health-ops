@@ -78,6 +78,19 @@ func (budget *Budget) Acquire(
 		select {
 		case semaphore <- struct{}{}:
 			acquired = append(acquired, semaphore)
+			continue
+		default:
+		}
+		// A full semaphore is a wait on a live holder: report it before
+		// blocking, as the Postgres budget does, so execution liveness credits
+		// the slot as lease contention rather than a slot stuck before its
+		// handler.
+		if request.OnContended != nil {
+			request.OnContended()
+		}
+		select {
+		case semaphore <- struct{}{}:
+			acquired = append(acquired, semaphore)
 		case <-ctx.Done():
 			releaseSemaphores(acquired)
 			return nil, ctx.Err()

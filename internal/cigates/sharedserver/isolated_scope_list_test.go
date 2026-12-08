@@ -43,6 +43,7 @@ var isolatedTests = map[string][]string{
 		"TestChainRevision",
 		"TestCommandEndToEnd",
 		"TestConcurrentUpgradesApplyEachChainRevisionOnce",
+		"TestDowngradeArchived0152RevertsTo0151OnARealDatabase",
 		"TestDowngradeFailureMidWalkRollsBackTheWholeWalk",
 		"TestDowngradeFloorCasesOnARealSingleHeadDatabase",
 		"TestDowngradeRefusalsLeaveTheDatabaseAlone",
@@ -118,7 +119,7 @@ var isolatedTests = map[string][]string{
 	"internal/rivermigrate": {
 		"TestMigrateRiverAppliesTheQueryAPILegOnlyWhenNamed",
 		"TestMigrateRiverAsThePinnedNosuperuserDatabaseOwner",
-		"TestMigrateRiverAuthTableGrantsFollowOrgProvisioningAndUsersOwned",
+		"TestMigrateRiverAuthTableGrantsFollowOrgProvisioning",
 		"TestMigrateRiverRefreshTokensGrantsFollowAuthProxySessions",
 		"TestMigrateRiverUsersGrantsFollowPlatformRolesOwned",
 		"TestMigrateRolesFailsWhenAnExistingLoginHasADifferentPasswordAndChangesNothing",
@@ -142,6 +143,8 @@ var isolatedTests = map[string][]string{
 		"TestRuntimeLoginIsolationMatrix",
 	},
 	"internal/storage/postgres/authschema": {
+		"TestFormerReaderPassKeepsTheLostSetAndDigest",
+		"TestFormerWorkloadReaderWithAnUnusableRoleNameIsSkipped",
 		"TestOwnerMoveRefusals",
 		"TestPredefinedRoleReachableThroughAnIntermediaryIsDetected",
 		"TestPrivilegedPredefinedRoleMembershipIsReported",
@@ -149,6 +152,7 @@ var isolatedTests = map[string][]string{
 		"TestSchemaOwnerPin",
 		"TestSessionReaderPostureNamesSetOnlyMembershipsAndRiskyAttributes",
 		"TestSuperuserRuntimeRoleIsReportedAsSuperuserNotAsFifteenMemberships",
+		"TestTurningTheSwitchOffIsANarrowing",
 	},
 	"internal/storage/postgres/ownermove": {
 		"TestALockWaitPastTheTimeoutRollsBack",

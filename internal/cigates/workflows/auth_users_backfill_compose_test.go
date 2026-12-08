@@ -5,10 +5,9 @@ import (
 	"testing"
 )
 
-// CHAOS-13107 (goapi-leg-local-2): compose.yml has auth-service own users (AUTH_USERS_OWNED defaults true), and its
-// users_owned readiness check refuses while public.users holds a user the auth schema does not: a fresh install has
-// one, the migrations' baseline service placeholder (go-api-prove@service.dev-health.invalid). So the users are
-// copied before auth-service serves: the auth-users-backfill one-shot, the venues' seed tool, runs
+// CHAOS-13107 (goapi-leg-local-2): auth-service always owns users, so a user that public.users holds and the auth schema
+// does not cannot sign in: a fresh install has one, the migrations' baseline service placeholder
+// (go-api-prove@service.dev-health.invalid). So the users are copied before auth-service serves: the auth-users-backfill one-shot, the venues' seed tool, runs
 // `dho auth users-backfill -insert-only` with users owned (CHAOS-13356: -insert-only is the one form the verb runs while
 // users are owned), on auth-service's own login and schema, after the auth schema and its grants, and auth-service waits
 // for it.

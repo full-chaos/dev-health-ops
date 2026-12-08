@@ -39,7 +39,11 @@ func (o Options) validateSchemaOwnerRole() error {
 // operators, operator classes and families, conversions and the schema itself. An index, a TOAST table, an array
 // type and a table's row type follow their table, so they are not read.
 const schemaObjectsUnion = `
-SELECT kind, count(*) FROM (
+SELECT kind, count(*) FROM (` + schemaObjectOwners + `) objs `
+
+// schemaObjectOwners is one row (kind, o) per object of the schema ($1) and its owner o, the inventory of
+// schemaObjectsUnion; $3-$6 leave out each writer's append function the way schemaObjectsUnion does.
+const schemaObjectOwners = `
   SELECT CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view'
                         WHEN 'S' THEN 'sequence' WHEN 'f' THEN 'foreign table' ELSE 'type' END AS kind, c.relowner AS o
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -62,7 +66,7 @@ SELECT kind, count(*) FROM (
   UNION ALL SELECT 'operator family', x.opfowner FROM pg_opfamily x JOIN pg_namespace n ON n.oid = x.opfnamespace WHERE n.nspname = $1
   UNION ALL SELECT 'conversion', x.conowner FROM pg_conversion x JOIN pg_namespace n ON n.oid = x.connamespace WHERE n.nspname = $1
   UNION ALL SELECT 'schema', n.nspowner FROM pg_namespace n WHERE n.nspname = $1
-) objs `
+`
 
 // schemaObjectsNotOwnedSQL counts the objects of the schema owned by a role other than $2; schemaObjectsOwnedSQL counts
 // those $2 owns. Both take the same six arguments (schema, role, then each writer with its append function name).

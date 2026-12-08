@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -340,6 +341,60 @@ func TestDowngradeFailureMidWalkRollsBackTheWholeWalk(t *testing.T) {
 	}
 	if got := alembicVersions(t, uri); !reflect.DeepEqual(got, []string{"0066", head}) {
 		t.Fatalf("alembic_version %v after the failed walk, want 0066 and %s", got, head)
+	}
+}
+
+// The archived 0152 down file reverts the database to the shape of 0151: it drops touched_checked_at and nothing
+// else. The live chain no longer holds 0152, so the cell runs the archived build with its own down files.
+func TestDowngradeArchived0152RevertsTo0151OnARealDatabase(t *testing.T) {
+	ctx := context.Background()
+	d := newDownInstance(t)
+	baseline, chain := archivedBuild(t)
+	var down []pgmigrate.DownFile
+	for _, file := range chain {
+		data, err := os.ReadFile("archive/sql/down/" + file.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		down = append(down, pgmigrate.DownFile{Revision: file.Revision, Name: file.Name, SQL: string(data)})
+	}
+	build := func(revision string) string {
+		uri := databaseURI(t, d.instance.URI, scratchDatabase(t, d.admin))
+		if _, err := pgmigrate.Upgrade(ctx, connect(t, uri), baseline, pgmigrate.ChainThrough(chain, revision)); err != nil {
+			t.Fatalf("upgrade to %s: %v", revision, err)
+		}
+		return uri
+	}
+	hasColumn := func(uri, column string) bool {
+		var found bool
+		query := "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'daily_metrics_runs' AND column_name = $1)"
+		if err := connect(t, uri).QueryRow(ctx, query, column).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	want := build("0151")
+	uri := build("0152")
+	if !hasColumn(uri, "touched_checked_at") || hasColumn(want, "touched_checked_at") {
+		t.Fatal("0152 must add daily_metrics_runs.touched_checked_at and 0151 must not have it: the cell measures nothing")
+	}
+	reconnect := func(ctx context.Context) (*pgx.Conn, error) { return pgx.Connect(ctx, uri) }
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	result, err := pgmigrate.Downgrade(ctx, connect(t, uri), baseline, chain, down, pgmigrate.DowngradeTarget{Revision: "0151"}, logger, reconnect)
+	if err != nil {
+		t.Fatalf("downgrade 0152 -> 0151: %v", err)
+	}
+	if len(result.Reverted) != 1 || result.Reverted[0] != "0152" {
+		t.Fatalf("reverted %v, want [0152]", result.Reverted)
+	}
+	if hasColumn(uri, "touched_checked_at") {
+		t.Error("daily_metrics_runs.touched_checked_at is still there after the downgrade")
+	}
+	if got, wantVersions := alembicVersions(t, uri), alembicVersions(t, want); !reflect.DeepEqual(got, wantVersions) {
+		t.Errorf("alembic_version %v after the downgrade, want %v", got, wantVersions)
+	}
+	if got, wantShape := schemaShape(t, uri), schemaShape(t, want); got != wantShape {
+		t.Errorf("the downgraded database differs from a database built to 0151:\n%s", shapeDiff(wantShape, got))
 	}
 }
 

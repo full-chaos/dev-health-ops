@@ -17,32 +17,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-// benchmarkingSchema is the hand-built table this family's tests need that no
-// chain migration changes: `repos` (for the org anchor). The source metric
-// table and ALL SIX output tables are built from the live migration chain
-// (chschema.CreateTables), so they carry every column the chain added, the
-// retraction marker of the empty-run retirement included.
-//
-// All six output tables, not just the two the assertions read. The first
-// version created only those two, reasoning that "the other four share the same
-// writer path and are covered by the compute-side oracle". Both halves of that
-// are true and the conclusion still does not follow: the oracle covers the
-// VALUES those tables receive, but the writer prepares one batch PER TABLE and
-// aborts on the first that does not exist --
-//
-//	prepare testops_period_comparisons batch: code: 60,
-//	message: Table worker_test.testops_period_comparisons does not exist
-//
-// so the run died before reaching any assertion. The question a write-path
-// fixture must answer is which tables the WRITER WRITES, never which tables the
-// assertions read.
-var benchmarkingSchema = []string{
-	`CREATE TABLE repos (
-    id UUID, org_id String, repo String, settings String, provider String,
-    last_synced DateTime64(3, 'UTC')
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, id)`,
-}
-
 // benchmarkingInputTables are the tables the live input read of the family
 // counts; a missing one fails the run, where a missing table of a series read
 // is only a swallowed fetch failure.
@@ -93,11 +67,7 @@ func TestBenchmarkingFinalizeRunsOnlyAfterEveryPartitionSucceeded(t *testing.T) 
 	}
 	defer conn.Close()
 
-	for _, statement := range benchmarkingSchema {
-		if err := conn.Exec(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 	chschema.CreateTables(ctx, t, conn, append(benchmarkingInputTables(t), benchmarkingWriteOrder...)...)
 
 	repos := seedBenchmarkingOrg(t, ctx, conn)
@@ -338,11 +308,7 @@ func TestBenchmarkingPartialWriteIsReportedWithItsTrueRowCount(t *testing.T) {
 	}
 	defer conn.Close()
 
-	for _, statement := range benchmarkingSchema {
-		if err := conn.Exec(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 	chschema.CreateTables(ctx, t, conn, append(benchmarkingInputTables(t), benchmarkingWriteOrder...)...)
 
 	repos := seedBenchmarkingOrg(t, ctx, conn)

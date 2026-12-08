@@ -69,6 +69,7 @@ func buildDailyWorker(
 		return workerFamily{}, nil
 	}
 	var reconcileProbeStop func() error
+	var valkeyCleanups []func() error
 	var drainTriggers dailyDrainTriggers
 	if workers == nil {
 		return workerFamily{}, errWorkerDependencyUnavailable
@@ -375,6 +376,15 @@ func buildDailyWorker(
 				if handlerErr != nil {
 					_ = clickhouseConnection.Close()
 					return workerFamily{}, errWorkerDependencyUnavailable
+				}
+				if cfg.ValkeyURI.Configured() {
+					// CHAOS-14874: no Valkey I/O at boot. The bump is optional, so the open
+					// happens on the first finalize and a failure is logged and counted there.
+					invalidator := newLazyCoverageCacheInvalidator(openValkeyCoverageCache(cfg.ValkeyURI))
+					handler.SetCoverageCacheInvalidator(invalidator)
+					valkeyCleanups = append(valkeyCleanups, invalidator.Close)
+				} else {
+					logger.Warn("daily finalize runs without a coverage cache invalidator: VALKEY_URI is not configured")
 				}
 				handler.SetOrgActivityRefresher(&refresh.Refresher{
 					CH: clickhouseConnection, DB: postgresDatabase.pools.Domain, Logger: logger,
@@ -898,7 +908,7 @@ func buildDailyWorker(
 		}
 	}
 
-	var cleanups []func() error
+	cleanups := append([]func() error(nil), valkeyCleanups...)
 	if reconcileProbeStop != nil {
 		cleanups = append(cleanups, reconcileProbeStop)
 	}

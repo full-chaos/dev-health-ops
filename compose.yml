@@ -1548,9 +1548,9 @@ services:
 
   # CHAOS-13107: the seed tool, one-shot `dho auth users-backfill -insert-only`:
   # copies public.users into the auth schema before auth-service serves.
-  # auth-service owns users (AUTH_USERS_OWNED) and its users_owned readiness
-  # check refuses while a public user has no auth user; a fresh install has
-  # one, the migrations' baseline service placeholder. Every `up` runs it with
+  # auth-service always owns users, so a public user with no auth user cannot
+  # sign in; a fresh install has one, the migrations' baseline service
+  # placeholder. Every `up` runs it with
   # users owned, as every venue runs (CHAOS-13356): -insert-only is the one
   # form the verb runs while users are owned. It creates the auth users that
   # are missing and never changes an existing one, so a password or name

@@ -87,7 +87,7 @@ func TestRiverStepAlwaysRendersBothAuthTableSwitchesWithTheGoAPIValues(t *testin
 	}{
 		"phase 4, switch off": {"4", nil, map[string]string{riverOrgProvisioningEnv: "false", riverUsersOwnedEnv: "true"}},
 		"phase 4, switch on":  {"4", append([]string{"--set", "goApi.authProxy.orgProvisioning=true"}, riverOrgProvisioningOn...), map[string]string{riverOrgProvisioningEnv: "true", riverUsersOwnedEnv: "true"}},
-		"phase 0":             {"0", nil, map[string]string{riverOrgProvisioningEnv: "false", riverUsersOwnedEnv: "false"}},
+		"phase 0":             {"0", []string{"--set", "goApi.enabled=false"}, map[string]string{riverOrgProvisioningEnv: "false", riverUsersOwnedEnv: "false"}},
 	} {
 		for _, site := range riverOrgProvisioningSites {
 			args := append(append(orgProvisioningArgs(c.phase), riverHookSets...), c.extra...)
@@ -107,6 +107,9 @@ func TestRiverStepAlwaysRendersBothAuthTableSwitchesWithTheGoAPIValues(t *testin
 				got, set := containerEnvValue(t, river, env)
 				if !set || got != want {
 					t.Errorf("%s: %s %s=%q set=%v, want %q", name, site.name, env, got, set, want)
+				}
+				if c.phase != "4" {
+					continue // go-api renders only at phase 4
 				}
 				if goValue, goSet := containerEnvValue(t, goAPI, env); !goSet || goValue != got {
 					t.Errorf("%s: %s %s=%q but go-api has %q (set=%v)", name, site.name, env, got, goValue, goSet)

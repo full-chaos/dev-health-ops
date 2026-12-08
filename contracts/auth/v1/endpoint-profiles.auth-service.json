@@ -17,7 +17,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 587,
+            "line": 585,
             "note": "INSERT INTO `+s.q+`.refresh_credentials (",
             "path": "internal/auth/session/store.go"
           },
@@ -32,7 +32,7 @@
       "method": "POST",
       "primary_validator": {
         "anchor": {
-          "line": 456,
+          "line": 454,
           "note": "func (s *Store) Exchange",
           "path": "internal/auth/session/store.go"
         },
@@ -289,7 +289,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 587,
+            "line": 585,
             "note": "INSERT INTO `+s.q+`.refresh_credentials (",
             "path": "internal/auth/session/store.go"
           },
@@ -304,7 +304,7 @@
       "method": "POST",
       "primary_validator": {
         "anchor": {
-          "line": 456,
+          "line": 454,
           "note": "func (s *Store) Exchange",
           "path": "internal/auth/session/store.go"
         },
@@ -697,7 +697,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 191
+        "line": 192
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -726,7 +726,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 192
+        "line": 193
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -755,7 +755,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 193
+        "line": 194
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -784,7 +784,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 194
+        "line": 195
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -803,7 +803,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 265,
+            "line": 257,
             "note": "signedtoken.Build(id, s.secret)",
             "path": "internal/auth/invite/store.go"
           },
@@ -828,7 +828,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 195
+        "line": 196
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -857,7 +857,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 196
+        "line": 197
       },
       "surface_kind": "rest",
       "tenant_requirement": "none"
@@ -899,7 +899,7 @@
       ],
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users and public.memberships rows are read live before the verb and again inside it after its locks; the owner's account and membership rows are read FOR SHARE in the verb, the organization row FOR SHARE",
-      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; a refused actor gets 403 (principal_deactivated or admin_required) before the account is read, and the same answer for an account that does not exist and one of another organization, and the rule runs again after the verb's locks; an unknown organization is 404 organization_not_found and a suspended one 409 organization_suspended, named only to an actor the rule allows; a taken name is 409 name_taken, a bad name 400 name_invalid; an owner that is not an enabled user is 409 owner_invalid and one that is no active member of the organization 409 owner_not_member; a non-superuser actor may not name a superuser as owner (403 superuser_required); users not owned by auth-service is 409 users_not_owned; a key set that cannot be read is a 503; a store failure is 503.",
+      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; a refused actor gets 403 (principal_deactivated or admin_required) before the account is read, and the same answer for an account that does not exist and one of another organization, and the rule runs again after the verb's locks; an unknown organization is 404 organization_not_found and a suspended one 409 organization_suspended, named only to an actor the rule allows; a taken name is 409 name_taken, a bad name 400 name_invalid; an owner that is not an enabled user is 409 owner_invalid and one that is no active member of the organization 409 owner_not_member; a non-superuser actor may not name a superuser as owner (403 superuser_required); a key set that cannot be read is a 503; a store failure is 503.",
       "gaps": [
         "no go-api audit_logs row: the verb writes the auth audit row and the service_account event only"
       ],
@@ -961,7 +961,7 @@
       ],
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users and public.memberships rows are read live before the verb and again inside it after its locks; the owner's account and membership rows are read FOR SHARE in the verb, the account row FOR UPDATE",
-      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; the account is read first (to find its organization), then a refused actor gets 403 (principal_deactivated or admin_required), the same answer for an account that does not exist and one of another organization, and the rule runs again after the verb's locks; an account that does not exist is 404 service_account_not_found, named only to an active superuser; an account already active is 409 already_in_state; an owner that is disabled, no longer a user or no longer an active member is 409 owner_invalid or owner_not_member; a suspended organization is 409 organization_suspended; a state that changed while the verb ran is 409 state_changed; users not owned by auth-service is 409 users_not_owned; a key set that cannot be read is a 503; a store failure is 503.",
+      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; the account is read first (to find its organization), then a refused actor gets 403 (principal_deactivated or admin_required), the same answer for an account that does not exist and one of another organization, and the rule runs again after the verb's locks; an account that does not exist is 404 service_account_not_found, named only to an active superuser; an account already active is 409 already_in_state; an owner that is disabled, no longer a user or no longer an active member is 409 owner_invalid or owner_not_member; a suspended organization is 409 organization_suspended; a state that changed while the verb ran is 409 state_changed; a key set that cannot be read is a 503; a store failure is 503.",
       "gaps": [
         "no go-api audit_logs row: the verb writes the auth audit row and the service_account event only"
       ],
@@ -992,7 +992,7 @@
       ],
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users and public.memberships rows are read live before the verb and again inside it after its locks; the new owner's account and membership rows are read FOR SHARE in the verb, the account row FOR UPDATE",
-      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; the account is read first (to find its organization), then a refused actor gets 403 (principal_deactivated or admin_required), the same answer for an account that does not exist and one of another organization, and the rule runs again after the verb's locks; an account that does not exist is 404 service_account_not_found, named only to an active superuser; naming the current owner is 409 already_in_state; a new owner that is not an enabled user or no active member is 409 owner_invalid or owner_not_member; a non-superuser actor may not name a superuser, nor move an account off a superuser owner (403 superuser_required); a state that changed while the verb ran is 409 state_changed; users not owned by auth-service is 409 users_not_owned; a key set that cannot be read is a 503; a store failure is 503.",
+      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; the account is read first (to find its organization), then a refused actor gets 403 (principal_deactivated or admin_required), the same answer for an account that does not exist and one of another organization, and the rule runs again after the verb's locks; an account that does not exist is 404 service_account_not_found, named only to an active superuser; naming the current owner is 409 already_in_state; a new owner that is not an enabled user or no active member is 409 owner_invalid or owner_not_member; a non-superuser actor may not name a superuser, nor move an account off a superuser owner (403 superuser_required); a state that changed while the verb ran is 409 state_changed; a key set that cannot be read is a 503; a store failure is 503.",
       "gaps": [
         "no go-api audit_logs row: the verb writes the auth audit row and the service_account event only"
       ],
@@ -1023,7 +1023,7 @@
       ],
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users and public.memberships rows are read live before the verb and again inside it after its locks; the live key rows are read FOR UPDATE under the same locks",
-      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; the account is read first (to find its organization), then a refused actor gets 403 (principal_deactivated or admin_required), the same answer for an account that does not exist and one of another organization; an account that does not exist is 404 service_account_not_found, named only to an active superuser; a non-superuser on a superuser-owned account is 403 superuser_required, and the rule runs again after the verb's locks; 409 service_account_disabled, key_live, organization_suspended, owner_invalid, owner_not_member, users_not_owned, state_changed; 400 expiry_invalid. The value is in the 200 receipt once and in no log line.",
+      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; the account is read first (to find its organization), then a refused actor gets 403 (principal_deactivated or admin_required), the same answer for an account that does not exist and one of another organization; an account that does not exist is 404 service_account_not_found, named only to an active superuser; a non-superuser on a superuser-owned account is 403 superuser_required, and the rule runs again after the verb's locks; 409 service_account_disabled, key_live, organization_suspended, owner_invalid, owner_not_member, state_changed; 400 expiry_invalid. The value is in the 200 receipt once and in no log line.",
       "gaps": [
         "no go-api audit_logs row: the verb writes the auth audit row and the service_account event only",
         "a key this route issues authenticates nowhere yet"
@@ -1034,7 +1034,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 360,
+            "line": 357,
             "note": "func (s *Store) IssueKey",
             "path": "internal/auth/serviceaccount/keys.go"
           },
@@ -1070,7 +1070,7 @@
       ],
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users and public.memberships rows are read live before the verb and again inside it after its locks; the live key rows are read FOR UPDATE under the same locks",
-      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; the account is read first (to find its organization), then a refused actor gets 403 (principal_deactivated or admin_required), the same answer for an account that does not exist and one of another organization; an account that does not exist is 404 service_account_not_found, named only to an active superuser; a non-superuser on a superuser-owned account is 403 superuser_required, and the rule runs again after the verb's locks; 409 service_account_disabled, key_none, key_rotating, organization_suspended, owner_invalid, owner_not_member, users_not_owned, state_changed; 400 expiry_invalid or overlap_invalid. The value is in the 200 receipt once and in no log line.",
+      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; the account is read first (to find its organization), then a refused actor gets 403 (principal_deactivated or admin_required), the same answer for an account that does not exist and one of another organization; an account that does not exist is 404 service_account_not_found, named only to an active superuser; a non-superuser on a superuser-owned account is 403 superuser_required, and the rule runs again after the verb's locks; 409 service_account_disabled, key_none, key_rotating, organization_suspended, owner_invalid, owner_not_member, state_changed; 400 expiry_invalid or overlap_invalid. The value is in the 200 receipt once and in no log line.",
       "gaps": [
         "no go-api audit_logs row: the verb writes the auth audit row and the service_account event only",
         "a key this route issues authenticates nowhere yet"
@@ -1081,7 +1081,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 398,
+            "line": 395,
             "note": "func (s *Store) RotateKey",
             "path": "internal/auth/serviceaccount/keys.go"
           },
@@ -1179,7 +1179,7 @@
       ],
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users and public.memberships rows are read live before the verb and again inside it after its locks; the grantee's principal, user and membership rows, then the organization row FOR SHARE, then the grant row FOR UPDATE, are locked in the verb",
-      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; a refused actor gets 403 (principal_deactivated or admin_required) before the grant is read, and the same answer for a grant that does not exist and one of another organization, and the rule runs again after the verb's locks; an unknown organization is 404 organization_not_found and a suspended one 409 organization_suspended, named only to an actor the rule allows; a grantee that is no active member of the organization is 409 grantee_not_member; a second live grant of the same role and key is 409 already_granted; a revoked grant is 409 grant_revoked; a stale revision is 409 revision_conflict; a bad role is 400 role_invalid, a bad key 400 resource_key_invalid, an expiry that is not in the future 400 expiry_not_future, an update that sets nothing 400 nothing_to_change; a non-superuser actor may not name a superuser as grantee (403 superuser_required); users not owned by auth-service is 409 users_not_owned; a key set that cannot be read is a 503; a store failure is 503. No answer carries the repository key.",
+      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; a refused actor gets 403 (principal_deactivated or admin_required) before the grant is read, and the same answer for a grant that does not exist and one of another organization, and the rule runs again after the verb's locks; an unknown organization is 404 organization_not_found and a suspended one 409 organization_suspended, named only to an actor the rule allows; a grantee that is no active member of the organization is 409 grantee_not_member; a second live grant of the same role and key is 409 already_granted; a revoked grant is 409 grant_revoked; a stale revision is 409 revision_conflict; a bad role is 400 role_invalid, a bad key 400 resource_key_invalid, an expiry that is not in the future 400 expiry_not_future, an update that sets nothing 400 nothing_to_change; a non-superuser actor may not name a superuser as grantee (403 superuser_required); a key set that cannot be read is a 503; a store failure is 503. No answer carries the repository key.",
       "gaps": [
         "no go-api audit_logs row: the verb writes the auth audit row and the resource_grant event only"
       ],
@@ -1210,7 +1210,7 @@
       ],
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users and public.memberships rows are read live before the verb and again inside it after its locks; the grantee's principal, user and membership rows, then the organization row FOR SHARE, then the grant row FOR UPDATE, are locked in the verb",
-      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; a refused actor gets 403 (principal_deactivated or admin_required) before the grant is read, and the same answer for a grant that does not exist and one of another organization, and the rule runs again after the verb's locks; an unknown organization is 404 organization_not_found and a suspended one 409 organization_suspended, named only to an actor the rule allows; a grantee that is no active member of the organization is 409 grantee_not_member; a second live grant of the same role and key is 409 already_granted; a revoked grant is 409 grant_revoked; a stale revision is 409 revision_conflict; a bad role is 400 role_invalid, a bad key 400 resource_key_invalid, an expiry that is not in the future 400 expiry_not_future, an update that sets nothing 400 nothing_to_change; a non-superuser actor may not name a superuser as grantee (403 superuser_required); users not owned by auth-service is 409 users_not_owned; a key set that cannot be read is a 503; a store failure is 503. No answer carries the repository key.",
+      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; a refused actor gets 403 (principal_deactivated or admin_required) before the grant is read, and the same answer for a grant that does not exist and one of another organization, and the rule runs again after the verb's locks; an unknown organization is 404 organization_not_found and a suspended one 409 organization_suspended, named only to an actor the rule allows; a grantee that is no active member of the organization is 409 grantee_not_member; a second live grant of the same role and key is 409 already_granted; a revoked grant is 409 grant_revoked; a stale revision is 409 revision_conflict; a bad role is 400 role_invalid, a bad key 400 resource_key_invalid, an expiry that is not in the future 400 expiry_not_future, an update that sets nothing 400 nothing_to_change; a non-superuser actor may not name a superuser as grantee (403 superuser_required); a key set that cannot be read is a 503; a store failure is 503. No answer carries the repository key.",
       "gaps": [
         "no go-api audit_logs row: the verb writes the auth audit row and the resource_grant event only"
       ],
@@ -1241,7 +1241,7 @@
       ],
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users and public.memberships rows are read live before the verb and again inside it after its locks; the grantee's principal, user and membership rows, then the organization row FOR SHARE, then the grant row FOR UPDATE, are locked in the verb",
-      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; a refused actor gets 403 (principal_deactivated or admin_required) before the grant is read, and the same answer for a grant that does not exist and one of another organization, and the rule runs again after the verb's locks; an unknown organization is 404 organization_not_found and a suspended one 409 organization_suspended, named only to an actor the rule allows; a grantee that is no active member of the organization is 409 grantee_not_member; a second live grant of the same role and key is 409 already_granted; a revoked grant is 409 grant_revoked; a stale revision is 409 revision_conflict; a bad role is 400 role_invalid, a bad key 400 resource_key_invalid, an expiry that is not in the future 400 expiry_not_future, an update that sets nothing 400 nothing_to_change; a non-superuser actor may not name a superuser as grantee (403 superuser_required); users not owned by auth-service is 409 users_not_owned; a key set that cannot be read is a 503; a store failure is 503. No answer carries the repository key.",
+      "disclosure_behavior": "Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed with no read; a refused actor gets 403 (principal_deactivated or admin_required) before the grant is read, and the same answer for a grant that does not exist and one of another organization, and the rule runs again after the verb's locks; an unknown organization is 404 organization_not_found and a suspended one 409 organization_suspended, named only to an actor the rule allows; a grantee that is no active member of the organization is 409 grantee_not_member; a second live grant of the same role and key is 409 already_granted; a revoked grant is 409 grant_revoked; a stale revision is 409 revision_conflict; a bad role is 400 role_invalid, a bad key 400 resource_key_invalid, an expiry that is not in the future 400 expiry_not_future, an update that sets nothing 400 nothing_to_change; a non-superuser actor may not name a superuser as grantee (403 superuser_required); a key set that cannot be read is a 503; a store failure is 503. No answer carries the repository key.",
       "gaps": [
         "no go-api audit_logs row: the verb writes the auth audit row and the resource_grant event only"
       ],
@@ -1290,7 +1290,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 197
+        "line": 198
       },
       "surface_kind": "rest",
       "tenant_requirement": "cross_org_superuser_only"
@@ -1319,7 +1319,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/provisioning.go",
-        "line": 198
+        "line": 199
       },
       "surface_kind": "rest",
       "tenant_requirement": "cross_org_superuser_only"
@@ -1503,6 +1503,64 @@
         "workload_token"
       ],
       "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row is read live before the write and again under the organization row lock.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and at least one of name, description and settings, with an optional if_revision, at most 64 KiB. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body (an unknown member such as tier or is_active, a settings that is not a JSON object, or a body that names none of the three) is 400 malformed before any row is read; a name outside 1 to 255 characters is 422 name_invalid before any row is read; an actor that is not an active superuser (go-api's platform admin action admin.orgs; no membership needed, and an owner or admin of the organization who is no superuser is refused) gets 403 (principal_deactivated or superuser_required) before any row of the request is read, and the same rule runs again after the organization row lock; an organization go-api does not hold is 404 organization_not_found, one whose slug collides is 409 organization_conflict; an if_revision that is not the organization's current revision is 409 state_changed; a suspended organization is written, as go-api's admin PATCH writes it; settings is stored as go-api's admin PATCH encodes it; a member left out keeps the stored value, and a write that changes nothing answers 200 with changed false and writes nothing; a written change commits with one audit row and the organization's revision; any store fault is the fail-closed 503 store_unavailable; a key set that cannot be read is a 503. The answer is organization_id, the stored name, description and settings, and changed.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/organizations/admin-update [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer is refused before any read and before the body is read; then the actor must be an active superuser (go-api's platform admin organization PATCH, no membership needed), checked on the live users row before anything is read for the request, and again inside the commit after the organization row lock."
+      },
+      "route": "/internal/v1/organizations/admin-update",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_orgadmin.go",
+        "line": 28
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the organization's last applied tier intent and go-api's tier and managed_by are read under the organization row lock.",
+      "disclosure_behavior": "The body is organization_id, tier (community, team or enterprise), source (stripe or admin), intent_seq (an integer of 1 or more) and, from the admin source only, managed_by (stripe or manual), at most 4 KiB; the body names no human actor. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body (an actor member, an unknown tier, source or managed_by, a managed_by from the Stripe source, an admin apply without one, or a missing or non-positive intent_seq) is 400 malformed before any row is read; an organization go-api does not hold is 404 organization_not_found, one whose slug collides is 409 organization_conflict; an intent at or below the organization's last applied one answers 200 with applied false and changed false and writes nothing; a newer intent records its sequence and, from the Stripe source, writes the tier unless go-api's row is managed manually (go-api's webhook rule), from the admin source writes tier and managed_by; a suspended organization is written; an applied intent commits with one audit row and the organization's revision; any store fault is the fail-closed 503 store_unavailable; a key set that cannot be read is a 503. The answer is organization_id, the stored tier and managed_by, the last applied intent_seq, applied and changed.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/organizations/tier-apply [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer is refused before any read and before the body is read; then the body names no actor: the caller is the go-api workload itself (its Stripe webhooks and its platform admin PATCH), and the tier rule and the intent order are read under the organization row lock."
+      },
+      "route": "/internal/v1/organizations/tier-apply",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_orgadmin.go",
+        "line": 29
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's (and the target's) public.users and public.memberships rows are read live before the write and again under the platform role write lock.",
       "disclosure_behavior": "The body is actor_principal_id, email and an optional password_hash, username, full_name, auth_provider, auth_provider_id, is_verified, grant_platform_admin, request_metadata and organization_id with role (both or neither), at most 8 KiB. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not active gets 403 principal_deactivated, a write that needs the platform admin role (no organization_id, or grant_platform_admin true) by an actor without it 403 superuser_required, and one by an actor that is not an owner or admin of the organization 403 admin_required, before anything is read for the request, and the same rule runs again after the platform role write lock; an unknown organization is 404 organization_not_found and a suspended one 403 organization_suspended; a taken email is 409 email_taken, a taken username 409 username_taken, a bad provider id 400 provider_id_invalid; a state that changed under the locks is 409 state_changed; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. The answer is principal_id and the stored email.",
       "gaps": [],
@@ -1591,7 +1649,7 @@
       ],
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's (and the target's) public.users and public.memberships rows are read live before the write and again under the platform role write lock.",
-      "disclosure_behavior": "The body is actor_principal_id, principal_id and an optional organization_id and mode, at most 4 KiB; mode is soft, force or absent (any other mode is 400 malformed). Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not active gets 403 principal_deactivated, a write that needs the platform admin role (no organization_id, or a superuser target) by an actor without it 403 superuser_required, and one by an actor that is not an owner or admin of the organization 403 admin_required, before anything is read for the request, and the same rule runs again after the platform role write lock; a target that is no member of the organization is 404 principal_not_found, named only to an actor the rule allows, and a superuser target needs a platform admin actor (403 superuser_required); an erase of the last active platform admin is 409 last_platform_admin; an unknown target is 404 principal_not_found; a state that changed under the locks is 409 state_changed; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. A soft delete of a user already deleted answers 200 with already_done true. A force delete erases the user (its principal, auth.users and public.users rows, its own memberships and platform_admin assignment) in one commit; a row that a RESTRICT or NO ACTION key into the principal or the user names is 409 reference_blocked and nothing is written. The answer is principal_id, was_active and already_done (false for a force delete).",
+      "disclosure_behavior": "The body is actor_principal_id, principal_id and an optional organization_id and mode, at most 4 KiB; mode is soft, force or absent (any other mode is 400 malformed). Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not active gets 403 principal_deactivated, a write that needs the platform admin role (no organization_id, or a superuser target) by an actor without it 403 superuser_required, and one by an actor that is not an owner or admin of the organization 403 admin_required, before anything is read for the request, and the same rule runs again after the platform role write lock; a target that is no member of the organization is 404 principal_not_found, named only to an actor the rule allows, and a superuser target needs a platform admin actor (403 superuser_required); an erase of the last active platform admin is 409 last_platform_admin; an unknown target is 404 principal_not_found; a state that changed under the locks is 409 state_changed; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. A soft delete of a user already deleted answers 200 with already_done true. A force delete erases the user (its principal, auth.users and public.users rows, its own memberships and platform_admin assignment) in one commit; a row that a RESTRICT or NO ACTION key into the principal or the user names is 409 reference_blocked and nothing is written. The answer is principal_id, was_active and already_done (false for a force delete); a force delete adds nulled_by_erase, one {table, column, rows} entry for each of the four RESTRICT or NO ACTION columns into public.users whose rows the erase's own UPDATE set to NULL (rows above 0 only; absent when none; rows the database sets to NULL by ON DELETE SET NULL are not counted).",
       "gaps": [],
       "graphql_field_name": null,
       "id": "POST /internal/v1/users/delete [dev-health-auth-service @api]",
@@ -1813,6 +1871,122 @@
       "source": {
         "file": "internal/auth/authapi/provisioning_sso.go",
         "line": 36
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and organization role, the organization and the proof row are read live for each request.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and domain, at most 4 KiB. The domain is trimmed, one trailing dot is cut and it is lower-cased; a name that is not a public DNS name (one label, an IP address, a non-ASCII name, or a name under a local-use suffix) is 400 sso_domain_not_public before any row is read. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not an active superuser or an owner or admin of the organization gets 403 (principal_deactivated or admin_required) before any proof is read; an unknown organization is 404 organization_not_found to an actor the rule allows; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. A domain whose proof in the organization is verified and current is 409 sso_domain_already_verified; a pending proof is re-issued with a new token. The token is 32 bytes from crypto/rand in unpadded base64url; it is in this answer only, and only its SHA-256 is stored; the write commits with one audit row (auth.sso_domain_proof.issued). The answer is domain, record_name (_devhealth-sso. followed by the domain), record_value (devhealth-sso= followed by the token), state pending and expires_at (7 days).",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/sso/domains/issue [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer, a workload token of any other subject or audience included, is refused before any read and before the body is read; then the actor must be an active superuser or an owner or admin of the organization (provisioningHandlers.precheck), checked on the live users and membership rows before any proof is read. The routes mount only with AUTH_SSO_DOMAIN_PROOFS (default off), AUTH_MEMBERSHIP_ROUTES and the shared rate-limit store."
+      },
+      "route": "/internal/v1/sso/domains/issue",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_ssodomain.go",
+        "line": 26
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and organization role, the organization and the proof row are read live for each request.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and domain, at most 4 KiB. The domain is trimmed, one trailing dot is cut and it is lower-cased; a name that is not a public DNS name (one label, an IP address, a non-ASCII name, or a name under a local-use suffix) is 400 sso_domain_not_public before any row is read. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not an active superuser or an owner or admin of the organization gets 403 (principal_deactivated or admin_required) before any proof is read; an unknown organization is 404 organization_not_found to an actor the rule allows; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. Each organization has 10 verifies per hour (auth_svc_sso_domain_verify), charged before any proof is read: past it 429 rate_limited with no lookup, and a rate-limit store error is 503, never a pass. A proof that is not in the organization (one of another organization included) is 404 sso_domain_proof_not_found. The check is one DNS TXT lookup of the rooted record name (5 s bound): outcome verified (valid 365 days; another organization's claim past its validity is first lapsed to pending), not_verified with reason no_record, mismatch or expired (a verified proof whose record is gone lapses to pending), or indeterminate (the lookup failed: nothing is written and the error text is not shown). A domain another organization holds verified and current is 409 sso_domain_claimed, which names no organization; a proof that changed during the check is 409 sso_domain_proof_changed. A written check commits with its audit row. The answer is domain, state, checked_at, verified_at, expires_at, created_at, updated_at, outcome and reason.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/sso/domains/verify [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer, a workload token of any other subject or audience included, is refused before any read and before the body is read; then the actor must be an active superuser or an owner or admin of the organization (provisioningHandlers.precheck), checked on the live users and membership rows before any proof is read. The routes mount only with AUTH_SSO_DOMAIN_PROOFS (default off), AUTH_MEMBERSHIP_ROUTES and the shared rate-limit store."
+      },
+      "route": "/internal/v1/sso/domains/verify",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_ssodomain.go",
+        "line": 27
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and organization role, the organization and the proof row are read live for each request.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and the optional limit (1 to 100, default 50) and offset, at most 4 KiB. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not an active superuser or an owner or admin of the organization gets 403 (principal_deactivated or admin_required) before any proof is read; an unknown organization is 404 organization_not_found to an actor the rule allows; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. The answer is items (domain, state, checked_at, verified_at, expires_at, created_at, updated_at), total, limit and offset; no token and no token digest is in it.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/sso/domains/list [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer, a workload token of any other subject or audience included, is refused before any read and before the body is read; then the actor must be an active superuser or an owner or admin of the organization (provisioningHandlers.precheck), checked on the live users and membership rows before any proof is read. The routes mount only with AUTH_SSO_DOMAIN_PROOFS (default off), AUTH_MEMBERSHIP_ROUTES and the shared rate-limit store."
+      },
+      "route": "/internal/v1/sso/domains/list",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_ssodomain.go",
+        "line": 28
+      },
+      "surface_kind": "rest",
+      "tenant_requirement": "org_scoped"
+    },
+    {
+      "accepted_credential_classes": [
+        "workload_token"
+      ],
+      "classification": "protected",
+      "current_state_cache_behavior": "No cache: the workload token reads only the signer's published key set (no table); the actor's public.users row and organization role, the organization and the proof row are read live for each request.",
+      "disclosure_behavior": "The body is organization_id, actor_principal_id and domain, at most 4 KiB. The domain is trimmed, one trailing dot is cut and it is lower-cased; a name that is not a public DNS name (one label, an IP address, a non-ASCII name, or a name under a local-use suffix) is 400 sso_domain_not_public before any row is read. Every bearer refusal, for every credential class and reason, is the same 401 error.v1 invalid_credentials with no credential or reason text (the reason is only in the log line); a malformed body is 400 malformed before any row is read; an actor that is not an active superuser or an owner or admin of the organization gets 403 (principal_deactivated or admin_required) before any proof is read; an unknown organization is 404 organization_not_found to an actor the rule allows; a store failure is 503 store_unavailable; a key set that cannot be read is a 503. A proof that is not in the organization (one of another organization included) is 404 sso_domain_proof_not_found and nothing is written. The delete commits with one audit row (auth.sso_domain_proof.deleted). The answer is 204 with no body.",
+      "gaps": [],
+      "graphql_field_name": null,
+      "id": "POST /internal/v1/sso/domains/delete [dev-health-auth-service @api]",
+      "issued_credential": [],
+      "method": "POST",
+      "primary_validator": {
+        "anchor": {
+          "line": 153,
+          "note": "func (s *SessionIssueWorkload) authorize",
+          "path": "internal/auth/authapi/issue_workload.go"
+        },
+        "description": "SessionIssueWorkload.authorize (internal/auth/authapi/issue_workload.go), the session issue route's path: the go-api workload token (JOSE typ workload+jwt, chosen from the bearer text before any validator runs) is decided without a table read: audience auth-service and the configured go-api workload principal (AUTH_SESSION_ISSUE_WORKLOAD_SUBJECT) as sub, then authverify.WorkloadVerifier. The session issuer credential (svc_authsess_) is retired on this route: it is refused from the bearer text alone, before any store or key-set read, and counted (auth.provisioning.retired_credential_refusals). Any other bearer, a workload token of any other subject or audience included, is refused before any read and before the body is read; then the actor must be an active superuser or an owner or admin of the organization (provisioningHandlers.precheck), checked on the live users and membership rows before any proof is read. The routes mount only with AUTH_SSO_DOMAIN_PROOFS (default off), AUTH_MEMBERSHIP_ROUTES and the shared rate-limit store."
+      },
+      "route": "/internal/v1/sso/domains/delete",
+      "service": "dev-health-auth-service",
+      "source": {
+        "file": "internal/auth/authapi/provisioning_ssodomain.go",
+        "line": 29
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped"
@@ -2377,7 +2551,7 @@
         {
           "algorithm": null,
           "anchor": {
-            "line": 356,
+            "line": 354,
             "note": "func (s *Store) Create",
             "path": "internal/auth/session/store.go"
           },
@@ -2902,5 +3076,5 @@
     }
   ],
   "schema_version": "endpoint-profile.v1",
-  "source_commit": "47a9664c0fe99518ad9cd5a88f2e5f9105eb3a27"
+  "source_commit": "1c9006bb6db91e675f442cd2112044d781413e3d"
 }

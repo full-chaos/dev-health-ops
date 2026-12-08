@@ -87,6 +87,5 @@ back. Give a new grant when the member needs access again.
 | 409 | `grant_revoked` | Create a new grant. |
 | 409 | `revision_conflict` | Read the grant again, then repeat with its revision. |
 | 409 | `organization_suspended` | Reactivate the organization first. |
-| 409 | `users_not_owned` | Auth-service does not own users in this deployment. |
 
 Every write leaves one audit row and one provisioning event. See [Resource grants](../../reference/auth/resource-grants.md#life-of-a-grant).

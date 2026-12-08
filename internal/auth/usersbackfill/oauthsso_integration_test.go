@@ -157,7 +157,7 @@ func TestBackfillOAuthSSOThenOwnedLoginHitsKey(t *testing.T) {
 		t.Fatalf("report %+v", rep)
 	}
 
-	owned, err := identity.New(identity.Config{Pool: e.runtime, Schema: e.schema, UsersOwnedByAuth: true})
+	owned, err := identity.New(identity.Config{Pool: e.runtime, Schema: e.schema})
 	if err != nil {
 		t.Fatal(err)
 	}

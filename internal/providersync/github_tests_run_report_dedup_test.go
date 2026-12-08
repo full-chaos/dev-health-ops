@@ -187,7 +187,8 @@ func TestGitHubTestsRunReportsDropAnExactDuplicateByHigherID(t *testing.T) {
 	}
 }
 
-// An aggregate whose cases match its parts but whose outcomes differ stays, with every part, and is reported; it does not advance.
+// An aggregate whose cases match its parts but whose outcomes differ stays, with every part, and is reported; nothing is lost, so
+// it advances (CHAOS-14927).
 func TestGitHubTestsRunReportsKeepAllAndMarkAMismatch(t *testing.T) {
 	first, second := part("x", 2, 100), part("y", 2, 100)
 	all := append(append([]fxSuite(nil), first...), second...)
@@ -206,7 +207,7 @@ func TestGitHubTestsRunReportsKeepAllAndMarkAMismatch(t *testing.T) {
 	// ONE warning line, naming the run and every artifact involved.
 	var warnings []string
 	for _, line := range strings.Split(logged.String(), "\n") {
-		if strings.Contains(line, "disagree on outcome") {
+		if strings.Contains(line, "fail the lossless check") {
 			warnings = append(warnings, line)
 		}
 	}
@@ -226,8 +227,8 @@ func TestGitHubTestsRunReportsKeepAllAndMarkAMismatch(t *testing.T) {
 	if !strings.Contains(rendered, `component="run_reports",cause="aggregate_mismatch"} 1`) {
 		t.Fatalf("metric missing in:\n%s", rendered)
 	}
-	if walk.final.Watermark != nil {
-		t.Fatalf("watermark %v, want none: a mismatch must not advance", walk.final.Watermark)
+	if walk.final.Watermark == nil {
+		t.Fatal("watermark nil, want the window close: a lossless mismatch advances")
 	}
 }
 
@@ -478,7 +479,7 @@ func rowsWalkCommitted(t *testing.T, artifacts ...rowsArtifact) committedRows {
 }
 
 // assertLossKeptAsMismatch: every artifact is committed, the one holding the distinct data is marked aggregate_mismatch, nothing is
-// marked aggregate_of_parts, and the unit does not advance.
+// marked aggregate_of_parts, and the unit advances: nothing is lost (CHAOS-14927).
 func assertLossKeptAsMismatch(t *testing.T, cell lossCell, artifacts []rowsArtifact, wantRows int, lossy string) {
 	t.Helper()
 	walk, _, rendered := rowsWalk(t, 1, artifacts...)
@@ -495,8 +496,8 @@ func assertLossKeptAsMismatch(t *testing.T, cell lossCell, artifacts []rowsArtif
 		strings.Contains(rendered, `cause="aggregate_of_parts"`) {
 		t.Fatalf("%s: metrics want aggregate_mismatch 1 and no aggregate_of_parts in:\n%s", cell.name, rendered)
 	}
-	if walk.final.Watermark != nil {
-		t.Fatalf("%s: watermark %v, want none: a mismatch must not advance", cell.name, walk.final.Watermark)
+	if walk.final.Watermark == nil {
+		t.Fatalf("%s: watermark nil, want the window close: a lossless mismatch advances", cell.name)
 	}
 	if rows := rowsWalkCommitted(t, artifacts...); !cell.holds(rows) {
 		t.Fatalf("%s: the committed rows (%d suites, %d cases, %d coverage) lack the distinct data", cell.name, len(rows.suites), len(rows.cases), len(rows.coverage))
@@ -615,5 +616,55 @@ func TestGitHubTestsRunReportsStillDropLosslessCopyAndAggregate(t *testing.T) {
 	}
 	if got, want := committedReportRows(walk), rowsOfSuites(first)+rowsOfSuites(second); got != want {
 		t.Fatalf("aggregate: committed %d rows, want the parts (%d)", got, want)
+	}
+}
+
+// CHAOS-15085: one run, listed twice in one unit, holds a mismatch group (aggregate 3 of parts 1 and 2, one outcome differs) and
+// a copy pair (5 copies 4). The mismatch keeps the run partial, so the unit reads it again. Each aggregate marker is counted once
+// and sets no overflow flag; the run-level observations count each read.
+func TestGitHubTestsRunReportsAggregateCausesCountOnceAcrossAReRead(t *testing.T) {
+	first, second := part("x", 2, 100), part("y", 2, 100)
+	all := append(append([]fxSuite(nil), first...), second...)
+	aggregate := make([]fxSuite, len(all))
+	for index, suite := range all {
+		aggregate[index] = fxSuite{name: suite.name, cases: append([]fxCase(nil), suite.cases...)}
+	}
+	aggregate[0].cases[1].status = "failed"
+	copied := part("d", 3, 90)
+	artifacts := make([]completenessArtifact, 0, 5)
+	for index, suites := range [][]fxSuite{first, second, aggregate, copied, copied} {
+		artifacts = append(artifacts, completenessArtifact{
+			name: fmt.Sprintf("test-results-%d", index+1),
+			body: githubTestsZip(t, map[string]string{"junit.xml": fxJUnit(suites)}),
+		})
+	}
+	_, final := completenessRows(t, GitHubTestsRouteHandler{}, &completenessDoer{t: t, runs: completenessRuns(1, 1, 1), artifacts: artifacts})
+	causeCount, countTyped := final.Result["skipped_artifact_cause_count"].(map[string]int)
+	causeOverflow, overflowTyped := final.Result["skipped_artifact_cause_overflow"].(map[string]bool)
+	if !countTyped || !overflowTyped {
+		t.Fatalf("cause count %T, cause overflow %T, want map[string]int and map[string]bool",
+			final.Result["skipped_artifact_cause_count"], final.Result["skipped_artifact_cause_overflow"])
+	}
+	for _, cause := range []string{githubTestsAggregateOfPartsCause, githubTestsAggregateMismatchCause} {
+		if causeCount[cause] != 1 || causeOverflow[cause] {
+			t.Errorf("%s: count %d, overflow flag %t; want 1 and false (counts %v)", cause, causeCount[cause], causeOverflow[cause], causeCount)
+		}
+	}
+	sample, _ := final.Result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	wantSample := []GitHubTestsSkippedArtifact{
+		{RunID: "1", ArtifactID: "5", Name: "test-results-5", Cause: githubTestsAggregateOfPartsCause},
+		{RunID: "1", ArtifactID: "3", Name: "test-results-3", Cause: githubTestsAggregateMismatchCause},
+	}
+	incomplete, _ := final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	wantIncomplete := []GitHubTestsIncomplete{
+		{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateOfPartsCause, Count: 2},
+		{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 2},
+	}
+	if !slices.Equal(sample, wantSample) || final.Result["skipped_artifacts_overflow"] != 0 || !slices.Equal(incomplete, wantIncomplete) {
+		t.Fatalf("markers %+v, overflow %v, incomplete %+v; want %+v, 0, %+v",
+			sample, final.Result["skipped_artifacts_overflow"], incomplete, wantSample, wantIncomplete)
+	}
+	if final.Watermark == nil {
+		t.Fatal("the watermark was withheld; aggregate_of_parts and aggregate_mismatch advance")
 	}
 }

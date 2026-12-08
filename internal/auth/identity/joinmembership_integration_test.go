@@ -372,20 +372,6 @@ WHERE usename = $1 AND wait_event_type = 'Lock' AND query LIKE '%FROM public.use
 	}
 }
 
-// Before the users cutover the join writes nothing (the public insert grant
-// does not exist then).
-func TestJoinMembershipRefusedWithoutUsersOwned(t *testing.T) {
-	e := getEnv(t)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	user, org := e.joinFixture(t, ctx)
-	err := joinCommit(ctx, e.store, membershipJoin{ID: uuid.New(), Principal: user, OrgID: org, Role: "member"}, nil)
-	if !errors.Is(err, ErrSignupNotAvailable) {
-		t.Fatalf("join before the cutover = %v, want ErrSignupNotAvailable", err)
-	}
-	e.requireNoMemberRows(t, ctx, user, org)
-}
-
 // A join in a transaction that is not READ COMMITTED is refused before any
 // lock or write: its existence check after the user lock would read a snapshot
 // older than a go-api join that committed while it waited.
@@ -403,7 +389,7 @@ func TestJoinMembershipRefusedOutsideReadCommitted(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer pool.Close()
-			s, err := New(Config{Pool: pool, Schema: e.store.schema, UsersOwnedByAuth: true})
+			s, err := New(Config{Pool: pool, Schema: e.store.schema})
 			if err != nil {
 				t.Fatal(err)
 			}

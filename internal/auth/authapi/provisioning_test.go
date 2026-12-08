@@ -303,6 +303,7 @@ type provFixture struct {
 	usersAdmin                                  *fakeUsersAdmin
 	sso                                         *fakeSSOProviders
 	orgWriter                                   *fakeOrgWriter
+	orgAdminWriter                              *fakeOrgAdminWriter
 	roles                                       *fakePlatformRoles
 	reader                                      *sdkmetric.ManualReader
 	usersReader                                 *sdkmetric.ManualReader // a reader binds to one provider: the user-admin routes' own
@@ -424,8 +425,15 @@ func buildProvFixture(t *testing.T, profileRows []byte, w *workloadIssueFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.orgAdminWriter = &fakeOrgAdminWriter{}
+	orgAdminWriteRoutes, err := OrgAdminWriteRoutes(ProvisioningDeps{Users: f.users, Reader: noRows{}, Organizations: f.orgs, ProfileRows: profileRows,
+		Workload: workload, Logger: slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader())).Meter("test")}, f.orgAdminWriter)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.mux = http.NewServeMux()
-	for _, route := range append(append(append(append(routes, readRoutes...), usersRoutes...), ssoRoutes...), orgWriteRoutes...) {
+	for _, route := range append(append(append(append(append(routes, readRoutes...), usersRoutes...), ssoRoutes...), orgWriteRoutes...), orgAdminWriteRoutes...) {
 		f.mux.Handle(route.Method+" "+route.Pattern, requestid.Middleware(route.Handler))
 	}
 	return f
@@ -910,7 +918,7 @@ func TestProvisioningRefusalAnswers(t *testing.T) {
 	stored := fmt.Errorf("%w: boom", membership.ErrStore)
 	for err, want := range map[error]refusal{
 		membership.ErrDenied: {403, reasonAdminRequired}, membership.ErrSuperuserRequired: {403, reasonSuperuserRequired},
-		membership.ErrNotOwned: {409, reasonUsersNotOwned}, membership.ErrRoleInvalid: {400, reasonRoleInvalid},
+		membership.ErrRoleInvalid: {400, reasonRoleInvalid},
 		membership.ErrRoleMissing: {409, reasonRoleMissing}, membership.ErrNotMember: {404, reasonMembershipNotFound},
 		membership.ErrAlreadyMember: {409, reasonAlreadyMember}, membership.ErrSuspended: {409, reasonMembershipSuspended},
 		membership.ErrLastOwner: {409, reasonLastOwner}, membership.ErrNotOwner: {409, reasonNotOwner},
@@ -926,8 +934,8 @@ func TestProvisioningRefusalAnswers(t *testing.T) {
 	for err, want := range map[error]refusal{
 		invite.ErrInviteInvalid: {400, reasonInviteInvalid}, invite.ErrDenied: {403, reasonAdminRequired},
 		invite.ErrAccountInactive: {403, reasonDeactivated},
-		invite.ErrNotOwned:        {409, reasonUsersNotOwned}, invite.ErrEmailUnverified: {403, reasonEmailUnverified},
-		invite.ErrEmailMismatch: {403, reasonEmailMismatch}, invite.ErrEmailInvalid: {400, reasonEmailInvalid},
+		invite.ErrEmailUnverified: {403, reasonEmailUnverified},
+		invite.ErrEmailMismatch:   {403, reasonEmailMismatch}, invite.ErrEmailInvalid: {400, reasonEmailInvalid},
 		invite.ErrRoleInvalid: {400, reasonRoleInvalid}, invite.ErrTTLInvalid: {400, reasonTTLInvalid},
 		invite.ErrPendingExists: {409, reasonInvitePending}, invite.ErrAlreadyMember: {409, reasonAlreadyMember},
 		invite.ErrOrgNotFound: {404, reasonOrganizationNotFound}, invite.ErrOrgSuspended: {409, reasonOrganizationInactive},
@@ -942,7 +950,7 @@ func TestProvisioningRefusalAnswers(t *testing.T) {
 	f := newProvFixture(t)
 	dep := routeCases()[6]
 	for err, want := range map[error]refusal{
-		orgdeprovision.ErrNotFound: {404, reasonOrganizationNotFound}, orgdeprovision.ErrNotOwned: {409, reasonUsersNotOwned},
+		orgdeprovision.ErrNotFound:   {404, reasonOrganizationNotFound},
 		orgdeprovision.ErrStateMoved: {409, reasonStateChanged}, fmt.Errorf("%w: boom", orgdeprovision.ErrStore): {503, reasonStoreUnavailable},
 	} {
 		f.deprovision.err = err

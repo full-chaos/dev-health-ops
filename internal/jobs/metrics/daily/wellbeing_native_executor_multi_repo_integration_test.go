@@ -8,6 +8,7 @@ import (
 	"time"
 
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -43,14 +44,12 @@ func TestComputeFamilyWritesOneRowPerRepoForAMultiRepoTeam(t *testing.T) {
 	}
 	defer conn.Close()
 
+	chschema.CreateTables(ctx, t, conn, "repos")
 	for _, statement := range []string{
 		`CREATE TABLE teams (
     id String, name String, repo_patterns Array(String), org_id String,
     is_active UInt8 DEFAULT 1, updated_at DateTime64(6) DEFAULT now(), last_synced DateTime64(6) DEFAULT now()
 ) ENGINE = ReplacingMergeTree ORDER BY (id)`,
-		`CREATE TABLE repos (
-    id UUID, repo String, org_id String, provider String DEFAULT '', last_synced DateTime64(3, 'UTC')
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (id)`,
 		`CREATE TABLE git_commits (
     repo_id UUID, hash String, author_name Nullable(String), author_email Nullable(String),
     committer_when DateTime64(3, 'UTC'), org_id String, last_synced DateTime64(3, 'UTC')

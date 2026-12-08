@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
+	"github.com/full-chaos/dev-health-ops/internal/api/tierintent"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
@@ -217,6 +218,41 @@ WHERE id = $1`, id, name, description, settings, tier, managedBy, isActive, now)
 		return nil, err
 	}
 	return s.orgByID(ctx, id)
+}
+
+// updateOrganizationTier is updateOrganization while auth-service owns the organization writes (AUTH_ORG_WRITES_OWNED):
+// name, description and settings went to auth-service and is_active to its suspend or reactivate, so the PATCH's own
+// write is a tier change only. It records an admin tier intent (the tier and the managed_by it implies) and the
+// org_licenses lockstep in one transaction, against the tier columns as the pending intents leave them, then delivers
+// the organization's intents. A nil tier, or the effective one, records nothing. The answer is the row read after,
+// with the PATCH's tier once auth-service answered the intent it selected (the same delivery can apply a later intent
+// of the organization after it), and the stored tier while that intent waits for the loop. An intent auth-service
+// refuses is errTierNotApplied.
+func (s pgStore) updateOrganizationTier(ctx context.Context, id uuid.UUID, tier *string, intents TierIntentDelivery) (*organization, error) {
+	if tier == nil {
+		return s.orgByID(ctx, id)
+	}
+	seq, found, err := s.recordAdminTierIntent(ctx, id, *tier)
+	if err != nil || !found {
+		return nil, err
+	}
+	applied := false
+	if seq != 0 && intents != nil {
+		outcome, err := intents.Deliver(ctx, id, seq)
+		switch {
+		case err != nil:
+			return nil, err
+		case outcome == tierintent.DeadLettered:
+			return nil, errTierNotApplied
+		}
+		applied = outcome == tierintent.Applied
+	}
+	org, err := s.orgByID(ctx, id)
+	if applied && org != nil {
+		// seq folds to *tier (recordAdminTierIntent); a later intent the same delivery applied is not this answer.
+		org.Tier = *tier
+	}
+	return org, err
 }
 
 // slugify is users.py's _slugify: lowercase, strip, drop everything but

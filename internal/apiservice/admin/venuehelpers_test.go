@@ -13,11 +13,14 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/authprovision"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/apiservice"
@@ -39,6 +42,64 @@ type adminDepsExtra func(*apiservice.Deps)
 // withLinkSecret gives go-api the link signing key (LINK_TOKEN_SECRET): without it the invite route answers 503.
 func withLinkSecret(key string) adminDepsExtra {
 	return func(deps *apiservice.Deps) { deps.Invites = admin.InviteConfig{LinkSecret: key} }
+}
+
+// withUsersAdmin gives go-api the client of auth-service's user-admin routes: the admin users writes forward to it.
+func withUsersAdmin(client authprovision.UsersAdmin) adminDepsExtra {
+	return func(deps *apiservice.Deps) { deps.UsersAdmin = client }
+}
+
+// usersAdminFake stands in for auth-service's user-admin routes: it records each call ("create <email>", "update <id>",
+// "password <id>", "delete <id>") and accepts it. With pool set, a create inserts the public row auth-service writes,
+// so go-api's read-back answers it.
+type usersAdminFake struct {
+	pool  *pgxpool.Pool
+	mu    sync.Mutex
+	calls []string
+}
+
+var _ authprovision.UsersAdmin = (*usersAdminFake)(nil)
+
+func (f *usersAdminFake) record(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+}
+
+// take returns the calls since the last take.
+func (f *usersAdminFake) take() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	calls := f.calls
+	f.calls = nil
+	return calls
+}
+
+func (f *usersAdminFake) CreateUser(ctx context.Context, in authprovision.UserCreateRequest) (authprovision.CreatedUser, error) {
+	f.record("create " + in.Email)
+	id := uuid.New()
+	if f.pool != nil {
+		if _, err := f.pool.Exec(ctx, `INSERT INTO users (id, email, is_active, is_verified, is_superuser, token_version, created_at, updated_at)
+VALUES ($1, $2, true, $3, $4, 0, now(), now())`, id, in.Email, in.IsVerified, in.GrantPlatformAdmin); err != nil {
+			return authprovision.CreatedUser{}, err
+		}
+	}
+	return authprovision.CreatedUser{ID: id, Email: in.Email}, nil
+}
+
+func (f *usersAdminFake) UpdateUser(_ context.Context, in authprovision.UserUpdateRequest) error {
+	f.record("update " + in.Principal.String())
+	return nil
+}
+
+func (f *usersAdminFake) SetUserPassword(_ context.Context, in authprovision.UserPasswordRequest) error {
+	f.record("password " + in.Principal.String())
+	return nil
+}
+
+func (f *usersAdminFake) DeleteUser(_ context.Context, in authprovision.UserDeleteRequest) (authprovision.DeletedUser, error) {
+	f.record("delete " + in.Principal.String())
+	return authprovision.DeletedUser{WasActive: true}, nil
 }
 
 // venueJWTIssuer/venueJWTAudience mirror config.go's unexported

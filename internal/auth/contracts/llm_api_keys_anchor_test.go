@@ -81,7 +81,7 @@ func TestLLMAPIKeyClassAnchorsAndHoldersResolve(t *testing.T) {
 }
 
 // checkAnchor needs the anchor's file to exist; its text, symbol and range are the pin's
-// (TestCredentialClassAnchorsPointAtTheirPinnedLineText), and TestEnvelopeAndLLMKeyAnchorsAllHaveAPin proves each has one.
+// (TestCredentialClassAnchorsPointAtTheirPinnedLineText), and TestLLMKeyAnchorsAllHaveAPin proves each has one.
 func checkAnchor(t *testing.T, root, path string) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(root, path)); err != nil {

@@ -255,6 +255,10 @@ func apiPosture() RolePosture {
 			// transaction, one after the ClickHouse purge). INSERT only: go-api cannot change or
 			// remove a record. The table is no purge target and has no foreign key.
 			{"org_deletion_records", true, false, false},
+			// CHAOS-14911: with AUTH_ORG_WRITES_OWNED a tier change is an intent go-api records and
+			// then marks delivered or dead-lettered (UPDATE; the delivery's FOR UPDATE needs it too).
+			// No DELETE: the organization's delete removes its rows by the foreign key.
+			{"organization_tier_intents", true, true, false},
 			// CHAOS-6871: the sync configuration's backfill POST records its
 			// history row (INSERT) once the scheduler has planned the run; the
 			// list and detail reads are the implicit SELECT, and the org

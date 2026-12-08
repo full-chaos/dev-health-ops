@@ -35,6 +35,7 @@ func TestFilteredGroupKeysNeverScanANull(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
+	chschema.CreateTables(ctx, t, conn, "repos")
 	for _, ddl := range []string{seededQualitySchemaDDL, workItemCompletionDailyDDL, seededCatalogExtraDDL} {
 		for _, stmt := range splitSQLStatements(ddl) {
 			if err := conn.Exec(ctx, stmt); err != nil {

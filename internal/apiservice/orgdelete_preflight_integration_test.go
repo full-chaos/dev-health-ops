@@ -19,6 +19,7 @@ import (
 // database with an org_id table) go-api logs orgdelete_clickhouse_preflight=ok
 // once at start, with no reason and no DSN part.
 func TestStartLogsAnOkOrgDeletionPreflight(t *testing.T) {
+	ownedUsersProxies(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
 	instance, err := containers.StartClickHouseIsolated(ctx)

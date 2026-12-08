@@ -66,6 +66,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/apiservice/customerpush"
 	"github.com/full-chaos/dev-health-ops/internal/auth/acraudience"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
+	"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/auth/pushevent"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
@@ -74,6 +75,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
 	"github.com/full-chaos/dev-health-ops/internal/platform/lifecycle"
 	"github.com/full-chaos/dev-health-ops/internal/platform/shell"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/platform/version"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	schedsync "github.com/full-chaos/dev-health-ops/internal/scheduler/sync"
@@ -208,10 +210,10 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 		ClickHouse: deps.ClickHouse, Limits: limits, Write: WriteError, OAuth: deps.SessionOAuth, Logger: logger,
 		Mail: deps.Invites, RegisterLimit: deps.RegisterLimit, Inner: proxy.inner, Issuer: deps.SessionIssuer,
 		PlatformRoles: deps.platformRoles(),
-		Provision:     deps.OrgProvisioner,
+		Provision:     deps.OrgProvisioner, OrgWriter: deps.OrgWriter,
 	})...)
 	if deps.Guard != nil {
-		routes = append(routes, orgs.Routes(deps.Pool, deps.Guard, logger)...)
+		routes = append(routes, orgs.Routes(deps.Pool, deps.Guard, logger, deps.OrgWriter)...)
 		routes = append(routes, telemetry.Routes(deps.Pool, deps.Guard, deps.Auth, deps.Telemetry.Endpoint, logger)...)
 		routes = append(routes, customerpush.Routes(customerpush.Deps{Pool: deps.Pool, Guard: deps.Guard, Logger: logger, Cipher: deps.Decryptor,
 			PushLifecycleEvents: deps.PushLifecycleEvents, AuthSchema: deps.AuthSchema})...)
@@ -243,12 +245,12 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 			// SSO_STATE_SECRET only (statePurposeSecrets);
 			// HKDF derives one key per protocol from it (state.go).
 			Cipher: deps.Decryptor, StateSecret: deps.SSOStateSecret, Inner: proxy.inner,
-			Issuer: deps.SessionIssuer, PlatformRoles: deps.platformRoles(), Providers: deps.SSOProviders, OrgEntitled: deps.SSOOrgEntitled,
+			Issuer: deps.SessionIssuer, PlatformRoles: deps.platformRoles(), Providers: deps.SSOProviders, Domains: deps.SSODomains, OrgEntitled: deps.SSOOrgEntitled,
 		})...)
 		billing.LogUnconfigured(logger, deps.StripeWebhookSecret, deps.StripeSecretKey)
 		routes = append(routes, billing.Routes(billing.Deps{
 			Pool: deps.Pool, Guard: deps.Guard, Stripe: deps.Stripe, Config: deps.BillingConfig, Logger: logger,
-			WebhookSecret: deps.StripeWebhookSecret, LicensePrivateKey: deps.LicensePrivateKey, StripeKey: deps.StripeSecretKey, Producer: deps.Producer,
+			WebhookSecret: deps.StripeWebhookSecret, LicensePrivateKey: deps.LicensePrivateKey, StripeKey: deps.StripeSecretKey, Producer: deps.Producer, TierIntents: deps.TierIntents,
 			// Threaded through like every other area's Now above (deps.Now nil
 			// in production defaults to time.Now, both here and inside
 			// billing.Deps itself); CHAOS-7032's frozen webhook goldens are the
@@ -273,15 +275,14 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 			Write:              WriteError,
 			Limits:             limits,
 			Invites:            deps.Invites,
-			UsersOwned:         deps.UsersOwned,
 			PlatformRolesOwned: deps.PlatformRolesOwned,
 			AuthSchema:         deps.AuthSchema,
 			OrgReactivator:     deps.OrgReactivator,
 			OrgProvisioner:     deps.OrgProvisioner,
 			OrgDeletionAuth:    deps.OrgDeletionAuth,
 			OrgDeprovisioner:   deps.OrgDeprovisioner, ACROrgRevoker: deps.ACROrgRevoker,
-			OrgSuspender:       deps.OrgSuspender,
-			OrgState:           deps.OrgState,
+			OrgSuspender: deps.OrgSuspender,
+			OrgState:     deps.OrgState, OrgWriter: deps.OrgWriter, TierIntents: deps.TierIntents,
 			Delegator:          deps.Delegator,
 			ServiceAccountKeys: deps.ServiceAccountKeys,
 			ServiceAccounts:    deps.ServiceAccounts,
@@ -343,7 +344,7 @@ func orgStateReconciler(deps Deps, logger *slog.Logger) []lifecycle.Component {
 	if deps.OrgState == nil || deps.Pool == nil {
 		return nil
 	}
-	return []lifecycle.Component{admin.NewOrgStateReconciler(deps.Pool, deps.OrgState, logger)}
+	return []lifecycle.Component{admin.NewOrgStateReconciler(deps.Pool, deps.OrgState, logger).WithWritesOwned(deps.OrgWriter != nil)}
 }
 
 // orgDeletionPreflightTimeout bounds the start-time ClickHouse preflight (Open
@@ -378,10 +379,6 @@ func RegisterOperatorMetrics(registry *health.Registry, deps *Deps) error {
 	if err := registry.RegisterMetrics("sync_config_dataset_selection", syncadmin.SelectionMetricsSource()); err != nil {
 		return err
 	}
-	// the sign-up mails by purpose and outcome.
-	if err := registry.RegisterMetrics("session_link_mail", session.MailMetricsSource()); err != nil {
-		return err
-	}
 	// CHAOS-10104: the triggers synchandoff.Mint refuses before any write.
 	if err := registry.RegisterMetrics("sync_manual_trigger_refused", synchandoff.RefusalMetricsSource()); err != nil {
 		return err
@@ -402,19 +399,20 @@ func configureWith(
 	adjust func(*Deps),
 ) ([]lifecycle.Component, error) {
 	removedenv.ObserveOrgsOwned(ctx, envsecrets.ProcessLookup, logger)
+	usersownedswitch.Observe(ctx, envsecrets.ProcessLookup, logger)
 	warnRetiredJWTSecretKey(ctx, envsecrets.ProcessLookup, logger)
 	warnSharedStateSecret(ctx, cfg, logger)
 	if err := checkTrustedProxies(logger); err != nil {
 		return nil, dependencyFailure(ctx, logger, "api_trusted_proxies", "api_trusted_proxies_invalid", err)
 	}
 	authProxy, err := ParseAuthProxyConfig(envsecrets.ProcessLookup)
+	authProxy.WarnInvalidSwitches(ctx, logger)
 	if err != nil {
 		var onlyShadow bool
 		if authProxy, onlyShadow = shadowOnlyProxyFault(envsecrets.ProcessLookup); !onlyShadow {
 			return nil, dependencyFailure(ctx, logger, "api_auth_proxy", "api_auth_proxy_config_invalid", err)
 		}
 	}
-	authProxy.WarnInvalidImpersonation(ctx, logger)
 	acrProjectScope, err := ParseACRAccessProjectScope(envsecrets.ProcessLookup)
 	if err != nil {
 		return nil, dependencyFailure(ctx, logger, "api_acr_project_scope", "api_acr_project_scope_config_invalid", err)
@@ -424,16 +422,15 @@ func configureWith(
 		return nil, err
 	}
 	deps.ACRRevoker, deps.ACROrgRevoker = acrRevokers(envsecrets.ProcessLookup, logger)
-	deps.UsersOwned, err = ParseUsersOwned(envsecrets.ProcessLookup, authProxy)
-	if err != nil {
+	if err := ParseUsersOwned(authProxy); err != nil {
 		closeComponents(depComponents)
 		return nil, dependencyFailure(ctx, logger, "api_users_owned", "api_users_owned_config_invalid", err)
 	}
 	deps.SSOProvidersOwned = ParseSSOProvidersOwned(envsecrets.ProcessLookup, authProxy, logger)
-	deps.PlatformRolesOwned, err = rule.OwnedFromLookup(envsecrets.ProcessLookup)
-	if err != nil {
-		closeComponents(depComponents)
-		return nil, dependencyFailure(ctx, logger, "api_platform_roles_owned", "api_platform_roles_owned_config_invalid", err)
+	ssoDomainProofs := ParseSSODomainProofs(envsecrets.ProcessLookup, authProxy, logger)
+	var platformRolesValid bool
+	if deps.PlatformRolesOwned, platformRolesValid = rule.OwnedFromLookup(envsecrets.ProcessLookup); !platformRolesValid {
+		ownedswitch.Warn(envsecrets.ProcessLookup, logger, true, rule.OwnedEnv, deps.PlatformRolesOwned)
 	}
 	deps.PushLifecycleEvents, err = pushevent.ParsePushLifecycleEvents(envsecrets.ProcessLookup)
 	if err != nil {
@@ -456,10 +453,10 @@ func configureWith(
 		closeComponents(depComponents)
 		return nil, dependencyFailure(ctx, logger, "api_org_provisioning", "api_org_provisioning_config_invalid", err)
 	}
-	if orgClient != nil {
+	if deps.OrgWriter = orgWriter(ctx, authProxy, orgClient, logger); orgClient != nil {
 		deps.OrgReactivator, deps.OrgSuspender, deps.OrgState = orgClient, orgClient, orgClient
 	}
-	depComponents = append(depComponents, orgStateReconciler(deps, logger)...)
+	depComponents = append(append(depComponents, orgStateReconciler(deps, logger)...), tierIntentDelivery(&deps, orgClient, logger)...)
 	deps.OrgProvisioner, err = orgProvisioner(authProxy, provisioningCred)
 	if err != nil {
 		closeComponents(depComponents)
@@ -502,7 +499,8 @@ func configureWith(
 		return nil, dependencyFailure(ctx, logger, "api_access_verify", "api_access_verify_config_invalid", err)
 	}
 	deps.SSOProviders = ssoProvidersClient(authProxy, deps.SSOProvidersOwned, sharedWorkloadClient(provisioningCred, sessionCred), logger)
-	deps.UsersAdmin, err = usersAdminClient(authProxy, deps.UsersOwned, sharedWorkloadClient(provisioningCred, sessionCred))
+	deps.SSODomains = ssoDomainsClient(authProxy, ssoDomainProofs, sharedWorkloadClient(provisioningCred, sessionCred), logger)
+	deps.UsersAdmin, err = usersAdminClient(authProxy, sharedWorkloadClient(provisioningCred, sessionCred))
 	if err != nil {
 		closeComponents(depComponents)
 		return nil, dependencyFailure(ctx, logger, "api_users_admin", "api_users_admin_config_invalid", err)
@@ -574,7 +572,7 @@ func configureWith(
 		edge, err := NewEdgeServer(cfg, logger, billing.EdgeRoutes(billing.Deps{
 			Pool: deps.Pool, Stripe: deps.Stripe, Config: deps.BillingConfig, Logger: logger.With(slog.String("listener", "billing-edge")),
 			WebhookSecret: deps.StripeWebhookSecret, LicensePrivateKey: deps.LicensePrivateKey, StripeKey: deps.StripeSecretKey, Producer: deps.Producer,
-			PlatformRoles: deps.platformRoles(),
+			PlatformRoles: deps.platformRoles(), TierIntents: deps.TierIntents,
 		}))
 		if err != nil {
 			return nil, dependencyFailure(ctx, logger, "api_server", "api_billing_edge_server_config_failed", err)
@@ -619,8 +617,6 @@ func configureWith(
 	}); err != nil {
 		return nil, dependencyFailure(ctx, logger, "api_server", "api_listener_check_register_failed", err)
 	}
-	// Queued sign-in mail jobs finish after the listener stops and before the pool closes.
-	depComponents = append(depComponents, session.MailDrain{Logger: logger})
 	return append(depComponents, server), nil
 }
 

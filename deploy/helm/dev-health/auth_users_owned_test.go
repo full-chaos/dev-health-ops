@@ -16,7 +16,7 @@ func TestUsersOwnedSwitchIsUnsetBelowPhase4(t *testing.T) {
 		{"Job", "a-dev-health-auth-grants"},
 	}
 	for _, phase := range []string{"1", "2", "3"} {
-		docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=" + phase}, phase3Secrets...)...)...)
+		docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=" + phase, "--set", "goApi.enabled=false"}, phase3Secrets...)...)...)
 		if err != nil {
 			t.Fatalf("phase %s: render: %v\n%.400s", phase, err, out)
 		}

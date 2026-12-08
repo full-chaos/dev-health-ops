@@ -53,6 +53,7 @@ func TestDevelopmentEnvironmentFollowsRateLimitPy(t *testing.T) {
 // unreachable database, a different reason); no database at all (the
 // pre-bootstrap shape) starts regardless.
 func TestConfigureRefusesToStartWithoutTheSharedLimiterOutsideDevelopment(t *testing.T) {
+	ownedUsersProxies(t)
 	cfg := config.Config{APIAddress: "127.0.0.1:0", APIDatabaseURI: secrets.NewValue("postgres://api:pw@127.0.0.1:1/x?connect_timeout=1")}
 	t.Setenv("ENVIRONMENT", "production")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -134,6 +135,7 @@ func TestLimitedRouteAnswersPythonsUnhandledError500WhenTheStoreIsDown(t *testin
 // up in a scrape (the api installs no OTel meter provider, so a global OTel
 // counter would be invisible).
 func TestStoreErrorCounterIsScrapedFromTheOperatorEndpoint(t *testing.T) {
+	ownedUsersProxies(t)
 	registry := health.NewRegistry(time.Second)
 	components, err := configure(context.Background(), config.Config{APIAddress: "127.0.0.1:0"}, registry, quietLogger())
 	closeComponents(components)

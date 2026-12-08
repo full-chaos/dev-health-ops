@@ -52,6 +52,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"github.com/full-chaos/dev-health-ops/internal/platform/removedenv"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/platform/version"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 	"github.com/full-chaos/dev-health-ops/internal/token"
@@ -103,7 +104,7 @@ func sessionRoutes(
 		return authapi.SessionsNotEnabledRoutes(), nil
 	}
 	sessions, err := session.New(session.Config{
-		Pool: pool, Schema: schema, Logger: logger, RefreshTTL: sessionRefreshTTL(), UsersOwned: cfg.UsersOwned, PlatformRolesOwned: cfg.PlatformRolesOwned,
+		Pool: pool, Schema: schema, Logger: logger, RefreshTTL: sessionRefreshTTL(), PlatformRolesOwned: cfg.PlatformRolesOwned,
 		SuccessorKey: contracts.NewSecretString(cfg.Session.SuccessorKey.Reveal()),
 	})
 	if err != nil {
@@ -161,7 +162,7 @@ func compatRoutes(
 	cfg authconfig.Config, logger *slog.Logger, pool *pgxpool.Pool, schema authschema.ValidatedIdentifier,
 	sessions *session.Store, issuer *authapi.Issuer, limits *authapi.Limits, signer authapi.AccessSigner,
 ) ([]httpapi.Route, error) {
-	identities, err := identity.New(identityConfig(cfg, logger, pool, schema))
+	identities, err := identity.New(identity.Config{Pool: pool, Schema: schema, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +230,7 @@ func compatRoutes(
 	if err != nil {
 		return nil, err
 	}
-	provisioning, err := goAPIInternalRoutes(cfg, logger, pool, schema, identities, issueWorkload, sessions)
+	provisioning, err := goAPIInternalRoutes(cfg, logger, pool, schema, identities, issueWorkload, sessions, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +284,8 @@ func Execute(parent context.Context, args []string, lookup secrets.LookupEnv, st
 		return 0
 	}
 
-	cfg, err := authconfig.Load(authconfig.Spec{Overrides: overrides, LookupEnv: lookup})
+	spec := authconfig.Spec{Overrides: overrides, LookupEnv: lookup}
+	cfg, err := authconfig.Load(spec)
 	if err == nil && healthcheck {
 		return runHealthcheck(parent, cfg, streams)
 	}
@@ -308,6 +310,9 @@ func Execute(parent context.Context, args []string, lookup secrets.LookupEnv, st
 	if _, err := apimetrics.Install(); err != nil {
 		logger.Warn("install the OTel meter provider", "error", err)
 	}
+	usersownedswitch.Observe(parent, spec.Lookup(), logger)
+	authconfig.WarnInvalidOwnedSwitches(spec.Lookup(), logger, true, authconfig.EnvSSOProvidersOwned, authconfig.EnvOrgWritesOwned, authconfig.EnvSSODomainProofs)
+	authconfig.WarnInvalidPlatformRolesSwitch(spec.Lookup(), logger, true)
 	removedenv.ObserveOrgsOwned(parent, lookup, logger)
 	warnRetiredHS256Settings(parent, lookup, logger)
 
@@ -473,14 +478,14 @@ func configureWithRoutes(
 		closeStore()
 		return nil, err
 	}
+	signingStarted := time.Now()
+	var signingReady atomic.Bool
 	if err := registry.RegisterRequired(CheckSigningKey, func(ctx context.Context) error {
 		if checkErr := signer.Check(ctx); checkErr != nil {
-			logger.ErrorContext(
-				ctx, "readiness check failed",
-				"check", CheckSigningKey, "reason", token.ReasonOf(checkErr),
-			)
+			logSigningKeyMiss(ctx, logger, checkErr, time.Since(signingStarted), signingReady.Load())
 			return checkErr
 		}
+		signingReady.Store(true)
 		return nil
 	}); err != nil {
 		closeStore()
@@ -550,25 +555,6 @@ func configureWithRoutes(
 	if err != nil {
 		closeStore()
 		return nil, err
-	}
-	if cfg.UsersOwned {
-		pool := store.Pool()
-		var usersReady atomic.Bool
-		if err := registry.RegisterRequired(CheckUsersOwned, func(ctx context.Context) error {
-			if usersReady.Load() {
-				return nil
-			}
-			guardErr := checkUsersOwned(ctx, pool, schemaID)
-			if guardErr != nil {
-				logger.ErrorContext(ctx, "readiness check failed", "check", CheckUsersOwned, "reason", guardErr.Error())
-				return guardErr
-			}
-			usersReady.Store(true)
-			return nil
-		}); err != nil {
-			closeStore()
-			return nil, err
-		}
 	}
 	credRoutes, credComponents, err := credentialRoutes(cfg, logger, store.Pool(), schemaID, limits, signer)
 	if err != nil {
@@ -946,7 +932,7 @@ const healthcheckSlack = time.Second
 
 // pgUsers is the routes' read of the go-api users, with the platform roles switch.
 func pgUsers(cfg authconfig.Config, pool *pgxpool.Pool, schema authschema.ValidatedIdentifier) authapi.PGUsers {
-	return authapi.PGUsers{Pool: pool, AuthSchema: schema, PlatformRolesOwned: cfg.PlatformRolesOwned, UsersOwned: cfg.UsersOwned}
+	return authapi.PGUsers{Pool: pool, AuthSchema: schema, PlatformRolesOwned: cfg.PlatformRolesOwned}
 }
 
 // fenceReason is the closed token the restore-fence check logs: never the error text.
@@ -955,4 +941,13 @@ func fenceReason(err error) string {
 		return "timeline_not_fenced"
 	}
 	return "fence_state_unreadable"
+}
+
+// logSigningKeyMiss logs a failed signing_key check. A key_states_unavailable
+// miss before the first successful check, inside token.KeyStatesStartupGrace,
+// is WARN; every other miss is ERROR.
+func logSigningKeyMiss(ctx context.Context, logger *slog.Logger, err error, sinceStart time.Duration, everReady bool) {
+	reason := token.ReasonOf(err)
+	logger.Log(ctx, token.MissLogLevel(reason, sinceStart, everReady), "readiness check failed",
+		"check", CheckSigningKey, "reason", reason)
 }

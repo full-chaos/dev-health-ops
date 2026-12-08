@@ -77,10 +77,6 @@ type FlowsConfig struct {
 	Mail     Mailer
 	// Locker serializes the flows that set a password, per principal.
 	Locker Locker
-	// UsersOwnedByAuth mirrors the B2 switch (D3). Off, every flow returns
-	// identity.ErrSignupNotAvailable before it reads or writes anything, so no
-	// credential is consumed for a write that cannot happen.
-	UsersOwnedByAuth bool
 	// Compare checks a password against a hash; nil means bcrypt.
 	Compare func(hash, password string) bool
 	// Hash makes a password hash; nil means passwordhash.Hash.
@@ -94,7 +90,6 @@ type Flows struct {
 	sessions SessionAdmin
 	mail     Mailer
 	locker   Locker
-	owned    bool
 	compare  func(hash, password string) bool
 	hash     func(password string) (string, error)
 }
@@ -105,7 +100,7 @@ func NewFlows(cfg FlowsConfig) (*Flows, error) {
 		return nil, errors.New("local: accounts, links, sessions, mail and locker are required")
 	}
 	f := &Flows{accounts: cfg.Accounts, links: cfg.Links, sessions: cfg.Sessions, mail: cfg.Mail, locker: cfg.Locker,
-		owned: cfg.UsersOwnedByAuth, compare: cfg.Compare, hash: cfg.Hash}
+		compare: cfg.Compare, hash: cfg.Hash}
 	if f.compare == nil {
 		f.compare = bcryptMatches
 	}
@@ -113,13 +108,6 @@ func NewFlows(cfg FlowsConfig) (*Flows, error) {
 		f.hash = passwordhash.Hash
 	}
 	return f, nil
-}
-
-func (f *Flows) gate() error {
-	if !f.owned {
-		return identity.ErrSignupNotAvailable
-	}
-	return nil
 }
 
 // newSecret is a 32-byte random URL-safe secret and the SHA-256 of its text,
@@ -186,9 +174,6 @@ func passwordRefusal(password string) []string {
 // Register creates a local account and sends its verification link. The
 // outcome carries no id: a taken address gets the same one.
 func (f *Flows) Register(ctx context.Context, req RegisterRequest) (FlowOutcome, error) {
-	if err := f.gate(); err != nil {
-		return FlowOutcome{}, err
-	}
 	email, err := identity.NormalizeLocalRegisterEmail(req.Email)
 	if err != nil {
 		return FlowOutcome{}, fmt.Errorf("local: %w", err)
@@ -235,9 +220,6 @@ func (f *Flows) noticeExisting(ctx context.Context, prov ProvisionLocalRequest, 
 
 // Verify consumes a verification link and marks the e-mail verified.
 func (f *Flows) Verify(ctx context.Context, secret string) (FlowOutcome, error) {
-	if err := f.gate(); err != nil {
-		return FlowOutcome{}, err
-	}
 	link := sha256.Sum256([]byte(secret))
 	id, ok, err := f.accounts.PeekVerificationLink(ctx, link)
 	if err != nil {
@@ -268,9 +250,6 @@ func (f *Flows) Forgot(ctx context.Context, email string) error {
 }
 
 func (f *Flows) reissue(ctx context.Context, email string, purpose Purpose, ttl time.Duration, eligible func(*User) bool) error {
-	if err := f.gate(); err != nil {
-		return err
-	}
 	normalized, err := identity.NormalizeEmail(email)
 	if err != nil {
 		return fmt.Errorf("local: %w", err)
@@ -295,9 +274,6 @@ func linkDigest(secret string) [32]byte { return sha256.Sum256([]byte(secret)) }
 // password and ends commit together, a failed write leaves the link usable,
 // and a reset whose link another write used first changes nothing.
 func (f *Flows) Reset(ctx context.Context, secret, newPassword string) (FlowOutcome, error) {
-	if err := f.gate(); err != nil {
-		return FlowOutcome{}, err
-	}
 	// The shared policy applies on reset as on register and change; the
 	// refusal comes before the consume, so the link stays usable.
 	if v := passwordRefusal(newPassword); v != nil {
@@ -335,9 +311,6 @@ func (f *Flows) Reset(ctx context.Context, secret, newPassword string) (FlowOutc
 // Change sets a signed-in user's password, ends every credential and issues
 // the caller a new session, all in one transaction.
 func (f *Flows) Change(ctx context.Context, req ChangeRequest) (FlowOutcome, error) {
-	if err := f.gate(); err != nil {
-		return FlowOutcome{}, err
-	}
 	if req.Impersonated {
 		return FlowOutcome{Kind: FlowNotAllowed}, nil
 	}

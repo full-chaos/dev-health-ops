@@ -111,7 +111,7 @@ func TestOAuthProviderErrorsRecordTheFailureAndKeepTheProviderActive(t *testing.
 			h.idp.oauth.failProfile = false
 			h.idp.oauth.mu.Unlock()
 			next := fakeAccountWith(uniqueEmail("next"), true)
-			h.seedOAuthMember(t, h.orgID, "oauth_gitlab", next)
+			h.seedOAuthMember(t, provider, h.orgID, "oauth_gitlab", next)
 			if _, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), next, true); failure != nil {
 				t.Fatalf("the next sign-in through the provider: %+v", failure)
 			}

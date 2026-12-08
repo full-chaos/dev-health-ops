@@ -235,7 +235,11 @@ missing is two check FAMILIES no existing dependency probe reproduced:
    its `Begin`): a slot seen stuck before its handler on every poll for longer
    than the window, with no handler activity on the queue for that window, turns
    it red; a job merely between claim and handler, or a busy queue whose handlers
-   keep running, never does. `HandlerInvoked` fires only after every pre-handler gate,
+   keep running, never does. A slot waiting on a full concurrency budget (the
+   Postgres organization lease, or the remaining-metrics in-process organization
+   and ClickHouse read/write semaphores) counts as accounted for, like a slot
+   inside a handler, but only up to the lease TTL plus the window (16 minutes); a
+   longer wait still reads as `slot_stuck_before_handler`. `HandlerInvoked` fires only after every pre-handler gate,
    including the idempotency claim's `Begin` on the WORK pool, so **a job that
    fails at `Begin` produces no evidence: failing jobs are how a stale or
    recreated pooler (CHAOS-4029) turns readiness red**. This replaced the
@@ -283,6 +287,15 @@ stuck goroutine) or every job fails at its idempotency `Begin` on the WORK pool
 Begin error and `worker_database_pool_saturation_ratio`). `domain_transaction`
 failing means the readiness pool cannot open a transaction RIGHT NOW: check the
 pooler (`pgbouncer`) first, not the role's grants (that is `domain_postgres`).
+
+**Queue saturation log (`queue_saturation`):** the worker's queue-health loop
+logs one line per queue whose per-process ratio (running jobs over that
+process's `MaxWorkers`) is above 0.9. It is WARN only when due `available`
+jobs wait on that queue; a full replica with nothing waiting logs at DEBUG
+(CHAOS-14869), because a queue with one slot is "saturated" by a single running
+job. This is not the KEDA signal: the KEDA trigger counts `available`, due
+`scheduled` and `retryable` jobs and excludes `running`, so a saturated
+replica scales out only once the backlog passes `queueDepthPerReplica`.
 
 ### Stream-runner profiles remain separate
 

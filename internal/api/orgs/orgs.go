@@ -24,13 +24,13 @@ import (
 // Routes returns the area's routes. The Python router registers GET before
 // PATCH on /api/v1/orgs/me, so a 405 there says "Allow: GET" (Starlette
 // reports the first matching route's methods).
-func Routes(pool *pgxpool.Pool, guard *policy.Guard, logger *slog.Logger) []httpapi.Route {
+func Routes(pool *pgxpool.Pool, guard *policy.Guard, logger *slog.Logger, writer orgWriter) []httpapi.Route {
 	h := handlers{pool: pool, logger: logger, now: time.Now}
 	return []httpapi.Route{
 		{Method: http.MethodGet, Pattern: "/api/v1/orgs/me", Allow: http.MethodGet,
 			Handler: guard.Wrap(policy.Authenticated, http.HandlerFunc(h.getOwnOrg))},
 		{Method: http.MethodPatch, Pattern: "/api/v1/orgs/me",
-			Handler: h.decodeFirst(guard, http.HandlerFunc(h.updateOwnOrg))},
+			Handler: h.decodeFirst(guard, h.updateOwnOrgWith(writer))},
 		{Method: http.MethodGet, Pattern: "/api/v1/licensing/entitlements/{org_id}",
 			Handler: guard.Wrap(policy.Authenticated, http.HandlerFunc(h.entitlements))},
 	}

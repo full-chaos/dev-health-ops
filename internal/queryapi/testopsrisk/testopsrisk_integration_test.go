@@ -16,11 +16,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
-var ddls = []string{
-	`CREATE TABLE repos (id UUID, repo String, org_id String DEFAULT 'default', created_at DateTime64(3, 'UTC'), last_synced DateTime64(3, 'UTC'))
-      ENGINE = ReplacingMergeTree(last_synced) ORDER BY id`,
-}
-
 const (
 	rA = "11111111-1111-1111-1111-111111111111"
 	rB = "22222222-2222-2222-2222-222222222222"
@@ -45,12 +40,7 @@ func startStore(t *testing.T) (context.Context, stdclickhouse.Conn, QueryClient)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	for _, d := range ddls {
-		if err := conn.Exec(ctx, d); err != nil {
-			t.Fatalf("ddl: %v", err)
-		}
-	}
-	chschema.CreateTables(ctx, t, conn, "testops_pipeline_metrics_daily", "testops_release_confidence", "testops_quality_drag", "testops_pipeline_stability")
+	chschema.CreateTables(ctx, t, conn, "repos", "testops_pipeline_metrics_daily", "testops_release_confidence", "testops_quality_drag", "testops_pipeline_stability")
 	client, err := clickhouse.NewClickHouseQueryClientWithOptions(clickhouse.Options{DSN: inst.URI})
 	if err != nil {
 		t.Fatal(err)

@@ -26,11 +26,14 @@ import "github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
 
 // BreakdownItem is one row of a breakdown result. Value is a pointer because an
 // all-NULL aggregate is a real answer; see analytics/breakdown.go's
-// breakdownRow doc comment for why the database can produce one.
+// breakdownRow doc comment for why the database can produce one. ReportCompleteness
+// is nil for a measure that does not read the daily test rows (not applicable),
+// never for a TEST_* item.
 type BreakdownItem struct {
-	Key   string   `json:"key"`
-	Value *float64 `json:"value"`
-	Label *string  `json:"label,omitempty"`
+	Key                string                     `json:"key"`
+	Value              *float64                   `json:"value"`
+	Label              *string                    `json:"label,omitempty"`
+	ReportCompleteness *TestOpsReportCompleteness `json:"reportCompleteness"`
 }
 
 // SankeyEdge is one edge of a flow matrix. See analytics/flowmatrix.go's
@@ -52,10 +55,12 @@ type SankeyNode struct {
 
 // TimeseriesBucket is one bucket of a timeseries. See
 // analytics/timeseries.go's ExecuteTimeseries doc comment for why Value is
-// nullable.
+// nullable. ReportCompleteness is nil for a measure that does not read the daily
+// test rows (not applicable), never for a TEST_* bucket.
 type TimeseriesBucket struct {
-	Date  graphqldate.Date `json:"date"`
-	Value *float64         `json:"value"`
+	Date               graphqldate.Date           `json:"date"`
+	Value              *float64                   `json:"value"`
+	ReportCompleteness *TestOpsReportCompleteness `json:"reportCompleteness"`
 }
 
 // SankeyCoverage splits the repository coverage headline. The last three fields

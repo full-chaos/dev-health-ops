@@ -211,6 +211,8 @@ func measureFromInput(m model.MeasureInput) (Measure, error) {
 type compiledQuery struct {
 	sql      string
 	bindings []clickhouse.Binding
+	// completeness: each row ends with the four report completeness columns (reportCompletenessColumns).
+	completeness bool
 }
 
 // CompileFlowMatrix ports compile_flow_matrix (compiler.py:450-534,

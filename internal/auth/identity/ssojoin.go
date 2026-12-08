@@ -74,12 +74,9 @@ func signInJoinRecords(membership, principal, org uuid.UUID, role string, actor 
 // ErrAlreadyMember. A membership in another organization is ErrMemberElsewhere,
 // a disabled account ErrAccountInactive, a suspended organization
 // ErrOrganizationSuspended, and an auth row with no public row (a status other
-// than active) ErrMembershipDiverged: a sign-in never undoes a status. Before the
-// users cutover it is ErrSignupNotAvailable. Each of these writes nothing.
+// than active) ErrMembershipDiverged: a sign-in never undoes a status. Each of
+// these writes nothing.
 func (s *Store) JoinOnSignIn(ctx context.Context, principal uuid.UUID, join SSOJoin, actor Actor, after AfterJoin) error {
-	if !s.ownsUsers {
-		return ErrSignupNotAvailable
-	}
 	if err := s.ProjectOrganization(ctx, join.OrgID); err != nil {
 		return err
 	}
@@ -120,9 +117,6 @@ func (s *Store) signInJoinResult(ctx context.Context, err error) error {
 // join.OrgID and after in its commit: a failure writes no principal, user,
 // identity, membership or after row.
 func (s *Store) ProvisionAndJoin(ctx context.Context, req ProvisionRequest, join SSOJoin, after AfterJoin) (uuid.UUID, error) {
-	if !s.ownsUsers {
-		return uuid.Nil, ErrSignupNotAvailable
-	}
 	if err := s.ProjectOrganization(ctx, join.OrgID); err != nil {
 		return uuid.Nil, err
 	}

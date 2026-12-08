@@ -121,7 +121,7 @@ docker compose run --rm --no-deps -T migrate auth users-create --email admin@exa
 docker compose run --rm --no-deps -T migrate admin orgs create --name "My Organization" --owner-email admin@example.com
 ```
 
-The first command prints `user_created principal=<id>`, the second `Created organization: ...` and its owner. The user is verified and can sign in through auth-service with that email and password. `dho admin users create` refuses on this stack and names `dho auth users-create`. Remove the password file afterwards.
+The first command prints `user_created principal=<id>`, the second `Created organization: ...` and its owner. The user is verified and can sign in through auth-service with that email and password. `dho admin users create` always refuses (auth-service owns users) and names `dho auth users-create`. Remove the password file afterwards.
 
 The [CLI reference](../../reference/cli/index.md#admin-commands) describes these verbs and their options.
 

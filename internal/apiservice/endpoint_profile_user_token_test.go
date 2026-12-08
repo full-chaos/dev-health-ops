@@ -90,9 +90,9 @@ func TestEveryAccessTokenRowAcceptsOnlyTheUserAccessToken(t *testing.T) {
 	}
 	// CHAOS-12128 added the principal access read (42 before); CHAOS-11813 retired the 6 legacy ingest rows (48 before);
 	// CHAOS-13881 retired the OAuth provider create row and made the /oauth/{first}/{second} PATCH row public (206 and 43 before).
-	// CHAOS-10014 added the two admin cancel rows (204 before).
-	if user != 206 || plain != 44 {
-		t.Errorf("rows with access_token_validation %d, without %d; want 206 and 44", user, plain)
+	// CHAOS-10014 added the two admin cancel rows (204 before). CHAOS-14958 added the four SSO domain proof rows (206 before).
+	if user != 210 || plain != 44 {
+		t.Errorf("rows with access_token_validation %d, without %d; want 210 and 44", user, plain)
 	}
 }
 
@@ -171,7 +171,7 @@ func TestRealRowTableAcceptsAValidUserAccessToken(t *testing.T) {
 	}
 }
 
-// Every row outside the widened 206 (the 48 api rows without the opt-in and
+// Every row outside the widened 210 (the 48 api rows without the opt-in and
 // the 3 billing-edge rows) accepts no access-token class and keeps refusing a
 // user access token: an api row by its row, a billing-edge row because the
 // access-token table holds api rows only.
@@ -236,8 +236,8 @@ func TestWidenedRowsCarryTheirExactClassList(t *testing.T) {
 		}
 		widened++
 	}
-	if widened != 206 || withExtra != len(extra) {
-		t.Errorf("checked %d widened rows (%d with an extra class), want 206 and %d", widened, withExtra, len(extra))
+	if widened != 210 || withExtra != len(extra) {
+		t.Errorf("checked %d widened rows (%d with an extra class), want 210 and %d", widened, withExtra, len(extra))
 	}
 }
 

@@ -99,11 +99,25 @@ for namespace in "${NS}" "${CONTROLLER_NS}" "${OTHER_NS}"; do
   K create namespace "${namespace}"
 done
 
-# The policy comes out of the chart: the go-api-internal NetworkPolicy, fence on or off.
+# The policy comes out of the chart: the go-api-internal NetworkPolicy, fence on or off. go-api renders only at
+# authService.phase 4 (CHAOS-13357), so the render names the auth-service inputs phase 4 needs.
+AUTH_PHASE4=(
+  --set authService.phase=4 --set authService.usersOwnedStage=owned
+  --set authService.database.secretName=auth-db --set authService.migrate.secretName=auth-migrate-db
+  --set authService.signingKey.secretName=auth-key --set authService.signingKey.keyId=fence-proof
+  --set-json 'authService.networkPolicy.egress.database.to=[{"podSelector":{"matchLabels":{"app":"auth-postgres"}}}]'
+  --set authService.migrate.sessionReaders.goApi=devhealth_api --set authService.migrate.sessionReaders.queryApi=devhealth_query
+  --set authService.sessionKeys.successor.secretName=auth-session --set authService.valkey.secretName=auth-valkey
+  --set-json 'authService.networkPolicy.egress.valkey.to=[{"podSelector":{"matchLabels":{"app":"auth-valkey"}}}]'
+  --set-json 'authService.trustedProxies=["10.8.0.0/28"]'
+  --set authService.sessionKeys.loginLockout.secretName=auth-lockout --set authService.social.secretName=auth-social
+  --set authService.mail.secretName=auth-mail
+  --set-json 'authService.networkPolicy.egress.mail.to=[{"podSelector":{"matchLabels":{"app":"mail-relay"}}}]'
+)
 render_policy() { # fence-enabled(true|false) -> the NetworkPolicy document on stdout
   helm template "${RELEASE}" "${ROOT}/deploy/helm/dev-health" --namespace "${NS}" \
     --show-only templates/go-api-deployment.yaml \
-    --set web.enabled=false --set goApi.enabled=true \
+    --set web.enabled=false --set goApi.enabled=true "${AUTH_PHASE4[@]}" \
     --set "goApi.networkPolicy.enabled=$1" \
     --set-json 'goApi.networkPolicy.extraFencedPorts=[8010]' \
     --set-json 'goApi.networkPolicy.allowedFrom=[{"podSelector":{"matchLabels":{"role":"tools"}}}]' \

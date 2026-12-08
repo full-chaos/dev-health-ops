@@ -2,6 +2,7 @@ package providersync
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -103,5 +104,66 @@ func TestGitHubTestsPlanRunReportsDefaultBoundCoversACR(t *testing.T) {
 	t.Logf("acr run: partition work %d of %d", plan.PartitionWork, githubTestsDefaultPartitionBound.Work)
 	if plan.PartitionWork*8 > githubTestsDefaultPartitionBound.Work {
 		t.Fatalf("acr run spent %d of %d: want under an eighth of the bound", plan.PartitionWork, githubTestsDefaultPartitionBound.Work)
+	}
+}
+
+// boundManySuites builds one report of n one-case suites s0..s<n-1>; the suite at changed (if in range) has another case duration.
+func boundManySuites(id string, n, changed int) githubTestsParsedReport {
+	suites := make([]boundSuite, n)
+	for i := range suites {
+		suites[i] = boundSuite{"s" + strconv.Itoa(i), 1, 0.5}
+		if i == changed {
+			suites[i].duration = 0.9
+		}
+	}
+	return boundReport(id, suites...)
+}
+
+// The content check charges every distinct suite instance of the part, whatever the order a map gives: a part that is not within
+// the whole costs the same work on every call, and a part that is within costs the same.
+func TestGitHubTestsContentWithinChargesEveryInstanceOfANonContainedPart(t *testing.T) {
+	reports := []githubTestsParsedReport{boundManySuites("1", 64, -1), boundManySuites("2", 64, 40), boundManySuites("3", 64, -1)}
+	content := func(index int) (githubTestsCaseCounts, error) { return githubTestsReportContent(reports[index]) }
+	for call := 0; call < 32; call++ {
+		for _, arm := range []struct {
+			whole int
+			want  bool
+		}{{1, false}, {2, true}} {
+			work := 0
+			within, err := githubTestsContentWithin(content, 0, arm.whole, &work)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if within != arm.want || work != 64 {
+				t.Fatalf("call %d, whole %d: within %v work %d, want within %v and work 64 (one per suite instance of the part)",
+					call, arm.whole, within, work, arm.want)
+			}
+		}
+	}
+}
+
+// The same run is decided the same way on every plan: the 64-suite part matches the aggregate by case identity but not by
+// content, so the content check charge must not depend on map order; at the default bound and at a bound equal to the first
+// plan's work, every plan has the same work, drops, mismatches and exhausted artifacts.
+func TestGitHubTestsPlanRunReportsSameDecisionAtTheWorkBound(t *testing.T) {
+	aggregate := boundManySuites("3", 64, 40)
+	aggregate.Suites = append(aggregate.Suites, boundReport("3", boundSuite{"t", 1, 0.5}).Suites...)
+	aggregate.Cases = append(aggregate.Cases, boundReport("3", boundSuite{"t", 1, 0.5}).Cases...)
+	reports := []githubTestsParsedReport{boundManySuites("1", 64, -1), boundReport("2", boundSuite{"t", 1, 0.5}), aggregate}
+	first := mustPlanWithin(t, githubTestsDefaultPartitionBound, reports...)
+	if len(first.Mismatch) != 1 || first.Mismatch[0].Index != 2 || !slices.Equal(first.Mismatch[0].Parts, []int{0, 1}) || len(first.Dropped) != 0 {
+		t.Fatalf("first plan: dropped %+v mismatch %+v, want index 2 a mismatch against 0 and 1", first.Dropped, first.Mismatch)
+	}
+	for _, bound := range []githubTestsPartitionBound{githubTestsDefaultPartitionBound, {Work: first.PartitionWork}} {
+		want := mustPlanWithin(t, bound, reports...)
+		for walk := 0; walk < 32; walk++ {
+			got := mustPlanWithin(t, bound, reports...)
+			if got.PartitionWork != want.PartitionWork || !reflect.DeepEqual(got.Dropped, want.Dropped) ||
+				!reflect.DeepEqual(got.Mismatch, want.Mismatch) || !reflect.DeepEqual(got.BoundExhausted, want.BoundExhausted) {
+				t.Fatalf("bound %d, walk %d: work %d dropped %+v mismatch %+v exhausted %v; first walk: work %d dropped %+v mismatch %+v exhausted %v",
+					bound.Work, walk, got.PartitionWork, got.Dropped, got.Mismatch, got.BoundExhausted,
+					want.PartitionWork, want.Dropped, want.Mismatch, want.BoundExhausted)
+			}
+		}
 	}
 }

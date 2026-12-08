@@ -429,8 +429,8 @@ const (
 	githubTestsPerRunCapCause = "per_run_cap"
 	// githubTestsAggregateOfPartsCause marks a report artifact dropped because its cases equal those of other artifacts of the run
 	// (CHAOS-13794): the parts carry the same rows, so nothing is lost and the watermark advances. githubTestsAggregateMismatchCause
-	// marks an aggregate whose cases match its parts but whose outcomes differ: every artifact is kept and the run is not advanced
-	// past, so the disagreement stays visible instead of one side being dropped.
+	// marks an aggregate whose cases match its parts but whose outcomes differ: every artifact is kept, so the disagreement stays
+	// visible instead of one side being dropped, and nothing is lost, so the watermark advances too (CHAOS-14927).
 	githubTestsAggregateOfPartsCause  = "aggregate_of_parts"
 	githubTestsAggregateMismatchCause = "aggregate_mismatch"
 	// githubTestsPerRunPageBudgetCause is the nested paginator running out of
@@ -562,9 +562,11 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // observation added to the vocabulary and forgotten here fails SAFE -- it
 // stalls loudly instead of silently advancing over data nobody looked at.
 //
-// The single rule, which CHAOS-4142 established and codex's review forced us
-// to apply one level down: **a page budget stop withholds the watermark; a
-// positively observed item cap advances it.**
+// The rule: **a page budget stop of the window withholds the watermark; a positively observed item cap advances it; a fixed
+// per-run bound advances too** (CHAOS-4142: commit what was fetched, record the truncation, advance). The run_artifacts page
+// budget is such a fixed per-run bound: the route lists one page of 100 per run, so the same run gives the same page on every walk
+// and withholding recovers nothing. It advances, and the run still reports it (reports_complete false, the observation, the
+// run's completeness reason); the artifacts past the first page are never read. The run_jobs page budget still withholds.
 //
 // A page budget stop -- whether it is the runs LISTING hitting its cumulative
 // budget (CHAOS-4130) or a nested per-run paginator running out of pages --
@@ -632,10 +634,26 @@ const githubTestsLegacyReportOverflowSentinel = "__legacy__"
 // that route's own comment) -- the oracle stays conservative for
 // malformed/unreadable exactly as it already was for the three whole-artifact
 // causes.
+//
+// run_reports' aggregate_mismatch advances for the same reason (CHAOS-14927): from the same admission inputs (the same
+// unexpired artifacts, the newest per name, the same row sizes) a later walk computes the same mismatch, so withholding
+// recovered nothing and walked the same window on every cycle. The keep decision is per group of related reports: a report is
+// dropped only when it is a proven lossless copy or partition of reports whose rows survive admission. Reports can be refused
+// before that decision (githubTestsMaxArtifacts per run, recorded as run_artifacts per_run_cap with a per_run_cap marker per
+// refused artifact, beside run_artifacts per_run_page_budget when the run also has a second artifact page;
+// githubTestsMaxHeldReportRowsPerRun parsed rows held) and after it (githubTestsMaxReportRowsPerRun rows and
+// githubTestsMaxReportPayloadBytesPerDestination bytes per destination); the run_reports refusals are recorded as run_reports
+// per_run_cap, which advances too (CHAOS-14952). A refusal marker is independent of the mismatch marker (a refused report can
+// be a part, not the marked aggregate), and the markers share the bounded sample: one past it increments
+// skipped_artifacts_overflow and sets its cause flag in skipped_artifact_cause_overflow. The unit's observations merge by
+// component and cause, so they
+// can come from different runs; the stored per-run completeness row is the retained verdict for that attempt, not proof that a
+// later walk passed. These pairs permit an advance only when no observation of the unit blocks it (githubTestsBlocksWatermark);
+// reports_complete stays false either way.
 var githubTestsWatermarkAdvancingPairs = map[string]map[string]struct{}{
 	githubTestsRunJobsComponent:      {githubTestsPerRunCapCause: {}},
-	githubTestsRunArtifactsComponent: {githubTestsPerRunCapCause: {}},
-	githubTestsRunReportsComponent:   {githubTestsPerRunCapCause: {}, githubTestsAggregateOfPartsCause: {}},
+	githubTestsRunArtifactsComponent: {githubTestsPerRunCapCause: {}, githubTestsPerRunPageBudgetCause: {}},
+	githubTestsRunReportsComponent:   {githubTestsPerRunCapCause: {}, githubTestsAggregateOfPartsCause: {}, githubTestsAggregateMismatchCause: {}},
 	// The deep range is a second look at runs older than the window; a stop
 	// there leaves no part of the window unread.
 	githubTestsLateRerunRunsComponent: {githubTestsPageBudgetCause: {}, githubTestsListingSaturatedCause: {}},
@@ -970,7 +988,11 @@ func DecodeGitHubTestsSkippedArtifactCauseOverflow(value any) (map[string]bool, 
 // bites. It does not make the branch impossible against a provider that
 // advertises a further page while returning SHORT pages, since then the walk
 // holds fewer than budget*perPage items. That residual is exactly why the
-// per-run page-budget branches STAY and keep withholding.
+// per-run page-budget branches STAY (the jobs branch keeps withholding).
+//
+// The artifacts listing has no knob to validate: one page of 100 is fixed. The selection seam drops non-report artifacts before
+// the item cap, so a run of more than 100 artifacts with at most 25 report candidates reaches the page budget with the cap not
+// reached. That branch advances (githubTestsWatermarkAdvancingPairs) and says so in the run's completeness reason.
 func validatePerRunPageBudget(setting string, budget, perPage, itemCap int) error {
 	if budget*perPage > itemCap {
 		return nil

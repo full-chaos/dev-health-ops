@@ -4,7 +4,9 @@ package authschema
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,5 +157,102 @@ func TestPresentReadsKeepsOnlyTablesThatExist(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Table != "credential_projection" {
 		t.Fatalf("presentReads = %+v", got)
+	}
+}
+
+// Cell A: a session reader moved to the projection readers in one run loses its platform role read. Without the
+// acknowledgement the run is refused, names the 6 lost platform columns by the reader and changes nothing.
+func TestSessionReaderMovedToProjectionReadersNamesItsLostPlatformRead(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	env := newAuthFixture(t, ctx)
+	reader, pool := newSessionReader(t, ctx, env, "auth_moved_reader")
+	if _, err := Apply(ctx, env.migration, platformReaderOptions(env, true, reader)); err != nil {
+		t.Fatalf("Apply with the session reader and the platform roles switch on: %v", err)
+	}
+	if err := readerStatement(ctx, pool, platformReadStatement); err != nil {
+		t.Fatalf("setup: the session reader cannot read the platform roles: %v", err)
+	}
+
+	moved := projectionOptions(env, reader)
+	moved.PlatformRolesOwned = true
+	_, err := Apply(ctx, env.migration, moved)
+	var narrowed *NarrowingError
+	if !errors.As(err, &narrowed) {
+		t.Fatalf("moving %s to the projection readers: err = %v, want a narrowing refusal that names its 6 platform reads", reader, err)
+	}
+	var want []string
+	for _, lost := range [][2]string{
+		{"platform_role_assignments", "expires_at"}, {"platform_role_assignments", "principal_id"}, {"platform_role_assignments", "role_key"},
+		{"principals", "disabled_at"}, {"principals", "id"}, {"principals", "kind"},
+	} {
+		want = append(want, grantLine(GrantRecord{Kind: "column", Object: lost[0], Column: lost[1], Privilege: "SELECT"}))
+	}
+	slices.Sort(want)
+	if got := lostOf(narrowed, reader); !slices.Equal(got, want) {
+		t.Errorf("the refusal's lost grants of %s:\n got %v\nwant %v", reader, got, want)
+	}
+	if err := readerStatement(ctx, pool, platformReadStatement); err != nil {
+		t.Errorf("the refused run changed the platform role read, want it kept: %v", err)
+	}
+
+	moved.AcknowledgeNarrowing = narrowed.Digest
+	if _, err := Apply(ctx, env.migration, moved); err != nil {
+		t.Fatalf("Apply with the acknowledgement: %v, want no error", err)
+	}
+	wantPermissionDenied(t, ctx, readerStatement(ctx, pool, platformReadStatement), "the moved reader reads the platform roles")
+	moved.AcknowledgeNarrowing = ""
+	if _, err := Apply(ctx, env.migration, moved); err != nil {
+		t.Fatalf("re-apply of the moved reader without an acknowledgement: %v, want no second narrowing", err)
+	}
+	if found := readerViolationsWith(t, ctx, env, moved); len(found) != 0 {
+		t.Errorf("posture after the move: %s, want no violation", describe(found))
+	}
+}
+
+// Cell B: a workload reader moved to the projection readers in one run loses its workload registry read. Without the
+// acknowledgement the run is refused and names the 7 lost registry columns by the reader.
+func TestWorkloadReaderMovedToProjectionReadersNamesItsLostRegistryRead(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	env := newAuthFixture(t, ctx)
+	reader, pool := newSessionReader(t, ctx, env, "auth_moved_reader")
+	options := readerOptions(env, reader)
+	options.WorkloadReaderRoles = []string{reader}
+	if _, err := Apply(ctx, env.migration, options); err != nil {
+		t.Fatalf("Apply with the session reader as the workload reader: %v", err)
+	}
+	if err := readerStatement(ctx, pool, formerReaderRegistry); err != nil {
+		t.Fatalf("setup: the workload reader cannot read the registry: %v", err)
+	}
+
+	moved := projectionOptions(env, reader)
+	_, err := Apply(ctx, env.migration, moved)
+	var narrowed *NarrowingError
+	if !errors.As(err, &narrowed) {
+		t.Fatalf("moving %s to the projection readers: err = %v, want a narrowing refusal that names its 7 registry reads", reader, err)
+	}
+	var want []string
+	for _, lost := range [][2]string{
+		{"workloads", "audiences"}, {"workloads", "disabled_at"}, {"workloads", "name"}, {"workloads", "organization_id"},
+		{"workloads", "principal_id"}, {"principals", "disabled_at"}, {"principals", "id"},
+	} {
+		want = append(want, grantLine(GrantRecord{Kind: "column", Object: lost[0], Column: lost[1], Privilege: "SELECT"}))
+	}
+	slices.Sort(want)
+	if got := lostOf(narrowed, reader); !slices.Equal(got, want) {
+		t.Errorf("the refusal's lost grants of %s:\n got %v\nwant %v", reader, got, want)
+	}
+	if err := readerStatement(ctx, pool, formerReaderRegistry); err != nil {
+		t.Errorf("the refused run changed the registry read, want it kept: %v", err)
+	}
+
+	moved.AcknowledgeNarrowing = narrowed.Digest
+	if _, err := Apply(ctx, env.migration, moved); err != nil {
+		t.Fatalf("Apply with the acknowledgement: %v, want no error", err)
+	}
+	wantPermissionDenied(t, ctx, readerStatement(ctx, pool, formerReaderRegistry), "the moved reader reads the registry")
+	if found := projectionViolations(t, ctx, env, reader); len(found) != 0 {
+		t.Errorf("posture after the move: %s, want no violation", describe(found))
 	}
 }

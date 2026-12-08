@@ -2,6 +2,7 @@ package devhealth_test
 
 import (
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -94,7 +95,7 @@ func releaseWidePolicies(t *testing.T) (labels map[string]string, policies []net
 		t.Fatalf("render: %v\n%.300s", err, out)
 	}
 	labels = jobPodLabels(backfillJobs(docs)[0], "np")
-	return labels, renderNetpols(t, backfillOn...)
+	return labels, renderNetpols(t, append(append([]string{}, backfillOn...), "--set", "goApi.enabled=false")...) // go-api is refused at phase 1
 }
 
 // (b) With networkPolicy.enabled no policy but the Job's own selects the Job pod.
@@ -196,8 +197,11 @@ func renderRelease(t *testing.T, release string, args ...string) []map[string]an
 	decoder := yaml.NewDecoder(strings.NewReader(string(out)))
 	for {
 		var doc map[string]any
-		if decoder.Decode(&doc) != nil {
-			break
+		if err := decoder.Decode(&doc); err != nil {
+			if err == io.EOF {
+				break
+			}
+			t.Fatalf("decode the render: %v", err)
 		}
 		if doc != nil {
 			docs = append(docs, doc)

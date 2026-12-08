@@ -41,7 +41,7 @@ func TestClickHouseSourceDataCheckerMatchesDailyEligibilityIntersection(t *testi
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "deploy_metrics_daily", "incident_metrics_daily", "deployments")
+	chschema.CreateTables(ctx, t, conn, "deploy_metrics_daily", "incident_metrics_daily", "deployments", "repos")
 	for _, statement := range []string{
 		`CREATE TABLE ci_pipeline_runs (
     org_id String, repo_id UUID, run_id String DEFAULT toString(generateUUIDv4()), status Nullable(String),
@@ -59,8 +59,6 @@ func TestClickHouseSourceDataCheckerMatchesDailyEligibilityIntersection(t *testi
     is_deleted UInt8, is_active UInt8, valid_from Nullable(DateTime64(6, 'UTC')),
     valid_to Nullable(DateTime64(6, 'UTC'))
 ) ENGINE = ReplacingMergeTree ORDER BY (org_id, id)`,
-		`CREATE TABLE repos (org_id String, id UUID)
- ENGINE = ReplacingMergeTree ORDER BY (org_id, id)`,
 	} {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -114,7 +112,7 @@ INSERT INTO operational_service_repository_mappings VALUES
 		t.Fatal(err)
 	}
 	if err := conn.Exec(ctx, `
-INSERT INTO repos VALUES
+INSERT INTO repos (org_id, id) VALUES
 ('00000000-0000-4000-8000-000000000009', toUUID('00000000-0000-4000-8000-000000000002'))`); err != nil {
 		t.Fatal(err)
 	}

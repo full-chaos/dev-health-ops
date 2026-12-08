@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -182,7 +183,8 @@ func runWrite(args []string) (err error) {
 		return context.WithTimeout(ctx, f.timeout)
 	}
 
-	edgeCredential, proofCredential, err := credentials(flags{orgID: f.orgID})
+	platformRolesOwned := goapiproof.ResolveMintPlatformRolesOwned(secrets.ProcessLookup, slog.Default())
+	edgeCredential, proofCredential, err := credentials(flags{orgID: f.orgID, platformRolesOwned: &platformRolesOwned})
 	if err != nil {
 		return err
 	}

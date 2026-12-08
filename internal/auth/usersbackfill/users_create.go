@@ -10,12 +10,13 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/full-chaos/dev-health-ops/internal/auth/authconfig"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
 	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 	"github.com/full-chaos/dev-health-ops/internal/auth/passwordpolicy"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
+	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
 const usersCreateVerb = "users-create"
@@ -27,7 +28,7 @@ func usersCreateCommand() cli.Command {
 	return cli.Command{
 		Name:    usersCreateVerb,
 		Kind:    cli.Verb,
-		Summary: "create a verified local user while auth-service owns users (refused unless AUTH_USERS_OWNED is true; the password comes on stdin only; never grants a platform role; prints the principal id)",
+		Summary: "create a verified local user in the auth schema, which owns users (the password comes on stdin only; never grants a platform role; prints the principal id)",
 		Run:     runUsersCreate,
 	}
 }
@@ -42,15 +43,7 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 	if code, ok := cli.ParseFlags(flags, env.Stderr, env.Args); !ok {
 		return code
 	}
-	owned, err := authconfig.UsersOwnedFromLookup(env.Lookup)
-	if err != nil {
-		fmt.Fprintf(env.Stderr, "%s: AUTH_USERS_OWNED must be true or false\n", usersCreateVerb)
-		return cli.ExitFailure
-	}
-	if !owned {
-		fmt.Fprintf(env.Stderr, "%s: refused: AUTH_USERS_OWNED is not true; use `dho admin users create`, which writes public.users while go-api owns users\n", usersCreateVerb)
-		return cli.ExitRefused
-	}
+	usersownedswitch.Observe(ctx, env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo))
 	if flags.NArg() != 0 || strings.TrimSpace(*email) == "" || !*passwordStdin {
 		fmt.Fprintln(env.Stderr, "argument error: -email and -password-stdin are required and positional arguments are not accepted")
 		return cli.ExitUsage
@@ -70,10 +63,8 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 		return cli.ExitRefused
 	}
 	if *superuser {
-		if rolesOwned, err := platformrole.OwnedFromLookup(env.Lookup); err != nil {
-			fmt.Fprintf(env.Stderr, "%s: %s must be true or false\n", usersCreateVerb, platformrole.OwnedEnv)
-			return cli.ExitFailure
-		} else if !rolesOwned {
+		warnInvalidPlatformRolesSwitch(env)
+		if rolesOwned, _ := platformrole.OwnedFromLookup(env.Lookup); !rolesOwned {
 			fmt.Fprintf(env.Stderr, "%s: refused: --superuser needs %s=true; while it is not, public users.is_superuser is the platform authority and the auth runtime role cannot write it. Create the user without --superuser, then set it with the owner (migration) login (runbook auth-platform-roles-flip-and-rollback, Rollback step 1) or flip platform roles to owned\n", usersCreateVerb, platformrole.OwnedEnv)
 			return cli.ExitRefused
 		}
@@ -104,7 +95,7 @@ func runUsersCreate(ctx context.Context, env cli.Env) int {
 		fmt.Fprintf(env.Stderr, "%s: refused: this verb never grants a platform role and no active platform_admin exists. Run it without --superuser, then `auth-migrate platform-role-bootstrap -principal <id> -confirm`; nothing was written\n", usersCreateVerb)
 		return cli.ExitRefused
 	}
-	store, err := identity.New(identity.Config{Pool: pool, Schema: schema, UsersOwnedByAuth: true, Logger: quiet})
+	store, err := identity.New(identity.Config{Pool: pool, Schema: schema, Logger: quiet})
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: could not build the identity store\n", usersCreateVerb)
 		return cli.ExitFailure

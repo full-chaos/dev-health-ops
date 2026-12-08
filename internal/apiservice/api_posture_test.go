@@ -68,11 +68,11 @@ func TestAPIPostureAcceptsTheReducedAuthGrantOnlyWhileOrgProvisioningIsOn(t *tes
 	}
 }
 
-// A malformed switch is a configuration error: readiness cannot name a manifest.
+// A switch that is not a bool names the owned manifest (fail closed), never a configuration error.
 func TestAPIPostureRefusesABadPlatformRolesOwned(t *testing.T) {
-	_, err := apiPostureFor(AuthProxyConfig{}, envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": "maybe"}))
-	if err == nil || !strings.Contains(err.Error(), "AUTH_PLATFORM_ROLES_OWNED") {
-		t.Errorf("a bad AUTH_PLATFORM_ROLES_OWNED was accepted: %v", err)
+	got, err := apiPostureFor(AuthProxyConfig{}, envLookup(map[string]string{"AUTH_PLATFORM_ROLES_OWNED": "maybe"}))
+	if err != nil || !reflect.DeepEqual(got, postgres.APIPostureFor(false, true)) {
+		t.Errorf("a bad AUTH_PLATFORM_ROLES_OWNED: %v, want the owned manifest", err)
 	}
 }
 

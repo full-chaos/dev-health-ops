@@ -34,6 +34,7 @@ func reachableDatabase(cfg config.Config) config.Config {
 // reason code (the one field the shell logs) and to log one line naming the
 // dependency, the reason and the underlying error -- with no credential in it.
 func TestStartupDependencyFailuresNameTheDependency(t *testing.T) {
+	ownedUsersProxies(t)
 	for name, testCase := range map[string]struct {
 		cfg        func(t *testing.T) config.Config
 		root       string

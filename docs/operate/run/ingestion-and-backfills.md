@@ -62,9 +62,60 @@ its window does not stamp its watermark, because runs at the old end were not
 read. The planner then halves the next window of that repository once for each
 such unit among its newest 24 units, down to one hour, so the following units
 fit the budget and the watermark moves again. It logs
-`sync.plan.testops_window_narrowed` with the window before and after. Only the
-run listing counts: the artifact listing always starts at least a day before the
-window, so a smaller window does not bring it under its budget.
+`sync.plan.testops_window_narrowed` with the window before and after. A unit
+that stops at the artifact listing budget, or at the walk record bound, counts
+the same way: a smaller window lists fewer runs while it is wider than a day,
+and its runs always hold fewer report rows to read.
+
+The report artifacts of one run can hold the same test cases: an aggregate and
+its parts, or copies of one report. The decision is per group of such reports. A
+report is dropped only when it is a proven lossless copy or partition of other
+reports of its group (the same suite and case rows, no coverage of its own)
+whose rows are written. The reason `aggregate_mismatch` reports a group where a
+recognized copy or aggregate relationship fails the lossless check. One run can
+have both kinds of group. A run's
+reports pass three bounds: a per-run artifact cap of 25, which may also refuse
+unclassified ZIPs (refused with `per_run_cap` for the component `run_artifacts`,
+and each refused artifact gets its own `per_run_cap` marker), at most 200,000 parsed rows are
+held, and the kept reports are written only while the run's budget has room:
+about 200,000 rows and 115 MiB of JSON per destination table. A report refused
+by the last two bounds is not written and is reported with the reason
+`per_run_cap` for `run_reports` and its own marker; it can be a part of a group,
+not the marked aggregate. A run lists its artifacts on one page of 100. When a run has more, the artifacts past
+that page are never read, and the unit reports it with the reason `per_run_page_budget` for `run_artifacts`:
+`reports_complete` is false and the run's completeness record names the reason. This reason does not hold the
+watermark, because each walk lists the same first page. (The same reason for `run_jobs` does hold it.) A run over
+the artifact cap that also has a second page reports both reasons for `run_artifacts`. A `per_run_cap` marker
+names an artifact refused by either per-run bound: the marker carries no component. The reasons are in the `incomplete` list of the unit
+result, merged by component and reason over the whole unit, so two reasons can
+come from different runs; the stored per-run completeness record is the retained
+verdict for that attempt, not proof that a later walk passed. The coverage gap
+holds only its interval. Per-artifact markers are a sample of five; a marker
+past the sample increments `skipped_artifacts_overflow` and sets its cause flag
+in `skipped_artifact_cause_overflow`. Neither reason holds the watermark:
+from the
+same admission inputs a later walk decides the same way, so the unit stamps its
+watermark unless another observation of the unit blocks it. The inputs can
+change between walks: an artifact can expire, a newer attempt can replace a
+report of the same name, and the row sizes include the sync time, so a run at a
+budget edge can be decided differently. The unit logs a warning each time it
+reads a run with a mismatch. Such a run is not read whole, so the unit can read
+it again (the next range, a duplicate listing entry, a resumed page) and log the
+warning again:
+
+`provider run report artifacts match by case identity but fail the lossless check`
+
+and counts in `dev_health_cicd_partial_success_total` under the reason
+`aggregate_mismatch` when the mismatch is the unit's only cause, else under
+`mixed`.
+
+A GitHub CI/CD walk also stops at a record bound: a scheduled incremental CI/CD
+unit writes at most 8,200,000 records, a full resync or test-results-only unit at
+most 4,100,000, and a backfill unit at most 40,000,000. A unit stopped at its
+bound does not stamp its watermark and counts as one blocked unit for the halving
+above. The incremental CI/CD bound is the higher one because a busy repository
+can produce more than 4,100,000 test-case rows inside the one-hour floor. A walk
+near the bound holds its worker slot for several hours.
 
 The work-item family of every provider (GitHub, GitLab, Jira, Linear) is capped
 the same way, and a work-items unit holds exactly the half-open window

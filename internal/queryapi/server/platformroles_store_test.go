@@ -24,13 +24,13 @@ func TestQueryAPIPlatformRolesOwnedReadsTheSwitchByItsName(t *testing.T) {
 	if err != nil || !owned || len(read) != 1 || read[0] != rule.OwnedEnv {
 		t.Fatalf("owned %v err %v, read %v; want true, nil, [%s]", owned, err, read, rule.OwnedEnv)
 	}
-	if _, err := queryAPIPlatformRolesOwned(func(string) string { return "yes" }); err == nil {
-		t.Fatal("a malformed switch parsed")
+	if owned, err := queryAPIPlatformRolesOwned(func(string) string { return "yes" }); err != nil || !owned {
+		t.Fatalf("a malformed switch: owned %v err %v, want on (fail closed) and no error", owned, err)
 	}
 }
 
 // Both users stores query-api builds read is_superuser by the platform roles
-// switch; a malformed switch builds neither.
+// switch; a malformed switch builds both with the switch on.
 func TestQueryAPIUserStoresCarryThePlatformRolesSwitch(t *testing.T) {
 	pool, err := pgxpool.New(context.Background(), "postgres://nobody:none@127.0.0.1:1/none?connect_timeout=1")
 	if err != nil {
@@ -67,10 +67,10 @@ func TestQueryAPIUserStoresCarryThePlatformRolesSwitch(t *testing.T) {
 		}
 	}
 	settings := edgeSettings(map[string]string{accessTokenIssuerEnvVar: accessTestIssuer, "AUTH_PLATFORM_ROLES_OWNED": "yes"})
-	if _, _, err := buildQueryEdgeAuthenticatorFromEnv(settings, pool); err == nil {
-		t.Error("a malformed switch built the /query authenticator")
+	if _, store, err := buildQueryEdgeAuthenticatorFromEnv(settings, pool); err != nil || !owned(store) {
+		t.Errorf("a malformed switch: /query store err %v, want one built with the switch on", err)
 	}
-	if _, err := newEdgeUserStore(settings, pool); err == nil {
-		t.Error("a malformed switch built the edge users store")
+	if users, err := newEdgeUserStore(settings, pool); err != nil || !owned(users) {
+		t.Errorf("a malformed switch: edge users store err %v, want one built with the switch on", err)
 	}
 }

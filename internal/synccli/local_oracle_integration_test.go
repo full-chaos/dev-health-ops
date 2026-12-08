@@ -658,17 +658,18 @@ func localScenarios() []localScenario {
 // the golden has no value for them: repos.provider_repo_id (migration 134) and
 // repos.identity_path (migration 138), as a local repository has no provider id
 // and no provider minting path; git_pull_requests.author_type (migration 178), as
-// a local source states no author actor type. Every row must hold the empty
-// default, and only then is the column left out of the comparison.
+// a local source states no author actor type; repos.is_deleted and repos.deleted_at
+// (migration 180), as a local repository is never a provider tombstone. Every row must
+// hold the empty default (0 for is_deleted), and only then is the column left out of the comparison.
 var localColumnsAfterTheGolden = map[string]map[string]bool{
-	"repos":             {"provider_repo_id": true, "identity_path": true},
+	"repos":             {"provider_repo_id": true, "identity_path": true, "is_deleted": true, "deleted_at": true},
 	"git_pull_requests": {"author_type": true},
 }
 
 func requireEmptyLocalColumn(ctx context.Context, t *testing.T, conn driver.Conn, database, table, column string) {
 	t.Helper()
 	var written uint64
-	if err := conn.QueryRow(ctx, fmt.Sprintf("SELECT count() FROM %s.%s WHERE %s != ''", database, table, column)).Scan(&written); err != nil {
+	if err := conn.QueryRow(ctx, fmt.Sprintf("SELECT count() FROM %s.%s WHERE ifNull(toString(%s), '') NOT IN ('', '0')", database, table, column)).Scan(&written); err != nil {
 		t.Fatal(err)
 	}
 	if written != 0 {

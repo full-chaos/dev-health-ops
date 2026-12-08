@@ -86,12 +86,15 @@ func TestOrganizationWriteGrantIsExactlyTheDeclaredColumnsWithTheSwitchOn(t *tes
 		"profile":    `UPDATE public.organizations SET name = name, description = description, updated_at = now() WHERE false`,
 		"onboarding": `UPDATE public.organizations SET onboarding_integration_skipped_at = now(), updated_at = now() WHERE false`,
 		"lock":       `SELECT name, description, onboarding_integration_skipped_at FROM public.organizations WHERE false FOR UPDATE`,
+		"admin":      `UPDATE public.organizations SET settings = settings, updated_at = now() WHERE false`,
+		"tier":       `UPDATE public.organizations SET tier = tier, managed_by = managed_by, updated_at = now() WHERE false`,
+		"is_active":  `UPDATE public.organizations SET is_active = is_active, updated_at = now() WHERE false`,
 	} {
 		if err := env.runtimeStatement(ctx, statement); err != nil {
 			t.Errorf("switch on: %s by the runtime role: %v", name, err)
 		}
 	}
-	for _, column := range []string{"id", "slug", "tier", "managed_by", "settings", "is_active", "stripe_customer_id", "created_at"} {
+	for _, column := range []string{"id", "slug", "stripe_customer_id", "created_at"} {
 		statement := `UPDATE public.organizations SET ` + column + ` = ` + column + ` WHERE false`
 		if err := env.runtimeStatement(ctx, statement); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("switch on: UPDATE %s by the runtime role: err = %v, want permission denied", column, err)
@@ -104,6 +107,9 @@ func TestOrganizationWriteGrantIsExactlyTheDeclaredColumnsWithTheSwitchOn(t *tes
 	}
 	if got := env.heldColumns(t, ctx, g.Table, "UPDATE"); !slices.Equal(got, sorted(g.Update)) {
 		t.Errorf("the refused narrowing took UPDATE away: %v", got)
+	}
+	if got := narrowingDigestOf(t, err); got != orgWritesOffAckDigest {
+		t.Errorf("the guard's switch-off digest = %s, want the pinned %s (TestTheOrgWritesOffAckDigest)", got, orgWritesOffAckDigest)
 	}
 	if err := env.applyOrgWrites(t, ctx, false, narrowingDigestOf(t, err)); err != nil {
 		t.Fatalf("switch off with the acknowledgement: %v", err)
@@ -152,29 +158,5 @@ func TestAMissingOrganizationWriteGrantIsAPostureViolation(t *testing.T) {
 		if !named(want[0], want[1]) {
 			t.Errorf("after %q the posture does not name the missing %s %s", statement, want[1], want[0])
 		}
-	}
-}
-
-// The deferred flip-back keeps the organization write grants like the users-owned ones: the old pods still serve.
-func TestTheDeferredFlipBackKeepsTheOrganizationWriteGrant(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
-	defer cancel()
-	env := newPublicReadsFixture(t, ctx)
-	if err := env.applyOrgWrites(t, ctx, true, ""); err != nil {
-		t.Fatal(err)
-	}
-	err := env.applyOrgWrites(t, ctx, false, "")
-	if !errors.Is(err, ErrRuntimeGrantsNarrowed) {
-		t.Fatalf("switch off without the acknowledgement: err = %v, want ErrRuntimeGrantsNarrowed", err)
-	}
-	options := env.options(&bytes.Buffer{})
-	options.DeferNarrowing = true
-	options.AcknowledgeNarrowing = narrowingDigestOf(t, err)
-	if _, err := Apply(ctx, env.migration, options); err != nil {
-		t.Fatalf("deferred flip-back with the acknowledgement: %v", err)
-	}
-	g := OrganizationWriteGrants()
-	if got, want := env.heldColumns(t, ctx, g.Table, "UPDATE"), func() []string { out := slices.Clone(g.Update); slices.Sort(out); return out }(); !slices.Equal(got, want) {
-		t.Errorf("after the deferred flip-back UPDATE columns %v, want %v kept", got, want)
 	}
 }

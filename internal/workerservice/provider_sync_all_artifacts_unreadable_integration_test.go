@@ -22,6 +22,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/providersync"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
 	valkeystore "github.com/full-chaos/dev-health-ops/internal/storage/valkey"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 	"github.com/google/uuid"
@@ -138,14 +139,7 @@ func TestProviderUnitAllArtifactsUnreadableTerminalizesOnFirstAttempt(t *testing
 	}
 	t.Cleanup(func() { _ = clickhouseConn.Close() })
 	// The github routes read the stored repository identity before they write.
-	if err := clickhouseConn.Exec(ctx, `CREATE TABLE repos (
-  id UUID, org_id String DEFAULT 'default', repo String, ref Nullable(String),
-  created_at DateTime64(3, 'UTC'), settings Nullable(String), tags Nullable(String),
-  provider String DEFAULT 'unknown', source_id Nullable(UUID), last_synced DateTime64(3, 'UTC'),
-  provider_repo_id String DEFAULT '', identity_path String DEFAULT ''
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, id)`); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, clickhouseConn, "repos")
 
 	// The open phase reads the stored open pipeline rows once the listing phases end, so the table must exist (empty).
 	baseline, err := chmigrate.LoadBaseline()

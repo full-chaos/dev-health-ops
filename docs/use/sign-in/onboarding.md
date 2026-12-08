@@ -18,7 +18,7 @@ Onboarding runs the first time you sign in with an account that has no organizat
 1. Sign in. Dev Health opens onboarding when your account has no organization.
 2. Enter an **Organization Name**, then select **Create Workspace**.
 
-Expected result: you are the owner of the new organization and you move on to the next step.
+Expected result: you are the owner of the new organization and you move on to the next step. Finishing onboarding ends the session you signed in with; the page takes the new session.
 
 Things to know:
 

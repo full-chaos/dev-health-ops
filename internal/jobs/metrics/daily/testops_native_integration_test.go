@@ -488,11 +488,8 @@ func assertTestopsDailyTeam(
 // explicitly instead of accidentally testing an older resolver.
 func applyTestopsRepositoryOwnershipSchema(ctx context.Context, t *testing.T, conn driver.Conn) {
 	t.Helper()
+	chschema.CreateTables(ctx, t, conn, "repos")
 	for _, statement := range []string{
-		`CREATE TABLE repos (
-    id UUID, repo String, org_id String, provider String,
-    settings Nullable(String), last_synced DateTime64(3, 'UTC') DEFAULT now64(3, 'UTC')
-) ENGINE = ReplacingMergeTree ORDER BY (id)`,
 		`CREATE TABLE team_repo_ownership (
     org_id String, provider String, team_id String, repo_id Nullable(UUID),
     repo_full_name String, match_type Enum8('exact' = 1, 'pattern' = 2),

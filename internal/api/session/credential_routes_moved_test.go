@@ -6,18 +6,19 @@ import (
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
-// go-api serves no local body on the five credential link routes: with the
-// users-owned switch off or on they answer the moved-operation refusal, and
-// auth-service answers them through the credentials forward. The handlers
-// here have no Pool and no mail config, so any read, write or mail would
-// panic or answer something else.
-func TestCredentialLinkRoutesAnswerTheOwnedAnswerWhileNotOwned(t *testing.T) {
+// go-api serves no local body on the six credential routes: whatever
+// AUTH_USERS_OWNED holds they answer the owned answer, the moved-operation
+// refusal, and auth-service answers them through the credentials forward. The
+// handlers here have no Pool and no mail config, so any read, write or mail
+// would panic or answer something else.
+func TestCredentialRoutesAnswerTheOwnedAnswerWhateverTheSwitch(t *testing.T) {
 	want := httptest.NewRecorder()
 	usersowned.Write(want)
 	for _, env := range []string{"", "false", "true"} {
-		t.Setenv(usersowned.Env, env)
+		t.Setenv(usersownedswitch.Env, env)
 		h := handlers{}
 		for name, serve := range map[string]http.HandlerFunc{
 			"register":            h.register,
@@ -25,6 +26,7 @@ func TestCredentialLinkRoutesAnswerTheOwnedAnswerWhileNotOwned(t *testing.T) {
 			"resend-verification": h.resendVerification,
 			"forgot-password":     h.forgotPassword,
 			"reset-password":      h.resetPassword,
+			"change-password":     h.changePassword,
 		} {
 			recorder := httptest.NewRecorder()
 			serve(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/auth/"+name, nil))

@@ -29,6 +29,7 @@ auth.workload.mutations	outcome,verb	code: internal/auth/workload/store.go
 auth.workload.resolves	outcome	code: internal/auth/workload/store.go
 credential_mapping_rejected_total	missing_field,provider	code: internal/providerfoundation/credential_mapping_metrics.go
 credential_origin_departures_total	action,site	code: internal/httpguard/origin.go
+daily_finalize_coverage_cache_bump_failed_total		code: internal/jobs/metrics/daily/daily.go
 daily_finalize_org_activity_refresh_failed_total		code: internal/jobs/metrics/daily/daily.go
 daily_finalize_org_day_deferred_total		code: internal/jobs/metrics/daily/finalize_org_day_gate.go
 daily_finalize_org_day_defer_seconds	outcome	code: internal/jobs/metrics/daily/finalize_org_day_gate.go
@@ -37,11 +38,18 @@ devhealth_acr_llm_config_requests_total	outcome	code: internal/apiservice/acr/ll
 devhealth_acr_workload_accepted_total	route	code: internal/apiservice/acr/workloadauth.go
 devhealth_acr_workload_refused_total	reason,route	code: internal/apiservice/acr/workloadauth.go
 devhealth_api_auth_proxy_impersonation_config_invalid		code: internal/apiservice/authproxy.go
+devhealth_api_auth_proxy_org_writes_config_invalid		code: internal/apiservice/authproxy.go
 devhealth_api_auth_proxy_requests_total	aggregate,outcome	code: internal/apiservice/authproxy.go
+devhealth_api_auth_proxy_switch_ignored_total	name	code: internal/apiservice/authproxy.go
 devhealth_api_auth_proxy_upstream_duration_seconds	aggregate	code: internal/apiservice/authproxy.go
 devhealth_api_llm_settings_save_lock_timeout_total	scope	code: internal/apiservice/admin/llmsettings_leakcheck.go
 devhealth_api_org_acr_revoke_skipped_total	event,reason	code: internal/apiservice/admin/org_acr_revoke.go
+devhealth_api_org_state_drift_total		code: internal/apiservice/admin/orgstate_reconcile.go
+devhealth_api_org_tier_intent_delivery_failures_total	class	code: internal/api/tierintent/deliver.go
+devhealth_api_org_tier_intents_dead_lettered		code: internal/api/tierintent/deliver.go
+devhealth_api_org_tier_intents_pending		code: internal/api/tierintent/deliver.go
 devhealth_api_orgdelete_auth_deprovision_skipped_total	reason	code: internal/apiservice/admin/orgdeletion_auth.go
+devhealth_api_sso_domain_proof_switch_ignored_total	value_class	code: internal/apiservice/ssodomainproofs.go
 devhealth_auth_access_token_accepted_total	class,profile,service	code: internal/auth/accessverify/accessverify.go
 devhealth_auth_access_token_refused_total	profile,reason,service	code: internal/auth/accessverify/accessverify.go
 devhealth_auth_jwks_fetch_total	document,result,service	code: internal/auth/accessverify/jwks_metrics.go
@@ -62,7 +70,8 @@ dev_health_api_stripe_refund_event_decisions_total	reason	code: internal/api/bil
 dev_health_api_stripe_webhook_signature_failures_total	class	code: internal/api/billing/webhook.go
 dev_health_api_stripe_webhook_unhandled_events_total	event_type	code: internal/api/billing/webhook.go
 dev_health_auth_orgs_owned_ignored		code: internal/platform/removedenv/removedenv.go
-devhealth_api_session_mail_sends_total	outcome,purpose	code: internal/api/session/sendqueue.go
+auth_users_owned_ignored_total	value_class	code: internal/platform/usersownedswitch/usersownedswitch.go
+auth_owned_switch_ignored_total	name	code: internal/auth/ownedswitch/ownedswitch.go
 devhealth_auth_linkmail_sends_total	outcome,purpose	code: internal/auth/linkmail/linkmail.go
 devhealth_auth_credential_projection_total	domain,outcome	code: internal/auth/outboxprojection/project.go
 devhealth_auth_push_projection_final_rows		code: internal/auth/pushprojection/reader.go

@@ -76,14 +76,12 @@ func (e *env) post(ctx context.Context, base, path, bearer string, body any) res
 }
 
 // join accepts an invite to org for user on base (accept-invite, or the
-// onboard join when onboard is set) and returns the refresh token it answered.
-func (e *env) join(t *testing.T, ctx context.Context, cell, base string, user, org, inviter uuid.UUID, onboard bool) string {
+// onboard join when onboard is set) with a signed-in bearer (see signedIn) and
+// returns the refresh token it answered and the bearer's session.
+func (e *env) join(t *testing.T, ctx context.Context, cell, base string, user, org, inviter uuid.UUID, onboard bool) (string, uuid.UUID) {
 	t.Helper()
 	_, token := e.goInvite(t, ctx, org, inviter, email(user))
-	bearer, err := e.token(user)
-	if err != nil {
-		t.Fatal(err)
-	}
+	bearer, signed := e.signedIn(t, ctx, user)
 	var got response
 	if onboard {
 		got = e.post(ctx, base, "/api/v1/auth/onboard", bearer, map[string]any{"action": "join_org", "invite_code": token})
@@ -94,7 +92,7 @@ func (e *env) join(t *testing.T, ctx context.Context, cell, base string, user, o
 	if got.status != http.StatusOK || refresh == "" {
 		t.Fatalf("%s: fixture: join answered %s", cell, shape(got))
 	}
-	return refresh
+	return refresh, signed.Session.ID
 }
 
 func (e *env) refreshAt(ctx context.Context, base, token string) response {
@@ -154,17 +152,18 @@ func TestAuthRefreshOfARemovedMemberIsRefusedAndRevoked(t *testing.T) {
 			if superuser {
 				user = e.seedSuperuser(t, ctx)
 			}
-			refresh := e.join(t, ctx, cell, e.issuerServer.URL, user, org, owner, false)
+			refresh, signed := e.join(t, ctx, cell, e.issuerServer.URL, user, org, owner, false)
 			removed := e.call(ctx, e.root, http.MethodDelete, "/api/v1/admin/orgs/"+org.String()+"/members/"+user.String(), nil)
 			if removed.status != http.StatusOK {
 				t.Fatalf("%s: fixture: remove_member answered %s", cell, shape(removed))
 			}
 
+			// The counts leave out the signed-in session the join was made with (the fixture's bearer session).
 			got := e.refreshAt(ctx, e.authServer.URL, refresh)
-			live := e.scalar(t, ctx, `SELECT count(*)::text FROM auth.sessions WHERE principal_id = $1 AND revoked_at IS NULL`, user)
-			revoked := e.scalar(t, ctx, `SELECT count(*)::text FROM auth.sessions WHERE principal_id = $1 AND revoked_reason = 'session_revoked'`, user)
+			live := e.scalar(t, ctx, `SELECT count(*)::text FROM auth.sessions WHERE principal_id = $1 AND revoked_at IS NULL AND id <> $2`, user, signed)
+			revoked := e.scalar(t, ctx, `SELECT count(*)::text FROM auth.sessions WHERE principal_id = $1 AND revoked_reason = 'session_revoked' AND id <> $2`, user, signed)
 			audits := e.scalar(t, ctx, `SELECT count(*)::text FROM auth.security_audit_events
-WHERE event_type = 'auth.session.revoked' AND subject_principal_id = $1`, user)
+WHERE event_type = 'auth.session.revoked' AND subject_principal_id = $1 AND attributes->>'target_id' <> $2`, user, signed.String())
 			if superuser {
 				wantRefreshOK(t, cell, got)
 				if revoked != "0" || audits != "0" {
@@ -201,21 +200,22 @@ func TestAuthV1RefreshOfARemovedMemberRotatesNothing(t *testing.T) {
 			if superuser {
 				user = e.seedSuperuser(t, ctx)
 			}
-			refresh := e.join(t, ctx, cell, e.issuerServer.URL, user, org, owner, false)
+			refresh, signed := e.join(t, ctx, cell, e.issuerServer.URL, user, org, owner, false)
 			removed := e.call(ctx, e.root, http.MethodDelete, "/api/v1/admin/orgs/"+org.String()+"/members/"+user.String(), nil)
 			if removed.status != http.StatusOK {
 				t.Fatalf("%s: fixture: remove_member answered %s", cell, shape(removed))
 			}
+			// The counts leave out the signed-in session the join was made with (the fixture's bearer session).
 			rows := func() string {
 				return e.scalar(t, ctx, `SELECT count(*)::text || '/' || count(*) FILTER (WHERE consumed_at IS NOT NULL OR superseded_by IS NOT NULL)::text
-FROM auth.refresh_credentials WHERE principal_id = $1`, user)
+FROM auth.refresh_credentials WHERE principal_id = $1 AND session_id <> $2`, user, signed)
 			}
 			before := rows()
 
 			got := e.refreshV1(ctx, e.authServer.URL, refresh)
 			after := rows()
-			live := e.scalar(t, ctx, `SELECT count(*)::text FROM auth.sessions WHERE principal_id = $1 AND revoked_at IS NULL`, user)
-			revoked := e.scalar(t, ctx, `SELECT count(*)::text FROM auth.sessions WHERE principal_id = $1 AND revoked_reason = 'session_revoked'`, user)
+			live := e.scalar(t, ctx, `SELECT count(*)::text FROM auth.sessions WHERE principal_id = $1 AND revoked_at IS NULL AND id <> $2`, user, signed)
+			revoked := e.scalar(t, ctx, `SELECT count(*)::text FROM auth.sessions WHERE principal_id = $1 AND revoked_reason = 'session_revoked' AND id <> $2`, user, signed)
 			if superuser {
 				if got.status != http.StatusOK || after == before || revoked != "0" {
 					t.Fatalf("%s: refresh answer: %s, credential rows (all/consumed) %s -> %s, revoked %s; want 200, a rotation, nothing revoked",
@@ -256,7 +256,7 @@ func TestRefreshAfterAJoinIsNotRefused(t *testing.T) {
 				org, owner := e.seedOrg(t, ctx), e.seedUser(t, ctx)
 				e.add(t, ctx, org, owner, "owner", nil)
 				user := e.seedUser(t, ctx)
-				refresh := e.join(t, ctx, cell, plane.joinAt, user, org, owner, onboard)
+				refresh, _ := e.join(t, ctx, cell, plane.joinAt, user, org, owner, onboard)
 				wantRefreshOK(t, cell, e.refreshAt(ctx, plane.refreshAt, refresh))
 			})
 		}

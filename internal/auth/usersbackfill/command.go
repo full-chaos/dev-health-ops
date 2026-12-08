@@ -14,8 +14,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
-	"github.com/full-chaos/dev-health-ops/internal/platform/removedenv"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	pgstorage "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
 )
@@ -37,11 +37,11 @@ func Command() cli.Command {
 	return cli.Command{
 		Name:    "auth",
 		Kind:    cli.Group,
-		Summary: "auth control plane operator verbs: users-backfill, users-create, users-reconcile, oauth-sso-count, orgs-backfill, orgs-reconcile, repo-identities-sync, platform-role-grant, platform-role-revoke, platform-role-list",
+		Summary: "auth control plane operator verbs: users-backfill, users-create, users-reconcile, oauth-sso-count, orgs-backfill (removed, refuses), orgs-reconcile, repo-identities-sync, platform-role-grant, platform-role-revoke, platform-role-list",
 		Children: append([]cli.Command{{
 			Name:    "users-backfill",
 			Kind:    cli.Verb,
-			Summary: "copy public.users into the auth schema (idempotent; counts only)",
+			Summary: "the seed tool: create the auth users that public.users holds and the auth schema does not, never change an existing one (idempotent; counts only)",
 			Run:     run,
 		}, usersCreateCommand(), {
 			Name:    "users-reconcile",
@@ -56,7 +56,7 @@ func Command() cli.Command {
 		}, {
 			Name:    "orgs-backfill",
 			Kind:    cli.Verb,
-			Summary: "copy public.organizations and public.memberships into the auth schema (idempotent; counts only; run users-backfill first)",
+			Summary: "removed: refuses and names orgs-reconcile (users are owned, auth-service writes organizations and memberships to both schemas, nothing is copied)",
 			Run:     runOrgs,
 		}, {
 			Name:    "orgs-reconcile",
@@ -77,7 +77,7 @@ func run(ctx context.Context, env cli.Env) int {
 	flags.SetOutput(env.Stderr)
 	dryRun := flags.Bool("dry-run", false, "read and report; write nothing")
 	batch := flags.Int("batch", 500, "users read per page")
-	insertOnly := flags.Bool("insert-only", false, "create the auth users that are missing and never change an existing one (compose's auth-users-backfill, where auth-service owns users)")
+	flags.Bool("insert-only", true, "accepted: the seed tool is always insert-only")
 	if code, ok := cli.ParseFlags(flags, env.Stderr, env.Args); !ok {
 		return code
 	}
@@ -85,19 +85,13 @@ func run(ctx context.Context, env cli.Env) int {
 		fmt.Fprintln(env.Stderr, "argument error: positional arguments are not accepted and -batch must be 1..10000")
 		return cli.ExitUsage
 	}
-	if owned, err := authconfig.UsersOwnedFromLookup(env.Lookup); err != nil {
-		fmt.Fprintln(env.Stderr, "users-backfill: AUTH_USERS_OWNED must be true or false")
-		return cli.ExitFailure
-	} else if owned && !*insertOnly { // CHAOS-13372: insert-only only creates missing users, so it may run owned
-		fmt.Fprintln(env.Stderr, "users-backfill: refused: AUTH_USERS_OWNED is true, auth.users is the authority and this command copies from public.users")
-		return cli.ExitRefused
-	}
+	usersownedswitch.Observe(ctx, env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo))
+	warnInvalidPlatformRolesSwitch(env)
 	opts, err := usersBackfillOptions(env.Lookup, *dryRun, *batch)
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "users-backfill: %s must be true or false\n", platformrole.OwnedEnv)
+		fmt.Fprintf(env.Stderr, "users-backfill: %v\n", err)
 		return cli.ExitFailure
 	}
-	opts.InsertOnly = *insertOnly
 	pool, schema, code := connectFn(ctx, env, "users-backfill")
 	if code != cli.ExitOK {
 		return code
@@ -156,13 +150,17 @@ func runOAuthSSOCount(ctx context.Context, env cli.Env) int {
 }
 
 // usersBackfillOptions builds the users-backfill options from its flags and
-// the environment.
+// the environment. The seed tool is insert-only: users are owned (CHAOS-13382).
+// An AUTH_PLATFORM_ROLES_OWNED that is not a bool reads as on.
 func usersBackfillOptions(lookup secrets.LookupEnv, dryRun bool, batch int) (Options, error) {
-	owned, err := platformrole.OwnedFromLookup(lookup)
-	if err != nil {
-		return Options{}, err
-	}
-	return Options{DryRun: dryRun, BatchSize: batch, PlatformRolesOwned: owned}, nil
+	owned, _ := platformrole.OwnedFromLookup(lookup)
+	return Options{DryRun: dryRun, BatchSize: batch, PlatformRolesOwned: owned, InsertOnly: true}, nil
+}
+
+// warnInvalidPlatformRolesSwitch writes the verb's one WARN on stderr when AUTH_PLATFORM_ROLES_OWNED is not a bool: it
+// reads as on, never a refusal.
+func warnInvalidPlatformRolesSwitch(env cli.Env) {
+	authconfig.WarnInvalidPlatformRolesSwitch(env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo), false)
 }
 
 // connect resolves the schema and opens the auth runtime pool. A non-zero
@@ -242,68 +240,12 @@ func runReconcile(ctx context.Context, env cli.Env) int {
 	return cli.ExitOK
 }
 
-func runOrgs(ctx context.Context, env cli.Env) int {
-	flags := flag.NewFlagSet("dho auth orgs-backfill", flag.ContinueOnError)
-	flags.SetOutput(env.Stderr)
-	dryRun := flags.Bool("dry-run", false, "read and report; write nothing")
-	batch := flags.Int("batch", 500, "rows read per page")
-	if code, ok := cli.ParseFlags(flags, env.Stderr, env.Args); !ok {
-		return code
-	}
-	if flags.NArg() != 0 || *batch < 1 || *batch > 10000 {
-		fmt.Fprintln(env.Stderr, "argument error: positional arguments are not accepted and -batch must be 1..10000")
-		return cli.ExitUsage
-	}
-	removedenv.ObserveOrgsOwned(ctx, env.Lookup, logging.NewJSON(env.Stderr, slog.LevelInfo))
-	on, err := authconfig.UsersOwnedFromLookup(env.Lookup)
-	if err != nil {
-		fmt.Fprintf(env.Stderr, "orgs-backfill: %s must be true or false\n", authconfig.EnvUsersOwned)
-		return cli.ExitFailure
-	}
-	if on {
-		fmt.Fprintf(env.Stderr, "orgs-backfill: refused: %s is true, the auth schema is the authority and this command copies from public tables\n", authconfig.EnvUsersOwned)
-		return cli.ExitRefused
-	}
-	pool, schema, code := connectFn(ctx, env, "orgs-backfill")
-	if code != cli.ExitOK {
-		return code
-	}
-	defer pool.Close()
-	store, err := identity.New(identity.Config{Pool: pool, Schema: schema, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	if err != nil {
-		fmt.Fprintln(env.Stderr, "orgs-backfill: could not build the identity store")
-		return cli.ExitFailure
-	}
-	rep, err := RunOrgs(ctx, PGOrgSource{Pool: pool}, store, PGAuthOnly{Pool: pool, Schema: schema}, Options{DryRun: *dryRun, BatchSize: *batch})
-	for _, line := range rep.Lines() {
-		fmt.Fprintln(env.Stdout, line)
-	}
-	code, notes := orgsVerdict(rep, err)
-	for _, note := range notes {
-		fmt.Fprintln(env.Stderr, note)
-	}
-	return code
-}
+// orgsBackfillRefusal is the whole answer of the removed orgs-backfill verb; the chart's Job verb list still names it.
+const orgsBackfillRefusal = "orgs-backfill: refused: this verb is removed. Users are owned: the auth schema is the authority and auth-service writes organizations and memberships to both schemas, so there is nothing to copy. Check the two copies with `dho auth orgs-reconcile`."
 
-// orgsVerdict is the exit code and the stderr lines of a finished run. One rule
-// for both auth-only counts: above zero is a STOP note and never changes the
-// exit code (report only); a stopped run or a skipped row exits non-zero.
-func orgsVerdict(rep OrgReport, err error) (int, []string) {
-	var notes []string
-	if rep.AuthOnlyOrgs > 0 {
-		notes = append(notes, "orgs-backfill: auth_only_orgs is above zero: STOP for the cutover until it is explained")
-	}
-	if rep.AuthOnlyMemberships > 0 {
-		notes = append(notes, "orgs-backfill: auth_only_memberships is above zero: STOP for the cutover until it is explained")
-	}
-	switch {
-	case err != nil:
-		notes = append(notes, "orgs-backfill: stopped before the end")
-		return cli.ExitFailure, notes
-	case rep.SkippedTotal() > 0:
-		return cli.ExitFailure, notes
-	}
-	return cli.ExitOK, notes
+func runOrgs(_ context.Context, env cli.Env) int {
+	fmt.Fprintln(env.Stderr, orgsBackfillRefusal)
+	return cli.ExitRefused
 }
 
 func runOrgsReconcile(ctx context.Context, env cli.Env) int {

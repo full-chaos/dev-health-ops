@@ -58,18 +58,6 @@ func OAuthSSOCountSQL(quotedSchema string) string {
 SELECT count(*), count(*) FILTER (WHERE social AND NOT missing), count(*) FILTER (WHERE missing), count(*) FILTER (WHERE ambiguous) FROM flag`
 }
 
-// OAuthSSOMissingKeySubquery is a scalar subquery: the Missing count, for the
-// users-owned guard.
-func OAuthSSOMissingKeySubquery(quotedSchema string) string {
-	return "(" + oauthSSOWithSQL(quotedSchema) + ` SELECT count(*) FROM flag WHERE missing)`
-}
-
-// OAuthSSOAmbiguousSubquery is a scalar subquery: the Ambiguous count, for the
-// users-owned guard.
-func OAuthSSOAmbiguousSubquery(quotedSchema string) string {
-	return "(" + oauthSSOWithSQL(quotedSchema) + ` SELECT count(*) FROM flag WHERE ambiguous)`
-}
-
 // OAuthSSOReadColumns lists the public columns the count and the carry read.
 func OAuthSSOReadColumns() map[string][]string {
 	return map[string][]string{

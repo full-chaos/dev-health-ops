@@ -45,16 +45,16 @@ func provisioningRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpoo
 	if !cfg.Provisioning.Routes {
 		return nil, nil
 	}
-	members, err := membership.New(membership.Config{Pool: pool, Schema: schema, OwnsUsers: cfg.UsersOwned, Sessions: sessions, Logger: logger})
+	members, err := membership.New(membership.Config{Pool: pool, Schema: schema, Sessions: sessions, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
-	invites, err := invite.New(invite.Config{Pool: pool, Schema: schema, OwnsUsers: cfg.UsersOwned, Memberships: members,
+	invites, err := invite.New(invite.Config{Pool: pool, Schema: schema, Memberships: members,
 		Secret: cfg.Provisioning.InviteSecret.Reveal(), AcceptSecrets: cfg.InviteAcceptSecrets(), Logger: logger})
 	if err != nil {
 		return nil, err
 	}
-	orgs, err := org.New(org.Config{Pool: pool, Schema: schema, Sessions: sessions, Logger: logger})
+	orgs, err := org.New(provisioningOrgConfig(cfg, pool, schema, sessions, logger))
 	if err != nil {
 		return nil, err
 	}
@@ -63,11 +63,11 @@ func provisioningRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpoo
 	if err != nil {
 		return nil, err
 	}
-	accounts, err := serviceaccount.New(serviceaccount.Config{Pool: pool, Schema: schema, Locks: members, OwnsUsers: cfg.UsersOwned, Logger: logger})
+	accounts, err := serviceaccount.New(serviceaccount.Config{Pool: pool, Schema: schema, Locks: members, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
-	grants, err := grant.New(grant.Config{Pool: pool, Schema: schema, OwnsUsers: cfg.UsersOwned, Members: members, Logger: logger})
+	grants, err := grant.New(grant.Config{Pool: pool, Schema: schema, Members: members, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
@@ -91,16 +91,11 @@ func provisioningRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpoo
 	return append(routes, reads...), nil
 }
 
-// usersAdminRoutes builds the user-admin routes go-api calls for its admin users writes while auth-service owns users
-// (AUTH_USERS_OWNED), and none otherwise. They are not behind AUTH_MEMBERSHIP_ROUTES: they mount only with their
+// usersAdminRoutes builds the user-admin routes go-api calls for its admin users writes. They are not behind AUTH_MEMBERSHIP_ROUTES: they mount only with their
 // endpoint-profile rows (authapi.UsersAdminRoutes), on the provisioning routes' workload path. A missing row is no
 // start refusal (product rule 3): the one INFO line "users routes" says how many are mounted and, when none is, why.
 func usersAdminRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpool.Pool, schema authschema.ValidatedIdentifier,
 	identities *identity.Store, workload *authapi.SessionIssueWorkload) ([]httpapi.Route, error) {
-	if !cfg.UsersOwned {
-		logUsersAdminMount(logger, 0, "reason", "users_not_owned")
-		return nil, nil
-	}
 	roles, err := platformrole.New(platformrole.Config{Pool: pool, Schema: schema, Logger: logger})
 	if err != nil {
 		return nil, err
@@ -127,10 +122,18 @@ func logUsersAdminMount(logger *slog.Logger, mounted int, attrs ...any) {
 	logger.Info("users routes", append([]any{"mounted", fmt.Sprintf("%d/%d", mounted, authapi.UsersAdminRouteCount())}, attrs...)...)
 }
 
+// provisioningOrgConfig is the organization store of the provisioning routes: with AUTH_ORG_WRITES_OWNED its suspend,
+// reactivate and deprovision also write go-api's public.organizations is_active.
+func provisioningOrgConfig(cfg authconfig.Config, pool *pgxpool.Pool, schema authschema.ValidatedIdentifier, sessions *session.Store,
+	logger *slog.Logger) org.Config {
+	return org.Config{Pool: pool, Schema: schema, Sessions: sessions, Logger: logger, OrgWritesOwned: cfg.OrgWritesOwned}
+}
+
 // goAPIInternalRoutes are the internal routes go-api calls: the provisioning routes (AUTH_MEMBERSHIP_ROUTES) and, apart
-// from them, the user-admin routes (AUTH_USERS_OWNED).
+// from them, the user-admin routes (AUTH_USERS_OWNED). limits are the shared limits the session routes count with (nil
+// when none is built); only the SSO domain proof routes use them here.
 func goAPIInternalRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpool.Pool, schema authschema.ValidatedIdentifier,
-	identities *identity.Store, workload *authapi.SessionIssueWorkload, sessions *session.Store) ([]httpapi.Route, error) {
+	identities *identity.Store, workload *authapi.SessionIssueWorkload, sessions *session.Store, limits *authapi.Limits) ([]httpapi.Route, error) {
 	provisioning, err := provisioningRoutes(cfg, logger, pool, schema, identities, workload, sessions)
 	if err != nil {
 		return nil, err
@@ -147,7 +150,15 @@ func goAPIInternalRoutes(cfg authconfig.Config, logger *slog.Logger, pool *pgxpo
 	if err != nil {
 		return nil, err
 	}
-	return append(append(append(provisioning, users...), sso...), orgWrites...), nil
+	orgAdminWrites, err := orgAdminWriteRoutes(cfg, logger, pool, schema, identities, workload)
+	if err != nil {
+		return nil, err
+	}
+	domains, err := ssoDomainProofRoutes(cfg, logger, pool, schema, identities, workload, limits)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(append(append(append(provisioning, users...), sso...), orgWrites...), orgAdminWrites...), domains...), nil
 }
 
 // cipherSealer seals a provider secret with the SSO cipher, the one the sign-in routes open it with.

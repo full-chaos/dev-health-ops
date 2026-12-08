@@ -338,9 +338,14 @@ chart's regular resources are created).
 {{- /* Keys whose empty placeholder is replaced by a computed value below. */}}
 {{- $derivedKeys := list "GO_API_QUERY_API_URL" }}
 {{- range $key, $value := .Values.config }}
-{{- if or $value (not (has $key $derivedKeys)) }}
+{{- if eq $key "OTEL_ENABLED" }}
+{{ $key }}: {{ include "dev-health.otelEnabled" $ | quote }}
+{{- else if or $value (not (has $key $derivedKeys)) }}
 {{ $key }}: {{ $value | quote }}
 {{- end }}
+{{- end }}
+{{- if not (hasKey .Values.config "OTEL_ENABLED") }}
+OTEL_ENABLED: {{ include "dev-health.otelEnabled" . | quote }}
 {{- end }}
 {{- if $redisAuto }}
 REDIS_URL: {{ include "dev-health.redisURL" . | quote }}
@@ -868,6 +873,7 @@ and the other enable flags say. templates/auth-service.yaml includes it once, ou
 {{- if eq (include "dev-health.authOn" (dict "flag" "localLogin" "context" .)) "true" }}
 {{- if not (include "dev-health.validSecretKey" .Values.authService.sessionKeys.loginLockout.secretKey) }}{{- fail "authService.phase >= 3 (login) needs authService.sessionKeys.loginLockout.secretKey to be a Secret key: letters, digits, '-', '_', '.'" }}{{- end }}
 {{- end }}
+{{- if and .Values.goApi.enabled (lt (int (include "dev-health.authPhase" .)) 4) }}{{- fail "goApi.enabled=true needs authService.phase 4 with authService.usersOwnedStage owned: go-api always runs users-owned and does not start without AUTH_PROXY_SESSIONS, AUTH_PROXY_LOCAL_LOGIN and AUTH_PROXY_CREDENTIALS (docs/operate/runbooks/auth-users-owned-flip-and-rollback.md)" }}{{- end }}
 {{- if and (ge (int (include "dev-health.authPhase" .)) 4) (not .Values.goApi.enabled) }}{{- fail (printf "authService.usersOwnedStage=%s needs go-api (goApi.enabled=true): go-api forwards the credential routes and refuses local user writes, and an owned auth-service must never run without it" .Values.authService.usersOwnedStage) }}{{- end }}
 {{- $_ := include "dev-health.authEdDSAIssuer" . }}
 {{- $_ := include "dev-health.authSSOOn" (dict "flag" "oidc" "context" .) }}
@@ -915,6 +921,20 @@ true
 render AUTH_SSO_PROVIDERS_OWNED from it, and the grants pass then gives the auth runtime role the column grants (and the
 DELETE) the internal SSO provider routes write public.sso_providers with. Off (the default) the role holds none of them.
 */}}
+{{/*
+"true" when authService.orgWritesOwned is on, else "". The one read of the switch: auth-service, the auth-migrate and
+auth-grants Jobs and go-api render AUTH_ORG_WRITES_OWNED from it. On needs goApi.authProxy.orgProvisioning (go-api's
+workload client of the organization write routes).
+*/}}
+{{- define "dev-health.orgWritesOwned" -}}
+{{- $v := .Values.authService.orgWritesOwned -}}
+{{- if not (kindIs "bool" $v) }}{{- fail "authService.orgWritesOwned must be true or false" }}{{- end -}}
+{{- if $v -}}
+{{- if ne (default false (default dict .Values.goApi.authProxy).orgProvisioning) true }}{{- fail "authService.orgWritesOwned needs goApi.authProxy.orgProvisioning: go-api calls auth-service's organization write routes with the workload client that switch builds" }}{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "dev-health.ssoProvidersOwned" -}}
 {{- $v := .Values.authService.ssoProvidersOwned -}}
 {{- if not (kindIs "bool" $v) }}{{- fail "authService.ssoProvidersOwned must be true or false" }}{{- end -}}
@@ -1344,36 +1364,6 @@ push lifecycle role, or the render fails (auth-migrate refuses the first two at 
 {{- $others := concat (list $m.runtimeRole $m.pushLifecycle.writerRole) (default (list) $m.sessionReaderRoles) (default (list) $m.projectionReaderRoles) (default (list) $m.pushLifecycle.callerRoles) (list (trim (toString $m.sessionReaders.goApi)) (trim (toString $m.sessionReaders.queryApi))) -}}
 {{- if has $owner $others }}{{- fail "authService.migrate.ownerRole must differ from authService.migrate.runtimeRole, every session reader role and every push lifecycle role" }}{{- end -}}
 {{- $owner -}}
-{{- end -}}
-{{- end }}
-
-{{/*
--defer-narrowing for both auth-migrate Jobs, or "". A Job that passes the acknowledgement while auth-service does not
-own users (authOn "usersOwned" off; today phase 3 or lower) also defers: that is the flip-back release, whose old owned auth-service pods still serve while its pre-upgrade hooks
-run, so the users-owned grants it would revoke are kept (CHAOS-11581). authService.migrate.narrowAfterFlipBack, set in
-a LATER release after no pod of the old owned ReplicaSet is left, renders the acknowledgement without it, so that
-release narrows. The flag's refusals are dev-health.authNarrowAfterFlipBackGuard.
-*/}}
-{{- define "dev-health.authDeferGrantNarrowing" -}}
-{{- $m := .Values.authService.migrate -}}
-{{- $narrow := eq (include "dev-health.authBool" (dict "value" $m.narrowAfterFlipBack "key" "authService.migrate.narrowAfterFlipBack")) "true" -}}
-{{- $ack := include "dev-health.authAckGrantNarrowing" . -}}
-{{- if and $ack (not $narrow) (ne (include "dev-health.authOn" (dict "flag" "usersOwned" "context" .)) "true") -}}
--defer-narrowing
-{{- end -}}
-{{- end }}
-
-{{/*
-The authService.migrate.narrowAfterFlipBack refusals, run on every render by auth-narrow-after-flipback-guard.yaml
-(not only when an auth-migrate Job renders): the flag needs the acknowledgement, checked by the same helper as the Jobs
-(dev-health.authAckGrantNarrowing), and is refused at authService.phase 4
-or higher and while auth-service owns users.
-*/}}
-{{- define "dev-health.authNarrowAfterFlipBackGuard" -}}
-{{- $m := .Values.authService.migrate -}}
-{{- if eq (include "dev-health.authBool" (dict "value" $m.narrowAfterFlipBack "key" "authService.migrate.narrowAfterFlipBack")) "true" -}}
-{{- if not (include "dev-health.authAckGrantNarrowing" .) }}{{- fail "authService.migrate.narrowAfterFlipBack=true needs authService.migrate.acknowledgeGrantNarrowing: the digest a refused auth-migrate run prints for the deferred users-owned grants" }}{{- end -}}
-{{- if or (ge (int (include "dev-health.authPhase" .)) 4) (eq (include "dev-health.authOn" (dict "flag" "usersOwned" "context" .)) "true") }}{{- fail "authService.migrate.narrowAfterFlipBack is refused at authService.phase 4 or higher and while auth-service owns users" }}{{- end -}}
 {{- end -}}
 {{- end }}
 
@@ -1968,10 +1958,18 @@ migrations.hook.extraEnv (dev-health.refuseAuthTableSwitchEnv), which is appende
   value: {{ ternary "true" "false" $usersOwned | quote }}
 {{- end -}}
 
+{{- /*
+AUTH_PLATFORM_ROLES_OWNED is refused there too: the River step reads it for the api role's users grants, and the chart renders
+it from authService.platformRolesOwned only (dev-health.platformRolesOwned).
+*/ -}}
 {{- define "dev-health.refuseAuthTableSwitchEnv" -}}
 {{- range $entry := .Values.migrations.hook.extraEnv }}
-{{- if has (upper (trim (toString $entry.name))) (list "AUTH_PROXY_ORG_PROVISIONING" "AUTH_USERS_OWNED") }}
+{{- $name := upper (trim (toString $entry.name)) }}
+{{- if has $name (list "AUTH_PROXY_ORG_PROVISIONING" "AUTH_USERS_OWNED") }}
 {{- fail (printf "migrations.hook.extraEnv must not set %s: the chart renders it on go-api and on the River step from one place (goApi.authProxy.orgProvisioning and authService.phase), and a later entry would shadow the rendered value" $entry.name) }}
+{{- end }}
+{{- if eq $name "AUTH_PLATFORM_ROLES_OWNED" }}
+{{- fail (printf "migrations.hook.extraEnv must not set %s: the chart renders it on every reader, the River step included, from one place (authService.platformRolesOwned), and a later entry would shadow the rendered value" $entry.name) }}
 {{- end }}
 {{- end }}
 {{- end -}}
@@ -1979,7 +1977,7 @@ migrations.hook.extraEnv (dev-health.refuseAuthTableSwitchEnv), which is appende
 {{/*
 CHAOS-13346: the one list of Valkey clients, read by the Valkey NetworkPolicy. A client is a workload that opens a Valkey connection
 (go-api, web, auth-service, and every goWorkers group with `valkey: true`). JSON list of {component, group}; group is empty except for
-go-worker pods. The shared ConfigMaps still carry VALKEY_URI/REDIS_URL, so the pods that only envFrom them (heavy, ops, scheduler,
+go-worker pods. The shared ConfigMaps still carry VALKEY_URI/REDIS_URL, so the pods that only envFrom them (ops, scheduler,
 reconciler, hook Jobs) hold a URL but are not admitted by the policy.
 */}}
 {{- define "dev-health.valkeyClients" -}}
@@ -2001,3 +1999,27 @@ CHAOS-13346: renders "true" when the in-chart Valkey has its own NetworkPolicy (
 {{- define "dev-health.valkeyOwnNetworkPolicy" -}}
 {{- if and .Values.networkPolicy.enabled .Values.valkey.enabled .Values.valkey.networkPolicy.enabled }}true{{- end }}
 {{- end }}
+
+{{/*
+The one resolver of config.OTEL_ENABLED: an empty or removed value is "false", so the ConfigMap and the literal env
+entries never disagree and no reader falls to the binary default (on).
+*/}}
+{{- define "dev-health.otelEnabled" -}}
+{{- toString (default "false" .Values.config.OTEL_ENABLED) -}}
+{{- end -}}
+
+{{/*
+The OTEL_ENABLED env entry of a container whose binary reads it (the dho family). The binary default is on, and the
+platform ConfigMap that carries config.OTEL_ENABLED is not an envFrom source of these containers, so each renders its
+own entry from the same chart value (default "false"). Renders nothing when the container's own extraEnv already names
+exactly OTEL_ENABLED (the binary reads that exact name, so a variant spelling never replaces it): one entry only, so extraEnv wins without a duplicate env name (server-side apply rejects duplicates).
+Call with a dict of "context" (the root) and "extraEnv" (the list the container appends after its rendered env).
+*/}}
+{{- define "dev-health.otelEnabledEnv" -}}
+{{- $named := false -}}
+{{- range .extraEnv }}{{- if eq (toString .name) "OTEL_ENABLED" }}{{- $named = true }}{{- end }}{{- end -}}
+{{- if not $named }}
+- name: OTEL_ENABLED
+  value: {{ include "dev-health.otelEnabled" .context | quote }}
+{{- end -}}
+{{- end -}}

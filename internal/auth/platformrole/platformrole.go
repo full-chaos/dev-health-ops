@@ -51,9 +51,9 @@ var (
 const BootstrapReason = "restore_fence_bootstrap"
 
 // OwnedFromLookup reads OwnedEnv: unset, empty or false is off, true is on,
-// any other value is an error. Case and surrounding space are ignored, as for
-// AUTH_USERS_OWNED. It is rule.OwnedFromLookup, the one parse.
-func OwnedFromLookup(lookup secrets.LookupEnv) (bool, error) {
+// any other value is not valid and reads as on. Case and surrounding space are
+// ignored. It is rule.OwnedFromLookup, the one parse.
+func OwnedFromLookup(lookup secrets.LookupEnv) (on, valid bool) {
 	return rule.OwnedFromLookup(lookup)
 }
 

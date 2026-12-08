@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
+	"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/chclient"
 	"io"
@@ -4422,8 +4423,49 @@ const registeredCompoundingRiskDocument = `query CompoundingRisk($orgId: String!
 // (testdata/wire_capture/testopspipeline_captured.graphql): the V1 text plus `scope` on every timeseries
 // (CHAOS-9736, CHAOS-9745), so the Govern area can tell the org series from a team series.
 // CHAOS-13868: it also selects `filterEmptyReason`, the server's reason for an empty team-scoped answer; the text before stays accepted
-// as a legacy text.
+// as a legacy text. CHAOS-14845: every timeseries bucket also selects `reportCompleteness` (the Tests tab marks a day whose runs
+// are not known to be complete); the text before stays accepted as a legacy text (V3).
 const registeredTestOpsPipelineDocument = `query TestOpsPipeline($orgId: String!, $batch: AnalyticsRequestInput!) {
+  analytics(orgId: $orgId, batch: $batch) {
+    timeseries {
+      dimension
+      dimensionValue
+      scope
+      measure
+      buckets {
+        date
+        value
+        reportCompleteness {
+          reportRuns
+          partialRuns
+          unmarkedRuns
+          unmeasuredDays
+          __typename
+        }
+        __typename
+      }
+      __typename
+    }
+    breakdowns {
+      dimension
+      measure
+      items {
+        key
+        value
+        __typename
+      }
+      __typename
+    }
+    filterEmptyReason
+    __typename
+  }
+}`
+
+// registeredTestOpsPipelineV3Document is the text of `testOpsPipeline` BEFORE the web selected `reportCompleteness` on the
+// timeseries buckets (CHAOS-14845; testdata/wire_capture/testopspipeline_v3_captured.graphql): the CHAOS-13868 text. It stays a
+// legacy text (see legacyDigestsByOperation) so a web build still sending it keeps working while the new web rolls out.
+// Remove it with the cleanup ticket once no client sends it.
+const registeredTestOpsPipelineV3Document = `query TestOpsPipeline($orgId: String!, $batch: AnalyticsRequestInput!) {
   analytics(orgId: $orgId, batch: $batch) {
     timeseries {
       dimension
@@ -7270,8 +7312,16 @@ func queryAPISessionRead(getenv getenvFunc) (*postgresstore.QueryAPISessionRead,
 // can resolve the name the routes read.
 const platformRolesOwnedEnv = "AUTH_PLATFORM_ROLES_OWNED"
 
-// queryAPIPlatformRolesOwned reads AUTH_PLATFORM_ROLES_OWNED through the one parse.
+// queryAPIPlatformRolesOwned reads AUTH_PLATFORM_ROLES_OWNED through the one parse. A value that is not a bool reads as
+// on (warnInvalidPlatformRolesSwitch reports it once per Build), so the error is always nil.
 func queryAPIPlatformRolesOwned(getenv getenvFunc) (bool, error) {
+	on, _ := queryAPIPlatformRolesSwitch(getenv)
+	return on, nil
+}
+
+// queryAPIPlatformRolesSwitch is rule.OwnedFromLookup over the one setting: whether the switch is on, and whether its
+// value is a bool.
+func queryAPIPlatformRolesSwitch(getenv getenvFunc) (on, valid bool) {
 	value := getenv(platformRolesOwnedEnv)
 	return rule.OwnedFromLookup(func(name string) (string, bool) {
 		if name != platformRolesOwnedEnv {
@@ -7279,6 +7329,21 @@ func queryAPIPlatformRolesOwned(getenv getenvFunc) (bool, error) {
 		}
 		return value, value != ""
 	})
+}
+
+// warnInvalidPlatformRolesSwitch writes one WARN on the default logger, and ticks ownedswitch.IgnoredMetric once, when
+// AUTH_PLATFORM_ROLES_OWNED is not a bool: query-api reads it as on and starts.
+func warnInvalidPlatformRolesSwitch(getenv getenvFunc) {
+	if on, valid := queryAPIPlatformRolesSwitch(getenv); !valid {
+		ownedswitch.Warn(presentWhenSet(getenv), slog.Default(), true, rule.OwnedEnv, on)
+	}
+}
+
+// warnInvalidStartSwitches writes the start WARNs of each Build: AUTH_PROXY_IMPERSONATION and AUTH_PLATFORM_ROLES_OWNED,
+// one each when its value does not parse.
+func warnInvalidStartSwitches(getenv getenvFunc) {
+	warnInvalidImpersonationSwitch(getenv)
+	warnInvalidPlatformRolesSwitch(getenv)
 }
 
 // queryAPIRiverSchema is the River schema the posture check asserts the role
@@ -8019,7 +8084,7 @@ func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, op
 // digestByOperation. The literal below is cmd/registrydump's second parse target: keep its exact shape
 // (`"<operation>": {digestHex(<constIdent>), ...}`). Empty = every operation accepts one text.
 var legacyDigestsByOperation = map[string][]string{
-	"testOpsPipeline":       {digestHex(registeredTestOpsPipelineV1Document), digestHex(registeredTestOpsPipelineV2Document)},
+	"testOpsPipeline":       {digestHex(registeredTestOpsPipelineV1Document), digestHex(registeredTestOpsPipelineV2Document), digestHex(registeredTestOpsPipelineV3Document)},
 	"testOpsCoverage":       {digestHex(registeredTestOpsCoverageV1Document), digestHex(registeredTestOpsCoverageV2Document)},
 	"testopsJobFailures":    {digestHex(registeredTestopsJobFailuresV1Document)},
 	"testopsTestWindow":     {digestHex(registeredTestopsTestWindowV1Document), digestHex(registeredTestopsTestWindowV2Document)},

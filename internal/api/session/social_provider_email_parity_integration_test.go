@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/oauthprovider"
+	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/pgseed"
@@ -80,7 +81,7 @@ func bodyKeys(body []byte) []string {
 
 // unknownPassAnswer is what an unknown identity gets on a "pass" row, from the row's email form (go-api's rule, both
 // planes): an unverified address is refused 403 (go-api checks verified before the text), a verified value that is not
-// a string is the 500, and a verified JSON string makes a new account.
+// a string is the 500, and a verified JSON string is a new account, which go-api answers with the moved operation.
 func unknownPassAnswer(row parityRow) string {
 	switch {
 	case row.verified == "false":
@@ -95,7 +96,7 @@ func unknownPassAnswer(row parityRow) string {
 // of PLAN-12026 Q6), for an unknown identity and for one linked to a users row: a refused row answers the table's
 // answer and writes nothing, linked or not; a passing row signs the linked user in (go-api records the refresh token
 // only for a user with a membership, so the linked user is a member of one organization: one refresh_tokens row). An
-// unknown identity on a passing row gets unknownPassAnswer: a new account (one users row, no refresh row), or the 403 or
+// unknown identity on a passing row gets unknownPassAnswer: the 409 moved operation for a new account, or the 403 or
 // 500 with nothing written (the pinned non-text row among them). Each row serves its own address. ("id=" rows stay unit
 // cells.)
 func TestSocialLoginParityTableOnARealDatabase(t *testing.T) {
@@ -178,9 +179,10 @@ is_verified, is_superuser, token_version, created_at, updated_at) VALUES ($1, $2
 				}
 				switch {
 				case want == "new account":
-					if w.Code != http.StatusOK || count("users") != users+1 || count("refresh_tokens") != tokens {
-						t.Fatalf("unknown: %d with body keys %v, users %d -> %d, refresh tokens %d -> %d; want a new account (no membership, no refresh row)",
-							w.Code, bodyKeys(w.Body.Bytes()), users, count("users"), tokens, count("refresh_tokens"))
+					// go-api creates no account (auth-service owns users): the owned answer, nothing written.
+					if w.Code != http.StatusConflict || detailMessage(w.Body.String()) != usersowned.Message || count("users") != users || count("refresh_tokens") != tokens {
+						t.Fatalf("unknown: %d %s, users %d -> %d, refresh tokens %d -> %d; want the 409 moved operation and no row",
+							w.Code, w.Body.String(), users, count("users"), tokens, count("refresh_tokens"))
 					}
 				case want != "pass":
 					if got != want || count("users") != users || count("refresh_tokens") != tokens {

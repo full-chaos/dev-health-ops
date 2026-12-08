@@ -53,7 +53,7 @@ func TestEveryProviderWriteCommitsAsTheRuntimeRoleWithOneAuditRowAndNoOutboxRow(
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true, SSOProvidersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, SSOProvidersOwned: true}); err != nil {
 		t.Fatalf("authschema.Apply: %v", err)
 	}
 	cfg := admin.Config().Copy()
@@ -83,7 +83,7 @@ func TestEveryProviderWriteCommitsAsTheRuntimeRoleWithOneAuditRowAndNoOutboxRow(
 VALUES ($1, $2, NULL, 'local', true, true, false, 0, now(), now())`, actor, "sso-actor-"+actor.String()[:8]+"@example.test"); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: true})
+	ids, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

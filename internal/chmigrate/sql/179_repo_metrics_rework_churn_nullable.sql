@@ -1,0 +1,13 @@
+-- The rework churn ratio of a repository whose 30-day window holds no churned line is unknown, not 0 (CHAOS-9889).
+--
+--   repo_metrics_daily.rework_churn_ratio_30d  Float64 -> Nullable(Float64)
+--
+-- The ratio is the share of the window's churned lines that sit on a file more than one commit touched. A window with
+-- no file stats has no churned line: the writer stores NULL there, and every reader takes NULL as a missing value.
+--
+-- A row stored before this migration keeps its value: the type change converts each stored value and makes no NULL.
+-- A stored 0 cannot be told apart from a measured 0, so no row is rewritten to NULL; a recompute of the day writes it.
+-- The column is not in the sorting key, the partition key or the version column. The change is a mutation that
+-- rewrites the column of every part; mutations_sync = 2 makes the statement return when it is done. A second run
+-- changes no type and queues no mutation. The statement can run again.
+ALTER TABLE repo_metrics_daily MODIFY COLUMN rework_churn_ratio_30d Nullable(Float64) SETTINGS mutations_sync = 2;

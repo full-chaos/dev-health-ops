@@ -258,8 +258,7 @@ func TestRunMintsForTheAdminProofPrincipalOnlyWhenAsked(t *testing.T) {
 }
 
 // The minter reads AUTH_PLATFORM_ROLES_OWNED through the one parse: while on
-// the lookup also reads the auth platform roles; a malformed value refuses
-// before the database is opened.
+// the lookup also reads the auth platform roles; a malformed value reads as on.
 func TestRunReadsThePlatformRolesSwitch(t *testing.T) {
 	useEdDSAEnv(t)
 	for value, auth := range map[string]bool{"": false, "false": false, "true": true, " TRUE ": true} {
@@ -274,10 +273,10 @@ func TestRunReadsThePlatformRolesSwitch(t *testing.T) {
 		}
 	}
 	t.Setenv(rule.OwnedEnv, "yes")
+	db := &fakeDB{active: true}
 	var opened, closed bool
-	err := run(context.Background(), []string{"-org", testOrg}, &bytes.Buffer{}, io.Discard, opener(&fakeDB{active: true}, &opened, &closed))
-	if err == nil || !strings.Contains(err.Error(), rule.OwnedEnv) || opened {
-		t.Fatalf("malformed switch: err %v opened %v, want a refusal naming the switch before the database", err, opened)
+	if err := run(context.Background(), []string{"-org", testOrg}, &bytes.Buffer{}, io.Discard, opener(db, &opened, &closed)); err != nil || !strings.Contains(db.sql, "platform_role_assignments") {
+		t.Fatalf("malformed switch: err %v, reads the auth platform roles %v; want a token with the switch on", err, strings.Contains(db.sql, "platform_role_assignments"))
 	}
 }
 

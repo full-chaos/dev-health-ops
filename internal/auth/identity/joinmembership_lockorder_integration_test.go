@@ -28,7 +28,7 @@ func TestJoinAndMembershipAggregateShareOneLockOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := membership.New(membership.Config{Pool: e.runtime, Schema: schema, OwnsUsers: true})
+	store, err := membership.New(membership.Config{Pool: e.runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}

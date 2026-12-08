@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -158,12 +159,16 @@ func TestCompileOrgTimeseries_AppliesTheRequestsFiltersAndBucket(t *testing.T) {
 
 func TestResolveOneTimeseries_OrgFlakeRateDiffersFromMeanOfTeamRates(t *testing.T) {
 	// team-a 1 of 1 names flaked = 100%, team-b 1 of 9 = 11.1%: the mean of the team rates is 55.6%, the org rate 2/10 = 20%.
+	// Each row ends with the report completeness counts: runs, partial, unmarked, unmeasured days.
 	client := orgSeriesClient(
 		[][]any{
-			{mustTime("2026-01-01"), "team-a", 100.0},
-			{mustTime("2026-01-01"), "team-b", 11.1},
+			{mustTime("2026-01-01"), "team-a", 100.0, uint64(3), uint64(1), uint64(1), uint64(0)},
+			{mustTime("2026-01-01"), "team-b", 11.1, uint64(2), uint64(0), uint64(0), uint64(0)},
 		},
-		[][]any{{mustTime("2026-01-01"), 2.0, 10.0}, {mustTime("2026-01-02"), 0.0, 0.0}},
+		[][]any{
+			{mustTime("2026-01-01"), 2.0, 10.0, uint64(5), uint64(1), uint64(1), uint64(0)},
+			{mustTime("2026-01-02"), 0.0, 0.0, uint64(0), uint64(0), uint64(0), uint64(1)},
+		},
 	)
 	got, err := resolveOneTimeseries(context.Background(), client, "org-1", tsInput(model.DimensionInputTeam, model.MeasureInputTestFlakeRate), false, nil, true)
 	if err != nil {
@@ -181,6 +186,20 @@ func TestResolveOneTimeseries_OrgFlakeRateDiffersFromMeanOfTeamRates(t *testing.
 	}
 	if org.Buckets[1].Value != nil {
 		t.Errorf("a day with no counts has value %v, want nil (unavailable)", *org.Buckets[1].Value)
+	}
+	wantCompleteness := []struct {
+		got  *model.TestOpsReportCompleteness
+		want model.TestOpsReportCompleteness
+	}{
+		{got[0].Buckets[0].ReportCompleteness, model.TestOpsReportCompleteness{ReportRuns: 3, PartialRuns: 1, UnmarkedRuns: 1}},
+		{got[1].Buckets[0].ReportCompleteness, model.TestOpsReportCompleteness{ReportRuns: 2}},
+		{org.Buckets[0].ReportCompleteness, model.TestOpsReportCompleteness{ReportRuns: 5, PartialRuns: 1, UnmarkedRuns: 1}},
+		{org.Buckets[1].ReportCompleteness, model.TestOpsReportCompleteness{UnmeasuredDays: 1}},
+	}
+	for i, c := range wantCompleteness {
+		if c.got == nil || *c.got != c.want {
+			t.Errorf("bucket %d reportCompleteness = %+v, want %+v", i, c.got, c.want)
+		}
 	}
 }
 
@@ -205,12 +224,94 @@ func TestCompileOrgTimeseries_FlakeRateBucketIsNilWhenAnyRowLacksCounts(t *testi
 
 // One team recomputed (counts), one not (NULL): the SQL returns NULL sums for the bucket and the series is nil.
 func TestResolveOneTimeseries_OrgFlakeRateNilWhenOneTeamNotBackfilled(t *testing.T) {
-	client := orgSeriesClient(nil, [][]any{{mustTime("2026-01-01"), nil, nil}})
+	client := orgSeriesClient(nil, [][]any{{mustTime("2026-01-01"), nil, nil, uint64(0), uint64(0), uint64(0), uint64(1)}})
 	got, err := resolveOneTimeseries(context.Background(), client, "org-1", tsInput(model.DimensionInputTeam, model.MeasureInputTestFlakeRate), false, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].Scope != model.TimeseriesScopeOrg || got[0].Buckets[0].Value != nil {
 		t.Fatalf("got %+v, want one ORG series with a nil bucket", got)
+	}
+}
+
+// TEST_SUITE_DURATION_P95 pools suite samples, so its buckets take the report completeness of the TEST_PASS_RATE read of
+// the same series and day; a bucket of that read with no pooled bucket adds nothing.
+func TestResolveOneTimeseries_PooledSuiteDurationTakesTheDailyRowsCompleteness(t *testing.T) {
+	const dailyDimension = "AS value,\n    toUInt64(ifNull(sum(report_runs)"
+	const dailyOrg = "AS denominator,\n    toUInt64(ifNull(sum(report_runs)"
+	client := (&routingFakeClient{}).
+		on(dailyDimension, &fakeRowScanner{rows: [][]any{
+			{mustTime("2026-01-01"), "team-a", 90.0, uint64(3), uint64(1), uint64(1), uint64(0)},
+			{mustTime("2026-01-02"), "team-a", 90.0, uint64(0), uint64(0), uint64(0), uint64(1)},
+			{mustTime("2026-01-03"), "team-a", 90.0, uint64(9), uint64(9), uint64(0), uint64(0)},
+		}}).
+		on(dailyOrg, &fakeRowScanner{rows: [][]any{
+			{mustTime("2026-01-01"), 9.0, 10.0, uint64(3), uint64(1), uint64(1), uint64(0)},
+			{mustTime("2026-01-02"), 9.0, 10.0, uint64(0), uint64(0), uint64(0), uint64(1)},
+		}}).
+		on("AS numerator", &fakeRowScanner{rows: [][]any{
+			{mustTime("2026-01-01"), 12.5, 1.0},
+			{mustTime("2026-01-02"), 12.5, 1.0},
+		}}).
+		on("AS dimension_value", &fakeRowScanner{rows: [][]any{
+			{mustTime("2026-01-01"), "team-a", 12.5},
+			{mustTime("2026-01-02"), "team-a", 12.5},
+		}})
+	got, err := resolveOneTimeseries(context.Background(), client, "org-1", tsInput(model.DimensionInputTeam, model.MeasureInputTestSuiteDurationP95), false, nil, true)
+	if err != nil {
+		t.Fatalf("resolveOneTimeseries: %v", err)
+	}
+	if len(got) != 2 || len(got[0].Buckets) != 2 || len(got[1].Buckets) != 2 {
+		t.Fatalf("got %+v, want one team series and the org series of two buckets each", got)
+	}
+	for i, series := range got {
+		first, second := series.Buckets[0].ReportCompleteness, series.Buckets[1].ReportCompleteness
+		if first == nil || *first != (model.TestOpsReportCompleteness{ReportRuns: 3, PartialRuns: 1, UnmarkedRuns: 1}) {
+			t.Errorf("series %d first bucket reportCompleteness = %+v, want 3 runs, 1 partial, 1 unmarked", i, first)
+		}
+		if second == nil || *second != (model.TestOpsReportCompleteness{UnmeasuredDays: 1}) {
+			t.Errorf("series %d second bucket reportCompleteness = %+v, want 1 unmeasured day", i, second)
+		}
+	}
+}
+
+// A failed completeness read fails the series: a bucket never reads as complete because its completeness was not read.
+func TestResolveOneTimeseries_PooledSuiteDurationFailsWhenItsCompletenessReadFails(t *testing.T) {
+	client := (&routingFakeClient{}).
+		onErr("toUInt64(ifNull(sum(report_runs)", errors.New("completeness read failed")).
+		on("AS dimension_value", &fakeRowScanner{rows: [][]any{{mustTime("2026-01-01"), "team-a", 12.5}}})
+	if _, err := resolveOneTimeseries(context.Background(), client, "org-1", tsInput(model.DimensionInputTeam, model.MeasureInputTestSuiteDurationP95), false, nil, false); err == nil {
+		t.Fatal("resolveOneTimeseries served the series although its completeness read failed")
+	}
+}
+
+// Every other measure, and the investment path, carries no completeness: the field is not applicable there.
+func TestTimeseriesReportCompletenessOnlyForTheTestMeasures(t *testing.T) {
+	req := func(measure Measure) TimeseriesRequest {
+		return TimeseriesRequest{Dimension: DimensionRepo, Measure: measure, Interval: BucketIntervalDay, StartDate: mustGraphQLDate("2026-01-01"), EndDate: mustGraphQLDate("2026-01-07")}
+	}
+	for _, input := range model.AllMeasureInput {
+		measure, err := measureFromInput(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := measure == MeasureTestPassRate || measure == MeasureTestFailureRate || measure == MeasureTestFlakeRate
+		if q, err := CompileTimeseries(req(measure), "org-1", 30, false, nil); err == nil {
+			if q.completeness != want || strings.Contains(q.sql, "completeness_runs") != want {
+				t.Errorf("%s: dimension read carries completeness %v, want %v", measure, q.completeness, want)
+			}
+		}
+		if q, ok, err := CompileOrgTimeseries(req(measure), "org-1", 30, false, nil); err == nil && ok {
+			if q.completeness != want || strings.Contains(q.sql, "completeness_runs") != want {
+				t.Errorf("%s: org read carries completeness %v, want %v", measure, q.completeness, want)
+			}
+		}
+		if q, err := CompileTimeseries(req(measure), "org-1", 30, true, nil); err == nil && q.completeness {
+			t.Errorf("%s: the investment path carries completeness", measure)
+		}
+		_, pooled := reportCompletenessReadMeasure(measure)
+		if pooled != (measure == MeasureTestSuiteDurationP95) {
+			t.Errorf("%s: pooled completeness read %v", measure, pooled)
+		}
 	}
 }

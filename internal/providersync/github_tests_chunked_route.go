@@ -682,8 +682,16 @@ func remainingPageBudget(budget, spent int) (int, error) {
 // maxEffectRows, which the executor splits into 100-row chunks, so a walk of a busy repository could prepare chunks for many
 // hours while it held its cost-class slot. The value is 2x the largest successful backfill walk on prod, Nov 2026 (2,002,076
 // records; the largest incremental walk was 593,667), rounded up to the next 100,000. Two prod backfill walks that ran for 13+
-// hours without an end held about 8,000,000.
+// hours without an end held about 8,000,000. An incremental cicd claim walks up to githubTestsScheduledCicdMaxWalkRecords.
 const githubTestsMaxWalkRecords = 4_100_000
+
+// githubTestsScheduledCicdMaxWalkRecords is the walk record bound of an incremental cicd claim, 2x githubTestsMaxWalkRecords.
+// A dense repository's run reports can pass 4,100,000 records inside the narrowed window's one-hour floor
+// (TestOpsWindowHalvingFloor): the walk then stopped at the bound on every unit, withheld the watermark and re-walked the same
+// window. The bound is a counter, not a buffer (one run's rows are held at a time, maxEffectRows), so a higher bound costs slot
+// time, not memory: a walk at it holds its medium slot longer. full_resync and the tests dataset (a heavy bucket of cap 1 with
+// no reserve) keep githubTestsMaxWalkRecords.
+const githubTestsScheduledCicdMaxWalkRecords = 8_200_000
 
 // A backfill claim of dataset cicd (one day per unit) gets higher bounds: a large repository can pass 10,000 CI runs in one
 // backfill window, and these bounds are sized with margin. Its medium bucket (cap 2) keeps one slot from backfill
@@ -852,8 +860,8 @@ func recordGitHubTestsPerRunTruncation(
 }
 
 // recordGitHubTestsRunReportsDuplicate records, once per run and cause, that report artifacts of the run were dropped as the aggregate
-// of their parts (aggregate_of_parts: nothing is lost, the watermark advances) or kept although an aggregate disagrees with its parts
-// on outcomes (aggregate_mismatch: the run is not advanced past). The artifact ids go to the markers, the run id to the log line.
+// of their parts (aggregate_of_parts) or found to fail the lossless check (aggregate_mismatch). The artifact ids go to the
+// markers, the run id to the log line.
 func recordGitHubTestsRunReportsDuplicate(
 	cursor githubTestsChunkCursor,
 	client *providerfoundation.HTTPClient,
@@ -941,7 +949,7 @@ func recordGitHubTestsSkippedArtifact(
 // admin view to reuse without a second data source.
 func githubTestsLogArtifactSkipSummary(
 	claim Claim, repo string, incomplete []GitHubTestsIncomplete,
-	skippedArtifacts []GitHubTestsSkippedArtifact, causeOverflow map[string]bool,
+	skippedArtifacts []GitHubTestsSkippedArtifact, causeOverflow map[string]bool, capRefused int,
 	excludedSuffix, excludedPrefix int, excludedSample []string,
 	notFoundExcluded int,
 ) {
@@ -962,7 +970,9 @@ func githubTestsLogArtifactSkipSummary(
 	// excludedPrefix either, so without this it silently logged nothing even
 	// though a real skip -- and its totality_excluded_not_found count -- did
 	// happen this attempt.
-	hasArtifactDisposition := excludedSuffix > 0 || excludedPrefix > 0 || notFoundExcluded > 0
+	// capRefused is the per_run_cap marker count (the cause count, so the overflow past the sample is in it): whole artifacts a
+	// per-run bound refused. Their run-level observation alone does not open the line; their markers do.
+	hasArtifactDisposition := excludedSuffix > 0 || excludedPrefix > 0 || notFoundExcluded > 0 || capRefused > 0
 	for _, observation := range incomplete {
 		if observation.Component == githubTestsReportMemberComponent && observation.Count > 0 {
 			hasArtifactDisposition = true
@@ -984,7 +994,7 @@ func githubTestsLogArtifactSkipSummary(
 	// what it says; incomplete_total keeps the full closed-vocabulary count
 	// available alongside it, broken down per (component, cause) in the
 	// attrs loop below regardless of kind.
-	artifactSkipTotal := 0
+	artifactSkipTotal := capRefused
 	// totalityExcludedOversized isolates the oversized share of
 	// artifactSkipTotal: every oversized skip (CHAOS-4315) is now excluded
 	// from the ArchivesSeen/ArchivesUnreadable totality gate (see the
@@ -1621,7 +1631,7 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 		causeCount[cause] = count
 	}
 	githubTestsLogArtifactSkipSummary(
-		claim, cursor.Repo, incomplete, skippedArtifacts, causeOverflow,
+		claim, cursor.Repo, incomplete, skippedArtifacts, causeOverflow, causeCount[githubTestsPerRunCapCause],
 		cursor.ExcludedNonReportSuffix, cursor.ExcludedNonReportPrefix, cursor.ExcludedArtifactSample,
 		cursor.ArtifactsExcludedNotFound,
 	)
@@ -1809,6 +1819,9 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 	runsCeiling, walkCeiling := githubTestsMaxRuns, githubTestsMaxWalkRecords
 	if claim.Mode == "backfill" && claim.Dataset == "cicd" {
 		runsCeiling, walkCeiling = githubTestsBackfillMaxRuns, githubTestsBackfillMaxWalkRecords
+	}
+	if claim.Mode == "incremental" && claim.Dataset == "cicd" {
+		walkCeiling = githubTestsScheduledCicdMaxWalkRecords
 	}
 	maxRuns := handler.MaxRuns
 	if maxRuns == 0 {
@@ -2744,7 +2757,8 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					// collection passes no MaxItems, so ItemCapReached can
 					// never fire here and the item cap is necessarily
 					// len-based. MaxPages is 1, so PageBudgetExhausted means a
-					// second artifact page existed and was never fetched.
+					// second artifact page existed and was never fetched. The two
+					// facts are recorded on their own: a run can hit both.
 					// Decode-then-filter BEFORE the per-run cap: a name-filtered
 					// non-report artifact (CHAOS-4588) must not consume the
 					// cap ahead of a real report artifact in the same run.
@@ -2814,7 +2828,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					// excluded, never a loss.
 					// The checks' own wire count replaces the Do calls they made, so a transport resend is counted too.
 					requestsBeforeAdmission := requests
-					artifactItems, noReportItems, artifactsCapped, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifactItems, maxArtifacts)
+					artifactItems, noReportItems, refusedItems, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifactItems, maxArtifacts)
 					requests = requestsBeforeAdmission + admitRequests
 					cursor.Requests = invocationBaseRequests + requests
 					if admitErr != nil {
@@ -2825,13 +2839,27 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					for _, artifact := range noReportItems {
 						cursor.ExcludedArtifactSample = githubTestsAddExcludedSample(cursor.ExcludedArtifactSample, githubTestsNoReportSampleRecord(artifact))
 					}
-					switch {
-					case artifactsCapped:
+					if len(refusedItems) > 0 {
 						cursor = recordGitHubTestsPerRunTruncation(
 							cursor, client, claim, githubTestsRunArtifactsComponent,
 							githubTestsPerRunCapCause, pipeline.RunID, len(artifactItems),
 						)
-					case artPage.PageBudgetExhausted:
+						// One marker per refused artifact, so a refused copy or part of a reported group is located; a re-read
+						// of the run whose marker is still in the sample does not count it again.
+						for _, artifact := range refusedItems {
+							if githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsPerRunCapCause) {
+								continue
+							}
+							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
+								GitHubTestsSkippedArtifact{
+									RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+									Cause: githubTestsPerRunCapCause,
+								},
+							)
+						}
+					}
+					if artPage.PageBudgetExhausted {
 						cursor = recordGitHubTestsPerRunTruncation(
 							cursor, client, claim, githubTestsRunArtifactsComponent,
 							githubTestsPerRunPageBudgetCause, pipeline.RunID, len(artifactItems),
@@ -2863,6 +2891,11 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 								cursor, client, claim, githubTestsRunReportsComponent,
 								githubTestsPerRunCapCause, pipeline.RunID, heldRows,
 							)
+						}
+						// A re-read of the run whose marker is still in the sample does not count the refusal again; the
+						// run-level observation above counts each read.
+						if githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsPerRunCapCause) {
+							return
 						}
 						cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
 							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
@@ -3186,10 +3219,14 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					recordedCauses := map[string]bool{}
 					markReport := func(index int, cause string) {
 						report := parsedReports[index]
-						cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-							GitHubTestsSkippedArtifact{RunID: pipeline.RunID, ArtifactID: string(report.ID), Name: report.Name, Cause: cause},
-						)
+						// A marker already in the sample is not counted again on a re-read of the run; the run-level observations below
+						// count each read.
+						if !githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(report.ID), cause) {
+							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
+								GitHubTestsSkippedArtifact{RunID: pipeline.RunID, ArtifactID: string(report.ID), Name: report.Name, Cause: cause},
+							)
+						}
 						if cause == githubTestsPerRunCapCause {
 							if !reportRowsTruncated {
 								reportRowsTruncated = true
@@ -3217,7 +3254,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					}
 					if len(mismatchIDs) > 0 {
 						slog.Warn(
-							"provider run report artifacts match by case identity but disagree on outcome; all are kept and the unit is not advanced",
+							"provider run report artifacts match by case identity but fail the lossless check",
 							"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
 							"repository", logging.ProviderText(cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID),
 							"artifact_ids", logging.ProviderText(strings.Join(mismatchIDs, ",")),

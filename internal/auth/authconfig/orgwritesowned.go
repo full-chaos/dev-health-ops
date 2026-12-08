@@ -7,8 +7,10 @@ import "github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 // for them (authschema.OrganizationWriteGrants). The same key turns go-api's caller on.
 const EnvOrgWritesOwned = "AUTH_ORG_WRITES_OWNED"
 
-// OrgWritesOwnedFromLookup reads AUTH_ORG_WRITES_OWNED: unset or empty is false, anything but true or false is refused.
-// The grants pass and auth-service use it so every process agrees on the switch.
-func OrgWritesOwnedFromLookup(lookup secrets.LookupEnv) (bool, error) {
-	return ownedSwitch(lookup, EnvOrgWritesOwned)
+// OrgWritesOwnedFromLookup reads AUTH_ORG_WRITES_OWNED: true is on; unset, empty, false and any value that is not a bool
+// are off (WarnInvalidOwnedSwitches reports the last). The grants pass and auth-service use it so every process agrees on
+// the switch.
+func OrgWritesOwnedFromLookup(lookup secrets.LookupEnv) bool {
+	on, _ := ownedSwitchValue(lookup, EnvOrgWritesOwned)
+	return on
 }

@@ -51,7 +51,7 @@ func TestSameRoleMemberPatchOnAPublicOnlyMemberAnswersAsLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		t.Fatalf("authschema.Apply: %v", err)
 	}
 	for _, entry := range authschema.PublicReadColumns() {
@@ -120,6 +120,7 @@ VALUES ($1, $2, NULL, 'local', true, true, false, 0, now(), now())`, []any{membe
 	t.Setenv(EnvAuthProxyURL, authService.URL)
 	t.Setenv(EnvAuthWorkloadSubjectFile, subjectFile(t))
 	t.Setenv(EnvAuthWorkloadIssuer, testWorkloadIssuer)
+	ownedUsersFlagsOn(t)
 	issuer := edtokens.New(t)
 	serve := func(provisioning string) http.Handler {
 		t.Helper()

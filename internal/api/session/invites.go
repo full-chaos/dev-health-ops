@@ -222,7 +222,10 @@ func (h handlers) joinByInvite(w http.ResponseWriter, r *http.Request, tx pgx.Tx
 
 // commitThenIssue commits tx and then, as _issue_membership_tokens runs
 // after the route's commit, mints and stores the token pair in a second
-// transaction, and writes the membership token response.
+// transaction, and writes the membership token response. The new pair
+// supersedes the caller's own session, as switch-org does: auth-service
+// revokes it in the transaction that creates the new one. A caller whose
+// session ended first gets 401; the organization and membership stay committed.
 func (h handlers) commitThenIssue(w http.ResponseWriter, r *http.Request, tx pgx.Tx, user *userRow, membership *membershipRow, orgName string) {
 	ctx := r.Context()
 	if err := tx.Commit(ctx); err != nil {
@@ -235,7 +238,16 @@ func (h handlers) commitThenIssue(w http.ResponseWriter, r *http.Request, tx pgx
 		return
 	}
 	defer func() { _ = issue.Rollback(context.Background()) }()
-	pair, err := h.issueMembershipTokens(ctx, issue, r, user, membership)
+	var predecessor *uuid.UUID
+	if caller := policy.UserFrom(ctx); caller != nil {
+		predecessor = caller.SessionID
+	}
+	pair, err := h.issueMembershipTokensSuperseding(ctx, issue, r, user, membership, predecessor)
+	if callerSessionEnded(err) {
+		h.Logger.WarnContext(ctx, "api session route refused", "step", "issue tokens", "reason", "caller session ended")
+		policy.WriteAuthFailure(w, "Invalid or expired token", nil)
+		return
+	}
 	if refreshOrgGone(err) || (issuerRefusedTheOrg(err) && orgGone(ctx, issue, membership.OrgID)) {
 		// An organization delete committed after the membership did: the
 		// delete removed the membership, and the token cannot name the

@@ -89,6 +89,8 @@ func RuntimePosture() []TablePrivilege {
 		{Table: "memberships", Select: true, Insert: true, Update: true, Delete: true},
 		// Invites (0033): a revoked or accepted invite keeps its row, so no DELETE.
 		{Table: "invites", Select: true, Insert: true, Update: true},
+		// SSO domain proofs (0060): written by the SSO domain-proof routes (a later step); an admin removes a proof, so DELETE.
+		{Table: "sso_domain_proofs", Select: true, Insert: true, Update: true, Delete: true},
 		{Table: "platform_role_assignments", Select: true, Insert: true, Delete: true},
 		{Table: "service_accounts", Select: true, Insert: true, Update: true},
 		// The workload registry is written by the migration role only (auth-migrate workloads, restore-fence).
@@ -176,7 +178,7 @@ func runtimeSequences() []string {
 // deliberately not rewritten here, and are caught instead by
 // VerifyRuntimePosture, which Apply calls and fails on.
 func ApplyRuntimeGrants(ctx context.Context, conn *pgx.Conn, options Options) error {
-	return applyRuntimeGrants(ctx, conn, RuntimePosture(), options, nil)
+	return applyRuntimeGrants(ctx, conn, RuntimePosture(), options)
 }
 
 // applyRuntimeGrants takes the manifest as a parameter so a test can hand it a
@@ -195,11 +197,7 @@ func ApplyRuntimeGrants(ctx context.Context, conn *pgx.Conn, options Options) er
 // says the manifest has not regressed from the previous deployment, not that
 // the manifest is right (CHAOS-4885 is the functional half). Only DIRECT grants
 // are compared; see snapshotDirectGrants.
-//
-// With Options.DeferNarrowing it stores in *retained (when not nil) the
-// acknowledged lost records it kept (retainUsersOwnedGrants), which the
-// posture check then excuses.
-func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivilege, options Options, retained *[]GrantRecord) error {
+func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivilege, options Options) error {
 	schemaID, err := NewValidatedIdentifier(options.Schema)
 	if err != nil {
 		return err
@@ -362,6 +360,53 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 			return err
 		}
 	}
+	beforeFormer := map[string][]GrantRecord{}
+	var revokedFormer []string
+	if options.formerReaderPass {
+		formerReaders, err := formerWorkloadReaders(ctx, tx, options)
+		if err != nil {
+			return err
+		}
+		var warnedNonReader, warnedOwner, skippedBadName int
+		for _, reader := range formerReaders {
+			if _, err := NewValidatedIdentifier(reader.Role); err != nil {
+				logger.WarnContext(ctx, "former reader candidate skipped: the role name is not a usable identifier",
+					"schema", options.Schema, "role", fmt.Sprintf("%q", reader.Role))
+				skippedBadName++
+				continue
+			}
+			if reader.OwnerAuthority {
+				logger.WarnContext(ctx, "former reader "+reader.Role+" holds owner authority; not revoked",
+					"schema", options.Schema, "role", reader.Role)
+				warnedOwner++
+				continue
+			}
+			held, err := snapshotDirectGrants(ctx, tx, options.Schema, reader.Role)
+			if err != nil {
+				return err
+			}
+			others, err := routineAndTypeGrants(ctx, tx, options, schemaID, reader.Role)
+			if err != nil {
+				return err
+			}
+			if len(readerShapeOutside(held)) > 0 || others > 0 {
+				logger.WarnContext(ctx, "role "+reader.Role+" has a direct workloads grant but holds non-reader privileges; not treated as a former reader",
+					"schema", options.Schema, "role", reader.Role)
+				warnedNonReader++
+				continue
+			}
+			beforeFormer[reader.Role] = held
+			revokes, err := formerReaderRevokes(ctx, tx, options, schemaID, reader.Role)
+			if err != nil {
+				return err
+			}
+			statements = append(statements, revokes...)
+			revokedFormer = append(revokedFormer, reader.Role)
+		}
+		logger.InfoContext(ctx, "former reader scan",
+			"schema", options.Schema, "candidates", len(formerReaders), "revoked", len(revokedFormer),
+			"warned_non_reader", warnedNonReader, "warned_owner", warnedOwner, "skipped_bad_name", skippedBadName)
+	}
 	statements = append(statements, publicStatements...)
 
 	for _, statement := range statements {
@@ -407,8 +452,17 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 		}
 		lost = append(lost, projectionReaderNarrowing(reader, beforeProjection[reader], afterReader)...)
 	}
+	// A former workload reader is in no list, so its revokes are a loss of every grant it held, named by it.
+	if options.formerReaderPass {
+		for _, reader := range revokedFormer {
+			afterReader, err := snapshotDirectGrants(ctx, tx, options.Schema, reader)
+			if err != nil {
+				return err
+			}
+			lost = append(lost, formerReaderNarrowing(reader, beforeFormer[reader], afterReader)...)
+		}
+	}
 	sort.Slice(lost, func(i, j int) bool { return lost[i].less(lost[j]) })
-	var deferred []GrantRecord
 	if len(lost) > 0 {
 		digest := narrowingDigest(lost)
 		if options.AcknowledgeNarrowing != digest {
@@ -419,32 +473,11 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 			)
 			return &NarrowingError{Schema: options.Schema, Role: options.RuntimeRole, Lost: lost, Digest: digest}
 		}
-		var kept []GrantRecord
-		if options.DeferNarrowing {
-			kept, err = retainUsersOwnedGrants(ctx, tx, lost, roleID)
-			if err != nil {
-				return err
-			}
-			readers, err := retainReaderPlatformGrants(ctx, tx, lost, schemaID)
-			if err != nil {
-				return err
-			}
-			kept = append(kept, readers...)
-			logger.WarnContext(
-				ctx, "runtime grants narrowing deferred with operator acknowledgement",
-				"schema", options.Schema, "runtime_role", options.RuntimeRole,
-				"deferred", len(kept), "digest", digest,
-			)
-		}
 		logger.WarnContext(
 			ctx, "runtime grants narrowed with operator acknowledgement",
 			"schema", options.Schema, "runtime_role", options.RuntimeRole,
-			"narrowed", len(lost)-len(kept), "digest", digest,
+			"narrowed", len(lost), "digest", digest,
 		)
-		deferred = kept
-		if retained != nil {
-			*retained = kept
-		}
 	}
 	// A reader that cannot hold exactly its declared reads is refused here,
 	// inside the transaction, so the reader revokes roll back with the refusal.
@@ -457,7 +490,7 @@ func applyRuntimeGrants(ctx context.Context, conn querier, manifest []TablePrivi
 		return err
 	}
 	readerViolations = append(readerViolations, projectionViolations...)
-	if readerViolations = excuseRetained(readerViolations, deferred); len(readerViolations) > 0 {
+	if len(readerViolations) > 0 {
 		logger.ErrorContext(
 			ctx, "session readers cannot hold exactly their declared reads; refusing and rolling back",
 			"schema", options.Schema, "violations", len(readerViolations),

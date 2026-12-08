@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
-	"github.com/full-chaos/dev-health-ops/internal/auth/passwordhash"
 )
 
 // CHAOS-11400 (acp scope growth, PLAN-11400-2/-3): go-api forwards refresh and logout to auth-service at phase 2
@@ -120,14 +118,8 @@ func (e *routesEnv) requireCompatRow(t *testing.T, ctx context.Context, step str
 func (e *routesEnv) parityUser(t *testing.T, ctx context.Context) (user, org uuid.UUID, email string) {
 	t.Helper()
 	user, org = e.seed(t, ctx)
-	hash, err := passwordhash.Hash(compatParitySignIn)
-	if err != nil {
-		t.Fatal(err)
-	}
 	email = "parity-" + user.String()[:8] + "@example.com"
-	if _, err := e.admin.Exec(ctx, `UPDATE users SET password_hash = $2, email = $3 WHERE id = $1`, user, hash, email); err != nil {
-		t.Fatal(err)
-	}
+	e.setLogin(t, ctx, user, email, compatParitySignIn)
 	return user, org, email
 }
 
@@ -221,10 +213,9 @@ func TestCompatLoginWithNoPasswordWritesGoAPIsUnavailableRow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	e := newRoutesEnv(t, ctx)
-	user, org, email := e.parityUser(t, ctx)
-	if _, err := e.admin.Exec(ctx, `UPDATE users SET password_hash = NULL WHERE id = $1`, user); err != nil {
-		t.Fatal(err)
-	}
+	user, org := e.seed(t, ctx)
+	email := "parity-" + user.String()[:8] + "@example.com"
+	e.setLogin(t, ctx, user, email, "")
 	userID, orgID := user.String(), org.String()
 
 	got := e.doWith(t, "/api/v1/auth/login", `{"email":"`+email+`","password":"`+compatParitySignIn+`"}`, compatClient())

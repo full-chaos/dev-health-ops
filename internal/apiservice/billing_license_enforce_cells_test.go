@@ -66,7 +66,7 @@ var (
 // billingAreaRoutes is every route of the area: billing.Routes, billing.EdgeRoutes and orgs.Routes' licensing route.
 func billingAreaRoutes(guard *policy.Guard, pool *pgxpool.Pool) (api, edge []httpapi.Route) {
 	api = billing.Routes(billing.Deps{Pool: pool, Guard: guard, Logger: quietLogger()})
-	for _, route := range orgs.Routes(pool, guard, quietLogger()) {
+	for _, route := range orgs.Routes(pool, guard, quietLogger(), nil) {
 		if strings.HasPrefix(route.Pattern, "/api/v1/licensing/") {
 			api = append(api, route)
 		}

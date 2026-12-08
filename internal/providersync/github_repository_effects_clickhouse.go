@@ -115,6 +115,7 @@ func (sink repositoryClickHouseEffects) WriteEffect(
 		if err := batch.Append(
 			row.ID, row.OrgID, row.Repo, row.Ref, row.CreatedAt, row.Settings,
 			row.Tags, row.Provider, row.LastSynced, row.ProviderRepoID, row.IdentityPath,
+			row.IsDeleted, nullableTimePointer(row.DeletedAt),
 		); err != nil {
 			return err
 		}
@@ -221,6 +222,8 @@ SELECT
   argMax(ifNull(toString(source_id), ''), last_synced) AS winning_source_id,
   argMax(provider_repo_id, last_synced)                AS winning_provider_repo_id,
   argMax(identity_path, last_synced)                   AS winning_identity_path,
+  argMax(is_deleted, last_synced)                      AS winning_is_deleted,
+  (argMax(tuple(deleted_at), last_synced)).1           AS winning_deleted_at,
   max(last_synced)                                     AS winning_version
 FROM repos
 WHERE org_id = ? AND id = ?`,
@@ -240,7 +243,8 @@ WHERE org_id = ? AND id = ?`,
 	for rows.Next() {
 		if err := rows.Scan(
 			&actual.Repo, &ref, &actual.CreatedAt, &actual.Settings,
-			&actual.Tags, &actual.Provider, &sourceID, &actual.ProviderRepoID, &actual.IdentityPath, &lastSynced,
+			&actual.Tags, &actual.Provider, &sourceID, &actual.ProviderRepoID, &actual.IdentityPath,
+			&actual.IsDeleted, &actual.DeletedAt, &lastSynced,
 		); err != nil {
 			return EffectConflict, err
 		}
@@ -300,6 +304,8 @@ func compareRepositoryVersion(
 		actual.Row.Provider == expected.Provider &&
 		actual.Row.ProviderRepoID == expected.ProviderRepoID &&
 		actual.Row.IdentityPath == expected.IdentityPath &&
+		actual.Row.IsDeleted == expected.IsDeleted &&
+		sameNullableInstant(actual.Row.DeletedAt, expected.DeletedAt) &&
 		actual.SourceID == "" &&
 		actual.Row.CreatedAt.UTC().Equal(expected.CreatedAt.UTC()) {
 		return EffectExact
@@ -311,3 +317,10 @@ var _ EffectSink = GitHubRepositoryClickHouseEffects{}
 var _ EffectReadback = GitHubRepositoryClickHouseEffects{}
 var _ EffectSink = GitLabRepositoryClickHouseEffects{}
 var _ EffectReadback = GitLabRepositoryClickHouseEffects{}
+
+func sameNullableInstant(left, right *time.Time) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return left.UTC().Equal(right.UTC())
+}

@@ -36,6 +36,7 @@ func hasNamespaceArg(args []string) bool {
 var trackChart = sync.OnceValue(func() error { return cacheinputs.Track(".") })
 
 func helmCommand(args ...string) *exec.Cmd {
+	args = withGoAPIPhase4(args)
 	if len(args) > 0 && args[0] == "template" && !hasNamespaceArg(args) {
 		args = append([]string{"template", "--namespace", helmDefaultNamespace}, args[1:]...)
 	}

@@ -30,15 +30,15 @@ const (
 // report-member check (CHAOS-14000). Only when the candidates exceed the cap,
 // every one's zip directory is read by range, in order: an artifact that lists
 // no report-candidate member takes no slot and is returned in noReport; one
-// whose directory cannot be listed keeps its slot, as before. capped says a
-// candidate that may hold reports was left past the cap. used counts every
-// wire request the checks sent.
+// whose directory cannot be listed keeps its slot, as before. refused holds,
+// in listing order, the candidates that may hold reports and were left past
+// the cap. used counts every wire request the checks sent.
 func githubTestsAdmitReportArtifacts(
 	ctx context.Context, client *providerfoundation.HTTPClient, root string,
 	artifacts []githubTestsArtifactPayload, maxArtifacts int,
-) (admitted, noReport []githubTestsArtifactPayload, capped bool, used int, err error) {
+) (admitted, noReport, refused []githubTestsArtifactPayload, used int, err error) {
 	if len(artifacts) <= maxArtifacts {
-		return artifacts, nil, false, 0, nil
+		return artifacts, nil, nil, 0, nil
 	}
 	admitted = make([]githubTestsArtifactPayload, 0, maxArtifacts)
 	for index, artifact := range artifacts {
@@ -49,19 +49,19 @@ func githubTestsAdmitReportArtifacts(
 			listed, hasReport, requests, checkErr = githubTestsArtifactListsReportMember(ctx, client, root, string(artifact.ID), artifact.listedSize())
 			used += requests
 			if checkErr != nil {
-				return nil, nil, false, used, checkErr
+				return nil, nil, nil, used, checkErr
 			}
 		}
 		switch {
 		case listed && !hasReport:
 			noReport = append(noReport, artifact)
 		case len(admitted) == maxArtifacts:
-			capped = true
+			refused = append(refused, artifact)
 		default:
 			admitted = append(admitted, artifact)
 		}
 	}
-	return admitted, noReport, capped, used, nil
+	return admitted, noReport, refused, used, nil
 }
 
 // githubTestsArtifactListsReportMember reads only an artifact's zip directory

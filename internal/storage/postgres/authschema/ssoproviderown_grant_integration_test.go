@@ -121,6 +121,9 @@ func TestSSOProviderOwnGrantIsExactlyTheDeclaredPrivilegesWithTheSwitchOn(t *tes
 	if !env.tablePrivilege(t, ctx, ssoProvidersTable, "DELETE") {
 		t.Error("the refused narrowing took the DELETE away")
 	}
+	if got := narrowingDigestOf(t, err); got != ssoProvidersOffAckDigest {
+		t.Errorf("the guard's switch-off digest = %s, want the pinned %s (TestTheSSOProvidersOffAckDigest)", got, ssoProvidersOffAckDigest)
+	}
 	if err := env.applyOwned(t, ctx, false, narrowingDigestOf(t, err)); err != nil {
 		t.Fatalf("switch off with the acknowledgement: %v", err)
 	}

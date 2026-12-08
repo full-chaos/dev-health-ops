@@ -61,7 +61,7 @@ func newEnv(t *testing.T, ctx context.Context) *env {
 		t.Fatalf("create role: %v", err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	for _, grant := range []string{
@@ -89,7 +89,7 @@ func newEnv(t *testing.T, ctx context.Context) *env {
 	e := &env{admin: admin, runtime: runtime, schema: schema, stores: map[bool]*identity.Store{},
 		providers: newFakeProviders(t), now: time.Now()}
 	for _, owns := range []bool{false, true} {
-		store, err := identity.New(identity.Config{Pool: runtime, Schema: schema, UsersOwnedByAuth: owns})
+		store, err := identity.New(identity.Config{Pool: runtime, Schema: schema})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,7 +98,7 @@ func newEnv(t *testing.T, ctx context.Context) *env {
 	return e
 }
 
-// store is the identity store; ownsUsers is its UsersOwnedByAuth.
+// store is the identity store; both keys hold the same owned store.
 func (e *env) store(ownsUsers bool) *identity.Store { return e.stores[ownsUsers] }
 
 func (e *env) service(t *testing.T, ownsUsers bool) *Service {
@@ -140,6 +140,16 @@ func (e *env) localUser(t *testing.T, ctx context.Context, email string) uuid.UU
 	id := e.goAPIUser(t, ctx, email, "", "", true)
 	if err := e.store(false).Project(ctx, id); err != nil {
 		t.Fatalf("Project: %v", err)
+	}
+	return id
+}
+
+// passwordUser is localUser with its password verifier set through the owned store, as the users backfill carries it.
+func (e *env) passwordUser(t *testing.T, ctx context.Context, email string) uuid.UUID {
+	t.Helper()
+	id := e.localUser(t, ctx, email)
+	if err := e.store(true).SetPasswordHash(ctx, id, testVerifier(t), identity.Actor{}); err != nil {
+		t.Fatalf("SetPasswordHash: %v", err)
 	}
 	return id
 }

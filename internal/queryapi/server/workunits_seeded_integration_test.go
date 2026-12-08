@@ -129,19 +129,6 @@ CREATE TABLE work_unit_membership (
 ) ENGINE = ReplacingMergeTree(computed_at)
 ORDER BY (org_id, node_type, node_id, category_kind, category, run_id);
 
-CREATE TABLE repos (
-    id UUID,
-    repo String,
-    ref Nullable(String),
-    created_at DateTime64(3, 'UTC'),
-    settings Nullable(String),
-    tags Nullable(String),
-    last_synced DateTime64(3, 'UTC'),
-    org_id String DEFAULT 'default',
-    provider String DEFAULT 'unknown'
-) ENGINE = ReplacingMergeTree(last_synced)
-ORDER BY (org_id, id);
-
 CREATE TABLE teams (
     id String,
     org_id String,
@@ -248,7 +235,7 @@ func startSeededWorkUnitsClickHouse(t *testing.T) (chdriver.Conn, *investmentexp
 			t.Fatalf("exec DDL %q: %v", stmt, err)
 		}
 	}
-	chschema.CreateTables(ctx, t, conn, "work_unit_investments")
+	chschema.CreateTables(ctx, t, conn, "repos", "work_unit_investments")
 
 	client, err := dhclickhouse.NewClickHouseQueryClientWithOptions(dhclickhouse.Options{DSN: inst.URI})
 	if err != nil {

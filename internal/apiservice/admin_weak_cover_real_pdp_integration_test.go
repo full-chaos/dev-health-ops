@@ -26,7 +26,6 @@ import (
 	authv1 "github.com/full-chaos/dev-health-ops/contracts/auth/v1"
 	"github.com/full-chaos/dev-health-ops/internal/api/authprovision"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
-	"github.com/full-chaos/dev-health-ops/internal/api/usersowned"
 	"github.com/full-chaos/dev-health-ops/internal/apiservice/accessrouting"
 	"github.com/full-chaos/dev-health-ops/internal/audit"
 	"github.com/full-chaos/dev-health-ops/internal/auth/acrrevoke"
@@ -216,7 +215,7 @@ func (w *wcWorld) nameOf(id string) (string, bool) {
 func (w *wcWorld) newSides(t *testing.T, ctx context.Context, wrap func(authapi.DecisionState) authapi.DecisionState) wcSides {
 	t.Helper()
 	var s wcSides
-	s.plane = authplane.StartAuthorize(t, ctx, w.env.URI, w.key, authplane.AuthorizeOptions{PlatformRolesOwned: w.mode.authOwned, UsersOwned: true, Wrap: wrap})
+	s.plane = authplane.StartAuthorize(t, ctx, w.env.URI, w.key, authplane.AuthorizeOptions{PlatformRolesOwned: w.mode.authOwned, Wrap: wrap})
 	s.handlers[wcOff], s.admins[wcOff] = w.goAPI(t, s.plane, wcLiveEnforce, AuthProxyConfig{}, authplane.RigClientTimeout)
 	s.handlers[wcOn], s.admins[wcOn] = w.goAPI(t, s.plane, wcLiveEnforce+",admin", AuthProxyConfig{}, authplane.RigClientTimeout)
 	return s
@@ -345,7 +344,7 @@ func (w *wcWorld) goAPI(t *testing.T, plane *authplane.Authorize, enforce string
 	protected.guard.SetEnforcer(enf)
 	admin := &wcUsersAdmin{}
 	deps := Deps{Pool: w.env.Admin, ClickHouse: unreachableClickHouse(t), Auth: protected.auth, Guard: protected.guard,
-		PlatformRolesOwned: w.mode.goOwned, UsersOwned: true, UsersAdmin: admin, AuthSchema: authplane.Schema, ACRRevoker: wcRevoker{},
+		PlatformRolesOwned: w.mode.goOwned, UsersAdmin: admin, AuthSchema: authplane.Schema, ACRRevoker: wcRevoker{},
 		AuthProxy: proxy}
 	layers := []func(http.Handler) http.Handler{protected.auth.ReadOnce, protected.scope.Principal, protected.scope.OrgScope, protected.scope.Impersonation}
 	// As service.go builds it: newServer skips the scope layers on the proxied routes auth-service authenticates.
@@ -757,13 +756,6 @@ func (w *wcWorld) cellOn(t *testing.T, sides wcSides, c *wcCaller, rowIndex int)
 			}
 		}
 	}
-	if out.row.superuserBody {
-		for side := range 2 {
-			if strings.Contains(out.sides[side].body, usersowned.PlatformRolesMessage) {
-				t.Errorf("%s side answered the users.go:281/:454 refusal: with users owned it must not fire", wcSideName[side])
-			}
-		}
-	}
 	return out
 }
 
@@ -1047,7 +1039,7 @@ func TestAdminWeakCoverRealPDPAbsoluteAnswers(t *testing.T) {
 func TestAdminWeakCoverRealPDPDeadDecisionPoint(t *testing.T) {
 	ctx := context.Background()
 	w := newWCWorld(t, ctx, wcModes[0])
-	dead := authplane.StartAuthorize(t, ctx, w.env.URI, w.key, authplane.AuthorizeOptions{UsersOwned: true})
+	dead := authplane.StartAuthorize(t, ctx, w.env.URI, w.key, authplane.AuthorizeOptions{})
 	dead.Stop()
 	w.main.handlers[wcOn], w.main.admins[wcOn] = w.goAPI(t, dead, wcLiveEnforce+",admin", AuthProxyConfig{}, authplane.RigClientTimeout)
 	// pa_foreign_org: its org claim lets the acr revoke row reach its HoldsPlatform site.
@@ -1076,7 +1068,7 @@ func TestAdminWeakCoverRealPDPProdDeadlineFailsClosed(t *testing.T) {
 	ctx := context.Background()
 	w := newWCWorld(t, ctx, wcModes[1])
 	held := wcStallState{stall: shadowPDPTimeout + 2*time.Second, ended: make(chan string, 8)}
-	slow := authplane.StartAuthorize(t, ctx, w.env.URI, w.key, authplane.AuthorizeOptions{PlatformRolesOwned: true, UsersOwned: true,
+	slow := authplane.StartAuthorize(t, ctx, w.env.URI, w.key, authplane.AuthorizeOptions{PlatformRolesOwned: true,
 		ClientTimeout: shadowPDPTimeout, Wrap: func(s authapi.DecisionState) authapi.DecisionState { held.inner = s; return held }})
 	// Enforcer timeout 0: production's EnforceConfig sets none (enforcer.go:79), so the Enforcer's own default applies.
 	handler, admin := w.goAPI(t, slow, wcLiveEnforce+",admin", AuthProxyConfig{}, 0)

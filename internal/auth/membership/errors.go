@@ -3,7 +3,6 @@ package membership
 import "errors"
 
 var (
-	ErrNotOwned          = errors.New("membership: auth-service does not own users, so go-api writes memberships")
 	ErrRoleInvalid       = errors.New("membership: the role is not an organization role")
 	ErrNotMember         = errors.New("membership: the principal is not a member of the organization")
 	ErrAlreadyMember     = errors.New("membership: the principal already is a member of the organization")

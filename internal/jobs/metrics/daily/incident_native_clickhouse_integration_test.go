@@ -44,7 +44,7 @@ func TestIncidentValidFromNullGuardRecoversRepositoryDerivedMappings(t *testing.
 	}
 	defer conn.Close()
 
-	chschema.CreateTables(ctx, t, conn, "incident_metrics_daily")
+	chschema.CreateTables(ctx, t, conn, "incident_metrics_daily", "repos")
 	for _, statement := range []string{
 		// Exact live production schema (verified via `SHOW CREATE TABLE` on
 		// the shared local stack, 2026-09-01) for the three columns this
@@ -69,9 +69,6 @@ func TestIncidentValidFromNullGuardRecoversRepositoryDerivedMappings(t *testing.
     valid_from Nullable(DateTime64(6, 'UTC')), valid_to Nullable(DateTime64(6, 'UTC')),
     is_active UInt8
 ) ENGINE = ReplacingMergeTree(ingest_revision) ORDER BY (org_id, id, source_revision, source_conflict_key)`,
-		`CREATE TABLE repos (
-    id UUID, repo String, org_id String, last_synced DateTime64(3, 'UTC')
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, id)`,
 	} {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatal(err)

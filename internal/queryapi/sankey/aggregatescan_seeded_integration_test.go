@@ -51,6 +51,7 @@ import (
 	stdclickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	dhclickhouse "github.com/full-chaos/dev-health-go/clickhouse"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -136,19 +137,6 @@ CREATE TABLE file_metrics_daily (
 ) ENGINE = ReplacingMergeTree(computed_at)
 PARTITION BY toYYYYMM(day)
 ORDER BY (org_id, repo_id, day, path);
-
-CREATE TABLE repos (
-    id UUID,
-    repo String,
-    ref Nullable(String),
-    created_at DateTime64(3, 'UTC'),
-    settings Nullable(String),
-    tags Nullable(String),
-    last_synced DateTime64(3, 'UTC'),
-    org_id String DEFAULT 'default',
-    provider String DEFAULT 'unknown'
-) ENGINE = ReplacingMergeTree(last_synced)
-ORDER BY (id);
 `
 
 // TestSankeyAggregateReads_SeededRealClickHouse_ScanFloat64 is this class's
@@ -184,6 +172,7 @@ func TestSankeyAggregateReads_SeededRealClickHouse_ScanFloat64(t *testing.T) {
 			t.Fatalf("exec DDL %q: %v", stmt, err)
 		}
 	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 
 	const orgID = "chaos-5866-aggregate-scan-recurrence-guard"
 	const day1 = "2026-01-02"

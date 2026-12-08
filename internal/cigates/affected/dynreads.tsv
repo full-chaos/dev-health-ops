@@ -45,6 +45,7 @@ internal/api/teamsidentity	deleted_at_writer_census_test.go
 internal/api/teamsidentity	discover_key_spelling_table_test.go
 internal/api/teamsidentity	response_read_census_test.go
 internal/api/teamsidentity	team_id_writer_census_test.go
+internal/api/usersowned	census_test.go
 internal/apiservice	accessroute_probe_test.go
 internal/apiservice	accessroute_routed_test.go
 internal/apiservice	endpoint_profile_rows_test.go
@@ -74,6 +75,7 @@ internal/auth/authapi	authorize_test.go
 internal/auth/authapi	hung_read_test.go
 internal/auth/authapi	issuer_eddsa_test.go
 internal/auth/authconfig	config_test.go
+internal/auth/authconfig	usersowned_census_test.go
 internal/auth/authorization	golden_decision_test.go
 internal/auth/authorization	repo_inputs_test.go
 internal/auth/authruntime	audit_request_id_scan_test.go
@@ -143,7 +145,6 @@ internal/auth/entitlement	repo_inputs_test.go
 internal/auth/httpapi	query_census_test.go
 internal/auth/httpapi	transport_error_contract_test.go
 internal/auth/identity	externalkey_test.go
-internal/auth/identity	placeholder_copies_test.go
 internal/auth/identity	sp_callsite_ast_test.go
 internal/auth/keyrotation	rotation_integration_test.go
 internal/auth/keystore	keystore_test.go
@@ -172,7 +173,7 @@ internal/auth/writerinventory	membership_census_test.go
 internal/auth/writerinventory	scan_test.go
 internal/auth/writerinventory	users_guard_census_test.go
 internal/auth/writerinventory	usersowned_census_shapes_test.go
-internal/auth/writerinventory	usersowned_census_test.go
+internal/auth/writerinventory	usersowned_forwarded_census_test.go
 internal/authzenforce	census_test.go
 internal/authzenforce	repo_inputs_test.go
 internal/chmigrate	rollback_version_row_test.go
@@ -508,6 +509,7 @@ internal/mintcli/envelopekeys	main_test.go
 internal/operationalordering	finalreads_test.go
 internal/pgmigrate	archive_fixture_integration_test.go
 internal/pgmigrate	archive_test.go
+internal/pgmigrate	downgrade_integration_test.go
 internal/pgmigrate	indexbuild_test.go
 internal/pgmigrate	repo_inputs_test.go
 internal/pgmigrate	squash_test.go
@@ -522,6 +524,8 @@ internal/platform/removedenv	census_test.go
 internal/platform/secrets	envreads_test.go
 internal/platform/secrets	source.go
 internal/platform/shell	startup_flush_test.go
+internal/platform/tierfold	tierfold_test.go
+internal/platform/usersownedswitch	census_test.go
 internal/providerfoundation	classify_call_sites_test.go
 internal/providerfoundation	clients.go
 internal/providerfoundation	wire_sites_census_test.go
@@ -741,7 +745,9 @@ internal/workerservice	clickhouse_schema_gate_test.go
 internal/workerservice	daily_native_family_registration_test.go
 internal/workerservice	daily_no_repository_partition_integration_test.go
 internal/workerservice	daily_test.go
+internal/workerservice	daily_valkey_unreachable_integration_test.go
 internal/workerservice	daily_work_item_engine_refusal_boot_integration_test.go
+internal/workerservice	daily_zero_partition_finalize_integration_test.go
 internal/workerservice	dependencies_test.go
 internal/workerservice	dora_refusal_boot_integration_test.go
 internal/workerservice	execution_liveness_retry_backoff_integration_test.go

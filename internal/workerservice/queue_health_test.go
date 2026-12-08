@@ -108,13 +108,17 @@ func TestQueueHealthPreservesCeleryAlertConditions(t *testing.T) {
 			want: []string{"queue_depth", "queue_backlog"},
 		},
 		{
-			name: "saturation is reported without a backlog",
+			name: "saturation with due jobs queued behind it warns",
 			snapshot: riverstore.QueueTelemetrySnapshot{
+				Jobs: []riverstore.QueueJobTelemetry{
+					{Queue: "webhooks", Kind: "operational.webhook_delivery", Available: 1},
+				},
+				Queues: []riverstore.QueueAgeTelemetry{{Queue: "webhooks"}},
 				QueueCapacities: []riverstore.QueueCapacityTelemetry{{
 					Queue: "webhooks", Capacity: 4, Running: 4, Saturation: 0.95,
 				}},
 			},
-			want: []string{"queue_saturation"},
+			want: []string{"queue_depth", "queue_saturation"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -127,6 +131,42 @@ func TestQueueHealthPreservesCeleryAlertConditions(t *testing.T) {
 				if got[index] != message {
 					t.Fatalf("records = %v, want %v", got, test.want)
 				}
+			}
+		})
+	}
+}
+
+func TestQueueSaturationWarnsOnlyWithDuePendingJobs(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name       string
+		available  int64
+		saturation float64
+		wantLevel  string
+	}{
+		{name: "saturated with nothing pending is debug", saturation: 1, wantLevel: "DEBUG"},
+		{name: "saturated with pending jobs warns", available: 3, saturation: 1, wantLevel: "WARN"},
+		{name: "below the ratio logs nothing", available: 3, saturation: 0.5},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot := riverstore.QueueTelemetrySnapshot{
+				Jobs: []riverstore.QueueJobTelemetry{
+					{Queue: "workgraph", Kind: "workgraph.build", Available: test.available},
+				},
+				Queues: []riverstore.QueueAgeTelemetry{{Queue: "workgraph"}},
+				QueueCapacities: []riverstore.QueueCapacityTelemetry{{
+					Queue: "workgraph", Capacity: 1, Running: 1, Saturation: test.saturation,
+				}},
+			}
+			level := ""
+			for _, record := range queueHealthRecords(t, queueHealthSampler{snapshot: snapshot}) {
+				if record["msg"] == "queue_saturation" {
+					level, _ = record["level"].(string)
+				}
+			}
+			if level != test.wantLevel {
+				t.Fatalf("queue_saturation level = %q, want %q", level, test.wantLevel)
 			}
 		})
 	}

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
 	"testing"
 	"time"
 
@@ -29,8 +28,8 @@ import (
 // attempt is the login decision auth-service runs (local.Service.Login) as the unprivileged runtime role, not a marker.
 // It does nothing unless DRILL_PASSWORD_PHASE is set; it never starts a container.
 //
-// Phases: seed (source, before T: an auth-service user and a go-api-only user, each with a password) | change (source,
-// after T: both change the password) | attempt (a copy: four logins and the hash markers).
+// Phases: seed (source, before T: an auth-service user with a password) | change (source, after T: the user changes the
+// password) | attempt (a copy: two logins and the hash marker).
 // Passwords are made at run time, live in drill-password-secrets.json (0600) of the evidence directory, and are never
 // printed or passed as an argument.
 func TestDrillAuthPassword(t *testing.T) {
@@ -68,9 +67,9 @@ func TestDrillAuthPassword(t *testing.T) {
 	secrets := filepath.Join(dir, "drill-password-secrets.json")
 	switch phase {
 	case "seed":
-		drillPasswordSeed(t, ctx, admin, rt, schema, dir, secrets)
+		drillPasswordSeed(t, ctx, rt, schema, dir, secrets)
 	case "change":
-		drillPasswordChange(t, ctx, admin, rt, schema, secrets)
+		drillPasswordChange(t, ctx, rt, schema, secrets)
 	case "attempt":
 		drillPasswordAttempt(t, ctx, admin, rt, schema, dir, secrets)
 	default:
@@ -86,8 +85,7 @@ type drillPasswordUser struct {
 }
 
 type drillPasswordSecrets struct {
-	Auth   drillPasswordUser `json:"auth"`
-	Legacy drillPasswordUser `json:"legacy"`
+	Auth drillPasswordUser `json:"auth"`
 }
 
 func drillRandomPassword(t *testing.T) string {
@@ -106,7 +104,7 @@ func drillPasswordLoad(t *testing.T, path string) drillPasswordSecrets {
 		t.Fatalf("read the drill password secrets: %v", err)
 	}
 	var s drillPasswordSecrets
-	if err := json.Unmarshal(raw, &s); err != nil || s.Auth.PrincipalID == "" || s.Legacy.PrincipalID == "" {
+	if err := json.Unmarshal(raw, &s); err != nil || s.Auth.PrincipalID == "" {
 		t.Fatal("the drill password secrets file is malformed")
 	}
 	return s
@@ -132,9 +130,9 @@ func (drillNoAttempts) Check(context.Context, []byte) (bool, time.Duration, erro
 func (drillNoAttempts) RecordFailure(context.Context, []byte) error { return nil }
 func (drillNoAttempts) Clear(context.Context, []byte) error         { return nil }
 
-func drillLoginService(t *testing.T, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier, usersOwned bool) *local.Service {
+func drillLoginService(t *testing.T, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier) *local.Service {
 	t.Helper()
-	store, err := identity.New(identity.Config{Pool: rt, Schema: schema, UsersOwnedByAuth: usersOwned})
+	store, err := identity.New(identity.Config{Pool: rt, Schema: schema})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)
 	}
@@ -163,29 +161,26 @@ func drillLoginKind(t *testing.T, ctx context.Context, svc *local.Service, email
 	return string(out.Kind)
 }
 
-// drillPasswordTries runs the four tries in drillPasswordTryNames order.
+// drillPasswordTries runs the two tries in drillPasswordTryNames order.
 func drillPasswordTries(t *testing.T, ctx context.Context, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier, s drillPasswordSecrets) []drillPasswordOutcome {
 	t.Helper()
-	authSvc, legacySvc := drillLoginService(t, rt, schema, true), drillLoginService(t, rt, schema, false)
+	authSvc := drillLoginService(t, rt, schema)
 	return []drillPasswordOutcome{
 		{Name: drillPasswordTryNames[0], Kind: drillLoginKind(t, ctx, authSvc, s.Auth.Email, s.Auth.Old)},
 		{Name: drillPasswordTryNames[1], Kind: drillLoginKind(t, ctx, authSvc, s.Auth.Email, s.Auth.New)},
-		{Name: drillPasswordTryNames[2], Kind: drillLoginKind(t, ctx, legacySvc, s.Legacy.Email, s.Legacy.Old)},
-		{Name: drillPasswordTryNames[3], Kind: drillLoginKind(t, ctx, legacySvc, s.Legacy.Email, s.Legacy.New)},
 	}
 }
 
-func drillPasswordSeed(t *testing.T, ctx context.Context, admin, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier, dir, path string) {
+func drillPasswordSeed(t *testing.T, ctx context.Context, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier, dir, path string) {
 	t.Helper()
 	s := drillPasswordSecrets{
-		Auth:   drillPasswordUser{Email: "drill-11834-auth@example.com", Old: drillRandomPassword(t), New: drillRandomPassword(t)},
-		Legacy: drillPasswordUser{Email: "drill-11834-legacy@example.com", Old: drillRandomPassword(t), New: drillRandomPassword(t)},
+		Auth: drillPasswordUser{Email: "drill-11834-auth@example.com", Old: drillRandomPassword(t), New: drillRandomPassword(t)},
 	}
 	authHash, err := passwordhash.Hash(s.Auth.Old)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := identity.New(identity.Config{Pool: rt, Schema: schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: rt, Schema: schema})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)
 	}
@@ -198,26 +193,14 @@ func drillPasswordSeed(t *testing.T, ctx context.Context, admin, rt *pgxpool.Poo
 	}
 	s.Auth.PrincipalID = authID.String()
 
-	legacyID := uuid.NewSHA1(uuid.NameSpaceURL, []byte("drill-11834-legacy-user"))
-	legacyHash, err := passwordhash.Hash(s.Legacy.Old)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Exec(ctx, `INSERT INTO public.users (id, email, password_hash, auth_provider, is_active, is_verified, is_superuser, token_version, created_at, updated_at)
-VALUES ($1, $2, $3, 'local', true, true, false, 0, now(), now())`, legacyID, s.Legacy.Email, legacyHash); err != nil {
-		t.Fatalf("seed the go-api user: %v", err)
-	}
-	s.Legacy.PrincipalID = legacyID.String()
-
 	for _, try := range drillPasswordTries(t, ctx, rt, schema, s) {
-		isOld := try.Name == drillPasswordTryNames[0] || try.Name == drillPasswordTryNames[2]
+		isOld := try.Name == drillPasswordTryNames[0]
 		if want := map[bool]string{true: drillKindSuccess, false: drillKindInvalid}[isOld]; try.Kind != want {
 			t.Fatalf("source before T: %s is %q, want %q", try.Name, kindLabel(try.Kind), want)
 		}
 	}
 	writeDrillSecrets(t, path, s)
-	ids := []string{s.Auth.PrincipalID, s.Legacy.PrincipalID}
-	sort.Strings(ids)
+	ids := []string{s.Auth.PrincipalID}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
 		t.Fatal(err)
@@ -238,14 +221,14 @@ func writeDrillSecrets(t *testing.T, path string, s drillPasswordSecrets) {
 	}
 }
 
-func drillPasswordChange(t *testing.T, ctx context.Context, admin, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier, path string) {
+func drillPasswordChange(t *testing.T, ctx context.Context, rt *pgxpool.Pool, schema authschema.ValidatedIdentifier, path string) {
 	t.Helper()
 	s := drillPasswordLoad(t, path)
 	authHash, err := passwordhash.Hash(s.Auth.New)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := identity.New(identity.Config{Pool: rt, Schema: schema, UsersOwnedByAuth: true})
+	store, err := identity.New(identity.Config{Pool: rt, Schema: schema})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)
 	}
@@ -253,16 +236,8 @@ func drillPasswordChange(t *testing.T, ctx context.Context, admin, rt *pgxpool.P
 	if _, err := store.SetPasswordHashFor(ctx, authID, authHash, identity.Actor{PrincipalID: &authID}, identity.PasswordChanged, nil); err != nil {
 		t.Fatalf("change the auth-service password: %v", err)
 	}
-	legacyHash, err := passwordhash.Hash(s.Legacy.New)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tag, err := admin.Exec(ctx, drillLegacyPasswordSQL, uuid.MustParse(s.Legacy.PrincipalID), legacyHash)
-	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("change the go-api password: rows=%d err=%v", tag.RowsAffected(), err)
-	}
 	for _, try := range drillPasswordTries(t, ctx, rt, schema, s) {
-		isNew := try.Name == drillPasswordTryNames[1] || try.Name == drillPasswordTryNames[3]
+		isNew := try.Name == drillPasswordTryNames[1]
 		if want := map[bool]string{true: drillKindSuccess, false: drillKindInvalid}[isNew]; try.Kind != want {
 			t.Fatalf("source after the change: %s is %q, want %q", try.Name, kindLabel(try.Kind), want)
 		}
@@ -273,11 +248,11 @@ type drillPasswordResult struct {
 	Expect string                 `json:"expect"`
 	Fenced bool                   `json:"fenced"`
 	Tries  []drillPasswordOutcome `json:"attempts"`
-	// OldAccepted counts users whose password from before T still logs in: the gap (2 unfenced PITR, 0 fenced).
+	// OldAccepted counts users whose password from before T still logs in: the gap (1 unfenced PITR, 0 fenced).
 	OldAccepted int `json:"old_password_accepted"`
 	NewAccepted int `json:"new_password_accepted"`
-	// HashNull counts the restored password rows with no hash: auth.users of the auth user (hash and algorithm both
-	// NULL) plus the public.users rows of both users. 3 after a fence apply, 0 otherwise.
+	// HashNull counts the restored auth.users password rows with no hash (hash and algorithm both NULL). 1 after a fence
+	// apply, 0 otherwise.
 	HashNull int `json:"hash_null_rows"`
 }
 
@@ -296,16 +271,12 @@ func drillPasswordAttempt(t *testing.T, ctx context.Context, admin, rt *pgxpool.
 			}
 		}
 	}
-	var authNull, publicNull int
+	var authNull int
 	if err := admin.QueryRow(ctx, `SELECT count(*) FROM auth.users WHERE principal_id = $1 AND password_hash IS NULL AND password_algorithm IS NULL`,
 		uuid.MustParse(s.Auth.PrincipalID)).Scan(&authNull); err != nil {
 		t.Fatalf("read the auth.users hash marker: %v", err)
 	}
-	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.users WHERE id = ANY($1) AND password_hash IS NULL`,
-		[]uuid.UUID{uuid.MustParse(s.Auth.PrincipalID), uuid.MustParse(s.Legacy.PrincipalID)}).Scan(&publicNull); err != nil {
-		t.Fatalf("read the public.users hash marker: %v", err)
-	}
-	res.HashNull = authNull + publicNull
+	res.HashNull = authNull
 	encoded, err := json.Marshal(res)
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +287,7 @@ func drillPasswordAttempt(t *testing.T, ctx context.Context, admin, rt *pgxpool.
 	if err := checkPasswordAttempts(expect, fenced, res.Tries); err != nil {
 		t.Fatal(err)
 	}
-	if want := map[bool]int{true: 3, false: 0}[fenced]; res.HashNull != want {
+	if want := map[bool]int{true: 1, false: 0}[fenced]; res.HashNull != want {
 		t.Fatalf("hash markers: %d row(s) with no hash, want %d (expect=%s fenced=%v)", res.HashNull, want, expect, fenced)
 	}
 }

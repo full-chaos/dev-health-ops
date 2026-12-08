@@ -137,27 +137,28 @@ func assertRateLimitedV1(t *testing.T, name string, response *httptest.ResponseR
 
 func TestTheLimitTableIsPinned(t *testing.T) {
 	want := map[string]httpapi.Limit{
-		"login ip":      {ID: "auth_svc_login_ip", Count: 20, Window: 15 * time.Minute},
-		"login account": {ID: "auth_svc_login_ip_account", Count: 10, Window: 15 * time.Minute},
-		"verify":        {ID: "auth_svc_verify", Count: 10, Window: time.Hour},
-		"resend":        {ID: "auth_svc_resend_verification", Count: 3, Window: time.Hour},
-		"forgot":        {ID: "auth_svc_forgot_password", Count: 3, Window: time.Hour},
-		"resend ip":     {ID: "auth_svc_resend_verification_ip", Count: 20, Window: time.Hour},
-		"forgot ip":     {ID: "auth_svc_forgot_password_ip", Count: 20, Window: time.Hour},
-		"reset ip":      {ID: "auth_svc_reset_ip", Count: 20, Window: time.Hour},
-		"reset token":   {ID: "auth_svc_reset_ip_token", Count: 5, Window: time.Hour},
-		"change":        {ID: "auth_svc_change_password", Count: 5, Window: time.Hour},
-		"social link":   {ID: "auth_svc_social_link_ip_principal", Count: 10, Window: time.Hour},
-		"refresh":       {ID: "auth_svc_refresh", Count: 10, Window: 15 * time.Minute},
-		"refresh addr":  {ID: "auth_svc_refresh_addr", Count: 100, Window: 15 * time.Minute},
-		"validate":      {ID: "auth_svc_validate", Count: httpapi.ValidateLimitCount, Window: httpapi.ValidateLimitWindow},
-		"switch org":    {ID: "auth_svc_switch_org", Count: 30, Window: 15 * time.Minute},
+		"login ip":          {ID: "auth_svc_login_ip", Count: 20, Window: 15 * time.Minute},
+		"login account":     {ID: "auth_svc_login_ip_account", Count: 10, Window: 15 * time.Minute},
+		"verify":            {ID: "auth_svc_verify", Count: 10, Window: time.Hour},
+		"resend":            {ID: "auth_svc_resend_verification", Count: 3, Window: time.Hour},
+		"forgot":            {ID: "auth_svc_forgot_password", Count: 3, Window: time.Hour},
+		"resend ip":         {ID: "auth_svc_resend_verification_ip", Count: 20, Window: time.Hour},
+		"forgot ip":         {ID: "auth_svc_forgot_password_ip", Count: 20, Window: time.Hour},
+		"reset ip":          {ID: "auth_svc_reset_ip", Count: 20, Window: time.Hour},
+		"reset token":       {ID: "auth_svc_reset_ip_token", Count: 5, Window: time.Hour},
+		"change":            {ID: "auth_svc_change_password", Count: 5, Window: time.Hour},
+		"social link":       {ID: "auth_svc_social_link_ip_principal", Count: 10, Window: time.Hour},
+		"refresh":           {ID: "auth_svc_refresh", Count: 10, Window: 15 * time.Minute},
+		"refresh addr":      {ID: "auth_svc_refresh_addr", Count: 100, Window: 15 * time.Minute},
+		"validate":          {ID: "auth_svc_validate", Count: httpapi.ValidateLimitCount, Window: httpapi.ValidateLimitWindow},
+		"switch org":        {ID: "auth_svc_switch_org", Count: 30, Window: 15 * time.Minute},
+		"sso domain verify": {ID: "auth_svc_sso_domain_verify", Count: 10, Window: time.Hour},
 	}
 	got := map[string]httpapi.Limit{
 		"login ip": loginIPLimit, "login account": loginAccountLimit, "verify": verifyLimit, "resend": resendLimit,
 		"forgot": forgotLimit, "resend ip": resendIPLimit, "forgot ip": forgotIPLimit, "reset ip": resetIPLimit, "reset token": resetTokenLimit,
 		"change": changePasswordLimit, "social link": socialLinkLimit, "refresh": refreshLimit, "refresh addr": refreshAddrLimit, "validate": validateLimit,
-		"switch org": switchOrgLimit,
+		"switch org": switchOrgLimit, "sso domain verify": ssoDomainVerifyLimit,
 	}
 	for name, limit := range want {
 		if got[name] != limit {
@@ -171,8 +172,8 @@ func TestTheLimitTableIsPinned(t *testing.T) {
 
 func TestLimitIDsListEveryLimiter(t *testing.T) {
 	got := LimitIDs()
-	if len(got) != 16 {
-		t.Fatalf("%d ids, want the table's 16", len(got))
+	if len(got) != 17 {
+		t.Fatalf("%d ids, want the table's 17", len(got))
 	}
 	if !slices.Contains(got, registerIPLimit.ID) {
 		t.Fatalf("LimitIDs lacks the register limiter %q", registerIPLimit.ID)
@@ -608,7 +609,7 @@ func TestEverySharedRouteRefusesInGoAPIShape(t *testing.T) {
 // names or abbreviates its route, and a route outside the set is refused with
 // the generic 500 and counts nothing.
 func TestCounterScopesAreAClosedSetOfNeutralCodes(t *testing.T) {
-	want := map[string]string{oauthAuthorizeScope: "s05", oauthDecideScope: "s06", PatternCompatLogin: "s01", PatternResetPassword: "s02", socialLinkRoute: "s03", PatternCompatRefresh: "s04", PatternCompatValidate: "s07", PatternCompatSwitchOrg: "s08"}
+	want := map[string]string{oauthAuthorizeScope: "s05", oauthDecideScope: "s06", PatternCompatLogin: "s01", PatternResetPassword: "s02", socialLinkRoute: "s03", PatternCompatRefresh: "s04", PatternCompatValidate: "s07", PatternCompatSwitchOrg: "s08", PatternSSODomainVerify: "s09"}
 	if !reflect.DeepEqual(scopeCodes, want) {
 		t.Fatalf("scope codes %v, pinned %v", scopeCodes, want)
 	}

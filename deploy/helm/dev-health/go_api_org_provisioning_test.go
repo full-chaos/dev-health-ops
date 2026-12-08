@@ -21,16 +21,16 @@ var membershipRoutesOn = []string{"--set", "authService.extraEnv[0].name=AUTH_ME
 
 func orgProvisioningArgs(phase string, sets ...string) []string {
 	head := []string{"--set", "authService.phase=" + phase}
-	if phase == "4" {
-		head = append(head, "--set", "authService.usersOwnedStage=owned")
+	if phase != "4" {
+		head = append(head, "--set", "authService.usersOwnedStage=") // go-api is refused below 4; the refusal cases render there
 	}
 	return goAPIWithAuth(append(append(head, phase3Secrets...), sets...)...)
 }
 
-func TestOrgProvisioningOffRendersByteEqualToNoValueAtAllPhases(t *testing.T) {
+func TestOrgProvisioningOffRendersByteEqualToNoValueAtPhase4(t *testing.T) {
 	t.Parallel()
 
-	for _, phase := range []string{"0", "1", "2", "3", "4"} {
+	for _, phase := range []string{"4"} {
 		base, baseOut, err := renderAuth(t, orgProvisioningArgs(phase)...)
 		if err != nil {
 			t.Fatalf("phase %s: render failed: %v\n%.400s", phase, err, baseOut)
@@ -104,9 +104,9 @@ func TestOrgProvisioningRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		"on at phase 0": {goAPIWithAuth("--set", "goApi.authProxy.orgProvisioning=true"),
+		"on at phase 0": {orgProvisioningArgs("0", "--set", "goApi.authProxy.orgProvisioning=true"),
 			"goApi.authProxy.orgProvisioning needs authService.phase 4"},
-		"on at phase 1": {goAPIWithAuth("--set", "authService.phase=1", "--set", "goApi.authProxy.orgProvisioning=true"),
+		"on at phase 1": {orgProvisioningArgs("1", "--set", "goApi.authProxy.orgProvisioning=true"),
 			"goApi.authProxy.orgProvisioning needs authService.phase 4"},
 		"on at phase 2": {orgProvisioningArgs("2", append([]string{"--set", "goApi.authProxy.orgProvisioning=true"}, membershipRoutesOn...)...),
 			"goApi.authProxy.orgProvisioning needs authService.phase 4"},

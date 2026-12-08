@@ -45,6 +45,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
 	"github.com/full-chaos/dev-health-ops/internal/platform/removedenv"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 	"github.com/full-chaos/dev-health-ops/internal/platform/version"
 	postgresstore "github.com/full-chaos/dev-health-ops/internal/storage/postgres"
 	"github.com/full-chaos/dev-health-ops/internal/storage/postgres/authschema"
@@ -146,8 +147,6 @@ func execute(
 		"report whether the auth schema is at the embedded lineage head, without issuing DDL")
 	ackNarrowing := flags.String("ack-grant-narrowing", "",
 		"digest printed by a refused run, acknowledging that exact deliberate narrowing of the runtime role's grants")
-	deferNarrowing := flags.Bool("defer-narrowing", false,
-		"with -ack-grant-narrowing, keep every acknowledged lost grant the users-owned switch gives (the 4->3 flip-back release); a later run without it narrows them")
 	showVersion := flags.Bool("version", false, "print build metadata as JSON and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -169,6 +168,11 @@ func execute(
 			return 1
 		}
 		return 0
+	}
+	if !*check {
+		usersownedswitch.Observe(parent, lookup, logger)
+		authconfig.WarnInvalidOwnedSwitches(lookup, logger, false, authconfig.EnvSSOProvidersOwned, authconfig.EnvOrgWritesOwned)
+		authconfig.WarnInvalidPlatformRolesSwitch(lookup, logger, false)
 	}
 
 	migrationURI, configured, err := secrets.ResolveDSNSetting(envMigrationURI, lookup)
@@ -231,27 +235,9 @@ func execute(
 		return 1
 	}
 
-	usersOwned, err := authconfig.UsersOwnedFromLookup(lookup)
-	if err != nil {
-		fmt.Fprintf(stderr, "configuration error: %v\n", err)
-		return 1
-	}
-
-	ssoProvidersOwned, err := authconfig.SSOProvidersOwnedFromLookup(lookup)
-	if err != nil {
-		fmt.Fprintf(stderr, "configuration error: %v\n", err)
-		return 1
-	}
-	orgWritesOwned, err := authconfig.OrgWritesOwnedFromLookup(lookup)
-	if err != nil {
-		fmt.Fprintf(stderr, "configuration error: %v\n", err)
-		return 1
-	}
-	platformRolesOwned, err := rule.OwnedFromLookup(lookup)
-	if err != nil {
-		fmt.Fprintf(stderr, "configuration error: %v\n", err)
-		return 1
-	}
+	ssoProvidersOwned := authconfig.SSOProvidersOwnedFromLookup(lookup)
+	orgWritesOwned := authconfig.OrgWritesOwnedFromLookup(lookup)
+	platformRolesOwned, _ := rule.OwnedFromLookup(lookup)
 
 	projectionReaders, err := projectionReaderRoles(lookup)
 	if err != nil {
@@ -307,13 +293,11 @@ func execute(
 			PushLifecycleCallerRoles: pushCallers,
 			RepoIdentityWriterRole:   repoIdentityWriter,
 			RepoIdentityCallerRoles:  repoIdentityCallers,
-			UsersOwned:               usersOwned,
 			PlatformRolesOwned:       platformRolesOwned,
 			SSOProvidersOwned:        ssoProvidersOwned,
 			OrgWritesOwned:           orgWritesOwned,
 			SchemaOwnerRole:          ownerRole,
 			AcknowledgeNarrowing:     strings.TrimSpace(*ackNarrowing),
-			DeferNarrowing:           *deferNarrowing,
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "grants failed: %v\n", err)
@@ -334,14 +318,12 @@ func execute(
 		PushLifecycleCallerRoles: pushCallers,
 		RepoIdentityWriterRole:   repoIdentityWriter,
 		RepoIdentityCallerRoles:  repoIdentityCallers,
-		UsersOwned:               usersOwned,
 		PlatformRolesOwned:       platformRolesOwned,
 		SSOProvidersOwned:        ssoProvidersOwned,
 		OrgWritesOwned:           orgWritesOwned,
 		SchemaOwnerRole:          ownerRole,
 
 		AcknowledgeNarrowing: strings.TrimSpace(*ackNarrowing),
-		DeferNarrowing:       *deferNarrowing,
 	})
 	if err != nil {
 		// authschema's errors are built from its own SQL and validated

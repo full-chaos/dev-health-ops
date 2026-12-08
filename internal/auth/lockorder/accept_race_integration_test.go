@@ -36,11 +36,12 @@ func TestAcceptRefusesAnInviteTheOrgDeleteRemovedWhileItWaited(t *testing.T) {
 	owner, acceptor := e.seedPair(t, ctx)
 	e.add(t, ctx, org, owner, "owner", nil)
 	_, token := e.goInvite(t, ctx, org, owner, email(acceptor))
+	bearer, _ := e.signedIn(t, ctx, acceptor)
 
 	reached := e.goBarrier.Arm("DELETE FROM organizations WHERE")
 	d := goAPI("go-api delete organization", func() response { return e.deleteOrg(ctx, org) })
 	awaitReached(t, cell, "the delete's organization row delete", reached, d)
-	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, acceptor, token) })
+	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, bearer, token) })
 	e.awaitWaiters(t, ctx, cell, 1, g, d)
 	e.goBarrier.Release()
 	e.finish(t, cell, g, d)
@@ -62,13 +63,14 @@ func TestAcceptRefusesAnInviteRevokedWhileItWaited(t *testing.T) {
 	owner, acceptor := e.seedPair(t, ctx)
 	e.add(t, ctx, org, owner, "owner", nil)
 	inviteID, token := e.goInvite(t, ctx, org, owner, email(acceptor))
+	bearer, _ := e.signedIn(t, ctx, acceptor)
 
 	reached := e.authBarrier.Arm("UPDATE public.org_invites SET status = 'revoked'")
 	s := goAuth("invite Revoke", func() error {
 		return e.invites.Revoke(ctx, invite.RevokeInput{OrgID: org, InviteID: inviteID, Actor: invite.Actor{PrincipalID: &owner}, Authorize: allowInvite})
 	})
 	awaitReached(t, cell, "Revoke's update of go-api's invite row", reached, s)
-	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, acceptor, token) })
+	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, bearer, token) })
 	e.awaitWaiters(t, ctx, cell, 1, g, s)
 	e.authBarrier.Release()
 	e.finish(t, cell, g, s)
@@ -93,6 +95,7 @@ func TestAcceptRefusesAnInviteThatExpiredWhileItWaited(t *testing.T) {
 	owner, acceptor := e.seedPair(t, ctx)
 	e.add(t, ctx, org, owner, "owner", nil)
 	inviteID, token := e.goInvite(t, ctx, org, owner, email(acceptor))
+	bearer, _ := e.signedIn(t, ctx, acceptor)
 	var expiresAt time.Time
 	if err := e.admin.QueryRow(ctx, `UPDATE public.org_invites SET expires_at = clock_timestamp() + interval '6 seconds' WHERE id = $1
 RETURNING expires_at`, inviteID).Scan(&expiresAt); err != nil {
@@ -107,7 +110,7 @@ RETURNING expires_at`, inviteID).Scan(&expiresAt); err != nil {
 	if _, err := blocker.Exec(ctx, `SELECT 1 FROM public.org_invites WHERE id = $1 FOR UPDATE`, inviteID); err != nil {
 		t.Fatal(err)
 	}
-	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, acceptor, token) })
+	g := goAPI("go-api accept-invite", func() response { return e.acceptInvite(ctx, bearer, token) })
 	// An accept that validated after the expiry ends at once with its refusal
 	// and never waits: awaitWaiters then fails the cell by name.
 	e.awaitWaiters(t, ctx, cell, 1, g)

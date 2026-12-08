@@ -160,7 +160,7 @@
         "status": "verified",
         "ticket": "CHAOS-4275",
         "sha": "506c99beb3ece085c2d3e58ffb7d8f9c11e83fba",
-        "evidence": "internal/jobs/metrics/daily/repouser/compute_test.go TestComputeMatchesFrozenPythonGolden + golden_full_test.go TestComputeMatchesFrozenGoldenExhaustively (frozen Python golden; PASS re-run at this sha)"
+        "evidence": "internal/jobs/metrics/daily/repouser/compute_test.go TestComputeMatchesFrozenPythonGolden + golden_full_test.go TestComputeMatchesFrozenGoldenExhaustively (frozen Python golden; PASS re-run at this sha). The Go output now diverges from the Python on purpose (CHAOS-9889): a repository whose 30-day window holds no churned line gets no rework churn ratio (NULL) where Python stored 0.0; the frozen golden holds no such repository and is unchanged, its 0.0 is a measured 0, and repouser/rework_churn_unknown_test.go pins the difference"
       },
       "deployed": {
         "revision": "unknown",

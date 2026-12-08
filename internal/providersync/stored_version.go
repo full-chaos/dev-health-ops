@@ -282,7 +282,13 @@ func StoredVersionSpecs() map[string][]storedversion.Spec {
 			Carry: func(payload map[string]any) map[string]bool {
 				_, statesID := payload[repositoryProviderRepoIDField]
 				_, statesPath := payload[repositoryIdentityPathField]
-				return repositoryCarry(statesID, statesPath)
+				carry := repositoryCarry(statesID, statesPath, false)
+				for field := range repositoryTombstoneKept {
+					if _, stated := payload[field]; !stated {
+						carry[field] = true
+					}
+				}
+				return carry
 			},
 		}},
 		"git_commits": {{
@@ -518,13 +524,18 @@ func logWorkItemDueDates(ctx context.Context, rows []workItemStoredRow) {
 
 const repositoryInsert = `
 INSERT INTO repos (
-  id, org_id, repo, ref, created_at, settings, tags, provider, last_synced, provider_repo_id, identity_path
+  id, org_id, repo, ref, created_at, settings, tags, provider, last_synced, provider_repo_id, identity_path,
+  is_deleted, deleted_at
 )`
 
 const (
 	repositoryProviderRepoIDField = "provider_repo_id"
 	repositoryIdentityPathField   = "identity_path"
 )
+
+// repositoryTombstoneKept are the columns a tombstone version does not state: the provider no longer
+// shows the repository, so repo, created_at, settings and tags keep the held version's values.
+var repositoryTombstoneKept = map[string]bool{"repo": true, "created_at": true, "settings": true, "tags": true}
 
 // repositoryContract is the provider-sync repository writer's contract table
 // (github and gitlab share it). The provider row never carries a default
@@ -537,17 +548,19 @@ const (
 var repositoryContract = storedversion.Contract{Writer: "provider_sync", Table: "repos", Columns: joinColumns(
 	contractColumns(storedversion.Identity, "id"),
 	contractColumns(storedversion.Writer, "org_id"),
-	contractColumns(storedversion.Stated, "repo"),
+	contractColumns(storedversion.Unstated, "repo"),
 	[]storedversion.Column{{Name: "ref", Rule: storedversion.NoField}},
-	contractColumns(storedversion.Stated, "created_at", "settings", "tags"),
+	contractColumns(storedversion.Unstated, "created_at", "settings", "tags"),
 	contractColumns(storedversion.Writer, "provider", "last_synced"),
 	contractColumns(storedversion.Unstated, repositoryProviderRepoIDField, repositoryIdentityPathField),
+	contractColumns(storedversion.Stated, "is_deleted", "deleted_at"),
 )}
 
-func repositoryCarry(statesProviderRepoID, statesIdentityPath bool) map[string]bool {
+func repositoryCarry(statesProviderRepoID, statesIdentityPath, tombstone bool) map[string]bool {
 	return repositoryContract.Carry(func(field string) bool {
 		return (field == repositoryProviderRepoIDField && !statesProviderRepoID) ||
-			(field == repositoryIdentityPathField && !statesIdentityPath)
+			(field == repositoryIdentityPathField && !statesIdentityPath) ||
+			(tombstone && repositoryTombstoneKept[field])
 	})
 }
 
@@ -558,8 +571,8 @@ func applyRepositoryContract(ctx context.Context, conn storedversion.Querier, cl
 	stored := make([]storedversion.Row, len(rows))
 	for i, row := range rows {
 		stored[i] = storedversion.Row{
-			Values: []any{row.ID, row.OrgID, row.Repo, nullableStringPointer(row.Ref), row.CreatedAt, row.Settings, row.Tags, row.Provider, row.LastSynced, row.ProviderRepoID, row.IdentityPath},
-			Carry:  repositoryCarry(row.ProviderRepoID != "", row.IdentityPath != ""),
+			Values: []any{row.ID, row.OrgID, row.Repo, nullableStringPointer(row.Ref), row.CreatedAt, row.Settings, row.Tags, row.Provider, row.LastSynced, row.ProviderRepoID, row.IdentityPath, row.IsDeleted, nullableTimePointer(row.DeletedAt)},
+			Carry:  repositoryCarry(row.ProviderRepoID != "", row.IdentityPath != "", row.IsDeleted == 1),
 		}
 	}
 	outcomes, err := repositoryContract.Apply(ctx, conn, claim.OrgID, repositoryInsert, stored)
@@ -595,10 +608,50 @@ func applyRepositoryContract(ctx context.Context, conn storedversion.Querier, cl
 		default:
 			return fmt.Errorf("stored version: repos identity_path %T is not a string", held)
 		}
+		if rows[i].IsDeleted == 1 {
+			if err := adoptHeldTombstoneColumns(&rows[i], stored[i].Values, positions); err != nil {
+				return err
+			}
+		}
 	}
 	if log {
 		repositoryContract.Log(ctx, claim.OrgID, storedVersionCarriedEvent, storedVersionRefusedEvent, outcomes)
 	}
+	return nil
+}
+
+// heldNullableString reads a Nullable(String) kept column: NULL is the empty string.
+func heldNullableString(value any, column string) (string, error) {
+	switch held := value.(type) {
+	case nil:
+		return "", nil
+	case string:
+		return held, nil
+	default:
+		return "", fmt.Errorf("stored version: repos %s %T is not a string", column, value)
+	}
+}
+
+// adoptHeldTombstoneColumns copies the held repo, created_at, settings and tags a tombstone version keeps
+// into the row, so a readback compares the row that was written.
+func adoptHeldTombstoneColumns(row *repositoryRow, values []any, positions map[string]int) error {
+	repo, ok := values[positions["repo"]].(string)
+	if !ok {
+		return fmt.Errorf("stored version: repos repo %T is not a string", values[positions["repo"]])
+	}
+	createdAt, ok := values[positions["created_at"]].(time.Time)
+	if !ok {
+		return fmt.Errorf("stored version: repos created_at %T is not a time", values[positions["created_at"]])
+	}
+	settings, err := heldNullableString(values[positions["settings"]], "settings")
+	if err != nil {
+		return err
+	}
+	tags, err := heldNullableString(values[positions["tags"]], "tags")
+	if err != nil {
+		return err
+	}
+	row.Repo, row.CreatedAt, row.Settings, row.Tags = repo, createdAt, settings, tags
 	return nil
 }
 

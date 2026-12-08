@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 
@@ -88,7 +89,7 @@ func TestCorpusLoginDecisionRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: "auth", RuntimeRole: role}); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	cfg := admin.Config().Copy()
@@ -117,6 +118,18 @@ func TestCorpusLoginDecisionRows(t *testing.T) {
 	ids, err := identity.New(identity.Config{Pool: admin, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The seeded users as the users backfill carries them: projected, each password set through the owned store.
+	for _, u := range sessionscenario.SeedUsers(false) {
+		id := uuid.MustParse(u.ID)
+		if err := ids.Project(ctx, id); err != nil {
+			t.Fatalf("Project %s: %v", u.Username, err)
+		}
+		if u.HasHash {
+			if err := ids.SetPasswordHash(ctx, id, string(hash), identity.Actor{}); err != nil {
+				t.Fatalf("SetPasswordHash %s: %v", u.Username, err)
+			}
+		}
 	}
 	svc, err := New(Config{
 		Users: IdentityUsers{Store: ids}, Sessions: sessions, Attempts: NewPGAttempts(runtime, schema),

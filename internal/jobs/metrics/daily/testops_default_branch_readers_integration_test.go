@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/testops"
+	"github.com/full-chaos/dev-health-ops/internal/localgit"
 	clickhousestore "github.com/full-chaos/dev-health-ops/internal/storage/clickhouse"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
@@ -205,6 +206,38 @@ func TestTestopsFlakeRetryRecurrenceCountDefaultBranchRunsOnly(t *testing.T) {
 	if got.TotalCases != 5 || got.PassedCount != 3 || got.FailedCount != 2 {
 		t.Errorf("suite counts total=%d passed=%d failed=%d, want 5/3/2 over both runs of the day",
 			got.TotalCases, got.PassedCount, got.FailedCount)
+	}
+}
+
+func TestTestopsDefaultBranchFilterKeepsRunsAfterLocalSyncClearsSettings(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	conn := startDefaultBranchClickHouse(ctx, t)
+	if err := conn.Exec(ctx, `SYSTEM STOP MERGES repos`); err != nil {
+		t.Fatal(err)
+	}
+	w := newDefaultBranchWindow()
+	repo := defaultBranchRepo{id: uuid.New(), settings: `{"default_branch":"main"}`, prBranch: "feature/x", recordedInSQL: true}
+	seedDefaultBranchRepo(ctx, t, conn, w, repo)
+	synced := w.day.Add(21 * time.Hour)
+	writer := localgit.Writer{Conn: conn, OrgID: defaultBranchTestOrg, Now: func() time.Time { return synced }}
+	if err := writer.InsertRepo(ctx, repo.id, "api", "[]"); err != nil {
+		t.Fatal(err)
+	}
+	var settings *string
+	var lastSynced time.Time
+	if err := conn.QueryRow(ctx, `SELECT settings, last_synced FROM repos FINAL WHERE org_id = ? AND id = ?`, defaultBranchTestOrg, repo.id).Scan(&settings, &lastSynced); err != nil {
+		t.Fatal(err)
+	}
+	if settings != nil || !lastSynced.Equal(synced) {
+		t.Fatalf("latest repository settings = %v at %v, want NULL at %v", settings, lastSynced, synced)
+	}
+	if got := computeDefaultBranchTestMetric(ctx, t, conn, w, repo.id); got.FlakeCases != 1 {
+		t.Errorf("flake_cases = %d, want 1 across both runs", got.FlakeCases)
+	}
+	coverage, err := loadNativeTestopsLatestCoverage(ctx, conn, defaultBranchTestOrg, repo.id, w.start, w.end)
+	if err != nil || len(coverage) != 1 || coverage[0].RunID != "r-pr" {
+		t.Errorf("coverage = %+v, err = %v, want the unfiltered latest (r-pr)", coverage, err)
 	}
 }
 

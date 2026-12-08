@@ -136,7 +136,8 @@ func newGateRig(t *testing.T) *gateRig {
 		t.Fatal(err)
 	}
 	guard.SetShadow(shadow)
-	deps := Deps{Pool: pool, ClickHouse: clickHouse, Auth: auth, Guard: guard, Limits: limiter, ACRWorkload: workload, ServiceAccounts: stubAccounts{}}
+	deps := Deps{Pool: pool, ClickHouse: clickHouse, Auth: auth, Guard: guard, Limits: limiter, ACRWorkload: workload, ServiceAccounts: stubAccounts{},
+		SSODomains: ssoDomainsDown{}}
 	scopeRows, err := goAPIScopeRows()
 	if err != nil {
 		t.Fatal(err)
@@ -302,6 +303,9 @@ func runGoAPIGate(t *testing.T, divergences map[string]string, errorf func(forma
 	}
 	classes, err := wrongclass.LoadClasses(authv1.CredentialClasses)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wrongclass.CarriesTheDeletedClasses(classes); err != nil {
 		t.Fatal(err)
 	}
 	census := wrongclass.Census{Service: "go-api", Rows: len(rows), Classes: len(classes)}

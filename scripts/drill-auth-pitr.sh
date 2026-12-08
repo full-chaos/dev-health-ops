@@ -25,11 +25,30 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 compose_file="$repo_root/scripts/drill-auth-pitr.compose.yml"
 project=drill-11232
 capped="${DRILL_CAPPED:-/home/ubuntu/devhealth/scripts/capped.sh}"
+cache_root="${DRILL_GO_CACHE_ROOT:-/var/lib/oci-cache}"
+loadavg_file=/proc/loadavg
+# resolve_paths makes DRILL_CAPPED and DRILL_GO_CACHE_ROOT absolute against the caller's directory: the build runs after a cd
+# to the repository root, and a relative path would then name another place than the one preflight checked.
+resolve_paths() {
+  [[ "$capped" == /* ]] || capped="$PWD/$capped"
+  [[ "$cache_root" == /* ]] || cache_root="$PWD/$cache_root"
+}
 : "${DRILL_DIR:?set DRILL_DIR to a new directory for the drill data and evidence}"
 if [[ -e "$DRILL_DIR" ]] && [[ -n "$(ls -A "$DRILL_DIR" 2>/dev/null)" ]]; then
   echo "drill-auth-pitr.sh: $DRILL_DIR exists and is not empty" >&2
   exit 1
 fi
+# preflight stops loud (exit 2) on a host this drill cannot run on: no executable capper, no writable Go cache root, no loadavg.
+preflight() {
+  local d
+  [[ -x "$capped" ]] || { echo "drill-auth-pitr.sh: DRILL_CAPPED $capped is not executable" >&2; exit 2; }
+  [[ -r "$loadavg_file" ]] || { echo "drill-auth-pitr.sh: $loadavg_file is missing (this drill needs Linux)" >&2; exit 2; }
+  for d in "$cache_root" "$cache_root/go-mod" "$cache_root/go-build" "$cache_root/go-tmp"; do
+    { mkdir -p "$d" 2>/dev/null && [[ -w "$d" ]]; } || { echo "drill-auth-pitr.sh: cache root $cache_root is not writable ($d)" >&2; exit 2; }
+  done
+}
+resolve_paths
+preflight
 mkdir -p "$DRILL_DIR"
 DRILL_DIR="$(cd "$DRILL_DIR" && pwd -P)"
 export DRILL_DIR
@@ -46,13 +65,17 @@ export DRILL_PORT_SRC="$port_src" DRILL_PORT_PITR="$port_pitr" DRILL_PORT_LATEST
 POSTGRES_PASSWORD="$(openssl rand -hex 16)"
 DRILL_RUNTIME_PASSWORD="$(openssl rand -hex 16)"
 export POSTGRES_PASSWORD DRILL_RUNTIME_PASSWORD
+# the CI job scans its artifact for these values: they go to a file it names (mode 0600 by umask), never to the console
+if [[ -n "${DRILL_LEAK_VALUES_FILE:-}" ]]; then
+  printf '%s\n%s\n' "$POSTGRES_PASSWORD" "$DRILL_RUNTIME_PASSWORD" >"$DRILL_LEAK_VALUES_FILE"
+fi
 
 fence_mode=0
 [[ "${DRILL_FENCE:-}" == "1" ]] && fence_mode=1
 unset DRILL_FENCE # forwarded to the driver only for the fenced post phase, by drill() arguments
 runtime_role="${DRILL_RUNTIME_ROLE:-drill_runtime}"
 
-export GOMODCACHE=/var/lib/oci-cache/go-mod GOCACHE=/var/lib/oci-cache/go-build GOTMPDIR=/var/lib/oci-cache/go-tmp GOMAXPROCS=8
+export GOMODCACHE="$cache_root/go-mod" GOCACHE="$cache_root/go-build" GOTMPDIR="$cache_root/go-tmp" GOMAXPROCS=8
 
 dc() { docker compose -f "$compose_file" -p "$project" "$@"; }
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$evidence/drill.log"; }
@@ -168,7 +191,7 @@ guard_summary_no_secrets() {
 load_gate() {
   local load1 i
   for i in $(seq 0 20); do
-    load1="$(cut -d' ' -f1 /proc/loadavg)"
+    load1="$(cut -d' ' -f1 "$loadavg_file")"
     if [[ "${load1%.*}" -lt 64 ]]; then return 0; fi
     log "load gate: 1-min load $load1 >= 64, waiting (try $i of 20)"
     sleep 30
@@ -259,12 +282,12 @@ dc exec -T src pg_basebackup -U postgres -D /backup/base -Fp -X stream -c fast
 log "S3 writes B, snapshot T, writes C after T, snapshot F"
 drill "$port_src" write DRILL_LABEL=B
 drill_attempt "$port_src" seed # a workload with a live bootstrap credential per case, before T
-drill_password "$port_src" seed # an auth-service user and a go-api user, each with a password, before T
+drill_password "$port_src" seed # an auth-service user with a password, before T
 drill "$port_src" snapshot DRILL_LABEL=T
 sleep 3
 drill "$port_src" write DRILL_LABEL=C
 drill_attempt "$port_src" revoke # after T: revoke one credential, disable one principal
-drill_password "$port_src" change # after T: both users change the password
+drill_password "$port_src" change # after T: the user changes the password
 drill "$port_src" snapshot DRILL_LABEL=F
 last_lsn="$(psql_in src 'select pg_current_wal_lsn()')"
 psql_in src 'select pg_switch_wal()' >/dev/null
@@ -340,15 +363,15 @@ if [[ "$fence_mode" -eq 1 ]]; then
   post_absent="$(jq -r '.absent_after_restore' "$evidence/post-T.json" 2>/dev/null || echo n/a)"
   { [[ "$reapplied" =~ ^[0-9]+$ ]] && [[ "$reapplied" -ge 1 ]]; } || { echo "drill-auth-pitr.sh: apply re-applied $reapplied revocation(s), want at least 1" >&2; result=1; }
   [[ "$apply_absent" == "$post_absent" ]] || { echo "drill-auth-pitr.sh: absent rows: apply reported $apply_absent, the driver counted $post_absent" >&2; result=1; }
-  # the users the apply names for a forced reset (auth.users.password and public.users.password) must be exactly the two
-  # users whose password the drill changed after T
+  # the users the apply names for a forced reset (auth.users.password and public.users.password) must be exactly the one
+  # user whose password the drill changed after T
   reset_ids="$(jq -r '[.actions[]? | select(.kind == "force_password_reset" and (.source == "auth.users.password" or .source == "public.users.password")) | .ids[]] | unique | .[]' <<<"$apply_json" 2>/dev/null || echo n/a)"
   want_ids="$(jq -r 'sort | .[]' "$evidence/drill-password-ids.json" 2>/dev/null || echo n/a)"
   if [[ -n "$want_ids" && "$reset_ids" == "$want_ids" ]]; then
     reset_required="$(grep -c . <<<"$reset_ids")"
   else
     reset_required=0
-    echo "drill-auth-pitr.sh: force_password_reset names [$(tr '\n' ' ' <<<"$reset_ids")], want exactly the two users whose password changed after T" >&2
+    echo "drill-auth-pitr.sh: force_password_reset names [$(tr '\n' ' ' <<<"$reset_ids")], want exactly the one user whose password changed after T" >&2
     result=1
   fi
   dc --profile pitr stop pitr
@@ -386,10 +409,10 @@ guard_summary_no_secrets
 pitr_b="$(jq -r '.revokes_after_target_that_came_back' "$evidence/post-T.json" 2>/dev/null || echo n/a)"
 pitr_c="$(jq -r '.keys_reissued_with_different_content' "$evidence/post-T.json" 2>/dev/null || echo n/a)"
 # (p) users whose password from before T still logs in on the T copy: GAP unfenced, 0 required fenced. (r) users the apply
-# named for a forced reset, with their restored hash cleared: 2 required fenced, 0 unfenced.
+# named for a forced reset, with their restored hash cleared: 1 required fenced, 0 unfenced.
 pitr_p="$(jq -r '.old_password_accepted' "$evidence/attempt-password-T-pitr.json" 2>/dev/null || echo n/a)"
 if [[ "$fence_mode" -eq 1 ]]; then
-  { [[ "$pitr_p" == 0 ]] && [[ "${reset_required:-0}" == 2 ]]; } || { echo "drill-auth-pitr.sh: fenced: passwords-after-T-back=$pitr_p reset-required=${reset_required:-0}, want 0 and 2" >&2; result=1; }
+  { [[ "$pitr_p" == 0 ]] && [[ "${reset_required:-0}" == 1 ]]; } || { echo "drill-auth-pitr.sh: fenced: passwords-after-T-back=$pitr_p reset-required=${reset_required:-0}, want 0 and 1" >&2; result=1; }
 else
   reset_required=0
 fi
@@ -403,7 +426,7 @@ attempt_pitr="$(jq -r '.revoked_access_accepted' "$evidence/attempt-T-pitr.json"
 printf 'AUTH ATTEMPT on the restored copy: revoked or disabled secrets accepted=%s of 2 (fenced must be 0; the unfenced baseline shows the gap)\n' "$attempt_pitr" | tee -a "$evidence/summary.txt"
 pw_old="$pitr_p"
 pw_new="$(jq -r '.new_password_accepted' "$evidence/attempt-password-T-pitr.json" 2>/dev/null || echo n/a)"
-printf 'AUTH PASSWORD on the restored copy: old password accepted=%s of 2, new password accepted=%s of 2 (fenced must be 0 and 0; the unfenced baseline shows the gap)\n' "$pw_old" "$pw_new" | tee -a "$evidence/summary.txt"
+printf 'AUTH PASSWORD on the restored copy: old password accepted=%s of 1, new password accepted=%s of 1 (fenced must be 0 and 0; the unfenced baseline shows the gap)\n' "$pw_old" "$pw_new" | tee -a "$evidence/summary.txt"
 printf 'DRILL RESULT: %s (b revokes-after-T-back=%s, c reissued-different=%s, p passwords-after-T-back=%s, r reset-required=%s)\n' "$verdict" "$pitr_b" "$pitr_c" "$pitr_p" "$reset_required" | tee -a "$evidence/summary.txt"
 guard_summary_no_secrets
 [[ "$verdict" != FAIL ]]

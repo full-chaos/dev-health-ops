@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
@@ -79,7 +80,7 @@ func newSlugStack(t *testing.T, ctx context.Context, switchValue string) *slugSt
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { containers.DropRole(admin, role, t.Logf) })
-	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: authplane.Schema, RuntimeRole: role, UsersOwned: true}); err != nil {
+	if _, err := authschema.Apply(ctx, admin, authschema.Options{Schema: authplane.Schema, RuntimeRole: role}); err != nil {
 		t.Fatalf("authschema.Apply: %v", err)
 	}
 	for _, entry := range authschema.PublicReadColumns() {
@@ -127,6 +128,7 @@ VALUES ($1, $2, NULL, 'local', true, true, true, 0, now(), now())`, super, "slug
 	t.Setenv(EnvAuthProxyURL, provisioning.URL)
 	t.Setenv(EnvAuthWorkloadSubjectFile, subjectFile(t))
 	t.Setenv(EnvAuthWorkloadIssuer, testWorkloadIssuer)
+	ownedUsersFlagsOn(t)
 	var deps Deps
 	components, err := configureWith(ctx, apiTestConfig(), health.NewRegistry(time.Second), quietLogger(), func(built *Deps) { deps = *built })
 	for index := len(components) - 1; index >= 0; index-- {
@@ -159,7 +161,7 @@ VALUES ($1, $2, NULL, 'local', true, true, true, 0, now(), now())`, super, "slug
 }
 
 // compatLoginPlane is auth-service's compatibility login as authruntime mounts it with AUTH_SESSION_LOGIN on
-// (authruntime/runtime.go), users read from go-api's tables (users not owned), passwords compared as "hash:"+password.
+// (authruntime/runtime.go), users read from the owned auth.users, passwords compared with bcrypt.
 func compatLoginPlane(t *testing.T, ctx context.Context, pool *pgxpool.Pool) *httptest.Server {
 	t.Helper()
 	schema, err := authschema.NewValidatedIdentifier(authplane.Schema)
@@ -192,8 +194,7 @@ func compatLoginPlane(t *testing.T, ctx context.Context, pool *pgxpool.Pool) *ht
 		},
 		Limits: limits,
 		Login: &authapi.LoginConfig{Users: local.IdentityUsers{Store: identities}, Attempts: local.NewPGAttempts(pool, schema),
-			LockoutKey: contracts.NewSecretString(base64.RawURLEncoding.EncodeToString([]byte("slugreuse-lockout-key-0000000032"))),
-			Compare:    func(hash, password string) bool { return hash == "hash:"+password }},
+			LockoutKey: contracts.NewSecretString(base64.RawURLEncoding.EncodeToString([]byte("slugreuse-lockout-key-0000000032")))},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -227,17 +228,24 @@ func (s *slugStack) goAPICall(t *testing.T, method, path, body string) (int, map
 }
 
 // user seeds a go-api user who signs in with slugReusePassword, projected into the auth schema as a deployed
-// auth-service holds every go-api user (the users backfill).
+// auth-service holds every go-api user (the users backfill), its password set through the owned store.
 func (s *slugStack) user(t *testing.T, ctx context.Context, label string) (uuid.UUID, string) {
 	t.Helper()
 	id := uuid.New()
 	email := "slugreuse-" + label + "-" + id.String()[:8] + "@example.com"
 	if _, err := s.admin.Exec(ctx, `INSERT INTO users (id, email, password_hash, auth_provider, is_active, is_verified, is_superuser, token_version, created_at, updated_at)
-VALUES ($1, $2, $3, 'local', true, true, false, 0, now(), now())`, id, email, "hash:"+slugReusePassword); err != nil {
+VALUES ($1, $2, NULL, 'local', true, true, false, 0, now(), now())`, id, email); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.users.Project(context.Background(), id); err != nil {
 		t.Fatalf("project user: %v", err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(slugReusePassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.users.SetPasswordHash(ctx, id, string(hash), identity.Actor{}); err != nil {
+		t.Fatalf("set the password: %v", err)
 	}
 	return id, email
 }

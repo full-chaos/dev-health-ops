@@ -108,6 +108,10 @@ This is a required values change; an existing values file that renders today sto
 ## Authentication services and secrets
 
 Deploy auth-service with go-api and query-api. auth-service is the user access-token issuer.
+go-api needs `authService.phase: 4` with `authService.usersOwnedStage: owned`: go-api always runs
+users-owned and does not start without `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN` and
+`AUTH_PROXY_CREDENTIALS`, which the chart renders only at phase 4. The chart refuses
+`goApi.enabled=true` at phase 0 to 3 at `helm template`.
 The APIs verify its EdDSA tokens with its public JWKS. The former HS256 edge secret and
 `JWT_SECRET_KEY` paths are retired. Do not provision them for user authentication.
 The `AUTH_ACCESS_TOKEN_CLASS` value `hs256_compat` is refused; the default value is `eddsa`.

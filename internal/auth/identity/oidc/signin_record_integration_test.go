@@ -144,7 +144,7 @@ func TestOAuthSignInWritesGoAPIsSuccessRecord(t *testing.T) {
 			provider, client := h.seedOAuthProvider(t, h.orgID, protocol, nil)
 			other, _ := h.seedOAuthProvider(t, h.orgID, protocol, nil)
 			account := fakeAccountWith(uniqueEmail("oauth-record"), true)
-			user := h.seedOAuthMember(t, h.orgID, protocol, account)
+			user := h.seedOAuthMember(t, provider, h.orgID, protocol, account)
 			login, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), account, true)
 			if failure != nil || login.PrincipalID != user || login.Tokens.AccessToken == "" {
 				t.Fatalf("sign-in: %v, %+v", failure, login)
@@ -198,7 +198,7 @@ func TestARefusedSignInWritesNoSuccessRecord(t *testing.T) {
 		h.recordSignIns()
 		provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
 		account := fakeAccountWith(uniqueEmail("unverified"), false)
-		h.seedOAuthMember(t, h.orgID, "oauth_gitlab", account)
+		h.seedOAuthMember(t, provider, h.orgID, "oauth_gitlab", account)
 		_, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), account, true)
 		wantDenied(t, failure, http.StatusForbidden, ReasonEmailUnverified)
 		if h.lastLoginAtNow(t, provider) || len(h.successRows(t)) != 0 {
@@ -228,7 +228,7 @@ func TestASignInRecordWriteFailureIsThe500(t *testing.T) {
 		h.recordSignIns()
 		provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
 		account := fakeAccountWith(uniqueEmail("no-write"), true)
-		h.seedOAuthMember(t, h.orgID, "oauth_gitlab", account)
+		h.seedOAuthMember(t, provider, h.orgID, "oauth_gitlab", account)
 		h.revokeProviderWrites(t)
 		login, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), account, true)
 		wantDenied(t, failure, http.StatusInternalServerError, ReasonStoreUnavailable)
@@ -274,7 +274,7 @@ func TestASignInWithoutASessionWritesNoRecord(t *testing.T) {
 		h.svc.cfg.Sessions = refusingSessions{h.sessions}
 		provider, client := h.seedOAuthProvider(t, h.orgID, "oauth_gitlab", nil)
 		account := fakeAccountWith(uniqueEmail("no-session"), true)
-		h.seedOAuthMember(t, h.orgID, "oauth_gitlab", account)
+		h.seedOAuthMember(t, provider, h.orgID, "oauth_gitlab", account)
 		_, failure := h.finishOAuth(t, provider, client, h.startOAuth(t, provider), account, true)
 		wantDenied(t, failure, http.StatusInternalServerError, ReasonStoreUnavailable)
 		if h.lastLoginAtNow(t, provider) || len(h.successRows(t)) != 0 {

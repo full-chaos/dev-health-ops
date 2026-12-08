@@ -13,13 +13,23 @@ import (
 )
 
 // The bounds pinned by value: a backfill claim walks up to 40,000,000 records and 25,000 listed runs (250 pages); an
-// incremental or full_resync claim keeps 4,100,000 records and 10,000 runs (100 pages).
+// incremental cicd claim walks up to 8,200,000 records; full_resync and every tests claim keep 4,100,000 records; every
+// scheduled claim keeps 10,000 runs (100 pages).
 const (
-	backfillWalkRecordsPin  = 40_000_000
-	backfillRunsPin         = 25_000
-	scheduledWalkRecordsPin = 4_100_000
-	scheduledRunsPin        = 10_000
+	backfillWalkRecordsPin        = 40_000_000
+	backfillRunsPin               = 25_000
+	scheduledWalkRecordsPin       = 4_100_000
+	incrementalCicdWalkRecordsPin = 8_200_000
+	scheduledRunsPin              = 10_000
 )
+
+// boundsScheduledWalkRecords is the walk record bound of a scheduled mode's cicd claim (boundsClaim).
+func boundsScheduledWalkRecords(mode string) int {
+	if mode == "incremental" {
+		return incrementalCicdWalkRecordsPin
+	}
+	return scheduledWalkRecordsPin
+}
 
 var scheduledModes = []string{"incremental", "full_resync"}
 
@@ -137,7 +147,12 @@ func TestGitHubTestsBackfillWalksPastTheScheduledBounds(t *testing.T) {
 // boundsWindowCursor is an artifacts-phase cursor whose window records (the walk's records less the deep range's) are at
 // the scheduled bound, 1,000,000 of them deep range records: the artifacts phase checks the bound on the window.
 func boundsWindowCursor(t *testing.T) string {
-	return boundsStoredCursor(t, githubTestsArtifactsPhase, scheduledWalkRecordsPin+1_000_000, func(cursor *githubTestsChunkCursor) {
+	return boundsWindowCursorAt(t, scheduledWalkRecordsPin)
+}
+
+// boundsWindowCursorAt is boundsWindowCursor with the window records at the given bound.
+func boundsWindowCursorAt(t *testing.T, window int) string {
+	return boundsStoredCursor(t, githubTestsArtifactsPhase, window+1_000_000, func(cursor *githubTestsChunkCursor) {
 		cursor.LateRecords = 1_000_000
 	})
 }
@@ -154,12 +169,13 @@ func boundsSpentPagesCursor(t *testing.T, phase string, pages int) string {
 	})
 }
 
-// (ii) incremental and full_resync keep the CHAOS-14212 bounds: they stop at 4,100,000 records and at 100 pages, list just
-// under them, and refuse a configured bound above them. These arms are green on the base and must stay green.
+// (ii) the scheduled modes stop at their record bound (full_resync 4,100,000, incremental cicd 8,200,000) and at 100 pages,
+// list just under them, and refuse a configured bound above them.
 func TestGitHubTestsScheduledModesKeepTheWalkBounds(t *testing.T) {
 	for _, mode := range scheduledModes {
+		bound := boundsScheduledWalkRecords(mode)
 		for _, phase := range []string{githubTestsArtifactsPhase, githubTestsRunsPhase} {
-			for _, records := range []int{scheduledWalkRecordsPin, scheduledWalkRecordsPin + 1} {
+			for _, records := range []int{bound, bound + 1} {
 				attempt := boundsCollect(t, GitHubTestsRouteHandler{}, mode, boundsStoredCursor(t, phase, records, nil))
 				t.Logf("CELL ii-records/%s/%s/%d listed=%v final=%v", mode, phase, records, attempt.listed(), attempt.final != nil)
 				if attempt.final == nil || attempt.listed() || !githubTestsHasPageBudgetObservation(attempt.cursor, githubTestsArtifactInventoryComponent) {
@@ -167,15 +183,15 @@ func TestGitHubTestsScheduledModesKeepTheWalkBounds(t *testing.T) {
 						mode, phase, records, attempt.final != nil, attempt.listed(), attempt.cursor.Incomplete)
 				}
 			}
-			under := boundsCollect(t, GitHubTestsRouteHandler{}, mode, boundsStoredCursor(t, phase, scheduledWalkRecordsPin-1, nil))
+			under := boundsCollect(t, GitHubTestsRouteHandler{}, mode, boundsStoredCursor(t, phase, bound-1, nil))
 			if under.final != nil || !under.listed() {
 				t.Errorf("%s %s one record under the bound: final=%v listed=%v, want it to list", mode, phase, under.final != nil, under.listed())
 			}
 			if phase == githubTestsArtifactsPhase {
-				window := boundsCollect(t, GitHubTestsRouteHandler{}, mode, boundsWindowCursor(t))
+				window := boundsCollect(t, GitHubTestsRouteHandler{}, mode, boundsWindowCursorAt(t, bound))
 				if window.final == nil || window.listed() || !githubTestsHasPageBudgetObservation(window.cursor, githubTestsArtifactInventoryComponent) {
 					t.Errorf("%s artifacts at %d window records: final=%v listed=%v incomplete=%+v; want a stop without listing",
-						mode, scheduledWalkRecordsPin, window.final != nil, window.listed(), window.cursor.Incomplete)
+						mode, bound, window.final != nil, window.listed(), window.cursor.Incomplete)
 				}
 			}
 			spent := boundsCollect(t, GitHubTestsRouteHandler{}, mode, boundsSpentPagesCursor(t, phase, scheduledRunsPin/nativePerPage))
@@ -255,7 +271,7 @@ func boundsConfigErrClaim(t *testing.T, handler GitHubTestsRouteHandler, claim C
 func TestGitHubTestsWalkBoundCeilingFollowsTheClaimMode(t *testing.T) {
 	over := []GitHubTestsRouteHandler{{MaxWalkRecords: scheduledWalkRecordsPin + 1}, {MaxRuns: scheduledRunsPin + 1}}
 	for _, mode := range scheduledModes {
-		for _, handler := range over {
+		for _, handler := range []GitHubTestsRouteHandler{{MaxWalkRecords: boundsScheduledWalkRecords(mode) + 1}, {MaxRuns: scheduledRunsPin + 1}} {
 			if err := boundsConfigErr(t, handler, mode); !errors.Is(err, ErrInvalidConfiguration) {
 				t.Errorf("%s MaxWalkRecords=%d MaxRuns=%d: err=%v, want ErrInvalidConfiguration", mode, handler.MaxWalkRecords, handler.MaxRuns, err)
 			}
@@ -286,11 +302,11 @@ func TestGitHubTestsUnknownModesNeverReachTheBounds(t *testing.T) {
 	}
 }
 
-// (iii) The backfill stop at its bound (and one past it) writes the same truncation as the incremental stop at 4,100,000:
+// (iii) The backfill stop at its bound (and one past it) writes the same truncation as the incremental stop at 8,200,000:
 // the same incomplete entries, reports_complete=false, no watermark, accepted by the production comparator.
 func TestGitHubTestsBackfillWalkBoundWritesTheSameIncomplete(t *testing.T) {
 	for _, phase := range []string{githubTestsArtifactsPhase, githubTestsRunsPhase} {
-		want := boundsCollect(t, GitHubTestsRouteHandler{}, "incremental", boundsStoredCursor(t, phase, scheduledWalkRecordsPin, nil))
+		want := boundsCollect(t, GitHubTestsRouteHandler{}, "incremental", boundsStoredCursor(t, phase, incrementalCicdWalkRecordsPin, nil))
 		if want.final == nil {
 			t.Fatalf("premise broken: incremental %s at the bound did not finalize", phase)
 		}
@@ -403,7 +419,7 @@ func TestGitHubTestsBackfillWalkCrossesTheScheduledBoundAcrossARestart(t *testin
 	if final, _ := scheduled.attempt(10); final != nil {
 		t.Fatal("premise broken: the incremental walk ended in its first attempt")
 	}
-	scheduled.inflateTo(scheduledWalkRecordsPin - 5)
+	scheduled.inflateTo(incrementalCicdWalkRecordsPin - 5)
 	scheduledFinal, _ := scheduled.attempt(0)
 	if scheduledFinal == nil || !githubTestsHasPageBudgetObservation(scheduled.cursor(), githubTestsRunInventoryComponent) {
 		t.Fatalf("premise broken: the incremental walk did not stop at its bound: incomplete=%+v", scheduled.cursor().Incomplete)
@@ -440,11 +456,12 @@ func TestGitHubTestsBackfillWalkCrossesTheScheduledBoundAcrossARestart(t *testin
 }
 
 // (iv) The deletion credit ceiling is a twentieth of the claim mode's walk bound (CHAOS-14434 path): a walk that already
-// holds 205,000 records of credit (the scheduled ceiling) earns more for a proven deletion only under backfill.
+// holds 205,000 records of credit (the 4,100,000 ceiling) earns more for a proven deletion only under backfill cicd and
+// incremental cicd (410,000).
 func TestGitHubTestsBackfillDeletionCreditCeilingScales(t *testing.T) {
 	const heldCredit = scheduledWalkRecordsPin / 20
 	for arm, wantMore := range map[[2]string]bool{
-		{"incremental", "cicd"}: false, {"full_resync", "cicd"}: false, {"backfill", "cicd"}: true, {"backfill", "tests"}: false,
+		{"incremental", "cicd"}: true, {"full_resync", "cicd"}: false, {"backfill", "cicd"}: true, {"backfill", "tests"}: false,
 	} {
 		mode := arm[0] + "/" + arm[1]
 		walk := newRestartWalk(t, arm[0], arm[1])
@@ -509,9 +526,10 @@ func backfillCursorFloor(name string, floor int) int {
 	return floor
 }
 
-// Every (mode, dataset) arm of the shared claim fields: ONLY (backfill, cicd) gets 25,000 runs / 40,000,000 records. The
-// other valid arms keep main's 10,000 / 4,100,000 (accept the bound, refuse bound+1, stop at the bound, list one under
-// it); an empty or unknown mode or dataset is refused by Claim.Validate before any bound, as on main.
+// Every (mode, dataset) arm of the shared claim fields: ONLY (backfill, cicd) gets 25,000 runs / 40,000,000 records and ONLY
+// (incremental, cicd) gets 8,200,000 records. The other valid arms keep 10,000 / 4,100,000 (accept the bound, refuse
+// bound+1, stop at the bound, list one under it); an empty or unknown mode or dataset is refused by Claim.Validate before any
+// bound.
 func TestGitHubTestsWalkBoundsPerModeAndDataset(t *testing.T) {
 	for _, mode := range []string{"backfill", "incremental", "full_resync", "", "hourly"} {
 		for _, dataset := range []string{"cicd", "tests", "", "builds"} {
@@ -520,6 +538,9 @@ func TestGitHubTestsWalkBoundsPerModeAndDataset(t *testing.T) {
 			runs, records := scheduledRunsPin, scheduledWalkRecordsPin
 			if mode == "backfill" && dataset == "cicd" {
 				runs, records = backfillRunsPin, backfillWalkRecordsPin
+			}
+			if mode == "incremental" && dataset == "cicd" {
+				records = incrementalCicdWalkRecordsPin
 			}
 			arm := mode + "/" + dataset
 			if !valid {

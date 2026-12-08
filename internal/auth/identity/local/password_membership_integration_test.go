@@ -29,11 +29,11 @@ func newMemberRig(t *testing.T, ctx context.Context) *memberRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids, err := identity.New(identity.Config{Pool: rig.env.runtime, Schema: schema, UsersOwnedByAuth: true})
+	ids, err := identity.New(identity.Config{Pool: rig.env.runtime, Schema: schema})
 	if err != nil {
 		t.Fatal(err)
 	}
-	members, err := membership.New(membership.Config{Pool: rig.env.runtime, Schema: schema, OwnsUsers: true, Sessions: rig.sessions})
+	members, err := membership.New(membership.Config{Pool: rig.env.runtime, Schema: schema, Sessions: rig.sessions})
 	if err != nil {
 		t.Fatal(err)
 	}

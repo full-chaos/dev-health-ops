@@ -90,20 +90,12 @@ type Options struct {
 	// missing table or column is a failed release, not an auth-only database
 	// or a schema before the revision that adds the column.
 	RequirePublicTables bool
-	// UsersOwned is the users-owned switch (AUTH_USERS_OWNED): the runtime role
-	// holds UsersWriteGrant on public.users. Off, it holds no write privilege
-	// there, and the grants pass revokes any it held.
-	UsersOwned bool
 	// SSOProvidersOwned is the SSO providers switch (AUTH_SSO_PROVIDERS_OWNED): the runtime role holds SSOProviderOwn on
 	// public.sso_providers. Off, it holds none of it, and the grants pass revokes any it held.
 	SSOProvidersOwned bool
 	// OrgWritesOwned is the organization writes switch (AUTH_ORG_WRITES_OWNED): the runtime role holds
 	// OrganizationWriteGrants on public.organizations. Off, it holds none of it, and the grants pass revokes any it held.
 	OrgWritesOwned bool
-	// DeferNarrowing keeps, with the acknowledgement, every lost grant the
-	// users-owned switch gives (the 4->3 flip-back release, whose old owned
-	// pods still serve); the rest narrows. See defer_narrowing.go.
-	DeferNarrowing bool
 	// PlatformRolesOwned is the platform roles switch (AUTH_PLATFORM_ROLES_OWNED):
 	// each session reader role also holds PlatformRoleReaderColumns. Off, it
 	// holds the session read alone; turning it off is a narrowing.
@@ -136,6 +128,11 @@ type Options struct {
 	// LockAttempts is how many times in all a migration whose lock wait timed
 	// out is tried. Zero means DefaultMigrationLockAttempts.
 	LockAttempts int
+
+	// formerReaderPass turns on the former workload reader revoke (former_workload_readers.go). Only apply sets it: the
+	// auth-migrate run holds every reader list, while the auth-grants Job runs Grants without them, where a listed
+	// reader would look like a former one.
+	formerReaderPass bool
 }
 
 // lockPolicy is the lock timeout and the attempt count a migration runs with.
@@ -380,6 +377,7 @@ func apply(ctx context.Context, pool migrationPool, options Options) (Result, er
 		)
 	}
 
+	options.formerReaderPass = true
 	return applyGrantsAndVerify(ctx, conn, options, logger, result)
 }
 
@@ -458,8 +456,7 @@ func applyGrantsAndVerify(ctx context.Context, conn pooledConn, options Options,
 	if err := migratorGrantOptionPrecheck(ctx, conn, options); err != nil {
 		return result, err
 	}
-	var retained []GrantRecord
-	if err := applyRuntimeGrants(ctx, conn.Conn(), RuntimePosture(), options, &retained); err != nil {
+	if err := applyRuntimeGrants(ctx, conn.Conn(), RuntimePosture(), options); err != nil {
 		return result, err
 	}
 	logger.InfoContext(
@@ -490,7 +487,6 @@ func applyGrantsAndVerify(ctx context.Context, conn pooledConn, options Options,
 	if err != nil {
 		return result, err
 	}
-	violations = excuseRetained(violations, retained)
 	writerViolations, err := functionWritersViolations(ctx, conn, options)
 	if err != nil {
 		return result, err

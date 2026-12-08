@@ -90,6 +90,7 @@ func TestAIImpactIncidentsCountOnceForOneTeamAgainstRealClickHouse(t *testing.T)
 	}
 	defer conn.Close()
 	chschema.CreateTables(ctx, t, conn, "git_pull_requests", "git_pull_request_reviews")
+	chschema.CreateTables(ctx, t, conn, "repos")
 	for _, statement := range aiImpactIncidentTeamSchema() {
 		if err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("schema: %v\nstatement: %s", err, statement)

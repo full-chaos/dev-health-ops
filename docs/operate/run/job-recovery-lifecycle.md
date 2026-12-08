@@ -373,6 +373,52 @@ gauge above keeps its last value and the counter in the last row rises, so a
 flat set of strand counters with that counter moving is an idle repair, not a
 stopped one.
 
+### Strand repair counters
+
+The strand repair rearms a delivered outbox row whose domain row is still
+unfinished after its River job ended. A candidate it refuses to rearm is
+counted, not dropped, so a refusal that climbs while nothing is rearmed is
+visible.
+
+| Metric | Meaning |
+| --- | --- |
+| `worker_outbox_reconciler_strands_rearmed_total` | Stranded daily-metrics and work-graph deliveries the repair rearmed. |
+| `worker_outbox_reconciler_provider_unit_strands_rearmed_total` | Provider-unit deliveries rearmed after their River job went terminal while the unit was still dispatching. Kept apart from the line above on purpose. |
+| `worker_outbox_reconciler_strand_jobs_skipped_live_total` | Candidates left alone because their River delivery was not terminal. A count that climbs while nothing is rearmed points at a River rescuer that has stopped. |
+| `worker_outbox_reconciler_strand_claims_live_total` | Candidates left alone because their idempotency claim was still live. |
+| `worker_outbox_reconciler_strand_claims_settled_total` | Candidates left alone because their idempotency claim had already settled. Rearming cannot help here (a fresh delivery is acknowledged as a duplicate), so a non-zero value needs another remedy. |
+| `worker_outbox_reconciler_strand_race_lost_total` | Candidates that no longer matched under the phase-3 lock, for example when two replicas contend. |
+| `worker_outbox_reconciler_strand_job_identity_total` | Delivered outbox rows whose River job args do not name the row's domain row. |
+
+`strand_job_identity_total` is read-only: the repair cannot rearm such a row,
+because the job it points at belongs to something else. The code names an id
+reused after a partial restore and a job edited by hand as causes. The strand
+surveys bind the job to the domain row, so they never select these rows, and
+this counter and its log line are the only trace. One WARN line per row reads
+`delivered outbox row points at a river job that does not name its domain row`
+with `outbox_id`, `river_job_id` and `job_kind`; it holds ids only, nothing
+from the job args. The survey runs at most once every 10 minutes, so the
+counter moves in steps. When it is non-zero, take the ids from the log line and
+inspect that outbox row and River job by hand. Nothing repairs it for you.
+
+### Relay and loop signals
+
+Help text from the registration, verbatim.
+
+| Metric | Meaning |
+| --- | --- |
+| `worker_outbox_reconciler_claimed_total` | Outbox rows claimed by the reconciler. |
+| `worker_outbox_reconciler_delivered_total` | Outbox rows delivered to River by the reconciler. |
+| `worker_outbox_reconciler_retried_total` | Outbox rows scheduled for relay retry by the reconciler. |
+| `worker_outbox_reconciler_dead_total` | Outbox rows terminalized by the reconciler. |
+| `worker_outbox_reconciler_lease_lost_total` | Outbox claims lost before reconciliation completed. |
+| `worker_outbox_reconciler_paused_kinds_skipped_total` | Route kinds a relay step left unclaimed because their route is paused, once per kind per step. |
+| `worker_outbox_reconciler_post_repair_contract_rejections_recovered_total` | Post-repair provider contract rejections recovered by the reconciler. |
+| `worker_outbox_reconciler_step_failures_total` | Relay.Step failures absorbed by the reconciler loop, including ones that never crossed the readiness degrade threshold. |
+| `worker_outbox_reconciler_degraded` | Gauge: whether the reconciler loop has failed its last consecutive Relay.Step calls past the readiness threshold. One success clears it. |
+| `worker_outbox_reconciler_up` | Gauge: whether the reconciler loop is currently healthy. |
+| `worker_outbox_reconciler_last_success_age_seconds` | Gauge: age of the last successful reconciler step. |
+
 ### Counting the class
 
 ```sh

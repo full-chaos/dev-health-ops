@@ -49,9 +49,6 @@ spec:
             {{- with include "dev-health.authAckGrantNarrowing" . }}
             - {{ . | quote }}
             {{- end }}
-            {{- with include "dev-health.authDeferGrantNarrowing" . }}
-            - {{ . | quote }}
-            {{- end }}
           imagePullPolicy: {{ $m.image.pullPolicy }}
           env:
             - name: AUTH_MIGRATION_DATABASE_URI
@@ -70,6 +67,10 @@ spec:
             {{- end }}
             {{- if eq (include "dev-health.ssoProvidersOwned" .) "true" }}
             - name: AUTH_SSO_PROVIDERS_OWNED
+              value: "true"
+            {{- end }}
+            {{- if eq (include "dev-health.orgWritesOwned" .) "true" }}
+            - name: AUTH_ORG_WRITES_OWNED
               value: "true"
             {{- end }}
             {{- with $m.sessionReaderRoles }}
@@ -107,6 +108,9 @@ spec:
               value: {{ . | quote }}
             - name: AUTH_REPO_IDENTITY_CALLER_ROLES
               value: {{ join "," $m.repoIdentity.callerRoles | quote }}
+            {{- end }}
+            {{- with include "dev-health.otelEnabledEnv" (dict "context" $ "extraEnv" (list)) }}
+            {{- . | trim | nindent 12 }}
             {{- end }}
           resources:
             {{- toYaml $m.resources | nindent 12 }}

@@ -17,11 +17,9 @@ type contextKey struct{}
 
 var claimsKey = contextKey{}
 
-// Claims is the narrow view of principal.Claims a resolver needs to
-// authorize a request -- declared here rather than importing
-// principal.Claims directly so this package has no dependency on the
-// verifier's JWT/jwx machinery, only on the fields a resolver actually
-// checks.
+// Claims is the narrow view of the caller a resolver needs to authorize a
+// request: only the fields a resolver actually checks, with no dependency on
+// any verifier's JWT machinery.
 type Claims struct {
 	OrgID string
 	// Role and IsSuperuser are copied from the verified envelope only. A

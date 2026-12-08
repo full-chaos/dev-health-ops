@@ -10,6 +10,7 @@ import (
 	stdclickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	dhclickhouse "github.com/full-chaos/dev-health-go/clickhouse"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/chschema"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/containers"
 )
 
@@ -35,14 +36,7 @@ func TestFetchRepoIdentitiesNamesARenamedGitLabRepositoryByItsMintedPath(t *test
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if err := conn.Exec(ctx, `CREATE TABLE repos (
-    id UUID, repo String, ref Nullable(String), created_at DateTime64(3, 'UTC'),
-    settings Nullable(String), tags Nullable(String), last_synced DateTime64(3, 'UTC'),
-    org_id String DEFAULT 'default', provider String DEFAULT 'unknown', source_id Nullable(UUID),
-    provider_repo_id String DEFAULT '', identity_path String DEFAULT ''
-) ENGINE = ReplacingMergeTree(last_synced) ORDER BY (org_id, id)`); err != nil {
-		t.Fatal(err)
-	}
+	chschema.CreateTables(ctx, t, conn, "repos")
 	const org = "chaos-3383"
 	renamed, github := "c7198fbc-1945-3717-05d8-eb78866b4e79", "1ebaec64-a77c-6b80-bc85-38e95e16d90e"
 	plain := "4b6f1e0a-0b1f-4c39-9a37-1d5e0c3f6a11"

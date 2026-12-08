@@ -49,7 +49,7 @@ func emittedPublicGrants(t *testing.T) map[string]bool {
 	t.Helper()
 	ctx := context.Background()
 	logger := slog.New(slog.DiscardHandler)
-	options := Options{Schema: "auth", RuntimeRole: "rt", UsersOwned: true, SSOProvidersOwned: true, OrgWritesOwned: true, RequirePublicTables: true}
+	options := Options{Schema: "auth", RuntimeRole: "rt", SSOProvidersOwned: true, OrgWritesOwned: true, RequirePublicTables: true}
 	builders := map[string]func() ([]string, error){
 		"publicRead": func() ([]string, error) { return publicReadStatements(ctx, presentQuerier{}, options, logger) },
 		"usersWrite": func() ([]string, error) { return usersWriteStatements(ctx, presentQuerier{}, options, logger) },

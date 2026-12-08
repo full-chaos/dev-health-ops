@@ -210,10 +210,15 @@ const OffStreamRepositoryIdentity = "repository_identity"
 // Legacy parity: the Python provider CRUD (api/services/sso.py create/update/delete_provider) wrote no outbox event.
 const OffStreamSSOProviderConfig = "sso_provider_config"
 
+// OffStreamSSODomainProof marks an SSO domain proof write (internal/auth/ssodomainproof: issue, check, delete): it has
+// no provisioning event. Consumers: the stream has no domain proof aggregate, and the only reader of the table is
+// auth-service itself, live.
+const OffStreamSSODomainProof = "sso_domain_proof"
+
 var offStreamReasons = map[string]bool{
 	OffStreamSessionLifecycle: true, OffStreamLinkCredentialLifecycle: true, OffStreamSigningKeyLifecycle: true,
 	OffStreamWorkloadRegistry: true, OffStreamRestoreFence: true, OffStreamCredentialProjection: true, OffStreamRepositoryIdentity: true,
-	OffStreamSSOProviderConfig: true,
+	OffStreamSSOProviderConfig: true, OffStreamSSODomainProof: true,
 }
 
 // TxOps is what a mutation may do inside the transaction.

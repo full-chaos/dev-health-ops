@@ -32,7 +32,6 @@ import (
 )
 
 var (
-	ErrNotOwned = errors.New("orgdeprovision: auth-service does not own users, so go-api writes memberships and invites")
 	ErrNotFound = errors.New("orgdeprovision: the organization is not in the auth schema")
 	ErrDenied   = errors.New("orgdeprovision: the actor may not deprovision the organization")
 	// ErrStateMoved: the organization's rows kept changing while the
@@ -289,6 +288,11 @@ func (s *Service) once(ctx context.Context, in Input, p plan) (*Result, error) {
 			if freed != p.freeSlug {
 				return membership.ErrStateMoved
 			}
+			// go-api's row goes inactive with the deprovision (AUTH_ORG_WRITES_OWNED; off, nothing), even when auth
+			// suspended the organization before.
+			if err := s.orgs.ApplyPublicInactive(ctx, tx, in.OrgID); err != nil {
+				return err
+			}
 			if !active {
 				return nil
 			}
@@ -334,9 +338,6 @@ func authorize(ctx context.Context, tx audit.TxOps, in Input) error {
 }
 
 func storeErr(err error) error {
-	if errors.Is(err, membership.ErrNotOwned) || errors.Is(err, invite.ErrNotOwned) {
-		return ErrNotOwned
-	}
 	return fmt.Errorf("%w: plan: %w", ErrStore, err)
 }
 
@@ -373,8 +374,6 @@ func outcomeLabel(err error) string {
 		return "not_found"
 	case errors.Is(err, ErrDenied):
 		return "denied"
-	case errors.Is(err, ErrNotOwned):
-		return "not_owned"
 	case errors.Is(err, ErrStateMoved):
 		return "state_moved"
 	}

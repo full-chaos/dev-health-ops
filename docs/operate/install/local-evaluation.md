@@ -29,7 +29,8 @@ auth-service and its one-shot jobs, because go-api waits for them:
   credentials (sign-up, e-mail verification, password reset) and social sign-in
   (`AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN`, `AUTH_PROXY_CREDENTIALS` and `AUTH_PROXY_SOCIAL`
   are `true`). OIDC sign-in stays on go-api. SAML sign-in goes through auth-service
-  (`AUTH_PROXY_SAML=true`). With forwarding off, go-api answers 503. Sessions without local login is refused: it picks
+  (`AUTH_PROXY_SAML=true`). go-api does not start with sessions, local login or credentials forwarding off: the start
+  error names the three variables and the fix. Sessions without local login is refused: it picks
   the earliest-join organization at login and records the gateway IP.
 - auth-service owns users (`AUTH_USERS_OWNED=true`, production's phase 4) and mints the EdDSA access
   token (`AUTH_ACCESS_TOKEN_CLASS=eddsa`, audience `dev-health-api`). go-api does not mint an HS256
@@ -65,11 +66,11 @@ local CA:
 A browser does not call the issuer. To open the issuer URL in a browser, import
 `auth-issuer-ca.pem` into the browser's trust store.
 
-Before auth-service serves, the `auth-users-backfill` job runs the seed tool: it copies `public.users`
-into the auth schema (`dho auth users-backfill -insert-only`, with users owned, as every venue runs).
-The seed tool creates the auth users that are missing and never changes an existing one. Without the copy,
-auth-service does not become ready (`users_owned`): a fresh database already holds one service user,
-and an older database can hold more. The job runs on every `docker compose up`.
+Before auth-service serves, the `auth-users-backfill` job runs the seed tool: it creates the auth users that `public.users`
+holds and the auth schema does not (`dho auth users-backfill -insert-only`, with users owned, as every venue runs).
+The seed tool creates the auth users that are missing and never changes an existing one. Without the copy, a user
+that only `public.users` holds cannot sign in: a fresh database already holds one service user, and an older database
+can hold more. The job runs on every `docker compose up`.
 
 `docker compose down -v` removes both volumes and the registry with the database, so the next `up`
 starts clean. If only the credential volume is lost, the registry still holds the live credential and

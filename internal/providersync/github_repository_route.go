@@ -75,6 +75,9 @@ type repositoryRow struct {
 	// IdentityPath is the path ID was minted from; empty when the route does
 	// not state it, and then the held path is kept.
 	IdentityPath string `json:"identity_path,omitempty"`
+	// IsDeleted is 1 on a tombstone version (CHAOS-9235): the provider no longer shows the repository to the integration.
+	IsDeleted uint8      `json:"is_deleted,omitempty"`
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 }
 
 // repositorySettings defines the GitHub repository settings fields. The
@@ -132,7 +135,7 @@ func (handler GitHubRepositoryRouteHandler) now() time.Time {
 func (handler GitHubRepositoryRouteHandler) Collect(
 	ctx context.Context,
 	claim Claim,
-	_ providerfoundation.Credential,
+	credential providerfoundation.Credential,
 	client *providerfoundation.HTTPClient,
 	normalizedAt time.Time,
 ) (CompleteRouteBatch, error) {
@@ -157,6 +160,9 @@ func (handler GitHubRepositoryRouteHandler) Collect(
 	var payload gitHubRepositoryPayload
 	path := providerRelativePath(&counted, "repos", owner, repository)
 	if err := fetchObjectRoute(ctx, &counted, githubRepoRoute, path, &payload); err != nil {
+		if batch, tombstoned := githubRepositoryTombstone(ctx, handler.RepoIdentity, claim, credential, &counted, err, normalizedAt, &requests); tombstoned {
+			return batch, nil
+		}
 		return CompleteRouteBatch{}, err
 	}
 	fullName := payload.FullName

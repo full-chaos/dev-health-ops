@@ -29,23 +29,24 @@ func lookupOf(value string, set bool) func(string) (string, bool) {
 	}
 }
 
+// A value that is not true or false is not valid and reads as on (fail closed), never as off.
 func TestPlatformRolesOwnedFromLookup(t *testing.T) {
 	for _, tc := range []struct {
-		value   string
-		set     bool
-		on, bad bool
+		value     string
+		set       bool
+		on, valid bool
 	}{
-		{"", false, false, false},
-		{"", true, false, false},
-		{"false", true, false, false},
-		{" TRUE ", true, true, false},
-		{"true", true, true, false},
-		{"yes", true, false, true},
-		{"1", true, false, true},
+		{"", false, false, true},
+		{"", true, false, true},
+		{"false", true, false, true},
+		{" TRUE ", true, true, true},
+		{"true", true, true, true},
+		{"yes", true, true, false},
+		{"1", true, true, false},
 	} {
-		on, err := OwnedFromLookup(lookupOf(tc.value, tc.set))
-		if on != tc.on || (err != nil) != tc.bad {
-			t.Errorf("%q (set %v): on=%v err=%v, want on=%v bad=%v", tc.value, tc.set, on, err, tc.on, tc.bad)
+		on, valid := OwnedFromLookup(lookupOf(tc.value, tc.set))
+		if on != tc.on || valid != tc.valid {
+			t.Errorf("%q (set %v): on=%v valid=%v, want on=%v valid=%v", tc.value, tc.set, on, valid, tc.on, tc.valid)
 		}
 	}
 }

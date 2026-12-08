@@ -10,8 +10,8 @@
 // writes one internal_service_credential_audits row per outcome.
 // CHAOS-7181: apiservice mounts these routes on the internal listener only
 // (apiservice.InternalRoutes); the public api listener has none. The
-// agent_context_runtime entitlement decision (ask_dev OR the legacy grant since
-// CHAOS-3695, store.go Lookup) is ported in full via internal/api/licensing.
+// agent_context_runtime entitlement decision (the agent_context_runtime grant only,
+// CHAOS-14926; store.go Lookup) is ported in full via internal/api/licensing.
 //
 // Entitlement route answers (acr's client depends on these):
 //   - 200 grants body: the org exists and is active (is_active false: 404 acr_organization_disabled, not "gone").
@@ -180,7 +180,7 @@ func entitlementHandler(store EntitlementStore, auth routeAuth, logger *slog.Log
 				body.Set("acr_service_model", entitlement.ACRServiceModel)
 				body.Set("platform_model_fallback", entitlement.PlatformModelFallback)
 				writeModel(w, http.StatusOK, body)
-			}, slog.String("acr_entitlement_basis", entitlement.ACRBasis))
+			})
 		case errors.Is(err, ErrOrgDisabled):
 			finish(outcomeOrgDisabled, func() {
 				body := pyjson.NewObject()

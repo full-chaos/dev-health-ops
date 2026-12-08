@@ -32,7 +32,6 @@ const (
 // Errors. The lookup and authorization refusals are the membership ones, so an
 // Authorize built for the membership verbs refuses the same way here.
 var (
-	ErrNotOwned          = membership.ErrNotOwned
 	ErrDenied            = membership.ErrDenied
 	ErrSuperuserRequired = membership.ErrSuperuserRequired
 	ErrOrgNotFound       = membership.ErrOrgNotFound

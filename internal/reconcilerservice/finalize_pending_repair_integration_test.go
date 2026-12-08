@@ -57,6 +57,7 @@ type finalizePendingVenue struct {
 type sqlRecorder struct {
 	mu         sync.Mutex
 	statements []string
+	arguments  [][]any
 	// stall, when set, holds the next statement that contains it (and stallArg,
 	// when set, as an arg) until its context ends: a redrive past its deadline.
 	stall, stallArg string
@@ -65,6 +66,7 @@ type sqlRecorder struct {
 func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	recorder.mu.Lock()
 	recorder.statements = append(recorder.statements, data.SQL)
+	recorder.arguments = append(recorder.arguments, data.Args)
 	stall := recorder.stall != "" && strings.Contains(data.SQL, recorder.stall) && recorder.stallArgIn(data.Args)
 	if stall {
 		recorder.stall, recorder.stallArg = "", ""
@@ -86,7 +88,7 @@ func (*sqlRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndD
 
 func (recorder *sqlRecorder) reset() {
 	recorder.mu.Lock()
-	recorder.statements = nil
+	recorder.statements, recorder.arguments = nil, nil
 	recorder.mu.Unlock()
 }
 
@@ -942,10 +944,14 @@ func (venue *finalizePendingVenue) publishOrdinaryFinalize(t *testing.T, ctx con
 
 // F2 + F5: a redrive blocked on a held run row lock ends at its per-run
 // deadline. The Step returns while the lock is STILL held (so the deadline,
-// not the lock release, ended the wait), with no error, one {redrive, deadline}
-// failure, the newer candidate redriven in the same Step and the ordinary due
-// row delivered. After the lock is gone, a later pass redrives the run
-// (within staleFinalizePassBound passes, deadline misses only before it).
+// not the lock release, ended the wait), with no error, nothing deferred, the
+// ordinary due row delivered and the newer candidate TRIED in the same Step:
+// redriven (one {redrive, deadline} failure) or past its own per-run deadline
+// (two). A failure is counted, never returned, and the pass goes on
+// (internal/joboutbox/stale_finalize_repair.go:54-55). The newer run redriven
+// in the SAME Step is not pinned: the 200 ms per-run deadline is a prod
+// constant with no seam (CHAOS-15174). After the lock is gone, later passes
+// redrive both runs, once each (within staleFinalizePassBound passes).
 func lockedRunDeadlineCell(t *testing.T, newerStall string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -982,6 +988,7 @@ func lockedRunDeadlineCell(t *testing.T, newerStall string) {
 		_ = lockTx.Rollback(context.WithoutCancel(ctx))
 	}()
 
+	venue.domainSQL.reset()
 	venue.domainSQL.stallNextFor(newerStall, newer)
 	result, err := venue.relay.Step(ctx, time.Now().UTC().Add(time.Second), 10)
 	mark("step returned")
@@ -993,12 +1000,17 @@ func lockedRunDeadlineCell(t *testing.T, newerStall string) {
 	if strings.Join(order, ", ") != "step returned, lock released" {
 		t.Fatalf("order %v, want Step to return while the lock was still held", order)
 	}
-	wantFailures := []joboutbox.StaleFinalizeFailure{{Step: joboutbox.StaleFinalizeStepRedrive, Class: joboutbox.StaleFinalizeClassDeadline}}
-	if !equalFailures(result.StaleFinalizeFailures, wantFailures) {
-		t.Fatalf("failures %+v, want %+v", result.StaleFinalizeFailures, wantFailures)
-	}
-	if len(result.StaleFinalizeRedriven) != 1 || result.StaleFinalizeRedriven[0] != newer {
-		t.Fatalf("redriven %v, want the newer candidate in the same Step", result.StaleFinalizeRedriven)
+	deadline := joboutbox.StaleFinalizeFailure{Step: joboutbox.StaleFinalizeStepRedrive, Class: joboutbox.StaleFinalizeClassDeadline}
+	newerTried := venue.domainSQL.sawContainingFor("FOR UPDATE OF run", newer)
+	newerRows := venue.redriveRows(t, ctx, newer)
+	redrove := equalFailures(result.StaleFinalizeFailures, []joboutbox.StaleFinalizeFailure{deadline}) &&
+		len(result.StaleFinalizeRedriven) == 1 && result.StaleFinalizeRedriven[0] == newer
+	missed := equalFailures(result.StaleFinalizeFailures, []joboutbox.StaleFinalizeFailure{deadline, deadline}) &&
+		len(result.StaleFinalizeRedriven) == 0 && newerTried && newerRows <= 1
+	if result.StaleFinalizeDeferred != 0 || !(redrove || missed) || (newerStall != "" && !missed) {
+		t.Fatalf("failures %+v redriven %v deferred %d, newer tried %t with %d redrive rows; want nothing deferred and "+
+			"one deadline with the newer run redriven, or two deadlines with the newer run tried and at most 1 row (stalled: %t)",
+			result.StaleFinalizeFailures, result.StaleFinalizeRedriven, result.StaleFinalizeDeferred, newerTried, newerRows, newerStall != "")
 	}
 	if _, riverJobs := venue.finalizeTrace(t, ctx, ordinary); riverJobs != 1 || result.Delivered < 1 {
 		t.Fatalf("ordinary row: %d River jobs, %d delivered, want it delivered in the same Step", riverJobs, result.Delivered)
@@ -1007,9 +1019,15 @@ func lockedRunDeadlineCell(t *testing.T, newerStall string) {
 		t.Fatalf("the locked run got %d redrive rows during the lock, want 0", got)
 	}
 
-	venue.stepUntilRedriven(t, ctx, time.Now().UTC().Add(11*time.Minute), locked)
-	if rows := venue.redriveRows(t, ctx, locked); rows != 1 {
-		t.Fatalf("after the lock: %d redrive rows of the formerly locked run, want 1", rows)
+	waiting := []string{locked}
+	if venue.redriveRows(t, ctx, newer) == 0 {
+		waiting = append(waiting, newer)
+	}
+	venue.stepUntilAllRedriven(t, ctx, time.Now().UTC().Add(11*time.Minute), 10, waiting...)
+	for _, runID := range []string{locked, newer} {
+		if rows := venue.redriveRows(t, ctx, runID); rows != 1 {
+			t.Fatalf("after the lock: run %s has %d redrive rows, want 1 (locked %s, newer %s)", runID, rows, locked, newer)
+		}
 	}
 }
 
@@ -1029,11 +1047,25 @@ func (recorder *sqlRecorder) stallNextFor(fragment, arg string) {
 
 // stallArgIn reports whether args hold stallArg; the caller holds mu.
 func (recorder *sqlRecorder) stallArgIn(args []any) bool {
-	if recorder.stallArg == "" {
-		return true
+	return recorder.stallArg == "" || holdsStringArg(args, recorder.stallArg)
+}
+
+// sawContainingFor reports whether a statement holding fragment was sent with
+// arg among its args.
+func (recorder *sqlRecorder) sawContainingFor(fragment, arg string) bool {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	for index, statement := range recorder.statements {
+		if strings.Contains(statement, fragment) && holdsStringArg(recorder.arguments[index], arg) {
+			return true
+		}
 	}
+	return false
+}
+
+func holdsStringArg(args []any, want string) bool {
 	for _, arg := range args {
-		if value, ok := arg.(string); ok && value == recorder.stallArg {
+		if value, ok := arg.(string); ok && value == want {
 			return true
 		}
 	}

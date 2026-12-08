@@ -117,6 +117,7 @@ var gitTableSites = map[string]gitTableSite{
 	"queryapi/quadrant/quadrant.go:RepoMetrics":                                                                           {1, "DEDUPED", "metric spec table; dedupFrom wraps it in FINAL"},
 	"queryapi/quadrant/quadrant.go:replacingMergeTreeTables":                                                              {1, "NAMES", "the FINAL table list of dedupFrom"},
 	"queryapi/reviewedges/people.go:pullRequestAuthorNamesSQL":                                                            {1, "DEDUPED", "FINAL"},
+	"queryapi/reviewedges/reviewedges.go:ExcludedIdentitiesFragment":                                                      {1, "SAFE", "raw set membership, no FINAL by decided scope: a (repo, identity) with any stored row stated bot is left out, an older bot version too until it merges away"},
 	"queryapi/workgraph/displaynames.go:resolvePRDisplayNames":                                                            {1, "DEDUPED", "FINAL"},
 	"queryapi/workgraph/pr.go:PRCoreRowExists":                                                                            {1, "SAFE", "raw existence read, LIMIT 1: a version never makes a row stop existing"},
 	"queryapi/workgraph/pr.go:FetchPRCoreRow":                                                                             {1, "DEDUPED", "FINAL"},

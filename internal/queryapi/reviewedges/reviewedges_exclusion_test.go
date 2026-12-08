@@ -9,8 +9,9 @@ import (
 
 // CHAOS-7787: bots (login ends in "[bot]") and self pairs are excluded at read time, inside the
 // inner WHERE that both the row query and the count query share, before the dedup and the LIMIT.
+// CHAOS-7987 adds the provider-flagged bots (reviewedges_provider_bot_test.go).
 
-func TestExclusion_FragmentHasExactlyTheThreeClauses(t *testing.T) {
+func TestExclusion_FragmentHasExactlyTheFiveClauses(t *testing.T) {
 	f := norm(ExcludedIdentitiesFragment)
 	for _, want := range []string{
 		"AND NOT endsWith(lowerUTF8(trimBoth(reviewer)), '[bot]')",
@@ -21,8 +22,8 @@ func TestExclusion_FragmentHasExactlyTheThreeClauses(t *testing.T) {
 			t.Errorf("fragment lacks %q: %s", want, f)
 		}
 	}
-	if strings.Count(f, "AND ") != 3 {
-		t.Errorf("fragment must hold exactly three clauses (no other heuristic): %s", f)
+	if strings.Count(f, "NOT IN (") != 2 || strings.Count(f, "AND ") != 11 {
+		t.Errorf("fragment must hold exactly five clauses, two of them the provider flag (no other heuristic): %s", f)
 	}
 }
 

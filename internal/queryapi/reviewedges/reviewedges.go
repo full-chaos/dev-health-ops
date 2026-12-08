@@ -38,10 +38,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/full-chaos/dev-health-go/clickhouse"
 
+	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
@@ -82,17 +86,64 @@ func clampLimit(limit int) int {
 // rows is the same as filtering the deduplicated pairs.
 //
 //   - A bot is a login ending in "[bot]" (GitHub reserves the bracketed login for App actors; the
-//     same test teamattribution uses). GitHub's `type: Bot` is NOT used: it is not stored.
+//     same test teamattribution uses).
+//   - A bot is also an identity the provider flags as one on that repository (CHAOS-7987): a raw
+//     review row of the caller's org with reviewer_type 'bot', or a pull request row with
+//     author_type 'bot'. A GitHub review author's login carries no "[bot]" suffix, so only this flag
+//     catches a GitHub bot reviewer. Each flagged row gives the key the daily job writes for it
+//     (NormalizeGitIdentity: the stripped email, else the stripped name; a reviewer is the stripped
+//     name) and the plain stored value. An empty key and the daily placeholder "unknown" are never
+//     keys. The key is (repository, identity): one flagged row cuts every edge of that identity on
+//     that repository, older days included. GitLab states the flag for an author only.
 //   - A self pair is reviewer = author, compared lower-cased and trimmed. Reviewer is the login or
 //     display name and author is the email when there is one, so only the same-string case is
 //     caught.
 //
 // The golden test (which pins this statement to the python-recorded text) strips exactly this
 // fragment and nothing else.
-const ExcludedIdentitiesFragment = `
+var ExcludedIdentitiesFragment = `
               AND NOT endsWith(lowerUTF8(trimBoth(reviewer)), '[bot]')
               AND NOT endsWith(lowerUTF8(trimBoth(author)), '[bot]')
-              AND lowerUTF8(trimBoth(reviewer)) != lowerUTF8(trimBoth(author))`
+              AND lowerUTF8(trimBoth(reviewer)) != lowerUTF8(trimBoth(author))
+              AND (repo_id, reviewer) NOT IN (
+                  SELECT repo_id, bot_key FROM git_pull_request_reviews
+                  ARRAY JOIN [` + stripSQL("reviewer") + `, reviewer] AS bot_key
+                  WHERE org_id = {org_id:String} AND reviewer_type = 'bot'
+                    AND bot_key != '' AND bot_key != 'unknown'
+              )
+              AND (repo_id, author) NOT IN (
+                  SELECT repo_id, bot_key FROM git_pull_requests
+                  ARRAY JOIN [if(` + stripSQL("ifNull(author_email, '')") + ` != '', ` + stripSQL("ifNull(author_email, '')") + `,
+                      ` + stripSQL("ifNull(author_name, '')") + `), ifNull(author_name, '')] AS bot_key
+                  WHERE org_id = {org_id:String} AND author_type = 'bot'
+                    AND bot_key != '' AND bot_key != 'unknown'
+              )`
+
+// stripSQL is pythonparity.Strip of a ClickHouse String expression: the strip NormalizeGitIdentity applies when the
+// daily job writes an edge key. ClickHouse trimBoth trims only ' '.
+func stripSQL(expr string) string {
+	return "replaceRegexpAll(" + expr + ", '" + pythonStripPattern + "', '')"
+}
+
+// pythonStripPattern matches a leading or trailing run of pythonparity.IsSpace runes. Each rune is a literal
+// alternative, not a class member: a class would split a multi-byte rune into bytes if the regex engine runs in byte
+// mode (deploymentstatus.CanceledExclusionSQL uses the same form).
+var pythonStripPattern = func() string {
+	var alternatives []string
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !pythonparity.IsSpace(r) {
+			continue
+		}
+		if r < utf8.RuneSelf {
+			// Doubled backslash: the SQL string literal unescapes it once.
+			alternatives = append(alternatives, fmt.Sprintf(`\\x%02x`, r))
+			continue
+		}
+		alternatives = append(alternatives, string(r))
+	}
+	run := "(?:" + strings.Join(alternatives, "|") + ")+"
+	return "^" + run + "|" + run + "$"
+}()
 
 // Resolve ports resolve_review_edges/_fetch_review_edges. orgID must
 // already be the AUTHORIZED org (the caller's verified envelope claim,

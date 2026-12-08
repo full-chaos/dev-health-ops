@@ -469,7 +469,7 @@ Two in-archive member skips are recorded the same way: `compression_ratio`
 cause); a second member of the same artifact with the same cause, or a second read of the same artifact, adds to the count
 but not to the sample. A walk that reads a run again inside one unit (a re-anchored page, or the inclusive boundary second
 of a peeled range) does not count a deterministic skip again while its marker is still in the sample: `artifact_expired`,
-`artifact_oversized`, `unreadable_archive`, `per_run_cap` of an artifact refused by the run's artifact cap or report bounds, and the member
+`artifact_oversized`, `unreadable_archive`, `per_run_cap` of an artifact refused by the run's artifact cap or report bounds, the aggregate markers (`aggregate_of_parts`, `aggregate_mismatch`), and the member
 causes (`malformed`, `unreadable`, `unsafe_doctype`, `compression_ratio`, `archive_entry_cap`). The run's completeness
 row still carries the loss. These cases still count
 again, by design:
@@ -509,6 +509,8 @@ evicted) — it is logged in the structured `slog.Info` line
 `internal/jobs/providerunit.Handler.observeCicdPartialSuccess` emits
 alongside the counter, the same run-id/artifact-id-in-logs-not-labels
 precedent this file already follows elsewhere.
+The `reason` label names the unit's sole cause, including `page_budget_exhausted`
+or `listing_saturated` from a late-rerun range, and uses `mixed` for several distinct causes.
 
 **Total** unreadability — every artifact the walk observed failing to read —
 is a systematic route condition, such as a proxy or auth edge answering every
@@ -646,6 +648,9 @@ properties of that listing shape the walk:
   runs out, or a second cannot be peeled past, the unit records
   `late_rerun_reports` (`page_budget_exhausted` or `listing_saturated`):
   `reports_complete` stays false and the watermark still advances.
+  For either late-rerun component, `dev_health_cicd_partial_success_total`
+  counts the unit under that cause when it is the only one, or under `mixed`
+  when the unit has several distinct causes.
 
 One case stays unseen: a run rerun more than 7 days after its creation (GitHub
 allows a rerun for 30 days) is not re-read, because no listing key reaches it.

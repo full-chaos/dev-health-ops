@@ -109,6 +109,11 @@ and counts in `dev_health_cicd_partial_success_total` under the reason
 `aggregate_mismatch` when the mismatch is the unit's only cause, else under
 `mixed`.
 
+A unit that advances its watermark with only a late-rerun `page_budget_exhausted`
+or `listing_saturated` cause counts under that reason in
+`dev_health_cicd_partial_success_total`. A unit with several distinct causes
+counts under `mixed`.
+
 A GitHub CI/CD walk also stops at a record bound: a scheduled incremental CI/CD
 unit writes at most 8,200,000 records, a full resync or test-results-only unit at
 most 4,100,000, and a backfill unit at most 40,000,000. A unit stopped at its

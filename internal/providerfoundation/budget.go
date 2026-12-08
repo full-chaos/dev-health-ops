@@ -743,7 +743,10 @@ var metricCicdPartialSuccessReasonVocabulary = map[string]struct{}{
 	"aggregate_of_parts":  {},
 	"aggregate_mismatch":  {},
 	"per_run_page_budget": {},
-	"mixed":               {},
+	// late_rerun_runs and late_rerun_reports advance the watermark on these causes.
+	"listing_saturated":     {},
+	"page_budget_exhausted": {},
+	"mixed":                 {},
 }
 
 // MetricCicdPartialSuccessReasonLabel bounds the RecordCicdPartialSuccess

@@ -618,3 +618,53 @@ func TestGitHubTestsRunReportsStillDropLosslessCopyAndAggregate(t *testing.T) {
 		t.Fatalf("aggregate: committed %d rows, want the parts (%d)", got, want)
 	}
 }
+
+// CHAOS-15085: one run, listed twice in one unit, holds a mismatch group (aggregate 3 of parts 1 and 2, one outcome differs) and
+// a copy pair (5 copies 4). The mismatch keeps the run partial, so the unit reads it again. Each aggregate marker is counted once
+// and sets no overflow flag; the run-level observations count each read.
+func TestGitHubTestsRunReportsAggregateCausesCountOnceAcrossAReRead(t *testing.T) {
+	first, second := part("x", 2, 100), part("y", 2, 100)
+	all := append(append([]fxSuite(nil), first...), second...)
+	aggregate := make([]fxSuite, len(all))
+	for index, suite := range all {
+		aggregate[index] = fxSuite{name: suite.name, cases: append([]fxCase(nil), suite.cases...)}
+	}
+	aggregate[0].cases[1].status = "failed"
+	copied := part("d", 3, 90)
+	artifacts := make([]completenessArtifact, 0, 5)
+	for index, suites := range [][]fxSuite{first, second, aggregate, copied, copied} {
+		artifacts = append(artifacts, completenessArtifact{
+			name: fmt.Sprintf("test-results-%d", index+1),
+			body: githubTestsZip(t, map[string]string{"junit.xml": fxJUnit(suites)}),
+		})
+	}
+	_, final := completenessRows(t, GitHubTestsRouteHandler{}, &completenessDoer{t: t, runs: completenessRuns(1, 1, 1), artifacts: artifacts})
+	causeCount, countTyped := final.Result["skipped_artifact_cause_count"].(map[string]int)
+	causeOverflow, overflowTyped := final.Result["skipped_artifact_cause_overflow"].(map[string]bool)
+	if !countTyped || !overflowTyped {
+		t.Fatalf("cause count %T, cause overflow %T, want map[string]int and map[string]bool",
+			final.Result["skipped_artifact_cause_count"], final.Result["skipped_artifact_cause_overflow"])
+	}
+	for _, cause := range []string{githubTestsAggregateOfPartsCause, githubTestsAggregateMismatchCause} {
+		if causeCount[cause] != 1 || causeOverflow[cause] {
+			t.Errorf("%s: count %d, overflow flag %t; want 1 and false (counts %v)", cause, causeCount[cause], causeOverflow[cause], causeCount)
+		}
+	}
+	sample, _ := final.Result["skipped_artifacts"].([]GitHubTestsSkippedArtifact)
+	wantSample := []GitHubTestsSkippedArtifact{
+		{RunID: "1", ArtifactID: "5", Name: "test-results-5", Cause: githubTestsAggregateOfPartsCause},
+		{RunID: "1", ArtifactID: "3", Name: "test-results-3", Cause: githubTestsAggregateMismatchCause},
+	}
+	incomplete, _ := final.Result[GitHubTestsResultKeyIncomplete].([]GitHubTestsIncomplete)
+	wantIncomplete := []GitHubTestsIncomplete{
+		{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateOfPartsCause, Count: 2},
+		{Component: githubTestsRunReportsComponent, Cause: githubTestsAggregateMismatchCause, Count: 2},
+	}
+	if !slices.Equal(sample, wantSample) || final.Result["skipped_artifacts_overflow"] != 0 || !slices.Equal(incomplete, wantIncomplete) {
+		t.Fatalf("markers %+v, overflow %v, incomplete %+v; want %+v, 0, %+v",
+			sample, final.Result["skipped_artifacts_overflow"], incomplete, wantSample, wantIncomplete)
+	}
+	if final.Watermark == nil {
+		t.Fatal("the watermark was withheld; aggregate_of_parts and aggregate_mismatch advance")
+	}
+}

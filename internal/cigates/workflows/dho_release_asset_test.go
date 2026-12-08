@@ -207,7 +207,7 @@ func TestDhoReleaseAssetRefusesEachDefectClass(t *testing.T) {
 		{"publish loses id-token", mutation{dhoAutoWf, "      contents: write\n      id-token: write\n", "      contents: write\n"}, "dho-publish permissions"},
 		{"publish checks out source", mutation{dhoAutoWf, "    steps:\n      - name: Download the asset files", "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n      - name: Download the asset files"}, "dho-publish has no checkout"},
 		{"clobber returns", mutation{dhoAutoWf, "dist/dho-linux-arm64 dist/dho-linux-arm64.sha256\n", "dist/dho-linux-arm64 dist/dho-linux-arm64.sha256 --clobber\n"}, "no --clobber"},
-		{"an action floats", mutation{dhoProofWf, "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0", "actions/setup-go@v7"}, "not pinned to a 40 hex SHA"},
+		{"an action floats", mutation{dhoProofWf, "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0", "actions/setup-go@v7"}, "not pinned to a 40 hex SHA"},
 		{"the tag is interpolated into run text", mutation{dhoAutoWf, "          set -euo pipefail\n          cd dist\n", "          set -euo pipefail\n          echo ${{ needs.tag-and-release.outputs.new_tag }}\n          cd dist\n"}, "interpolates an expression"},
 		{"the checkout persists credentials", mutation{dhoProofWf, "          fetch-depth: 1\n          persist-credentials: false\n", "          fetch-depth: 1\n"}, "persist-credentials: false"},
 		{"a local reusable workflow returns", mutation{dhoAutoWf, "  dho-build:\n    needs: tag-and-release\n    runs-on: ubuntu-latest\n", "  dho-build:\n    needs: tag-and-release\n    uses: ./.github/workflows/dho-release-asset.yml\n    runs-on: ubuntu-latest\n"}, "reusable workflow"},

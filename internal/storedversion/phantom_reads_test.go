@@ -392,8 +392,7 @@ func phantomCalls(text string, schema phantomSchema) []string {
 // phantomKnownReads are the reads at main that break the rule, keyed by file, function and finding; each row matches
 // exactly one call. They are live findings, not safe sites: a fix of one removes its row (a row with no finding fails).
 var phantomKnownReads = map[string]string{
-	"internal/jobs/metrics/daily/testops_native_clickhouse.go:loadNativeTestopsDefaultBranch: argMax(settings) reads repos without FINAL; settings is Nullable in repos":                         "loadNativeTestopsDefaultBranch reads one column: a newer repos version with settings NULL yields an older version's default branch (CHAOS-15130, code-argued, not reproduced)",
-	"internal/providersync/github_repository_effects_clickhouse.go:repositoryClickHouseEffects.inspectRepository: argMax(deleted_at) reads repos without FINAL; deleted_at is Nullable in repos": "inspectRepository readback: after an un-tombstone version (deleted_at NULL, migration 180) argMax keeps the tombstone's deleted_at beside is_deleted 0, a row never written (CHAOS-15131, code-argued, not reproduced)",
+	"internal/jobs/metrics/daily/testops_native_clickhouse.go:loadNativeTestopsDefaultBranch: argMax(settings) reads repos without FINAL; settings is Nullable in repos": "loadNativeTestopsDefaultBranch reads one column: a newer repos version with settings NULL yields an older version's default branch (CHAOS-15130, code-argued, not reproduced)",
 }
 
 func phantomKnownKey(site, decl, finding string) string {

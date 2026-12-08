@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,8 +20,8 @@ import (
 // of an in-scope key can build a row that never existed (providersync scanWinningPullRequestVersion). Rule: a SQL text
 // that reads an in-scope table (FROM or JOIN <table>) and passes a bare column that is Nullable in that table as the
 // first argument of such a call fails, unless the text reads the table FINAL; a tuple(...) or any other expression as
-// the first argument passes. Comments and string bodies are blanked before any match; a read is FROM or JOIN in
-// capitals, or in any case when the text holds a SELECT.
+// the first argument passes. Comments are skipped, strings are opaque, and quoted identifiers match by decoded
+// name. A read is FROM or JOIN in capitals, or in any case when the text holds a SELECT keyword.
 //
 // The SQL texts are the string literals (a + chain of literals is one text) of non-test .go files under internal/ and
 // the statements of the migration chain (chmigrate.LoadChain). The Nullable columns are parsed from the baseline CREATE
@@ -38,176 +37,333 @@ type phantomText struct{ site, decl, text string }
 
 type phantomFinding struct{ site, decl, text string }
 
-var (
-	phantomCall      = regexp.MustCompile(`(?i)\b(?:argMax|anyLast|any)(?:If)?(?:State)?\s*\(`)
-	phantomBareCol   = regexp.MustCompile(`^(?:\w+\.)?(\w+)$`)
-	phantomAlter     = regexp.MustCompile(`(?is)^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:\w+\.)?(\w+)\s+(.*)$`)
-	phantomAddCol    = regexp.MustCompile(`(?is)^ADD\s+COLUMN\s+(IF\s+NOT\s+EXISTS\s+)?(\w+)\s+(.*)$`)
-	phantomModifyCol = regexp.MustCompile(`(?is)^MODIFY\s+COLUMN\s+(IF\s+EXISTS\s+)?(\w+)\s+(.*)$`)
-	phantomDropCol   = regexp.MustCompile(`(?is)^DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(\w+)$`)
-	phantomRenameCol = regexp.MustCompile(`(?is)^RENAME\s+COLUMN\s+(IF\s+EXISTS\s+)?(\w+)\s+TO\s+(\w+)$`)
-	phantomKeepCols  = regexp.MustCompile(`(?is)^(?:(?:ADD|DROP|MATERIALIZE|CLEAR)\s+(?:INDEX|PROJECTION|CONSTRAINT|STATISTICS)|COMMENT\s+COLUMN|MODIFY\s+(?:SETTING|TTL|COMMENT|ORDER\s+BY)|UPDATE|DELETE)\b`)
-	phantomKeepType  = regexp.MustCompile(`(?is)^(?:DEFAULT|MATERIALIZED|ALIAS|EPHEMERAL|COMMENT|CODEC|TTL|REMOVE|SETTINGS)\b`)
-	phantomTableDDL  = regexp.MustCompile(`(?is)^(?:CREATE(?:\s+OR\s+REPLACE)?|DROP|ATTACH|DETACH)\s+TABLE\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:\w+\.)?(\w+)\b`)
-	phantomRenameDDL = regexp.MustCompile(`(?is)^(?:RENAME|EXCHANGE)\s+TABLES?\b`)
-	phantomSelect    = regexp.MustCompile(`(?i)\bSELECT\b`)
-	phantomUpperRead = phantomTableRegexps(``, `\b`)
-	phantomTableRead = phantomTableRegexps(`(?i)`, `\b`)
-	phantomFinalRead = phantomTableRegexps(`(?i)`, `\b(?:\s+(?:AS\s+)?\w+)?\s+FINAL\b`)
+type phantomTokenKind byte
+
+const (
+	phantomWord phantomTokenKind = iota
+	phantomQuotedName
+	phantomString
+	phantomSymbol
 )
 
-func phantomTableRegexps(flags, tail string) map[string]*regexp.Regexp {
-	out := map[string]*regexp.Regexp{}
-	for table := range inScopeTables {
-		out[table] = regexp.MustCompile(flags + `\b(?:FROM|JOIN)\s+(?:\w+\.)?` + table + tail)
-	}
-	return out
+type phantomToken struct {
+	value      string
+	start, end int
+	kind       phantomTokenKind
 }
 
-// phantomSQL blanks the comments and the string bodies of text and drops its backquotes, so only SQL syntax is matched.
-func phantomSQL(text string) string {
-	var b strings.Builder
-	for i := 0; i < len(text); i++ {
+type phantomTokens []phantomToken
+
+func (t phantomToken) isName() bool {
+	return t.kind == phantomWord || t.kind == phantomQuotedName
+}
+
+func (t phantomToken) keyword() string {
+	if t.kind == phantomWord {
+		return strings.ToUpper(t.value)
+	}
+	return ""
+}
+
+func (t phantomToken) isSymbol(value string) bool {
+	return t.kind == phantomSymbol && t.value == value
+}
+
+func (ts phantomTokens) starts(words ...string) bool {
+	if len(ts) < len(words) {
+		return false
+	}
+	for i, word := range words {
+		if ts[i].kind != phantomWord || !strings.EqualFold(ts[i].value, word) {
+			return false
+		}
+	}
+	return true
+}
+
+func (ts phantomTokens) skip(words ...string) phantomTokens {
+	if ts.starts(words...) {
+		return ts[len(words):]
+	}
+	return ts
+}
+
+// name consumes a possibly qualified name and returns its last component.
+func (ts phantomTokens) name() (string, phantomTokens, bool) {
+	if len(ts) == 0 || !ts[0].isName() {
+		return "", ts, false
+	}
+	if len(ts) >= 3 && ts[1].isSymbol(".") && ts[2].isName() {
+		ts = ts[2:]
+	}
+	return ts[0].value, ts[1:], true
+}
+
+// phantomQuoted reads one quoted token. Doubled delimiters and backslash
+// escapes are decoded inside identifiers, while single-quoted bodies are opaque.
+func phantomQuoted(text string) (string, int, phantomTokenKind) {
+	quote := text[0]
+	var name strings.Builder
+	for i := 1; i < len(text); i++ {
+		c := text[i]
 		switch {
+		case c == quote:
+			if i+1 == len(text) || text[i+1] != quote {
+				if quote == '\'' {
+					return "", i + 1, phantomString
+				}
+				return name.String(), i + 1, phantomQuotedName
+			}
+			i++
+		case c == '\\' && i+1 < len(text):
+			i++
+			c = text[i]
+			if c == 'x' && i+2 < len(text) {
+				if hex, err := strconv.ParseUint(text[i+1:i+3], 16, 8); err == nil {
+					c = byte(hex)
+					i += 2
+					break
+				}
+			}
+			if escape := strings.IndexByte("abefnrtv0", c); escape >= 0 {
+				c = "\a\b\x1b\f\n\r\t\v\x00"[escape]
+			}
+		}
+		if quote != '\'' {
+			name.WriteByte(c)
+		}
+	}
+	return "", len(text), phantomString
+}
+
+func phantomLex(text string) phantomTokens {
+	var tokens phantomTokens
+	for i := 0; i < len(text); {
+		start, c := i, text[i]
+		var value string
+		var kind phantomTokenKind
+		switch {
+		case strings.ContainsRune(" \t\r\n\v\f", rune(c)):
+			i++
+			continue
 		case strings.HasPrefix(text[i:], "--"):
 			end := strings.IndexByte(text[i:], '\n')
 			if end < 0 {
-				return b.String()
+				return tokens
 			}
-			b.WriteByte(' ')
-			i += end - 1
+			i += end + 1
+			continue
 		case strings.HasPrefix(text[i:], "/*"):
 			end := strings.Index(text[i+2:], "*/")
 			if end < 0 {
-				return b.String()
+				return tokens
 			}
-			b.WriteByte(' ')
-			i += end + 3
-		case text[i] == '\'':
-			j := i + 1
-			for ; j < len(text) && text[j] != '\''; j++ {
-				if text[j] == '\\' {
-					j++
-				}
+			i += end + 4
+			continue
+		case c == '\'' || c == '"' || c == '`':
+			var size int
+			value, size, kind = phantomQuoted(text[i:])
+			i += size
+		case phantomWordByte(c):
+			i++
+			for i < len(text) && phantomWordByte(text[i]) {
+				i++
 			}
-			b.WriteString("''")
-			i = j
-		case text[i] != '`':
-			b.WriteByte(text[i])
+			value, kind = text[start:i], phantomWord
+		default:
+			i++
+			value, kind = text[start:i], phantomSymbol
 		}
+		tokens = append(tokens, phantomToken{value: value, start: start, end: i, kind: kind})
 	}
-	return b.String()
+	return tokens
 }
 
-// phantomSplit splits s at sep outside quotes and parentheses, up to a ")" that closes no "(" of s; it returns the
-// parts and the index where it stopped.
-func phantomSplit(s string, sep byte) ([]string, int) {
-	var parts []string
+func phantomWordByte(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+// splitClauses splits a column list or ALTER body at top-level commas.
+func (ts phantomTokens) splitClauses() []phantomTokens {
+	var clauses []phantomTokens
 	depth, start := 0, 0
-	var quote byte
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+	for i, tok := range ts {
 		switch {
-		case quote != 0:
-			if c == '\\' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-		case c == '\'' || c == '"':
-			quote = c
-		case c == '(':
+		case tok.isSymbol("("):
 			depth++
-		case c == ')' && depth == 0:
-			return append(parts, s[start:i]), i
-		case c == ')':
+		case tok.isSymbol(")") && depth == 0:
+			return append(clauses, ts[start:i])
+		case tok.isSymbol(")"):
 			depth--
-		case c == sep && depth == 0:
-			parts = append(parts, s[start:i])
+		case tok.isSymbol(",") && depth == 0:
+			clauses = append(clauses, ts[start:i])
 			start = i + 1
 		}
 	}
-	return append(parts, s[start:]), len(s)
+	return append(clauses, ts[start:])
 }
 
-func phantomNullable(columnType string) bool {
-	columnType = strings.Join(strings.Fields(columnType), "")
-	return strings.HasPrefix(columnType, "Nullable(") || strings.HasPrefix(columnType, "LowCardinality(Nullable(")
+func (ts phantomTokens) nullable() bool {
+	if len(ts) >= 2 && ts[0].isName() && ts[0].value == "LowCardinality" && ts[1].isSymbol("(") {
+		ts = ts[2:]
+	}
+	return len(ts) >= 2 && ts[0].isName() && ts[0].value == "Nullable" && ts[1].isSymbol("(")
 }
 
 func phantomCreateColumns(create string) (map[string]bool, error) {
-	create = strings.ReplaceAll(create, "`", "")
-	open := strings.Index(create, "(")
-	if open < 0 {
-		return nil, fmt.Errorf("no column list")
-	}
-	defs, _ := phantomSplit(create[open+1:], ',')
-	cols := map[string]bool{}
-	for _, def := range defs {
-		fields := strings.Fields(def)
-		if len(fields) < 2 {
-			return nil, fmt.Errorf("column definition %q is not parsed", def)
-		}
-		switch strings.ToUpper(fields[0]) {
-		case "INDEX", "PROJECTION", "CONSTRAINT":
+	sql := phantomLex(create)
+	for i, tok := range sql {
+		if !tok.isSymbol("(") {
 			continue
 		}
-		cols[fields[0]] = phantomNullable(strings.TrimSpace(def)[len(fields[0]):])
+		cols := map[string]bool{}
+		for _, def := range sql[i+1:].splitClauses() {
+			if len(def) < 2 || !def[0].isName() {
+				return nil, fmt.Errorf("column definition %q is not parsed", def.source(create))
+			}
+			switch def[0].keyword() {
+			case "INDEX", "PROJECTION", "CONSTRAINT":
+				continue
+			}
+			cols[def[0].value] = def[1:].nullable()
+		}
+		if len(cols) == 0 {
+			return nil, fmt.Errorf("no columns")
+		}
+		return cols, nil
 	}
-	if len(cols) == 0 {
-		return nil, fmt.Errorf("no columns")
+	return nil, fmt.Errorf("no column list")
+}
+
+func (ts phantomTokens) source(text string) string {
+	if len(ts) == 0 {
+		return ""
 	}
-	return cols, nil
+	return text[ts[0].start:ts[len(ts)-1].end]
+}
+
+func (ts phantomTokens) keepsColumns() bool {
+	if len(ts) == 0 {
+		return false
+	}
+	switch ts[0].keyword() {
+	case "ADD", "DROP", "MATERIALIZE", "CLEAR":
+		if len(ts) >= 2 {
+			switch ts[1].keyword() {
+			case "INDEX", "PROJECTION", "CONSTRAINT", "STATISTICS":
+				return true
+			}
+		}
+	case "COMMENT":
+		return ts[1:].starts("COLUMN")
+	case "MODIFY":
+		return ts[1:].starts("SETTING") || ts[1:].starts("TTL") || ts[1:].starts("COMMENT") || ts[1:].starts("ORDER", "BY")
+	case "UPDATE", "DELETE":
+		return true
+	}
+	return false
+}
+
+func (ts phantomTokens) alterColumn(cols map[string]bool) bool {
+	if ts.keepsColumns() {
+		return true
+	}
+	if len(ts) < 2 || !ts[1:].starts("COLUMN") {
+		return false
+	}
+
+	action, args := ts[0].keyword(), ts[2:]
+	guard := []string{"IF", "EXISTS"}
+	if action == "ADD" {
+		guard = []string{"IF", "NOT", "EXISTS"}
+	}
+	conditional := args.starts(guard...)
+	if conditional {
+		args = args[len(guard):]
+	}
+	if len(args) == 0 || !args[0].isName() {
+		return false
+	}
+	column, rest := args[0].value, args[1:]
+	nullable, exists := cols[column]
+	switch action {
+	case "ADD":
+		if len(rest) == 0 {
+			return false
+		}
+		if !conditional || !exists {
+			cols[column] = rest.nullable()
+		}
+	case "MODIFY":
+		if len(rest) == 0 {
+			return false
+		}
+		switch rest[0].keyword() {
+		case "DEFAULT", "MATERIALIZED", "ALIAS", "EPHEMERAL", "COMMENT", "CODEC", "TTL", "REMOVE", "SETTINGS":
+			return true
+		}
+		if !conditional || exists {
+			cols[column] = rest.nullable()
+		}
+	case "DROP":
+		if len(rest) != 0 {
+			return false
+		}
+		delete(cols, column)
+	case "RENAME":
+		if len(rest) != 2 || !rest.starts("TO") || !rest[1].isName() {
+			return false
+		}
+		if !conditional || exists {
+			cols[rest[1].value] = nullable
+			delete(cols, column)
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 func (s phantomSchema) apply(stmt string) error {
-	stmt = strings.Join(strings.Fields(phantomSQL(stmt)), " ")
-	if m := phantomAlter.FindStringSubmatch(stmt); m != nil {
-		cols, ok := s[m[1]]
-		if !ok {
-			return nil
-		}
-		clauses, _ := phantomSplit(m[2], ',')
-		for _, clause := range clauses {
-			clause = strings.TrimSpace(clause)
-			if c := phantomAddCol.FindStringSubmatch(clause); c != nil {
-				if _, exists := cols[c[2]]; c[1] == "" || !exists {
-					cols[c[2]] = phantomNullable(c[3])
-				}
-			} else if c := phantomModifyCol.FindStringSubmatch(clause); c != nil {
-				if _, exists := cols[c[2]]; (c[1] == "" || exists) && !phantomKeepType.MatchString(c[3]) {
-					cols[c[2]] = phantomNullable(c[3])
-				}
-			} else if c := phantomDropCol.FindStringSubmatch(clause); c != nil {
-				delete(cols, c[1])
-			} else if c := phantomRenameCol.FindStringSubmatch(clause); c != nil {
-				if nullable, exists := cols[c[2]]; c[1] == "" || exists {
-					cols[c[3]] = nullable
-					delete(cols, c[2])
-				}
-			} else if !phantomKeepCols.MatchString(clause) {
-				return fmt.Errorf("ALTER TABLE %s: clause %q is not parsed", m[1], clause)
-			}
-		}
+	sql := phantomLex(stmt)
+	if len(sql) == 0 {
 		return nil
 	}
-	if m := phantomTableDDL.FindStringSubmatch(stmt); m != nil {
-		if _, ok := s[m[1]]; ok {
-			return fmt.Errorf("a %s TABLE of %s is not parsed", strings.ToUpper(strings.Fields(stmt)[0]), m[1])
+	action, rest := sql[0].keyword(), sql[1:]
+	switch action {
+	case "ALTER":
+		if !rest.starts("TABLE") {
+			return nil
 		}
-	}
-	if phantomRenameDDL.MatchString(stmt) {
-		for _, tok := range strings.FieldsFunc(stmt, phantomNotIdent) {
-			if _, ok := s[tok]; ok {
-				return fmt.Errorf("a RENAME or EXCHANGE names %s and is not parsed", tok)
+		table, body, _ := rest[1:].skip("IF", "EXISTS").name()
+		if cols, ok := s[table]; ok {
+			for _, clause := range body.splitClauses() {
+				if !clause.alterColumn(cols) {
+					return fmt.Errorf("ALTER TABLE %s: clause %q is not parsed", table, clause.source(stmt))
+				}
+			}
+		}
+	case "CREATE", "DROP", "ATTACH", "DETACH":
+		if action == "CREATE" {
+			rest = rest.skip("OR", "REPLACE")
+		}
+		if rest.starts("TABLE") {
+			names := rest[1:].skip("IF", "NOT", "EXISTS").skip("IF", "EXISTS")
+			table, _, _ := names.name()
+			if _, ok := s[table]; ok {
+				return fmt.Errorf("a %s TABLE of %s is not parsed", action, table)
+			}
+		}
+	case "RENAME", "EXCHANGE":
+		if rest.starts("TABLE") || rest.starts("TABLES") {
+			for _, tok := range rest[1:] {
+				if _, ok := s[tok.value]; ok && tok.isName() {
+					return fmt.Errorf("a RENAME or EXCHANGE names %s and is not parsed", tok.value)
+				}
 			}
 		}
 	}
 	return nil
-}
-
-func phantomNotIdent(r rune) bool {
-	return !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
 }
 
 func loadPhantomSchema(t *testing.T) phantomSchema {
@@ -356,33 +512,88 @@ func phantomTexts(t *testing.T, root string) []phantomText {
 	return out
 }
 
-// phantomReads returns the in-scope tables the text reads, sorted.
-func phantomReads(text string) []string {
-	sql := phantomSQL(text)
-	anyCase := phantomSelect.MatchString(sql)
-	var out []string
-	for table, read := range phantomTableRead {
-		if phantomUpperRead[table].MatchString(sql) || anyCase && read.MatchString(sql) {
-			out = append(out, table)
+// readTables records whether each in-scope table has a FINAL read.
+func (ts phantomTokens) readTables() map[string]bool {
+	anyCase := false
+	for i := range ts {
+		if ts[i:].starts("SELECT") {
+			anyCase = true
+			break
 		}
 	}
-	sort.Strings(out)
-	return out
-}
-
-// phantomCalls returns the calls of text that break the rule.
-func phantomCalls(text string, schema phantomSchema) []string {
-	sql := phantomSQL(text)
-	var out []string
-	for _, loc := range phantomCall.FindAllStringIndex(sql, -1) {
-		args, _ := phantomSplit(sql[loc[1]:], ',')
-		bare := phantomBareCol.FindStringSubmatch(strings.TrimSpace(args[0]))
-		if bare == nil {
+	tables := map[string]bool{}
+	for i, tok := range ts {
+		if tok.kind != phantomWord {
 			continue
 		}
-		for _, table := range phantomReads(sql) {
-			if schema[table][bare[1]] && !phantomFinalRead[table].MatchString(sql) {
-				out = append(out, fmt.Sprintf("%s%s) reads %s without FINAL; %s is Nullable in %s", sql[loc[0]:loc[1]], bare[1], table, bare[1], table))
+		word := tok.value
+		if anyCase {
+			word = tok.keyword()
+		}
+		if word != "FROM" && word != "JOIN" {
+			continue
+		}
+		table, tail, ok := ts[i+1:].name()
+		if !ok {
+			continue
+		}
+		if anyCase {
+			table = strings.ToLower(table)
+		}
+		if inScopeTables[table] {
+			tables[table] = tables[table] || tail.hasFinal()
+		}
+	}
+	return tables
+}
+
+func (ts phantomTokens) hasFinal() bool {
+	if ts.starts("FINAL") {
+		return true
+	}
+	ts = ts.skip("AS")
+	return len(ts) >= 2 && ts[0].isName() && ts[1:].starts("FINAL")
+}
+
+func phantomReadNames(tables map[string]bool) []string {
+	var names []string
+	for table := range tables {
+		names = append(names, table)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// phantomReads returns the in-scope tables the text reads, sorted.
+func phantomReads(text string) []string {
+	return phantomReadNames(phantomLex(text).readTables())
+}
+
+// calls returns the calls that pass a bare Nullable column across versions.
+func (ts phantomTokens) calls(text string, schema phantomSchema, tables map[string]bool) []string {
+	if len(tables) == 0 {
+		return nil
+	}
+	names := phantomReadNames(tables)
+	var out []string
+	for i, tok := range ts {
+		if !tok.isName() || i+1 == len(ts) || !ts[i+1].isSymbol("(") {
+			continue
+		}
+		call := strings.TrimSuffix(strings.ToLower(tok.value), "state")
+		switch strings.TrimSuffix(call, "if") {
+		case "argmax", "anylast", "any":
+		default:
+			continue
+		}
+		column, tail, ok := ts[i+2:].name()
+		if !ok || len(tail) != 0 && !tail[0].isSymbol(",") && !tail[0].isSymbol(")") {
+			continue
+		}
+		for _, table := range names {
+			if schema[table][column] && !tables[table] {
+				open := tok.value + text[tok.end:ts[i+1].end]
+				out = append(out, fmt.Sprintf("%s%s) reads %s without FINAL; %s is Nullable in %s", open, column, table, column, table))
 			}
 		}
 	}
@@ -427,7 +638,8 @@ func phantomFixture(t *testing.T, table, column, sql string) []string {
 	if !schema[table][column] {
 		t.Fatalf("fixture column %s.%s is not Nullable in the parsed schema", table, column)
 	}
-	return phantomCalls(sql, schema)
+	tokens := phantomLex(sql)
+	return tokens.calls(sql, schema, tokens.readTables())
 }
 
 func TestPhantomReadR1BareArgMaxWithoutFinalFails(t *testing.T) {
@@ -545,6 +757,36 @@ func TestPhantomKnownReadsO2BindEachRowToOneCallInItsFunction(t *testing.T) {
 	}
 }
 
+func TestPhantomReadQuotedIdentifiers(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description", `SELECT anyLast("description") FROM "work_items"`)
+	if len(got) != 1 {
+		t.Errorf("quoted table and column: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadQuotedFinalAlias(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description", "SELECT anyLast(description) FROM work_items AS `FINAL`")
+	if len(got) != 1 {
+		t.Errorf("backtick-quoted FINAL alias: %d finding(s) %q, want 1", len(got), got)
+	}
+}
+
+func TestPhantomReadQuotedFromAlias(t *testing.T) {
+	if got := phantomReads(`SELECT 1 AS "FROM work_items"`); len(got) != 0 {
+		t.Errorf("quoted alias containing FROM: reads %q, want none", got)
+	}
+}
+
+func TestPhantomSchemaQuotedAlter(t *testing.T) {
+	schema := loadPhantomSchema(t)
+	if err := schema.apply(`ALTER TABLE "work_items" ADD COLUMN "synthetic_label" Nullable(String)`); err != nil {
+		t.Fatal(err)
+	}
+	if !schema["work_items"]["synthetic_label"] {
+		t.Error("quoted ALTER TABLE ADD COLUMN: synthetic_label is not a Nullable column, want Nullable")
+	}
+}
+
 func TestNoInScopeReadBuildsAPhantomRow(t *testing.T) {
 	root, err := moduleroot.Root()
 	if err != nil {
@@ -554,10 +796,12 @@ func TestNoInScopeReadBuildsAPhantomRow(t *testing.T) {
 	reads := map[string]int{}
 	var findings []phantomFinding
 	for _, text := range phantomTexts(t, root) {
-		for _, table := range phantomReads(text.text) {
+		tokens := phantomLex(text.text)
+		tables := tokens.readTables()
+		for table := range tables {
 			reads[table]++
 		}
-		for _, p := range phantomCalls(text.text, schema) {
+		for _, p := range tokens.calls(text.text, schema, tables) {
 			findings = append(findings, phantomFinding{text.site, text.decl, p})
 		}
 	}

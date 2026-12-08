@@ -760,8 +760,8 @@ func loadNativeTestopsDefaultBranch(
 	ctx context.Context, conn testopsNativeConn, orgID string, repoID uuid.UUID,
 ) (string, error) {
 	rows, err := conn.Query(ctx, `
-SELECT coalesce(JSONExtractString(argMax(settings, last_synced), 'default_branch'), '')
-FROM repos
+SELECT coalesce(JSONExtractString(settings, 'default_branch'), '')
+FROM repos FINAL
 WHERE org_id = ? AND id = ?`, orgID, repoID)
 	if err != nil {
 		return "", fmt.Errorf("load native testops default branch: %w", err)

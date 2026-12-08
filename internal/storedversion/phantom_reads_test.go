@@ -391,9 +391,7 @@ func phantomCalls(text string, schema phantomSchema) []string {
 
 // phantomKnownReads are the reads at main that break the rule, keyed by file, function and finding; each row matches
 // exactly one call. They are live findings, not safe sites: a fix of one removes its row (a row with no finding fails).
-var phantomKnownReads = map[string]string{
-	"internal/jobs/metrics/daily/testops_native_clickhouse.go:loadNativeTestopsDefaultBranch: argMax(settings) reads repos without FINAL; settings is Nullable in repos": "loadNativeTestopsDefaultBranch reads one column: a newer repos version with settings NULL yields an older version's default branch (CHAOS-15130, code-argued, not reproduced)",
-}
+var phantomKnownReads = map[string]string{}
 
 func phantomKnownKey(site, decl, finding string) string {
 	file, _, _ := strings.Cut(site, ":")

@@ -11,12 +11,14 @@ import (
 // otelNonReaderImages are the repository names (last path segment, no tag or digest) of workloads whose binary never
 // reads OTEL_ENABLED. A container whose repository is neither a dho-family name nor listed here fails the test, so a
 // new workload cannot skip the check silently.
-var otelNonReaderImages = []string{"dev-health-web", "postgres", "valkey", "clickhouse-server", "pgbouncer"}
+var otelNonReaderImages = []string{"dev-health-web", "postgres", "valkey", "clickhouse-server", "pgbouncer", "pgbouncer-exporter"}
 
-// otelReaderContainers must appear in the renders below: a render set that stops producing one of them fails.
-var otelReaderContainers = []string{
-	"go-api", "query-api", "auth-service", "auth-migrate", "auth-grants", "auth-backfill",
-	"provision-roles", "river-migrate", "route-activate-", "done", "migrate", "streak-index", "open-units-index", "finalize-outbox-index",
+var otelIndexJobs = []string{"streak-index", "open-units-index", "finalize-outbox-index"}
+
+var otelIndexHookArgs = []string{
+	"--set", "migrations.hook.streakIndex.enabled=true",
+	"--set", "migrations.hook.openUnitsIndex.enabled=true",
+	"--set", "migrations.hook.finalizeOutboxIndex.enabled=true",
 }
 
 type otelContainer struct {
@@ -25,14 +27,25 @@ type otelContainer struct {
 	docs           []map[string]any
 }
 
-func otelRenderSets() map[string][]string {
+type otelRenderSet struct {
+	args, readers []string
+}
+
+func otelRenderSets() map[string]otelRenderSet {
 	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=orgs-backfill", "--set", "authService.backfill.runId=r1"}
-	indexHooks := []string{"--set", "migrations.hook.streakIndex.enabled=true", "--set", "migrations.hook.openUnitsIndex.enabled=true", "--set", "migrations.hook.finalizeOutboxIndex.enabled=true"}
-	return map[string][]string{
-		"default":     nil,
-		"phase 4":     phaseArgs(4),
-		"backfill":    phaseArgs(4, backfill...),
-		"index hooks": phaseArgs(4, indexHooks...),
+	defaultReaders := []string{
+		"heavy", "ops", "sync", "sync-provider", "reconciler", "scheduler", "stream-external", "stream-ingest", "stream-pagerduty", "migrate",
+	}
+	phase4Readers := []string{
+		"go-api", "query-api", "auth-service", "auth-migrate", "auth-grants", "provision-roles", "river-migrate", "migrate",
+		"route-activate-dispatch-sync-run", "route-activate-finalize-sync-run", "route-activate-post-sync", "route-activate-reference-discovery", "done",
+	}
+	return map[string]otelRenderSet{
+		"default":     {nil, defaultReaders},
+		"exporter":    {exporterOn, defaultReaders},
+		"phase 4":     {phaseArgs(4), phase4Readers},
+		"backfill":    {phaseArgs(4, backfill...), append(slices.Clone(phase4Readers), "auth-backfill")},
+		"index hooks": {phaseArgs(4, otelIndexHookArgs...), append(slices.Clone(phase4Readers), otelIndexJobs...)},
 	}
 }
 
@@ -90,106 +103,146 @@ func (c otelContainer) reader(t *testing.T) bool {
 	return reader
 }
 
-// sourceValue is the OTEL_ENABLED an envFrom source (a ConfigMap or a Secret of the render) carries.
 func (c otelContainer) sourceValue(source any) (string, bool) {
-	for _, doc := range c.docs {
-		switch {
-		case at(doc, "kind") == "ConfigMap" && at(source, "configMapRef", "name") == at(doc, "metadata", "name"):
-			v, ok := at(doc, "data", "OTEL_ENABLED").(string)
-			return v, ok
-		case at(doc, "kind") == "Secret" && at(source, "secretRef", "name") == at(doc, "metadata", "name"):
-			if v, ok := at(doc, "stringData", "OTEL_ENABLED").(string); ok {
-				return v, true
-			}
-			if v, ok := at(doc, "data", "OTEL_ENABLED").(string); ok {
-				raw, err := base64.StdEncoding.DecodeString(v)
-				return string(raw), err == nil
-			}
-			return "", false
-		}
+	key, ok := strings.CutPrefix("OTEL_ENABLED", aStr(at(source, "prefix")))
+	if !ok || key == "" {
+		return "", false
 	}
-	return "", false
+	if ref := at(source, "configMapRef"); ref != nil {
+		return c.sourceKey("ConfigMap", ref, key)
+	}
+	return c.sourceKey("Secret", at(source, "secretRef"), key)
 }
 
-// binding is the OTEL_ENABLED the container gets: its own env entries (raw count returned; an explicit entry beats
-// every envFrom source) or, failing that, the envFrom sources in order, where a later source wins.
-func (c otelContainer) binding() (value any, entries int, bound bool) {
-	env, _ := at(c.spec, "env").([]any)
-	for _, entry := range env {
-		if at(entry, "name") == "OTEL_ENABLED" {
-			entries++
-			value = at(entry, "value")
+func (c otelContainer) sourceKey(kind string, ref any, key string) (string, bool) {
+	name := aStr(at(ref, "name"))
+	if name == "" || key == "" {
+		return "", false
+	}
+	doc := authDoc(c.docs, kind, name)
+	if kind == "Secret" {
+		if v, ok := at(doc, "stringData", key).(string); ok {
+			return v, true
 		}
 	}
-	if entries > 0 {
-		return value, entries, true
+	v, ok := at(doc, "data", key).(string)
+	if ok && kind == "Secret" {
+		raw, err := base64.StdEncoding.DecodeString(v)
+		return string(raw), err == nil
+	}
+	return v, ok
+}
+
+type otelBinding struct {
+	value      any
+	entries    int
+	bound      bool
+	unresolved string
+}
+
+func (b otelBinding) String() string {
+	if b.unresolved != "" {
+		return fmt.Sprintf("unresolved OTEL_ENABLED valueFrom %s (entries %d)", b.unresolved, b.entries)
+	}
+	return fmt.Sprintf("OTEL_ENABLED = %#v (entries %d, bound %v)", b.value, b.entries, b.bound)
+}
+
+func (c otelContainer) binding() (b otelBinding) {
+	env, _ := at(c.spec, "env").([]any)
+	for _, entry := range env {
+		if at(entry, "name") != "OTEL_ENABLED" {
+			continue
+		}
+		b.entries++
+		b.value = at(entry, "value")
+		if from := at(entry, "valueFrom"); from != nil {
+			kind, ref := "ConfigMap", at(from, "configMapKeyRef")
+			if ref == nil {
+				kind, ref = "Secret", at(from, "secretKeyRef")
+			}
+			if v, ok := c.sourceKey(kind, ref, aStr(at(ref, "key"))); ok {
+				b.value = v
+			} else {
+				b.unresolved = fmt.Sprint(from)
+			}
+		}
+	}
+	if b.entries > 0 {
+		b.bound = b.unresolved == ""
+		return b
 	}
 	from, _ := at(c.spec, "envFrom").([]any)
 	for _, source := range from {
 		if v, ok := c.sourceValue(source); ok {
-			value, bound = v, true
+			b.value, b.bound = v, true
 		}
 	}
-	return value, 0, bound
+	return b
+}
+
+func assertOtelDisabled(t *testing.T, docs []map[string]any, wantReaders []string) {
+	t.Helper()
+	wantConfigMaps := map[string]bool{"a-dev-health-config": true, "a-dev-health-migrate-config": true}
+	for _, doc := range docs {
+		if at(doc, "kind") != "ConfigMap" {
+			continue
+		}
+		name := aStr(at(doc, "metadata", "name"))
+		value := at(doc, "data", "OTEL_ENABLED")
+		if (wantConfigMaps[name] || value != nil) && value != "false" {
+			t.Errorf("ConfigMap %s: OTEL_ENABLED = %#v, want \"false\"", name, value)
+		}
+		delete(wantConfigMaps, name)
+	}
+	for name := range wantConfigMaps {
+		t.Errorf("missing ConfigMap %s", name)
+	}
+	var readers []string
+	for _, c := range otelContainers(docs) {
+		if !c.reader(t) {
+			continue
+		}
+		readers = append(readers, c.name)
+		if b := c.binding(); b.entries > 1 || !b.bound || b.value != "false" {
+			t.Errorf("%s container %s: %v, want one binding to \"false\"", c.workload, c.name, b)
+		}
+	}
+	slices.Sort(readers)
+	want := slices.Sorted(slices.Values(wantReaders))
+	if !slices.Equal(readers, want) {
+		t.Errorf("dho reader inventory = %v, want %v", readers, want)
+	}
 }
 
 func TestChartDefaultOtelEnabledIsFalse(t *testing.T) {
 	t.Parallel()
 
-	seen := map[string]bool{}
-	configMaps := 0
-	for set, args := range otelRenderSets() {
-		docs := renderRelease(t, "a", args...)
-		for _, doc := range docs {
-			if at(doc, "kind") == "ConfigMap" {
-				if value, ok := at(doc, "data", "OTEL_ENABLED").(string); ok {
-					configMaps++
-					if value != "false" {
-						t.Errorf("%s: ConfigMap %v: OTEL_ENABLED = %q, want \"false\"", set, at(doc, "metadata", "name"), value)
-					}
+	for name, set := range otelRenderSets() {
+		t.Run(name, func(t *testing.T) {
+			docs := renderRelease(t, "a", set.args...)
+			assertOtelDisabled(t, docs, set.readers)
+			if name == "exporter" {
+				pod := at(authDoc(docs, "Deployment", transactionPooler), "spec", "template", "spec")
+				if containerNamed(pod, "exporter") == nil {
+					t.Error("the exporter fixture rendered no transaction pooler exporter")
 				}
 			}
-		}
-		for _, c := range otelContainers(docs) {
-			if !c.reader(t) {
-				continue
-			}
-			for _, want := range otelReaderContainers {
-				seen[want] = seen[want] || strings.HasPrefix(c.name, want)
-			}
-			value, entries, bound := c.binding()
-			switch {
-			case entries > 1:
-				t.Errorf("%s: %s container %s: %d OTEL_ENABLED env entries, want at most one", set, c.workload, c.name, entries)
-			case !bound:
-				t.Errorf("%s: %s container %s runs a dho binary and gets no OTEL_ENABLED: the binary default is on", set, c.workload, c.name)
-			case value != "false":
-				t.Errorf("%s: %s container %s: OTEL_ENABLED = %v, want \"false\"", set, c.workload, c.name, value)
-			}
-		}
-	}
-	if configMaps == 0 {
-		t.Fatal("no ConfigMap renders OTEL_ENABLED")
-	}
-	for _, want := range otelReaderContainers {
-		if !seen[want] {
-			t.Errorf("no render set produced a dho container named %q*: the census would skip it", want)
-		}
+		})
 	}
 }
 
 func TestChartOtelEnabledValueReachesEveryReader(t *testing.T) {
 	t.Parallel()
 
-	for set, args := range otelRenderSets() {
-		docs := renderRelease(t, "a", append(slices.Clone(args), "--set", "config.OTEL_ENABLED=true")...)
+	for name, set := range otelRenderSets() {
+		docs := renderRelease(t, "a", append(slices.Clone(set.args), "--set", "config.OTEL_ENABLED=true")...)
 		for _, c := range otelContainers(docs) {
 			// auth-service has its own switch (authService.tracing.enabled), always rendered.
 			if !c.reader(t) || c.name == "auth-service" {
 				continue
 			}
-			if value, entries, bound := c.binding(); entries > 1 || !bound || value != "true" {
-				t.Errorf("%s: %s container %s: OTEL_ENABLED = %v (bound %v) with config.OTEL_ENABLED=true, want \"true\"", set, c.workload, c.name, value, bound)
+			if b := c.binding(); b.entries > 1 || !b.bound || b.value != "true" {
+				t.Errorf("%s: %s container %s: %v with config.OTEL_ENABLED=true, want one binding to \"true\"", name, c.workload, c.name, b)
 			}
 		}
 	}
@@ -198,32 +251,50 @@ func TestChartOtelEnabledValueReachesEveryReader(t *testing.T) {
 func TestChartOtelEnabledExtraEnvWins(t *testing.T) {
 	t.Parallel()
 
-	entry := `[{"name":"OTEL_ENABLED","value":"true"}]`
-	queryEntry := `[{"name":"QUERY_API_DATABASE_ROLE","value":"devhealth_query"},{"name":"OTEL_ENABLED","value":"true"}]`
+	entry := `{"name":"OTEL_ENABLED","value":"true"}`
+	queryRole := `{"name":"QUERY_API_DATABASE_ROLE","value":"devhealth_query"}`
+	queryFrom := []string{"--set-json", `queryApi.envFrom=[{"configMapRef":{"name":"a-dev-health-config"}}]`}
 	cases := map[string]struct {
-		set, value string
 		container  string
+		args       []string
+		unresolved bool
 	}{
-		"go-api":   {"goApi.extraEnv", entry, "go-api"},
-		"query":    {"queryApi.extraEnv", queryEntry, "query-api"},
-		"backfill": {"authService.backfill.extraEnv", entry, "auth-backfill"},
+		"go-api":   {"go-api", []string{"--set-json", "goApi.extraEnv=[" + entry + "]"}, false},
+		"query":    {"query-api", []string{"--set-json", "queryApi.extraEnv=[" + queryRole + "," + entry + "]"}, false},
+		"backfill": {"auth-backfill", []string{"--set-json", "authService.backfill.extraEnv=[" + entry + "]"}, false},
+
+		"configMapKeyRef": {"query-api", []string{
+			"--set-string", "config.OTEL_TEST_OVERRIDE=true",
+			"--set-json", `queryApi.extraEnv=[` + queryRole + `,{"name":"OTEL_ENABLED","valueFrom":{"configMapKeyRef":{"name":"a-dev-health-config","key":"OTEL_TEST_OVERRIDE"}}}]`,
+		}, false},
+		"secretKeyRef": {"query-api", []string{
+			"--set-string", "secrets.data.OTEL_TEST_OVERRIDE=true",
+			"--set-json", `queryApi.extraEnv=[` + queryRole + `,{"name":"OTEL_ENABLED","valueFrom":{"secretKeyRef":{"name":"a-dev-health-secrets","key":"OTEL_TEST_OVERRIDE"}}}]`,
+		}, false},
+		"unresolved": {"query-api", []string{
+			"--set-json", `queryApi.extraEnv=[` + queryRole + `,{"name":"OTEL_ENABLED","valueFrom":{"configMapKeyRef":{"name":"a-dev-health-config","key":"MISSING_OTEL_KEY"}}}]`,
+		}, true},
 	}
 	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=orgs-backfill", "--set", "authService.backfill.runId=r1"}
 	for name, tc := range cases {
-		docs := renderRelease(t, "a", append(phaseArgs(4, backfill...), "--set-json", tc.set+"="+tc.value)...)
-		found := false
-		for _, c := range otelContainers(docs) {
-			if c.name != tc.container {
-				continue
+		t.Run(name, func(t *testing.T) {
+			docs := renderRelease(t, "a", append(phaseArgs(4, backfill...), append(slices.Clone(queryFrom), tc.args...)...)...)
+			for _, c := range otelContainers(docs) {
+				if c.name != tc.container {
+					continue
+				}
+				b := c.binding()
+				if tc.unresolved {
+					if b.entries != 1 || b.bound || b.value != nil || !strings.Contains(b.unresolved, "MISSING_OTEL_KEY") {
+						t.Errorf("%v, want one unresolved reference to MISSING_OTEL_KEY", b)
+					}
+				} else if b.entries != 1 || !b.bound || b.value != "true" {
+					t.Errorf("%v, want one explicit binding to \"true\"", b)
+				}
+				return
 			}
-			found = true
-			if value, entries, _ := c.binding(); entries != 1 || value != "true" {
-				t.Errorf("%s: %d OTEL_ENABLED entries, value %v; want exactly one, \"true\" (extraEnv wins, no duplicate name)", name, entries, value)
-			}
-		}
-		if !found {
-			t.Errorf("%s: no container %s rendered", name, tc.container)
-		}
+			t.Errorf("no container %s rendered", tc.container)
+		})
 	}
 }
 
@@ -254,8 +325,8 @@ func TestChartOtelEnabledVariantSpellingNeverSuppressesTheChartEntry(t *testing.
 					continue
 				}
 				found = true
-				if value, entries, _ := c.binding(); entries != 1 || value != "false" {
-					t.Errorf("%s: extraEnv %q: %d exact OTEL_ENABLED entries, value %v; want the chart entry, one, \"false\"", name, spelling, entries, value)
+				if b := c.binding(); b.entries != 1 || !b.bound || b.value != "false" {
+					t.Errorf("%s: extraEnv %q: %v, want one explicit binding to \"false\"", name, spelling, b)
 				}
 			}
 			if !found {
@@ -276,22 +347,14 @@ func TestChartOtelEnabledEmptyOrRemovedResolvesFalse(t *testing.T) {
 		"json null":    {"--set-json", "config.OTEL_ENABLED=null"},
 	}
 	for variant, extra := range variants {
-		for set, args := range otelRenderSets() {
-			readers := 0
-			for _, c := range otelContainers(renderRelease(t, "a", append(slices.Clone(args), extra...)...)) {
-				if !c.reader(t) {
-					continue
-				}
-				readers++
-				value, entries, bound := c.binding()
-				if entries > 1 || !bound || value != "false" {
-					t.Errorf("%s / %s: %s container %s: OTEL_ENABLED = %v (entries %d, bound %v), want \"false\"", variant, set, c.workload, c.name, value, entries, bound)
-				}
+		t.Run(variant, func(t *testing.T) {
+			for name, set := range otelRenderSets() {
+				t.Run(name, func(t *testing.T) {
+					docs := renderRelease(t, "a", append(slices.Clone(set.args), extra...)...)
+					assertOtelDisabled(t, docs, set.readers)
+				})
 			}
-			if readers == 0 {
-				t.Errorf("%s / %s: no dho container rendered", variant, set)
-			}
-		}
+		})
 	}
 }
 
@@ -300,28 +363,54 @@ func TestChartOtelEnabledEmptyOrRemovedResolvesFalse(t *testing.T) {
 func TestChartOtelEnabledResolvesEveryEnvFromSource(t *testing.T) {
 	t.Parallel()
 
-	docs := renderRelease(t, "a", append(phaseArgs(4), "--set-string", "migrations.hook.secretData.OTEL_ENABLED=true")...)
-	seen := 0
-	for _, c := range otelContainers(docs) {
-		if !c.reader(t) {
-			continue
-		}
-		from, _ := at(c.spec, "envFrom").([]any)
-		for _, source := range from {
-			if at(source, "secretRef") == nil {
-				continue
+	for _, field := range []string{"stringData", "data"} {
+		t.Run(field, func(t *testing.T) {
+			docs := renderRelease(t, "a", append(phaseArgs(4, otelIndexHookArgs...), "--set-string", "migrations.hook.secretData.OTEL_ENABLED=true")...)
+			secret := authDoc(docs, "Secret", "a-dev-health-migrate-secrets")
+			if value := at(secret, "stringData", "OTEL_ENABLED"); value != "true" {
+				t.Fatalf("migration Secret stringData.OTEL_ENABLED = %v, want \"true\"", value)
 			}
-			if _, ok := c.sourceValue(source); !ok {
-				continue
+			if field == "data" {
+				delete(secret["stringData"].(map[string]any), "OTEL_ENABLED")
+				secret["data"] = map[string]any{"OTEL_ENABLED": base64.StdEncoding.EncodeToString([]byte("true"))}
 			}
-			seen++
-			if value, entries, bound := c.binding(); entries != 0 || !bound || value != "true" {
-				t.Errorf("%s container %s: OTEL_ENABLED = %v (entries %d, bound %v), want \"true\" from the later Secret source", c.workload, c.name, value, entries, bound)
+			for _, name := range append([]string{"migrate"}, otelIndexJobs...) {
+				t.Run(name, func(t *testing.T) {
+					job := "a-dev-health-" + name
+					pod := at(authDoc(docs, "Job", job), "spec", "template", "spec")
+					container, _ := containerNamed(pod, name).(map[string]any)
+					if container == nil {
+						t.Fatalf("Job %s has no container %s", job, name)
+					}
+					c := otelContainer{workload: "Job " + job, name: name, spec: container, docs: docs}
+					if !c.reader(t) {
+						t.Errorf("%s container %s is missing its dho reader image", c.workload, c.name)
+					}
+					if b := c.binding(); b.entries != 0 || !b.bound || b.value != "true" {
+						t.Errorf("%s container %s: %v, want \"true\" from the later Secret source", c.workload, c.name, b)
+					}
+				})
 			}
-		}
+		})
 	}
-	if seen == 0 {
-		t.Error("no dho container envFroms a Secret that carries OTEL_ENABLED")
+}
+
+func TestOtelEnvFromPrefixMatchesEffectiveName(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ kind, ref, field string }{
+		{"ConfigMap", "configMapRef", "data"},
+		{"Secret", "secretRef", "stringData"},
+	} {
+		c := otelContainer{docs: []map[string]any{{
+			"kind":     tc.kind,
+			"metadata": map[string]any{"name": "fixture"},
+			tc.field:   map[string]any{"ENABLED": "true", "OTEL_ENABLED": "false"},
+		}}}
+		source := map[string]any{"prefix": "OTEL_", tc.ref: map[string]any{"name": "fixture"}}
+		if value, ok := c.sourceValue(source); !ok || value != "true" {
+			t.Errorf("%s with prefix OTEL_: OTEL_ENABLED = %q (bound %v), want \"true\" from ENABLED", tc.kind, value, ok)
+		}
 	}
 }
 
@@ -338,6 +427,7 @@ func TestOtelImageClassMatchesTheRepositoryNameExactly(t *testing.T) {
 		{"registry.example.test/postgres/dev-health-go-dho:1", true, true},
 		{"ghcr.io/full-chaos/dho:sha-0123456789ab", true, true},
 		{"postgres:18-alpine" + digest, false, true},
+		{exporterTestImage, false, true},
 		{"registry.example.test/mirror/clickhouse-server:1", false, true},
 		{"registry.example.test/postgres/rogue-worker:1", false, false},
 		{"registry.example.test/dho/postgres-proxy:1", false, false},

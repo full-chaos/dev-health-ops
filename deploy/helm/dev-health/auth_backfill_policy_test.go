@@ -2,6 +2,7 @@ package devhealth_test
 
 import (
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -196,8 +197,11 @@ func renderRelease(t *testing.T, release string, args ...string) []map[string]an
 	decoder := yaml.NewDecoder(strings.NewReader(string(out)))
 	for {
 		var doc map[string]any
-		if decoder.Decode(&doc) != nil {
-			break
+		if err := decoder.Decode(&doc); err != nil {
+			if err == io.EOF {
+				break
+			}
+			t.Fatalf("decode the render: %v", err)
 		}
 		if doc != nil {
 			docs = append(docs, doc)

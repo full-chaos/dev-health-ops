@@ -136,6 +136,23 @@ func phantomQuoted(text string) (string, int, phantomTokenKind) {
 	return "", len(text), phantomString
 }
 
+// phantomHeredocSize returns the size of a complete heredoc starting at '$'.
+func phantomHeredocSize(text string) int {
+	end := 1
+	for end < len(text) && phantomWordByte(text[end]) {
+		end++
+	}
+	if end == len(text) || text[end] != '$' {
+		return 0
+	}
+	delimiter := text[:end+1]
+	close := strings.Index(text[len(delimiter):], delimiter)
+	if close < 0 {
+		return 0
+	}
+	return len(delimiter) + close + len(delimiter)
+}
+
 func phantomLex(text string) phantomTokens {
 	var tokens phantomTokens
 	for i := 0; i < len(text); {
@@ -146,7 +163,7 @@ func phantomLex(text string) phantomTokens {
 		case strings.ContainsRune(" \t\r\n\v\f", rune(c)):
 			i++
 			continue
-		case strings.HasPrefix(text[i:], "--"):
+		case c == '#' || strings.HasPrefix(text[i:], "--"):
 			end := strings.IndexByte(text[i:], '\n')
 			if end < 0 {
 				return tokens
@@ -164,6 +181,14 @@ func phantomLex(text string) phantomTokens {
 			var size int
 			value, size, kind = phantomQuoted(text[i:])
 			i += size
+		case c == '$':
+			if size := phantomHeredocSize(text[i:]); size > 0 {
+				i += size
+				kind = phantomString
+			} else {
+				i++
+				value, kind = text[start:i], phantomSymbol
+			}
 		case phantomWordByte(c):
 			i++
 			for i < len(text) && phantomWordByte(text[i]) {
@@ -577,7 +602,7 @@ func (ts phantomTokens) calls(text string, schema phantomSchema, tables map[stri
 	names := phantomReadNames(tables)
 	var out []string
 	for i, tok := range ts {
-		if !tok.isName() || i+1 == len(ts) || !ts[i+1].isSymbol("(") {
+		if tok.kind != phantomWord || i+1 == len(ts) || !ts[i+1].isSymbol("(") {
 			continue
 		}
 		call := strings.TrimSuffix(strings.ToLower(tok.value), "state")
@@ -784,6 +809,38 @@ func TestPhantomSchemaQuotedAlter(t *testing.T) {
 	}
 	if !schema["work_items"]["synthetic_label"] {
 		t.Error("quoted ALTER TABLE ADD COLUMN: synthetic_label is not a Nullable column, want Nullable")
+	}
+}
+
+func TestPhantomReadHashComment(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT anyLast(description) FROM work_items\n# Consider changing this to FROM \"work_items\" FINAL.",
+		"#! Consider changing this to FROM \"work_items\" FINAL.\nSELECT anyLast(description) FROM work_items",
+	} {
+		got := phantomFixture(t, "work_items", "description", sql)
+		if len(got) != 1 {
+			t.Errorf("hash comment in %q: %d finding(s) %q, want 1", sql, len(got), got)
+		}
+	}
+}
+
+func TestPhantomReadHeredoc(t *testing.T) {
+	for _, sql := range []string{
+		`SELECT anyLast(description), $$A literal " character$$ FROM work_items`,
+		`SELECT anyLast(description), $tag_2$A literal $other$ FROM "work_items" FINAL and a " character$tag_2$ FROM work_items`,
+	} {
+		got := phantomFixture(t, "work_items", "description", sql)
+		if len(got) != 1 {
+			t.Errorf("heredoc in %q: %d finding(s) %q, want 1", sql, len(got), got)
+		}
+	}
+}
+
+func TestPhantomReadQuotedInsertTargetIsNotACall(t *testing.T) {
+	got := phantomFixture(t, "work_items", "description",
+		`INSERT INTO "anyLast" (description) SELECT description FROM work_items`)
+	if len(got) != 0 {
+		t.Errorf("quoted INSERT target: %d finding(s) %q, want 0", len(got), got)
 	}
 }
 

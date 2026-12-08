@@ -835,8 +835,8 @@ jobs:
           chmod +x ci/aggregate_gate_results.sh
           ./ci/aggregate_gate_results.sh
 
-      # CHAOS-13766: fan-in of the leg JUnit parts, after the verdict above (best effort: none of these steps can change the
-      # job's result). The merged report is the ONE go-test-junit-quality artifact of the run; every testcase is kept.
+      # CHAOS-13766: download and merge the leg JUnit parts best effort after the leg verdict.
+      # The merged report is the ONE go-test-junit-quality artifact of the run; every testcase is kept.
       - name: Download the leg JUnit parts
         if: always()
         continue-on-error: true
@@ -863,6 +863,28 @@ jobs:
           } > "junit-merged/${JUNIT_MERGED_NAME}.xml"
           if [ -z "$(find junit-parts -type f -name '*.xml' 2>/dev/null)" ]; then echo "::warning::no JUnit part was downloaded; the merged report is empty"; fi
           echo "merged $(find junit-parts -type f -name '*.xml' | wc -l) part(s), $(grep -c '<testcase' "junit-merged/${JUNIT_MERGED_NAME}.xml" || true) testcase line(s)"
+
+      - name: Set up Go for the JUnit audit
+        if: >-
+          success() && needs.go-quality-plan.result == 'success' && needs.go-quality-leg.result == 'success' &&
+          needs.go-quality-plan.outputs.draft_skip != 'true' && needs.go-quality-plan.outputs.verdict != 'NONE' &&
+          needs.go-quality-plan.outputs.queue_run == ''
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check merged Go quality JUnit
+        if: >-
+          success() && needs.go-quality-plan.result == 'success' && needs.go-quality-leg.result == 'success' &&
+          needs.go-quality-plan.outputs.draft_skip != 'true' && needs.go-quality-plan.outputs.verdict != 'NONE' &&
+          needs.go-quality-plan.outputs.queue_run == ''
+        env:
+          GOWORK: "off"
+          JUNIT_REPORT: junit-merged/go-quality-junit.xml
+        run: |
+          go build -mod=readonly -trimpath -o "${RUNNER_TEMP}/cigate-junit" ./cmd/cigate
+          "${RUNNER_TEMP}/cigate-junit" go-quality-junit --report "${JUNIT_REPORT}" --legs-passed=true
 
       - name: Upload the merged go-quality JUnit report
         if: always()

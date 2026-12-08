@@ -1,12 +1,15 @@
 package workflows_test
 
 import (
+	"bytes"
 	"encoding/xml"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates"
 )
 
 // CHAOS-13766: every Go test leg of go.yml and go-quality.yml converts its go test -json into a JUnit part and uploads it with
@@ -361,7 +364,74 @@ func TestGoQualityJUnitGuardWorkflow(t *testing.T) {
 		if !invokesAudit {
 			t.Errorf("%q: invokes cigate go-quality-junit on the merged report with green legs=false", auditName)
 		}
+		if asString(auditEnv["GOWORK"]) != "off" {
+			t.Errorf("%q: sets GOWORK=off=false", auditName)
+		}
+		const build = `go build -mod=readonly -trimpath -o "${RUNNER_TEMP}/cigate-junit" ./cmd/cigate`
+		if normalize(asString(audit["run"])) != build+" "+invocation {
+			t.Errorf("%q: builds the audit binary before running it=false", auditName)
+		}
 	})
+}
+
+func TestGoQualityJUnitGuard(t *testing.T) {
+	const (
+		errorReport = `<testsuites><testsuite name="example.test/pkg">
+	<testcase classname="example.test/pkg" name="TestFloat/negative_zero">
+		<error message="No test result found">synthetic error details</error>
+		<system-out>synthetic stdout details</system-out>
+	</testcase>
+</testsuite></testsuites>`
+		failureLine = "FAIL go-quality-junit: count=1 cases=[[\"example.test/pkg\",\"TestFloat/negative_zero\"]]\n"
+		warningLine = "::warning::Go quality JUnit audit could not read a well-formed merged report\n"
+		usageLine   = "usage: cigate go-quality-junit --report FILE --legs-passed=true|false\n"
+	)
+	for _, cell := range []struct {
+		name       string
+		report     string
+		legsPassed string
+		code       int
+		stdout     string
+		stderr     string
+	}{
+		{name: "green_legs_error", report: errorReport, legsPassed: "true", code: 1, stdout: failureLine},
+		{name: "green_legs_clean", legsPassed: "true", report: `<testsuites><testsuite name="example.test/pkg" errors="3">
+	<testcase name="TestPass"/><testcase name="TestSkip"><skipped/></testcase>
+</testsuite></testsuites>`},
+		{name: "fail_then_pass", legsPassed: "true", report: `<testsuites><testsuite name="example.test/pkg">
+	<testcase name="TestFloat/negative_zero"><failure/></testcase><testcase name="TestFloat/negative_zero"/>
+</testsuite></testsuites>`},
+		{name: "last_attempt_failed", legsPassed: "true", code: 1, stdout: failureLine, report: `<testsuites><testsuite name="example.test/pkg">
+	<testcase name="TestFloat/negative_zero"/><testcase name="TestFloat/negative_zero"><failure/><error/></testcase>
+</testsuite></testsuites>`},
+		{name: "independent_suites", legsPassed: "true", code: 1, stdout: failureLine, report: `<testsuites>
+	<testsuite name="example.test/pkg"><testcase name="TestFloat/negative_zero"><error/></testcase></testsuite>
+	<testsuite name="example.test/pkg"><testcase name="TestFloat/negative_zero"/></testsuite>
+</testsuites>`},
+		{name: "red_legs_error", report: errorReport, legsPassed: "false"},
+		{name: "empty_report", report: `<testsuites/>`, legsPassed: "true"},
+		{name: "invalid_report", report: errorReport + `<testsuites>`, legsPassed: "true", stdout: warningLine},
+		{name: "missing_report", legsPassed: "true", stdout: warningLine},
+		{name: "invalid_arguments", report: errorReport, legsPassed: "yes", code: 2, stderr: usageLine},
+	} {
+		t.Run(cell.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "report.xml")
+			if cell.report != "" {
+				if err := os.WriteFile(path, []byte(cell.report), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var stdout, stderr bytes.Buffer
+			code := cigates.GoQualityJUnit([]string{"--report", path, "--legs-passed=" + cell.legsPassed}, &stdout, &stderr)
+			if code != cell.code || stdout.String() != cell.stdout || stderr.String() != cell.stderr {
+				t.Fatalf("exit %d, stdout %q, stderr %q; want exit %d, stdout %q, stderr %q",
+					code, stdout.String(), stderr.String(), cell.code, cell.stdout, cell.stderr)
+			}
+			if code == 1 {
+				t.Log(strings.TrimSuffix(stdout.String(), "\n"))
+			}
+		})
+	}
 }
 
 // CHAOS-14494: the auth merge step writes no report when no part came or the merge is not well-formed XML, and fails loudly (the

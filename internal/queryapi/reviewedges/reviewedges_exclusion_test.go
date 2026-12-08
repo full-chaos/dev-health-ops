@@ -22,7 +22,7 @@ func TestExclusion_FragmentHasExactlyTheFiveClauses(t *testing.T) {
 			t.Errorf("fragment lacks %q: %s", want, f)
 		}
 	}
-	if strings.Count(f, "NOT IN (") != 2 || strings.Count(f, "AND ") != 8 {
+	if strings.Count(f, "NOT IN (") != 2 || strings.Count(f, "AND ") != 11 {
 		t.Errorf("fragment must hold exactly five clauses, two of them the provider flag (no other heuristic): %s", f)
 	}
 }

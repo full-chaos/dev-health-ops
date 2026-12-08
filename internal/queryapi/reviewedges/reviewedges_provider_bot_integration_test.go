@@ -48,12 +48,16 @@ func TestExclusion_DropsProviderFlaggedBotsPerRepositoryOfTheOrg(t *testing.T) {
 		reviewer, author string
 		count            uint32
 	}{
-		{repoFlagged, "review-helper", "dev-a", 10},    // provider bot reviewer on this repo: excluded
-		{repoUnflagged, "review-helper", "dev-a", 9},   // same login, no flag on this repo: kept
-		{repoFlagged, "dev-u", "dev-a", 8},             // provider user: kept
-		{repoFlagged, "dev-x", "dev-a", 7},             // unknown type: kept
-		{repoOtherOrgFlag, "other-helper", "dev-a", 6}, // flagged only in another org: kept
-		{repoFlagged, "dev-b", "helper-author", 5},     // provider bot author on this repo: excluded
+		{repoFlagged, "review-helper", "dev-a", 10},        // provider bot reviewer on this repo: excluded
+		{repoUnflagged, "review-helper", "dev-a", 9},       // same login, no flag on this repo: kept
+		{repoFlagged, "dev-u", "dev-a", 8},                 // provider user: kept
+		{repoFlagged, "dev-x", "dev-a", 7},                 // unknown type: kept
+		{repoOtherOrgFlag, "other-helper", "dev-a", 6},     // flagged only in another org: kept
+		{repoFlagged, "dev-b", "helper-author", 5},         // provider bot author on this repo: excluded
+		{repoFlagged, "dev-c", "ext-bot@example.com", 4},   // flagged author, edge keyed by its email (daily form): excluded
+		{repoUnflagged, "dev-c", "ext-bot@example.com", 3}, // same email, unflagged pull request row: kept
+		{repoFlagged, "dev-d", "pad-bot@example.com", 2},   // flagged author, Python-whitespace-padded email: excluded
+		{repoFlagged, "pad-reviewer", "dev-a", 1},          // flagged reviewer stored with Python whitespace: excluded
 	}
 	for i, e := range edges {
 		if err := admin.Exec(ctx, `INSERT INTO review_edges_daily (repo_id, day, reviewer, author, reviews_count, computed_at, org_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -72,6 +76,7 @@ func TestExclusion_DropsProviderFlaggedBotsPerRepositoryOfTheOrg(t *testing.T) {
 		{teamScopeOrg, repoFlagged, "dev-u", "user"},
 		{teamScopeOrg, repoFlagged, "dev-x", ""},
 		{teamScopeOther, repoOtherOrgFlag, "other-helper", "bot"},
+		{teamScopeOrg, repoFlagged, "\x1fpad-reviewer\u00a0", "bot"},
 	}
 	for i, r := range reviews {
 		if err := admin.Exec(ctx, `INSERT INTO git_pull_request_reviews (repo_id, number, review_id, reviewer, state, submitted_at, last_synced, org_id, reviewer_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -79,9 +84,26 @@ func TestExclusion_DropsProviderFlaggedBotsPerRepositoryOfTheOrg(t *testing.T) {
 			t.Fatalf("seed review %d: %v", i, err)
 		}
 	}
-	if err := admin.Exec(ctx, `INSERT INTO git_pull_requests (repo_id, number, author_name, created_at, last_synced, org_id, author_type) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		repoFlagged, uint32(2), "helper-author", submitted, submitted, teamScopeOrg, "bot"); err != nil {
-		t.Fatalf("seed pull request: %v", err)
+	// The flagged rows with an email have the external-ingest shape: the provider sync stored the type, a later push
+	// stated the email. The daily job keys their edges by the stripped email.
+	extEmail, padEmail := "ext-bot@example.com", " \x1cpad-bot@example.com\u3000"
+	pullRequests := []struct {
+		repo       uuid.UUID
+		number     uint32
+		name       string
+		email      *string
+		authorType string
+	}{
+		{repoFlagged, 2, "helper-author", nil, "bot"},
+		{repoFlagged, 3, "ext-bot", &extEmail, "bot"},
+		{repoUnflagged, 4, "ext-bot", &extEmail, "user"},
+		{repoFlagged, 5, "pad-bot", &padEmail, "bot"},
+	}
+	for i, p := range pullRequests {
+		if err := admin.Exec(ctx, `INSERT INTO git_pull_requests (repo_id, number, author_name, author_email, created_at, last_synced, org_id, author_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			p.repo, p.number, p.name, p.email, submitted, submitted, teamScopeOrg, p.authorType); err != nil {
+			t.Fatalf("seed pull request %d: %v", i, err)
+		}
 	}
 
 	got, err := ResolveScoped(ctx, client, teamScopeOrg, mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), Scope{}, 500)
@@ -92,11 +114,11 @@ func TestExclusion_DropsProviderFlaggedBotsPerRepositoryOfTheOrg(t *testing.T) {
 	for _, e := range got.Edges {
 		pairs = append(pairs, e.Reviewer+">"+e.Author)
 	}
-	want := []string{"review-helper>dev-a", "dev-u>dev-a", "dev-x>dev-a", "other-helper>dev-a"}
+	want := []string{"review-helper>dev-a", "dev-u>dev-a", "dev-x>dev-a", "other-helper>dev-a", "dev-c>ext-bot@example.com"}
 	if !equalStrings(pairs, want) {
 		t.Fatalf("edges = %v, want %v (a provider bot leaves the repository it is flagged on, in the caller's org only)", pairs, want)
 	}
-	if got.TotalCount != 4 || got.Truncated {
-		t.Fatalf("totalCount=%d truncated=%v, want 4/false (the count excludes the same rows)", got.TotalCount, got.Truncated)
+	if got.TotalCount != 5 || got.Truncated {
+		t.Fatalf("totalCount=%d truncated=%v, want 5/false (the count excludes the same rows)", got.TotalCount, got.Truncated)
 	}
 }

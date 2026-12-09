@@ -5,7 +5,6 @@ internal/testsupport/cacheinputs	cacheinputs.go	deploy/helm/dev-health
 internal/testsupport/cacheinputs	cacheinputs.go	internal/auth/authorization
 internal/testsupport/cacheinputs	cacheinputs.go	internal/auth/authruntime
 internal/testsupport/cacheinputs	cacheinputs.go	internal/auth/delegationinput
-internal/testsupport/cacheinputs	cacheinputs.go	internal/auth/entitlement
 internal/testsupport/cacheinputs	cacheinputs.go	internal/authzenforce
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/affected
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/affectedmatrix

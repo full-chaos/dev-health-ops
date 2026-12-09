@@ -2,7 +2,6 @@ instrument	labels	reason
 auth.acr.access_mints	audience,outcome	code: internal/auth/acrmint/acrmint.go
 auth.client_addr.proofs	outcome,route	code: internal/auth/clientaddr/proof.go
 auth.api.session_route_outcomes	operation,reason_code,result	code: internal/auth/authapi/wire.go
-auth.entitlement.outcomes	outcome	code: internal/auth/entitlement/entitlement.go
 auth.identity.external_links	action,outcome	code: internal/auth/identity/store.go
 auth.identity.projections	kind,outcome	code: internal/auth/identity/store.go
 auth.oauth.requests	audience,client_class,operation,outcome	code: internal/auth/authapi/oauth.go

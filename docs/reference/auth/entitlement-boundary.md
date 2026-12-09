@@ -21,7 +21,7 @@ Authorization answers "may this principal take this action on this resource". En
 The rules below come from ACP-ADR-07 in the [Auth Control Plane ADRs](../../contribute/architecture/auth-control-plane-adrs.md). The ADR is superseded: the two gates stay, and the entitlement gate is per service.
 
 !!! note "ACP-ADR-07 is superseded"
-    chris decided on 2026-12-09 that entitlements are enforced per service by `licensing.OrgHasFeature`. The authorization decision does not check entitlement, and there is no entitlement adapter in the auth service. The `auth.entitlement_snapshots` table is dormant and nothing reads or writes it.
+    On 2026-12-09 the owner decided that entitlements are enforced per service by `licensing.OrgHasFeature`. The authorization decision does not check entitlement, and there is no entitlement adapter in the auth service. The `auth.entitlement_snapshots` table is dormant and nothing reads or writes it.
 
 ## Rules
 

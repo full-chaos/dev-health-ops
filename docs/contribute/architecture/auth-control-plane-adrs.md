@@ -56,7 +56,7 @@ ACP-ADR-12 — are **Accepted**, ratified 2026-09-02 in a single pass.
 | ACP-ADR-04 | Auth schema ownership and aggregate transition | Accepted | — |
 | ACP-ADR-05 | Policy representation and revision strategy | Accepted | — |
 | ACP-ADR-06 | Compose bootstrap and Kubernetes federation | Accepted | — |
-| ACP-ADR-07 | Entitlement snapshot and event contract | Superseded (chris 2026-12-09) | — |
+| ACP-ADR-07 | Entitlement snapshot and event contract | Superseded (2026-12-09) | — |
 | ACP-ADR-08 | ACR lifecycle projection boundary | Accepted | — |
 | ACP-ADR-09 | External Push lifecycle projection boundary | Accepted | — |
 | ACP-ADR-10 | MFA and step-up requirements | Accepted | — |
@@ -534,7 +534,7 @@ ADR-08's projection boundary. **Declared gap:** the acr-side outbound
 
 ## ACP-ADR-07 — Entitlement snapshot and event contract
 
-**Status:** Superseded (chris 2026-12-09): entitlements are enforced per service by `licensing.OrgHasFeature`; the bounded adapter is deleted. Accepted 2026-09-02 · **Decides:** TRD §26.7 · **Guardrails:** G-6, G-9, G-14, G-45, G-59
+**Status:** Superseded (2026-12-09): entitlements are enforced per service by `licensing.OrgHasFeature`; the bounded adapter is deleted. Accepted 2026-09-02 · **Decides:** TRD §26.7 · **Guardrails:** G-6, G-9, G-14, G-45, G-59
 
 ### Context
 

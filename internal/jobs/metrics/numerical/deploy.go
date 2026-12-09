@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/deploymentstatus"
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
 )
 
 // DeployRow mirrors compute_deployments.py's DeploymentRow input shape
@@ -151,6 +152,7 @@ func ComputeDeployMetrics(day time.Time, deployments []DeployRow, computedAt tim
 // clamped at the ends exactly like the Python (percentile<=0 -> min,
 // percentile>=100 -> max).
 func deployPercentile(values []float64, percentile float64) float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.DeployPercentile)
 	if len(values) == 0 {
 		return 0
 	}

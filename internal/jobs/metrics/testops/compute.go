@@ -48,6 +48,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
@@ -236,6 +237,7 @@ func derefStr(value *string) string {
 func strPtr(value string) *string { return &value }
 
 func median(values []float64) float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.TestopsMedian)
 	if len(values) == 0 {
 		return 0
 	}
@@ -269,6 +271,7 @@ func mean(values []float64) float64 {
 // percentile mirrors compute.py's module-level _percentile: linear
 // interpolation between closest ranks. Returns 0 for an empty slice.
 func percentile(values []float64, pct float64) float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.TestopsPercentile)
 	if len(values) == 0 {
 		return 0
 	}

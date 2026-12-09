@@ -30,7 +30,8 @@ import (
 // AllowEnv names the comma-separated CIDR list of non-public addresses a provider call may still dial (a
 // self-hosted GitLab on a private network, a local fake): the provider syncs and the go-api admin provider calls
 // (credential test, repository listing, teams-identity App token exchange). Unset or empty: none. One entry that is not
-// a CIDR or that netclass.AllowEntryForbidden refuses (0.0.0.0/0, ::/0, a metadata range): none (fail closed).
+// a CIDR or that netclass.ProviderAllowEntryForbidden refuses (it holds a metadata or translation address, so also
+// 0.0.0.0/0 and ::/0): none (fail closed).
 const AllowEnv = "PROVIDER_EGRESS_ALLOW_CIDRS"
 
 // ErrRefused is what every refused provider dial matches with errors.Is.
@@ -70,9 +71,9 @@ var allowListInvalid = func() metric.Int64Counter {
 }()
 
 // parseAllow reads the list. A valid, non-empty list writes one WARN with its entry count. An entry that is not a CIDR,
-// or that holds an address no allow list may admit (netclass.AllowEntryForbidden, the rule of the SSO list), drops the
-// whole list: one ERROR with the entry count and one counter increment. No line carries an entry, and nothing refuses
-// the start (product rule 3).
+// or that holds a metadata or translation address by the dial classifier's definitions
+// (netclass.ProviderAllowEntryForbidden), drops the whole list: one ERROR with the entry count and one counter
+// increment. No line carries an entry, and nothing refuses the start (product rule 3).
 func parseAllow(value string) []netip.Prefix {
 	var fields []string
 	for _, field := range strings.Split(value, ",") {
@@ -86,7 +87,7 @@ func parseAllow(value string) []netip.Prefix {
 	prefixes := make([]netip.Prefix, 0, len(fields))
 	for _, field := range fields {
 		prefix, err := netip.ParsePrefix(field)
-		if err != nil || netclass.AllowEntryForbidden(prefix) {
+		if err != nil || netclass.ProviderAllowEntryForbidden(prefix) {
 			synclog.Default().Error(context.Background(), synclog.MsgEgressAllowListInvalid, synclog.Count(synclog.KeyEgressEntries, len(fields)))
 			allowListInvalid.Add(context.Background(), 1)
 			return nil
@@ -182,7 +183,11 @@ type dialFunc func(ctx context.Context, network, address string) (net.Conn, erro
 // the checked address literal through inner: no second lookup, so a name cannot rebind between check and connect, and
 // an inner dialer's own checks still run on that literal. TLS keeps the request's host name (net/http takes SNI and Host
 // from the request, not from the dialled address).
-func guardedDial(inner dialFunc) dialFunc {
+func guardedDial(inner dialFunc) dialFunc { return guardedDialWith(inner, options{}) }
+
+// guardedDialWith is guardedDial; with refuseTranslation, a translation address among the answers refuses the whole
+// dial (class translation) before check decides it on the IPv4 address it carries.
+func guardedDialWith(inner dialFunc, o options) dialFunc {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -195,6 +200,10 @@ func guardedDial(inner dialFunc) dialFunc {
 		}
 		var candidates []netip.Addr
 		for _, addr := range addrs {
+			if o.refuseTranslation && len(netclass.TranslationTargets(addr)) > 0 {
+				logRefused("translation")
+				return nil, &RefusedError{Class: "translation"}
+			}
 			if err := check(addr); err != nil {
 				return nil, err
 			}
@@ -384,7 +393,9 @@ func SetUnguardedTransportsForTest(allow bool) (restore func()) {
 	return func() { unguardedForTest.Store(previous) }
 }
 
-func guardedClone(source *http.Transport) http.RoundTripper {
+func guardedClone(source *http.Transport) http.RoundTripper { return guardedCloneWith(source, options{}) }
+
+func guardedCloneWith(source *http.Transport, o options) http.RoundTripper {
 	if source.Dial != nil || source.DialTLS != nil || source.DialTLSContext != nil {
 		return refusing{class: "unsupported_dialer"}
 	}
@@ -395,7 +406,7 @@ func guardedClone(source *http.Transport) http.RoundTripper {
 	clone := source.Clone()
 	clone.Proxy = nil
 	clone.OnProxyConnectResponse = nil
-	clone.DialContext = guardedDial(inner)
+	clone.DialContext = guardedDialWith(inner, o)
 	return clone
 }
 
@@ -426,23 +437,39 @@ func cloneOf(source *http.Transport) http.RoundTripper {
 	return cached.(http.RoundTripper)
 }
 
+// Option changes how Wrap guards one transport.
+type Option func(*options)
+
+type options struct{ refuseTranslation bool }
+
+// RefuseTranslation makes the guarded transport refuse every translation address (netclass.TranslationTargets: NAT64,
+// 6to4, Teredo, the IPv4-compatible and IPv4-translated forms) at dial, whatever address it carries, with or without an
+// allow list: the go-api admin provider calls, whose URL check refuses those addresses too. The sync paths do not take
+// it.
+func RefuseTranslation() Option { return func(o *options) { o.refuseTranslation = true } }
+
 // Wrap is rt with the provider egress guard at dial time: every connection, redirect hops included, goes
 // only to an address that is public or inside AllowEnv, and never through a proxy. nil is
 // httpguard.SharedTransport() guarded; an *http.Transport is its guarded clone (Proxy nil); an
 // httpguard.TransportWrapper is rebuilt around its guarded inner transport; an Offline transport is returned as it is;
 // any other RoundTripper is replaced by one that refuses every request (unguarded_transport): the guard cannot see
-// how it connects, so it fails closed.
-func Wrap(rt http.RoundTripper) http.RoundTripper {
+// how it connects, so it fails closed. With an option the clone is the caller's own (never the shared one), and
+// guarding it again returns it unchanged.
+func Wrap(rt http.RoundTripper, opts ...Option) http.RoundTripper {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	switch t := rt.(type) {
 	case nil:
-		return cloneOf(httpguard.SharedTransport())
+		return wrapTransport(httpguard.SharedTransport(), o)
 	case *http.Transport:
 		if t == nil {
-			return cloneOf(httpguard.SharedTransport())
+			return wrapTransport(httpguard.SharedTransport(), o)
 		}
-		return cloneOf(t)
+		return wrapTransport(t, o)
 	case httpguard.TransportWrapper:
-		rebuilt := t.RewrapTransport(Wrap(t.UnwrapTransport()))
+		rebuilt := t.RewrapTransport(Wrap(t.UnwrapTransport(), opts...))
 		if isNilTransport(rebuilt) {
 			// An http.Client would fall back to http.DefaultTransport (unguarded, environment proxy): fail closed.
 			return refusing{class: "unguarded_transport"}
@@ -456,6 +483,21 @@ func Wrap(rt http.RoundTripper) http.RoundTripper {
 		}
 		return refusing{class: "unguarded_transport"}
 	}
+}
+
+// wrapTransport is the shared guarded clone of source, or with an option a guarded clone of its own, recorded so that
+// guarding it again returns it unchanged.
+func wrapTransport(source *http.Transport, o options) http.RoundTripper {
+	if o == (options{}) {
+		return cloneOf(source)
+	}
+	guarded := guardedCloneWith(source, o)
+	if clone, ok := guarded.(*http.Transport); ok {
+		key := weak.Make(clone)
+		guardedClones.Store(key, struct{}{})
+		runtime.AddCleanup(clone, func(key weak.Pointer[http.Transport]) { guardedClones.Delete(key) }, key)
+	}
+	return guarded
 }
 
 func inAny(addr netip.Addr, prefixes []netip.Prefix) bool {

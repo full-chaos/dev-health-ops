@@ -38,9 +38,10 @@ func Validate(ctx context.Context, rawURL string, lookup func(context.Context, s
 // ValidateProviderURL is Validate for a stored provider base URL that a go-api admin path calls (the credential
 // connection test, the repository listing, the teams-identity GitHub App token exchange): an address inside
 // PROVIDER_EGRESS_ALLOW_CIDRS (egressguard.Listed, the list the provider syncs dial through) passes where Validate
-// refuses it as localhost or internal. The list never passes the name localhost, nor a metadata, link-local,
-// multicast, unspecified or translation address (where Validate passes one, the dial refuses it). With the list empty
-// its answer is Validate's.
+// refuses it as localhost or internal. The list never passes the name localhost (one trailing root dot removed first:
+// "localhost." is localhost), nor a metadata, link-local, multicast, unspecified or translation address (where Validate
+// passes one, the dial refuses it). A host with an IPv6 zone is refused. Validate does neither of the last two (its
+// answers are pinned to Python). With the list empty its answer is otherwise Validate's.
 func ValidateProviderURL(ctx context.Context, rawURL string, lookup func(context.Context, string) ([]netip.Addr, error)) (bool, string) {
 	return validate(ctx, rawURL, lookup, egressguard.Listed)
 }
@@ -68,7 +69,14 @@ func validate(ctx context.Context, rawURL string, lookup func(context.Context, s
 			return false, "Credentials must not be embedded in the URL"
 		}
 	}
-	switch strings.ToLower(hostname) {
+	name := strings.ToLower(hostname)
+	if listed != nil {
+		if strings.Contains(hostname, "%") {
+			return false, "Connection to private/internal networks is not allowed"
+		}
+		name = strings.TrimSuffix(name, ".")
+	}
+	switch name {
 	case "localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]":
 		if addr, err := netip.ParseAddr(hostname); err != nil || listed == nil || !listed(addr) {
 			return false, "Connection to localhost is not allowed"

@@ -1,6 +1,7 @@
 package egressguard
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -122,5 +123,38 @@ func TestTheParserAgreesWithTheDialClassifierOnMetadataAndTranslationEntries(t *
 	}
 	if strings.Contains(os.Getenv(AllowEnv), "a9fe") {
 		t.Fatal("the setting leaked from another cell")
+	}
+}
+
+// The admin option refuses a translation address at dial (with the list empty and in force) before any connection;
+// the sync paths' Wrap without it is unchanged: it dials a translation address whose IPv4 target is public. Guarding the
+// admin clone again keeps the refusal.
+func TestOnlyTheAdminOptionRefusesATranslationAddressAtDial(t *testing.T) {
+	errReached := errors.New("the inner dialer was reached")
+	mapNames(t, map[string][]netip.Addr{"provider.example.test": {netip.MustParseAddr("64:ff9b::5db8:d822")}})
+	for _, list := range [][]string{nil, {"10.20.0.0/16"}} {
+		allowOnly(t, list...)
+		var dialled []string
+		source := func() *http.Transport {
+			return &http.Transport{DialContext: func(_ context.Context, _, address string) (net.Conn, error) {
+				dialled = append(dialled, address)
+				return nil, errReached
+			}}
+		}
+		dialled = nil
+		syncClient := &http.Client{Transport: Wrap(source()), Timeout: 5 * time.Second}
+		if err := get(t, syncClient, "http://provider.example.test/"); !errors.Is(err, errReached) || len(dialled) != 1 || dialled[0] != "[64:ff9b::5db8:d822]:80" {
+			t.Fatalf("list %v: sync Wrap = %v, dialled %v; want the translation address dialled as before", list, err, dialled)
+		}
+		dialled = nil
+		admin := Wrap(source(), RefuseTranslation())
+		if Wrap(admin) != admin {
+			t.Fatal("guarding the admin clone again returned another transport")
+		}
+		var refused *RefusedError
+		err := get(t, &http.Client{Transport: Wrap(admin), Timeout: 5 * time.Second}, "http://provider.example.test/")
+		if !errors.As(err, &refused) || refused.Class != "translation" || len(dialled) != 0 {
+			t.Fatalf("list %v: admin Wrap = %v, dialled %v; want the translation refusal before any dial", list, err, dialled)
+		}
 	}
 }

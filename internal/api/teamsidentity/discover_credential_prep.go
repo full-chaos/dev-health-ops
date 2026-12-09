@@ -33,9 +33,9 @@ var discoveryHostLookup func(context.Context, string) ([]netip.Addr, error) = ex
 // credential's base_url is validated, and this client then dials through the
 // provider egress guard the provider syncs use (a public address, or one
 // inside PROVIDER_EGRESS_ALLOW_CIDRS; no re-resolution to another address,
-// never a proxy). Every other discovery call keeps discoveryHTTPClient, as
+// never a translation address, never a proxy). Every other discovery call keeps discoveryHTTPClient, as
 // Python leaves those provider URLs unguarded. Tests replace it.
-var discoveryAppExchangeClient providerfoundation.HTTPDoer = &http.Client{Timeout: discoveryPerAttemptTimeout, Transport: egressguard.Wrap(httpguard.Transport())}
+var discoveryAppExchangeClient providerfoundation.HTTPDoer = &http.Client{Timeout: discoveryPerAttemptTimeout, Transport: egressguard.Wrap(httpguard.Transport(), egressguard.RefuseTranslation())}
 
 // prepareDiscoveryCredential turns a resolved stored credential into the
 // credential discovery is allowed to send to a provider, applying

@@ -152,3 +152,32 @@ func TestTheProviderListNeverWidensTheGuardedAndIdPTransports(t *testing.T) {
 		}
 	}
 }
+
+// The provider-only refusals (a zoned IPv6 host; "localhost." as localhost) leave Validate as it is: its answers stay
+// Python's, byte for byte.
+func TestTheProviderOnlyRefusalsLeaveValidateUnchanged(t *testing.T) {
+	allowList(t, "127.0.0.1/32", "fd00:20::/112")
+	lookup := func(_ context.Context, host string) ([]netip.Addr, error) {
+		if strings.TrimSuffix(strings.ToLower(host), ".") == "localhost" {
+			return addrs("127.0.0.1"), nil
+		}
+		addr, err := netip.ParseAddr(host)
+		if err != nil {
+			return nil, err
+		}
+		return []netip.Addr{addr.WithZone("")}, nil
+	}
+	for _, row := range []struct{ raw, validate, provider string }{
+		{"http://localhost.:8443", "Connection to private/internal networks is not allowed", "Connection to localhost is not allowed"},
+		{"http://LOCALHOST.", "Connection to private/internal networks is not allowed", "Connection to localhost is not allowed"},
+		{"http://[fd00:20::5%25eth0]:8443", "Connection to private/internal networks is not allowed", "Connection to private/internal networks is not allowed"},
+		{"http://[fd00:20::5]:8443", "Connection to private/internal networks is not allowed", ""},
+	} {
+		if _, got := Validate(context.Background(), row.raw, lookup); got != row.validate {
+			t.Errorf("Validate(%s) = %q, want %q", row.raw, got, row.validate)
+		}
+		if ok, got := ValidateProviderURL(context.Background(), row.raw, lookup); got != row.provider || ok != (row.provider == "") {
+			t.Errorf("ValidateProviderURL(%s) = (%v, %q), want %q", row.raw, ok, got, row.provider)
+		}
+	}
+}

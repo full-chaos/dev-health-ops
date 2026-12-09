@@ -37,7 +37,6 @@ internal/auth/contracts	contracts.go	internal/apiservice/ownershipvenue
 internal/auth/contracts	contracts.go	internal/apiservice/ssovenue
 internal/auth/contracts	contracts.go	internal/audit
 internal/auth/contracts	contracts.go	internal/auth/acrmint
-internal/auth/contracts	contracts.go	internal/auth/acrreconcile
 internal/auth/contracts	contracts.go	internal/auth/authapi
 internal/auth/contracts	contracts.go	internal/auth/authconfig
 internal/auth/contracts	contracts.go	internal/auth/authorization

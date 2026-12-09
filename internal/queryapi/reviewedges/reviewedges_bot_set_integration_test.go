@@ -206,3 +206,57 @@ func TestRealClickHouse_AFlaggedAuthorWithAnEmailIsCutByItsStrippedName(t *testi
 		checkPairs(t, kept, nil, []string{"mail-bot>dev-a"})
 	})
 }
+
+func TestRealClickHouse_ThePrefilteredBotSetFollowsTheWinningVersion(t *testing.T) {
+	f := newBotSetFixture(t)
+	t0 := time.Date(2026, 8, 2, 9, 0, 0, 0, time.UTC)
+	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
+	// One version each.
+	f.review(t, 11, "review-11", "rv-only-user", "user", t0)
+	f.review(t, 12, "review-12", "rv-only-bot", "bot", t0)
+	f.pullRequest(t, 21, "pr-only-user", nil, "user", t0)
+	f.pullRequest(t, 22, "pr-only-bot", nil, "bot", t0)
+	// A bot version in another org only, on the same repository.
+	if err := f.admin.Exec(f.ctx, `INSERT INTO git_pull_request_reviews (repo_id, number, review_id, reviewer, state, submitted_at, last_synced, org_id, reviewer_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		f.repo, uint32(17), "review-17", "rv-elsewhere-bot", "COMMENTED", t0, t0, teamScopeOther, "bot"); err != nil {
+		t.Fatalf("seed review of another org: %v", err)
+	}
+	// bot -> user, and user -> bot -> user.
+	f.review(t, 13, "review-13", "rv-bot-user", "bot", t0)
+	f.review(t, 13, "review-13", "rv-bot-user", "user", t1)
+	f.review(t, 16, "review-16", "rv-ubu", "user", t0)
+	f.review(t, 16, "review-16", "rv-ubu", "bot", t1)
+	f.review(t, 16, "review-16", "rv-ubu", "user", t2)
+	f.pullRequest(t, 23, "pr-bot-user", nil, "bot", t0)
+	f.pullRequest(t, 23, "pr-bot-user", nil, "user", t1)
+	// user -> bot, and bot -> user -> bot.
+	f.review(t, 14, "review-14", "rv-user-bot", "user", t0)
+	f.review(t, 14, "review-14", "rv-user-bot", "bot", t1)
+	f.review(t, 15, "review-15", "rv-bub", "bot", t0)
+	f.review(t, 15, "review-15", "rv-bub", "user", t1)
+	f.review(t, 15, "review-15", "rv-bub", "bot", t2)
+	f.pullRequest(t, 24, "pr-user-bot", nil, "user", t0)
+	f.pullRequest(t, 24, "pr-user-bot", nil, "bot", t1)
+	day := 0
+	for _, reviewer := range []string{"rv-only-user", "rv-only-bot", "rv-elsewhere-bot", "rv-bot-user", "rv-ubu", "rv-user-bot", "rv-bub"} {
+		day++
+		f.edge(t, day, reviewer, "dev-a")
+	}
+	for _, author := range []string{"pr-only-user", "pr-only-bot", "pr-bot-user", "pr-user-bot"} {
+		day++
+		f.edge(t, day, "dev-b", author)
+	}
+	kept, total, truncated, returned := f.resolve(t, 500)
+	t.Run("control: one user version is kept, one bot version is cut, another org's bot version is kept", func(t *testing.T) {
+		checkPairs(t, kept, []string{"rv-only-user>dev-a", "rv-elsewhere-bot>dev-a", "dev-b>pr-only-user"}, []string{"rv-only-bot>dev-a", "dev-b>pr-only-bot"})
+		if total != returned || truncated {
+			t.Errorf("total=%d returned=%d truncated=%v, want the total of the kept rows and not truncated", total, returned, truncated)
+		}
+	})
+	t.Run("a key that went bot -> user is not cut", func(t *testing.T) {
+		checkPairs(t, kept, []string{"rv-bot-user>dev-a", "rv-ubu>dev-a", "dev-b>pr-bot-user"}, nil)
+	})
+	t.Run("a key that went user -> bot is cut", func(t *testing.T) {
+		checkPairs(t, kept, nil, []string{"rv-user-bot>dev-a", "rv-bub>dev-a", "dev-b>pr-user-bot"})
+	})
+}

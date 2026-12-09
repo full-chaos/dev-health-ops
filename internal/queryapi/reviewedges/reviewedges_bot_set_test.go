@@ -121,9 +121,13 @@ func TestBotSet_TestsTheWinningVersionOfEachStoredRow(t *testing.T) {
 				t.Errorf("the bot set lacks %q: %s", want, set)
 			}
 		}
+		rest := set
+		for _, prefilter := range botKeyPrefilters {
+			rest = strings.ReplaceAll(rest, prefilter, "")
+		}
 		for _, raw := range []string{"reviewer_type = 'bot'", "author_type = 'bot'"} {
-			if strings.Contains(set, raw) {
-				t.Errorf("the bot set tests the flag on raw rows (%q): an old bot version under a newer user version still cuts: %s", raw, set)
+			if strings.Contains(rest, raw) {
+				t.Errorf("the bot set tests the flag on raw rows outside the key prefilter (%q): an old bot version under a newer user version still cuts: %s", raw, set)
 			}
 		}
 	})
@@ -166,6 +170,79 @@ func TestTotalCount_PageAndTotalComeFromOneStatement(t *testing.T) {
 	t.Run("defect: one read of review_edges_daily gives both", func(t *testing.T) {
 		if client.edgeReads != 1 {
 			t.Errorf("review_edges_daily read %d times, want once: two reads can see two states of the table", client.edgeReads)
+		}
+	})
+}
+
+// botKeyPrefilters are the semi-join prefilters of the two bot set sources, whitespace collapsed: the only raw-row flag
+// test, which picks the stored keys with any 'bot' version. The cut is decided on the winning version of those keys.
+var botKeyPrefilters = []string{
+	"AND (repo_id, number, review_id) IN ( SELECT repo_id, number, review_id FROM git_pull_request_reviews WHERE org_id = {org_id:String} AND reviewer_type = 'bot' )",
+	"AND (repo_id, number) IN ( SELECT repo_id, number FROM git_pull_requests WHERE org_id = {org_id:String} AND author_type = 'bot' )",
+}
+
+func TestBotSet_ThePrefilterBoundsTheAggregateToKeysWithABotVersion(t *testing.T) {
+	set := botSetOf(t, "reviewer")
+	t.Run("control: each aggregate is read under the caller's org", func(t *testing.T) {
+		for _, from := range []string{"FROM git_pull_request_reviews WHERE org_id = {org_id:String}", "FROM git_pull_requests WHERE org_id = {org_id:String}"} {
+			if !strings.Contains(set, from) {
+				t.Errorf("the bot set lacks %q: %s", from, set)
+			}
+		}
+	})
+	t.Run("defect: each aggregate reads only the keys with a bot version, never the whole org", func(t *testing.T) {
+		for _, want := range []string{
+			"FROM git_pull_request_reviews WHERE org_id = {org_id:String} " + botKeyPrefilters[0] + " GROUP BY repo_id, number, review_id HAVING",
+			"FROM git_pull_requests WHERE org_id = {org_id:String} " + botKeyPrefilters[1] + " GROUP BY repo_id, number HAVING",
+		} {
+			if !strings.Contains(set, want) {
+				t.Errorf("the bot set lacks the prefiltered aggregate %q: %s", want, set)
+			}
+		}
+		if got := strings.Count(set, "argMax("); got != 2 {
+			t.Errorf("the bot set holds %d aggregates, want 2 (one per prefiltered source): %s", got, set)
+		}
+		if got := strings.Count(set, "GROUP BY"); got != 2 {
+			t.Errorf("the bot set groups %d times, want 2 (one per prefiltered source): %s", got, set)
+		}
+	})
+}
+
+func TestBotSet_TheWinningVersionOfAPrefilteredKeyDecidesTheCut(t *testing.T) {
+	set := botSetOf(t, "reviewer")
+	t.Run("control: the cut is HAVING on the argMax by last_synced of each key", func(t *testing.T) {
+		for _, want := range []string{
+			"argMax(tuple(reviewer_type, reviewer), last_synced) AS winning",
+			"GROUP BY repo_id, number, review_id HAVING tupleElement(winning, 1) = 'bot'",
+			"argMax(tuple(author_type, author_name, author_email), last_synced) AS winning",
+			"GROUP BY repo_id, number HAVING tupleElement(winning, 1) = 'bot'",
+		} {
+			if !strings.Contains(set, want) {
+				t.Errorf("the bot set lacks %q: %s", want, set)
+			}
+		}
+	})
+	t.Run("bot -> user is not cut: no flag test on raw rows outside the key prefilter", func(t *testing.T) {
+		rest := set
+		for _, prefilter := range botKeyPrefilters {
+			rest = strings.ReplaceAll(rest, prefilter, "")
+		}
+		for _, raw := range []string{"reviewer_type =", "author_type =", "reviewer_type IN", "author_type IN"} {
+			if strings.Contains(rest, raw) {
+				t.Errorf("the bot set tests %q outside the key prefilter: a key that went bot -> user would be cut: %s", raw, set)
+			}
+		}
+	})
+	t.Run("user -> bot is cut: the prefilter keeps every key with any bot version", func(t *testing.T) {
+		for _, prefilter := range botKeyPrefilters {
+			if !strings.Contains(set, prefilter) {
+				t.Errorf("the bot set lacks the prefilter %q: %s", prefilter, set)
+			}
+			for _, narrowing := range []string{"argMax", "max(", "'user'", "LIMIT", "FINAL"} {
+				if strings.Contains(prefilter, narrowing) {
+					t.Errorf("the prefilter %q narrows by version (%q): a key that went user -> bot could be left out", prefilter, narrowing)
+				}
+			}
 		}
 	})
 }

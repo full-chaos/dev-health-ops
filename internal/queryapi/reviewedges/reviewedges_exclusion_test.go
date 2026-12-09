@@ -8,8 +8,9 @@ import (
 )
 
 // CHAOS-7787: bots (login ends in "[bot]") and self pairs are excluded at read time, inside the
-// inner WHERE that both the row query and the count query share, before the dedup and the LIMIT.
-// CHAOS-7987 adds the provider-flagged bots (reviewedges_provider_bot_test.go).
+// inner WHERE of the one statement that gives the rows and their total, before the dedup and the
+// LIMIT. CHAOS-7987 adds the provider-flagged bots (reviewedges_provider_bot_test.go); CHAOS-15180
+// tests both ends against one set of both roles (reviewedges_bot_set_test.go).
 
 func TestExclusion_FragmentHasExactlyTheFiveClauses(t *testing.T) {
 	f := norm(ExcludedIdentitiesFragment)
@@ -22,8 +23,8 @@ func TestExclusion_FragmentHasExactlyTheFiveClauses(t *testing.T) {
 			t.Errorf("fragment lacks %q: %s", want, f)
 		}
 	}
-	if strings.Count(f, "NOT IN (") != 2 || strings.Count(f, "AND ") != 11 {
-		t.Errorf("fragment must hold exactly five clauses, two of them the provider flag (no other heuristic): %s", f)
+	if strings.Count(f, "NOT IN (") != 2 || strings.Count(f, norm(botKeySet)) != 2 || strings.Count(f, "AND ") != 17 {
+		t.Errorf("fragment must hold exactly five clauses, two of them the one provider-flag set (no other heuristic): %s", f)
 	}
 }
 
@@ -41,7 +42,7 @@ func TestExclusion_SitsInTheInnerWhereBeforeFiltersGroupByAndLimit(t *testing.T)
 			}
 			at := strings.Index(s, frag)
 			until := strings.Index(s, "AND day <= {until_date:Date}")
-			groupBy := strings.Index(s, "GROUP BY")
+			groupBy := strings.Index(s, "GROUP BY repo_id, reviewer, author, day")
 			limit := strings.Index(s, "LIMIT {limit_n:UInt64}")
 			if !(until < at && at < groupBy && groupBy < limit) {
 				t.Errorf("order must be window < exclusion < GROUP BY < LIMIT: until=%d at=%d groupBy=%d limit=%d", until, at, groupBy, limit)
@@ -56,11 +57,12 @@ func TestExclusion_SitsInTheInnerWhereBeforeFiltersGroupByAndLimit(t *testing.T)
 	}
 }
 
-func TestExclusion_TheCountQueryCarriesIt_SoTotalCountMatchesTheEdges(t *testing.T) {
+func TestExclusion_TheTotalIsCountedOverTheKeptRows_SoTotalCountMatchesTheEdges(t *testing.T) {
 	client := &fakeClient{response: &fakeRowScanner{rows: rowsFor(1)}}
 	resolveWith(t, client, Scope{}, 500)
-	if !strings.Contains(norm(client.countStatement), norm(ExcludedIdentitiesFragment)) {
-		t.Errorf("the count must exclude the same identities as the rows: %s", norm(client.countStatement))
+	s := norm(client.statement)
+	if client.edgeReads != 1 || strings.Count(s, norm(ExcludedIdentitiesFragment)) != 1 || !strings.Contains(s, norm(totalCountColumn)) {
+		t.Errorf("the total must be counted in the one statement whose rows exclude the identities (%d reads): %s", client.edgeReads, s)
 	}
 }
 

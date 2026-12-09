@@ -393,7 +393,9 @@ func SetUnguardedTransportsForTest(allow bool) (restore func()) {
 	return func() { unguardedForTest.Store(previous) }
 }
 
-func guardedClone(source *http.Transport) http.RoundTripper { return guardedCloneWith(source, options{}) }
+func guardedClone(source *http.Transport) http.RoundTripper {
+	return guardedCloneWith(source, options{})
+}
 
 func guardedCloneWith(source *http.Transport, o options) http.RoundTripper {
 	if source.Dial != nil || source.DialTLS != nil || source.DialTLSContext != nil {

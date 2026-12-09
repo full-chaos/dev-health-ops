@@ -4,7 +4,7 @@ package reviewedges
 
 import (
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"fmt"
 	"reflect"
@@ -26,8 +26,11 @@ import (
 // cluster and stays). The cells prove: every WANT of F-15180-QROLL-2.md on a fixture with one cross-role bot per role, the gates
 // fire at cap 0, and the statements can fail (an unexercised fixture, a rule mutant).
 
+// A named embed import and an embed.FS: a blank import of embed is a package-level side-effect finding of the
+// integration-shard census (ci/tools/gotestfuncs), and this file adds none.
+//
 //go:embed testdata/F-15180-QROLL-2.sql
-var f15180Form string
+var f15180Files embed.FS
 
 const f15180FormSHA256 = "62fd80676ae3a3301de82e845bf3b0db3cb585ac77ff0c228a84ab36cbfdb664"
 
@@ -42,7 +45,12 @@ var f15180Weights = [][3]uint64{{2, 1, 1}, {1, 2, 2}, {2, 6, 6}, {2, 2, 2}}
 
 func f15180Statements(t *testing.T, db string) []string {
 	t.Helper()
-	sum := sha256.Sum256([]byte(f15180Form))
+	data, err := f15180Files.ReadFile("testdata/F-15180-QROLL-2.sql")
+	if err != nil {
+		t.Fatalf("read the embedded form: %v", err)
+	}
+	f15180Form := string(data)
+	sum := sha256.Sum256(data)
 	if got := hex.EncodeToString(sum[:]); got != f15180FormSHA256 {
 		t.Fatalf("testdata/F-15180-QROLL-2.sql changed: sha256 %s, pinned %s", got, f15180FormSHA256)
 	}
@@ -86,6 +94,9 @@ func f15180Run(t *testing.T, f botSetFixture, statement string) ([]f15180Row, ui
 	}
 	var out []f15180Row
 	types := rows.ColumnTypes()
+	for _, ct := range types {
+		t.Logf("column %s %s", ct.Name(), ct.DatabaseTypeName())
+	}
 	for rows.Next() {
 		values := make([]any, len(types))
 		for i, ct := range types {
@@ -97,7 +108,7 @@ func f15180Run(t *testing.T, f botSetFixture, statement string) ([]f15180Row, ui
 		}
 		row := f15180Row{}
 		for i, ct := range types {
-			row[ct.Name()] = fmt.Sprint(reflect.ValueOf(values[i]).Elem().Interface())
+			row[ct.Name()] = f15180Text(values[i])
 		}
 		out = append(out, row)
 	}
@@ -114,6 +125,19 @@ func f15180Run(t *testing.T, f botSetFixture, statement string) ([]f15180Row, ui
 		t.Fatalf("read query_log: %v", err)
 	}
 	return out, readRows, nil
+}
+
+// f15180Text is the text of a scanned value: every pointer level is followed (a Nullable column scans into a pointer type),
+// and a nil pointer is NULL.
+func f15180Text(scanned any) string {
+	value := reflect.ValueOf(scanned)
+	for value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return "NULL"
+		}
+		value = value.Elem()
+	}
+	return fmt.Sprint(value.Interface())
 }
 
 func f15180Uint(t *testing.T, row f15180Row, column string) uint64 {

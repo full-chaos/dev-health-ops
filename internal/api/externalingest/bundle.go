@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/hashform"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/api/recordvalidation"
 )
@@ -70,33 +71,14 @@ func schemaDocument(cfg Limits) (*pyjson.Object, error) {
 
 // computeETag replicates schema_registry.compute_etag: a quoted sha256 over
 // json.dumps(document, sort_keys=True, separators=(",", ":"),
-// ensure_ascii=True).
+// ensure_ascii=True), the frozen hashform.CanonicalV1 form.
 func computeETag(document *pyjson.Object) (string, error) {
-	canonical, err := canonicalMarshal(document)
+	canonical, err := hashform.CanonicalV1(document)
 	if err != nil {
 		return "", err
 	}
 	digest := sha256.Sum256(canonical)
 	return fmt.Sprintf("%q", fmt.Sprintf("%x", digest)), nil
-}
-
-// canonicalMarshal renders v as json.dumps(v, sort_keys=True,
-// separators=(",", ":")) does -- plain json.dumps, whose DEFAULT
-// ensure_ascii=True applies, matching Python's json.dumps(sort_keys=True,
-// separators=(",", ":"), ensure_ascii=True) exactly. The schema descriptions
-// this hashes are copied from docstrings that use an em dash for punctuation
-// (TestComputeETagIsStableAndSensitiveToLimits pins the exact escape via
-// pyjson.MarshalCanonical's own tests), so this is not a hypothetical case:
-// the checked-in golden JSON is ASCII-only on disk (Python already escaped
-// it the same way when the file was generated), but decoding it back into
-// Go values and re-marshaling without this step would reintroduce raw UTF-8
-// and silently diverge from the ETag docs promise ("a 304 must be a correct
-// validator for the whole body"). Delegates to the one shared canonicalizer
-// (internal/api/pyjson.MarshalCanonical, which accepts this package's own
-// stdlib-decoded map[string]any/json.Number shape directly) rather than a
-// second copy of the same sort+ensure_ascii logic.
-func canonicalMarshal(v any) ([]byte, error) {
-	return pyjson.MarshalCanonical(v)
 }
 
 func sortedKeys[V any](m map[string]V) []string {

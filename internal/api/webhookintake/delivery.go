@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/hashform"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/jobcontract"
 	"github.com/full-chaos/dev-health-ops/internal/joboutbox"
@@ -35,7 +36,7 @@ func deliveryKey(event webhookEvent) (string, error) {
 	if event.DeliveryID != "" {
 		return event.DeliveryID, nil
 	}
-	canonical, err := pyjson.MarshalCanonical(event.PayloadParsed)
+	canonical, err := hashform.CanonicalV1(event.PayloadParsed)
 	if err != nil {
 		return "", err
 	}
@@ -51,7 +52,7 @@ func persistWebhookDelivery(ctx context.Context, pool *pgxpool.Pool, event webho
 	if err != nil {
 		return uuid.UUID{}, fmt.Errorf("compute delivery key: %w", err)
 	}
-	canonical, err := pyjson.MarshalCanonical(event.PayloadParsed)
+	canonical, err := hashform.CanonicalV1(event.PayloadParsed)
 	if err != nil {
 		return uuid.UUID{}, fmt.Errorf("canonicalize payload: %w", err)
 	}

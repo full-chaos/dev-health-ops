@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/hashform"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
 	"github.com/google/uuid"
@@ -81,7 +82,7 @@ func computePayloadHash(envelope *BatchEnvelope) (string, error) {
 	}
 	payload.Set("records", records)
 
-	canonical, err := canonicalMarshal(payload)
+	canonical, err := hashform.CanonicalV1(payload)
 	if err != nil {
 		return "", err
 	}

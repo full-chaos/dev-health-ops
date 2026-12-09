@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/hashform"
 	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/jobcontract"
@@ -374,7 +375,7 @@ func newBillingIntent(notificationType string, orgID pyjson.Value, providerEvent
 	if err != nil {
 		return billingIntent{}, errNotificationOrg
 	}
-	canonical, err := pyjson.MarshalCanonical(attributes)
+	canonical, err := hashform.CanonicalV1(attributes)
 	if err != nil {
 		return billingIntent{}, err
 	}

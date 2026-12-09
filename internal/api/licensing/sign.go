@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"strings"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/hashform"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
@@ -110,7 +111,7 @@ func SignLicense(privateKeyB64 string, request LicenseRequest) (string, error) {
 	payload.Set("org_name", optionalString(request.OrgName))
 	payload.Set("contact_email", optionalString(request.ContactEmail))
 	payload.Set("license_id", request.LicenseID)
-	body, err := pyjson.MarshalModel(payload)
+	body, err := hashform.ModelV1(payload)
 	if err != nil {
 		return "", err
 	}

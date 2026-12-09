@@ -14,9 +14,7 @@
 .gitlab	.gitlab/**
 .gitlab-ci.yml	.gitlab-ci.yml
 .gitleaksignore	.gitleaksignore
-.p3-logs	.p3-logs/**
 .pip-audit-ignore	.pip-audit-ignore
-.planning	.planning/**
 AGENTS.md	AGENTS.md
 CLAUDE.md	CLAUDE.md
 DESIGN.md	DESIGN.md
@@ -38,7 +36,6 @@ lefthook.yml	lefthook.yml
 mkdocs.yml	mkdocs.yml
 pyproject.toml	pyproject.toml
 pytest.ini	pytest.ini
-query.json	query.json
 requirements-docs.txt	requirements-docs.txt
 requirements.txt	requirements.txt
 uv.lock	uv.lock

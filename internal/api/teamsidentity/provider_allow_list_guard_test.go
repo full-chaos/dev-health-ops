@@ -70,22 +70,37 @@ func TestAnUnlistedOrNeverAllowedGitHubAppBaseIsRefused(t *testing.T) {
 }
 
 // With PROVIDER_EGRESS_ALLOW_CIDRS empty, the App base check answers every non-public address class as
-// externalurl.Validate answers it (R6).
+// externalurl.Validate answers it (R6), "localhost." (resolving to 127.0.0.1) and a zoned IPv6 literal included.
 func TestAnEmptyProviderListAnswersEveryGitHubAppBaseAsValidate(t *testing.T) {
 	t.Cleanup(egressguard.SetAllowForTest())
-	withHostLookup(t, appClassLookup)
-	bases := []string{"http://127.0.0.1:8443", "http://localhost:8443", "http://0.0.0.0", "http://[::1]/"}
+	lookup := func(ctx context.Context, host string) ([]netip.Addr, error) {
+		if strings.ToLower(host) == "localhost." {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		}
+		return appClassLookup(ctx, host)
+	}
+	withHostLookup(t, lookup)
+	bases := []string{"http://127.0.0.1:8443", "http://localhost:8443", "http://0.0.0.0", "http://[::1]/",
+		"http://localhost.:8443", "http://LOCALHOST."}
 	for host := range appClassHosts {
 		bases = append(bases, "http://"+host)
 	}
 	for _, base := range bases {
-		_, want := externalurl.Validate(context.Background(), base, appClassLookup)
+		_, want := externalurl.Validate(context.Background(), base, lookup)
 		if want == "" {
 			t.Fatalf("Validate passes %s: the row measures nothing", base)
 		}
 		if got := appExchangeAnswer(t, base); got != "Bad Request | "+want {
 			t.Errorf("%s: %q, want Validate's %q", base, got, want)
 		}
+	}
+	// Validate passes a zoned unique-local literal; the exchange dial then refuses it, as on main.
+	const zoned = "http://[fd00:20::5%25eth0]:8443"
+	if ok, _ := externalurl.Validate(context.Background(), zoned, lookup); !ok {
+		t.Fatalf("Validate refuses %s: the row measures the URL check, not the dial", zoned)
+	}
+	if got := appExchangeAnswer(t, zoned); got != "Unauthorized | GitHub App authentication failed" {
+		t.Errorf("%s: %q, want the exchange refused at dial (401)", zoned, got)
 	}
 }
 

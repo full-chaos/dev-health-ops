@@ -123,18 +123,26 @@ func TestAnUnlistedOrNeverAllowedProviderAddressIsRefusedOnTheCredentialPaths(t 
 }
 
 // With PROVIDER_EGRESS_ALLOW_CIDRS empty, every credential admin path answers each non-public address class as
-// externalurl.Validate answers it (R6): the same refusal, byte for byte, for the address forms and the host names.
+// externalurl.Validate answers it (R6): the same refusal, byte for byte, for the address forms and the host names,
+// "localhost." (resolving to 127.0.0.1) and a zoned IPv6 literal included.
 func TestAnEmptyProviderListAnswersEveryAddressClassAsValidate(t *testing.T) {
 	server, hits := selfHostedProvider(t)
 	_, port, _ := strings.Cut(strings.TrimPrefix(server.URL, "http://"), ":")
 	h := listedLoopbackHandlers(t)
-	h.lookup = classHostLookup
-	bases := []string{server.URL, "http://localhost:" + port, "http://0.0.0.0:" + port, "http://[::1]:" + port}
+	lookup := func(ctx context.Context, host string) ([]netip.Addr, error) {
+		if strings.ToLower(host) == "localhost." {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		}
+		return classHostLookup(ctx, host)
+	}
+	h.lookup = lookup
+	bases := []string{server.URL, "http://localhost:" + port, "http://0.0.0.0:" + port, "http://[::1]:" + port,
+		"http://localhost.:" + port, "http://LOCALHOST.:" + port}
 	for host := range classHosts {
 		bases = append(bases, "http://"+host+":"+port)
 	}
 	for _, base := range bases {
-		_, want := externalurl.Validate(context.Background(), base, classHostLookup)
+		_, want := externalurl.Validate(context.Background(), base, lookup)
 		if want == "" {
 			t.Fatalf("Validate passes %s: the row measures nothing", base)
 		}
@@ -144,12 +152,12 @@ func TestAnEmptyProviderListAnswersEveryAddressClassAsValidate(t *testing.T) {
 			}
 		}
 	}
-	// An address Validate passes but the dial refuses (shared address space, the metadata address inside it, multicast)
-	// is refused at connect, with the text externalurl.GuardedTransport gives it (the App mint maps every failure to
-	// its own text, and the repository listings answer no success).
-	for _, address := range []string{"100.64.0.1", "100.100.100.200", "224.0.0.1"} {
+	// An address Validate passes but the dial refuses (shared address space, the metadata address inside it, multicast,
+	// a zoned unique-local literal) is refused at connect, with the text externalurl.GuardedTransport gives it (the App
+	// mint maps every failure to its own text, and the repository listings answer no success).
+	for _, address := range []string{"100.64.0.1", "100.100.100.200", "224.0.0.1", "[fd00:20::5%25eth0]"} {
 		base := "http://" + address + ":" + port
-		if ok, _ := externalurl.Validate(context.Background(), base, classHostLookup); !ok {
+		if ok, _ := externalurl.Validate(context.Background(), base, lookup); !ok {
 			t.Fatalf("Validate refuses %s: the row measures the URL check, not the dial", base)
 		}
 		for path, answer := range adminPathAnswers(t, h, base) {

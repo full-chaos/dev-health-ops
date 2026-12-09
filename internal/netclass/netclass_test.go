@@ -147,3 +147,13 @@ func TestProviderAllowEntryRuleWalksEveryMetadataAndTranslationForm(t *testing.T
 		}
 	}
 }
+
+// r2 G2: an entry is forbidden when it overlaps the IPv4-mapped range ::ffff:0:0/96, the range itself and an entry
+// that encloses it from an address outside it (::fffe:0:0/95).
+func TestProviderAllowEntryForbidsTheMappedRangeAndItsEnclosures(t *testing.T) {
+	for _, entry := range []string{"::ffff:0:0/96", "::fffe:0:0/95"} {
+		if !ProviderAllowEntryForbidden(netip.MustParsePrefix(entry)) {
+			t.Errorf("ProviderAllowEntryForbidden(%s) = false, want true", entry)
+		}
+	}
+}

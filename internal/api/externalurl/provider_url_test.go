@@ -76,12 +76,13 @@ var classNames = func() map[string][]netip.Addr {
 }()
 
 // With PROVIDER_EGRESS_ALLOW_CIDRS empty, ValidateProviderURL gives Validate's answer, byte for byte, for every address
-// class and every URL shape.
+// class and every URL shape: "localhost." (resolving to 127.0.0.1) and a zoned IPv6 literal included.
 func TestValidateProviderURLIsValidateWhenTheListIsEmpty(t *testing.T) {
 	allowList(t)
-	lookup := classLookup(classNames)
+	lookup := withRootDotLocalhost(classLookup(classNames))
 	urls := []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://0.0.0.0", "http://[::1]/", "https://LOCALHOST",
-		"ftp://public.example.test", "https://user:pw@public.example.test", "https://", "https://nowhere.example.test"}
+		"ftp://public.example.test", "https://user:pw@public.example.test", "https://", "https://nowhere.example.test",
+		"http://localhost.:8443", "http://LOCALHOST.", "http://[fd00:20::5%25eth0]:8443", "http://[2606:2800:220:1::1%25eth0]:8443"}
 	for label := range classNames {
 		urls = append(urls, "https://"+label+".example.test/api/v4")
 	}
@@ -91,6 +92,16 @@ func TestValidateProviderURLIsValidateWhenTheListIsEmpty(t *testing.T) {
 		if gotOK != wantOK || gotDetail != wantDetail {
 			t.Errorf("%s: ValidateProviderURL = (%v, %q), Validate = (%v, %q)", raw, gotOK, gotDetail, wantOK, wantDetail)
 		}
+	}
+}
+
+// withRootDotLocalhost answers "localhost." (any case) with 127.0.0.1 and every other host as lookup does.
+func withRootDotLocalhost(lookup func(context.Context, string) ([]netip.Addr, error)) func(context.Context, string) ([]netip.Addr, error) {
+	return func(ctx context.Context, host string) ([]netip.Addr, error) {
+		if strings.ToLower(host) == "localhost." {
+			return addrs("127.0.0.1"), nil
+		}
+		return lookup(ctx, host)
 	}
 }
 

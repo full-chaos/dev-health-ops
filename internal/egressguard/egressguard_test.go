@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -22,6 +25,10 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/full-chaos/dev-health-ops/internal/httpguard"
 )
@@ -1066,4 +1073,160 @@ func TestWrapFallsBackPerFamilyThroughTheTransport(t *testing.T) {
 			t.Fatalf("the request completed at +%v of virtual time, want exactly the fallback delay %v", returnedAt.Sub(started), fallbackDelay)
 		}
 	})
+}
+
+var (
+	meterOnce   sync.Once
+	meterReader *sdkmetric.ManualReader
+)
+
+// allowListInvalidTotal is the process total of the allow-list hygiene counter, read through the global meter provider
+// the package's instruments delegate to.
+func allowListInvalidTotal(t *testing.T) int64 {
+	t.Helper()
+	meterOnce.Do(func() {
+		meterReader = sdkmetric.NewManualReader()
+		otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(meterReader)))
+	})
+	var data metricdata.ResourceMetrics
+	if err := meterReader.Collect(context.Background(), &data); err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, scope := range data.ScopeMetrics {
+		for _, instrument := range scope.Metrics {
+			if instrument.Name != "devhealth_provider_egress_allow_list_invalid_total" {
+				continue
+			}
+			sum, ok := instrument.Data.(metricdata.Sum[int64])
+			if !ok {
+				t.Fatalf("%s is %T, want an int64 sum", instrument.Name, instrument.Data)
+			}
+			for _, point := range sum.DataPoints {
+				total += point.Value
+			}
+		}
+	}
+	return total
+}
+
+// logRecords are the JSON log lines of logs, each without its time stamp.
+func logRecords(t *testing.T, logs string) []map[string]any {
+	t.Helper()
+	var records []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if line == "" {
+			continue
+		}
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(line), &fields); err != nil {
+			t.Fatalf("log line is not JSON: %v: %s", err, line)
+		}
+		delete(fields, "time")
+		records = append(records, fields)
+	}
+	return records
+}
+
+// An entry no allow list may hold (0.0.0.0/0, ::/0, a metadata address; netclass.AllowEntryForbidden, the rule of
+// the SSO list) or an entry that is not a CIDR empties the whole list: one ERROR line with the entry count only, one
+// counter increment, no refusal to start, and a private address is then refused.
+func TestParseAllowEmptiesTheListOnAForbiddenEntry(t *testing.T) {
+	for _, value := range []string{"0.0.0.0/0", "::/0", "169.254.169.254/32", "fd00:ec2::254/128", "10.20.0.0/16,0.0.0.0/0", "10.20.0.0/16,provider.example.test"} {
+		t.Run(strings.ReplaceAll(value, "/", "_"), func(t *testing.T) {
+			before := allowListInvalidTotal(t)
+			logs := captureLogs(t)
+			allow := parseAllow(value)
+			if allow != nil {
+				t.Fatalf("parseAllow(%q) = %v, want nil (the whole list dropped)", value, allow)
+			}
+			if grown := allowListInvalidTotal(t) - before; grown != 1 {
+				t.Fatalf("the hygiene counter grew by %d, want 1", grown)
+			}
+			records := logRecords(t, logs.String())
+			entries := float64(len(strings.Split(value, ",")))
+			if len(records) != 1 || records[0]["level"] != "ERROR" || records[0]["entries"] != entries || !strings.Contains(records[0]["msg"].(string), AllowEnv) {
+				t.Fatalf("logs = %v, want one ERROR naming %s with entries=%v", records, AllowEnv, entries)
+			}
+			for _, entry := range strings.Split(value, ",") {
+				if logFieldsCarry(t, logs.String(), entry) {
+					t.Fatalf("the log carries the entry %q: %s", entry, logs.String())
+				}
+			}
+			t.Cleanup(SetAllowForTest(allow...))
+			if err := check(netip.MustParseAddr("10.20.0.1")); !errors.Is(err, ErrRefused) {
+				t.Fatalf("check(10.20.0.1) = %v after a dropped list, want refused", err)
+			}
+		})
+	}
+}
+
+// A valid list writes one WARN with its entry count and no entry; an empty one writes nothing.
+func TestParseAllowWarnsOnceWithTheCountOfAValidList(t *testing.T) {
+	before := allowListInvalidTotal(t)
+	logs := captureLogs(t)
+	if allow := parseAllow(" "); allow != nil || logs.String() != "" {
+		t.Fatalf("an empty list = %v and logged %q, want nil and nothing", allow, logs.String())
+	}
+	allow := parseAllow(" 10.20.0.0/16 , fd00:20::/64,,192.0.2.0/24")
+	if len(allow) != 3 {
+		t.Fatalf("parse = %v, want three prefixes", allow)
+	}
+	records := logRecords(t, logs.String())
+	if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["entries"] != float64(3) || !strings.Contains(records[0]["msg"].(string), AllowEnv) {
+		t.Fatalf("logs = %v, want one WARN naming %s with entries=3", records, AllowEnv)
+	}
+	for _, entry := range []string{"10.20.", "fd00:20", "192.0.2."} {
+		if logFieldsCarry(t, logs.String(), entry) {
+			t.Fatalf("the log carries the entry %q: %s", entry, logs.String())
+		}
+	}
+	if grown := allowListInvalidTotal(t) - before; grown != 0 {
+		t.Fatalf("the hygiene counter grew by %d on a valid list, want 0", grown)
+	}
+}
+
+// Each service that calls a provider (go-api, worker, scheduler, stream-runner) parses the allow list when it starts,
+// so its WARN or ERROR is a start line and not a line of the first provider dial.
+func TestEveryProviderServiceLoadsTheAllowListAtStart(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, site := range []struct{ file, function string }{
+		{"internal/apiservice/service.go", "configureChecked"},
+		{"internal/workerservice/dependencies.go", "configureWorkerDependenciesWithLogger"},
+		{"internal/schedulerservice/service.go", "configureSchedulerDependencies"},
+		{"internal/streamrunnerservice/dependencies.go", "configureStreamRunnerDependenciesWithLogger"},
+	} {
+		parsed, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, site.file), nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		declared, calls := false, false
+		for _, declaration := range parsed.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Recv != nil || function.Name.Name != site.function || function.Body == nil {
+				continue
+			}
+			declared = true
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
+					if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "egressguard" && selector.Sel.Name == "LoadAllowList" {
+						calls = true
+					}
+				}
+				return true
+			})
+		}
+		if !declared {
+			t.Errorf("%s declares no func %s: the census reads nothing there", site.file, site.function)
+		} else if !calls {
+			t.Errorf("%s %s does not call egressguard.LoadAllowList at start", site.file, site.function)
+		}
+	}
 }

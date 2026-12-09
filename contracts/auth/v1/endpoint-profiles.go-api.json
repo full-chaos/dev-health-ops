@@ -1446,7 +1446,7 @@
       "service": "dev-health-ops-api",
       "source": {
         "file": "internal/api/credentials/credentials.go",
-        "line": 63
+        "line": 65
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped",
@@ -1468,7 +1468,7 @@
       "classification": "protected",
       "current_state_cache_behavior": "none: per-request read (internal/api/policy/request_reads.go:13)",
       "delegated_bearer": "denied",
-      "disclosure_behavior": "by-id route, behaviour today: a missing id and another organization's id take the same organization-scoped lookup and answer 404 (internal/api/credentials/credentials.go:247; internal/api/credentials/credentials.go:221); a caller without the admin role answers 403 (internal/api/policy/guard.go:222)",
+      "disclosure_behavior": "by-id route, behaviour today: a missing id and another organization's id take the same organization-scoped lookup and answer 404 (internal/api/credentials/credentials.go#handlers.get`policy.WriteDetail(w, http.StatusNotFound, \"Credential not found\", nil)`, branch internal/api/credentials/credentials.go:254; internal/api/credentials/credentials.go:229); a caller without the admin role answers 403 (internal/api/policy/guard.go:222)",
       "gaps": [],
       "graphql_field_name": null,
       "id": "GET /api/v1/admin/credentials/{provider}/{name} [dev-health-ops-api @api]",
@@ -1512,7 +1512,7 @@
       "service": "dev-health-ops-api",
       "source": {
         "file": "internal/api/credentials/credentials.go",
-        "line": 69
+        "line": 71
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped",
@@ -6801,7 +6801,7 @@
       "disclosure_behavior": null,
       "gaps": [
         "action: no catalog action covers the internal service entitlement and configuration reads (this leaf does not extend the vocabulary)",
-        "impersonation_policy: the route has an organization context from the request path; the internal listener runs no organization-scope or impersonation middleware (internal/apiservice/service.go:491 names them on the main listener only); enum values seen in the schema: subject_to_impersonation_override, exempt_no_org_context, not_applicable_non_main_app, unknown; not_applicable_non_main_app recorded pending a ruling",
+        "impersonation_policy: the route has an organization context from the request path; the internal listener runs no organization-scope or impersonation middleware (internal/apiservice/service.go:493 names them on the main listener only); enum values seen in the schema: subject_to_impersonation_override, exempt_no_org_context, not_applicable_non_main_app, unknown; not_applicable_non_main_app recorded pending a ruling",
         "disclosure_behavior: the by-id or unauthenticated answer of this route is not traced in this record",
         "credential_binding: the acr-api workload token is not bound to an organization (it carries no org claim); its holder may name any organization; an organization-bound claim is not in this leaf"
       ],
@@ -6893,7 +6893,7 @@
       "disclosure_behavior": null,
       "gaps": [
         "action: no catalog action covers the internal service entitlement and configuration reads (this leaf does not extend the vocabulary)",
-        "impersonation_policy: the route has an organization context from the request path; the internal listener runs no organization-scope or impersonation middleware (internal/apiservice/service.go:491 names them on the main listener only); enum values seen in the schema: subject_to_impersonation_override, exempt_no_org_context, not_applicable_non_main_app, unknown; not_applicable_non_main_app recorded pending a ruling",
+        "impersonation_policy: the route has an organization context from the request path; the internal listener runs no organization-scope or impersonation middleware (internal/apiservice/service.go:493 names them on the main listener only); enum values seen in the schema: subject_to_impersonation_override, exempt_no_org_context, not_applicable_non_main_app, unknown; not_applicable_non_main_app recorded pending a ruling",
         "disclosure_behavior: the by-id or unauthenticated answer of this route is not traced in this record",
         "credential_binding: the acr-api workload token is not bound to an organization (it carries no org claim); its holder may name any organization; an organization-bound claim is not in this leaf"
       ],
@@ -6940,7 +6940,7 @@
       "disclosure_behavior": null,
       "gaps": [
         "action: no catalog action covers the internal service entitlement and configuration reads (this leaf does not extend the vocabulary)",
-        "impersonation_policy: the route has an organization context from the request path; the internal listener runs no organization-scope or impersonation middleware (internal/apiservice/service.go:491 names them on the main listener only); the read reports the user's active impersonation in its answer (impersonating) and applies no override; enum values seen in the schema: subject_to_impersonation_override, exempt_no_org_context, not_applicable_non_main_app, unknown; not_applicable_non_main_app recorded pending a ruling",
+        "impersonation_policy: the route has an organization context from the request path; the internal listener runs no organization-scope or impersonation middleware (internal/apiservice/service.go:493 names them on the main listener only); the read reports the user's active impersonation in its answer (impersonating) and applies no override; enum values seen in the schema: subject_to_impersonation_override, exempt_no_org_context, not_applicable_non_main_app, unknown; not_applicable_non_main_app recorded pending a ruling",
         "disclosure_behavior: the by-id or unauthenticated answer of this route is not traced in this record",
         "credential_binding: the acr-api workload token is not bound to an organization (it carries no org claim); its holder may name any organization and user; an organization-bound claim is not in this leaf"
       ],
@@ -7703,7 +7703,7 @@
       "classification": "protected",
       "current_state_cache_behavior": "none: per-request read (internal/api/policy/request_reads.go:13)",
       "delegated_bearer": "denied",
-      "disclosure_behavior": "by-id route, behaviour today: a missing id and another organization's id take the same organization-scoped lookup and answer 404 (internal/api/credentials/credentials.go#handlers.update, route internal/api/credentials/credentials.go:72; internal/api/credentials/credentials.go:221); once any body-first validation has run, a caller without the admin role answers 403 (internal/api/policy/guard.go:222)",
+      "disclosure_behavior": "by-id route, behaviour today: a missing id and another organization's id take the same organization-scoped lookup and answer 404 (internal/api/credentials/credentials.go#handlers.update, route internal/api/credentials/credentials.go:74; internal/api/credentials/credentials.go:229); once any body-first validation has run, a caller without the admin role answers 403 (internal/api/policy/guard.go:222)",
       "gaps": [],
       "graphql_field_name": null,
       "id": "PATCH /api/v1/admin/credentials/{provider}/{name} [dev-health-ops-api @api]",
@@ -7747,7 +7747,7 @@
       "service": "dev-health-ops-api",
       "source": {
         "file": "internal/api/credentials/credentials.go",
-        "line": 71
+        "line": 73
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped",
@@ -8986,7 +8986,7 @@
       "service": "dev-health-ops-api",
       "source": {
         "file": "internal/api/credentials/credentials.go",
-        "line": 65
+        "line": 67
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped",
@@ -9052,7 +9052,7 @@
       "service": "dev-health-ops-api",
       "source": {
         "file": "internal/api/credentials/credentials.go",
-        "line": 67
+        "line": 69
       },
       "surface_kind": "rest",
       "tenant_requirement": "org_scoped",

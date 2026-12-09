@@ -83,7 +83,7 @@ func runAuthRelevance(t *testing.T, r authRelevanceRepo, extraPath string, args 
 	t.Helper()
 	path := "PATH=" + "/usr/bin:/bin:/usr/local/bin"
 	if extraPath != "" {
-		path = "PATH=" + extraPath+string(os.PathListSeparator)+"/usr/bin:/bin:/usr/local/bin"
+		path = "PATH=" + extraPath + string(os.PathListSeparator) + "/usr/bin:/bin:/usr/local/bin"
 	}
 	res := cmdSpec{dir: r.dir, env: []string{path, "HOME=" + t.TempDir(), "GOCACHE=" + t.TempDir()}}.run("bash", append([]string{filepath.Join(r.dir, "ci", "auth_queue_relevance.sh")}, args...)...)
 	if res.code != 0 {

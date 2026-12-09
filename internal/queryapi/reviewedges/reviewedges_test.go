@@ -70,6 +70,9 @@ type fakeClient struct {
 	countBindings  []clickhouse.Binding
 	countCalls     int
 
+	// edgeReads counts the statements that read review_edges_daily (CHAOS-15180).
+	edgeReads int
+
 	// The two reads of the people of the rows (CHAOS-8485, people.go): the
 	// org's identities and the pull request author names. Each answers its own
 	// scripted rows (none by default) and records its own bindings, so the
@@ -89,6 +92,9 @@ type fakeClient struct {
 }
 
 func (f *fakeClient) Query(_ context.Context, statement string, bindings []clickhouse.Binding) (clickhouse.RowScanner, error) {
+	if strings.Contains(statement, "FROM review_edges_daily") {
+		f.edgeReads++
+	}
 	if strings.HasPrefix(strings.TrimSpace(statement), "SELECT count()") {
 		f.countCalls++
 		f.countStatement = statement

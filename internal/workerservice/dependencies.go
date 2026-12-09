@@ -13,6 +13,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/full-chaos/dev-health-ops/internal/chmigrate/chgate"
+	"github.com/full-chaos/dev-health-ops/internal/egressguard"
 	"github.com/full-chaos/dev-health-ops/internal/jobcontract"
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/aiimpact"
@@ -854,6 +855,7 @@ func configureWorkerDependenciesWithLogger(
 	registry *health.Registry,
 	logger *slog.Logger,
 ) ([]lifecycle.Component, error) {
+	egressguard.LoadAllowList()
 	return configureWorkerDependenciesWithSources(
 		ctx,
 		cfg,

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/egressguard"
 	"github.com/full-chaos/dev-health-ops/internal/httpguard"
 	"github.com/full-chaos/dev-health-ops/internal/netclass"
 )
@@ -31,6 +32,21 @@ import (
 // net/netip predicates, which cover a strict subset of them (netip
 // IsPrivate is RFC 1918 / fc00::/7 only).
 func Validate(ctx context.Context, rawURL string, lookup func(context.Context, string) ([]netip.Addr, error)) (bool, string) {
+	return validate(ctx, rawURL, lookup, nil)
+}
+
+// ValidateProviderURL is Validate for a stored provider base URL that a go-api admin path calls (the credential
+// connection test, the repository listing, the teams-identity GitHub App token exchange): an address inside
+// PROVIDER_EGRESS_ALLOW_CIDRS (egressguard.Listed, the list the provider syncs dial through) passes where Validate
+// refuses it as localhost or internal. The list never passes the name localhost, nor a metadata, link-local,
+// multicast, unspecified or translation address (where Validate passes one, the dial refuses it). With the list empty
+// its answer is Validate's.
+func ValidateProviderURL(ctx context.Context, rawURL string, lookup func(context.Context, string) ([]netip.Addr, error)) (bool, string) {
+	return validate(ctx, rawURL, lookup, egressguard.Listed)
+}
+
+// validate is Validate; an address listed passes (nil: none does).
+func validate(ctx context.Context, rawURL string, lookup func(context.Context, string) ([]netip.Addr, error), listed func(netip.Addr) bool) (bool, string) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		// urlparse never raises for these inputs; an unparseable value has
@@ -54,14 +70,16 @@ func Validate(ctx context.Context, rawURL string, lookup func(context.Context, s
 	}
 	switch strings.ToLower(hostname) {
 	case "localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]":
-		return false, "Connection to localhost is not allowed"
+		if addr, err := netip.ParseAddr(hostname); err != nil || listed == nil || !listed(addr) {
+			return false, "Connection to localhost is not allowed"
+		}
 	}
 	addrs, err := lookup(ctx, hostname)
 	if err != nil {
 		return false, "Cannot resolve hostname: " + hostname
 	}
 	for _, addr := range addrs {
-		if netclass.PythonNotGlobal(addr) {
+		if netclass.PythonNotGlobal(addr) && (listed == nil || !listed(addr)) {
 			return false, "Connection to private/internal networks is not allowed"
 		}
 	}

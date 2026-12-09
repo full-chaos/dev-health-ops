@@ -84,9 +84,11 @@ var (
 	MsgDispatchSyncRunUnitCompletionWakeFailed           = Msg{"dispatch_sync_run.unit_completion_wake_failed"}
 	MsgSyncDispatchCommitSnapshotBusy                    = Msg{"sync_dispatch_fence.commit_snapshot_busy"}
 	MsgTeamRepoOwnershipDerivation                       = Msg{"team_repo_ownership_derivation"}
-	// The provider egress guard (internal/egressguard): a refused dial, and an allow-list setting that is not a CIDR list.
+	// The provider egress guard (internal/egressguard): a refused dial, an allow-list setting that is dropped (an entry
+	// that is not a CIDR or that holds a forbidden range), and a valid list in force.
 	MsgEgressRefused          = Msg{"egressguard: provider egress refused"}
-	MsgEgressAllowListInvalid = Msg{"egressguard: PROVIDER_EGRESS_ALLOW_CIDRS has an entry that is not a CIDR; no non-public address is allowed"}
+	MsgEgressAllowListInvalid = Msg{"egressguard: PROVIDER_EGRESS_ALLOW_CIDRS has an entry that is not a CIDR or holds a forbidden range; no non-public address is allowed"}
+	MsgEgressAllowListInForce = Msg{"egressguard: PROVIDER_EGRESS_ALLOW_CIDRS in force"}
 )
 
 // Keys.

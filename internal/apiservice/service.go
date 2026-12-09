@@ -70,6 +70,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/auth/pushevent"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
+	"github.com/full-chaos/dev-health-ops/internal/egressguard"
 	"github.com/full-chaos/dev-health-ops/internal/llmorgsettings"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
@@ -316,6 +317,7 @@ func configureChecked(
 	registry *health.Registry,
 	logger *slog.Logger,
 ) ([]lifecycle.Component, error) {
+	egressguard.LoadAllowList()
 	// The shell logs only the reason code of a dependency error, so the key
 	// name travels in the dependencyFailure log line.
 	if cfg.APIJWTIssuer == "" {

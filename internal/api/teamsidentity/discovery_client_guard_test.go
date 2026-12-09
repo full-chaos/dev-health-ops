@@ -1,10 +1,12 @@
 package teamsidentity
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/egressguard"
 )
 
 // TestDiscoveryClientRefusesAnInternalDial: the client discovery uses for the token exchange of a
@@ -12,6 +14,7 @@ import (
 // credential's base_url) must not connect to an internal address, whatever
 // the URL check resolved earlier.
 func TestDiscoveryClientRefusesAnInternalDial(t *testing.T) {
+	t.Cleanup(egressguard.SetAllowForTest())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("the discovery client reached an internal server (Authorization %q)", r.Header.Get("Authorization"))
 	}))
@@ -26,7 +29,7 @@ func TestDiscoveryClientRefusesAnInternalDial(t *testing.T) {
 		response.Body.Close()
 		t.Fatalf("the discovery client connected to %s (status %d)", server.URL, response.StatusCode)
 	}
-	if !strings.Contains(err.Error(), "Connection to private/internal networks is not allowed") {
-		t.Errorf("error = %v, want the internal-network refusal", err)
+	if !errors.Is(err, egressguard.ErrRefused) {
+		t.Errorf("error = %v, want the provider egress refusal", err)
 	}
 }

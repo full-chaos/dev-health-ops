@@ -45,6 +45,7 @@ var exportedAPI = []string{
 	"var synclog.KeyBackfillWaitGroupLimit synclog.Key",
 	"var synclog.KeyEgressClass synclog.Key",
 	"var synclog.KeyEgressEntries synclog.Key",
+	"var synclog.MsgEgressAllowListInForce synclog.Msg",
 	"var synclog.MsgEgressAllowListInvalid synclog.Msg",
 	"var synclog.MsgEgressRefused synclog.Msg",
 	"var synclog.KeyAdmissionCapHeavy synclog.Key",

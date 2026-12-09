@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -183,7 +184,12 @@ func TestWrapDialsAnAllowedAddress(t *testing.T) {
 	}
 }
 
+// The setting cannot hold 0.0.0.0/0 or ::/0 (parseAllow drops the list); check still refuses the never-allowed classes
+// when the list it is given admits everything.
 func TestCheckNeverAdmitsMetadataLinkLocalMulticastOrUnspecified(t *testing.T) {
+	if allow := parseAllow("0.0.0.0/0,::/0"); allow != nil {
+		t.Fatalf("parseAllow(0.0.0.0/0,::/0) = %v, want nil", allow)
+	}
 	allowOnly(t, "0.0.0.0/0", "::/0")
 	_ = captureLogs(t)
 	for address, class := range map[string]string{
@@ -306,8 +312,8 @@ func TestParseAllowFailsClosed(t *testing.T) {
 	if got := parseAllow(""); len(got) != 0 {
 		t.Fatalf("empty = %v", got)
 	}
-	got := parseAllow(" 10.20.0.0/16 , fd00::/8,,192.168.1.7/24")
-	want := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("fd00::/8"), netip.MustParsePrefix("192.168.1.0/24")}
+	got := parseAllow(" 10.20.0.0/16 , fd00:20::/64,,192.168.1.7/24")
+	want := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("fd00:20::/64"), netip.MustParsePrefix("192.168.1.0/24")}
 	if len(got) != len(want) {
 		t.Fatalf("parse = %v, want %v", got, want)
 	}
@@ -1228,5 +1234,56 @@ func TestEveryProviderServiceLoadsTheAllowListAtStart(t *testing.T) {
 		} else if !calls {
 			t.Errorf("%s %s does not call egressguard.LoadAllowList at start", site.file, site.function)
 		}
+	}
+}
+
+// Listed passes only a listed address of a class an allow list may admit, never a translation address, and is false
+// for every address while the list is empty.
+func TestListedPassesOnlyAListedAddressOfAnAllowedClass(t *testing.T) {
+	allowOnly(t)
+	for _, address := range []string{"127.0.0.1", "10.1.2.3", "93.184.216.34"} {
+		if Listed(netip.MustParseAddr(address)) {
+			t.Errorf("Listed(%s) with an empty list", address)
+		}
+	}
+	allowOnly(t, "127.0.0.0/8", "10.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10", "64:ff9b::/96", "224.0.0.0/4")
+	logs := captureLogs(t)
+	for _, row := range []struct {
+		address string
+		want    bool
+	}{
+		{"127.0.0.1", true},
+		{"10.1.2.3", true},
+		{"::ffff:10.1.2.3", true},
+		{"100.64.0.1", true},
+		{"192.168.1.1", false},
+		{"169.254.169.254", false},
+		{"169.254.1.1", false},
+		{"100.100.100.200", false},
+		{"64:ff9b::a01:203", false},
+		{"224.0.0.1", false},
+	} {
+		if got := Listed(netip.MustParseAddr(row.address)); got != row.want {
+			t.Errorf("Listed(%s) = %v, want %v", row.address, got, row.want)
+		}
+	}
+	if logs.String() != "" {
+		t.Fatalf("Listed logged: %s", logs.String())
+	}
+}
+
+// The start hook takes nothing and returns nothing: a bad list cannot stop a service from starting. AllowListInForce
+// follows the parsed list.
+func TestLoadAllowListCannotRefuseAStart(t *testing.T) {
+	if hook := reflect.TypeOf(LoadAllowList); hook.NumIn() != 0 || hook.NumOut() != 0 {
+		t.Fatalf("LoadAllowList is %v, want func()", hook)
+	}
+	allowOnly(t)
+	if AllowListInForce() {
+		t.Fatal("an empty list is in force")
+	}
+	allowOnly(t, "10.20.0.0/16")
+	if !AllowListInForce() {
+		t.Fatal("a one-entry list is not in force")
 	}
 }

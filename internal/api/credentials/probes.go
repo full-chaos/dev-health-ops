@@ -144,9 +144,10 @@ func buildSafeURL(validatedBase, path string) string {
 	return parsed.Scheme + "://" + parsed.Host + safePath
 }
 
-// validateURL is _validate_external_url over the handler's resolver.
+// validateURL is _validate_external_url over the handler's resolver, where an address inside the provider egress allow
+// list passes (externalurl.ValidateProviderURL).
 func (h handlers) validateURL(ctx context.Context, raw string) (bool, string) {
-	return externalurl.Validate(ctx, raw, h.lookup)
+	return externalurl.ValidateProviderURL(ctx, raw, h.lookup)
 }
 
 // response is one probe reply: status and the full body text.

@@ -26,6 +26,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
+	"github.com/full-chaos/dev-health-ops/internal/egressguard"
+	"github.com/full-chaos/dev-health-ops/internal/httpguard"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
@@ -74,8 +76,14 @@ func Routes(deps Deps) []httpapi.Route {
 }
 
 // defaultProbeClient dials only addresses the SSRF guard's classification allows, whatever the URL check resolved
-// earlier. Redirects are refused where the credential is sent (probes.go send, NewGitHubAppAuth, restcore.Core.Get).
+// earlier. With PROVIDER_EGRESS_ALLOW_CIDRS in force it dials through the provider egress guard the provider syncs use
+// (a public address or one inside the list; never a proxy). With the list empty it keeps externalurl.GuardedTransport,
+// so every refusal reads as it did. Redirects are refused where the credential is sent (probes.go send,
+// NewGitHubAppAuth, restcore.Core.Get).
 func defaultProbeClient() *http.Client {
+	if egressguard.AllowListInForce() {
+		return &http.Client{Transport: egressguard.Wrap(httpguard.Transport())}
+	}
 	return &http.Client{Transport: externalurl.GuardedTransport()}
 }
 

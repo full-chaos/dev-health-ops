@@ -12,6 +12,7 @@ import (
 	"log/slog"
 
 	"github.com/full-chaos/dev-health-ops/internal/cli"
+	"github.com/full-chaos/dev-health-ops/internal/egressguard"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/dsnclass"
 	"github.com/full-chaos/dev-health-ops/internal/platform/health"
@@ -147,6 +148,7 @@ func configureSchedulerDependencies(
 	registry *health.Registry,
 	logger *slog.Logger,
 ) ([]lifecycle.Component, error) {
+	egressguard.LoadAllowList()
 	return configureSchedulerDependenciesWithSources(
 		ctx,
 		cfg,

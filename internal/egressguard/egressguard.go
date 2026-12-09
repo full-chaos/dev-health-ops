@@ -19,13 +19,18 @@ import (
 	"time"
 	"weak"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/full-chaos/dev-health-ops/internal/httpguard"
 	"github.com/full-chaos/dev-health-ops/internal/netclass"
 	"github.com/full-chaos/dev-health-ops/internal/syncdispatchruntime/synclog"
 )
 
 // AllowEnv names the comma-separated CIDR list of non-public addresses a provider call may still dial (a
-// self-hosted GitLab on a private network, a local fake). Unset or empty: none. One invalid entry: none (fail closed).
+// self-hosted GitLab on a private network, a local fake): the provider syncs and the go-api admin provider calls
+// (credential test, repository listing, teams-identity App token exchange). Unset or empty: none. One entry that is not
+// a CIDR or that netclass.AllowEntryForbidden refuses (0.0.0.0/0, ::/0, a metadata range): none (fail closed).
 const AllowEnv = "PROVIDER_EGRESS_ALLOW_CIDRS"
 
 // ErrRefused is what every refused provider dial matches with errors.Is.
@@ -52,21 +57,64 @@ var (
 	allowForTest atomic.Pointer[[]netip.Prefix]
 )
 
+// allowListInvalidName is the counter of allow lists dropped at parse.
+const allowListInvalidName = "devhealth_provider_egress_allow_list_invalid_total"
+
+var allowListInvalid = func() metric.Int64Counter {
+	counter, err := otel.Meter("github.com/full-chaos/dev-health-ops/internal/egressguard").Int64Counter(allowListInvalidName,
+		metric.WithDescription("PROVIDER_EGRESS_ALLOW_CIDRS lists dropped at parse: an entry was not a CIDR or held a range no allow list may admit, so no non-public provider address is allowed."))
+	if err != nil {
+		counter, _ = otel.GetMeterProvider().Meter("noop").Int64Counter(allowListInvalidName)
+	}
+	return counter
+}()
+
+// parseAllow reads the list. A valid, non-empty list writes one WARN with its entry count. An entry that is not a CIDR,
+// or that holds an address no allow list may admit (netclass.AllowEntryForbidden, the rule of the SSO list), drops the
+// whole list: one ERROR with the entry count and one counter increment. No line carries an entry, and nothing refuses
+// the start (product rule 3).
 func parseAllow(value string) []netip.Prefix {
-	var prefixes []netip.Prefix
+	var fields []string
 	for _, field := range strings.Split(value, ",") {
-		field = strings.TrimSpace(field)
-		if field == "" {
-			continue
+		if field = strings.TrimSpace(field); field != "" {
+			fields = append(fields, field)
 		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	prefixes := make([]netip.Prefix, 0, len(fields))
+	for _, field := range fields {
 		prefix, err := netip.ParsePrefix(field)
-		if err != nil {
-			synclog.Default().Error(context.Background(), synclog.MsgEgressAllowListInvalid, synclog.Count(synclog.KeyEgressEntries, len(strings.Split(value, ","))))
+		if err != nil || netclass.AllowEntryForbidden(prefix) {
+			synclog.Default().Error(context.Background(), synclog.MsgEgressAllowListInvalid, synclog.Count(synclog.KeyEgressEntries, len(fields)))
+			allowListInvalid.Add(context.Background(), 1)
 			return nil
 		}
 		prefixes = append(prefixes, prefix.Masked())
 	}
+	synclog.Default().Warn(context.Background(), synclog.MsgEgressAllowListInForce, synclog.Count(synclog.KeyEgressEntries, len(prefixes)))
 	return prefixes
+}
+
+// LoadAllowList parses AllowEnv for this process, once: a service calls it when it starts, so the list's WARN or ERROR
+// is a start line, and every later provider dial and URL check uses the list parsed here. It returns nothing: a bad
+// list allows no non-public address and never stops a start.
+func LoadAllowList() { allowFromEnv() }
+
+// AllowListInForce reports whether the allow list holds an entry: the setting is set and valid.
+func AllowListInForce() bool { return len(allowList()) > 0 }
+
+// Listed reports whether the URL check of a stored provider URL passes addr although addr is not global: addr is
+// inside the allow list, its class is not a never-allowed one, and it is not a translation address (the check refuses
+// those; the dial decides them on the IPv4 address they reach). With the list empty it is false for every address.
+// It never logs.
+func Listed(addr netip.Addr) bool {
+	addr = addr.Unmap().WithZone("")
+	if len(netclass.TranslationTargets(addr)) > 0 || neverAllowed[netclass.BlockedAddressClass(addr)] {
+		return false
+	}
+	return inAny(addr, allowList())
 }
 
 func allowList() []netip.Prefix {

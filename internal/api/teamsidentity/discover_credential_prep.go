@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/externalurl"
+	"github.com/full-chaos/dev-health-ops/internal/egressguard"
+	"github.com/full-chaos/dev-health-ops/internal/httpguard"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 )
@@ -28,11 +30,12 @@ var discoveryHostLookup func(context.Context, string) ([]netip.Addr, error) = ex
 
 // discoveryAppExchangeClient carries the GitHub App installation-token
 // exchange, the one discovery call Python guards with its SSRF check: the
-// credential's base_url is validated, and this client then dials only an
-// address that check's classification allows (no re-resolution to an
-// internal address). Every other discovery call keeps discoveryHTTPClient,
-// as Python leaves those provider URLs unguarded. Tests replace it.
-var discoveryAppExchangeClient providerfoundation.HTTPDoer = &http.Client{Timeout: discoveryPerAttemptTimeout, Transport: externalurl.GuardedTransport()}
+// credential's base_url is validated, and this client then dials through the
+// provider egress guard the provider syncs use (a public address, or one
+// inside PROVIDER_EGRESS_ALLOW_CIDRS; no re-resolution to another address,
+// never a proxy). Every other discovery call keeps discoveryHTTPClient, as
+// Python leaves those provider URLs unguarded. Tests replace it.
+var discoveryAppExchangeClient providerfoundation.HTTPDoer = &http.Client{Timeout: discoveryPerAttemptTimeout, Transport: egressguard.Wrap(httpguard.Transport())}
 
 // prepareDiscoveryCredential turns a resolved stored credential into the
 // credential discovery is allowed to send to a provider, applying
@@ -103,7 +106,7 @@ func prepareGitHubDiscovery(ctx context.Context, credential providerfoundation.C
 	if value, ok := credential.Secret("base_url"); ok && value.Configured() {
 		base = value.Reveal()
 	}
-	if valid, detail := externalurl.Validate(ctx, base, discoveryHostLookup); !valid {
+	if valid, detail := externalurl.ValidateProviderURL(ctx, base, discoveryHostLookup); !valid {
 		return providerfoundation.Credential{}, &discoveryStatusError{http.StatusBadRequest, detail}
 	}
 	unauthorized := &discoveryStatusError{http.StatusUnauthorized, "GitHub App authentication failed"}

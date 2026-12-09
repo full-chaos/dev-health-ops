@@ -2,8 +2,6 @@ package operational
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -34,10 +32,9 @@ func (store *fakeSyncDispatchStore) TriggerScopedSync(
 }
 
 func webhookDeliveryFor(provider, eventType string, payload []byte) WebhookDelivery {
-	sum := sha256.Sum256(payload)
 	return WebhookDelivery{
 		ID: webhookID, Provider: provider, DeliveryKey: "delivery-1", EventType: eventType,
-		Payload: payload, PayloadSHA256: hex.EncodeToString(sum[:]),
+		Payload: payload, PayloadSHA256: canonicalDigest(payload),
 		CreatedAt: time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC),
 	}
 }

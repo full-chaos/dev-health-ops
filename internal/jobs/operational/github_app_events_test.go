@@ -2,8 +2,6 @@ package operational
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -44,11 +42,10 @@ func webhookExecution(deliveryID string) *jobruntime.Execution[jobruntime.Webhoo
 
 func TestWebhookHandlerRoutesInstallationEventsNativelyWithoutHTTPDispatch(t *testing.T) {
 	payload := []byte(`{"action":"created","installation":{"id":123}}`)
-	sum := sha256.Sum256(payload)
 	installStore := &fakeInstallationStore{
 		fakeStore: fakeStore{webhook: WebhookDelivery{
 			ID: webhookID, Provider: "github", DeliveryKey: "delivery-1", EventType: "installation",
-			Payload: payload, PayloadSHA256: hex.EncodeToString(sum[:]),
+			Payload: payload, PayloadSHA256: canonicalDigest(payload),
 		}},
 		result: GithubAppEventResult{Processed: true, InstallationID: 123, Action: "created"},
 	}
@@ -71,11 +68,10 @@ func TestWebhookHandlerRoutesInstallationEventsNativelyWithoutHTTPDispatch(t *te
 
 func TestWebhookHandlerRoutesMarketplacePurchaseNativelyWithoutHTTPDispatch(t *testing.T) {
 	payload := []byte(`{}`)
-	sum := sha256.Sum256(payload)
 	installStore := &fakeInstallationStore{
 		fakeStore: fakeStore{webhook: WebhookDelivery{
 			ID: webhookID, Provider: "github", DeliveryKey: "delivery-1", EventType: "marketplace_purchase",
-			Payload: payload, PayloadSHA256: hex.EncodeToString(sum[:]),
+			Payload: payload, PayloadSHA256: canonicalDigest(payload),
 		}},
 		result: GithubAppEventResult{Processed: true, Action: "marketplace_purchase"},
 	}
@@ -92,11 +88,10 @@ func TestWebhookHandlerRoutesMarketplacePurchaseNativelyWithoutHTTPDispatch(t *t
 
 func TestWebhookHandlerNativeInstallationFailureIsRetryable(t *testing.T) {
 	payload := []byte(`{"action":"created","installation":{"id":123}}`)
-	sum := sha256.Sum256(payload)
 	installStore := &fakeInstallationStore{
 		fakeStore: fakeStore{webhook: WebhookDelivery{
 			ID: webhookID, Provider: "github", DeliveryKey: "delivery-1", EventType: "installation",
-			Payload: payload, PayloadSHA256: hex.EncodeToString(sum[:]),
+			Payload: payload, PayloadSHA256: canonicalDigest(payload),
 		}},
 		err: errUnavailableForTest,
 	}
@@ -123,10 +118,9 @@ func TestWebhookHandlerNativeInstallationFailureIsRetryable(t *testing.T) {
 // path instead, same as any other event type with no matching writer.
 func TestWebhookHandlerIgnoresInstallationEventWithoutInstallationWriter(t *testing.T) {
 	payload := []byte(`{"action":"created","installation":{"id":123}}`)
-	sum := sha256.Sum256(payload)
 	store := &fakeStore{webhook: WebhookDelivery{
 		ID: webhookID, Provider: "github", DeliveryKey: "delivery-1", EventType: "installation",
-		Payload: payload, PayloadSHA256: hex.EncodeToString(sum[:]),
+		Payload: payload, PayloadSHA256: canonicalDigest(payload),
 	}}
 	handler, _ := NewWebhookHandler(store)
 	recorded, restore := spyRecordIgnoredWebhookEvent()
@@ -145,11 +139,10 @@ func TestWebhookHandlerIgnoresInstallationEventWithoutInstallationWriter(t *test
 // per isNativeSyncDispatchEvent) still falls through to the ignore path.
 func TestWebhookHandlerIgnoresPushEventWithoutSyncDispatchWriter(t *testing.T) {
 	payload := []byte(`{"repository":{"full_name":"full-chaos/dev-health"}}`)
-	sum := sha256.Sum256(payload)
 	installStore := &fakeInstallationStore{
 		fakeStore: fakeStore{webhook: WebhookDelivery{
 			ID: webhookID, Provider: "github", DeliveryKey: "delivery-1", EventType: "push",
-			Payload: payload, PayloadSHA256: hex.EncodeToString(sum[:]),
+			Payload: payload, PayloadSHA256: canonicalDigest(payload),
 		}},
 	}
 	handler, _ := NewWebhookHandler(installStore)

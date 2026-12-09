@@ -290,7 +290,7 @@ func TestCodeQLDocsOnlyClassifier(t *testing.T) {
 		{"a docs/ file a single-star Go input glob matches", nil, map[string]string{"docs/go-migration-matrix.md": "x"}, "false"},
 		{"a single star does not cross a directory", nil, map[string]string{"docs/go-x/a.md": "x"}, "true"},
 		{"pull_request paths are not read (push paths are the Go inputs)", nil, map[string]string{"docs/a.md": "x"}, "true"},
-		{"every docs pattern", nil, map[string]string{"docs/a/b.png": "x", "docs-data/x.json": "x", "README.md": "x", ".github/docs-legacy/x.yml": "x", "mkdocs.yml": "x"}, "true"},
+		{"every docs pattern", nil, map[string]string{"docs/a/b.png": "x", "docs-data/x.json": "x", "README.md": "x", "mkdocs.yml": "x"}, "true"},
 		{"mixed docs and code runs the real scan", nil, map[string]string{"docs/a.md": "x", "internal/x.go": "x"}, "false"},
 		{"a code file renamed into docs: the source is code", map[string]string{"internal/x.go": "package x\n// enough content to be detected as a rename\n"}, map[string]string{"internal/x.go": "", "docs/x.md": "package x\n// enough content to be detected as a rename\n"}, "false"},
 		{"a workflow file is code", nil, map[string]string{"docs/a.md": "x", ".github/workflows/codeql-analysis.yml": "x"}, "false"},

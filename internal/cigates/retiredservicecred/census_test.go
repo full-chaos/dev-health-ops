@@ -48,10 +48,6 @@ type allowance struct {
 
 // allowed is the exact-path allowlist: each path may name only its listed retired names.
 var allowed = map[string]allowance{
-	".github/docs-legacy/architecture/acr-entitlement-route.md":                                  {[]string{nameTable}, history},
-	".github/docs-legacy/architecture/chaos-3033-coordinator-pool-activation.md":                 {[]string{nameTable}, history},
-	".github/docs-legacy/architecture/chaos-3033-role-partition-manifest.md":                     {[]string{nameTable}, history},
-	".github/docs-legacy/ops/workers.md":                                                         {[]string{nameVerbs}, history},
 	"cmd/dho/retired_verbs_test.go":                                                              {[]string{nameVerbs}, history},
 	"contracts/auth/v1/credential-inventory-wave0-diff.tsv":                                      {[]string{nameTable}, history},
 	"contracts/auth/v1/credential-classes.json":                                                  {[]string{nameTable, nameVerbs}, history},

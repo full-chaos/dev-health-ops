@@ -1585,7 +1585,7 @@ func TestLiveE2EMailTokenCallersCaptureWithoutTracing(t *testing.T) {
 		}
 		paths = append(paths, matches...)
 	}
-	for _, dir := range []string{"docs", ".github/docs-legacy"} {
+	for _, dir := range []string{"docs"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
 				return err

@@ -285,7 +285,6 @@ internal/cigates/workflows	auth_corpus_queue_test.go	unexpressed	-	-
 internal/cigates/workflows	auth_proxy_local_login_compose_test.go	ci	dir	*
 internal/cigates/workflows	chart_started_selector_test.go	unexpressed	-	-
 internal/cigates/workflows	live_e2e_auth_stack_test.go	*.md	dir	*
-internal/cigates/workflows	live_e2e_auth_stack_test.go	.github/docs-legacy	tree	*
 internal/cigates/workflows	live_e2e_auth_stack_test.go	.github/workflows/*.yml	dir	*
 internal/cigates/workflows	live_e2e_auth_stack_test.go	ci/*.sh	dir	*
 internal/cigates/workflows	live_e2e_auth_stack_test.go	compose.yml	dir	*

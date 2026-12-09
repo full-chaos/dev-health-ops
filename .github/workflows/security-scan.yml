@@ -55,7 +55,6 @@ jobs:
               - '!docs/**'
               - '!docs-data/**'
               - '!**/*.md'
-              - '!.github/docs-legacy/**'
               - '!mkdocs.yml'
 
   semgrep:

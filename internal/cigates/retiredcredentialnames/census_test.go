@@ -71,7 +71,6 @@ type allowance struct {
 
 // allowed is the exact-path allowlist: each path may name only its listed retired names.
 var allowed = map[string]allowance{
-	".github/docs-legacy/architecture/acr-entitlement-route.md":                                               {[]string{nameSvcAcr}, history},
 	"ci/auth_corpus_external.sh":                                                                              {[]string{nameSvcAuthsess}, history},
 	"ci/auth_rotation_probe_test.sh":                                                                          {[]string{nameSvcAuthsess}, history},
 	"ci/rehearse_auth_key_rotation_k3s_test.sh":                                                               {[]string{nameSvcAuthsess}, history},

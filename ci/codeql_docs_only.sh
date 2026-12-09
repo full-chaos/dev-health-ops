@@ -5,7 +5,7 @@
 # path) prints "false". The paths come from git itself for exactly these two
 # commits (three-dot, no rename detection so a rename lists its source too),
 # never from an API that answers for a later head. A path is a docs path when
-# it is docs/**, docs-data/**, any *.md, .github/docs-legacy/**, or mkdocs.yml
+# it is docs/**, docs-data/**, any *.md, or mkdocs.yml
 # at the repository root, and it is not Go source or a Go module file.
 #
 # This is the ONE docs-only definition: CodeQL (pull requests), go.yml, docker-images
@@ -94,7 +94,7 @@ while IFS= read -r -d '' path; do
   case "$path" in
     # Go source and module files are what CodeQL's Go leg analyzes, wherever they sit (docs/ holds a Go package too).
     *.go | go.mod | */go.mod | go.sum | */go.sum | go.work | */go.work | go.work.sum | */go.work.sum) fail ;;
-    docs/* | docs-data/* | *.md | .github/docs-legacy/* | mkdocs.yml) ;;
+    docs/* | docs-data/* | *.md | mkdocs.yml) ;;
     *) fail ;;
   esac
   for re in "${regexes[@]}"; do

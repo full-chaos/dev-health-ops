@@ -9,7 +9,7 @@ it covers, and the calibration confidence of its estimate. Its exact Draft
 This is a **code contract, not documentation**. Its rows cite internal class
 names (`GitHubCodeClient`, `GitLabFeatureFlagsClient`) and CHAOS ticket IDs, and
 its only consumer is a test. It previously lived as Markdown tables inside a
-prose page under `.github/docs-legacy/providers/rate-limit-policy.md`, scoped by
+prose page `rate-limit-policy.md` of the retired docs archive, scoped by
 `<!-- route-families:<provider> -->` HTML comments; that page was deleted in
 `e23ede618`, and the catalog was recovered here rather than re-authored as prose.
 

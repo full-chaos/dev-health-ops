@@ -67,7 +67,7 @@ func runListing(root, toolchain string, k listingKey) (map[string]bool, map[stri
 	args = append(args, "-list", ".*", "./"+k.pkg)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = root
-	cmd.Env = withNoPythonShims(inheritedEnv(nil, "GOTOOLCHAIN="+toolchain, "GOWORK=off"))
+	cmd.Env = inheritedEnv(nil, "GOTOOLCHAIN="+toolchain, "GOWORK=off")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

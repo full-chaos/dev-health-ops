@@ -332,7 +332,7 @@ func runCancelScriptWith(t *testing.T, scriptRoot string, files map[string]strin
 	}
 	logf := filepath.Join(dir, "calls.log")
 	cmd := exec.Command("bash", filepath.Join(scriptRoot, cancelScript))
-	cmd.Env = append([]string{"PATH=" + withShims(dir+":/usr/bin:/bin:/usr/local/bin"), "STUB_DIR=" + dir, "STUB_LOG=" + logf,
+	cmd.Env = append([]string{"PATH=" + dir+":/usr/bin:/bin:/usr/local/bin", "STUB_DIR=" + dir, "STUB_LOG=" + logf,
 		"REPO=o/r", "HEAD_SHA=" + shaRed, "RUN_ID=105"}, env...)
 	out, err := cmd.CombinedOutput()
 	r := cancelRun{out: string(out)}

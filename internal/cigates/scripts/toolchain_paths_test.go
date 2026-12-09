@@ -171,7 +171,6 @@ var toolchainPathAllowlist = []struct {
 	{"internal/cigates/workflows/live_e2e_auth_stack_test.go", "/bin/kill", shimExecsRealTool},
 	{"scripts/create-auth-keyset-secrets_test.sh", "/usr/bin/mktemp", shimExecsRealTool},
 	{"internal/cigates/docs/parity_test.go", "/usr/bin/python", testDataLiteral},
-	{"internal/cigates/nopython/nopython_test.go", "/usr/bin/python3", testDataLiteral},
 	{"internal/cigates/scripts/posture_integration_test.go", "/bin/true", "test data: POSTURE_CAPPED_SH=/bin/true and GOFLAGS=-exec=/bin/true are the hostile values the posture refusal cells plant"},
 	{"internal/cigates/scripts/posture_integration_test.go", "/usr/local/go", "the older posture guard's own forbidden-path list and its comment (TestPostureIntegrationHardCodesNoToolchainPath)"},
 	{"internal/cigates/suitecatalog/runblock_plants_test.go", "/usr/local/go", testDataLiteral},

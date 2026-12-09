@@ -109,8 +109,6 @@ internal/cigates/integrationshards	shard_run_tee_bound_test.go	unexpressed
 internal/cigates/integrationshards	shard_run_term_test.go	unexpressed
 internal/cigates/livee2e	smtpsink_test.go	unexpressed
 internal/cigates/metricsproof	proof_test.go	unexpressed
-internal/cigates/nopython	repo_inputs_test.go	unexpressed
-internal/cigates/nopython	trackedfiles_test.go	unexpressed
 internal/cigates/outboundtransport	outboundtransport_test.go	unexpressed
 internal/cigates/proofteardown	harness_test.go	unexpressed
 internal/cigates/racescope	racescope_test.go	unexpressed

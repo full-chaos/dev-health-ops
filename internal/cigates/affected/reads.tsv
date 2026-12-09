@@ -113,7 +113,6 @@ internal/cigates/gitleaksignore	test	.gitleaksignore
 internal/cigates/integrationshards	test	ci
 internal/cigates/livee2e	test	.gitlab-ci.yml
 internal/cigates/metricsproof	test	ci
-internal/cigates/nopython	test	ci
 internal/cigates/outboundtransport	test	ci
 internal/cigates/proofteardown	test	ci
 internal/cigates/queuecreds	code	contracts

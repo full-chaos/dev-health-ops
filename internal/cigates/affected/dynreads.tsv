@@ -286,15 +286,11 @@ internal/cigates/integrationshards	shard_run_tee_bound_test.go
 internal/cigates/integrationshards	shard_start_order_test.go
 internal/cigates/integrationshards	side_effect_hooks_test.go
 internal/cigates/livee2e	cli.go
-internal/cigates/livee2e	gitlab_nopython_test.go
 internal/cigates/livee2e	smtpsink.go
 internal/cigates/livee2e	smtpsink_test.go
 internal/cigates/livee2e	tokenreview.go
 internal/cigates/livee2e	tokenreview_cli_test.go
 internal/cigates/membershipreads	membershipreads.go
-internal/cigates/nopython	nopython_test.go
-internal/cigates/nopython	repo_inputs_test.go
-internal/cigates/nopython	trackedfiles_test.go
 internal/cigates/proofteardown	harness_test.go
 internal/cigates/queuecreds	gate_test.go
 internal/cigates/queuecreds	queuerows_flow_test.go

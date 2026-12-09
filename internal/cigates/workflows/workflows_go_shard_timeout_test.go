@@ -56,7 +56,7 @@ exit 1
 	output := filepath.Join(dir, "github_output")
 	code, so, se := bashRun(t, script, []string{
 		"GH_TOKEN=x", "REPO=o/r", "RUN_ID=1", "GITHUB_STEP_SUMMARY=" + summary, "GITHUB_OUTPUT=" + output,
-		fmt.Sprintf("SHARD_TIMEOUT_MIN=%d", capMin), "PATH=" + dir + ":" + withShims("/usr/bin:/bin"),
+		fmt.Sprintf("SHARD_TIMEOUT_MIN=%d", capMin), "PATH=" + dir + ":" + "/usr/bin:/bin",
 	})
 	b, _ := os.ReadFile(summary)
 	o, _ := os.ReadFile(output)

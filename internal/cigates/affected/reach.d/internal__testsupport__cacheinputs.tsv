@@ -20,7 +20,6 @@ internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/docmaketargets
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/docs
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/docstools
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/integrationshards
-internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/nopython
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/racescope
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/raceunweighted
 internal/testsupport/cacheinputs	cacheinputs.go	internal/cigates/releasetag

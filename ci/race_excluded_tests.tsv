@@ -1,5 +1,6 @@
-# Tests compiled out of the -race leg by a `//go:build !race` file (CHAOS-8135). ci/check_go.sh check_race_excluded_ran runs
-# each one by name WITHOUT -race, uncached, and fails unless the run prints its own "--- PASS:" line.
+# Tests compiled out of the -race leg by a `//go:build !race` file (CHAOS-8135). ci/check_go.sh runs
+# each one by name WITHOUT -race, uncached, in its test leg, and fails unless the run prints its own "--- PASS:" line
+# (check_race_excluded_receipts).
 # Key = package path relative to the module root, TAB, test name. Sorted, no duplicates.
 internal/auth/httpapi	TestARequestThatRecordsACauseAllocatesNoMoreThanOneThatDoesNot
 internal/cigates/checkgo	TestAuthLegGoTestKeepsGoTestsExitCode

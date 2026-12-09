@@ -11,7 +11,7 @@ import (
 // CHAOS-8135: these three tests load the whole module with go/packages (static analysis, 26-35 s each under -race when idle;
 // the package took 324-495 s under -race on a shared runner and shared a leg with goapiproof). They run no concurrent code of
 // their own, so the race detector adds cost and no signal. They are compiled out of the -race leg ONLY. The non-race unit leg
-// runs them, and ci/check_go.sh (check_race_excluded_ran) fails unless each runs by name, uncached and without -race, and
+// runs them, and ci/check_go.sh (check_race_excluded_receipts) fails unless each runs by name, uncached and without -race, and
 // prints its own PASS line (ci/race_excluded_tests.tsv).
 
 func TestEveryHTTPClientSiteIsClassified(t *testing.T) {

@@ -566,7 +566,7 @@ run_providersync_bounded() {
 usage() {
   # Backticks in the literal help text document commands; they are not substitutions.
   # shellcheck disable=SC2016
-  printf '%s\n' 'Usage: ci/check_go.sh [auth [STAGE]|fmt|vet|test|race|venue-oracles [SHARD COUNT]|venue-oracle-skips JSON_LOG LEDGER NAME...|venue-oracle-plan COUNT|ci-leg LEG [SHARD COUNT]|ci-leg-warm all build|race|test-shard-plan SHARD COUNT|test-shard-split-list SHARD COUNT|race-shard-plan SHARD COUNT|race-excluded-shard-plan SHARD COUNT|race-excluded-receipts JSON...|test-shard-wall-guard SHARD COUNT WALL LOGFILE|test-shard-unweighted-guard SHARD COUNT LOGFILE|security-fresh-receipt RAN JSON...|security-fresh-split PKG...|build|contract|ratchets|race-weights-rows|multi-replica-workers|job-timeout MINUTES|job-start|census-ops|integration-vet|integration-coverage|race-excluded-ran|integration-shard-plan|integration-prepull|integration-shard|integration|fast|ci|all]
+  printf '%s\n' 'Usage: ci/check_go.sh [auth [STAGE]|fmt|vet|test|race|venue-oracles [SHARD COUNT]|venue-oracle-skips JSON_LOG LEDGER NAME...|venue-oracle-plan COUNT|ci-leg LEG [SHARD COUNT]|ci-leg-warm all build|race|test-shard-plan SHARD COUNT|test-shard-split-list SHARD COUNT|race-shard-plan SHARD COUNT|race-excluded-shard-plan SHARD COUNT|race-excluded-receipts JSON...|test-shard-wall-guard SHARD COUNT WALL LOGFILE|test-shard-unweighted-guard SHARD COUNT LOGFILE|security-fresh-receipt RAN JSON...|security-fresh-split PKG...|build|contract|ratchets|race-weights-rows|multi-replica-workers|job-timeout MINUTES|job-start|census-ops|integration-vet|integration-coverage|integration-shard-plan|integration-prepull|integration-shard|integration|fast|ci|all]
 
   auth   (CHAOS-4887) The Auth Control Plane gates over the auth packages ALONE: gofmt, vet, test,
          -race, the production-middleware stack test (G-69, must log its marker), one fuzz run per
@@ -1194,26 +1194,6 @@ check_race_excluded_receipts() {
     count=$((count + 1))
   done <<<"${listing}"
   printf 'race-excluded-ran: %d test(s) ran and passed without -race\n' "${count}"
-}
-
-# check_race_excluded_ran (verb race-excluded-ran, no SHARD): every census package once (one process per package, its rows in
-# one -run), then the receipts.
-check_race_excluded_ran() {
-  local listing json package names
-  load_quality_selection
-  listing="$(race_excluded_rows)" || exit 2
-  census_assert_listed "${listing}"
-  json="$(mktemp "${TMPDIR:-/tmp}/dev-health-race-excluded.XXXXXX")"
-  while IFS= read -r package; do
-    [ -n "${package}" ] || continue
-    quality_selected . "${package}" || continue
-    [ -d "${ROOT}/${package}" ] || { rm -f -- "${json}"; die "race-excluded package ${package} does not exist"; }
-    names="$(printf '%s\n' "${listing}" | awk -F'\t' -v p="${package}" '$1 == p { printf "%s%s", (n++ ? "|" : ""), $2 }')"
-    (cd "${ROOT}" && go_test_json_run "${json}" /dev/null -run "^(${names})\$" "./${package}") \
-      || { rm -f -- "${json}"; die "race-excluded tests of ${package} failed in the non-race leg"; }
-  done < <(printf '%s\n' "${listing}" | cut -f1 | LC_ALL=C sort -u)
-  check_race_excluded_receipts "${listing}" "${json}" || { rm -f -- "${json}"; return 1; }
-  rm -f -- "${json}"
 }
 
 # SERIAL_HEAVY_TEST_PACKAGE (CHAOS-9867): internal/gqlgenguard runs ~8 whole-repository gqlgen generations one after
@@ -6079,10 +6059,6 @@ case "${1:-all}" in
     race_excluded_receipts_listing="$(race_excluded_rows)" || exit 2
     shift
     check_race_excluded_receipts "${race_excluded_receipts_listing}" "$@"
-    ;;
-  race-excluded-ran)
-    [ "$#" -eq 1 ] || die "race-excluded-ran accepts no arguments"
-    check_race_excluded_ran
     ;;
   integration-shard)
     if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then

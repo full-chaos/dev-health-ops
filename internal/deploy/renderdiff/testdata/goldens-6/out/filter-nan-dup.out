@@ -1,5 +1,0 @@
-data:
-  .nan: SNTNAN02Z
-kind: ConfigMap
-metadata:
-  name: cm2

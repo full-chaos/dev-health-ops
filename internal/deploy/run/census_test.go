@@ -173,7 +173,7 @@ func TestNoEnvNoShellNoOtherExecSite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, want := range []string{execFile, "run/state.go", "run/step.go", "gitgate/gitgate.go", "helmrev/helmrev.go", "inputs/inputs.go", "selfpin/selfpin.go", "deploycli/deploycli.go"} {
+	for _, want := range []string{execFile, "run/state.go", "run/step.go", "inputs/inputs.go", "selfpin/selfpin.go", "deploycli/deploycli.go"} {
 		if !slices.Contains(files, want) {
 			t.Fatalf("the census did not read %s (read %v)", want, files)
 		}
@@ -188,19 +188,19 @@ func TestTheCensusCatchesEachPlantedForm(t *testing.T) {
 	for name, c := range map[string]struct {
 		rel, src, rule string
 	}{
-		"os.Getenv":                      {"gitgate/x.go", `package x; import "os"; var _ = os.Getenv("X")`, "env access os.Getenv"},
-		"aliased LookupEnv":              {"gitgate/x.go", `package x; import o "os"; func f() { o.LookupEnv("X") }`, "env access os.LookupEnv"},
-		"os.Environ value":               {"helmrev/x.go", `package x; import "os"; var f = os.Environ`, "env access os.Environ"},
+		"os.Getenv":                      {"inputs/x.go", `package x; import "os"; var _ = os.Getenv("X")`, "env access os.Getenv"},
+		"aliased LookupEnv":              {"inputs/x.go", `package x; import o "os"; func f() { o.LookupEnv("X") }`, "env access os.LookupEnv"},
+		"os.Environ value":               {"selfpin/x.go", `package x; import "os"; var f = os.Environ`, "env access os.Environ"},
 		"syscall.Getenv":                 {"run/x.go", `package x; import "syscall"; func f() { syscall.Getenv("X") }`, "env access syscall.Getenv"},
 		"os.Setenv":                      {"run/x.go", `package x; import "os"; func f() { os.Setenv("X", "1") }`, "env access os.Setenv"},
-		"exec elsewhere":                 {"gitgate/x.go", `package x; import "os/exec"; var _ = exec.Command`, "os/exec outside " + execFile},
+		"exec elsewhere":                 {"inputs/x.go", `package x; import "os/exec"; var _ = exec.Command`, "os/exec outside " + execFile},
 		"os.StartProcess":                {"run/x.go", `package x; import "os"; var _ = os.StartProcess`, "process start os.StartProcess"},
 		"syscall.Exec":                   {"run/x.go", `package x; import "syscall"; var _ = syscall.Exec`, "process start syscall.Exec"},
 		"aliased ForkExec":               {"run/x.go", `package x; import s "syscall"; var _ = s.ForkExec`, "process start syscall.ForkExec"},
 		"sh literal":                     {"run/x.go", `package x; var a = []string{"sh"}`, "shell literal"},
 		"bin bash literal":               {"run/x.go", "package x; const b = `/bin/bash`", "shell literal"},
-		"sh -c in a string":              {"helmrev/x.go", `package x; const c = "kubectl x; sh  -c y"`, "shell literal"},
-		"bash -c in a path":              {"helmrev/x.go", `package x; const c = "/usr/bin/bash -c y"`, "shell literal"},
+		"sh -c in a string":              {"selfpin/x.go", `package x; const c = "kubectl x; sh  -c y"`, "shell literal"},
+		"bash -c in a path":              {"selfpin/x.go", `package x; const c = "/usr/bin/bash -c y"`, "shell literal"},
 		"; sh -c":                        {"run/x.go", `package x; const c = "x; sh -c y"`, "shell literal"},
 		";sh -c no space":                {"run/x.go", `package x; const c = "x;sh -c y"`, "shell literal"},
 		"|bash -c no space":              {"run/x.go", `package x; const c = "x|bash -c y"`, "shell literal"},

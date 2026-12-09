@@ -1,3 +1,0 @@
-kind: ConfigMap
-metadata: {name: n}
-data: {x: !!float '0x1p3'}

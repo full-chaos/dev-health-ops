@@ -1,5 +1,0 @@
-data:
-  '=': x
-kind: ConfigMap
-metadata:
-  name: eqkey

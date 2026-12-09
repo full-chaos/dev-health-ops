@@ -18,33 +18,32 @@ import (
 	"strconv"
 	"sync/atomic"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/jsonbody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 )
 
-// WriteJSON writes body as Starlette's JSONResponse renders it
-// (pyjson.Marshal: json.dumps with ensure_ascii=False, compact separators).
-// Objects are ordered *pyjson.Object values, never Go maps, so keys keep the
-// order Python declares them in. extra headers are set before the status
-// line.
+// WriteJSON writes body with jsonbody.Marshal: compact, UTF-8, Go float
+// spelling. Objects are ordered *pyjson.Object values, never Go maps, so keys
+// keep the order the route declares them in. extra headers are set before
+// the status line.
 func WriteJSON(w http.ResponseWriter, status int, body pyjson.Value, extra http.Header) {
 	if status >= 200 && status < 300 {
 		if responseModel, key, known := routeResponseModel(w); known && responseModel {
 			recordWriterViolation("WriteJSON wrote a success body on a response_model route", key)
 		}
 	}
-	payload, err := pyjson.Marshal(body)
+	payload, err := jsonbody.Marshal(body)
 	writePayload(w, status, payload, err, extra)
 }
 
-// WriteModel writes body as FastAPI writes a route's response_model
-// (pyjson.MarshalModel: pydantic-core's dump_json). Use it for a route that
-// declares a response model or a return annotation FastAPI takes as one;
-// WriteJSON is the JSONResponse of a route without one.
+// WriteModel writes body with jsonbody.Marshal, the same bytes as WriteJSON.
+// Use it for a route the response_model registry marks; WriteJSON is every
+// other route.
 func WriteModel(w http.ResponseWriter, status int, body pyjson.Value, extra http.Header) {
 	if responseModel, key, known := routeResponseModel(w); known && !responseModel {
 		recordWriterViolation("WriteModel wrote a body on a route without a response_model", key)
 	}
-	payload, err := pyjson.MarshalModel(body)
+	payload, err := jsonbody.Marshal(body)
 	writePayload(w, status, payload, err, extra)
 	if err == nil {
 		MarkModelBody(w)
@@ -52,7 +51,7 @@ func WriteModel(w http.ResponseWriter, status int, body pyjson.Value, extra http
 }
 
 // MarkModelBody tells w's route that its body was written as a
-// response_model (pydantic-core dump_json spelling). policy.WriteModel
+// response_model. policy.WriteModel
 // calls it; a writer that streams such a body itself calls it too.
 func MarkModelBody(w io.Writer) {
 	for w != nil {

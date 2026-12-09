@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -185,7 +187,7 @@ func TestInvestmentResponseIsThePythonResponsePlusTheDeclaredGoOnlyFields(t *tes
 		t.Fatalf("writeModelResponse: %v", err)
 	}
 	full.WriteString(recorder.Body.String())
-	if !strings.HasSuffix(strings.TrimSpace(full.String()), `"edges":[],"measure":"COUNT","denominator":23.0}`) {
+	if !strings.HasSuffix(strings.TrimSpace(full.String()), `"edges":[],"measure":"COUNT","denominator":23}`) {
 		t.Errorf("investment body = %s, want measure then denominator after the Python fields", full.String())
 	}
 	recorder = httptest.NewRecorder()
@@ -472,7 +474,7 @@ func TestExplainResponseIsThePythonResponsePlusTheDeclaredGoOnlyFields(t *testin
 		parts    []string
 	}{
 		{explain.Response{Drivers: []explain.Contributor{}, Contributors: []explain.Contributor{}, Repositories: &repositories, SourceURL: &sourceURL, HasData: true, HasPriorData: true}, []string{
-			`"repositories":[{"id":"repo-a","name":"webapp","value":3.0,"source_url":"https://github.com/acme/webapp"},{"id":"repo-b","name":null,"value":1.0,"source_url":null}]`,
+			`"repositories":[{"id":"repo-a","name":"webapp","value":3,"source_url":"https://github.com/acme/webapp"},{"id":"repo-b","name":null,"value":1,"source_url":null}]`,
 			`"source_url":"https://github.com/acme/webapp","has_data":true,"has_prior_data":true,"source":null,"link_tier":null,"rate_state":null,"evidence_basis":null}`,
 		}},
 		{explain.Response{Drivers: []explain.Contributor{}, Contributors: []explain.Contributor{}}, []string{`"repositories":null,"source_url":null,"has_data":false,"has_prior_data":false,"source":null,"link_tier":null,"rate_state":null,"evidence_basis":null}`}},
@@ -1073,7 +1075,7 @@ func TestQueryAPIResponseModelsMatchFrozenPython(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(item.goBody, want) {
+		if !sameJSONInOrder(item.goBody, want) {
 			at := 0
 			for at < len(item.goBody) && at < len(want) && item.goBody[at] == want[at] {
 				at++
@@ -1088,7 +1090,81 @@ func TestQueryAPIResponseModelsMatchFrozenPython(t *testing.T) {
 	if same == 0 {
 		t.Fatalf("no body compared equal")
 	}
-	t.Logf("%d routes, %d bodies byte-identical to FastAPI's response_model path", len(keys), same)
+	t.Logf("%d routes, %d bodies equal to FastAPI's response_model path in keys, key order and values", len(keys), same)
+}
+
+// sameJSONInOrder reports whether two JSON documents hold the same values
+// with object keys in the same order. Number spelling is free: the Go
+// writer spells floats as encoding/json does, pydantic-core as Python does.
+func sameJSONInOrder(goBody, pythonBody []byte) bool {
+	left, err := pyjson.Decode(goBody)
+	if err != nil {
+		return false
+	}
+	right, err := pyjson.Decode(pythonBody)
+	if err != nil {
+		return false
+	}
+	return sameValueInOrder(left, right)
+}
+
+func sameValueInOrder(left, right pyjson.Value) bool {
+	switch x := left.(type) {
+	case *pyjson.Object:
+		y, ok := right.(*pyjson.Object)
+		if !ok || !slices.Equal(x.Keys(), y.Keys()) {
+			return false
+		}
+		for _, key := range x.Keys() {
+			a, _ := x.Get(key)
+			b, _ := y.Get(key)
+			if !sameValueInOrder(a, b) {
+				return false
+			}
+		}
+		return true
+	case []pyjson.Value:
+		y, ok := right.([]pyjson.Value)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for index := range x {
+			if !sameValueInOrder(x[index], y[index]) {
+				return false
+			}
+		}
+		return true
+	case bool:
+		y, ok := right.(bool)
+		return ok && x == y
+	}
+	if _, ok := right.(bool); ok {
+		return false
+	}
+	_, leftFloat := left.(pyjson.Float)
+	_, rightFloat := right.(pyjson.Float)
+	if leftFloat || rightFloat {
+		a, okA := oracleFloat(left)
+		b, okB := oracleFloat(right)
+		return okA && okB && a == b
+	}
+	return pyjson.Equal(left, right)
+}
+
+// oracleFloat is a JSON number as the float64 a client parses it to: a long
+// integer spelling such as 123456789012345680000 is the float 1.2345678901234568e+20.
+func oracleFloat(value pyjson.Value) (float64, bool) {
+	switch typed := value.(type) {
+	case pyjson.Float:
+		return float64(typed), true
+	case pyjson.Int:
+		if typed.Int == nil {
+			return 0, true
+		}
+		f, _ := new(big.Float).SetInt(typed.Int).Float64()
+		return f, true
+	}
+	return 0, false
 }
 
 func truncateOracleBody(text string) string {

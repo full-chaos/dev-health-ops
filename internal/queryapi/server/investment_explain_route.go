@@ -48,6 +48,7 @@ import (
 	dhclickhouse "github.com/full-chaos/dev-health-go/clickhouse"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/jsonbody"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
@@ -788,13 +789,13 @@ func legacyNumber(f float64) pyjson.Value {
 }
 
 // writeStreamedModelBody writes an already-started streamed response's
-// final JSON body in pydantic-core's model_dump_json spelling.
+// final JSON body with jsonbody.Marshal.
 func writeStreamedModelBody(w io.Writer, body []byte) error {
 	decoded, err := pyjson.Decode(body)
 	if err != nil {
 		return err
 	}
-	model, err := pyjson.MarshalModel(decoded)
+	model, err := jsonbody.Marshal(decoded)
 	if err != nil {
 		return err
 	}

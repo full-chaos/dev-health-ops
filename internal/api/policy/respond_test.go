@@ -13,11 +13,10 @@ import (
 )
 
 // TestAnUnserializableBodyIsALoggedUnhandledError pins both writers on a
-// body the Python api could not serialize either: a lone surrogate (both
-// writers) and a non-finite float (json.dumps refuses it; dump_json writes
-// null, so WriteModel answers normally). The failure is logged and answered
-// as the unhandled-exception 500, marked for the outer middleware, never a
-// silent 500 carrying the route's own status headers.
+// lone surrogate, which has no UTF-8 form: the failure is logged and
+// answered as the unhandled-exception 500, marked for the outer middleware,
+// never a silent 500 carrying the route's own status headers. A non-finite
+// float is written as null by both writers.
 func TestAnUnserializableBodyIsALoggedUnhandledError(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()
@@ -41,7 +40,7 @@ func TestAnUnserializableBodyIsALoggedUnhandledError(t *testing.T) {
 	}{
 		{"json surrogate", WriteJSON, surrogate, true},
 		{"model surrogate", WriteModel, surrogate, true},
-		{"json non-finite", WriteJSON, nonFinite, true},
+		{"json non-finite", WriteJSON, nonFinite, false},
 		{"model non-finite", WriteModel, nonFinite, false},
 	} {
 		logs.Reset()

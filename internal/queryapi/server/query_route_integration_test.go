@@ -143,21 +143,16 @@ func (c *fakeCHClient) Query(_ context.Context, _ string, _ []clickhouse.Binding
 
 // fakeReviewEdgesCHClient is a minimal reviewedges.QueryClient double for
 // the CHAOS-4368 Wave 2 reachability test below. reviewedges.Resolve
-// issues the row query and then (CHAOS-7786) a count query that starts
-// with "SELECT count()"; the fake tells them apart by that prefix, not by
-// call parity, so it stays correct however often the resolver is invoked.
-// The row query gets the single scripted row; the count query gets its
-// total (1: nothing is cut). That is enough to prove the HTTP-level
-// reachability contract this test exists for. It is NOT a
-// substitute for the real-ClickHouse dual-run proof (that lives in the
-// Python-side stage-2 test,
+// issues ONE row query (CHAOS-15180) whose last column is the window total
+// of the rows before the LIMIT; the fake answers the single scripted row
+// with that total (1: nothing is cut), however often the resolver is
+// invoked. That is enough to prove the HTTP-level reachability contract
+// this test exists for. It is NOT a substitute for the real-ClickHouse
+// dual-run proof (that lives in the Python-side stage-2 test,
 // ops/tests/api/graphql/test_go_api_dual_run_review_edges.py).
 type fakeReviewEdgesCHClient struct{}
 
 func (c *fakeReviewEdgesCHClient) Query(_ context.Context, statement string, _ []clickhouse.Binding) (clickhouse.RowScanner, error) {
-	if strings.HasPrefix(strings.TrimSpace(statement), "SELECT count()") {
-		return &fakeRows{rows: [][]any{{uint64(1)}}}, nil
-	}
 	// CHAOS-8485: the people reads (the org's identities, then the pull request
 	// author names). No row: the scripted reviewer and author are e-mail
 	// addresses that no identity and no pull request names, so each gets a key and
@@ -166,7 +161,7 @@ func (c *fakeReviewEdgesCHClient) Query(_ context.Context, statement string, _ [
 		return &fakeRows{rows: nil}, nil
 	}
 	return &fakeRows{rows: [][]any{
-		{"reviewer@example.com", "author@example.com", uint32(3), time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC), "repo-a"},
+		{"reviewer@example.com", "author@example.com", uint32(3), time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC), "repo-a", uint64(1)},
 	}}, nil
 }
 
@@ -428,9 +423,9 @@ func TestReviewEdgesRoute_IsServedByTheCatalog(t *testing.T) {
 		if strings.Contains(body, "@example.com") {
 			t.Fatalf("the answer of the current document holds an e-mail address: %s", body)
 		}
-		// CHAOS-7786: totalCount is the count query's answer (1 row available, 1 returned).
+		// CHAOS-7786: totalCount is the window total of the row query (1 row available, 1 returned).
 		if !strings.Contains(rec.Body.String(), `"totalCount":1`) {
-			t.Fatalf("expected totalCount 1 from the count query, got %s", rec.Body.String())
+			t.Fatalf("expected totalCount 1 from the window total, got %s", rec.Body.String())
 		}
 	})
 

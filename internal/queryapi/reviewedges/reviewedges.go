@@ -81,43 +81,84 @@ func clampLimit(limit int) int {
 
 // ExcludedIdentitiesFragment is the read-time exclusion of provider bots and self pairs
 // (CHAOS-7787, RN-5, ruling 63), ANDed into the inner query's WHERE right after the window
-// (before the repo and team filters, the GROUP BY, the LIMIT and the count), so the cut and
+// (before the repo and team filters, the GROUP BY, the LIMIT and the total), so the cut and
 // totalCount only ever see the kept rows. Reviewer and author are GROUP BY keys, so filtering the
 // rows is the same as filtering the deduplicated pairs.
 //
 //   - A bot is a login ending in "[bot]" (GitHub reserves the bracketed login for App actors; the
 //     same test teamattribution uses).
-//   - A bot is also an identity the provider flags as one on that repository (CHAOS-7987): a raw
-//     review row of the caller's org with reviewer_type 'bot', or a pull request row with
-//     author_type 'bot'. A GitHub review author's login carries no "[bot]" suffix, so only this flag
-//     catches a GitHub bot reviewer. Each flagged row gives the key the daily job writes for it
-//     (NormalizeGitIdentity: the stripped email, else the stripped name; a reviewer is the stripped
-//     name) and the plain stored value. An empty key and the daily placeholder "unknown" are never
-//     keys. The key is (repository, identity): one flagged row cuts every edge of that identity on
-//     that repository, older days included. GitLab states the flag for an author only.
+//   - A bot is also an identity the provider flags as one on that repository (CHAOS-7987), in
+//     either role: a login flagged as a review author or as a pull request author is a bot as
+//     reviewer AND as author (CHAOS-15180). Both ends are tested against the one set botKeySet.
+//     A GitHub review author's login carries no "[bot]" suffix, so only this flag catches a GitHub
+//     bot reviewer. GitLab states the flag for an author only.
 //   - A self pair is reviewer = author, compared lower-cased and trimmed. Reviewer is the login or
 //     display name and author is the email when there is one, so only the same-string case is
 //     caught.
 //
-// The golden test (which pins this statement to the python-recorded text) strips exactly this
-// fragment and nothing else.
+// The golden test (which pins this statement to the python-recorded text) strips this fragment
+// and the window total, and nothing else.
 var ExcludedIdentitiesFragment = `
               AND NOT endsWith(lowerUTF8(trimBoth(reviewer)), '[bot]')
               AND NOT endsWith(lowerUTF8(trimBoth(author)), '[bot]')
               AND lowerUTF8(trimBoth(reviewer)) != lowerUTF8(trimBoth(author))
-              AND (repo_id, reviewer) NOT IN (
-                  SELECT repo_id, bot_key FROM git_pull_request_reviews
-                  ARRAY JOIN [` + stripSQL("reviewer") + `, reviewer] AS bot_key
-                  WHERE org_id = {org_id:String} AND reviewer_type = 'bot'
-                    AND bot_key != '' AND bot_key != 'unknown'
+              AND (repo_id, reviewer) NOT IN (` + botKeySet + `
               )
-              AND (repo_id, author) NOT IN (
-                  SELECT repo_id, bot_key FROM git_pull_requests
-                  ARRAY JOIN [if(` + stripSQL("ifNull(author_email, '')") + ` != '', ` + stripSQL("ifNull(author_email, '')") + `,
-                      ` + stripSQL("ifNull(author_name, '')") + `), ifNull(author_name, '')] AS bot_key
-                  WHERE org_id = {org_id:String} AND author_type = 'bot'
-                    AND bot_key != '' AND bot_key != 'unknown'
+              AND (repo_id, author) NOT IN (` + botKeySet + `
               )`
+
+// botKeySet is the org-scoped (repo_id, bot_key) set of the identities the provider flags as bots, of both roles: a
+// review row's reviewer_type and a pull request row's author_type. The flag is read from the WINNING version of each
+// stored row: argMax by last_synced (the version column of both ReplacingMergeTree tables) per sorting key under the
+// org, (repo_id, number, review_id) and (repo_id, number). So an old 'bot' version under a newer 'user' version does
+// not count, before or after the merge. The aggregate reads only the keys with ANY stored 'bot' version (a semi-join
+// prefilter on the sorting key), never every review and pull request row of the org: a key with no 'bot' version
+// cannot win as 'bot', and a key that went user -> bot keeps every version of it for argMax. The type and the
+// identity are taken from the winning version as a tuple (argMax of a single Nullable column skips a NULL and would
+// mix versions). Each flagged row gives the keys the daily job writes for it (NormalizeGitIdentity: the stripped
+// email, else the stripped name; a reviewer is the stripped name) and the plain stored value; a pull request author
+// also gives its stripped name, the key the same account has as a reviewer when its authored edges are keyed by its
+// email. An empty key and the daily placeholder "unknown" are never keys. The key is (repository, identity): one
+// flagged row cuts every edge of that identity on that repository, older days included.
+var botKeySet = `
+                  SELECT repo_id, bot_key FROM (
+                      SELECT repo_id, tupleElement(winning, 2) AS reviewer FROM (
+                          SELECT repo_id, argMax(tuple(reviewer_type, reviewer), last_synced) AS winning
+                          FROM git_pull_request_reviews
+                          WHERE org_id = {org_id:String}
+                            AND (repo_id, number, review_id) IN (
+                                SELECT repo_id, number, review_id FROM git_pull_request_reviews
+                                WHERE org_id = {org_id:String} AND reviewer_type = 'bot'
+                            )
+                          GROUP BY repo_id, number, review_id
+                          HAVING tupleElement(winning, 1) = 'bot'
+                      )
+                  )
+                  ARRAY JOIN [` + stripSQL("reviewer") + `, reviewer] AS bot_key
+                  WHERE bot_key != '' AND bot_key != 'unknown'
+                  UNION ALL
+                  SELECT repo_id, bot_key FROM (
+                      SELECT repo_id, tupleElement(winning, 2) AS author_name, tupleElement(winning, 3) AS author_email FROM (
+                          SELECT repo_id, argMax(tuple(author_type, author_name, author_email), last_synced) AS winning
+                          FROM git_pull_requests
+                          WHERE org_id = {org_id:String}
+                            AND (repo_id, number) IN (
+                                SELECT repo_id, number FROM git_pull_requests
+                                WHERE org_id = {org_id:String} AND author_type = 'bot'
+                            )
+                          GROUP BY repo_id, number
+                          HAVING tupleElement(winning, 1) = 'bot'
+                      )
+                  )
+                  ARRAY JOIN [if(` + stripSQL("ifNull(author_email, '')") + ` != '', ` + stripSQL("ifNull(author_email, '')") + `,
+                      ` + stripSQL("ifNull(author_name, '')") + `), ifNull(author_name, ''), ` + stripSQL("ifNull(author_name, '')") + `] AS bot_key
+                  WHERE bot_key != '' AND bot_key != 'unknown'`
+
+// totalCountColumn is the total of the page's statement: a window count over every row of the
+// outer SELECT, computed before its ORDER BY and LIMIT, so the page and its total are read from
+// one state of the table.
+const totalCountColumn = `,
+            count() OVER () AS total_count`
 
 // stripSQL is pythonparity.Strip of a ClickHouse String expression: the strip NormalizeGitIdentity applies when the
 // daily job writes an edge key. ClickHouse trimBoth trims only ' '.
@@ -210,9 +251,8 @@ func ResolveScoped(ctx context.Context, client QueryClient, orgID string, sinceD
 		bindings = append(bindings, teamBindings...)
 	}
 
-	// The deduplicated (pair, day) rows under the org, window, repo and team filters. BOTH the row
-	// query and the count query are built from this one text, so the count can never drift from
-	// the rows it counts (a test compares them).
+	// The deduplicated (pair, day) rows under the org, window, repo and team filters. The page and
+	// its total are read from these rows in one statement (totalCountColumn).
 	inner := `SELECT
                 repo_id,
                 reviewer,
@@ -231,7 +271,7 @@ func ResolveScoped(ctx context.Context, client QueryClient, orgID string, sinceD
             author,
             reviews_count,
             day,
-            toString(repo_id) AS repo_id
+            toString(repo_id) AS repo_id` + totalCountColumn + `
         FROM (
             ` + inner + `
         )
@@ -248,6 +288,7 @@ func ResolveScoped(ctx context.Context, client QueryClient, orgID string, sinceD
 	// edges: [ReviewEdgeRow!]! (non-null list) -- same "initialize
 	// explicitly" convention featureflags.Resolve documents.
 	edges := []model.ReviewEdgeRow{}
+	total := 0
 	for rows.Next() {
 		var reviewer, author, repoID string
 		// ClickHouse's `reviews_count` column is UInt32 (migration 004);
@@ -258,9 +299,11 @@ func ResolveScoped(ctx context.Context, client QueryClient, orgID string, sinceD
 		// type) only after the value is safely in Go.
 		var reviewsCount uint32
 		var day time.Time
-		if scanErr := rows.Scan(&reviewer, &author, &reviewsCount, &day, &repoID); scanErr != nil {
+		var totalCount uint64
+		if scanErr := rows.Scan(&reviewer, &author, &reviewsCount, &day, &repoID, &totalCount); scanErr != nil {
 			return nil, fmt.Errorf("reviewedges: scan: %w", scanErr)
 		}
+		total = int(totalCount)
 		edge := model.ReviewEdgeRow{
 			Reviewer:     reviewer,
 			Author:       author,
@@ -285,15 +328,6 @@ func ResolveScoped(ctx context.Context, client QueryClient, orgID string, sinceD
 		return nil, fmt.Errorf("reviewedges: close rows: %w", err)
 	}
 
-	total, err := countRows(ctx, client, inner, bindings)
-	if err != nil {
-		return nil, err
-	}
-	// The count and the rows are two reads; never report fewer rows available than were returned.
-	if total < len(edges) {
-		total = len(edges)
-	}
-
 	// CHAOS-8485: the display names and the keys of the people of the returned rows.
 	if err := attachPeople(ctx, client, orgID, edges); err != nil {
 		return nil, err
@@ -304,35 +338,4 @@ func ResolveScoped(ctx context.Context, client QueryClient, orgID string, sinceD
 		TotalCount: total,
 		Truncated:  total > len(edges),
 	}, nil
-}
-
-// countStatement is the count of the same deduplicated rows the row query cuts from. The
-// LIMIT binding is not used here and is not sent.
-func countStatement(inner string) string {
-	return "SELECT count() FROM (\n            " + inner + "\n        )"
-}
-
-func countRows(ctx context.Context, client QueryClient, inner string, bindings []clickhouse.Binding) (int, error) {
-	countBindings := make([]clickhouse.Binding, 0, len(bindings))
-	for _, b := range bindings {
-		if b.Name != "limit_n" {
-			countBindings = append(countBindings, b)
-		}
-	}
-	rows, err := client.Query(ctx, countStatement(inner), countBindings)
-	if err != nil {
-		return 0, fmt.Errorf("reviewedges: count query: %w", err)
-	}
-	defer rows.Close()
-	var total uint64
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return 0, fmt.Errorf("reviewedges: count rows: %w", err)
-		}
-		return 0, errors.New("reviewedges: count query returned no row")
-	}
-	if err := rows.Scan(&total); err != nil {
-		return 0, fmt.Errorf("reviewedges: count scan: %w", err)
-	}
-	return int(total), nil
 }

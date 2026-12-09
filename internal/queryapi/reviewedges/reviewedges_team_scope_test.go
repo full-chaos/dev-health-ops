@@ -72,7 +72,7 @@ func TestResolveScoped_NeverReadsPersonMembership(t *testing.T) {
 
 func TestResolveScoped_RepoIDsAndTeamIDsBothApply(t *testing.T) {
 	statement, bindings := scopedStatement(t, Scope{RepoIDs: []string{"repo-a"}, TeamIDs: []string{"team-a"}}, 500)
-	groupBy := strings.Index(statement, "GROUP BY")
+	groupBy := strings.Index(statement, "GROUP BY repo_id, reviewer, author, day")
 	repoClause := strings.Index(statement, "{repo_ids:Array(String)}")
 	teamClause := strings.Index(statement, teamscope.Marker)
 	if repoClause < 0 || teamClause < 0 || !(repoClause < groupBy && teamClause < groupBy) {

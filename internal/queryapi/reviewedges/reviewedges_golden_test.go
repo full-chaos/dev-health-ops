@@ -114,34 +114,37 @@ func TestReviewEdgesMatchesTheFrozenGolden(t *testing.T) {
 }
 
 // goldenStrippedFragments are the Go-only fragments the golden comparison removes from the Go
-// statement before comparing it to the python-recorded text. It holds EXACTLY one entry: the
-// read-time exclusion of bots and self pairs (CHAOS-7787), which Python never had. The recorded
-// file and its manifest are not edited; TestGoldenStripListIsExactlyTheExclusionFragment keeps
-// this list from growing.
-var goldenStrippedFragments = []string{ExcludedIdentitiesFragment}
+// statement before comparing it to the python-recorded text, each at its named place. It holds
+// EXACTLY two entries, neither of which Python had: the read-time exclusion of bots and self pairs
+// (CHAOS-7787), directly after the window's upper bound (where the python-recorded text continues
+// with the repo filter, the GROUP BY or the closing parenthesis), and the window total of the one
+// statement (CHAOS-15180), directly after the last column of the outer SELECT. The recorded file
+// and its manifest are not edited; TestGoldenStripListIsExactlyTheGoOnlyFragments keeps this list
+// from growing.
+var goldenStrippedFragments = []goldenStrip{
+	{fragment: ExcludedIdentitiesFragment, anchor: "AND day <= {until_date:Date} "},
+	{fragment: totalCountColumn, anchor: "toString(repo_id) AS repo_id"},
+}
 
-// goldenStripAnchor is the named place of the fragment in the Go statement: directly after the
-// window's upper bound, which is where the python-recorded text continues with the repo filter,
-// the GROUP BY or the closing parenthesis.
-const goldenStripAnchor = "AND day <= {until_date:Date} "
+type goldenStrip struct{ fragment, anchor string }
 
 func stripGoOnlyFragments(t *testing.T, statement string) string {
 	t.Helper()
-	for _, fragment := range goldenStrippedFragments {
-		normal := strings.Join(strings.Fields(fragment), " ")
+	for _, strip := range goldenStrippedFragments {
+		normal := strings.Join(strings.Fields(strip.fragment), " ")
 		if got := strings.Count(statement, normal); got != 1 {
 			t.Fatalf("the Go-only fragment must appear exactly once in the Go statement, found %d: %q in %s", got, normal, statement)
 		}
-		if !strings.Contains(statement, goldenStripAnchor+normal) {
-			t.Fatalf("the Go-only fragment is not at its named place (directly after %q): %s", goldenStripAnchor, statement)
+		if !strings.Contains(statement, strip.anchor+normal) {
+			t.Fatalf("the Go-only fragment is not at its named place (directly after %q): %s", strip.anchor, statement)
 		}
-		statement = strings.Replace(statement, " "+normal, "", 1)
+		statement = strings.Replace(statement, strip.anchor+normal, strings.TrimRight(strip.anchor, " "), 1)
 	}
 	return statement
 }
 
-func TestGoldenStripListIsExactlyTheExclusionFragment(t *testing.T) {
-	if len(goldenStrippedFragments) != 1 || goldenStrippedFragments[0] != ExcludedIdentitiesFragment {
-		t.Fatalf("the golden strip list must be exactly [ExcludedIdentitiesFragment], got %d entries: %q", len(goldenStrippedFragments), goldenStrippedFragments)
+func TestGoldenStripListIsExactlyTheGoOnlyFragments(t *testing.T) {
+	if len(goldenStrippedFragments) != 2 || goldenStrippedFragments[0].fragment != ExcludedIdentitiesFragment || goldenStrippedFragments[1].fragment != totalCountColumn {
+		t.Fatalf("the golden strip list must be exactly [ExcludedIdentitiesFragment, totalCountColumn], got %d entries: %q", len(goldenStrippedFragments), goldenStrippedFragments)
 	}
 }

@@ -2,17 +2,14 @@ package reviewedges
 
 import (
 	"context"
-	"errors"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/full-chaos/dev-health-go/clickhouse"
 )
 
 // CHAOS-7786: totalCount is the number of deduplicated (pair, day) rows the filters match, not
-// the number returned, and truncated says the list was cut.
+// the number returned, and truncated says the list was cut. CHAOS-15180: the total is a window
+// count of the page's own statement, over its rows before the ORDER BY and the LIMIT.
 
 func norm(statement string) string { return strings.Join(strings.Fields(statement), " ") }
 
@@ -34,7 +31,7 @@ func resolveWith(t *testing.T, client *fakeClient, scope Scope, limit int) (int,
 	return got.TotalCount, got.Truncated, len(got.Edges)
 }
 
-func TestTotalCount_IsTheCountQueryNotTheReturnedRows(t *testing.T) {
+func TestTotalCount_IsTheWindowCountNotTheReturnedRows(t *testing.T) {
 	total := uint64(1820)
 	client := &fakeClient{response: &fakeRowScanner{rows: rowsFor(3)}, total: &total}
 	gotTotal, truncated, returned := resolveWith(t, client, Scope{}, 3)
@@ -59,17 +56,6 @@ func TestTruncated_IsFalseWhenEveryRowIsReturned(t *testing.T) {
 	}
 }
 
-func TestTotalCount_NeverBelowTheReturnedRows(t *testing.T) {
-	// Two reads, eventual merges: a count smaller than the rows read must not report fewer than
-	// were returned, and must not claim a cut.
-	total := uint64(1)
-	client := &fakeClient{response: &fakeRowScanner{rows: rowsFor(3)}, total: &total}
-	gotTotal, truncated, returned := resolveWith(t, client, Scope{}, 500)
-	if gotTotal != 3 || returned != 3 || truncated {
-		t.Fatalf("total=%d truncated=%v returned=%d, want 3/false/3", gotTotal, truncated, returned)
-	}
-}
-
 func TestTotalCount_EmptyResultIsZeroAndNotTruncated(t *testing.T) {
 	client := &fakeClient{response: &fakeRowScanner{rows: nil}}
 	gotTotal, truncated, returned := resolveWith(t, client, Scope{}, 500)
@@ -78,9 +64,10 @@ func TestTotalCount_EmptyResultIsZeroAndNotTruncated(t *testing.T) {
 	}
 }
 
-// The count must read the same rows the list is cut from: same org, window, repo and team
-// filters, same dedup. Compared as text, for every kind of scope.
-func TestCountQuery_UsesTheSameWhereAsTheRows(t *testing.T) {
+// The total must count the same rows the list is cut from: same org, window, repo and team
+// filters, same dedup, for every kind of scope. It is a column of the outer SELECT of the one
+// statement, so it counts the rows before the ORDER BY and the LIMIT.
+func TestTotalCount_IsAWindowOverTheRowsBeforeTheLimit(t *testing.T) {
 	scopes := map[string]Scope{
 		"no scope":    {},
 		"repo scope":  {RepoIDs: []string{"repo-a", "repo-b"}},
@@ -92,42 +79,21 @@ func TestCountQuery_UsesTheSameWhereAsTheRows(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client := &fakeClient{response: &fakeRowScanner{rows: rowsFor(1)}}
 			resolveWith(t, client, scope, 500)
-			if client.countCalls != 1 {
-				t.Fatalf("count query issued %d times, want once", client.countCalls)
+			if client.edgeReads != 1 {
+				t.Fatalf("review_edges_daily read %d times, want once", client.edgeReads)
 			}
-			count := norm(client.countStatement)
-			const prefix = "SELECT count() FROM ("
-			if !strings.HasPrefix(count, prefix) || !strings.HasSuffix(count, ")") {
-				t.Fatalf("count statement shape: %s", count)
+			s := norm(client.statement)
+			column := norm(totalCountColumn)
+			if strings.Count(s, column) != 1 || strings.Count(s, "count()") != 1 {
+				t.Fatalf("the statement must hold the window total once and no other count: %s", s)
 			}
-			inner := strings.TrimSuffix(strings.TrimPrefix(count, prefix), ")")
-			if !strings.Contains(norm(client.statement), inner) {
-				t.Errorf("the count's inner query is not the rows' inner query:\n count inner: %s\n rows:        %s", inner, norm(client.statement))
-			}
-			for _, banned := range []string{"ORDER BY", "LIMIT"} {
-				if strings.Contains(count, banned) {
-					t.Errorf("the count statement must not %s: %s", banned, count)
-				}
-			}
-			// Same bindings as the rows, except the limit.
-			var wantBindings []clickhouse.Binding
-			for _, b := range client.bindings {
-				if b.Name != "limit_n" {
-					wantBindings = append(wantBindings, b)
-				}
-			}
-			if !reflect.DeepEqual(client.countBindings, wantBindings) {
-				t.Errorf("count bindings %#v, want the rows' bindings without limit: %#v", client.countBindings, wantBindings)
+			at := strings.Index(s, column)
+			from := strings.Index(s, "FROM (")
+			orderBy := strings.LastIndex(s, "ORDER BY")
+			limit := strings.LastIndex(s, "LIMIT {limit_n:UInt64}")
+			if !(strings.HasPrefix(s, "SELECT ") && at < from && from < orderBy && orderBy < limit) {
+				t.Errorf("the total must be a column of the outer SELECT, before its ORDER BY and LIMIT: at=%d from=%d orderBy=%d limit=%d: %s", at, from, orderBy, limit, s)
 			}
 		})
-	}
-}
-
-func TestCountQuery_ErrorPropagatesWithNoDegradedPath(t *testing.T) {
-	boom := errors.New("count failed")
-	client := &fakeClient{response: &fakeRowScanner{rows: rowsFor(1)}, countErr: boom}
-	_, err := ResolveScoped(context.Background(), client, "org-1", mustDate(t, "2026-08-01"), mustDate(t, "2026-08-31"), Scope{}, 500)
-	if !errors.Is(err, boom) {
-		t.Fatalf("err = %v, want it to wrap the count error (no silent fallback to len(edges))", err)
 	}
 }

@@ -14,7 +14,7 @@ import (
 
 // fakeRowScanner is one scripted response, whose values are copied into a
 // Scan call's destination pointers in call order -- matching the query's
-// own SELECT column order (reviewer, author, reviews_count, day, repo_id).
+// own SELECT column order (reviewer, author, reviews_count, day, repo_id, total_count).
 type fakeRowScanner struct {
 	rows   [][]any
 	cursor int
@@ -54,21 +54,20 @@ func (f *fakeRowScanner) Scan(dest ...any) error {
 func (f *fakeRowScanner) Err() error   { return f.err }
 func (f *fakeRowScanner) Close() error { return nil }
 
-// fakeClient scripts the two queries Resolve issues: the row query (first) and the count query
-// (second, "SELECT count() ..."). statement/bindings are the ROW query's (so the older tests and
-// the frozen golden read what they always read); the count query's are countStatement and
-// countBindings. The count answers total when set, else the number of scripted rows.
+// fakeClient scripts the row query Resolve issues. statement/bindings are the ROW query's (so the
+// older tests and the frozen golden read what they always read). Each scripted row of a statement
+// with the window total gets that total as its last column: total when set, else the number of
+// scripted rows.
 type fakeClient struct {
 	response  *fakeRowScanner
 	err       error
 	statement string
 	bindings  []clickhouse.Binding
 
-	total          *uint64
-	countErr       error
-	countStatement string
-	countBindings  []clickhouse.Binding
-	countCalls     int
+	total *uint64
+
+	// edgeReads counts the statements that read review_edges_daily (CHAOS-15180).
+	edgeReads int
 
 	// The two reads of the people of the rows (CHAOS-8485, people.go): the
 	// org's identities and the pull request author names. Each answers its own
@@ -89,18 +88,8 @@ type fakeClient struct {
 }
 
 func (f *fakeClient) Query(_ context.Context, statement string, bindings []clickhouse.Binding) (clickhouse.RowScanner, error) {
-	if strings.HasPrefix(strings.TrimSpace(statement), "SELECT count()") {
-		f.countCalls++
-		f.countStatement = statement
-		f.countBindings = bindings
-		if f.countErr != nil {
-			return nil, f.countErr
-		}
-		total := uint64(len(f.response.rows))
-		if f.total != nil {
-			total = *f.total
-		}
-		return &fakeRowScanner{rows: [][]any{{total}}}, nil
+	if strings.Contains(statement, "FROM review_edges_daily") {
+		f.edgeReads++
 	}
 	if strings.Contains(statement, "AS repo_id, provider") {
 		f.repoProvidersCalls++
@@ -128,6 +117,17 @@ func (f *fakeClient) Query(_ context.Context, statement string, bindings []click
 	f.bindings = bindings
 	if f.err != nil {
 		return nil, f.err
+	}
+	if strings.Contains(statement, "count() OVER ()") {
+		total := uint64(len(f.response.rows))
+		if f.total != nil {
+			total = *f.total
+		}
+		rows := make([][]any, len(f.response.rows))
+		for i, row := range f.response.rows {
+			rows[i] = append(append([]any{}, row...), total)
+		}
+		return &fakeRowScanner{rows: rows, err: f.response.err}, nil
 	}
 	return f.response, nil
 }

@@ -137,6 +137,8 @@ func (s *Service) Exchange(ctx context.Context, provider Provider, token contrac
 	if err = refuseProfileEmail(profile); err != nil {
 		return ExchangeResult{}, err
 	}
+	// principal.ID on error is intended: lookup names the account of an ErrProviderLinked refusal.
+	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 	principal, found, err := s.lookup(ctx, profile.ExternalKey)
 	if err != nil {
 		return ExchangeResult{PrincipalID: principal.ID}, err
@@ -244,6 +246,8 @@ func (s *Service) emailOwner(ctx context.Context, email string) (string, uuid.UU
 // concurrent first exchange of the same identity may be that account; only a
 // binding of this identity signs in, otherwise it is a conflict.
 func (s *Service) settleTaken(ctx context.Context, key identity.ExternalKey, method string, owner uuid.UUID) (ExchangeResult, error) {
+	// principal.ID on error is intended: lookup names the account of an ErrProviderLinked refusal.
+	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 	principal, found, err := s.lookup(ctx, key)
 	if err != nil {
 		return ExchangeResult{PrincipalID: principal.ID}, err

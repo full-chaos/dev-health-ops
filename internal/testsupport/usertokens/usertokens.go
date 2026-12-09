@@ -82,6 +82,8 @@ func legacyRefresh(t testing.TB) string {
 
 func hs256(t testing.TB, claims jwt.MapClaims) string {
 	t.Helper()
+	// Test-only HS256 key for fixture tokens; no service trusts it.
+	// nosemgrep: go.jwt-go.security.jwt.hardcoded-jwt-key
 	compact, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(Secret))
 	if err != nil {
 		t.Fatal(err)

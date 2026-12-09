@@ -197,6 +197,8 @@ func (a *Authorize) record(next http.Handler) http.Handler {
 			w.Header()[k] = v
 		}
 		w.WriteHeader(rec.Code)
+		// Test stub: copies a recorded handler response, not HTML built from input.
+		// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter
 		_, _ = w.Write(rec.Body.Bytes())
 
 		var questions []wireQuestion

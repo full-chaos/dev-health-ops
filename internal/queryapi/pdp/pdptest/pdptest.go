@@ -111,6 +111,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == workloadtoken.ExchangePath {
 		s.exchanges++
 		body, _ := json.Marshal(map[string]any{"access_token": s.WorkloadToken, "issued_token_type": workloadtoken.TokenTypeJWT, "token_type": "Bearer", "expires_in": 300})
+		// Test stub: writes a JSON body it built itself.
+		// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter
 		_, _ = w.Write(body)
 		return
 	}

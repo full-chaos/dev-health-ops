@@ -41,8 +41,12 @@ spec:
   selector: {matchLabels: {app: ops-clickhouse}}
   template:
     metadata: {labels: {app: ops-clickhouse}}
+    # CI-only ClickHouse on the throwaway k3s cluster of ci/ops_owner_move_k3s.sh; not a prod manifest.
+    # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
     spec:
       containers:
+        # CI-only ClickHouse on the throwaway k3s cluster of ci/ops_owner_move_k3s.sh; not a prod manifest.
+        # nosemgrep: yaml.kubernetes.security.allow-privilege-escalation-no-securitycontext.allow-privilege-escalation-no-securitycontext
         - name: clickhouse
           image: ${OPS_CH_IMAGE}
           imagePullPolicy: IfNotPresent

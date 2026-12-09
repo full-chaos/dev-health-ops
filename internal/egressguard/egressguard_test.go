@@ -312,8 +312,8 @@ func TestParseAllowFailsClosed(t *testing.T) {
 	if got := parseAllow(""); len(got) != 0 {
 		t.Fatalf("empty = %v", got)
 	}
-	got := parseAllow(" 10.20.0.0/16 , fd00:20::/112,,192.168.1.7/24")
-	want := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("fd00:20::/112"), netip.MustParsePrefix("192.168.1.0/24")}
+	got := parseAllow(" 10.20.0.0/16 , fd00:20::/64,,192.168.1.7/24")
+	want := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("fd00:20::/64"), netip.MustParsePrefix("192.168.1.0/24")}
 	if len(got) != len(want) {
 		t.Fatalf("parse = %v, want %v", got, want)
 	}
@@ -1174,7 +1174,7 @@ func TestParseAllowWarnsOnceWithTheCountOfAValidList(t *testing.T) {
 	if allow := parseAllow(" "); allow != nil || logs.String() != "" {
 		t.Fatalf("an empty list = %v and logged %q, want nil and nothing", allow, logs.String())
 	}
-	allow := parseAllow(" 10.20.0.0/16 , fd00:20::/112,,192.0.2.0/24")
+	allow := parseAllow(" 10.20.0.0/16 , fd00:20::/64,,192.0.2.0/24")
 	if len(allow) != 3 {
 		t.Fatalf("parse = %v, want three prefixes", allow)
 	}

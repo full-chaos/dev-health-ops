@@ -224,13 +224,14 @@ func AllowEntryForbidden(prefix netip.Prefix) bool {
 	return false
 }
 
-// ProviderAllowEntryForbidden reports whether a provider allow-list entry (PROVIDER_EGRESS_ALLOW_CIDRS) holds an
-// address no provider list may admit, by the dial classifier's own definitions: a metadata address (metadataAddrs and
-// the unique-local a9fe:a9fe pattern of isMetadataULA) or a translation address (the ranges embeddedIPv4 reads: NAT64
-// well-known and local-use, 6to4, Teredo, IPv4-translated, and IPv4-compatible where byte 12 is not zero). 0.0.0.0/0
-// and ::/0 hold metadata addresses. An IPv4-mapped entry never matches a dialled address (the guard unmaps it) and is
-// refused. Loopback (::1 included), private and unique-local entries that hold none of those are allowed. The SSO list
-// keeps AllowEntryForbidden.
+// ProviderAllowEntryForbidden reports whether a provider allow-list entry (PROVIDER_EGRESS_ALLOW_CIDRS) aims at an
+// address no provider list may admit, by the dial classifier's own definitions: it holds a fixed metadata address
+// (metadataAddrs), or overlaps a translation range (the ranges embeddedIPv4 reads: NAT64 well-known and local-use, 6to4,
+// Teredo, IPv4-translated, and IPv4-compatible where byte 12 is not zero), or is a unique-local entry of /96 or narrower
+// that holds an isMetadataULA address (a9fe:a9fe). A wider unique-local range is allowed: the dial still refuses the
+// pattern addresses inside it as metadata. 0.0.0.0/0 and ::/0 hold fixed metadata addresses. An IPv4-mapped entry never
+// matches a dialled address (the guard unmaps it) and is refused. Loopback (::1 included) and private entries are
+// allowed. The SSO list keeps AllowEntryForbidden.
 func ProviderAllowEntryForbidden(prefix netip.Prefix) bool {
 	if !prefix.IsValid() || prefix.Addr().Is4In6() || prefix.Bits() == 0 {
 		return true
@@ -255,13 +256,11 @@ func ProviderAllowEntryForbidden(prefix netip.Prefix) bool {
 	return holdsIPv4Compatible(prefix)
 }
 
-// holdsMetadataULA reports whether an IPv6 prefix holds a unique-local address whose low 32 bits are a9fe:a9fe.
+// holdsMetadataULA reports whether a unique-local prefix of /96 or narrower holds an address whose low 32 bits are
+// a9fe:a9fe.
 func holdsMetadataULA(prefix netip.Prefix) bool {
-	if !prefix.Overlaps(uniqueLocal) {
+	if prefix.Bits() < 96 || !prefix.Overlaps(uniqueLocal) {
 		return false
-	}
-	if prefix.Bits() < uniqueLocal.Bits() {
-		return true
 	}
 	b := prefix.Addr().As16()
 	b[12], b[13], b[14], b[15] = 0xa9, 0xfe, 0xa9, 0xfe

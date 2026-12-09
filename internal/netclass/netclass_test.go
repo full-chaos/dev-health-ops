@@ -77,9 +77,10 @@ func lastAddr(prefix netip.Prefix) netip.Addr {
 
 func single(addr netip.Addr) netip.Prefix { return netip.PrefixFrom(addr, addr.BitLen()) }
 
-// The provider list rule walks the dial classifier's own sets: an entry on every metadata address, on the unique-local
-// a9fe:a9fe pattern and on every translation range is forbidden; the single address beside each is allowed; loopback
-// (::1 included), private and narrow unique-local entries are allowed. The SSO rule (AllowEntryForbidden) is unchanged.
+// The provider list rule walks the dial classifier's own sets: an entry on every fixed metadata address, on every
+// translation range, and a unique-local entry of /96 or narrower on the a9fe:a9fe pattern is forbidden; the single
+// address beside each is allowed; loopback (::1 included), private and wider unique-local ranges are allowed. The SSO
+// rule (AllowEntryForbidden) is unchanged.
 func TestProviderAllowEntryRuleWalksEveryMetadataAndTranslationForm(t *testing.T) {
 	check := func(prefix netip.Prefix, forbidden bool) {
 		t.Helper()
@@ -130,8 +131,11 @@ func TestProviderAllowEntryRuleWalksEveryMetadataAndTranslationForm(t *testing.T
 		{"169.254.0.0/16", true},
 		{"fc00::/7", true},
 		{"fd00::/8", true},
-		{"fd00:20::/64", true},
+		{"fd00:20::/64", false},
+		{"fd12:3456:789a::/48", false},
+		{"fd00:20::/95", false},
 		{"fd00:20::/96", true},
+		{"fd12:3456:789a::a9fe:0/112", true},
 		{"fd00:20::/112", false},
 		{"fd00:20::5/128", false},
 	} {

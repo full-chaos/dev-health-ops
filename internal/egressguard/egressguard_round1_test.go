@@ -158,3 +158,32 @@ func TestOnlyTheAdminOptionRefusesATranslationAddressAtDial(t *testing.T) {
 		}
 	}
 }
+
+// A wide unique-local range is kept by the real parser, and the metadata pattern addresses inside it are still refused
+// at dial (metadata is never allowed, per address) and by the URL-check predicate.
+func TestAListedULARangeKeepsRefusingItsMetadataPatternAddresses(t *testing.T) {
+	for _, row := range []struct{ list, target string }{
+		{"fd00:20::/64", "fd00:20::a9fe:a9fe"},
+		{"fd12:3456:789a::/48", "fd12:3456:789a::a9fe:a9fe"},
+	} {
+		reloadAllowFromEnv(t, row.list)
+		_ = captureLogs(t)
+		LoadAllowList()
+		if !AllowListInForce() {
+			t.Fatalf("%s was dropped at parse, want it kept", row.list)
+		}
+		target := netip.MustParseAddr(row.target)
+		if Listed(target) {
+			t.Errorf("Listed(%s) with %s listed, want false", row.target, row.list)
+		}
+		mapNames(t, map[string][]netip.Addr{"ula.example.test": {target}})
+		var refused *RefusedError
+		err := get(t, &http.Client{Transport: Wrap(httpguard.Transport()), Timeout: 5 * time.Second}, "http://ula.example.test/")
+		if !errors.As(err, &refused) || refused.Class != "metadata" {
+			t.Errorf("dial to %s with %s listed = %v, want the metadata refusal", row.target, row.list, err)
+		}
+		if !Listed(target.Prev()) {
+			t.Errorf("Listed(%s) = false: the listed range does not admit its other addresses", target.Prev())
+		}
+	}
+}

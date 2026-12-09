@@ -64,6 +64,7 @@ Checks that bite hardest here: 3, 9, 12, 13, 17 — plus: team is OWNERSHIP only
 
 ## Ops-specific rules (beyond root contracts)
 
+- **Comments:** a comment states the rule that holds now and at most one ticket id. Ticket history belongs in the commit message. Apply this to each file you touch; no mass comment rewrites.
 - **Provider boundary:** raw fetch/auth/pagination/retry/rate-limit + normalization stay inside the provider; processors only orchestrate. Hard ban: new code under `connectors/`.
 - **Backend selection:** semantic DB via `--db`/`POSTGRES_URI` (legacy `DATABASE_URI`); analytics via `--analytics-db`/`CLICKHOUSE_URI`; secondary sink `SECONDARY_DATABASE_URI` for `sink='both'`.
 - **aiosqlite** is allowed for test fixtures / local ephemeral dev only — never a production semantic DB, never analytics, never CI long-runs. URL-normalization helpers in `db.py` / `metrics/db_utils.py` are compatibility, not permission.

@@ -141,6 +141,7 @@ var (
 	teredo         = netip.MustParsePrefix("2001::/32")
 	ipv4Compatible = netip.MustParsePrefix("::/96")
 	ipv4Translated = netip.MustParsePrefix("::ffff:0:0:0/96")
+	ipv4Mapped     = netip.MustParsePrefix("::ffff:0:0/96")
 )
 
 // embeddedIPv4 is every IPv4 address an IPv6 translation address can carry: NAT64 well-known /96 (RFC 6052), the
@@ -222,4 +223,60 @@ func AllowEntryForbidden(prefix netip.Prefix) bool {
 		}
 	}
 	return false
+}
+
+// ProviderAllowEntryForbidden reports whether a provider allow-list entry (PROVIDER_EGRESS_ALLOW_CIDRS) aims at an
+// address no provider list may admit, by the dial classifier's own definitions: it holds a fixed metadata address
+// (metadataAddrs), or overlaps a translation range (the ranges embeddedIPv4 reads: NAT64 well-known and local-use, 6to4,
+// Teredo, IPv4-translated, and IPv4-compatible where byte 12 is not zero), or is a unique-local entry of /96 or narrower
+// that holds an isMetadataULA address (a9fe:a9fe). A wider unique-local range is allowed: the dial still refuses the
+// pattern addresses inside it as metadata. 0.0.0.0/0 and ::/0 hold fixed metadata addresses. An entry that overlaps the
+// IPv4-mapped range ::ffff:0:0/96 (that range, a part of it, or a wider entry such as ::fffe:0:0/95) never matches a
+// dialled address (the guard unmaps it) and is refused. Loopback (::1 included) and private entries are
+// allowed. The SSO list keeps AllowEntryForbidden.
+func ProviderAllowEntryForbidden(prefix netip.Prefix) bool {
+	if !prefix.IsValid() || prefix.Addr().Is4In6() || prefix.Bits() == 0 {
+		return true
+	}
+	prefix = prefix.Masked()
+	for addr := range metadataAddrs {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	if prefix.Addr().Is4() {
+		return false
+	}
+	if holdsMetadataULA(prefix) {
+		return true
+	}
+	for _, translation := range []netip.Prefix{nat64WellKnown, nat64LocalUse, sixToFour, teredo, ipv4Translated, ipv4Mapped} {
+		if translation.Overlaps(prefix) {
+			return true
+		}
+	}
+	return holdsIPv4Compatible(prefix)
+}
+
+// holdsMetadataULA reports whether a unique-local prefix of /96 or narrower holds an address whose low 32 bits are
+// a9fe:a9fe.
+func holdsMetadataULA(prefix netip.Prefix) bool {
+	if prefix.Bits() < 96 || !prefix.Overlaps(uniqueLocal) {
+		return false
+	}
+	b := prefix.Addr().As16()
+	b[12], b[13], b[14], b[15] = 0xa9, 0xfe, 0xa9, 0xfe
+	return prefix.Contains(netip.AddrFrom16(b))
+}
+
+// holdsIPv4Compatible reports whether an IPv6 prefix holds an IPv4-compatible address embeddedIPv4 reads (::/96 with
+// byte 12 not zero): a prefix that leaves byte 12 free holds one; ::1/128 does not.
+func holdsIPv4Compatible(prefix netip.Prefix) bool {
+	if !prefix.Overlaps(ipv4Compatible) {
+		return false
+	}
+	if prefix.Bits() < 104 {
+		return true
+	}
+	return prefix.Addr().As16()[12] != 0
 }

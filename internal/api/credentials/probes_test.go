@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/egressguard"
 )
 
 func TestBuildSafeURL(t *testing.T) {
@@ -85,6 +87,7 @@ func TestOrChainUsesTruthiness(t *testing.T) {
 }
 
 func TestDefaultProbeClientRefusesAnInternalDial(t *testing.T) {
+	t.Cleanup(egressguard.SetAllowForTest())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("a probe reached an internal server (Authorization %q)", r.Header.Get("Authorization"))
 	}))

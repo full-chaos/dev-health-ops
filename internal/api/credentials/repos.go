@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/externalurl"
 	"github.com/full-chaos/dev-health-ops/internal/api/githubcode"
 	"github.com/full-chaos/dev-health-ops/internal/api/gitlabcode"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
@@ -173,7 +172,7 @@ func (h handlers) listGitLabRepos(w http.ResponseWriter, r *http.Request, creden
 		policy.WriteDetail(w, http.StatusBadRequest, "GitLab credential missing token", nil)
 		return
 	}
-	if valid, detail := externalurl.Validate(ctx, baseURL, h.lookup); !valid {
+	if valid, detail := h.validateURL(ctx, baseURL); !valid {
 		policy.WriteDetail(w, http.StatusBadRequest, detail, nil)
 		return
 	}

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/egressguard"
+	"github.com/full-chaos/dev-health-ops/internal/netclass"
+	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 )
 
 // appTranslationAddresses are translation forms of the public address 93.184.216.34 (5db8:d822).
@@ -22,8 +24,9 @@ var appTranslationAddresses = []struct{ name, address string }{
 	{"v4-translated", "::ffff:0:5db8:d822"},
 }
 
-// r1 F3: the App exchange client refuses a dial to a translation address the dial lookup returns, with the list empty
-// (main's GuardedTransport refused it as reserved) and with the list in force.
+// r1 F3: the App exchange client refuses a dial to a translation address the dial lookup returns: with the list empty
+// as main did (the provider wrap decides it on its IPv4 targets, and externalurl.GuardedTransport refuses it at
+// connect), and with the list in force as a translation address (the provider guard, class translation).
 func TestTheAppExchangeClientRefusesADialToATranslationAddress(t *testing.T) {
 	for _, list := range [][]string{nil, {"10.20.0.0/16"}} {
 		for _, row := range appTranslationAddresses {
@@ -33,6 +36,9 @@ func TestTheAppExchangeClientRefusesADialToATranslationAddress(t *testing.T) {
 					prefixes[i] = netip.MustParsePrefix(cidr)
 				}
 				t.Cleanup(egressguard.SetAllowForTest(prefixes...))
+				if netclass.BlockedAddressClass(netip.MustParseAddr(row.address)) == "" {
+					t.Fatalf("%s is public to the dial check: the cell would connect to it", row.address)
+				}
 				t.Cleanup(egressguard.SetLookupForTest(func(_ context.Context, host string) ([]netip.Addr, error) {
 					if host == selfHostedAppName {
 						return []netip.Addr{netip.MustParseAddr(row.address)}, nil
@@ -45,11 +51,15 @@ func TestTheAppExchangeClientRefusesADialToATranslationAddress(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				response, err := discoveryAppExchangeClient.Do(request)
+				response, err := providerfoundation.EgressGuardedDoer(appExchangeClient()).Do(request)
 				if err == nil {
 					response.Body.Close()
 				}
-				if !errors.Is(err, egressguard.ErrRefused) {
+				if list == nil {
+					if err == nil || (!errors.Is(err, egressguard.ErrRefused) && !strings.Contains(err.Error(), "Connection to private/internal networks is not allowed")) {
+						t.Errorf("dial to %s = %v, want main's refusal (the provider wrap or GuardedTransport)", row.address, err)
+					}
+				} else if !errors.Is(err, egressguard.ErrRefused) {
 					t.Errorf("dial to %s = %v, want the provider egress refusal", row.address, err)
 				}
 			})

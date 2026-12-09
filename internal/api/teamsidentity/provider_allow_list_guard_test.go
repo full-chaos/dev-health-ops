@@ -104,13 +104,13 @@ func TestAnEmptyProviderListAnswersEveryGitHubAppBaseAsValidate(t *testing.T) {
 	}
 }
 
-// The App exchange client keeps its policy on the provider egress transport: the per-attempt timeout, no redirect
-// policy of its own (NewGitHubAppAuth refuses redirects), no proxy, the TLS and connection settings of
-// httpguard.Transport(), and the provider guard itself (guarding it again returns it).
+// The App exchange client of a list in force keeps its policy on the provider egress transport: the per-attempt
+// timeout, no redirect policy of its own (NewGitHubAppAuth refuses redirects), no proxy, the TLS and connection
+// settings of httpguard.Transport(), and the provider guard itself (guarding it again returns it).
 func TestTheAppExchangeClientKeepsItsPolicyOnTheProviderTransport(t *testing.T) {
-	client, ok := discoveryAppExchangeClient.(*http.Client)
+	client, ok := listedAppExchangeClient.(*http.Client)
 	if !ok {
-		t.Fatalf("discoveryAppExchangeClient is %T", discoveryAppExchangeClient)
+		t.Fatalf("listedAppExchangeClient is %T", listedAppExchangeClient)
 	}
 	if client.Timeout != discoveryPerAttemptTimeout || client.CheckRedirect != nil {
 		t.Fatalf("timeout %v, redirect policy set %v; want %v and none", client.Timeout, client.CheckRedirect != nil, discoveryPerAttemptTimeout)
@@ -137,7 +137,7 @@ func TestTheListedAppExchangeFollowsNoRedirect(t *testing.T) {
 	t.Cleanup(egressguard.SetAllowForTest(netip.MustParsePrefix("127.0.0.0/8")))
 	probe := redirectprobe.New(t)
 	credential := selfHostedAppCredential(t, probe.Base.URL)
-	auth, err := providerfoundation.NewGitHubAppAuth(credential, probe.Base.URL, discoveryAppExchangeClient)
+	auth, err := providerfoundation.NewGitHubAppAuth(credential, probe.Base.URL, appExchangeClient())
 	if err != nil {
 		t.Fatal(err)
 	}

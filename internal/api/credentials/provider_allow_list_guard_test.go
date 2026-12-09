@@ -152,10 +152,10 @@ func TestAnEmptyProviderListAnswersEveryAddressClassAsValidate(t *testing.T) {
 			}
 		}
 	}
-	// An address Validate passes but the dial refuses (shared address space, the metadata address inside it, multicast,
-	// a zoned unique-local literal) is refused at connect, with the text externalurl.GuardedTransport gives it (the App
-	// mint maps every failure to its own text, and the repository listings answer no success).
-	for _, address := range []string{"100.64.0.1", "100.100.100.200", "224.0.0.1", "[fd00:20::5%25eth0]"} {
+	// An address Validate passes but the dial refuses (shared address space, the metadata address inside it, multicast)
+	// is refused at connect, with the text externalurl.GuardedTransport gives it (the App mint maps every failure to
+	// its own text, and the repository listings answer no success).
+	for _, address := range []string{"100.64.0.1", "100.100.100.200", "224.0.0.1"} {
 		base := "http://" + address + ":" + port
 		if ok, _ := externalurl.Validate(context.Background(), base, lookup); !ok {
 			t.Fatalf("Validate refuses %s: the row measures the URL check, not the dial", base)
@@ -171,6 +171,20 @@ func TestAnEmptyProviderListAnswersEveryAddressClassAsValidate(t *testing.T) {
 			if !strings.Contains(answer, want) || strings.HasPrefix(answer, "true") || strings.HasPrefix(answer, "OK") {
 				t.Errorf("%s: %s = %q, want a refusal with %q", base, path, answer, want)
 			}
+		}
+	}
+	// Validate passes a zoned unique-local literal, so no path answers it with a URL check refusal, and none succeeds.
+	zoned := "http://[fd00:20::5%25eth0]:" + port
+	if ok, _ := externalurl.Validate(context.Background(), zoned, lookup); !ok {
+		t.Fatalf("Validate refuses %s: the row measures the URL check, not what follows it", zoned)
+	}
+	for path, answer := range adminPathAnswers(t, h, zoned) {
+		detail := strings.TrimPrefix(answer, "false | ")
+		if strings.HasPrefix(path, "list ") {
+			detail = strings.TrimPrefix(answer, "Bad Request | {\"detail\":\"")
+		}
+		if strings.HasPrefix(answer, "true") || strings.HasPrefix(answer, "OK") || isValidateDetail(detail) {
+			t.Errorf("%s: %s = %q, want no success and no URL check refusal", zoned, path, answer)
 		}
 	}
 	if hits.Load() != 0 {

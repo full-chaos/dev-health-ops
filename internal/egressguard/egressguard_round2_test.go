@@ -28,3 +28,18 @@ func TestAnEntryEnclosingTheMappedRangeEmptiesTheListAtStart(t *testing.T) {
 		t.Fatalf("check(10.20.0.1) = %v after a dropped list, want refused", err)
 	}
 }
+
+// r2 G2: the entry rule refuses the mapped range, yet an IPv4 entry still matches a resolver answer in mapped form:
+// the URL check and the dial unmap the address first.
+func TestAnIPv4EntryStillMatchesAMappedAnswer(t *testing.T) {
+	reloadAllowFromEnv(t, "10.20.0.0/16")
+	_ = captureLogs(t)
+	LoadAllowList()
+	mapped := netip.MustParseAddr("::ffff:10.20.0.1")
+	if !AllowListInForce() || !Listed(mapped) {
+		t.Fatalf("list %v: Listed(%s) = false, want the IPv4 entry to match the mapped answer", allowList(), mapped)
+	}
+	if err := check(mapped); err != nil {
+		t.Fatalf("check(%s) = %v, want admitted by 10.20.0.0/16", mapped, err)
+	}
+}

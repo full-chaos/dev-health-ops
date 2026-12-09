@@ -141,6 +141,7 @@ var (
 	teredo         = netip.MustParsePrefix("2001::/32")
 	ipv4Compatible = netip.MustParsePrefix("::/96")
 	ipv4Translated = netip.MustParsePrefix("::ffff:0:0:0/96")
+	ipv4Mapped     = netip.MustParsePrefix("::ffff:0:0/96")
 )
 
 // embeddedIPv4 is every IPv4 address an IPv6 translation address can carry: NAT64 well-known /96 (RFC 6052), the
@@ -229,8 +230,9 @@ func AllowEntryForbidden(prefix netip.Prefix) bool {
 // (metadataAddrs), or overlaps a translation range (the ranges embeddedIPv4 reads: NAT64 well-known and local-use, 6to4,
 // Teredo, IPv4-translated, and IPv4-compatible where byte 12 is not zero), or is a unique-local entry of /96 or narrower
 // that holds an isMetadataULA address (a9fe:a9fe). A wider unique-local range is allowed: the dial still refuses the
-// pattern addresses inside it as metadata. 0.0.0.0/0 and ::/0 hold fixed metadata addresses. An IPv4-mapped entry never
-// matches a dialled address (the guard unmaps it) and is refused. Loopback (::1 included) and private entries are
+// pattern addresses inside it as metadata. 0.0.0.0/0 and ::/0 hold fixed metadata addresses. An entry that overlaps the
+// IPv4-mapped range ::ffff:0:0/96 (that range, a part of it, or a wider entry such as ::fffe:0:0/95) never matches a
+// dialled address (the guard unmaps it) and is refused. Loopback (::1 included) and private entries are
 // allowed. The SSO list keeps AllowEntryForbidden.
 func ProviderAllowEntryForbidden(prefix netip.Prefix) bool {
 	if !prefix.IsValid() || prefix.Addr().Is4In6() || prefix.Bits() == 0 {
@@ -248,7 +250,7 @@ func ProviderAllowEntryForbidden(prefix netip.Prefix) bool {
 	if holdsMetadataULA(prefix) {
 		return true
 	}
-	for _, translation := range []netip.Prefix{nat64WellKnown, nat64LocalUse, sixToFour, teredo, ipv4Translated} {
+	for _, translation := range []netip.Prefix{nat64WellKnown, nat64LocalUse, sixToFour, teredo, ipv4Translated, ipv4Mapped} {
 		if translation.Overlaps(prefix) {
 			return true
 		}

@@ -24,9 +24,12 @@ func (d *recordingDoer) Do(request *http.Request) (*http.Response, error) {
 func withDiscoveryClient(t *testing.T, doer providerfoundation.HTTPDoer) {
 	t.Helper()
 	previous, previousExchange := fakehttp.Client(discoveryHTTPClient), fakehttp.Client(discoveryAppExchangeClient)
+	previousListed := fakehttp.Client(listedAppExchangeClient)
 	discoveryHTTPClient, discoveryAppExchangeClient = fakehttp.Client(doer), fakehttp.Client(doer)
+	listedAppExchangeClient = fakehttp.Client(doer)
 	t.Cleanup(func() {
 		discoveryHTTPClient, discoveryAppExchangeClient = fakehttp.Client(previous), fakehttp.Client(previousExchange)
+		listedAppExchangeClient = fakehttp.Client(previousListed)
 	})
 }
 

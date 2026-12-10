@@ -20,6 +20,12 @@ const uploadActionSHA = "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 
 const reachKeyOutput = "${{ steps.reach-key.outputs.key }}"
 
+const reachStorePath = "${{ runner.temp }}/plan-reads-reach"
+
+// The save and the upload run on one exact condition: a push to main that passed so far, on the GitHub-hosted plan-reads
+// leg of this repository. A census of its parts would pass an added "|| always()" or "&& false".
+const reachStorePushIf = "success() && " + reachStoreHostedIf + " && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'"
+
 func reachStoreViolations(t *testing.T, root string) []string {
 	t.Helper()
 	var out []string
@@ -50,9 +56,22 @@ func reachStoreViolations(t *testing.T, root string) []string {
 			if strings.Contains(path, "/mnt/") || strings.Contains(path, "go-cache") {
 				add("the reach store path %q is on the pool's shared hostPath", path)
 			}
+			kind := "restore"
+			if usesAction(s, "actions/cache/save") {
+				kind = "save"
+			}
+			if path != reachStorePath {
+				add("the reach store %s path %q must be %s", kind, path, reachStorePath)
+			}
 		}
-		if usesAction(s, "actions/upload-artifact") && strings.Contains(path, "plan-reads-reach") {
+		if usesAction(s, "actions/upload-artifact") && (strings.Contains(path, "plan-reads-reach") || strings.Contains(asString(w["name"]), "reach-store")) {
 			uploads++
+			if path != reachStorePath {
+				add("the reach store upload path %q must be %s", path, reachStorePath)
+			}
+			if ifc != reachStorePushIf {
+				add("the reach store upload condition must be exactly %q, got %q", reachStorePushIf, ifc)
+			}
 			want := "actions/upload-artifact@" + uploadActionSHA
 			if got := asString(s["uses"]); got != want {
 				add("the reach store upload step must be pinned to %s (got %q)", want, got)
@@ -95,6 +114,24 @@ func reachStoreViolations(t *testing.T, root string) []string {
 	if _, ok := asMap(asMap(jobsOf(loadWf(t, root, "go-quality.yml"))["go-quality-leg"])["env"])["PLAN_READS_REACH_CACHE"]; ok {
 		add("PLAN_READS_REACH_CACHE is set at job level: every leg, the self-hosted ones too, would use a store")
 	}
+	// Exactly one step of all workflows uploads an artifact named reach-store: the go-quality-leg upload above.
+	producers := 0
+	for _, name := range workflowNames(t, root) {
+		for job, jv := range jobsOf(loadWf(t, root, name)) {
+			for _, st := range stepsOf(jv) {
+				if !usesAction(st, "actions/upload-artifact") || !strings.Contains(asString(asMap(st["with"])["name"]), "reach-store") {
+					continue
+				}
+				producers++
+				if name != "go-quality.yml" || job != "go-quality-leg" {
+					add("step %q of %s:%s uploads an artifact named reach-store: only the go-quality-leg upload may", asString(st["name"]), name, job)
+				}
+			}
+		}
+	}
+	if producers != 1 {
+		add("want one step that uploads an artifact named reach-store in all workflows, got %d", producers)
+	}
 	if restore == nil || save == nil || hash == nil || exports != 1 || hashes != 1 || uploads != 1 {
 		add("want one key/export step, one restore, one save and one artifact upload of the reach store (got restore=%v save=%v export=%v exports=%d keys=%d uploads=%d)", restore != nil, save != nil, hash != nil, exports, hashes, uploads)
 		return out
@@ -124,6 +161,9 @@ func reachStoreViolations(t *testing.T, root string) []string {
 		}
 	}
 	cond := asString(save["if"])
+	if got := strings.Join(strings.Fields(cond), " "); got != reachStorePushIf {
+		add("the reach store save condition must be exactly %q, got %q", reachStorePushIf, got)
+	}
 	for _, part := range []string{"success()", "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "runner.environment == 'github-hosted'"} {
 		if !strings.Contains(cond, part) {
 			add("the reach store save condition %q does not hold %s", cond, part)
@@ -199,6 +239,12 @@ func TestReachStorePlantedDefectsAreCaught(t *testing.T) {
 		{"the upload under another name", mutation{gq, "          name: reach-store\n", "          name: reach-store-x\n"}, "must name the artifact reach-store"},
 		{"the upload with a short retention", mutation{gq, "          path: ${{ runner.temp }}/plan-reads-reach\n          retention-days: 30", "          path: ${{ runner.temp }}/plan-reads-reach\n          retention-days: 1"}, "30 days"},
 		{"the upload tolerating an empty store", mutation{gq, "          retention-days: 30\n          if-no-files-found: error", "          retention-days: 30\n          if-no-files-found: warn"}, "fail on an empty store"},
+		{"the upload also on every event", mutation{gq, uploadIf, strings.Replace(uploadIf, "'full-chaos/dev-health-ops'\n        continue-on-error", "'full-chaos/dev-health-ops' || always()\n        continue-on-error", 1)}, "upload condition must be exactly"},
+		{"the upload never runs", mutation{gq, uploadIf, strings.Replace(uploadIf, "'full-chaos/dev-health-ops'\n        continue-on-error", "'full-chaos/dev-health-ops' && false\n        continue-on-error", 1)}, "upload condition must be exactly"},
+		{"the upload of another directory", mutation{gq, "          path: ${{ runner.temp }}/plan-reads-reach\n          retention-days: 30", "          path: ${{ runner.temp }}/plan-reads-reach-old\n          retention-days: 30"}, "upload path"},
+		{"the save of another directory", mutation{gq, "          path: ${{ runner.temp }}/plan-reads-reach\n          key: ${{ steps.reach-key.outputs.key }}\n\n      - name: Upload the plan-reads", "          path: ${{ runner.temp }}/plan-reads-reach-old\n          key: ${{ steps.reach-key.outputs.key }}\n\n      - name: Upload the plan-reads"}, "save path"},
+		{"a second reach-store upload in the leg", mutation{gq, "        run: bash ci/check_go.sh ci-leg ${{ matrix.args }}\n", "        run: bash ci/check_go.sh ci-leg ${{ matrix.args }}\n\n      - name: extra\n        uses: actions/upload-artifact@" + uploadActionSHA + "\n        with:\n          name: reach-store\n          path: go.mod\n"}, "artifact named reach-store"},
+		{"a reach-store upload in another job", mutation{gq, "      - name: Save the Go module and build caches (main pushes and the merge queue only)\n", "      - name: extra\n        uses: actions/upload-artifact@" + uploadActionSHA + "\n        with:\n          name: reach-store\n          path: go.mod\n\n      - name: Save the Go module and build caches (main pushes and the merge queue only)\n"}, "artifact named reach-store"},
 		{"the variable at job level", mutation{gq, "      # The default 600 s per-package go test timeout is too small for the pool.\n", "      PLAN_READS_REACH_CACHE: /mnt/go-cache/plan-reads\n      # The default 600 s per-package go test timeout is too small for the pool.\n"}, "set at job level"},
 	}
 	for _, c := range cases {

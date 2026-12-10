@@ -34,14 +34,24 @@ type storeFixture struct {
 // newStoreFixture commits the reach fixture with reach.d (plan-reads --write) as S and writes the store of S.
 func newStoreFixture(t *testing.T) *storeFixture {
 	t.Helper()
-	f, work := reachFixture(t, map[string]string{
+	return newStoreFixtureWith(t, nil)
+}
+
+// newStoreFixtureWith is newStoreFixture with files added to its tree, or put in place of its own.
+func newStoreFixtureWith(t *testing.T, extra map[string]string) *storeFixture {
+	t.Helper()
+	files := map[string]string{
 		"b/b.go":      storeReader,
 		"c/c_test.go": reachCaller,
 		"d/d_test.go": reachTest("d", "\t_ = b.Name()\n"),
 		"e/e.go":      "package e\n",
 		"e/e_test.go": reachTest("e", "\t_, _ = b.Load2()\n"),
 		"f/f.go":      "package f\n",
-	})
+	}
+	for p, body := range extra {
+		files[p] = body
+	}
+	f, work := reachFixture(t, files)
 	if res := writeTables(t, f.root); res.code != 0 {
 		t.Fatalf("plan-reads --write exited %d:\n%s%s", res.code, res.stdout, res.stderr)
 	}
@@ -99,13 +109,19 @@ func (sf *storeFixture) checkout(t *testing.T, name string) {
 // returns its verdict and keys on one line, and its `reach store` line.
 func (sf *storeFixture) storeVerdict(t *testing.T, store, mergeBase string) (string, string) {
 	t.Helper()
+	return sf.storeVerdictOf(t, store, sf.s, mergeBase)
+}
+
+// storeVerdictOf is storeVerdict with the store commit (--reach-store-sha) given.
+func (sf *storeFixture) storeVerdictOf(t *testing.T, store, storeSHA, mergeBase string) (string, string) {
+	t.Helper()
 	list := filepath.Join(sf.work, "changed.txt")
 	if err := os.WriteFile(list, []byte("walked/data.txt\x00"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	res := cmdSpec{dir: sf.f.root, env: gitEnv}.run(cigate(t), "plan-verdict", "--event", "pull_request", "--changed", list,
 		"--golist", sf.f.golist, "--keys", sf.f.keys, "--root", sf.f.root, "--base", mergeBase,
-		"--reach-store", store, "--reach-store-sha", sf.s, "--merge-base", mergeBase)
+		"--reach-store", store, "--reach-store-sha", storeSHA, "--merge-base", mergeBase)
 	if res.code != 0 {
 		t.Fatalf("plan-verdict exited %d:\n%s%s", res.code, res.stdout, res.stderr)
 	}
@@ -118,10 +134,12 @@ func (sf *storeFixture) storeVerdict(t *testing.T, store, mergeBase string) (str
 	return strings.Join(strings.Fields(res.stdout), " "), line
 }
 
-// reseal rewrites a store body under a fresh v3 header (a store a main push could have written).
+// reseal rewrites a store body under a fresh v3 header (a store a main push could have written): the digest covers the
+// header's schema, key and commit, and the body.
 func reseal(key, sha, body string) []byte {
-	sum := sha256.Sum256([]byte(body))
-	return []byte("# reach-cache-v3 key " + key + " sha " + sha + " rows-sha256 " + hex.EncodeToString(sum[:]) + "\n" + body)
+	head := "# reach-cache-v3 key " + key + " sha " + sha
+	sum := sha256.Sum256([]byte(head + "\n" + body))
+	return []byte(head + " rows-sha256 " + hex.EncodeToString(sum[:]) + "\n" + body)
 }
 
 // editStore applies fn to the lines of the store body of good and returns the header fields and the new body.
@@ -249,6 +267,69 @@ func TestReachStoreSelection(t *testing.T) {
 			}
 		}
 	})
+	// (7) The digest covers the header's commit and key: the store of S relabelled as the store of B (its rows kept, d's
+	// new call between S and B unseen) is refused, and every site selects its closure.
+	t.Run("a_store_relabelled_to_another_commit_is_refused", func(t *testing.T) {
+		shas := sf.branch(t, "relabel", map[string]string{"d/d_test.go": reachTest("d", "\t_, _ = b.Load()\n")}, map[string]string{"walked/data.txt": "data\n"})
+		head, body := editStore(t, sf.good, func(l string) string { return l })
+		head[5] = shas[0]
+		file := writeStore(t, filepath.Join(sf.work, "store-relabel"), []byte(strings.Join(head, " ")+"\n"+body))
+		got, line := sf.storeVerdictOf(t, file, shas[0], shas[0])
+		want := "reach store " + shas[0][:12] + ": refused (its header does not bind its rows (rows-sha256))"
+		if got != closureOfB || line != want {
+			t.Fatalf("got %q, line %q; want %s and %q", got, line, closureOfB, want)
+		}
+	})
+}
+
+// Δ holds every package directory the head builds that owns a changed .go file, a testdata package a test imports
+// included; a changed .go file no package of the head builds (the last file of a deleted package) refuses the store.
+func TestReachStoreDeltaCoversEveryBuildInput(t *testing.T) {
+	bridge := func(call string) string {
+		return "package bridge\n\nimport \"m/b\"\n\nfunc Run() { " + call + " }\n"
+	}
+	sf := newStoreFixtureWith(t, map[string]string{
+		"retired/tool.go":           "package retired\n",
+		"testdata/bridge/bridge.go": bridge("_ = b.Name()"),
+		"d/d_test.go":               "package d\n\nimport (\n\t\"testing\"\n\n\t\"m/testdata/bridge\"\n)\n\nfunc TestT(t *testing.T) { bridge.Run() }\n",
+	})
+	// d's test binary links the testdata package: the go list of the head names it in the Deps of m/d.test.
+	golist, err := os.ReadFile(sf.f.golist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const dBin = `{"Deps":["m/d [m/d.test]","m/b"],"ImportPath":"m/d.test"}`
+	if !strings.Contains(string(golist), dBin) {
+		t.Fatalf("the fixture go list has no line %s:\n%s", dBin, golist)
+	}
+	withBridge := strings.Replace(string(golist), dBin, `{"Deps":["m/d [m/d.test]","m/b","m/testdata/bridge"],"ImportPath":"m/d.test"}`, 1)
+	if err := os.WriteFile(sf.f.golist, []byte(withBridge), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("a_changed_testdata_package_a_test_imports_is_in_delta", func(t *testing.T) {
+		shas := sf.branch(t, "bridge", map[string]string{"testdata/bridge/bridge.go": bridge("_, _ = b.Load()")}, map[string]string{"walked/data.txt": "data\n"})
+		got, line := sf.storeVerdict(t, sf.store, shas[0])
+		if got != "AFFECTED 3 c d e" || line != "reach store "+sf.s[:12]+": ancestor+Δ 1" {
+			t.Fatalf("got %q, line %q; want AFFECTED 3 c d e and an ancestor+Δ 1 line", got, line)
+		}
+	})
+	t.Run("the_deleted_last_file_of_a_package_refuses_the_store", func(t *testing.T) {
+		sf.repo.git("checkout", "-q", "-b", "retire", sf.s)
+		sf.repo.git("rm", "-q", "retired/tool.go")
+		sf.repo.git("commit", "-q", "-m", "retire")
+		mergeBase := sf.repo.git("rev-parse", "HEAD")
+		sf.repo.write("walked/data.txt", "data\n")
+		sf.repo.git("add", "-A")
+		sf.repo.git("commit", "-q", "-m", "data")
+		if sf.repo.err != nil {
+			t.Fatal(sf.repo.err)
+		}
+		got, line := sf.storeVerdict(t, sf.store, mergeBase)
+		want := "reach store " + sf.s[:12] + ": refused (retired/tool.go differs between the store tree and the head and is in no listed package)"
+		if got != closureOfB || line != want {
+			t.Fatalf("got %q, line %q; want %s and %q", got, line, closureOfB, want)
+		}
+	})
 }
 
 // (5) plan-reads --reach-assert: the head's reachers of each site must be inside the selection the plan makes from the
@@ -289,4 +370,51 @@ func TestReachStoreAssert(t *testing.T) {
 			t.Fatalf("want exit 0, %q and no compute:\n%s%s", want, res.stdout, res.stderr)
 		}
 	})
+}
+
+// The assert compares the head reachers of each site with the selection the plan makes over every site: e, which a stale
+// row of b/b.go misses, is selected by the stored row of b/other.go, as the plan selects it.
+func TestReachStoreAssertCountsTheSelectionOfEverySite(t *testing.T) {
+	sf := newStoreFixtureWith(t, map[string]string{
+		"b/other.go":  "package b\n\nimport \"os\"\n\nfunc Load3() ([]byte, error) { return os.ReadFile(os.Getenv(\"READ_PATH_3\")) }\n",
+		"e/e_test.go": reachTest("e", "\t_, _ = b.Load2()\n\t_, _ = b.Load3()\n"),
+	})
+	if !strings.Contains(string(sf.good), "\nb\tother.go\te\n") {
+		t.Fatalf("the store of S does not hold the row e of b/other.go:\n%s", sf.good)
+	}
+	sf.branch(t, "stale", map[string]string{"d/d_test.go": reachTest("d", "\t_, _ = b.Load()\n")}, map[string]string{"walked/data.txt": "data\n"})
+	head, body := editStore(t, sf.good, func(l string) string {
+		if l == "b\tb.go\te" {
+			return ""
+		}
+		return l
+	})
+	file := writeStore(t, filepath.Join(sf.work, "store-stale"), reseal(head[3], head[5], body))
+	res := reachRun(t, sf.f.root, reachEnv(), "--reach-assert", file, "--reach-store-sha", sf.s, "--golist", sf.f.golist)
+	if res.code != 0 || strings.Contains(res.stdout, "reach-assert: b ") || !strings.Contains(res.stdout, "program run(s)") {
+		t.Fatalf("want a computed green assert (exit 0), e selected through the stored row of b/other.go:\n%s%s", res.stdout, res.stderr)
+	}
+}
+
+// plan-reads --write keeps its order: it writes the rows, then prints the stats, then checks the memory budget; a write
+// that fails stops it before the stats.
+func TestPlanReadsWriteWritesBeforeItsStatsAndBudget(t *testing.T) {
+	f, _ := reachFixture(t, reachCacheHead())
+	reachFile := filepath.Join(f.root, tablesDir, "reach.d", "b.tsv")
+	if _, err := os.Stat(reachFile); !os.IsNotExist(err) {
+		t.Fatalf("the fixture already has %s: %v", reachFile, err)
+	}
+	res := reachRun(t, f.root, reachEnv(), "--write", "--reach-budget-mib=-1")
+	_, err := os.Stat(reachFile)
+	if res.code != 1 || err != nil || !strings.Contains(res.stdout, "program run(s)") || !strings.Contains(res.stderr, "over the reach memory budget") {
+		t.Fatalf("--write over the budget: want reach.d written, the stats and exit 1 (%v):\n%s%s", err, res.stdout, res.stderr)
+	}
+	notDir := filepath.Join(t.TempDir(), "tables")
+	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = reachRun(t, f.root, reachEnv(), "--write", "--tables", notDir)
+	if res.code != 1 || strings.Contains(res.stdout, "program run(s)") {
+		t.Fatalf("--write into a file: want exit 1 before the stats:\n%s%s", res.stdout, res.stderr)
+	}
 }

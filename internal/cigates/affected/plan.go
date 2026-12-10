@@ -458,9 +458,7 @@ func plan(in planInput) (Verdict, error) {
 	}
 	if storeUsed {
 		for _, d := range t.reachSel.delta {
-			if e, ok := packages[d]; ok {
-				sel.closure(e.ImportPath, "reach store: "+d+" differs from the store tree (closure of Δ)")
-			}
+			sel.closure(importPath(d), "reach store: "+d+" differs from the store tree (closure of Δ)")
 		}
 	}
 	always := map[string]bool{}
@@ -670,7 +668,7 @@ func planVerdictFrom(scan func(root string) ([]Read, error), args []string, stdo
 		}
 		var store reachStoreInput
 		if storeMode {
-			store = openReachStore(*root, *storeP, *storeSHA, *mergeBase, listedDirs(*root, golist))
+			store = openReachStore(*root, *storeP, *storeSHA, *mergeBase, buildDirs(*root, golist))
 			fmt.Fprintf(stderr, "reach store %s: %s\n", short12(*storeSHA), store.status)
 		}
 		// The scan is the cost of the call (parsing every Go source): it runs only for a verdict that reaches the guard.
@@ -738,10 +736,10 @@ func moduleOrCompiled(p string) bool {
 
 // openReachStore reads the store at storePath (a file, or a directory holding reachStoreName) computed for commit sha and
 // checks it against the head tree root and the merge base: the store is refused when its header (schema, digest, sha)
-// does not hold, or when a module or compiled file differs between S and B; Δ is the package directories (listed: the go
-// list of the head) that own a .go file differing between S and HEAD. A .go file under testdata, or in a directory the
-// head no longer has, adds nothing; one in any other directory the go list does not hold refuses the store.
-func openReachStore(root, storePath, sha, mergeBase string, listed map[string]bool) reachStoreInput {
+// does not hold, or when a module or compiled file differs between S and B; Δ is the package directories the head builds
+// (built: buildDirs of its go list) that own a .go file differing between S and HEAD. A .go file under testdata that no
+// such package holds adds nothing; any other .go file outside them (a deleted package too) refuses the store.
+func openReachStore(root, storePath, sha, mergeBase string, built map[string]bool) reachStoreInput {
 	miss := func(why string) reachStoreInput {
 		return reachStoreInput{unusable: "miss", status: "miss (" + why + ")"}
 	}
@@ -787,17 +785,18 @@ func openReachStore(root, storePath, sha, mergeBase string, listed map[string]bo
 	}
 	delta := map[string]bool{}
 	for _, p := range sh {
-		if !strings.HasSuffix(p, ".go") || inTestdata(p) {
+		if !strings.HasSuffix(p, ".go") {
 			continue
 		}
 		d := path.Dir(p)
-		if listed[d] {
+		if built[d] {
 			delta[d] = true
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(d))); err != nil {
-			continue // the head has no such directory: no program of the head builds it
+		if inTestdata(p) {
+			continue // a source under testdata that no package of the head builds
 		}
+		// No package of the head builds it (a deleted package, the old side of a rename): who ran it is unknown.
 		return refuse(p + " differs between the store tree and the head and is in no listed package")
 	}
 	in := reachStoreInput{store: st, delta: sortedKeys(delta), status: fmt.Sprintf("ancestor+Δ %d", len(delta))}
@@ -854,15 +853,33 @@ func storeCommit(root string) (string, error) {
 	return sha, nil
 }
 
-// listedDirs is the repository directory of every package of a go list output.
-func listedDirs(root string, golist []goListEntry) map[string]bool {
+// buildDirs is the repository directory of every package a go list output builds: each listed package, and each package
+// of the module that a listed package or test binary links (a testdata package a test imports included).
+func buildDirs(root string, golist []goListEntry) map[string]bool {
 	out := map[string]bool{}
+	module := ""
 	for _, e := range golist {
+		if module == "" && e.Module != nil {
+			module = e.Module.Path
+		}
 		if strings.Contains(e.ImportPath, " ") || e.ForTest != "" || e.Dir == "" || strings.HasSuffix(e.ImportPath, ".test") {
 			continue
 		}
 		if rel, err := filepath.Rel(root, e.Dir); err == nil {
 			out[filepath.ToSlash(rel)] = true
+		}
+	}
+	if module == "" {
+		return out
+	}
+	for _, e := range golist {
+		for _, dep := range e.Deps {
+			dep = stripVariant(dep)
+			if dep == module {
+				out["."] = true
+			} else if rel, ok := strings.CutPrefix(dep, module+"/"); ok {
+				out[rel] = true
+			}
 		}
 	}
 	return out

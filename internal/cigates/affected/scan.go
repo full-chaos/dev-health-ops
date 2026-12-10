@@ -678,7 +678,8 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		return fresh, nil
 	}
 	if *write {
-		rows, err := compute()
+		// --write keeps its order: the rows are written, then the stats are printed, then the budget is checked.
+		rows, st, err := reachRows(*root, reads)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -687,6 +688,12 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
+		printReachStats(stdout, st)
+		if err := checkReachBudget(st, *budget); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fresh = rows
 	}
 	t, err := loadTables(dir)
 	if err == nil {
@@ -830,7 +837,7 @@ func assertReach(root, storePath, sha, mergeBase, golistPath string, reads []Rea
 	if mergeBase == "" {
 		mergeBase = "HEAD"
 	}
-	dirs := listedDirs(root, golist)
+	dirs := buildDirs(root, golist)
 	in := openReachStore(root, storePath, sha, mergeBase, dirs)
 	fmt.Fprintf(stdout, "plan-reads: reach-assert: reach store %s: %s\n", short12(sha), in.status)
 	if in.store == nil {
@@ -864,22 +871,32 @@ func assertReach(root, storePath, sha, mergeBase, golistPath string, reads []Rea
 		}
 		reachers[k][f[2]] = true
 	}
+	// The plan selects over every site at once: the stored reachers of each site that uses the store, and the reverse
+	// closure of each package whose site selects it and, when a site uses the store, of Δ. A head reacher of any site is
+	// inside the plan when that whole selection holds it.
+	stored := map[string]bool{}  // the reachers a stored row of some site selects
+	closure := map[string]bool{} // the import paths whose reverse closure the plan selects
+	for _, rs := range sel.stored {
+		for r := range rs {
+			stored[r] = true
+		}
+	}
+	for k := range sel.closure {
+		pkg, _, _ := strings.Cut(k, "\t")
+		closure[imp(pkg)] = true
+	}
+	if sel.usesStore() {
+		for _, d := range sel.delta {
+			closure[imp(d)] = true
+		}
+	}
 	var defects []string
 	for _, k := range sortedKeys(reachers) {
 		pkg, site, _ := strings.Cut(k, "\t")
-		closure := map[string]bool{} // the import paths whose reverse closure the plan selects for k
-		if _, ok := sel.closure[k]; ok {
-			closure[imp(pkg)] = true
-		}
-		if sel.usesStore() {
-			for _, d := range sel.delta {
-				closure[imp(d)] = true
-			}
-		}
 		var missed []string
 		for _, r := range sortedKeys(reachers[k]) {
 			switch {
-			case r == reachNone, sel.stored[k][r]:
+			case r == reachNone, stored[r]:
 			case r == reachAny:
 				if !closure[imp(pkg)] {
 					missed = append(missed, r)

@@ -309,11 +309,13 @@ func reachStoreBody(rows map[string]bool, sites map[string][]string) string {
 	return b.String()
 }
 
-// reachStoreHeader binds the body to the key and the commit: a store whose rows or fingerprints were edited after it was
-// written fails the digest. sha is `-` in a store of --reach-cache (bound to the key only).
+// reachStoreHeader binds the body to the schema, the key and the commit: the digest covers the header's own fields and
+// the body, so a store whose rows, fingerprints, key or commit were edited after it was written fails it. sha is `-` in
+// a store of --reach-cache (bound to the key only).
 func reachStoreHeader(key, sha, body string) string {
-	sum := sha256.Sum256([]byte(body))
-	return "# " + reachCacheSchema + " key " + key + " sha " + sha + " rows-sha256 " + hex.EncodeToString(sum[:])
+	head := "# " + reachCacheSchema + " key " + key + " sha " + sha
+	sum := sha256.Sum256([]byte(head + "\n" + body))
+	return head + " rows-sha256 " + hex.EncodeToString(sum[:])
 }
 
 // parseReachStore checks the schema and the digest of a store and parses it; reason names why it was refused.

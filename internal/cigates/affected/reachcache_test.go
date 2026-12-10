@@ -265,7 +265,7 @@ func TestReachCacheStoreIsNeverTrusted(t *testing.T) {
 	// A store whose header digest matches its rows but whose rows differ from reach.d is still compared: RED.
 	rows := strings.SplitN(string(good), "\n", 2)[1]
 	rows += "b\tghost.go\tc\n"
-	digest := sha256.Sum256([]byte(rows))
+	digest := sha256.Sum256([]byte("# reach-cache-v3 key " + key + " sha -\n" + rows))
 	write("# reach-cache-v3 key " + key + " sha - rows-sha256 " + hex.EncodeToString(digest[:]) + "\n" + rows)
 	if res := reachRun(t, f.root, env, "--reach", "--reach-cache", store); res.code != 1 || !strings.Contains(res.stdout, "reach: reused") {
 		t.Fatalf("a consistent store that differs from reach.d must be reused and compared (RED), exit %d:\n%s%s", res.code, res.stdout, res.stderr)
@@ -442,7 +442,7 @@ func TestReachCacheFreshNeverReadsAndOverwritesAForgedStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := strings.SplitN(string(good), "\n", 2)[1] + "b\tghost.go\tc\n"
-	digest := sha256.Sum256([]byte(rows))
+	digest := sha256.Sum256([]byte("# reach-cache-v3 key " + key + " sha -\n" + rows))
 	forged := "# reach-cache-v3 key " + key + " sha - rows-sha256 " + hex.EncodeToString(digest[:]) + "\n" + rows
 	if err := os.WriteFile(file, []byte(forged), 0o644); err != nil {
 		t.Fatal(err)

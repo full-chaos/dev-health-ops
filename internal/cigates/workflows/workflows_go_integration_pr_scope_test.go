@@ -61,7 +61,7 @@ func TestIntegrationShardsSkipOnPullRequestWiring(t *testing.T) {
 			t.Errorf("go.yml must write %s exactly once", w)
 		}
 	}
-	if step["if"] != "github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'" {
+	if !ifSame(asString(step["if"]), prDocsGateExpr) {
 		t.Errorf("selection step if %v: the main push must never be judged, and a docs-only change keeps the docs step's NONE", step["if"])
 	}
 	docs, count := stepNamed(pinJob(doc, "go-storage-integration-plan"), "Skip the integration shards for a docs-only change")

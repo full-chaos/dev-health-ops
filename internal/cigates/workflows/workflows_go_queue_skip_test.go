@@ -251,7 +251,7 @@ func TestMergeGroupPlansTheSameIntegrationShardsAsAMainPush(t *testing.T) {
 		condition := asString(step["if"])
 		switch name {
 		case "Select the integration packages the change can affect":
-			if condition != "github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'" {
+			if !ifSame(condition, prDocsGateExpr) {
 				t.Errorf("selection step if %q: a merge_group run must plan the full set", condition)
 			}
 		case "Skip the integration shards for a docs-only change":

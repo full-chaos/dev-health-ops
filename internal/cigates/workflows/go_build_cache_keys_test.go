@@ -218,7 +218,7 @@ func goCacheViolations(t *testing.T, root string) []string {
 		if len(rk) > 3 || (len(rk) == 3 && rk[2] != legV2Fallback) {
 			add("go-quality.yml: restore-keys may end only with the v2 transition fallback %q (got %q)", legV2Fallback, rk)
 		}
-		if strings.TrimSpace(cond) != hostedOnlyIf {
+		if !ifSame(cond, hostedOnlyIf) {
 			add("go-quality.yml: the cache restore must run on GitHub-hosted legs only, if: exactly %q (got %q)", hostedOnlyIf, cond)
 		}
 		if asString(restore["id"]) == "" {
@@ -247,7 +247,7 @@ func goCacheViolations(t *testing.T, root string) []string {
 			if exportAt > legAt {
 				add("go-quality.yml: DEV_HEALTH_GO_CACHE is exported after the leg step, so check_go.sh never sees it")
 			}
-			if strings.TrimSpace(cond) != hostedOnlyIf {
+			if !ifSame(cond, hostedOnlyIf) {
 				add("go-quality.yml: the DEV_HEALTH_GO_CACHE export must run on GitHub-hosted legs only, if: exactly %q (got %q); the pool keeps its hostPath", hostedOnlyIf, cond)
 			}
 			if !strings.Contains(run, `>> "${GITHUB_ENV}"`) {
@@ -273,7 +273,7 @@ func goCacheViolations(t *testing.T, root string) []string {
 		add("go-quality.yml: no job %s (the only writer of the go-quality families)", saverJob)
 		return out
 	}
-	if got := strings.TrimSpace(asString(saver["if"])); got != saverIf {
+	if got := asString(saver["if"]); !ifSame(got, saverIf) {
 		add("go-quality.yml:%s: the saver job if must be exactly %q (got %q)", saverJob, saverIf, got)
 	}
 	if asString(saver["runs-on"]) != "ubuntu-latest" {
@@ -442,6 +442,14 @@ func TestGoCacheGuardPlantedDefectsAreCaught(t *testing.T) {
 			expectViolation(t, goCacheViolations(t, planted), c.want)
 		})
 	}
+}
+
+// Swapping the two terms of the hosted-only `if:` changes no behaviour, so the guard stays green.
+func TestGoCacheGuardIgnoresATermSwap(t *testing.T) {
+	root := rootOf(t)
+	const gq = ".github/workflows/go-quality.yml"
+	swap := mutation{gq, "steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted'\n        uses: actions/cache/restore", "runner.environment == 'github-hosted' && steps.relevance.outputs.relevant == 'true'\n        uses: actions/cache/restore"}
+	expectNoViolations(t, goCacheViolations(t, plantTree(t, root, goCacheWorkflows, swap)))
 }
 
 func TestGoCacheGuardPinsTheCacheActionsAndTheSetupGoStep(t *testing.T) {

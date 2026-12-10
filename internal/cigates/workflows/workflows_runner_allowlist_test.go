@@ -130,7 +130,7 @@ func runnerAllowlistViolations(t *testing.T, root string) []string {
 		pinned[p] = true
 		if j, ok := job(p[0], p[1]); ok {
 			v := str(j["if"])
-			if !(v == draftGate || strings.HasPrefix(v, draftGate+" && (")) {
+			if !ifHoldsGate(v, draftGate) {
 				add("%s:%s lost the draft gate: got %q", p[0], p[1], v)
 			}
 		}
@@ -139,8 +139,8 @@ func runnerAllowlistViolations(t *testing.T, root string) []string {
 		pinned[p] = true
 		if j, ok := job(p[0], p[1]); ok {
 			v, gate := str(j["if"]), heavyGatedJobs[p]
-			if !(v == gate || strings.HasPrefix(v, gate+" && (")) {
-				add("%s:%s lost the heavy gate (merge queue, main push, ci:full pull request): got %q, want it to start with %q", p[0], p[1], v, gate)
+			if !ifHoldsGate(v, gate) {
+				add("%s:%s lost the heavy gate (merge queue, main push, ci:full pull request): got %q, want it to hold the terms of %q", p[0], p[1], v, gate)
 			}
 		}
 	}
@@ -294,6 +294,18 @@ func TestHostedRunnersOnlyPlantedDefects(t *testing.T) {
 			expectViolation(t, runnerAllowlistViolations(t, tree), c.want...)
 		})
 	}
+}
+
+// Swapping two && terms of a real job `if:` changes no behaviour, so the guard stays green.
+func TestHostedRunnersOnlyIgnoresATermSwap(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	var files []string
+	for _, n := range workflowNames(t, root) {
+		files = append(files, ".github/workflows/"+n)
+	}
+	tree := plantTree(t, root, files, mutation{".github/workflows/go.yml", "    if: >-\n      " + heavyGate + " &&\n      " + goDocsSkip + "\n", "    if: >-\n      " + goDocsSkip + " &&\n      " + heavyGate + "\n"})
+	expectNoViolations(t, runnerAllowlistViolations(t, tree))
 }
 
 func toAnyMap2(m map[string]string) yamlMap {

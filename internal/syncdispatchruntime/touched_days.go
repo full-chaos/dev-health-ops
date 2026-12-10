@@ -203,7 +203,7 @@ type TouchedDayPostSyncWriter interface {
 // the window of the sync run.
 //
 // Design, delivery guarantees and limits:
-// .github/docs-legacy/architecture/data-pipeline.md, "Post-sync recompute of
+// the retired docs archive (architecture/data-pipeline.md), "Post-sync recompute of
 // the touched days".
 func (service *NativePostSyncService) SetTouchedDays(store TouchedDaysStore, writer TouchedDayPostSyncWriter) error {
 	if service == nil || store == nil || writer == nil || writer.RepositoryLimit() < 1 {

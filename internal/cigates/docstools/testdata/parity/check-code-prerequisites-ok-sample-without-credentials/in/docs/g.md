@@ -1,3 +1,0 @@
-```bash
-dev-hops --help
-```

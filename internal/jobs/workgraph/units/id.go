@@ -35,7 +35,7 @@
 // divergences from that port: pull request -> issue links are never dropped by
 // the split (CHAOS-9267), and issue -> issue links are references, not unit
 // membership (CHAOS-9269). Architecture:
-// .github/docs-legacy/architecture/investment-categorization-pipeline.md
+// the retired docs archive (architecture/investment-categorization-pipeline.md)
 // "Step 1".
 package units
 

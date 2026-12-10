@@ -22,7 +22,7 @@ import (
 // the user's membership, the bound session, the ask_dev and
 // agent_context_runtime entitlements and the repositories the user may read
 // (North Star check 18). Contract:
-// .github/docs-legacy/architecture/acr-entitlement-route.md, "Principal access
+// the retired docs archive (architecture/acr-entitlement-route.md), "Principal access
 // read".
 const PrincipalAccessPattern = "/api/v1/internal/acr/orgs/{org_id}/principals/{user_id}/access"
 

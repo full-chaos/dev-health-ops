@@ -49,7 +49,7 @@ const WireFormatLabel = "rfc3339_utc"
 // `String!` in the shipped schema (contracts/graphql/v1/schema.graphql:430
 // and :2239), not `DateTime` -- so nothing at the API boundary constrained
 // the format and all three shapes were equally "valid". The documented
-// intent is a DateTime (.github/docs-legacy/product/capacity-planning.md),
+// intent is a DateTime (the retired docs archive (product/capacity-planning.md)),
 // and the `DateTime` scalar is documented as isoformat
 // (schema.graphql:704-705), which none of the three space-separated forms
 // satisfied.

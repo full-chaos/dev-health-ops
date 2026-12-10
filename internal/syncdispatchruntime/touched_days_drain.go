@@ -31,7 +31,7 @@ import (
 // itself: a pass that starts no run produces no run end.
 //
 // Design, delivery guarantees and limits:
-// .github/docs-legacy/architecture/data-pipeline.md, "Drain of the pending
+// the retired docs archive (architecture/data-pipeline.md), "Drain of the pending
 // touched days".
 
 const (

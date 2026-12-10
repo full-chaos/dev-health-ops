@@ -21,7 +21,7 @@
 //   - 404 {"detail":"Not found"} (no code): malformed id. Not "gone".
 //   - 503 {"detail":"Service unavailable"}: the store cannot be read.
 //
-// Contract: .github/docs-legacy/architecture/acr-entitlement-route.md
+// Contract: the retired docs archive (architecture/acr-entitlement-route.md)
 package acr
 
 import (

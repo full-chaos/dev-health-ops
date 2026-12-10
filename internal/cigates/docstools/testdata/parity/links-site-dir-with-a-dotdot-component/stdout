@@ -1,2 +1,0 @@
-ERROR: index.html -> m.html: missing built asset
-ERROR: sub/p.html -> ../index.html#top: missing anchor 'top'

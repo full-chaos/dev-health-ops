@@ -48,7 +48,7 @@ import (
 // (teams / team_memberships / team_project_ownership); team-attribution's
 // specificity ranking (110 for a real Atlassian team vs 100 for the
 // project-as-team fallback) resolves precedence automatically -- see
-// .github/docs-legacy/architecture/team-attribution.md §0.2a.
+// the retired docs archive (architecture/team-attribution.md) §0.2a.
 type jiraCombinedTeamCatalogCollector struct {
 	// ProjectAsTeam is the interface, not the concrete
 	// providersync.JiraTeamCatalogCollector, purely so a unit test can

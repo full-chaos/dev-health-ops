@@ -21,7 +21,7 @@ var (
 
 func ensureDiscoveryTree() (string, error) {
 	discoveryTreeOnce.Do(func() {
-		discoveryTreeDir = filepath.Join(noPythonDir, "discovery-tree")
+		discoveryTreeDir = filepath.Join(scratchDir, "discovery-tree")
 		discoveryTreeErr = cloneTreeInto(repoRootNoT(), discoveryTreeDir)
 	})
 	return discoveryTreeDir, discoveryTreeErr

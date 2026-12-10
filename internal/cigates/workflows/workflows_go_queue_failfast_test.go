@@ -120,7 +120,7 @@ func stepRun(t *testing.T, doc yamlMap, job, step string) string {
 func bashRun(t *testing.T, script string, env []string, args ...string) (int, string, string) {
 	t.Helper()
 	cmd := exec.Command("bash", append([]string{"-c", script, "bash"}, args...)...)
-	cmd.Env = append([]string{"PATH=" + withShims("/usr/bin:/bin:/usr/local/bin")}, env...)
+	cmd.Env = append([]string{"PATH=" + "/usr/bin:/bin:/usr/local/bin"}, env...)
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	code := 0

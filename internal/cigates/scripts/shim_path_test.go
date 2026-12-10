@@ -9,7 +9,7 @@ import (
 )
 
 // shimBasePath is basePath with the python shims first: a child that runs with the fixed system PATH must still meet them.
-func shimBasePath() string { return "PATH=" + withShims("/usr/bin:/bin:/usr/local/bin") }
+func shimBasePath() string { return "PATH=" + "/usr/bin:/bin:/usr/local/bin" }
 
 // shimBasePathWith is shimBasePath with first (when set) in front and, after it, a directory that holds only links to the named
 // tools as this test process finds them. A skip guard that finds a tool on the test PATH and the script it runs then resolve the

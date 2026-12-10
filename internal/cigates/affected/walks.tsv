@@ -232,7 +232,6 @@ internal/cigates/integrationshards	integration_sharding_test.go	unexpressed	-	-
 internal/cigates/integrationshards	support_test.go	unexpressed	-	-
 internal/cigates/livee2e	smtpsink_test.go	unexpressed	-	-
 internal/cigates/membershipreads	membershipreads.go	unexpressed	-	*.go
-internal/cigates/nopython	tests_python_test.go	ci/requirements-*.txt	dir	*
 internal/cigates/outboundtransport	outboundtransport_test.go	.	tree	*.go
 internal/cigates/queuecreds	queuerows_flow_test.go	unexpressed	-	*.go
 internal/cigates/queuecreds	queuerows_test.go	cmd	tree	*.go

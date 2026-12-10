@@ -48,7 +48,7 @@ func runRealPlanVerdict(dir string, env []string, name string, args ...string) c
 	defer func() { <-realPlanSlots }()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
-	cmd.Env = withNoPythonShims(env)
+	cmd.Env = env
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	code := 0

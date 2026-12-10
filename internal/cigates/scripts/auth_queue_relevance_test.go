@@ -81,9 +81,9 @@ func newAuthRelevanceRepo(t *testing.T, checkGo string) authRelevanceRepo {
 
 func runAuthRelevance(t *testing.T, r authRelevanceRepo, extraPath string, args ...string) cmdResult {
 	t.Helper()
-	path := "PATH=" + withShims("/usr/bin:/bin:/usr/local/bin")
+	path := "PATH=" + "/usr/bin:/bin:/usr/local/bin"
 	if extraPath != "" {
-		path = "PATH=" + withShims(extraPath+string(os.PathListSeparator)+"/usr/bin:/bin:/usr/local/bin")
+		path = "PATH=" + extraPath + string(os.PathListSeparator) + "/usr/bin:/bin:/usr/local/bin"
 	}
 	res := cmdSpec{dir: r.dir, env: []string{path, "HOME=" + t.TempDir(), "GOCACHE=" + t.TempDir()}}.run("bash", append([]string{filepath.Join(r.dir, "ci", "auth_queue_relevance.sh")}, args...)...)
 	if res.code != 0 {

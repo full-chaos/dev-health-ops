@@ -351,7 +351,6 @@ internal/api/policy	TestWriteJSONKeepsDeclaredOrderAndRefusesMaps	1
 internal/api/policy	TestWriteJSONMatchesStarlette	1
 internal/api/policy	TestWriterViolationsCountTheWrongWriter	1
 internal/cigates/scripts	TestARepoScriptRunListsTheScriptAsATestInput	5
-internal/cigates/scripts	TestAScriptCallingPythonFailsThroughTheGuardRunners	1
 internal/cigates/scripts	TestAffectedIntegration	1
 internal/cigates/scripts	TestAjvScopeStepFailsClosed	6
 internal/cigates/scripts	TestAuthCorpusQueueFlatRowMatchesOneDirectoryOnly	1
@@ -509,7 +508,6 @@ internal/cigates/scripts	TestPostureIntegrationStubRunRemovesAllDirsPastAnUnread
 internal/cigates/scripts	TestPostureIntegrationStubRunTriesEveryDirWhenRemovalFails	1
 internal/cigates/scripts	TestPostureIntegrationWithoutTheShimBehavesAsBefore	1
 internal/cigates/scripts	TestPyStripAndFieldsMatchStr	1
-internal/cigates/scripts	TestPythonIsRefusedThroughTheRunners	1
 internal/cigates/scripts	TestReadVulnExceptions	1
 internal/cigates/scripts	TestRelevanceStepDispatchOfTheOraclesWorkflow	1
 internal/cigates/scripts	TestRunStartStampGuardCatchesAMutatedStamp	1

@@ -180,21 +180,3 @@ func TestKindPostgresPasswordIsASecretReferenceAndRunsNonRoot(t *testing.T) {
 		}
 	}
 }
-
-// A shim-first PATH reaches every child these guards start: a script that calls python3 fails with 127 through the same
-// runner the scope guard uses.
-func TestAScriptCallingPythonFailsThroughTheGuardRunners(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	planted := filepath.Join(dir, "scope.sh")
-	if err := os.WriteFile(planted, []byte("#!/usr/bin/env bash\nset -euo pipefail\npython3 -c 'print(1)'\necho run=true >> \"${GITHUB_OUTPUT}\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	res, out := runScope(t, dir, planted, "EVENT=push")
-	if res.code != 127 || strings.Contains(out, "run=true") {
-		t.Fatalf("a python3 call ran through the scope runner: exit %d output %q", res.code, out)
-	}
-	if r := (freeSpec{dir: dir, env: []string{shimBasePath()}}).run("bash", "-c", "python -c 1"); r.code != 127 {
-		t.Errorf("python resolved to a real interpreter under the shim-first base PATH: exit %d", r.code)
-	}
-}

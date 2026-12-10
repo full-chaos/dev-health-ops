@@ -137,7 +137,7 @@ func qualityLegViolations(t *testing.T, root string) []string {
 	if b, ok := asMap(leg["strategy"])["fail-fast"].(bool); !ok || b {
 		add("go-quality-leg strategy.fail-fast must be false")
 	}
-	if got, has := leg["if"]; has && str(got) != "needs.go-quality-plan.outputs.draft_skip != 'true'" {
+	if got, has := leg["if"]; has && !legGateIf(got) {
 		add("a job-level `if` on the go-quality legs would let GitHub report them skipped; relevance is decided by a STEP inside each leg (the one exception, an unlabelled draft, is pinned in go_quality_leg_selection_test.go)")
 	}
 	ran := false

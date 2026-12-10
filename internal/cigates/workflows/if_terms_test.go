@@ -1,0 +1,110 @@
+package workflows_test
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestIfTermsNormalisation(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, expr, op string
+		terms          []string
+	}{
+		{"one term", "  a ==   'x' ", "", []string{"a == 'x'"}},
+		{"expression wrapper", "${{ b && a }}", "&&", []string{"a", "b"}},
+		{"outer parens", "((b || a))", "||", []string{"a", "b"}},
+		{"newlines", "b &&\n  a", "&&", []string{"a", "b"}},
+		{"quoted operators stay in the term", "a == 'x && y' || b == 'p || q'", "||", []string{"a == 'x && y'", "b == 'p || q'"}},
+		{"quoted spaces are kept", "a == 'x   y' && b", "&&", []string{"a == 'x   y'", "b"}},
+		{"nested group is one sorted term", "z && (c || b)", "&&", []string{"(b || c)", "z"}},
+		{"same-operator group flattens", "(a && b) && c", "&&", []string{"a", "b", "c"}},
+		{"and binds tighter than or", "a || b && c", "||", []string{"(b && c)", "a"}},
+		{"not-group is one term", "!(b && a) && c", "&&", []string{"!(a && b)", "c"}},
+		{"not-group normalises inside", "!( a  &&  b )", "", []string{"!(a && b)"}},
+		{"call arguments are not split", "contains(x.y, 'a || b') && c", "&&", []string{"c", "contains(x.y, 'a || b')"}},
+	} {
+		op, terms := ifTerms(c.expr)
+		if op != c.op || !reflect.DeepEqual(terms, c.terms) {
+			t.Errorf("%s: got %q %q, want %q %q", c.name, op, terms, c.op, c.terms)
+		}
+	}
+}
+
+func TestIfSameIsASetCompare(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, a, b string
+		same       bool
+	}{
+		{"reordered or terms", "a || b || c", "c ||  a || b", true},
+		{"reordered inner group", "x && (a || b)", "(b || a) && x", true},
+		{"reordered not-group", "!(a && b) && c", "c && !(b && a)", true},
+		{"wrapper and parens", "${{ (a && b) }}", "b && a", true},
+		{"a missing term", "a && b && c", "a && b", false},
+		{"an extra term", "a && b", "a && b && c", false},
+		{"a changed operator", "a && b", "a || b", false},
+		{"a changed value", "a == 'x'", "a == 'y'", false},
+		{"precedence is kept", "a || b && c", "(a || b) && c", false},
+		{"precedence made explicit", "a || b && c", "a || (c && b)", true},
+		{"a changed quoted value", "a == 'x && y'", "a == 'x'  && y", false},
+		{"a negated group is not its inside", "!(a && b)", "a && b", false},
+		{"a dropped negation inside", "!(a && b) && c", "!(a) && c", false},
+	} {
+		if got := ifSame(c.a, c.b); got != c.same {
+			t.Errorf("%s: ifSame(%q, %q) = %v, want %v", c.name, c.a, c.b, got, c.same)
+		}
+	}
+}
+
+func TestIfHoldsGate(t *testing.T) {
+	t.Parallel()
+	const gate = "(!(a && b)) && d"
+	for _, c := range []struct {
+		name, expr string
+		want       bool
+	}{
+		{"gate alone", gate, true},
+		{"gate then a group", "(!(b && a)) && d && (x || y)", true},
+		{"gate terms reordered", "d && (x || y) && (!(a && b))", true},
+		{"a gate term missing", "(!(a && b)) && (x || y)", false},
+		{"a gate term changed", "(!(a && c)) && d", false},
+		{"an or over the gate", "(!(a && b)) && d || x", false},
+	} {
+		if got := ifHoldsGate(c.expr, gate); got != c.want {
+			t.Errorf("%s: ifHoldsGate(%q) = %v, want %v", c.name, c.expr, got, c.want)
+		}
+	}
+}
+
+// Swapping two terms of today's real expressions changes no behaviour, so every family's guard must stay green.
+func TestIfTermSwapsOfTheRealExpressionsStayGreen(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, real, swapped string }{
+		{"eligibility", eligibilityCondition, "needs.changes.outputs.code == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (needs.changes.outputs.docs_only != 'true' && github.event_name == 'merge_group') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'"},
+		{"image heavy gate", imageHeavyGate, "(!(github.event_name == 'pull_request' && (!contains(github.event.pull_request.labels.*.name, 'hotfix-image') || github.event.pull_request.draft) && !contains(github.event.pull_request.labels.*.name, 'ci:full')))"},
+		{"draft gate", draftGate, "(!(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.draft))"},
+		{"path filtered", pathFilteredIf, "needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group'"},
+		{"merge time", mergeTimeIf, "(needs.changes.outputs.code == 'true' || github.event_name == 'merge_group') && github.event_name != 'pull_request'"},
+		{"hosted only", hostedOnlyIf, "runner.environment == 'github-hosted' && steps.relevance.outputs.relevant == 'true'"},
+		{"saver", saverIf, "github.repository == 'full-chaos/dev-health-ops' && github.ref == 'refs/heads/main' && github.event_name == 'push'"},
+		{"plan docs and pull request", prDocsGateExpr, "steps.docs.outputs.docs_only != 'true' && github.event_name == 'pull_request'"},
+		{"leg gate", legGateExpr, "(needs.go-quality-plan.outputs.draft_skip   != 'true')"},
+	} {
+		if !ifSame(c.real, c.swapped) {
+			t.Errorf("%s: a swap of terms changed the term set: %q vs %q", c.name, ifCanon(c.real), ifCanon(c.swapped))
+		}
+	}
+	if !draftSkipExprOK(draftSkipExpr) || !draftSkipExprOK("${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:integration') && !contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.draft && 'true' || 'false' }}") {
+		t.Error("a swap of the draft-skip conditions must stay green")
+	}
+	for _, bad := range []string{
+		"${{ github.event_name == 'pull_request' && github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'ci:full') && 'true' || 'false' }}",
+		"${{ 'true' && github.event_name == 'pull_request' && github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'ci:full') && !contains(github.event.pull_request.labels.*.name, 'ci:integration') || 'false' }}",
+		"${{ github.event_name == 'pull_request' && github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'ci:full') && !contains(github.event.pull_request.labels.*.name, 'ci:integration') && 'true' || 'true' }}",
+	} {
+		if draftSkipExprOK(bad) {
+			t.Errorf("a changed draft-skip expression was accepted: %q", bad)
+		}
+	}
+}

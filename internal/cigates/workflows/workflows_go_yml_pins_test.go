@@ -20,25 +20,20 @@ const eligibilityCondition = "github.event_name == 'workflow_dispatch' || " +
 	"(github.event_name == 'push' && github.ref == 'refs/heads/main') || " +
 	"needs.changes.outputs.code == 'true'"
 
-const draftGatePrefix = "(!(github.event_name == 'pull_request' && github.event.pull_request.draft && " +
-	"!contains(github.event.pull_request.labels.*.name, 'ci:full'))) && ("
+// The gates are the draftGate, heavyGate (+ goDocsSkip on go.yml) and imageHeavyGate of the runner allowlist; a job holds one
+// as a set of terms, ahead of or beside its own condition.
 
-// goHeavyGatePrefix: go.yml's heavy jobs run in the merge queue, on the main push and on a pull request only with ci:full,
-// and a docs-only change skips them. imageHeavyGatePrefix: docker-images.yml's builds, which a non-draft hotfix-image
-// pull request also runs (it publishes tree-<tree> images for promotion).
-const goHeavyGatePrefix = "(!(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full'))) && " +
-	"needs.go-storage-integration-plan.outputs.docs_only != 'true' && ("
+// dhoBuildIf is go-build-dho-arm64's own condition, without its gate.
+const dhoBuildIf = "always() && needs.changes.result == 'success' && needs.resolve.result == 'success' && needs.resolve.outputs.promoted != 'true' && (" + eligibilityCondition + ")"
 
-const imageHeavyGatePrefix = "(!(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && " +
-	"(github.event.pull_request.draft || !contains(github.event.pull_request.labels.*.name, 'hotfix-image')))) && ("
-
-func withoutDraftGate(v string) string {
-	for _, prefix := range []string{draftGatePrefix, goHeavyGatePrefix, imageHeavyGatePrefix} {
-		if strings.HasPrefix(v, prefix) && strings.HasSuffix(v, ")") {
-			return v[len(prefix) : len(v)-1]
+// gatedByOneOf reports whether v is one of the gates followed by cond, as sets of terms.
+func gatedByOneOf(v, cond string) bool {
+	for _, gate := range []string{draftGate, heavyGate + " && " + goDocsSkip, imageHeavyGate} {
+		if ifSame(v, gate+" && ("+cond+")") {
+			return true
 		}
 	}
-	return v
+	return false
 }
 
 func pinJob(doc yamlMap, name string) yamlMap { return asMap(jobsOf(doc)[name]) }
@@ -253,7 +248,7 @@ func poolRoutingDefects(goDoc, dockerDoc yamlMap) []string {
 	const dind, build, merge = "dind-smoke-test", "go-build-dho-arm64", "go-merge"
 
 	parity := pinJob(goDoc, "go-arm64-numeric-parity")
-	if got := asString(parity["if"]); got != strings.TrimSuffix(draftGatePrefix, " && (") {
+	if got := asString(parity["if"]); !ifSame(got, draftGate) {
 		add("go-arm64-numeric-parity if %q is not exactly the draft gate", got)
 	}
 	if got := parity["runs-on"]; got != "ubuntu-24.04-arm" {
@@ -279,9 +274,8 @@ func poolRoutingDefects(goDoc, dockerDoc yamlMap) []string {
 	noPoll("go-arm64-numeric-parity", parity)
 
 	db := pinJob(dockerDoc, build)
-	expectedIf := "always() && needs.changes.result == 'success' && needs.resolve.result == 'success' && needs.resolve.outputs.promoted != 'true' && (" + eligibilityCondition + ")"
-	if got := withoutDraftGate(asString(db["if"])); got != expectedIf {
-		add("%s if %q is not the eligibility condition", build, got)
+	if got := asString(db["if"]); !gatedByOneOf(got, dhoBuildIf) {
+		add("%s if %q is not a gate and the eligibility condition", build, got)
 	}
 	if got := asString(db["runs-on"]); got != "ubuntu-latest" {
 		add("%s runs-on %q is not the hosted runner ubuntu-latest", build, got)
@@ -357,7 +351,7 @@ func pilotDefects(doc yamlMap) []string {
 	const hosted = "go-container-reproducibility"
 
 	repro := pinJob(doc, hosted)
-	if got, want := asString(repro["if"]), strings.TrimSuffix(goHeavyGatePrefix, " && ("); got != want {
+	if got, want := asString(repro["if"]), heavyGate+" && "+goDocsSkip; !ifSame(got, want) {
 		add("%s if %q is not exactly the heavy gate %q", hosted, got, want)
 	}
 	if repro["runs-on"] != "ubuntu-latest" {

@@ -217,7 +217,7 @@ func legSelectionViolations(t *testing.T, root string) []string {
 	if got := asString(outs["draft_skip"]); got != "${{ steps.legs.outputs.draft_skip }}" {
 		add("go-quality-plan must publish output draft_skip from step `legs`, got %q", got)
 	}
-	if got := asString(leg["if"]); got != "needs.go-quality-plan.outputs.draft_skip != 'true'" {
+	if got := asString(leg["if"]); !legGateIf(got) {
 		add("go-quality-leg must run only when draft_skip != 'true', got if: %q: an unlabelled draft starts no leg", got)
 	}
 	if types := asList(asMap(triggerEvents(doc)["pull_request"])["types"]); !reflect.DeepEqual(types, []any{"opened", "synchronize", "reopened", "ready_for_review"}) {
@@ -248,7 +248,7 @@ func legSelectionViolations(t *testing.T, root string) []string {
 				add("step legs must write legs= once, from line 1 of the script output")
 			}
 			env := asMap(s["env"])
-			if asString(env["DRAFT_SKIP"]) != draftSkipExpr {
+			if !draftSkipExprOK(asString(env["DRAFT_SKIP"])) {
 				add("step legs must take DRAFT_SKIP from %s, got %q: only an unlabelled draft pull request runs no leg", draftSkipExpr, asString(env["DRAFT_SKIP"]))
 			}
 			if !strings.Contains(run, `printf 'draft_skip=%s\n' "${DRAFT_SKIP}"`) {
@@ -366,6 +366,15 @@ func legSelectionViolations(t *testing.T, root string) []string {
 }
 
 const draftSkipExpr = "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'ci:full') && !contains(github.event.pull_request.labels.*.name, 'ci:integration') && 'true' || 'false' }}"
+
+// draftSkipExprOK: draftSkipExpr's terms in any order, but `X && 'true' || 'false'` keeps its value-yielding shape.
+func draftSkipExprOK(got string) bool {
+	if !ifSame(got, draftSkipExpr) {
+		return false
+	}
+	n := ifParseNorm(ifStripExpr(got))
+	return n.op == "||" && len(n.kids) == 2 && n.kids[1].atom == "'false'" && n.kids[0].op == "&&" && n.kids[0].kids[len(n.kids[0].kids)-1].atom == "'true'"
+}
 
 func sprintf(f string, a ...any) string { return fmt.Sprintf(f, a...) }
 

@@ -529,7 +529,7 @@ func TestGatedJobsCarryTheConditionTheirPolicyModels(t *testing.T) {
 				}
 				continue
 			}
-			if j.If == nil || normalize(*j.If) != expected[p[1]] {
+			if j.If == nil || !ifSame(*j.If, expected[p[1]]) {
 				t.Fatalf("%s:%s no longer matches the '%s' policy that %s passes to the script; got %v", g.path, p[0], p[1], g.gate, j.If)
 			}
 		}

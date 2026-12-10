@@ -239,3 +239,178 @@ func shellCommands(text string) string {
 	}
 	return strings.Join(out, "\n")
 }
+
+// ifNode is a parsed GitHub `if:` expression: an atom, or an && / || node over its terms.
+type ifNode struct {
+	op   string
+	atom string
+	kids []*ifNode
+}
+
+// ifSquash collapses whitespace runs outside single-quoted strings and trims the ends.
+func ifSquash(s string) string {
+	var b strings.Builder
+	inQuote, space := false, false
+	for _, r := range strings.TrimSpace(s) {
+		if r == '\'' {
+			inQuote = !inQuote
+		}
+		if !inQuote && (r == ' ' || r == '\t' || r == '\n' || r == '\r') {
+			space = true
+			continue
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// ifStripExpr drops a `${{ }}` wrapper, then squashes whitespace.
+func ifStripExpr(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "${{") && strings.HasSuffix(s, "}}") {
+		s = s[3 : len(s)-2]
+	}
+	return ifSquash(s)
+}
+
+// ifCloseOf returns the index of the paren that closes the one at s[open], or -1.
+func ifCloseOf(s string, open int) int {
+	depth, inQuote := 0, false
+	for i := open; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'':
+			inQuote = !inQuote
+		case inQuote:
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// ifSplit splits s on a top-level operator, outside parentheses and quotes.
+func ifSplit(s, op string) []string {
+	var parts []string
+	depth, inQuote, from := 0, false, 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'':
+			inQuote = !inQuote
+		case inQuote:
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case depth == 0 && strings.HasPrefix(s[i:], op):
+			parts = append(parts, strings.TrimSpace(s[from:i]))
+			from = i + len(op)
+			i += len(op) - 1
+		}
+	}
+	return append(parts, strings.TrimSpace(s[from:]))
+}
+
+// ifParseNorm parses a squashed expression; && binds tighter than ||, redundant outer parens go, and same-operator groups flatten.
+func ifParseNorm(s string) *ifNode {
+	for strings.HasPrefix(s, "(") && ifCloseOf(s, 0) == len(s)-1 {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	for _, op := range []string{"||", "&&"} {
+		parts := ifSplit(s, op)
+		if len(parts) < 2 {
+			continue
+		}
+		n := &ifNode{op: op}
+		for _, p := range parts {
+			k := ifParseNorm(p)
+			if k.op == op {
+				n.kids = append(n.kids, k.kids...)
+			} else {
+				n.kids = append(n.kids, k)
+			}
+		}
+		return n
+	}
+	if strings.HasPrefix(s, "!(") && ifCloseOf(s, 1) == len(s)-1 {
+		s = "!(" + ifCanonNode(ifParseNorm(strings.TrimSpace(s[2:len(s)-1]))) + ")"
+	}
+	return &ifNode{atom: s}
+}
+
+// ifCanonNode renders a node with its terms sorted, so reordered terms render alike.
+func ifCanonNode(n *ifNode) string {
+	if n.op == "" {
+		return n.atom
+	}
+	terms := make([]string, len(n.kids))
+	for i, k := range n.kids {
+		terms[i] = ifCanonNode(k)
+		if k.op != "" {
+			terms[i] = "(" + terms[i] + ")"
+		}
+	}
+	sort.Strings(terms)
+	return strings.Join(terms, " "+n.op+" ")
+}
+
+// ifCanon is the order- and whitespace-insensitive form of an `if:` expression.
+func ifCanon(expr string) string { return ifCanonNode(ifParseNorm(ifStripExpr(expr))) }
+
+// ifTerms returns the top-level operator ("" for a single term) and the sorted canonical terms.
+func ifTerms(expr string) (op string, terms []string) {
+	n := ifParseNorm(ifStripExpr(expr))
+	if n.op == "" {
+		return "", []string{ifCanonNode(n)}
+	}
+	for _, k := range n.kids {
+		c := ifCanonNode(k)
+		if k.op != "" {
+			c = "(" + c + ")"
+		}
+		terms = append(terms, c)
+	}
+	sort.Strings(terms)
+	return n.op, terms
+}
+
+// ifSame reports whether two expressions hold the same terms under the same operators.
+func ifSame(a, b string) bool { return ifCanon(a) == ifCanon(b) }
+
+// ifAndTerms returns the top-level && terms; any other expression is one term.
+func ifAndTerms(expr string) []string {
+	if op, terms := ifTerms(expr); op == "&&" || op == "" {
+		return terms
+	}
+	return []string{ifCanon(expr)}
+}
+
+// ifHoldsGate reports whether every top-level && term of gate is a top-level && term of expr.
+func ifHoldsGate(expr, gate string) bool {
+	have := map[string]bool{}
+	for _, t := range ifAndTerms(expr) {
+		have[t] = true
+	}
+	for _, t := range ifAndTerms(gate) {
+		if !have[t] {
+			return false
+		}
+	}
+	return true
+}
+
+// prDocsGateExpr gates go.yml's integration-selection step to a pull request that is not docs-only.
+const prDocsGateExpr = "github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'"
+
+const legGateExpr = "needs.go-quality-plan.outputs.draft_skip != 'true'"
+
+// legGateIf reports whether a go-quality-leg job `if:` is the draft_skip gate.
+func legGateIf(v any) bool { return ifSame(asString(v), legGateExpr) }

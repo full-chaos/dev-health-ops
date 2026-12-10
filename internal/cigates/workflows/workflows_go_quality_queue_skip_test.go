@@ -345,7 +345,7 @@ func TestGoQualityLegSkipIsPushOnlyNeverStaticAndKeepsReceipts(t *testing.T) {
 	if asString(pinJob(doc, "go-quality")["name"]) != "go-quality" {
 		t.Error("the fan-in must keep the name go-quality")
 	}
-	if got, has := leg["if"]; has && asString(got) != "needs.go-quality-plan.outputs.draft_skip != 'true'" {
+	if got, has := leg["if"]; has && !legGateIf(got) {
 		t.Error("a job-level if on the legs would report them skipped")
 	}
 	var names []string

@@ -66,7 +66,7 @@ func codeqlRefreshDefects(t *testing.T, root string) []string {
 		add("job refresh-target is absent")
 		return out
 	}
-	if got, want := asString(target["if"]), "github.event_name == 'workflow_dispatch' && inputs.pr != ''"; got != want {
+	if got, want := asString(target["if"]), "github.event_name == 'workflow_dispatch' && inputs.pr != ''"; !ifSame(got, want) {
 		add("refresh-target if is %q, want %q", got, want)
 	}
 	if got, want := strMap(target["permissions"]), map[string]string{"contents": "read", "pull-requests": "read"}; !reflect.DeepEqual(got, want) {
@@ -152,7 +152,7 @@ func codeqlRefreshDefects(t *testing.T, root string) []string {
 	} else {
 		menv := strMap(moved["env"])
 		mrun := shellCode(asString(moved["run"]))
-		if asString(moved["if"]) != "needs.refresh-target.outputs.sha != ''" || menv["ANALYSED_SHA"] != "${{ needs.refresh-target.outputs.sha }}" || menv["PR"] != "${{ inputs.pr }}" ||
+		if !ifSame(asString(moved["if"]), "needs.refresh-target.outputs.sha != ''") || menv["ANALYSED_SHA"] != "${{ needs.refresh-target.outputs.sha }}" || menv["PR"] != "${{ inputs.pr }}" ||
 			!strings.Contains(mrun, `now=$(gh api "repos/${REPO}/git/ref/pull/${PR}/merge" --jq '.object.sha')`) ||
 			!strings.Contains(mrun, `if [ "${now}" != "${ANALYSED_SHA}" ]; then`) ||
 			!strings.Contains(mrun, "stale merge sha, re-dispatch") || !strings.Contains(mrun, "exit 1") {

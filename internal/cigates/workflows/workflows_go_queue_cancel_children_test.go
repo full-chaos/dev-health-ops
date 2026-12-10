@@ -43,7 +43,7 @@ func cancelJobDefectsNeeds(doc yamlMap, key, wantNeeds string) []string {
 	if got := fmt.Sprint(job["needs"]); got != wantNeeds {
 		out = append(out, "needs is "+got+", want exactly "+wantNeeds)
 	}
-	if got := asString(job["if"]); got != cancelIf {
+	if got := asString(job["if"]); !ifSame(got, cancelIf) {
 		out = append(out, fmt.Sprintf("if is %q, want %q", got, cancelIf))
 	}
 	if job["continue-on-error"] != true {

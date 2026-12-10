@@ -49,7 +49,7 @@ func imageReuseViolations(t *testing.T, root string) []string {
 		return []string{"go.yml has no go-container-build job: the Go images are built once per consumer"}
 	}
 	smoke := pinJob(goDoc, "go-container-smoke")
-	if strings.TrimSpace(asString(build["if"])) != strings.TrimSpace(asString(smoke["if"])) {
+	if !ifSame(asString(build["if"]), asString(smoke["if"])) {
 		add("go-container-build's if must be exactly go-container-smoke's (heavy gate + docs-only skip)")
 	}
 	outputs := asMap(build["outputs"])

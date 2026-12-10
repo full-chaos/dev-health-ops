@@ -575,12 +575,20 @@ func TestAuthCorpusSocialUnownedLegRunsOnTheEventsOfTheNokeysLeg(t *testing.T) {
 			}
 		}
 	}
+	hasCondition := func(want string) bool {
+		for cond := range conditions {
+			if ifSame(cond, want) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, want := range []string{"matrix.leg == 'acp-nokeys'"} {
-		if conditions[want] == "" {
+		if !hasCondition(want) {
 			t.Errorf("no step with the exact condition %q (found %v)", want, conditions)
 		}
 	}
-	if conditions["matrix.leg != 'acp-nokeys'"] == "" {
+	if !hasCondition("matrix.leg != 'acp-nokeys'") {
 		t.Errorf("the plain run step must exclude the negative leg, found %v", conditions)
 	}
 }
@@ -612,11 +620,7 @@ func TestAuthCorpusNokeysCommandIsAnEnabledStepOfItsLeg(t *testing.T) {
 		if !ok {
 			return false
 		}
-		cond = strings.TrimSpace(cond)
-		if strings.HasPrefix(cond, "${{") && strings.HasSuffix(cond, "}}") {
-			cond = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(cond, "${{"), "}}"))
-		}
-		return cond == "matrix.leg == 'acp-nokeys'"
+		return ifSame(cond, "matrix.leg == 'acp-nokeys'")
 	}
 	carrying := 0
 	for _, step := range job.Steps {

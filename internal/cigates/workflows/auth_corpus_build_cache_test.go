@@ -120,7 +120,7 @@ func authCorpusCacheViolations(doc yamlMap, hcl string) []string {
 		}
 	}
 	seed := asMap(jobs["auth-corpus-image-cache"])
-	if cond := asString(seed["if"]); cond != seedIf {
+	if cond := asString(seed["if"]); !ifSame(cond, seedIf) {
 		add("auth-corpus-image-cache must run only on a push to main of this repository, got if: %q", cond)
 	}
 	if perms := asMap(seed["permissions"]); len(perms) != 1 || asString(perms["contents"]) != "read" {

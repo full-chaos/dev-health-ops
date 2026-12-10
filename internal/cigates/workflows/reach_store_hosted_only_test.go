@@ -39,7 +39,7 @@ func reachStoreViolations(t *testing.T, root string) []string {
 		ifc := strings.Join(strings.Fields(asString(s["if"])), " ")
 		isCache := usesAction(s, "actions/cache") || usesAction(s, "actions/cache/restore") || usesAction(s, "actions/cache/save")
 		if isCache && strings.Contains(path, "plan-reads-reach") {
-			if !strings.Contains(ifc, reachStoreHostedIf) {
+			if !ifHoldsGate(ifc, reachStoreHostedIf) {
 				add("the reach store step %q must run on GitHub-hosted plan-reads legs only (if: %q), got %q", asString(s["name"]), reachStoreHostedIf, ifc)
 			}
 			switch {
@@ -69,7 +69,7 @@ func reachStoreViolations(t *testing.T, root string) []string {
 			if path != reachStorePath {
 				add("the reach store upload path %q must be %s", path, reachStorePath)
 			}
-			if ifc != reachStorePushIf {
+			if !ifSame(ifc, reachStorePushIf) {
 				add("the reach store upload condition must be exactly %q, got %q", reachStorePushIf, ifc)
 			}
 			want := "actions/upload-artifact@" + uploadActionSHA
@@ -86,7 +86,7 @@ func reachStoreViolations(t *testing.T, root string) []string {
 				add("the reach store upload must fail on an empty store (if-no-files-found: error, got %q)", got)
 			}
 			for _, part := range []string{"success()", reachStoreHostedIf, "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "github.repository == 'full-chaos/dev-health-ops'"} {
-				if !strings.Contains(ifc, part) {
+				if !ifHoldsGate(ifc, part) {
 					add("the reach store upload condition %q does not hold %s", ifc, part)
 				}
 			}
@@ -97,7 +97,7 @@ func reachStoreViolations(t *testing.T, root string) []string {
 		if strings.Contains(asString(s["run"]), "PLAN_READS_REACH_CACHE=") {
 			exports++
 			hash = s
-			if ifc != reachStoreHostedIf {
+			if !ifSame(ifc, reachStoreHostedIf) {
 				add("the step that exports PLAN_READS_REACH_CACHE must run on GitHub-hosted plan-reads legs only (if: %q), got %q", reachStoreHostedIf, ifc)
 			}
 		}
@@ -138,7 +138,7 @@ func reachStoreViolations(t *testing.T, root string) []string {
 	}
 	// A merge-queue run and a push to main must not read a store: the restore is pull_request only, and the tool is told to
 	// compute fresh on every other event.
-	if ifc := strings.Join(strings.Fields(asString(restore["if"])), " "); ifc != reachStoreHostedIf+" && github.event_name == 'pull_request'" {
+	if ifc := strings.Join(strings.Fields(asString(restore["if"])), " "); !ifSame(ifc, reachStoreHostedIf+" && github.event_name == 'pull_request'") {
 		add("the reach store restore must run on pull_request only, if: %q + \" && github.event_name == 'pull_request'\", got %q", reachStoreHostedIf, ifc)
 	}
 	run := asString(hash["run"])
@@ -161,7 +161,7 @@ func reachStoreViolations(t *testing.T, root string) []string {
 		}
 	}
 	cond := asString(save["if"])
-	if got := strings.Join(strings.Fields(cond), " "); got != reachStorePushIf {
+	if got := strings.Join(strings.Fields(cond), " "); !ifSame(got, reachStorePushIf) {
 		add("the reach store save condition must be exactly %q, got %q", reachStorePushIf, got)
 	}
 	for _, part := range []string{"success()", "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "runner.environment == 'github-hosted'"} {

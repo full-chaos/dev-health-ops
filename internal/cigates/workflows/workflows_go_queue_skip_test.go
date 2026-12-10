@@ -255,7 +255,7 @@ func TestMergeGroupPlansTheSameIntegrationShardsAsAMainPush(t *testing.T) {
 				t.Errorf("selection step if %q: a merge_group run must plan the full set", condition)
 			}
 		case "Skip the integration shards for a docs-only change":
-			if condition != "steps.docs.outputs.docs_only == 'true'" {
+			if !ifSame(condition, "steps.docs.outputs.docs_only == 'true'") {
 				t.Errorf("docs-only skip step if %q: only the docs-only verdict may skip", condition)
 			}
 		case queueSkipStep:

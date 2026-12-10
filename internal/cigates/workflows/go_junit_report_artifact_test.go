@@ -44,7 +44,7 @@ func junitReportViolations(t *testing.T, root string) []string {
 	for _, f := range junitFanIns {
 		doc := loadWf(t, root, f.file)
 		bestEffort := func(what string, s yamlMap) {
-			if !strings.HasPrefix(asString(s["if"]), "always()") {
+			if !ifHoldsGate(asString(s["if"]), "always()") {
 				out = append(out, f.file+": "+what+" must run with if: always() (a failing leg still reports)")
 			}
 			if s["continue-on-error"] != true {
@@ -315,21 +315,17 @@ func TestGoQualityJUnitGuardWorkflow(t *testing.T) {
 		if !(mergeIndex < auditIndex && auditIndex < uploadIndex) {
 			t.Fatalf("%q between %q and %q=false", auditName, mergeName, uploadName)
 		}
-		condition := func(step yamlMap) string {
-			value := normalize(asString(step["if"]))
-			return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(value, "${{"), "}}"))
-		}
 		wantGate := "success() && needs.go-quality-plan.result == 'success' && needs.go-quality-leg.result == 'success' && " +
 			"needs.go-quality-plan.outputs.draft_skip != 'true' && needs.go-quality-plan.outputs.verdict != 'NONE' && " +
 			"needs.go-quality-plan.outputs.queue_run == ''"
 		audit := steps[auditIndex]
-		if condition(audit) != wantGate {
+		if !ifSame(asString(audit["if"]), wantGate) {
 			t.Errorf("%q: uses the green-legs gate=false", auditName)
 		}
 		if _, exists := audit["continue-on-error"]; exists {
 			t.Errorf("%q: has continue-on-error=true", auditName)
 		}
-		if condition(steps[uploadIndex]) != "always()" {
+		if !ifSame(asString(steps[uploadIndex]["if"]), "always()") {
 			t.Errorf("%q: uses always()=false", uploadName)
 		}
 
@@ -339,7 +335,7 @@ func TestGoQualityJUnitGuardWorkflow(t *testing.T) {
 		for _, step := range steps[mergeIndex+1 : auditIndex] {
 			with := asMap(step["with"])
 			if asString(step["uses"]) == setupUses && strings.HasPrefix(setupUses, "actions/setup-go@") &&
-				pinnedAction.MatchString(setupUses) && condition(step) == wantGate &&
+				pinnedAction.MatchString(setupUses) && ifSame(asString(step["if"]), wantGate) &&
 				asString(with["go-version-file"]) == "go.mod" && with["cache"] == false {
 				goSetup = true
 				break

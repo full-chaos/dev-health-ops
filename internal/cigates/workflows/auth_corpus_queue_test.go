@@ -96,7 +96,7 @@ func authCorpusQueueViolations(t *testing.T, root string) []string {
 	if !reflect.DeepEqual(asList(job["needs"]), []any{"auth-changes"}) {
 		out = append(out, fmt.Sprintf("auth-corpus-queue.needs must be [auth-changes], got %v", job["needs"]))
 	}
-	if got := asString(job["if"]); got != corpusQueueIf {
+	if got := asString(job["if"]); !ifSame(got, corpusQueueIf) {
 		out = append(out, fmt.Sprintf("auth-corpus-queue.if must be exactly %q, got %q", corpusQueueIf, got))
 	}
 	if !strings.Contains(text, corpusPRRelevance) {

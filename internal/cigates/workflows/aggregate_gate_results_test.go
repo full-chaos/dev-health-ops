@@ -478,7 +478,7 @@ func TestGateJobConsumesChangesAndCallsTheSharedScript(t *testing.T) {
 			if got := needsOf(t, j); strings.Join(got, ",") != strings.Join(want, ",") {
 				t.Fatalf("%s needs = %v, want %v", g.gate, got, want)
 			}
-			if j.If == nil || normalize(*j.If) != "always()" {
+			if j.If == nil || !ifSame(*j.If, "always()") {
 				t.Fatalf("%s must run under `always()`, got %v", g.gate, j.If)
 			}
 			var step *workflowStep
@@ -572,7 +572,7 @@ func TestPathFilterIsNotRunOnManualDispatch(t *testing.T) {
 	for _, g := range gates {
 		wf := loadWorkflow(t, g.path)
 		s := filterStep(t, wf)
-		if s.If == nil || normalize(*s.If) != "github.event_name != 'workflow_dispatch'" {
+		if s.If == nil || !ifSame(*s.If, "github.event_name != 'workflow_dispatch'") {
 			t.Fatalf("%s: the filter step must not run on workflow_dispatch; got %v", g.path, s.If)
 		}
 	}

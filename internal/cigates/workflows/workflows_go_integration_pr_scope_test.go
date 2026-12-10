@@ -65,7 +65,7 @@ func TestIntegrationShardsSkipOnPullRequestWiring(t *testing.T) {
 		t.Errorf("selection step if %v: the main push must never be judged, and a docs-only change keeps the docs step's NONE", step["if"])
 	}
 	docs, count := stepNamed(pinJob(doc, "go-storage-integration-plan"), "Skip the integration shards for a docs-only change")
-	if count != 1 || docs["if"] != "steps.docs.outputs.docs_only == 'true'" || !strings.Contains(asString(docs["run"]), "printf 'NONE\\n'") {
+	if count != 1 || !ifSame(asString(docs["if"]), "steps.docs.outputs.docs_only == 'true'") || !strings.Contains(asString(docs["run"]), "printf 'NONE\\n'") {
 		t.Errorf("the plan job must turn a docs-only verdict into a NONE selection, got %v", docs)
 	}
 	text := string(raw)

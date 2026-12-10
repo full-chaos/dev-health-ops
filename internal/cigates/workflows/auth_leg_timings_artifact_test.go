@@ -37,7 +37,7 @@ func authLegTimingsViolations(t *testing.T, root string) []string {
 			add("go-auth-service.yml:%s: the order must be leg run, reduction, upload (got %d, %d, %d)", job, runAt, reduceAt, uploadAt)
 		}
 		for name, step := range map[string]yamlMap{"reduction": reduce, "upload": upload} {
-			if cond := asString(step["if"]); cond != "always() && github.event_name != 'pull_request'" {
+			if cond := asString(step["if"]); !ifSame(cond, "always() && github.event_name != 'pull_request'") {
 				add("go-auth-service.yml:%s: the timings %s condition is %q, want always() && github.event_name != 'pull_request'", job, name, cond)
 			}
 			if step["continue-on-error"] != true {

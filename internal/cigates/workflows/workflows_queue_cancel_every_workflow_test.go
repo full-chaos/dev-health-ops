@@ -2,8 +2,6 @@ package workflows_test
 
 import (
 	"fmt"
-	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -75,71 +73,76 @@ func TestQueueCancelEveryWorkflowCarriesTheJob(t *testing.T) {
 	}
 }
 
-func plantCancelJob(t *testing.T, root, wf, old, repl string) yamlMap {
+// cancelPlantSet replaces the value of a key that must already be in m: a plant on an absent key would prove nothing.
+func cancelPlantSet(t *testing.T, m yamlMap, key string, v any) {
 	t.Helper()
-	text := readFile(t, filepath.Join(root, ".github", "workflows", wf))
-	idx := strings.Index(text, "\n  "+cancelEveryKey(wf)+":\n")
-	if idx < 0 {
-		t.Fatalf("%s: no %s job to plant a defect in", wf, cancelEveryKey(wf))
+	if _, ok := m[key]; !ok {
+		t.Fatalf("planted defect did not land: no key %q", key)
 	}
-	head, tail := text[:idx], text[idx:]
-	if !strings.Contains(tail, old) {
-		t.Fatalf("%s: planted defect did not land: %q", wf, old)
-	}
-	return parseYAML(t, head+strings.Replace(tail, old, repl, 1), wf)
+	m[key] = v
 }
 
 func TestQueueCancelEveryWorkflowNegativeControls(t *testing.T) {
 	root := rootOf(t)
-	dropLastNeed := regexp.MustCompile(`(?m)^    needs: \[(.*), [^,\]]+\]$`)
+	laterJob := func(needs ...any) yamlMap {
+		job := yamlMap{"runs-on": "ubuntu-latest", "steps": []any{yamlMap{"run": "echo later"}}}
+		if len(needs) > 0 {
+			job["needs"] = needs
+		}
+		return job
+	}
 	plants := []struct {
 		name string
-		do   func(t *testing.T, wf string) yamlMap
+		do   func(t *testing.T, doc yamlMap, key string)
 	}{
-		{"job missing", func(t *testing.T, wf string) yamlMap {
-			return plantCancelJob(t, root, wf, "\n  "+cancelEveryKey(wf)+":\n", "\n  "+cancelEveryKey(wf)+"-x:\n")
+		{"job missing", func(t *testing.T, doc yamlMap, key string) {
+			jobs := jobsOf(doc)
+			jobs[key+"-x"] = jobs[key]
+			delete(jobs, key)
 		}},
-		{"needs missing one job", func(t *testing.T, wf string) yamlMap {
-			text := readFile(t, filepath.Join(root, ".github", "workflows", wf))
-			idx := strings.Index(text, "\n  "+cancelEveryKey(wf)+":\n")
-			if idx < 0 || !dropLastNeed.MatchString(text[idx:]) {
-				t.Fatalf("%s: needs line to plant in not found", wf)
+		{"needs missing one job", func(t *testing.T, doc yamlMap, key string) {
+			job := asMap(jobsOf(doc)[key])
+			needs := asList(job["needs"])
+			if len(needs) < 2 {
+				t.Fatal("planted defect did not land: fewer than two needs to drop one from")
 			}
-			return parseYAML(t, text[:idx]+dropLastNeed.ReplaceAllString(text[idx:], "    needs: [$1]"), wf)
+			job["needs"] = needs[:len(needs)-1]
 		}},
-		{"job added later without the needs edge", func(t *testing.T, wf string) yamlMap {
-			text := readFile(t, filepath.Join(root, ".github", "workflows", wf))
-			return parseYAML(t, text+"\n  later-job:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo later\n", wf)
+		{"job added later without the needs edge", func(t *testing.T, doc yamlMap, key string) {
+			jobsOf(doc)["later-job"] = laterJob()
 		}},
-		{"another job needs the cancel job", func(t *testing.T, wf string) yamlMap {
-			text := readFile(t, filepath.Join(root, ".github", "workflows", wf))
-			return parseYAML(t, text+"\n  later-job:\n    needs: ["+cancelEveryKey(wf)+"]\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo later\n", wf)
+		{"another job needs the cancel job", func(t *testing.T, doc yamlMap, key string) {
+			jobsOf(doc)["later-job"] = laterJob(key)
 		}},
-		{"contents widened to write", func(t *testing.T, wf string) yamlMap {
-			return plantCancelJob(t, root, wf, "      contents: read\n", "      contents: write\n")
+		{"contents widened to write", func(t *testing.T, doc yamlMap, key string) {
+			cancelPlantSet(t, asMap(asMap(jobsOf(doc)[key])["permissions"]), "contents", "write")
 		}},
-		{"extra permission", func(t *testing.T, wf string) yamlMap {
-			return plantCancelJob(t, root, wf, "      contents: read\n", "      contents: read\n      packages: write\n")
+		{"extra permission", func(t *testing.T, doc yamlMap, key string) {
+			asMap(asMap(jobsOf(doc)[key])["permissions"])["packages"] = "write"
 		}},
-		{"checkout ref is the merge group sha", func(t *testing.T, wf string) yamlMap {
-			return plantCancelJob(t, root, wf, "ref: "+cancelCheckoutRef, "ref: ${{ github.sha }}")
+		{"checkout ref is the merge group sha", func(t *testing.T, doc yamlMap, key string) {
+			cancelPlantSet(t, asMap(stepsOf(jobsOf(doc)[key])[0]["with"]), "ref", "${{ github.sha }}")
 		}},
-		{"checkout ref is the merge group head sha", func(t *testing.T, wf string) yamlMap {
-			return plantCancelJob(t, root, wf, "ref: "+cancelCheckoutRef, "ref: ${{ github.event.merge_group.head_sha }}")
+		{"checkout ref is the merge group head sha", func(t *testing.T, doc yamlMap, key string) {
+			cancelPlantSet(t, asMap(stepsOf(jobsOf(doc)[key])[0]["with"]), "ref", "${{ github.event.merge_group.head_sha }}")
 		}},
-		{"persist-credentials true", func(t *testing.T, wf string) yamlMap {
-			return plantCancelJob(t, root, wf, "persist-credentials: false", "persist-credentials: true")
+		{"persist-credentials true", func(t *testing.T, doc yamlMap, key string) {
+			cancelPlantSet(t, asMap(stepsOf(jobsOf(doc)[key])[0]["with"]), "persist-credentials", true)
 		}},
-		{"if is only failure()", func(t *testing.T, wf string) yamlMap {
-			return plantCancelJob(t, root, wf, "if: "+cancelIf, "if: failure()")
+		{"if is only failure()", func(t *testing.T, doc yamlMap, key string) {
+			cancelPlantSet(t, asMap(jobsOf(doc)[key]), "if", "failure()")
 		}},
-		{"continue-on-error removed", func(t *testing.T, wf string) yamlMap {
-			return plantCancelJob(t, root, wf, "    continue-on-error: true\n", "")
+		{"continue-on-error removed", func(t *testing.T, doc yamlMap, key string) {
+			job := asMap(jobsOf(doc)[key])
+			cancelPlantSet(t, job, "continue-on-error", nil)
+			delete(job, "continue-on-error")
 		}},
 	}
 	for _, wf := range cancelEveryWorkflows {
 		for _, p := range plants {
-			if len(cancelEveryDefects(p.do(t, wf), cancelEveryKey(wf))) == 0 {
+			doc := loadWf(t, root, wf)
+			p.do(t, doc, cancelEveryKey(wf))
+			if len(cancelEveryDefects(doc, cancelEveryKey(wf))) == 0 {
 				t.Errorf("%s: planted defect %q was not caught", wf, p.name)
 			}
 		}

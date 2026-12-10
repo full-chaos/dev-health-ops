@@ -264,9 +264,9 @@ func TestComposeWorkloadBootstrapMounts(t *testing.T) {
 	}
 }
 
-var composeDefault = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*):-([^}]*)\}`)
+var composeDefault = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*):?-([^}]*)\}`)
 
-// expandDefaults resolves ${VAR:-default} to its default, as compose does with the variable unset.
+// expandDefaults resolves ${VAR:-default} and ${VAR-default} to the default, as compose does with the variable unset.
 func expandDefaults(s string, set map[string]string) string {
 	return composeDefault.ReplaceAllStringFunc(s, func(m string) string {
 		sub := composeDefault.FindStringSubmatch(m)

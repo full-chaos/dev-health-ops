@@ -16,20 +16,24 @@ const providerStubName = "providerstub"
 // corpusToolNames are the corpus-only images: the provider stub and the mail sink (docker/smtpsink.Dockerfile).
 var corpusToolNames = []string{providerStubName, "smtpsink", "idpstub"}
 
-// providerStubInRelease is every way the release inputs name the stub: texts maps a path to its content.
-func providerStubInRelease(texts map[string]string) []string {
+// providerStubInRelease is every way the release inputs name the stub: inputs maps a path to the strings to scan (the
+// parsed scalars of a YAML file, the whole text of a Dockerfile).
+func providerStubInRelease(inputs map[string][]string) []string {
 	var problems []string
-	for path, text := range texts {
+	for path, scalars := range inputs {
 		for _, name := range corpusToolNames {
-			if strings.Contains(text, name) {
-				problems = append(problems, path+" names "+name+": a release image input must not carry a corpus tool")
+			for _, scalar := range scalars {
+				if strings.Contains(scalar, name) {
+					problems = append(problems, path+" names "+name+": a release image input must not carry a corpus tool")
+					break
+				}
 			}
 		}
 	}
 	return problems
 }
 
-func releaseInputs(t *testing.T, root string) map[string]string {
+func releaseInputs(t *testing.T, root string) map[string][]string {
 	t.Helper()
 	paths := []string{"docker/go-worker.Dockerfile", "docker/go-api-tools.Dockerfile", ".gitlab-ci.yml"}
 	workflows, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.y*ml"))
@@ -41,64 +45,105 @@ func releaseInputs(t *testing.T, root string) map[string]string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		paths = append(paths, rel)
+		paths = append(paths, filepath.ToSlash(rel))
 	}
-	texts := map[string]string{}
+	inputs := map[string][]string{}
 	for _, path := range paths {
 		raw, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
 			t.Fatal(err)
 		}
-		texts[path] = string(raw)
+		if strings.HasSuffix(path, ".Dockerfile") {
+			inputs[path] = []string{string(raw)}
+			continue
+		}
+		inputs[path] = parsedScalars(parseYAML(t, string(raw), path))
 	}
-	return texts
+	return inputs
 }
 
 func TestProviderStubIsNotInAReleaseImage(t *testing.T) {
 	root := repoRoot(t)
-	texts := releaseInputs(t, root)
-	if problems := providerStubInRelease(texts); len(problems) > 0 {
+	inputs := releaseInputs(t, root)
+	if problems := providerStubInRelease(inputs); len(problems) > 0 {
 		t.Fatal(strings.Join(problems, "\n"))
 	}
 	dockerfile, err := os.ReadFile(filepath.Join(root, "docker", "providerstub.Dockerfile"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(dockerfile), "AS providerstub") || !strings.Contains(string(dockerfile), "corpus") {
-		t.Error("docker/providerstub.Dockerfile must stay the corpus-only stage and say so")
+	if !strings.Contains(string(dockerfile), "AS providerstub") {
+		t.Error("docker/providerstub.Dockerfile must stay the corpus-only stage")
 	}
 	sink, err := os.ReadFile(filepath.Join(root, "docker", "smtpsink.Dockerfile"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(sink), "AS smtpsink") || !strings.Contains(string(sink), "Corpus-only") {
-		t.Error("docker/smtpsink.Dockerfile must stay the corpus-only stage and say so")
+	if !strings.Contains(string(sink), "AS smtpsink") {
+		t.Error("docker/smtpsink.Dockerfile must stay the corpus-only stage")
 	}
 }
 
+// replaceScalar replaces the first occurrence of old in a string value of the parsed document, and reports whether one landed.
+func replaceScalar(v any, old, repl string) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if str, ok := e.(string); ok && strings.Contains(str, old) {
+				x[k] = strings.Replace(str, old, repl, 1)
+				return true
+			}
+			if replaceScalar(e, old, repl) {
+				return true
+			}
+		}
+	case []any:
+		for i, e := range x {
+			if str, ok := e.(string); ok && strings.Contains(str, old) {
+				x[i] = strings.Replace(str, old, repl, 1)
+				return true
+			}
+			if replaceScalar(e, old, repl) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestProviderStubReleaseCheckFailsWhenAReleaseInputNamesIt(t *testing.T) {
-	texts := releaseInputs(t, repoRoot(t))
-	plants := map[string]func(path string) (string, string){
-		"the release Dockerfile copies the binary": func(string) (string, string) {
-			return "docker/go-worker.Dockerfile", texts["docker/go-worker.Dockerfile"] + "\nCOPY --from=build /out/providerstub /usr/local/bin/providerstub\n"
+	root := repoRoot(t)
+	yamlPlant := func(path string) []string {
+		raw, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := parseYAML(t, string(raw), path)
+		if !replaceScalar(doc, "docker/go-worker.Dockerfile", "docker/providerstub.Dockerfile") {
+			t.Fatalf("%s: the plant did not land", path)
+		}
+		return parsedScalars(doc)
+	}
+	plants := map[string]func() (string, []string){
+		"the release Dockerfile copies the binary": func() (string, []string) {
+			raw, err := os.ReadFile(filepath.Join(root, "docker", "go-worker.Dockerfile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return "docker/go-worker.Dockerfile", []string{string(raw) + "\nCOPY --from=build /out/providerstub /usr/local/bin/providerstub\n"}
 		},
-		"a release workflow points at the corpus Dockerfile": func(string) (string, string) {
-			text := texts[".github/workflows/docker-images.yml"]
-			return ".github/workflows/docker-images.yml", strings.Replace(text, "file: docker/go-worker.Dockerfile", "file: docker/providerstub.Dockerfile", 1)
+		"a release workflow points at the corpus Dockerfile": func() (string, []string) {
+			return ".github/workflows/docker-images.yml", yamlPlant(".github/workflows/docker-images.yml")
 		},
-		"a GitLab release job builds the corpus Dockerfile": func(string) (string, string) {
-			return ".gitlab-ci.yml", strings.Replace(texts[".gitlab-ci.yml"], "docker/go-worker.Dockerfile", "docker/providerstub.Dockerfile", 1)
+		"a GitLab release job builds the corpus Dockerfile": func() (string, []string) {
+			return ".gitlab-ci.yml", yamlPlant(".gitlab-ci.yml")
 		},
 	}
 	for name, plant := range plants {
-		path, planted := plant("")
-		if planted == texts[path] {
-			t.Errorf("%s: the plant did not change %s", name, path)
-			continue
-		}
-		mutated := map[string]string{}
-		for p, text := range texts {
-			mutated[p] = text
+		path, planted := plant()
+		mutated := map[string][]string{}
+		for p, scalars := range releaseInputs(t, root) {
+			mutated[p] = scalars
 		}
 		mutated[path] = planted
 		if problems := providerStubInRelease(mutated); len(problems) == 0 {

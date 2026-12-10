@@ -44,21 +44,56 @@ func boolish(v any) bool {
 
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// runIsCommand reports whether a run value, comments and echo/printf lines aside, is the one command want: no
-// other command line and no line continuation, so a conditional, a heredoc or printf arguments never count.
+// runIsCommand reports whether a run value is the one command want: every other non-blank line is a comment or a lone
+// echo/printf whose arguments cannot run, chain, redirect or open a quote or heredoc that spans lines.
 func runIsCommand(run, want string) bool {
-	var cmds []string
-	for _, l := range strings.Split(shellCode(run), "\n") {
-		if strings.HasSuffix(strings.TrimRight(l, " \t"), "\\") {
+	n := 0
+	for _, raw := range strings.Split(run, "\n") {
+		l := strings.TrimSpace(raw)
+		switch {
+		case l == "" || strings.HasPrefix(l, "#"):
+		case printLineInert(l):
+		case squash(shellCode(l)) == want:
+			n++
+		default:
 			return false
 		}
 	}
-	for _, l := range strings.Split(shellCommands(run), "\n") {
-		if s := squash(l); s != "" {
-			cmds = append(cmds, s)
+	return n == 1
+}
+
+// printLineInert reports whether a line is a lone echo or printf: its quotes close on the line, it does not end in a
+// continuation, and outside a trailing comment it has no ; & | < > (unquoted) and no backtick or $( (anywhere).
+func printLineInert(l string) bool {
+	f := strings.Fields(l)
+	if len(f) == 0 || (f[0] != "echo" && f[0] != "printf") || strings.HasSuffix(l, "\\") {
+		return false
+	}
+	var q byte
+	for i := 0; i < len(l); i++ {
+		c := l[i]
+		switch {
+		case q == '\'':
+			if c == '\'' {
+				q = 0
+			}
+		case c == '\\':
+			i++
+		case c == '`' || (c == '$' && i+1 < len(l) && l[i+1] == '('):
+			return false
+		case q == '"':
+			if c == '"' {
+				q = 0
+			}
+		case c == '\'' || c == '"':
+			q = c
+		case c == '#' && (l[i-1] == ' ' || l[i-1] == '\t'):
+			return true
+		case strings.IndexByte(";&|<>", c) >= 0:
+			return false
 		}
 	}
-	return len(cmds) == 1 && cmds[0] == want
+	return q == 0
 }
 
 func isGhcrLogin(step yamlMap) bool {
@@ -125,6 +160,9 @@ func ghcrRetryOffenders(job yamlMap) []string {
 		}
 	}
 	last := steps[len(steps)-1]
+	if strings.Contains(asString(last["run"]), "${{") {
+		out = append(out, "the logout run text holds an expression; a logout needs none")
+	}
 	if !runIsCommand(asString(last["run"]), ghcrLogoutRun) {
 		out = append(out, "the last step is not `"+ghcrLogoutRun+"`")
 	} else if !ifSame(asString(last["if"]), "always()") {

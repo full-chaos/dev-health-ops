@@ -660,6 +660,7 @@ kubectl exec dev-health-go-api-tools-oneoff -- \
 
 kubectl exec dev-health-go-api-tools-oneoff -- \
   dho goapi prove -documents /app/go-api/documents.json -org <org> \
+  -edge-url http://dev-health-query-api:8090/graphql \
   -recorded-by <who> -review-evidence '<why>' -artifact-dir /tmp/proof
 
 kubectl delete pod dev-health-go-api-tools-oneoff

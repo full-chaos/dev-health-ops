@@ -742,8 +742,12 @@ func moduleOrCompiled(p string) bool {
 // list of the head) that own a .go file differing between S and HEAD. A .go file under testdata, or in a directory the
 // head no longer has, adds nothing; one in any other directory the go list does not hold refuses the store.
 func openReachStore(root, storePath, sha, mergeBase string, listed map[string]bool) reachStoreInput {
-	miss := func(why string) reachStoreInput { return reachStoreInput{unusable: "miss", status: "miss (" + why + ")"} }
-	refuse := func(why string) reachStoreInput { return reachStoreInput{unusable: "refused", status: "refused (" + why + ")"} }
+	miss := func(why string) reachStoreInput {
+		return reachStoreInput{unusable: "miss", status: "miss (" + why + ")"}
+	}
+	refuse := func(why string) reachStoreInput {
+		return reachStoreInput{unusable: "refused", status: "refused (" + why + ")"}
+	}
 	if storePath == "" {
 		return miss("no store given")
 	}

@@ -337,7 +337,7 @@ func TestOps7556R1Cases(t *testing.T) {
 		{"c1 LEAK mark inside an outer quote", `"The password is abc1234!"`, `"The password is [REDACTED]"`, "abc1234", Counts{Credentials: 1}, "LEAK"},
 		{"c1 LEAK curly apostrophe inside a word", "‘The password is abcd1234x’tail5678’", "‘The password is [REDACTED]’", "tail5678", Counts{Credentials: 1}, "LEAK"},
 		{"c2 COUNT labeled pass rescans the prose marker", `the token: is:"abcd1234`, "", "abcd1234", Counts{}, "COUNT"},
-		{"c2 OVER named limit: email made from the rewrite", `'The password is abcd1234'@example.com`, `'The password is [REDACTED][email-1]`, "abcd1234", Counts{Credentials: 1, Emails: 1}, "OVER"},
+		{"c2 OVER email made from the rewrite", `'The password is abcd1234'@example.com`, `'The password is [email-1]`, "abcd1234", Counts{Emails: 1}, "OVER"},
 		{"c2 COUNT phone split by the rewrite", "the passcode is +12(415) 2125550198", "the passcode is [phone-1]", "", Counts{Phones: 1}, "COUNT"},
 		{"c3 OVER named limit: numeric unscoped pin", "the token is react@18.3.1", "the token is [REDACTED]", "", Counts{Credentials: 1}, "OVER"},
 		{"c3 OVER named limit: build suffix unscoped pin", "the token is pkg@v18.3.1+build9", "the token is [REDACTED]", "", Counts{Credentials: 1}, "OVER"},

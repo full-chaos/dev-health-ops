@@ -14,6 +14,7 @@
 package promptpii
 
 import (
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -132,61 +133,105 @@ func (f *Filter) Text(text string) string {
 	}
 	// Credentials first: a "user:secret@host" URL must be gone before the
 	// e-mail pattern reads "secret@host.example" as an address.
-	filtered := logging.RedactCredentialShapes(text)
-	f.counts.Credentials += strings.Count(filtered, credentialMarker) - strings.Count(text, credentialMarker)
-	filtered, prose := redactProseCredentials(filtered)
-	f.counts.Credentials += prose
+	logged := logging.RedactCredentialShapes(text)
+	f.counts.Credentials += strings.Count(logged, credentialMarker) - strings.Count(text, credentialMarker)
 
-	filtered = labeledSecretPattern.ReplaceAllStringFunc(filtered, func(m string) string {
-		sub := labeledSecretPattern.FindStringSubmatch(m)
-		if strings.Trim(sub[3], `"'`) == credentialMarker {
-			return m
+	// The passes run on a copy; prose values are then decided against the spans they took.
+	passes := f.clone()
+	filtered, spans, extents := passes.runPasses(logged)
+	found := proseCandidates(logged, !strings.Contains(text, credentialMarker))
+	chosen, dropped := decideProse(found, spans, extents)
+	if len(chosen) == 0 {
+		*f = *passes
+		return filtered
+	}
+	return f.emit(logged, spans, dropped, chosen)
+}
+
+func (f *Filter) clone() *Filter {
+	return &Filter{emails: maps.Clone(f.emails), phones: maps.Clone(f.phones), mentions: maps.Clone(f.mentions), counts: f.counts}
+}
+
+// runPasses rewrites logged text pass by pass and returns each decision as a span of logged,
+// plus the whole extent of every labeled, Authorization and bearer match.
+func (f *Filter) runPasses(logged string) (string, []piiSpan, [][2]int) {
+	r := newRewriting(logged)
+	var spans []piiSpan
+	var extents [][2]int
+	var edits []rewriteEdit
+	for _, m := range labeledSecretPattern.FindAllStringSubmatchIndex(r.text, -1) {
+		extents = append(extents, r.span(m[0], m[1]))
+		if strings.Trim(r.text[m[6]:m[7]], `"'`) == credentialMarker {
+			continue
 		}
 		f.counts.Credentials++
-		return sub[1] + sub[2] + credentialMarker
-	})
+		edits = append(edits, rewriteEdit{m[6], m[7], credentialMarker, classCredential, ""})
+	}
+	spans = append(spans, r.apply(edits)...)
 
 	for _, pattern := range []*regexp.Regexp{authorizationPattern, bearerPattern} {
-		pattern := pattern
-		filtered = pattern.ReplaceAllStringFunc(filtered, func(m string) string {
-			sub := pattern.FindStringSubmatch(m)
-			if sub[2] == credentialMarker {
-				return m
+		edits = nil
+		for _, m := range pattern.FindAllStringSubmatchIndex(r.text, -1) {
+			extents = append(extents, r.span(m[0], m[1]))
+			if r.text[m[4]:m[5]] == credentialMarker {
+				continue
 			}
 			f.counts.Credentials++
-			return sub[1] + credentialMarker
-		})
+			edits = append(edits, rewriteEdit{m[4], m[5], credentialMarker, classCredential, ""})
+		}
+		spans = append(spans, r.apply(edits)...)
 	}
 
-	filtered = emailPattern.ReplaceAllStringFunc(filtered, func(m string) string {
-		if isPackagePin(m) {
-			return m
+	edits = nil
+	for _, m := range emailPattern.FindAllStringIndex(r.text, -1) {
+		value := r.text[m[0]:m[1]]
+		if isPackagePin(value) {
+			spans = append(spans, r.keep(m[0], m[1]))
+			continue
 		}
 		f.counts.Emails++
-		return "[email-" + strconv.Itoa(ordinal(f.emails, m)) + "]"
-	})
-	filtered = jiraMentionPattern.ReplaceAllStringFunc(filtered, func(m string) string {
+		edits = append(edits, rewriteEdit{m[0], m[1], "[email-" + strconv.Itoa(ordinal(f.emails, value)) + "]", classEmail, value})
+	}
+	spans = append(spans, r.apply(edits)...)
+
+	edits = nil
+	for _, m := range jiraMentionPattern.FindAllStringIndex(r.text, -1) {
+		value := r.text[m[0]:m[1]]
 		f.counts.Mentions++
-		return "[user-" + strconv.Itoa(ordinal(f.mentions, m)) + "]"
-	})
-	filtered = f.replaceMentions(filtered)
+		edits = append(edits, rewriteEdit{m[0], m[1], "[user-" + strconv.Itoa(ordinal(f.mentions, value)) + "]", classMention, value})
+	}
+	spans = append(spans, r.apply(edits)...)
+
+	if strings.Contains(r.text, "@") {
+		var keeps []piiSpan
+		edits, keeps = f.mentionEdits(r)
+		spans = append(spans, keeps...)
+		spans = append(spans, r.apply(edits)...)
+	}
+
 	for _, pattern := range phonePatterns {
-		filtered = pattern.ReplaceAllStringFunc(filtered, func(m string) string {
-			if digits := countDigits(m); digits < 8 || digits > 15 {
-				return m
+		edits = nil
+		for _, m := range pattern.FindAllStringIndex(r.text, -1) {
+			value := r.text[m[0]:m[1]]
+			if digits := countDigits(value); digits < 8 || digits > 15 {
+				continue
 			}
 			f.counts.Phones++
-			return "[phone-" + strconv.Itoa(ordinal(f.phones, m)) + "]"
-		})
+			edits = append(edits, rewriteEdit{m[0], m[1], "[phone-" + strconv.Itoa(ordinal(f.phones, value)) + "]", classPhone, value})
+		}
+		spans = append(spans, r.apply(edits)...)
 	}
-	filtered = digitRunPattern.ReplaceAllStringFunc(filtered, func(m string) string {
-		if len(m) != plainPhoneDigits {
-			return m
+	edits = nil
+	for _, m := range digitRunPattern.FindAllStringIndex(r.text, -1) {
+		value := r.text[m[0]:m[1]]
+		if len(value) != plainPhoneDigits {
+			continue
 		}
 		f.counts.Phones++
-		return "[phone-" + strconv.Itoa(ordinal(f.phones, m)) + "]"
-	})
-	return filtered
+		edits = append(edits, rewriteEdit{m[0], m[1], "[phone-" + strconv.Itoa(ordinal(f.phones, value)) + "]", classPhone, value})
+	}
+	spans = append(spans, r.apply(edits)...)
+	return r.text, spans, extents
 }
 
 // isPackagePin: "alice@latest" cannot be told from "lodash@latest" and stays; a
@@ -196,12 +241,19 @@ func isPackagePin(m string) bool {
 	return packageNamePattern.MatchString(m[:at]) && pinTagPattern.MatchString(m[at+1:])
 }
 
-// replaceMentions replaces @-mentions outside scoped package pins.
-func (f *Filter) replaceMentions(text string) string {
-	if !strings.Contains(text, "@") {
-		return text
+// mentionEdits replaces @-mentions outside scoped package pins, segment by segment.
+func (f *Filter) mentionEdits(r *rewriting) ([]rewriteEdit, []piiSpan) {
+	text := r.text
+	var edits []rewriteEdit
+	var keeps []piiSpan
+	segment := func(from, to int) {
+		for _, m := range mentionPattern.FindAllStringIndex(text[from:to], -1) {
+			value := text[from+m[0] : from+m[1]]
+			at := strings.IndexByte(value, '@')
+			f.counts.Mentions++
+			edits = append(edits, rewriteEdit{from + m[0] + at, from + m[1], "[user-" + strconv.Itoa(ordinal(f.mentions, value[at:])) + "]", classMention, value[at:]})
+		}
 	}
-	var out strings.Builder
 	last := 0
 	for _, match := range scopedPinPattern.FindAllStringSubmatchIndex(text, -1) {
 		start, end := match[0], match[1]
@@ -211,20 +263,12 @@ func (f *Filter) replaceMentions(text string) string {
 		if !pinTagPattern.MatchString(text[match[2]:match[3]]) {
 			continue
 		}
-		out.WriteString(f.mentionSegment(text[last:start]))
-		out.WriteString(text[start:end])
+		segment(last, start)
+		keeps = append(keeps, r.keep(start, end))
 		last = end
 	}
-	out.WriteString(f.mentionSegment(text[last:]))
-	return out.String()
-}
-
-func (f *Filter) mentionSegment(text string) string {
-	return mentionPattern.ReplaceAllStringFunc(text, func(m string) string {
-		at := strings.IndexByte(m, '@')
-		f.counts.Mentions++
-		return m[:at] + "[user-" + strconv.Itoa(ordinal(f.mentions, m[at:])) + "]"
-	})
+	segment(last, len(text))
+	return edits, keeps
 }
 
 func countDigits(s string) int {

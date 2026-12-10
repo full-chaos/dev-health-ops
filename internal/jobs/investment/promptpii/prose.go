@@ -2,6 +2,8 @@ package promptpii
 
 import (
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -88,10 +90,10 @@ func wordSet(words ...string) map[string]bool {
 	return set
 }
 
-// redactProseCredentials hides unlabeled prose credentials ("the api key is abcd1234") and counts them.
-func redactProseCredentials(text string) (string, int) {
+// proseCandidates returns each prose credential value of text; a rejected value does not hide the words in it.
+func proseCandidates(text string, cutAllowed bool) []proseSpan {
 	if !mayHoldProseCredential(strings.ToLower(text)) {
-		return text, 0
+		return nil
 	}
 	parts := proseParts(text)
 	var found []proseSpan
@@ -108,36 +110,205 @@ func redactProseCredentials(text string) (string, int) {
 			end = start + n
 		}
 		coreStart, coreEnd := proseCore(text, start, end)
-		if counted, ok := proseValueChosen(text[coreStart:coreEnd]); ok {
-			found = append(found, proseSpan{coreStart, coreEnd, counted})
+		counted, ok := proseValueChosen(text[coreStart:coreEnd], cutAllowed)
+		if !ok {
+			continue
 		}
+		found = append(found, proseSpan{coreStart, coreEnd, counted})
 		for i+1 < len(parts) && parts[i+1].start < end {
 			i++
 		}
 	}
-	if len(found) == 0 {
-		return text, 0
-	}
-	extents, values := credentialSpans(text)
-	owned := effectiveSpans(maskSpans(text, values))
-	var out strings.Builder
-	written, count := 0, 0
+	return found
+}
+
+// decideProse drops a value a labeled match covers or a pass span holds whole; spans it holds,
+// overlaps or (a credential) touches are dropped and the value grows over them.
+func decideProse(found []proseSpan, spans []piiSpan, extents [][2]int) ([]proseSpan, []bool) {
+	dropped := make([]bool, len(spans))
+	var chosen []proseSpan
 	for _, v := range found {
-		if intersectsAny(v, extents) || equalsAny(v, owned) {
+		if intersectsAny(v, extents) {
 			continue
 		}
-		out.WriteString(text[written:v.start])
-		out.WriteString(credentialMarker)
-		written = v.end
-		if v.counted {
-			count++
+		var merged []int
+		held := false
+		for grown := true; grown && !held; {
+			grown = false
+			for i, s := range spans {
+				if dropped[i] || s.class == classCredential || slices.Contains(merged, i) || s.end <= v.start || v.end <= s.start {
+					continue
+				}
+				if s.start <= v.start && v.end <= s.end {
+					held = true
+					break
+				}
+				merged = append(merged, i)
+				if s.start < v.start || s.end > v.end {
+					v.start, v.end, grown = min(v.start, s.start), max(v.end, s.end), true
+				}
+			}
+		}
+		for i, s := range spans {
+			if !held && !dropped[i] && s.class == classCredential && (s.end == v.start || v.end == s.start) {
+				merged = append(merged, i)
+				v.start, v.end = min(v.start, s.start), max(v.end, s.end)
+			}
+		}
+		if held || overlapsChosen(v, chosen) {
+			continue
+		}
+		for _, i := range merged {
+			dropped[i] = true
+		}
+		chosen = append(chosen, v)
+	}
+	return chosen, dropped
+}
+
+func overlapsChosen(v proseSpan, chosen []proseSpan) bool {
+	for _, c := range chosen {
+		if v.start < c.end && c.start < v.end {
+			return true
 		}
 	}
-	if written == 0 {
-		return text, 0
+	return false
+}
+
+// emit writes the kept spans of one call left to right; ordinals follow the order the passes gave them.
+func (f *Filter) emit(logged string, spans []piiSpan, dropped []bool, chosen []proseSpan) string {
+	type placement struct {
+		start, end int
+		text       string
 	}
-	out.WriteString(text[written:])
-	return out.String(), count
+	var places []placement
+	for i, s := range spans {
+		if dropped[i] || s.class == classKeep {
+			continue
+		}
+		text := credentialMarker
+		switch s.class {
+		case classCredential:
+			f.counts.Credentials++
+		case classEmail:
+			f.counts.Emails++
+			text = "[email-" + strconv.Itoa(ordinal(f.emails, s.key)) + "]"
+		case classPhone:
+			f.counts.Phones++
+			text = "[phone-" + strconv.Itoa(ordinal(f.phones, s.key)) + "]"
+		case classMention:
+			f.counts.Mentions++
+			text = "[user-" + strconv.Itoa(ordinal(f.mentions, s.key)) + "]"
+		}
+		places = append(places, placement{s.start, s.end, text})
+	}
+	for _, v := range chosen {
+		if v.counted {
+			f.counts.Credentials++
+		}
+		places = append(places, placement{v.start, v.end, credentialMarker})
+	}
+	slices.SortStableFunc(places, func(a, b placement) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		return b.end - a.end
+	})
+	var out strings.Builder
+	pos := 0
+	for _, p := range places {
+		if p.start < pos {
+			continue
+		}
+		out.WriteString(logged[pos:p.start])
+		out.WriteString(p.text)
+		pos = p.end
+	}
+	out.WriteString(logged[pos:])
+	return out.String()
+}
+
+type spanClass int
+
+const (
+	classCredential spanClass = iota
+	classEmail
+	classPhone
+	classMention
+	classKeep
+)
+
+// piiSpan is one decision of a pass in logged-text offsets; key is what its ordinal is keyed by.
+type piiSpan struct {
+	start, end int
+	class      spanClass
+	key        string
+}
+
+type rewriteEdit struct {
+	start, end int
+	text       string
+	class      spanClass
+	key        string
+}
+
+// rewriting is the text the passes rewrite, with the logged-text span each byte came from.
+type rewriting struct {
+	text   string
+	starts []int
+	ends   []int
+}
+
+func newRewriting(text string) *rewriting {
+	return &rewriting{text: text}
+}
+
+func (r *rewriting) span(start, end int) [2]int {
+	if r.starts == nil {
+		return [2]int{start, end}
+	}
+	return [2]int{r.starts[start], r.ends[end-1]}
+}
+
+func (r *rewriting) keep(start, end int) piiSpan {
+	s := r.span(start, end)
+	return piiSpan{s[0], s[1], classKeep, ""}
+}
+
+// apply writes edits (in order, not overlapping) and returns their spans.
+func (r *rewriting) apply(edits []rewriteEdit) []piiSpan {
+	if len(edits) == 0 {
+		return nil
+	}
+	if r.starts == nil {
+		r.starts, r.ends = make([]int, len(r.text)), make([]int, len(r.text))
+		for i := range r.starts {
+			r.starts[i], r.ends[i] = i, i+1
+		}
+	}
+	var b strings.Builder
+	starts := make([]int, 0, len(r.starts))
+	ends := make([]int, 0, len(r.ends))
+	spans := make([]piiSpan, 0, len(edits))
+	last := 0
+	for _, e := range edits {
+		s := r.span(e.start, e.end)
+		b.WriteString(r.text[last:e.start])
+		starts = append(starts, r.starts[last:e.start]...)
+		ends = append(ends, r.ends[last:e.start]...)
+		b.WriteString(e.text)
+		for range len(e.text) {
+			starts = append(starts, s[0])
+			ends = append(ends, s[1])
+		}
+		spans = append(spans, piiSpan{s[0], s[1], e.class, e.key})
+		last = e.end
+	}
+	b.WriteString(r.text[last:])
+	r.text = b.String()
+	r.starts = append(starts, r.starts[last:]...)
+	r.ends = append(ends, r.ends[last:]...)
+	return spans
 }
 
 func mayHoldProseCredential(lower string) bool {
@@ -238,7 +409,7 @@ func proseValueStart(text string, parts []prosePart, j int) int {
 	return -1
 }
 
-// proseCore: a closer of an earlier opener ends the value; bytes inside a pair stay value bytes.
+// proseCore: a closer of an opener before the value ends it; marks inside a pair stay value bytes.
 func proseCore(text string, start, end int) (int, int) {
 	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
 	var stack []proseOpener
@@ -250,16 +421,7 @@ func proseCore(text string, start, end int) (int, int) {
 			i += w
 			continue
 		}
-		at := -1
-		if closing || proseMarks[kind].toggle {
-			for k := len(stack) - 1; k >= 0; k-- {
-				if stack[k].kind == kind && (!proseMarks[kind].toggle || stack[k].end-stack[k].start == size) {
-					at = k
-					break
-				}
-			}
-		}
-		if at >= 0 {
+		if at := proseMatchingOpener(stack, kind, size, closing); at >= 0 {
 			pairs = append(pairs, prosePair{stack[at].start, stack[at].end, i, i + size})
 			stack = stack[:at]
 		} else if !closing {
@@ -267,18 +429,18 @@ func proseCore(text string, start, end int) (int, int) {
 		}
 		i += size
 	}
-	for _, p := range pairs {
-		if p.open < start && p.close >= start {
-			end = p.close
-			break
-		}
-	}
 	openInValue := false
 	for _, o := range stack {
-		openInValue = openInValue || (o.start >= start && o.start < end)
+		openInValue = openInValue || o.start >= start
 	}
 	if !openInValue {
 		end = start + len(strings.TrimRight(text[start:end], proseSentenceEnd))
+	}
+	for _, p := range pairs {
+		if p.open < start && p.close >= start && p.close < end {
+			end = p.close
+			break
+		}
 	}
 	for peeled := true; peeled; {
 		peeled = false
@@ -292,7 +454,25 @@ func proseCore(text string, start, end int) (int, int) {
 	return start, end
 }
 
-// proseMarkAt: a run of one toggle char is one mark ("**"); an apostrophe inside a word is no mark.
+// proseMatchingOpener: a closer never reaches past an open quote; a toggle pairs with its own run.
+func proseMatchingOpener(stack []proseOpener, kind, size int, closing bool) int {
+	toggle := proseMarks[kind].toggle
+	if !closing && !toggle {
+		return -1
+	}
+	for k := len(stack) - 1; k >= 0; k-- {
+		o := stack[k]
+		if o.kind == kind && (!toggle || o.end-o.start == size) {
+			return k
+		}
+		if !toggle && proseMarks[o.kind].toggle {
+			return -1
+		}
+	}
+	return -1
+}
+
+// proseMarkAt: a run of one toggle char is one mark ("**"); an apostrophe (' or ’) inside a word is no mark.
 func proseMarkAt(text string, i, end int) (kind, size int, closing bool) {
 	for k, m := range proseMarks {
 		if m.toggle {
@@ -312,6 +492,9 @@ func proseMarkAt(text string, i, end int) (kind, size int, closing bool) {
 			return k, len(m.open), false
 		}
 		if strings.HasPrefix(text[i:end], m.close) {
+			if m.close == "’" && letterBefore(text, i) && i+len(m.close) < end && letterAt(text, i+len(m.close)) {
+				return -1, 0, false
+			}
 			return k, len(m.close), true
 		}
 	}
@@ -328,13 +511,14 @@ func letterAt(text string, i int) bool {
 	return unicode.IsLetter(r)
 }
 
-// proseValueChosen: a marker with more bytes is a credential platform/logging cut short and counted.
-func proseValueChosen(value string) (counted, ok bool) {
+// proseValueChosen: a marker with more bytes is a credential platform/logging cut short and counted;
+// only when the input held no marker, so placeholders of an earlier call stay opaque.
+func proseValueChosen(value string, cutAllowed bool) (counted, ok bool) {
 	if value == "" || value == credentialMarker || proseOtherPlaceholder.MatchString(value) {
 		return false, false
 	}
 	if strings.Contains(value, credentialMarker) {
-		return false, true
+		return false, cutAllowed
 	}
 	if len(value) < proseValueMinBytes || strings.IndexFunc(value, unicode.IsDigit) < 0 {
 		return false, false
@@ -347,83 +531,6 @@ func proseValueChosen(value string) (counted, ok bool) {
 	return true, true
 }
 
-// credentialSpans returns each labeled, Authorization and bearer match and its value.
-func credentialSpans(text string) (extents, values [][2]int) {
-	for _, pattern := range []*regexp.Regexp{labeledSecretPattern, authorizationPattern, bearerPattern} {
-		for _, m := range pattern.FindAllStringSubmatchIndex(text, -1) {
-			extents = append(extents, [2]int{m[0], m[1]})
-			values = append(values, [2]int{m[len(m)-2], m[len(m)-1]})
-		}
-	}
-	return extents, values
-}
-
-// effectiveSpans: what the e-mail, pin, mention and phone passes of Text replace or keep, in their order.
-func effectiveSpans(text string) [][2]int {
-	b := []byte(text)
-	var spans [][2]int
-	add := func(start, end int, replaced bool) {
-		spans = append(spans, [2]int{start, end})
-		if replaced {
-			maskBytes(b, start, end)
-		}
-	}
-	for _, m := range emailPattern.FindAllStringIndex(string(b), -1) {
-		add(m[0], m[1], !isPackagePin(string(b[m[0]:m[1]])))
-	}
-	for _, m := range jiraMentionPattern.FindAllStringIndex(string(b), -1) {
-		add(m[0], m[1], true)
-	}
-	current := string(b)
-	var pins [][2]int
-	for _, m := range scopedPinPattern.FindAllStringSubmatchIndex(current, -1) {
-		if m[0] > 0 && strings.IndexByte("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@.]", current[m[0]-1]) >= 0 {
-			continue
-		}
-		if pinTagPattern.MatchString(current[m[2]:m[3]]) {
-			pins = append(pins, [2]int{m[0], m[1]})
-			add(m[0], m[1], false)
-		}
-	}
-	for _, m := range mentionPattern.FindAllStringIndex(current, -1) {
-		at := m[0] + strings.IndexByte(current[m[0]:m[1]], '@')
-		if !insideAny(at, pins) {
-			add(at, m[1], true)
-		}
-	}
-	for _, pattern := range phonePatterns {
-		for _, m := range pattern.FindAllStringIndex(string(b), -1) {
-			if digits := countDigits(string(b[m[0]:m[1]])); digits >= 8 && digits <= 15 {
-				add(m[0], m[1], true)
-			}
-		}
-	}
-	for _, m := range digitRunPattern.FindAllStringIndex(string(b), -1) {
-		if m[1]-m[0] == plainPhoneDigits {
-			add(m[0], m[1], true)
-		}
-	}
-	return spans
-}
-
-func maskSpans(text string, spans [][2]int) string {
-	b := []byte(text)
-	for _, s := range spans {
-		maskBytes(b, s[0], s[1])
-	}
-	return string(b)
-}
-
-// maskBytes keeps offsets: "[##]" reads like a placeholder to the patterns after it.
-func maskBytes(b []byte, start, end int) {
-	for i := start; i < end; i++ {
-		b[i] = '#'
-	}
-	if end-start >= 2 {
-		b[start], b[end-1] = '[', ']'
-	}
-}
-
 func intersectsAny(v proseSpan, spans [][2]int) bool {
 	for _, s := range spans {
 		if v.start < s[1] && s[0] < v.end {
@@ -433,20 +540,3 @@ func intersectsAny(v proseSpan, spans [][2]int) bool {
 	return false
 }
 
-func equalsAny(v proseSpan, spans [][2]int) bool {
-	for _, s := range spans {
-		if v.start == s[0] && v.end == s[1] {
-			return true
-		}
-	}
-	return false
-}
-
-func insideAny(i int, spans [][2]int) bool {
-	for _, s := range spans {
-		if i >= s[0] && i < s[1] {
-			return true
-		}
-	}
-	return false
-}

@@ -130,7 +130,7 @@ Seat note: the principal then shows as a `viewer` member of that org
 toward the org's seats. Remove the membership to revoke it for that org, or
 set `users.is_active = false` to revoke it everywhere.
 
-> **Not runnable now:** the proof below, `dho goapi prove -edge-url`, compares against a Python api, and the Python api was removed. There is no Python edge to point it at, so this step cannot run. The `dho goapi rest-prove` verb is retired and no longer exists.
+> The `dho goapi rest-prove` verb is retired and no longer exists. The proof below, `dho goapi prove`, sends every request to query-api alone.
 
 Real proof run after the metrics drain completes. Tools image carries the `dho` operator binary built from the same `dev-health-api` digest.
 
@@ -144,7 +144,7 @@ dho goapi prove \
   -proof-access-token-file=/run/proof/access-token \
   -registry-url=http://dev-health-query-api:8090/registry \
   -buildinfo-url=http://dev-health-query-api:8090/buildinfo \
-  -edge-url=http://dev-health-ops.default.svc.cluster.local:8000/graphql \
+  -edge-url=http://dev-health-query-api:8090/graphql \
   -documents=/app/go-api/documents.json \
   -artifact-dir=/tmp/proof/artifacts \
   -org=c6a38355-dad6-42e4-8cc9-4c712450827d \
@@ -156,7 +156,7 @@ The edge credential is minted in process; the proof credential is read from the 
 
 **Prover build.** `dho goapi prove` carries every declaration, shape and corpus entry it applies compiled in, so it prints `prover_build=<own commit> ... candidate_build=<commit /buildinfo names> prover_build_skew=<bool>` first and refuses to measure when the two commits differ or the prover carries no commit. A released image is built with `-buildvcs=false` and takes its commit from `-ldflags`, so it reports `prover_build_modified=false`; the modified arm names a locally built, VCS-stamped prover, and the commit comparison is what guards a released one. Run the tools image tagged with the candidate's own commit (`sha-<first 7>`). `-allow-prover-build-skew` measures anyway; the report then records `prover_build_skew_allowed: true` beside both commits.
 
-Proof runs against the 12 canary operations (shadow set is empty by design, not deferred). Each operation is proven by its candidate alone through the edge, and the control document must be refused by query-api; `-proof-url` left empty (`/query/proof` cannot mount on prod). Result: every operation the go-served ledger names reads `PROVEN_GO_ONLY`, and any other is refused by name.
+Proof runs against the 12 canary operations (shadow set is empty by design, not deferred). Each operation is proven by its candidate alone through the edge, and the control document must be refused by query-api; `-proof-url` left empty (`/query/proof` cannot mount on prod). Result: an operation the go-served ledger names reads `PROVEN_GO_ONLY`, and the report prints `go_only` for it. A ledger row that carries an unproven reason prints `go_only_unproven`, and it is not proof. Any other operation is refused by name.
 
 **Retirement note.** `dho goapi prove` no longer accepts a hand-minted static
 edge bearer; the edge credential is always minted in process now (above).

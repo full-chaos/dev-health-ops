@@ -423,9 +423,10 @@ func TestANonStochasticLeafDifferenceStillFails(t *testing.T) {
 
 // (f) A declaration that could reach more than its named leaves is refused.
 func TestAStochasticLeafDeclarationReachingBeyondNamedLeavesIsRefused(t *testing.T) {
+	document := capacityForecastDocument(t)
 	parity := capacityForecastParity(t)
-	if err := validateStochasticLeafClass(parity); err != nil {
-		t.Fatalf("the committed declaration must validate: %v", err)
+	if err := ValidateStochasticLeafClassAgainstDocument(parity, document); err != nil {
+		t.Fatalf("the committed declaration must validate against the registered document: %v", err)
 	}
 
 	withLeaves := func(leaves ...string) Options {
@@ -436,30 +437,50 @@ func TestAStochasticLeafDeclarationReachingBeyondNamedLeavesIsRefused(t *testing
 		}
 		return opts
 	}
-	// Compare must refuse an invalid declaration on its own.
+	// static marks a defect visible without a document. Compare, which has
+	// no document, must refuse those on its own.
 	for _, c := range []struct {
-		name string
-		opts Options
+		name     string
+		opts     Options
+		document string
+		static   bool
 	}{
-		{"the operation root (a non-leaf)", withLeaves("data.capacityForecast", "data.capacityForecast.p50Days")},
-		{"a wildcard", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.*")},
-		{"a list index", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p85Days[0]")},
-		{"a root marker", withLeaves("$.data.capacityForecast.p50Days", "data.capacityForecast.p85Days")},
-		{"a parent of another named leaf", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p50Days.x")},
-		{"a leaf named twice", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p50Days")},
-		{"a single leaf, which orders nothing", withLeaves("data.capacityForecast.p50Days")},
-		{"a volatile field", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.computedAt")},
+		{"the operation root (a non-leaf)", withLeaves("data.capacityForecast", "data.capacityForecast.p50Days"), document, true},
+		{"a field with a sub-selection (a non-leaf)", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.window"),
+			"query Q { capacityForecast { p50Days window { start } } }", false},
+		{"a path below a leaf", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p85Days.value"), document, false},
+		{"a field the document does not select", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p99Days"), document, false},
+		{"a wildcard", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.*"), document, true},
+		{"a list index", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p85Days[0]"), document, true},
+		{"a root marker", withLeaves("$.data.capacityForecast.p50Days", "data.capacityForecast.p85Days"), document, true},
+		{"a parent of another named leaf", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p50Days.x"), document, true},
+		{"a leaf named twice", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p50Days"), document, true},
+		{"a single leaf, which orders nothing", withLeaves("data.capacityForecast.p50Days"), document, true},
+		{"a volatile field", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.computedAt"), document, true},
+		{"an unselected base timestamp", func() Options {
+			opts := capacityForecastParity(t)
+			class := *opts.StochasticLeaves
+			class.BaseTimestampPath = "data.capacityForecast.createdAt"
+			opts.StochasticLeaves = &class
+			return opts
+		}(), document, false},
 		{"a blank ticket", func() Options {
 			opts := withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p85Days")
 			opts.StochasticLeaves.Ticket = " "
 			return opts
-		}()},
+		}(), document, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if err := validateStochasticLeafClass(c.opts); err == nil {
-				t.Fatal("the declaration was accepted")
-			} else {
-				t.Logf("refused: %v", err)
+			err := ValidateStochasticLeafClassAgainstDocument(c.opts, c.document)
+			if err == nil {
+				t.Fatal("declaration was accepted")
+			}
+			t.Logf("refused: %v", err)
+			if !c.static {
+				return
+			}
+			if staticErr := validateStochasticLeafClass(c.opts); staticErr == nil {
+				t.Fatal("the declaration is accepted without a document")
 			}
 			result := compareForecast(t, nil, nil, c.opts)
 			if len(result.StochasticLeafRefusals) == 0 || result.StochasticLeafCitation != "" {

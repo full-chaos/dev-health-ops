@@ -97,6 +97,11 @@ const (
 	// RefusalScopeNotReflected fires when a declared list is non-empty but
 	// an element does not carry the scope the request asked for.
 	RefusalScopeNotReflected = "scope_not_reflected_in_answer"
+
+	// RefusalInvalidStochasticLeafClass: a declared StochasticLeafClass is
+	// malformed, overlaps another declaration, or names a path the
+	// registered document does not select as a leaf. No request is sent.
+	RefusalInvalidStochasticLeafClass = "declared_stochastic_leaf_class_is_invalid"
 )
 
 // Measurement routes. Recorded on every receipt so a proof-route
@@ -613,7 +618,7 @@ func (r *Runner) Run(ctx context.Context) ([]Outcome, Summary, error) {
 		for i := range spec.Variants {
 			variant := spec.Variants[i]
 			variantOutcome := r.proveVariant(ctx, operation, variant)
-			variantVariables, _ := r.variantRequest(operation, variant)
+			variantVariables, _, _ := r.variantRequest(operation, variant)
 			if err := record(operation, variantOutcome, variantVariables); err != nil {
 				return outcomes, summary, err
 			}
@@ -799,24 +804,25 @@ func (r *Runner) proveOne(ctx context.Context, operation string) Outcome {
 			variables[spec.InstanceVariable] = id
 		}
 	}
-	return r.proveRequest(ctx, operation, "", spec, variables, "", "")
+	return r.proveRequest(ctx, operation, "", spec, variables, spec.Parity, "", "")
 }
 
 // variantRequest resolves one variant's variables, binding the run-supplied
 // identifier when the variant needs one. The returned key is non-empty only
 // when the variant needs an identifier and the run supplied none.
-func (r *Runner) variantRequest(operation string, variant Variant) (variables map[string]any, missingKey string) {
+func (r *Runner) variantRequest(operation string, variant Variant) (variables map[string]any, parity Options, missingKey string) {
 	variables = variant.Variables(r.Config.OrgID, r.Config.Window)
+	parity = variant.Parity
 	if variant.Instance == nil {
-		return variables, ""
+		return variables, parity, ""
 	}
 	key := InstanceKey(operation, variant.Name)
 	value := r.Config.InstanceIDs[key]
 	if value == "" {
-		return variables, key
+		return variables, parity, key
 	}
 	variant.Instance.Bind(variables, value)
-	return variables, ""
+	return variables, parity, ""
 }
 
 // proveVariant proves ONE OperationSpec.Variants entry, under the SAME
@@ -832,8 +838,8 @@ func (r *Runner) proveVariant(ctx context.Context, operation string, variant Var
 		// for any other caller this method is not currently keeping safe.
 		return r.refuseNoSpec(operation, variant.Name, err)
 	}
-	variables, missingKey := r.variantRequest(operation, variant)
-	outcome := r.proveRequest(ctx, operation, variant.Name, spec, variables, variant.Instance.kindFor(missingKey), missingKey)
+	variables, parity, missingKey := r.variantRequest(operation, variant)
+	outcome := r.proveRequest(ctx, operation, variant.Name, spec, variables, parity, variant.Instance.kindFor(missingKey), missingKey)
 	outcome.KnownRefusal = variant.KnownRefusal
 	return outcome
 }
@@ -863,7 +869,7 @@ func (r *Runner) refuseNoSpec(operation, variantName string, err error) Outcome 
 // is the caller's resolved choice for THIS request; every other field
 // (ResponseRoot, InstanceVariable) comes from spec because it describes the registered
 // document, which a variant shares with the base request by definition.
-func (r *Runner) proveRequest(ctx context.Context, operation string, variantName string, spec OperationSpec, variables map[string]any, missingInstanceKind string, missingInstanceKey string) Outcome {
+func (r *Runner) proveRequest(ctx context.Context, operation string, variantName string, spec OperationSpec, variables map[string]any, parity Options, missingInstanceKind string, missingInstanceKey string) Outcome {
 	registryDigest := r.Registry.DocumentDigest[operation]
 	row := r.Routing[operation]
 	outcome := Outcome{Operation: operation, Variant: variantName, DocumentDigest: registryDigest, Mode: row.Mode}
@@ -895,6 +901,9 @@ func (r *Runner) proveRequest(ctx context.Context, operation string, variantName
 			detail = "the registered document's kind cannot be stated: " + err.Error()
 		}
 		return refuse(RefusalNotAQueryDocument, detail)
+	}
+	if err := ValidateStochasticLeafClassAgainstDocument(parity, document); err != nil {
+		return refuse(RefusalInvalidStochasticLeafClass, err.Error())
 	}
 
 	// The edge credential this operation's requests carry: the default read-level principal's, or, for an operation on

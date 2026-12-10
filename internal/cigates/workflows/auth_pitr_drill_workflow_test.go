@@ -19,6 +19,8 @@ import (
 
 const authPitrDrillWorkflow = ".github/workflows/drill-auth-pitr.yml"
 
+const authPitrUploadName = "auth-pitr-drill-${{ github.run_id }}-${{ github.run_attempt }}"
+
 const authPitrUploadIf = "always() && steps.drill.outputs.scan_complete == 'true'"
 
 var authPitrExprAllowed = []string{
@@ -107,8 +109,8 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 				if st["if"] != authPitrUploadIf {
 					add("the upload step must run if: %s (an incomplete scan uploads nothing), got %v", authPitrUploadIf, st["if"])
 				}
-				if name := fmt.Sprint(authPitrMap(st["with"])["name"]); !strings.Contains(name, "github.run_id") || !strings.Contains(name, "github.run_attempt") {
-					add("the upload name must carry the run id and the run attempt (a re-run uploads again and a same-name upload is refused), got %q", name)
+				if name := fmt.Sprint(authPitrMap(st["with"])["name"]); name != authPitrUploadName {
+					add("the upload name must be exactly %q: the run id and the run attempt as expressions (a re-run uploads again and a same-name upload is refused), got %q", authPitrUploadName, name)
 				}
 				if p := fmt.Sprint(authPitrMap(st["with"])["path"]); strings.Contains(strings.ToLower(p), "secret") || !strings.Contains(p, "drill-artifact-") {
 					add("the upload path must be the artifact directory only, got %q", p)
@@ -238,6 +240,27 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 }
 
 // authPitrTrimEOL removes every line end (LF, CRLF, repeated) at the end of the text.
+// CHAOS-14980: the upload name guard matched with strings.Contains, so the literal words "github.run_id" and
+// "github.run_attempt" passed in place of the expressions.
+func TestAuthPitrDrillUploadNameExact(t *testing.T) {
+	text := readAuthPitrDrillWorkflow(t)
+	const want = "auth-pitr-drill-${{ github.run_id }}-${{ github.run_attempt }}"
+	plants := map[string]string{
+		"literal words in place of both expressions": "auth-pitr-drill-github.run_id-github.run_attempt",
+		"a literal run attempt":                      "auth-pitr-drill-${{ github.run_id }}-github.run_attempt",
+		"a literal run id":                           "auth-pitr-drill-github.run_id-${{ github.run_attempt }}",
+		"both expressions in a comment-like suffix":  "auth-pitr-drill-fixed # ${{ github.run_id }} ${{ github.run_attempt }}",
+	}
+	for name, to := range plants {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(text, want) {
+				t.Fatalf("the anchor is not in the workflow")
+			}
+			expectViolation(t, authPitrDrillViolations(t, strings.Replace(text, want, to, 1)), "upload name")
+		})
+	}
+}
+
 func authPitrTrimEOL(s string) string { return strings.TrimRight(s, "\r\n") }
 
 // authPitrLineAt is the offset of the one line of text that is exactly line (a step header at its indent, never text inside a

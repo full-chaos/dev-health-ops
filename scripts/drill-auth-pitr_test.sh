@@ -644,5 +644,62 @@ run_ci r4a FAKE_UNREADABLE=1
 closed r4a "$root/c-r4a/art" && [[ "$(first "$root/c-r4a/art")" == "FAIL: copying into the staging directory failed for: evidence/unreadable.txt" ]] && r=ok || r=bad
 check "R4a a failed staging copy is no complete scan: no marker, VERDICT only, the copy failure first" "$r"
 
+# CHAOS-14980 item 1: DRILL_ARTIFACT_DIR and DRILL_DIR must not overlap (equal, nested, or the same path by ".." or a symlink).
+# The check refuses before the drill runs (no evidence directory made) and no secrets file ends up under the artifact directory.
+overlap_refused() { # case name, artifact dir (the drill dir of run_ci is $root/c-<case>/run)
+  local c="$root/c-$1"
+  [[ "$rc" -ne 0 ]] && grep -q 'overlap' "$c/out" && [[ ! -e "$c/run/evidence" ]] && ! grep -qs 'scan_complete=true' "$c/gh" &&
+    [[ -z "$(find "$2" -name '*secrets*' 2>/dev/null)" ]]
+}
+ART="$root/c-o1/run" run_ci o1
+overlap_refused o1 "$root/c-o1/run" && r=ok || r=bad
+check "O1 an artifact directory equal to the drill directory is refused as an overlap before the drill runs" "$r"
+ART="$root/c-o2/run/art" run_ci o2
+overlap_refused o2 "$root/c-o2/run" && r=ok || r=bad
+check "O2 an artifact directory inside the drill directory is refused as an overlap before the drill runs" "$r"
+mkdir -p "$root/c-o3/run"
+ART="$root/c-o3/run/../run" run_ci o3
+overlap_refused o3 "$root/c-o3/run" && r=ok || r=bad
+check "O3 an artifact directory that resolves to the drill directory by .. is refused as an overlap" "$r"
+mkdir -p "$root/c-o4/run"
+ln -s "$root/c-o4/run" "$root/c-o4/link"
+ART="$root/c-o4/link" run_ci o4
+overlap_refused o4 "$root/c-o4/run" && r=ok || r=bad
+check "O4 an artifact directory that is a symlink to the drill directory is refused as an overlap" "$r"
+mkdir -p "$root/c-o5/run"
+ART="$root/c-o5/run-art" run_ci o5
+[[ "$rc" -eq 0 && "$(cat "$root/c-o5/run-art/VERDICT" 2>/dev/null)" == PASS ]] && r=ok || r=bad
+check "O5 a sibling directory whose name starts with the drill directory name is no overlap" "$r"
+
+# CHAOS-14980 review V1 / V3: resolve_dir follows a symlinked parent physically before "..", and squeezes repeated separators
+rd_fn="$(awk '/^resolve_dir\(\) \{/{p=1} p{print} p&&/^\}/{exit}' "$ci")"
+[[ -n "$rd_fn" ]] || { echo "drill-auth-pitr_test: the resolve_dir() helper was not found" >&2; exit 1; }
+eval "$rd_fn"
+rdt="$root/rd"
+mkdir -p "$rdt/physical/child"
+ln -s "$rdt/physical/child" "$rdt/alias"
+want_v1="$(resolve_dir "$rdt/physical/run")/art"
+got_v1="$(resolve_dir "$rdt/alias/../run/art")" || got_v1=""
+[[ -n "$got_v1" && "$got_v1" == "$want_v1" ]] && r=ok || r=bad
+check "V1 a missing path under a symlinked parent's .. resolves physically (inside the drill directory)" "$r"
+want_v3="$(resolve_dir "$rdt")/drill-runs/today"
+got_v3="$(resolve_dir "$rdt/drill-runs//today")" || got_v3=""
+[[ -n "$got_v3" && "$got_v3" == "$want_v3" ]] && r=ok || r=bad
+check "V3 repeated separators in a missing tail resolve like single ones" "$r"
+
+# CHAOS-14980 item 2: a repeated member of the attempt json (jq keeps the last value) is refused before the value checks
+mkfix dupkey_attempts "$good_result" "$good_pw" '{"attempts":[{"name":"auth-new"},{"name":"auth-old"}],"attempts":[{"name":"auth-old"},{"name":"auth-new"}],"hash_null_rows":1}'
+[[ "$(verdict_of dupkey_attempts 0)" == FAIL*"must be one object"*rc=1 ]] && r=ok || r=bad
+check "D1 the verdict is FAIL when attempts is repeated and the last value is the good one" "$r"
+mkfix dupkey_hash "$good_result" "$good_pw" '{"attempts":[{"name":"auth-old"},{"name":"auth-new"}],"hash_null_rows":0,"hash_null_rows":1}'
+[[ "$(verdict_of dupkey_hash 0)" == FAIL*"must be one object"*rc=1 ]] && r=ok || r=bad
+check "D2 the verdict is FAIL when hash_null_rows is repeated and the last value is the good one" "$r"
+mkfix dupkey_name "$good_result" "$good_pw" '{"attempts":[{"name":"auth-x","name":"auth-old"},{"name":"auth-new"}],"hash_null_rows":1}'
+[[ "$(verdict_of dupkey_name 0)" == FAIL*"must be one object"*rc=1 ]] && r=ok || r=bad
+check "D3 the verdict is FAIL when a name member inside an attempt is repeated" "$r"
+mkfix dupkey_shape "$good_result" "$good_pw" '{"attempts":{"x":1},"attempts":[{"name":"auth-old"},{"name":"auth-new"}],"hash_null_rows":1}'
+[[ "$(verdict_of dupkey_shape 0)" == FAIL*"must be one object"*rc=1 ]] && r=ok || r=bad
+check "D4 the verdict is FAIL when a repeated member holds a different shape each time" "$r"
+
 [[ "$fails" -eq 0 ]] || { echo "drill-auth-pitr_test: $fails failure(s)" >&2; exit 1; }
 echo "drill-auth-pitr_test: ok"

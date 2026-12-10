@@ -369,7 +369,7 @@ const draftSkipExpr = "${{ github.event_name == 'pull_request' && github.event.p
 
 // draftSkipExprOK: draftSkipExpr's terms in any order, but `X && 'true' || 'false'` keeps its value-yielding shape.
 func draftSkipExprOK(got string) bool {
-	if !ifSame(got, draftSkipExpr) {
+	if g := strings.TrimSpace(got); !strings.HasPrefix(g, "${{") || !strings.HasSuffix(g, "}}") || !ifSame(got, draftSkipExpr) {
 		return false
 	}
 	n := ifParseNorm(ifStripExpr(got))

@@ -2,6 +2,7 @@ package workflows_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -106,5 +107,42 @@ func TestIfTermSwapsOfTheRealExpressionsStayGreen(t *testing.T) {
 		if draftSkipExprOK(bad) {
 			t.Errorf("a changed draft-skip expression was accepted: %q", bad)
 		}
+	}
+}
+
+func TestIfSplitKeepsBracketsWhole(t *testing.T) {
+	t.Parallel()
+	if op, terms := ifTerms("a[x && y] && b"); op != "&&" || !reflect.DeepEqual(terms, []string{"a[x && y]", "b"}) {
+		t.Errorf("a bracket index was split: got %q %q", op, terms)
+	}
+	if ifSame("github.event[true && false] && true", "github.event[true && true && false]") {
+		t.Error("two different bracket indexes were called the same")
+	}
+}
+
+func TestIfSameIgnoresSpacingAroundComparisons(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, a, b string
+		same       bool
+	}{
+		{"not-equal glued", "needs.go-quality-plan.outputs.draft_skip!='true'", "needs.go-quality-plan.outputs.draft_skip != 'true'", true},
+		{"equal glued", "a=='x'", "a == 'x'", true},
+		{"less-or-equal glued", "a<=1 && b", "b && a <= 1", true},
+		{"greater glued", "a>1", "a > 1", true},
+		{"quoted operator text is kept", "a == 'x!=y'", "a == 'x != y'", false},
+		{"negation is kept", "!a && b", "a && b", false},
+	} {
+		if got := ifSame(c.a, c.b); got != c.same {
+			t.Errorf("%s: ifSame(%q, %q) = %v, want %v", c.name, c.a, c.b, got, c.same)
+		}
+	}
+}
+
+func TestDraftSkipExprNeedsItsWrapper(t *testing.T) {
+	t.Parallel()
+	bare := strings.TrimSuffix(strings.TrimPrefix(draftSkipExpr, "${{ "), " }}")
+	if draftSkipExprOK(bare) {
+		t.Errorf("the draft-skip value without its ${{ }} wrapper was accepted: %q", bare)
 	}
 }

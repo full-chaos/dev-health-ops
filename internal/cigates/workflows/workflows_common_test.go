@@ -277,7 +277,7 @@ func ifStripExpr(s string) string {
 	return ifSquash(s)
 }
 
-// ifCloseOf returns the index of the paren that closes the one at s[open], or -1.
+// ifCloseOf returns the index of the paren or bracket that closes the one at s[open], or -1.
 func ifCloseOf(s string, open int) int {
 	depth, inQuote := 0, false
 	for i := open; i < len(s); i++ {
@@ -285,9 +285,9 @@ func ifCloseOf(s string, open int) int {
 		case c == '\'':
 			inQuote = !inQuote
 		case inQuote:
-		case c == '(':
+		case c == '(' || c == '[':
 			depth++
-		case c == ')':
+		case c == ')' || c == ']':
 			depth--
 			if depth == 0 {
 				return i
@@ -306,9 +306,9 @@ func ifSplit(s, op string) []string {
 		case c == '\'':
 			inQuote = !inQuote
 		case inQuote:
-		case c == '(':
+		case c == '(' || c == '[':
 			depth++
-		case c == ')':
+		case c == ')' || c == ']':
 			depth--
 		case depth == 0 && strings.HasPrefix(s[i:], op):
 			parts = append(parts, strings.TrimSpace(s[from:i]))
@@ -343,7 +343,39 @@ func ifParseNorm(s string) *ifNode {
 	if strings.HasPrefix(s, "!(") && ifCloseOf(s, 1) == len(s)-1 {
 		s = "!(" + ifCanonNode(ifParseNorm(strings.TrimSpace(s[2:len(s)-1]))) + ")"
 	}
-	return &ifNode{atom: s}
+	return &ifNode{atom: ifSpaceCmp(s)}
+}
+
+// ifSpaceCmp puts one space each side of ==, !=, <=, >=, < and > outside quotes.
+func ifSpaceCmp(s string) string {
+	var b strings.Builder
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\'' {
+			inQuote = !inQuote
+		}
+		if inQuote || !strings.ContainsRune("=!<>", rune(c)) {
+			b.WriteByte(c)
+			continue
+		}
+		op := string(c)
+		if i+1 < len(s) && s[i+1] == '=' && c != '=' || c == '=' && i+1 < len(s) && s[i+1] == '=' {
+			op = s[i : i+2]
+		}
+		if op == "!" || op == "=" {
+			b.WriteByte(c)
+			continue
+		}
+		out := strings.TrimRight(b.String(), " ")
+		b.Reset()
+		b.WriteString(out + " " + op + " ")
+		i += len(op) - 1
+		for i+1 < len(s) && s[i+1] == ' ' {
+			i++
+		}
+	}
+	return b.String()
 }
 
 // ifCanonNode renders a node with its terms sorted, so reordered terms render alike.

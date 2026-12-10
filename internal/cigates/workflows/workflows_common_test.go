@@ -279,22 +279,76 @@ func ifStripExpr(s string) string {
 
 // ifCloseOf returns the index of the paren or bracket that closes the one at s[open], or -1.
 func ifCloseOf(s string, open int) int {
-	depth, inQuote := 0, false
+	var stack []byte
+	inQuote := false
 	for i := open; i < len(s); i++ {
 		switch c := s[i]; {
 		case c == '\'':
 			inQuote = !inQuote
 		case inQuote:
 		case c == '(' || c == '[':
-			depth++
+			stack = append(stack, c)
 		case c == ')' || c == ']':
-			depth--
-			if depth == 0 {
+			if len(stack) == 0 || (c == ')') != (stack[len(stack)-1] == '(') {
+				return -1
+			}
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
 				return i
 			}
 		}
 	}
 	return -1
+}
+
+// ifWellFormed reports whether an if expression is one ${{ }} wrapper at most, with closed quotes, paired ( ) and [ ],
+// and a non-empty operand on each side of every && and ||.
+func ifWellFormed(expr string) bool {
+	s := ifStripExpr(expr)
+	if strings.Contains(s, "${{") || strings.Contains(s, "}}") {
+		return false
+	}
+	var stack []byte
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'':
+			inQuote = !inQuote
+		case inQuote:
+		case c == '(' || c == '[':
+			stack = append(stack, c)
+		case c == ')' || c == ']':
+			if len(stack) == 0 || (c == ')') != (stack[len(stack)-1] == '(') {
+				return false
+			}
+			stack = stack[:len(stack)-1]
+		}
+	}
+	return !inQuote && len(stack) == 0 && ifOperandsNonEmpty(s)
+}
+
+// ifOperandsNonEmpty walks the && / || tree (and groups) of a balanced expression for an empty operand.
+func ifOperandsNonEmpty(s string) bool {
+	s = strings.TrimSpace(s)
+	for strings.HasPrefix(s, "(") && ifCloseOf(s, 0) == len(s)-1 {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	if s == "" {
+		return false
+	}
+	for _, op := range []string{"||", "&&"} {
+		parts := ifSplit(s, op)
+		if len(parts) < 2 {
+			continue
+		}
+		for _, p := range parts {
+			if !ifOperandsNonEmpty(p) {
+				return false
+			}
+		}
+		return true
+	}
+	return true
 }
 
 // ifSplit splits s on a top-level operator, outside parentheses and quotes.
@@ -343,7 +397,33 @@ func ifParseNorm(s string) *ifNode {
 	if strings.HasPrefix(s, "!(") && ifCloseOf(s, 1) == len(s)-1 {
 		s = "!(" + ifCanonNode(ifParseNorm(strings.TrimSpace(s[2:len(s)-1]))) + ")"
 	}
-	return &ifNode{atom: ifOperandParens(ifSpaceCmp(s))}
+	return &ifNode{atom: ifOperandParens(ifSpaceCmp(ifNoSpace(s)))}
+}
+
+// ifNoSpace re-spaces an atom outside single-quoted strings: no whitespace except one space after a comma and around
+// && and ||, so an atom's tokens compare and not its spacing.
+func ifNoSpace(s string) string {
+	var b strings.Builder
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\'' {
+			inQuote = !inQuote
+		}
+		switch {
+		case inQuote:
+			b.WriteByte(c)
+		case c == ' ' || c == '\t':
+		case c == ',':
+			b.WriteString(", ")
+		case (c == '&' || c == '|') && i+1 < len(s) && s[i+1] == c:
+			b.WriteString(" " + s[i:i+2] + " ")
+			i++
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // ifOperandParens drops parentheses that wrap a whole operand of one comparison when the operand holds no operator.
@@ -449,7 +529,7 @@ func ifTerms(expr string) (op string, terms []string) {
 }
 
 // ifSame reports whether two expressions hold the same terms under the same operators.
-func ifSame(a, b string) bool { return ifCanon(a) == ifCanon(b) }
+func ifSame(a, b string) bool { return ifWellFormed(a) && ifWellFormed(b) && ifCanon(a) == ifCanon(b) }
 
 // ifAndTerms returns the top-level && terms; any other expression is one term.
 func ifAndTerms(expr string) []string {
@@ -461,6 +541,9 @@ func ifAndTerms(expr string) []string {
 
 // ifHoldsGate reports whether every top-level && term of gate is a top-level && term of expr.
 func ifHoldsGate(expr, gate string) bool {
+	if !ifWellFormed(expr) || !ifWellFormed(gate) {
+		return false
+	}
 	have := map[string]bool{}
 	for _, t := range ifAndTerms(expr) {
 		have[t] = true

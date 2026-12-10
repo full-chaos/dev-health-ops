@@ -146,3 +146,26 @@ func TestDraftSkipExprNeedsItsWrapper(t *testing.T) {
 		t.Errorf("the draft-skip value without its ${{ }} wrapper was accepted: %q", bare)
 	}
 }
+
+func TestIfSameIgnoresParenthesesAroundAComparisonOperand(t *testing.T) {
+	same := [][2]string{
+		{"github.event_name == ('pull_request')", "github.event_name == 'pull_request'"},
+		{"${{ (github.ref) == 'refs/heads/main' && x }}", "x && github.ref == 'refs/heads/main'"},
+		{"((a)) != ( 'b' )", "a != 'b'"},
+	}
+	for _, c := range same {
+		if !ifSame(c[0], c[1]) {
+			t.Errorf("ifSame(%q, %q) = false, want true", c[0], c[1])
+		}
+	}
+	differ := [][2]string{
+		{"github.event_name == ('push')", "github.event_name == 'pull_request'"},
+		{"(a == b) == c", "a == b == c"},
+		{"(a || b) == c", "a || b == c"},
+	}
+	for _, c := range differ {
+		if ifSame(c[0], c[1]) {
+			t.Errorf("ifSame(%q, %q) = true, want false", c[0], c[1])
+		}
+	}
+}

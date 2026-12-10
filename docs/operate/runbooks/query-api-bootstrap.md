@@ -156,7 +156,7 @@ The edge credential is minted in process; the proof credential is read from the 
 
 **Prover build.** `dho goapi prove` carries every declaration, shape and corpus entry it applies compiled in, so it prints `prover_build=<own commit> ... candidate_build=<commit /buildinfo names> prover_build_skew=<bool>` first and refuses to measure when the two commits differ or the prover carries no commit. A released image is built with `-buildvcs=false` and takes its commit from `-ldflags`, so it reports `prover_build_modified=false`; the modified arm names a locally built, VCS-stamped prover, and the commit comparison is what guards a released one. Run the tools image tagged with the candidate's own commit (`sha-<first 7>`). `-allow-prover-build-skew` measures anyway; the report then records `prover_build_skew_allowed: true` beside both commits.
 
-Proof runs against the 12 canary operations (shadow set is empty by design, not deferred). Compare baseline and candidate legs; `-proof-url` left empty (`/query/proof` cannot mount on prod). Result: `{12 total, 11 match, 1 mismatch}` or better.
+Proof runs against the 12 canary operations (shadow set is empty by design, not deferred). Each operation is proven by its candidate alone through the edge, and the control document must be refused by query-api; `-proof-url` left empty (`/query/proof` cannot mount on prod). Result: every operation the go-served ledger names reads `PROVEN_GO_ONLY`, and any other is refused by name.
 
 **Retirement note.** `dho goapi prove` no longer accepts a hand-minted static
 edge bearer; the edge credential is always minted in process now (above).
@@ -168,7 +168,7 @@ in-process path alone still produces a clean result.
 
 ### Enabling a GraphQL mutation (write proof)
 
-A mutation is never proven by the two-plane run above (it would write twice). Its proof is one execution inside the
+A mutation is never proven by the run above (it would write twice, once for the measured request and once for its control). Its proof is one execution inside the
 per-environment Fixture Org, recorded as a `write_executed` receipt:
 
 ```bash

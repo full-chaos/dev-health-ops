@@ -8,23 +8,18 @@ import (
 	"time"
 )
 
-func goOnlyRunner(t *testing.T, ledger *GoServedLedger, bound bool) *Runner {
+func goOnlyRunner(t *testing.T, ledger *GoServedLedger) *Runner {
 	t.Helper()
-	build := ""
-	if bound {
-		build = "b18e56fa79cfe20ce0f75df148144b832d92be36"
-	}
-	return goOnlyRunnerAtBuild(t, ledger, build)
+	return goOnlyRunnerAtBuild(t, ledger, runTestBuild)
 }
 
-// goOnlyRunnerAtBuild stamps the fake edge's go answers with build; empty
-// leaves them unbound, as a deployment without the pass-through does.
+// goOnlyRunnerAtBuild stamps the fake edge's answers, the control refusal
+// included, with build.
 func goOnlyRunnerAtBuild(t *testing.T, ledger *GoServedLedger, build string) *Runner {
 	t.Helper()
-	message := defaultLedgerForTest(t).ExpectedMessage("capacityForecast")
 	edge := &fakeEdge{
-		pythonBody: envelope(nil, deletionErrorJSON("capacityForecast", message, nil)),
-		goBody:     forecastBody(t, "go", nil),
+		goBody:       forecastBody(t, "go", nil),
+		controlBuild: build,
 	}
 	runner := capacityForecastRunner(t, edge)
 	edge.goBuild = build
@@ -39,7 +34,7 @@ func goOnlyRunnerAtBuild(t *testing.T, ledger *GoServedLedger, build string) *Ru
 // two-plane proof and prints a verdict word no match can carry.
 func TestARunProvesALedgeredOperationWithNoPythonAnswer(t *testing.T) {
 	ledger := defaultLedgerForTest(t)
-	runner := goOnlyRunner(t, ledger, true)
+	runner := goOnlyRunner(t, ledger)
 
 	outcomes, summary, err := runner.Run(context.Background())
 	if err != nil {
@@ -75,65 +70,20 @@ func TestARunProvesALedgeredOperationWithNoPythonAnswer(t *testing.T) {
 	}
 }
 
-// A runner with no ledger behaves as a runner always has: the errored
-// baseline is refused and nothing is written.
-func TestARunWithNoLedgerRefusesTheDeletionError(t *testing.T) {
-	runner := goOnlyRunner(t, nil, true)
+// A runner with no ledger names no operation, so it proves none: every
+// operation is refused as not in the ledger and nothing is written.
+func TestARunWithNoLedgerRefusesEveryOperation(t *testing.T) {
+	runner := goOnlyRunner(t, nil)
 	outcomes, summary, err := runner.Run(context.Background())
 	if err == nil {
 		t.Fatal("a run that proved nothing did not fail")
 	}
-	if outcomes[0].RefusalReason != RefusalErroredResponse || summary.ProvenGoOnly != 0 || summary.Executed != 0 {
+	if outcomes[0].RefusalReason != RefusalGoEdgeNotGoServed || summary.ProvenGoOnly != 0 || summary.Executed != 0 {
 		t.Fatalf("reason=%s summary=%+v", outcomes[0].RefusalReason, summary)
 	}
 	receipts, _ := runner.ReceiptsFor(time.Now().UTC())
 	if len(receipts) != 0 {
 		t.Fatalf("%d receipts for a refusal", len(receipts))
-	}
-}
-
-// An edge measurement whose response carries no serving-build header proves
-// nothing in any mode, go-only included: the missing binding counts outside
-// the citation, so the receipt is inert.
-func TestAnUnboundGoOnlyMeasurementIsInert(t *testing.T) {
-	ledger := defaultLedgerForTest(t)
-	runner := goOnlyRunner(t, ledger, false)
-	outcomes, summary, err := runner.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	outcome := outcomes[0]
-	if outcome.ProvenUnder != "" || summary.ProvenGoOnly != 0 {
-		t.Fatalf("an unbound measurement was proven go-only: %+v", outcome)
-	}
-	if outcome.DifferencesOutsideBaselineDefect == 0 || outcome.EdgeBuildBinding != EdgeBuildAbsent {
-		t.Fatalf("outside=%d binding=%s", outcome.DifferencesOutsideBaselineDefect, outcome.EdgeBuildBinding)
-	}
-}
-
-// The reverse direction: a ledgered operation whose baseline still answers
-// data takes the ordinary two-plane path, and no ordinary receipt carries
-// the go-only prefix.
-func TestALedgeredOperationWhoseBaselineAnswersTakesTheTwoPlanePath(t *testing.T) {
-	ledger := defaultLedgerForTest(t)
-	edge := &fakeEdge{
-		pythonBody: forecastBody(t, "python", nil),
-		goBody:     forecastBody(t, "go", map[string]any{"p85Days": 4, "p85Date": forecastDay(4)}),
-	}
-	runner := capacityForecastRunner(t, edge)
-	runner.GoServed = ledger
-	outcomes, summary, err := runner.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	outcome := outcomes[0]
-	if !outcome.Executed || outcome.ProvenUnder == ProvenUnderGoOnly || summary.ProvenGoOnly != 0 {
-		t.Fatalf("a baseline that answered was proven go-only: %+v", outcome)
-	}
-	for _, citation := range outcome.BaselineDefects {
-		if HasGoOnlyPrefix(citation) {
-			t.Fatalf("an ordinary receipt carries the go-only prefix: %q", citation)
-		}
 	}
 }
 
@@ -169,7 +119,6 @@ func TestTheWriterRefusesAForgedGoOnlyCitation(t *testing.T) {
 // no proof word and writes no receipt for it: nothing compared a leaf.
 func TestARunNeverProvesAnUnprovenLedgerEntry(t *testing.T) {
 	raw, err := json.Marshal(GoServedLedger{
-		MessageTemplate: defaultLedgerForTest(t).MessageTemplate,
 		Entries: []GoServedEntry{{
 			Operation:      "capacityForecast",
 			UnprovenReason: "no data in any venue, so no two-plane run compared a leaf; enable record cited",
@@ -183,7 +132,7 @@ func TestARunNeverProvesAnUnprovenLedgerEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := goOnlyRunner(t, ledger, true)
+	runner := goOnlyRunner(t, ledger)
 
 	outcomes, summary, err := runner.Run(context.Background())
 	if err != nil {

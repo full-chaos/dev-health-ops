@@ -22,7 +22,7 @@ func TestLedgerRefusesBornInGoWithoutAnUnprovenReasonOrBesideATwoPlaneSHA(t *tes
 		"no unproven_reason":   `{"operation":"a","born_in_go":true,"two_plane_ops_sha":"` + strings.Repeat("a", 40) + `",` + guard + `}`,
 		"two-plane sha beside": `{"operation":"a","born_in_go":true,"unproven_reason":"` + reason + `","two_plane_ops_sha":"` + strings.Repeat("a", 40) + `",` + guard + `}`,
 	} {
-		if _, err := ParseGoServedLedger([]byte(`{"deletion_error_message":"{operation} moved","entries":[` + entry + `]}`)); err == nil {
+		if _, err := ParseGoServedLedger([]byte(`{"entries":[` + entry + `]}`)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

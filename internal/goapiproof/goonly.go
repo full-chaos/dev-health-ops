@@ -15,18 +15,11 @@ import (
 // The go-only proof class.
 //
 // An operation whose Python execution path was deleted cannot be proven by
-// comparing two planes: the Python baseline leg answers with the deletion
-// error instead of data. Admit refuses that pair as a response carrying
-// GraphQL errors, which is right for every operation that has not been
-// through a deletion, and leaves a deleted one unprovable forever.
-//
-// The go-only class admits exactly one more shape, and only for an operation
-// the go-served ledger (goserved_ledger.json) names:
-//
-//   - the baseline leg answered with the deletion error and nothing else
-//     (DeletionErrorMatches), and
-//   - the candidate leg passed every check Admit applies to a candidate,
-//     with a root that is present, non-null and non-empty.
+// comparing two planes: there is no Python answer. The go-only class proves it
+// by its candidate alone, and only for an operation the go-served ledger
+// (goserved_ledger.json) names: the candidate leg passed every check Admit
+// applies to a candidate, with a root that is present, non-null and
+// non-empty.
 //
 // The receipt it produces is the cited-mismatch arm of the enablement
 // predicate with one citation, GoOnlyCitationPrefix..., built by
@@ -118,16 +111,12 @@ type GoServedEntry struct {
 
 // GoServedLedger is the machine-readable list of deleted-Python operations.
 type GoServedLedger struct {
-	// MessageTemplate is the exact message of the deletion error, with the
-	// operation name as "{operation}".
-	MessageTemplate string          `json:"deletion_error_message"`
-	Entries         []GoServedEntry `json:"entries"`
+	Entries []GoServedEntry `json:"entries"`
 }
 
 var (
 	hexSHA40        = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	citationToken   = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-	operationPlace  = "{operation}"
 	defaultLedger   *GoServedLedger
 	defaultLedgerMu sync.Once
 	defaultLedgerEr error
@@ -143,9 +132,6 @@ func ParseGoServedLedger(raw []byte) (*GoServedLedger, error) {
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return nil, errors.New("goapiproof: go-served ledger carries bytes after its JSON value")
-	}
-	if strings.Count(ledger.MessageTemplate, operationPlace) != 1 {
-		return nil, fmt.Errorf("goapiproof: go-served ledger message template must contain %s exactly once", operationPlace)
 	}
 	if len(ledger.Entries) == 0 {
 		return nil, errors.New("goapiproof: go-served ledger names no operation")
@@ -232,65 +218,6 @@ func (l *GoServedLedger) Operations() []string {
 	}
 	sort.Strings(operations)
 	return operations
-}
-
-// ExpectedMessage is the exact message of the deletion error for operation.
-func (l *GoServedLedger) ExpectedMessage(operation string) string {
-	if l == nil {
-		return ""
-	}
-	return strings.Replace(l.MessageTemplate, operationPlace, operation, 1)
-}
-
-// DeletionErrorMatches reports whether snapshot is exactly the deletion
-// error for operation and nothing else, or names the first way it is not.
-//
-// Exactly: one error; its message equal to the ledger's template naming the
-// root field (the deleted field body names the field it stands for, so a named
-// document over a deleted root field carries the root field's name, not its
-// own); its path equal to [root]; no key besides message, locations and path; and no data
-// beyond a null root. The class name of the server-side exception is not on
-// the wire, so the message text and path are the discriminator.
-func (l *GoServedLedger) DeletionErrorMatches(operation, root string, snapshot Snapshot) (bool, string) {
-	if l == nil {
-		return false, "no go-served ledger"
-	}
-	if root == "" {
-		return false, "the operation declares no response root"
-	}
-	if len(snapshot.Errors) != 1 {
-		return false, fmt.Sprintf("baseline carried %d GraphQL errors, the deletion error is exactly one", len(snapshot.Errors))
-	}
-	failure := snapshot.Errors[0]
-	for key := range failure {
-		switch key {
-		case "message", "locations", "path":
-		default:
-			return false, fmt.Sprintf("baseline error carries key %q, the deletion error carries message, locations and path only", key)
-		}
-	}
-	message, _ := failure["message"].(string)
-	if message != l.ExpectedMessage(root) {
-		return false, "baseline error message is not the deletion error's message for this operation"
-	}
-	path, _ := failure["path"].([]any)
-	if len(path) != 1 || path[0] != root {
-		return false, fmt.Sprintf("baseline error path is not [%q]", root)
-	}
-	if snapshot.TrailingBytes {
-		return false, "baseline body carried bytes after its JSON value"
-	}
-	switch data := snapshot.Data.(type) {
-	case nil:
-	case map[string]any:
-		value, present := data[root]
-		if len(data) != 1 || !present || value != nil {
-			return false, "baseline data is more than a null root"
-		}
-	default:
-		return false, fmt.Sprintf("baseline data is a %T", snapshot.Data)
-	}
-	return true, ""
 }
 
 // GoOnlyCitation is the decoded form of a go-only citation.

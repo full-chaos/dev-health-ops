@@ -43,9 +43,6 @@ var vacuityRelaxations = []struct {
 	armsVacuum bool
 }{
 	{"none", Options{}, false},
-	{"BaselineDefects", Options{BaselineDefects: []BaselineDefect{{
-		Ticket: "ABC-123", Reason: "test fixture", Paths: []string{"data.widget.items.unused"},
-	}}}, true},
 	{"OrderInsensitiveLists", Options{OrderInsensitiveLists: []OrderInsensitiveList{{
 		Path: "data.widget.items", KeyFields: []string{"id"}, Reason: "test fixture", Ticket: "ABC-123",
 	}}}, true},
@@ -93,7 +90,7 @@ func TestCompareVacuityInputDomain(t *testing.T) {
 // none may return the vacuous refusal (the one exit that means "nothing
 // to compare", which a bounded candidate search treats as no data).
 func TestCompareEarlyExitsNeverTurnADifferenceIntoAPass(t *testing.T) {
-	relax := Options{BaselineDefects: []BaselineDefect{{Ticket: "ABC-123", Reason: "test fixture", Paths: []string{"data.widget.items.unused"}}}}
+	relax := Options{OrderInsensitiveLists: []OrderInsensitiveList{{Path: "data.widget.items", KeyFields: []string{"id"}, Reason: "test fixture", Ticket: "ABC-123"}}}
 	big := func(id string, n int) string {
 		items := make([]string, n)
 		for i := range items {

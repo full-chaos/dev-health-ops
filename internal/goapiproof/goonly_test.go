@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -86,71 +85,6 @@ var pythonFieldDeletedOutright = map[string]bool{
 	"testopsTestWindow":              true,
 }
 
-// pythonSchemaFacts is what the ledger is held to: the root fields whose
-// Strawberry body raises the deletion error, and that error's message template.
-type pythonSchemaFacts struct {
-	RaisingFields []string `json:"raising_fields"`
-	Message       string   `json:"message"`
-}
-
-// frozenSchemaFacts reads testdata/python_schema_deleted_fields.json: those
-// facts as they were in src/dev_health_ops/api/graphql/schema.py when the
-// Python api source was scheduled for deletion.
-func frozenSchemaFacts(t *testing.T) pythonSchemaFacts {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "python_schema_deleted_fields.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var facts pythonSchemaFacts
-	if err := json.Unmarshal(raw, &facts); err != nil {
-		t.Fatal(err)
-	}
-	if len(facts.RaisingFields) == 0 || facts.Message == "" {
-		t.Fatal("the frozen schema facts are empty")
-	}
-	sort.Strings(facts.RaisingFields)
-	return facts
-}
-
-// The ledger names exactly the operations whose Strawberry field body raises
-// the deletion error, and its message template is the text that field body
-// raises. A ledger entry with a live Python path, or a deleted path with no
-// ledger entry, turns this red.
-func TestLedgerMatchesTheDeletedFieldBodiesInSchemaPy(t *testing.T) {
-	frozen := frozenSchemaFacts(t)
-	fromSchema := frozen.RaisingFields
-	ledger := defaultLedgerForTest(t)
-	// A ledger operation is either a root field whose body raises, or a named
-	// document over one (its response root is the root field that raises).
-	roots := map[string]bool{}
-	for _, operation := range ledger.Operations() {
-		// An operation whose Python field was deleted outright (not left
-		// raising the deletion error) is named in the ledger for the
-		// enable/prove tooling only; schema.py has no field to raise.
-		if pythonFieldDeletedOutright[operation] {
-			continue
-		}
-		spec, err := SpecFor(operation)
-		if err != nil {
-			t.Fatalf("ledger operation %s: %v", operation, err)
-		}
-		roots[spec.ResponseRoot] = true
-	}
-	var fromLedger []string
-	for root := range roots {
-		fromLedger = append(fromLedger, root)
-	}
-	sort.Strings(fromLedger)
-	if strings.Join(fromSchema, ",") != strings.Join(fromLedger, ",") {
-		t.Fatalf("schema.py raises the deletion error for %v; the ledger's response roots are %v", fromSchema, fromLedger)
-	}
-
-	if frozen.Message != ledger.MessageTemplate {
-		t.Fatalf("schema.py raises\n%q\nthe ledger expects\n%q", frozen.Message, ledger.MessageTemplate)
-	}
-}
-
 func TestLedgerRejectsMalformedDocuments(t *testing.T) {
 	valid := string(goServedLedgerJSON)
 	var base map[string]any
@@ -172,8 +106,6 @@ func TestLedgerRejectsMalformedDocuments(t *testing.T) {
 		"closing bracket after": []byte(valid + "]"),
 		"second document":       []byte(valid + valid),
 		"unknown field":         []byte(strings.Replace(valid, `"entries"`, `"extra": 1, "entries"`, 1)),
-		"no placeholder":        mutate(func(_, doc map[string]any) { doc["deletion_error_message"] = "fixed text" }),
-		"two placeholders":      mutate(func(_, doc map[string]any) { doc["deletion_error_message"] = "{operation} {operation}" }),
 		"no entries":            mutate(func(_, doc map[string]any) { doc["entries"] = []any{} }),
 		"short sha":             mutate(func(e, _ map[string]any) { e["two_plane_ops_sha"] = "33ebad6b" }),
 		"uppercase sha":         mutate(func(e, _ map[string]any) { e["two_plane_ops_sha"] = strings.ToUpper(e["two_plane_ops_sha"].(string)) }),
@@ -260,23 +192,12 @@ func TestCitationParserAcceptsOnlyTheCanonicalText(t *testing.T) {
 }
 
 // The prefix is reserved in both directions. An ordinary citation can never
-// carry it -- a declared baseline defect is refused before a request is sent,
-// the writer refuses any prefixed value that is not the ledger's own, and the
-// REST writer refuses it outright. The go-only arm can only emit the
-// constructor's value.
+// carry it -- the writer refuses any prefixed value that is not the ledger's
+// own, and the REST writer refuses it outright. The go-only arm can only emit
+// the constructor's value.
 func TestThePrefixIsReservedForTheLedgersOwnCitation(t *testing.T) {
 	ledger := defaultLedgerForTest(t)
 	own, _ := NewGoOnlyCitation(ledger, "capacityForecast")
-
-	for _, ticket := range []string{"GO-ONLY:x", "go-only:x", " GO-ONLY:x", "\tgo-only:x", own} {
-		err := validateBaselineDefects([]BaselineDefect{{Ticket: ticket}})
-		if err == nil {
-			t.Errorf("a declared defect %q was accepted", ticket)
-		}
-	}
-	if err := validateBaselineDefects([]BaselineDefect{{Ticket: "ABC-123"}}); err != nil {
-		t.Fatalf("an ordinary ticket was refused: %v", err)
-	}
 
 	otherOp, _ := NewGoOnlyCitation(ledger, "throughputForecast")
 	forged := strings.Replace(own, "guards=", "guards=TestForged,", 1)
@@ -307,80 +228,6 @@ func TestThePrefixIsReservedForTheLedgersOwnCitation(t *testing.T) {
 	}
 }
 
-// The deletion-error matcher, over every way the baseline body can differ
-// from exactly Python's answer.
-func TestDeletionErrorMatcherDomain(t *testing.T) {
-	ledger := defaultLedgerForTest(t)
-	const op = "capacityForecast"
-	message := ledger.ExpectedMessage(op)
-	errorObject := func(overrides map[string]any) map[string]any {
-		object := map[string]any{"message": message, "locations": []any{map[string]any{"line": 1, "column": 9}}, "path": []any{op}}
-		for key, value := range overrides {
-			if value == nil {
-				delete(object, key)
-				continue
-			}
-			object[key] = value
-		}
-		return object
-	}
-	body := func(data any, errs ...any) string {
-		document := map[string]any{"data": data}
-		if errs != nil {
-			document["errors"] = errs
-		}
-		encoded, _ := json.Marshal(document)
-		return string(encoded)
-	}
-	for name, c := range map[string]struct {
-		raw   string
-		match bool
-	}{
-		"data null":               {body(nil, errorObject(nil)), true},
-		"root null":               {body(map[string]any{op: nil}, errorObject(nil)), true},
-		"no locations":            {body(nil, errorObject(map[string]any{"locations": nil})), true},
-		"no data key":             {`{"errors":[` + mustJSON(errorObject(nil)) + `]}`, true},
-		"no errors":               {body(map[string]any{op: map[string]any{"a": 1}}), false},
-		"empty errors":            {body(nil, []any{}...), false},
-		"two errors":              {body(nil, errorObject(nil), errorObject(nil)), false},
-		"other operation message": {body(nil, errorObject(map[string]any{"message": ledger.ExpectedMessage("throughputForecast")})), false},
-		"suffix appended":         {body(nil, errorObject(map[string]any{"message": message + " "})), false},
-		"prefix only":             {body(nil, errorObject(map[string]any{"message": op + " is served by query-api and has no Python implementation."})), false},
-		"unrelated error":         {body(nil, errorObject(map[string]any{"message": "boom"})), false},
-		"message absent":          {body(nil, errorObject(map[string]any{"message": nil})), false},
-		"message not a string":    {body(nil, errorObject(map[string]any{"message": 7})), false},
-		"path other root":         {body(nil, errorObject(map[string]any{"path": []any{"capacityForecasts"}})), false},
-		"path nested":             {body(nil, errorObject(map[string]any{"path": []any{op, "forecastId"}})), false},
-		"path empty":              {body(nil, errorObject(map[string]any{"path": []any{}})), false},
-		"path absent":             {body(nil, errorObject(map[string]any{"path": nil})), false},
-		"path not a list":         {body(nil, errorObject(map[string]any{"path": op})), false},
-		"extensions key":          {body(nil, errorObject(map[string]any{"extensions": map[string]any{"code": "X"}})), false},
-		"data with a value":       {body(map[string]any{op: map[string]any{"a": 1}}, errorObject(nil)), false},
-		"data with a second root": {body(map[string]any{op: nil, "other": nil}, errorObject(nil)), false},
-		"data other root":         {body(map[string]any{"other": nil}, errorObject(nil)), false},
-		"data empty object":       {body(map[string]any{}, errorObject(nil)), false},
-		"data a list":             {body([]any{}, errorObject(nil)), false},
-		"trailing bytes":          {body(nil, errorObject(nil)) + "\n{}", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			snapshot, err := DecodeSnapshot([]byte(c.raw))
-			if err != nil {
-				t.Fatalf("DecodeSnapshot: %v", err)
-			}
-			got, why := ledger.DeletionErrorMatches(op, op, snapshot)
-			if got != c.match {
-				t.Fatalf("matched=%v (%s), want %v", got, why, c.match)
-			}
-		})
-	}
-	if got, _ := (*GoServedLedger)(nil).DeletionErrorMatches(op, op, Snapshot{}); got {
-		t.Fatal("a nil ledger matched")
-	}
-	if got, _ := ledger.DeletionErrorMatches(op, "", Snapshot{}); got {
-		t.Fatal("an empty root matched")
-	}
-}
-
 func mustJSON(value any) string {
 	encoded, err := json.Marshal(value)
 	if err != nil {
@@ -402,7 +249,6 @@ func unprovenLedger(t *testing.T, mutate func(*GoServedEntry)) []byte {
 		mutate(&entry)
 	}
 	raw, err := json.Marshal(GoServedLedger{
-		MessageTemplate: "{operation} is served by query-api",
 		Entries: []GoServedEntry{
 			{Operation: "capacityForecast", TwoPlaneOpsSHA: strings.Repeat("a", 40), Guards: []GoServedGuard{{File: "a_test.go", Test: "TestA"}}},
 			entry,

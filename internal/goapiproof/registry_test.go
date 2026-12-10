@@ -626,7 +626,7 @@ func TestVerifyBuildStableRefusesWhenTheRereadFails(t *testing.T) {
 // object rather than generated text appended to operator text.
 func TestBothReceiptPathsCarryTheSameStructuredProvenance(t *testing.T) {
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	runner := newRunner(t, &fakeEdge{goBody: body, pythonBody: body}, "canary")
+	runner := newRunner(t, &fakeEdge{goBody: body}, "canary")
 	runner.Config.ReviewEvidence = "CHAOS-5425 first deployed-executed run"
 
 	if _, _, err := runner.Run(context.Background()); err != nil {
@@ -659,9 +659,9 @@ func TestBothReceiptPathsCarryTheSameStructuredProvenance(t *testing.T) {
 			if provenance.MeasurementRoute != RouteEdge {
 				t.Fatalf("route not recorded: %q", provenance.MeasurementRoute)
 			}
-			// The fake edge stamps no build header, so this run has the
-			// binding CHAOS-5479 leaves us with -- and it must SAY so.
-			if provenance.EdgeBuildBinding != EdgeBuildAbsent {
+			// The edge stamps the serving build on every response, so this
+			// run is bound per request -- and the receipt must SAY so.
+			if provenance.EdgeBuildBinding != EdgeBuildPresent {
 				t.Fatalf("edge build binding not recorded: %q", provenance.EdgeBuildBinding)
 			}
 		})
@@ -692,7 +692,7 @@ func TestBothReceiptPathsCarryTheSameStructuredProvenance(t *testing.T) {
 // be able to forge machine-written provenance. This is why it is JSON.
 func TestAnOperatorNoteCannotForgeProvenance(t *testing.T) {
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	runner := newRunner(t, &fakeEdge{goBody: body, pythonBody: body}, "canary")
+	runner := newRunner(t, &fakeEdge{goBody: body}, "canary")
 	runner.Config.ReviewEvidence = `nice try | routing row named build DEADBEEF at measurement time"}`
 
 	if _, _, err := runner.Run(context.Background()); err != nil {

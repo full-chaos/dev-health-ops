@@ -105,42 +105,17 @@ type Finding struct {
 	Kind   string `json:"kind"`
 	Path   string `json:"path"`
 	Detail string `json:"detail"`
-	// Shape says WHAT differs, and decides whether a baseline-defect
-	// citation may cover it: only a LEAF difference can be (see
-	// leafDifference). Empty on findings the comparator did not classify
-	// (transport-level ones the runner adds), and an empty shape is never
-	// coverable.
+	// Shape says WHAT differs, and labels the per-shape counts. Empty on
+	// findings the comparator did not classify (transport-level ones the
+	// runner adds).
 	Shape string `json:"shape,omitempty"`
-
-	// baselineText/candidateText are the two string leaves a ShapeValue
-	// finding between two JSON strings compared, kept for shapes that
-	// judge the values themselves (TimestampRenderingShape) rather than
-	// the Detail text; both are empty on every other finding.
-	baselineText, candidateText string
-
-	// baselineLeaf/candidateLeaf are the two decoded leaves of a leaf
-	// finding (a scalar or null on each side), kept for shapes that judge
-	// the exact values (LeafPairShape); both are nil on every other finding.
-	// A finding between two numbers carries both numbers.
-	baselineLeaf, candidateLeaf any
 }
 
-// Finding shapes. A citation (BaselineDefect) declares that the Python
-// baseline produces wrong VALUES under a path. It covers a difference only
-// where both sides are LEAVES -- a scalar or null -- at the differing path:
+// Finding shapes: what a mismatch finding is made of. A LEAF difference is
 // a scalar against another scalar, a scalar against null, null against a
-// scalar. It never covers a STRUCTURAL difference -- a list of another
-// length, a container (object or list) against null or a scalar, an object
-// against a list, a key or element present on one side only -- whatever the
-// cited path.
-//
-// Before shapes existed a cited path covered EVERY finding
-// beneath it, and compareList reports a LENGTH difference at the list's own
-// path. hotspots cites the whole `data.hotspots.rows` subtree, so a Go build
-// returning `[]`, `null`, or rows of empty objects was a fully-cited mismatch
-// with outside=0 -- primary enablement proof. None of those is the cited
-// defect. A NULL leaf is: row selection (hotspots' defect) surfaces as a
-// null in one plane and a value in the other, in both directions.
+// scalar. A STRUCTURAL difference is a list of another length, a container
+// (object or list) against null or a scalar, an object against a list, a key
+// or element present on one side only.
 const (
 	// ShapeValue (leaf): two scalars of one JSON type (string, number or
 	// bool), both finite, that differ.
@@ -158,25 +133,12 @@ const (
 	// ShapePresence (structural): a key, an element (by key), an error or
 	// `data` itself present on one side only.
 	ShapePresence = "presence"
-	// ShapeEmptyResult (structural): a leaf difference under
-	// a cited path whose CANDIDATE subtree has no non-null leaf while the
-	// baseline's has at least one -- an empty result in disguise (every
-	// field null, the right shape). Assigned by classifyBaselineDefects in
-	// place of the leaf shape the comparator gave.
-	ShapeEmptyResult = "empty_result"
-	// ShapeNonFinite: NaN or Infinity on either side. Never covered: a
-	// non-finite value is forbidden in Go output (null per field at the
-	// write boundary), so one reaching a response is a Go defect no Python
-	// baseline defect can explain; parity rule 3 also reports it even when
-	// both sides carry the same literal.
+	// ShapeNonFinite: NaN or Infinity on either side. A non-finite value is
+	// forbidden in Go output (null per field at the write boundary), so one
+	// reaching a response is a Go defect; parity rule 3 also reports it even
+	// when both sides carry the same literal.
 	ShapeNonFinite = "non_finite"
 )
-
-// leafDifference reports whether a finding's shape is one a citation may
-// cover: both sides were a scalar or null at the differing path.
-func leafDifference(shape string) bool {
-	return shape == ShapeValue || shape == ShapeNull || shape == ShapeScalarType
-}
 
 // jsonKind names a decoded JSON value's type for the leaf/structure split.
 func jsonKind(value any) string {
@@ -248,43 +210,12 @@ type Result struct {
 	// gets), so this field is the ONLY signal a corpus author sees.
 	UndeclaredNumericLeaves []string `json:"undeclared_numeric_leaves,omitempty"`
 
-	// BaselineDefectsMatched names the tickets whose declared paths cover
-	// at least one of this comparison's differences.
-	BaselineDefectsMatched []string `json:"baseline_defect,omitempty"`
-
-	// StaleBaselineDefects names declared baseline-defect entries that
-	// cover NO difference here -- the defect was fixed, or the paths are
-	// wrong. Either way the entry must go, so the caller fails the run.
-	StaleBaselineDefects []string `json:"stale_baseline_defects,omitempty"`
-
-	// LiveBaselineDefectsUnexplained names SHAPED entries whose own cited
-	// Paths carried at least one real leaf-level difference this run --
-	// the mechanism was LIVE, not absent -- but whose shape admitted NONE
-	// of them. This is deliberately never folded into
-	// IdleIntermittentBaselineDefects, Intermittent or not: "idle" means
-	// the citation's own Paths carried nothing to explain, which is a
-	// property of the request (a merge happened, a population moved on);
-	// this means they carried something and the shape's own rules failed
-	// to account for it, which is a property of the SHAPE, and staying
-	// silent about that difference is exactly the failure mode this
-	// package's four fixed checks-that-cannot-fail were. The caller fails
-	// the run on this exactly as it does on a stale declaration.
-	LiveBaselineDefectsUnexplained []string `json:"live_baseline_defects_unexplained,omitempty"`
-
-	// IdleIntermittentBaselineDefects names intermittent entries whose
-	// own cited Paths carried NO difference here at all -- the true idle
-	// case: the mechanism is absent, there is nothing to explain. Unlike
-	// a stale entry (or a live-but-unexplained one, above) this does not
-	// fail the run: the defect is expected to be absent while the
-	// baseline's source table is merged. It is recorded so an idle
-	// declaration stays visible instead of silent.
-	IdleIntermittentBaselineDefects []string `json:"idle_intermittent_baseline_defects,omitempty"`
-
-	// DifferencesOutsideBaselineDefect counts the mismatch findings NOT
-	// covered by any declared baseline defect. It is serialised even when
-	// zero: "every difference is a known Python defect" and "there were no
-	// differences" are different facts, and an omitted zero hides which
-	// one happened.
+	// DifferencesOutsideBaselineDefect counts the mismatch findings. The
+	// name is the receipt column it is recorded in
+	// (differences_outside_baseline_defect): no declaration covers any
+	// difference, so every mismatch finding is outside. It is serialised
+	// even when zero, so an omitted zero cannot hide that there were no
+	// differences.
 	DifferencesOutsideBaselineDefect int `json:"differences_outside_baseline_defect"`
 
 	// UnusedOrderInsensitiveLists names every OrderInsensitiveLists entry
@@ -330,13 +261,6 @@ type Result struct {
 	// otherwise.
 	StochasticLeafCitation string `json:"stochastic_leaf_class,omitempty"`
 
-	// outsideFindings holds the Findings indexes classifyBaselineDefects
-	// left outside every declaration, in Findings order -- the exact set
-	// DifferencesOutsideBaselineDefect counts. Unexported and never
-	// serialised: ClassifyWriteSkew (writeskew.go) reads it to know which
-	// leaves a re-read has to account for.
-	outsideFindings []int
-
 	// StochasticLeafRefusals names every way Options.StochasticLeaves did
 	// not describe this comparison: an invalid declaration, a covered path
 	// that crosses a list or ends on a container, or a path neither plane
@@ -346,83 +270,6 @@ type Result struct {
 
 // IsMatch reports whether the verdict is a clean match.
 func (r Result) IsMatch() bool { return r.TerminalState == TerminalStateMatch }
-
-// AcceptanceRefusal is one Result field whose value means a completed
-// comparison cannot stand as its route's verdict: a declaration that
-// excused nothing, a numeric leaf reached with no declared type, or a
-// declared relaxation that could not describe what the two planes
-// actually answered. Code is one of the RefusalXxx constants (run.go);
-// Detail is the exact sentence a refusal reports, so a reader sees
-// identical text whichever prover produced it.
-type AcceptanceRefusal struct {
-	// Field names the Result field this refusal reads, so a caller
-	// debugging "why did this refuse" can go straight to that field's
-	// own doc comment above.
-	Field  string
-	Code   string
-	Detail string
-	// Hard marks a refusal where TerminalState may read match despite
-	// the comparison not actually verifying what its own declaration
-	// promises: an undeclared numeric leaf still compares (Tier A, the
-	// UNVERIFIED default) rather than refusing outright; compareListByKey
-	// adds NO finding at all for a list whose declared pairing could not
-	// be built (see that function's own doc comment); a stochastic-leaf
-	// class that does not describe the response leaves its covered
-	// leaves uncompared by either the class's own checks or a value
-	// comparison. A receipt built from any of these could read as a
-	// genuine, fully-checked match. Every other refusal here means a
-	// declaration matched NOTHING ELSE in an otherwise fully-executed,
-	// honest comparison -- the verdict recorded is trustworthy, only the
-	// declaration itself is stale.
-	Hard bool
-}
-
-// Acceptance is the ONE definition, shared by the GraphQL prover (run.go)
-// and the REST prover (cmd/go-api-rest-prove/main.go), of every Result
-// field a completed comparison must still satisfy before its verdict may
-// stand -- see each field's own doc comment above for why. Checked in
-// this fixed priority order, which a caller refusing on the first entry
-// must never reorder: RefusalLiveBaselineDefectUnexplained is
-// deliberately checked ahead of the more generic RefusalStaleBaselineDefect
-// (see that field's own doc comment), and UnusedTierB is deliberately
-// checked ahead of UnusedOrderInsensitiveLists
-// (TestRunRefusesOnAnOrderInsensitiveListDeclarationMatchingNothing's own
-// comment states why: investmentFull declares FloatTierB on the same
-// sankey paths OrderInsensitiveList covers, and checking the generic
-// guard first would mask the specific one). StructuralRefusal is NOT
-// here: Compare returns immediately on it, before computing any field
-// this method reads, so a caller checks StructuralRefusal first and never
-// calls Acceptance on a Result Compare refused structurally.
-//
-// TestResultFieldsAreAllClassified pins that every field Result declares
-// is either read here or is named in resultFieldClassification with a
-// stated reason it is not an acceptance input -- a new field lands in
-// neither list by default, and that test goes red until it is.
-func (r Result) Acceptance() []AcceptanceRefusal {
-	var out []AcceptanceRefusal
-	add := func(field, code string, hard bool, values []string, format string) {
-		if len(values) > 0 {
-			out = append(out, AcceptanceRefusal{Field: field, Code: code, Hard: hard, Detail: fmt.Sprintf(format, values)})
-		}
-	}
-	add("UndeclaredNumericLeaves", RefusalUndeclaredNumericLeaf, true, r.UndeclaredNumericLeaves,
-		"numeric leaves reached with no declared float/integer type: %v")
-	add("UnusedTierB", RefusalStaleTierB, false, r.UnusedTierB,
-		"declared Tier-B float fields matched nothing: %v")
-	add("LiveBaselineDefectsUnexplained", RefusalLiveBaselineDefectUnexplained, false, r.LiveBaselineDefectsUnexplained,
-		"declared baseline defects' own cited paths carried a difference this run but their shape admitted none of it: %v")
-	add("StaleBaselineDefects", RefusalStaleBaselineDefect, false, r.StaleBaselineDefects,
-		"declared baseline defects covered no difference: %v")
-	add("UnusedExclusions", RefusalStaleExclusion, false, r.UnusedExclusions,
-		"declared volatile fields matched nothing: %v")
-	add("UnusedOrderInsensitiveLists", RefusalStaleOrderInsensitiveList, false, r.UnusedOrderInsensitiveLists,
-		"declared order-insensitive lists matched nothing: %v")
-	add("OrderInsensitiveListRefusals", RefusalOrderInsensitiveListKeyMissing, true, r.OrderInsensitiveListRefusals,
-		"order-insensitive list comparison could not pair elements: %v")
-	add("StochasticLeafRefusals", RefusalStochasticLeafClassUnfit, true, r.StochasticLeafRefusals,
-		"declared stochastic leaf class does not describe these responses: %v")
-	return out
-}
 
 // Options carries the per-operation parity configuration CHAOS-4381
 // requires to be declared, never inferred.
@@ -507,10 +354,6 @@ type Options struct {
 	// and no leaf is ever required to appear anywhere.
 	NumericLeavesDeclared bool
 
-	// BaselineDefects declares differences that are known PYTHON defects
-	// with Go correct. See BaselineDefect.
-	BaselineDefects []BaselineDefect
-
 	// VolatileFields names fields excluded from comparison entirely, by
 	// the same dotted, index-free path form. Reserved for values that are
 	// freshly generated per request and therefore cannot agree across two
@@ -545,13 +388,6 @@ type Options struct {
 	// applied to a nested field of the same name.
 	EnvelopeKeys map[string]bool
 
-	// GoOnlyKeys declares keys the Go answer carries and the recorded Python answer never had,
-	// by dotted, index-free path (the form FloatTierB uses). Only a key present on the candidate
-	// and ABSENT from the baseline is excused, at exactly the declared path: no wildcard, no
-	// subtree, and a key the candidate lacks is still a finding. Every entry names its ticket
-	// and one line of reason (validateGoOnlyKeys). The recorded answer is never edited.
-	GoOnlyKeys map[string]GoOnlyKey
-
 	// RequireWatermark marks the operation as watermark-bearing: a
 	// MISSING watermark on either side is then `unsupported`, not a
 	// silent comparison without one -- parity rule 4.
@@ -583,15 +419,15 @@ type Options struct {
 // still apply inside a paired element); a key present on only one side is
 // still a finding (a real missing/extra element, not a reordering); a
 // length difference is still visible as an implied missing/extra key.
-// The two vacuity guards mirror BaselineDefect's "an entry that excuses
-// nothing fails the run": a declaration matching NO list in this
+// The two vacuity guards ("an entry that excuses nothing fails the
+// comparison"): a declaration matching NO list in this
 // comparison, or an element that does not carry every one of KeyFields at
 // all, is a REFUSAL (Result.UnusedOrderInsensitiveLists /
 // Result.OrderInsensitiveListRefusals), never a silent no-op and never a
 // promotion to match.
 type OrderInsensitiveList struct {
 	// Path is the dotted, index-free path to the LIST ITSELF (the same
-	// form FloatTierB/VolatileFields/BaselineDefect.Paths use), e.g.
+	// form FloatTierB/VolatileFields use), e.g.
 	// "data.analytics.sankey.nodes".
 	Path string
 	// KeyFields names the element field(s) that together uniquely
@@ -603,162 +439,6 @@ type OrderInsensitiveList struct {
 	Reason string
 	// Ticket is the issue that owns the relaxation, e.g. "CHAOS-5546".
 	Ticket string
-}
-
-// BaselineDefect declares that a named set of field paths differs
-// because the BASELINE (Python) is wrong and the candidate (Go) is right.
-//
-// It changes what a receipt SAYS, never what it is. Measured instances:
-// CHAOS-5448 (Python omits FINAL on work_item_cycle_times and so counts
-// superseded row versions) and CHAOS-5450 (Python's list path emits a
-// naive timestamp). Both are real divergences, and a proof run must keep
-// recording them as such.
-//
-// So the rules are deliberately narrow:
-//
-//   - the terminal state stays `mismatch`, unchanged. A declared baseline
-//     defect NEVER converts a mismatch into a match and never promotes an
-//     operation. Anything else would let "we know why" become "it passed".
-//   - the receipt additionally records which tickets covered the
-//     differences, and an explicit count of the differences covered by
-//     NONE of them -- so "every difference is a known Python defect" is a
-//     readable, checkable claim rather than a footnote in a chat message.
-//   - an entry covering no difference in this comparison FAILS the run.
-//     The defect was fixed, or the paths are wrong; a stale exemption that
-//     silently exempts nothing is the failure mode this whole file is
-//     built against. The one exception is an entry marked Intermittent
-//     with a stated IntermittentReason: a defect that exists only while
-//     the baseline's source table holds unmerged row versions is recorded
-//     as idle instead of stale when it covers nothing. Its coverage rules
-//     and the mismatch terminal state are unchanged.
-type BaselineDefect struct {
-	// Ticket is the issue that owns the defect, e.g. "CHAOS-5448".
-	Ticket string
-	// Reason states, in words, what the baseline gets wrong.
-	Reason string
-	// Paths are dotted, index-free field paths (the same form
-	// FloatTierB and VolatileFields use). A path also reaches everything
-	// beneath it, so naming a subtree root reaches its fields -- but only
-	// a LEAF difference (scalar or null on both sides) is covered. A
-	// length, presence or structure difference beneath a cited path is
-	// outside every citation (see leafDifference).
-	Paths []string
-	// Intermittent marks a defect that is visible only while the
-	// baseline's source table still holds unmerged row versions. A
-	// comparison taken after the merge shows no difference under Paths,
-	// and for this entry alone that is expected rather than stale. It
-	// relaxes the stale rule and nothing else.
-	Intermittent bool
-	// IntermittentReason states why the defect comes and goes. It is
-	// mandatory when Intermittent is set, and forbidden when it is not.
-	IntermittentReason string
-
-	// RepoFanoutShape, when set, replaces this defect's blanket "any leaf
-	// difference under Paths is covered" rule with a shape-specific
-	// admission built from the two DECODED response bodies -- see
-	// RepoFanoutShape's own doc comment (repofanout.go). nil is the
-	// default, unchanged blanket behaviour every other declared defect
-	// still uses.
-	RepoFanoutShape *RepoFanoutShape
-
-	// CoverageShiftShape, when set, replaces this defect's blanket "any
-	// leaf difference under Paths is covered" rule with a shape-specific
-	// admission built from the whole comparison's mismatch paths and the
-	// two DECODED response bodies -- see CoverageShiftShape's own doc
-	// comment (coverageshift.go). nil is the default, unchanged blanket
-	// behaviour every other declared defect still uses. A defect never
-	// sets both this and RepoFanoutShape.
-	CoverageShiftShape *CoverageShiftShape
-
-	// WorkGraphEdgeDedupShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with a
-	// shape-specific admission built from the two DECODED edge lists --
-	// see WorkGraphEdgeDedupShape's own doc comment (workgraphedgedup.go).
-	// nil is the default, unchanged blanket behaviour every other
-	// declared defect still uses. A defect never sets more than one shape
-	// field.
-	WorkGraphEdgeDedupShape *WorkGraphEdgeDedupShape
-
-	// SupersessionSkewShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with a
-	// direction-only, whole-comparison admission built from the whole
-	// comparison's mismatch paths and the two DECODED coverage leaves --
-	// see SupersessionSkewShape's own doc comment (supersessionskew.go).
-	// nil is the default, unchanged blanket behaviour every other
-	// declared defect still uses. A defect never sets more than one shape
-	// field.
-	SupersessionSkewShape *SupersessionSkewShape
-
-	// DuplicateCollapseLengthShape, when set, replaces this defect's
-	// blanket "any leaf difference under Paths is covered" rule with a
-	// whole-list admission of a ShapeLength finding, built from the two
-	// DECODED lists -- see DuplicateCollapseLengthShape's own doc comment
-	// (dedupcollapselength.go). It can admit a STRUCTURAL finding (a
-	// ShapeLength on the list itself), never a leaf one -- see the gate
-	// in classifyBaselineDefects. nil is the default, unchanged blanket
-	// behaviour every other declared defect still uses. A defect never
-	// sets more than one shape field.
-	DuplicateCollapseLengthShape *DuplicateCollapseLengthShape
-
-	// TimestampRenderingShape, when set, replaces this defect's blanket
-	// "any leaf difference under Paths is covered" rule with an admission
-	// of a value finding only where both planes carry one and the same
-	// instant in different wire forms -- see TimestampRenderingShape's own
-	// doc comment (timestamprendering.go). A leaf shape: it never admits a
-	// structural finding. A defect never sets more than one shape field.
-	TimestampRenderingShape *TimestampRenderingShape
-
-	// LeafPairShape, when set, replaces this defect's blanket "any leaf
-	// difference under Paths is covered" rule with an admission of a leaf
-	// finding only where the two decoded leaves are exactly one of the
-	// declared (baseline, candidate) pairs -- see LeafPairShape's own doc
-	// comment (leafpair.go). A leaf shape: it never admits a structural
-	// finding. A defect never sets more than one shape field.
-	LeafPairShape *LeafPairShape
-}
-
-// GoOnlyKey is the written reason a Go answer carries a key the recorded answer never had.
-type GoOnlyKey struct {
-	Ticket string
-	Reason string
-}
-
-// validateGoOnlyKeys refuses a declaration without a ticket or a reason, a wildcard path, or a
-// ticket that claims the go-only receipt citation.
-func validateGoOnlyKeys(keys map[string]GoOnlyKey) error {
-	for path, key := range keys {
-		if strings.TrimSpace(path) == "" || strings.Contains(path, "*") {
-			return fmt.Errorf("goapiproof: go-only key %q must name one dotted path, no wildcard", path)
-		}
-		if strings.TrimSpace(key.Ticket) == "" || strings.TrimSpace(key.Reason) == "" {
-			return fmt.Errorf("goapiproof: go-only key %q needs a ticket and a reason", path)
-		}
-		if HasGoOnlyPrefix(key.Ticket) {
-			return fmt.Errorf("goapiproof: go-only key %q: ticket %q carries the go-only receipt prefix", path, key.Ticket)
-		}
-	}
-	return nil
-}
-
-// validateBaselineDefects refuses a declaration that claims the
-// intermittent exemption without saying why, or gives a reason for an
-// exemption it does not claim.
-func validateBaselineDefects(defects []BaselineDefect) error {
-	for _, defect := range defects {
-		// The go-only prefix marks the one citation of a go-only receipt
-		// (goonly.go); a declared defect may never claim it.
-		if HasGoOnlyPrefix(defect.Ticket) {
-			return fmt.Errorf("goapiproof: baseline defect %q starts with %q, which only a go-only receipt's own citation may carry", defect.Ticket, GoOnlyCitationPrefix)
-		}
-		hasReason := strings.TrimSpace(defect.IntermittentReason) != ""
-		if defect.Intermittent && !hasReason {
-			return fmt.Errorf("goapiproof: baseline defect %s is marked intermittent with no IntermittentReason -- an exemption from the stale rule must say why the defect comes and goes", defect.Ticket)
-		}
-		if !defect.Intermittent && hasReason {
-			return fmt.Errorf("goapiproof: baseline defect %s gives an IntermittentReason but is not marked intermittent -- the reason describes an exemption the entry does not claim", defect.Ticket)
-		}
-	}
-	return nil
 }
 
 // validateNumericLeaves catches a contradictory declaration before it
@@ -958,7 +638,14 @@ func Compare(baseline, candidate Snapshot, opts Options) Result {
 	result.UnusedExclusions = unmatched(opts.VolatileFields, track.volatile)
 	result.UnusedTierB = unmatched(opts.FloatTierB, track.tierB)
 	result.UndeclaredNumericLeaves = sortedSet(track.undeclaredNumeric)
-	classifyBaselineDefects(&result, opts.BaselineDefects, baselineData, candidateData)
+	// No declaration covers any difference: every mismatch finding is outside.
+	result.CoveredByShape, result.OutsideByShape = map[string]int{}, map[string]int{}
+	for _, finding := range findings {
+		if finding.Kind == FindingMismatch {
+			result.DifferencesOutsideBaselineDefect++
+			result.OutsideByShape[shapeLabel(finding.Shape)]++
+		}
+	}
 	result.StochasticLeafRefusals = stochasticRefusals
 	if stochasticApplied {
 		result.StochasticLeafCitation = opts.StochasticLeaves.Citation()
@@ -1002,276 +689,6 @@ func unmatched(declared map[string]string, used map[string]bool) []string {
 	return out
 }
 
-// classifyBaselineDefects attributes each mismatch finding to a declared
-// baseline defect, if any, and counts the ones nothing covers.
-//
-// It never touches result.TerminalState. That is the whole contract: a
-// declared, understood, ticketed Python defect is still a divergence, and
-// the receipt still says mismatch.
-func classifyBaselineDefects(result *Result, defects []BaselineDefect, baselineData, candidateData any) {
-	// Under a cited path, a candidate with NO non-null leaf
-	// while the baseline has at least one is an empty result in disguise.
-	// Its leaf differences are relabelled structural before anything is
-	// covered, so "Go returned every field null" can never pass as the
-	// cited defect. One non-null leaf anywhere under the path keeps the
-	// rule leaf-by-leaf (hotspots' JOB 5 receipt: 7 null of 391 leaves).
-	// Several declarations may cite one path with different conditions (the percent
-	// of a delta: one with no data, one from a measured zero), so a pair is exempt
-	// when ANY declaration that cites the path admits it, whichever comes first.
-	exemptByPath := map[string][]*leafPairPlan{}
-	for _, defect := range defects {
-		if defect.LeafPairShape != nil && defect.LeafPairShape.CandidateMayBeAllNull {
-			plan := &leafPairPlan{shape: defect.LeafPairShape, candidate: candidateData}
-			for _, cited := range defect.Paths {
-				exemptByPath[cited] = append(exemptByPath[cited], plan)
-			}
-		}
-	}
-	for _, defect := range defects {
-		for _, cited := range defect.Paths {
-			if nonNullLeaves(candidateData, citedSegments(cited)) > 0 || nonNullLeaves(baselineData, citedSegments(cited)) == 0 {
-				continue
-			}
-			for i := range result.Findings {
-				finding := &result.Findings[i]
-				path := tieredPath(finding.Path)
-				if finding.Kind == FindingMismatch && leafDifference(finding.Shape) && (path == cited || strings.HasPrefix(path, cited+".")) {
-					// A pair a declaration makes with a null candidate keeps
-					// its leaf shape so the pair can admit it; every other
-					// finding is relabelled as before.
-					exempted := false
-					for _, plan := range exemptByPath[cited] {
-						if plan.admits(*finding) {
-							exempted = true
-							break
-						}
-					}
-					if exempted {
-						continue
-					}
-					finding.Shape = ShapeEmptyResult
-				}
-			}
-		}
-	}
-
-	var mismatches, shapes []string
-	var findingRefs []int
-	for i, finding := range result.Findings {
-		if finding.Kind == FindingMismatch {
-			mismatches = append(mismatches, tieredPath(finding.Path))
-			shapes = append(shapes, finding.Shape)
-			findingRefs = append(findingRefs, i)
-		}
-	}
-
-	covered := make([]bool, len(mismatches))
-	// perDefect records what each defect touched, for a SECOND pass below
-	// once `covered` is FINAL across every defect -- a shaped defect's own
-	// citation can legitimately share Paths with a SIBLING declaration
-	// that explains the same finding through a different mechanism
-	// (CoverageShiftShape's own doc comment: the repos-join fan-out cites
-	// the same two coverage leaves), and that sibling can run before or
-	// after this one in `defects`. Deciding "live but unexplained" from
-	// `covered` while it is still partially built would flag a citation
-	// as unexplained purely because ITS sibling had not been processed
-	// yet, or wrongly clear it because a defect processed later covers
-	// the same finding for an unrelated reason -- either way the wrong
-	// entry gets refused. So every defect's plans run first, `covered` is
-	// finished, and only THEN is each defect judged against the final
-	// state.
-	type perDefect struct {
-		hit    bool
-		shaped bool
-		// touched names the leaf-finding indices this SHAPED defect's own
-		// Paths covered (defectCovers matched, leafDifference true),
-		// admitted or not -- the set "live but unexplained" is drawn from.
-		touched []int
-	}
-	verdicts := make([]perDefect, len(defects))
-	// evaluateDefect runs the shared per-defect admission logic. Every
-	// existing shape is a pure function of the two decoded bodies (plus,
-	// for a whole-comparison shape, this run's own mismatch paths) and
-	// never needs to see what any OTHER defect decided -- so ordering
-	// among them has never mattered.
-	evaluateDefect := func(d int, defect BaselineDefect) {
-		hit := false
-		// Built once per defect, not per finding: a shape's plan (its
-		// per-repo multiplier map and aggregate totals, or its
-		// whole-comparison coverage-shift verdict) is a property of this
-		// ONE comparison, and every finding under the defect's Paths is
-		// judged against the SAME plan.
-		var repoPlan *repoFanoutPlan
-		if defect.RepoFanoutShape != nil {
-			repoPlan = buildRepoFanoutPlan(defect.RepoFanoutShape, baselineData, candidateData)
-		}
-		var covPlan *coverageShiftPlan
-		if defect.CoverageShiftShape != nil {
-			covPlan = buildCoverageShiftPlan(defect.CoverageShiftShape, baselineData, candidateData, mismatches)
-		}
-		var dedupPlan *workGraphEdgeDedupPlan
-		if defect.WorkGraphEdgeDedupShape != nil {
-			dedupPlan = buildWorkGraphEdgeDedupPlan(defect.WorkGraphEdgeDedupShape, baselineData, candidateData)
-		}
-		var skewPlan *supersessionSkewPlan
-		if defect.SupersessionSkewShape != nil {
-			skewPlan = buildSupersessionSkewPlan(defect.SupersessionSkewShape, baselineData, candidateData, mismatches)
-		}
-		var dupLenPlan *duplicateCollapseLengthPlan
-		if defect.DuplicateCollapseLengthShape != nil {
-			dupLenPlan = buildDuplicateCollapseLengthPlan(defect.DuplicateCollapseLengthShape, baselineData, candidateData)
-		}
-		var renderingPlan *timestampRenderingPlan
-		if defect.TimestampRenderingShape != nil {
-			renderingPlan = &timestampRenderingPlan{candidateIsDate: defect.TimestampRenderingShape.CandidateIsDate}
-		}
-		var pairPlan *leafPairPlan
-		if defect.LeafPairShape != nil {
-			pairPlan = &leafPairPlan{shape: defect.LeafPairShape, candidate: candidateData}
-		}
-		// A SHAPED defect's citation is LIVE only when its shape actually
-		// admits something. A blanket (unshaped) citation stays live from
-		// path proximity alone -- any difference under Paths, covered or
-		// not, keeps the entry from reading as stale (see
-		// TestCompareIntermittentBaselineDefectCoversOnlyLeafDifferences).
-		// A shape exists specifically to tell a real instance of its
-		// mechanism apart from an unrelated difference that merely shares
-		// the same cited path -- CoverageShiftShape's own reason: the
-		// repos-join fan-out (CHAOS-4773) cites the SAME two coverage
-		// leaves, so path proximity alone cannot tell the two mechanisms
-		// apart, and a shaped defect that hit on path alone would still
-		// double-report alongside the shape that actually explains the
-		// difference.
-		shaped := repoPlan != nil || covPlan != nil || dedupPlan != nil || skewPlan != nil || dupLenPlan != nil || renderingPlan != nil || pairPlan != nil
-		var touched []int
-		for i, path := range mismatches {
-			if !defectCovers(defect, path) {
-				continue
-			}
-			if !shaped {
-				// The citation is LIVE -- there is a difference under its
-				// path, so it is not stale -- but it COVERS only a leaf
-				// difference. A length / presence / structure finding
-				// under a cited subtree stays outside every citation.
-				hit = true
-			}
-			// DuplicateCollapseLengthShape is the only shape that admits a
-			// STRUCTURAL finding (a ShapeLength on the list itself); every
-			// other shape only ever admits a leaf difference. The gate is named
-			// BY SHAPE FIELD, never by "some shape is set".
-			if !leafDifference(shapes[i]) &&
-				!(dupLenPlan != nil && shapes[i] == ShapeLength) {
-				continue
-			}
-			if shaped {
-				touched = append(touched, i)
-			}
-			admitted := !shaped
-			switch {
-			case repoPlan != nil:
-				admitted = repoPlan.admits(result.Findings[findingRefs[i]])
-			case covPlan != nil:
-				admitted = covPlan.admits(result.Findings[findingRefs[i]])
-			case dedupPlan != nil:
-				admitted = dedupPlan.admits(result.Findings[findingRefs[i]])
-				// The dedup shape's verdict is per id, not a
-				// whole-comparison boolean, so a NOT-admitted finding
-				// here can sit right beside an admitted one at the very
-				// next index. Name the excluded id directly in the
-				// finding's own Detail -- a reader of the report can see
-				// which id was not covered and why without cross-
-				// referencing the raw bodies.
-				if !admitted {
-					if id, ok := dedupPlan.uncoveredEdgeID(result.Findings[findingRefs[i]]); ok {
-						result.Findings[findingRefs[i]].Detail += dedupPlan.refusalDetail(id)
-					}
-				}
-			case skewPlan != nil:
-				admitted = skewPlan.admits(result.Findings[findingRefs[i]])
-			case dupLenPlan != nil:
-				admitted = dupLenPlan.admits(result.Findings[findingRefs[i]])
-			case renderingPlan != nil:
-				admitted = renderingPlan.admits(result.Findings[findingRefs[i]])
-			case pairPlan != nil:
-				admitted = pairPlan.admits(result.Findings[findingRefs[i]])
-			}
-			if admitted {
-				covered[i] = true
-				hit = true
-			}
-		}
-		verdicts[d] = perDefect{hit: hit, shaped: shaped, touched: touched}
-	}
-	for d, defect := range defects {
-		evaluateDefect(d, defect)
-	}
-
-	var matched, stale, idle, liveUnexplainedDefects []string
-	for d, defect := range defects {
-		v := verdicts[d]
-		// liveUnexplained is decided against the FINAL `covered`, now that
-		// every defect (including a sibling sharing this one's Paths) has
-		// run: it means this shaped defect's own cited Paths carried at
-		// least one leaf-level finding this run (the mechanism was LIVE,
-		// not absent) that NOBODY -- this defect's own shape or any
-		// sibling's -- ended up covering.
-		liveUnexplained := false
-		if v.shaped && !v.hit {
-			for _, i := range v.touched {
-				if !covered[i] {
-					liveUnexplained = true
-					break
-				}
-			}
-		}
-		switch {
-		case v.hit:
-			matched = append(matched, defect.Ticket)
-		case liveUnexplained:
-			// Refused ALWAYS, Intermittent or not: the Intermittent
-			// exemption below is for a citation whose Paths carried
-			// nothing at all this run, which is a different, honest state
-			// (the source table happened to be merged) from "carried
-			// something and nothing explained it" -- a declaration that
-			// explains nothing while live is either stale, wrong, or
-			// masking an unrelated difference by accident, and none of
-			// those may pass quietly.
-			liveUnexplainedDefects = append(liveUnexplainedDefects, defect.Ticket)
-		case defect.Intermittent && validateBaselineDefects([]BaselineDefect{defect}) == nil:
-			// Absent while the baseline's source table is merged: expected,
-			// so recorded as idle and never as stale.
-			idle = append(idle, defect.Ticket)
-		default:
-			stale = append(stale, defect.Ticket)
-		}
-	}
-	sort.Strings(matched)
-	sort.Strings(stale)
-	sort.Strings(idle)
-	sort.Strings(liveUnexplainedDefects)
-
-	outside := 0
-	coveredByShape, outsideByShape := map[string]int{}, map[string]int{}
-	result.outsideFindings = nil
-	for i, isCovered := range covered {
-		if !isCovered {
-			outside++
-			outsideByShape[shapeLabel(shapes[i])]++
-			result.outsideFindings = append(result.outsideFindings, findingRefs[i])
-			continue
-		}
-		coveredByShape[shapeLabel(shapes[i])]++
-	}
-
-	result.CoveredByShape = coveredByShape
-	result.OutsideByShape = outsideByShape
-	result.BaselineDefectsMatched = matched
-	result.StaleBaselineDefects = stale
-	result.LiveBaselineDefectsUnexplained = liveUnexplainedDefects
-	result.IdleIntermittentBaselineDefects = idle
-	result.DifferencesOutsideBaselineDefect = outside
-}
-
 // FormatShapeCounts renders per-shape counts as `covered[null=7 value=384]
 // outside[length=1]`, keys sorted, one form for every surface that prints
 // them (go-api-prove's line, the tests; `enable` renders the same JSON).
@@ -1298,74 +715,6 @@ func shapeLabel(shape string) string {
 		return "unclassified"
 	}
 	return shape
-}
-
-// citedSegments splits a cited path ("data.hotspots.rows") into the keys
-// under the response's `data` value. A path not under `data` has no
-// segments there, so nothing under it is counted. The root itself
-// ("data", naming the whole payload) is the empty segment list, not "not
-// under data" -- conflating the two is F1 (CHAOS-5484 opus-r9): the empty
-// list is what tells nonNullLeaves to walk everything under the value, and
-// nil is what tells it there is nothing to walk, so a bare "data" citation
-// silently disabled the empty-result addendum for its entire payload.
-func citedSegments(cited string) []string {
-	if cited == "data" {
-		return []string{}
-	}
-	rest, ok := strings.CutPrefix(cited, "data.")
-	if !ok {
-		return nil
-	}
-	return strings.Split(rest, ".")
-}
-
-// nonNullLeaves counts the non-null scalar leaves at and under an
-// index-free path: keys are followed, every list element is visited.
-func nonNullLeaves(value any, segments []string) int {
-	if segments == nil {
-		return 0
-	}
-	switch typed := value.(type) {
-	case map[string]any:
-		if len(segments) == 0 {
-			total := 0
-			for _, child := range typed {
-				total += nonNullLeaves(child, segments)
-			}
-			return total
-		}
-		child, present := typed[segments[0]]
-		if !present {
-			return 0
-		}
-		return nonNullLeaves(child, segments[1:])
-	case []any:
-		total := 0
-		for _, element := range typed {
-			total += nonNullLeaves(element, segments)
-		}
-		return total
-	case nil:
-		return 0
-	default:
-		if len(segments) == 0 {
-			return 1
-		}
-		return 0
-	}
-}
-
-// defectCovers reports whether a difference path lies under a declared
-// path: itself or anything beneath it, so a subtree root can be named once
-// instead of every leaf under it. Whether the difference is then COVERED
-// also depends on its shape -- see classifyBaselineDefects.
-func defectCovers(defect BaselineDefect, path string) bool {
-	for _, cited := range defect.Paths {
-		if path == cited || strings.HasPrefix(path, cited+".") {
-			return true
-		}
-	}
-	return false
 }
 
 // --- Error comparison (parity rule 1) ---------------------------------
@@ -1530,7 +879,7 @@ func compareJSON(baseline, candidate any, path string, opts Options, envelopeKey
 		case baselineKind == "null" || candidateKind == "null":
 			shape = ShapeNull
 		}
-		return []Finding{{Kind: FindingMismatch, Path: path, Detail: fmt.Sprintf("%v != %v", baseline, candidate), Shape: shape, baselineLeaf: baseline, candidateLeaf: candidate}}
+		return []Finding{{Kind: FindingMismatch, Path: path, Detail: fmt.Sprintf("%v != %v", baseline, candidate), Shape: shape}}
 	}
 
 	baselineBool, baselineIsBool := baseline.(bool)
@@ -1578,10 +927,6 @@ func compareJSON(baseline, candidate any, path string, opts Options, envelopeKey
 							Path:   path,
 							Detail: fmt.Sprintf("%d != %d (Tier A, exact integer)", baselineInt, candidateInt),
 							Shape:  ShapeValue,
-							// A shaped declaration reads the two leaves, so a
-							// whole-number pair carries them like every other
-							// numeric finding.
-							baselineLeaf: baseline, candidateLeaf: candidate,
 						}}
 					}
 					return nil
@@ -1592,13 +937,7 @@ func compareJSON(baseline, candidate any, path string, opts Options, envelopeKey
 	}
 
 	if !sameScalar(baseline, candidate) {
-		finding := Finding{Kind: FindingMismatch, Path: path, Detail: fmt.Sprintf("%v != %v", baseline, candidate), Shape: ShapeValue, baselineLeaf: baseline, candidateLeaf: candidate}
-		baselineText, baselineIsText := baseline.(string)
-		candidateText, candidateIsText := candidate.(string)
-		if baselineIsText && candidateIsText {
-			finding.baselineText, finding.candidateText = baselineText, candidateText
-		}
-		return []Finding{finding}
+		return []Finding{{Kind: FindingMismatch, Path: path, Detail: fmt.Sprintf("%v != %v", baseline, candidate), Shape: ShapeValue}}
 	}
 	return nil
 }
@@ -1892,9 +1231,6 @@ func compareNumber(baseline, candidate float64, path string, opts Options, track
 				Path:   path,
 				Detail: fmt.Sprintf("%v != %v (Tier A, exact)", baseline, candidate),
 				Shape:  ShapeValue,
-				// The two numbers, for a shape that judges the kind of each side
-				// (LeafPairShape with AnyNumber).
-				baselineLeaf: baseline, candidateLeaf: candidate,
 			}}
 		}
 		return nil
@@ -1910,11 +1246,10 @@ func compareNumber(baseline, candidate float64, path string, opts Options, track
 	tolerance := math.Max(floatTolerance, floatTolerance*math.Max(math.Abs(baseline), math.Abs(candidate)))
 	if math.Abs(baseline-candidate) > tolerance {
 		return []Finding{{
-			Kind:         FindingMismatch,
-			Path:         path,
-			Detail:       fmt.Sprintf("%v != %v (Tier B, tolerance %v)", baseline, candidate, tolerance),
-			Shape:        ShapeValue,
-			baselineLeaf: baseline, candidateLeaf: candidate,
+			Kind:   FindingMismatch,
+			Path:   path,
+			Detail: fmt.Sprintf("%v != %v (Tier B, tolerance %v)", baseline, candidate, tolerance),
+			Shape:  ShapeValue,
 		}}
 	}
 	return nil
@@ -1952,11 +1287,6 @@ func compareDict(baseline, candidate map[string]any, path string, opts Options, 
 		if inBaseline != inCandidate {
 			if envelopeKeys[key] {
 				continue
-			}
-			if !inBaseline {
-				if _, declared := opts.GoOnlyKeys[tieredPath(childPath)]; declared {
-					continue
-				}
 			}
 			detail := "present in baseline, absent in candidate"
 			if !inBaseline {
@@ -2005,7 +1335,7 @@ func compareList(baseline, candidate []any, path string, opts Options, track *tr
 // %v-formatted JSON scalar). ok is false when the element is not an
 // object, or is missing ANY declared key field -- the caller REFUSES the
 // whole comparison in that case rather than guessing a pairing, exactly
-// as BaselineDefect's vacuity guard refuses a stale declaration.
+// as the vacuity guard refuses a stale declaration.
 func orderInsensitiveKey(element any, keyFields []string) (string, bool) {
 	object, isObject := element.(map[string]any)
 	if !isObject {

@@ -82,12 +82,6 @@ type OperationSpec struct {
 	// from the failure.
 	ResponseRoot string
 
-	// RootNullable mirrors the SDL: whether ResponseRoot is declared
-	// WITHOUT a trailing `!`. capacityForecast, throughputForecast and
-	// pr are; TestResponseRootNullabilityMatchesTheSDL derives the truth
-	// from contracts/graphql/v1/schema.graphql and fails if this drifts.
-	RootNullable bool
-
 	// InstanceVariable names a document variable that identifies ONE
 	// STORED ROW -- `pr`'s `$id` is the only one today -- and that this
 	// table therefore cannot supply.
@@ -220,17 +214,15 @@ const volatileForecastIdentity = "freshly generated per request: an identical re
 // shape. A guessed shape fails validation, falls back to Python, and
 // produces a receipt that looks like a routing defect.
 //
-// Three declaration kinds live in each entry's Parity, and all three obey
-// the same rule -- a declaration that matches nothing FAILS the run:
+// Two declaration kinds live in each entry's Parity, and both obey
+// the same rule -- a declaration that matches nothing FAILS the comparison
+// (the comparator runs in the MCP class parity step):
 //
 //   - VolatileFields: values regenerated per request (forecastId,
 //     computedAt). Populated below from a live measurement.
 //   - FloatTierB: leaves whose value derives from a ClickHouse FLOATING-POINT
 //     aggregate, per CHAOS-5451. Populated below from lane-goapi-parity's
 //     read of the actual SQL, with the source line for each.
-//   - BaselineDefects: differences where PYTHON is wrong and Go is right
-//     (CHAOS-5447/5448/5449), each citing its ticket, evidence path and the
-//     field subtree it covers.
 //
 // Which operation a declaration belongs to is decided by the operation's
 // REGISTERED DOCUMENT, not by its name: several operations select a
@@ -250,11 +242,11 @@ var operationSpecs = map[string]OperationSpec{
 	"aiImpactSummary": {
 		ResponseRoot: "aiImpactSummary",
 		Variables:    aiRollupVariables(nil),
-		Parity:       nonEmpty(aiImpactSummaryParity(), "data.aiImpactSummary.daily"),
-		Variants: append(aiRollupVariants(nonEmpty(aiImpactSummaryParity(), "data.aiImpactSummary.daily"), nonEmpty(aiImpactSummaryParity(), "data.aiImpactSummary.daily")),
-			aiInstanceVariant("REPO_VALID", "a repository id that has rollup rows", "repoId", aiImpactSummaryParity(), "data.aiImpactSummary.daily", "data.aiImpactSummary.repoBreakdown", "scopeId"),
-			aiInstanceVariant("REPO_NAME_VALID", "the full name of a repository that has rollup rows", "repoId", aiImpactSummaryParity(), "data.aiImpactSummary.daily", "", ""),
-			aiInstanceVariant("TEAM_VALID", "a team id stored on rollup rows", "teamId", aiImpactSummaryParity(), "data.aiImpactSummary.daily", "data.aiImpactSummary.teamBreakdown", "scopeId"),
+		Parity:       nonEmpty(Options{}, "data.aiImpactSummary.daily"),
+		Variants: append(aiRollupVariants(nonEmpty(Options{}, "data.aiImpactSummary.daily"), nonEmpty(Options{}, "data.aiImpactSummary.daily")),
+			aiInstanceVariant("REPO_VALID", "a repository id that has rollup rows", "repoId", Options{}, "data.aiImpactSummary.daily", "data.aiImpactSummary.repoBreakdown", "scopeId"),
+			aiInstanceVariant("REPO_NAME_VALID", "the full name of a repository that has rollup rows", "repoId", Options{}, "data.aiImpactSummary.daily", "", ""),
+			aiInstanceVariant("TEAM_VALID", "a team id stored on rollup rows", "teamId", Options{}, "data.aiImpactSummary.daily", "data.aiImpactSummary.teamBreakdown", "scopeId"),
 		),
 	},
 	"aiComparison": {
@@ -354,7 +346,7 @@ var operationSpecs = map[string]OperationSpec{
 	"aiGovernanceSummary": {
 		ResponseRoot: "aiGovernanceSummary",
 		Variables:    aiGovernanceVariables(nil, 50),
-		Parity:       requireLists(aiGovernanceParity(), "data.aiGovernanceSummary.recentViolations"),
+		Parity:       requireLists(Options{}, "data.aiGovernanceSummary.recentViolations"),
 		Variants: append(aiGovernanceVariants(),
 			aiGovernanceInstanceVariant("REPO_VALID", "a repository id that has policy events in the window", "repoId", "data.aiGovernanceSummary.recentViolations", "repoId"),
 			aiGovernanceInstanceVariant("REPO_NAME_VALID", "the full name of a repository that has policy events in the window", "repoId", "data.aiGovernanceSummary.recentViolations", ""),
@@ -388,33 +380,33 @@ var operationSpecs = map[string]OperationSpec{
 	"aiAttributedPrs": {
 		ResponseRoot: "aiAttributedPrs",
 		Variables:    aiPagedVariables(nil),
-		Parity:       nonEmpty(aiAttributedPrsParity(), "data.aiAttributedPrs.rows"),
-		Variants: append(aiPagedVariants(nonEmpty(aiAttributedPrsParity(), "data.aiAttributedPrs.rows"), map[string]map[string]any{
+		Parity:       nonEmpty(Options{}, "data.aiAttributedPrs.rows"),
+		Variants: append(aiPagedVariants(nonEmpty(Options{}, "data.aiAttributedPrs.rows"), map[string]map[string]any{
 			"WORK_TYPE":             {"workType": "pull_request"},
 			"REPO_UNKNOWN":          {"repoId": "00000000-0000-0000-0000-000000000001"},
 			"REPO_NAME_UNKNOWN":     {"repoId": "no-such-org/no-such-repo"},
 			"TEAM_UNKNOWN":          {"teamId": "team-abc-123"},
 			"REPO_AND_TEAM_UNKNOWN": {"repoId": "00000000-0000-0000-0000-000000000001", "teamId": "team-abc-123"},
 		}),
-			aiPagedInstanceVariant("REPO_VALID", "a repository id that has AI-attributed pull requests", "repoId", aiAttributedPrsParity(), "data.aiAttributedPrs.rows", "data.aiAttributedPrs.rows", "repoId"),
-			aiPagedInstanceVariant("REPO_NAME_VALID", "the full name of a repository that has AI-attributed pull requests", "repoId", aiAttributedPrsParity(), "data.aiAttributedPrs.rows", "", ""),
-			aiPagedInstanceVariant("TEAM_VALID", "a team id whose repo patterns select a repository with AI-attributed pull requests", "teamId", aiAttributedPrsParity(), "data.aiAttributedPrs.rows", "data.aiAttributedPrs.rows", "teamId"),
+			aiPagedInstanceVariant("REPO_VALID", "a repository id that has AI-attributed pull requests", "repoId", Options{}, "data.aiAttributedPrs.rows", "data.aiAttributedPrs.rows", "repoId"),
+			aiPagedInstanceVariant("REPO_NAME_VALID", "the full name of a repository that has AI-attributed pull requests", "repoId", Options{}, "data.aiAttributedPrs.rows", "", ""),
+			aiPagedInstanceVariant("TEAM_VALID", "a team id whose repo patterns select a repository with AI-attributed pull requests", "teamId", Options{}, "data.aiAttributedPrs.rows", "data.aiAttributedPrs.rows", "teamId"),
 		),
 	},
 	"aiAttributionOverview": {
 		ResponseRoot: "aiAttributionOverview",
 		Variables:    aiPagedVariables(nil),
-		Parity:       nonEmpty(aiAttributionOverviewParity(), "data.aiAttributionOverview.rows"),
-		Variants: append(aiPagedVariants(nonEmpty(aiAttributionOverviewParity(), "data.aiAttributionOverview.rows"), map[string]map[string]any{
+		Parity:       nonEmpty(Options{}, "data.aiAttributionOverview.rows"),
+		Variants: append(aiPagedVariants(nonEmpty(Options{}, "data.aiAttributionOverview.rows"), map[string]map[string]any{
 			"BUCKETS":               {"buckets": []any{"AI_ASSISTED", "HUMAN"}},
 			"REPO_UNKNOWN":          {"repoId": "00000000-0000-0000-0000-000000000001"},
 			"REPO_NAME_UNKNOWN":     {"repoId": "no-such-org/no-such-repo"},
 			"TEAM_UNKNOWN":          {"teamId": "team-abc-123"},
 			"REPO_AND_TEAM_UNKNOWN": {"repoId": "00000000-0000-0000-0000-000000000001", "teamId": "team-abc-123"},
 		}),
-			aiPagedInstanceVariant("REPO_VALID", "a repository id that has resolved attribution records", "repoId", aiAttributionOverviewParity(), "data.aiAttributionOverview.rows", "data.aiAttributionOverview.rows", "repoId"),
-			aiPagedInstanceVariant("REPO_NAME_VALID", "the full name of a repository that has resolved attribution records", "repoId", aiAttributionOverviewParity(), "data.aiAttributionOverview.rows", "", ""),
-			aiPagedInstanceVariant("TEAM_VALID", "a team id whose repo patterns select a repository with resolved attribution records", "teamId", aiAttributionOverviewParity(), "data.aiAttributionOverview.rows", "data.aiAttributionOverview.rows", "teamId"),
+			aiPagedInstanceVariant("REPO_VALID", "a repository id that has resolved attribution records", "repoId", Options{}, "data.aiAttributionOverview.rows", "data.aiAttributionOverview.rows", "repoId"),
+			aiPagedInstanceVariant("REPO_NAME_VALID", "the full name of a repository that has resolved attribution records", "repoId", Options{}, "data.aiAttributionOverview.rows", "", ""),
+			aiPagedInstanceVariant("TEAM_VALID", "a team id whose repo patterns select a repository with resolved attribution records", "teamId", Options{}, "data.aiAttributionOverview.rows", "data.aiAttributionOverview.rows", "teamId"),
 		),
 	},
 	// The three batch-driven analytics documents (testOpsPipeline,
@@ -534,7 +526,6 @@ var operationSpecs = map[string]OperationSpec{
 	},
 	"capacityForecast": {
 		ResponseRoot: "capacityForecast",
-		RootNullable: true,
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "input": map[string]any{}}
 		},
@@ -557,7 +548,6 @@ var operationSpecs = map[string]OperationSpec{
 	// compared: every bin value, every bin count, the number of bins, and that the counts sum to the simulation count.
 	"capacityCompletionDistribution": {
 		ResponseRoot: "capacityForecast",
-		RootNullable: true,
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "input": map[string]any{}}
 		},
@@ -580,11 +570,6 @@ var operationSpecs = map[string]OperationSpec{
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "filters": map[string]any{}}
 		},
-		Parity: Options{BaselineDefects: []BaselineDefect{{
-			Ticket: "CHAOS-5450",
-			Reason: "Python's LIST path stringifies the driver's NAIVE datetime (resolvers/capacity.py:24) and emits a space-separated timestamp with no offset, while its own SINGULAR path (capacity.py:50) stringifies a tz-aware one and does emit an offset -- Python is internally inconsistent with itself and stays frozen. Note the state this describes: as of this entry NEITHER plane emits the RFC 3339 form the schema documents (schema.graphql:704-705 says isoformat; :430/:2239 type the field String!, so nothing enforced it), and Go's own capacity resolvers are being fixed to emit it under R55 -- so this covers a real divergence today and continues to after that fix, but it must not be read as a claim that Go is already RFC 3339. Evidence: /var/lib/oci-cache/lane-scratch/lane-goapi-parity/5450/analysis.txt",
-			Paths:  []string{"data.capacityForecasts.edges.node.computedAt"},
-		}}},
 	},
 	// Both catalog documents select the `catalog` root field. The web
 	// client's dimension picker sends any DimensionInput, so the base
@@ -628,13 +613,6 @@ var operationSpecs = map[string]OperationSpec{
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"teamId": "ALL"}
 		},
-		Parity: Options{BaselineDefects: []BaselineDefect{{
-			Ticket:             "CHAOS-6090",
-			Reason:             "sync_configurations.last_sync_at and job_runs.completed_at/started_at are Postgres timestamptz; Python's resolver hands the driver's tz-aware datetimes to strawberry's DateTime scalar, which isoformat()s them with a \"+00:00\" offset, while Go's gqlgen DateTime scalar formats the same instant as RFC 3339 with \"Z\" (resolvers/data_health.py resolve_connectors, models/data_health.py ConnectorStatus/ConnectorFailure). The instants are equal; only the wire text differs. Go's form is the canonical DateTime wire form (graphqldate.RFC3339UTC's doc comment); the Python form is the declared defect and stays frozen.",
-			Paths:              []string{"data.dataHealth.connectors.lastSyncAt", "data.dataHealth.connectors.lastFailure.occurredAt"},
-			Intermittent:       true,
-			IntermittentReason: "the two leaves exist only for a connector that has synced or failed; an org without one has no timestamp to differ",
-		}}},
 	},
 	"dataHealthIdentity": {
 		ResponseRoot: "dataHealth",
@@ -659,7 +637,6 @@ var operationSpecs = map[string]OperationSpec{
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"metricId": "throughput"}
 		},
-		Parity: metricLineageParity(),
 
 		Variants: metricLineageVariants("review_load", "after_hours_ratio", "investment_mix", "no_such_metric"),
 	},
@@ -724,11 +701,6 @@ var operationSpecs = map[string]OperationSpec{
 				},
 			}}
 		},
-		Parity: Options{BaselineDefects: []BaselineDefect{{
-			Ticket: "CHAOS-5448",
-			Reason: "Python omits FINAL on work_item_cycle_times (templates.py:304/:397) where Go has it (flowmatrix.go:732/:802), so Python counts superseded ReplacingMergeTree row versions and its answer converges onto Go's only after a background merge. Go is correct. Evidence: /var/lib/oci-cache/lane-scratch/lane-goapi-parity/5448/repro.txt",
-			Paths:  []string{"data.analytics.flowMatrix.nodes.value", "data.analytics.flowMatrix.edges.value"},
-		}}},
 		// CHAOS-5426: the base request
 		// above sends dimension=WORK_TYPE, the one dimension CHAOS-5426's
 		// fix (#2374, flowmatrix.go:199-227) left untouched -- so it can
@@ -758,19 +730,12 @@ var operationSpecs = map[string]OperationSpec{
 	// InstanceVariable: home is a per-org aggregate, never a single
 	// stored row.
 	//
-	// No Parity/BaselineDefect entry yet: no live two-plane run has observed
-	// this field, and its former Python counterpart
+	// No Parity entry: its former Python counterpart
 	// (resolvers/home.py resolve_home, now deleted) was NEVER wired to the real
 	// build_home_response the REST twin uses -- it computes a smaller,
 	// always-unused, hand-rolled answer (two hardcoded metrics,
-	// delta_pct hardcoded to 0). A live two-plane run WILL disagree with
-	// Python here by construction, not by defect; that is the Python-side
-	// follow-up PR's job to resolve (flip schema.py's `home` to
-	// `_raise_served_by_query_api`), not this table's. Do not
-	// add a BaselineDefect for this until a live run actually observes
-	// it -- an invented tolerance for a mismatch nobody has measured is
-	// exactly the "claim without executed evidence" AGENTS.md warns
-	// against.
+	// delta_pct hardcoded to 0), so a two-plane comparison would have
+	// disagreed with Python by construction, not by defect.
 	"home": {
 		ResponseRoot: "home",
 		Variables: func(orgID string, _ Window) map[string]any {
@@ -785,11 +750,6 @@ var operationSpecs = map[string]OperationSpec{
 				"repoIds": nil, "teamIds": nil, "limit": 50,
 			}}
 		},
-		Parity: Options{BaselineDefects: []BaselineDefect{{
-			Ticket: "CHAOS-5447",
-			Reason: "Python argMaxes on computed_at ALONE where Go keys on (day, computed_at), so it can select a different physical row for the same file. Two distinct halves, only one of which is a tie: (a) INVERSION -- an older day recomputed later carries a newer computed_at and wins outright, no tie involved; (b) TIE -- on an identical computed_at Python falls back to ClickHouse's internal row order, measured at 31,072 of 100,000 seeded files resolving to the OLDER day against 0 of 100,000 for Go. Live shape: 17 of the 48 files present on both sides disagreed on churn in BOTH directions, and 22 of those 48 had identical churn/blame/cyclomatic but a different riskScore -- both-directions is the tell that this is row SELECTION, not arithmetic. Go is correct. Covers the whole rows subtree because a different row differs in every field, not only riskScore. Evidence: /var/lib/oci-cache/lane-scratch/lane-goapi-parity/5447/repro.txt",
-			Paths:  []string{"data.hotspots.rows"},
-		}}},
 	},
 	// Both select the `analytics` root field, but NOT the same subtree:
 	// evidenceQualityStats is in investmentBreakdown's registered document
@@ -863,87 +823,6 @@ var operationSpecs = map[string]OperationSpec{
 				"data.analytics.sankey.coverage.teamCoverage": "ratio of float sums: assignedTeam/total, both sum()/sumIf(repoEffortCol, ...) once coverageUseInvestment is true, which this document's committed useInvestment=true payload always sets (sankeycoverage.go:210-212,490). Rule-derived, not observed (CHAOS-5451)",
 				"data.analytics.sankey.coverage.repoCoverage": "ratio of float sums: assignedRepo/repoTotal, both sum()/sumIf(repoEffortCol, ...) once coverageUseInvestment is true, same gate as teamCoverage (sankeycoverage.go:210-211,213,493). Measured live at build e4a9fabff (JOB 5, run 5167b7de-18da-4747-addf-16c65a2858c8): 0.9931181145418517 vs 0.9931181145418516, 1 ULP, relative 1.1e-16 (CHAOS-5451)",
 			},
-			// Intermittent because the fan-out lasts only from a repos write
-			// until the next background merge; a merged-state run shows no
-			// difference here and must not refuse as stale.
-			BaselineDefects: []BaselineDefect{{
-				Ticket: "CHAOS-4773",
-				Reason: "Python joins repos (ReplacingMergeTree(org_id, id)) without FINAL in the sankey compiler (graphql/sql/compiler.py) and in the coverage query (resolvers/analytics.py). Any repo row with an unmerged physical version multiplies every sankey node and edge value for units in that repo, and inflates repo-assigned coverage, by the version count. Measured on prod at query-api build 16bfb582: three repos read exactly 2x on Python, the TEAM, THEME and REPO totals each differ by exactly that duplicated effort, and breakdowns (no repos join) match. Go reads repos FINAL (investment.go, sankeycoverage.go). Go is correct.",
-				Paths: []string{
-					"data.analytics.sankey.nodes.value",
-					"data.analytics.sankey.edges.value",
-					"data.analytics.sankey.coverage.teamCoverage",
-					"data.analytics.sankey.coverage.repoCoverage",
-				},
-				Intermittent:       true,
-				IntermittentReason: "repos is a ReplacingMergeTree rewritten every sync cycle and merged in the background, so the fan-out is present only between a repos write and the next merge; the same operation matched on an earlier build while the rows were merged",
-				// The blanket path citation above admits ANY difference
-				// under these four paths, including a real Go regression
-				// -- see RepoFanoutShape's doc comment (repofanout.go)
-				// for the incident this narrows down to exactly the
-				// transform the repos-join fan-out can produce. Paths is
-				// unchanged; this only tightens what counts as covered
-				// under it.
-				RepoFanoutShape: &RepoFanoutShape{
-					NodesListPath:    "data.analytics.sankey.nodes",
-					EdgesListPath:    "data.analytics.sankey.edges",
-					NodeValuePath:    "data.analytics.sankey.nodes.value",
-					EdgeValuePath:    "data.analytics.sankey.edges.value",
-					TeamCoveragePath: "data.analytics.sankey.coverage.teamCoverage",
-					RepoCoveragePath: "data.analytics.sankey.coverage.repoCoverage",
-				},
-			}, {
-				Ticket: "CHAOS-4547",
-				Reason: "Python's coverage query (resolvers/analytics.py) reads investment rows through api/queries/investment.py's LATEST_WORK_UNIT_INVESTMENTS_CTE, which dedups ReplacingMergeTree versions with a plain argMax(col, computed_at) over four Nullable columns (repo_id among them); argMax skips a row whose col is NULL when picking the newest version, so once a work unit's newest generation clears repo_id or its resolved team vote, Python keeps a stale non-null value from an older generation instead of the true latest one. Go's LatestWorkUnitInvestmentsSource and buildUnitTeamSubquery (investment.go) tuple-wrap the same reads -- (argMax(tuple(col), computed_at)).1 -- and correctly report the true latest generation, including a NULL. CHAOS-4759 ruled Go's reads are the ones kept, with Python left unfixed under this repo's standing no-Python-graphql-work policy; investmentargmaxtransitionguard.go is the guard that detects, per org, the moment a work unit's generation history stops agreeing across the two planes, independent of any code deploy -- the two coverage ratios move only by the units whose newest generation transitioned since the guard's baseline snapshot. Measured on prod at query-api build 72ffdb5d: repoCoverage 0.8924689846789948 (Go) vs 0.8906755621478929 (Python), teamCoverage 0.8527558256115781 vs 0.8503000595320582, identical across two proves a minute apart with no attribution write between them. Go is correct.",
-				Paths: []string{
-					"data.analytics.sankey.coverage.teamCoverage",
-					"data.analytics.sankey.coverage.repoCoverage",
-				},
-				Intermittent:       true,
-				IntermittentReason: "present only while some attributed row's newest generation carries NULL in a column an older generation filled; a later generation that restores the value, or a retraction that removes the row, makes both planes agree again",
-				// The blanket path citation above admits ANY coverage
-				// difference, including one the repos-join fan-out
-				// (CHAOS-4773, above) already explains through its own
-				// citation of these same two leaves -- see
-				// CoverageShiftShape's own doc comment (coverageshift.go)
-				// for the shape that narrows admission down to exactly
-				// what a null-transition on this query can produce. Paths
-				// is unchanged; this only tightens what counts as covered
-				// under it.
-				CoverageShiftShape: &CoverageShiftShape{
-					NodesListPath:    "data.analytics.sankey.nodes",
-					EdgesListPath:    "data.analytics.sankey.edges",
-					TeamCoveragePath: "data.analytics.sankey.coverage.teamCoverage",
-					RepoCoveragePath: "data.analytics.sankey.coverage.repoCoverage",
-				},
-			}, {
-				Ticket: "CHAOS-5865",
-				Reason: "LatestWorkUnitInvestmentsSource (investment.go) unconditionally excludes a work unit retired by a later regrouping run, via work_unit_supersessions -- every reader in this package composes that source, including this operation's own coverage aggregate (sankeycoverage.go), which reads the whole org population with no row limit. The reference plane's own coverage query has no knowledge of the work_unit_supersessions table anywhere in its source, so it keeps counting a retired work unit under whatever repo or team it carried before being superseded. A work unit is retired because an earlier grouping run got it wrong, so the rows the reference plane keeps and Go excludes skew toward unassigned relative to the rest of the population -- pulling the reference plane's ratio strictly below Go's candidate ratio on both leaves, never above. sankey.nodes and sankey.edges compose the same shared source but are top-N truncated by value (sankey.go), so the same population difference that moves the untruncated coverage aggregate ordinarily lands on tail nodes the truncated, compared page never reaches, which is why this mechanism surfaces in coverage alone. Go is correct.",
-				Paths: []string{
-					"data.analytics.sankey.coverage.teamCoverage",
-					"data.analytics.sankey.coverage.repoCoverage",
-				},
-				Intermittent:       true,
-				IntermittentReason: "present only while work_unit_supersessions holds at least one row for this run's org whose superseded_work_unit_id falls within investmentFull's requested window; an org or window with no such row leaves both planes reading the identical population and agreeing",
-				// The blanket path citation above admits ANY coverage
-				// difference, including one the repos-join fan-out or the
-				// null-transition entry declared above already explains
-				// -- see SupersessionSkewShape's own doc comment
-				// (supersessionskew.go) for the shape that narrows
-				// admission to exactly the DIRECTION this mechanism can
-				// produce: the reference plane strictly below the
-				// candidate on both leaves, nothing else differing
-				// anywhere in the response. It checks direction, not
-				// magnitude -- a regrouping run can retire any number of
-				// work units, so nothing bounds how far this mechanism
-				// moves either ratio, and it does not attempt to. Paths
-				// is unchanged; this only tightens what counts as covered
-				// under it.
-				SupersessionSkewShape: &SupersessionSkewShape{
-					TeamCoveragePath: "data.analytics.sankey.coverage.teamCoverage",
-					RepoCoveragePath: "data.analytics.sankey.coverage.repoCoverage",
-				},
-			}},
 			// CHAOS-5546: sankey.go's nodes/edges queries are a plain
 			// ClickHouse UNION ALL with no outer ORDER BY. Measured live:
 			// the SAME compiled SQL for this exact request, run 4 times
@@ -986,21 +865,7 @@ var operationSpecs = map[string]OperationSpec{
 				"weekStart": w.WeekStart, "teamId": nil,
 			}}
 		},
-		Parity: Options{BaselineDefects: []BaselineDefect{{
-			Ticket:             "CHAOS-9073",
-			Reason:             "deliberate deviation from the reference (D5992): a change that rounds to 0 at the unit's displayed precision (ratio two decimals, every other unit one) is served as status unchanged where the reference says improved or worsened, and the sentences and recommendations print the amount at that precision (every ratio amount has two decimals, +0.02 where the reference prints +0.0 and +0.10 where it prints +0.1). Only a text or status difference of the same list length is covered here; a metric dropping out of a list is a length difference no citation covers.",
-			Paths:              []string{"data.operatingReview.sections.metrics.delta.status", "data.operatingReview.sections.changed", "data.operatingReview.sections.improved", "data.operatingReview.sections.worsened", "data.operatingReview.recommendations"},
-			Intermittent:       true,
-			IntermittentReason: "present only while a ratio metric changes (its amount has two decimals) or a change is smaller than its unit's displayed precision; a window where neither happens shows none",
-		}, {
-			Ticket:             "CHAOS-9111",
-			Reason:             "the reference's delta percent is 0.0 where a week holds no stored value (a 0 placeholder against a 0 placeholder); the candidate serves null (a percent has no meaning against a value nobody measured), with hasData or delta.hasPriorData false beside it to say which week holds none.",
-			Paths:              []string{"data.operatingReview.sections.metrics.delta.percent"},
-			Intermittent:       true,
-			IntermittentReason: "present only while a metric has no stored value in one of its two weeks; a window where every metric has data shows none",
-			LeafPairShape: &LeafPairShape{Pairs: []LeafPair{{Baseline: 0.0, Candidate: nil}}, CandidateMayBeAllNull: true,
-				Sibling: &SiblingCondition{ByPath: true, AnyFalseAt: []SiblingFlag{{Up: 0, Name: "hasPriorData"}, {Up: 1, Name: "hasData"}}}},
-		}}, FloatTierB: map[string]string{
+		Parity: Options{FloatTierB: map[string]string{
 			"data.operatingReview.sections.metrics.value":            "avg()/sum() over Float64 (operatingreview.go:413-418,483-485,562-568,641,695,736,780,822,880) -- ClickHouse float aggregate, order-nondeterministic (CHAOS-5451). This is why two identical requests seconds apart on the SAME plane disagreed",
 			"data.operatingReview.sections.metrics.delta.value":      "derived from the same float aggregates as sections.metrics.value (CHAOS-5451)",
 			"data.operatingReview.sections.metrics.delta.priorValue": "derived from the same float aggregates as sections.metrics.value (CHAOS-5451)",
@@ -1025,24 +890,10 @@ var operationSpecs = map[string]OperationSpec{
 	// from the org's own data), not from this table.
 	"pr": {
 		ResponseRoot:     "pr",
-		RootNullable:     true,
 		InstanceVariable: "id",
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "id": ""}
 		},
-		Parity: Options{BaselineDefects: []BaselineDefect{{
-			Ticket: "CHAOS-5780",
-			Reason: "git_pull_requests' created_at/merged_at/closed_at/first_review_at/first_comment_at columns, plus git_pull_request_reviews.submitted_at (reviews) and git_commits.author_when (commits, joined in via work_graph_pr_commit) are ALL ClickHouse DateTime64(3, 'UTC') (000_raw_tables.sql:69-78,92,27) -- the same column class as CHAOS-5450's capacityForecast fields and CHAOS-5492's featureFlags fields. Python's clickhouse_connect driver returns every one of them NAIVE (no tzinfo) even though the column declares UTC (src/dev_health_ops/api/graphql/resolvers/pr.py, models/pr.py: submitted_at/author_when are plain `datetime`), so strawberry's DateTime scalar isoformat()s them with no offset; Go's ClickHouse driver attaches UTC location, and every one of these fields is typed DateTime in the schema (schema.graphql:1654-1663 for pr itself, PullRequestReview.submittedAt, PullRequestCommit.authorWhen), which gqlgen's built-in graphql.Time scalar formats via RFC3339Nano -- always an explicit offset. The forecast fields already established this pattern: RFC3339's explicit offset is the canonical DateTime wire form, and a naive Python isoformat is the declared defect, not a bug to chase (graphqldate.RFC3339UTC's doc comment). featureFlags.createdAt/archivedAt went the other way only because a live-ClickHouse precedent test had already pinned the naive shape as that field's own contract; no such precedent exists for pr's fields. Go is correct. Paths below are index-free (a list element's position is stripped before matching), so one citation per field covers every element of reviews/commits, not just the one a live run happened to see non-null first.",
-			Paths: []string{
-				"data.pr.createdAt",
-				"data.pr.mergedAt",
-				"data.pr.closedAt",
-				"data.pr.firstReviewAt",
-				"data.pr.firstCommentAt",
-				"data.pr.reviews.submittedAt",
-				"data.pr.commits.authorWhen",
-			},
-		}}},
 	},
 	// The saved-report reads answer from Postgres for the caller's own org.
 	// The unknown-id requests use a neutral id no report holds, so both
@@ -1061,7 +912,6 @@ var operationSpecs = map[string]OperationSpec{
 	},
 	"savedReport": {
 		ResponseRoot: "savedReport",
-		RootNullable: true,
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "reportId": "00000000-0000-0000-0000-000000000001"}
 		},
@@ -1080,7 +930,6 @@ var operationSpecs = map[string]OperationSpec{
 	},
 	"updateSavedReport": {
 		ResponseRoot: "updateSavedReport",
-		RootNullable: true,
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "reportId": "", "input": map[string]any{}}
 		},
@@ -1093,14 +942,12 @@ var operationSpecs = map[string]OperationSpec{
 	},
 	"cloneSavedReport": {
 		ResponseRoot: "cloneSavedReport",
-		RootNullable: true,
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "input": map[string]any{"sourceReportId": ""}}
 		},
 	},
 	"triggerReport": {
 		ResponseRoot: "triggerReport",
-		RootNullable: true,
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "reportId": ""}
 		},
@@ -1132,7 +979,6 @@ var operationSpecs = map[string]OperationSpec{
 		Variables: func(orgID string, _ Window) map[string]any {
 			return securityAlertsVariables(orgID, nil, nil)
 		},
-		Parity: securityAlertsParity,
 		Variants: []Variant{
 			securityAlertsEchoVariant("OPEN_ONLY", map[string]any{"openOnly": true}, "node.state", "open", "detected", "confirmed"),
 			securityAlertsEchoVariant("OPEN_ONLY_OVER_STATES", map[string]any{"openOnly": true, "states": []any{"FIXED"}}, "node.state", "open", "detected", "confirmed"),
@@ -1249,7 +1095,6 @@ var operationSpecs = map[string]OperationSpec{
 	},
 	"throughputForecast": {
 		ResponseRoot: "throughputForecast",
-		RootNullable: true,
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "input": map[string]any{}}
 		},
@@ -1273,36 +1118,10 @@ var operationSpecs = map[string]OperationSpec{
 		},
 	},
 	"workGraphArtifacts": {Variables: workGraphVariables, ResponseRoot: "workGraphArtifacts"},
-	// The baseline plane reads work_graph_edges (a ReplacingMergeTree keyed
-	// on the edge identity) without collapsing unmerged physical versions
-	// of one logical edge, so its page can hold more than one row for the
-	// same edgeId while the merge is pending; the candidate plane
-	// collapses them before applying the page limit. Whether that
-	// divergence is present in any one comparison depends on which
-	// physical parts happen to be merged at request time, so the
-	// declaration is Intermittent: absent while the source table holds no
-	// unmerged duplicate, and expected once it does.
-	//
-	// WorkGraphEdgeDedupShape narrows the blanket "any leaf difference
-	// under Paths is covered" rule to exactly that mechanism -- a
-	// duplicated baseline row whose copies agree with each other and with
-	// the candidate's own row for the same id -- rather than admitting
-	// any difference under the edges list, which would also excuse a
-	// genuine per-field regression sharing the same path. Admission is
-	// PER EDGE ID: one edge's duplicate copies disagreeing, or its
-	// shared content disagreeing with the candidate, excludes only that
-	// edge, leaving its own findings outside the citation, named by id --
-	// it does not widen or narrow any other edge's own verdict. pageInfo's
-	// endCursor (TrailingCursorPath below) names whichever edge lands in
-	// the page's last slot, so the same slot-count shift that explains
-	// every reordered edge also determines it deterministically, and its
-	// own admission is resolved through THAT edge's own id.
 	"workGraphEdges": {
 		ResponseRoot: "workGraphEdges",
 		Variables:    workGraphVariables,
-		Parity:       workGraphEdgesParityAt(workGraphEdgesDefaultLimit),
-		// Two comparing cases on pages the limit does not cut, so the whole-list
-		// declaration applies and a dropped edge cannot hide.
+		// Two cases on pages the limit does not cut.
 		Variants: []Variant{
 			workGraphEdgesSourceTypeSmallVariant("SOURCE_TYPE_SMALL", "a node type whose whole edge set as a source is below 200, for example a feature flag or an incident type"),
 			workGraphEdgesNodeVariant("NODE_ID_VALID", "a node id that is the source or target of at least one edge and of fewer than 200"),
@@ -1319,7 +1138,6 @@ var operationSpecs = map[string]OperationSpec{
 	"releaseImpact": {
 		ResponseRoot: "workGraphEdges",
 		Variables:    releaseImpactVariables,
-		Parity:       workGraphEdgesParityAt(200),
 		Variants: []Variant{
 			releaseImpactVariant("LIMIT_ONE", map[string]any{"nodeId": "", "sourceType": "RELEASE", "limit": 1}),
 			releaseImpactNodeVariant("NODE_ID_VALID", "a node id that is the source or target of at least one edge"),
@@ -1341,7 +1159,7 @@ var operationSpecs = map[string]OperationSpec{
 	},
 	// workItemTeamAttributions (CHAOS-7066): same base-case shape as its
 	// sibling workUnitTeamAttributions above -- an unknown work item id,
-	// both planes answer an empty list. No Parity/BaselineDefect/Variants
+	// both planes answer an empty list. No Parity/Variants
 	// entry: no live two-plane comparison has been run for this field
 	// yet, and a real non-empty comparison needs a real work item id
 	// with a real attribution row, resolved from the org's own data and
@@ -1362,7 +1180,7 @@ var operationSpecs = map[string]OperationSpec{
 	// answering [] on both planes is a real measurement, not the
 	// null-vs-null vacuous match pr's invented id would produce.
 	//
-	// No Parity/BaselineDefect/Variants entry: nobody has run a live
+	// No Parity/Variants entry: nobody has run a live
 	// two-plane comparison for this field yet, and a NON-empty comparison
 	// needs a real team id with a fired rule, resolved from the org's own
 	// data. That, the real captured web query, and the wire-parity
@@ -1415,11 +1233,7 @@ var capacityForecastStochasticLeaves = &StochasticLeafClass{
 
 // flowMatrixInvestmentVariant builds the TEAM or REPO flowMatrix Variant,
 // useInvestment=true, matching the CHAOS-5426 fix (#2374) and the shape
-// web's useChordFlow.ts always sends. Both dimensions declare the SAME
-// CHAOS-5426 BaselineDefect: chris ruled 2026-09-09 (ticket CHAOS-5426
-// comment, ticket accepted the compose canary flip) that Go's output on
-// this path is correct, and this is not a fresh data-semantics call --
-// it restates an already-accepted ruling as a citation.
+// web's useChordFlow.ts always sends.
 func flowMatrixInvestmentVariant(dimension string) Variant {
 	return Variant{
 		Name: dimension,
@@ -1432,11 +1246,6 @@ func flowMatrixInvestmentVariant(dimension string) Variant {
 				},
 			}}
 		},
-		Parity: Options{BaselineDefects: []BaselineDefect{{
-			Ticket: "CHAOS-5426",
-			Reason: "Python's compile_flow_matrix TEAM/REPO branch reads work_item_cycle_times unconditionally and ignores useInvestment (compiler.py:450-533, templates.py:187-446); Go honors useInvestment and reads latest_work_unit_investments/latest_work_unit_repo_effort per #2374 (flowmatrix.go:199-227). Python is frozen under R60 (GO-ONLY-GraphQL ruling) and not to be patched. Chris accepted Go's output as correct 2026-09-09 (ticket comment, compose canary flip to ffd9e5d5d..., re-verified byte-identical through the product edge). Evidence: .remember/lanes/lane-chord-fix/handoff-2026-09-09.md.",
-			Paths:  []string{"data.analytics.flowMatrix.nodes.value", "data.analytics.flowMatrix.edges.value"},
-		}}},
 	}
 }
 
@@ -1570,66 +1379,6 @@ func investmentFullVariables(orgID string, w Window) map[string]any {
 	}}
 }
 
-// workGraphEdgesDefaultLimit is the page limit the resolver applies when the
-// request sends none.
-const workGraphEdgesDefaultLimit = 1000
-
-// workGraphEdgesParityAt is the declared comparator configuration for a request
-// that reads the workGraphEdges resolver with the page limit `limit`. The
-// whole-list declaration carries that limit as its RequestLimit: a baseline
-// list that reaches it is a page the limit may have cut, where a list-length
-// difference cannot be told from a dropped edge, so the declaration refuses.
-func workGraphEdgesParityAt(limit int) Options {
-	return Options{BaselineDefects: []BaselineDefect{workGraphEdgesPerEdgeDefect(limit), workGraphEdgesWholePageDefect(limit)}}
-}
-
-// workGraphEdgesNonCutParityAt is the configuration of a request whose purpose
-// is a page the limit does not cut. It carries only the whole-page declaration:
-// a supplied identifier whose page reaches the limit is then not absorbed by the
-// per-edge declaration, every finding on it stays outside, and the run reports
-// it so a smaller identifier is supplied.
-func workGraphEdgesNonCutParityAt(limit int) Options {
-	return Options{BaselineDefects: []BaselineDefect{workGraphEdgesWholePageDefect(limit)}}
-}
-
-// workGraphEdgesPerEdgeDefect owns a page the limit may have cut.
-func workGraphEdgesPerEdgeDefect(limit int) BaselineDefect {
-	return BaselineDefect{
-		Ticket:             "CHAOS-5791",
-		Reason:             "work_graph_edges is a ReplacingMergeTree keyed on the edge identity; the baseline plane reads it with no merge-time collapse, so an unmerged duplicate physical version of one logical edge surfaces as two content-identical rows sharing one edgeId, spending one extra slot of the page limit and shifting every later element's position, including which edge's id pageInfo.endCursor names. The candidate plane collapses duplicate versions before applying the page limit, so it carries no repeated edgeId. Candidate is correct. Known limit (CHAOS-6116): on a page the limit cuts this shape resolves a positional finding to the baseline id at that index and admits a baseline-only id on its own copies agreeing, so a candidate that dropped a distinct id on such a page would be absorbed; the non-cut variants under CHAOS-6114 re-prove the operation where that cannot hide.",
-		Paths:              []string{"data.workGraphEdges.edges", "data.workGraphEdges.pageInfo.endCursor"},
-		Intermittent:       true,
-		IntermittentReason: "present only while the source table holds an unmerged duplicate physical version of some edge; a comparison taken after the background merge collapses it shows no repeated edgeId on the baseline side either",
-		WorkGraphEdgeDedupShape: &WorkGraphEdgeDedupShape{
-			EdgesListPath:      "data.workGraphEdges.edges",
-			IDField:            "edgeId",
-			TrailingCursorPath: "data.workGraphEdges.pageInfo.endCursor",
-			CutPageLimit:       limit,
-		},
-	}
-}
-
-// workGraphEdgesWholePageDefect owns a page the limit did not cut.
-func workGraphEdgesWholePageDefect(limit int) BaselineDefect {
-	return BaselineDefect{
-		Ticket:             "CHAOS-6114",
-		Reason:             "The same duplicate-version mechanism as CHAOS-5791, on a page the request limit does not cut: work_graph_edges is a ReplacingMergeTree, the baseline plane reads it with no merge-time collapse, so its list and its totalCount (the length of the list it returns) count every unmerged physical version of an edge, while the candidate plane collapses versions before counting, so its list and totalCount count distinct edges. Measured on production for one node id: baseline 147 rows over 73 distinct edgeIds (72 ids twice, 1 id three times), totalCount 147; candidate 73 rows, 73 distinct, totalCount 73; the two id sets identical. This declaration owns every finding on such a page (list length, totalCount, each positional element, the trailing cursor), and the per-edge declaration above applies only to a page the limit may have cut. Admitted only when the baseline's raw length is below the request limit, the candidate ids equal the baseline's distinct ids in the baseline's first-occurrence order, every shared id is byte-identical on both planes, the candidate carries no repeated id and is in confidence-descending, edgeId-ascending order, and each plane's totalCount equals its own list length. A candidate that drops a distinct id, invents one, disagrees with a shared row, or reports a totalCount other than its own length stays outside. Candidate is correct.",
-		Paths:              []string{"data.workGraphEdges.edges", "data.workGraphEdges.totalCount", "data.workGraphEdges.pageInfo.endCursor"},
-		Intermittent:       true,
-		IntermittentReason: "present only while the source table holds an unmerged duplicate physical version of some edge on a page the limit does not cut; a comparison taken after the background merge collapses it shows equal lists and equal counts",
-		DuplicateCollapseLengthShape: &DuplicateCollapseLengthShape{
-			ListPath:      "data.workGraphEdges.edges",
-			IDField:       "edgeId",
-			CountPath:     "data.workGraphEdges.totalCount",
-			OrderField:    "confidence",
-			OrderTieField: "edgeId",
-			RequestLimit:  limit,
-			OwnsPage:      true,
-			CursorPath:    "data.workGraphEdges.pageInfo.endCursor",
-		},
-	}
-}
-
 func workGraphVariables(orgID string, _ Window) map[string]any {
 	return map[string]any{"orgId": orgID, "filters": map[string]any{}}
 }
@@ -1696,21 +1445,6 @@ func AssertCoverage(registered []string) error {
 	return nil
 }
 
-// securityAlertsParity declares the one divergence on the alert list: the
-// three timestamp columns are ClickHouse DateTime64(3, 'UTC'); Python's
-// driver returns them naive and strawberry prints no offset, while the Go
-// plane prints RFC3339 with an explicit offset -- the same DateTime class
-// the pr operation declares.
-var securityAlertsParity = Options{BaselineDefects: []BaselineDefect{{
-	Ticket: "CHAOS-5780",
-	Reason: "security_alerts' created_at/fixed_at/dismissed_at are ClickHouse DateTime64(3, 'UTC'); Python's clickhouse_connect driver returns them NAIVE, so strawberry's DateTime scalar isoformat()s them with no offset, while Go's driver attaches UTC and gqlgen's graphql.Time scalar prints RFC3339 with an explicit offset -- the same declared DateTime class as pr's fields. Go is correct.",
-	Paths: []string{
-		"data.securityAlerts.edges.node.createdAt",
-		"data.securityAlerts.edges.node.fixedAt",
-		"data.securityAlerts.edges.node.dismissedAt",
-	},
-}}}
-
 func securityAlertsVariables(orgID string, filters, pagination map[string]any) map[string]any {
 	vars := map[string]any{"orgId": orgID, "filters": nil, "pagination": nil}
 	if filters != nil {
@@ -1728,7 +1462,6 @@ func securityAlertsVariant(name string, filters, pagination map[string]any) Vari
 		Variables: func(orgID string, _ Window) map[string]any {
 			return securityAlertsVariables(orgID, filters, pagination)
 		},
-		Parity: securityAlertsParity,
 	}
 }
 
@@ -1775,22 +1508,9 @@ func metricLineageVariants(metrics ...string) []Variant {
 			Variables: func(orgID string, _ Window) map[string]any {
 				return map[string]any{"metricId": metric}
 			},
-			Parity: metricLineageParity(),
 		})
 	}
 	return variants
-}
-
-// metricLineageParity declares the one wire-form difference every lineage
-// request with a known metric carries.
-func metricLineageParity() Options {
-	return Options{BaselineDefects: []BaselineDefect{{
-		Ticket:             "CHAOS-6090",
-		Reason:             "the lineage read takes argMax(computed_at, computed_at) from the metric tables, whose computed_at column is a ClickHouse DateTime('UTC'); Python's driver returns it without tzinfo, so strawberry's DateTime scalar isoformat()s it with no offset, while Go's gqlgen DateTime scalar formats the same instant as RFC 3339 with \"Z\" (models/data_health.py compute_metric_lineage). The instants are equal; only the wire text differs. Go's form is the canonical DateTime wire form; the Python form is the declared defect and stays frozen.",
-		Paths:              []string{"data.dataHealth.metricLineage.computedAt"},
-		Intermittent:       true,
-		IntermittentReason: "metricLineage is null for a metric no table holds and for tables with no answer, so the leaf exists only for a known metric",
-	}}}
 }
 
 // busFactorInstanceVariant is a busFactor scope variant whose scope field is
@@ -1826,7 +1546,6 @@ func securityAlertsInstanceVariant(name, kind, field string, asList bool) Varian
 			return securityAlertsVariables(orgID, map[string]any{}, nil)
 		},
 		Parity: Options{
-			BaselineDefects: securityAlertsParity.BaselineDefects,
 			RequireNonEmpty: []string{"data.securityAlerts.edges"},
 		},
 		Instance: &VariantInstance{
@@ -1875,7 +1594,6 @@ func securityOverviewRepoVariant(name, kind string) Variant {
 func securityAlertsSecondPageVariant() Variant {
 	v := securityAlertsVariant("PAGE_AFTER", nil, map[string]any{"first": 5, "after": "5"})
 	v.Parity = Options{
-		BaselineDefects: securityAlertsParity.BaselineDefects,
 		RequireNonEmpty: []string{"data.securityAlerts.edges"},
 	}
 	return v
@@ -1959,20 +1677,6 @@ func aiRollupVariants(parity, workTypeParity Options) []Variant {
 	return variants
 }
 
-const aiComputedAtReason = "the rollup rows carry computed_at as a ClickHouse DateTime64(3, 'UTC'); Python's driver returns it tz-aware, so strawberry's DateTime scalar isoformat()s it with a \"+00:00\" offset and microsecond digits, while Go's gqlgen DateTime scalar formats the same instant as RFC 3339 with \"Z\" (resolvers/ai.py resolve_ai_impact_summary, computed_at = max over rows). The instants are equal; only the wire text differs. Go's form is the canonical DateTime wire form; the Python form is the declared defect and stays frozen."
-
-// aiImpactSummaryParity declares the one wire-form difference the impact
-// summary carries.
-func aiImpactSummaryParity() Options {
-	return Options{BaselineDefects: []BaselineDefect{{
-		Ticket:             "CHAOS-6081",
-		Reason:             aiComputedAtReason,
-		Paths:              []string{"data.aiImpactSummary.computedAt"},
-		Intermittent:       true,
-		IntermittentReason: "computedAt is null when the window has no rollup rows, so the leaf exists only for a window with data",
-	}}}
-}
-
 // aiReviewLoadParity declares pickup latency a merged floating-point
 // aggregate: it is an average over raw pull-request rows that ClickHouse
 // merges in thread-completion order.
@@ -2017,11 +1721,6 @@ var compoundingRiskParity = Options{
 	VolatileFields: map[string]string{
 		"data.compoundingRisk.generatedAt": "the response instant, regenerated on every request on both planes; two calls can never agree on it",
 	},
-	BaselineDefects: []BaselineDefect{{
-		Ticket: "CHAOS-5780",
-		Reason: "compounding_risk_daily.computed_at is a ClickHouse DateTime column; Python's clickhouse_connect driver returns it NAIVE, so strawberry's DateTime scalar isoformat()s it with no offset, while Go's driver attaches UTC and gqlgen's graphql.Time scalar prints RFC3339 with an explicit offset -- the same declared DateTime class as pr's fields. Go is correct.",
-		Paths:  []string{"data.compoundingRisk.rows.computedAt"},
-	}},
 }
 
 func compoundingRiskVariables(orgID string, filter map[string]any) map[string]any {
@@ -2234,8 +1933,6 @@ func aiGovernanceVariables(scope map[string]any, violationLimit int) func(orgID 
 	}
 }
 
-const aiGovernanceTimestampReason = "the violation timestamp is a ClickHouse DateTime64(3, 'UTC') read through a tz-aware driver value; Python's strawberry DateTime scalar isoformat()s it with a \"+00:00\" offset and microsecond digits, while Go's gqlgen DateTime scalar formats the same instant as RFC 3339 with \"Z\" (resolvers/ai.py _to_aware). The instants are equal; only the wire text differs. Go's form is the canonical DateTime wire form; the Python form is the declared defect and stays frozen."
-
 func aiGovernanceVariants() []Variant {
 	scopes := []struct {
 		name  string
@@ -2250,7 +1947,7 @@ func aiGovernanceVariants() []Variant {
 	}
 	variants := make([]Variant, 0, len(scopes))
 	for _, sc := range scopes {
-		variants = append(variants, Variant{Name: sc.name, Variables: aiGovernanceVariables(sc.scope, sc.limit), Parity: aiGovernanceParity()})
+		variants = append(variants, Variant{Name: sc.name, Variables: aiGovernanceVariables(sc.scope, sc.limit), Parity: Options{}})
 	}
 	return variants
 }
@@ -2260,21 +1957,9 @@ func aiGovernanceInstanceVariant(name, kind, scopeField, nonEmpty, echoField str
 	if echoField != "" {
 		echoList = nonEmpty
 	}
-	v := aiInstanceVariant(name, kind, scopeField, aiGovernanceParity(), nonEmpty, echoList, echoField)
+	v := aiInstanceVariant(name, kind, scopeField, Options{}, nonEmpty, echoList, echoField)
 	v.Variables = aiGovernanceVariables(map[string]any{}, 50)
 	return v
-}
-
-// aiGovernanceParity declares the violation timestamp's wire text a
-// baseline defect.
-func aiGovernanceParity() Options {
-	return Options{BaselineDefects: []BaselineDefect{{
-		Ticket:             "CHAOS-6081",
-		Reason:             aiGovernanceTimestampReason,
-		Paths:              []string{"data.aiGovernanceSummary.recentViolations.observedAt"},
-		Intermittent:       true,
-		IntermittentReason: "the list is empty when the window holds no policy event",
-	}}}
 }
 
 func aiWorkflowVariables(rootType, rootID string, depth, limit int) func(orgID string, w Window) map[string]any {
@@ -2408,47 +2093,8 @@ func aiRiskBreakdownParity() Options {
 	}}
 }
 
-const aiAttributionTimestampReason = "the timestamp is a ClickHouse DateTime64(3, 'UTC') read through a tz-aware driver value; Python's strawberry DateTime scalar isoformat()s it with a \"+00:00\" offset and microsecond digits, while Go's gqlgen DateTime scalar formats the same instant as RFC 3339 with \"Z\" (resolvers/ai.py _to_aware). The instants are equal; only the wire text differs. Go's form is the canonical DateTime wire form; the Python form is the declared defect and stays frozen."
-
-func aiAttributedPrsParity() Options {
-	return Options{BaselineDefects: []BaselineDefect{{
-		Ticket:             "CHAOS-6081",
-		Reason:             aiAttributionTimestampReason,
-		Paths:              []string{"data.aiAttributedPrs.rows.mergedAt"},
-		Intermittent:       true,
-		IntermittentReason: "mergedAt is null for an unmerged pull request and the list is empty when nothing is attributed",
-	}}}
-}
-
-func aiAttributionOverviewParity() Options {
-	return Options{BaselineDefects: []BaselineDefect{{
-		Ticket:             "CHAOS-6081",
-		Reason:             aiAttributionTimestampReason,
-		Paths:              []string{"data.aiAttributionOverview.rows.observedAt"},
-		Intermittent:       true,
-		IntermittentReason: "the list is empty when nothing is attributed in the window",
-	}}}
-}
-
-// savedReportDateTimes declares the one divergence on every saved-report
-// answer: the timestamp columns are Postgres timestamptz; Python hands the
-// driver's tz-aware datetimes to strawberry's DateTime scalar, which prints a
-// "+00:00" offset, while Go's gqlgen DateTime scalar prints the same instant
-// as RFC 3339 with "Z". The instants are equal; only the wire text differs.
-func savedReportDateTimes(ticketPaths ...string) Options {
-	return Options{BaselineDefects: []BaselineDefect{{
-		Ticket: "CHAOS-6103",
-		Reason: "saved_reports and report_runs timestamps are Postgres timestamptz; Python's resolver hands the driver's tz-aware datetimes to strawberry's DateTime scalar, which isoformat()s them with a \"+00:00\" offset, while Go's gqlgen DateTime scalar formats the same instant as RFC 3339 with \"Z\" (resolvers/reports.py). The instants are equal; only the wire text differs. Go's form is the canonical DateTime wire form; the Python form is the declared defect and stays frozen.",
-		Paths:  ticketPaths,
-	}}}
-}
-
 func savedReportsParity() Options {
-	o := savedReportDateTimes(
-		"data.savedReports.items.lastRunAt",
-		"data.savedReports.items.createdAt",
-		"data.savedReports.items.updatedAt",
-	)
+	o := Options{}
 	o.RequireNonEmpty = []string{"data.savedReports.items"}
 	return o
 }
@@ -2456,11 +2102,7 @@ func savedReportsParity() Options {
 // savedReportsVariant reads one page of the org's saved reports. A variant
 // that names non-empty is measured only when the page holds a report on a leg.
 func savedReportsVariant(name string, limit, offset int, nonEmpty bool) Variant {
-	o := savedReportDateTimes(
-		"data.savedReports.items.lastRunAt",
-		"data.savedReports.items.createdAt",
-		"data.savedReports.items.updatedAt",
-	)
+	o := Options{}
 	if nonEmpty {
 		o.RequireNonEmpty = []string{"data.savedReports.items"}
 	} else {
@@ -2485,11 +2127,6 @@ func savedReportInstanceVariant(name string) Variant {
 		Variables: func(orgID string, _ Window) map[string]any {
 			return map[string]any{"orgId": orgID, "reportId": ""}
 		},
-		Parity: savedReportDateTimes(
-			"data.savedReport.lastRunAt",
-			"data.savedReport.createdAt",
-			"data.savedReport.updatedAt",
-		),
 		Instance: &VariantInstance{
 			Kind: "the id of a saved report of the proof org",
 			Bind: func(vars map[string]any, value string) { vars["reportId"] = value },
@@ -2503,11 +2140,7 @@ func savedReportInstanceVariant(name string) Variant {
 // reportRunsInstanceVariant reads the runs of a run-supplied report id,
 // measured only when the answer lists at least one run.
 func reportRunsInstanceVariant(name string, limit int) Variant {
-	o := savedReportDateTimes(
-		"data.reportRuns.items.startedAt",
-		"data.reportRuns.items.completedAt",
-		"data.reportRuns.items.createdAt",
-	)
+	o := Options{}
 	o.RequireNonEmpty = []string{"data.reportRuns.items"}
 	return Variant{
 		Name: name,
@@ -2676,7 +2309,6 @@ func analyticsBatchParity(b analyticsBatch) Options {
 	if len(b.Series) > 0 {
 		o.FloatTierB["data.analytics.timeseries.buckets.value"] = analyticsFloatAggregate
 		o.RequireNonEmpty = append(o.RequireNonEmpty, "data.analytics.timeseries")
-		o.BaselineDefects = append(o.BaselineDefects, analyticsSeriesDefects()...)
 		if len(b.Series) == 1 {
 			o.ScopeEcho = append(o.ScopeEcho,
 				ScopeEcho{List: "data.analytics.timeseries", Fields: []string{"measure"}, Value: b.Series[0].Measure},
@@ -2686,7 +2318,6 @@ func analyticsBatchParity(b analyticsBatch) Options {
 	if len(b.Breakdowns) > 0 {
 		o.FloatTierB["data.analytics.breakdowns.items.value"] = analyticsFloatAggregate
 		o.RequireNonEmpty = append(o.RequireNonEmpty, "data.analytics.breakdowns")
-		o.BaselineDefects = append(o.BaselineDefects, analyticsBreakdownDefects()...)
 		if len(b.Breakdowns) == 1 {
 			o.ScopeEcho = append(o.ScopeEcho,
 				ScopeEcho{List: "data.analytics.breakdowns", Fields: []string{"measure"}, Value: b.Breakdowns[0].Measure},
@@ -2694,72 +2325,6 @@ func analyticsBatchParity(b analyticsBatch) Options {
 		}
 	}
 	return o
-}
-
-const (
-	analyticsDefectTicket = "CHAOS-6149"
-	// analyticsNoneReason describes the reference plane's str(None) text.
-	analyticsNoneReason = "the reference resolver builds each group name with str(row[\"dimension_value\"]), so a NULL dimension value (a team or repository the row carries no id for) reaches the wire as the text \"None\"; Go carries the absence as an empty string (or null for a label). The web page treats \"\" and \"none\" alike (isMissingKey in web/src/lib/testops/failure-patterns.ts), so the difference is the reference's rendering of a missing value, not a value the page reads. Only the exact pair (\"None\", \"\" or null) is covered; any other text under the path stays outside."
-)
-
-// analyticsSeriesDefects are the reference plane's differences on the
-// timeseries list. Each is a shape, never a blanket path citation, so a real
-// difference under the same path stays outside.
-func analyticsSeriesDefects() []BaselineDefect {
-	return []BaselineDefect{
-		{
-			Ticket:                  analyticsDefectTicket,
-			Reason:                  "the reference hands the driver's datetime to strawberry's Date scalar, whose serializer isoformat()s it, so a bucket day reaches the wire as \"YYYY-MM-DDT00:00:00\"; the schema types TimeseriesBucket.date as Date (\"YYYY-MM-DD\") and Go emits that. The web pages use the value only as an opaque sort and merge key within one response. Only a baseline at exactly 00:00:00 UTC on the same calendar day as the candidate is covered.",
-			Paths:                   []string{"data.analytics.timeseries.buckets.date"},
-			TimestampRenderingShape: &TimestampRenderingShape{CandidateIsDate: true},
-		},
-		{
-			Ticket:             analyticsDefectTicket,
-			Reason:             analyticsNoneReason,
-			Paths:              []string{"data.analytics.timeseries.dimensionValue"},
-			Intermittent:       true,
-			IntermittentReason: "present only when a bucket group has a NULL dimension value; an org whose rows all carry an id shows no such group",
-			LeafPairShape:      &LeafPairShape{Pairs: []LeafPair{{Baseline: "None", Candidate: ""}}},
-		},
-		analyticsEmptyAggregateDefect("data.analytics.timeseries.buckets.value", "bucket value", "a bucket"),
-	}
-}
-
-// analyticsBreakdownDefects are the reference plane's differences on the
-// breakdown list.
-func analyticsBreakdownDefects() []BaselineDefect {
-	return []BaselineDefect{
-		{
-			Ticket:             analyticsDefectTicket,
-			Reason:             analyticsNoneReason,
-			Paths:              []string{"data.analytics.breakdowns.items.key"},
-			Intermittent:       true,
-			IntermittentReason: "present only when the breakdown has an item whose dimension value is NULL; an org whose rows all carry an id shows no such item",
-			LeafPairShape:      &LeafPairShape{Pairs: []LeafPair{{Baseline: "None", Candidate: ""}}},
-		},
-		{
-			Ticket:             analyticsDefectTicket,
-			Reason:             analyticsNoneReason,
-			Paths:              []string{"data.analytics.breakdowns.items.label"},
-			Intermittent:       true,
-			IntermittentReason: "present only when the breakdown has an item whose dimension value is NULL, and only in a document that selects the label",
-			LeafPairShape:      &LeafPairShape{Pairs: []LeafPair{{Baseline: "None", Candidate: nil}}, CandidateMayBeAllNull: true},
-		},
-		analyticsEmptyAggregateDefect("data.analytics.breakdowns.items.value", "breakdown item value", "an item"),
-	}
-}
-
-// analyticsEmptyAggregateDefect declares the reference's 0.0 for an aggregate
-// with no rows against Go's null, for one value leaf of the analytics answer.
-func analyticsEmptyAggregateDefect(path, leaf, unit string) BaselineDefect {
-	return BaselineDefect{
-		Ticket:             analyticsDefectTicket,
-		Reason:             "the reference builds each " + leaf + " with float(row[\"value\"] or 0), so an aggregate with no rows in " + unit + " (a delta with no earlier day) is 0.0; Go scans the value as nullable and sends null (ruled product behaviour, see ExecuteTimeseries and ExecuteBreakdown; the web merge treats a null value as missing, not zero). Only the exact pair (0, null) is covered. Known limit: the wire alone cannot tell an all-NULL aggregate from a real zero that Go dropped; the Go scan tests pin that a measured zero stays 0.",
-		Paths:              []string{path},
-		Intermittent:       true,
-		IntermittentReason: "present only when some " + leaf + "'s aggregate is NULL in the source rows; a window where every one has rows shows no null",
-		LeafPairShape:      &LeafPairShape{Pairs: []LeafPair{{Baseline: 0.0, Candidate: nil}}},
-	}
 }
 
 // analyticsPageBatch is one request batch a web page sends. The test-operations
@@ -2826,8 +2391,7 @@ func analyticsBatchVariants(series []analyticsSeries, breakdowns []analyticsBrea
 func securityAlertsEchoVariant(name string, filters map[string]any, field string, anyOf ...string) Variant {
 	v := securityAlertsVariant(name, filters, nil)
 	v.Parity = Options{
-		BaselineDefects: securityAlertsParity.BaselineDefects,
-		ScopeEcho:       []ScopeEcho{{List: "data.securityAlerts.edges", Fields: []string{field}, AnyOf: anyOf}},
+		ScopeEcho: []ScopeEcho{{List: "data.securityAlerts.edges", Fields: []string{field}, AnyOf: anyOf}},
 	}
 	return v
 }
@@ -2843,7 +2407,6 @@ func securityAlertsStateVariant() Variant {
 			return securityAlertsVariables(orgID, map[string]any{}, nil)
 		},
 		Parity: Options{
-			BaselineDefects: securityAlertsParity.BaselineDefects,
 			RequireNonEmpty: []string{"data.securityAlerts.edges"},
 		},
 		Instance: &VariantInstance{
@@ -2881,7 +2444,6 @@ func securityOverviewOpenStateVariant() Variant {
 func securityAlertsDateRangeVariant(name, since, until string) Variant {
 	v := securityAlertsVariant(name, map[string]any{"since": since, "until": until}, nil)
 	v.Parity = Options{
-		BaselineDefects: securityAlertsParity.BaselineDefects,
 		RequireNonEmpty: []string{"data.securityAlerts.edges"},
 		ScopeEcho:       []ScopeEcho{{List: "data.securityAlerts.edges", Fields: []string{"node.createdAt"}, NotBefore: since, NotAfter: until}},
 	}

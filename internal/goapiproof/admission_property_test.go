@@ -16,6 +16,15 @@ import "testing"
 // is what distinguishes a test that pins the invariant from one that merely
 // agrees with today's code.
 
+// admissionLedger is the go-served ledger the admission cases run against.
+func admissionLedger() *GoServedLedger {
+	ledger, err := DefaultGoServedLedger()
+	if err != nil {
+		panic(err)
+	}
+	return ledger
+}
+
 // admissionCases enumerates one violation per precondition, plus the
 // admissible control. Each case names the precondition it breaks so a
 // failure says which one stopped holding.
@@ -32,13 +41,18 @@ func admissionCases() []struct {
 			Data:        map[string]any{"featureFlags": []any{map[string]any{"key": "a"}}},
 		}
 		return AdmissionInput{
-			Route:         RouteEdge,
-			NamedBuild:    "b18e56fa7",
-			ResponseRoot:  "featureFlags",
-			Candidate:     Observation{StatusCode: 200, Plane: "go"},
-			Baseline:      Observation{StatusCode: 200, Plane: "python"},
+			Route:        RouteEdge,
+			NamedBuild:   "b18e56fa7",
+			ResponseRoot: "featureFlags",
+			Operation:    "featureFlags",
+			GoServed:     admissionLedger(),
+			Candidate: Observation{
+				StatusCode: 200, Plane: "go", Build: "b18e56fa7",
+				Headers: map[string]string{contentTypeHeader: "application/json"},
+			},
+			// The control leg: query-api refusing an unregistered document.
+			Baseline:      Observation{StatusCode: 404, Plane: "go", Build: "b18e56fa7", Body: []byte(unregisteredBody)},
 			CandidateSnap: body,
-			BaselineSnap:  body,
 		}
 	}
 	with := func(mutate func(*AdmissionInput)) AdmissionInput {
@@ -62,21 +76,24 @@ func admissionCases() []struct {
 		{name: "candidate served by python", violates: "plane is go",
 			input:         with(func(in *AdmissionInput) { in.Candidate.Plane = "python" }),
 			wantRefusedAs: RefusalWrongPlane},
-		{name: "baseline plane absent", violates: "plane identified",
+		{name: "control plane absent", violates: "plane identified",
 			input:         with(func(in *AdmissionInput) { in.Baseline.Plane = "" }),
-			wantRefusedAs: RefusalPlaneUnidentified},
-		{name: "baseline served by go", violates: "control is python",
-			input:         with(func(in *AdmissionInput) { in.Baseline.Plane = "go" }),
-			wantRefusedAs: RefusalWrongPlane},
+			wantRefusedAs: RefusalGoEdgeControlPlaneUnidentified},
+		{name: "control served by python", violates: "the edge is query-api alone",
+			input:         with(func(in *AdmissionInput) { in.Baseline.Plane = "python" }),
+			wantRefusedAs: RefusalGoEdgeControlOtherPlane},
 
 		{name: "proof route with no serving build", violates: "build bound where the route can bind it",
-			input:         with(func(in *AdmissionInput) { in.Route = RouteProof }),
-			wantRefusedAs: RefusalBuildUnbound},
-		{name: "proof route with the right serving build", violates: "nothing",
 			input: with(func(in *AdmissionInput) {
 				in.Route = RouteProof
-				in.Candidate.Build = "b18e56fa7"
+				in.Candidate.Build = ""
 			}),
+			wantRefusedAs: RefusalBuildUnbound},
+		{name: "edge route with no serving build", violates: "build bound on the edge",
+			input:         with(func(in *AdmissionInput) { in.Candidate.Build = "" }),
+			wantRefusedAs: RefusalGoEdgeCandidateBuildUnbound},
+		{name: "proof route with the right serving build", violates: "nothing",
+			input:        with(func(in *AdmissionInput) { in.Route = RouteProof }),
 			wantAdmitted: true},
 		{name: "serving build disagrees", violates: "build binding",
 			input:         with(func(in *AdmissionInput) { in.Candidate.Build = "some-other-build" }),
@@ -88,9 +105,9 @@ func admissionCases() []struct {
 		{name: "candidate not 2xx", violates: "HTTP success",
 			input:         with(func(in *AdmissionInput) { in.Candidate.StatusCode = 500 }),
 			wantRefusedAs: RefusalNonSuccessStatus},
-		{name: "baseline not 2xx", violates: "HTTP success",
+		{name: "control not refused as unregistered", violates: "the edge refuses an unregistered document",
 			input:         with(func(in *AdmissionInput) { in.Baseline.StatusCode = 503 }),
-			wantRefusedAs: RefusalNonSuccessStatus},
+			wantRefusedAs: RefusalGoEdgeControlNotRefused},
 		{name: "candidate 3xx", violates: "HTTP success",
 			input:         with(func(in *AdmissionInput) { in.Candidate.StatusCode = 302 }),
 			wantRefusedAs: RefusalNonSuccessStatus},
@@ -98,18 +115,10 @@ func admissionCases() []struct {
 		{name: "candidate body has trailing bytes", violates: "one JSON value consuming the body",
 			input:         with(func(in *AdmissionInput) { in.CandidateSnap.TrailingBytes = true }),
 			wantRefusedAs: RefusalTrailingBytes},
-		{name: "baseline body has trailing bytes", violates: "one JSON value consuming the body",
-			input:         with(func(in *AdmissionInput) { in.BaselineSnap.TrailingBytes = true }),
-			wantRefusedAs: RefusalTrailingBytes},
 
 		{name: "candidate carries graphql errors", violates: "no errors",
 			input: with(func(in *AdmissionInput) {
 				in.CandidateSnap.Errors = []map[string]any{{"message": "boom"}}
-			}),
-			wantRefusedAs: RefusalErroredResponse},
-		{name: "baseline carries graphql errors", violates: "no errors",
-			input: with(func(in *AdmissionInput) {
-				in.BaselineSnap.Errors = []map[string]any{{"message": "boom"}}
 			}),
 			wantRefusedAs: RefusalErroredResponse},
 
@@ -137,11 +146,6 @@ func admissionCases() []struct {
 				in.CandidateSnap.Data = map[string]any{"featureFlags": map[string]any{}}
 			}),
 			wantRefusedAs: RefusalEmptyResponseRoot},
-		{name: "baseline root field missing", violates: "root field present",
-			input: with(func(in *AdmissionInput) {
-				in.BaselineSnap.Data = map[string]any{}
-			}),
-			wantRefusedAs: RefusalEmptyResponseRoot},
 		{name: "operation declares no response root", violates: "root field checkable",
 			input:         with(func(in *AdmissionInput) { in.ResponseRoot = "" }),
 			wantRefusedAs: RefusalEmptyResponseRoot},
@@ -149,7 +153,6 @@ func admissionCases() []struct {
 		{name: "empty list root is a real result", violates: "nothing",
 			input: with(func(in *AdmissionInput) {
 				in.CandidateSnap.Data = map[string]any{"featureFlags": []any{}}
-				in.BaselineSnap.Data = map[string]any{"featureFlags": []any{}}
 			}),
 			wantAdmitted: true},
 	}
@@ -220,44 +223,40 @@ func TestAdmissionCasesCoverEveryRefusalReason(t *testing.T) {
 // the commit message.
 func TestMatchIsReachableOnlyThroughAdmission(t *testing.T) {
 	shapes := []struct {
-		name                        string
-		candidateBody, baselineBody string
-		candidateStatus             int
-		stampBuild                  bool
-		mode                        string
-		viaProof                    bool
+		name            string
+		candidateBody   string
+		candidateStatus int
+		stampBuild      bool
+		mode            string
+		viaProof        bool
 	}{
-		{name: "clean pair", candidateBody: `{"data":{"featureFlags":[{"key":"a"}]}}`, baselineBody: `{"data":{"featureFlags":[{"key":"a"}]}}`, stampBuild: true, mode: "canary"},
-		{name: "differing data", candidateBody: `{"data":{"featureFlags":[{"key":"a"}]}}`, baselineBody: `{"data":{"featureFlags":[{"key":"b"}]}}`, stampBuild: true, mode: "canary"},
-		{name: "identical errors", candidateBody: `{"errors":[{"message":"x"}]}`, baselineBody: `{"errors":[{"message":"x"}]}`, stampBuild: true, mode: "canary"},
-		{name: "non-success status", candidateBody: `{"data":{"featureFlags":[]}}`, baselineBody: `{"data":{"featureFlags":[]}}`, candidateStatus: 500, stampBuild: true, mode: "canary"},
-		{name: "trailing bytes", candidateBody: `{"data":{"featureFlags":[]}}{"x":1}`, baselineBody: `{"data":{"featureFlags":[]}}`, stampBuild: true, mode: "canary"},
-		{name: "empty data object", candidateBody: `{"data":{}}`, baselineBody: `{"data":{}}`, stampBuild: true, mode: "canary"},
-		{name: "proof route without a build", candidateBody: `{"data":{"featureFlags":[]}}`, baselineBody: `{"data":{"featureFlags":[]}}`, mode: "shadow", viaProof: true},
-		{name: "proof route with a build", candidateBody: `{"data":{"featureFlags":[]}}`, baselineBody: `{"data":{"featureFlags":[]}}`, stampBuild: true, mode: "shadow", viaProof: true},
+		{name: "clean answer", candidateBody: `{"data":{"featureFlags":[{"key":"a"}]}}`, stampBuild: true, mode: "canary"},
+		{name: "errors", candidateBody: `{"errors":[{"message":"x"}]}`, stampBuild: true, mode: "canary"},
+		{name: "non-success status", candidateBody: `{"data":{"featureFlags":[]}}`, candidateStatus: 500, stampBuild: true, mode: "canary"},
+		{name: "trailing bytes", candidateBody: `{"data":{"featureFlags":[]}}{"x":1}`, stampBuild: true, mode: "canary"},
+		{name: "empty data object", candidateBody: `{"data":{}}`, stampBuild: true, mode: "canary"},
+		{name: "proof route without a build", candidateBody: `{"data":{"featureFlags":[]}}`, mode: "shadow", viaProof: true},
+		{name: "proof route with a build", candidateBody: `{"data":{"featureFlags":[]}}`, stampBuild: true, mode: "shadow", viaProof: true},
 	}
 
-	sawMatch, sawRefusal := 0, 0
+	sawProof, sawRefusal := 0, 0
 	for _, shape := range shapes {
 		t.Run(shape.name, func(t *testing.T) {
 			edge := &cEdge{
-				candidateBody: shape.candidateBody, baselineBody: shape.baselineBody,
+				candidateBody:   shape.candidateBody,
 				candidateStatus: shape.candidateStatus,
-				stampBuild:      shape.stampBuild, candidateBuild: "b18e56fa79cfe20ce0f75df148144b832d92be36",
+				stampBuild:      shape.stampBuild, candidateBuild: runTestBuild,
 			}
 			outcomes := edge.run(t, shape.mode, shape.viaProof)
 			for _, outcome := range outcomes {
-				if outcome.TerminalState == TerminalStateMatch && !outcome.Admitted {
-					t.Fatalf("MATCH without admission -- the gate was bypassed: %+v", outcome)
-				}
 				if outcome.Executed && !outcome.Admitted {
 					t.Fatalf("executed without admission -- the gate was bypassed: %+v", outcome)
 				}
 				if !outcome.Admitted && outcome.RefusalReason == "" {
 					t.Fatalf("a non-admitted outcome must name its refusal: %+v", outcome)
 				}
-				if outcome.TerminalState == TerminalStateMatch {
-					sawMatch++
+				if outcome.Executed {
+					sawProof++
 				}
 				if !outcome.Admitted {
 					sawRefusal++
@@ -267,9 +266,9 @@ func TestMatchIsReachableOnlyThroughAdmission(t *testing.T) {
 	}
 
 	// Both directions must actually occur, or the invariant above holds
-	// vacuously over a set that never produced a match (or never a refusal).
-	if sawMatch == 0 {
-		t.Fatal("no shape produced a match: this test cannot discriminate a bypass")
+	// vacuously over a set that never produced a proof (or never a refusal).
+	if sawProof == 0 {
+		t.Fatal("no shape was proven: this test cannot discriminate a bypass")
 	}
 	if sawRefusal == 0 {
 		t.Fatal("no shape was refused: this test cannot discriminate a bypass")

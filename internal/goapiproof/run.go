@@ -39,37 +39,8 @@ const (
 	RefusalTransport           = "transport_error"
 	RefusalUndecodableResponse = "undecodable_response"
 	RefusalWrongPlane          = "served_by_the_wrong_plane"
-	RefusalStaleExclusion      = "declared_exclusion_matched_nothing"
-	RefusalStaleTierB          = "declared_tier_b_field_matched_nothing"
-	RefusalStaleBaselineDefect = "declared_baseline_defect_matched_nothing"
-	// RefusalUndeclaredNumericLeaf: an entry with
-	// NumericLeavesDeclared set reached a numeric leaf that FloatTierB,
-	// FloatExactLeaves and IntegerLeaves all leave unnamed. This is the
-	// enforcement side of the marker: without it, a route could carry
-	// the marker and still silently compare an undeclared float leaf
-	// Tier A, which is worse than not having the marker at all.
-	RefusalUndeclaredNumericLeaf = "numeric_leaf_declared_in_neither_set"
-	// RefusalLiveBaselineDefectUnexplained: a SHAPED declared baseline
-	// defect's own cited Paths carried a real leaf-level difference this
-	// run -- the mechanism was live, not absent -- and the shape's own
-	// rules admitted none of it. Distinct from RefusalStaleBaselineDefect
-	// (whose Paths carried nothing at all): this is refused even when the
-	// entry is marked Intermittent, because the Intermittent exemption is
-	// for an absent mechanism, not one that fired and went unexplained.
-	RefusalLiveBaselineDefectUnexplained = "declared_baseline_defect_live_but_explained_nothing"
-	// RefusalInvalidBaselineDefect: a declared baseline defect failed
-	// validateBaselineDefects, so no request is sent under it.
-	RefusalInvalidBaselineDefect = "declared_baseline_defect_is_invalid"
-	// RefusalStaleOrderInsensitiveList/RefusalOrderInsensitiveListKeyMissing
-	// are OrderInsensitiveList's two vacuity guards -- see compare.go's
-	// doc comment on that type. Same discipline as the three refusals
-	// above: a relaxation that relaxes nothing, or that cannot even build
-	// its declared pairing, cannot stand as the comparison a receipt
-	// records.
-	RefusalStaleOrderInsensitiveList      = "declared_order_insensitive_list_matched_nothing"
-	RefusalOrderInsensitiveListKeyMissing = "order_insensitive_list_element_missing_key_field"
-	RefusalNonFinite                      = "response_carried_a_non_finite_json_number"
-	RefusalPlaneUnidentified              = "response_carried_no_plane_evidence"
+	RefusalNonFinite           = "response_carried_a_non_finite_json_number"
+	RefusalPlaneUnidentified   = "response_carried_no_plane_evidence"
 	// RefusalServedUnderImpersonation is for a leg the Python app served
 	// inside an active impersonation session: it answered for the
 	// session's target org, not the org the credential names, and
@@ -131,10 +102,6 @@ const (
 	// malformed, overlaps another declaration, or names a path the
 	// registered document does not select as a leaf. No request is sent.
 	RefusalInvalidStochasticLeafClass = "declared_stochastic_leaf_class_is_invalid"
-	// RefusalStochasticLeafClassUnfit: a declared StochasticLeafClass does
-	// not describe the responses -- a covered path crosses a list, ends on
-	// a container, or is carried by neither plane.
-	RefusalStochasticLeafClassUnfit = "declared_stochastic_leaf_class_does_not_describe_the_response"
 )
 
 // Measurement routes. Recorded on every receipt so a proof-route
@@ -191,28 +158,16 @@ const planeHeader = "x-dev-health-plane"
 // check the command performs to bound the residual.
 const buildHeader = "x-dev-health-build"
 
-// contentTypeHeader is compared between the planes. A body that compares
-// equal under a DIFFERENT content type is not parity: the client is being
-// told to interpret those identical bytes differently.
+// contentTypeHeader is the response content type, checked on the candidate:
+// a GraphQL answer is JSON, and a body under another type is refused.
 const contentTypeHeader = "content-type"
 
 // baselineComment is appended to a registered document to obtain the
-// PYTHON side of the comparison through the real edge.
-//
-// Why this works, and why it is not a bypass: the Python edge dispatches
-// on the document DIGEST, so a document carrying one extra GraphQL
-// comment line is not a registered document, and the edge takes its
-// documented safe default -- "unregistered documents stay on Python". The
-// request still traverses ingress, authentication, org context, parse and
-// validation, execution and serialization; only the plane differs. A
-// GraphQL comment is ignored by the parser, so the two documents are
-// semantically identical. This is the same control lane-goapi-enable used
-// (enablement artifact 51-harness-control.json, which
-// recorded python_plane_header=python for every arm).
-//
-// The alternative -- flipping the routing row to python, measuring, and
-// flipping it back -- mutates live routing state twice per operation and
-// is exactly the exposure this measurement is supposed to avoid.
+// control document: a GraphQL comment is ignored by the parser, so the text
+// is semantically inert, but it is not a registered document, and query-api's
+// /graphql must refuse it as UNREGISTERED_DOCUMENT (goedge.go). The control
+// request still traverses ingress, authentication, org context and the
+// registered-document gate; only its text differs from the measured request.
 const baselineComment = "\n# dev-health prove: python-plane control (CHAOS-5425). Semantically inert.\n"
 
 // Observation is one plane's outer HTTP observation -- status, headers
@@ -342,17 +297,13 @@ type Outcome struct {
 	// "unbound_edge").
 	CoveredByShape map[string]int `json:"covered_by_shape,omitempty"`
 	OutsideByShape map[string]int `json:"outside_by_shape,omitempty"`
-	// ProvenUnder is ProvenUnderGoOnly when the go-only class admitted the
-	// pair and nothing lies outside its citation. Otherwise
-	// ProvenUnderStochasticLeafClass when the measurement's
-	// only departures from equality are the drawn values of a declared
-	// StochasticLeafClass and nothing lies outside a citation. Empty for an
-	// operation proven by equality or not proven at all, so a reader can
-	// always tell the two kinds of proof apart.
+	// ProvenUnder is ProvenUnderGoOnly when the candidate was admitted on its
+	// own and nothing lies outside its citation, ProvenUnderGoOnlyUnproven
+	// when the ledger names no two-plane record for the operation. Empty for
+	// an operation not proven at all.
 	ProvenUnder string `json:"proven_under,omitempty"`
-	// EdgeMode is EdgeModeGo for an outcome of a Go-edge run: Baseline is
-	// then the control leg, and nothing here is a two-plane comparison.
-	// Empty in the Python-reference mode.
+	// EdgeMode is EdgeModeGo for an outcome of a run: Baseline is the
+	// control leg, and nothing here is a two-plane comparison.
 	EdgeMode       string       `json:"edge_mode,omitempty"`
 	Candidate      *Observation `json:"candidate,omitempty"`
 	Baseline       *Observation `json:"baseline,omitempty"`
@@ -395,8 +346,8 @@ type sealedOutcome struct {
 	terminalState   string
 	executed        bool
 	admitted        bool
-	// provenUnder is the comparator's own verdict on HOW the measurement was proven (ProvenUnderStochasticLeafClass,
-	// ProvenUnderGoOnly, ...), sealed with the rest: the MCP class proof reads it instead of parsing a citation string.
+	// provenUnder is the runner's own verdict on HOW the measurement was proven (ProvenUnderGoOnly, ...), sealed with
+	// the rest: the MCP class proof reads it instead of parsing a citation string.
 	provenUnder string
 
 	baselineRef  string
@@ -422,8 +373,8 @@ type sealedOutcome struct {
 // every run, including the zeros: a run that measured nothing must be
 // impossible to mistake for a run that found nothing wrong.
 type Summary struct {
-	// EdgeMode is EdgeModeGo for a Go-edge run, EdgeModePython otherwise:
-	// which kind of proof every count below is a count of.
+	// EdgeMode is EdgeModeGo for every run that measured: which kind of
+	// proof every count below is a count of.
 	EdgeMode  string `json:"edge_mode"`
 	Attempted int    `json:"attempted"`
 	// Admitted is serialised even when zero. "nothing passed admission"
@@ -434,10 +385,6 @@ type Summary struct {
 	Refused         int            `json:"refused"`
 	ReceiptsWritten int            `json:"receipts_written"`
 	ByTerminalState map[string]int `json:"by_terminal_state"`
-	// ProvenUnderStochasticLeafClass counts executed outcomes whose
-	// ProvenUnder is ProvenUnderStochasticLeafClass. Serialised even when
-	// zero.
-	ProvenUnderStochasticLeafClass int `json:"proven_under_stochastic_leaf_class"`
 	// ProvenGoOnly counts executed outcomes proven by the go-only class
 	// (ProvenUnderGoOnly). Serialised even when zero. They also count under
 	// ByTerminalState "mismatch", the arm their receipt is written on.
@@ -497,9 +444,9 @@ type Config struct {
 	Auth   AuthContext
 	Window Window
 
-	// EdgeCredential authenticates the PYTHON EDGE (/graphql) -- both
-	// every baseline leg and the candidate leg of a canary/primary
-	// operation. On the deployed stack this is an access token.
+	// EdgeCredential authenticates the edge (/graphql) -- both the control
+	// leg and the candidate leg of a canary/primary operation. On the
+	// deployed stack this is an access token.
 	//
 	// EdgeCredential and ProofCredential are separate fields, not one
 	// header map, because the two planes accept DIFFERENT credential
@@ -520,15 +467,10 @@ type Config struct {
 	// normally a MintedCredential rather than a fixed string.
 	ProofCredential *Credential
 
-	// PythonEdgeURL is the real product edge (/graphql). Both the
-	// candidate leg (for canary/primary operations) and every baseline
-	// leg go through it. In Go-edge mode it is query-api's own /graphql.
-	PythonEdgeURL string
-
-	// GoEdge selects Go-edge mode (goedge.go): the edge is query-api
-	// itself, with no Python plane behind it. Explicit, never detected: the
-	// two modes prove different things.
-	GoEdge bool
+	// EdgeURL is the real product edge: query-api's own /graphql. Both the
+	// candidate leg (for canary/primary operations) and every control
+	// leg go through it.
+	EdgeURL string
 
 	// GoProofURL is the measurement-only route that can execute a
 	// SHADOW-mode operation on the deployed Go build. Empty means the
@@ -549,14 +491,6 @@ type Config struct {
 	// operation with InstanceVariable set and no entry here is refused by
 	// name (RefusalNeedsInstanceID) rather than measured with a guess.
 	InstanceIDs map[string]string
-}
-
-// edgeModeOf names the mode a config runs in.
-func edgeModeOf(config Config) string {
-	if config.GoEdge {
-		return EdgeModeGo
-	}
-	return EdgeModePython
 }
 
 // Runner executes the proof run.
@@ -616,14 +550,12 @@ func (r *Runner) Run(ctx context.Context) ([]Outcome, Summary, error) {
 	}
 	sort.Strings(operations)
 
-	if r.Config.GoEdge {
-		if err := r.verifyGoEdge(ctx); err != nil {
-			return nil, Summary{EdgeMode: EdgeModeGo}, err
-		}
+	if err := r.verifyGoEdge(ctx); err != nil {
+		return nil, Summary{EdgeMode: EdgeModeGo}, err
 	}
 
 	summary := Summary{
-		EdgeMode:        edgeModeOf(r.Config),
+		EdgeMode:        EdgeModeGo,
 		ByTerminalState: map[string]int{},
 		ByRefusalReason: map[string]int{},
 		ByOperation:     map[string]OperationVerdict{},
@@ -646,9 +578,6 @@ func (r *Runner) Run(ctx context.Context) ([]Outcome, Summary, error) {
 		if outcome.Executed {
 			summary.Executed++
 			summary.ByTerminalState[outcome.TerminalState]++
-			if outcome.ProvenUnder == ProvenUnderStochasticLeafClass {
-				summary.ProvenUnderStochasticLeafClass++
-			}
 			if outcome.ProvenUnder == ProvenUnderGoOnly {
 				summary.ProvenGoOnly++
 			}
@@ -856,7 +785,7 @@ func observationRef(observation *Observation) string {
 	return observation.BodyRef
 }
 
-// proveOne proves an operation's own base (Variables, Parity) request --
+// proveOne proves an operation's own base (Variables) request --
 // the only request there was before OperationSpec.Variants existed, and
 // still the only request for every operation that declares none.
 func (r *Runner) proveOne(ctx context.Context, operation string) Outcome {
@@ -893,13 +822,12 @@ func (r *Runner) variantRequest(operation string, variant Variant) (variables ma
 		return variables, parity, key
 	}
 	variant.Instance.Bind(variables, value)
-	parity.ScopeEcho = append(append([]ScopeEcho(nil), parity.ScopeEcho...), variant.Instance.Echo(value)...)
 	return variables, parity, ""
 }
 
 // proveVariant proves ONE OperationSpec.Variants entry, under the SAME
 // operation name (so it shares the operation's routing row and document)
-// but with the variant's OWN Variables and Parity. See
+// but with the variant's OWN Variables. See
 // OperationSpec.Variants for why this exists.
 func (r *Runner) proveVariant(ctx context.Context, operation string, variant Variant) Outcome {
 	spec, err := SpecFor(operation)
@@ -937,18 +865,15 @@ func (r *Runner) refuseNoSpec(operation, variantName string, err error) Outcome 
 
 // proveRequest executes ONE HTTP-level proof request -- the operation's
 // base request (variantName == "") or one of its declared Variants -- and
-// runs it through admission and the comparator exactly the same way
-// either way. variables and parity are the caller's resolved choice for
-// THIS request; every other field (ResponseRoot, RootNullable,
-// InstanceVariable) comes from spec because it describes the registered
+// runs it through admission exactly the same way either way. variables
+// is the caller's resolved choice for THIS request; every other field
+// (ResponseRoot, InstanceVariable) comes from spec because it describes the registered
 // document, which a variant shares with the base request by definition.
 func (r *Runner) proveRequest(ctx context.Context, operation string, variantName string, spec OperationSpec, variables map[string]any, parity Options, missingInstanceKind string, missingInstanceKey string) Outcome {
 	registryDigest := r.Registry.DocumentDigest[operation]
 	row := r.Routing[operation]
 	outcome := Outcome{Operation: operation, Variant: variantName, DocumentDigest: registryDigest, Mode: row.Mode}
-	if r.Config.GoEdge {
-		outcome.EdgeMode = EdgeModeGo
-	}
+	outcome.EdgeMode = EdgeModeGo
 	// Recorded on EVERY outcome, refused or not: a refusal taken while the
 	// enablement record was stale is exactly as worth knowing as a match
 	// taken then. Empty when the row agrees with what is running.
@@ -962,13 +887,6 @@ func (r *Runner) proveRequest(ctx context.Context, operation string, variantName
 		outcome.TerminalState = terminalStateForRefusal(reason)
 		outcome.terminalState = outcome.TerminalState
 		return outcome
-	}
-
-	if err := validateBaselineDefects(parity.BaselineDefects); err != nil {
-		return refuse(RefusalInvalidBaselineDefect, err.Error())
-	}
-	if err := validateGoOnlyKeys(parity.GoOnlyKeys); err != nil {
-		return refuse(RefusalInvalidBaselineDefect, err.Error())
 	}
 
 	document, ok := r.Documents[operation]
@@ -1014,7 +932,7 @@ func (r *Runner) proveRequest(ctx context.Context, operation string, variantName
 	var candidateCredential *Credential
 	switch row.Mode {
 	case "canary", "primary":
-		candidateURL = r.Config.PythonEdgeURL
+		candidateURL = r.Config.EdgeURL
 		candidateCredential = edgeCredential
 		outcome.Route = RouteEdge
 	case "shadow":
@@ -1060,9 +978,9 @@ func (r *Runner) proveRequest(ctx context.Context, operation string, variantName
 	}
 	outcome.Candidate = &candidate
 
-	// The baseline ALWAYS goes through the Python edge, whatever route
-	// the candidate took, so it always uses the edge credential.
-	baseline, err := r.post(ctx, r.Config.PythonEdgeURL, document+baselineComment, edgeCredential, variables)
+	// The control leg ALWAYS goes through the edge, whatever route the
+	// candidate took, so it always uses the edge credential.
+	baseline, err := r.post(ctx, r.Config.EdgeURL, document+baselineComment, edgeCredential, variables)
 	if err != nil {
 		return refuse(RefusalTransport, "baseline leg: "+err.Error())
 	}
@@ -1071,16 +989,6 @@ func (r *Runner) proveRequest(ctx context.Context, operation string, variantName
 	candidateSnapshot, refusal := decodeLeg("candidate", candidate)
 	if refusal.Reason != "" {
 		return refuse(refusal.Reason, refusal.Detail)
-	}
-	// In Go-edge mode the other leg is the control document's refusal: the
-	// admission reads its headers and status first and its body itself, so
-	// a wrong edge is named as one even when its body is not JSON.
-	var baselineSnapshot Snapshot
-	if !r.Config.GoEdge {
-		baselineSnapshot, refusal = decodeLeg("baseline", baseline)
-		if refusal.Reason != "" {
-			return refuse(refusal.Reason, refusal.Detail)
-		}
 	}
 
 	// THE ONLY DOOR TO executed=true.
@@ -1092,18 +1000,20 @@ func (r *Runner) proveRequest(ctx context.Context, operation string, variantName
 	// reason this is one call instead of a sequence of guards scattered
 	// through the function (see admission.go's opening comment for the ten
 	// instances that shape cost).
+	//
+	// The other leg is the control document's refusal, not an answer to
+	// compare: the admission reads its headers and status first and its
+	// body itself, so a wrong edge is named as one even when its body is
+	// not JSON.
 	admission := Admit(AdmissionInput{
 		Route:         outcome.Route,
 		NamedBuild:    r.Registry.BuildIdentity,
 		ResponseRoot:  spec.ResponseRoot,
-		RootNullable:  spec.RootNullable,
 		Operation:     operation,
 		GoServed:      r.GoServed,
-		GoEdge:        r.Config.GoEdge,
 		Candidate:     candidate,
 		Baseline:      baseline,
 		CandidateSnap: candidateSnapshot,
-		BaselineSnap:  baselineSnapshot,
 	})
 	if !admission.Admitted {
 		return refuse(admission.Reason, admission.Detail)
@@ -1114,224 +1024,19 @@ func (r *Runner) proveRequest(ctx context.Context, operation string, variantName
 	// receipt must state the binding that was actually checked.
 	outcome.EdgeBuildBinding = admission.EdgeBuildBinding
 
-	// The go-only class has no baseline answer to compare: the candidate was
-	// admitted on its own and the verdict is the cited-mismatch arm, whose one
-	// citation is the ledger's. Everything after the comparison (HTTP answer,
-	// build binding) still applies to it.
-	var result Result
-	if admission.GoOnly {
-		result = Result{TerminalState: TerminalStateMismatch}
-	} else {
-		result = Compare(baselineSnapshot, candidateSnapshot, parity)
-		// Compare sees only the decoded bodies; the HTTP answer (status and
-		// every compared header) is part of what each plane answered. When it
-		// differs, the planes did not give the same answer, so no body-level
-		// refusal may stand in for the verdict: the HTTP difference recorded
-		// below is a mismatch. A vacuous body contributes nothing further; any
-		// other structural refusal is kept as a $.data finding outside every
-		// declaration, so the body's own reason stays on the receipt.
-		if result.StructuralRefusal != "" && httpAnswersDiffer(baseline, candidate) {
-			structural := result
-			result = Result{TerminalState: TerminalStateMatch}
-			if structural.StructuralRefusal != RefusalVacuousEmptyLegs {
-				result = Result{
-					TerminalState: TerminalStateMismatch,
-					Findings: []Finding{{
-						Kind:   FindingMismatch,
-						Path:   "$.data",
-						Detail: structural.StructuralRefusal + ": " + structural.StructuralDetail,
-					}},
-					DifferencesOutsideBaselineDefect: 1,
-				}
-			}
-		}
-		if result.StructuralRefusal != "" {
-			// Checked FIRST, ahead of every declared-relaxation guard below:
-			// Compare returns immediately on a structural refusal (see
-			// structuralAgreementFailure/vacuousEmptyLegs), so StaleBaselineDefects
-			// and the rest of Result were never computed for this pair.
-			// A refusal once read "declared baseline defects
-			// covered no difference" when the true cause was zero node-id
-			// overlap, and that text must never stand in for this one again --
-			// which this ordering guarantees, since the stale-declaration checks
-			// below are unreachable once this fires.
-			return refuse(result.StructuralRefusal, result.StructuralDetail)
-		}
-		// Every field below is ONE shared definition, Result.Acceptance
-		// (compare.go): this runner refuses on the FIRST entry it returns,
-		// in the fixed priority order Acceptance's own doc comment states
-		// and must never reorder -- see that comment for why
-		// UndeclaredNumericLeaves/LiveBaselineDefectsUnexplained/UnusedTierB
-		// are checked ahead of the guards after them. The REST prover
-		// (cmd/go-api-rest-prove/main.go) calls the SAME method, so a new
-		// acceptance rule is added once, in compare.go, and both provers
-		// enforce it identically.
-		if refusals := result.Acceptance(); len(refusals) > 0 {
-			first := refusals[0]
-			return refuse(first.Code, first.Detail)
-		}
-	}
-
+	// The candidate stands alone: it was admitted on its own, and the
+	// verdict is the cited-mismatch arm, whose one citation is the ledger's.
 	outcome.Executed = true
-	outcome.TerminalState = result.TerminalState
-	outcome.Findings = result.Findings
-	outcome.BaselineDefects = result.BaselineDefectsMatched
-	if admission.GoOnly {
-		outcome.BaselineDefects = []string{admission.GoOnlyCitation}
+	outcome.TerminalState = TerminalStateMismatch
+	outcome.BaselineDefects = []string{admission.GoOnlyCitation}
+	outcome.ProvenUnder = ProvenUnderGoOnly
+	if citationsAreUnprovenGoOnly(outcome.BaselineDefects) {
+		// The ledger names no two-plane match for this operation: the
+		// candidate was checked on its own, and nothing here proves it.
+		outcome.ProvenUnder = ProvenUnderGoOnlyUnproven
 	}
-	if result.StochasticLeafCitation != "" {
-		// The class citation rides in the same array as the baseline-defect
-		// tickets, prefixed so the row says which one it is. This is what
-		// makes a class-proven receipt admissible to `enable`: the
-		// predicate's cited-mismatch arm (EnablementProofClause) admits a
-		// mismatch with a non-blank citation and nothing outside it.
-		outcome.BaselineDefects = append(append([]string(nil), result.BaselineDefectsMatched...), result.StochasticLeafCitation)
-	}
-	outcome.DifferencesOutsideBaselineDefect = result.DifferencesOutsideBaselineDefect
-	outcome.CoveredByShape = copyCounts(result.CoveredByShape)
-	outcome.OutsideByShape = copyCounts(result.OutsideByShape)
-	countOutside := func(label string) {
-		if outcome.OutsideByShape == nil {
-			outcome.OutsideByShape = map[string]int{}
-		}
-		outcome.OutsideByShape[label]++
-	}
-
-	// Admission guarantees both legs are 2xx; it does NOT make them equal.
-	// 200 against 202 passes admission and is still a real divergence, so
-	// the status comparison stays a parity finding. Same for content type:
-	// identical bodies served under different types are not parity, because
-	// the client is told to interpret the same bytes differently.
-	//
-	// Each of these ALSO increments DifferencesOutsideBaselineDefect, and
-	// that is not bookkeeping -- it is what stops CHAOS-5484's fully-cited
-	// mismatch rule from admitting an UNcited one.
-	//
-	// Testing reproduced the hole end to end: these findings were appended
-	// AFTER the counter was copied from the body comparison, so a cited
-	// body defect plus an uncited HTTP 200-vs-202 produced
-	// terminal_state=mismatch with outside=0 -- which the enablement
-	// predicate reads as "every difference here is a known Python defect"
-	// and admits. Before 5484 a mismatch was never enablement-eligible at
-	// all, so the ordering did not matter; the new rule is precisely what
-	// makes it matter.
-	//
-	// They count as OUTSIDE by construction, never by omission: a
-	// BaselineDefect declares dotted BODY field paths (see
-	// BaselineDefect.Paths), so no declaration can cite `$.http.status` or
-	// `$.http.header.*` even in principle. A citation mechanism that
-	// cannot express these differences must not be read as covering them.
-	httpDifference := func(path, detail string) {
-		outcome.TerminalState = TerminalStateMismatch
-		outcome.Findings = append(outcome.Findings, Finding{
-			Kind:   FindingMismatch,
-			Path:   path,
-			Detail: detail,
-		})
-		outcome.DifferencesOutsideBaselineDefect++
-		countOutside("http")
-	}
-	// In Go-edge mode the other leg is the control document's refusal, not
-	// an answer to compare: its status, plane and build were checked by the
-	// admission, and the candidate's own status and content type with them.
-	if !r.Config.GoEdge {
-		if candidate.StatusCode != baseline.StatusCode {
-			httpDifference("$.http.status",
-				fmt.Sprintf("baseline %d != candidate %d", baseline.StatusCode, candidate.StatusCode))
-		}
-		for _, header := range comparedHeaders {
-			baselineValue, candidateValue := baseline.Headers[header], candidate.Headers[header]
-			if baselineValue != candidateValue {
-				httpDifference("$.http.header."+header,
-					fmt.Sprintf("baseline %q != candidate %q", baselineValue, candidateValue))
-			}
-		}
-	}
-
-	// LAST, so nothing below can turn it back into a match: an edge
-	// measurement with no per-request build binding may never be
-	// enablement-eligible.
-	//
-	// Testing proved why with an executed test. A deployment that BEGINS during
-	// the run defeats every other defence at once: the routing row can
-	// legitimately name the running build, /buildinfo answers from the old
-	// replica before and after, and the measured request is served by the
-	// new one in between. Without a per-request header there is nothing
-	// left that can tell them apart, and the run produced a
-	// deployed_executed/match receipt naming the wrong build.
-	//
-	// So the verdict is downgraded rather than the run refused. The
-	// measurement HAPPENED and is worth recording -- terminal_state
-	// `unsupported`, which already means "the runner could not establish
-	// the claim" and is what this package uses for an errored response, an
-	// empty root and an unmeasurable shadow op. The enablement predicate
-	// admits only `match`, so the receipt is inert by construction rather
-	// than by anybody remembering to exclude it. The provenance object
-	// carries edge_build_binding=absent, which is the reason a reader
-	// needs.
-	//
-	// `binding_absent` would be more legible, and is deliberately not used:
-	// terminal_state's vocabulary is fixed by the signed plan and enforced
-	// by a CHECK constraint, and a hotfix does not widen it -- the same
-	// trade #2395 made in choosing proof_failed over inventing `refused`.
-	//
-	// UNBOUND EVIDENCE AUTHORIZES NOTHING, in any mode, whatever the
-	// verdict.
-	//
-	// This used to be scoped to `match`, justified by "a mismatch already
-	// authorizes nothing". That was true until CHAOS-5484, which made a
-	// FULLY-CITED mismatch enablement proof -- and the justification went
-	// on sitting here reading as current while the code it justified had
-	// become a hole: an edge measurement with no per-request binding,
-	// whose body differences were all cited, was admitted for primary.
-	// Testing reproduced it end to end (`primary enable rc=0`).
-	//
-	// The two verdicts are handled differently because the truest RECORD
-	// differs, not because one is safe:
-	//
-	//   - a MATCH becomes `unsupported`. "The planes agreed, but nothing
-	//     ties that to a build" is genuinely "we could not tell".
-	//   - a MISMATCH stays a mismatch, because rewriting it would DESTROY
-	//     the divergence the run found -- turning "these planes disagree"
-	//     into "we could not tell", a worse record and a false one. It is
-	//     disqualified instead by counting the missing binding as a
-	//     difference OUTSIDE the cited baseline defect, which is what it
-	//     is: no BaselineDefect declares body paths that could cite "the
-	//     response carried no build header", so it is uncitable by
-	//     construction. Same mechanism as an $.http.* difference, for the
-	//     same reason.
-	if outcome.Route == RouteEdge && outcome.EdgeBuildBinding == EdgeBuildAbsent &&
-		(outcome.TerminalState == TerminalStateMatch || outcome.TerminalState == TerminalStateMismatch) {
-		outcome.Findings = append(outcome.Findings, Finding{
-			Kind:   FindingMismatch,
-			Path:   "$.http.header." + buildHeader,
-			Detail: "the measured response carried no serving-build header, so this measurement is not bound to a query-api process. A deployment beginning mid-run would be indistinguishable from a stable one, so this cannot authorize an enablement in ANY mode (CHAOS-5479 delivers the header; until every replica serves it, edge measurements cannot be proof)",
-		})
-		if outcome.TerminalState == TerminalStateMatch {
-			outcome.TerminalState = TerminalStateUnsupported
-		} else {
-			outcome.DifferencesOutsideBaselineDefect++
-			countOutside("unbound_edge")
-		}
-	}
-	// Decided after every adjustment above, so an HTTP or binding
-	// difference keeps the operation from reading as class-proven.
-	if result.StochasticLeafCitation != "" && outcome.TerminalState == TerminalStateMismatch &&
-		outcome.DifferencesOutsideBaselineDefect == 0 {
-		outcome.ProvenUnder = ProvenUnderStochasticLeafClass
-	}
-	if admission.GoOnly && outcome.TerminalState == TerminalStateMismatch &&
-		outcome.DifferencesOutsideBaselineDefect == 0 {
-		outcome.ProvenUnder = ProvenUnderGoOnly
-		if citationsAreUnprovenGoOnly(outcome.BaselineDefects) {
-			// The ledger names no two-plane match for this operation: the
-			// candidate was checked on its own, and nothing here proves it.
-			outcome.ProvenUnder = ProvenUnderGoOnlyUnproven
-		}
-	}
-	// Sealed LAST, from whatever the run concluded after every adjustment
-	// above. Assigning any exported field afterwards changes the report
-	// and cannot change a receipt.
+	// Sealed LAST, from whatever the run concluded. Assigning any exported
+	// field afterwards changes the report and cannot change a receipt.
 	outcome.terminalState = outcome.TerminalState
 	return outcome
 }
@@ -1429,26 +1134,6 @@ func terminalStateForRefusal(reason string) string {
 		return "proof_failed"
 	}
 }
-
-// httpAnswersDiffer reports whether the two legs' HTTP answers differ in
-// status or in any compared header -- the same comparison the runner
-// records as $.http.* findings.
-func httpAnswersDiffer(baseline, candidate Observation) bool {
-	if baseline.StatusCode != candidate.StatusCode {
-		return true
-	}
-	for _, header := range comparedHeaders {
-		if baseline.Headers[header] != candidate.Headers[header] {
-			return true
-		}
-	}
-	return false
-}
-
-// comparedHeaders is the bounded set of response headers treated as part
-// of the observable response. See Observation.Headers for why it is a set
-// and not "every header".
-var comparedHeaders = []string{contentTypeHeader}
 
 func (r *Runner) post(ctx context.Context, url, document string, credential *Credential, variables map[string]any) (Observation, error) {
 	body, err := json.Marshal(map[string]any{"query": document, "variables": variables})

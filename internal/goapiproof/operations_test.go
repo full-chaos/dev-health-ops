@@ -236,44 +236,6 @@ func TestTierBDeclarationsAreReasonedAndRooted(t *testing.T) {
 	}
 }
 
-// Same, for baseline defects: every entry must name a ticket and at least
-// one path, or it declares nothing and can only ever read as coverage.
-func TestBaselineDefectDeclarationsNameATicketAndPaths(t *testing.T) {
-	checkDefects := func(t *testing.T, label string, responseRoot string, defects []BaselineDefect) {
-		t.Helper()
-		if err := validateBaselineDefects(defects); err != nil {
-			t.Errorf("%s: %v", label, err)
-		}
-		for _, defect := range defects {
-			if !strings.HasPrefix(defect.Ticket, "CHAOS-") {
-				t.Errorf("%s declares a baseline defect with ticket %q -- a defect with no ticket is an opinion", label, defect.Ticket)
-			}
-			if len(defect.Paths) == 0 {
-				t.Errorf("%s baseline defect %s cites no field paths, so it excuses nothing", label, defect.Ticket)
-			}
-			for _, path := range defect.Paths {
-				prefix := "data." + responseRoot
-				if path != prefix && !strings.HasPrefix(path, prefix+".") {
-					t.Errorf("%s baseline defect %s cites %q outside the subtree its document selects (want prefix %q)", label, defect.Ticket, path, prefix)
-				}
-			}
-		}
-	}
-	for _, operation := range KnownOperations() {
-		spec, err := SpecFor(operation)
-		if err != nil {
-			t.Fatalf("SpecFor(%q): %v", operation, err)
-		}
-		checkDefects(t, operation, spec.ResponseRoot, spec.Parity.BaselineDefects)
-		// A Variant's ResponseRoot is the operation's own -- see
-		// OperationSpec.Variants: a variant shares its operation's
-		// registered document, only Variables/Parity differ.
-		for _, variant := range spec.Variants {
-			checkDefects(t, operation+":"+variant.Name, spec.ResponseRoot, variant.Parity.BaselineDefects)
-		}
-	}
-}
-
 // TestEveryVariantIsNamed pins OperationSpec.Variants' own contract: an
 // empty Name is indistinguishable from the base request on the Outcome
 // and in every report line, which defeats the entire reason Variants
@@ -297,10 +259,7 @@ func TestEveryVariantIsNamed(t *testing.T) {
 // untouched, so it can never prove that fix -- see flowMatrixInvestmentVariant's
 // doc comment. This pins that the TEAM and REPO Variants actually exist,
 // actually send useInvestment=true (the shape web's useChordFlow.ts
-// always sends, and the one #2374 conditions its fix on), and actually
-// cite CHAOS-5426 rather than silently reusing CHAOS-5448's WORK_TYPE-only
-// FINAL-semantics declaration (which does not apply to the investment
-// source these variants read).
+// always sends, and the one #2374 conditions its fix on).
 func TestFlowMatrixVariantsExerciseTeamAndRepoWithInvestment(t *testing.T) {
 	spec, err := SpecFor("flowMatrix")
 	if err != nil {
@@ -328,10 +287,6 @@ func TestFlowMatrixVariantsExerciseTeamAndRepoWithInvestment(t *testing.T) {
 		if useInvestment, _ := fm["useInvestment"].(bool); !useInvestment {
 			t.Errorf("variant %q: useInvestment = %v, want true -- this is the exact shape web's useChordFlow.ts always sends, and the one CHAOS-5426's fix conditions on", variant.Name, fm["useInvestment"])
 		}
-
-		if len(variant.Parity.BaselineDefects) != 1 || variant.Parity.BaselineDefects[0].Ticket != "CHAOS-5426" {
-			t.Errorf("variant %q declares BaselineDefects %#v, want exactly one citing CHAOS-5426", variant.Name, variant.Parity.BaselineDefects)
-		}
 	}
 	for name, seen := range want {
 		if !seen {
@@ -339,13 +294,8 @@ func TestFlowMatrixVariantsExerciseTeamAndRepoWithInvestment(t *testing.T) {
 		}
 	}
 
-	// The base request's own CHAOS-5448 declaration must survive
-	// untouched -- Variants are ADDITIVE, never a repoint of the base
-	// request that would drop WORK_TYPE's FINAL-semantics regression
-	// coverage.
-	if len(spec.Parity.BaselineDefects) != 1 || spec.Parity.BaselineDefects[0].Ticket != "CHAOS-5448" {
-		t.Errorf("flowMatrix's base request declares %#v, want exactly one citing CHAOS-5448 (WORK_TYPE unaffected by CHAOS-5426)", spec.Parity.BaselineDefects)
-	}
+	// The base request stays WORK_TYPE -- Variants are ADDITIVE, never a
+	// repoint of the base request.
 	baseVars := spec.Variables("org-under-test", DefaultWindow())
 	baseBatch, _ := baseVars["batch"].(map[string]any)
 	baseFM, _ := baseBatch["flowMatrix"].(map[string]any)
@@ -380,63 +330,6 @@ func TestEverySpecDeclaresItsResponseRoot(t *testing.T) {
 	// paths that can never match.
 	if sharedRoots != 18 {
 		t.Fatalf("expected 18 operations whose response root differs from their name, got %d", sharedRoots)
-	}
-}
-
-// RootNullable is a hand-kept mirror of the SDL, so it can drift from it.
-// This derives the truth from contracts/graphql/v1/schema.graphql itself --
-// a root declared without a trailing `!` is nullable -- and fails if the
-// table disagrees.
-//
-// It exists because round 2's F4 was exactly this class in the other
-// direction: the code assumed a fact about the schema (no root is nullable)
-// that the schema did not support, and two of fifteen operations became
-// unprovable as a result. A guard that reads the schema cannot make that
-// assumption.
-func TestResponseRootNullabilityMatchesTheSDL(t *testing.T) {
-	sdl, err := os.ReadFile(filepath.Join(repoRootFromTest(t), "contracts", "graphql", "v1", "schema.graphql"))
-	if err != nil {
-		t.Fatalf("read SDL: %v", err)
-	}
-
-	checked := 0
-	for _, operation := range KnownOperations() {
-		spec, err := SpecFor(operation)
-		if err != nil {
-			t.Fatalf("SpecFor(%q): %v", operation, err)
-		}
-		pattern := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(spec.ResponseRoot) + `\([^)]*\)\s*:\s*([^\n]+)$`)
-		match := pattern.FindSubmatch(sdl)
-		if match == nil {
-			t.Errorf("%s: root field %q not found in the SDL", operation, spec.ResponseRoot)
-			continue
-		}
-		checked++
-		declaration := strings.TrimSpace(string(match[1]))
-		nullable := !strings.HasSuffix(declaration, "!")
-		if spec.RootNullable != nullable {
-			t.Errorf("%s: RootNullable=%v but the SDL declares %q (nullable=%v)",
-				operation, spec.RootNullable, declaration, nullable)
-		}
-	}
-
-	// Non-vacuity: every operation must have been resolved against the SDL.
-	// A regex that stopped matching would otherwise leave this test silently
-	// checking nothing.
-	if checked != len(KnownOperations()) {
-		t.Fatalf("only %d of %d roots were found in the SDL -- the match has stopped working",
-			checked, len(KnownOperations()))
-	}
-	// And both answers must actually occur, or the comparison is trivial.
-	nullableCount := 0
-	for _, operation := range KnownOperations() {
-		spec, _ := SpecFor(operation)
-		if spec.RootNullable {
-			nullableCount++
-		}
-	}
-	if nullableCount == 0 || nullableCount == len(KnownOperations()) {
-		t.Fatalf("all %d roots share one nullability: this test cannot discriminate", len(KnownOperations()))
 	}
 }
 
@@ -601,7 +494,7 @@ func TestAITeamVariantsReachTheLastCompleteDayAndEmptyVariantsDeclareNothing(t *
 					t.Errorf("%s/TEAM_VALID ends at %s, want the last complete day %s", operation, end, lastComplete)
 				}
 			case "REPO_UNKNOWN", "REPO_NAME_UNKNOWN", "TEAM_UNKNOWN", "REPO_AND_TEAM_UNKNOWN":
-				if len(v.Parity.FloatTierB) != 0 || len(v.Parity.BaselineDefects) != 0 || len(v.Parity.OrderInsensitiveLists) != 0 {
+				if len(v.Parity.FloatTierB) != 0 || len(v.Parity.OrderInsensitiveLists) != 0 {
 					t.Errorf("%s/%s selects nothing by construction and must declare nothing", operation, v.Name)
 				}
 			default:

@@ -123,10 +123,8 @@ func writeStaticJSONHandler(body string) http.HandlerFunc {
 	}
 }
 
-// hotspotsRow/hotspotsBody mirror citation_shape_test.go's own fixtures
-// in internal/goapiproof (unexported there, so this file writes the
-// same shape rather than importing it): one hotspots row, and the rows
-// list wrapped as a full GraphQL response body.
+// hotspotsRow/hotspotsBody: one hotspots row, and the rows list wrapped as
+// a full GraphQL response body.
 func hotspotsRow(file, repo string, churn int, blame string) string {
 	return fmt.Sprintf(`{"filePath":%q,"repoId":%q,"churnCommits30d":%d,"blameConcentration":%s,"riskScore":1.5}`, file, repo, churn, blame)
 }
@@ -163,13 +161,11 @@ func TestRunRefusesACredentialBearingEndpointBeforeAnyHTTPCall(t *testing.T) {
 	}
 }
 
-// Kill (d): the happy path. Two operations -- featureFlags (both planes
-// agree) and hotspots (a genuine divergence fully covered by hotspots'
-// own declared baseline defect, CHAOS-5447's citation of
-// data.hotspots.rows) -- proven end to end against fake registry,
-// /buildinfo and edge servers plus a fake receipt store, with a fake
-// in-process minter (withOrgMinter) standing in for mint-envelope/
-// mint-edge-token. AssertCoverage requires the registry to register every
+// Kill (d): the happy path. Two operations -- featureFlags and hotspots,
+// each proven by its candidate alone (the go-served ledger names both) --
+// proven end to end against fake registry, /buildinfo and edge servers
+// plus a fake receipt store, with a fake in-process minter (withOrgMinter)
+// standing in for mint-envelope/mint-edge-token. AssertCoverage requires the registry to register every
 // operation this package's table covers, so the other known operations
 // are registered too, each with no matching document -- they are
 // refused by name (document_digest_drift) rather than measured, which is
@@ -243,50 +239,30 @@ func runTwoOperationsEndToEnd(t *testing.T, extraArgs ...string) (stdout string,
 	t.Cleanup(buildinfo.Close)
 
 	featureFlagsBody := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	// A genuine divergence (a different physical row selected on each
-	// plane), fully covered by hotspots' own declared baseline defect --
-	// the exact cell citation_shape_test.go's own fixture pins as
-	// covering zero differences outside the defect.
-	hotspotsBaseline := hotspotsBody(hotspotsRow("a.go", "r1", 5, "0.5"), hotspotsRow("b.go", "r1", 2, "0.25"))
-	hotspotsCandidate := hotspotsBody(hotspotsRow("a.go", "r1", 9, "0.5"), hotspotsRow("c.go", "r2", 2, "0.75"))
+	hotspotsAnswer := hotspotsBody(hotspotsRow("a.go", "r1", 9, "0.5"), hotspotsRow("c.go", "r2", 2, "0.75"))
 
+	// query-api's own edge: a registered document is served by plane go
+	// from the named build, every other document is refused.
 	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == goapiproof.ReferencePrincipalPath {
-			// The Python app's own answer naming the org the edge
-			// credential resolves to.
-			w.Header().Set("Server", goapiproof.ReferencePlaneServer)
-			_, _ = w.Write([]byte(`{"org_id":"70d529e0"}`))
-			return
-		}
 		raw, _ := io.ReadAll(r.Body)
 		var parsed struct {
 			Query string `json:"query"`
 		}
 		_ = json.Unmarshal(raw, &parsed)
-		isBaseline := strings.Contains(parsed.Query, "python-plane control")
 
 		w.Header().Set("x-dev-health-build", buildSHA)
-		switch {
-		case strings.Contains(parsed.Query, "FeatureFlags"):
-			if isBaseline {
-				w.Header().Set("x-dev-health-plane", "python")
-			} else {
-				w.Header().Set("x-dev-health-plane", "go")
-			}
+		w.Header().Set("x-dev-health-plane", "go")
+		w.Header().Set("Content-Type", "application/json")
+		switch parsed.Query {
+		case featureFlagsDoc:
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(featureFlagsBody))
-		case strings.Contains(parsed.Query, "Hotspots"):
-			if isBaseline {
-				w.Header().Set("x-dev-health-plane", "python")
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(hotspotsBaseline))
-			} else {
-				w.Header().Set("x-dev-health-plane", "go")
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(hotspotsCandidate))
-			}
+		case hotspotsDoc:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(hotspotsAnswer))
 		default:
 			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"errors":[{"message":"This GraphQL document is not registered.","extensions":{"code":%q}}],"data":null}`, goapiproof.UnregisteredDocumentCode)
 		}
 	}))
 	t.Cleanup(edge.Close)
@@ -383,18 +359,15 @@ func assertTwoOperationsProven(t *testing.T, stdout, reportPath string, pool *e2
 	if !ok {
 		t.Fatalf("no featureFlags outcome in report:\n%s", raw)
 	}
-	if featureFlags.TerminalState != goapiproof.TerminalStateMatch || !featureFlags.ReceiptWritten {
-		t.Fatalf("featureFlags outcome = %+v, want a written match", featureFlags)
+	if featureFlags.TerminalState != goapiproof.TerminalStateMismatch || !featureFlags.ReceiptWritten || featureFlags.Outside != 0 {
+		t.Fatalf("featureFlags outcome = %+v, want a written go-only proof (the cited-mismatch arm, nothing outside its citation)", featureFlags)
 	}
 	hotspots, ok := byOperation["hotspots"]
 	if !ok {
 		t.Fatalf("no hotspots outcome in report:\n%s", raw)
 	}
-	if hotspots.TerminalState != goapiproof.TerminalStateMismatch || !hotspots.ReceiptWritten {
-		t.Fatalf("hotspots outcome = %+v, want a written mismatch", hotspots)
-	}
-	if hotspots.Outside != 0 {
-		t.Fatalf("hotspots' divergence is fully covered by its declared baseline defect; got %d differences outside it", hotspots.Outside)
+	if hotspots.TerminalState != goapiproof.TerminalStateMismatch || !hotspots.ReceiptWritten || hotspots.Outside != 0 {
+		t.Fatalf("hotspots outcome = %+v, want a written go-only proof (the cited-mismatch arm, nothing outside its citation)", hotspots)
 	}
 
 	// The report claims two receipts were written; this checks the fake

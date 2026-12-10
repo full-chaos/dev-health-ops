@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,8 +22,8 @@ import (
 // every request, read once at startup -- rather than merely passing
 // against the new one.
 
-// twoPlaneServers stands in for the deployed stack's actual behaviour,
-// measured from inside the api container: the Python edge accepts ONLY the
+// edgeProofServers stands in for the deployed stack's actual behaviour,
+// measured from inside the api container: the edge accepts ONLY the
 // access token and answers 401 to an envelope; /buildinfo and /query/proof
 // accept ONLY the envelope and answer 401 to an access token.
 //
@@ -32,7 +31,7 @@ import (
 // satisfy both, so a runner that sends one map to every request always
 // fails on one leg -- and a 401 on the candidate leg is indistinguishable
 // in a report from the edge legitimately refusing the caller.
-type twoPlaneServers struct {
+type edgeProofServers struct {
 	edge   *httptest.Server
 	proof  *httptest.Server
 	edgeOK string
@@ -41,9 +40,9 @@ type twoPlaneServers struct {
 	mu     sync.Mutex
 }
 
-func newTwoPlaneServers(t *testing.T, body string, envelope func() string) *twoPlaneServers {
+func newEdgeProofServers(t *testing.T, body string, envelope func() string) *edgeProofServers {
 	t.Helper()
-	s := &twoPlaneServers{edgeOK: "Bearer edge-access-token", seen: map[string]string{}}
+	s := &edgeProofServers{edgeOK: orgToken(goEdgeOrg), seen: map[string]string{}}
 
 	s.edge = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := r.Header.Get("Authorization")
@@ -52,11 +51,14 @@ func newTwoPlaneServers(t *testing.T, body string, envelope func() string) *twoP
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		plane := "go"
+		w.Header().Set(planeHeader, "go")
+		w.Header().Set(buildHeader, runTestBuild)
+		w.Header().Set("Content-Type", "application/json")
 		if bodyMentionsControl(r) {
-			plane = "python"
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(unregisteredBody))
+			return
 		}
-		w.Header().Set(planeHeader, plane)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(body))
 	}))
@@ -70,7 +72,8 @@ func newTwoPlaneServers(t *testing.T, body string, envelope func() string) *twoP
 			return
 		}
 		w.Header().Set(planeHeader, "go")
-		w.Header().Set(buildHeader, "b18e56fa79cfe20ce0f75df148144b832d92be36")
+		w.Header().Set(buildHeader, runTestBuild)
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(body))
 	}))
@@ -83,7 +86,7 @@ func newTwoPlaneServers(t *testing.T, body string, envelope func() string) *twoP
 // value, so sending the proof credential on a canary candidate leg looked
 // identical to sending the right one. A fixture that keeps only the last
 // observation cannot see the first.
-func (s *twoPlaneServers) record(plane, value string) {
+func (s *edgeProofServers) record(plane, value string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.seen[plane] = value
@@ -92,13 +95,13 @@ func (s *twoPlaneServers) record(plane, value string) {
 
 // credentialsSeen returns every (plane, credential) pair observed, in
 // order.
-func (s *twoPlaneServers) credentialsSeen() []string {
+func (s *edgeProofServers) credentialsSeen() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.all...)
 }
 
-func (s *twoPlaneServers) credentialSeenBy(plane string) string {
+func (s *edgeProofServers) credentialSeenBy(plane string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.seen[plane]
@@ -110,7 +113,7 @@ func (s *twoPlaneServers) credentialSeenBy(plane string) string {
 // of the two assertions below sees the other plane's credential.
 func TestEachPlaneReceivesItsOwnCredential(t *testing.T) {
 	envelope := "Bearer effective-principal-envelope"
-	servers := newTwoPlaneServers(t, `{"data":{"featureFlags":[{"key":"a"}]}}`,
+	servers := newEdgeProofServers(t, `{"data":{"featureFlags":[{"key":"a"}]}}`,
 		func() string { return envelope })
 
 	// BOTH modes, not just shadow. A mutation killed the shadow-only version by
@@ -118,7 +121,7 @@ func TestEachPlaneReceivesItsOwnCredential(t *testing.T) {
 	// goes to the edge, the fixture never exercised it, and the mutation
 	// survived.
 	for _, mode := range []string{"shadow", "canary"} {
-		runner := newTwoPlaneRunner(t, servers,
+		runner := newEdgeProofRunner(t, servers,
 			StaticCredential("Authorization", "edge access token", servers.edgeOK),
 			StaticCredential("Authorization", "envelope", envelope),
 			mode)
@@ -152,10 +155,10 @@ func TestEachPlaneReceivesItsOwnCredential(t *testing.T) {
 // exactly like a credential the server rejected -- and that confusion is
 // what cost JOB 4 four separate attempts to diagnose.
 func TestAMissingCredentialRefusesRatherThanSendingNone(t *testing.T) {
-	servers := newTwoPlaneServers(t, `{"data":{"featureFlags":[{"key":"a"}]}}`,
+	servers := newEdgeProofServers(t, `{"data":{"featureFlags":[{"key":"a"}]}}`,
 		func() string { return "Bearer envelope" })
 
-	runner := newTwoPlaneRunner(t, servers,
+	runner := newEdgeProofRunner(t, servers,
 		StaticCredential("Authorization", "edge access token", servers.edgeOK),
 		nil, // no proof credential
 		"shadow")
@@ -196,7 +199,7 @@ func TestAMissingCredentialRefusesRatherThanSendingNone(t *testing.T) {
 // sent, though both classes were in fact correct.
 //
 // Two fakes stand in for the two real, plane-specific verifiers
-// (twoPlaneServers above models the same asymmetry): one accepts ONLY the
+// (edgeProofServers above models the same asymmetry): one accepts ONLY the
 // envelope's own value behind a Bearer scheme, the other ONLY the edge
 // access token's value behind a Bearer scheme. This test fails against a
 // Credential that does not add the scheme -- both "matching endpoint"
@@ -409,26 +412,35 @@ func bodyMentionsControl(r *http.Request) bool {
 	return strings.Contains(string(raw), "python-plane control")
 }
 
-func newTwoPlaneRunner(t *testing.T, servers *twoPlaneServers, edge, proof *Credential, mode string) *Runner {
+func newEdgeProofRunner(t *testing.T, servers *edgeProofServers, edge, proof *Credential, mode string) *Runner {
 	t.Helper()
 	store, err := NewArtifactStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewArtifactStore: %v", err)
 	}
+	ledger, err := DefaultGoServedLedger()
+	if err != nil {
+		t.Fatalf("DefaultGoServedLedger: %v", err)
+	}
+	// The run checks every edge credential for its org claim.
+	if edge != nil {
+		edge = edge.BindOrg(goEdgeOrg)
+	}
 	return &Runner{
 		Client:    NewLegClient(0),
+		GoServed:  ledger,
 		Documents: map[string]string{"featureFlags": "query FeatureFlags { featureFlags { key } }"},
 		Registry: RegistryView{
 			SchemaDigest:   "sha256:29d509cd",
-			BuildIdentity:  "b18e56fa79cfe20ce0f75df148144b832d92be36",
+			BuildIdentity:  runTestBuild,
 			DocumentDigest: map[string]string{"featureFlags": "06ca28a0"},
 		},
-		Routing:   map[string]RoutingRow{"featureFlags": {Mode: mode, CandidateBuild: "b18e56fa79cfe20ce0f75df148144b832d92be36"}},
+		Routing:   map[string]RoutingRow{"featureFlags": {Mode: mode, CandidateBuild: runTestBuild}},
 		Artifacts: store,
 		Config: Config{
-			OrgID:           "70d529e0",
+			OrgID:           goEdgeOrg,
 			Window:          DefaultWindow(),
-			PythonEdgeURL:   servers.edge.URL,
+			EdgeURL:         servers.edge.URL,
 			GoProofURL:      servers.proof.URL,
 			Auth:            AuthContext{PrincipalKind: "stored_account", Audience: "query-api", KeyID: "local-dev-20260906"},
 			EdgeCredential:  edge,
@@ -584,28 +596,27 @@ func TestMixedReplicasCannotProduceAReceiptForTheWrongBuild(t *testing.T) {
 	})
 }
 
-// The absence of an edge build header is RECORDED rather than assumed
-// away. It is CHAOS-5479's known gap, and a receipt that did not say
-// whether it had a per-request binding cannot be told apart later from one
-// that did.
+// The edge build header is REQUIRED, and a receipt records the binding that
+// was checked: a receipt that did not say whether it had a per-request
+// binding cannot be told apart later from one that did.
 func TestTheEdgeBuildBindingIsRecordedWhetherPresentOrAbsent(t *testing.T) {
-	for name, testCase := range map[string]struct {
-		build string
-		want  string
-	}{
-		"edge dropped the header (CHAOS-5479, today's normal)": {"", EdgeBuildAbsent},
-		"edge carried it and it agreed":                        {"build-A", EdgeBuildPresent},
-	} {
-		t.Run(name, func(t *testing.T) {
-			admission := Admit(admissionWithData(testCase.build, "build-A"))
-			if !admission.Admitted {
-				t.Fatalf("unexpected refusal: %s %s", admission.Reason, admission.Detail)
-			}
-			if admission.EdgeBuildBinding != testCase.want {
-				t.Fatalf("got binding %q, want %q", admission.EdgeBuildBinding, testCase.want)
-			}
-		})
-	}
+	t.Run("edge carried it and it agreed", func(t *testing.T) {
+		admission := Admit(admissionWithData("build-A", "build-A"))
+		if !admission.Admitted {
+			t.Fatalf("unexpected refusal: %s %s", admission.Reason, admission.Detail)
+		}
+		if admission.EdgeBuildBinding != EdgeBuildPresent {
+			t.Fatalf("got binding %q, want %q", admission.EdgeBuildBinding, EdgeBuildPresent)
+		}
+	})
+	// query-api stamps the serving build on every /graphql response, so in
+	// this proof its absence is a refusal, not a recorded gap.
+	t.Run("edge dropped the header", func(t *testing.T) {
+		admission := Admit(admissionWithData("", "build-A"))
+		if admission.Admitted || admission.Reason != RefusalGoEdgeCandidateBuildUnbound {
+			t.Fatalf("got admitted=%v reason=%q, want a %s refusal", admission.Admitted, admission.Reason, RefusalGoEdgeCandidateBuildUnbound)
+		}
+	})
 }
 
 // admissionWithData builds an input that passes every precondition except
@@ -617,13 +628,18 @@ func admissionWithData(servedBuild, namedBuild string) AdmissionInput {
 		Data:        map[string]any{"featureFlags": []any{map[string]any{"key": "a"}}},
 	}
 	return AdmissionInput{
-		Route:         RouteEdge,
-		NamedBuild:    namedBuild,
-		ResponseRoot:  "featureFlags",
-		Candidate:     Observation{Plane: "go", StatusCode: 200, Build: servedBuild},
-		Baseline:      Observation{Plane: "python", StatusCode: 200},
+		Route:        RouteEdge,
+		NamedBuild:   namedBuild,
+		ResponseRoot: "featureFlags",
+		Operation:    "featureFlags",
+		GoServed:     admissionLedger(),
+		Candidate: Observation{
+			Plane: "go", StatusCode: 200, Build: servedBuild,
+			Headers: map[string]string{contentTypeHeader: "application/json"},
+		},
+		// The control leg: query-api refusing an unregistered document.
+		Baseline:      Observation{Plane: "go", StatusCode: 404, Build: namedBuild, Body: []byte(unregisteredBody)},
 		CandidateSnap: snapshot,
-		BaselineSnap:  snapshot,
 	}
 }
 
@@ -633,62 +649,46 @@ func admissionWithData(servedBuild, namedBuild string) AdmissionInput {
 // and the measured request is served by the new one in between.
 //
 // With no per-request build header there is nothing left that can tell
-// those apart -- so an edge measurement without one may never be
-// enablement-eligible, whatever the comparison said.
-func TestAnEdgeMeasurementWithNoBuildBindingCannotBeEnablementEligible(t *testing.T) {
-	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	// The fake edge stamps no build header -- today's normal, and the
-	// rolling-deploy window.
-	runner := newRunner(t, &fakeEdge{goBody: body, pythonBody: body}, "canary")
+// those apart -- so an edge measurement without one is refused, never
+// recorded as a proof.
+func TestAnEdgeMeasurementWithNoBuildBindingIsRefused(t *testing.T) {
+	runner := runnerAgainst(t, &planeStampingEdge{
+		body:           `{"data":{"featureFlags":[{"key":"a"}]}}`,
+		candidatePlane: "go", // no build header
+	}, "canary")
 
-	outcomes, _, err := runner.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
+	outcomes, summary, err := runner.Run(context.Background())
+	if !errors.Is(err, ErrNothingMeasured) {
+		t.Fatalf("an unbound edge measurement measured nothing, got %v", err)
 	}
 	outcome := outcomes[0]
-
-	if outcome.TerminalState == TerminalStateMatch {
-		t.Fatal("an unbound edge measurement produced a `match`: it would satisfy the enablement predicate for a build nothing showed served the request")
+	if outcome.RefusalReason != RefusalGoEdgeCandidateBuildUnbound {
+		t.Fatalf("expected %s, got %s (%s)", RefusalGoEdgeCandidateBuildUnbound, outcome.RefusalReason, outcome.RefusalDetail)
 	}
-	if outcome.TerminalState != TerminalStateUnsupported {
-		t.Fatalf("expected %q, got %q", TerminalStateUnsupported, outcome.TerminalState)
+	if outcome.Executed || outcome.Admitted || summary.Executed != 0 {
+		t.Fatalf("an unbound measurement must be neither admitted nor executed: %+v", outcome)
 	}
-	// The measurement still HAPPENED, and the run must stay visible.
-	if !outcome.Executed {
-		t.Fatal("the measurement happened and must be recorded, not discarded")
-	}
-	if outcome.EdgeBuildBinding != EdgeBuildAbsent {
-		t.Fatalf("the binding must be recorded as absent, got %q", outcome.EdgeBuildBinding)
-	}
-
 	receipts, err := runner.ReceiptsFor(time.Now().UTC())
-	if err != nil {
-		t.Fatalf("ReceiptsFor: %v", err)
-	}
-	var provenance ReceiptProvenance
-	if err := json.Unmarshal([]byte(receipts[0].ReviewEvidence), &provenance); err != nil {
-		t.Fatal(err)
-	}
-	if provenance.EdgeBuildBinding != EdgeBuildAbsent {
-		t.Fatalf("the receipt must SAY why it is unsupported: %+v", provenance)
+	if err != nil || len(receipts) != 0 {
+		t.Fatalf("ReceiptsFor: %v, %d receipt(s) for a measurement nothing bound to a build", err, len(receipts))
 	}
 }
 
 // The mirror, and the control: with the header present and equal to the
-// running build, the same responses DO produce a match. Without this the
-// test above would pass against an instrument that never matches anything.
-func TestAnEdgeMeasurementBoundToTheRunningBuildStillMatches(t *testing.T) {
-	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	edge := &fakeEdge{goBody: body, pythonBody: body}
-	runner := newRunner(t, edge, "canary")
-	edge.goBuild = runner.Registry.BuildIdentity
+// running build, the same responses DO prove. Without this the test above
+// would pass against an instrument that never proves anything.
+func TestAnEdgeMeasurementBoundToTheRunningBuildStillProves(t *testing.T) {
+	runner := runnerAgainst(t, &planeStampingEdge{
+		body:           `{"data":{"featureFlags":[{"key":"a"}]}}`,
+		candidatePlane: "go", candidateBuild: runTestBuild,
+	}, "canary")
 
 	outcomes, _, err := runner.Run(context.Background())
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if outcomes[0].TerminalState != TerminalStateMatch {
-		t.Fatalf("a bound, agreeing measurement must match, got %q (%v)", outcomes[0].TerminalState, outcomes[0].Findings)
+	if !outcomes[0].Executed || outcomes[0].ProvenUnder != ProvenUnderGoOnly {
+		t.Fatalf("a bound measurement must prove, got executed=%v proven_under=%q (%s)", outcomes[0].Executed, outcomes[0].ProvenUnder, outcomes[0].RefusalDetail)
 	}
 	if outcomes[0].EdgeBuildBinding != EdgeBuildPresent {
 		t.Fatalf("expected %q, got %q", EdgeBuildPresent, outcomes[0].EdgeBuildBinding)
@@ -708,48 +708,6 @@ func TestAnOverLongOperatorNoteIsRefused(t *testing.T) {
 	}
 	if !errors.Is(err, ErrOperatorEvidenceTooLong) {
 		t.Fatalf("the refusal must be identifiable: %v", err)
-	}
-}
-
-// An unbound MISMATCH keeps its verdict -- and is disqualified anyway.
-//
-// This test used to pin the downgrade as "scoped to `match` on purpose",
-// on the reasoning that "a mismatch already authorizes nothing, so there
-// is nothing to protect against". CHAOS-5484 made that false in the same
-// PR this test lives in: a fully-cited mismatch IS enablement proof. The
-// test went on passing and pinned the hole shut.
-//
-// What is true, and what this pins now: rewriting the verdict would
-// DESTROY the divergence the run found -- "these planes disagree" is not
-// "we could not tell" -- so the mismatch stands, and the missing binding
-// is counted as a difference outside the cited baseline defect instead.
-// The record stays honest and the receipt cannot authorize anything.
-func TestAnUnboundMismatchStaysAMismatchAndCannotAuthorize(t *testing.T) {
-	runner := newRunner(t, &fakeEdge{
-		goBody:     `{"data":{"featureFlags":[{"key":"a"}]}}`,
-		pythonBody: `{"data":{"featureFlags":[{"key":"b"}]}}`,
-	}, "canary")
-
-	outcomes, _, err := runner.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if outcomes[0].TerminalState != TerminalStateMismatch {
-		t.Fatalf("an unbound measurement that DIVERGED must stay a mismatch, got %q -- the divergence is the finding and must not be erased", outcomes[0].TerminalState)
-	}
-	if outcomes[0].EdgeBuildBinding != EdgeBuildAbsent {
-		t.Fatalf("the absent binding must still be recorded: %q", outcomes[0].EdgeBuildBinding)
-	}
-	// ...and it authorizes nothing, which is the half this test used to
-	// assert away. An unbound measurement cannot be proof in ANY mode.
-	if outcomes[0].DifferencesOutsideBaselineDefect < 1 {
-		t.Fatalf("an UNBOUND mismatch reports outside=%d: with every body difference cited it would be admitted as enablement proof, for primary as well as canary, on evidence tied to no replica",
-			outcomes[0].DifferencesOutsideBaselineDefect)
-	}
-	if !slices.ContainsFunc(outcomes[0].Findings, func(f Finding) bool {
-		return f.Path == "$.http.header."+buildHeader
-	}) {
-		t.Fatal("the missing build header must be a NAMED finding, not just a counter bump: an operator reading the receipt has to see why it was disqualified")
 	}
 }
 
@@ -773,7 +731,7 @@ func TestAnUnboundMismatchStaysAMismatchAndCannotAuthorize(t *testing.T) {
 // not "these fields are protected", but "the view is not an input".
 func TestMutatingTheReportViewCannotChangeAReceipt(t *testing.T) {
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	edge := &fakeEdge{goBody: body, pythonBody: body}
+	edge := &fakeEdge{goBody: body}
 	runner := newRunner(t, edge, "canary")
 	edge.goBuild = runner.Registry.BuildIdentity
 
@@ -852,7 +810,7 @@ func TestSealedOutcomeHasNoExportedFields(t *testing.T) {
 // produces anything.
 func TestAnAdmittedOutcomeStillProducesAReceipt(t *testing.T) {
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	edge := &fakeEdge{goBody: body, pythonBody: body}
+	edge := &fakeEdge{goBody: body}
 	runner := newRunner(t, edge, "canary")
 	edge.goBuild = runner.Registry.BuildIdentity
 
@@ -996,24 +954,24 @@ func TestRefuseCredentialsInURL(t *testing.T) {
 
 // Sealing `admitted` stopped a HAND-BUILT outcome. It did not
 // stop mutating a REAL one: after a genuine run, flipping only the
-// exported TerminalState from `unsupported` to `match` produced a
-// deployed_executed/match receipt whose own provenance still said
-// edge_build_binding=absent.
+// exported TerminalState from `mismatch` to `match` produced a
+// deployed_executed/match receipt for a measurement that never compared
+// two answers.
 //
 // The seal covered "this passed the gate" and left "what the gate
 // concluded" exported and writable, which is the same lesson learned one
 // field over. Receipts now derive the terminal state from the sealed run.
 func TestTheTerminalStateCannotBeReplacedAfterTheRun(t *testing.T) {
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	// No build header: this run legitimately terminates `unsupported`.
-	runner := newRunner(t, &fakeEdge{goBody: body, pythonBody: body}, "canary")
+	// A candidate-alone proof terminates `mismatch`, on the cited arm.
+	runner := newRunner(t, &fakeEdge{goBody: body}, "canary")
 
 	outcomes, _, err := runner.Run(context.Background())
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if outcomes[0].TerminalState != TerminalStateUnsupported {
-		t.Fatalf("precondition: expected unsupported, got %q", outcomes[0].TerminalState)
+	if outcomes[0].TerminalState != TerminalStateMismatch {
+		t.Fatalf("precondition: expected mismatch, got %q", outcomes[0].TerminalState)
 	}
 
 	// The attack: change nothing about the measurement, only the verdict.
@@ -1025,17 +983,16 @@ func TestTheTerminalStateCannotBeReplacedAfterTheRun(t *testing.T) {
 	}
 	for _, receipt := range receipts {
 		if receipt.TerminalState == TerminalStateMatch {
-			t.Fatalf("an unbound measurement was rewritten into a match receipt by assigning a field: %+v", receipt)
+			t.Fatalf("a candidate-alone proof was rewritten into a match receipt by assigning a field: %+v", receipt)
 		}
 	}
 }
 
-// The control: a run that genuinely matched still writes `match`.
-func TestASealedMatchStillReachesTheReceipt(t *testing.T) {
+// The control: a run that genuinely proved still writes its receipt, on the
+// cited-mismatch arm.
+func TestASealedProofStillReachesTheReceipt(t *testing.T) {
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	edge := &fakeEdge{goBody: body, pythonBody: body}
-	runner := newRunner(t, edge, "canary")
-	edge.goBuild = runner.Registry.BuildIdentity
+	runner := newRunner(t, &fakeEdge{goBody: body}, "canary")
 
 	if _, _, err := runner.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -1044,8 +1001,8 @@ func TestASealedMatchStillReachesTheReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReceiptsFor: %v", err)
 	}
-	if len(receipts) != 1 || receipts[0].TerminalState != TerminalStateMatch {
-		t.Fatalf("a genuine match must reach the receipt, got %+v", receipts)
+	if len(receipts) != 1 || receipts[0].TerminalState != TerminalStateMismatch {
+		t.Fatalf("a genuine proof must reach the receipt, got %+v", receipts)
 	}
 }
 
@@ -1088,7 +1045,7 @@ func TestTheGuardsThisChangeAddsAreKillable(t *testing.T) {
 
 	t.Run("stale rows are both counted and recorded", func(t *testing.T) {
 		body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-		edge := &fakeEdge{goBody: body, pythonBody: body}
+		edge := &fakeEdge{goBody: body}
 		runner := newRunner(t, edge, "canary")
 		edge.goBuild = runner.Registry.BuildIdentity
 		runner.Routing["featureFlags"] = RoutingRow{Mode: "canary", CandidateBuild: "0000000000000000000000000000000000000000"}

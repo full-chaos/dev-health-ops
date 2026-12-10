@@ -156,10 +156,10 @@ func TestOrderInsensitiveList_DuplicateKeyOnOneSideRefuses(t *testing.T) {
 	}}
 	result := Compare(baseline, candidate, opts)
 	// Compare() itself does not fold OrderInsensitiveListRefusals into
-	// TerminalState -- same pattern as UnusedTierB/StaleBaselineDefects
+	// TerminalState -- same pattern as UnusedTierB
 	// (see Compare's own doc comment): the refusal is a caller-facing
 	// signal that run.go's post-hoc check turns into an actual REFUSAL
-	// (RefusalOrderInsensitiveListKeyMissing), never a silent match.
+	// (Result.OrderInsensitiveListRefusals), never a silent match.
 	// TestRunRefusesOnDuplicateOrderInsensitiveKey below pins that half.
 	if len(result.OrderInsensitiveListRefusals) == 0 {
 		t.Fatalf("expected OrderInsensitiveListRefusals to be non-empty on a duplicate key within one side, got: %+v", result)

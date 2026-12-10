@@ -7,9 +7,10 @@ import (
 	"testing"
 )
 
-// CHAOS-6803: a two-plane proof sends the document to BOTH planes, so a
-// registered mutation would apply its write on each. It is refused before any
-// request leaves the runner, in every serving mode.
+// CHAOS-6803: a proof sends the document to the edge twice (the measured
+// request and its control), so a registered mutation would apply its write on
+// each. It is refused before any request of the run's own leaves the runner,
+// in every serving mode.
 func TestRunRefusesADocumentThatIsNotAQueryBeforeSendingAnything(t *testing.T) {
 	body := `{"data":{"featureFlags":[]}}`
 	for _, tc := range []struct{ name, document, detail string }{
@@ -20,7 +21,7 @@ func TestRunRefusesADocumentThatIsNotAQueryBeforeSendingAnything(t *testing.T) {
 	} {
 		for _, mode := range []string{"canary", "primary", "shadow"} {
 			t.Run(tc.name+"/mode="+mode, func(t *testing.T) {
-				edge := &fakeEdge{goBody: body, pythonBody: body}
+				edge := &fakeEdge{goBody: body}
 				runner := newRunner(t, edge, mode)
 				runner.Documents["featureFlags"] = tc.document
 				runner.Config.GoProofURL = "http://proof.invalid"
@@ -38,7 +39,8 @@ func TestRunRefusesADocumentThatIsNotAQueryBeforeSendingAnything(t *testing.T) {
 				if !strings.Contains(outcomes[0].RefusalDetail, tc.detail) {
 					t.Fatalf("refusal detail %q does not say %q", outcomes[0].RefusalDetail, tc.detail)
 				}
-				if len(edge.seen) != 0 {
+				// Only the pre-run probe, which carries no document of the run's.
+				if len(edge.seen) != 1 || edge.seen[0] != goEdgeControlProbe {
 					t.Fatalf("a refused document must send nothing, but the edge saw %v", edge.seen)
 				}
 			})
@@ -48,7 +50,7 @@ func TestRunRefusesADocumentThatIsNotAQueryBeforeSendingAnything(t *testing.T) {
 
 func TestRunStillProvesAQueryDocument(t *testing.T) {
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	edge := &fakeEdge{goBody: body, pythonBody: body, goBuild: "b18e56fa79cfe20ce0f75df148144b832d92be36"}
+	edge := &fakeEdge{goBody: body}
 	runner := newRunner(t, edge, "canary")
 	outcomes, _, err := runner.Run(context.Background())
 	if err != nil {

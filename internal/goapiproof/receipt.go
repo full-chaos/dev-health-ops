@@ -68,14 +68,14 @@ type Receipt struct {
 	// chat message instead of in the row.
 	MeasurementRoute string
 
-	// BaselineDefects names the tickets whose declared field paths cover
-	// this comparison's differences. It NEVER softens TerminalState --
-	// see BaselineDefect for why that separation is the whole point.
+	// BaselineDefects is the receipt's baseline_defect array: the one
+	// citation a go-only receipt carries (the go-served ledger's own, see
+	// NewGoOnlyCitation). It NEVER softens TerminalState.
 	BaselineDefects []string
 
-	// DifferencesOutsideBaselineDefect is written even when zero, so
-	// "every difference here is a known Python defect" is a claim a
-	// reader can check rather than take on trust.
+	// DifferencesOutsideBaselineDefect is written even when zero (the
+	// column name is kept): no comparison runs, so nothing lies outside the
+	// citation.
 	DifferencesOutsideBaselineDefect int
 
 	// BuildBinding is EdgeBuildPresent or EdgeBuildAbsent -- how strongly

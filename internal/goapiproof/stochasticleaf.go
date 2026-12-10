@@ -196,11 +196,6 @@ func validateStochasticLeafClass(opts Options) error {
 		if _, ok := opts.FloatTierB[path]; ok {
 			return fmt.Errorf("goapiproof: %q is both a stochastic leaf and a Tier-B float", path)
 		}
-		for _, defect := range opts.BaselineDefects {
-			if defectCovers(defect, path) {
-				return fmt.Errorf("goapiproof: stochastic leaf %q is also under baseline defect %s", path, defect.Ticket)
-			}
-		}
 		for _, list := range opts.OrderInsensitiveLists {
 			if strings.HasPrefix(path, list.Path+".") {
 				return fmt.Errorf("goapiproof: stochastic leaf %q lies inside the list %q", path, list.Path)

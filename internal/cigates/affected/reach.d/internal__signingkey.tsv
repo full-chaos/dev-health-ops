@@ -90,7 +90,6 @@ internal/signingkey	keygen.go	internal/mintcli/envelopekeys
 internal/signingkey	keygen.go	internal/queryapi/investment
 internal/signingkey	keygen.go	internal/queryapi/reports/writeproofcases
 internal/signingkey	keygen.go	internal/queryapi/server
-internal/signingkey	keygen.go	internal/queryapi/workgraph
 internal/signingkey	keygen.go	internal/signingkey
 internal/signingkey	keygen.go	internal/testsupport/authrows
 internal/signingkey	keygen.go	internal/testsupport/corpusmatrix

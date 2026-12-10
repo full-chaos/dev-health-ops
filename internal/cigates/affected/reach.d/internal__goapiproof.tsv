@@ -21,4 +21,3 @@ internal/goapiproof	tokenkinds.go	internal/migrationmatrix
 internal/goapiproof	tokenkinds.go	internal/queryapi/investment
 internal/goapiproof	tokenkinds.go	internal/queryapi/reports/writeproofcases
 internal/goapiproof	tokenkinds.go	internal/queryapi/server
-internal/goapiproof	tokenkinds.go	internal/queryapi/workgraph

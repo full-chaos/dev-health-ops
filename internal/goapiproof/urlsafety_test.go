@@ -2,6 +2,7 @@ package goapiproof
 
 import (
 	"context"
+	"errors"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/refusedaddr"
 	"net/http"
 	"net/http/httptest"
@@ -189,18 +190,17 @@ func TestTheMeasuredLegNeverLeaksItsURL(t *testing.T) {
 	// A closed port: the connection fails and the error is built by post.
 	edgeURL := "http://" + refusedaddr.Addr(t) + "/graphql?token=" + secret
 
-	runner := newRunner(t, &fakeEdge{goBody: `{"data":{}}`, pythonBody: `{"data":{}}`}, "canary")
-	runner.Config.PythonEdgeURL = edgeURL
+	runner := newRunner(t, &fakeEdge{goBody: `{"data":{}}`}, "canary")
+	runner.Config.EdgeURL = edgeURL
 
-	outcomes, _, _ := runner.Run(context.Background())
-	if len(outcomes) != 1 {
-		t.Fatalf("expected one outcome, got %d", len(outcomes))
+	// The pre-run probe is the first request to the edge: its failure ends the
+	// run, and the error is what is printed to stdout.
+	_, _, err := runner.Run(context.Background())
+	if !errors.Is(err, ErrGoEdge) {
+		t.Fatalf("expected the run to stop at the probe, got %v", err)
 	}
-	if strings.Contains(outcomes[0].RefusalDetail, secret) {
-		t.Fatalf("the measured leg leaked its URL into RefusalDetail, which is printed to stdout and written to the report JSON: %s", outcomes[0].RefusalDetail)
-	}
-	if strings.Contains(outcomes[0].RefusalReason, secret) {
-		t.Fatalf("the refusal reason leaked the URL: %s", outcomes[0].RefusalReason)
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("the measured leg leaked its URL into the run error, which is printed to stdout and written to the report JSON: %v", err)
 	}
 }
 
@@ -225,17 +225,17 @@ func TestTheMeasuredLegRefusesARedirect(t *testing.T) {
 	}))
 	t.Cleanup(redirector.Close)
 
-	runner := newRunner(t, &fakeEdge{goBody: `{"data":{}}`, pythonBody: `{"data":{}}`}, "canary")
-	runner.Config.PythonEdgeURL = redirector.URL
+	runner := newRunner(t, &fakeEdge{goBody: `{"data":{}}`}, "canary")
+	runner.Config.EdgeURL = redirector.URL
 
-	outcomes, _, _ := runner.Run(context.Background())
-	if outcomes[0].Executed {
-		t.Fatal("a redirecting edge was FOLLOWED: the run measured a host the operator never supplied and would write a receipt for it")
+	outcomes, _, err := runner.Run(context.Background())
+	if err == nil || len(outcomes) != 0 {
+		t.Fatalf("a redirecting edge was FOLLOWED: the run measured a host the operator never supplied and would write a receipt for it (err %v, %d outcomes)", err, len(outcomes))
 	}
-	if strings.Contains(outcomes[0].RefusalDetail, secret) {
-		t.Fatalf("the redirect target leaked into the refusal: %s", outcomes[0].RefusalDetail)
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("the redirect target leaked into the refusal: %v", err)
 	}
-	if !strings.Contains(outcomes[0].RefusalDetail, TransportRedirect) {
-		t.Fatalf("a refused redirect must be NAMED as one, or an operator debugs the network instead of the deployment: %s", outcomes[0].RefusalDetail)
+	if !strings.Contains(err.Error(), TransportRedirect) {
+		t.Fatalf("a refused redirect must be NAMED as one, or an operator debugs the network instead of the deployment: %v", err)
 	}
 }

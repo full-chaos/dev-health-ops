@@ -1,10 +1,6 @@
 package goapiproof
 
-import (
-	"context"
-	"errors"
-	"testing"
-)
+import "testing"
 
 // The opt-out default only applies to an entry that sets
 // NumericLeavesDeclared -- a route with no marker keeps FloatTierB's
@@ -110,38 +106,6 @@ func TestCompareUndeclaredNumericLeafStillComparesTierA(t *testing.T) {
 	}
 	if len(result.UndeclaredNumericLeaves) != 1 || result.UndeclaredNumericLeaves[0] != "data.cells.value" {
 		t.Fatalf("the same leaf must also be reported as undeclared, got %v", result.UndeclaredNumericLeaves)
-	}
-}
-
-// TestRunRefusesOnAnUndeclaredNumericLeaf pins the enforcement guard: the
-// guard (run.go's `if len(result.UndeclaredNumericLeaves) > 0
-// { return refuse(...) }`) must actually terminate the run, not just
-// populate a Result field nothing reads -- the same shape
-// TestRunRefusesOnAnOrderInsensitiveListDeclarationMatchingNothing pins
-// for its own declared-list guard. A version of the marker that passed a run with an
-// undeclared leaf would be worse than not having the marker at all.
-func TestRunRefusesOnAnUndeclaredNumericLeaf(t *testing.T) {
-	withOverriddenParity(t, "investmentFull", Options{
-		NumericLeavesDeclared: true,
-		// Deliberately empty: data.analytics.breakdowns.items.value below
-		// is a numeric leaf named in none of FloatTierB/FloatExactLeaves/
-		// IntegerLeaves.
-	})
-
-	body := `{"data":{"analytics":{"breakdowns":{"items":[{"value":1}]}}}}`
-	edge := &fakeEdge{goBody: body, pythonBody: body}
-	runner := newRunner(t, edge, "canary")
-	edge.goBuild = runner.Registry.BuildIdentity
-	runner.Documents = map[string]string{"investmentFull": "query InvestmentFull { analytics { breakdowns { items { value } } } }"}
-	runner.Registry.DocumentDigest = map[string]string{"investmentFull": "ff77aa88"}
-	runner.Routing = map[string]RoutingRow{"investmentFull": {Mode: "canary", CandidateBuild: runner.Registry.BuildIdentity}}
-
-	outcomes, _, err := runner.Run(context.Background())
-	if !errors.Is(err, ErrNothingMeasured) {
-		t.Fatalf("an undeclared numeric leaf must refuse the run, got %v", err)
-	}
-	if outcomes[0].RefusalReason != RefusalUndeclaredNumericLeaf {
-		t.Fatalf("expected %s, got %s (%s)", RefusalUndeclaredNumericLeaf, outcomes[0].RefusalReason, outcomes[0].RefusalDetail)
 	}
 }
 

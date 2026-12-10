@@ -1,5 +1,4 @@
 {
-  "deletion_error_message": "{operation} is served by query-api and has no Python implementation. The Go dispatcher did not intercept this request: verify the go_api_routing_state row for this operation is present with mode 'canary' or 'primary', and that the client's query document digest matches the one query-api registers (cmd/query-api/query_route.go).",
   "entries": [
     {
       "operation": "capacityForecast",

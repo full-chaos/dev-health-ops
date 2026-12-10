@@ -1,7 +1,6 @@
 package goapiproof
 
 import (
-	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -543,98 +542,4 @@ func capacityForecastRunner(t *testing.T, edge *fakeEdge) *Runner {
 	runner.Registry.DocumentDigest = map[string]string{"capacityForecast": "b4fb8f07"}
 	runner.Routing = map[string]RoutingRow{"capacityForecast": {Mode: "canary", CandidateBuild: runner.Registry.BuildIdentity}}
 	return runner
-}
-
-// The report and the receipt say the operation was proven under the class,
-// and the receipt is in the shape `enable` admits: a mismatch with a
-// non-blank citation and nothing outside it.
-func TestTheRunReportsAndRecordsAClassProvenOperation(t *testing.T) {
-	parity := capacityForecastParity(t)
-	edge := &fakeEdge{
-		pythonBody: forecastBody(t, "python", nil),
-		goBody:     forecastBody(t, "go", map[string]any{"p85Days": 4, "p85Date": forecastDay(4)}),
-	}
-	runner := capacityForecastRunner(t, edge)
-	outcomes, summary, err := runner.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	outcome := outcomes[0]
-	if !outcome.Executed || outcome.ProvenUnder != ProvenUnderStochasticLeafClass {
-		t.Fatalf("expected a class-proven execution, got executed=%v proven_under=%q refusal=%s %s findings=%v",
-			outcome.Executed, outcome.ProvenUnder, outcome.RefusalReason, outcome.RefusalDetail, outcome.Findings)
-	}
-	if outcome.TerminalState != TerminalStateMismatch || outcome.DifferencesOutsideBaselineDefect != 0 {
-		t.Fatalf("state=%s outside=%d", outcome.TerminalState, outcome.DifferencesOutsideBaselineDefect)
-	}
-	if strings.Join(outcome.BaselineDefects, ",") != parity.StochasticLeaves.Citation() {
-		t.Fatalf("citations %v", outcome.BaselineDefects)
-	}
-	if summary.ProvenUnderStochasticLeafClass != 1 {
-		t.Fatalf("summary counter %d", summary.ProvenUnderStochasticLeafClass)
-	}
-	report, err := json.Marshal(outcome)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if !strings.Contains(string(report), `"proven_under":"stochastic_leaf_class"`) {
-		t.Fatalf("JSON report does not name the class: %s", report)
-	}
-
-	receipts, err := runner.ReceiptsFor(time.Unix(1757000000, 0).UTC())
-	if err != nil {
-		t.Fatalf("ReceiptsFor: %v", err)
-	}
-	receipt := receipts[0]
-	if receipt.TerminalState != EnablementCitedMismatchState || receipt.DifferencesOutsideBaselineDefect != 0 ||
-		len(receipt.BaselineDefects) != 1 || NamesNothing(receipt.BaselineDefects[0]) ||
-		!strings.HasPrefix(receipt.BaselineDefects[0], StochasticLeafCitationPrefix) ||
-		receipt.BuildBinding != EdgeBuildPresent {
-		t.Fatalf("receipt is not in the cited-mismatch shape: %+v", receipt)
-	}
-}
-
-// A class-covered pair beside any other difference is not class-proven.
-func TestTheRunDoesNotReportClassProofBesideAnotherDifference(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		edge *fakeEdge
-	}{
-		{"a non-stochastic body difference", &fakeEdge{
-			pythonBody: forecastBody(t, "python", nil),
-			goBody:     forecastBody(t, "go", map[string]any{"backlogSize": 13, "p85Days": 4, "p85Date": forecastDay(4)}),
-		}},
-		{"an HTTP header difference", &fakeEdge{
-			pythonBody: forecastBody(t, "python", nil),
-			goBody:     forecastBody(t, "go", map[string]any{"p85Days": 4, "p85Date": forecastDay(4)}),
-			goHeaders:  map[string]string{"Content-Type": "application/graphql-response+json"},
-			pyHeaders:  map[string]string{"Content-Type": "application/json"},
-		}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			runner := capacityForecastRunner(t, c.edge)
-			outcomes, summary, err := runner.Run(context.Background())
-			if err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-			if outcomes[0].ProvenUnder != "" || summary.ProvenUnderStochasticLeafClass != 0 || outcomes[0].DifferencesOutsideBaselineDefect == 0 {
-				t.Fatalf("proven_under=%q outside=%d", outcomes[0].ProvenUnder, outcomes[0].DifferencesOutsideBaselineDefect)
-			}
-		})
-	}
-}
-
-// A declaration naming a field the registered document does not select is
-// refused before any request is sent.
-func TestTheRunRefusesAClassTheDocumentDoesNotSelect(t *testing.T) {
-	edge := &fakeEdge{pythonBody: forecastBody(t, "python", nil), goBody: forecastBody(t, "go", nil)}
-	runner := capacityForecastRunner(t, edge)
-	runner.Documents["capacityForecast"] = strings.Replace(capacityForecastDocument(t), "    p95Items\n", "", 1)
-	outcomes, _, _ := runner.Run(context.Background())
-	if outcomes[0].RefusalReason != RefusalInvalidStochasticLeafClass {
-		t.Fatalf("got %s (%s)", outcomes[0].RefusalReason, outcomes[0].RefusalDetail)
-	}
-	if len(edge.seen) != 0 {
-		t.Fatalf("a request was sent under an invalid declaration: %d", len(edge.seen))
-	}
 }

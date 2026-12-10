@@ -1,66 +1,6 @@
 package goapiproof
 
-import (
-	"context"
-	"errors"
-	"testing"
-)
-
-// CHAOS-5661 (JOB 7 step 7 run 2): flowMatrix's TEAM/REPO variants
-// measured Go 3 nodes/6 edges vs Python 2/2 (TEAM) and Go 11/110 vs
-// Python 9/54 (REPO), with ZERO node-id overlap -- Go keys nodes/edges by
-// name, Python by UUID. Before this fix, the comparator paired elements
-// POSITIONALLY, and the declared BaselineDefect only cites the "value"
-// leaf (not "id"), so two elements with an EQUAL "value" and a wholly
-// different "id" produced no finding the citation was even asked to
-// cover -- the citation matched nothing, and the run refused with the
-// misleading RefusalStaleBaselineDefect ("declared baseline defects
-// covered no difference") instead of naming the real cause: the two legs
-// are not describing the same entities at all.
-//
-// This is that exact shape, red-first: it fails on the pre-fix code by
-// reporting RefusalStaleBaselineDefect (a citation "gone stale", inviting
-// an operator to delete the ticket reference) instead of the true cause.
-func TestStructuralRefusalOnDisjointNodeIdsThroughTheRealFlowMatrixVariants(t *testing.T) {
-	// Same length (2 nodes, 1 edge) and EQUAL "value" fields on both
-	// legs -- only "id" differs, and CHAOS-5426/CHAOS-5448's declared
-	// citations name only "...nodes.value"/"...edges.value", never "id".
-	// Every sub-request (the WORK_TYPE base request and the TEAM/REPO
-	// variants) shares one fake edge body, so all three are driven
-	// through the same disjoint-id shape at once.
-	pythonBody := `{"data":{"analytics":{"flowMatrix":{
-		"nodes":[{"id":"11111111-1111-1111-1111-111111111111","value":1},{"id":"22222222-2222-2222-2222-222222222222","value":2}],
-		"edges":[{"id":"33333333-3333-3333-3333-333333333333","value":5}]
-	}}}}`
-	goBody := `{"data":{"analytics":{"flowMatrix":{
-		"nodes":[{"id":"team-backend","value":1},{"id":"team-frontend","value":2}],
-		"edges":[{"id":"team-backend->team-frontend","value":5}]
-	}}}}`
-
-	edge := &fakeEdge{goBody: goBody, pythonBody: pythonBody}
-	runner := newRunner(t, edge, "canary")
-	edge.goBuild = runner.Registry.BuildIdentity
-	runner.Documents = map[string]string{"flowMatrix": "query FlowMatrix { analytics { flowMatrix { nodes { id value } edges { id value } } } }"}
-	runner.Registry.DocumentDigest = map[string]string{"flowMatrix": "5661aa00"}
-	runner.Routing = map[string]RoutingRow{"flowMatrix": {Mode: "canary", CandidateBuild: runner.Registry.BuildIdentity}}
-
-	outcomes, _, err := runner.Run(context.Background())
-	if !errors.Is(err, ErrNothingMeasured) {
-		t.Fatalf("disjoint node ids must refuse every sub-request, got %v", err)
-	}
-	if len(outcomes) != 3 {
-		t.Fatalf("expected 3 outcomes (base + TEAM + REPO), got %d: %+v", len(outcomes), outcomes)
-	}
-	for _, outcome := range outcomes {
-		if outcome.RefusalReason == RefusalStaleBaselineDefect {
-			t.Fatalf("variant %q: refused as a STALE declaration (%q) -- the real cause is that the two legs share no node id, and CHAOS-5661 rule 3 requires that text never stand in for this cause again",
-				outcome.Variant, outcome.RefusalDetail)
-		}
-		if outcome.RefusalReason != RefusalLegsDoNotOverlap {
-			t.Fatalf("variant %q: expected %s, got %s (%s)", outcome.Variant, RefusalLegsDoNotOverlap, outcome.RefusalReason, outcome.RefusalDetail)
-		}
-	}
-}
+import "testing"
 
 // The same shape, driven directly through Compare (no Runner, no
 // registered spec) so the underlying mechanism is pinned independently of
@@ -68,30 +8,20 @@ func TestStructuralRefusalOnDisjointNodeIdsThroughTheRealFlowMatrixVariants(t *t
 func TestCompareRefusesOnDisjointListIds(t *testing.T) {
 	baseline := `{"data":{"nodes":[{"id":"uuid-1","value":1},{"id":"uuid-2","value":2}]}}`
 	candidate := `{"data":{"nodes":[{"id":"name-a","value":1},{"id":"name-b","value":2}]}}`
-	// A citation broad enough to cover EVERY field under nodes (including
-	// "id") is the worst case: pre-fix, this covers the "id" difference
-	// as an ordinary leaf value difference and reports
-	// differences_outside_baseline_defect=0 -- a MISMATCH that reads as
-	// fully-cited enablement proof for two structurally unrelated lists.
-	opts := Options{BaselineDefects: []BaselineDefect{{
-		Ticket: "CHAOS-0000", Reason: "test", Paths: []string{"data.nodes"},
-	}}}
-	result := Compare(snapshotFromJSON(t, baseline), snapshotFromJSON(t, candidate), opts)
+	result := Compare(snapshotFromJSON(t, baseline), snapshotFromJSON(t, candidate), Options{})
 	if result.StructuralRefusal != RefusalLegsDoNotOverlap {
-		t.Fatalf("expected StructuralRefusal=%s, got %q (terminal=%s outside=%d) -- pre-fix this reported terminal=%s outside=0, a false fully-cited proof",
-			RefusalLegsDoNotOverlap, result.StructuralRefusal, result.TerminalState, result.DifferencesOutsideBaselineDefect, TerminalStateMismatch)
+		t.Fatalf("expected StructuralRefusal=%s, got %q (terminal=%s outside=%d)",
+			RefusalLegsDoNotOverlap, result.StructuralRefusal, result.TerminalState, result.DifferencesOutsideBaselineDefect)
 	}
 	// A structural refusal computes NOTHING else: TerminalState stays the
-	// zero value, never "match" and never a fully-cited "mismatch".
-	if result.TerminalState != "" || result.DifferencesOutsideBaselineDefect != 0 || len(result.BaselineDefectsMatched) != 0 {
+	// zero value, never "match" and never a "mismatch".
+	if result.TerminalState != "" || result.DifferencesOutsideBaselineDefect != 0 {
 		t.Fatalf("a structural refusal must not also carry a verdict: %+v", result)
 	}
 }
 
 // A list whose elements do not ALL carry "id" is never checked -- this is
-// what keeps hotspots' rows and flowMatrix's own declared-citation
-// {"value": N} shape (citation_shape_test.go) from ever being touched by
-// this rule.
+// what keeps hotspots' rows and flowMatrix's {"value": N} shape from ever being touched by this rule.
 func TestCompareDoesNotRefuseListsWithoutAnIdField(t *testing.T) {
 	baseline := `{"data":{"rows":[{"filePath":"a.go","churn":1},{"filePath":"b.go","churn":2}]}}`
 	candidate := `{"data":{"rows":[{"filePath":"z.go","churn":9},{"filePath":"y.go","churn":8}]}}`
@@ -125,8 +55,8 @@ func TestCompareDoesNotRefuseOnPartialIdOverlap(t *testing.T) {
 func TestCompareRefusesVacuousEmptyLegsWhenARelaxationIsDeclared(t *testing.T) {
 	baseline := `{"data":{"flowMatrix":{"nodes":[],"edges":[]}}}`
 	candidate := `{"data":{"flowMatrix":{"nodes":[],"edges":[]}}}`
-	opts := Options{BaselineDefects: []BaselineDefect{{
-		Ticket: "CHAOS-0000", Reason: "test", Paths: []string{"data.flowMatrix.nodes.value"},
+	opts := Options{OrderInsensitiveLists: []OrderInsensitiveList{{
+		Path: "data.flowMatrix.nodes", KeyFields: []string{"id"}, Reason: "test", Ticket: "CHAOS-0000",
 	}}}
 	result := Compare(snapshotFromJSON(t, baseline), snapshotFromJSON(t, candidate), opts)
 	if result.StructuralRefusal != RefusalVacuousEmptyLegs {
@@ -165,8 +95,8 @@ func TestCompareDoesNotRefuseANullableRootThatBothLegsReportAsNull(t *testing.T)
 	if err != nil {
 		t.Fatalf("SpecFor(throughputForecast): %v", err)
 	}
-	if len(spec.Parity.BaselineDefects) != 0 || len(spec.Parity.OrderInsensitiveLists) != 0 {
-		t.Fatalf("throughputForecast's declaration changed shape (%+v) -- this test assumes neither BaselineDefects nor OrderInsensitiveLists", spec.Parity)
+	if len(spec.Parity.OrderInsensitiveLists) != 0 {
+		t.Fatalf("throughputForecast's declaration changed shape (%+v) -- this test assumes no OrderInsensitiveLists", spec.Parity)
 	}
 	baseline := `{"data":{"throughputForecast":null}}`
 	candidate := `{"data":{"throughputForecast":null}}`
@@ -204,18 +134,4 @@ func jsonRepeat(element string, n int) string {
 		out += element
 	}
 	return out + "]"
-}
-
-// A blanket declaration whose Paths overlap a size-disagreeing pair must
-// never defer the size-ratio refusal: an ordinary citation is leaf-only.
-func TestBodySizeGateStillRefusesForADeclarationWithNoStructuralShape(t *testing.T) {
-	small := `{"data":{"x":` + jsonRepeat("1", 200) + `}}`
-	large := `{"data":{"x":` + jsonRepeat("1", 2000) + `}}`
-	opts := Options{BaselineDefects: []BaselineDefect{{
-		Ticket: "CHAOS-TEST-SIZEGATE", Reason: "test fixture", Paths: []string{"data.x"},
-	}}}
-	result := Compare(snapshotFromJSON(t, small), snapshotFromJSON(t, large), opts)
-	if result.StructuralRefusal != RefusalLegsDoNotOverlap {
-		t.Fatalf("a leaf-only declaration must never defer the size gate, got %q", result.StructuralRefusal)
-	}
 }

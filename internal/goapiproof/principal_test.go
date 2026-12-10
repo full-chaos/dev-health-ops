@@ -12,10 +12,16 @@ import (
 	"testing"
 )
 
-const principalTestBuild = "b18e56fa79cfe20ce0f75df148144b832d92be36"
+const principalTestBuild = runTestBuild
 
-// authSpy is an edge that records, per request, the Authorization header and whether the request was the Python-plane
-// control leg. It answers AUTHORIZATION_ERROR to the read-level token, as the operator-gated resolvers do, and data to the admin one.
+// The read-level and the admin-proof edge tokens: two tokens of one org, so the run's org check passes on both.
+var (
+	viewerToken = orgTokenFor(goEdgeOrg, "viewer")
+	adminToken  = orgTokenFor(goEdgeOrg, "admin")
+)
+
+// authSpy is an edge that records, per request, the Authorization header and whether the request was the control leg (the
+// pre-run probe is answered and not recorded). It answers AUTHORIZATION_ERROR to the read-level token, as the operator-gated resolvers do, and data to the admin one.
 type authSpy struct {
 	mu   sync.Mutex
 	seen []spyRequest
@@ -34,18 +40,22 @@ func (s *authSpy) server(t *testing.T) *httptest.Server {
 			Query string `json:"query"`
 		}
 		_ = json.Unmarshal(raw, &parsed)
-		baseline := strings.Contains(parsed.Query, "python-plane control")
-		s.mu.Lock()
-		s.seen = append(s.seen, spyRequest{token: r.Header.Get("Authorization"), baseline: baseline})
-		s.mu.Unlock()
+		baseline := strings.HasSuffix(parsed.Query, baselineComment)
+		if parsed.Query != goEdgeControlProbe {
+			s.mu.Lock()
+			s.seen = append(s.seen, spyRequest{token: r.Header.Get("Authorization"), baseline: baseline})
+			s.mu.Unlock()
+		}
 		w.Header().Set(buildHeader, principalTestBuild)
+		w.Header().Set(planeHeader, "go")
+		w.Header().Set("Content-Type", "application/json")
 		if baseline {
-			w.Header().Set(planeHeader, "python")
-		} else {
-			w.Header().Set(planeHeader, "go")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(unregisteredBody))
+			return
 		}
 		w.WriteHeader(http.StatusOK)
-		if r.Header.Get("Authorization") == "Bearer viewer" {
+		if r.Header.Get("Authorization") == viewerToken {
 			_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Data health requires operator access","extensions":{"code":"AUTHORIZATION_ERROR"}}]}`))
 			return
 		}
@@ -61,8 +71,13 @@ func principalRunner(t *testing.T, server *httptest.Server, operation, document 
 	if err != nil {
 		t.Fatalf("NewArtifactStore: %v", err)
 	}
+	ledger, err := DefaultGoServedLedger()
+	if err != nil {
+		t.Fatalf("DefaultGoServedLedger: %v", err)
+	}
 	return &Runner{
 		Client:    NewLegClient(0),
+		GoServed:  ledger,
 		Documents: map[string]string{operation: document},
 		Registry: RegistryView{
 			SchemaDigest:   "sha256:29d509cd",
@@ -72,11 +87,11 @@ func principalRunner(t *testing.T, server *httptest.Server, operation, document 
 		Routing:   map[string]RoutingRow{operation: {Mode: "canary", CandidateBuild: principalTestBuild}},
 		Artifacts: store,
 		Config: Config{
-			OrgID:               "70d529e0",
+			OrgID:               goEdgeOrg,
 			Window:              DefaultWindow(),
-			PythonEdgeURL:       server.URL,
+			EdgeURL:             server.URL,
 			Auth:                AuthContext{PrincipalKind: "service", Audience: "query-api", KeyID: "k"},
-			EdgeCredential:      StaticCredential("Authorization", "edge access token", "Bearer viewer"),
+			EdgeCredential:      StaticCredential("Authorization", "edge access token", viewerToken).BindOrg(goEdgeOrg),
 			AdminEdgeCredential: admin,
 			ProofCredential:     StaticCredential("Authorization", "envelope", "Bearer envelope"),
 		},
@@ -140,7 +155,7 @@ func TestAnOperatorGatedOperationWithoutAnAdminCredentialIsRefusedAndSendsNothin
 // the outcome names the principal, and the candidate is no longer refused for an authorization error.
 func TestAnOperatorGatedOperationCarriesTheAdminCredentialOnBothLegs(t *testing.T) {
 	spy := &authSpy{}
-	admin := StaticCredential("Authorization", "org-admin proof principal edge access token", "Bearer admin")
+	admin := StaticCredential("Authorization", "org-admin proof principal edge access token", adminToken).BindOrg(goEdgeOrg)
 	runner := principalRunner(t, spy.server(t), "connectorsDataHealth", dataHealthDocument, admin)
 	outcomes, _, _ := runner.Run(context.Background())
 	if len(outcomes) != 1 {
@@ -154,7 +169,7 @@ func TestAnOperatorGatedOperationCarriesTheAdminCredentialOnBothLegs(t *testing.
 	}
 	var candidate, baseline int
 	for _, request := range spy.seen {
-		if request.token != "Bearer admin" {
+		if request.token != adminToken {
 			t.Fatalf("a request carried %q, want the admin credential on every leg: %+v", request.token, spy.seen)
 		}
 		if request.baseline {
@@ -171,7 +186,7 @@ func TestAnOperatorGatedOperationCarriesTheAdminCredentialOnBothLegs(t *testing.
 // An operation that is NOT on the allowlist never gets the admin credential, even when the run holds one.
 func TestAnOperationOffTheAllowlistNeverCarriesTheAdminCredential(t *testing.T) {
 	spy := &authSpy{}
-	admin := StaticCredential("Authorization", "org-admin proof principal edge access token", "Bearer admin")
+	admin := StaticCredential("Authorization", "org-admin proof principal edge access token", adminToken).BindOrg(goEdgeOrg)
 	runner := principalRunner(t, spy.server(t), "mappingCoverageHealth", dataHealthDocument, admin)
 	// Take the operation off the allowlist for this test only, to prove the credential follows the LIST and not the run's flag.
 	saved := operatorGatedOperations
@@ -182,7 +197,7 @@ func TestAnOperationOffTheAllowlistNeverCarriesTheAdminCredential(t *testing.T) 
 		t.Fatalf("outcomes = %+v", outcomes)
 	}
 	for _, request := range spy.seen {
-		if request.token == "Bearer admin" {
+		if request.token == adminToken {
 			t.Fatalf("an operation that is not on the allowlist carried the admin credential: %+v", spy.seen)
 		}
 	}
@@ -192,7 +207,7 @@ func TestAnOperationOffTheAllowlistNeverCarriesTheAdminCredential(t *testing.T) 
 // check (RefusalNotAQueryDocument, every operation) refuses a real mutation first; the widened principal's own, deliberately broader check
 // (isMutationDocument) refuses a document the kind check calls a query but that names the keyword, e.g. a field called mutation.
 func TestAMutationDocumentIsRefusedTheWidenedPrincipalBeforeAnyRequest(t *testing.T) {
-	admin := StaticCredential("Authorization", "org-admin proof principal edge access token", "Bearer admin")
+	admin := StaticCredential("Authorization", "org-admin proof principal edge access token", adminToken).BindOrg(goEdgeOrg)
 	for name, tc := range map[string]struct{ document, reason string }{
 		"a real mutation (the kind check refuses it first)":      {"mutation Drop($teamId: String!) { dropConnectors(teamId: $teamId) { id } }", "document_is_not_a_query"},
 		"a query naming the keyword (the principal's own check)": {"query Q($teamId: String!) { dataHealth { mutation } }", "widened_principal_refused_a_document_that_is_not_a_query"},

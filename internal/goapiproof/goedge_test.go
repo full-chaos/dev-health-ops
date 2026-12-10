@@ -93,11 +93,20 @@ func (e *fakeGoEdge) handler() http.HandlerFunc {
 // orgToken is an unsigned JWT-shaped value naming org: the shape BindOrg
 // reads. The fake edge checks no signature.
 func orgToken(org string) string {
+	return orgTokenFor(org, "")
+}
+
+// orgTokenFor is orgToken carrying a subject, so two tokens of one org differ.
+func orgTokenFor(org, subject string) string {
 	segment := func(v any) string {
 		encoded, _ := json.Marshal(v)
 		return base64.RawURLEncoding.EncodeToString(encoded)
 	}
-	return "Bearer " + segment(map[string]string{"alg": "HS256"}) + "." + segment(map[string]string{"org_id": org}) + ".sig"
+	claims := map[string]string{"org_id": org}
+	if subject != "" {
+		claims["sub"] = subject
+	}
+	return "Bearer " + segment(map[string]string{"alg": "HS256"}) + "." + segment(claims) + ".sig"
 }
 
 func newGoEdgeRunner(t *testing.T, edge *fakeGoEdge) *Runner {
@@ -126,8 +135,7 @@ func newGoEdgeRunner(t *testing.T, edge *fakeGoEdge) *Runner {
 		Config: Config{
 			OrgID:           goEdgeOrg,
 			Window:          DefaultWindow(),
-			PythonEdgeURL:   server.URL,
-			GoEdge:          true,
+			EdgeURL:         server.URL,
 			Auth:            AuthContext{PrincipalKind: "stored_account", Audience: "query-api", KeyID: "local-dev-20260906"},
 			EdgeCredential:  StaticCredential("Authorization", "edge access token", orgToken(goEdgeOrg)).BindOrg(goEdgeOrg),
 			ProofCredential: StaticCredential("Authorization", "envelope", "Bearer envelope"),
@@ -315,31 +323,8 @@ func ledgerWithout(t *testing.T, operation string) *GoServedLedger {
 	return ledger
 }
 
-// TestTheModesAreNeverMistakenForEachOther: the mode is the flag, never a
-// guess. The Python-reference mode refuses an edge that is query-api alone
-// (its control must be Python), and Go-edge mode refuses the Python edge.
-func TestTheModesAreNeverMistakenForEachOther(t *testing.T) {
-	// Python-reference mode against query-api alone.
-	runner := newGoEdgeRunner(t, queryAPIAlone())
-	runner.Config.GoEdge = false
-	outcomes, summary, _ := runner.Run(context.Background())
-	if summary.EdgeMode != EdgeModePython || len(outcomes) != 1 || outcomes[0].Executed || outcomes[0].RefusalReason != RefusalWrongPlane || outcomes[0].EdgeMode != "" {
-		t.Errorf("python-reference mode against query-api alone: %+v; want refused %s", outcomes, RefusalWrongPlane)
-	}
-	// Go-edge mode against the Python edge (fakeEdge: the control document
-	// is answered 200 by plane python).
-	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	python := newRunner(t, &fakeEdge{goBody: body, pythonBody: body, goBuild: goEdgeBuild}, "canary")
-	python.Config.GoEdge = true
-	python.Config.OrgID = goEdgeOrg
-	python.Config.EdgeCredential = StaticCredential("Authorization", "edge access token", orgToken(goEdgeOrg)).BindOrg(goEdgeOrg)
-	if _, _, err := python.Run(context.Background()); !errors.Is(err, ErrGoEdge) || !strings.Contains(err.Error(), RefusalGoEdgeControlOtherPlane) {
-		t.Errorf("go-edge mode against the Python edge: err %v; want %s", err, RefusalGoEdgeControlOtherPlane)
-	}
-}
-
-// TestTheDocNamesEveryGoEdgeRefusal: the architecture note lists what Go-edge
-// mode refuses, by the names an operator will read on a refused run. A
+// TestTheDocNamesEveryGoEdgeRefusal: the architecture note lists what the run
+// refuses, by the names an operator will read on a refused run. A
 // refusal the note does not name, or names differently, fails here.
 func TestTheDocNamesEveryGoEdgeRefusal(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/contribute/architecture/go-api-wave-0-proof-infrastructure.md")
@@ -347,9 +332,9 @@ func TestTheDocNamesEveryGoEdgeRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	note := string(raw)
-	start := strings.Index(note, "### The two edge modes of `dho goapi prove`")
+	start := strings.Index(note, "### The edge mode of `dho goapi prove`")
 	if start < 0 {
-		t.Fatal("the architecture note has no section on the two edge modes")
+		t.Fatal("the architecture note has no section on the edge mode")
 	}
 	note = note[start:]
 	for _, name := range []string{
@@ -360,7 +345,7 @@ func TestTheDocNamesEveryGoEdgeRefusal(t *testing.T) {
 		VerdictGoOnly + " (go-edge mode", "-go-edge",
 	} {
 		if !strings.Contains(note, name) {
-			t.Errorf("the note on the two edge modes does not name %q", name)
+			t.Errorf("the note on the edge mode does not name %q", name)
 		}
 	}
 	if !strings.Contains(ErrGoEdge.Error(), "go_edge_mode_refused") {
@@ -429,6 +414,34 @@ func TestIsJSONContentTypeIsCaseInsensitive(t *testing.T) {
 	} {
 		if got := isJSONContentType(contentType); got != want {
 			t.Errorf("isJSONContentType(%q) = %v, want %v", contentType, got, want)
+		}
+	}
+}
+
+// TestGoEdgeRefusesALeafClassTheDocumentDoesNotSelect: an operation's declared
+// StochasticLeaves names the leaves the registered document must select. When
+// the document does not select one, the run refuses by name and sends the
+// edge neither the candidate nor the control document.
+func TestGoEdgeRefusesALeafClassTheDocumentDoesNotSelect(t *testing.T) {
+	edge := queryAPIAlone()
+	runner := newGoEdgeRunner(t, edge)
+	document := strings.Replace(capacityForecastDocument(t), "    p95Items\n", "", 1)
+	if document == capacityForecastDocument(t) {
+		t.Fatal("the planted document still selects every declared leaf")
+	}
+	runner.Documents = map[string]string{"capacityForecast": document}
+	runner.Registry.DocumentDigest = map[string]string{"capacityForecast": "06ca28a0"}
+	runner.Routing = map[string]RoutingRow{"capacityForecast": {Mode: "canary", CandidateBuild: goEdgeBuild}}
+	outcomes, _, _ := runner.Run(context.Background())
+	if len(outcomes) != 1 {
+		t.Fatalf("got %d outcomes, want 1", len(outcomes))
+	}
+	if outcomes[0].RefusalReason != "declared_stochastic_leaf_class_is_invalid" {
+		t.Fatalf("got refusal %q (%s), want declared_stochastic_leaf_class_is_invalid", outcomes[0].RefusalReason, outcomes[0].RefusalDetail)
+	}
+	for _, query := range edge.seen {
+		if query == document || query == document+baselineComment {
+			t.Fatalf("a document was sent to the edge under an invalid declaration: %d requests", len(edge.seen))
 		}
 	}
 }

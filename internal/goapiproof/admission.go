@@ -1,9 +1,6 @@
 package goapiproof
 
-import (
-	"fmt"
-	"net/http"
-)
+import "fmt"
 
 // This file is the whole answer to a defect class that survived two review
 // rounds and ten separate instances.
@@ -66,11 +63,8 @@ type Admission struct {
 	// disagree with admitBuild about what happened. It is persisted as
 	// go_api_proof_run.build_binding by alembic 0129.
 	EdgeBuildBinding string
-	// GoOnly is true when the pair was admitted by the go-only class (see
-	// goonly.go): the baseline leg was the deletion error of an operation the
-	// go-served ledger names, and the candidate alone carried the proof.
-	// GoOnlyCitation is then the ledger's own citation for the operation.
-	GoOnly         bool
+	// GoOnlyCitation is the go-served ledger's own citation for the
+	// operation: the one citation a go-only receipt carries.
 	GoOnlyCitation string
 }
 
@@ -102,152 +96,18 @@ type AdmissionInput struct {
 	// ResponseRoot is the GraphQL field this operation's registered
 	// document selects at the top of `data`.
 	ResponseRoot string
-	// RootNullable is whether the SDL declares that field NULLABLE.
-	//
-	// Refusing every null root made the two operations whose
-	// root IS nullable unprovable. `capacityForecast` and
-	// `throughputForecast` are declared without `!`, and their resolver
-	// says so in as many words -- "A null result is a TOLERATED empty (no
-	// history, or no positive item ...)". Both planes returning null there
-	// is a correct answer and real parity; refusing it would mean this
-	// command could never prove those two operations against an org with
-	// no history. For the other thirteen the root is non-null in the SDL,
-	// so a null is the operation failing to produce its own result.
-	RootNullable bool
 	// Operation names the operation under measurement. It selects the
 	// go-served ledger entry; empty means no ledger entry can apply.
 	Operation string
-	// GoServed is the go-served ledger. Nil means the go-only class does not
-	// exist for this call and Admit behaves exactly as it does for an
-	// operation whose Python path is intact.
+	// GoServed is the go-served ledger. Nil names no operation, so Admit
+	// refuses every operation as not in the ledger.
 	GoServed *GoServedLedger
-	// GoEdge selects Go-edge mode (goedge.go): Baseline is then the control
-	// leg, the proof that the edge is query-api alone, and never a
-	// reference answer.
-	GoEdge bool
 
-	Candidate, Baseline         Observation
-	CandidateSnap, BaselineSnap Snapshot
-}
-
-// Admit reports whether this pair of observations may back a proof receipt.
-//
-// Ordered so the most fundamental failure is named first: a response nobody
-// can attribute to a plane is a worse problem than one whose body is empty,
-// and an operator reading the refusal should see the cause closest to the
-// root.
-func Admit(in AdmissionInput) Admission {
-	if in.GoEdge {
-		return admitGoEdge(in)
-	}
-	// 1. Both planes positively identified. Silence is not evidence.
-	if a := admitPlanes(in); !a.Admitted {
-		return a
-	}
-	// 2. The build that SERVED the request, where the route can say. The
-	//    binding it established is carried to the final verdict so the
-	//    receipt records what was checked, not what was assumed.
-	build := admitBuild(in)
-	if !build.Admitted {
-		return build
-	}
-	// 3. HTTP success on both legs. A proof is a record of the operation
-	//    WORKING; a non-2xx is the operation not working, however
-	//    symmetrically both planes agree about it.
-	for _, leg := range []struct {
-		name string
-		obs  Observation
-	}{{"candidate", in.Candidate}, {"baseline", in.Baseline}} {
-		if leg.obs.StatusCode < http.StatusOK || leg.obs.StatusCode >= http.StatusMultipleChoices {
-			return refused(RefusalNonSuccessStatus,
-				fmt.Sprintf("%s leg answered HTTP %d: a proof records the operation working, and two planes failing the same way is agreement about a failure, not parity", leg.name, leg.obs.StatusCode))
-		}
-	}
-	// 4. Exactly one JSON value, consuming the whole body. Trailing bytes
-	//    are dropped by the decoder, so two materially different bodies can
-	//    decode to the same value and compare equal.
-	for _, leg := range []struct {
-		name string
-		snap Snapshot
-	}{{"candidate", in.CandidateSnap}, {"baseline", in.BaselineSnap}} {
-		if leg.snap.TrailingBytes {
-			return refused(RefusalTrailingBytes,
-				fmt.Sprintf("%s body carried bytes after its first JSON value: the decoder ignores them, so the comparison would not be over the bytes actually served", leg.name))
-		}
-	}
-	// 5. No GraphQL errors on either side -- except the one shape the
-	//    go-only class admits: an operation the ledger names, whose baseline
-	//    is exactly its deletion error. The candidate is never excused.
-	goOnly, citation, why := goOnlyBaseline(in)
-	legs := []struct {
-		name string
-		snap Snapshot
-	}{{"candidate", in.CandidateSnap}, {"baseline", in.BaselineSnap}}
-	if goOnly {
-		legs = legs[:1]
-	}
-	for _, leg := range legs {
-		if len(leg.snap.Errors) > 0 {
-			detail := fmt.Sprintf("%s returned %d GraphQL error(s): agreement on a failure is not proof the operation works on the candidate plane", leg.name, len(leg.snap.Errors))
-			if leg.name == "baseline" && why != "" {
-				detail += "; " + why
-			}
-			return refused(RefusalErroredResponse, detail)
-		}
-	}
-	// 6. The operation's OWN root field, present and non-empty. `data: {}`
-	//    and a missing root both decode to something a presence check
-	//    accepts while proving that nothing was actually resolved. On the
-	//    go-only class the candidate stands alone, so a null root is refused
-	//    even where the SDL allows it: with no baseline, a null proves
-	//    nothing.
-	if a := admitResponseRoot(in, goOnly); !a.Admitted {
-		return a
-	}
-	return Admission{Admitted: true, EdgeBuildBinding: build.EdgeBuildBinding, GoOnly: goOnly, GoOnlyCitation: citation}
-}
-
-// goOnlyBaseline decides whether this pair is the go-only class: the ledger
-// names the operation and the baseline is exactly its deletion error. why is
-// a sentence for a refusal detail when the baseline errored and the class did
-// not apply.
-func goOnlyBaseline(in AdmissionInput) (goOnly bool, citation, why string) {
-	if len(in.BaselineSnap.Errors) == 0 || in.GoServed == nil || in.Operation == "" {
-		return false, "", ""
-	}
-	matched, reason := in.GoServed.DeletionErrorMatches(in.Operation, in.ResponseRoot, in.BaselineSnap)
-	if !matched {
-		return false, "", ""
-	}
-	if _, listed := in.GoServed.Entry(in.Operation); !listed {
-		return false, "", "the baseline is the deletion error, but the go-served ledger does not name " + in.Operation
-	}
-	built, err := NewGoOnlyCitation(in.GoServed, in.Operation)
-	if err != nil {
-		return false, "", reason + err.Error()
-	}
-	return true, built, ""
-}
-
-func admitPlanes(in AdmissionInput) Admission {
-	switch {
-	case in.Candidate.Impersonating || in.Baseline.Impersonating:
-		return refused(RefusalServedUnderImpersonation,
-			fmt.Sprintf("a leg carried the %s header: the Python app served it for an impersonation session's target org, not the org this run's credential names", impersonationHeader))
-	case in.Candidate.Plane == "":
-		return refused(RefusalPlaneUnidentified,
-			fmt.Sprintf("candidate leg carried no %s header (status %d): with no plane evidence this response cannot back a proof. On the edge route GO_API_PLANE_HEADER_ENABLED must be true; on the proof route the deployment predates the header the proof handler stamps", planeHeader, in.Candidate.StatusCode))
-	case in.Candidate.Plane != "go":
-		return refused(RefusalWrongPlane,
-			fmt.Sprintf("candidate leg was served by plane %q (status %d): the edge fell back to Python", in.Candidate.Plane, in.Candidate.StatusCode))
-	case in.Baseline.Plane == "":
-		return refused(RefusalPlaneUnidentified,
-			fmt.Sprintf("baseline leg carried no %s header (status %d): the control cannot be shown to be Python, so the comparison cannot back a proof", planeHeader, in.Baseline.StatusCode))
-	case in.Baseline.Plane != "python":
-		return refused(RefusalWrongPlane,
-			fmt.Sprintf("baseline leg was served by plane %q -- the control must be Python", in.Baseline.Plane))
-	}
-	return Admission{Admitted: true}
+	// Baseline is the control leg: the edge's answer to the control
+	// document, the proof that the edge is query-api alone (goedge.go).
+	// It is never a reference answer.
+	Candidate, Baseline Observation
+	CandidateSnap       Snapshot
 }
 
 // admitBuild requires per-request build binding on the route that CAN
@@ -303,30 +163,20 @@ func admitBuild(in AdmissionInput) Admission {
 	return Admission{Admitted: true, EdgeBuildBinding: EdgeBuildPresent}
 }
 
-func admitResponseRoot(in AdmissionInput, candidateOnly bool) Admission {
+func admitResponseRoot(in AdmissionInput) Admission {
 	if in.ResponseRoot == "" {
 		return refused(RefusalEmptyResponseRoot,
 			"this operation declares no ResponseRoot, so the presence of its own result cannot be checked")
 	}
-	nullable := in.RootNullable && !candidateOnly
-	legs := []struct {
-		name string
-		snap Snapshot
-	}{{"candidate", in.CandidateSnap}, {"baseline", in.BaselineSnap}}
-	if candidateOnly {
-		legs = legs[:1]
-	}
-	for _, leg := range legs {
-		if detail := emptyRootDetail(leg.name, in.ResponseRoot, nullable, leg.snap); detail != "" {
-			return refused(RefusalEmptyResponseRoot, detail)
-		}
+	if detail := emptyRootDetail("candidate", in.ResponseRoot, in.CandidateSnap); detail != "" {
+		return refused(RefusalEmptyResponseRoot, detail)
 	}
 	return Admission{Admitted: true}
 }
 
 // emptyRootDetail returns why this snapshot does not carry a resolved
 // result for root, or "" when it does.
-func emptyRootDetail(leg, root string, nullable bool, snap Snapshot) string {
+func emptyRootDetail(leg, root string, snap Snapshot) string {
 	if !snap.DataPresent || snap.Data == nil {
 		return fmt.Sprintf("%s returned no data at all", leg)
 	}
@@ -340,10 +190,7 @@ func emptyRootDetail(leg, root string, nullable bool, snap Snapshot) string {
 	}
 	switch typed := value.(type) {
 	case nil:
-		if nullable {
-			return ""
-		}
-		return fmt.Sprintf("%s returned %q = null, and the SDL declares that field non-null: a null root is the operation failing to produce its own result", leg, root)
+		return fmt.Sprintf("%s returned %q = null: with no other answer to compare, a null root proves nothing", leg, root)
 	case map[string]any:
 		if len(typed) == 0 {
 			return fmt.Sprintf("%s returned %q as an empty object", leg, root)

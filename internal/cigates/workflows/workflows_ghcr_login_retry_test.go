@@ -246,6 +246,22 @@ func TestGhcrRetryShapeCheckerCatchesPlantedDefects(t *testing.T) {
 			asMap(s[2])["run"] = "cat <<'EOF'\n" + ghcrFallbackRun + "\nEOF\n"
 			return s
 		}, "no fallback step"},
+		{"logout after an echo that chains a condition", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "echo \"Logging out\" && [ \"${RUNNER_DEBUG:-0}\" = 1 ] &&\n  " + ghcrLogoutRun + "\n"
+			return s
+		}, "last step is not"},
+		{"fallback inside a quoted echo over lines", func(s []any) []any {
+			asMap(s[2])["run"] = "echo 'To retry GHCR, run:\n" + ghcrFallbackRun + "\n# Then rerun the job'\n"
+			return s
+		}, "no fallback step"},
+		{"fallback after a heredoc opener", func(s []any) []any {
+			asMap(s[2])["run"] = "echo 'Dry run' <<'# EOF'\n" + ghcrFallbackRun + "\n# EOF\n"
+			return s
+		}, "no fallback step"},
+		{"token in the logout run", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "echo \"Registry token is ${{ secrets.GITHUB_TOKEN }}\"\n" + ghcrLogoutRun + "\n"
+			return s
+		}, "logout run text holds an expression"},
 	}
 	for _, c := range cases {
 		job := goodGhcrJob()

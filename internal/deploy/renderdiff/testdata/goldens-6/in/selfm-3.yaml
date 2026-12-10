@@ -1,3 +1,0 @@
-kind: X
-metadata: {name: sm3}
-a: &a {x: 1, b: &b {<<: *a}}

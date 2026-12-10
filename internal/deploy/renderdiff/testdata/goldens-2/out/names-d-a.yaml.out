@@ -1,6 +1,0 @@
-ConfigMap/cfg
-Deployment/web
-Secret/creds
-Secret/gone-secret
-Service/svc
-StatefulSet/dev-health-ops-postgresql

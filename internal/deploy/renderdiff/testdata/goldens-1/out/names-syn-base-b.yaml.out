@@ -1,4 +1,0 @@
-ConfigMap/cfg
-Deployment/svc
-NetworkPolicy/new-np
-Secret/sec

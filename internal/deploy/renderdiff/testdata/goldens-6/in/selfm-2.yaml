@@ -1,3 +1,0 @@
-kind: X
-metadata: {name: sm2}
-v: &m {a: 1, <<: *m}

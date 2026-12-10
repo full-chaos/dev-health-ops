@@ -105,6 +105,7 @@ func TestTextIsIdempotent(t *testing.T) {
 		"mail alice@localhost, δοκιμή@example.gr; call (02) 9374 4000 or 01 23 45 67 89; set token=abcdefgh, password: \"correct horse\"",
 		"plain text with nothing to hide",
 		"lodash@latest and @scope/pkg@beta.3; mail bob@corp.example",
+		"the pwd is abcd1234, the token is x:alice@corp.example and the api key was provided: wxyz5678.",
 	}
 	for _, in := range inputs {
 		once := NewFilter().Text(in)
@@ -200,11 +201,17 @@ func TestProseCredentialCases(t *testing.T) {
 		{"zero-width inside the value", "the password is abcd\u200b1234 ok", "the password is [REDACTED] ok", 1},
 		{"five fillers", "the password has now been reset to abcd1234", "the password has now been reset to [REDACTED]", 1},
 		{"filler and value in one word", "the pwd is:abcd1234", "the pwd is:[REDACTED]", 1},
-		{"dash mark", "the api key - abcd1234", "the api key - [REDACTED]", 1},
-		{"no filler", "the pwd abcd1234 works", "the pwd [REDACTED] works", 1},
+		{"set to", "the password was changed to abcd1234", "the password was changed to [REDACTED]", 1},
 		{"snake case word", "the GITHUB_TOKEN is abcd1234", "the GITHUB_TOKEN is [REDACTED]", 1},
 		{"camel case word", "the dbPassword is abcd1234", "the dbPassword is [REDACTED]", 1},
 		{"api_key word", "my api_key is abcd1234", "my api_key is [REDACTED]", 1},
+		{"secret_key word", "the secret_key is abcd1234", "the secret_key is [REDACTED]", 1},
+		{"env name ending in a key word", "AWS_SECRET_ACCESS_KEY is abcd1234", "AWS_SECRET_ACCESS_KEY is [REDACTED]", 1},
+		{"access key words", "the access key is abcd1234", "the access key is [REDACTED]", 1},
+		{"private key words", "the private key was abcd1234", "the private key was [REDACTED]", 1},
+		{"filler with colon", "the password is: abcd1234", "the password is: [REDACTED]", 1},
+		{"user and password value", "credentials are user:abcd1234", "credentials are [REDACTED]", 1},
+		{"square brackets", "the token is [abcd1234]", "the token is [REDACTED]", 1},
 		{"upper case", "THE PASSWORD IS ABCD1234", "THE PASSWORD IS [REDACTED]", 1},
 		{"digits only", "the passcode is 12345678", "the passcode is [REDACTED]", 1},
 		{"full-width digits", "the password is abcd１２３４", "the password is [REDACTED]", 1},
@@ -235,8 +242,19 @@ func TestProseCredentialCases(t *testing.T) {
 		{"grouped number", "the tokens are 1,234,567", "the tokens are 1,234,567", 0},
 		{"issue ref", "the secret is owner/repo#1234", "the secret is owner/repo#1234", 0},
 		{"bare key is not a credential word", "the key is k8s12345", "the key is k8s12345", 0},
+		{"primary key is not a credential word", "the primary key is user1234", "the primary key is user1234", 0},
 		{"non-filler word ends the phrase", "the token count is 12345678", "the token count is 12345678", 0},
+		{"versioned name", "access tokens are access-token.v1.", "access tokens are access-token.v1.", 0},
+		{"technical terms", "platform tokens are Ed25519/EdDSA, and the payload of a token are base64url", "platform tokens are Ed25519/EdDSA, and the payload of a token are base64url", 0},
+		{"link word first", "rewrites its middle token to \"_\"+target[1], in place", "rewrites its middle token to \"_\"+target[1], in place", 0},
+		{"assignment", "UPDATE integration_credentials SET last_test_success=$2, x", "UPDATE integration_credentials SET last_test_success=$2, x", 0},
+		{"closing paren ends the clause", "(rotate a CI secret) — CHAOS-2712's criteria", "(rotate a CI secret) — CHAOS-2712's criteria", 0},
 		// Named limits.
+		{"limit: no filler word", "the pwd abcd1234 works", "the pwd abcd1234 works", 0},
+		{"limit: a mark is not a filler", "the api key - abcd1234", "the api key - abcd1234", 0},
+		{"limit: one value per credential word", "the passwords are abcd1234 and efgh5678", "the passwords are [REDACTED] and efgh5678", 1},
+		{"limit: a value led by a version", "the token is 1.2.3-abcd1234", "the token is 1.2.3-abcd1234", 0},
+		{"limit: more than five fillers", "the password is is is is is is abcd1234", "the password is is is is is is abcd1234", 0},
 		{"limit: letters-only value", "the password is hunterpass", "the password is hunterpass", 0},
 		{"limit: wording outside the closed lists", "the api key for prod is abcd1234", "the api key for prod is abcd1234", 0},
 		{"limit: value split by a space", "the api key is abcd 1234", "the api key is abcd 1234", 0},
@@ -252,5 +270,76 @@ func TestProseCredentialCases(t *testing.T) {
 				t.Fatalf("credentials = %d, want %d (counts %+v)", n, tc.creds, f.Counts())
 			}
 		})
+	}
+}
+
+func TestProseValueExemptionTable(t *testing.T) {
+	cases := []struct {
+		value  string
+		shaped bool
+	}{
+		{"2026-10-13", false},
+		{"2026/10/13", false},
+		{"2026.10.13", false},
+		{"2026-10-13T12:30", false},
+		{"2026-10-13T12:30:45Z", false},
+		{"2026-10-13T12:30:45.123+02:00", false},
+		{"2026-10-13T12:30:45-0700", false},
+		{"2026-10-13_12:30:45", false},
+		{"13/10/2026", false},
+		{"10-13-2026", false},
+		{"13.10.26", false},
+		{"12:30:45", false},
+		{"12:30:45Z", false},
+		{"12:30:45+02:00", false},
+		{"12:30:45.5", false},
+		{"v1.2.3+build9", false},
+		{"1.2.3-rc.1+b9", false},
+		{"v1.2.3-rc.1", false},
+		{"10.20.30.40", false},
+		{"1,234,567", false},
+		{"1,234.50", false},
+		{"https://example.com/a1234", false},
+		{"www.example1234.com", false},
+		{"PROJ-12345", false},
+		{"owner/repo#1234", false},
+		{"/var/run1234/x", false},
+		{"~/cache1234", false},
+		{"./build1234", false},
+		{"../build1234", false},
+		{"C:\\build1234", false},
+		{"src/v2/handler1234.go", false},
+		{"handler1234.go", false},
+		{"Build1234.YAML", false},
+		{"src/v2/", false},
+		{"[REDACTED]", false},
+		{"[phone-12]x", false},
+		{"abc1234", false},
+		{"abcdefghij", false},
+		{"refresh-response.v2", false},
+		{"Ed25519/EdDSA", false},
+		{"base64url", false},
+		{"sha256-hmac", false},
+		{"last_test_success=$2", false},
+		{"2026-10-13secret9", true},
+		{"2026-10-13T12:30:45Zabc", true},
+		{"1.2.3secret", true},
+		{"abc:def1234", true},
+		{"abcdefg1,23456789", true},
+		{"src/abcd1234", true},
+		{"handler1234.secret", true},
+		{"abcd1234[REDACTED]", true},
+		{"12345678", true},
+		{"PROJ-12345x", true},
+		{"/var/run+1234=", true},
+		{"abcd１２３４", true},
+		{"abc=def1234", true},
+		{"abcd1234.v2", true},
+		{"base64abcd", true},
+	}
+	for _, tc := range cases {
+		if got := proseValueShaped(tc.value); got != tc.shaped {
+			t.Errorf("proseValueShaped(%q) = %v, want %v", tc.value, got, tc.shaped)
+		}
 	}
 }

@@ -9,7 +9,9 @@
 // version (name@somebranch), and an image digest (name@sha256:...), are read as
 // an address; a real address whose dotless host is a release channel or version
 // (alice@latest) cannot be told from a pin and stays; a credential written in
-// prose with no label (the password is hunterpass) is not matched.
+// prose with no label is matched only through the closed word and filler lists
+// of prose.go and only when its value holds a digit (the password is
+// hunterpass stays).
 package promptpii
 
 import (
@@ -154,6 +156,9 @@ func (f *Filter) Text(text string) string {
 			return sub[1] + credentialMarker
 		})
 	}
+
+	filtered, prose := redactProseCredentials(filtered)
+	f.counts.Credentials += prose
 
 	filtered = emailPattern.ReplaceAllStringFunc(filtered, func(m string) string {
 		if isPackagePin(m) {

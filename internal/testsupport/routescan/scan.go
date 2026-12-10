@@ -36,9 +36,9 @@ var methodNames = map[string]string{
 
 var guardLevels = map[string]bool{"Public": true, "Optional": true, "Authenticated": true, "Admin": true, "AdminOrg": true, "Superuser": true}
 
-// Scan parses the non-test Go files under dirs and returns every httpapi.Route-style literal (a Pattern: key) and
-// every sso-style route(method, path, handler) call. Path expressions are resolved through the string constants and
-// constant-initialized locals of the file's directory.
+// Scan parses the non-test Go files under dirs and returns every httpapi.Route-style literal (a Pattern: key), every
+// field assignment x.Pattern = path whose path has a literal part, and every sso-style route(method, path, handler) call.
+// Path expressions are resolved through the string constants and constant-initialized locals of the file's directory.
 func Scan(dirs ...string) ([]Registration, error) { return scan(false, dirs...) }
 
 // ScanWithMux is Scan plus every Handle/HandleFunc call whose first argument resolves to a path (method "": any).
@@ -166,6 +166,18 @@ func scanDir(files []string, mux bool) ([]Registration, error) {
 					reg := buildRegistration(fset, path, methodExpr, patternExpr, handlerExpr, consts, closureLevel)
 					reg.Methods = methodList(methodsExpr, consts)
 					out = append(out, reg)
+				}
+			case *ast.AssignStmt:
+				// A literal with no Pattern key leaves the route unseen; the assignment that sets it later is the registration.
+				if n.Tok == token.ASSIGN && len(n.Lhs) == len(n.Rhs) {
+					for i, lhs := range n.Lhs {
+						if selector, ok := lhs.(*ast.SelectorExpr); ok && selector.Sel.Name == "Pattern" {
+							reg := buildRegistration(fset, path, nil, n.Rhs[i], nil, consts, closureLevel)
+							if reg.Pattern != "" || reg.Head != "" || reg.Tail != "" {
+								out = append(out, reg)
+							}
+						}
+					}
 				}
 			case *ast.CallExpr:
 				if ident, ok := n.Fun.(*ast.Ident); ok && ident.Name == "route" && len(n.Args) == 3 {

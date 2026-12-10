@@ -743,9 +743,10 @@ func listenerTypedCensus(t *testing.T, overlay map[string][]byte) (sites, domain
 // censusListenerScope reads the loaded listener scope. sites names each function (or package-level initializer) that
 // refers to httpapi.NewServer or health.NewServer, by the object the reference resolves to, whatever name the file imports
 // the package under. domainValues counts every constant string expression holding "sso/domains" (a literal, a constant or
-// a folded concatenation) as "file: value xN". valueUses names each use of a tracked function (the two constructors and
-// the four site functions) that is not the function of a call, as "file:line: pkg.Func is used as a value in site": an
-// alias called twice is one identifier use, so the site counts cannot see it.
+// a folded concatenation), and every constant declared with an implicit initializer that holds it, as "file: value xN".
+// valueUses names each use of a tracked function (the two constructors and the four site functions) that is not the
+// function of a call, as "file:line: pkg.Func is used as a value in site": an alias called twice is one identifier use, so
+// the site counts cannot see it.
 func censusListenerScope(t *testing.T, root string, loaded []*packages.Package) (sites, domainValues, mounts, valueUses []string) {
 	t.Helper()
 	constructors := map[string]bool{
@@ -770,6 +771,18 @@ func censusListenerScope(t *testing.T, root string, loaded []*packages.Package) 
 			}
 		}
 		for _, file := range pkg.Syntax {
+			// An implicit initializer repeats the previous spec's expression node, which Types holds once.
+			ast.Inspect(file, func(n ast.Node) bool {
+				if spec, ok := n.(*ast.ValueSpec); ok && len(spec.Values) == 0 {
+					for _, name := range spec.Names {
+						if c, ok := pkg.TypesInfo.Defs[name].(*types.Const); ok && c.Val().Kind() == constant.String && strings.Contains(constant.StringVal(c.Val()), "sso/domains") {
+							rel, _ := filepath.Rel(root, pkg.Fset.Position(name.Pos()).Filename)
+							values[rel+": "+constant.StringVal(c.Val())]++
+						}
+					}
+				}
+				return true
+			})
 			callees := map[*ast.Ident]bool{}
 			ast.Inspect(file, func(n ast.Node) bool {
 				if call, ok := n.(*ast.CallExpr); ok {

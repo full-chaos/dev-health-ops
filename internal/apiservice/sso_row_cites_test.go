@@ -13,9 +13,10 @@ import (
 
 const ssoSource = "internal/api/sso/sso.go"
 
-// Every go-api row whose source is internal/api/sso/sso.go names exactly one mounted route, and cites the file and line of
-// the registration that mounts it; every route registered in sso.go has such a row. The history check accepts a stale cite
-// whose old text is unique at both revisions, and the row check only counts line drift.
+// Every go-api row whose source is internal/api/sso/sso.go names exactly one mounted route, no other row names it, and it
+// cites the file and line of the registration that mounts it; every route registered in sso.go has such a row. Every
+// mounted route resolves to a registration, and one that sso.go may register resolves to exactly one. The history check
+// accepts a stale cite whose old text is unique at both revisions, and the row check only counts line drift.
 func TestSSORowsCiteTheirRegistrationLine(t *testing.T) {
 	failures, cited, registered := ssoRowCiteFailures(t, scanRegistrations(t, "../api", "."), mountedRoutes(t), loadGoAPIRows(t))
 	for _, failure := range failures {
@@ -42,6 +43,10 @@ func ssoRowCiteFailures(t *testing.T, regs []registration, routes []mountedRoute
 			continue
 		}
 		key := rowKey(t, row)
+		if citedKeys[key] {
+			failures = append(failures, fmt.Sprintf("%s: cited by 2 rows of %s, want 1", key, ssoSource))
+			continue
+		}
 		citedKeys[key] = true
 		routes := mounted[key]
 		if len(routes) != 1 {
@@ -58,8 +63,12 @@ func ssoRowCiteFailures(t *testing.T, regs []registration, routes []mountedRoute
 		}
 	}
 	for key, routes := range mounted {
-		reg, ok := registrationFor(regs, routes[0])
-		if !ok || treePath(reg.File) != ssoSource {
+		reg, problem := ssoProvenance(regs, routes[0])
+		if problem != "" {
+			failures = append(failures, key+": "+problem)
+			continue
+		}
+		if treePath(reg.File) != ssoSource {
 			continue
 		}
 		registered++
@@ -69,6 +78,42 @@ func ssoRowCiteFailures(t *testing.T, regs []registration, routes []mountedRoute
 	}
 	sort.Strings(failures)
 	return failures, len(citedKeys), registered
+}
+
+// ssoProvenance is the registration that mounts m and "", or "" and the problem: no registration resolves it, or it has
+// no single exact-pattern registration while one of its candidates (exact, or a literal head or tail) is in sso.go.
+func ssoProvenance(regs []registration, m mountedRoute) (registration, string) {
+	var exact []registration
+	inSSO := false
+	for _, reg := range regs {
+		if reg.Method != "" && reg.Method != m.Method {
+			continue
+		}
+		switch {
+		case reg.Pattern != "" && reg.Pattern == m.Pattern:
+			exact = append(exact, reg)
+		case reg.Pattern != "":
+			continue
+		case !(reg.Head != "" && strings.HasPrefix(m.Pattern, reg.Head)) && !(reg.Tail != "" && strings.HasSuffix(m.Pattern, reg.Tail)):
+			continue
+		}
+		inSSO = inSSO || treePath(reg.File) == ssoSource
+	}
+	if len(exact) == 1 {
+		return exact[0], ""
+	}
+	if inSSO {
+		var at []string
+		for _, reg := range exact {
+			at = append(at, fmt.Sprintf("%s:%d", treePath(reg.File), reg.Line))
+		}
+		return registration{}, fmt.Sprintf("provenance ambiguous: %d exact registrations %q and a candidate in %s, want 1 exact", len(exact), at, ssoSource)
+	}
+	reg, ok := registrationFor(regs, m)
+	if !ok {
+		return registration{}, "provenance unresolved: no registration in the scanned source mounts it"
+	}
+	return reg, ""
 }
 
 // ssoPlantRegistrations scans source as one planted file and files its registrations under scanned (a scanned path such

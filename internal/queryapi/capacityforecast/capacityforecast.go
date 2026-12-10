@@ -174,15 +174,6 @@ func ResolveForecast(
 		workScopeID = input.WorkScopeID
 		targetItems, targetDate = input.TargetItems, input.TargetDate
 		historyDays, simulations = input.HistoryDays, input.Simulations
-		if teamscope.BlankOnly(input.TeamIds) {
-			slog.WarnContext(ctx, "query_api.capacity_forecast.empty",
-				"org_id", orgID,
-				"team_ids", "blank-only",
-				"reason", "teamIds names only blank ids: no team is selected, so no rows are read",
-				"duration_ms", time.Since(started).Milliseconds(),
-			)
-			return nil, nil
-		}
 	}
 
 	// CHAOS-5349 r1 P1. `simulations` is `Int! = 10000` in the SDL: non-null,
@@ -235,6 +226,16 @@ func ResolveForecast(
 				"cap":   maxSimulations,
 			},
 		}
+	}
+
+	if input != nil && teamscope.BlankOnly(input.TeamIds) {
+		slog.WarnContext(ctx, "query_api.capacity_forecast.empty",
+			"org_id", orgID,
+			"team_ids", "blank-only",
+			"reason", "teamIds names only blank ids: no team is selected, so no rows are read",
+			"duration_ms", time.Since(started).Milliseconds(),
+		)
+		return nil, nil
 	}
 
 	history, doublySeen, err := loadThroughput(ctx, client, orgID, teamIDs, workScopeID, historyDays, now)

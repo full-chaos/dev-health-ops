@@ -45,7 +45,6 @@ const (
 // is matched, covered or gone fails as stale.
 var unlabeledWriters = map[string]string{
 	"dev_health_ai_impact_linkage_unavailable_total":                 noLabelSample,
-	"dev_health_benchmarking_nonfinite_percentile_inputs_total":      noLabelSample,
 	"dev_health_otel_spans_unaccounted":                              noLabelSample,
 	"dev_health_otlp_metrics_export_failures_total":                  noLabelSample,
 	"dev_health_otlp_metrics_exports_total":                          noLabelSample,
@@ -759,8 +758,9 @@ func TestFragmentLabelsTableEqualsTheCensus(t *testing.T) {
 		}
 	}
 	// CHAOS-11813 retired the legacy ingest fragment (its TYPE line; 122 before); CHAOS-13492 removed the query compat /metrics writer (one file; 39 before).
-	if c.typeFiles < 38 || c.typeLines < 121 || len(want) < 280 {
-		t.Errorf("the census read %d files, %d TYPE lines, %d families: fewer than the 38 files and 121 lines of the base", c.typeFiles, c.typeLines, len(want))
+	// CHAOS-5124 replaced the benchmarking non-finite input fragment with an SDK counter, removing one fragment file.
+	if c.typeFiles < 37 || c.typeLines < 121 || len(want) < 280 {
+		t.Errorf("the census read %d files, %d TYPE lines, %d families: want at least 37 files, 121 TYPE lines, and 280 families", c.typeFiles, c.typeLines, len(want))
 	}
 	t.Logf("%d files with # TYPE, %d TYPE lines, %d families", c.typeFiles, c.typeLines, len(want))
 }

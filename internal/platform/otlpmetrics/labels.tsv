@@ -33,6 +33,7 @@ daily_finalize_coverage_cache_bump_failed_total		code: internal/jobs/metrics/dai
 daily_finalize_org_activity_refresh_failed_total		code: internal/jobs/metrics/daily/daily.go
 daily_finalize_org_day_deferred_total		code: internal/jobs/metrics/daily/finalize_org_day_gate.go
 daily_finalize_org_day_defer_seconds	outcome	code: internal/jobs/metrics/daily/finalize_org_day_gate.go
+dev_health_percentile_nonfinite_values_dropped_total	kernel	code: internal/platform/percentileinput/percentileinput.go
 devhealth_acr_internal_requests_total	outcome,route	code: internal/apiservice/acr/internalauth.go
 devhealth_acr_llm_config_requests_total	outcome	code: internal/apiservice/acr/llmconfig.go
 devhealth_acr_workload_accepted_total	route	code: internal/apiservice/acr/workloadauth.go
@@ -220,7 +221,6 @@ dev_health_authz_enforcement_unjudged_total	reason,route	code: internal/api/poli
 dev_health_authz_enforcement_config_invalid	service	code: internal/apiservice/enforcer.go
 dev_health_authz_enforcement_enabled	namespace,service	code: internal/authzenforce/authzenforce.go
 dev_health_authz_enforcement_ignored_items	service	code: internal/authzenforce/authzenforce.go
-dev_health_benchmarking_nonfinite_percentile_inputs_total		code: internal/jobs/metrics/daily/benchmarking/nonfinite.go
 dev_health_benchmarking_rows_written_total	org_scoped	code: internal/jobs/metrics/daily/benchmarking/metrics.go
 dev_health_cicd_duplicate_natural_key_total	dataset,provider,table	code: internal/providerfoundation/budget.go
 dev_health_cicd_duplicate_test_case_total	dataset,provider	code: internal/providerfoundation/budget.go

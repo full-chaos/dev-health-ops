@@ -105,7 +105,7 @@ var relevanceCases = []relevanceCase{
 	{"a dispatch with auth_corpus_only false runs the full suite", "workflow_dispatch", "false", "", false, "relevant=true", "running the full oracle suite", "failing open"},
 	{"an auth-corpus-only dispatch skips the shards", "workflow_dispatch", "true", "", false, "relevant=false", "the venue-oracles shards are not run", ""},
 	{"a push changing the workflow itself runs the suite", "push", "", ".github/workflows/venue-oracles.yml", false, "relevant=true", "gate itself changed", "failing open"},
-	{"a push changing the discovery awk runs the suite", "push", "", "ci/venue_oracle_discovery.awk", false, "relevant=true", "gate itself changed", "failing open"},
+	{"a push changing the venue planner runs the suite", "push", "", "internal/cigates/venueplan/registry.go", false, "relevant=true", "gate itself changed", "failing open"},
 	{"a push changing the diff script runs the suite", "push", "", "ci/go_relevant_diff.sh", false, "relevant=true", "gate itself changed", "failing open"},
 	{"an unresolvable range fails open", "push", "", "docs/x.md", true, "relevant=true", "failing open", ""},
 }

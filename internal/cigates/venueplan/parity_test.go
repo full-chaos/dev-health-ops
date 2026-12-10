@@ -32,7 +32,7 @@ func everyThirdPackage(rows []venueplan.Row) []venueplan.Row {
 
 // The Go planner prints what the deleted awk planner printed, byte for byte (testdata/parity/expected.tsv: the old
 // outputs' sizes and sha256, recorded from the old check_go.sh and awk; see its header): whole plans, legs of 6 and 8,
-// legs of a selection, and a synthetic set of ties and odd weights.
+// legs of a selection, a synthetic set of ties and odd weights, and a set whose fields look like numbers.
 func TestPlanMatchesTheRecordedOldPlans(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join("testdata", "parity")
@@ -93,7 +93,7 @@ func TestPlanMatchesTheRecordedOldPlans(t *testing.T) {
 		sets[set] = true
 		kinds[parts[0]]++
 	}
-	if len(sets) != 4 || kinds["plan"] != 13 || kinds["slice"] != 16 || kinds["selslice"] != 6 {
-		t.Fatalf("expected.tsv holds %v over %d sets, want 13 plan, 16 slice and 6 selslice cases over 4 sets", kinds, len(sets))
+	if len(sets) != 5 || kinds["plan"] != 18 || kinds["slice"] != 17 || kinds["selslice"] != 6 {
+		t.Fatalf("expected.tsv holds %v over %d sets, want 18 plan, 17 slice and 6 selslice cases over 5 sets", kinds, len(sets))
 	}
 }

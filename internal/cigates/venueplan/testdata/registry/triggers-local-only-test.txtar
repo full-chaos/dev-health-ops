@@ -1,0 +1,26 @@
+Case triggers-local-only-test: a scratch tree for the venue-oracles registry check (one "-- path --" section per file).
+-- ci/venue_oracle_registry.d/internal__api.tsv --
+internal/api	TestVenueOracleLocal	local
+internal/api	TestVenueOracleRoutes	run
+-- ci/venue_oracle_triggers.d/internal__api.tsv --
+internal/api	TestVenueOracleLocal	internal/store
+-- go.mod --
+module example.com/x
+-- internal/api/x_test.go --
+package api
+
+import (
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
+)
+
+//venueoracle:local-only needs a key CI does not hold
+func TestVenueOracleLocal(t *testing.T) {
+	venueoracle.Diff(t)
+}
+
+func TestVenueOracleRoutes(t *testing.T) {
+	venueoracle.Diff(t)
+}
+
+-- internal/store/README --
+a directory a trigger row may name

@@ -5,23 +5,19 @@ package scripts_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 )
 
-// Every venue oracle test is in `ci/venue_oracle_registry.d/`, and the registry is what runs. ci/venue_oracle_discovery.awk
-// finds venue tests by STRUCTURE (a call that reaches internal/testsupport/venueoracle); a test it cannot reach was dropped
-// from the hosted venue-oracles job while the job read green. ci/check_venue_oracle_registry.sh fails when a venue test
-// exists (found by structure OR by a `Test*VenueOracle*` name) that the registry does not name, or the registry names one
-// that does not exist. Each guard is proved against a planted defect in a scratch tree: the baseline passes, the defect
-// fails and names the culprit.
+// Every venue oracle test is in `ci/venue_oracle_registry.d/`, and the registry is what runs. The registry check itself
+// (discovery by structure and by name, the proof reach, the trigger rows) is internal/cigates/venueplan, proved by its
+// own cells; these cells prove that `ci/check_go.sh venue-oracles` runs exactly the registry, after that check, in a
+// scratch tree with a stand-in `go test` (the planner and the check run from this module, VENUE_PLAN_MODULE).
 
-var venueRegistryCIFiles = []string{
-	"ci/check_go.sh", "ci/reap-testcontainers-session.sh", "ci/check_venue_oracle_registry.sh", "ci/venue_oracle_discovery.awk", "ci/venue_oracle_names.awk",
-	"ci/venue_oracle_proof.awk", "ci/lib/venue_oracle_registry.sh",
-}
+var venueRegistryCIFiles = []string{"ci/check_go.sh", "ci/reap-testcontainers-session.sh"}
 
 const venueHarness = `"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"`
 
@@ -67,11 +63,6 @@ func (v *vtree) write(rel, text string) {
 	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
 		v.t.Fatal(err)
 	}
-}
-
-func (v *vtree) read(rel string) string {
-	v.t.Helper()
-	return readText(v.t, filepath.Join(v.dir, filepath.FromSlash(rel)))
 }
 
 func (v *vtree) registry(rows []string, sorted bool) {
@@ -148,8 +139,6 @@ func (v *vtree) run(script string, env []string, verb ...string) cmdResult {
 	return freeSpec{dir: v.dir, env: e}.run("bash", append([]string{filepath.Join(v.dir, script)}, verb...)...)
 }
 
-func (v *vtree) check() cmdResult { return v.run("ci/check_venue_oracle_registry.sh", nil) }
-
 func venueFails(t *testing.T, r cmdResult, needles ...string) {
 	t.Helper()
 	if r.code == 0 {
@@ -174,148 +163,11 @@ func venuePasses(t *testing.T, r cmdResult, stdout ...string) {
 	}
 }
 
-func TestRegistryGuardRealTree(t *testing.T) {
-	t.Parallel()
-	root := rootOf(t)
-	r := freeSpec{dir: root, env: inheritedEnv(nil)}.run("bash", "ci/check_venue_oracle_registry.sh")
-	if r.code != 0 {
-		t.Fatalf("exit %d:\n%s%s", r.code, r.stderr, r.stdout)
-	}
-	v := &vtree{t: t, dir: root}
-	registered := v.rows()
-	if len(registered) < 45 {
-		t.Fatalf("only %d registry rows: an empty or truncated registry cannot read as covered", len(registered))
-	}
-	if !strings.Contains(r.stdout, fmt.Sprintf("%d registered test(s)", len(registered))) {
-		t.Errorf("stdout does not report %d registered tests:\n%s", len(registered), r.stdout)
-	}
-}
-
-func TestRegistryGuardPlantedDefects(t *testing.T) {
-	t.Parallel()
-	t.Run("the scratch baseline passes", func(t *testing.T) {
-		t.Parallel()
-		venuePasses(t, newVTree(t).check(), "5 registered test(s)")
-	})
-	t.Run("a structure found test left out of the registry fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.write("internal/a/extra_test.go", vgo{pkg: "a", funcs: []string{"TestZeta"}, harness: true}.src())
-		venueFails(t, v.check(), "internal/a TestZeta", "NOT in ci/venue_oracle_registry.d/", "internal__a.tsv")
-	})
-	t.Run("a name found test in a non harness package left out fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.write("internal/d/d_test.go", vgo{pkg: "d", funcs: []string{"TestVenueOracleOmega"}}.src())
-		venueFails(t, v.check(), "internal/d TestVenueOracleOmega")
-	})
-	t.Run("a registry row with no test fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.registry(append(v.rows(), "internal/a\tTestGhost\trun"), true)
-		venueFails(t, v.check(), "internal/a TestGhost", "found 0")
-	})
-	t.Run("a registry row with no package fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.registry(append(v.rows(), "internal/zzz\tTestNowhere\trun"), true)
-		venueFails(t, v.check(), "package dir internal/zzz does not exist")
-	})
-	t.Run("a test declared twice in one package fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.write("internal/a/a_x_test.go", vgo{pkg: "a_test", funcs: []string{"TestAlpha"}, harness: true}.src())
-		venueFails(t, v.check(), "internal/a TestAlpha", "found 2")
-	})
-	t.Run("a mode contradicting the local only marker fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		var rows []string
-		for _, r := range v.rows() {
-			rows = append(rows, strings.Replace(r, "TestEpsilonVenueOracle\tlocal", "TestEpsilonVenueOracle\trun", 1))
-		}
-		v.registry(rows, true)
-		venueFails(t, v.check(), "TestEpsilonVenueOracle is registered as run")
-	})
-	for _, c := range []struct{ name, raw, needle string }{
-		{"empty", "", "holds no rows"},
-		{"two columns", "internal/a\tTestAlpha\n", "is not <package>"},
-		{"unknown mode", "internal/a\tTestAlpha\tmaybe\n", "is not <package>"},
-	} {
-		t.Run("a malformed registry fails: "+c.name, func(t *testing.T) {
-			t.Parallel()
-			v := newVTree(t)
-			v.registry(strings.Split(strings.TrimRight(c.raw, "\n"), "\n"), true)
-			venueFails(t, v.check(), c.needle)
-		})
-	}
-	t.Run("an unsorted registry fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		rows := v.rows()
-		for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
-			rows[i], rows[j] = rows[j], rows[i]
-		}
-		v.registry(rows, false)
-		venueFails(t, v.check(), "must be sorted and unique within a file")
-	})
-	t.Run("a duplicate registry row fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		rows := v.rows()
-		rows = append([]string{rows[0], rows[0]}, rows[1:]...)
-		v.registry(rows, false)
-		venueFails(t, v.check(), "must be sorted and unique within a file")
-	})
-	t.Run("a missing registry directory fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		if err := os.RemoveAll(filepath.Join(v.dir, "ci", "venue_oracle_registry.d")); err != nil {
-			t.Fatal(err)
-		}
-		venueFails(t, v.check(), "does not exist")
-	})
-	t.Run("a row left in the retired single file fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.write("ci/venue_oracle_registry.tsv", "internal/a\tTestLegacyRow\trun\n")
-		r := v.check()
-		venueFails(t, r, "must not exist any more")
-		if strings.Contains(r.stdout, "TestLegacyRow") {
-			t.Error("the retired file's row was read")
-		}
-	})
-	t.Run("a row in the wrong package's file fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.write("ci/venue_oracle_registry.d/internal__b.tsv", v.read("ci/venue_oracle_registry.d/internal__b.tsv")+"internal/a\tTestStrayRow\trun\n")
-		venueFails(t, v.check(), "package internal/a belongs in internal__a.tsv")
-	})
-	t.Run("a stray file in the registry directory fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.write("ci/venue_oracle_registry.d/internal__a.tsv.orig", "internal/a\tTestAlpha\trun\n")
-		venueFails(t, v.check(), "stray entry internal__a.tsv.orig")
-	})
-	t.Run("an empty package file fails", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.write("ci/venue_oracle_registry.d/internal__e.tsv", "# nothing\n")
-		venueFails(t, v.check(), "internal__e.tsv holds no rows")
-	})
-	t.Run("two prs adding tests in different packages touch different files", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		v.write("internal/f/f_test.go", vgo{pkg: "f", funcs: []string{"TestVenueOracleF"}, harness: true}.src())
-		v.write("ci/venue_oracle_registry.d/internal__f.tsv", "internal/f\tTestVenueOracleF\trun\n")
-		venuePasses(t, v.check(), "6 registered test(s)")
-	})
-}
-
 const venueFakeGo = `#!/usr/bin/env bash
 case "$1" in
   version) echo "go version __GO_TOOLCHAIN__ linux/amd64"; exit 0 ;;
   env) echo "${FAKE_GOROOT}"; exit 0 ;;
+  run) exec "__REAL_GO__" "$@" ;;
 esac
 pattern="" ; pkg=""
 while [ "$#" -gt 0 ]; do
@@ -340,7 +192,11 @@ func (v *vtree) verb(skipProof string) (cmdResult, []string) {
 	bin := filepath.Join(v.dir, "bin")
 	goroot := filepath.Join(v.dir, "fakeroot")
 	log := filepath.Join(v.dir, "fake_go.log")
-	v.write("bin/go", strings.ReplaceAll(venueFakeGo, "__GO_TOOLCHAIN__", pinnedGoToolchain(v.t)))
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	v.write("bin/go", strings.NewReplacer("__GO_TOOLCHAIN__", pinnedGoToolchain(v.t), "__REAL_GO__", realGo).Replace(venueFakeGo))
 	v.write("fakeroot/bin/gofmt", "#!/bin/sh\n")
 	v.write("fake_go.log", "")
 	for _, p := range []string{filepath.Join(bin, "go"), filepath.Join(goroot, "bin", "gofmt")} {
@@ -348,7 +204,8 @@ func (v *vtree) verb(skipProof string) (cmdResult, []string) {
 			v.t.Fatal(err)
 		}
 	}
-	r := v.run("ci/check_go.sh", []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "FAKE_GO_LOG=" + log, "FAKE_GOROOT=" + goroot, "FAKE_GO_SKIP_PROOF=" + skipProof}, "venue-oracles")
+	r := v.run("ci/check_go.sh", []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "FAKE_GO_LOG=" + log, "FAKE_GOROOT=" + goroot,
+		"FAKE_GO_SKIP_PROOF=" + skipProof, "VENUE_PLAN_MODULE=" + v.root, "DEV_HEALTH_GO_CACHE=" + sharedGoCache(v.t, realGo)}, "venue-oracles")
 	var calls []string
 	for _, l := range strings.Split(strings.TrimRight(readText(v.t, log), "\n"), "\n") {
 		if l != "" {
@@ -418,58 +275,26 @@ func contains(l []string, s string) bool {
 	return false
 }
 
-func TestRegistryRunRowsCanLeaveAProof(t *testing.T) {
+// The verb line `ci/check_go.sh venue-oracle-registry` (what ci/merge-tree-vet.sh runs) passes on the real tree, fails with
+// exit 1 on an unregistered venue test, and refuses an argument with exit 2.
+func TestRegistryCheckVerbLine(t *testing.T) {
 	t.Parallel()
-	proofless := func(v *vtree, name, proof string) {
-		v.write("internal/a/a_test.go", vgo{pkg: "a", funcs: []string{"TestAlpha"}, harness: true}.src()+vgo{pkg: "a", funcs: []string{name}, harness: true, proof: proof, noProof: proof == ""}.src())
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Run("a run row that cannot write a proof fails at pr time", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		venuePasses(t, v.check())
-		proofless(v, "TestBeta", "")
-		r := v.check()
-		venueFails(t, r, "internal/a TestBeta is a run row")
-		if strings.Contains(r.stderr, "TestAlpha is a run row") {
-			t.Error("TestAlpha, which writes a proof, was reported")
-		}
-	})
-	t.Run("the go only proof and the exported proof both count", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		proofless(v, "TestBeta", "\tvenueoracle.WriteGoOnlyProof(t, \"checks the log lines\")\n")
-		venuePasses(t, v.check())
-		proofless(v, "TestBeta", "\tvenueoracle.WriteProof(t)\n")
-		venuePasses(t, v.check())
-	})
-	t.Run("a proof written by a helper the test calls counts", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		proofless(v, "TestBeta", "\thelper(t)\n")
-		helper := "package a\n\nfunc helper(t *testing.T) {\n\tinner(t)\n}\n\nfunc inner(t *testing.T) {\n\tvenueoracle.Diff(t)\n}\n"
-		v.write("internal/a/helper_test.go", helper)
-		venuePasses(t, v.check())
-		v.write("internal/a/helper_test.go", strings.Replace(helper, "venueoracle.Diff(t)", "", 1))
-		venueFails(t, v.check(), "internal/a TestBeta is a run row")
-	})
-	t.Run("a proof call named only in a comment does not count", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		proofless(v, "TestBeta", "\t// venueoracle.Diff(t) is called by the harness\n")
-		venueFails(t, v.check(), "internal/a TestBeta is a run row")
-	})
-	t.Run("a proof through a harness import alias counts", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		text := vgo{pkg: "a", funcs: []string{"TestAlpha"}, harness: true, proof: "\tvo.Diff(t)\n"}.src() + "func TestBeta(t *testing.T) {\n\tvo.WriteProof(t)\n}\n"
-		v.write("internal/a/a_test.go", strings.Replace(text, venueHarness, "vo "+venueHarness, 1))
-		venuePasses(t, v.check())
-	})
-	t.Run("a local only row needs no proof", func(t *testing.T) {
-		t.Parallel()
-		v := newVTree(t)
-		text := vgo{pkg: "c", funcs: []string{"TestDelta", "TestEpsilonVenueOracle"}, harness: true, marker: "TestEpsilonVenueOracle", noProof: true}.src()
-		v.write("internal/c/c_test.go", strings.Replace(text, "func TestDelta(t *testing.T) {\n}", "func TestDelta(t *testing.T) {\n\tvenueoracle.Diff(t)\n}", 1))
-		venuePasses(t, v.check())
-	})
+	r := freeSpec{dir: rootOf(t), env: inheritedEnv(nil)}.run("bash", "ci/check_go.sh", "venue-oracle-registry")
+	venuePasses(t, r, "registered test(s), all found by discovery and by name")
+	v := newVTree(t)
+	env := []string{"VENUE_PLAN_MODULE=" + v.root, "DEV_HEALTH_GO_CACHE=" + sharedGoCache(t, realGo)}
+	venuePasses(t, v.run("ci/check_go.sh", env, "venue-oracle-registry"), "5 registered test(s)")
+	v.write("internal/d/d_test.go", vgo{pkg: "d", funcs: []string{"TestVenueOracleOmega"}}.src())
+	planted := v.run("ci/check_go.sh", env, "venue-oracle-registry")
+	if planted.code != 1 || !strings.Contains(planted.stderr, "internal/d TestVenueOracleOmega (run) exists but is NOT in ci/venue_oracle_registry.d/") {
+		t.Errorf("an unregistered venue test: exit %d, want 1 naming it:\n%s%s", planted.code, planted.stdout, planted.stderr)
+	}
+	extra := v.run("ci/check_go.sh", env, "venue-oracle-registry", "extra")
+	if extra.code != 2 || !strings.Contains(extra.stderr, "venue-oracle-registry accepts no arguments") {
+		t.Errorf("an argument: exit %d, want 2:\n%s%s", extra.code, extra.stdout, extra.stderr)
+	}
 }

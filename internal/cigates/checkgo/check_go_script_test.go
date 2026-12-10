@@ -976,7 +976,7 @@ func authHistoryFixture(t *testing.T, tagged bool) (root string, vet func() cmdR
 			t.Fatal(err)
 		}
 	}
-	for _, rel := range []string{"ci/check_go.sh", "ci/lib/venue_oracle_registry.sh"} {
+	for _, rel := range []string{"ci/check_go.sh"} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755); err != nil {
 			t.Fatal(err)
 		}

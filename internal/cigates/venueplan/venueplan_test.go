@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -201,6 +202,30 @@ func TestUnreadableWeightsWarnAndPlanAtTheDefault(t *testing.T) {
 	}
 }
 
+// A weights directory name is a path, not a pattern: brackets in it are read as they are.
+func TestWeightsDirectoryNameIsReadLiterally(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "weights[1]")
+	writeFile(t, filepath.Join(dir, "a.tsv"), "internal/a\tTestA1\t30\n")
+	writeFile(t, filepath.Join(filepath.Dir(dir), "weights1", "a.tsv"), "internal/a\tTestA1\t99\n")
+	w, warnings := venueplan.ReadWeights(dir)
+	if len(warnings) != 0 || w[venueplan.Row{Pkg: "internal/a", Test: "TestA1"}] != 30 {
+		t.Fatalf("weights %v warnings %v, want TestA1 at 30 s from %s", w, warnings, dir)
+	}
+}
+
+// A count of "00" plans every row on leg 1 and prints no "#leg" line, as the shell verb did (it refused only "0").
+func TestRunPlanAcceptsAZeroPaddedCount(t *testing.T) {
+	t.Parallel()
+	weights := filepath.Join(t.TempDir(), "w.tsv")
+	writeFile(t, weights, "")
+	var out, errb bytes.Buffer
+	code := venueplan.Run([]string{"plan", "--weights", weights, "00"}, strings.NewReader("internal/a\tTestA1\ninternal/b\tTestB1\n"), &out, &errb)
+	if code != 0 || out.String() != "internal/a\tTestA1\t1\t60\ninternal/b\tTestB1\t1\t60\n" || errb.Len() != 0 {
+		t.Fatalf("exit %d out %q err %q", code, out.String(), errb.String())
+	}
+}
+
 // Every stdin record is a row, an empty one too, as the awk reader counted them; a field after the second tab is ignored.
 func TestRowsKeepEveryRecord(t *testing.T) {
 	t.Parallel()
@@ -261,6 +286,10 @@ func TestRunRefusesBadArguments(t *testing.T) {
 		{[]string{"slice", "--weights", w, "1", "0"}, "ERROR: venue-oracles shard 1 is outside 1..0"},
 		{[]string{"slice", "--weights", w, "x", "4"}, "ERROR: venue-oracles SHARD must be a positive integer, got 'x'"},
 		{[]string{"slice", "--weights", w, "1", "y"}, "ERROR: venue-oracles COUNT must be a positive integer, got 'y'"},
+		{[]string{"registry"}, "usage: venueplan"},
+		{[]string{"rows", "--root"}, "usage: venueplan"},
+		{[]string{"triggers", "--rot", w}, "usage: venueplan"},
+		{[]string{"registry", "--root", ""}, "usage: venueplan"},
 	} {
 		var out, errb bytes.Buffer
 		code := venueplan.Run(c.args, strings.NewReader("internal/a\tTestA1\n"), &out, &errb)
@@ -290,9 +319,26 @@ func repoRoot(t *testing.T) string {
 
 const modulePath = "github.com/full-chaos/dev-health-ops"
 
-// importViolations names every import of the non-test Go files in dir that is neither the standard library (no dot in
-// the first path element) nor the venueplan package itself.
-func importViolations(t *testing.T, dir string) []string {
+// stdPackages is the toolchain's standard library (go list std).
+func stdPackages(t *testing.T) map[string]bool {
+	t.Helper()
+	out, err := exec.Command("go", "list", "std").Output()
+	if err != nil {
+		t.Fatalf("go list std: %v", err)
+	}
+	std := map[string]bool{}
+	for _, p := range strings.Fields(string(out)) {
+		std[p] = true
+	}
+	if !std["fmt"] || !std["path/filepath"] || len(std) < 100 {
+		t.Fatalf("go list std listed %d packages: not the standard library", len(std))
+	}
+	return std
+}
+
+// importViolations names every import of the non-test Go files in dir that is neither a standard library package nor
+// the venueplan package itself.
+func importViolations(t *testing.T, dir string, std map[string]bool) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
@@ -311,8 +357,7 @@ func importViolations(t *testing.T, dir string) []string {
 		}
 		for _, imp := range parsed.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)
-			first, _, _ := strings.Cut(path, "/")
-			if strings.Contains(first, ".") && path != modulePath+"/internal/cigates/venueplan" {
+			if !std[path] && path != modulePath+"/internal/cigates/venueplan" {
 				out = append(out, filepath.Base(f)+" imports "+path)
 			}
 		}
@@ -324,18 +369,21 @@ func importViolations(t *testing.T, dir string) []string {
 }
 
 // The planner and its command import the standard library only, so a CI leg compiles them alone (cmd/cigate links the
-// ClickHouse and Postgres drivers and the docs tools). A planted third-party import must be named.
+// ClickHouse and Postgres drivers and the docs tools). A planted third-party import must be named, a dotless one (the
+// vendored module of go.mod) too.
 func TestImportsOnlyTheStandardLibrary(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
+	std := stdPackages(t)
 	for _, dir := range []string{"internal/cigates/venueplan", "internal/cigates/venueplan/cmd/venueplan"} {
-		if v := importViolations(t, filepath.Join(root, filepath.FromSlash(dir))); len(v) != 0 {
+		if v := importViolations(t, filepath.Join(root, filepath.FromSlash(dir)), std); len(v) != 0 {
 			t.Errorf("%s imports more than the standard library: %v", dir, v)
 		}
 	}
 	planted := t.TempDir()
-	writeFile(t, filepath.Join(planted, "x.go"), "package x\n\nimport (\n\t\"fmt\"\n\n\t\"github.com/ClickHouse/clickhouse-go/v2\"\n)\n")
-	if v := importViolations(t, planted); len(v) != 1 || !strings.Contains(v[0], "clickhouse-go") {
+	writeFile(t, filepath.Join(planted, "x.go"), "package x\n\nimport (\n\t\"fmt\"\n\n\t\"github.com/ClickHouse/clickhouse-go/v2\"\n\t_ \"atlassian/atlassian\"\n)\n")
+	v := importViolations(t, planted, std)
+	if len(v) != 2 || !strings.Contains(v[0], "clickhouse-go") || !strings.Contains(v[1], "atlassian/atlassian") {
 		t.Errorf("a planted third-party import was not named: %v", v)
 	}
 }

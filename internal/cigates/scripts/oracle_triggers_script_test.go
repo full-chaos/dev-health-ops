@@ -55,10 +55,6 @@ func (o *otree) triggers(pkg string, rows ...[2]string) string {
 	return rel
 }
 
-func (o *otree) staticCheck() cmdResult {
-	return freeSpec{dir: o.dir, env: inheritedEnv(nil)}.run("bash", filepath.Join(o.dir, "ci", "check_venue_oracle_registry.sh"))
-}
-
 func triggerTree(t *testing.T) *otree {
 	t.Helper()
 	o := scratchOTree(t, []pkgTests{
@@ -105,22 +101,6 @@ func TestOracleTriggersRealTree(t *testing.T) {
 		if got := selected(far); len(got) != 0 {
 			t.Errorf("a change to %s selects %v, want nothing", far, got)
 		}
-	}
-	r := freeSpec{dir: rootOf(t), env: inheritedEnv(nil)}.run("bash", "ci/check_venue_oracle_registry.sh")
-	if r.code != 0 {
-		t.Fatalf("the static check rejects the real trigger rows: %s", r.stderr)
-	}
-	files, _ := filepath.Glob(filepath.Join(rootOf(t), "ci", "venue_oracle_triggers.d", "*.tsv"))
-	declared := 0
-	for _, f := range files {
-		for _, l := range strings.Split(readText(t, f), "\n") {
-			if strings.TrimSpace(l) != "" {
-				declared++
-			}
-		}
-	}
-	if !strings.Contains(r.stdout, fmt.Sprintf("venue-oracle-triggers: %d declared path(s)", declared)) {
-		t.Errorf("stdout lacks the declared count %d: %s", declared, r.stdout)
 	}
 }
 
@@ -205,84 +185,17 @@ func TestOracleTriggerSelectionRule(t *testing.T) {
 	})
 }
 
-func TestOracleTriggerStaticCheck(t *testing.T) {
+// A trigger file that cannot be read stops the pull request selection, never reads as "nothing selected". The static check
+// of the trigger rows is the registry verb of internal/cigates/venueplan.
+func TestOracleBrokenTriggerFileStopsTheSelection(t *testing.T) {
 	t.Parallel()
-	failsWith := func(t *testing.T, r cmdResult, needle string) {
-		t.Helper()
-		if r.code == 0 || !strings.Contains(r.stderr, needle) {
-			t.Fatalf("want a failure containing %q, got exit %d:\n%s%s", needle, r.code, r.stdout, r.stderr)
-		}
+	o := triggerTree(t)
+	o.write("ci/venue_oracle_triggers.d/internal__api.tsv", "internal/api\tonly-two\n")
+	o.write("changed.txt", "internal/store/store.go\n")
+	r := o.venueOracles(nil, "--changed", filepath.Join(o.dir, "changed.txt"), "--list")
+	if r.res.code == 0 || !strings.Contains(r.res.stderr, "could not be read") {
+		t.Fatalf("exit %d: %s%s", r.res.code, r.res.stdout, r.res.stderr)
 	}
-	t.Run("a good trigger row passes", func(t *testing.T) {
-		t.Parallel()
-		o := triggerTree(t)
-		o.triggers("internal/api", [2]string{"TestVenueOracleRoutes", "internal/store"})
-		r := o.staticCheck()
-		if r.code != 0 || !strings.Contains(r.stdout, "venue-oracle-triggers: 1 declared path(s)") {
-			t.Fatalf("exit %d: %s%s", r.code, r.stdout, r.stderr)
-		}
-	})
-	for _, c := range []struct{ name, test, target, needle string }{
-		{"a row for a test that is not a run row", "TestVenueOracleGone", "internal/store", "is not a run row"},
-		{"a target that does not exist", "TestVenueOracleRoutes", "internal/gone", "does not exist"},
-		{"a target inside the package of the test", "TestVenueOracleRoutes", "internal/api/x_test.go", "inside the package of the test"},
-		{"a leading slash", "TestVenueOracleRoutes", "/internal/store", "is not <package>"},
-		{"a trailing slash", "TestVenueOracleRoutes", "internal/store/", "is not <package>"},
-		{"a dot dot segment", "TestVenueOracleRoutes", "internal/../internal/store", "is not <package>"},
-	} {
-		t.Run("a trigger row that selects nothing fails: "+c.name, func(t *testing.T) {
-			t.Parallel()
-			o := triggerTree(t)
-			o.triggers("internal/api", [2]string{c.test, c.target})
-			failsWith(t, o.staticCheck(), c.needle)
-		})
-	}
-	t.Run("a trigger for a local only test fails", func(t *testing.T) {
-		t.Parallel()
-		o := scratchOTree(t, []pkgTests{{"internal/api", []string{"TestVenueOracleLocal", "TestVenueOracleRoutes"}}}, "TestVenueOracleLocal")
-		o.mkdir("internal/store")
-		o.triggers("internal/api", [2]string{"TestVenueOracleLocal", "internal/store"})
-		failsWith(t, o.staticCheck(), "is not a run row")
-	})
-	t.Run("unsorted or duplicate trigger rows fail", func(t *testing.T) {
-		t.Parallel()
-		o := triggerTree(t)
-		o.mkdir("internal/alpha")
-		o.triggers("internal/api", [2]string{"TestVenueOracleRoutes", "internal/store"}, [2]string{"TestVenueOracleRoutes", "internal/alpha"})
-		failsWith(t, o.staticCheck(), "must be sorted")
-		o.triggers("internal/api", [2]string{"TestVenueOracleRoutes", "internal/store"}, [2]string{"TestVenueOracleRoutes", "internal/store"})
-		failsWith(t, o.staticCheck(), "must be sorted")
-	})
-	t.Run("a row in the wrong package's file fails", func(t *testing.T) {
-		t.Parallel()
-		o := triggerTree(t)
-		rel := o.triggers("internal/api", [2]string{"TestVenueOracleRoutes", "internal/store"})
-		if err := os.Rename(filepath.Join(o.dir, rel), filepath.Join(o.dir, "ci", "venue_oracle_triggers.d", "internal__jobs.tsv")); err != nil {
-			t.Fatal(err)
-		}
-		failsWith(t, o.staticCheck(), "belongs in internal__api.tsv")
-	})
-	t.Run("a stray or empty trigger file fails", func(t *testing.T) {
-		t.Parallel()
-		o := triggerTree(t)
-		o.write("ci/venue_oracle_triggers.d/notes.txt", "x\n")
-		failsWith(t, o.staticCheck(), "stray entry notes.txt")
-		if err := os.Remove(filepath.Join(o.dir, "ci", "venue_oracle_triggers.d", "notes.txt")); err != nil {
-			t.Fatal(err)
-		}
-		o.write("ci/venue_oracle_triggers.d/internal__api.tsv", "# nothing\n")
-		failsWith(t, o.staticCheck(), "holds no rows")
-	})
-	t.Run("a broken trigger file stops the selection", func(t *testing.T) {
-		t.Parallel()
-		o := triggerTree(t)
-		o.write("ci/venue_oracle_triggers.d/internal__api.tsv", "internal/api\tonly-two\n")
-		o.write("changed.txt", "internal/store/store.go\n")
-		r := o.venueOracles(nil, "--changed", filepath.Join(o.dir, "changed.txt"), "--list")
-		if r.res.code == 0 || !strings.Contains(r.res.stderr, "could not be read") {
-			t.Fatalf("exit %d: %s%s", r.res.code, r.res.stdout, r.res.stderr)
-		}
-	})
 }
 
 // The pull request job's own selection step (venue-oracles-changed.yml, step id select), run on a commit that changes

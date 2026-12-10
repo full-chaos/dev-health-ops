@@ -1,0 +1,42 @@
+Case triggers-stray-file: a scratch tree for the venue-oracles registry check (one "-- path --" section per file).
+-- ci/venue_oracle_registry.d/internal__api.tsv --
+internal/api	TestVenueOracleRoutes	run
+internal/api	TestVenueOracleSettings	run
+-- ci/venue_oracle_registry.d/internal__jobs.tsv --
+internal/jobs	TestVenueOracleJobs	run
+-- ci/venue_oracle_triggers.d/notes.txt --
+x
+-- go.mod --
+module example.com/x
+-- internal/api/x_test.go --
+package api
+
+import (
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
+)
+
+func TestVenueOracleRoutes(t *testing.T) {
+	venueoracle.Diff(t)
+}
+
+func TestVenueOracleSettings(t *testing.T) {
+	venueoracle.Diff(t)
+}
+
+-- internal/jobs/x_test.go --
+package jobs
+
+import (
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
+)
+
+func TestVenueOracleJobs(t *testing.T) {
+	venueoracle.Diff(t)
+}
+
+-- internal/store/store.go --
+package store
+-- internal/store/sub/sub.go --
+package sub
+-- internal/storefront/x.go --
+package storefront

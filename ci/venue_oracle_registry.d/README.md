@@ -10,6 +10,6 @@ Row (TAB separated): `<package dir>	<Test function>	<run|local>`
 - Rows sorted (LC_ALL=C) and unique within the file; the package column must match the file name.
 
 A PR that adds a venue test adds ONE row to ITS package's file (create the file for a
-new package). Nothing else is shared between PRs. `bash ci/check_venue_oracle_registry.sh`
-checks it (no Go toolchain needed). The old single file `ci/venue_oracle_registry.tsv`
-must not exist: the check fails if it does.
+new package). Nothing else is shared between PRs.
+`bash ci/check_go.sh venue-oracle-registry` checks it (no containers or Python). The old single file `ci/venue_oracle_registry.tsv` must not exist: the check
+fails if it does.

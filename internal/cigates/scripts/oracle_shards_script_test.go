@@ -221,6 +221,17 @@ func TestOracleLegPlan(t *testing.T) {
 	})
 }
 
+// A leg whose plan call fails fails, even when the planner printed a "#leg" line before it failed: the leg's prediction
+// is read from the plan's whole output, after its exit status.
+func TestOracleLegFailsWhenItsPredictionFails(t *testing.T) {
+	t.Parallel()
+	o := scratchOTree(t, []pkgTests{{"internal/a", []string{"TestA1"}}})
+	r := o.venueOracles([]string{"FAKE_PLAN_FAIL=1"}, "1", "1")
+	if r.res.code == 0 || !strings.Contains(r.res.stderr, "venue-oracles: could not plan the legs") || len(r.ran) != 0 {
+		t.Fatalf("a failed plan call: exit %d ran %v:\n%s%s", r.res.code, r.ran, r.res.stdout, r.res.stderr)
+	}
+}
+
 // The real registry and the real script, only `go test` stood in for: the plan puts every run row in exactly one leg and no
 // leg is empty, and the first and last legs run exactly their planned rows (every leg runs a `go list` of the whole module,
 // so running them all costs minutes).

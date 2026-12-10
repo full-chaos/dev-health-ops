@@ -3,6 +3,7 @@ package workflows_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -168,6 +169,50 @@ func plantTree(t *testing.T, root string, files []string, muts ...mutation) stri
 		}
 	}
 	return out
+}
+
+// editJob applies edit to the parsed jobs.<job> of doc; a control whose edit misses the job or changes nothing fails.
+func editJob(t *testing.T, doc yamlMap, job string, edit func(yamlMap)) yamlMap {
+	t.Helper()
+	j := asMap(jobsOf(doc)[job])
+	if j == nil {
+		t.Fatalf("planted defect did not land: no job %s", job)
+	}
+	before := deepCopyYAML(j)
+	edit(j)
+	if reflect.DeepEqual(before, any(j)) {
+		t.Fatalf("planted defect did not land: job %s did not change", job)
+	}
+	return doc
+}
+
+// plantDoc writes doc as the workflow file wf under a temp root and returns the root.
+func plantDoc(t *testing.T, wf string, doc yamlMap) string {
+	t.Helper()
+	b, err := yaml.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	dst := filepath.Join(out, wf)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// replaceInRun replaces from with to in each step run of a job that holds it.
+func replaceInRun(from, to string) func(yamlMap) {
+	return func(j yamlMap) {
+		for _, s := range stepsOf(j) {
+			if r := asString(s["run"]); strings.Contains(r, from) {
+				s["run"] = strings.Replace(r, from, to, 1)
+			}
+		}
+	}
 }
 
 func containsAll(got []string, want ...string) bool {

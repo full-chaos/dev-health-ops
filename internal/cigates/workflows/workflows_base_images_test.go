@@ -270,26 +270,30 @@ func TestMirrorPublishesOnlyFromMain(t *testing.T) {
 
 func TestMirrorPublishGuardPlantedDefects(t *testing.T) {
 	root := repoRoot(t)
-	const dryHead = "  dry-run:\n    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n      packages: read\n"
-	cases := []struct {
-		name string
-		muts []mutation
-		want []string
-	}{
-		{"write on pull_request: the workflow level grants packages: write again", []mutation{{mirrorWf, "permissions:\n  contents: read\n\nconcurrency:", "permissions:\n  contents: read\n  packages: write\n\nconcurrency:"}}, []string{"workflow-level permissions must grant no write"}},
-		{"missing ref guard: the mirror if loses the main-only guard", []mutation{{mirrorWf, "github.ref == 'refs/heads/main' &&", ""}}, []string{"the mirror if must be the ref guard"}},
-		{"the mirror publishes on a pull_request again", []mutation{{mirrorWf, "github.event_name == 'push' ||", "github.event_name == 'pull_request' ||"}}, []string{"the mirror if must be the ref guard"}},
-		{"the mirror job loses its own write", []mutation{{mirrorWf, "    permissions:\n      contents: read\n      packages: write\n", "    permissions:\n      contents: read\n"}}, []string{"job mirror permissions must be exactly"}},
-		{"the dry-run job gains write", []mutation{{mirrorWf, dryHead, strings.Replace(dryHead, "packages: read", "packages: write", 1)}}, []string{"job dry-run holds packages: write"}},
-		{"the dry-run job logs in", []mutation{{mirrorWf, "      - name: Verify each pinned base image digest at its source\n", "      - uses: docker/login-action@v3\n      - name: Verify each pinned base image digest at its source\n"}}, []string{"job dry-run must use no login action"}},
-		{"the dry-run job pushes", []mutation{{mirrorWf, `bash ci/verify_base_sources.sh "${OWNER}"`, `docker buildx imagetools create --tag ghcr.io/x/y:z docker.io/library/z`}}, []string{"job dry-run runs a command that pushes"}},
-		{"the dry-run job is gone from pull_request", []mutation{{mirrorWf, "    if: github.event_name == 'pull_request'\n", "    if: github.event_name == 'push'\n"}}, []string{"job dry-run must run on a pull_request only"}},
-		{"another job gains write", []mutation{{mirrorWf, "  ratelimit-probe:\n    if: github.event_name == 'workflow_dispatch'\n", "  ratelimit-probe:\n    if: github.event_name == 'workflow_dispatch'\n    permissions:\n      contents: read\n      packages: write\n"}}, []string{"job ratelimit-probe holds packages: write"}},
+	t.Run("write on pull_request: the workflow level grants packages: write again", func(t *testing.T) {
+		tree := plantTree(t, root, []string{mirrorWf}, mutation{mirrorWf, "permissions:\n  contents: read\n\nconcurrency:", "permissions:\n  contents: read\n  packages: write\n\nconcurrency:"})
+		expectViolation(t, mirrorPushGuardViolations(t, tree), "workflow-level permissions must grant no write")
+	})
+	ifReplace := func(from, to string) func(yamlMap) {
+		return func(j yamlMap) { j["if"] = strings.Replace(asString(j["if"]), from, to, 1) }
 	}
-	for _, c := range cases {
+	for _, c := range []struct {
+		name, job string
+		edit      func(yamlMap)
+		want      string
+	}{
+		{"missing ref guard: the mirror if loses the main-only guard", "mirror", ifReplace("github.ref == 'refs/heads/main' &&", ""), "the mirror if must be the ref guard"},
+		{"the mirror publishes on a pull_request again", "mirror", ifReplace("github.event_name == 'push'", "github.event_name == 'pull_request'"), "the mirror if must be the ref guard"},
+		{"the mirror job loses its own write", "mirror", func(j yamlMap) { j["permissions"] = yamlMap{"contents": "read"} }, "job mirror permissions must be exactly"},
+		{"the dry-run job gains write", "dry-run", func(j yamlMap) { asMap(j["permissions"])["packages"] = "write" }, "job dry-run holds packages: write"},
+		{"the dry-run job logs in", "dry-run", func(j yamlMap) { j["steps"] = append([]any{yamlMap{"uses": "docker/login-action@v3"}}, asList(j["steps"])...) }, "job dry-run must use no login action"},
+		{"the dry-run job pushes", "dry-run", replaceInRun(`bash ci/verify_base_sources.sh "${OWNER}"`, "docker buildx imagetools create --tag ghcr.io/x/y:z docker.io/library/z"), "job dry-run runs a command that pushes"},
+		{"the dry-run job is gone from pull_request", "dry-run", func(j yamlMap) { j["if"] = "github.event_name == 'push'" }, "job dry-run must run on a pull_request only"},
+		{"another job gains write", "ratelimit-probe", func(j yamlMap) { j["permissions"] = yamlMap{"contents": "read", "packages": "write"} }, "job ratelimit-probe holds packages: write"},
+	} {
 		t.Run(c.name, func(t *testing.T) {
-			tree := plantTree(t, root, []string{mirrorWf}, c.muts...)
-			expectViolation(t, mirrorPushGuardViolations(t, tree), c.want...)
+			tree := plantDoc(t, mirrorWf, editJob(t, loadWf(t, root, "mirror-test-images.yml"), c.job, c.edit))
+			expectViolation(t, mirrorPushGuardViolations(t, tree), c.want)
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package workflows_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,28 @@ import (
 // them only with the ci:integration or ci:full label, no pull request skips them for the merge queue, and a docs-only change
 // skips them everywhere. These pins keep the skip and its reason wired into the plan job without
 // renaming a pinned job.
+// selectionStepIfDefects: the integration selection step of go-storage-integration-plan runs on a pull request that is
+// not docs-only.
+func selectionStepIfDefects(doc yamlMap) []string {
+	var out []string
+	step, _ := stepNamed(pinJob(doc, "go-storage-integration-plan"), "Select the integration packages the change can affect")
+	if !ifSame(asString(step["if"]), prDocsGateExpr) {
+		out = append(out, fmt.Sprintf("selection step if %v: the main push must never be judged, and a docs-only change keeps the docs step's NONE", step["if"]))
+	}
+	return out
+}
+
+// Another step named like the selection step is held to the same gate.
+func TestEverySelectionStepHoldsThePullRequestGate(t *testing.T) {
+	doc := editJob(t, loadWf(t, rootOf(t), "go.yml"), "go-storage-integration-plan", func(j yamlMap) {
+		extra := yamlMap{"name": "Select the integration fallback", "if": "github.event_name == 'pull_request'", "run": "true"}
+		j["steps"] = append([]any{extra}, asList(j["steps"])...)
+	})
+	if len(selectionStepIfDefects(doc)) == 0 {
+		t.Error("a second selection step without the docs-only gate passes")
+	}
+}
+
 func TestIntegrationShardsSkipOnPullRequestWiring(t *testing.T) {
 	root := rootOf(t)
 	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "go.yml"))
@@ -61,8 +84,8 @@ func TestIntegrationShardsSkipOnPullRequestWiring(t *testing.T) {
 			t.Errorf("go.yml must write %s exactly once", w)
 		}
 	}
-	if !ifSame(asString(step["if"]), prDocsGateExpr) {
-		t.Errorf("selection step if %v: the main push must never be judged, and a docs-only change keeps the docs step's NONE", step["if"])
+	for _, msg := range selectionStepIfDefects(doc) {
+		t.Error(msg)
 	}
 	docs, count := stepNamed(pinJob(doc, "go-storage-integration-plan"), "Skip the integration shards for a docs-only change")
 	if count != 1 || !ifSame(asString(docs["if"]), "steps.docs.outputs.docs_only == 'true'") || !strings.Contains(asString(docs["run"]), "printf 'NONE\\n'") {

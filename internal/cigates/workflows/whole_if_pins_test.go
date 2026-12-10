@@ -1,9 +1,6 @@
 package workflows_test
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 // CHAOS-15249: a guard reads an if: as terms and operators, not as text. Each case rewrites one pinned if in the real
 // workflow as reordered terms or a ${{ }} wrapper; the guard for it must still report nothing.
@@ -70,13 +67,18 @@ func TestWholeIfPinsReadTermsNotText(t *testing.T) {
 			return codeqlRefreshDefects(t, plantTree(t, root, []string{codeql}, target, moved))
 		}},
 		{"auth pitr drill upload", func(t *testing.T) []string {
-			text := readAuthPitrDrillWorkflow(t)
-			old := "if: " + authPitrUploadIf
-			if !strings.Contains(text, old) {
-				t.Fatalf("planted defect did not land: %q not found", old)
+			wf := readAuthPitrDrillWorkflow(t)
+			landed := false
+			for _, raw := range authPitrSteps(wf) {
+				if st := authPitrMap(raw); st["if"] == authPitrUploadIf {
+					st["if"] = "steps.drill.outputs.scan_complete == 'true' && always()"
+					landed = true
+				}
 			}
-			text = strings.Replace(text, old, "if: steps.drill.outputs.scan_complete == 'true' && always()", 1)
-			return authPitrDrillViolations(t, text)
+			if !landed {
+				t.Fatalf("planted defect did not land: no step has if: %s", authPitrUploadIf)
+			}
+			return authPitrDrillViolations(wf)
 		}},
 		{"reach store restore and export", func(t *testing.T) []string {
 			restore := mutation{

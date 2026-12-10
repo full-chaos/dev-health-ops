@@ -454,7 +454,6 @@ func TestDraftSkipExprMustBeTheWholeScalar(t *testing.T) {
 	}
 }
 
-
 // Reflowed spacing, regrouped terms, an expression wrapper and a reflowed function head read alike; a value-yielding
 // expression keeps the order that decides its value, and a static-only step keeps its gate as an && term.
 func TestGoQualityGatesReadTheirExpressionsAsTerms(t *testing.T) {

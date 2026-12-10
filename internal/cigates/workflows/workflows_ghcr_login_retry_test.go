@@ -44,6 +44,23 @@ func boolish(v any) bool {
 
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+// runIsCommand reports whether a run value, comments and echo/printf lines aside, is the one command want: no
+// other command line and no line continuation, so a conditional, a heredoc or printf arguments never count.
+func runIsCommand(run, want string) bool {
+	var cmds []string
+	for _, l := range strings.Split(shellCode(run), "\n") {
+		if strings.HasSuffix(strings.TrimRight(l, " \t"), "\\") {
+			return false
+		}
+	}
+	for _, l := range strings.Split(shellCommands(run), "\n") {
+		if s := squash(l); s != "" {
+			cmds = append(cmds, s)
+		}
+	}
+	return len(cmds) == 1 && cmds[0] == want
+}
+
 func isGhcrLogin(step yamlMap) bool {
 	return isDockerLoginAction(step) && withString(step, "registry") == "ghcr.io"
 }
@@ -80,7 +97,7 @@ func ghcrRetryOffenders(job yamlMap) []string {
 	}
 	fb := -1
 	for i, s := range steps {
-		if squash(asString(s["run"])) == ghcrFallbackRun {
+		if runIsCommand(asString(s["run"]), ghcrFallbackRun) {
 			fb = i
 			break
 		}
@@ -93,7 +110,7 @@ func ghcrRetryOffenders(job yamlMap) []string {
 		if fb < login {
 			out = append(out, "the fallback step runs before the login action")
 		}
-		if id != "" && squash(asString(s["if"])) != fmt.Sprintf("steps.%s.outcome == 'failure'", id) {
+		if id != "" && !ifSame(asString(s["if"]), fmt.Sprintf("steps.%s.outcome == 'failure'", id)) {
 			out = append(out, fmt.Sprintf("the fallback step is not gated on steps.%s.outcome == 'failure' (got %q)", id, asString(s["if"])))
 		}
 		if boolish(s["continue-on-error"]) {
@@ -108,9 +125,9 @@ func ghcrRetryOffenders(job yamlMap) []string {
 		}
 	}
 	last := steps[len(steps)-1]
-	if squash(asString(last["run"])) != ghcrLogoutRun {
+	if !runIsCommand(asString(last["run"]), ghcrLogoutRun) {
 		out = append(out, "the last step is not `"+ghcrLogoutRun+"`")
-	} else if squash(asString(last["if"])) != "always()" {
+	} else if !ifSame(asString(last["if"]), "always()") {
 		out = append(out, "the final logout step is not `if: always()`")
 	}
 	return out
@@ -217,6 +234,18 @@ func TestGhcrRetryShapeCheckerCatchesPlantedDefects(t *testing.T) {
 			return append(s[:4:4], append([]any{second}, s[4:]...)...)
 		}, "exactly one"},
 		{"login action unpinned", func(s []any) []any { asMap(s[1])["uses"] = "docker/login-action@v4"; return s }, "not pinned"},
+		{"logout only under a condition", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "if [ \"${RUNNER_DEBUG:-0}\" = 1 ]; then\n  " + ghcrLogoutRun + "\nfi\n"
+			return s
+		}, "last step is not"},
+		{"logout as printf arguments", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "printf '%s\\n' \\\n  " + ghcrLogoutRun + "\n"
+			return s
+		}, "last step is not"},
+		{"fallback as heredoc data", func(s []any) []any {
+			asMap(s[2])["run"] = "cat <<'EOF'\n" + ghcrFallbackRun + "\nEOF\n"
+			return s
+		}, "no fallback step"},
 	}
 	for _, c := range cases {
 		job := goodGhcrJob()
@@ -224,6 +253,23 @@ func TestGhcrRetryShapeCheckerCatchesPlantedDefects(t *testing.T) {
 		got := strings.Join(ghcrRetryOffenders(job), "\n")
 		if !strings.Contains(got, c.want) {
 			t.Errorf("%s: want an offender containing %q, got %q", c.name, c.want, got)
+		}
+	}
+}
+
+func TestGhcrRetryShapeCheckerAcceptsReflowedForms(t *testing.T) {
+	variants := []func(s []any){
+		func(s []any) { asMap(s[2])["if"] = "${{ steps.ghcr_login.outcome=='failure' }}" },
+		func(s []any) { asMap(s[2])["if"] = "(steps.ghcr_login.outcome == 'failure')\n" },
+		func(s []any) { asMap(s[2])["run"] = "# retried with backoff\n" + ghcrFallbackRun + "\n" },
+		func(s []any) { asMap(s[4])["if"] = "${{ always() }}" },
+		func(s []any) { asMap(s[4])["run"] = "echo logging out\n" + ghcrLogoutRun + " # always\n" },
+	}
+	for i, mutate := range variants {
+		job := goodGhcrJob()
+		mutate(job["steps"].([]any))
+		if got := ghcrRetryOffenders(job); len(got) != 0 {
+			t.Errorf("variant %d: want no offender, got %v", i, got)
 		}
 	}
 }

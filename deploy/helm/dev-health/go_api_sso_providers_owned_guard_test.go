@@ -94,3 +94,27 @@ func TestGoAPISSOProvidersOwnedRenderedStates(t *testing.T) {
 		}
 	}
 }
+
+// The documented switch-off with the acknowledgement of the narrowing: while go-api still carries its own AUTH_SSO_PROVIDERS_OWNED entry (a prod values file sets one in goApi.extraEnv), the go-api render is refused before either Job renders, so the acknowledgement never reaches a Job. The documented order removes the entry and rolls go-api first.
+func TestGoAPISSOProvidersSwitchOffWithAckRefusedWhileExtraEnvEntryRemains(t *testing.T) {
+	t.Parallel()
+
+	// The digest TestTheSSOProvidersOffAckDigest pins (internal/storage/postgres/authschema/grant_pins_test.go).
+	const ssoOffAckDigest = "d56ff3cd55a05292"
+	off := []string{"--set", "authService.ssoProvidersOwned=false", "--set", "authService.migrate.acknowledgeGrantNarrowing=" + ssoOffAckDigest}
+
+	entry := ssoProvidersEnvEntry(ssoProvidersEnv, `"true"`)
+	_, out, err := renderAuth(t, phaseArgs(4, append(ssoProvidersExtraEnv(entry), off...)...)...)
+	if err == nil || !strings.Contains(out, ssoProvidersGuardText) {
+		t.Fatalf("switch-off with the acknowledgement and the extraEnv entry: want the render refused, err=%v out=%.300s", err, out)
+	}
+
+	// Entry removed (step 1 of the order): the same switch-off values render, and the digest reaches the Jobs.
+	docs, out, err := renderAuth(t, phaseArgs(4, append([]string{"--set", "goApi.enabled=true"}, off...)...)...)
+	if err != nil {
+		t.Fatalf("switch-off with the acknowledgement and no extraEnv entry: %v\n%.400s", err, out)
+	}
+	if got := strings.Join(jobArgs(t, authDoc(docs, "Job", "a-dev-health-auth-migrate")), " "); !strings.Contains(got, ssoOffAckDigest) {
+		t.Errorf("auth-migrate args = %q, want the acknowledgement digest", got)
+	}
+}

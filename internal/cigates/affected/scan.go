@@ -637,15 +637,6 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if *printTables {
-		gen := generatedRows(reads)
-		for _, file := range generatedFiles {
-			for _, row := range sortedKeys(gen[file]) {
-				fmt.Fprintln(stdout, file+"\t"+row)
-			}
-		}
-		return 0
-	}
 	if *listSpreads {
 		var sites []string
 		for _, r := range reads {
@@ -682,6 +673,16 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if *printTables {
+		// Printed only after loadTables and setGenerated: a committed scan table or a row the planner refuses fails here too.
+		gen := generatedRows(reads)
+		for _, file := range generatedFiles {
+			for _, row := range sortedKeys(gen[file]) {
+				fmt.Fprintln(stdout, file+"\t"+row)
+			}
+		}
+		return 0
 	}
 	g := checkReads(*root, t, reads)
 	if *checkCallGraph && !*write {

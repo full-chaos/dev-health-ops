@@ -195,6 +195,8 @@ func TestSetGeneratedBuildsTheScanTablesFromTheReads(t *testing.T) {
 		{"unclean_package", Read{Package: "../d", File: "d/d.go", Kind: ReadDyn}, `dynreads.tsv:1: package "../d" is not a clean repository path`},
 		{"padded_pattern", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: " *.md"}, "patterns.tsv:1: empty or padded field"},
 		{"pattern_with_a_tab", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: "a\tb.md"}, "patterns.tsv:1: want 3 tab-separated fields, got 4"},
+		{"walk_root_with_a_newline", Read{Package: "w", File: "w/w_test.go", Kind: ReadWalk, Root: "docs/a\nb", Depth: depthTree, Filter: "*"}, "walks.tsv:1: a field holds a line break"},
+		{"pattern_with_a_carriage_return", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: "a\rb.md"}, "patterns.tsv:1: a field holds a line break"},
 	} {
 		if err := (&tables{}).setGenerated([]Read{c.read}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want an error holding %q", c.name, err, c.want)

@@ -423,6 +423,31 @@ func planReadsTables(t *testing.T, root string) cmdResult {
 	return res
 }
 
+// plan-reads --print-tables prints only what the planner accepts: a committed scan table, or a scan row the planner
+// refuses (a line break in a walk root), fails it as it fails the plan.
+func TestPrintTablesRefusesWhatThePlannerRefuses(t *testing.T) {
+	const walk = "package x\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestWalk(t *testing.T) { _, _ = os.ReadDir(\"../docs/a\\nb\") }\n"
+	for _, c := range []struct {
+		name string
+		head map[string]string
+		want string
+	}{
+		{"committed_scan_table", map[string]string{"internal/cigates/affected/edges.tsv": "# stale\n"}, "edges.tsv: the scan tables are made from the code"},
+		{"walk_root_with_a_line_break", map[string]string{"x/x_walk_test.go": walk}, "a field holds a line break"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, err := newVerdictFixture(t.TempDir(), c.head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := cmdSpec{dir: f.root, env: gitEnv}.run(cigate(t), "plan-reads", "--root", f.root, "--print-tables")
+			if out := res.stdout + res.stderr; res.code != 1 || !strings.Contains(out, c.want) {
+				t.Fatalf("plan-reads --print-tables: exit %d, want 1 and %q:\n%s", res.code, c.want, out)
+			}
+		})
+	}
+}
+
 const (
 	plantedLiteralReader = "package p\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\nfunc read() ([]byte, error) {\n\treturn os.ReadFile(filepath.Join(\"..\", \"docs\", \"a.md\"))\n}\n"
 	plantedSlashReader   = "package s\n\nvar doc = \"../../docs/a.md\"\n"

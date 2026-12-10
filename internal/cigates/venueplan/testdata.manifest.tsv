@@ -1,0 +1,12 @@
+# Every file under internal/cigates/venueplan/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
+# python-recorded set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
+# header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
+139a3431d364517b412b9a7e9306095c24d3abfdd3f0388f9cefc12f14478f56	hand-written	parity/139a3431d364/rows.tsv
+6d081a33bcb374ead5825a37027127ae735901cff96f5cc43358065960aedfd0	hand-written	parity/139a3431d364/weights.tsv
+c249517071c203bdd6c7a14176bb8a95dd3329f825800de4c510961aa47cf09d	hand-written	parity/c249517071c2/rows.tsv
+87a7b91e2c37ed567273d551c40b06cdab1c7156e7fe4f4c3d3cd1dc2cc11253	hand-written	parity/c249517071c2/weights.tsv
+ea4698e7c42b521a606f26ff23ad702dd8b7533e7ff559790b62384932cb5d2a	hand-written	parity/ea4698e7c42b/rows.tsv
+6249b020d0024a7d3b7f68ee042ed979776cfeea9764053de7b88e1a04737af9	hand-written	parity/ea4698e7c42b/weights.tsv
+21c92ac79c5547ce39b37d27bb977af6fbf044c8b5edba789dff9934513f7444	hand-written	parity/expected.tsv
+e861c99a95be72eeb46a053246a2e3bf97861fd40b185c56853332b031a3de8d	hand-written	parity/synthetic/rows.tsv
+4634caa72e08482f34e517584cee2f123ae6b00ec2a12ff2d696211c0b7e3313	hand-written	parity/synthetic/weights.tsv

@@ -144,10 +144,12 @@ func TestWeightsBalanceTheLegsAndNeverDropARow(t *testing.T) {
 func TestWeightsParseLikeTheAwkPlanner(t *testing.T) {
 	t.Parallel()
 	w := venueplan.ParseWeights("# header\n  # indented comment\n\n\t\ninternal/a\tTestA1\t30s\ninternal/a\tTestA2\t12.7\tunmeasured\ninternal/a\tTestA3\nnot-a-number-row\tTestA4\tabc\ninternal/a\tTestA1\t45\n   \ninternal/a\tTestA5\t1e2")
-	want := venueplan.Weights{
-		{Pkg: "internal/a", Test: "TestA1"}: 45, {Pkg: "internal/a", Test: "TestA2"}: 12.7, {Pkg: "internal/a", Test: "TestA3"}: 0,
-		{Pkg: "not-a-number-row", Test: "TestA4"}: 0, {Pkg: "internal/a", Test: "TestA5"}: 100,
-	}
+	want := venueplan.Weights{}
+	want[venueplan.Row{Pkg: "internal/a", Test: "TestA1"}] = 45
+	want[venueplan.Row{Pkg: "internal/a", Test: "TestA2"}] = 12.7
+	want[venueplan.Row{Pkg: "internal/a", Test: "TestA3"}] = 0
+	want[venueplan.Row{Pkg: "not-a-number-row", Test: "TestA4"}] = 0
+	want[venueplan.Row{Pkg: "internal/a", Test: "TestA5"}] = 100
 	if !reflect.DeepEqual(w, want) {
 		t.Fatalf("weights %v, want %v", w, want)
 	}

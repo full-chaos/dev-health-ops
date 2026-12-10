@@ -47,6 +47,7 @@ func errorEchoPaths(value pyjson.Value, at []string, out [][]string) [][]string 
 		for _, key := range typed.Keys() {
 			if hasType && hasLoc && (key == "input" || key == "ctx") {
 				out = append(out, append(append([]string{}, at...), key))
+				continue
 			}
 			member, _ := typed.Get(key)
 			out = errorEchoPaths(member, append(append([]string{}, at...), key), out)

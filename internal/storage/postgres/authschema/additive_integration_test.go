@@ -284,6 +284,11 @@ func redefinedRegression(key, was, now string) string {
 	return fmt.Sprintf("constraint %s redefined %q -> %q", key, was, now)
 }
 
+// entitlementSnapshotsDropped is the reason of every 0062 exemption: the whole table goes, with its columns,
+// constraints, indexes and guard triggers.
+const entitlementSnapshotsDropped = "ACP-ADR-07 is superseded (owner, 2026-12-09): entitlements are enforced per service by " +
+	"licensing.OrgHasFeature. The table never had a writer, and the migration refuses a table that holds a row (CHAOS-15230)"
+
 var additiveExemptions = []additiveExemption{
 	{
 		version:    10,
@@ -527,6 +532,121 @@ var additiveExemptions = []additiveExemption{
 		regression: `constraint credential_registry.credential_registry_credential_class_closed redefined "CHECK ((credential_class = ANY (ARRAY['acr_browser_refresh_token'::text, 'acr_client_credential'::text, 'acr_device_flow_code'::text, 'acr_web_assertion'::text, 'acr_workload_identity_exchange'::text, 'auth_js_browser_session'::text, 'effective_principal_envelope'::text, 'email_verification_token'::text, 'external_push_ingest_token'::text, 'github_app_installation_token'::text, 'github_webhook_signature'::text, 'gitlab_webhook_signature'::text, 'impersonation_session'::text, 'infrastructure_deployment_credentials'::text, 'internal_svc_acr_token'::text, 'internal_svc_authsess_token'::text, 'internal_svc_worker_token'::text, 'jira_webhook_signature'::text, 'kubernetes_sa_token_exchange'::text, 'license_key'::text, 'link_credential'::text, 'llm_api_keys'::text, 'ops_access_token_hs256'::text, 'ops_refresh_token'::text, 'org_context_header'::text, 'org_invite_token'::text, 'pagerduty_oauth_credential'::text, 'pagerduty_webhook_signature'::text, 'password_reset_token'::text, 'refresh_credential'::text, 'service_account_key'::text, 'service_account_token'::text, 'social_oauth_exchange'::text, 'sso_oidc_exchange'::text, 'sso_saml_exchange'::text, 'stripe_webhook_signature'::text, 'user_access_token'::text, 'worker_operational_bridge_token'::text, 'workload_bootstrap_credential'::text, 'workload_token'::text])))" -> "CHECK ((credential_class = ANY (ARRAY['acr_browser_refresh_token'::text, 'acr_client_credential'::text, 'acr_device_flow_code'::text, 'acr_web_assertion'::text, 'acr_workload_identity_exchange'::text, 'auth_js_browser_session'::text, 'effective_principal_envelope'::text, 'email_verification_token'::text, 'external_push_ingest_token'::text, 'github_app_installation_token'::text, 'github_webhook_signature'::text, 'gitlab_webhook_signature'::text, 'impersonation_session'::text, 'infrastructure_deployment_credentials'::text, 'internal_svc_acr_token'::text, 'internal_svc_authsess_token'::text, 'internal_svc_worker_token'::text, 'jira_webhook_signature'::text, 'kubernetes_sa_token_exchange'::text, 'license_key'::text, 'link_credential'::text, 'llm_api_keys'::text, 'oauth_authorization_code'::text, 'oauth_consent_csrf_token'::text, 'ops_access_token_hs256'::text, 'ops_refresh_token'::text, 'org_context_header'::text, 'org_invite_token'::text, 'pagerduty_oauth_credential'::text, 'pagerduty_webhook_signature'::text, 'password_reset_token'::text, 'refresh_credential'::text, 'service_account_key'::text, 'service_account_token'::text, 'social_oauth_exchange'::text, 'sso_oidc_exchange'::text, 'sso_saml_exchange'::text, 'stripe_webhook_signature'::text, 'user_access_token'::text, 'worker_operational_bridge_token'::text, 'workload_bootstrap_credential'::text, 'workload_token'::text])))"`,
 		reason: "credential_class admits oauth_authorization_code and oauth_consent_csrf_token; the redefined list is " +
 			"the 0050 list plus those two values, so it only widens (CHAOS-12400)",
+	},
+	{
+		version:    62,
+		regression: `column entitlement_snapshots.created_at disappeared`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `column entitlement_snapshots.digest disappeared`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `column entitlement_snapshots.document disappeared`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `column entitlement_snapshots.effective_from disappeared`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `column entitlement_snapshots.effective_to disappeared`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `column entitlement_snapshots.id disappeared`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `column entitlement_snapshots.organization_id disappeared`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `column entitlement_snapshots.sequence disappeared`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `constraint entitlement_snapshots.entitlement_snapshots_created_at_not_null dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `constraint entitlement_snapshots.entitlement_snapshots_digest_not_null dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `constraint entitlement_snapshots.entitlement_snapshots_document_not_null dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `constraint entitlement_snapshots.entitlement_snapshots_effective_from_not_null dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `constraint entitlement_snapshots.entitlement_snapshots_id_not_null dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `constraint entitlement_snapshots.entitlement_snapshots_organization_id_fkey dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `constraint entitlement_snapshots.entitlement_snapshots_organization_id_not_null dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `constraint entitlement_snapshots.entitlement_snapshots_pkey dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `constraint entitlement_snapshots.entitlement_snapshots_sequence_not_null dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `index entitlement_snapshots_effective_idx dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `index entitlement_snapshots_org_sequence_key dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `index entitlement_snapshots_pkey dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `relation entitlement_snapshots disappeared`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `trigger entitlement_snapshots.entitlement_snapshots_commit_guard dropped`,
+		reason:     entitlementSnapshotsDropped,
+	},
+	{
+		version:    62,
+		regression: `trigger entitlement_snapshots.entitlement_snapshots_truncate_guard dropped`,
+		reason:     entitlementSnapshotsDropped,
 	},
 }
 

@@ -455,8 +455,8 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, sinceUtc, un
 // team_repo_ownership), never person membership.
 type Scope struct {
 	RepoIDs []string
-	// TeamIDs are team ids; blank ids are dropped, and no ids left means no team scope. A team that owns no
-	// repository matches no row.
+	// TeamIDs are team ids; blank ids are dropped beside real ids, and a list of only blank ids matches no row (no ids
+	// at all is no team scope). A team that owns no repository matches no row.
 	TeamIDs []string
 	// AsOf is the one instant the ownership is read at; zero means the request's clock (timewindow.RequestToday).
 	AsOf time.Time

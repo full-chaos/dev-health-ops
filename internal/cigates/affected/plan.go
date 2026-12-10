@@ -360,8 +360,12 @@ func plan(in planInput) (Verdict, error) {
 		boundedReads(t, scanned, nonGo, sel, importPath)
 	}
 	changedPaths := append(append([]string{}, goPaths...), nonGo...)
-	// A code-scope site the tool cannot bound runs only in the programs that reach it (reach.d): their packages are
-	// selected (and every key that runs one). A site reach.d does not place selects its reverse import closure.
+	// storeUsed: a site used the stored reachers of a reach store, so the packages that changed since the store
+	// (closure of Δ, selectReach) are selected below.
+	storeUsed := false
+	// A code-scope site the tool cannot bound runs only in the programs that reach it (reach.d, or the reach store of
+	// --reach-store: selectReach): their packages are selected (and every key that runs one). A site they do not place
+	// selects its reverse import closure.
 	// A Markdown-only pull request drops the unbounded sites (the merge queue runs the full plan) but keeps those
 	// with positive Markdown evidence: a walk whose gate passes a changed file, a pattern that matches one (patterns.tsv).
 	var unboundedAll func(r siteRow, why string)
@@ -380,9 +384,13 @@ func plan(in planInput) (Verdict, error) {
 			sel.closure(importPath(r.pkg), why)
 			return
 		}
+		from := "reach.d"
+		if t.reachSel != nil {
+			from, storeUsed = "reach store", true
+		}
 		for _, p := range sortedKeys(rs) {
 			if p != reachNone {
-				sel.only(importPath(p), why+", reached from "+p+" (reach.d)")
+				sel.only(importPath(p), why+", reached from "+p+" ("+from+")")
 			}
 		}
 	}
@@ -445,6 +453,13 @@ func plan(in planInput) (Verdict, error) {
 					unboundedAll(pr.siteRow, "patterns.tsv "+pr.pkg+" "+pr.site+" reads "+pr.pattern+" ("+p+")")
 					break
 				}
+			}
+		}
+	}
+	if storeUsed {
+		for _, d := range t.reachSel.delta {
+			if e, ok := packages[d]; ok {
+				sel.closure(e.ImportPath, "reach store: "+d+" differs from the store tree (closure of Δ)")
 			}
 		}
 	}
@@ -598,9 +613,18 @@ func planVerdictFrom(scan func(root string) ([]Read, error), args []string, stdo
 	fs.String("base", "", "base sha of the change set (kept for the callers; the verdict reads no file at the base)")
 	goFilesFull := fs.Bool("go-files-full", false, "a change set with any .go file is FULL (the go-quality legs then run no package subset)")
 	mdBounded := fs.Bool("md-bounded", false, "a pull_request whose every changed path is a Markdown file (no testdata, no go:embed target) plans only the bounded readers of those files and the unbounded sites with Markdown evidence")
+	storeP := fs.String("reach-store", "", "reach store file, or a directory holding "+reachStoreName+" (plan-reads --reach-store-out of a main push): the code-scope sites use its rows instead of reach.d (selectReach); missing or unreadable: the closure of every site")
+	storeSHA := fs.String("reach-store-sha", "", "with --reach-store: the commit the store was computed for (S)")
+	mergeBase := fs.String("merge-base", "", "with --reach-store: the merge base of the change set (B); the store is refused when go.mod, go.sum, go.work* or a compiled non-Go file differs between S and B")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	storeMode := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "reach-store" || f.Name == "reach-store-sha" || f.Name == "merge-base" {
+			storeMode = true
+		}
+	})
 	if *event == "" || *changedP == "" || *golistP == "" || *keysP == "" || *root == "" {
 		fmt.Fprintln(stderr, "plan-verdict: --event, --changed, --golist, --keys and --root are required")
 		return 2
@@ -644,6 +668,11 @@ func planVerdictFrom(scan func(root string) ([]Read, error), args []string, stdo
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
+		var store reachStoreInput
+		if storeMode {
+			store = openReachStore(*root, *storeP, *storeSHA, *mergeBase, listedDirs(*root, golist))
+			fmt.Fprintf(stderr, "reach store %s: %s\n", short12(*storeSHA), store.status)
+		}
 		// The scan is the cost of the call (parsing every Go source): it runs only for a verdict that reaches the guard.
 		var scanned []Read
 		in.scanned = &scanned
@@ -655,6 +684,9 @@ func planVerdictFrom(scan func(root string) ([]Read, error), args []string, stdo
 			scanned = reads
 			if err := tb.setGenerated(reads); err != nil {
 				return nil, err
+			}
+			if storeMode {
+				tb.setReachStore(store.store, store.unusable, store.delta, reads)
 			}
 			return checkReads(*root, tb, reads).defects, nil
 		}
@@ -681,6 +713,165 @@ func planVerdictFrom(scan func(root string) ([]Read, error), args []string, stdo
 		fmt.Fprintln(stdout, "FULL "+strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace(v.Reason))
 	}
 	return 0
+}
+
+// reachStoreInput is a reach store opened for a head tree: the store, or why it is not used (a miss or a refusal), Δ,
+// and the tail of the `reach store <sha12>:` line (exact, ancestor+Δ <n>, miss (<why>) or refused (<why>)).
+type reachStoreInput struct {
+	store    *reachStore
+	unusable string
+	delta    []string
+	status   string
+}
+
+// compiledExts are the non-Go files the go command compiles or links into a package (go list CFiles, CXXFiles, MFiles,
+// HFiles, FFiles, SFiles, SwigFiles, SwigCXXFiles, SysoFiles): a change hides calls from the scan of the Go sources.
+var compiledExts = map[string]bool{".s": true, ".S": true, ".sx": true, ".c": true, ".h": true, ".hh": true, ".hpp": true,
+	".hxx": true, ".cc": true, ".cpp": true, ".cxx": true, ".m": true, ".f": true, ".F": true, ".for": true, ".f90": true,
+	".swig": true, ".swigcxx": true, ".syso": true}
+
+// moduleOrCompiled reports whether p is a module file (go.mod, go.sum, go.work*) or a compiled non-Go file.
+func moduleOrCompiled(p string) bool {
+	base := path.Base(p)
+	return goModFiles[base] || strings.HasPrefix(base, "go.work") || compiledExts[path.Ext(base)]
+}
+
+// openReachStore reads the store at storePath (a file, or a directory holding reachStoreName) computed for commit sha and
+// checks it against the head tree root and the merge base: the store is refused when its header (schema, digest, sha)
+// does not hold, or when a module or compiled file differs between S and B; Δ is the package directories (listed: the go
+// list of the head) that own a .go file differing between S and HEAD. A .go file under testdata, or in a directory the
+// head no longer has, adds nothing; one in any other directory the go list does not hold refuses the store.
+func openReachStore(root, storePath, sha, mergeBase string, listed map[string]bool) reachStoreInput {
+	miss := func(why string) reachStoreInput { return reachStoreInput{unusable: "miss", status: "miss (" + why + ")"} }
+	refuse := func(why string) reachStoreInput { return reachStoreInput{unusable: "refused", status: "refused (" + why + ")"} }
+	if storePath == "" {
+		return miss("no store given")
+	}
+	if sha == "" {
+		return miss("no store commit given")
+	}
+	file := storePath
+	if fi, err := os.Stat(storePath); err == nil && fi.IsDir() {
+		file = filepath.Join(storePath, reachStoreName)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return miss("no readable store")
+	}
+	st, why := parseReachStore(raw)
+	if st == nil {
+		return refuse(why)
+	}
+	if st.sha != sha {
+		return refuse("the store was written for commit " + short12(st.sha) + ", not " + short12(sha))
+	}
+	if mergeBase == "" {
+		return refuse("no merge base given")
+	}
+	sb, err := gitDiffNames(root, sha, mergeBase)
+	if err != nil {
+		return refuse("cannot diff the store tree and the merge base: " + err.Error())
+	}
+	for _, p := range sb {
+		if moduleOrCompiled(p) {
+			return refuse(p + " differs between the store tree and the merge base")
+		}
+	}
+	sh, err := gitDiffNames(root, sha, "HEAD")
+	if err != nil {
+		return refuse("cannot diff the store tree and the head: " + err.Error())
+	}
+	delta := map[string]bool{}
+	for _, p := range sh {
+		if !strings.HasSuffix(p, ".go") || inTestdata(p) {
+			continue
+		}
+		d := path.Dir(p)
+		if listed[d] {
+			delta[d] = true
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(d))); err != nil {
+			continue // the head has no such directory: no program of the head builds it
+		}
+		return refuse(p + " differs between the store tree and the head and is in no listed package")
+	}
+	in := reachStoreInput{store: st, delta: sortedKeys(delta), status: fmt.Sprintf("ancestor+Δ %d", len(delta))}
+	if a, b := gitRevParse(root, sha), gitRevParse(root, mergeBase); a != "" && a == b {
+		in.status = "exact"
+	}
+	return in
+}
+
+// gitDiffNames is every path that differs between two commits of the checkout at root (renames as a delete and an add).
+func gitDiffNames(root, from, to string) ([]string, error) {
+	out, err := exec.Command("git", "-C", root, "diff", "--no-renames", "--name-only", "-z", from, to, "--").Output()
+	if err != nil {
+		return nil, fmt.Errorf("git diff %s %s: %w", short12(from), short12(to), err)
+	}
+	var paths []string
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
+// gitRevParse is the commit rev names in the checkout at root, "" when it names none.
+func gitRevParse(root, rev string) string {
+	out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", rev+"^{commit}").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// storeCommit is the commit a store computed from the tree at root is for: HEAD, when no Go, module or compiled file of
+// the tree differs from it (tracked or untracked).
+func storeCommit(root string) (string, error) {
+	sha := gitRevParse(root, "HEAD")
+	if sha == "" {
+		return "", fmt.Errorf("%s is not a git checkout with a HEAD commit", root)
+	}
+	out, err := exec.Command("git", "-C", root, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+	if err != nil {
+		return "", fmt.Errorf("git status: %w", err)
+	}
+	for _, rec := range strings.Split(string(out), "\x00") {
+		p := rec
+		if len(rec) > 3 && rec[2] == ' ' {
+			p = rec[3:]
+		}
+		if p != "" && (strings.HasSuffix(p, ".go") || moduleOrCompiled(p)) {
+			return "", fmt.Errorf("%s differs from HEAD: the store would not be the tree of a commit", p)
+		}
+	}
+	return sha, nil
+}
+
+// listedDirs is the repository directory of every package of a go list output.
+func listedDirs(root string, golist []goListEntry) map[string]bool {
+	out := map[string]bool{}
+	for _, e := range golist {
+		if strings.Contains(e.ImportPath, " ") || e.ForTest != "" || e.Dir == "" || strings.HasSuffix(e.ImportPath, ".test") {
+			continue
+		}
+		if rel, err := filepath.Rel(root, e.Dir); err == nil {
+			out[filepath.ToSlash(rel)] = true
+		}
+	}
+	return out
+}
+
+func short12(sha string) string {
+	if sha == "" {
+		return "-"
+	}
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
 }
 
 // symlinkTargets is the repository path every tracked symlink points at ("." for one that leaves the repository or

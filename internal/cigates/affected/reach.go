@@ -1,6 +1,8 @@
 package affected
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +14,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -101,6 +104,28 @@ func codeSites(reads []Read) map[string][]Read {
 			k := r.Package + "\t" + path.Base(r.File)
 			out[k] = append(out[k], r)
 		}
+	}
+	return out
+}
+
+// siteFingerprint is the read fingerprint of one code-scope site (its reads in codeSites): one short hash per unbounded
+// read, of its kind, line, literal and root or target, sorted and unique. The reach store keeps it beside the rows
+// (`#site` lines), and the plan uses the stored reachers of a site only when every head fingerprint of the site is among
+// the stored ones (selectReach): a read the store did not see may run in a program the store did not record.
+func siteFingerprint(reads []Read) []string {
+	set := map[string]bool{}
+	for _, r := range reads {
+		sum := sha256.Sum256([]byte(r.Kind + "\x00" + strconv.Itoa(r.Line) + "\x00" + r.Literal + "\x00" + r.Root + "\x00" + r.Target))
+		set[hex.EncodeToString(sum[:8])] = true
+	}
+	return sortedKeys(set)
+}
+
+// siteFingerprints is siteFingerprint of every code-scope site of reads, by package<TAB>site.
+func siteFingerprints(reads []Read) map[string][]string {
+	out := map[string][]string{}
+	for k, rs := range codeSites(reads) {
+		out[k] = siteFingerprint(rs)
 	}
 	return out
 }

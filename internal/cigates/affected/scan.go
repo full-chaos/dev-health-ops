@@ -488,17 +488,18 @@ func checkReads(root string, t *tables, reads []Read) guardResult {
 			delete(add, row) // the code row covers the tests' reads too
 		}
 	}
-	// reach.d places every code-scope site and no other; its reachers are checked by plan-reads --reach.
+	// reach.d places every code-scope site and no other; its reachers are checked by plan-reads --reach. A plan that
+	// reads a reach store (t.reachSel) does not read reach.d.
 	sites := codeSites(reads)
 	for _, k := range sortedKeys(sites) {
-		if _, ok := t.reach[k]; !ok {
+		if _, ok := t.reach[k]; !ok && t.reachSel == nil {
 			pkg := strings.SplitN(k, "\t", 2)[0]
 			report(fmt.Sprintf("%s: %s has no %s/%s row; run cigate plan-reads --root . --write", pkg, sites[k][0], reachDir, reachFileOf(pkg)))
 		}
 	}
 	for _, row := range sortedKeys(t.reachRows) {
 		f := strings.SplitN(row, "\t", 3)
-		if _, ok := sites[f[0]+"\t"+f[1]]; !ok {
+		if _, ok := sites[f[0]+"\t"+f[1]]; !ok && t.reachSel == nil {
 			report(fmt.Sprintf("%s: %s names no code-scope site the tool cannot bound; run cigate plan-reads --root . --write", t.reachRows[row], row))
 		}
 	}
@@ -592,7 +593,8 @@ func codeOnly(classes map[string]string) map[string]string {
 // PlanReads is the guard of the read tables: it fails, naming each one, when a Go package reads a path of a declared
 // class without a reads.tsv row that covers it, or when reach.d does not place exactly the code-scope sites. The scan
 // tables (walks, dynreads, edges, patterns) are made from the code on each run and are never files. With --write it
-// writes reach.d from the code first.
+// writes reach.d from the code first. --reach-store-out writes the reach store of the tree (main push), and
+// --reach-assert fails when the head's call graph finds a reacher outside the selection plan-verdict makes from a store.
 func PlanReads(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("plan-reads", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -606,11 +608,20 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 	printKey := fs.Bool("print-reach-key", false, "print the input hash of the call graph and exit")
 	printTables := fs.Bool("print-tables", false, "print the scan tables the code calls for (table<TAB>row, sorted: walks.tsv, dynreads.tsv, edges.tsv, patterns.tsv) and exit")
 	budget := fs.Int64("reach-budget-mib", reachBudgetMiB, "fail when a reach computation's peak RSS is over this many MiB")
+	storeOut := fs.String("reach-store-out", "", "compute the reach rows of the tree (a clean checkout of a commit) and write them with the site fingerprints as DIR/"+reachStoreName+" (schema "+reachCacheSchema+"; main push)")
+	assertStore := fs.String("reach-assert", "", "reach store file or directory: fail, one line per site, when a reacher the call graph of the head finds is outside the selection plan-verdict --reach-store makes from it (needs --reach-store-sha and --golist)")
+	storeSHA := fs.String("reach-store-sha", "", "with --reach-assert: the commit the store was computed for")
+	golistP := fs.String("golist", "", "with --reach-assert: go list -test -json output of the head")
+	mergeBase := fs.String("merge-base", "", "with --reach-assert: the merge base the plan refuses the store against (default HEAD)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *root == "" {
 		fmt.Fprintln(stderr, "plan-reads: --root is required")
+		return 2
+	}
+	if *assertStore != "" && (*storeSHA == "" || *golistP == "") {
+		fmt.Fprintln(stderr, "plan-reads: --reach-assert needs --reach-store-sha and --golist")
 		return 2
 	}
 	absRoot, err := filepath.Abs(*root)
@@ -650,18 +661,29 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
+	// fresh is the reach rows of the tree, computed at most once for --write, --reach, --reach-assert and --reach-store-out.
+	var fresh map[string]bool
+	compute := func() (map[string]bool, error) {
+		if fresh == nil {
+			rows, st, err := reachRows(*root, reads)
+			if err != nil {
+				return nil, err
+			}
+			printReachStats(stdout, st)
+			if err := checkReachBudget(st, *budget); err != nil {
+				return nil, err
+			}
+			fresh = rows
+		}
+		return fresh, nil
+	}
 	if *write {
-		rows, st, err := reachRows(*root, reads)
+		rows, err := compute()
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
 		if err := writeReach(dir, rows); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		printReachStats(stdout, st)
-		if err := checkReachBudget(st, *budget); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -685,13 +707,29 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	g := checkReads(*root, t, reads)
+	var rows map[string]bool // the reach rows of the tree: computed, or of a --reach-cache store of the same input hash
 	if *checkCallGraph && !*write {
-		defects, err := checkReachStored(*root, *reachCache, *reachFresh, *budget, t, reads, len(g.defects) == 0, stdout)
+		defects, used, err := checkReachStored(*root, *reachCache, *reachFresh, t, reads, len(g.defects) == 0, stdout, compute)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		rows = used
+		g.defects = append(g.defects, defects...)
+	}
+	if *assertStore != "" {
+		defects, err := assertReach(*root, *assertStore, *storeSHA, *mergeBase, *golistP, reads, compute, stdout)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
 		g.defects = append(g.defects, defects...)
+	}
+	if *storeOut != "" {
+		if err := writeStoreOut(*root, *storeOut, rows, reads, compute, stdout); err != nil {
+			fmt.Fprintln(stderr, "plan-reads: --reach-store-out:", err)
+			return 1
+		}
 	}
 	for _, d := range g.defects {
 		fmt.Fprintln(stdout, d)
@@ -715,8 +753,9 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 }
 
 // checkReachStored is checkReach with the reach store of --reach-cache: a store of the same input hash stands in for the
-// computation and is compared with reach.d like it; a green computed run stores its rows. Any doubt recomputes.
-func checkReachStored(root, cacheDir string, fresh bool, budgetMiB int64, t *tables, reads []Read, readsGreen bool, stdout io.Writer) ([]string, error) {
+// computation and is compared with reach.d like it; a green computed run stores its rows. Any doubt recomputes. It
+// returns the rows it compared.
+func checkReachStored(root, cacheDir string, fresh bool, t *tables, reads []Read, readsGreen bool, stdout io.Writer, compute func() (map[string]bool, error)) ([]string, map[string]bool, error) {
 	key := ""
 	if cacheDir != "" {
 		k, err := reachKey(root)
@@ -730,30 +769,181 @@ func checkReachStored(root, cacheDir string, fresh bool, budgetMiB int64, t *tab
 		rows, reason, ok := loadReachStore(cacheDir, key)
 		if ok {
 			fmt.Fprintf(stdout, "plan-reads: reach: reused for input hash %s\n", key)
-			return reachDefects(t, rows), nil
+			return reachDefects(t, rows), rows, nil
 		}
 		if reason != "" {
 			fmt.Fprintf(stdout, "plan-reads: reach: store refused (%s): computed\n", reason)
 		}
 	}
-	want, st, err := reachRows(root, reads)
+	want, err := compute()
 	if err != nil {
-		return nil, err
-	}
-	printReachStats(stdout, st)
-	if err := checkReachBudget(st, budgetMiB); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defects := reachDefects(t, want)
 	if key != "" {
 		fmt.Fprintf(stdout, "plan-reads: reach: computed for input hash %s\n", key)
 		if len(defects) == 0 && readsGreen {
-			if err := writeReachStore(cacheDir, key, want); err != nil {
+			if err := writeReachStore(reachStoreFile(cacheDir, key), key, "-", want, siteFingerprints(reads)); err != nil {
 				fmt.Fprintf(stdout, "plan-reads: reach: store not written: %v\n", err)
 			}
 		}
 	}
+	return defects, want, nil
+}
+
+// writeStoreOut writes the reach store of the tree at root (a clean checkout of a commit) as dir/reachStoreName: rows
+// (computed when nil) and the fingerprint of every code-scope site.
+func writeStoreOut(root, dir string, rows map[string]bool, reads []Read, compute func() (map[string]bool, error), stdout io.Writer) error {
+	sha, err := storeCommit(root)
+	if err != nil {
+		return err
+	}
+	if rows == nil {
+		if rows, err = compute(); err != nil {
+			return err
+		}
+	}
+	key, err := reachKey(root)
+	if err != nil {
+		fmt.Fprintf(stdout, "plan-reads: reach store: no input hash (%v)\n", err)
+		key = "-"
+	}
+	sites := siteFingerprints(reads)
+	file := filepath.Join(dir, reachStoreName)
+	if err := writeReachStore(file, key, sha, rows, sites); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "plan-reads: reach store %s: wrote %s (%d row(s), %d site(s))\n", short12(sha), file, len(rows), len(sites))
+	return nil
+}
+
+// assertReach is the pull request check of the reach store (CHAOS-15209): the reachers the call graph of the head finds
+// for each code-scope site must be inside the selection plan-verdict makes from the store (selectReach): the stored
+// reachers or a program that links a package of Δ, or, for a site that selects its closure, a program that links the
+// site's package. It computes nothing when the store is not used (the plan selects every closure) or when no Go, module
+// or compiled file differs between the store tree and the head.
+func assertReach(root, storePath, sha, mergeBase, golistPath string, reads []Read, compute func() (map[string]bool, error), stdout io.Writer) ([]string, error) {
+	golist, err := readGoList(golistPath)
+	if err != nil {
+		return nil, err
+	}
+	if mergeBase == "" {
+		mergeBase = "HEAD"
+	}
+	dirs := listedDirs(root, golist)
+	in := openReachStore(root, storePath, sha, mergeBase, dirs)
+	fmt.Fprintf(stdout, "plan-reads: reach-assert: reach store %s: %s\n", short12(sha), in.status)
+	if in.store == nil {
+		fmt.Fprintln(stdout, "plan-reads: reach-assert: skipped: the plan selects the closure of every site")
+		return nil, nil
+	}
+	names, err := gitDiffNames(root, sha, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+	for _, p := range names {
+		changed = changed || strings.HasSuffix(p, ".go") || moduleOrCompiled(p)
+	}
+	if !changed {
+		fmt.Fprintf(stdout, "plan-reads: reach-assert: skipped: no Go, module or compiled file differs between %s and HEAD\n", short12(sha))
+		return nil, nil
+	}
+	rows, err := compute()
+	if err != nil {
+		return nil, err
+	}
+	sel := selectReach(in.store, "", in.delta, reads)
+	imp, links := goListLinks(root, golist)
+	reachers := map[string]map[string]bool{}
+	for row := range rows {
+		f := strings.SplitN(row, "\t", 3)
+		k := f[0] + "\t" + f[1]
+		if reachers[k] == nil {
+			reachers[k] = map[string]bool{}
+		}
+		reachers[k][f[2]] = true
+	}
+	var defects []string
+	for _, k := range sortedKeys(reachers) {
+		pkg, site, _ := strings.Cut(k, "\t")
+		closure := map[string]bool{} // the import paths whose reverse closure the plan selects for k
+		if _, ok := sel.closure[k]; ok {
+			closure[imp(pkg)] = true
+		}
+		if sel.usesStore() {
+			for _, d := range sel.delta {
+				closure[imp(d)] = true
+			}
+		}
+		var missed []string
+		for _, r := range sortedKeys(reachers[k]) {
+			switch {
+			case r == reachNone, sel.stored[k][r]:
+			case r == reachAny:
+				if !closure[imp(pkg)] {
+					missed = append(missed, r)
+				}
+			default:
+				hit := false
+				for p := range links[r] {
+					hit = hit || closure[p]
+				}
+				if !hit {
+					missed = append(missed, r)
+				}
+			}
+		}
+		if len(missed) > 0 {
+			defects = append(defects, fmt.Sprintf("reach-assert: %s %s: reacher(s) %s of the head are outside the selection from the store of %s (stored reachers %v, closure of %d package(s))",
+				pkg, site, strings.Join(missed, " "), short12(sha), sortedKeys(sel.stored[k]), len(closure)))
+		}
+	}
 	return defects, nil
+}
+
+// goListLinks is, for each package directory of a go list output, the import paths its test binary or its package (a
+// main program) links, itself included, and the import path of a directory.
+func goListLinks(root string, golist []goListEntry) (func(dir string) string, map[string]map[string]bool) {
+	module := ""
+	dirOf := map[string]string{}
+	for _, e := range golist {
+		if strings.Contains(e.ImportPath, " ") || e.ForTest != "" || e.Dir == "" || strings.HasSuffix(e.ImportPath, ".test") {
+			continue
+		}
+		if module == "" && e.Module != nil {
+			module = e.Module.Path
+		}
+		if rel, err := filepath.Rel(root, e.Dir); err == nil {
+			dirOf[e.ImportPath] = filepath.ToSlash(rel)
+		}
+	}
+	links := map[string]map[string]bool{}
+	for _, e := range golist {
+		owner := e.ImportPath
+		if strings.HasSuffix(owner, ".test") && !strings.Contains(owner, " ") {
+			owner = strings.TrimSuffix(owner, ".test")
+		} else if strings.Contains(owner, " ") || e.ForTest != "" {
+			continue
+		}
+		d, ok := dirOf[owner]
+		if !ok {
+			continue
+		}
+		if links[d] == nil {
+			links[d] = map[string]bool{owner: true}
+		}
+		for _, dep := range e.Deps {
+			links[d][stripVariant(dep)] = true
+		}
+	}
+	imp := func(dir string) string {
+		if dir == "." {
+			return module
+		}
+		return module + "/" + dir
+	}
+	return imp, links
 }
 
 // reachBudgetMiB is the peak RSS a reach computation may use (--reach-budget-mib). The static leg runs it in 16 GiB: a

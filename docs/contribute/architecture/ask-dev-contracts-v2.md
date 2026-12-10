@@ -900,7 +900,7 @@ evidence.
   outcome) rather than `dev_source_requirement.v1` (the *a-priori*
   `mandatory | conditional | optional | not_applicable` declaration), since
   it describes what was observed, not what was required.
-- `.github/docs-legacy/architecture/` no longer exists in this branch (it
+- The old architecture archive no longer exists in this branch (it
   was removed and folded into `docs/` before this branch's base commit).
   This document lives in the current, mkdocs-governed home instead:
   `docs/contribute/architecture/`, listed in `mkdocs.yml` nav and

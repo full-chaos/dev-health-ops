@@ -44,6 +44,16 @@ func boolish(v any) bool {
 
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+// runHasLine reports whether one command line of a run value, comments and echo lines aside, is want.
+func runHasLine(run, want string) bool {
+	for _, l := range strings.Split(shellCommands(run), "\n") {
+		if squash(l) == want {
+			return true
+		}
+	}
+	return false
+}
+
 func isGhcrLogin(step yamlMap) bool {
 	return isDockerLoginAction(step) && withString(step, "registry") == "ghcr.io"
 }
@@ -80,7 +90,7 @@ func ghcrRetryOffenders(job yamlMap) []string {
 	}
 	fb := -1
 	for i, s := range steps {
-		if squash(asString(s["run"])) == ghcrFallbackRun {
+		if runHasLine(asString(s["run"]), ghcrFallbackRun) {
 			fb = i
 			break
 		}
@@ -93,7 +103,7 @@ func ghcrRetryOffenders(job yamlMap) []string {
 		if fb < login {
 			out = append(out, "the fallback step runs before the login action")
 		}
-		if id != "" && squash(asString(s["if"])) != fmt.Sprintf("steps.%s.outcome == 'failure'", id) {
+		if id != "" && !ifSame(asString(s["if"]), fmt.Sprintf("steps.%s.outcome == 'failure'", id)) {
 			out = append(out, fmt.Sprintf("the fallback step is not gated on steps.%s.outcome == 'failure' (got %q)", id, asString(s["if"])))
 		}
 		if boolish(s["continue-on-error"]) {
@@ -108,9 +118,9 @@ func ghcrRetryOffenders(job yamlMap) []string {
 		}
 	}
 	last := steps[len(steps)-1]
-	if squash(asString(last["run"])) != ghcrLogoutRun {
+	if !runHasLine(asString(last["run"]), ghcrLogoutRun) {
 		out = append(out, "the last step is not `"+ghcrLogoutRun+"`")
-	} else if squash(asString(last["if"])) != "always()" {
+	} else if !ifSame(asString(last["if"]), "always()") {
 		out = append(out, "the final logout step is not `if: always()`")
 	}
 	return out

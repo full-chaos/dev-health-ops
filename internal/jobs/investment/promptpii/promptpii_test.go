@@ -193,3 +193,131 @@ func TestLabeledValueSurvivesProsePass(t *testing.T) {
 		})
 	}
 }
+
+func TestProseResolverCases(t *testing.T) {
+	cases := []struct {
+		name   string
+		in     string
+		want   string
+		counts Counts
+	}{
+		{"r1 partial earlier match leaves a tail", "the password is aB7kQ1mV8sN6pL2xD4rT,xy9", "the password is [REDACTED]", Counts{Credentials: 1}},
+		{"r1 partial earlier match counts twice", "the password is aB7kQ1mV8sN6pL2xD4rT,tail1234", "the password is [REDACTED]", Counts{Credentials: 1}},
+		{"r1 mark inside quotes", `the password is "abcd1234!"`, `the password is "[REDACTED]"`, Counts{Credentials: 1}},
+		{"r1 eight bytes with the mark inside quotes", `the password is "abc1234!"`, `the password is "[REDACTED]"`, Counts{Credentials: 1}},
+		{"r1 leading star inside quotes", `the password is "*abc1234"`, `the password is "[REDACTED]"`, Counts{Credentials: 1}},
+		{"r1 date and mark inside quotes", `the password is "2026-10-13!"`, `the password is "[REDACTED]"`, Counts{Credentials: 1}},
+		{"r1 email value", "the token is alice1@corp.example, cc bob@corp.example", "the token is [email-1], cc [email-2]", Counts{Emails: 2}},
+		{"r1 phone value", "the passcode is 4155550132; call 2125550198", "the passcode is [phone-1]; call [phone-2]", Counts{Phones: 2}},
+		{"r1 package pin value", "the token is vite@beta.3", "the token is vite@beta.3", Counts{}},
+		{"r1 scoped pin value", "the token is @scope/pkg@v18.3.1", "the token is @scope/pkg@v18.3.1", Counts{}},
+		{"r1 placeholder inside an exempt path", "the token is /job2026/4155550132", "the token is /job2026/[phone-1]", Counts{Phones: 1}},
+		{"r1 assignment with a bad right side", "the pwd is db_conn=;abc1234", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"r1 url with a quote tail", `the pwd is https://example.com/a1234";def56789`, "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"r1 empty build identifier", "the pwd is v1.2.3+build9..abcd1234", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"r1 link word with a colon first", "Rewrite the passcode as: ABCD1234", "Rewrite the passcode as: ABCD1234", Counts{}},
+		{"r1 link word glued to the value first", "Rewrite the passcode as:ABCD1234", "Rewrite the passcode as:ABCD1234", Counts{}},
+		{"r1 glued filler past the cap", "the password has now been reset to is:abcd1234", "the password has now been reset to [REDACTED]", Counts{Credentials: 1}},
+		{"r1 word joiner starts the value", "the password is \u2060abcd1", "the password is [REDACTED]", Counts{Credentials: 1}},
+		{"r2 scoped pin with a bad tag", "the token is @scope/pkg@1234_bad; cc @alice12345", "the token is [REDACTED]; cc [user-1]", Counts{Credentials: 1, Mentions: 1}},
+		{"r2 mention with a lead mark", "the pwd is !@alice12345", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"r2 phone regex rejects the whole run", "the pwd is +14155550132 2026 2027", "the pwd is [REDACTED] 2026 2027", Counts{Credentials: 1}},
+		{"r2 nested parentheses", "(the pwd is (abc1234!))", "(the pwd is ([REDACTED]))", Counts{Credentials: 1}},
+		{"r2 apostrophe in a word", "It's set. The pwd is abc1234'", "It's set. The pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"r2 label inside a prose value", "the password is service2-token: hunterpass", "the password is service2-token: [REDACTED]", Counts{Credentials: 1}},
+		{"r2 prose inside a labeled value", `password="the token is abcd1234"`, "password=[REDACTED]", Counts{Credentials: 1}},
+		{"r2 placeholder inside an exempt version", "the pwd is v2026.12.1712345678", "the pwd is v2026.12.[phone-1]", Counts{Phones: 1}},
+		{"r2 zero-width before a glued filler", "the pwd is \u200bas:abc1234", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"r2 bad percent escape", "the pwd is https://example.com/a%Q1tail1234", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"r2 mixed date separators", "the pwd is 2026-10/13", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFilter()
+			got := f.Text(tc.in)
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			if f.Counts() != tc.counts {
+				t.Fatalf("counts = %+v, want %+v", f.Counts(), tc.counts)
+			}
+			again := NewFilter()
+			if twice := again.Text(got); twice != got || again.Counts().Total() != 0 {
+				t.Fatalf("not idempotent: %q -> %q (counts %+v)", got, twice, again.Counts())
+			}
+		})
+	}
+}
+
+func TestNoProseOutputMatchesMain(t *testing.T) {
+	cases := []struct {
+		in     string
+		want   string
+		counts Counts
+	}{
+		{"ask jane.doe+ops@corp.example about the outage", "ask [email-1] about the outage", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"cc @jane-doe for review", "cc [user-1] for review", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 1}},
+		{"cc @acme/platform please", "cc [user-1] please", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 1}},
+		{"assigned to [~jdoe] today", "assigned to [user-1] today", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 1}},
+		{"ping [~accountid:5b10ac8d82e05b22cc7d4ef5] now", "ping [user-1] now", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 1}},
+		{"call (415) 555-0132 tonight", "call [phone-1] tonight", Counts{Credentials: 0, Emails: 0, Phones: 1, Mentions: 0}},
+		{"call 415.555.0132 tonight", "call [phone-1] tonight", Counts{Credentials: 0, Emails: 0, Phones: 1, Mentions: 0}},
+		{"call +44 20 7946 0958 tonight", "call [phone-1] tonight", Counts{Credentials: 0, Emails: 0, Phones: 1, Mentions: 0}},
+		{"see https://deploy:hunter2pass@git.corp.example/repo for logs", "see [REDACTED]@git.corp.example/repo for logs", Counts{Credentials: 1, Emails: 0, Phones: 0, Mentions: 0}},
+		{"the token is ghp_abcdefghijklmnopqrstuvwxyz0123456789 ok", "the token is [REDACTED] ok", Counts{Credentials: 1, Emails: 0, Phones: 0, Mentions: 0}},
+		{"mail alice@localhost about it", "mail [email-1] about it", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"contact δοκιμή@example.gr today", "contact [email-1] today", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"call (02) 9374 4000 today", "call [phone-1] today", Counts{Credentials: 0, Emails: 0, Phones: 1, Mentions: 0}},
+		{"call 4155550132 tonight", "call [phone-1] tonight", Counts{Credentials: 0, Emails: 0, Phones: 1, Mentions: 0}},
+		{"phone:4155550132, thanks", "phone:[phone-1], thanks", Counts{Credentials: 0, Emails: 0, Phones: 1, Mentions: 0}},
+		{"appelez 01 23 45 67 89 demain", "appelez [phone-1] demain", Counts{Credentials: 0, Emails: 0, Phones: 1, Mentions: 0}},
+		{"set token=abcdefgh and retry", "set token=[REDACTED] and retry", Counts{Credentials: 1, Emails: 0, Phones: 0, Mentions: 0}},
+		{"config password: \"correct horse\" ok", "config password: [REDACTED] ok", Counts{Credentials: 1, Emails: 0, Phones: 0, Mentions: 0}},
+		{"sent header Authorization: Bearer abc123xyz to the gateway", "sent header Authorization: Bearer [REDACTED] to the gateway", Counts{Credentials: 1, Emails: 0, Phones: 0, Mentions: 0}},
+		{"send bearer abc123xyz to the gateway", "send bearer [REDACTED] to the gateway", Counts{Credentials: 1, Emails: 0, Phones: 0, Mentions: 0}},
+		{"password: Tr0ub4dor3xx was pasted here", "password: [REDACTED] was pasted here", Counts{Credentials: 1, Emails: 0, Phones: 0, Mentions: 0}},
+		{"mail jane.doe+ops@latest today", "mail [email-1] today", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"upgrade @scope/pkg@latest and ask @bob", "upgrade @scope/pkg@latest and ask [user-1]", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 1}},
+		{"mail bob@corp.example about lodash@latest", "mail [email-1] about lodash@latest", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"mail ann@beta.example.com today", "mail [email-1] today", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"mail ann@v2.example.com today", "mail [email-1] today", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"mail alice@internal today", "mail [email-1] today", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"mail alice@sha256 today", "mail [email-1] today", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"the password is service2-token: hunterpass", "the password is service2-token: [REDACTED]", Counts{Credentials: 1, Emails: 0, Phones: 0, Mentions: 0}},
+		{"password=\"the token is abcd1234\"", "password=[REDACTED]", Counts{Credentials: 1, Emails: 0, Phones: 0, Mentions: 0}},
+		{"Rotate the token expiry handling in the OAuth refresh path", "Rotate the token expiry handling in the OAuth refresh path", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"Fix PROJ-12345: timeout on 2026-10-13 12:30:45 UTC in v1.2.3", "Fix PROJ-12345: timeout on 2026-10-13 12:30:45 UTC in v1.2.3", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"Upgrade 192.168.100.200 gateway; build 20261013123045", "Upgrade 192.168.100.200 gateway; build 20261013123045", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"Rows 123456789 and 12345678901 differ in length from a phone number", "Rows 123456789 and 12345678901 differ in length from a phone number", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"Secret rotation for the signing key is overdue", "Secret rotation for the signing key is overdue", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"See https://example.com/docs/a%20b and 100%25 coverage; the /usr/token/refresh path is slow", "See https://example.com/docs/a%20b and 100%25 coverage; the /usr/token/refresh path is slow", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"Pin react@18.3.1 and lodash@4.17.21 before the 2026-10-13 release; call 555-0132 maybe", "Pin react@18.3.1 and lodash@4.17.21 before the 2026-10-13 release; call 555-0132 maybe", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"The token is invalid and the password expired", "The token is invalid and the password expired", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"The bearer of bad news and an authorization flow review", "The bearer of bad news and an authorization flow review", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"Upgrade lodash@latest, react@next, vite@beta.3, esbuild@canary-1042 and typescript@rc", "Upgrade lodash@latest, react@next, vite@beta.3, esbuild@canary-1042 and typescript@rc", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"Pin pkg@v18.3.1 and tool@v2 and @scope/pkg@v18.3.1+build9 before release", "Pin pkg@v18.3.1 and tool@v2 and @scope/pkg@v18.3.1+build9 before release", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"Upgrade @scope/pkg@latest, @types/node@18.3.1 and @acme/ui@next-1042 today", "Upgrade @scope/pkg@latest, @types/node@18.3.1 and @acme/ui@next-1042 today", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"", "", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"mail a.b@corp.example, cc @jane-doe and [~jdoe]; call (415) 555-0132 or +44 20 7946 0958", "mail [email-1], cc [user-2] and [user-1]; call [phone-2] or [phone-1]", Counts{Credentials: 0, Emails: 1, Phones: 2, Mentions: 2}},
+		{"see https://deploy:hunter2pass@git.corp.example/x password: Tr0ub4dor3xx ghp_abcdefghijklmnopqrstuvwxyz0123456789", "see [REDACTED]@git.corp.example/x password: [REDACTED] [REDACTED]", Counts{Credentials: 3, Emails: 0, Phones: 0, Mentions: 0}},
+		{"mail alice@localhost, δοκιμή@example.gr; call (02) 9374 4000 or 01 23 45 67 89; set token=abcdefgh, password: \"correct horse\"", "mail [email-1], [email-2]; call [phone-1] or [phone-2]; set token=[REDACTED], password: [REDACTED]", Counts{Credentials: 2, Emails: 2, Phones: 2, Mentions: 0}},
+		{"plain text with nothing to hide", "plain text with nothing to hide", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"lodash@latest and @scope/pkg@beta.3; mail bob@corp.example", "lodash@latest and @scope/pkg@beta.3; mail [email-1]", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+		{"bump lodash@latest", "bump lodash@latest", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"try react@next and vite@beta.3", "try react@next and vite@beta.3", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"esbuild@canary-1042 broke the build", "esbuild@canary-1042 broke the build", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"pin pkg@v18.3.1-rc.2 for now", "pin pkg@v18.3.1-rc.2 for now", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"pin @scope/pkg@latest for now", "pin @scope/pkg@latest for now", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"From a@x.example to b@x.example, again A@X.example; @bob then @alice then @bob", "From [email-1] to [email-2], again [email-1]; [user-1] then [user-2] then [user-1]", Counts{Credentials: 0, Emails: 3, Phones: 0, Mentions: 3}},
+		{"a@b.example @c", "[email-1] [user-1]", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 1}},
+		{"@amy then @scope/pkg@beta.3 then @bob then @amy", "[user-1] then @scope/pkg@beta.3 then [user-2] then [user-1]", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 3}},
+		{"mail alice@latest", "mail alice@latest", Counts{Credentials: 0, Emails: 0, Phones: 0, Mentions: 0}},
+		{"deploy name@release-branch", "deploy [email-1]", Counts{Credentials: 0, Emails: 1, Phones: 0, Mentions: 0}},
+	}
+	for _, tc := range cases {
+		f := NewFilter()
+		if got := f.Text(tc.in); got != tc.want || f.Counts() != tc.counts {
+			t.Errorf("Text(%q) = %q %+v, want %q %+v", tc.in, got, f.Counts(), tc.want, tc.counts)
+		}
+	}
+}

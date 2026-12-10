@@ -32,7 +32,7 @@ const (
 	sweepGoldenPath     = "testdata/equality_sweep.golden"
 	sweepGoldenSHA256   = "b0600abc84fdaf55475d981382fa7edc67e214fec8d61d5177a9fcbd36b74c68"
 	sweepDeclaredPath   = "testdata/equality_sweep.declared"
-	sweepDeclaredSHA256 = "a81d20da80344354db3f607cf4d29fce94e3026e33c33ee01d0b097d81447d3c"
+	sweepDeclaredSHA256 = "b9aee203892a2ac782d47dca71b4112d72cb476117bf7b44e63d7f41a6c30c3d"
 	sweepRewriteEnv     = "COMPOUNDINGRISK_SWEEP_REWRITE"
 	sweepOrg            = "org-sweep"
 )
@@ -710,9 +710,9 @@ func sweepCompare(t *testing.T, text []byte) {
 	for _, h := range declared.order {
 		class, block, _ := strings.Cut(declared.blocks[h], "\n")
 		switch {
-		case class != "class G" && class != "class S":
+		case class != "class G" && class != "class S" && class != "class E":
 			differ++
-			t.Errorf("%s: declared %q is not one of the classes G (grouping at the selected day), S (named scope at the selected day)", h, class)
+			t.Errorf("%s: declared %q is not one of the classes G (grouping at the selected day), S (named scope at the selected day), E (an empty repoIds is no repository filter)", h, class)
 		case want.blocks[h] == "":
 			differ++
 			t.Errorf("%s: declared, but not a combination of the golden", h)

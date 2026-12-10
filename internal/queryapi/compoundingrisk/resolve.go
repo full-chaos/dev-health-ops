@@ -439,12 +439,14 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 	if filter != nil {
 		breakout, trendDays = filter.Breakout, filter.TrendDays
 		repoIDs, teamIDs = filter.RepoIds, filter.TeamIds
-		// An empty teamIds means the same as an absent one: every team. Without
-		// this an empty list reaches idList.excludesEverything and skips the
-		// stored team rows. repoIds is not changed: an empty repoIds excludes
-		// everything.
+		// An empty teamIds or repoIds means the same as an absent one: no scope.
+		// Without this an empty list reaches excludesEverything. A repoIds of
+		// only blank ids is not empty and stays a filter.
 		if len(teamIDs) == 0 {
 			teamIDs = nil
+		}
+		if len(repoIDs) == 0 {
+			repoIDs = nil
 		}
 		// A caller repoIds list over maxRows entries is refused, never cut: an
 		// answer for part of the list would read as complete. A set the team
@@ -581,30 +583,26 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 		// teams are derived from the selected repository rows.
 		var selectedRows []storedRow
 		if breakout == model.CompoundingRiskScopeTeam && len(teamRows) > 0 {
-			narrows := len(teamIDs) == 0 && repoIDs != nil && len(repoIDs) == 0
-			if !narrows {
-				var scope, selected repoFilter = idList(nil), idList(repoIDs)
-				if len(teamIDs) > 0 {
-					if selected, err = namedRowScope(); err != nil {
-						return nil, err
-					}
-					if scope, err = repoScopeForTeams(ctx, client, orgID, nil, teamIDs, rowsAsOf); err != nil {
-						return nil, err
-					}
-				}
-				dayRows, err := latestRowsLimit(ctx, client, orgID, d, scopeRepo, scope, 0)
-				if err != nil {
+			var scope, selected repoFilter = idList(nil), idList(repoIDs)
+			if len(teamIDs) > 0 {
+				if selected, err = namedRowScope(); err != nil {
 					return nil, err
 				}
-				selectedRows = dayRows
-				if len(repoIDs) > 0 {
-					if selectedRows, err = latestRowsLimit(ctx, client, orgID, d, scopeRepo, selected, 0); err != nil {
-						return nil, err
-					}
+				if scope, err = repoScopeForTeams(ctx, client, orgID, nil, teamIDs, rowsAsOf); err != nil {
+					return nil, err
 				}
-				narrows = len(selectedRows) < len(dayRows)
 			}
-			if narrows {
+			dayRows, err := latestRowsLimit(ctx, client, orgID, d, scopeRepo, scope, 0)
+			if err != nil {
+				return nil, err
+			}
+			selectedRows = dayRows
+			if len(repoIDs) > 0 {
+				if selectedRows, err = latestRowsLimit(ctx, client, orgID, d, scopeRepo, selected, 0); err != nil {
+					return nil, err
+				}
+			}
+			if len(selectedRows) < len(dayRows) {
 				teamRows = nil
 			}
 		}

@@ -213,7 +213,7 @@ func TestRealClickHouse_RepoBreakout(t *testing.T) {
 		{"repo by name", f(func(in *model.CompoundingRiskFilterInput) { in.RepoIds = []string{"acme/api"} }), []string{rB}},
 		{"repo by name is case sensitive", f(func(in *model.CompoundingRiskFilterInput) { in.RepoIds = []string{"ACME/API"} }), nil},
 		{"foreign repo", f(func(in *model.CompoundingRiskFilterInput) { in.RepoIds = []string{rX} }), nil},
-		{"empty repo filter", f(func(in *model.CompoundingRiskFilterInput) { in.RepoIds = []string{} }), nil},
+		{"empty repo filter is no repo filter", f(func(in *model.CompoundingRiskFilterInput) { in.RepoIds = []string{} }), ids(got.Rows)},
 		{"trend one day still finds latest in window", f(func(in *model.CompoundingRiskFilterInput) { in.TrendDays = 1 }), nil},
 	}
 	for _, c := range cases {
@@ -628,12 +628,13 @@ func TestRealClickHouse_RepoBreakoutTrendFollowsRepoIDs(t *testing.T) {
 	if len(byName) != 2 || !within(byName[d1], 0.2) || !within(byName[d2], 0.4) {
 		t.Errorf("trend for repoIds=[acme/web] must carry only A: %v", byName)
 	}
-	if none := trendOf([]string{}); len(none) != 0 {
-		t.Errorf("an empty repoIds filter excludes everything from the trend: %v", none)
-	}
 	all := trendOf(nil)
 	if len(all) != 2 || !within(all[d1], 0.5) || !within(all[d2], 0.5) {
 		t.Errorf("trend without a repo filter is over every repository: %v", all)
+	}
+	none := trendOf([]string{})
+	if len(none) != len(all) || !within(none[d1], all[d1]) || !within(none[d2], all[d2]) {
+		t.Errorf("an empty repoIds filter is no repo filter, the same trend as absent repoIds: %v want %v", none, all)
 	}
 }
 

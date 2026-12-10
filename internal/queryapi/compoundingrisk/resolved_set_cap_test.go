@@ -212,7 +212,7 @@ func sweepAnswer(t *testing.T, world sweepWorld, filter *model.CompoundingRiskFi
 
 // repoIds over maxRows is refused before the team scope resolves it; 500
 // entries are served. teamIds is not limited: every named team answers its
-// row, as on main. An explicit empty repoIds keeps its answer of main.
+// row, as on main. An explicit empty repoIds is no repository filter.
 func TestARepoIdsListOver500IsRefusedBeforeTheTeamScopeResolvesIt(t *testing.T) {
 	now := sweepNow()
 	d := time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC)
@@ -254,16 +254,17 @@ func TestARepoIdsListOver500IsRefusedBeforeTheTeamScopeResolvesIt(t *testing.T) 
 	})
 	t.Run("c-explicit-empty-repoIds", func(t *testing.T) {
 		world := bigTeamWorld(now, false)
-		none := `  served breakout="TEAM" rows=0 trend=0`
-		if got := sweepAnswer(t, world, team(nil, []string{})); got != none {
-			t.Errorf("TEAM, no team, repoIds []:\n%s\nwant\n%s", got, none)
+		if got, absent := sweepAnswer(t, world, team(nil, []string{})), sweepAnswer(t, world, team(nil, nil)); got != absent || !strings.Contains(got, "row TEAM big") {
+			t.Errorf("TEAM, no team, repoIds []:\n%s\nwant the answer of repoIds absent:\n%s", got, absent)
 		}
-		zero := &model.CompoundingRiskFilterInput{TeamIds: []string{"big"}, RepoIds: []string{}, TrendDays: 30}
-		if got, want := sweepAnswer(t, world, zero), `  served breakout="" rows=0 trend=0`; got != want {
-			t.Errorf("zero breakout, teamIds [big], repoIds []:\n%s\nwant\n%s", got, want)
+		zero := func(repoIDs []string) *model.CompoundingRiskFilterInput {
+			return &model.CompoundingRiskFilterInput{TeamIds: []string{"big"}, RepoIds: repoIDs, TrendDays: 30}
+		}
+		if got, absent := sweepAnswer(t, world, zero([]string{})), sweepAnswer(t, world, zero(nil)); got != absent || !strings.Contains(got, "row TEAM big") {
+			t.Errorf("zero breakout, teamIds [big], repoIds []:\n%s\nwant the answer of repoIds absent:\n%s", got, absent)
 		}
 		if got, absent := sweepAnswer(t, world, team([]string{"big"}, []string{})), sweepAnswer(t, world, team([]string{"big"}, nil)); got != absent || !strings.Contains(got, "row TEAM big") {
-			t.Errorf("TEAM, teamIds [big], repoIds []:\n%s\nwant the answer of repoIds absent, as on main:\n%s", got, absent)
+			t.Errorf("TEAM, teamIds [big], repoIds []:\n%s\nwant the answer of repoIds absent:\n%s", got, absent)
 		}
 	})
 }

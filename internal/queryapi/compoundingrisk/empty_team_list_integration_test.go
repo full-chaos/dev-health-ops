@@ -70,7 +70,7 @@ func TestRealClickHouse_EmptyTeamListIsOmittedTeamList(t *testing.T) {
 	})
 }
 
-func TestRealClickHouse_EmptyRepoListStaysEmpty(t *testing.T) {
+func TestRealClickHouse_EmptyRepoListIsNoRepoScope(t *testing.T) {
 	ctx, conn, client := startStore(t)
 	now := time.Now().UTC()
 	repo(t, ctx, conn, "org-1", rA, "acme/web")
@@ -79,7 +79,7 @@ func TestRealClickHouse_EmptyRepoListStaysEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Rows) != 0 || len(got.Trend) != 0 {
-		t.Fatalf("an empty repoIds must stay empty: %#v", got)
+	if len(got.Rows) != 1 || got.Rows[0].ScopeID != rA || len(got.Trend) == 0 {
+		t.Fatalf("an empty repoIds must read as an absent one: %#v", got)
 	}
 }

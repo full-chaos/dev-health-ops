@@ -51,7 +51,9 @@ func assertForwardedRetryAfter(t *testing.T, upstream, want string) {
 	}
 }
 
-func TestSSODomain429RetryAfterZeroIsForwarded(t *testing.T) { assertForwardedRetryAfter(t, "0", "0") }
+func TestSSODomain429RetryAfterZeroIsForwarded(t *testing.T) {
+	assertForwardedRetryAfter(t, "0", "0")
+}
 
 func TestSSODomain429RetryAfterLeadingZerosAreForwardedAsReceived(t *testing.T) {
 	assertForwardedRetryAfter(t, "003", "003")
@@ -74,11 +76,17 @@ func TestSSODomain429RetryAfterAsctimeDateIsForwarded(t *testing.T) {
 }
 
 // CONTROLS (green at base and after).
-func TestSSODomain429RetryAfterThirtyIsForwarded(t *testing.T) { assertForwardedRetryAfter(t, "30", "30") }
+func TestSSODomain429RetryAfterThirtyIsForwarded(t *testing.T) {
+	assertForwardedRetryAfter(t, "30", "30")
+}
 
-func TestSSODomain429RetryAfterNegativeIsDropped(t *testing.T) { assertForwardedRetryAfter(t, "-1", "") }
+func TestSSODomain429RetryAfterNegativeIsDropped(t *testing.T) {
+	assertForwardedRetryAfter(t, "-1", "")
+}
 
-func TestSSODomain429RetryAfterTextIsDropped(t *testing.T) { assertForwardedRetryAfter(t, "abc", "") }
+func TestSSODomain429RetryAfterTextIsDropped(t *testing.T) {
+	assertForwardedRetryAfter(t, "abc", "")
+}
 
 func TestSSODomain429RetryAfterEmptyIsDropped(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -105,7 +113,9 @@ func TestSSODomain429RetryAfterEmptyIsDropped(t *testing.T) {
 	}
 }
 
-func TestSSODomain429RetryAfterFractionIsDropped(t *testing.T) { assertForwardedRetryAfter(t, "1.5", "") }
+func TestSSODomain429RetryAfterFractionIsDropped(t *testing.T) {
+	assertForwardedRetryAfter(t, "1.5", "")
+}
 
 func TestSSODomain429RetryAfterBadDateIsDropped(t *testing.T) {
 	assertForwardedRetryAfter(t, "Sun, 32 Nov 1994 08:49:37 GMT", "")

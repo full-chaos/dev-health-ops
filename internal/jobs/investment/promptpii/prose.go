@@ -539,4 +539,3 @@ func intersectsAny(v proseSpan, spans [][2]int) bool {
 	}
 	return false
 }
-

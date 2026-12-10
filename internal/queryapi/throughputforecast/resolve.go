@@ -64,7 +64,7 @@ func Resolve(
 			return nil, fmt.Errorf("throughputForecast: backlog_size must be non-negative")
 		}
 		return noHistoryForecast(ctx, orgID, input, now, started, nil, backlog, zeroEstimateCoverage(), nil,
-			"teams=blank-only", "teamIds names only blank ids: no team is selected, so no rows are read")
+			"teamIds names only blank ids: no team is selected, so no rows are read")
 	}
 
 	// Single-team scopes carry the team on the result so the UI can label the
@@ -117,7 +117,7 @@ func Resolve(
 
 	if len(history) == 0 {
 		return noHistoryForecast(ctx, orgID, input, now, started, resultTeamID, backlog, coverage, doublySeen,
-			scopeLabel(input), "no throughput history in the requested window")
+			"no throughput history in the requested window")
 	}
 
 	currentWIP, averageWIP, current, err := loadWorkItemOverlay(
@@ -194,7 +194,7 @@ func noHistoryForecast(
 	backlog backlogRead,
 	coverage *estimateCoverage,
 	doublySeen []model.DoublySeenDay,
-	scope, reason string,
+	reason string,
 ) (*model.ThroughputForecast, error) {
 	backlogSize := backlog.size
 	windows, err := computeRollingWindows(nil)
@@ -222,9 +222,10 @@ func noHistoryForecast(
 	// process log, from one whose predicate is wrong.
 	slog.WarnContext(ctx, "query_api.throughput_forecast.empty",
 		"org_id", orgID,
-		"scope", scope,
-		"history_weeks", input.HistoryWeeks,
-		"backlog_size", backlogSize,
+		"team_count", len(input.TeamIds),
+		"work_scope_set", input.WorkScopeID != nil && *input.WorkScopeID != "",
+		"history_weeks_bucket", countBucket(input.HistoryWeeks),
+		"backlog_size_bucket", countBucket(backlogSize),
 		"reason", reason,
 		"duration_ms", time.Since(started).Milliseconds(),
 	)
@@ -252,6 +253,22 @@ func distinctTeamIDs(ids []string) []string {
 		out = append(out, id)
 	}
 	return out
+}
+
+// countBucket logs a request-derived count as a constant bucket, never the value.
+func countBucket(n int) string {
+	switch {
+	case n <= 0:
+		return "0"
+	case n < 10:
+		return "1-9"
+	case n < 100:
+		return "10-99"
+	case n < 1000:
+		return "100-999"
+	default:
+		return "1000+"
+	}
 }
 
 // scopeLabel renders the request's scope for a log line.

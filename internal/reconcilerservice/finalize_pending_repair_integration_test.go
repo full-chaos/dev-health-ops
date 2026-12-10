@@ -5,6 +5,7 @@ package reconcilerservice
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -61,6 +62,15 @@ type sqlRecorder struct {
 	// stall, when set, holds the next statement that contains it (and stallArg,
 	// when set, as an arg) until its context ends: a redrive past its deadline.
 	stall, stallArg string
+	// stalled is what the stall hook saw: set only when it held a statement.
+	stalled stallRecord
+}
+
+// stallRecord is the hook's proof that a stall ran: it entered with a live
+// context and left on the context error.
+type stallRecord struct {
+	ran, enteredLive bool
+	leftOn           error
 }
 
 func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
@@ -82,6 +92,13 @@ func (recorder *sqlRecorder) stallNext(fragment string) {
 	recorder.mu.Lock()
 	recorder.stall, recorder.stallArg = fragment, ""
 	recorder.mu.Unlock()
+}
+
+// stallRecorded returns what the stall hook saw.
+func (recorder *sqlRecorder) stallRecorded() stallRecord {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	return recorder.stalled
 }
 
 func (*sqlRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
@@ -1013,6 +1030,14 @@ func lockedRunDeadlineCell(t *testing.T, newerStall string) {
 			"one deadline with the newer run redriven, or two deadlines with the newer run tried and at most 1 row (stalled: %t)",
 			result.StaleFinalizeFailures, result.StaleFinalizeRedriven, result.StaleFinalizeDeferred, newerTried, newerRows, newerStall != "")
 	}
+	if newerStall != "" {
+		// Shape B alone also holds when the newer run's context expired before
+		// the hook ran; the stall must have begun live and ended on the deadline.
+		stalled := venue.domainSQL.stallRecorded()
+		if !stalled.ran || !stalled.enteredLive || !errors.Is(stalled.leftOn, context.DeadlineExceeded) {
+			t.Fatalf("stall hook %+v, want it entered with a live context and left on %v", stalled, context.DeadlineExceeded)
+		}
+	}
 	if _, riverJobs := venue.finalizeTrace(t, ctx, ordinary); riverJobs != 1 || result.Delivered < 1 {
 		t.Fatalf("ordinary row: %d River jobs, %d delivered, want it delivered in the same Step", riverJobs, result.Delivered)
 	}
@@ -1065,6 +1090,7 @@ func TestStaleFinalizeRedriveBlockedOnARunLockEndsAtTheDeadline(t *testing.T) {
 func (recorder *sqlRecorder) stallNextFor(fragment, arg string) {
 	recorder.mu.Lock()
 	recorder.stall, recorder.stallArg = fragment, arg
+	recorder.stalled = stallRecord{}
 	recorder.mu.Unlock()
 }
 

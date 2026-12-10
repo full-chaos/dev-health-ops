@@ -9,8 +9,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 )
 
-// webhook_deliveries.delivery_key (no delivery header) and payload_sha256
-// are sha256 of the same hashform.CanonicalV1 bytes.
+// webhook_deliveries.payload_sha256 (every delivery) and delivery_key (no
+// delivery header) are both payloadDigest of the hashform.CanonicalV1 bytes.
 func TestDeliveryKeyV1Pinned(t *testing.T) {
 	parsed, err := pyjson.DecodeString(`{"zen":"caf\u00e9","hook_id":7,"ratio":1.0,"repository":{"name":"example-repo"}}`)
 	if err != nil {
@@ -23,6 +23,17 @@ func TestDeliveryKeyV1Pinned(t *testing.T) {
 	const want = "sha256:7cd98c93840b1a3a1765cfe6c241740b04f97fbaf4d144162d0d90d705115206"
 	if got != want {
 		t.Fatalf("delivery_key moved: got %s, want %s", got, want)
+	}
+	digest, err := payloadDigest(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest != "7cd98c93840b1a3a1765cfe6c241740b04f97fbaf4d144162d0d90d705115206" {
+		t.Fatalf("payload_sha256 moved: got %s", digest)
+	}
+	headered, err := deliveryKey(webhookEvent{Provider: "github", DeliveryID: "delivery-synthetic", PayloadParsed: parsed})
+	if err != nil || headered != "delivery-synthetic" {
+		t.Fatalf("delivery_key with a header = %q, %v; want the header", headered, err)
 	}
 }
 

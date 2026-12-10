@@ -36,12 +36,22 @@ func deliveryKey(event webhookEvent) (string, error) {
 	if event.DeliveryID != "" {
 		return event.DeliveryID, nil
 	}
-	canonical, err := hashform.CanonicalV1(event.PayloadParsed)
+	digest, err := payloadDigest(event.PayloadParsed)
+	if err != nil {
+		return "", err
+	}
+	return "sha256:" + digest, nil
+}
+
+// payloadDigest is the hex sha256 of the frozen canonical payload: stored as
+// webhook_deliveries.payload_sha256 and, with no delivery id, the delivery key.
+func payloadDigest(parsed pyjson.Value) (string, error) {
+	canonical, err := hashform.CanonicalV1(parsed)
 	if err != nil {
 		return "", err
 	}
 	digest := sha256.Sum256(canonical)
-	return "sha256:" + hex.EncodeToString(digest[:]), nil
+	return hex.EncodeToString(digest[:]), nil
 }
 
 // persistWebhookDelivery ports _persist_webhook_delivery: insert the
@@ -52,12 +62,10 @@ func persistWebhookDelivery(ctx context.Context, pool *pgxpool.Pool, event webho
 	if err != nil {
 		return uuid.UUID{}, fmt.Errorf("compute delivery key: %w", err)
 	}
-	canonical, err := hashform.CanonicalV1(event.PayloadParsed)
+	digest, err := payloadDigest(event.PayloadParsed)
 	if err != nil {
 		return uuid.UUID{}, fmt.Errorf("canonicalize payload: %w", err)
 	}
-	digestBytes := sha256.Sum256(canonical)
-	digest := hex.EncodeToString(digestBytes[:])
 	id := uuid.New()
 
 	_, err = pool.Exec(ctx, `

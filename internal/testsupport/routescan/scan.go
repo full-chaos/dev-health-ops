@@ -36,9 +36,11 @@ var methodNames = map[string]string{
 
 var guardLevels = map[string]bool{"Public": true, "Optional": true, "Authenticated": true, "Admin": true, "AdminOrg": true, "Superuser": true}
 
-// Scan parses the non-test Go files under dirs and returns every httpapi.Route-style literal (a Pattern: key) and
-// every sso-style route(method, path, handler) call. Path expressions are resolved through the string constants and
-// constant-initialized locals of the file's directory.
+// Scan parses the non-test Go files under dirs and returns every httpapi.Route-style literal (a Pattern: key), every
+// Pattern write to a local bound to a Route literal with no Pattern key (with that literal's method and handler; a write
+// the next write replaces is none), and every sso-style route(method, path, handler) call. Path expressions are resolved
+// through the string constants of the file's directory (any file order) and the constant-initialized locals of the
+// enclosing function.
 func Scan(dirs ...string) ([]Registration, error) { return scan(false, dirs...) }
 
 // ScanWithMux is Scan plus every Handle/HandleFunc call whose first argument resolves to a path (method "": any).
@@ -81,37 +83,21 @@ func scanDir(files []string, mux bool) ([]Registration, error) {
 	sort.Strings(files)
 	fset := token.NewFileSet()
 	parsed := map[string]*ast.File{}
-	consts := map[string]string{}
+	var pkgBindings []binding
 	for _, path := range files {
 		file, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			return nil, err
 		}
 		parsed[path] = file
-		ast.Inspect(file, func(node ast.Node) bool {
-			switch n := node.(type) {
-			case *ast.ValueSpec:
-				for i, ident := range n.Names {
-					if i < len(n.Values) {
-						if value, ok := literalString(n.Values[i], consts); ok {
-							consts[ident.Name] = value
-						}
-					}
-				}
-			case *ast.AssignStmt:
-				if n.Tok == token.DEFINE && len(n.Lhs) == len(n.Rhs) {
-					for i, lhs := range n.Lhs {
-						if ident, ok := lhs.(*ast.Ident); ok {
-							if value, ok := literalString(n.Rhs[i], consts); ok {
-								consts[ident.Name] = value
-							}
-						}
-					}
-				}
+		for _, decl := range file.Decls {
+			if gen, ok := decl.(*ast.GenDecl); ok {
+				pkgBindings = append(pkgBindings, bindingsIn(gen)...)
 			}
-			return true
-		})
+		}
 	}
+	pkgConsts := map[string]string{}
+	resolveBindings(pkgBindings, pkgConsts)
 	closureLevel := map[string]string{}
 	for _, path := range files {
 		ast.Inspect(parsed[path], func(node ast.Node) bool {
@@ -138,57 +124,243 @@ func scanDir(files []string, mux bool) ([]Registration, error) {
 	}
 	var out []Registration
 	for _, path := range files {
-		ast.Inspect(parsed[path], func(node ast.Node) bool {
-			switch n := node.(type) {
-			case *ast.CompositeLit:
-				var methodExpr, methodsExpr, patternExpr, handlerExpr ast.Expr
-				for _, element := range n.Elts {
-					kv, ok := element.(*ast.KeyValueExpr)
-					if !ok {
-						continue
-					}
-					key, _ := kv.Key.(*ast.Ident)
-					if key == nil {
-						continue
-					}
-					switch key.Name {
-					case "Method":
-						methodExpr = kv.Value
-					case "Methods":
-						methodsExpr = kv.Value
-					case "Pattern":
-						patternExpr = kv.Value
-					case "Handler":
-						handlerExpr = kv.Value
-					}
+		for _, decl := range parsed[path].Decls {
+			consts := pkgConsts
+			var tied map[string]*ast.CompositeLit
+			var superseded map[*ast.AssignStmt]bool
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				// A function's locals shadow the package's names only inside that function.
+				consts = map[string]string{}
+				for name, value := range pkgConsts {
+					consts[name] = value
 				}
-				if patternExpr != nil {
-					reg := buildRegistration(fset, path, methodExpr, patternExpr, handlerExpr, consts, closureLevel)
-					reg.Methods = methodList(methodsExpr, consts)
-					out = append(out, reg)
-				}
-			case *ast.CallExpr:
-				if ident, ok := n.Fun.(*ast.Ident); ok && ident.Name == "route" && len(n.Args) == 3 {
-					reg := buildRegistration(fset, path, n.Args[0], n.Args[1], n.Args[2], consts, closureLevel)
-					if reg.Pattern != "" {
-						reg.Pattern = consts["prefix"] + reg.Pattern
-					}
-					out = append(out, reg)
-				}
-				if selector, ok := n.Fun.(*ast.SelectorExpr); mux && ok && len(n.Args) == 2 && (selector.Sel.Name == "Handle" || selector.Sel.Name == "HandleFunc") {
-					reg := buildRegistration(fset, path, nil, n.Args[0], n.Args[1], consts, closureLevel)
-					if receiver, ok := selector.X.(*ast.Ident); ok {
-						reg.Mux = receiver.Name
-					}
-					if reg.Pattern != "" {
+				resolveBindings(bindingsIn(fn), consts)
+				tied, superseded = routeLocals(fn)
+			}
+			ast.Inspect(decl, func(node ast.Node) bool {
+				switch n := node.(type) {
+				case *ast.CompositeLit:
+					if methodExpr, methodsExpr, patternExpr, handlerExpr := routeFields(n); patternExpr != nil {
+						reg := buildRegistration(fset, path, methodExpr, patternExpr, handlerExpr, consts, closureLevel)
+						reg.Methods = methodList(methodsExpr, consts)
 						out = append(out, reg)
+					}
+				case *ast.AssignStmt:
+					// A Route literal with no Pattern key registers where a later write sets its Pattern.
+					if n.Tok == token.ASSIGN && len(n.Lhs) == len(n.Rhs) && !superseded[n] {
+						for i, lhs := range n.Lhs {
+							selector, ok := lhs.(*ast.SelectorExpr)
+							if !ok || selector.Sel.Name != "Pattern" {
+								continue
+							}
+							if receiver, ok := selector.X.(*ast.Ident); ok && tied[receiver.Name] != nil {
+								methodExpr, methodsExpr, _, handlerExpr := routeFields(tied[receiver.Name])
+								reg := buildRegistration(fset, path, methodExpr, n.Rhs[i], handlerExpr, consts, closureLevel)
+								reg.Methods = methodList(methodsExpr, consts)
+								out = append(out, reg)
+							}
+						}
+					}
+				case *ast.CallExpr:
+					if ident, ok := n.Fun.(*ast.Ident); ok && ident.Name == "route" && len(n.Args) == 3 {
+						reg := buildRegistration(fset, path, n.Args[0], n.Args[1], n.Args[2], consts, closureLevel)
+						if reg.Pattern != "" {
+							reg.Pattern = consts["prefix"] + reg.Pattern
+						}
+						out = append(out, reg)
+					}
+					if selector, ok := n.Fun.(*ast.SelectorExpr); mux && ok && len(n.Args) == 2 && (selector.Sel.Name == "Handle" || selector.Sel.Name == "HandleFunc") {
+						reg := buildRegistration(fset, path, nil, n.Args[0], n.Args[1], consts, closureLevel)
+						if receiver, ok := selector.X.(*ast.Ident); ok {
+							reg.Mux = receiver.Name
+						}
+						if reg.Pattern != "" {
+							out = append(out, reg)
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	return out, nil
+}
+
+type binding struct {
+	name  string
+	value ast.Expr
+}
+
+// bindingsIn is each name a value spec or a := under node initializes, in source order.
+func bindingsIn(node ast.Node) []binding {
+	var out []binding
+	ast.Inspect(node, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ValueSpec:
+			for i, ident := range n.Names {
+				if i < len(n.Values) {
+					out = append(out, binding{ident.Name, n.Values[i]})
+				}
+			}
+		case *ast.AssignStmt:
+			if n.Tok == token.DEFINE && len(n.Lhs) == len(n.Rhs) {
+				for i, lhs := range n.Lhs {
+					if ident, ok := lhs.(*ast.Ident); ok {
+						out = append(out, binding{ident.Name, n.Rhs[i]})
 					}
 				}
 			}
-			return true
-		})
+		}
+		return true
+	})
+	return out
+}
+
+// resolveBindings adds each binding whose value resolves to consts, in source order, and repeats over the rest while one
+// resolves: a constant may name one declared later or in a later file.
+func resolveBindings(pending []binding, consts map[string]string) {
+	for len(pending) > 0 {
+		var rest []binding
+		for _, b := range pending {
+			if value, ok := literalString(b.value, consts); ok {
+				consts[b.name] = value
+			} else {
+				rest = append(rest, b)
+			}
+		}
+		if len(rest) == len(pending) {
+			return
+		}
+		pending = rest
 	}
-	return out, nil
+}
+
+// routeFields is the Method, Methods, Pattern and Handler values of a keyed literal (nil when a key is absent).
+func routeFields(lit *ast.CompositeLit) (method, methods, pattern, handler ast.Expr) {
+	for _, element := range lit.Elts {
+		kv, ok := element.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		key, _ := kv.Key.(*ast.Ident)
+		if key == nil {
+			continue
+		}
+		switch key.Name {
+		case "Method":
+			method = kv.Value
+		case "Methods":
+			methods = kv.Value
+		case "Pattern":
+			pattern = kv.Value
+		case "Handler":
+			handler = kv.Value
+		}
+	}
+	return method, methods, pattern, handler
+}
+
+// routeLocals maps each local of fn bound exactly once, to a Route literal with no Pattern key; superseded holds each
+// Pattern write to a local that a later write in the same statement list replaces before anything reads the local.
+func routeLocals(fn *ast.FuncDecl) (tied map[string]*ast.CompositeLit, superseded map[*ast.AssignStmt]bool) {
+	tied, superseded = map[string]*ast.CompositeLit{}, map[*ast.AssignStmt]bool{}
+	bindings := map[string]int{}
+	bind := func(name string, value ast.Expr) {
+		bindings[name]++
+		if lit, ok := value.(*ast.CompositeLit); ok && isRouteType(lit.Type) {
+			if _, _, pattern, _ := routeFields(lit); pattern == nil {
+				tied[name] = lit
+			}
+		}
+	}
+	ast.Inspect(fn, func(n ast.Node) bool {
+		var list []ast.Stmt
+		switch n := n.(type) {
+		case *ast.ValueSpec:
+			for i, ident := range n.Names {
+				var value ast.Expr
+				if i < len(n.Values) {
+					value = n.Values[i]
+				}
+				bind(ident.Name, value)
+			}
+		case *ast.AssignStmt:
+			if n.Tok == token.DEFINE {
+				for i, lhs := range n.Lhs {
+					if ident, ok := lhs.(*ast.Ident); ok {
+						var value ast.Expr
+						if len(n.Lhs) == len(n.Rhs) {
+							value = n.Rhs[i]
+						}
+						bind(ident.Name, value)
+					}
+				}
+			}
+		case *ast.BlockStmt:
+			list = n.List
+		case *ast.CaseClause:
+			list = n.Body
+		case *ast.CommClause:
+			list = n.Body
+		}
+		for i, stmt := range list {
+			name := patternWrite(stmt)
+			if name == "" {
+				continue
+			}
+			for _, later := range list[i+1:] {
+				if patternWrite(later) == name && !mentions(later.(*ast.AssignStmt).Rhs[0], name) {
+					superseded[stmt.(*ast.AssignStmt)] = true
+					break
+				}
+				if mentions(later, name) {
+					break
+				}
+			}
+		}
+		return true
+	})
+	for name, count := range bindings {
+		if count > 1 {
+			delete(tied, name)
+		}
+	}
+	return tied, superseded
+}
+
+func isRouteType(expr ast.Expr) bool {
+	switch typed := expr.(type) {
+	case *ast.Ident:
+		return typed.Name == "Route"
+	case *ast.SelectorExpr:
+		return typed.Sel.Name == "Route"
+	}
+	return false
+}
+
+// patternWrite is the local whose Pattern field stmt alone sets (x.Pattern = v), or "".
+func patternWrite(stmt ast.Stmt) string {
+	assign, ok := stmt.(*ast.AssignStmt)
+	if !ok || assign.Tok != token.ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return ""
+	}
+	if selector, ok := assign.Lhs[0].(*ast.SelectorExpr); ok && selector.Sel.Name == "Pattern" {
+		if receiver, ok := selector.X.(*ast.Ident); ok {
+			return receiver.Name
+		}
+	}
+	return ""
+}
+
+func mentions(node ast.Node, name string) bool {
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if ident, ok := n.(*ast.Ident); ok && ident.Name == name {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func methodList(expr ast.Expr, consts map[string]string) []string {

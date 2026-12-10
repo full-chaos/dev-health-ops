@@ -23,7 +23,7 @@
 # registry in ci/check_go.sh, and the gate's fan-in.
 #
 # CHAOS-15211: auth-race (3 legs) is skipped on a pull request without the ci:full label (auth-changes emits race=false); it runs
-# on a main push, in the merge queue, on a dispatch and with ci:full. auth-race-integration and the other jobs run on every relevant PR.
+# on a main push, in the merge queue and with ci:full. auth-race-integration and the other jobs run on every relevant PR.
 name: Go auth service
 
 on:

@@ -31,7 +31,6 @@ func TestAppendOnlyTablesGrantNoMutation(t *testing.T) {
 	for _, table := range []string{
 		"security_audit_events",
 		"policy_revisions",
-		"entitlement_snapshots",
 	} {
 		entry, declared := byTable[table]
 		if !declared {

@@ -49,7 +49,7 @@ var excluded = map[string]string{
 	// Follow-up 11872 (D6459 am.1).
 	"auth.policy_revisions":        "not access-bearing today: dormant, insert-only, no code reads or writes it (ADR-05/07); a reader needs a fence section (the tripwire test enforces it)",
 	"auth.workload_assertion_keys": "not access-bearing today: public key metadata for the operator list, no runtime reader and no runtime GRANT (CHAOS-11208); a reader needs a fence section (the tripwire test enforces it)",
-	"auth.entitlement_snapshots":   "not access-bearing today: dormant, insert-only, no code reads or writes it (ADR-05/07); a reader needs a fence section (the tripwire test enforces it)",
+	"auth.entitlement_snapshots":   "not access-bearing: retired, dropped by migration 0062; the older migrations still create it",
 	"auth.sso_domain_proofs":       "not access-bearing today: only the dark SSO domain proof routes write and read it (internal/auth/ssodomainproof/store.go, CHAOS-14894), and no sign-in admission reads it; the step that gates a new SSO account on a proof adds the fence section (the tripwire test enforces it)",
 }
 
@@ -136,7 +136,7 @@ func TestEveryAuthTableAndEveryLegacyAccessTableIsASectionOrExcluded(t *testing.
 
 // dormantTables are the excluded tables no production code may name outside dormantAllowed: each is excluded from the
 // fence only because nothing that decides access reads it.
-var dormantTables = []string{"policy_revisions", "entitlement_snapshots", "sso_domain_proofs"}
+var dormantTables = []string{"policy_revisions", "sso_domain_proofs"}
 
 // dormantAllowed are the production files that may name a dormant table: the grants list, and the SSO domain proof
 // store, the one writer and reader of auth.sso_domain_proofs (no admission reads it yet).
@@ -198,7 +198,7 @@ func TestNoProductionCodeReadsOrWritesTheDormantPolicyAndEntitlementTables(t *te
 // The tripwire sees a reader of each dormant table: a planted production file naming one is a hit, the same name in a
 // test file, a migration or an allowed file is not.
 func TestTheDormantTableTripwireFindsAPlantedReader(t *testing.T) {
-	for _, table := range []string{"policy_revisions", "entitlement_snapshots", "sso_domain_proofs"} {
+	for _, table := range []string{"policy_revisions", "sso_domain_proofs"} {
 		fsys := fstest.MapFS{
 			"internal/auth/gate/gate.go":                            {Data: []byte("package gate\n\nconst q = `SELECT 1 FROM auth." + table + "`\n")},
 			"internal/auth/gate/gate_test.go":                       {Data: []byte("package gate\n// " + table + "\n")},

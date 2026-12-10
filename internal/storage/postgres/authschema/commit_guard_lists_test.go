@@ -10,7 +10,7 @@ import (
 // is refused unless it runs inside an internal/audit.Commit transaction.
 var guardedTables = []string{
 	"auth_outbox_events", "security_audit_events", "resource_grants", "memberships",
-	"platform_role_assignments", "policy_revisions", "entitlement_snapshots",
+	"platform_role_assignments", "policy_revisions",
 	"credential_registry", "service_accounts", "workloads", "workload_bindings", "workload_assertion_keys", "external_identities",
 	"organizations", "aggregate_revisions", "signing_keys", "invites", "restore_fence_state", "oauth_grants",
 	"push_sources", "credential_projection", "credential_projection_digest", "projection_cursor", "projection_retry",
@@ -71,12 +71,16 @@ func TestEveryCommitGuardTriggerOfTheLineageNamesAGuardedTable(t *testing.T) {
 	for _, name := range guardedTables {
 		guarded[name] = true
 	}
+	live := createdTables(t)
 	found := 0
 	for _, m := range migrations {
 		for _, match := range commitGuardTrigger.FindAllStringSubmatch(stripComments(m.SQL), -1) {
 			found++
 			if match[1] != match[2] {
 				t.Errorf("migration %04d: trigger %s_commit_guard is on table %s", m.Version, match[1], match[2])
+			}
+			if _, kept := live[match[2]]; !kept {
+				continue
 			}
 			if !guarded[match[2]] {
 				t.Errorf("migration %04d: table %s has a commit guard but is not in guardedTables", m.Version, match[2])

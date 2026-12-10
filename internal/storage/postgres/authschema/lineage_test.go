@@ -297,6 +297,9 @@ func TestEveryCreatedTableHasADeclaredPosture(t *testing.T) {
 // decision was ever required for it.
 var createTableStatement = regexp.MustCompile(`(?i)CREATE\s+(?:UNLOGGED\s+|TEMPORARY\s+|TEMP\s+|GLOBAL\s+|LOCAL\s+)*TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?`)
 
+var dropTableStatement = regexp.MustCompile(`(?i)DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?`)
+
+// createdTables is the set of tables the lineage leaves behind: a table a later migration drops is not in it.
 func createdTables(t *testing.T) map[string]struct{} {
 	t.Helper()
 	migrations, err := Migrations()
@@ -307,6 +310,9 @@ func createdTables(t *testing.T) map[string]struct{} {
 	for _, migration := range migrations {
 		for _, match := range createTableStatement.FindAllStringSubmatch(stripComments(migration.SQL), -1) {
 			created[match[1]] = struct{}{}
+		}
+		for _, match := range dropTableStatement.FindAllStringSubmatch(stripComments(migration.SQL), -1) {
+			delete(created, match[1])
 		}
 	}
 	if len(created) == 0 {

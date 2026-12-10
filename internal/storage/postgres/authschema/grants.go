@@ -57,9 +57,9 @@ func (t TablePrivilege) privileges() []string {
 //     can UPDATE or DELETE is not an audit row, and the absence of those two
 //     privileges is the only thing that actually makes the trail append-only —
 //     a comment saying "append-only" would not.
-//   - policy_revisions and entitlement_snapshots are likewise immutable once
-//     written: a decision recorded against a revision stays explicable only if
-//     the revision cannot be edited afterwards (ACP-ADR-05, ACP-ADR-07).
+//   - policy_revisions is likewise immutable once written: a decision recorded
+//     against a revision stays explicable only if the revision cannot be edited
+//     afterwards (ACP-ADR-05).
 //   - signing_keys is SELECT ONLY. The runtime publishes JWKS and resolves a
 //     kid; it does not create, rotate or revoke keys. Key lifecycle is an
 //     operator action through a separate path (ACP-ADR-02 §6 makes rotation a
@@ -119,7 +119,6 @@ func RuntimePosture() []TablePrivilege {
 		{Table: "role_actions", Select: true},
 		{Table: "resource_grants", Select: true, Insert: true, Update: true, Delete: false},
 		{Table: "policy_revisions", Select: true, Insert: true},
-		{Table: "entitlement_snapshots", Select: true, Insert: true},
 
 		// Audit and outbox.
 		{Table: "security_audit_events", Select: true, Insert: true},

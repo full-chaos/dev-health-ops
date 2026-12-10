@@ -534,7 +534,7 @@ ADR-08's projection boundary. **Declared gap:** the acr-side outbound
 
 ## ACP-ADR-07 — Entitlement snapshot and event contract
 
-**Status:** Superseded (2026-12-09): entitlements are enforced per service by `licensing.OrgHasFeature`; the bounded adapter is deleted. Accepted 2026-09-02 · **Decides:** TRD §26.7 · **Guardrails:** G-6, G-9, G-14, G-45, G-59
+**Status:** Superseded (2026-12-09): entitlements are enforced per service by `licensing.OrgHasFeature`; the bounded adapter is deleted, and the table was dropped in migration 0062. Accepted 2026-09-02 · **Decides:** TRD §26.7 · **Guardrails:** G-6, G-9, G-14, G-45, G-59
 
 ### Context
 

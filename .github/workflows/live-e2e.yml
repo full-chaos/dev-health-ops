@@ -206,6 +206,7 @@ jobs:
               - 'internal/netclass/**'
               - 'internal/egressguard/**'
               - 'internal/api/pyjson/**'
+              - 'internal/api/hashform/**'
               - 'internal/api/licensing/**'
               - 'internal/api/apimetrics/**'
               - 'internal/queryapi/rowview/**'

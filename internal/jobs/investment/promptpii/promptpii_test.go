@@ -1,6 +1,7 @@
 package promptpii
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -319,5 +320,52 @@ func TestNoProseOutputMatchesMain(t *testing.T) {
 		if got := f.Text(tc.in); got != tc.want || f.Counts() != tc.counts {
 			t.Errorf("Text(%q) = %q %+v, want %q %+v", tc.in, got, f.Counts(), tc.want, tc.counts)
 		}
+	}
+}
+
+func TestOps7556R1Cases(t *testing.T) {
+	placeholder := regexp.MustCompile(`\[(?:REDACTED|email-\d+|phone-\d+|user-\d+)\]`)
+	cases := []struct {
+		name   string
+		in     string
+		want   string
+		gone   string
+		counts Counts
+		dir    string
+	}{
+		{"c1 LEAK quoted closer inside an outer pair", `Note (the password is "abc1234)tail5678")`, `Note (the password is "[REDACTED]")`, "tail5678", Counts{Credentials: 1}, "LEAK"},
+		{"c1 LEAK mark inside an outer quote", `"The password is abc1234!"`, `"The password is [REDACTED]"`, "abc1234", Counts{Credentials: 1}, "LEAK"},
+		{"c1 LEAK curly apostrophe inside a word", "‘The password is abcd1234x’tail5678’", "‘The password is [REDACTED]’", "tail5678", Counts{Credentials: 1}, "LEAK"},
+		{"c2 COUNT labeled pass rescans the prose marker", `the token: is:"abcd1234`, "", "abcd1234", Counts{}, "COUNT"},
+		{"c2 OVER named limit: email made from the rewrite", `'The password is abcd1234'@example.com`, `'The password is [REDACTED][email-1]`, "abcd1234", Counts{Credentials: 1, Emails: 1}, "OVER"},
+		{"c2 COUNT phone split by the rewrite", "the passcode is +12(415) 2125550198", "the passcode is [phone-1]", "", Counts{Phones: 1}, "COUNT"},
+		{"c3 OVER named limit: numeric unscoped pin", "the token is react@18.3.1", "the token is [REDACTED]", "", Counts{Credentials: 1}, "OVER"},
+		{"c3 OVER named limit: build suffix unscoped pin", "the token is pkg@v18.3.1+build9", "the token is [REDACTED]", "", Counts{Credentials: 1}, "OVER"},
+		{"c4 IDEMPOTENCE marker tail cleanup on pass 2", "the passcode is abcd1234( and the password is efgh5678)", "", "efgh5678", Counts{}, "IDEMPOTENCE"},
+		{"c5 OVER named limit: url with a semicolon path", "the pwd is https://example.com/v1;rev=2", "the pwd is [REDACTED]", "", Counts{Credentials: 1}, "OVER"},
+		{"c5 OVER named limit: url with a bracketed ipv6 host", "the pwd is https://[2001:db8::1]/v1", "the pwd is [REDACTED]", "", Counts{Credentials: 1}, "OVER"},
+		{"c6 IDEMPOTENCE bearer simulated after the labeled pass", "token=Bearer passcode:is:abcd1234", "", "abcd1234", Counts{}, "LEAK"},
+		{"c6 LEAK quoted marker before a mention", `token="[REDACTED]"@alice12345; the pwd is abcd1234`, `token="[REDACTED]"[user-1]; the pwd is [REDACTED]`, "abcd1234", Counts{Credentials: 1, Mentions: 1}, "LEAK"},
+		{"c6 LEAK mention segment after a scoped pin", "the pwd is abcd1234; @scope/pkg@v1.2.3@alice12345", "the pwd is [REDACTED]; @scope/pkg@v1.2.3[user-1]", "abcd1234", Counts{Credentials: 1, Mentions: 1}, "LEAK"},
+		{"c7 LEAK rejected candidate hides a second credential word", "The password is “token is abcd1234”", "The password is “token is [REDACTED]”", "abcd1234", Counts{Credentials: 1}, "LEAK"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFilter()
+			got := f.Text(tc.in)
+			if tc.gone != "" && strings.Contains(got, tc.gone) {
+				t.Errorf("LEAK: %q survives in %q", tc.gone, got)
+			}
+			if n := len(placeholder.FindAllString(got, -1)) - len(placeholder.FindAllString(tc.in, -1)); n != f.Counts().Total() {
+				t.Errorf("COUNT: %d new placeholders, counts %+v in %q", n, f.Counts(), got)
+			}
+			again := NewFilter()
+			if twice := again.Text(got); twice != got || again.Counts().Total() != 0 {
+				t.Errorf("IDEMPOTENCE: %q -> %q (counts %+v)", got, twice, again.Counts())
+			}
+			if tc.want != "" && (got != tc.want || f.Counts() != tc.counts) {
+				t.Errorf("%s: got %q %+v, want %q %+v", tc.dir, got, f.Counts(), tc.want, tc.counts)
+			}
+		})
 	}
 }

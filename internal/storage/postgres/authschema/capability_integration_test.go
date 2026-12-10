@@ -58,7 +58,6 @@ func insertFixtures(ids map[string]string) []struct {
 		{"repository_identities", `INSERT INTO auth.repository_identities (organization_id, provider, provider_repo_id, current_path) VALUES ($1, 'github', '1', 'cap/r1')`, []any{ids["org"]}},
 		{"resource_grants", `INSERT INTO auth.resource_grants (principal_id, organization_id, role_key, resource_kind, resource_id) VALUES ($1, $2, 'cap.role', 'repository', 'cap/r1')`, []any{ids["principal"], ids["org"]}},
 		{"policy_revisions", `INSERT INTO auth.policy_revisions (revision, digest, document) VALUES (1, '\x01'::bytea, '{}'::jsonb)`, nil},
-		{"entitlement_snapshots", `INSERT INTO auth.entitlement_snapshots (organization_id, sequence, document, digest) VALUES ($1, 1, '{}'::jsonb, '\x02'::bytea)`, []any{ids["org"]}},
 		{"security_audit_events", `INSERT INTO auth.security_audit_events (event_type, outcome) VALUES ('cap.probe', 'allowed')`, nil},
 		{"auth_outbox_events", `INSERT INTO auth.auth_outbox_events (aggregate_type, aggregate_id, event_type, payload, idempotency_key) VALUES ('principal', $1, 'cap.created', '{}'::jsonb, 'cap-idem-1')`, []any{ids["principal"]}},
 		{"aggregate_revisions", `INSERT INTO auth.aggregate_revisions (aggregate_type, aggregate_id, revision) VALUES ('principal', 'prn_' || $1, 1)`, []any{ids["principal"]}},

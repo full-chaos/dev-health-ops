@@ -260,7 +260,6 @@ func TestRuntimeRolePostureAgainstLivePostgres(t *testing.T) {
 			`UPDATE auth.security_audit_events SET outcome = 'allowed'`,
 			`DELETE FROM auth.security_audit_events`,
 			`UPDATE auth.policy_revisions SET revision = 2`,
-			`DELETE FROM auth.entitlement_snapshots`,
 			`INSERT INTO auth.signing_keys (kid, algorithm, public_key_jwk, custody_ref, custody_kind)
 			   VALUES ('attacker', 'EdDSA', '{}'::jsonb, 'ref', 'file')`,
 			`UPDATE auth.roles SET name = 'attacker'`,

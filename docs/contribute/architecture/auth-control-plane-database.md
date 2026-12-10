@@ -97,7 +97,7 @@ one-shot service and a pre-install/pre-upgrade hook; see
 reader audits cannot drift apart. `ApplyRuntimeGrants` revokes everything and
 grants back exactly the manifest. Highlights:
 
-- `security_audit_events`, `policy_revisions` and `entitlement_snapshots` are
+- `security_audit_events` and `policy_revisions` are
   **insert and select only**: an audit row the runtime can edit is not an audit
   row.
 - `signing_keys`, `actions`, `roles` and `role_actions` are **select only**: the

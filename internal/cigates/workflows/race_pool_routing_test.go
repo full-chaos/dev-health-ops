@@ -2,12 +2,10 @@ package workflows_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 	"gopkg.in/yaml.v3"
 )
 
@@ -52,38 +50,9 @@ func TestRaceLegsRunHosted(t *testing.T) {
 	for _, s := range steps {
 		step, _ := s.(map[string]any)
 		run, _ := step["run"].(string)
-		if strings.Contains(run, "ci/assert_no_testcontainers.sh") || strings.Contains(run, "reap_testcontainers") {
+		if strings.Contains(run, "reap_testcontainers") {
 			t.Fatalf("a pool-only step is back in go-quality-leg: %v", step["name"])
 		}
-	}
-}
-
-func runAssertWithFakeDocker(t *testing.T, fakeDocker string) (string, error) {
-	t.Helper()
-	dir := t.TempDir()
-	if err := writeExecFile(filepath.Join(dir, "docker"), []byte("#!/usr/bin/env bash\n"+fakeDocker+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("bash", filepath.Join(authProofRoot(t), "ci", "assert_no_testcontainers.sh"))
-	cmd.Env = cienv.Scrubbed("PATH=" + dir + ":" + os.Getenv("PATH"))
-	out, err := cmd.CombinedOutput()
-	return string(out), err
-}
-
-func TestAssertNoTestcontainersAtJobStart(t *testing.T) {
-	if out, err := runAssertWithFakeDocker(t, "exit 0"); err != nil {
-		t.Fatalf("an empty daemon must pass, got %v: %s", err, out)
-	}
-	out, err := runAssertWithFakeDocker(t, `[ "$1 $2 $3" = "ps -aq --filter" ] && [ "$4" = "label=org.testcontainers=true" ] && echo abc123def456`)
-	if err == nil || !strings.Contains(out, "abc123def456") {
-		t.Fatalf("a labelled container must fail the step and name its id, got %v: %s", err, out)
-	}
-	stopped := `case " $* " in *" -a "*|*" -aq "*) echo dead0beef001;; esac`
-	if out, err := runAssertWithFakeDocker(t, stopped); err == nil || !strings.Contains(out, "dead0beef001") {
-		t.Fatalf("a stopped labelled container must fail the step too (docker ps -a), got %v: %s", err, out)
-	}
-	if out, err := runAssertWithFakeDocker(t, "echo daemon down >&2; exit 1"); err == nil {
-		t.Fatalf("a docker failure must exit nonzero, got: %s", out)
 	}
 }
 

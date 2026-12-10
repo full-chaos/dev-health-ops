@@ -398,10 +398,6 @@ internal/cigates/scripts	TestAuthScopeVerdict	1
 internal/cigates/scripts	TestAuthVulnExceptionsFileIsWellFormed	1
 internal/cigates/scripts	TestBranchesThatAddAndRetimeRowsMergeWithoutConflict	1
 internal/cigates/scripts	TestCaseOnlyPathGuardCatchesPlantedPairs	1
-internal/cigates/scripts	TestCensusOpsRefusesAnyArgument	1
-internal/cigates/scripts	TestCensusOpsRunsExactlyOneGoTestWithTheCigatesTimeout	1
-internal/cigates/scripts	TestCensusOpsRunsGoTestWithGoenvOff	1
-internal/cigates/scripts	TestCensusOpsTakesTheTimeoutFromTheCigatesFunction	1
 internal/cigates/scripts	TestChmigrateArchiveIsByteFrozen	1
 internal/cigates/scripts	TestChmigrateHistoryIsByteFrozen	1
 internal/cigates/scripts	TestCiScriptsPipefailHaveNoEarlyExitReader	113

@@ -267,8 +267,9 @@ func TestSSODomainRefusalsPassThroughStatusAndReason(t *testing.T) {
 			if response.Code != refused.Status || reasonCodeOf(t, response.Body.Bytes()) != refused.Reason {
 				t.Errorf("%s, auth-service %d %s: go-api %d %s", op, refused.Status, refused.Reason, response.Code, response.Body)
 			}
-			if refused.Status == http.StatusTooManyRequests && response.Header().Get("Retry-After") != "3" {
-				t.Errorf("%s: a 429 lost its Retry-After (%q)", op, response.Header().Get("Retry-After"))
+			// Result().Header is the header as sent: one set after the status is written does not count.
+			if got := response.Result().Header.Get("Retry-After"); refused.Status == http.StatusTooManyRequests && got != "3" {
+				t.Errorf("%s: a 429 lost its Retry-After (%q)", op, got)
 			}
 		}
 	}
@@ -304,10 +305,12 @@ func TestSSODomainUnmountedAuthServiceIsTheNamed503(t *testing.T) {
 		f.fake.err = err
 		for op, handler := range f.handlersByOp() {
 			response := f.do(handler, uuid.New(), "owner", "", "corp.example.test", domainBodyFor(op))
-			if response.Code != http.StatusServiceUnavailable || reasonCodeOf(t, response.Body.Bytes()) != domainsUnavailableReason ||
-				response.Header().Get("Retry-After") != "5" {
-				t.Errorf("%s, %s: %d %s (Retry-After %q), want 503 %s with Retry-After 5", op, name, response.Code, response.Body,
-					response.Header().Get("Retry-After"), domainsUnavailableReason)
+			// The literal, not the constant: a rename of the wire reason must fail here.
+			retryAfter := response.Result().Header.Get("Retry-After")
+			if response.Code != http.StatusServiceUnavailable || reasonCodeOf(t, response.Body.Bytes()) != "sso_domain_proof_unavailable" ||
+				retryAfter != "5" {
+				t.Errorf("%s, %s: %d %s (Retry-After %q), want 503 sso_domain_proof_unavailable with Retry-After 5", op, name,
+					response.Code, response.Body, retryAfter)
 			}
 		}
 	}

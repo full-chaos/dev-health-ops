@@ -919,7 +919,8 @@ true
 {{/*
 "true" when authService.ssoProvidersOwned is on, else "". The one read of the switch: the auth-migrate and auth-grants Jobs
 render AUTH_SSO_PROVIDERS_OWNED from it, and the grants pass then gives the auth runtime role the column grants (and the
-DELETE) the internal SSO provider routes write public.sso_providers with. Off (the default) the role holds none of them.
+DELETE) the internal SSO provider routes write public.sso_providers with. Off (the default) the role holds none of those route grants;
+UPDATE(updated_at) stays through the sign-in write grant.
 */}}
 {{/*
 "true" when authService.orgWritesOwned is on, else "". The one read of the switch: auth-service, the auth-migrate and

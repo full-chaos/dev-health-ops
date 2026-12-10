@@ -403,7 +403,7 @@ func registryLoginDefects(t *testing.T, root string, census map[jobKey]loginCoun
 				if run == "" {
 					continue
 				}
-				if strings.TrimSpace(run) == loginScriptRun {
+				if runIsCommand(run, loginScriptRun) {
 					got.script++
 					continue
 				}

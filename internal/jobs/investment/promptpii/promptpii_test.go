@@ -169,3 +169,27 @@ func TestNamedLimitsOfThePinRule(t *testing.T) {
 		t.Fatalf("a tag outside the channel list is read as an address; got %q", got)
 	}
 }
+
+func TestLabeledValueSurvivesProsePass(t *testing.T) {
+	cases := []struct {
+		name  string
+		in    string
+		gone  string
+		creds int
+	}{
+		{"label inside a prose value", "the password is service2-token: hunterpass", "hunterpass", 1},
+		{"prose inside a labeled value", `password="the token is abcd1234"`, "abcd1234", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFilter()
+			got := f.Text(tc.in)
+			if strings.Contains(got, tc.gone) {
+				t.Fatalf("value survived the filter: %q", got)
+			}
+			if n := f.Counts().Credentials; n != tc.creds {
+				t.Fatalf("credentials = %d, want %d (got %q)", n, tc.creds, got)
+			}
+		})
+	}
+}

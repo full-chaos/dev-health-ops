@@ -42,14 +42,16 @@ func boolish(v any) bool {
 	return strings.TrimSpace(strings.ToLower(fmt.Sprint(v))) == "true"
 }
 
-func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
+func squash(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\t' }), " ")
+}
 
 // runIsCommand reports whether a run value is the one command want: every other non-blank line is a comment or a lone
 // echo/printf whose arguments cannot run, chain, redirect or open a quote or heredoc that spans lines.
 func runIsCommand(run, want string) bool {
 	n := 0
 	for _, raw := range strings.Split(run, "\n") {
-		l := strings.TrimSpace(raw)
+		l := strings.Trim(raw, " \t")
 		switch {
 		case l == "" || strings.HasPrefix(l, "#"):
 		case printLineInert(l):

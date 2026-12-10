@@ -346,6 +346,44 @@ dsn_pw="hunter""22"
 plant_case "a DSN with a password" "postgres://postgres:$dsn_pw@127.0.0.1:55432/postgres?sslmode=disable"
 jwt="ey""JhbGciOiJFZERTQSJ9.ey""JzdWIiOiJ4In0.c2ln"
 plant_case "a JWT" "token $jwt"
+# CHAOS-14970 controls (pass on main): a keyword DSN password, a URI query password and a JWT whose claims segment encodes leading spaces
+plant_case "a keyword DSN password" "host=127.0.0.1 port=55432 user=postgres password=$dsn_pw dbname=postgres"
+plant_case "a URI query password" "https://db.example.test/x?sslmode=disable&password=$dsn_pw"
+# CHAOS-14970: the password keyword in any case, also with a prefix (PGPASSWORD)
+plant_case "an upper-case keyword password" "PASSWORD=$dsn_pw"
+plant_case "a PGPASSWORD environment line" "PGPASSWORD=$dsn_pw"
+jwt_sp="ey""JhbGciOiJFZERTQSJ9.IC""B7InN1YiI6Inh9.c2ln"
+plant_case "a JWT whose claims segment starts with encoded spaces" "token $jwt_sp"
+# CHAOS-14970 red: a JWT whose claims segment is padded with literal spaces after the dot
+jwt_lit="ey""JhbGciOiJFZERTQSJ9.   ey""JzdWIiOiJ4In0.c2ln"
+plant_case "a JWT whose claims segment starts with spaces" "token $jwt_lit"
+# CHAOS-14970 red: a string held directly in an array, and registered values shorter than 12 characters
+mkdir -p "$root/leakev2" "$root/leak2"
+printf '{"list":["array-held-value-0123456789","x"],"auth":{"email":"a@b","principal_id":"p1","old":"short-old","new":"n3w"},"cred":[{"name":"c1","value":"tiny","credential_id":"id1"}]}\n' >"$root/leakev2/attempt-secrets.json"
+: >"$root/leak2-extra"
+# shellcheck disable=SC1090
+(source "$ci"; leak_values "$root/leak2-values" "$root/leak2-extra" "$root/leakev2") >/dev/null 2>&1 || true
+grep -qxF -- "array-held-value-0123456789" "$root/leak2-values" 2>/dev/null && r=ok || r=bad
+check "leak_values collects a string held directly in an array of a secrets file" "$r"
+r=ok
+for v in short-old n3w tiny x; do
+  grep -qxF -- "$v" "$root/leak2-values" 2>/dev/null || r=bad
+done
+check "leak_values collects registered values shorter than 12 characters, one character included" "$r"
+r=ok
+for v in a@b p1 c1 id1; do
+  ! grep -qxF -- "$v" "$root/leak2-values" 2>/dev/null || r=bad
+done
+! grep -qx '' "$root/leak2-values" 2>/dev/null || r=bad
+check "leak_values still leaves out the e-mail, ids and names and holds no empty line" "$r"
+printf 'ok line\nthe value short-old is here\n' >"$root/leak/evidence/x.txt"
+# shellcheck disable=SC1090
+printf 'short-old\n' >"$root/leak2-one"
+# shellcheck disable=SC1090
+o="$( (source "$ci"; leak_scan "$root/leak" "$root/leak2-one") 2>&1 )" && rc=0 || rc=$?
+rm -f "$root/leak/evidence/x.txt"
+[[ "$o" == "evidence/x.txt" && "$rc" -eq 1 ]] && r=ok || r=bad
+check "the leak scan catches a registered value shorter than 12 characters, names the file and prints no line" "$r"
 
 # the whole CI script when the drill leaks a value into its console: red, the console is removed, the VERDICT names the file only
 rc=0

@@ -391,25 +391,32 @@ func TestTheClientNeverFollowsARedirectToAnotherOrigin(t *testing.T) {
 	}
 }
 
-// CHAOS-13575: a 429 carries its Retry-After as delta-seconds (bounded); any other form or status carries none.
+// CHAOS-13575: a 429 carries its Retry-After as delta-seconds (bounded) as RetryAfter; any other form or status carries none. RetryAfterHeader is the valid RFC 9110 value as received (unclamped), "" otherwise.
 func TestA429CarriesItsRetryAfter(t *testing.T) {
 	org, principal, actor := uuid.New(), uuid.New(), uuid.New()
 	for name, tc := range map[string]struct {
 		status int
 		header string
 		want   time.Duration
+		raw    string
 	}{
-		"429 1":           {429, "1", time.Second},
-		"429 7":           {429, "7", 7 * time.Second},
-		"429 none":        {429, "", 0},
-		"429 http-date":   {429, "Wed, 11 Nov 2026 15:00:00 GMT", 0},
-		"429 signed":      {429, "+5", 0},
-		"429 negative":    {429, "-5", 0},
-		"429 fraction":    {429, "1.5", 0},
-		"429 huge":        {429, "99999999999999999999999", maxRetryAfter},
-		"429 at bound":    {429, "3600", time.Hour},
-		"429 above bound": {429, "3601", maxRetryAfter},
-		"403 with header": {403, "5", 0},
+		"429 1":           {429, "1", time.Second, "1"},
+		"429 7":           {429, "7", 7 * time.Second, "7"},
+		"429 zero":        {429, "0", 0, "0"},
+		"429 leading 0s":  {429, "003", 3 * time.Second, "003"},
+		"429 none":        {429, "", 0, ""},
+		"429 http-date":   {429, "Wed, 11 Nov 2026 15:00:00 GMT", 0, "Wed, 11 Nov 2026 15:00:00 GMT"},
+		"429 rfc850":      {429, "Sunday, 06-Nov-94 08:49:37 GMT", 0, "Sunday, 06-Nov-94 08:49:37 GMT"},
+		"429 asctime":     {429, "Sun Nov  6 08:49:37 1994", 0, "Sun Nov  6 08:49:37 1994"},
+		"429 bad date":    {429, "Wed, 32 Nov 2026 15:00:00 GMT", 0, ""},
+		"429 signed":      {429, "+5", 0, ""},
+		"429 negative":    {429, "-5", 0, ""},
+		"429 fraction":    {429, "1.5", 0, ""},
+		"429 text":        {429, "abc", 0, ""},
+		"429 huge":        {429, "99999999999999999999999", maxRetryAfter, "99999999999999999999999"},
+		"429 at bound":    {429, "3600", time.Hour, "3600"},
+		"429 above bound": {429, "3601", maxRetryAfter, "3601"},
+		"403 with header": {403, "5", 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, _ := newClient(t, func(w http.ResponseWriter, _ seen) {
@@ -425,6 +432,9 @@ func TestA429CarriesItsRetryAfter(t *testing.T) {
 			}
 			if refused.RetryAfter != tc.want {
 				t.Fatalf("RetryAfter = %v, want %v", refused.RetryAfter, tc.want)
+			}
+			if refused.RetryAfterHeader != tc.raw {
+				t.Fatalf("RetryAfterHeader = %q, want %q", refused.RetryAfterHeader, tc.raw)
 			}
 		})
 	}

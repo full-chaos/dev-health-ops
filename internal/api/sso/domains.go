@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/google/uuid"
 
@@ -123,8 +122,8 @@ func (h handlers) domainFault(w http.ResponseWriter, r *http.Request, step strin
 	var refused *authprovision.Refused
 	if errors.As(err, &refused) && refused.Status != http.StatusUnauthorized && refused.Reason != "" {
 		var extra http.Header
-		if refused.Status == http.StatusTooManyRequests && refused.RetryAfter > 0 {
-			extra = http.Header{"Retry-After": {strconv.FormatInt(int64(refused.RetryAfter.Seconds()), 10)}}
+		if refused.Status == http.StatusTooManyRequests && refused.RetryAfterHeader != "" {
+			extra = http.Header{"Retry-After": {refused.RetryAfterHeader}}
 		}
 		writeDomainRefusal(w, refused.Status, refused.Reason, extra)
 		return

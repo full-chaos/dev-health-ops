@@ -227,6 +227,18 @@ func TestGhcrRetryShapeCheckerCatchesPlantedDefects(t *testing.T) {
 			return append(s[:4:4], append([]any{second}, s[4:]...)...)
 		}, "exactly one"},
 		{"login action unpinned", func(s []any) []any { asMap(s[1])["uses"] = "docker/login-action@v4"; return s }, "not pinned"},
+		{"logout only under a condition", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "if [ \"${RUNNER_DEBUG:-0}\" = 1 ]; then\n  " + ghcrLogoutRun + "\nfi\n"
+			return s
+		}, "last step is not"},
+		{"logout as printf arguments", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "printf '%s\\n' \\\n  " + ghcrLogoutRun + "\n"
+			return s
+		}, "last step is not"},
+		{"fallback as heredoc data", func(s []any) []any {
+			asMap(s[2])["run"] = "cat <<'EOF'\n" + ghcrFallbackRun + "\nEOF\n"
+			return s
+		}, "no fallback step"},
 	}
 	for _, c := range cases {
 		job := goodGhcrJob()

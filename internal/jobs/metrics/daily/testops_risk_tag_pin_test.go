@@ -204,3 +204,47 @@ func TestComputePipelineStabilityMedianRecoveryTimeTagIsExactlyPinned(t *testing
 		t.Errorf("finite.Count(%s,%s,positive_infinity) = %d, want %d", family, field, after, before+1)
 	}
 }
+
+func TestPipelineStabilityRecoveryRequiresFiniteRunDuration(t *testing.T) {
+	repoID := uuid.New()
+	day := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	finishedAt := day.Add(time.Minute)
+	status := "failed"
+	for _, tc := range []struct {
+		name    string
+		seconds float64
+		present bool
+	}{
+		{name: "infinite", seconds: math.Inf(1)},
+		{name: "measured zero", present: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			accumulator := testops.NewPipelineAccumulator(repoID, "", nil)
+			accumulator.Add(testops.PipelineRunRow{
+				RepoID:          repoID,
+				OrgID:           "org",
+				Status:          &status,
+				StartedAt:       day,
+				FinishedAt:      &finishedAt,
+				DurationSeconds: &tc.seconds,
+			})
+			row := computePipelineStability(repoID, day, accumulator.Finish(), day)
+			if row == nil {
+				t.Fatal("computePipelineStability returned nil for a completed failed run")
+			}
+			got := row.MedianRecoveryTimeSeconds
+			if !tc.present {
+				if got != nil {
+					t.Errorf("MedianRecoveryTimeSeconds = %v, want nil", *got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("MedianRecoveryTimeSeconds = nil, want measured zero")
+			}
+			if *got != 0 {
+				t.Errorf("MedianRecoveryTimeSeconds = %v, want measured zero", *got)
+			}
+		})
+	}
+}

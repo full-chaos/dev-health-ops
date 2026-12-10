@@ -354,6 +354,16 @@ func TestArgumentParsingMatchesPythonArgparse(t *testing.T) {
 		{verb: "check-external-links", args: []string{"--built-site", "site", "--site-url"}, rc: 2, errMsg: "argument --site-url: expected one argument"},
 		{verb: "check-external-links", args: []string{"--built-site", "site", "--", "x"}, rc: 2, errMsg: "unrecognized arguments: -- x"},
 		{verb: "check-external-links", args: []string{"--built-site", "site"}, rc: 0, stdout: "External link check passed\n", stderr: ""},
+		{verb: "check-freshness", args: []string{"-hx"}, rc: 0, help: true},
+		{verb: "check-freshness", args: []string{"-hh"}, rc: 0, help: true},
+		{verb: "check-freshness", args: []string{"--help=x"}, rc: 2, errMsg: "argument -h/--help: ignored explicit argument 'x'"},
+		{verb: "check-freshness", args: []string{"--inv", "-5"}, rc: 1, stdout: "", stderr: "ERROR: missing freshness inventory: -5\n"},
+		{verb: "check-freshness", args: []string{"--d", "x"}, rc: 1, stdout: "", stderr: "ERROR: missing freshness inventory: {WORK}/docs-data/freshness-inventory.yml\n"},
+		{verb: "check-freshness", args: []string{"--inv=a", "--inv=b"}, rc: 1, stdout: "", stderr: "ERROR: missing freshness inventory: b\n"},
+		{verb: "check-freshness", args: []string{"--docs-root=", "--inventory", ""}, rc: 1, stdout: "", stderr: "ERROR: missing freshness inventory: .\n"},
+		{verb: "check-freshness", args: []string{"x", "--inventory"}, rc: 2, errMsg: "argument --inventory: expected one argument"},
+		{verb: "check-external-links", args: []string{"--site", "x", "--built-site", "site"}, rc: 0, stdout: "External link check passed\n", stderr: ""},
+		{verb: "check-external-links", args: []string{"--built-site=site", "--allow", "nope.yml"}, rc: 0, stdout: "External link check passed\n", stderr: ""},
 	} {
 		work := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(work, "site"), 0o755); err != nil {

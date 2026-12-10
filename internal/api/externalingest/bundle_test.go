@@ -11,24 +11,8 @@ import (
 // The ensure_ascii oracle receipt lives in bundle_oracle_test.go's
 // TestSchemaBundleMatchesFrozenPython, which replays the recorded execution of
 // schema_registry.compute_etag, rather than pinning a hash computed once and
-// typed into this file (a digest, not execution -- see that test's doc comment). This file keeps the tests that
-// do not need a live Python process: canonicalMarshal's astral-rune
-// contract (internal/api/pyjson's own tests cover MarshalCanonical
-// directly; this pins that the thin wrapper here still calls it), and the
-// two Go-only invariants below.
-
-func TestCanonicalMarshalSurrogatePairsAnAstralRune(t *testing.T) {
-	// U+1F600 GRINNING FACE, outside the BMP: Python's ensure_ascii emits a
-	// UTF-16 surrogate pair for it, not a single \u escape.
-	got, err := canonicalMarshal(map[string]any{"x": string(rune(0x1F600))})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"x":"` + `\u` + `d83d` + `\u` + `de00` + `"}`
-	if string(got) != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-}
+// typed into this file (a digest, not execution -- see that test's doc comment). This file keeps the
+// Go-only invariants below; internal/api/hashform pins the CanonicalV1 bytes.
 
 func TestSchemaDocumentEmbedsLiveLimits(t *testing.T) {
 	limits := Limits{MaxRecords: 42, MaxBodyBytes: 7}

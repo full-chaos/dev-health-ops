@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/hashform"
 	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
@@ -338,7 +339,7 @@ func (w pagerDutyV3Webhook) marshalCanonical() ([]byte, error) {
 	}
 	envelope := pyjson.NewObject()
 	envelope.Set("event", event)
-	return pyjson.Marshal(envelope)
+	return hashform.CompactV1(envelope)
 }
 
 // pagerDutyEventTypes mirrors pagerduty_models.py's PagerDutyEventType

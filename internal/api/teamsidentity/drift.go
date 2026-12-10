@@ -11,6 +11,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/hashform"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 	"github.com/full-chaos/dev-health-ops/internal/teamid"
@@ -245,7 +246,7 @@ func importedTeamID(providerType, providerTeamID string) string {
 // (clickhouse_team_drift_projector.py:76-89): sha256 of the canonical
 // (sorted-key, compact-separator) JSON encoding of the change's identity
 // fields. Built by inserting pyjson.Object keys in ALREADY-SORTED order
-// and calling pyjson.Marshal (compact, unsorted-preserving separators --
+// and calling hashform.CompactV1 (compact, unsorted-preserving separators --
 // sorting happens at INSERTION time here, not inside the encoder), which
 // gives the exact same {",":":"}-separated, sorted-key bytes Python's
 // `json.dumps(payload, sort_keys=True, separators=(",", ":"))` does.
@@ -261,7 +262,7 @@ func changeIDForTeamField(orgID, teamID, field, oldValueJSON, newValueJSON, chan
 	payload.Set("new_value_json", newValueJSON)
 	payload.Set("old_value_json", oldValueJSON)
 	payload.Set("org_id", orgID)
-	encoded, err := pyjson.Marshal(payload)
+	encoded, err := hashform.CompactV1(payload)
 	if err != nil {
 		return "", err
 	}
@@ -274,7 +275,7 @@ func changeIDForTeamField(orgID, teamID, field, oldValueJSON, newValueJSON, chan
 // compares as `_comparison_list_field` (sorted+deduped) first; every
 // field then goes through `json.dumps(value, sort_keys=True,
 // separators=(",", ":"), default=str)` -- a scalar's "sort_keys" is a
-// no-op (nothing to sort), so this is just pyjson.Marshal on the bare
+// no-op (nothing to sort), so this is just hashform.CompactV1 on the bare
 // value either way.
 func canonicalFieldJSON(field string, row *observedTeamRow) (string, error) {
 	if row == nil {
@@ -294,11 +295,11 @@ func canonicalFieldJSON(field string, row *observedTeamRow) (string, error) {
 	}
 }
 
-// marshalString is pyjson.Marshal, converted to string -- every canonical-
+// marshalString is hashform.CompactV1, converted to string -- every canonical-
 // JSON comparison in this file compares strings (matching Python's own
 // json.dumps(...) -> str), never raw bytes.
 func marshalString(value pyjson.Value) (string, error) {
-	encoded, err := pyjson.Marshal(value)
+	encoded, err := hashform.CompactV1(value)
 	if err != nil {
 		return "", err
 	}

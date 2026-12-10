@@ -20,12 +20,9 @@ import (
 // Float, from DecodeString) and the shape encoding/json's stdlib decoder
 // produces with UseNumber() (map[string]any, []any, json.Number, float64,
 // string, bool, nil, int) -- a caller holding either representation calls
-// this directly, with no conversion step. internal/api/externalingest's
-// schema-bundle ETag (decoded via stdlib json.Decoder.UseNumber()) and
-// internal/api/webhookintake's delivery-key/payload-hash computation
-// (decoded via this package's own DecodeString) are its two callers; a
-// third caller needing this exact combination should have no reason to
-// write a third copy.
+// this directly, with no conversion step. Its one caller is
+// internal/api/hashform.CanonicalV1, the frozen form of every stored hash
+// input; hashform's tests pin these bytes.
 func MarshalCanonical(value any) ([]byte, error) {
 	var buffer bytes.Buffer
 	if err := writeCanonical(&buffer, value); err != nil {

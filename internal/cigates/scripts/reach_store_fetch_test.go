@@ -320,6 +320,45 @@ func reachSecondPageCase() scenario {
 	}}
 }
 
+// reachPageBoundCase: the API answers every query with the same 1,001 runs (STUB_IGNORE_SHA): 999 of other commits,
+// then the parent's run 30 (page 10), then the merge base's run 4000 (page 11). The script reads 10 pages of the merge
+// base's runs, stops at the bound without reaching run 4000, and takes the parent's run.
+func reachPageBoundCase() scenario {
+	return scenario{"the_runs_of_one_commit_stop_after_ten_pages", func(s, w string) error {
+		res, shas, err := runReachFetch(s, w, reachOpts{ignoreSha: true, runs: func(h []string) []reachRun {
+			var runs []reachRun
+			for i := 0; i < 999; i++ {
+				id := 5000 + i
+				runs = append(runs, reachRun{id, fmt.Sprintf("%040x", id), true})
+			}
+			return append(runs, reachRun{30, h[3], true}, reachRun{4000, h[4], true})
+		}})
+		if err != nil {
+			return err
+		}
+		if err := reachWant(res, 0, fmt.Sprintf("reach-store %s 30\n", shas[3]), ""); err != nil {
+			return err
+		}
+		got, err := reachCalls(w)
+		if err != nil {
+			return err
+		}
+		if len(got) != 20 {
+			return fmt.Errorf("%d list calls, want pages 1-10 of the merge base and pages 1-10 of the parent", len(got))
+		}
+		for i, call := range got {
+			sha := shas[4]
+			if i >= 10 {
+				sha = shas[3]
+			}
+			if err := reachListCall(call, sha, fmt.Sprint(i%10+1)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}}
+}
+
 // reachLineBreakCase: an OUT_DIR with a line break that is a regular file cannot take the store; the miss stays one line.
 func reachLineBreakCase() scenario {
 	return scenario{"a_line_break_in_out_dir_keeps_the_miss_on_one_line", func(s, w string) error {
@@ -448,6 +487,7 @@ func reachFetchScenarios() []scenario {
 		}}, 0, func(h []string) (string, int) { return h[4], 40 }, ""),
 		reachPageCase(),
 		reachSecondPageCase(),
+		reachPageBoundCase(),
 		reachLineBreakCase(),
 		reachShellcheckPinCase(),
 	}
@@ -487,6 +527,7 @@ func TestReachStoreFetchScript(t *testing.T) {
 		p("the list call asks for another branch", `branch=main&`, `branch=main-preview&`, "nearest_ancestor_with_a_run_wins", "want"),
 		p("the download asks for another artifact", `-n reach-store -D`, `-n wrong-name -D`, "nearest_ancestor_with_a_run_wins", "want"),
 		p("a smaller page size", `per_page=100`, `per_page=50`, "a_hit_on_the_second_page_of_the_merge_base_wins_over_the_parent", "want"),
+		p("the page bound is 11", "max_pages=10", "max_pages=11", "the_runs_of_one_commit_stop_after_ten_pages", "want"),
 		p("the next page is never read", `    page=$((page + 1))`, `    break`, "a_hit_on_the_second_page_of_the_merge_base_wins_over_the_parent", "want"),
 		p("an out dir that starts with a dash is an option", `  -*) out_dir="./${out_dir}" ;;`, `  -*) ;;`,
 			"an_out_dir_that_starts_with_a_dash_takes_the_store", "want"),

@@ -56,12 +56,10 @@ func grantNarrowingParagraphs(section string) []string {
 	return out
 }
 
-// grantNarrowingHas reports whether plain holds want; a want that is a 16-hex digest must not touch another hex char.
+// grantNarrowingHas reports whether plain holds want as a whole token: no letter, digit or underscore touches either
+// end, so a digest or a pin test name with an extra character does not match.
 func grantNarrowingHas(plain, want string) bool {
-	if regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(want) {
-		return regexp.MustCompile(`(?:^|[^0-9a-f])` + want + `(?:$|[^0-9a-f])`).MatchString(plain)
-	}
-	return strings.Contains(" "+plain, " "+want)
+	return regexp.MustCompile(`(?:^|[^0-9A-Za-z_])` + regexp.QuoteMeta(want) + `(?:$|[^0-9A-Za-z_])`).MatchString(plain)
 }
 
 // grantNarrowingRead reads a page with its HTML comments removed.

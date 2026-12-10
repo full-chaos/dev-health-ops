@@ -351,7 +351,6 @@ internal/api/policy	TestWriteJSONKeepsDeclaredOrderAndRefusesMaps	1
 internal/api/policy	TestWriteJSONMatchesStarlette	1
 internal/api/policy	TestWriterViolationsCountTheWrongWriter	1
 internal/cigates/scripts	TestARepoScriptRunListsTheScriptAsATestInput	5
-internal/cigates/scripts	TestAScriptCallingPythonFailsThroughTheGuardRunners	1
 internal/cigates/scripts	TestAffectedIntegration	1
 internal/cigates/scripts	TestAjvScopeStepFailsClosed	6
 internal/cigates/scripts	TestAuthCorpusQueueFlatRowMatchesOneDirectoryOnly	1

@@ -169,3 +169,88 @@ func TestNamedLimitsOfThePinRule(t *testing.T) {
 		t.Fatalf("a tag outside the channel list is read as an address; got %q", got)
 	}
 }
+
+func TestProseCredentialCases(t *testing.T) {
+	cases := []struct {
+		name  string
+		in    string
+		want  string
+		creds int
+	}{
+		// Ticket positives 1-5.
+		{"date prefix is not a date", "password is 2026-10-13secret9", "password is [REDACTED]", 1},
+		{"pwd word", "the pwd is abcd1234", "the pwd is [REDACTED]", 1},
+		{"colon inside the value", "the api key is abc:def1234", "the api key is [REDACTED]", 1},
+		{"filler provided colon", "the api key was provided: abcd1234", "the api key was provided: [REDACTED]", 1},
+		{"filler generated as", "the password was generated as abcd1234", "the password was generated as [REDACTED]", 1},
+		{"comma inside the value", "the api key is abcdefg1,23456789", "the api key is [REDACTED]", 1},
+		// Grammar edges.
+		{"trailing period", "the password is abcd1234.", "the password is [REDACTED].", 1},
+		{"trailing comma", "the password is abcd1234, then retry", "the password is [REDACTED], then retry", 1},
+		{"semicolon inside the value", "the secret is ab;cd1234 now", "the secret is [REDACTED] now", 1},
+		{"slash inside the value", "the secret is ab/cd1234", "the secret is [REDACTED]", 1},
+		{"double quotes", `the api key is "abcd1234"`, `the api key is "[REDACTED]"`, 1},
+		{"backticks", "the token is \x60abcd1234\x60", "the token is \x60[REDACTED]\x60", 1},
+		{"curly quotes", "the secret is “abcd1234”.", "the secret is “[REDACTED]”.", 1},
+		{"markdown bold", "**password** is **abcd1234**", "**password** is **[REDACTED]**", 1},
+		{"crlf", "the password is abcd1234\r\nnext line", "the password is [REDACTED]\r\nnext line", 1},
+		{"no-break spaces", "the\u00a0password\u00a0is\u00a0abcd1234", "the\u00a0password\u00a0is\u00a0[REDACTED]", 1},
+		{"narrow no-break space", "the pwd is\u202fabcd1234", "the pwd is\u202f[REDACTED]", 1},
+		{"zero-width gap", "the pwd is\u200babcd1234", "the pwd is\u200b[REDACTED]", 1},
+		{"zero-width inside the value", "the password is abcd\u200b1234 ok", "the password is [REDACTED] ok", 1},
+		{"five fillers", "the password has now been reset to abcd1234", "the password has now been reset to [REDACTED]", 1},
+		{"filler and value in one word", "the pwd is:abcd1234", "the pwd is:[REDACTED]", 1},
+		{"dash mark", "the api key - abcd1234", "the api key - [REDACTED]", 1},
+		{"no filler", "the pwd abcd1234 works", "the pwd [REDACTED] works", 1},
+		{"snake case word", "the GITHUB_TOKEN is abcd1234", "the GITHUB_TOKEN is [REDACTED]", 1},
+		{"camel case word", "the dbPassword is abcd1234", "the dbPassword is [REDACTED]", 1},
+		{"api_key word", "my api_key is abcd1234", "my api_key is [REDACTED]", 1},
+		{"upper case", "THE PASSWORD IS ABCD1234", "THE PASSWORD IS [REDACTED]", 1},
+		{"digits only", "the passcode is 12345678", "the passcode is [REDACTED]", 1},
+		{"full-width digits", "the password is abcd１２３４", "the password is [REDACTED]", 1},
+		{"version prefix is not a version", "the token is 1.2.3secret", "the token is [REDACTED]", 1},
+		{"date-time prefix is not a date-time", "the token is 2026-10-13T12:30:45Zabc", "the token is [REDACTED]", 1},
+		{"relative path with no listed extension", "the secret is src/abcd1234", "the secret is [REDACTED]", 1},
+		{"two values", "the pwd is abcd1234 and the token is wxyz5678", "the pwd is [REDACTED] and the token is [REDACTED]", 2},
+		// Ticket negatives 6-8.
+		{"slash date", "the token is 2026/10/13", "the token is 2026/10/13", 0},
+		{"day-first slash date", "the token is 13/10/2026", "the token is 13/10/2026", 0},
+		{"version with build metadata", "the token is v1.2.3+build9", "the token is v1.2.3+build9", 0},
+		{"iso date-time", "the token is 2026-10-13T12:30:45Z", "the token is 2026-10-13T12:30:45Z", 0},
+		{"iso date-time with zone", "the token is 2026-10-13T12:30:45.123+02:00.", "the token is 2026-10-13T12:30:45.123+02:00.", 0},
+		{"zulu time", "the token is 12:30:45Z", "the token is 12:30:45Z", 0},
+		{"zoned time", "the token is 12:30:45+02:00", "the token is 12:30:45+02:00", 0},
+		{"relative path", "the token is src/v2/h1234.go", "the token is src/v2/h1234.go", 0},
+		{"basename", "the token is handler1234.go", "the token is handler1234.go", 0},
+		{"dot path", "the token is ./build1234", "the token is ./build1234", 0},
+		{"parent path", "the token is ../build1234", "the token is ../build1234", 0},
+		{"home path", "the token is ~/cache1234", "the token is ~/cache1234", 0},
+		{"absolute path", "the token is /var/run1234/x", "the token is /var/run1234/x", 0},
+		{"url", "the token is https://example.com/a1234", "the token is https://example.com/a1234", 0},
+		{"word value", "The password is invalid", "The password is invalid", 0},
+		{"issue key", "The token is PROJ-12345", "The token is PROJ-12345", 0},
+		{"pre-release version", "the secret is v1.2.3-rc.1", "the secret is v1.2.3-rc.1", 0},
+		// Other keeps.
+		{"short value", "the token is abc12", "the token is abc12", 0},
+		{"grouped number", "the tokens are 1,234,567", "the tokens are 1,234,567", 0},
+		{"issue ref", "the secret is owner/repo#1234", "the secret is owner/repo#1234", 0},
+		{"bare key is not a credential word", "the key is k8s12345", "the key is k8s12345", 0},
+		{"non-filler word ends the phrase", "the token count is 12345678", "the token count is 12345678", 0},
+		// Named limits.
+		{"limit: letters-only value", "the password is hunterpass", "the password is hunterpass", 0},
+		{"limit: wording outside the closed lists", "the api key for prod is abcd1234", "the api key for prod is abcd1234", 0},
+		{"limit: value split by a space", "the api key is abcd 1234", "the api key is abcd 1234", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFilter()
+			got := f.Text(tc.in)
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			if n := f.Counts().Credentials; n != tc.creds {
+				t.Fatalf("credentials = %d, want %d (counts %+v)", n, tc.creds, f.Counts())
+			}
+		})
+	}
+}

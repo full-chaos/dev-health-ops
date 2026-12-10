@@ -12,9 +12,9 @@ import (
 	"testing"
 )
 
-// The helpers port Python standard-library calls. Each corpus under testdata/helpers was recorded once from Python
-// 3.14.7 (see testdata/README.md); the Go helper must give the same result on every row, or refuse where the README
-// names a STRICTER place.
+// The helpers port Python standard-library calls. Each row was recorded once from Python 3.14.7 (see
+// testdata/README.md): a table in dc_helper_rows_test.go, or a corpus under testdata/helpers; the Go helper must give
+// the same result on every row, or refuse where the README names a STRICTER place.
 
 type helperRow struct {
 	In  json.RawMessage `json:"in"`
@@ -24,17 +24,10 @@ type helperRow struct {
 
 func helperRows(t *testing.T, name string) []helperRow {
 	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", "helpers", name+".jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
 	var rows []helperRow
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
-	for sc.Scan() {
+	for _, line := range helperLines(t, name) {
 		var r helperRow
-		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		rows = append(rows, r)
@@ -249,6 +242,19 @@ func TestHelperRealpathMatchesPython(t *testing.T) {
 		if want := strings.ReplaceAll(c.Out, "{ROOT}", root); got != want {
 			t.Errorf("realpath(%q) = %q, Python %q", c.In[0], strings.ReplaceAll(got, root, "{ROOT}"), c.Out)
 		}
+	}
+}
+
+// The 4300-digit limit of int() and of numeric character references (Python 3.14.7: ValueError, caught or not).
+func TestHelperDigitLimit(t *testing.T) {
+	if _, err := dcUnescape("&#" + strings.Repeat("0", 4300) + "65;"); err == nil || !strings.Contains(err.Error(), "Exceeds the limit (4300 digits)") {
+		t.Errorf("unescape of a 4302-digit reference: %v", err)
+	}
+	if _, ok := dcPyIntPositive(strings.Repeat("9", 4301)); ok {
+		t.Error("int() of 4301 digits was accepted")
+	}
+	if pos, ok := dcPyIntPositive(strings.Repeat("9", 4300)); !ok || !pos {
+		t.Errorf("int() of 4300 digits: positive %v, ok %v", pos, ok)
 	}
 }
 

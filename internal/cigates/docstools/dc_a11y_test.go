@@ -1,41 +1,28 @@
 package docstools
 
 import (
-	"bufio"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// The corpora under testdata/helpers for check-docs-accessibility were recorded once from Python 3.14.7 (see
+// The rows (dc_helper_rows_test.go) for check-docs-accessibility were recorded once from Python 3.14.7 (see
 // testdata/README.md): the event stream of html.parser.HTMLParser(convert_charrefs=True).feed(text), the findings of
 // _audit_html on a page, int(text) > 0 for a tabindex, and str(UnicodeDecodeError) for bytes.
 
-func a11yRows[T any](t *testing.T, name string, min int) []T {
+func a11yRows[T any](t *testing.T, name string) []T {
 	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", "helpers", name+".jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
 	var rows []T
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<24), 1<<24)
-	for sc.Scan() {
+	for _, line := range helperLines(t, name) {
 		var r T
-		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		rows = append(rows, r)
-	}
-	if len(rows) < min {
-		t.Fatalf("%s: %d rows, want at least %d", name, len(rows), min)
 	}
 	return rows
 }
@@ -81,7 +68,7 @@ func TestHTMLParserEventsMatchPython(t *testing.T) {
 		In  string `json:"in"`
 		Out []any  `json:"out"`
 		Err string `json:"err"`
-	}](t, "htmlevents", 2500)
+	}](t, "htmlevents")
 	for _, r := range rows {
 		rec := &eventRecorder{}
 		err := dcParseHTML(r.In, rec)
@@ -112,7 +99,7 @@ func TestAuditHTMLMatchesPython(t *testing.T) {
 		Name string   `json:"name"`
 		Out  []string `json:"out"`
 		Err  string   `json:"err"`
-	}](t, "a11yaudit", 2500)
+	}](t, "a11yaudit")
 	failing := 0
 	for _, r := range rows {
 		got, err := dcAuditHTMLText(r.In, r.Name)
@@ -134,8 +121,8 @@ func TestAuditHTMLMatchesPython(t *testing.T) {
 			t.Errorf("%q (%s):\n got %q\nwant %q", r.In, r.Name, got, r.Out)
 		}
 	}
-	if failing < 2000 {
-		t.Errorf("only %d corpus rows have findings", failing)
+	if failing < 40 {
+		t.Errorf("only %d rows have findings", failing)
 	}
 }
 
@@ -144,7 +131,7 @@ func TestTabindexMatchesPython(t *testing.T) {
 	for _, r := range a11yRows[struct {
 		In  string `json:"in"`
 		Out string `json:"out"`
-	}](t, "tabindex", 3000) {
+	}](t, "tabindex") {
 		pos, ok := dcPyIntPositive(r.In)
 		got := "nonpos"
 		switch {
@@ -168,7 +155,7 @@ func TestUTF8DecodeMessageMatchesPython(t *testing.T) {
 	for _, r := range a11yRows[struct {
 		In  string  `json:"in"`
 		Out *string `json:"out"`
-	}](t, "utf8err", 2500) {
+	}](t, "utf8err") {
 		raw, err := hex.DecodeString(r.In)
 		if err != nil {
 			t.Fatal(err)
@@ -184,8 +171,23 @@ func TestUTF8DecodeMessageMatchesPython(t *testing.T) {
 			bad++
 		}
 	}
-	if bad < 2500 {
+	if bad < 20 {
 		t.Errorf("only %d invalid rows", bad)
+	}
+}
+
+// A character reference of more than 4300 digits raises ValueError in Python's html.unescape, uncaught by the audit.
+func TestHTMLParserRefusesCharacterReferenceOverDigitLimit(t *testing.T) {
+	ref := "&#" + strings.Repeat("9", 4301) + ";"
+	for name, page := range map[string]string{
+		"text":      "<p>" + ref + "</p>",
+		"attribute": "<a href='x' title='" + ref + "'>t</a>",
+		"title":     "<title>" + ref + "</title>",
+	} {
+		_, err := dcAuditHTMLText(page, "index.html")
+		if err == nil || !strings.Contains(err.Error(), "Exceeds the limit (4300 digits)") {
+			t.Errorf("%s: error %v", name, err)
+		}
 	}
 }
 

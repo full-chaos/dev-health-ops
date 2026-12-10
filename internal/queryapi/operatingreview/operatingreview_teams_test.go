@@ -106,7 +106,7 @@ func TestResolveInput_NoIDIsTheAllTeamsReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, ids := range map[string][]string{"null": nil, "empty": {}, "blank ids": {"", "  "}} {
+	for name, ids := range map[string][]string{"null": nil, "empty": {}} {
 		client := twoStoredWeeks()
 		got, err := ResolveInput(context.Background(), client, "org-1", nil, ids, week)
 		if err != nil {
@@ -194,9 +194,45 @@ func TestResolveInput_TeamIdAndTeamIdsTogetherIsAnError(t *testing.T) {
 	if client.calls != 0 {
 		t.Errorf("%d read(s) for a refused request", client.calls)
 	}
-	// Blank ids are no selection: teamId then applies.
-	if _, err := ResolveInput(context.Background(), twoStoredWeeks(), "org-1", &team, []string{" "}, graphqldate.New(day("2026-08-24"))); err != nil {
-		t.Errorf("teamId with blank teamIds: %v", err)
+}
+
+// A teamIds list of only blank ids names ids and selects none: no rows, never
+// all teams and never the teamId team.
+func TestResolveInput_BlankOnlyTeamIDsReadNothing(t *testing.T) {
+	week := graphqldate.New(day("2026-08-24"))
+	team := "team-z"
+	for name, c := range map[string]struct {
+		teamID *string
+		ids    []string
+	}{
+		"empty string":        {nil, []string{""}},
+		"two empty strings":   {nil, []string{"", ""}},
+		"whitespace only":     {nil, []string{"", " ", "\t"}},
+		"blank beats teamId":  {&team, []string{""}},
+		"whitespace and team": {&team, []string{"  "}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := twoStoredWeeks()
+			got, err := ResolveInput(context.Background(), client, "org-1", c.teamID, c.ids, week)
+			if err != nil {
+				t.Fatalf("ResolveInput: %v", err)
+			}
+			if client.calls != 0 {
+				t.Errorf("%d read(s) for a blank-only selection, want none", client.calls)
+			}
+			if got == nil || got.TeamID != nil {
+				t.Fatalf("answer = %+v, want the no-data review with a null teamId", got)
+			}
+			want := computeReview("org-1", nil, week.Time(), periodRows{}, periodRows{})
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("not the no-data review")
+			}
+			for key, m := range metricsByKey(t, got) {
+				if m.HasData || m.Delta.HasPriorData {
+					t.Errorf("%s reports data for a blank-only selection", key)
+				}
+			}
+		})
 	}
 }
 

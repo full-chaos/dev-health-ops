@@ -2630,7 +2630,15 @@ var ErrBothTeamArguments = errors.New("give teamId or teamIds, not both")
 // organisation() are not narrowed: their tables hold no team.
 //
 // Rows with no team are in the all-teams review only: no id selects them.
+// A teamIds list of only blank ids is neither: it names ids and selects none, so
+// the answer is the no-data review, never all teams and never the teamId team.
 func ResolveInput(ctx context.Context, client QueryClient, orgID string, teamID *string, teamIDs []string, weekStart graphqldate.Date) (*model.OperatingReview, error) {
+	if teamscope.BlankOnly(teamIDs) {
+		// teamIds names only blank ids: no team is selected, so no rows are read and
+		// teamId does not apply. The answer is the review of a week with no data.
+		weekStartT := weekStart.Time()
+		return computeReview(orgID, nil, weekStartT, periodRows{}, periodRows{}), nil
+	}
 	teams := selectTeams(teamIDs)
 	switch {
 	case teamID != nil && len(teams) > 0:

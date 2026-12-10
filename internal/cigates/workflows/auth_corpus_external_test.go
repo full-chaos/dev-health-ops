@@ -586,8 +586,8 @@ func nokeysConditionDefects(t *testing.T, text string) []string {
 		}
 	}
 	hasCondition := func(want string) bool {
-		for cond := range conditions {
-			if ifSame(cond, want) {
+		for cond, name := range conditions {
+			if name != "" && ifSame(cond, want) {
 				return true
 			}
 		}

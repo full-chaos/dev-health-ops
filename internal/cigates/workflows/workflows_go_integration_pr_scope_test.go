@@ -13,13 +13,14 @@ import (
 // them only with the ci:integration or ci:full label, no pull request skips them for the merge queue, and a docs-only change
 // skips them everywhere. These pins keep the skip and its reason wired into the plan job without
 // renaming a pinned job.
-// selectionStepIfDefects: the integration selection step of go-storage-integration-plan runs on a pull request that is
-// not docs-only.
+// selectionStepIfDefects: every integration selection step of go-storage-integration-plan (named "Select the
+// integration ...") runs on a pull request that is not docs-only.
 func selectionStepIfDefects(doc yamlMap) []string {
 	var out []string
-	step, _ := stepNamed(pinJob(doc, "go-storage-integration-plan"), "Select the integration packages the change can affect")
-	if !ifSame(asString(step["if"]), prDocsGateExpr) {
-		out = append(out, fmt.Sprintf("selection step if %v: the main push must never be judged, and a docs-only change keeps the docs step's NONE", step["if"]))
+	for _, step := range stepsOf(pinJob(doc, "go-storage-integration-plan")) {
+		if strings.HasPrefix(asString(step["name"]), "Select the integration") && !ifSame(asString(step["if"]), prDocsGateExpr) {
+			out = append(out, fmt.Sprintf("selection step %q if %v: the main push must never be judged, and a docs-only change keeps the docs step's NONE", asString(step["name"]), step["if"]))
+		}
 	}
 	return out
 }

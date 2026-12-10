@@ -165,3 +165,13 @@ func TestMirrorPrecheckLibSuiteRunsOnItsTrigger(t *testing.T) {
 		}
 	}
 }
+
+func TestMirrorIfGuardsAcceptReorderedTerms(t *testing.T) {
+	old := "      github.ref == 'refs/heads/main' &&\n      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')\n"
+	swapped := "      (github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'workflow_dispatch')\n      && github.ref == 'refs/heads/main'\n"
+	tree := plantTree(t, repoRoot(t), []string{mirrorWf}, mutation{mirrorWf, old, swapped})
+	expectNoViolations(t, mirrorPushGuardViolations(t, tree))
+	if d := mirrorSuiteDefects(loadWf(t, tree, "mirror-test-images.yml")); len(d) > 0 {
+		t.Fatalf("%s", strings.Join(d, "\n"))
+	}
+}

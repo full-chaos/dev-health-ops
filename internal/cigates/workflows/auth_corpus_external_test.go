@@ -1,6 +1,7 @@
 package workflows_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -552,7 +553,16 @@ func TestAuthCorpusScriptAssignsNoIFSExceptTheReadOfItsRouteTable(t *testing.T) 
 // The non-vacuity leg of CHAOS-11350 runs on exactly the events of leg acp-nokeys: both are legs of the one matrix job, and
 // the step of each is conditioned on its leg alone (never on an event, a branch or a label).
 func TestAuthCorpusSocialUnownedLegRunsOnTheEventsOfTheNokeysLeg(t *testing.T) {
-	text := readRepoFile(t, ".github", "workflows", "venue-oracles.yml")
+	for _, msg := range nokeysConditionDefects(t, readRepoFile(t, ".github", "workflows", "venue-oracles.yml")) {
+		t.Error(msg)
+	}
+}
+
+// nokeysConditionDefects: only auth-corpus-external has steps conditioned on the negative leg, and it has a named step
+// for the leg and a named plain run step that excludes it.
+func nokeysConditionDefects(t *testing.T, text string) []string {
+	t.Helper()
+	var out []string
 	var workflow struct {
 		Jobs map[string]struct {
 			Steps []struct {
@@ -569,19 +579,42 @@ func TestAuthCorpusSocialUnownedLegRunsOnTheEventsOfTheNokeysLeg(t *testing.T) {
 		for _, step := range body.Steps {
 			if strings.Contains(step.If, "acp-nokeys") {
 				if job != "auth-corpus-external" {
-					t.Errorf("job %s has a step conditioned on a corpus negative leg: %q", job, step.Name)
+					out = append(out, fmt.Sprintf("job %s has a step conditioned on a corpus negative leg: %q", job, step.Name))
 				}
 				conditions[step.If] = step.Name
 			}
 		}
 	}
+	hasCondition := func(want string) bool {
+		for cond, name := range conditions {
+			if name != "" && ifSame(cond, want) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, want := range []string{"matrix.leg == 'acp-nokeys'"} {
-		if conditions[want] == "" {
-			t.Errorf("no step with the exact condition %q (found %v)", want, conditions)
+		if !hasCondition(want) {
+			out = append(out, fmt.Sprintf("no step with the exact condition %q (found %v)", want, conditions))
 		}
 	}
-	if conditions["matrix.leg != 'acp-nokeys'"] == "" {
-		t.Errorf("the plain run step must exclude the negative leg, found %v", conditions)
+	if !hasCondition("matrix.leg != 'acp-nokeys'") {
+		out = append(out, fmt.Sprintf("the plain run step must exclude the negative leg, found %v", conditions))
+	}
+	return out
+}
+
+// A step that keeps its leg condition but loses its name no longer counts as the named step.
+func TestNokeysConditionStepsMustBeNamed(t *testing.T) {
+	text := readRepoFile(t, ".github", "workflows", "venue-oracles.yml")
+	for _, name := range []string{"Run the auth-flow corpus against the external go-api", "Leg acp without the auth-service keys fails by name"} {
+		old := "      - name: " + name + "\n        if: "
+		if !strings.Contains(text, old) {
+			t.Fatalf("planted defect did not land: %q", old)
+		}
+		if len(nokeysConditionDefects(t, strings.Replace(text, old, "      - if: ", 1))) == 0 {
+			t.Errorf("a nameless %q step still passes", name)
+		}
 	}
 }
 
@@ -612,11 +645,7 @@ func TestAuthCorpusNokeysCommandIsAnEnabledStepOfItsLeg(t *testing.T) {
 		if !ok {
 			return false
 		}
-		cond = strings.TrimSpace(cond)
-		if strings.HasPrefix(cond, "${{") && strings.HasSuffix(cond, "}}") {
-			cond = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(cond, "${{"), "}}"))
-		}
-		return cond == "matrix.leg == 'acp-nokeys'"
+		return ifSame(cond, "matrix.leg == 'acp-nokeys'")
 	}
 	carrying := 0
 	for _, step := range job.Steps {

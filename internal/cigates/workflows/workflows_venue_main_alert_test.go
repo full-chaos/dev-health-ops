@@ -103,7 +103,7 @@ func venueMainAlertViolations(t *testing.T, root string) []string {
 	}
 
 	job := asMap(jobsOf(doc)["alert"])
-	if got := asString(job["if"]); got != mainAlertIf {
+	if got := asString(job["if"]); !ifSame(got, mainAlertIf) {
 		out = append(out, fmt.Sprintf("the alert job's if is %q, want %q: only main push runs may alert", got, mainAlertIf))
 	}
 

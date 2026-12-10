@@ -123,7 +123,7 @@ func authPitrDrillViolations(wf yamlMap) []string {
 			if strings.HasPrefix(uses, "actions/upload-artifact@") {
 				uploadSteps++
 				uploadAt = i
-				if st["if"] != authPitrUploadIf {
+				if !ifSame(asString(st["if"]), authPitrUploadIf) {
 					add("the upload step must run if: %s (an incomplete scan uploads nothing), got %v", authPitrUploadIf, st["if"])
 				}
 				if name := fmt.Sprint(authPitrMap(st["with"])["name"]); name != authPitrUploadName {

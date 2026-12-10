@@ -40,7 +40,7 @@ func integrationLegTimingsViolations(t *testing.T, root string) []string {
 		add("go.yml: the shard run sets GO_TEST_LEG_JSON_DIR (the test legs' variable); the shards use GO_INTEGRATION_LEG_JSON_DIR")
 	}
 	for name, step := range map[string]yamlMap{"reduction": reduce, "upload": upload} {
-		if cond := asString(step["if"]); cond != "always() && matrix.target == 'packages'" {
+		if cond := asString(step["if"]); !ifSame(cond, "always() && matrix.target == 'packages'") {
 			add("go.yml: the timings %s condition is %q, want always() && matrix.target == 'packages'", name, cond)
 		}
 		if step["continue-on-error"] != true {

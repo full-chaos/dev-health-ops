@@ -336,7 +336,7 @@ func namingStepDefects(doc yamlMap) []string {
 	if n["continue-on-error"] != true {
 		out = append(out, "the naming step must be continue-on-error: true")
 	}
-	if asString(n["if"]) != "failure()" {
+	if !ifSame(asString(n["if"]), "failure()") {
 		out = append(out, fmt.Sprintf("the naming step if is %q, want failure()", asString(n["if"])))
 	}
 	// CHAOS-13766: the JUnit fan-in steps follow the two verdict steps. Each is diagnostics only: it runs after them, on every
@@ -348,11 +348,11 @@ func namingStepDefects(doc yamlMap) []string {
 		if i < 2 {
 			continue
 		}
-		if s["continue-on-error"] != true || asString(s["if"]) != "always()" {
+		if s["continue-on-error"] != true || !ifSame(asString(s["if"]), "always()") {
 			out = append(out, fmt.Sprintf("go-storage-integration step %q after the naming step must be `if: always()` and continue-on-error: true", asString(s["name"])))
 		}
 	}
-	if job["if"] != "always()" {
+	if !ifSame(asString(job["if"]), "always()") {
 		out = append(out, "go-storage-integration must keep `if: always()`")
 	}
 	if job["name"] != "go-storage-integration" {

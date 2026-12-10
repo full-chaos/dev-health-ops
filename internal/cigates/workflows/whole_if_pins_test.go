@@ -1,0 +1,96 @@
+package workflows_test
+
+import (
+	"strings"
+	"testing"
+)
+
+// CHAOS-15249: a guard reads an if: as terms and operators, not as text. Each case rewrites one pinned if in the real
+// workflow as reordered terms or a ${{ }} wrapper; the guard for it must still report nothing.
+func TestWholeIfPinsReadTermsNotText(t *testing.T) {
+	root := repoRoot(t)
+	const authSvc = ".github/workflows/go-auth-service.yml"
+	const goYml = ".github/workflows/go.yml"
+	const gq = ".github/workflows/go-quality.yml"
+	const codeql = ".github/workflows/" + codeqlWf
+	const hosted = reachStoreHostedIf
+	const prOnly = " && github.event_name == 'pull_request'"
+	cases := []struct {
+		name string
+		run  func(t *testing.T) []string
+	}{
+		{"auth leg timings", func(t *testing.T) []string {
+			m := mutation{
+				authSvc,
+				"        if: always() && github.event_name != 'pull_request'\n",
+				allMarker + "        if: github.event_name != 'pull_request' && always()\n",
+			}
+			return authLegTimingsViolations(t, plantTree(t, root, []string{authSvc}, m))
+		}},
+		{"integration leg timings", func(t *testing.T) []string {
+			m := mutation{
+				goYml,
+				"        if: always() && matrix.target == 'packages'\n",
+				allMarker + "        if: ${{ matrix.target == 'packages' && always() }}\n",
+			}
+			return integrationLegTimingsViolations(t, plantTree(t, root, []string{goYml}, m))
+		}},
+		{"race json upload", func(t *testing.T) []string {
+			m := mutation{
+				gq,
+				"if: always() && steps.relevance.outputs.relevant == 'true' && startsWith(matrix.name, 'race-')\n",
+				"if: ${{ startsWith(matrix.name, 'race-') && always() && steps.relevance.outputs.relevant == 'true' }}\n",
+			}
+			return raceJSONArtifactViolations(t, plantTree(t, root, []string{gq, "ci/check_go.sh"}, m))
+		}},
+		{"auth corpus queue job", func(t *testing.T) []string {
+			m := mutation{
+				corpusQueueWorkflow,
+				"    if: " + corpusQueueIf + "\n",
+				"    if: needs.auth-changes.outputs.corpus == 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')\n",
+			}
+			return authCorpusQueueViolations(t, plantTree(t, root, corpusQueueFiles, m))
+		}},
+		{"cancel stacked children job", func(t *testing.T) []string {
+			m := mutation{cancelGoYml, "    if: " + cancelIf + "\n", "    if: github.event_name == 'merge_group' && failure()\n"}
+			tree := plantTree(t, root, []string{cancelGoYml}, m)
+			return cancelJobDefects(loadWf(t, tree, "go.yml"))
+		}},
+		{"codeql refresh", func(t *testing.T) []string {
+			target := mutation{
+				codeql,
+				"    if: github.event_name == 'workflow_dispatch' && inputs.pr != ''\n",
+				"    if: inputs.pr != '' && github.event_name == 'workflow_dispatch'\n",
+			}
+			moved := mutation{
+				codeql,
+				"        if: needs.refresh-target.outputs.sha != ''\n",
+				"        if: ${{ needs.refresh-target.outputs.sha != '' }}\n",
+			}
+			return codeqlRefreshDefects(t, plantTree(t, root, []string{codeql}, target, moved))
+		}},
+		{"auth pitr drill upload", func(t *testing.T) []string {
+			text := readAuthPitrDrillWorkflow(t)
+			old := "if: " + authPitrUploadIf
+			if !strings.Contains(text, old) {
+				t.Fatalf("planted defect did not land: %q not found", old)
+			}
+			text = strings.Replace(text, old, "if: steps.drill.outputs.scan_complete == 'true' && always()", 1)
+			return authPitrDrillViolations(t, text)
+		}},
+		{"reach store restore and export", func(t *testing.T) []string {
+			restore := mutation{
+				gq,
+				hosted + prOnly + "\n        uses: actions/cache/restore",
+				"github.event_name == 'pull_request' && " + hosted + "\n        uses: actions/cache/restore",
+			}
+			export := mutation{gq, "        id: reach-key\n        if: " + hosted, "        id: reach-key\n        if: ${{ " + hosted + " }}"}
+			return reachStoreViolations(t, plantTree(t, root, []string{gq}, restore, export))
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			expectNoViolations(t, c.run(t))
+		})
+	}
+}

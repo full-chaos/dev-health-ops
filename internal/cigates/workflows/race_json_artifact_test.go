@@ -62,13 +62,9 @@ func raceJSONArtifactViolations(t *testing.T, root string) []string {
 		add("go-quality.yml: the go test -json upload is not pinned to a commit SHA: %q", asString(upload["uses"]))
 	}
 	cond := asString(upload["if"])
-	want := []string{"always()", "steps.relevance.outputs.relevant == 'true'", "startsWith(matrix.name, 'race-')"}
-	var got []string
-	for _, part := range strings.Split(strings.TrimSpace(cond), "&&") {
-		got = append(got, strings.TrimSpace(part))
-	}
-	if strings.Contains(cond, "||") || strings.Join(got, " && ") != strings.Join(want, " && ") {
-		add("go-quality.yml: the go test -json upload condition %q is not exactly %s (no || and no other term)", cond, strings.Join(want, " && "))
+	want := "always() && steps.relevance.outputs.relevant == 'true' && startsWith(matrix.name, 'race-')"
+	if !ifSame(cond, want) {
+		add("go-quality.yml: the go test -json upload condition %q is not exactly %s (no || and no other term)", cond, want)
 	}
 	with := asMap(upload["with"])
 	if p := strings.TrimSuffix(strings.TrimSpace(asString(with["path"])), "/"); p != dir {

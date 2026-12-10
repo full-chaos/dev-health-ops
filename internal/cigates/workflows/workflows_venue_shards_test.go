@@ -105,7 +105,7 @@ func venueShardsViolations(t *testing.T, root string) []string {
 		if !pipefail {
 			out = append(out, "the verb step has no top-level `set -euo pipefail` before the call: a failing verb piped into tee would read as success")
 		}
-		if got := asString(verbStep["if"]); got != "steps.relevance.outputs.relevant == 'true'" {
+		if got := asString(verbStep["if"]); !ifSame(got, "steps.relevance.outputs.relevant == 'true'") {
 			out = append(out, fmt.Sprintf("the verb step's if is %q, want the relevance gate steps.relevance.outputs.relevant == 'true'", got))
 		}
 		if v, has := verbStep["continue-on-error"]; has {
@@ -186,7 +186,7 @@ func venueChangedVerbViolations(job yamlMap) []string {
 				seenList = true
 			case l.indent == 0 && changedRunCall.MatchString(l.text):
 				seenRun = true
-				if got := asString(st["if"]); got != "steps.select.outputs.run == 'true'" {
+				if got := asString(st["if"]); !ifSame(got, "steps.select.outputs.run == 'true'") {
 					out = append(out, fmt.Sprintf("the changed-job verb step's if is %q, want steps.select.outputs.run == 'true'", got))
 				}
 			}

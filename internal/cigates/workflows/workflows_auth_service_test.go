@@ -165,12 +165,12 @@ func authViolations(t *testing.T, root string) []string {
 		if key == "auth-race" {
 			wantIf += " && needs.auth-changes.outputs.race == 'true'"
 		}
-		if got := asString(j["if"]); got != wantIf {
+		if got := asString(j["if"]); !ifSame(got, wantIf) {
 			out = append(out, fmt.Sprintf("%s.if must be exactly %s, got %q", key, wantIf, got))
 		}
 	}
 	gate := asMap(jobs["auth-gate"])
-	if asString(gate["if"]) != "always()" {
+	if !ifSame(asString(gate["if"]), "always()") {
 		out = append(out, fmt.Sprintf("auth-gate.if must be always(), got %q", asString(gate["if"])))
 	}
 	var needs []string

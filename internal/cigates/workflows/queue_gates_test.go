@@ -171,7 +171,7 @@ func queueGateViolations(t *testing.T, root string) []string {
 		if asString(j["name"]) != wantName {
 			add("%s:%s: the job name is the required context and must stay %q, got %q", g.file, g.job, wantName, asString(j["name"]))
 		}
-		if got := asString(j["if"]); got != g.condition {
+		if got := asString(j["if"]); !ifSame(got, g.condition) {
 			add("%s:%s: the if must be exactly %q (always(), so a cancelled run reports; pull_request and merge_group only), got %q", g.file, g.job, g.condition, got)
 		}
 		if got := needsList(j); !reflect.DeepEqual(got, g.needs) {

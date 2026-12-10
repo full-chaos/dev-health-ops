@@ -373,7 +373,7 @@ func pilotDefects(doc yamlMap) []string {
 	}
 	ss := pinJob(doc, shard)
 	wantIf := "needs.go-storage-integration-plan.result == 'success' && needs.go-storage-integration-plan.outputs.legs != '0'"
-	if got, has := ss["if"]; has && got != wantIf || strings.Contains(asString(ss["if"]), "SELF_HOSTED_RUNNERS") {
+	if got, has := ss["if"]; has && !ifSame(asString(got), wantIf) || strings.Contains(asString(ss["if"]), "SELF_HOSTED_RUNNERS") {
 		add("%s carries an unexpected if %v", shard, ss["if"])
 	}
 	if ss["runs-on"] != "ubuntu-latest" {

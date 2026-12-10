@@ -88,7 +88,7 @@ const raceTimeoutExpr = "${{ github.event_name == 'merge_group' && '25m' || '30m
 // everywhere else.
 func raceTimeoutProblems(expr string) []string {
 	var bad []string
-	if expr != raceTimeoutExpr {
+	if !ifValueSame(expr, raceTimeoutExpr) {
 		bad = append(bad, "not the pinned expression: "+expr)
 	}
 	cond, rest, ok := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(expr, "${{ "), " }}"), " && ")

@@ -349,6 +349,9 @@ plant_case "a JWT" "token $jwt"
 # CHAOS-14970 controls (pass on main): a keyword DSN password, a URI query password and a JWT whose claims segment encodes leading spaces
 plant_case "a keyword DSN password" "host=127.0.0.1 port=55432 user=postgres password=$dsn_pw dbname=postgres"
 plant_case "a URI query password" "https://db.example.test/x?sslmode=disable&password=$dsn_pw"
+# CHAOS-14970: the password keyword in any case, also with a prefix (PGPASSWORD)
+plant_case "an upper-case keyword password" "PASSWORD=$dsn_pw"
+plant_case "a PGPASSWORD environment line" "PGPASSWORD=$dsn_pw"
 jwt_sp="ey""JhbGciOiJFZERTQSJ9.IC""B7InN1YiI6Inh9.c2ln"
 plant_case "a JWT whose claims segment starts with encoded spaces" "token $jwt_sp"
 # CHAOS-14970 red: a JWT whose claims segment is padded with literal spaces after the dot

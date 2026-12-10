@@ -616,7 +616,7 @@ func ifCanonNode(n *ifNode) string {
 		}
 	}
 	// A term that can fail (fromJSON) keeps its place: the short-circuit decides whether it runs.
-	if !strings.Contains(strings.Join(terms, " "), "fromJSON(") {
+	if !strings.Contains(strings.ToLower(strings.Join(terms, " ")), "fromjson(") {
 		sort.Strings(terms)
 	}
 	return strings.Join(terms, " "+n.op+" ")
@@ -660,7 +660,7 @@ func ifValueShape(n *ifNode, exact bool) string {
 	switch {
 	case n.op == "":
 		return n.atom
-	case n.op == "&&" && !exact:
+	case n.op == "&&" && !exact && !strings.Contains(strings.ToLower(ifCanonNode(n)), "fromjson("):
 		return "&&(" + ifValueShape(n.kids[len(n.kids)-1], false) + ")"
 	}
 	terms := make([]string, len(n.kids))
@@ -690,14 +690,62 @@ func execLines(text string) []string {
 			continue
 		}
 		out[i] = shellCode(l)
-		if m := heredocOpen.FindStringSubmatch(out[i]); m != nil {
-			end, tabs = m[3], m[1] == "-"
+		if d, t := heredocDelim(out[i]); d != "" {
+			end, tabs = d, t
 		}
 	}
 	return out
 }
 
-var heredocOpen = regexp.MustCompile(`(?:^|[^<])<<(-?)[ \t]*(['"]?)([A-Za-z_]\w*)['"]?`)
+// heredocDelim returns the delimiter of the first heredoc a code line opens outside quotes (<<WORD, <<-WORD, <<'WORD',
+// <<"WORD" or <<\WORD; a <<< here-string opens none) and whether its body may indent the delimiter with tabs.
+func heredocDelim(code string) (string, bool) {
+	blank := shellBlank(code)
+	for i := 0; i+1 < len(blank); i++ {
+		if blank[i] != '<' || blank[i+1] != '<' {
+			continue
+		}
+		if i+2 < len(blank) && blank[i+2] == '<' {
+			i += 2
+			continue
+		}
+		rest := code[i+2:]
+		tabs := strings.HasPrefix(rest, "-")
+		if m := heredocWord.FindStringSubmatch(strings.TrimLeft(strings.TrimPrefix(rest, "-"), " \t")); m != nil {
+			return m[1] + m[2] + m[3] + m[4], tabs
+		}
+		return "", false
+	}
+	return "", false
+}
+
+var heredocWord = regexp.MustCompile(`^(?:\\([A-Za-z_]\w*)|'([^']+)'|"([^"]+)"|([A-Za-z_]\w*))`)
+
+// shellBlank returns code with each quoted character and each backslash-escaped character turned into x, so only
+// unquoted shell syntax is left, at the same offsets.
+func shellBlank(code string) string {
+	b := []byte(code)
+	var q byte
+	for i := 0; i < len(b); i++ {
+		switch c := b[i]; {
+		case q == '\'' && c != '\'':
+			b[i] = 'x'
+		case q == '"' && c == '\\' && i+1 < len(b):
+			b[i], b[i+1] = 'x', 'x'
+			i++
+		case q == '"' && c != '"':
+			b[i] = 'x'
+		case q != 0:
+			q = 0
+		case c == '\\' && i+1 < len(b):
+			b[i], b[i+1] = 'x', 'x'
+			i++
+		case c == '\'' || c == '"':
+			q = c
+		}
+	}
+	return string(b)
+}
 
 // runHasLine reports whether one code line of run, read with Bash blanks and not joined to a line by a backslash, is want.
 func runHasLine(run, want string) bool {

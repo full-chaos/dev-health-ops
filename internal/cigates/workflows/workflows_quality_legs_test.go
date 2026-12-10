@@ -43,46 +43,58 @@ var (
 	}
 )
 
-// caseArm returns a case arm from the line start matches through its own ;; (a nested case ... esac inside it is
-// skipped); an arm that falls through (;& or ;;&) is refused, since the next arm's commands run with it.
+// caseArm returns a case arm from the line start matches through its own ;; (case, esac and the arm terminators are
+// read as unquoted tokens outside heredocs, so a nested case ... esac is skipped even on one line); an arm that falls
+// through (;& or ;;&) is refused, since the next arm's commands run with it.
 func caseArm(script string, start *regexp.Regexp) (string, bool) {
 	a := start.FindStringIndex(script)
 	if a == nil {
 		return "", false
 	}
+	rest := script[a[1]:]
+	lines := strings.Split(rest, "\n")
 	depth, off := 0, a[1]
-	for _, l := range strings.Split(script[a[1]:], "\n")[1:] {
-		off += len(l) + 1
-		switch t := strings.Trim(l, " \t"); {
-		case caseOpen.MatchString(t):
-			depth++
-		case t == "esac" || strings.HasPrefix(t, "esac "):
-			depth--
-		case depth == 0 && strings.HasSuffix(t, ";&"):
-			return "", false
-		case depth == 0 && strings.HasSuffix(t, ";;"):
-			return script[a[0] : off-1], true
+	for k, code := range execLines(rest) {
+		off += len(lines[k]) + 1
+		for _, tok := range armToken.FindAllString(shellBlank(code), -1) {
+			switch {
+			case tok == "esac":
+				depth--
+			case strings.HasPrefix(tok, "case"):
+				depth++
+			case depth > 0:
+			case tok == ";;":
+				return script[a[0] : off-1], true
+			default:
+				return "", false
+			}
 		}
 	}
 	return "", false
 }
 
-// funcBody returns a function from the line start matches up to its closing brace at the start of a line.
+// funcBody returns a function from the line start matches up to its closing brace at the start of a code line (a
+// heredoc body line is not code).
 func funcBody(script string, start *regexp.Regexp) (string, bool) {
 	a := start.FindStringIndex(script)
 	if a == nil {
 		return "", false
 	}
-	b := funcEnd.FindStringIndex(script[a[1]:])
-	if b == nil {
-		return "", false
+	rest := script[a[1]:]
+	lines := strings.Split(rest, "\n")
+	off := a[1]
+	for k, code := range execLines(rest) {
+		if k > 0 && funcEnd.MatchString(code) {
+			return script[a[0]:off], true
+		}
+		off += len(lines[k]) + 1
 	}
-	return script[a[0] : a[1]+b[0]], true
+	return "", false
 }
 
 var (
-	caseOpen = regexp.MustCompile(`^case[ \t].*[ \t]in$`)
-	funcEnd  = regexp.MustCompile(`(?m)^\}[ \t]*$`)
+	armToken = regexp.MustCompile(`\bcase\s+\S+\s+in\b|\besac\b|;;&|;;|;&`)
+	funcEnd  = regexp.MustCompile(`^\}[ \t]*$`)
 )
 
 func qualityLegViolations(t *testing.T, root string) []string {

@@ -105,8 +105,8 @@ func TestIfWellFormedReadsTokensAndNestedOperands(t *testing.T) {
 	}
 }
 
-// r1 of #7581: a compact nested case, a failure gate under || or in index syntax, quoted or escaped heredoc openers,
-// a brace inside a heredoc, and fromJSON in any letter case.
+// A compact nested case, a failure gate under || or in index syntax, quoted or escaped heredoc openers, a brace inside
+// a heredoc, and fromJSON in any letter case.
 func TestHelpersReadCompactShellAndFailureGates(t *testing.T) {
 	root := repoRoot(t)
 	const cg = "ci/check_go.sh"

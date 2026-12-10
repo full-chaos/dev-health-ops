@@ -420,6 +420,10 @@ func buildPushRetryDefects(t *testing.T, root string) []string {
 				}
 				continue
 			}
+			if strings.Contains(strings.ToLower(ifCanon(asString(s["if"]))), "outcome") {
+				out = append(out, fmt.Sprintf("%s step %q (id %s): a first try must not depend on a step outcome, if: %s", jn, asString(s["name"]), asString(s["id"]), asString(s["if"])))
+				continue
+			}
 			seen++
 			id := asString(s["id"])
 			if id == "" || !boolish(s["continue-on-error"]) {

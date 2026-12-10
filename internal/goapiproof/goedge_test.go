@@ -417,3 +417,31 @@ func TestIsJSONContentTypeIsCaseInsensitive(t *testing.T) {
 		}
 	}
 }
+
+// TestGoEdgeRefusesALeafClassTheDocumentDoesNotSelect: an operation's declared
+// StochasticLeaves names the leaves the registered document must select. When
+// the document does not select one, the run refuses by name and sends the
+// edge neither the candidate nor the control document.
+func TestGoEdgeRefusesALeafClassTheDocumentDoesNotSelect(t *testing.T) {
+	edge := queryAPIAlone()
+	runner := newGoEdgeRunner(t, edge)
+	document := strings.Replace(capacityForecastDocument(t), "    p95Items\n", "", 1)
+	if document == capacityForecastDocument(t) {
+		t.Fatal("the planted document still selects every declared leaf")
+	}
+	runner.Documents = map[string]string{"capacityForecast": document}
+	runner.Registry.DocumentDigest = map[string]string{"capacityForecast": "06ca28a0"}
+	runner.Routing = map[string]RoutingRow{"capacityForecast": {Mode: "canary", CandidateBuild: goEdgeBuild}}
+	outcomes, _, _ := runner.Run(context.Background())
+	if len(outcomes) != 1 {
+		t.Fatalf("got %d outcomes, want 1", len(outcomes))
+	}
+	if outcomes[0].RefusalReason != "declared_stochastic_leaf_class_is_invalid" {
+		t.Fatalf("got refusal %q (%s), want declared_stochastic_leaf_class_is_invalid", outcomes[0].RefusalReason, outcomes[0].RefusalDetail)
+	}
+	for _, query := range edge.seen {
+		if query == document || query == document+baselineComment {
+			t.Fatalf("a document was sent to the edge under an invalid declaration: %d requests", len(edge.seen))
+		}
+	}
+}

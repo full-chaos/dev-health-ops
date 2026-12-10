@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -170,5 +171,44 @@ func TestRunbookQueryAPIPortMatchesChart(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Fatal("docs name no dev-health-query-api address")
+	}
+}
+
+// The proof's -edge-url is query-api's own /graphql: the same Service and
+// port the chart serves, not a different host.
+func TestRunbookEdgeURLIsQueryAPIGraphQL(t *testing.T) {
+	raw, err := os.ReadFile("../../../deploy/helm/dev-health/values.yaml")
+	if err != nil {
+		t.Fatalf("read chart values: %v", err)
+	}
+	var values struct {
+		QueryAPI struct {
+			Port int `yaml:"port"`
+		} `yaml:"queryApi"`
+	}
+	if err := yaml.Unmarshal(raw, &values); err != nil || values.QueryAPI.Port == 0 {
+		t.Fatalf("chart values carry no queryApi.port: %v", err)
+	}
+
+	seen := 0
+	for _, invocation := range documentedInvocations(t, "dho goapi prove") {
+		for _, arg := range invocation.args {
+			value, ok := strings.CutPrefix(arg, "-edge-url=")
+			if !ok {
+				continue
+			}
+			seen++
+			parsed, err := url.Parse(value)
+			if err != nil {
+				t.Errorf("%s: -edge-url %q does not parse: %v", invocation.doc, value, err)
+				continue
+			}
+			if parsed.Hostname() != "dev-health-query-api" || parsed.Port() != fmt.Sprint(values.QueryAPI.Port) || parsed.Path != "/graphql" {
+				t.Errorf("%s: -edge-url is %q, want http://dev-health-query-api:%d/graphql", invocation.doc, value, values.QueryAPI.Port)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("docs carry no dho goapi prove -edge-url argument")
 	}
 }

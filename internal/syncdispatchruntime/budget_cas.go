@@ -15,8 +15,9 @@ import (
 // cooldownJitter draws a uniform random duration in [0, maxSeconds) from
 // crypto/rand, at millisecond granularity -- the same technique (and same
 // rationale: Semgrep's math/rand audit rule flags any use regardless of
-// purpose, and repo policy forbids nosemgrep suppressions) already
-// established for reference-discovery backoff jitter
+// purpose, and a nosemgrep line -- full rule id plus a reason line -- is
+// allowed only after an audit) already established for
+// reference-discovery backoff jitter
 // (native_reference_discovery.go's referenceDiscoveryJitter) and
 // internal/providerfoundation/http.go's retryJitter. The DISTRIBUTION
 // matches Python's random.uniform(0, float(jitter_seconds)) -- a uniform

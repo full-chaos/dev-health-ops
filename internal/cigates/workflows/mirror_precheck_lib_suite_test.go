@@ -127,7 +127,7 @@ func TestMirrorPrecheckLibSuiteRunsOnItsTrigger(t *testing.T) {
 	}
 	const (
 		pushLine = "  push:\n    branches: [main]\n    paths:\n"
-		perms    = "    timeout-minutes: 5\n    permissions:\n      contents: read\n    steps:\n"
+		refGuard = "github.ref == 'refs/heads/main' &&"
 	)
 	for _, c := range []struct {
 		m    mutation
@@ -135,26 +135,7 @@ func TestMirrorPrecheckLibSuiteRunsOnItsTrigger(t *testing.T) {
 	}{
 		{mutation{mirrorWf, "      - ci/mirror_precheck_lib.sh\n", allMarker}, "pull_request paths lack ci/mirror_precheck_lib.sh"},
 		{mutation{mirrorWf, "      - ci/mirror_precheck_lib_test.sh\n", allMarker}, "pull_request paths lack ci/mirror_precheck_lib_test.sh"},
-		{mutation{mirrorWf, "bash ci/run_shell_tests.sh mirror-precheck-lib", "true"}, "does not run"},
-		{mutation{mirrorWf, "  precheck-lib-test:\n", "  precheck-lib-test:\n    needs: precheck\n"}, "must not wait on another job"},
-		{mutation{mirrorWf, "github.ref == 'refs/heads/main' &&", ""}, "publisher if differs from the base"},
 		{mutation{mirrorWf, pushLine, pushLine + "      - ci/suites.tsv\n"}, "push paths must not list ci/suites.tsv"},
-		{mutation{mirrorWf, perms, strings.Replace(perms, "contents: read\n", "contents: read\n      packages: write\n", 1)}, "permissions must be exactly contents: read"},
-		{mutation{mirrorWf, perms, strings.Replace(perms, "timeout-minutes: 5", "timeout-minutes: 6", 1)}, "timeout-minutes of exactly 5"},
-		{mutation{mirrorWf, perms, strings.Replace(perms, "timeout-minutes: 5", "timeout-minutes: 10", 1)}, "timeout-minutes of exactly 5"},
-		{mutation{mirrorWf, perms, perms + "      - name: Pull\n        run: docker pull alpine\n"}, "must run no docker command"},
-		{mutation{mirrorWf, perms, perms + "      - name: Compose\n        run: docker compose up -d\n"}, "must run no docker command"},
-		{mutation{mirrorWf, perms, perms + "      - uses: docker/login-action@v3\n"}, "must use no docker or registry-login action"},
-		{mutation{mirrorWf, perms, perms + "      - uses: some-org/registry-login@v1\n"}, "must use no docker or registry-login action"},
-		{mutation{mirrorWf, perms, perms + "      - name: Quoted\n        run: |\n          \"docker\" pull alpine\n"}, "must run no docker command"},
-		{mutation{mirrorWf, perms, perms + "      - name: Quoted single\n        run: |\n          'podman' pull alpine\n"}, "must run no docker command"},
-		{mutation{mirrorWf, perms, perms + "      - name: Index secret\n        run: echo ${{ secrets['GHCR_TOKEN'] }}\n"}, "must use no secret"},
-		{mutation{mirrorWf, perms, perms + "      - name: Pod\n        run: podman run alpine true\n"}, "must run no docker command"},
-		{mutation{mirrorWf, perms, "    services:\n      pg:\n        image: postgres:18\n" + perms}, "job keys must be exactly"},
-		{mutation{mirrorWf, perms, "    container: alpine\n" + perms}, "job keys must be exactly"},
-		{mutation{mirrorWf, perms, "    env:\n      X: y\n" + perms}, "job keys must be exactly"},
-		{mutation{mirrorWf, perms, perms + "      - name: Env step\n        env:\n          X: y\n        run: true\n"}, "step keys must be"},
-		{mutation{mirrorWf, perms, perms + "      - env:\n          TOKEN: ${{ secrets.GHCR_TOKEN }}\n        run: true\n"}, "must use no secret"},
 	} {
 		tmp := plantTree(t, root, []string{mirrorWf}, c.m)
 		d := strings.Join(mirrorSuiteDefects(loadWf(t, tmp, "mirror-test-images.yml")), "\n")
@@ -162,14 +143,58 @@ func TestMirrorPrecheckLibSuiteRunsOnItsTrigger(t *testing.T) {
 			t.Errorf("planted defect was not caught with %q: got %q", c.want, d)
 		}
 	}
+	addStep := func(s yamlMap) func(yamlMap) {
+		return func(j yamlMap) { j["steps"] = append(asList(j["steps"]), s) }
+	}
+	for _, c := range []struct {
+		job  string
+		edit func(yamlMap)
+		want string
+	}{
+		{"precheck-lib-test", replaceInRun("bash ci/run_shell_tests.sh mirror-precheck-lib", "true"), "does not run"},
+		{"precheck-lib-test", func(j yamlMap) { j["needs"] = "precheck" }, "must not wait on another job"},
+		{"mirror", func(j yamlMap) { j["if"] = strings.Replace(asString(j["if"]), refGuard, "", 1) }, "publisher if differs from the base"},
+		{"precheck-lib-test", func(j yamlMap) { asMap(j["permissions"])["packages"] = "write" }, "permissions must be exactly contents: read"},
+		{"precheck-lib-test", func(j yamlMap) { j["timeout-minutes"] = 6 }, "timeout-minutes of exactly 5"},
+		{"precheck-lib-test", func(j yamlMap) { j["timeout-minutes"] = 10 }, "timeout-minutes of exactly 5"},
+		{"precheck-lib-test", addStep(yamlMap{"name": "Pull", "run": "docker pull alpine"}), "must run no docker command"},
+		{"precheck-lib-test", addStep(yamlMap{"name": "Compose", "run": "docker compose up -d"}), "must run no docker command"},
+		{"precheck-lib-test", addStep(yamlMap{"uses": "docker/login-action@v3"}), "must use no docker or registry-login action"},
+		{"precheck-lib-test", addStep(yamlMap{"uses": "some-org/registry-login@v1"}), "must use no docker or registry-login action"},
+		{"precheck-lib-test", addStep(yamlMap{"name": "Quoted", "run": "\"docker\" pull alpine\n"}), "must run no docker command"},
+		{"precheck-lib-test", addStep(yamlMap{"name": "Quoted single", "run": "'podman' pull alpine\n"}), "must run no docker command"},
+		{"precheck-lib-test", addStep(yamlMap{"name": "Index secret", "run": "echo ${{ secrets['GHCR_TOKEN'] }}"}), "must use no secret"},
+		{"precheck-lib-test", addStep(yamlMap{"name": "Pod", "run": "podman run alpine true"}), "must run no docker command"},
+		{"precheck-lib-test", func(j yamlMap) { j["services"] = yamlMap{"pg": yamlMap{"image": "postgres:18"}} }, "job keys must be exactly"},
+		{"precheck-lib-test", func(j yamlMap) { j["container"] = "alpine" }, "job keys must be exactly"},
+		{"precheck-lib-test", func(j yamlMap) { j["env"] = yamlMap{"X": "y"} }, "job keys must be exactly"},
+		{"precheck-lib-test", addStep(yamlMap{"name": "Env step", "env": yamlMap{"X": "y"}, "run": "true"}), "step keys must be"},
+		{"precheck-lib-test", addStep(yamlMap{"env": yamlMap{"TOKEN": "${{ secrets.GHCR_TOKEN }}"}, "run": "true"}), "must use no secret"},
+	} {
+		d := strings.Join(mirrorSuiteDefects(editJob(t, loadWf(t, root, "mirror-test-images.yml"), c.job, c.edit)), "\n")
+		if !strings.Contains(d, c.want) {
+			t.Errorf("planted defect was not caught with %q: got %q", c.want, d)
+		}
+	}
 }
 
 func TestMirrorIfGuardsAcceptReorderedTerms(t *testing.T) {
-	old := "      github.ref == 'refs/heads/main' &&\n      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')\n"
-	swapped := "      (github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'workflow_dispatch')\n      && github.ref == 'refs/heads/main'\n"
-	tree := plantTree(t, repoRoot(t), []string{mirrorWf}, mutation{mirrorWf, old, swapped})
-	expectNoViolations(t, mirrorPushGuardViolations(t, tree))
-	if d := mirrorSuiteDefects(loadWf(t, tree, "mirror-test-images.yml")); len(d) > 0 {
+	root := repoRoot(t)
+	doc := editJob(t, loadWf(t, root, "mirror-test-images.yml"), "mirror", func(j yamlMap) {
+		j["if"] = "(github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'"
+	})
+	doc = editJob(t, doc, "dry-run", func(j yamlMap) { j["if"] = "${{ github.event_name=='pull_request' }}" })
+	expectNoViolations(t, mirrorPushGuardViolations(t, plantDoc(t, mirrorWf, doc)))
+	if d := mirrorSuiteDefects(doc); len(d) > 0 {
 		t.Fatalf("%s", strings.Join(d, "\n"))
+	}
+}
+
+// A control edits the command, never a comment line that names it.
+func TestReplaceInRunSkipsCommentLines(t *testing.T) {
+	j := yamlMap{"steps": []any{yamlMap{"run": "# Local command: bash x.sh\nbash x.sh"}}}
+	replaceInRun("bash x.sh", "true")(j)
+	if got := asString(stepsOf(j)[0]["run"]); got != "# Local command: bash x.sh\ntrue" {
+		t.Errorf("replaceInRun gave %q", got)
 	}
 }

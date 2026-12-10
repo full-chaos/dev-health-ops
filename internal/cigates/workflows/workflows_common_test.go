@@ -3,6 +3,8 @@ package workflows_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -170,6 +172,55 @@ func plantTree(t *testing.T, root string, files []string, muts ...mutation) stri
 	return out
 }
 
+// editJob applies edit to the parsed jobs.<job> of doc; a control whose edit misses the job or changes nothing fails.
+func editJob(t *testing.T, doc yamlMap, job string, edit func(yamlMap)) yamlMap {
+	t.Helper()
+	j := asMap(jobsOf(doc)[job])
+	if j == nil {
+		t.Fatalf("planted defect did not land: no job %s", job)
+	}
+	before := deepCopyYAML(j)
+	edit(j)
+	if reflect.DeepEqual(before, any(j)) {
+		t.Fatalf("planted defect did not land: job %s did not change", job)
+	}
+	return doc
+}
+
+// plantDoc writes doc as the workflow file wf under a temp root and returns the root.
+func plantDoc(t *testing.T, wf string, doc yamlMap) string {
+	t.Helper()
+	b, err := yaml.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	dst := filepath.Join(out, wf)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// replaceInRun replaces from with to on the first non-comment line of each step run that holds it.
+func replaceInRun(from, to string) func(yamlMap) {
+	return func(j yamlMap) {
+		for _, s := range stepsOf(j) {
+			lines := strings.Split(asString(s["run"]), "\n")
+			for i, l := range lines {
+				if !strings.HasPrefix(strings.TrimLeft(l, " \t"), "#") && strings.Contains(l, from) {
+					lines[i] = strings.Replace(l, from, to, 1)
+					s["run"] = strings.Join(lines, "\n")
+					break
+				}
+			}
+		}
+	}
+}
+
 func containsAll(got []string, want ...string) bool {
 	joined := strings.Join(got, "\n")
 	for _, w := range want {
@@ -279,22 +330,82 @@ func ifStripExpr(s string) string {
 
 // ifCloseOf returns the index of the paren or bracket that closes the one at s[open], or -1.
 func ifCloseOf(s string, open int) int {
-	depth, inQuote := 0, false
+	var stack []byte
+	inQuote := false
 	for i := open; i < len(s); i++ {
 		switch c := s[i]; {
 		case c == '\'':
 			inQuote = !inQuote
 		case inQuote:
 		case c == '(' || c == '[':
-			depth++
+			stack = append(stack, c)
 		case c == ')' || c == ']':
-			depth--
-			if depth == 0 {
+			if len(stack) == 0 || (c == ')') != (stack[len(stack)-1] == '(') {
+				return -1
+			}
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
 				return i
 			}
 		}
 	}
 	return -1
+}
+
+// ifWellFormed reports whether an if expression is one ${{ }} wrapper at most, with closed quotes, paired ( ) and [ ],
+// and a non-empty operand on each side of every && and ||.
+func ifWellFormed(expr string) bool {
+	s := ifStripExpr(expr)
+	if strings.Contains(s, "${{") || strings.Contains(s, "}}") {
+		return false
+	}
+	var stack []byte
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'':
+			inQuote = !inQuote
+		case inQuote:
+		case c == '(' || c == '[':
+			stack = append(stack, c)
+		case c == ')' || c == ']':
+			if len(stack) == 0 || (c == ')') != (stack[len(stack)-1] == '(') {
+				return false
+			}
+			stack = stack[:len(stack)-1]
+		}
+	}
+	return !inQuote && len(stack) == 0 && !ifSplitToken.MatchString(ifUnquoted(s)) && ifOperandsNonEmpty(s)
+}
+
+// ifSplitToken finds a blank inside a name or an operator outside quotes: `a.b c`, `= =`, `& &`.
+var ifSplitToken = regexp.MustCompile(`[\w.\])][ \t]+[\w.(\[]|[=!<>][ \t]+=|&[ \t]+&|\|[ \t]+\|`)
+
+// ifOperandsNonEmpty walks the && / || tree (and groups) of a balanced expression for an empty operand.
+func ifOperandsNonEmpty(s string) bool {
+	s = strings.TrimSpace(s)
+	for strings.HasPrefix(s, "(") && ifCloseOf(s, 0) == len(s)-1 {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	if s == "" {
+		return false
+	}
+	for _, op := range []string{"||", "&&"} {
+		parts := ifSplit(s, op)
+		if len(parts) < 2 {
+			continue
+		}
+		for _, p := range parts {
+			if !ifOperandsNonEmpty(p) {
+				return false
+			}
+		}
+		return true
+	}
+	if strings.HasPrefix(s, "!(") && ifCloseOf(s, 1) == len(s)-1 {
+		return ifOperandsNonEmpty(s[1:])
+	}
+	return true
 }
 
 // ifSplit splits s on a top-level operator, outside parentheses and quotes.
@@ -343,7 +454,33 @@ func ifParseNorm(s string) *ifNode {
 	if strings.HasPrefix(s, "!(") && ifCloseOf(s, 1) == len(s)-1 {
 		s = "!(" + ifCanonNode(ifParseNorm(strings.TrimSpace(s[2:len(s)-1]))) + ")"
 	}
-	return &ifNode{atom: ifOperandParens(ifSpaceCmp(s))}
+	return &ifNode{atom: ifOperandParens(ifSpaceCmp(ifNoSpace(s)))}
+}
+
+// ifNoSpace re-spaces an atom outside single-quoted strings: no whitespace except one space after a comma and around
+// && and ||, so an atom's tokens compare and not its spacing.
+func ifNoSpace(s string) string {
+	var b strings.Builder
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\'' {
+			inQuote = !inQuote
+		}
+		switch {
+		case inQuote:
+			b.WriteByte(c)
+		case c == ' ' || c == '\t':
+		case c == ',':
+			b.WriteString(", ")
+		case (c == '&' || c == '|') && i+1 < len(s) && s[i+1] == c:
+			b.WriteString(" " + s[i:i+2] + " ")
+			i++
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // ifOperandParens drops parentheses that wrap a whole operand of one comparison when the operand holds no operator.
@@ -449,7 +586,48 @@ func ifTerms(expr string) (op string, terms []string) {
 }
 
 // ifSame reports whether two expressions hold the same terms under the same operators.
-func ifSame(a, b string) bool { return ifCanon(a) == ifCanon(b) }
+func ifSame(a, b string) bool { return ifWellFormed(a) && ifWellFormed(b) && ifCanon(a) == ifCanon(b) }
+
+// ifValueSame is ifSame for a value-yielding scalar: one ${{ }} wrapper spans the raw value, the || terms keep their
+// order and each && keeps its last term, since those decide the value it yields.
+func ifValueSame(got, want string) bool {
+	if !strings.HasPrefix(got, "${{") || !strings.HasSuffix(got, "}}") || !ifSame(got, want) {
+		return false
+	}
+	return ifValueShape(ifParseNorm(ifStripExpr(got))) == ifValueShape(ifParseNorm(ifStripExpr(want)))
+}
+
+func ifValueShape(n *ifNode) string {
+	switch n.op {
+	case "":
+		return n.atom
+	case "&&":
+		return "&&(" + ifValueShape(n.kids[len(n.kids)-1]) + ")"
+	}
+	terms := make([]string, len(n.kids))
+	for i, k := range n.kids {
+		terms[i] = ifValueShape(k)
+	}
+	return "||(" + strings.Join(terms, ", ") + ")"
+}
+
+// gatedJobSame reads a GATED_JOB_n value job|mode|expr with expr compared by ifValueSame.
+func gatedJobSame(got, job, mode, expr string) bool {
+	p := strings.SplitN(got, "|", 3)
+	return len(p) == 3 && p[0] == job && p[1] == mode && ifValueSame(p[2], expr)
+}
+
+// runHasLine reports whether one code line of run, read with Bash blanks and not joined to a line by a backslash, is want.
+func runHasLine(run, want string) bool {
+	lines := strings.Split(shellCode(run), "\n")
+	for i, l := range lines {
+		joined := strings.HasSuffix(l, "\\") || i > 0 && strings.HasSuffix(lines[i-1], "\\")
+		if !joined && squash(l) == squash(want) {
+			return true
+		}
+	}
+	return false
+}
 
 // ifAndTerms returns the top-level && terms; any other expression is one term.
 func ifAndTerms(expr string) []string {
@@ -461,6 +639,9 @@ func ifAndTerms(expr string) []string {
 
 // ifHoldsGate reports whether every top-level && term of gate is a top-level && term of expr.
 func ifHoldsGate(expr, gate string) bool {
+	if !ifWellFormed(expr) || !ifWellFormed(gate) {
+		return false
+	}
 	have := map[string]bool{}
 	for _, t := range ifAndTerms(expr) {
 		have[t] = true

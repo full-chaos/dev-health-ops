@@ -207,14 +207,14 @@ func legSelectionViolations(t *testing.T, root string) []string {
 	jobs := jobsOf(doc)
 	leg, plan, fan := asMap(jobs["go-quality-leg"]), asMap(jobs["go-quality-plan"]), asMap(jobs["go-quality"])
 
-	if got := asString(asMap(asMap(leg["strategy"])["matrix"])["include"]); got != "${{ fromJSON(needs.go-quality-plan.outputs.legs) }}" {
+	if got := asString(asMap(asMap(leg["strategy"])["matrix"])["include"]); !ifValueSame(got, "${{ fromJSON(needs.go-quality-plan.outputs.legs) }}") {
 		add("go-quality-leg matrix.include must be ${{ fromJSON(needs.go-quality-plan.outputs.legs) }}, got %q: a static list starts every race leg on a pull request", got)
 	}
 	outs := asMap(plan["outputs"])
-	if asString(outs["legs"]) != "${{ steps.legs.outputs.legs }}" || asString(outs["race_policy"]) != "${{ steps.legs.outputs.race_policy }}" {
+	if !ifValueSame(asString(outs["legs"]), "${{ steps.legs.outputs.legs }}") || !ifValueSame(asString(outs["race_policy"]), "${{ steps.legs.outputs.race_policy }}") {
 		add("go-quality-plan must publish outputs legs and race_policy from step `legs`, got %v", outs)
 	}
-	if got := asString(outs["draft_skip"]); got != "${{ steps.legs.outputs.draft_skip }}" {
+	if got := asString(outs["draft_skip"]); !ifValueSame(got, "${{ steps.legs.outputs.draft_skip }}") {
 		add("go-quality-plan must publish output draft_skip from step `legs`, got %q", got)
 	}
 	if got := asString(leg["if"]); !legGateIf(got) {
@@ -229,7 +229,7 @@ func legSelectionViolations(t *testing.T, root string) []string {
 			gated = asString(asMap(st["env"])["GATED_JOB_1"])
 		}
 	}
-	if got := gated; got != "go-quality-leg|unconditional|${{ needs.go-quality-plan.outputs.draft_skip == 'true' && 'success' || needs.go-quality-leg.result }}" {
+	if got := gated; !gatedJobSame(got, "go-quality-leg", "unconditional", legsGatedExpr) {
 		add("the fan-in GATED_JOB_1 is %q: only an unlabelled draft may count the skipped legs as passed, every other run keeps `unconditional` on the leg result", got)
 	}
 	legsAt, planAt := -1, -1
@@ -238,23 +238,23 @@ func legSelectionViolations(t *testing.T, root string) []string {
 		case "legs":
 			legsAt = i
 			run := shellCode(asString(s["run"]))
-			if !strings.Contains(run, "\n"+`bash ci/go_quality_legs.sh "${EVENT_NAME}" "${CI_FULL}" "" "${DRAFT_SKIP}" > "${out}"`+"\n") {
+			if !runHasLine(run, `bash ci/go_quality_legs.sh "${EVENT_NAME}" "${CI_FULL}" "" "${DRAFT_SKIP}" > "${out}"`) {
 				add("step legs must run exactly `bash ci/go_quality_legs.sh \"${EVENT_NAME}\" \"${CI_FULL}\" \"\" \"${DRAFT_SKIP}\" > \"${out}\"`: a third argument would read another leg file")
 			}
 			if n := strings.Count(run, "go_quality_legs"); n != 1 {
 				add("step legs names go_quality_legs %d times, want once (the script call): nothing else may produce or rewrite the output", n)
 			}
-			if n := strings.Count(run, "legs="); n != 1 || !strings.Contains(run, `printf 'legs=%s\n' "$(sed -n 1p "${out}")"`) {
+			if n := strings.Count(run, "legs="); n != 1 || !strings.Contains(squash(run), `printf 'legs=%s\n' "$(sed -n 1p "${out}")"`) {
 				add("step legs must write legs= once, from line 1 of the script output")
 			}
 			env := asMap(s["env"])
 			if !draftSkipExprOK(asString(env["DRAFT_SKIP"])) {
 				add("step legs must take DRAFT_SKIP from %s, got %q: only an unlabelled draft pull request runs no leg", draftSkipExpr, asString(env["DRAFT_SKIP"]))
 			}
-			if !strings.Contains(run, `printf 'draft_skip=%s\n' "${DRAFT_SKIP}"`) {
+			if !strings.Contains(squash(run), `printf 'draft_skip=%s\n' "${DRAFT_SKIP}"`) {
 				add("step legs must publish draft_skip from DRAFT_SKIP")
 			}
-			if asString(env["CI_FULL"]) != "${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && 'true' || 'false' }}" || asString(env["EVENT_NAME"]) != "${{ github.event_name }}" {
+			if !ifValueSame(asString(env["CI_FULL"]), "${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && 'true' || 'false' }}") || !ifValueSame(asString(env["EVENT_NAME"]), "${{ github.event_name }}") {
 				add("step legs must take the event name and the ci:full label from the event, got %v", env)
 			}
 		case "plan":
@@ -341,10 +341,10 @@ func legSelectionViolations(t *testing.T, root string) []string {
 	case report == nil:
 		add("the go-quality fan-in has no step `Report the race policy`")
 	default:
-		if asString(asMap(report["env"])["RACE_POLICY"]) != "${{ needs.go-quality-plan.outputs.race_policy }}" || !strings.Contains(asString(report["run"]), `>> "${GITHUB_STEP_SUMMARY}"`) {
+		if !ifValueSame(asString(asMap(report["env"])["RACE_POLICY"]), "${{ needs.go-quality-plan.outputs.race_policy }}") || !strings.Contains(asString(report["run"]), `>> "${GITHUB_STEP_SUMMARY}"`) {
 			add("the race policy step must print needs.go-quality-plan.outputs.race_policy to the log and the step summary")
 		}
-		if asString(report["if"]) != "always() && needs.go-quality-plan.outputs.race_policy != ''" {
+		if !ifSame(asString(report["if"]), "always() && needs.go-quality-plan.outputs.race_policy != ''") {
 			add("the race policy step must run with always() when a policy was set, got if: %q", asString(report["if"]))
 		}
 	}
@@ -356,10 +356,10 @@ func legSelectionViolations(t *testing.T, root string) []string {
 	}
 	if draftReport == nil {
 		add("the go-quality fan-in has no step `Report the draft skip`")
-	} else if asString(draftReport["if"]) != "always() && needs.go-quality-plan.outputs.draft_skip == 'true'" || !strings.Contains(asString(draftReport["run"]), "DRAFT: legs not run") {
+	} else if !ifSame(asString(draftReport["if"]), "always() && needs.go-quality-plan.outputs.draft_skip == 'true'") || !strings.Contains(asString(draftReport["run"]), "DRAFT: legs not run") {
 		add("the draft skip step must run with always() on a draft skip and print `DRAFT: legs not run`")
 	}
-	if asString(fan["if"]) != "always()" {
+	if !ifSame(asString(fan["if"]), "always()") {
 		add("the go-quality fan-in must stay if: always()")
 	}
 	return out
@@ -367,14 +367,9 @@ func legSelectionViolations(t *testing.T, root string) []string {
 
 const draftSkipExpr = "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'ci:full') && !contains(github.event.pull_request.labels.*.name, 'ci:integration') && 'true' || 'false' }}"
 
-// draftSkipExprOK: draftSkipExpr's terms in any order, but `X && 'true' || 'false'` keeps its value-yielding shape.
-func draftSkipExprOK(got string) bool {
-	if g := strings.TrimSpace(got); !strings.HasPrefix(g, "${{") || !strings.HasSuffix(g, "}}") || !ifSame(got, draftSkipExpr) {
-		return false
-	}
-	n := ifParseNorm(ifStripExpr(got))
-	return n.op == "||" && len(n.kids) == 2 && n.kids[1].atom == "'false'" && n.kids[0].op == "&&" && n.kids[0].kids[len(n.kids[0].kids)-1].atom == "'true'"
-}
+const legsGatedExpr = "${{ needs.go-quality-plan.outputs.draft_skip == 'true' && 'success' || needs.go-quality-leg.result }}"
+
+func draftSkipExprOK(got string) bool { return ifValueSame(got, draftSkipExpr) }
 
 func sprintf(f string, a ...any) string { return fmt.Sprintf(f, a...) }
 
@@ -446,4 +441,68 @@ func TestLegScriptPlantedDefects(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDraftSkipExprMustBeTheWholeScalar(t *testing.T) {
+	if !draftSkipExprOK(draftSkipExpr) {
+		t.Fatalf("the pinned expression itself is refused")
+	}
+	for _, got := range []string{draftSkipExpr + "\n", " " + draftSkipExpr, draftSkipExpr + " ", "x" + draftSkipExpr} {
+		if draftSkipExprOK(got) {
+			t.Errorf("draftSkipExprOK(%q) = true: GitHub would pass the text around the expression to go_quality_legs.sh", got)
+		}
+	}
+}
+
+// Reflowed spacing, regrouped terms, an expression wrapper and a reflowed function head read alike; a value-yielding
+// expression keeps the order that decides its value, and a static-only step keeps its gate as an && term.
+func TestGoQualityGatesReadTheirExpressionsAsTerms(t *testing.T) {
+	root := repoRoot(t)
+	const cg = "ci/check_go.sh"
+	files := []string{cg, legsWorkflow, legsScript, legsFile}
+	const gated = "${{ needs.go-quality-plan.outputs.draft_skip == 'true' && 'success' || needs.go-quality-leg.result }}"
+	const staticIf = "if: steps.relevance.outputs.relevant == 'true' && matrix.name == 'static'\n"
+	reflowed := plantTree(t, root, files,
+		mutation{legsWorkflow, gated, "${{ (needs.go-quality-plan.outputs.draft_skip=='true' && 'success') || needs.go-quality-leg.result }}"},
+		mutation{legsWorkflow, "go-quality-plan|unconditional|${{ needs.go-quality-plan.result }}", "go-quality-plan|unconditional|${{needs.go-quality-plan.result}}"},
+		mutation{legsWorkflow, "if: always() && needs.go-quality-plan.outputs.race_policy != ''", "if: needs.go-quality-plan.outputs.race_policy != '' && always()"},
+		mutation{legsWorkflow, "if: always() && needs.go-quality-plan.outputs.draft_skip == 'true'", "if: ${{ needs.go-quality-plan.outputs.draft_skip == 'true' && always() }}"},
+		mutation{legsWorkflow, "\n    if: always()\n    needs: [go-quality-plan, go-quality-leg]", "\n    if: ${{ always() }}\n    needs: [go-quality-plan, go-quality-leg]"},
+		mutation{legsWorkflow, staticIf, "if: matrix.name=='static' && steps.relevance.outputs.relevant == 'true'\n"},
+		mutation{legsWorkflow, "if: steps.relevance.outputs.relevant == 'true' && matrix.name == 'plan-reads'\n", "if: matrix.name == ( 'plan-reads' ) && steps.relevance.outputs.relevant == 'true'\n"},
+		mutation{legsWorkflow, "EVENT_NAME: ${{ github.event_name }}\n          CI_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && 'true' || 'false' }}", "EVENT_NAME: ${{github.event_name}}\n          CI_FULL: ${{ contains(github.event.pull_request.labels.*.name,'ci:full') && 'true' || 'false' }}"},
+		mutation{legsWorkflow, `bash ci/go_quality_legs.sh "${EVENT_NAME}" "${CI_FULL}" "" "${DRAFT_SKIP}" > "${out}"`, `bash ci/go_quality_legs.sh "${EVENT_NAME}"  "${CI_FULL}" "" "${DRAFT_SKIP}" >  "${out}"  # the one call`},
+		mutation{legsWorkflow, `printf 'legs=%s\n' "$(sed -n 1p "${out}")"`, `printf  'legs=%s\n'  "$(sed -n 1p "${out}")"`},
+		mutation{cg, "check_ci_leg() {", "check_ci_leg () {"},
+		mutation{cg, "\n  ci)\n", "\n  ci)  # every stage of the legs\n"},
+		mutation{cg, "check_test_shard() {", "check_test_shard()  {"},
+	)
+	expectNoViolations(t, legSelectionViolations(t, reflowed))
+	expectNoViolations(t, qualityLegViolations(t, reflowed))
+
+	for _, c := range []struct {
+		name     string
+		m        mutation
+		sel, leg string
+	}{
+		{"the leg result comes first", mutation{legsWorkflow, gated, "${{ needs.go-quality-leg.result || needs.go-quality-plan.outputs.draft_skip == 'true' && 'success' }}"}, "GATED_JOB_1", "judge the legs `unconditional`"},
+		{"the && yields the draft test, not 'success'", mutation{legsWorkflow, gated, "${{ 'success' && needs.go-quality-plan.outputs.draft_skip == 'true' || needs.go-quality-leg.result }}"}, "GATED_JOB_1", "judge the legs `unconditional`"},
+		{"a static-only step gate is an || term", mutation{legsWorkflow, staticIf, "if: steps.relevance.outputs.relevant == 'true' || matrix.name == 'static'\n"}, "", "static-only step"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tree := plantTree(t, root, files, c.m)
+			if c.sel != "" {
+				expectViolation(t, legSelectionViolations(t, tree), c.sel)
+			}
+			expectViolation(t, qualityLegViolations(t, tree), c.leg)
+		})
+	}
+}
+
+// A command line continued from a print line is an argument of the print, not the command.
+func TestLegsCommandIsNotAContinuationLine(t *testing.T) {
+	root := repoRoot(t)
+	const cmd = "          bash ci/go_quality_legs.sh \"${EVENT_NAME}\""
+	tree := plantTree(t, root, []string{legsWorkflow, legsScript, legsFile}, mutation{legsWorkflow, cmd, "          echo \"Planning matrix\" \\\n  " + cmd})
+	expectViolation(t, legSelectionViolations(t, tree), "step legs must run exactly")
 }

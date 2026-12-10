@@ -21,7 +21,10 @@ import (
 var legRunRe = regexp.MustCompile(`(?m)^\s*bash ci/check_go\.sh ci-leg \$\{\{ matrix\.args \}\}\s*$`)
 
 var (
-	ciCaseStep  = regexp.MustCompile(`(?m)^    ((?:check|plan)_\w+)$`)
+	ciCaseStep  = regexp.MustCompile(`(?m)^[ \t]+((?:check|plan)_\w+)[ \t]*$`)
+	ciArm       = regexp.MustCompile(`(?m)^[ \t]*ci\)[ \t]*$`)
+	ciLegHead   = regexp.MustCompile(`(?m)^check_ci_leg[ \t]*\(\)[ \t]*\{[ \t]*$`)
+	shardHead   = regexp.MustCompile(`(?m)^check_test_shard[ \t]*\(\)[ \t]*\{[ \t]*$`)
 	ciLegStage  = regexp.MustCompile(`ci_leg_stage (?:"[^"]*"|\S+) (\w+)`)
 	staticSteps = []string{
 		"Prove the migration matrix contract",
@@ -40,17 +43,22 @@ var (
 	}
 )
 
-// caseBlock mirrors the Python helper: from the first start to the first end after it.
-func caseBlock(script, start, end string) (string, bool) {
-	a := strings.Index(script, start)
-	if a < 0 {
+// caseBlock returns script from the first line start matches up to the next non-blank line indented no deeper.
+func caseBlock(script string, start *regexp.Regexp) (string, bool) {
+	a := start.FindStringIndex(script)
+	if a == nil {
 		return "", false
 	}
-	b := strings.Index(script[a:], end)
-	if b < 0 {
-		return "", false
+	head := script[a[0]:a[1]]
+	indent := len(head) - len(strings.TrimLeft(head, " \t"))
+	off := a[1]
+	for _, l := range strings.Split(script[a[1]:], "\n")[1:] {
+		off += len(l) + 1
+		if t := strings.TrimLeft(l, " \t"); t != "" && len(l)-len(t) <= indent {
+			return script[a[0] : off-len(l)-1], true
+		}
 	}
-	return script[a : a+b], true
+	return "", false
 }
 
 func qualityLegViolations(t *testing.T, root string) []string {
@@ -59,8 +67,8 @@ func qualityLegViolations(t *testing.T, root string) []string {
 	add := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
 	script := shellCode(readFile(t, filepath.Join(root, "ci/check_go.sh")))
 
-	ciBlock, ok1 := caseBlock(script, "\n  ci)\n", "\n  all)\n")
-	legBlock, ok2 := caseBlock(script, "check_ci_leg() {", "\n}\n")
+	ciBlock, ok1 := caseBlock(script, ciArm)
+	legBlock, ok2 := caseBlock(script, ciLegHead)
 	if !ok1 || !ok2 {
 		add("could not read the `ci` case or check_ci_leg of ci/check_go.sh")
 	} else {
@@ -158,7 +166,7 @@ func qualityLegViolations(t *testing.T, root string) []string {
 	if str(fan["name"]) != "go-quality" {
 		add("the fan-in's required context name changed: %q", str(fan["name"]))
 	}
-	if strings.ReplaceAll(str(fan["if"]), " ", "") != "always()" {
+	if !ifSame(str(fan["if"]), "always()") {
 		add("the fan-in must be always(): under any condition that lets it skip, a cancelled run leaves the REQUIRED check skipped (got %q)", str(fan["if"]))
 	}
 	if !reflect.DeepEqual(needsList(fan), []string{"go-quality-plan", "go-quality-leg"}) {
@@ -180,10 +188,10 @@ func qualityLegViolations(t *testing.T, root string) []string {
 		if str(env["GATE_HAS_SELECTOR"]) != "false" {
 			add("fan-in GATE_HAS_SELECTOR must be false, got %q", str(env["GATE_HAS_SELECTOR"]))
 		}
-		if got := str(env["GATED_JOB_1"]); got != "go-quality-leg|unconditional|${{ needs.go-quality-plan.outputs.draft_skip == 'true' && 'success' || needs.go-quality-leg.result }}" {
+		if got := str(env["GATED_JOB_1"]); !gatedJobSame(got, "go-quality-leg", "unconditional", legsGatedExpr) {
 			add("the fan-in must judge the legs `unconditional` (only an unlabelled draft counts them passed) so a skipped, cancelled or missing leg fails the gate on a ready run; got %q", got)
 		}
-		if got := str(env["GATED_JOB_2"]); got != "go-quality-plan|unconditional|${{ needs.go-quality-plan.result }}" {
+		if got := str(env["GATED_JOB_2"]); !gatedJobSame(got, "go-quality-plan", "unconditional", "${{ needs.go-quality-plan.result }}") {
 			add("the fan-in must judge the plan job `unconditional`: a skipped or failed plan skips every leg; got %q", got)
 		}
 		if _, has := env["GATED_JOB_3"]; has {
@@ -194,18 +202,18 @@ func qualityLegViolations(t *testing.T, root string) []string {
 	for _, s := range stepsOf(leg) {
 		name := str(s["name"])
 		for _, prefix := range planReadsSteps {
-			if strings.HasPrefix(name, prefix) && !strings.Contains(str(s["if"]), "matrix.name == 'plan-reads'") {
+			if strings.HasPrefix(name, prefix) && !ifHoldsGate(str(s["if"]), "matrix.name == 'plan-reads'") {
 				add("plan-reads-only step %q must run only on the plan-reads leg (matrix.name == 'plan-reads'), if: %q", name, str(s["if"]))
 			}
 		}
 		for _, prefix := range staticSteps {
-			if strings.HasPrefix(name, prefix) && !strings.Contains(str(s["if"]), "matrix.name == 'static'") {
+			if strings.HasPrefix(name, prefix) && !ifHoldsGate(str(s["if"]), "matrix.name == 'static'") {
 				add("static-only step %q must run only on the static leg (matrix.name == 'static'), if: %q", name, str(s["if"]))
 			}
 		}
 	}
 
-	if !strings.Contains(func() string { b, _ := caseBlock(script, "check_test_shard() {", "\n}\n"); return b }(), "check_race_excluded_receipts") {
+	if !strings.Contains(func() string { b, _ := caseBlock(script, shardHead); return b }(), "check_race_excluded_receipts") {
 		add("check_test_shard no longer runs check_race_excluded_receipts: tests compiled out of the race leg would run nowhere")
 	}
 	var goEnvOff string
@@ -254,4 +262,14 @@ func TestGoQualityLegsPlantedDefects(t *testing.T) {
 			expectViolation(t, qualityLegViolations(t, tree), c.want...)
 		})
 	}
+}
+
+// A nested case inside the ci arm ends at its own ;; and leaves the outer arm's later stages in the arm.
+func TestCiArmReadsPastANestedCase(t *testing.T) {
+	root := repoRoot(t)
+	const cg = "ci/check_go.sh"
+	const tail = "    check_multi_replica_workers\n    ;;\n  all)\n"
+	nested := "    check_multi_replica_workers\n    case \"${2:-}\" in\n      --verbose) set -x\n        ;;\n    esac\n    check_integration\n    ;;\n  all)\n"
+	tree := plantTree(t, root, []string{cg, ".github/workflows/go-quality.yml", "ci/go_quality_legs.json"}, mutation{cg, tail, nested})
+	expectViolation(t, qualityLegViolations(t, tree), "differ from `check_go.sh ci`", "check_integration")
 }

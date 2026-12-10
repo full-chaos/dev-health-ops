@@ -170,3 +170,57 @@ func TestIfSameIgnoresParenthesesAroundAComparisonOperand(t *testing.T) {
 		}
 	}
 }
+
+func TestIfSameReadsAtomTokensNotSpacing(t *testing.T) {
+	same := [][2]string{
+		{"contains(github.event.pull_request.labels.*.name,'ci:full')", "contains(github.event.pull_request.labels.*.name, 'ci:full')"},
+		{"github.event[ 'action' ] == 'opened'", "github.event['action'] == 'opened'"},
+		{"startsWith( github.ref , 'refs/tags/' ) && x", "x && startsWith(github.ref, 'refs/tags/')"},
+	}
+	for _, c := range same {
+		if !ifSame(c[0], c[1]) {
+			t.Errorf("ifSame(%q, %q) = false, want true", c[0], c[1])
+		}
+	}
+	if ifSame("x == 'a b'", "x == 'ab'") {
+		t.Errorf("spacing inside a quoted value must still count")
+	}
+}
+
+func TestIfMalformedExpressionsNeverMatch(t *testing.T) {
+	differ := [][2]string{
+		{"(a == 'b']", "(a == 'b')"},
+		{"[a == 'b')", "(a == 'b')"},
+		{"a == 'b' &&", "a == 'b'"},
+		{"&& a == 'b'", "a == 'b'"},
+		{"a == 'b' || || c", "a == 'b' || c"},
+		{"${{ a }} || ${{ b }}", "a || b"},
+	}
+	for _, c := range differ {
+		if ifSame(c[0], c[1]) {
+			t.Errorf("ifSame(%q, %q) = true, want false (malformed)", c[0], c[1])
+		}
+	}
+	if ifHoldsGate("x && (a]", "x") || ifHoldsGate("x &&", "x") {
+		t.Errorf("ifHoldsGate accepts a malformed expression")
+	}
+	if !ifHoldsGate("y && x", "x") {
+		t.Errorf("ifHoldsGate refuses a well-formed expression")
+	}
+}
+
+// A blank inside a token or an operator, or an empty operand inside a negated group, is malformed, never a match.
+func TestIfMalformedTokensAndNestedOperandsNeverMatch(t *testing.T) {
+	if ifHoldsGate("matrix.name = = 'static'", "matrix.name == 'static'") {
+		t.Error("ifHoldsGate accepts a split == operator")
+	}
+	if ifValueSame("${{ github.event_na me }}", "${{ github.event_name }}") {
+		t.Error("ifValueSame accepts a blank inside a property name")
+	}
+	if ifHoldsGate("matrix.name == 'static' && !(true || )", "matrix.name == 'static'") {
+		t.Error("ifHoldsGate accepts an empty operand inside a negated group")
+	}
+	if !ifHoldsGate("matrix.name == 'static' && !(a || b) && contains(x, 'a = = b')", "matrix.name == 'static'") {
+		t.Error("ifHoldsGate must keep reading blanks inside quotes and after commas")
+	}
+}

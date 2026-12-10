@@ -1,6 +1,7 @@
 package workflows_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -398,40 +399,101 @@ func TestRegistryRetryT3NeedsARegistrySignature(t *testing.T) {
 
 // docker/build-push-action has no retry input and its log is not visible to a shell, so each build step in
 // docker-images.yml is continue-on-error with an id, and the next step repeats it once when the first failed.
-func TestDockerImagesBuildPushStepsRetryOnce(t *testing.T) {
-	doc := loadWf(t, rootOf(t), "docker-images.yml")
+// buildPushRetryDefects: each docker/build-push-action first try in docker-images.yml has an id and continue-on-error,
+// and the next step repeats it once, gated on that id's failure.
+func buildPushRetryDefects(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	doc := loadWf(t, root, "docker-images.yml")
 	jobs := jobsAsMaps(doc)
 	seen := 0
 	for _, jn := range sortedKeysOf(jobs) {
 		steps := stepsOf(jobs[jn])
+		paired := map[int]bool{}
 		for i, s := range steps {
-			if !strings.HasPrefix(asString(s["uses"]), "docker/build-push-action@") || strings.Contains(asString(s["if"]), ".outcome == 'failure'") {
+			if !strings.HasPrefix(asString(s["uses"]), "docker/build-push-action@") {
+				continue
+			}
+			if strings.Contains(ifCanon(asString(s["if"])), ".outcome == 'failure'") {
+				if !paired[i] {
+					out = append(out, fmt.Sprintf("%s step %q (id %s): a retry with no first try right before it", jn, asString(s["name"]), asString(s["id"])))
+				}
 				continue
 			}
 			seen++
 			id := asString(s["id"])
 			if id == "" || !boolish(s["continue-on-error"]) {
-				t.Errorf("%s step %q: first try needs an id and continue-on-error", jn, asString(s["name"]))
+				out = append(out, fmt.Sprintf("%s step %q: first try needs an id and continue-on-error", jn, asString(s["name"])))
 				continue
 			}
 			if i+1 >= len(steps) {
-				t.Errorf("%s step %q: no retry step after it", jn, asString(s["name"]))
+				out = append(out, fmt.Sprintf("%s step %q: no retry step after it", jn, asString(s["name"])))
 				continue
 			}
 			n := steps[i+1]
+			paired[i+1] = true
 			if !strings.HasPrefix(asString(n["uses"]), "docker/build-push-action@") || asString(n["uses"]) != asString(s["uses"]) ||
-				!strings.HasPrefix(squash(asString(n["if"])), "steps."+id+".outcome == 'failure'") || boolish(n["continue-on-error"]) {
-				t.Errorf("%s step %q: the next step is not the same action gated on steps.%s.outcome == 'failure' without continue-on-error", jn, asString(s["name"]), id)
+				!ifHoldsGate(asString(n["if"]), "steps."+id+".outcome == 'failure'") || boolish(n["continue-on-error"]) {
+				out = append(out, fmt.Sprintf("%s step %q: the next step is not the same action gated on steps.%s.outcome == 'failure' without continue-on-error", jn, asString(s["name"]), id))
 				continue
 			}
 			for _, k := range []string{"file", "target", "platforms", "tags", "outputs", "build-args"} {
 				if withString(s, k) != withString(n, k) {
-					t.Errorf("%s step %q: retry input %q differs from the first try", jn, asString(s["name"]), k)
+					out = append(out, fmt.Sprintf("%s step %q: retry input %q differs from the first try", jn, asString(s["name"]), k))
 				}
 			}
 		}
 	}
 	if seen != 4 {
-		t.Errorf("want 4 docker/build-push-action first tries in docker-images.yml, found %d", seen)
+		out = append(out, fmt.Sprintf("want 4 docker/build-push-action first tries in docker-images.yml, found %d", seen))
 	}
+	return out
+}
+
+func TestDockerImagesBuildPushStepsRetryOnce(t *testing.T) {
+	expectNoViolations(t, buildPushRetryDefects(t, rootOf(t)))
+}
+
+func TestBuildPushRetryGateReadsTheIfAsTerms(t *testing.T) {
+	root := rootOf(t)
+	const wf = ".github/workflows/docker-images.yml"
+	const gate = "        if: steps.build.outcome == 'failure'\n"
+	reflowed := plantWorkflow(t, root, wf, mutation{wf, gate, allMarker + "        if: ${{ steps.build.outcome=='failure' }}\n"})
+	expectNoViolations(t, buildPushRetryDefects(t, reflowed))
+	widened := plantWorkflow(t, root, wf, mutation{wf, gate, "        if: steps.build.outcome == 'failure' || always()\n"})
+	expectViolation(t, buildPushRetryDefects(t, widened), "gated on steps.build.outcome")
+}
+
+// plantWorkflow plants muts into one workflow file under a temp root.
+func plantWorkflow(t *testing.T, root, wf string, muts ...mutation) string {
+	t.Helper()
+	return plantTree(t, root, []string{wf}, muts...)
+}
+
+// A second retry after the paired one is a build-push action no first try consumes: it must be reported.
+func TestBuildPushRetryCensusRefusesAnUnpairedRetry(t *testing.T) {
+	root := rootOf(t)
+	const wf = ".github/workflows/docker-images.yml"
+	doc := loadWf(t, root, "docker-images.yml")
+	job := ""
+	for _, jn := range sortedKeys(jobsOf(doc)) {
+		for _, s := range stepsOf(jobsOf(doc)[jn]) {
+			if asString(s["id"]) == "build_retry" {
+				job = jn
+			}
+		}
+	}
+	doc = editJob(t, doc, job, func(j yamlMap) {
+		var steps []any
+		for _, s := range asList(j["steps"]) {
+			steps = append(steps, s)
+			if asString(asMap(s)["id"]) == "build_retry" {
+				again := deepCopyYAML(s).(yamlMap)
+				again["id"], again["if"] = "build_retry_again", "${{ steps.build.outcome=='failure' }}"
+				steps = append(steps, again)
+			}
+		}
+		j["steps"] = steps
+	})
+	expectViolation(t, buildPushRetryDefects(t, plantDoc(t, wf, doc)), "build_retry_again")
 }

@@ -14,7 +14,8 @@ import (
 
 // The venue-oracles job runs as a sharded matrix whose slices partition the registry: `ci/check_go.sh venue-oracles SHARD
 // COUNT` runs the SHARD-th slice of the registry's `run` rows, the legs are the longest-processing-time assignment by the
-// measured seconds in ci/venue_oracle_weights.d/ (ci/venue_oracle_shard.awk), and a leg that selects nothing fails loudly.
+// measured seconds in ci/venue_oracle_weights.d/ (internal/cigates/venueplan, whose own unit tests hold the plan's properties),
+// and a leg that selects nothing fails loudly. These tests hold what the script adds: each leg runs what the plan names.
 
 var oraclePackages = []pkgTests{
 	{"internal/a", []string{"TestA1", "TestA2", "TestA3", "TestA4", "TestA5"}},
@@ -22,41 +23,8 @@ var oraclePackages = []pkgTests{
 	{"internal/c", []string{"TestC1", "TestC2"}},
 }
 
-func stripe(rows [][2]string, start, step int) [][2]string {
-	var out [][2]string
-	for i := start; i < len(rows); i += step {
-		out = append(out, rows[i])
-	}
-	return out
-}
-
 func TestOracleShardSlices(t *testing.T) {
 	t.Parallel()
-	t.Run("slices partition the registry run rows", func(t *testing.T) {
-		t.Parallel()
-		o := scratchOTree(t, oraclePackages)
-		all := o.registryRunRows()
-		if len(all) != 10 {
-			t.Fatalf("%d rows", len(all))
-		}
-		var seen [][2]string
-		for shard := 1; shard <= 4; shard++ {
-			r := o.venueOracles(nil, strconv.Itoa(shard), "4")
-			if r.res.code != 0 {
-				t.Fatalf("shard %d: %s%s", shard, r.res.stderr, r.res.stdout)
-			}
-			if !rowsEqual(sortedRows(r.ran), stripe(all, shard-1, 4)) {
-				t.Errorf("shard %d ran %v, want every 4th row from %d", shard, r.ran, shard-1)
-			}
-			if !strings.Contains(r.res.stdout, fmt.Sprintf("shard %d/4 runs", shard)) {
-				t.Errorf("shard %d does not log its slice: %s", shard, r.res.stdout)
-			}
-			seen = append(seen, r.ran...)
-		}
-		if !rowsEqual(sortedRows(seen), all) {
-			t.Errorf("the union of the shards %v is not the registry %v (or a test ran twice)", sortedRows(seen), all)
-		}
-	})
 	t.Run("no arguments runs every row", func(t *testing.T) {
 		t.Parallel()
 		o := scratchOTree(t, oraclePackages)
@@ -128,11 +96,6 @@ func matrixShards(t *testing.T) []int {
 	return out
 }
 
-const (
-	oracleJobSetupSeconds = 200
-	oracleDriftSeconds    = 200
-)
-
 type planRow struct {
 	pkg, test   string
 	leg, weight int
@@ -180,66 +143,11 @@ func (o *otree) writeWeights(text string) {
 
 func TestOracleLegPlan(t *testing.T) {
 	t.Parallel()
-	t.Run("the planned heaviest leg fits the budget", func(t *testing.T) {
-		t.Parallel()
-		job := oracleWorkflowJob(t, "venue-oracles.yml", "venue-oracles")
-		budget, _ := strconv.Atoi(fmt.Sprint(nested(job, "env", "VENUE_LEG_BUDGET_SECONDS")))
-		cap := job["timeout-minutes"].(int) * 60
-		if budget+oracleJobSetupSeconds+oracleDriftSeconds > cap {
-			t.Fatalf("the budget %ds plus %ds setup and %ds drift does not fit the %ds job cap", budget, oracleJobSetupSeconds, oracleDriftSeconds, cap)
-		}
-		count := len(matrixShards(t))
-		o := realOTree(t)
-		rows, legs := oraclePlan(t, o, count)
-		if len(legs) != count {
-			t.Fatalf("%d legs planned, want %d", len(legs), count)
-		}
-		total, heaviest := 0, 0
-		for _, l := range legs {
-			total += l[0]
-			if l[1] > heaviest {
-				heaviest = l[1]
-			}
-		}
-		if total != len(rows) || len(rows) != len(o.registryRunRows()) {
-			t.Fatalf("the plan holds %d rows over %d legs, the registry has %d run rows", len(rows), total, len(o.registryRunRows()))
-		}
-		if heaviest > budget {
-			t.Errorf("the heaviest of the %d planned venue legs is %ds of tests, over the %ds budget: regenerate ci/venue_oracle_weights.d/ or add a leg to the matrix and the verb's COUNT", count, heaviest, budget)
-		}
-	})
-	t.Run("weights balance the legs and never drop a test", func(t *testing.T) {
+	t.Run("each leg runs the rows its plan names", func(t *testing.T) {
 		t.Parallel()
 		o := scratchOTree(t, oraclePackages)
-		o.writeWeights("# weights\ninternal/a\tTestA1\t500\ninternal/a\tTestA2\t20\ninternal/a\tTestA3\t20\ninternal/b\tTestB1\t300\ninternal/c\tTestC1\t10\ninternal/nowhere\tTestGone\t9999\n")
-		all := o.registryRunRows()
+		o.writeWeights("# weights\ninternal/a\tTestA1\t500\ninternal/a\tTestA2\t20\ninternal/a\tTestA3\t20\ninternal/b\tTestB1\t300\ninternal/c\tTestC1\t10\n")
 		rows, legs := oraclePlan(t, o, 3)
-		rows2, _ := oraclePlan(t, o, 3)
-		if fmt.Sprint(rows) != fmt.Sprint(rows2) {
-			t.Fatal("the plan is not deterministic")
-		}
-		var got [][2]string
-		total, heavyRow := 0, 0
-		for _, r := range rows {
-			got = append(got, [2]string{r.pkg, r.test})
-			total += r.weight
-			if r.weight > heavyRow {
-				heavyRow = r.weight
-			}
-		}
-		if !rowsEqual(sortedRows(got), all) {
-			t.Fatal("the plan dropped or added a test")
-		}
-		legTotal, legMax := 0, 0
-		for _, l := range legs {
-			legTotal += l[1]
-			if l[1] > legMax {
-				legMax = l[1]
-			}
-		}
-		if legTotal != total || float64(legMax) > float64(total)/3+float64(heavyRow) {
-			t.Errorf("legs hold %ds of %ds, heaviest %d, one row weighs up to %d", legTotal, total, legMax, heavyRow)
-		}
 		var seen [][2]string
 		for leg := 1; leg <= 3; leg++ {
 			r := o.venueOracles(nil, strconv.Itoa(leg), "3")
@@ -255,38 +163,13 @@ func TestOracleLegPlan(t *testing.T) {
 			if !rowsEqual(sortedRows(r.ran), sortedRows(want)) {
 				t.Errorf("leg %d ran %v, the plan says %v", leg, r.ran, want)
 			}
-			if !strings.Contains(r.res.stdout, fmt.Sprintf("predicts %ds of tests for this leg", legs[leg][1])) {
-				t.Errorf("leg %d does not log its prediction: %s", leg, r.res.stdout)
+			if !strings.Contains(r.res.stdout, fmt.Sprintf("shard %d/3 runs", leg)) || !strings.Contains(r.res.stdout, fmt.Sprintf("predicts %ds of tests for this leg", legs[leg][1])) {
+				t.Errorf("leg %d does not log its slice and prediction: %s", leg, r.res.stdout)
 			}
 			seen = append(seen, r.ran...)
 		}
-		if !rowsEqual(sortedRows(seen), all) {
-			t.Error("the legs do not run the whole registry")
-		}
-	})
-	t.Run("the 500 second row gets a leg to itself", func(t *testing.T) {
-		t.Parallel()
-		o := scratchOTree(t, []pkgTests{{"internal/a", []string{"TestA1", "TestA2", "TestA3", "TestA4"}}})
-		o.writeWeights("internal/a\tTestA1\t500\ninternal/a\tTestA2\t100\ninternal/a\tTestA3\t100\ninternal/a\tTestA4\t100\n")
-		rows, legs := oraclePlan(t, o, 2)
-		heavy := 0
-		for _, r := range rows {
-			if r.test == "TestA1" {
-				heavy = r.leg
-			}
-		}
-		var alone []string
-		for _, r := range rows {
-			if r.leg == heavy {
-				alone = append(alone, r.test)
-			}
-		}
-		sum := 0
-		for _, l := range legs {
-			sum += l[1]
-		}
-		if strings.Join(alone, ",") != "TestA1" || legs[heavy] != [2]int{1, 500} || sum != 800 {
-			t.Errorf("rows %v legs %v", rows, legs)
+		if !rowsEqual(sortedRows(seen), o.registryRunRows()) {
+			t.Error("the legs do not run the whole registry (or a test ran twice)")
 		}
 	})
 	t.Run("the plan verb rejects a bad count", func(t *testing.T) {

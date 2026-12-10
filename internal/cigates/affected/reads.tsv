@@ -144,6 +144,8 @@ internal/cigates/suitecatalog	test	ci
 internal/cigates/testshard	test	.github
 internal/cigates/testshard	test	ci
 internal/cigates/testshard	test	contracts
+internal/cigates/venueplan	test	.github
+internal/cigates/venueplan	test	ci
 internal/cigates/webproxyproof	test	.github
 internal/cigates/webproxyproof	test	ci
 internal/cigates/webproxyproof	test	compose.yml

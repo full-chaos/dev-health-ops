@@ -7,7 +7,7 @@ Rows: `<package dir><TAB><test><TAB><seconds>[<TAB>unmeasured]`.
 The rationale that used to head the single file follows.
 
 Measured seconds of one venue-oracles registry `run` row (CHAOS-6891): the weight
-ci/venue_oracle_shard.awk balances the venue legs by (longest-processing-time
+internal/cigates/venueplan balances the venue legs by (longest-processing-time
 assignment). Columns: package dir, test, seconds. Edit a row by hand from a saved run log (gh run view <RUN_ID> --log; read the test's seconds).
 A stale weight costs balance, never coverage (the legs always partition the run
 rows); the Go tooling checks fail a PR whose registry has a run

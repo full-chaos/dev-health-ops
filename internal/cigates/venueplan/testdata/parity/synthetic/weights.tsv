@@ -1,0 +1,11 @@
+# synthetic weights
+  # indented comment
+
+internal/a	TestA1	30s
+internal/a	TestA2	12.7	unmeasured
+internal/a	TestA3
+internal/b	TestB1	45
+internal/b	TestB1	60
+internal/b	TestB2	60
+internal/c	TestC1	1e2
+internal/zz	TestGone	999

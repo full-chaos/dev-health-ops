@@ -1,0 +1,44 @@
+# Byte parity of the Go planner with the deleted awk planner (CHAOS-15238). Columns: input set (<set>/rows.tsv and
+# <set>/weights.tsv), the commits whose run rows and weights the set is, case, bytes, sha256 of the old output.
+# Real sets: the registry run rows and concatenated weights of main f3ed0e22 (= #7448), #7380 and its parent, and #6643's
+# parent. plan-N is that commit's own `ci/check_go.sh venue-oracle-plan N` stdout (its "Go modules:" preamble cut);
+# slice-K-N is its ci/venue_oracle_shard.awk leg K of N over rows.tsv; selslice-K-6 is the same over the rows of every
+# third package of rows.tsv (a change-set selection). The synthetic set (hand-written names) holds ties across packages,
+# a fractional, a suffixed, an exponent, a missing and a repeated weight, comment lines, rows without a weight and an
+# empty leg; its cases are ci/venue_oracle_shard.awk of f3ed0e22. Every case was recorded under macOS awk 20200816 and
+# GNU Awk 5.4.2 with the same bytes.
+139a3431d364	f3ed0e22b2aa,637480b500d8	plan-1	9646	1b337ac2f91d20bc58af683a5904d28c70b4da97ed4c4fdc5526122fec16fac8
+139a3431d364	f3ed0e22b2aa,637480b500d8	plan-6	9719	81fc0d46800a027d9aad9598eb13be4f33db5f5a70495f44aa26beb52abacfcd
+139a3431d364	f3ed0e22b2aa,637480b500d8	plan-8	9749	89bc3debf2c6cb6a1d404f45f4b4837d8d526078ea220cf55d28131a1a115add
+139a3431d364	f3ed0e22b2aa,637480b500d8	slice-1-8	1082	f17c8ab076ab7b1f0939e29934ca030566e6b824b6afc2876567d69afd5854fe
+139a3431d364	f3ed0e22b2aa,637480b500d8	slice-5-8	1154	a260fd9e24d1f439e478829b23b397fc78ceae5e1501a5b71c6f6b606c5fdc24
+139a3431d364	f3ed0e22b2aa,637480b500d8	slice-8-8	1103	0938ef322b1ac99ce3c4490fac348efbb274caebbb84816e32143e25c9f9296a
+139a3431d364	f3ed0e22b2aa,637480b500d8	slice-3-6	1519	7a7fc2005298a17090fa33b55a17e278bfe772c92b2035717d596fff7a84564e
+139a3431d364	f3ed0e22b2aa,637480b500d8	selslice-1-6	58	91affd59ffc67e85e765cdf824ea30c912794fdd1e5ef360fc7d002b627c53b4
+139a3431d364	f3ed0e22b2aa,637480b500d8	selslice-6-6	376	3547e378453f12d685c67afb3f4e8f2d335e8f5538f5e87fa2a98d751db5284e
+c249517071c2	a7d7d21e0877,b2e75146adfc	plan-1	9809	bd8732d7e9f3cacc70ec222dc50e4ca24b804a3e7c87d6eb484d14c0bdceff01
+c249517071c2	a7d7d21e0877,b2e75146adfc	plan-6	9882	4425f9950cd68b36eba36f62e591a227bcd4ac0f0ddcb0c58c7d331ef387e041
+c249517071c2	a7d7d21e0877,b2e75146adfc	plan-8	9912	0cc218836d5ba2e1cb5a5df4ed8be77c8383b72002eaa78becc89c710a73fa7c
+c249517071c2	a7d7d21e0877,b2e75146adfc	slice-1-8	1065	ddabdbd5836ee9fd0c352be955acffcf10aefd583f63fdf6b710059416760a53
+c249517071c2	a7d7d21e0877,b2e75146adfc	slice-5-8	1172	a2f112971790c8d6509e3d8fdd8166c1845a222f67eb0df0ee9d326809967189
+c249517071c2	a7d7d21e0877,b2e75146adfc	slice-8-8	1108	89dc816dbf1249113a177c511351a6626db5f96356e39655edc2cecbd043aaf6
+c249517071c2	a7d7d21e0877,b2e75146adfc	slice-3-6	1556	49ea9f79db57af6508d1d5a9fbd1b9fd0746c3215fcabf517a74b0da0a3b069c
+c249517071c2	a7d7d21e0877,b2e75146adfc	selslice-1-6	58	91affd59ffc67e85e765cdf824ea30c912794fdd1e5ef360fc7d002b627c53b4
+c249517071c2	a7d7d21e0877,b2e75146adfc	selslice-6-6	376	3547e378453f12d685c67afb3f4e8f2d335e8f5538f5e87fa2a98d751db5284e
+ea4698e7c42b	a03ab785c031	plan-1	9491	32d9a4e4f3ebc1b01a67f52f1b7c81179b66b16becfcfad4fdec5e3a53a390eb
+ea4698e7c42b	a03ab785c031	plan-6	9564	e16e424c75d5c3de884d3a8d1ef4ba9b01e92a159fd5f111969bb28b864b7f30
+ea4698e7c42b	a03ab785c031	plan-8	9594	15446370c3853f27a590e768c18c83e0be82571d7d1669c85612abb497f9d989
+ea4698e7c42b	a03ab785c031	slice-1-8	998	7b6b03bb17f251b7ea5b0f3dcc57970b3320dcc1e800df720c87f994fedfc821
+ea4698e7c42b	a03ab785c031	slice-5-8	1068	dd6cb3e3f5c1b6a4a9f2dadb769f42265b0ff0086b5dd55ce01955e20f1c5ea0
+ea4698e7c42b	a03ab785c031	slice-8-8	1094	aef8767903d5042004c3c82f445592589a33c6a0768b3aa2412a59713cb643dc
+ea4698e7c42b	a03ab785c031	slice-3-6	1483	e4dd52c54996f2401b6563025786a4c31034b143b276c7d72298814a67ce236a
+ea4698e7c42b	a03ab785c031	selslice-1-6	58	91affd59ffc67e85e765cdf824ea30c912794fdd1e5ef360fc7d002b627c53b4
+ea4698e7c42b	a03ab785c031	selslice-6-6	376	3547e378453f12d685c67afb3f4e8f2d335e8f5538f5e87fa2a98d751db5284e
+synthetic	-	plan-1	197	3d1ed65814b68b582048d9ce61d1d39172d71d3c3197225e96efa41bb097d19c
+synthetic	-	plan-2	210	06eb524ce80afb7db15cb972a4b59415293cd2adc382be4b1e8263ccaf54954e
+synthetic	-	plan-3	223	b40035ead4c92967237cdfeec001065f8e86e799dd9725bd1cda640caa9a4b3c
+synthetic	-	plan-4	234	05a7ef4abc7243f1b9100cb20603b97ac91b0b1f57019a544beb17276bbf5748
+synthetic	-	slice-1-3	36	97b2f24daeeb35e34e40ff7cd74631099460ea31fc005bd84f63c843e6d5e7f6
+synthetic	-	slice-2-3	54	dfe1530da8d0aa203c1869640165c70eb5ebe49f4a844123a288cb265f3e6396
+synthetic	-	slice-3-3	54	5203a8d825b2442b17cb4c702443ccde37d0b92d96e525e59eac808540246434
+synthetic	-	slice-4-4	54	565769c10eccfc130eb4f120f2f3e844f86db824d82c6d3e34a1f17e7fb79a95

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -16,12 +17,13 @@ import (
 
 // Scratch trees for the venue-oracles verb of ci/check_go.sh (shard slices, cost-balanced plan, changed-file selection):
 // the real script and awks run against a tiny Go tree and its registry, with a stand-in `go test` that records the -run
-// set and writes the proof a real oracle writes. Test names here carry no "VenueOracle": the registry guard discovers
+// set and writes the proof a real oracle writes. The leg planner runs from this module (VENUE_PLAN_MODULE): a scratch
+// tree holds no module to run it from. Test names here carry no "VenueOracle": the registry guard discovers
 // venue tests by name.
 
 var oracleCIFiles = []string{
 	"ci/check_go.sh", "ci/reap-testcontainers-session.sh", "ci/check_venue_oracle_registry.sh", "ci/venue_oracle_discovery.awk", "ci/venue_oracle_names.awk",
-	"ci/venue_oracle_proof.awk", "ci/venue_oracle_shard.awk", "ci/lib/venue_oracle_registry.sh",
+	"ci/venue_oracle_proof.awk", "ci/lib/venue_oracle_registry.sh",
 }
 
 const oracleStandInGo = `#!/usr/bin/env bash
@@ -43,6 +45,25 @@ for n in "${list[@]}"; do
 done
 exit 0
 `
+
+var (
+	goCacheOnce sync.Once
+	goCacheDir  string
+	goCacheErr  error
+)
+
+// sharedGoCache is the real Go build cache: the planner compiles once for every scratch tree, not once per tree.
+func sharedGoCache(t *testing.T, realGo string) string {
+	t.Helper()
+	goCacheOnce.Do(func() {
+		out, err := exec.Command(realGo, "env", "GOCACHE").Output()
+		goCacheDir, goCacheErr = strings.TrimSpace(string(out)), err
+	})
+	if goCacheErr != nil || goCacheDir == "" || goCacheDir == "off" {
+		t.Fatalf("no Go build cache for the planner: %q %v", goCacheDir, goCacheErr)
+	}
+	return goCacheDir
+}
 
 type otree struct {
 	t   *testing.T
@@ -155,7 +176,7 @@ func (o *otree) verb(verb string, env []string, args ...string) oracleRun {
 	o.mkdir("tmp")
 	e := inheritedEnv(deadlineEnvNames, append([]string{
 		"PATH=" + filepath.Join(o.dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH"), "FAKE_GO_LOG=" + log,
-		"TMPDIR=" + filepath.Join(o.dir, "tmp"), "DEV_HEALTH_GO_CACHE=" + filepath.Join(o.dir, "tmp", "gocache"),
+		"TMPDIR=" + filepath.Join(o.dir, "tmp"), "DEV_HEALTH_GO_CACHE=" + sharedGoCache(o.t, realGo), "VENUE_PLAN_MODULE=" + rootOf(o.t),
 	}, env...)...)
 	res := freeSpec{dir: o.dir, env: e}.run("bash", append([]string{filepath.Join(o.dir, "ci", "check_go.sh"), verb}, args...)...)
 	var ran [][2]string

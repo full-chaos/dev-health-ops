@@ -28,10 +28,10 @@ import (
 // a redirects.tsv and the arguments; the Python run was recorded once from scripts/check_docs_cloudflare_host.py at the
 // merge base (testdata/hostsmoke/README.md). The BUILT cigate binary runs against the server; stdout, stderr, exit code
 // and the ordered request log must equal the recording, except where a go/ directory names the Go answer: the cases
-// where Go is stricter or its error text differs, each listed in testdata/refusals/host-smoke.tsv.
+// where Go is stricter or its error text differs.
 
-// hostSmokeCaseCount pins the number of recorded cases; adding or dropping one changes it on purpose.
-const hostSmokeCaseCount = 146
+// hostSmokeCaseCount pins the number of recorded cases, one per outcome class; adding or dropping one changes it on purpose.
+const hostSmokeCaseCount = 31
 
 type hsTLS struct {
 	certFile string

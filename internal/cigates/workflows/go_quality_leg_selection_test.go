@@ -447,3 +447,14 @@ func TestLegScriptPlantedDefects(t *testing.T) {
 		})
 	}
 }
+
+func TestDraftSkipExprMustBeTheWholeScalar(t *testing.T) {
+	if !draftSkipExprOK(draftSkipExpr) {
+		t.Fatalf("the pinned expression itself is refused")
+	}
+	for _, got := range []string{draftSkipExpr + "\n", " " + draftSkipExpr, draftSkipExpr + " ", "x" + draftSkipExpr} {
+		if draftSkipExprOK(got) {
+			t.Errorf("draftSkipExprOK(%q) = true: GitHub would pass the text around the expression to go_quality_legs.sh", got)
+		}
+	}
+}

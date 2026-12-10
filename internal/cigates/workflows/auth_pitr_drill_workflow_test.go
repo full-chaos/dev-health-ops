@@ -238,6 +238,27 @@ func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
 }
 
 // authPitrTrimEOL removes every line end (LF, CRLF, repeated) at the end of the text.
+// CHAOS-14980: the upload name guard matched with strings.Contains, so the literal words "github.run_id" and
+// "github.run_attempt" passed in place of the expressions.
+func TestAuthPitrDrillUploadNameExact(t *testing.T) {
+	text := readAuthPitrDrillWorkflow(t)
+	const want = "auth-pitr-drill-${{ github.run_id }}-${{ github.run_attempt }}"
+	plants := map[string]string{
+		"literal words in place of both expressions": "auth-pitr-drill-github.run_id-github.run_attempt",
+		"a literal run attempt":                      "auth-pitr-drill-${{ github.run_id }}-github.run_attempt",
+		"a literal run id":                           "auth-pitr-drill-github.run_id-${{ github.run_attempt }}",
+		"both expressions in a comment-like suffix":  "auth-pitr-drill-fixed # ${{ github.run_id }} ${{ github.run_attempt }}",
+	}
+	for name, to := range plants {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(text, want) {
+				t.Fatalf("the anchor is not in the workflow")
+			}
+			expectViolation(t, authPitrDrillViolations(t, strings.Replace(text, want, to, 1)), "upload name")
+		})
+	}
+}
+
 func authPitrTrimEOL(s string) string { return strings.TrimRight(s, "\r\n") }
 
 // authPitrLineAt is the offset of the one line of text that is exactly line (a step header at its indent, never text inside a

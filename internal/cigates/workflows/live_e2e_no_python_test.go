@@ -462,7 +462,7 @@ var metricsProofCuts = []proofCut{
 	{pkg: "internal/audit", reason: "auth audit writes: the worker reaches them for WORKER_REPO_IDENTITY_OUTBOX, off unless set (internal/workerservice/repository_identity_outbox.go:15-18; the proof never sets it), and in a push expiry sweep run, which nothing in the proof enqueues"},
 	{pkg: "internal/auth/pushreconcile/reconcilejob", reason: "the push reconcile probe is off unless PUSH_RECONCILE_PROBE=on (internal/workerservice/push_reconcile_probe.go:22); the proof never sets it"},
 	{pkg: "internal/jobs/synccoverage", reason: queuesOff + "system.sync_coverage_refresh runs on queue coverage, registered only when it is selected (internal/workerservice/operational.go:55)"},
-	{pkg: "internal/streamhandlers", reason: "stream ingest handlers, run by dho stream-runner, which the proof does not start; the worker's external recompute drain (internal/workerservice/dependencies.go:1098) uses only their ExternalRecomputeScope type"},
+	{pkg: "internal/streamhandlers", reason: "stream ingest handlers, run by dho stream-runner, which the proof does not start; the worker's external recompute drain (internal/workerservice/dependencies.go#configureWorkerDependenciesWithSources) uses only their ExternalRecomputeScope type"},
 	{pkg: "internal/storage/postgres/authschema", reason: "the auth schema package (auth API, grants and the push lifecycle; 111 of 1884 main commits in the 30 days to 2026-11-13): the worker reaches it only for its schema-name check at the sync-queue push expiry registration (internal/workerservice/push_expiry.go:49) and for the push expiry sweep store, a job nothing in the proof enqueues"},
 	{
 		pkg:    "contracts/auth/v1",

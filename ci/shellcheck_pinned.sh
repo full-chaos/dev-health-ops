@@ -175,7 +175,6 @@ FILES=(
   "${ROOT}/ci/live_e2e_auth_stack.sh"
   "${ROOT}/ci/run_tests.sh"
   "${ROOT}/docker/init-extra-dbs.sh"
-  "${ROOT}/.github/docs-legacy/examples/customer-push/generic-runner.sh"
 )
 
 # Arguments override the canonical set (used by the red-first fixture test).

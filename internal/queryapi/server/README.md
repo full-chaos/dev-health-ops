@@ -7,8 +7,7 @@ Wave 2 (CHAOS-4368) ported the second, `reviewEdges`; Wave 3 (CHAOS-4369)
 ports `cognitiveLoad` alongside `complexityTimeseries` and `hotspots`
 (this lane, same wave) — see
 [`docs/contribute/architecture/go-api-wave-0-proof-infrastructure.md`](../../../docs/contribute/architecture/go-api-wave-0-proof-infrastructure.md)
-and the plan doc,
-[`.github/docs-legacy/plans/go-api-epic.md`](../../../.github/docs-legacy/plans/go-api-epic.md).
+and the Go API epic plan (removed from the tree).
 
 ## Wave 1 & 2: featureFlags and reviewEdges are live behind the switch
 

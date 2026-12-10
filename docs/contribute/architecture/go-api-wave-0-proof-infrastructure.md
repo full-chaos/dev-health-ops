@@ -4,8 +4,6 @@ summary: The effective-principal envelope contract and the operation rollout reg
 content_type: architecture
 owner: engineering
 source_of_truth:
-  - .github/docs-legacy/plans/go-api-epic.md (the epic plan; this page documents two of its pieces in the customer-nav-visible docs tree)
-  - .github/docs-legacy/plans/chaos-4381-parity-rules-proposal.md (comparator parity rules, ACCEPTED 2026-08-27)
   - internal/goapiproof/compare.go (comparator implementation)
   - internal/queryapi/principal (Go envelope verifier)
   - internal/queryapi/routeswitch (reachability gate: catalog and class-decision switches)

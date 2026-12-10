@@ -69,7 +69,6 @@ Notes:
 - The Python Celery workers and the Python API are retired. The only Python
   left in the tree is docs build tooling under `scripts/`.
 - LLM categorization is not part of this repository's Go code (ops #4526).
-  See the [categorization contract](.github/docs-legacy/llm/categorization-contract.md).
 
 Deep dive: [data and storage](docs/contribute/architecture/data-and-storage.md),
 [repository map](docs/contribute/start/repository-map.md).

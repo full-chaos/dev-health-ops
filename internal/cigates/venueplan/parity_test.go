@@ -93,7 +93,7 @@ func TestPlanMatchesTheRecordedOldPlans(t *testing.T) {
 		sets[set] = true
 		kinds[parts[0]]++
 	}
-	if len(sets) != 5 || kinds["plan"] != 18 || kinds["slice"] != 17 || kinds["selslice"] != 6 {
-		t.Fatalf("expected.tsv holds %v over %d sets, want 18 plan, 17 slice and 6 selslice cases over 5 sets", kinds, len(sets))
+	if len(sets) != 6 || kinds["plan"] != 21 || kinds["slice"] != 18 || kinds["selslice"] != 6 {
+		t.Fatalf("expected.tsv holds %v over %d sets, want 21 plan, 18 slice and 6 selslice cases over 6 sets", kinds, len(sets))
 	}
 }

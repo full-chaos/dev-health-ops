@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -244,6 +245,10 @@ func awkCompare(a, b string) int {
 	return 0
 }
 
+// awkNumeric is awk's grammar of a field that looks like a number: an optional sign, decimal digits with an optional
+// point, an optional exponent. Other forms Go reads as numbers (1_0, 0x10, 0b1, Inf, NaN) are words to awk.
+var awkNumeric = regexp.MustCompile(`^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
+
 // awkFieldNumber is the value of an input field that looks like a decimal number (white space around it allowed).
 func awkFieldNumber(s string) (float64, bool) {
 	start, end := 0, len(s)
@@ -254,7 +259,7 @@ func awkFieldNumber(s string) (float64, bool) {
 		end--
 	}
 	t := s[start:end]
-	if t == "" || !strings.ContainsAny(t, "0123456789") || strings.ContainsAny(t, "xXiInN") {
+	if !awkNumeric.MatchString(t) {
 		return 0, false
 	}
 	v, err := strconv.ParseFloat(t, 64)

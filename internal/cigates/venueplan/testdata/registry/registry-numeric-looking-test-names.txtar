@@ -1,0 +1,55 @@
+Case registry-numeric-looking-test-names: a scratch tree for the venue-oracles registry check (one "-- path --" section per file).
+-- ci/venue_oracle_registry.d/internal__a.tsv --
+# test tree registry
+internal/a	TestAlpha	run
+internal/a	TestBeta	run
+-- ci/venue_oracle_registry.d/internal__b.tsv --
+# test tree registry
+internal/b	TestVenueOracleGamma	run
+-- ci/venue_oracle_registry.d/internal__c.tsv --
+# test tree registry
+internal/c	TestDelta	run
+internal/c	TestEpsilonVenueOracle	local
+-- ci/venue_oracle_registry.d/internal__n.tsv --
+internal/n	2	run
+internal/n	1_0	run
+-- go.mod --
+module example.com/x
+-- internal/a/a_test.go --
+package a
+
+import (
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
+)
+
+func TestAlpha(t *testing.T) {
+	venueoracle.Diff(t)
+}
+
+func TestBeta(t *testing.T) {
+	venueoracle.Diff(t)
+}
+
+-- internal/b/b_test.go --
+package b
+
+func TestVenueOracleGamma(t *testing.T) {
+	venueoracle.Diff(t)
+}
+
+-- internal/c/c_test.go --
+package c
+
+import (
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
+)
+
+func TestDelta(t *testing.T) {
+	venueoracle.Diff(t)
+}
+
+//venueoracle:local-only needs a key CI does not hold
+func TestEpsilonVenueOracle(t *testing.T) {
+	venueoracle.Diff(t)
+}
+

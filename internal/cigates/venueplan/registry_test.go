@@ -48,7 +48,7 @@ var registryKinds = map[string]func(root string, stdout, stderr io.Writer) int{
 
 // The Go registry check prints what the deleted shell check printed, byte for byte, with the same exit code: the cross-
 // check of ci/venue_oracle_registry.d/ against discovery by structure and by name, the proof reach of every run row, the
-// trigger rows, and the two row readers, on 40 scratch trees (testdata/registry/*.txtar), each a planted defect or its
+// trigger rows, and the two row readers, on 43 scratch trees (testdata/registry/*.txtar), each a planted defect or its
 // passing baseline. testdata/registry/expected.tsv holds the old outputs' sizes and sha256 (see its header).
 func TestRegistryCheckMatchesTheRecordedShellCheck(t *testing.T) {
 	t.Parallel()
@@ -74,8 +74,8 @@ func TestRegistryCheckMatchesTheRecordedShellCheck(t *testing.T) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	if len(names) != 40 {
-		t.Fatalf("expected.tsv holds %d cases, want 40", len(names))
+	if len(names) != 43 {
+		t.Fatalf("expected.tsv holds %d cases, want 43", len(names))
 	}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
@@ -139,6 +139,44 @@ func TestRegistryCheckPassesOnTheRealTree(t *testing.T) {
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// A root given with a trailing slash reads the same tree: the walk, the proof files and the package keys use one form of it.
+func TestRegistryCheckAcceptsARootWithATrailingSlash(t *testing.T) {
+	t.Parallel()
+	archive, err := os.ReadFile(filepath.Join("testdata", "registry", "registry-baseline-passes.txtar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeArchive(t, string(archive), root)
+	var out, errb bytes.Buffer
+	if rc := venueplan.CheckRegistry(root+"/", &out, &errb); rc != 0 || !strings.Contains(out.String(), "venue-oracle-registry: 5 registered test(s)") {
+		t.Fatalf("exit %d:\n%s%s", rc, out.String(), errb.String())
+	}
+}
+
+// A dangling entry of a table directory is skipped, as the shell's [ -e ] || continue skipped it: it is neither a stray
+// entry nor an empty file.
+func TestTableReadersSkipADanglingEntry(t *testing.T) {
+	t.Parallel()
+	archive, err := os.ReadFile(filepath.Join("testdata", "registry", "triggers-good-row-passes.txtar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeArchive(t, string(archive), root)
+	for _, link := range []string{"ci/venue_oracle_registry.d/internal__missing.tsv", "ci/venue_oracle_triggers.d/internal__missing.tsv", "ci/venue_oracle_triggers.d/stray"} {
+		if err := os.Symlink(filepath.Join(root, "missing.tsv"), filepath.Join(root, filepath.FromSlash(link))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, verb := range registryKinds {
+		var out, errb bytes.Buffer
+		if rc := verb(root, &out, &errb); rc != 0 || errb.Len() != 0 {
+			t.Errorf("%s: exit %d, stderr %q", kind, rc, errb.String())
 		}
 	}
 }

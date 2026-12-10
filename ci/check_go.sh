@@ -2457,7 +2457,7 @@ VENUE_ORACLE_WEIGHTS="${ROOT}/ci/venue_oracle_weights.d"
 # venue_oracle_run_rows prints every registry `run` row as "<package dir>\t<test>",
 # sorted by (package, test).
 venue_oracle_run_rows() {
-  venue_registry rows | awk '$3 == "run" { printf "%s\t%s\n", $1, $2 }'
+  venue_registry rows | LC_ALL=C sort -k1,1 -k2,2 | awk '$3 == "run" { printf "%s\t%s\n", $1, $2 }'
 }
 # venue_plan plan COUNT | slice SHARD COUNT: the leg planner (internal/cigates/venueplan, standard library only, so it
 # compiles alone) over the "<package dir>\t<test>" rows on stdin: `plan` prints every row with its leg and weight plus
@@ -2470,7 +2470,7 @@ venue_plan() {
     "${verb}" --weights "${VENUE_ORACLE_WEIGHTS}" "$@")
 }
 # venue_registry rows | triggers | registry: the registry of this tree (internal/cigates/venueplan): `rows` prints every
-# row as "<package dir> <test> <run|local>" sorted by (package, test), `triggers` every trigger row tab-separated, and
+# row as "<package dir> <test> <run|local>" in file order (callers sort), `triggers` every trigger row tab-separated, and
 # `registry` checks the registry against discovery, the proof reach and the trigger rows. Each fails on a file it
 # refuses, naming it on stderr.
 venue_registry() {
@@ -2738,7 +2738,7 @@ check_venue_oracles() {
     local list_dir list_name list_kind list_rows
     # The rows are read first, so a registry that cannot be read (or holds no run row) is an error: a loop fed by a process
     # substitution cannot see the failure of its producer and read it as "nothing selected".
-    list_rows="$(venue_registry rows)" \
+    list_rows="$(venue_registry rows | LC_ALL=C sort -k1,1 -k2,2)" \
       || die "venue-oracles --changed: the registry ci/venue_oracle_registry.d/ could not be read (see above)"
     [ -n "$(printf '%s\n' "${list_rows}" | awk '$3 == "run"')" ] \
       || die "venue-oracles --changed: ci/venue_oracle_registry.d/ holds no run row, so nothing could ever be selected"
@@ -2824,7 +2824,7 @@ check_venue_oracles() {
         local_only+=("${name}")
         ;;
     esac
-  done < <(venue_registry rows; printf '\001 \001 end\n')
+  done < <(venue_registry rows | LC_ALL=C sort -k1,1 -k2,2; printf '\001 \001 end\n')
 
   if [ "${registered_runs}" -eq 0 ]; then
     rm -rf -- "${proof_dir}"

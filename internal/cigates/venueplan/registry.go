@@ -21,6 +21,35 @@ const harnessImport = `"github.com/full-chaos/dev-health-ops/internal/testsuppor
 // RegistryRow is one row of ci/venue_oracle_registry.d/: "<package dir>\t<test>\t<run|local>".
 type RegistryRow struct{ Pkg, Test, Mode string }
 
+// line is the row as the shell helper printed it: its three fields joined by one space, as they stand in the file.
+func (r RegistryRow) line() string { return r.Pkg + " " + r.Test + " " + r.Mode }
+
+// shellBlank is a separator of bash read (default IFS) and of awk's default field splitting.
+func shellBlank(c byte) bool { return c == ' ' || c == '\t' || c == '\n' }
+
+func blankRune(r rune) bool { return r < 128 && shellBlank(byte(r)) }
+
+// awkFields splits s as awk's default FS does: on runs of blanks, leading and trailing blanks ignored.
+func awkFields(s string) []string { return strings.FieldsFunc(s, blankRune) }
+
+// readWords splits s as `read -r a b c` with the default IFS: two words, and the rest of the line (its blanks around
+// it trimmed) as the third.
+func readWords(s string) (string, string, string) {
+	var words [2]string
+	i := 0
+	for w := 0; w < 2; w++ {
+		for i < len(s) && shellBlank(s[i]) {
+			i++
+		}
+		j := i
+		for j < len(s) && !shellBlank(s[j]) {
+			j++
+		}
+		words[w], i = s[i:j], j
+	}
+	return words[0], words[1], strings.TrimFunc(s[i:], blankRune)
+}
+
 // Trigger is one row of ci/venue_oracle_triggers.d/: a path outside the package of a venue test that also selects it.
 type Trigger struct{ Pkg, Test, Path string }
 
@@ -97,7 +126,7 @@ func readRegistry(root string, stderr io.Writer) ([]RegistryRow, bool) {
 	ok := true
 	var rows []RegistryRow
 	for _, base := range dirEntries(dir) {
-		if base == "README.md" {
+		if !exists(dir+"/"+base) || base == "README.md" {
 			continue
 		}
 		if !strings.HasSuffix(base, ".tsv") {
@@ -146,7 +175,7 @@ func readTriggers(root string, stderr io.Writer) ([]Trigger, bool) {
 	ok := true
 	var rows []Trigger
 	for _, base := range dirEntries(dir) {
-		if base == "README.md" {
+		if !exists(dir+"/"+base) || base == "README.md" {
 			continue
 		}
 		if !strings.HasSuffix(base, ".tsv") {
@@ -185,23 +214,14 @@ func readTriggers(root string, stderr io.Writer) ([]Trigger, bool) {
 	return rows, ok
 }
 
-// WriteRegistryRows prints every registry row as "<package dir> <test> <mode>", sorted by package, then test. It returns
-// 1 when a registry file is refused (the rows it could read are still printed).
+// WriteRegistryRows prints every registry row as "<package dir> <test> <mode>" in the order of the files and their
+// lines, as the shell helper did (its callers sort). It returns 1 when a registry file is refused (the rows it could read
+// are still printed).
 func WriteRegistryRows(root string, stdout, stderr io.Writer) int {
-	rows, ok := readRegistry(root, stderr)
-	sort.SliceStable(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
-		if a.Pkg != b.Pkg {
-			return a.Pkg < b.Pkg
-		}
-		if a.Test != b.Test {
-			return a.Test < b.Test
-		}
-		return a.Mode < b.Mode
-	})
+	rows, ok := readRegistry(filepath.Clean(root), stderr)
 	var b strings.Builder
 	for _, r := range rows {
-		fmt.Fprintf(&b, "%s %s %s\n", r.Pkg, r.Test, r.Mode)
+		fmt.Fprintf(&b, "%s\n", r.line())
 	}
 	if _, err := io.WriteString(stdout, b.String()); err != nil || !ok {
 		return 1
@@ -211,7 +231,7 @@ func WriteRegistryRows(root string, stdout, stderr io.Writer) int {
 
 // WriteTriggerRows prints every trigger row, tab-separated, in file order. It returns 1 when a trigger file is refused.
 func WriteTriggerRows(root string, stdout, stderr io.Writer) int {
-	rows, ok := readTriggers(root, stderr)
+	rows, ok := readTriggers(filepath.Clean(root), stderr)
 	var b strings.Builder
 	for _, r := range rows {
 		fmt.Fprintf(&b, "%s\t%s\t%s\n", r.Pkg, r.Test, r.Path)
@@ -595,13 +615,8 @@ func proofReach(root string, files []string) map[string]bool {
 
 // proofFiles is every .go entry of the registry's run packages plus every .go file that imports the harness (a helper
 // package too), sorted and unique.
-func proofFiles(root string, rows []RegistryRow, files []string) []string {
-	var runPkgs, out []string
-	for _, r := range rows {
-		if r.Mode == "run" {
-			runPkgs = append(runPkgs, r.Pkg)
-		}
-	}
+func proofFiles(root string, runPkgs, files []string) []string {
+	var out []string
 	for _, pkg := range sortedUnique(runPkgs) {
 		dir := root + "/" + pkg
 		if !isDir(dir) {
@@ -646,8 +661,10 @@ func declaredCount(dir, name string) (int, bool) {
 // ci/venue_oracle_registry.d/, every registry row names a real test, the run/local mode matches the local-only
 // marker, every run row can write a proof (CHAOS-6806), and every trigger row names a run row and a path outside its
 // package that exists (CHAOS-9172). The registry may name MORE than discovery finds, never fewer. It returns 1 when any
-// check fails, each failure named on stderr.
+// check fails, each failure named on stderr. The semantic checks read a row's words as the shell did (bash read and awk
+// fields of the printed row); the trigger membership compares the printed row itself.
 func CheckRegistry(root string, stdout, stderr io.Writer) int {
+	root = filepath.Clean(root)
 	rows, ok := readRegistry(root, stderr)
 	if !ok {
 		return 1
@@ -658,10 +675,11 @@ func CheckRegistry(root string, stdout, stderr io.Writer) int {
 	}
 	failed := false
 	var keys []string
-	modes := map[string][]string{}
+	lines := map[string]bool{}
 	for _, r := range rows {
-		keys = append(keys, r.Pkg+"\t"+r.Test)
-		modes[r.Pkg+" "+r.Test] = append(modes[r.Pkg+" "+r.Test], r.Mode)
+		f := awkFields(r.line())
+		keys = append(keys, field(f, 0)+"\t"+field(f, 1))
+		lines[r.line()] = true
 	}
 	sort.Strings(keys)
 	var dups []string
@@ -675,21 +693,30 @@ func CheckRegistry(root string, stdout, stderr io.Writer) int {
 		failed = true
 	}
 	for _, r := range rows {
-		if !isDir(root + "/" + r.Pkg) {
-			fmt.Fprintf(stderr, "venue-oracles registry: %s %s -- package dir %s does not exist\n", r.Pkg, r.Test, r.Pkg)
+		pkg, test, _ := readWords(r.line())
+		if !isDir(root + "/" + pkg) {
+			fmt.Fprintf(stderr, "venue-oracles registry: %s %s -- package dir %s does not exist\n", pkg, test, pkg)
 			failed = true
 			continue
 		}
-		if n, ok := declaredCount(root+"/"+r.Pkg, r.Test); ok && n != 1 {
-			fmt.Fprintf(stderr, "venue-oracles registry: %s %s -- expected exactly one top-level declaration in the package, found %d\n", r.Pkg, r.Test, n)
+		if n, ok := declaredCount(root+"/"+pkg, test); ok && n != 1 {
+			fmt.Fprintf(stderr, "venue-oracles registry: %s %s -- expected exactly one top-level declaration in the package, found %d\n", pkg, test, n)
 			failed = true
 		}
 	}
 	files := goFiles(root)
 	for _, e := range expectedRows(root, files) {
-		f := strings.Fields(e)
-		pkg, test, mode := f[0], f[1], f[2]
-		switch got := strings.Join(modes[pkg+" "+test], "\n"); {
+		pkg, test, mode := readWords(e)
+		if pkg == "" {
+			continue
+		}
+		var modes []string
+		for _, r := range rows {
+			if f := awkFields(r.line()); awkCompare(field(f, 0), pkg) == 0 && awkCompare(field(f, 1), test) == 0 {
+				modes = append(modes, field(f, 2))
+			}
+		}
+		switch got := strings.Join(modes, "\n"); {
 		case got == "":
 			fmt.Fprintf(stderr, "venue-oracles registry: %s %s (%s) exists but is NOT in ci/venue_oracle_registry.d/ -- add the row to ci/venue_oracle_registry.d/%s, or it is never run\n", pkg, test, mode, pkgFile(pkg))
 			failed = true
@@ -698,20 +725,27 @@ func CheckRegistry(root string, stdout, stderr io.Writer) int {
 			failed = true
 		}
 	}
-	scanned := proofFiles(root, rows, files)
+	var runPkgs []string
+	for _, r := range rows {
+		if f := awkFields(r.line()); field(f, 2) == "run" {
+			runPkgs = append(runPkgs, field(f, 0))
+		}
+	}
+	scanned := proofFiles(root, runPkgs, files)
 	proven := proofReach(root, scanned)
 	provenCount := len(proven)
 	if len(scanned) == 0 {
 		provenCount = 1 // the shell counted the one empty line of an empty scan
 	}
 	for _, r := range rows {
-		if r.Mode != "run" || !isDir(root+"/"+r.Pkg) || proven[r.Pkg+" "+r.Test] {
+		pkg, test, mode := readWords(r.line())
+		if mode != "run" || !isDir(root+"/"+pkg) || proven[pkg+" "+test] {
 			continue
 		}
-		fmt.Fprintf(stderr, "venue-oracles registry: %s %s is a run row but neither it nor a helper it calls reaches venueoracle.Diff, WriteProof or WriteGoOnlyProof, so it leaves no proof file and the hosted venue-oracles verb fails on main -- call venueoracle.WriteProof(t) after a both-planes comparison, or venueoracle.WriteGoOnlyProof(t, \"<what it measures>\") for a Go-only check (proof scan read %d file(s) and found %d reaching test(s); a count far below the registry means the scan, not the test, is wrong)\n", r.Pkg, r.Test, len(scanned), provenCount)
+		fmt.Fprintf(stderr, "venue-oracles registry: %s %s is a run row but neither it nor a helper it calls reaches venueoracle.Diff, WriteProof or WriteGoOnlyProof, so it leaves no proof file and the hosted venue-oracles verb fails on main -- call venueoracle.WriteProof(t) after a both-planes comparison, or venueoracle.WriteGoOnlyProof(t, \"<what it measures>\") for a Go-only check (proof scan read %d file(s) and found %d reaching test(s); a count far below the registry means the scan, not the test, is wrong)\n", pkg, test, len(scanned), provenCount)
 		failed = true
 	}
-	if !checkTriggers(root, modes, stdout, stderr) {
+	if !checkTriggers(root, lines, stdout, stderr) {
 		failed = true
 	}
 	if failed {
@@ -721,20 +755,24 @@ func CheckRegistry(root string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// checkTriggers: every trigger row names a registered run row and a path that exists in the tree, outside the test's
-// own package (the package's own paths select it already).
-func checkTriggers(root string, modes map[string][]string, stdout, stderr io.Writer) bool {
+// field is the i-th of fields, or "" when there are fewer (an awk field past NF).
+func field(fields []string, i int) string {
+	if i < len(fields) {
+		return fields[i]
+	}
+	return ""
+}
+
+// checkTriggers: every trigger row names a registered run row (its printed row, rows) and a path that exists in the
+// tree, outside the test's own package (the package's own paths select it already).
+func checkTriggers(root string, rows map[string]bool, stdout, stderr io.Writer) bool {
 	triggers, ok := readTriggers(root, stderr)
 	if !ok {
 		return false
 	}
 	failed := false
 	for _, t := range triggers {
-		isRun := false
-		for _, m := range modes[t.Pkg+" "+t.Test] {
-			isRun = isRun || m == "run"
-		}
-		if !isRun {
+		if !rows[t.Pkg+" "+t.Test+" run"] {
 			fmt.Fprintf(stderr, "venue-oracles triggers: %s %s is not a run row of ci/venue_oracle_registry.d/ -- a trigger for a test that is never run selects nothing\n", t.Pkg, t.Test)
 			failed = true
 		}

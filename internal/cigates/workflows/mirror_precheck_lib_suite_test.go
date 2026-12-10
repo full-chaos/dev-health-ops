@@ -23,9 +23,7 @@ var mirrorSuitePaths = []string{
 	"ci/suites.tsv",
 }
 
-// The publisher job's if (CHAOS-10366: main only, never a pull_request) and the push filter at the base commit 977adb6f95: the suite wiring must not change either.
-const baseMirrorIf = "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')"
-
+// The push filter at the base commit 977adb6f95; with the publisher if (mirrorPublishIf), the suite wiring must not change either.
 var basePushPaths = []string{
 	"internal/testsupport/containers/harness.go",
 	"ci/check_go.sh",
@@ -48,7 +46,7 @@ func mirrorSuiteDefects(doc yamlMap) []string {
 	if strings.Join(pushList, "\n") != strings.Join(basePushPaths, "\n") {
 		out = append(out, "push paths differ from the base list: "+strings.Join(pushList, ", "))
 	}
-	if got := strings.Join(strings.Fields(asString(asMap(jobsOf(doc)["mirror"])["if"])), " "); got != baseMirrorIf {
+	if got := ifSquash(asString(asMap(jobsOf(doc)["mirror"])["if"])); !ifSame(got, mirrorPublishIf) {
 		out = append(out, "the mirror publisher if differs from the base: "+got)
 	}
 	on := asMap(doc["on"])
@@ -129,7 +127,7 @@ func TestMirrorPrecheckLibSuiteRunsOnItsTrigger(t *testing.T) {
 	}
 	const (
 		pushLine = "  push:\n    branches: [main]\n    paths:\n"
-		perms    = "    timeout-minutes: 5\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n      - name: Run the precheck library suite\n        run: bash ci/run_shell_tests.sh mirror-precheck-lib\n"
+		perms    = "    timeout-minutes: 5\n    permissions:\n      contents: read\n    steps:\n"
 	)
 	for _, c := range []struct {
 		m    mutation

@@ -230,7 +230,7 @@ func mirrorPushGuardViolations(t *testing.T, root string) []string {
 	if mirror == nil {
 		return append(out, "mirror-test-images.yml: job mirror is missing")
 	}
-	if got := strings.Join(strings.Fields(asString(mirror["if"])), " "); got != mirrorPublishIf {
+	if got := ifSquash(asString(mirror["if"])); !ifSame(got, mirrorPublishIf) {
 		out = append(out, "mirror-test-images.yml: the mirror if must be the ref guard `"+mirrorPublishIf+"` (publish only from main, never on a pull_request), got: "+got)
 	}
 	if !permsEqual(permissionsOf(mirror["permissions"]), map[string]string{"contents": "read", "packages": "write"}) {
@@ -240,7 +240,7 @@ func mirrorPushGuardViolations(t *testing.T, root string) []string {
 	if dry == nil {
 		return append(out, "mirror-test-images.yml: job dry-run is missing (a pull_request run must verify the pinned digests at the source without publishing)")
 	}
-	if got := strings.Join(strings.Fields(asString(dry["if"])), " "); got != "github.event_name == 'pull_request'" {
+	if got := ifSquash(asString(dry["if"])); !ifSame(got, "github.event_name == 'pull_request'") {
 		out = append(out, "mirror-test-images.yml: job dry-run must run on a pull_request only, got if: "+got)
 	}
 	if !permsEqual(permissionsOf(dry["permissions"]), map[string]string{"contents": "read", "packages": "read"}) {

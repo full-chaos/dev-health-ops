@@ -12,7 +12,8 @@ import (
 
 // A pull request that changes Markdown files only plans the bounded readers of those files (--md-bounded): the exact
 // paths the scan finds the code naming, the walks that cover the file (their filter included) and the expressed edges.
-// The unbounded readers (dynreads.tsv, unexpressed walks and edges) no longer select. Every other event, a .go file, a
+// The unbounded readers (dynreads, unexpressed walks and edges: scan tables made from the code when the plan runs) no
+// longer select. Every other event, a .go file, a
 // testdata segment or a go:embed target keeps the full exact plan.
 
 const (
@@ -87,17 +88,13 @@ func mdExecPattern(pattern string) string {
 	return "package x\n\nimport \"os/exec\"\n\nfunc tracked() ([]byte, error) {\n\treturn exec.Command(\"git\", \"ls-files\", \"-z\", \"--\", \"" + pattern + "\").Output()\n}\n"
 }
 
-// mdEvidenceHead is the fixture with the plain dynamic reader b plus one reader file and its table rows (each table's
-// rows newline-terminated, "" for none).
-func mdEvidenceHead(file, src, dyn, edges, patterns, walks string) map[string]string {
+// mdEvidenceHead is the fixture with the plain dynamic reader b plus one reader file; the scan tables of both are made
+// from the code when the plan runs.
+func mdEvidenceHead(file, src string) map[string]string {
 	return mdHead(map[string]string{
 		file:                        src,
 		"b/b_dyn.go":                fmt.Sprintf(plantedEnvReader, "b"),
-		tablesDir + "dynreads.tsv":  "b\tb_dyn.go\n" + dyn,
 		tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n",
-		tablesDir + "edges.tsv":     "#\n" + edges,
-		tablesDir + "patterns.tsv":  "#\n" + patterns,
-		tablesDir + "walks.tsv":     "d\td_walk_test.go\t.\ttree\t*.go\n" + walks,
 	})
 }
 
@@ -158,7 +155,6 @@ func mdHead(extra map[string]string) map[string]string {
 		"a/a_contracts_test.go": mdContracts,
 		"d/d_walk_test.go":      mdGoWalk,
 		tablesDir + "reads.tsv": mdReads,
-		tablesDir + "walks.tsv": "d\td_walk_test.go\t.\ttree\t*.go\n",
 	}
 	for k, v := range extra {
 		h[k] = v
@@ -170,9 +166,8 @@ func TestPlanVerdictMarkdownOnlyPlansTheBoundedReaders(t *testing.T) {
 	md := []string{"--go-files-full", "--md-bounded"}
 	q := []string{"--go-files-full"}
 	h := mdHead(nil)
-	// b reads a path from the environment: a dynreads.tsv row, which may name any file, a .md file too.
-	hd := mdHead(map[string]string{"b/b_dyn.go": fmt.Sprintf(plantedEnvReader, "b"),
-		tablesDir + "dynreads.tsv": "b\tb_dyn.go\n", tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n"})
+	// b reads a path from the environment: a dynreads row, which may name any file, a .md file too.
+	hd := mdHead(map[string]string{"b/b_dyn.go": fmt.Sprintf(plantedEnvReader, "b"), tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n"})
 	runRows(t, []verdictRow{
 		// The fixture names, case labels and filters of README.md read nothing and the *.go walk skips it: no reader.
 		{name: "root_readme_pr_is_none", head: h, extra: md, changed: []string{"README.md"}, want: "NONE"},
@@ -181,34 +176,26 @@ func TestPlanVerdictMarkdownOnlyPlansTheBoundedReaders(t *testing.T) {
 		{name: "plain_dynamic_reader_is_dropped_on_a_markdown_pr", head: hd, extra: md, changed: []string{"README.md"}, want: "NONE"},
 		// Each reader with Markdown evidence is kept while the plain dynamic reader b beside it is dropped.
 		// An exec whose literal pattern names Markdown files reads them: git ls-files -- '*.md'.
-		{name: "exec_md_pattern_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_md_test.go", mdExecPattern("*.md"),
-			"", "x\tx_md_test.go\tunexpressed\n", "x\tx_md_test.go\t*.md\n", ""),
+		{name: "exec_md_pattern_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_md_test.go", mdExecPattern("*.md")),
 			extra: md, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
 		// A glob of an unbounded directory for *.md.
-		{name: "glob_md_pattern_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_glob_test.go", mdGlobRead,
-			"", "", "x\tx_glob_test.go\t**/*.md\n", "x\tx_glob_test.go\tunexpressed\t-\t-\n"),
+		{name: "glob_md_pattern_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_glob_test.go", mdGlobRead),
 			extra: md, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"x"}},
 		// An unbounded directory joined to, or concatenated with, a constant .md name.
-		{name: "join_to_an_md_name_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_tail_test.go", mdTailRead,
-			"x\tx_tail_test.go\n", "", "x\tx_tail_test.go\t**/README.md\n", ""),
+		{name: "join_to_an_md_name_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_tail_test.go", mdTailRead),
 			extra: md, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
-		{name: "concat_to_an_md_name_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_cat_test.go", mdConcatRead,
-			"x\tx_cat_test.go\n", "", "x\tx_cat_test.go\t**/README.md\n", ""),
+		{name: "concat_to_an_md_name_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_cat_test.go", mdConcatRead),
 			extra: md, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
 		// A walk of an unbounded root whose suffix gate passes only .md files.
-		{name: "md_suffix_gate_walk_selects_on_a_markdown_pr", head: mdEvidenceHead("d/d_md_test.go", mdSuffixWalk,
-			"d\td_md_test.go\n", "", "", "d\td_md_test.go\tunexpressed\t-\t*.md\n"),
+		{name: "md_suffix_gate_walk_selects_on_a_markdown_pr", head: mdEvidenceHead("d/d_md_test.go", mdSuffixWalk),
 			extra: md, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"d"}},
-		{name: "exec_go_pattern_is_dropped_on_a_markdown_pr", head: mdHead(map[string]string{"x/x_md_test.go": mdExecPattern("*.go"),
-			tablesDir + "edges.tsv": "x\tx_md_test.go\tunexpressed\n"}),
+		{name: "exec_go_pattern_is_dropped_on_a_markdown_pr", head: mdHead(map[string]string{"x/x_md_test.go": mdExecPattern("*.go")}),
 			extra: md, changed: []string{"README.md"}, want: "NONE"},
 		// An unbounded directory joined to a constant .md name reads files of that name.
-		{name: "unbounded_join_to_an_md_name_skips_another_name", head: mdHead(map[string]string{"x/x_tail_test.go": mdTailRead,
-			tablesDir + "dynreads.tsv": "x\tx_tail_test.go\n", tablesDir + "patterns.tsv": "x\tx_tail_test.go\t**/README.md\n"}),
+		{name: "unbounded_join_to_an_md_name_skips_another_name", head: mdHead(map[string]string{"x/x_tail_test.go": mdTailRead}),
 			extra: md, changed: []string{"docs/zz.md"}, want: "NONE"},
 		// A walk of an unbounded root whose gate passes .md files reads them: an extension map with ".md".
-		{name: "unbounded_walk_with_an_md_gate_selects_on_a_markdown_pr", head: mdHead(map[string]string{"d/d_ext_test.go": mdExtWalk,
-			tablesDir + "walks.tsv": "d\td_walk_test.go\t.\ttree\t*.go\nd\td_ext_test.go\tunexpressed\t-\t*.go|*.md\n", tablesDir + "dynreads.tsv": "d\td_ext_test.go\n"}),
+		{name: "unbounded_walk_with_an_md_gate_selects_on_a_markdown_pr", head: mdHead(map[string]string{"d/d_ext_test.go": mdExtWalk}),
 			extra: md, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"d"}},
 		{name: "same_readme_without_the_flag", head: hd, extra: q, changed: []string{"README.md"},
 			want: "AFFECTED 2", keys: []string{"b", "c"}},
@@ -289,7 +276,7 @@ func TestPlanReadsBareNamesAreNotRootReads(t *testing.T) {
 		{"comparison", "func skip(n string) bool { return n == \"README.md\" || \"README.md\" != n }\n", 0, ""},
 		{"name_test", "func skip(n string) bool { return strings.HasSuffix(n, \"README.md\") }\n", 0, ""},
 		{"own_directory_read", "func read() ([]byte, error) { return os.ReadFile(\"README.md\") }\n", 0, ""},
-		{"join_under_another_directory", "var dir = os.Getenv(\"DIR\")\n\nfunc read() ([]byte, error) { return os.ReadFile(filepath.Join(dir, \"README.md\")) }\n", 1, "p\tp_test.go"},
+		{"join_under_another_directory", "var dir = os.Getenv(\"DIR\")\n\nfunc read() ([]byte, error) { return os.ReadFile(filepath.Join(dir, \"README.md\")) }\n", 0, "p\tp_test.go"},
 		{"join_under_the_root", "func repoRoot() string { return \"..\" }\n\nfunc read() ([]byte, error) { return os.ReadFile(filepath.Join(repoRoot(), \"README.md\")) }\n", 1, "p\ttest\tREADME.md"},
 		{"fs_read_stays_a_root_read", "func read(fsys fs.FS) ([]byte, error) { return fs.ReadFile(fsys, \"README.md\") }\n", 1, "p\ttest\tREADME.md"},
 		// The value flow keeps every root name whose value reaches a read, or whose flow it cannot follow.
@@ -323,13 +310,13 @@ func TestPlanReadsBareNamesAreNotRootReads(t *testing.T) {
 			"\tfor _, c := range cases {\n\t\tt.Run(c.name, func(t *testing.T) {\n\t\t\tif strings.Join(c.changed, \",\") == \"\" {\n\t\t\t\tt.Fatal(\"empty\")\n\t\t\t}\n\t\t})\n\t}\n}\n", 0, ""},
 		{"drop_paths_handed_to_a_script_by_file", "func selected(paths ...string) error {\n\tfile := \"/tmp/changed.txt\"\n" +
 			"\tif err := os.WriteFile(file, []byte(strings.Join(paths, \"\\n\")), 0o644); err != nil {\n\t\treturn err\n\t}\n\treturn exec.Command(\"bash\", \"x.sh\", file).Run()\n}\n\n" +
-			"func use() error { return selected(\"README.md\") }\n", 1, "p\tp_test.go\tunexpressed"},
+			"func use() error { return selected(\"README.md\") }\n", 0, "p\tp_test.go\tunexpressed"},
 	}
 	for _, c := range cases {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			res := planReads(t, readsFixture(t, map[string]string{"p/p_test.go": src(c.body), "README.md": "r\n",
+			res := planReadsTables(t, readsFixture(t, map[string]string{"p/p_test.go": src(c.body), "README.md": "r\n",
 				"internal/cigates/affected/classes.tsv": classes}))
 			out := res.stdout + res.stderr
 			if res.code != c.code {
@@ -370,7 +357,7 @@ func TestPlanReadsWalkFilterTrustsOnlyTheEntrysMethods(t *testing.T) {
 			"type probeT struct{}\n\nfunc (probeT) IsDir() bool {\n\t_, err := os.ReadFile(\"../README.md\")\n\treturn err != nil\n}\n\nvar probe probeT\n\n" +
 			"func repoRoot() string { return \"..\" }\n\nfunc walk() error {\n\treturn filepath.WalkDir(repoRoot(), func(path string, d fs.DirEntry, err error) error {\n" +
 			pre + "\t\tif !strings.HasSuffix(path, \".go\") {\n\t\t\treturn nil\n\t\t}\n\t\t_, rerr := os.ReadFile(path)\n\t\treturn rerr\n\t})\n}\n"
-		res := planReads(t, readsFixture(t, map[string]string{"w/w_walk_test.go": src}))
+		res := planReadsTables(t, readsFixture(t, map[string]string{"w/w_walk_test.go": src}))
 		out := res.stdout + res.stderr
 		if !strings.Contains(out, "w\tw_walk_test.go\t.\ttree\t*\n") || strings.Contains(out, "w\tw_walk_test.go\t.\ttree\t*.go") {
 			t.Errorf("%s: want the walk row with filter *, and none with *.go:\n%s", name, out)
@@ -405,7 +392,7 @@ func TestPlanReadsBareNamesShadowedTypesStayReads(t *testing.T) {
 }
 
 // A walk whose callback returns nil for every file without a suffix, before it does anything else with a file, acts on
-// those files alone: walks.tsv records the filter, and a change to any other file is outside the walk.
+// those files alone: the walks row records the filter, and a change to any other file is outside the walk.
 func TestPlanReadsWalkFilterComesFromTheGate(t *testing.T) {
 	src := func(params, body string) string {
 		rest := "func repoRoot() string { return \"..\" }\n\nvar names []string\n\nfunc walk() error {\n\troot := repoRoot()\n\treturn filepath.WalkDir(root, func(" +
@@ -416,7 +403,7 @@ func TestPlanReadsWalkFilterComesFromTheGate(t *testing.T) {
 	read := "\t\t_, rerr := os.ReadFile(path)\n\t\treturn rerr"
 	cases := []struct {
 		name, params, body string
-		want               []string // the filters of the walks.tsv rows plan-reads asks for
+		want               []string // the filters of the walks.tsv rows plan-reads --print-tables prints
 	}{
 		{"negative_gate", walkDir, "\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tif d.IsDir() {\n\t\t\tswitch d.Name() {\n\t\t\tcase \".git\":\n\t\t\t\treturn filepath.SkipDir\n\t\t\t}\n\t\t\treturn nil\n\t\t}\n\t\tif !strings.HasSuffix(path, \".go\") || strings.HasSuffix(path, \"_test.go\") {\n\t\t\treturn nil\n\t\t}\n" + read, []string{"*.go"}},
 		{"entry_name_alias", walkDir, "\t\tname := d.Name()\n\t\tif !strings.HasSuffix(name, \"_test.go\") {\n\t\t\treturn nil\n\t\t}\n" + read, []string{"*_test.go"}},
@@ -434,12 +421,12 @@ func TestPlanReadsWalkFilterComesFromTheGate(t *testing.T) {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			res := planReads(t, readsFixture(t, map[string]string{"w/w_walk_test.go": src(c.params, c.body)}))
+			res := planReadsTables(t, readsFixture(t, map[string]string{"w/w_walk_test.go": src(c.params, c.body)}))
 			out := res.stdout + res.stderr
 			var got []string
 			for _, l := range strings.Split(out, "\n") {
-				if f := strings.Split(l, "\t"); len(f) == 5 && f[0] == "w" && f[2] == "." && f[3] == "tree" {
-					got = append(got, f[4])
+				if f := strings.Split(l, "\t"); len(f) == 6 && f[0] == "walks.tsv" && f[1] == "w" && f[3] == "." && f[4] == "tree" {
+					got = append(got, f[5])
 				}
 			}
 			if !reflect.DeepEqual(got, c.want) {
@@ -461,15 +448,15 @@ func TestPlanReadsWalkFilterExtensionSet(t *testing.T) {
 			"func repoRoot() string { return \"..\" }\n\nfunc walk() error {\n\treturn filepath.WalkDir(repoRoot(), func(path string, d fs.DirEntry, err error) error {\n" +
 			"\t\tif err != nil || d.IsDir() {\n\t\t\treturn nil\n\t\t}\n\t\text := filepath.Ext(path)\n\t\tif !exts[ext] {\n\t\t\treturn nil\n\t\t}\n" +
 			"\t\t_, rerr := os.ReadFile(path)\n\t\treturn rerr\n\t})\n}\n"
-		res := planReads(t, readsFixture(t, map[string]string{"w/w_walk_test.go": src}))
+		res := planReadsTables(t, readsFixture(t, map[string]string{"w/w_walk_test.go": src}))
 		if out := res.stdout + res.stderr; !strings.Contains(out, c.want) {
 			t.Errorf("%s: want the row %q:\n%s", name, c.want, out)
 		}
 	}
 }
 
-// The generator records every read with Markdown evidence from the code: an exec or glob pattern, a constant .md tail
-// joined or concatenated to an unbounded directory (patterns.tsv), and the gate filter of an unbounded walk (walks.tsv).
+// The scan records every read with Markdown evidence from the code: an exec or glob pattern, a constant .md tail joined
+// or concatenated to an unbounded directory (patterns.tsv), and the gate filter of an unbounded walk (walks.tsv).
 func TestPlanReadsRecordsMarkdownEvidence(t *testing.T) {
 	for name, c := range map[string]struct{ file, src, want string }{
 		"exec_pattern":     {"x/x_md_test.go", mdExecPattern("*.md"), "x\tx_md_test.go\t*.md\n"},
@@ -479,12 +466,12 @@ func TestPlanReadsRecordsMarkdownEvidence(t *testing.T) {
 		"suffix_gate_walk": {"d/d_md_test.go", mdSuffixWalk, "d\td_md_test.go\tunexpressed\t-\t*.md\n"},
 		"ext_map_walk":     {"d/d_ext_test.go", mdExtWalk, "d\td_ext_test.go\tunexpressed\t-\t*.go|*.md\n"},
 	} {
-		res := planReads(t, readsFixture(t, map[string]string{c.file: c.src}))
+		res := planReadsTables(t, readsFixture(t, map[string]string{c.file: c.src}))
 		if out := res.stdout + res.stderr; !strings.Contains(out, c.want) {
 			t.Errorf("%s: plan-reads does not ask for the row %q:\n%s", name, c.want, out)
 		}
 	}
-	res := planReads(t, readsFixture(t, map[string]string{"x/x_md_test.go": mdExecPattern("*.go")}))
+	res := planReadsTables(t, readsFixture(t, map[string]string{"x/x_md_test.go": mdExecPattern("*.go")}))
 	if out := res.stdout + res.stderr; strings.Contains(out, "patterns.tsv") {
 		t.Errorf("an exec of '*.go' asks for a patterns.tsv row:\n%s", out)
 	}
@@ -526,11 +513,11 @@ func scan() error {
 )
 
 func TestPlanReadsShadowedGateAndConstantGlob(t *testing.T) {
-	res := planReads(t, readsFixture(t, map[string]string{"d/d_shadow_test.go": mdShadowedGate}))
+	res := planReadsTables(t, readsFixture(t, map[string]string{"d/d_shadow_test.go": mdShadowedGate}))
 	if out := res.stdout + res.stderr; !strings.Contains(out, "d\td_shadow_test.go\t.\ttree\t*\n") || strings.Contains(out, "d\td_shadow_test.go\t.\ttree\t*.go") {
 		t.Errorf("a shadowed strings.HasSuffix gate: want the walk row with filter *, none with *.go:\n%s", out)
 	}
-	res = planReads(t, readsFixture(t, map[string]string{"x/x_const_test.go": mdConstGlobExec}))
+	res = planReadsTables(t, readsFixture(t, map[string]string{"x/x_const_test.go": mdConstGlobExec}))
 	if out := res.stdout + res.stderr; !strings.Contains(out, "x\tx_const_test.go\t*.md\n") {
 		t.Errorf("a constant glob passed to exec: want the patterns.tsv row *.md:\n%s", out)
 	}
@@ -539,11 +526,9 @@ func TestPlanReadsShadowedGateAndConstantGlob(t *testing.T) {
 func TestPlanVerdictMarkdownShadowedGateAndConstantGlob(t *testing.T) {
 	md := []string{"--go-files-full", "--md-bounded"}
 	runRows(t, []verdictRow{
-		{name: "shadowed_gate_walk_selects_on_a_markdown_pr", head: mdHead(map[string]string{"d/d_shadow_test.go": mdShadowedGate,
-			tablesDir + "walks.tsv": "d\td_walk_test.go\t.\ttree\t*.go\nd\td_shadow_test.go\t.\ttree\t*\n", tablesDir + "dynreads.tsv": "d\td_shadow_test.go\n"}),
+		{name: "shadowed_gate_walk_selects_on_a_markdown_pr", head: mdHead(map[string]string{"d/d_shadow_test.go": mdShadowedGate}),
 			extra: md, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"d"}},
-		{name: "constant_glob_exec_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_const_test.go", mdConstGlobExec,
-			"", "x\tx_const_test.go\tunexpressed\n", "x\tx_const_test.go\t*.md\n", ""),
+		{name: "constant_glob_exec_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_const_test.go", mdConstGlobExec),
 			extra: md, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
 	})
 }
@@ -556,7 +541,7 @@ func TestPlanReadsExecSprintfPattern(t *testing.T) {
 		"sprintf_name": {"package x\n\nimport (\n\t\"fmt\"\n\t\"os/exec\"\n)\n\nfunc tracked() ([]byte, error) {\n" +
 			"\treturn exec.Command(\"git\", \"show\", fmt.Sprintf(\"%s.%s\", \"README\", \"md\")).Output()\n}\n", "x\tx_fmt_test.go\tREADME.md\n"},
 	} {
-		res := planReads(t, readsFixture(t, map[string]string{"x/x_fmt_test.go": c.src}))
+		res := planReadsTables(t, readsFixture(t, map[string]string{"x/x_fmt_test.go": c.src}))
 		if out := res.stdout + res.stderr; !strings.Contains(out, c.want) {
 			t.Errorf("%s: want the patterns.tsv row %q:\n%s", name, c.want, out)
 		}

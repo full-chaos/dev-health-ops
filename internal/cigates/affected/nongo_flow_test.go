@@ -4,8 +4,8 @@ import "testing"
 
 // CHAOS-10547: reads whose path flows from a table the code spells out are bounded by the table. The fixture file
 // x/x_flow_test.go reads "../docs/a.md" through the flow under test: a bounded flow leaves only the reads.tsv row for
-// docs (the package is selected by a docs change and by nothing else), an escape keeps the dynreads.tsv row (the package
-// is selected by every change set). Each escape case is one way the table or its range variable can change before the
+// docs (the package is selected by a docs change and by nothing else), an escape keeps the dynreads row (the package is
+// selected by every change set). Each escape case is one way the table or its range variable can change before the
 // read.
 
 const flowHead = "package x\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n"
@@ -26,8 +26,8 @@ func boundedFlow(name, body string) []nongoCase {
 func escapedFlow(name, body string) nongoCase {
 	head := flowFile(body)
 	head[tablesDir+"reads.tsv"] = withReads("x\ttest\tdocs\n")
-	head[tablesDir+"dynreads.tsv"] = "x\tx_flow_test.go\n"
-	return nongoCase{name: name + "_stays_unbounded", head: head, changed: []string{".claude/x.json"}, want: "AFFECTED 1", keys: []string{"x"}}
+	return nongoCase{name: name + "_stays_unbounded", head: head, changed: []string{".claude/x.json"}, want: "AFFECTED 1", keys: []string{"x"},
+		readsWant: []string{"dynreads.tsv\tx\tx_flow_test.go\n"}}
 }
 
 func TestNonGoPlanTableDrivenReadsAreBoundedByTheTable(t *testing.T) {

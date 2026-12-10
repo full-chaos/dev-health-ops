@@ -77,7 +77,7 @@ func TestPlanReadsPackageSliceSpreadNeedsAnUntouchedSlice(t *testing.T) {
 			if listed == c.resolved {
 				t.Fatalf("resolved=%v but unresolved list is %q", c.resolved, res.stdout)
 			}
-			rows := planReads(t, root)
+			rows := planReadsTables(t, root)
 			if got := strings.Contains(rows.stdout+rows.stderr, "README.md"); got != c.resolved {
 				t.Fatalf("a README.md row is %v, want %v:\n%s%s", got, c.resolved, rows.stdout, rows.stderr)
 			}

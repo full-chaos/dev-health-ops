@@ -49,7 +49,7 @@ func TestPlanReadsRecordsMarkdownEvidenceShapes(t *testing.T) {
 			"x/x_k_test.go": mdShape("\t\"path/filepath\"\n", "func g(root string) ([]string, error) {\n\tparts := []string{root, \"*.md\"}\n\treturn filepath.Glob(filepath.Join(parts...))\n}\n")}, "x\tx_k_test.go\t**/*.md\n", false},
 	}
 	for _, c := range cases {
-		res := planReads(t, readsFixture(t, c.files))
+		res := planReadsTables(t, readsFixture(t, c.files))
 		out := res.stdout + res.stderr
 		if has := strings.Contains(out, c.want); has == c.not {
 			t.Errorf("%s: want row %q present=%v:\n%s", c.name, c.want, !c.not, out)

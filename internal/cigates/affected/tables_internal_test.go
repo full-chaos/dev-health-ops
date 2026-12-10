@@ -3,6 +3,7 @@ package affected
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -122,5 +123,83 @@ func TestReachDirSplitsByPackage(t *testing.T) {
 	}
 	if _, err := loadTables(dir); err == nil || !strings.Contains(err.Error(), "the reach table is reach.d/") {
 		t.Fatalf("a legacy reach.tsv: %v", err)
+	}
+}
+
+// CHAOS-15209: the scan tables (walks, dynreads, edges, patterns) are made from the code when the plan runs and are never
+// committed. A file of any of them in the tables directory, even an empty one, is refused: a stale copy can never stand
+// in for the code.
+func TestLoadTablesRefusesACommittedScanTable(t *testing.T) {
+	if _, err := loadTables(t.TempDir()); err != nil {
+		t.Fatalf("a tables directory with no scan table: %v", err)
+	}
+	for _, file := range []string{"walks.tsv", "dynreads.tsv", "edges.tsv", "patterns.tsv"} {
+		for name, body := range map[string]string{"rows": "a\ta_test.go\n", "empty": ""} {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := loadTables(dir)
+			if err == nil || !strings.Contains(err.Error(), file+": the scan tables are made from the code when the plan runs and are never committed") {
+				t.Errorf("loadTables over a committed %s (%s): %v, want the refusal", file, name, err)
+			}
+		}
+	}
+}
+
+// setGenerated makes walks, dynreads, edges and patterns from the reads alone (a table set before is dropped), one row
+// per distinct row in sorted order, and holds each row to the form a table row had.
+func TestSetGeneratedBuildsTheScanTablesFromTheReads(t *testing.T) {
+	reads := []Read{
+		{Package: "w", File: "w/w_test.go", Test: true, Kind: ReadWalk, Root: unexpressed, Depth: "-"},
+		{Package: "w", File: "w/w_test.go", Test: true, Kind: ReadWalk, Root: "docs", Depth: depthTree, Filter: "*.md"},
+		{Package: "w", File: "w/w_test.go", Line: 9, Test: true, Kind: ReadWalk, Root: "docs", Depth: depthTree, Filter: "*.md"},
+		{Package: "d", File: "d/d.go", Kind: ReadDyn},
+		{Package: "e", File: "e/e_test.go", Test: true, Kind: ReadEdge, Target: "cmd/tool"},
+		{Package: "e", File: "e/e_test.go", Test: true, Kind: ReadEdge}, // no target: no row
+		{Package: "p", File: "p/p_test.go", Test: true, Kind: ReadPattern, Path: "**/*.md"},
+		{Package: "p", File: "p/p_test.go", Test: true, Kind: ReadPath, Path: "docs/a.md"}, // a reads.tsv read: no scan row
+	}
+	tb := &tables{walks: []walkRow{{siteRow: siteRow{pkg: "stale", site: "stale.go", line: 1}, root: ".", depth: depthTree, filter: "*"}},
+		dynReads: []siteRow{{pkg: "stale", site: "stale.go", line: 1}}}
+	if err := tb.setGenerated(reads); err != nil {
+		t.Fatal(err)
+	}
+	wantWalks := []walkRow{
+		{siteRow: siteRow{pkg: "w", site: "w_test.go", line: 1}, root: "docs", depth: depthTree, filter: "*.md"},
+		{siteRow: siteRow{pkg: "w", site: "w_test.go", line: 2}, root: unexpressed, depth: "-", filter: "-"},
+	}
+	if !reflect.DeepEqual(tb.walks, wantWalks) {
+		t.Errorf("walks %+v, want %+v", tb.walks, wantWalks)
+	}
+	if want := []siteRow{{pkg: "d", site: "d.go", line: 1}}; !reflect.DeepEqual(tb.dynReads, want) {
+		t.Errorf("dynreads %+v, want %+v", tb.dynReads, want)
+	}
+	if want := []edgeRow{{siteRow: siteRow{pkg: "e", site: "e_test.go", line: 1}, target: "cmd/tool"}}; !reflect.DeepEqual(tb.edges, want) {
+		t.Errorf("edges %+v, want %+v", tb.edges, want)
+	}
+	if want := []patternRow{{siteRow: siteRow{pkg: "p", site: "p_test.go", line: 1}, pattern: "**/*.md"}}; !reflect.DeepEqual(tb.patterns, want) {
+		t.Errorf("patterns %+v, want %+v", tb.patterns, want)
+	}
+
+	for _, c := range []struct {
+		name string
+		read Read
+		want string
+	}{
+		{"walk_with_a_bad_depth", Read{Package: "w", File: "w/w_test.go", Kind: ReadWalk, Root: "docs", Depth: "deep"}, `walks.tsv:1: depth "deep" is neither`},
+		{"walk_of_an_unclean_root", Read{Package: "w", File: "w/w_test.go", Kind: ReadWalk, Root: "../docs", Depth: depthTree}, `walks.tsv:1: root "../docs" is not`},
+		{"walk_with_a_bad_filter", Read{Package: "w", File: "w/w_test.go", Kind: ReadWalk, Root: "docs", Depth: depthTree, Filter: "*/x.go"}, `walks.tsv:1: filter "*/x.go" is neither`},
+		{"edge_with_a_bad_target", Read{Package: "e", File: "e/e_test.go", Kind: ReadEdge, Target: "cmd/*"}, `edges.tsv:1: target "cmd/*" is not`},
+		{"site_that_is_no_go_file", Read{Package: "d", File: "d/d.txt", Kind: ReadDyn}, `dynreads.tsv:1: site "d.txt" is not a Go file base name`},
+		{"unclean_package", Read{Package: "../d", File: "d/d.go", Kind: ReadDyn}, `dynreads.tsv:1: package "../d" is not a clean repository path`},
+		{"padded_pattern", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: " *.md"}, "patterns.tsv:1: empty or padded field"},
+		{"pattern_with_a_tab", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: "a\tb.md"}, "patterns.tsv:1: want 3 tab-separated fields, got 4"},
+		{"walk_root_with_a_newline", Read{Package: "w", File: "w/w_test.go", Kind: ReadWalk, Root: "docs/a\nb", Depth: depthTree, Filter: "*"}, "walks.tsv:1: a field holds a line break"},
+		{"pattern_with_a_carriage_return", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: "a\rb.md"}, "patterns.tsv:1: a field holds a line break"},
+	} {
+		if err := (&tables{}).setGenerated([]Read{c.read}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want an error holding %q", c.name, err, c.want)
+		}
 	}
 }

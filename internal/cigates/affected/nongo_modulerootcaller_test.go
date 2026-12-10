@@ -9,7 +9,7 @@ import (
 // CHAOS-10440: moduleroot.Caller(0) of the module's own internal/testsupport/moduleroot package is runtime.Caller(0) one
 // frame deeper, so it names the calling file as runtime.Caller(0) does. A read built on it is a read below the package
 // directory. Another skip, a variable skip, a package of the same name at another path and another function name keep
-// their dynreads row.
+// their dynreads row, which selects the reader.
 const (
 	mrStub  = "package moduleroot\n\nfunc Caller(skip int) (pc uintptr, file string, line int, ok bool) { return }\n"
 	mrOther = "package moduleroot\n\nfunc Caller(skip int) (pc uintptr, file string, line int, ok bool) { return }\n\nfunc Other(skip int) (pc uintptr, file string, line int, ok bool) { return }\n"
@@ -28,7 +28,8 @@ func TestNonGoPlanModulerootCallerSkipZeroIsTheOwnFile(t *testing.T) {
 
 func TestNonGoPlanModulerootCallerNearMissesKeepTheirRow(t *testing.T) {
 	miss := func(name string, head map[string]string) nongoCase {
-		return nongoCase{name: name, head: head, changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_own_test.go"}}
+		return nongoCase{name: name, head: head, changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"},
+			readsWant: []string{"dynreads.tsv\tx\tx_own_test.go\n"}}
 	}
 	runNongo(t, []nongoCase{
 		miss("skip_one", map[string]string{"internal/testsupport/moduleroot/moduleroot.go": mrStub, "x/x_own_test.go": mrFile(mrOwn, "", "Caller", "1")}),

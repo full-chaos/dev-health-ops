@@ -11,8 +11,7 @@ import (
 const unresolvedSpread = "package x\n\nimport \"os/exec\"\n\nfunc run(name string, args ...string) error {\n\treturn exec.Command(name, args...).Run()\n}\n"
 
 func spreadHead() map[string]string {
-	return mdHead(map[string]string{"x/x_spread_test.go": unresolvedSpread,
-		tablesDir + "edges.tsv": "#\nx\tx_spread_test.go\tunexpressed\n"})
+	return mdHead(map[string]string{"x/x_spread_test.go": unresolvedSpread})
 }
 
 func TestPlanVerdictUnresolvedSpreadIsNotMarkdownEvidence(t *testing.T) {

@@ -635,8 +635,9 @@ func planVerdictFrom(scan func(root string) ([]Read, error), args []string, stdo
 	// A root that does not exist (a synthetic go list) has no code to scan: no tables, so every non-Go path is FULL and
 	// a .go plan is the import closure and always.tsv.
 	if _, statErr := os.Stat(*root); judgedEvents[*event] && len(changed) > 0 && statErr == nil {
-		// The read tables of the head tree and the guard over its code: the tables are planner inputs (a change to them
-		// is FULL), so they are the merge base's whenever they matter.
+		// The read tables of the head tree and the guard over its code: the committed tables are planner inputs (a change
+		// to them is FULL), so they are the merge base's whenever they matter. The scan tables are made from the head's
+		// code by this (merge-base) planner when the guard runs.
 		dir := filepath.Join(*root, filepath.FromSlash(plannerDirs[1]))
 		tb, err := loadTables(dir)
 		if err != nil {
@@ -652,6 +653,9 @@ func planVerdictFrom(scan func(root string) ([]Read, error), args []string, stdo
 				return nil, fmt.Errorf("scan the Go sources for reads: %w", err)
 			}
 			scanned = reads
+			if err := tb.setGenerated(reads); err != nil {
+				return nil, err
+			}
 			return checkReads(*root, tb, reads).defects, nil
 		}
 		if in.symlinks, err = symlinkTargets(*root); err != nil {

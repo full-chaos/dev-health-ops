@@ -16,7 +16,7 @@ const mdWalkCallback = "func(path string, info os.FileInfo, err error) error {\n
 
 func planFixture(t *testing.T, file, src string) string {
 	t.Helper()
-	res := planReads(t, readsFixture(t, map[string]string{file: src}))
+	res := planReadsTables(t, readsFixture(t, map[string]string{file: src}))
 	return res.stdout + res.stderr
 }
 

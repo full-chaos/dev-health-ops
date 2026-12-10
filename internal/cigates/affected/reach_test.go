@@ -150,8 +150,7 @@ func TestReachSelectsTheProgramsThatCallACodeScopeSite(t *testing.T) {
 
 func TestReachTableDefectsPlanFull(t *testing.T) {
 	runNongo(t, []nongoCase{
-		{name: "a_code_site_with_no_reach_row_is_full", head: map[string]string{"b/b_dyn.go": reachReader,
-			tablesDir + "dynreads.tsv": "b\tb_dyn.go\n"},
+		{name: "a_code_site_with_no_reach_row_is_full", head: map[string]string{"b/b_dyn.go": reachReader},
 			changed: []string{"AGENTS.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"has no reach.d/b.tsv row"}},
 		{name: "a_reach_row_with_no_code_site_is_full", head: map[string]string{tablesDir + "reach.d/b.tsv": "b\tb_gone.go\tc\n"},
 			changed: []string{"AGENTS.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"names no code-scope site"}},
@@ -160,10 +159,10 @@ func TestReachTableDefectsPlanFull(t *testing.T) {
 		{name: "a_file_built_only_without_the_integration_tag_is_full", head: map[string]string{"e/e.go": "//go:build !integration\n\npackage e\n"},
 			changed: []string{"AGENTS.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"a build constraint on !integration"}},
 		{name: "a_star_row_keeps_the_importers", head: map[string]string{"b/b_dyn.go": reachReader,
-			tablesDir + "dynreads.tsv": "b\tb_dyn.go\n", tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n"},
+			tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n"},
 			changed: []string{"AGENTS.md"}, want: "AFFECTED 2", keys: []string{"b", "c"}},
 		{name: "a_dash_row_selects_no_one", head: map[string]string{"b/b_dyn.go": reachReader,
-			tablesDir + "dynreads.tsv": "b\tb_dyn.go\n", tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t-\n"},
+			tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t-\n"},
 			changed: []string{"AGENTS.md"}, want: "NONE"},
 	})
 }

@@ -8,11 +8,13 @@ import (
 
 // CHAOS-10475: a change set with non-Go paths may plan NONE or AFFECTED, so the planner must bound every test that can
 // read a changed path. Each case below is one way a reader escapes a naive bound; the fixture is the git tree of
-// plan_verdict_test.go (a, b, c imports b, d, x, cmd/tool imports a). The tables the planner reads beside classes.tsv
-// and reads.tsv are generated from the code: dynreads.tsv (`package<TAB>site`: the site reads a path the tool cannot
-// bound), walks.tsv (`package<TAB>site<TAB>root<TAB>depth<TAB>filter`: the site walks root, a repository directory taken
-// from the code, and acts on the files filter names) and edges.tsv (`package<TAB>site<TAB>target`: the site runs or loads the Go packages of target). A case passes
-// only with the exact verdict: FULL where a selection is due fails it as much as a selection that misses a reader.
+// plan_verdict_test.go (a, b, c imports b, d, x, cmd/tool imports a). The scan tables the planner reads beside
+// classes.tsv and reads.tsv are made from the code when the plan runs and are never committed: dynreads
+// (`package<TAB>site`: the site reads a path the tool cannot bound), walks (`package<TAB>site<TAB>root<TAB>depth<TAB>filter`:
+// the site walks root, a repository directory taken from the code, and acts on the files filter names) and edges
+// (`package<TAB>site<TAB>target`: the site runs or loads the Go packages of target); plan-reads --print-tables prints them
+// as `table<TAB>row` lines. A case passes only with the exact verdict: FULL where a selection is due fails it as much as a
+// selection that misses a reader.
 
 const tablesDir = "internal/cigates/affected/"
 
@@ -23,7 +25,7 @@ type nongoCase struct {
 	want      string   // first line of plan-verdict, or a prefix ending in "*"
 	keys      []string // keys after an AFFECTED line
 	readsCode int      // plan-reads exit code over the same tree
-	readsWant []string // lines plan-reads must print
+	readsWant []string // lines plan-reads must print, its --print-tables lines (`walks.tsv<TAB>row`) included
 }
 
 func (c nongoCase) run(t *testing.T) {
@@ -33,7 +35,7 @@ func (c nongoCase) run(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := planReads(t, f.root)
+	res := planReadsTables(t, f.root)
 	out := res.stdout + res.stderr
 	if res.code != c.readsCode {
 		t.Errorf("plan-reads exited %d, want %d:\n%s", res.code, c.readsCode, out)
@@ -86,13 +88,10 @@ const envReader = "package %s\n\nimport \"os\"\n\nfunc Load() ([]byte, error) { 
 func TestNonGoPlanCodeScopeUnboundedReaderSelectsItsImporters(t *testing.T) {
 	runNongo(t, []nongoCase{
 		{name: "code_reader_selects_its_importer", head: map[string]string{"b/b_dyn.go": fmt.Sprintf(envReader, "b"),
-			tablesDir + "dynreads.tsv": "b\tb_dyn.go\n", tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n"},
-			changed: []string{"AGENTS.md"}, want: "AFFECTED 2", keys: []string{"b", "c"}},
-		{name: "test_reader_selects_itself", head: map[string]string{"x/x_dyn_test.go": fmt.Sprintf(envReader, "x"),
-			tablesDir + "dynreads.tsv": "x\tx_dyn_test.go\n"},
-			changed: []string{"AGENTS.md"}, want: "AFFECTED 1", keys: []string{"x"}},
-		{name: "undeclared_code_reader_is_full", head: map[string]string{"b/b_dyn.go": fmt.Sprintf(envReader, "b")},
-			changed: []string{"AGENTS.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"b\tb_dyn.go"}},
+			tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n"},
+			changed: []string{"AGENTS.md"}, want: "AFFECTED 2", keys: []string{"b", "c"}, readsWant: []string{"dynreads.tsv\tb\tb_dyn.go"}},
+		{name: "test_reader_selects_itself", head: map[string]string{"x/x_dyn_test.go": fmt.Sprintf(envReader, "x")},
+			changed: []string{"AGENTS.md"}, want: "AFFECTED 1", keys: []string{"x"}, readsWant: []string{"dynreads.tsv\tx\tx_dyn_test.go"}},
 	})
 }
 
@@ -105,10 +104,8 @@ func TestNonGoPlanOwnDirNeedsAConstantPathInsideThePackage(t *testing.T) {
 	inside := fmt.Sprintf(join, `"testdata/a.txt"`)
 	caller := "package x\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n\t\"runtime\"\n)\n\nfunc read() ([]byte, error) {\n\t_, file, _, _ := runtime.Caller(0)\n\treturn os.ReadFile(filepath.Join(filepath.Dir(file), \"..\", \"docs\", \"a.md\"))\n}\n"
 	runNongo(t, []nongoCase{
-		{name: "env_join_is_unbounded", head: map[string]string{"x/x_own_test.go": env, tablesDir + "dynreads.tsv": "x\tx_own_test.go\n"},
-			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}},
-		{name: "env_join_without_a_row_is_full", head: map[string]string{"x/x_own_test.go": env},
-			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_own_test.go"}},
+		{name: "env_join_is_unbounded", head: map[string]string{"x/x_own_test.go": env},
+			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"dynreads.tsv\tx\tx_own_test.go"}},
 		{name: "literal_escape_reads_docs", head: map[string]string{"x/x_own_test.go": escape, tablesDir + "reads.tsv": withReads("x\ttest\tdocs\n")},
 			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}},
 		{name: "literal_escape_without_a_row_is_full", head: map[string]string{"x/x_own_test.go": escape},
@@ -141,30 +138,22 @@ func TestNonGoPlanConstantExpressionsFold(t *testing.T) {
 	}
 	open := fmt.Sprintf(reader, "", `fmt.Sprintf("../docs/%s", os.Getenv("F"))`)
 	cases = append(cases,
-		nongoCase{name: "unfoldable_is_an_unbounded_read", head: map[string]string{"x/x_cat_test.go": open},
-			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_cat_test.go"}},
-		nongoCase{name: "unfoldable_with_its_row_selects_its_reader", head: map[string]string{"x/x_cat_test.go": open, tablesDir + "dynreads.tsv": "x\tx_cat_test.go\n"},
-			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}})
+		nongoCase{name: "unfoldable_is_an_unbounded_read_that_selects_its_reader", head: map[string]string{"x/x_cat_test.go": open},
+			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"dynreads.tsv\tx\tx_cat_test.go"}})
 	runNongo(t, cases)
 }
 
-// Row 4: the walk table is compared with the walks the code makes, root taken from the AST: a row narrower than the
-// code's walk fails the guard and the plan is FULL; the row the code calls for selects the walker.
+// Row 4: the walk rows are the walks the code makes, root taken from the AST, so no row narrower or wider than the
+// code's walk can stand in for it: the row the code calls for selects the walker.
 func TestNonGoPlanWalkRowsComeFromTheCode(t *testing.T) {
 	const walk = "package x\n\nimport (\n\t\"io/fs\"\n\t\"path/filepath\"\n)\n\nfunc repoRoot() string { return \"..\" }\n\nfunc walk() error {\n\treturn filepath.WalkDir(%s, func(string, fs.DirEntry, error) error { return nil })\n}\n"
 	root := fmt.Sprintf(walk, "repoRoot()")
 	docs := fmt.Sprintf(walk, `filepath.Join(repoRoot(), "docs")`)
 	runNongo(t, []nongoCase{
-		{name: "narrow_row_for_a_root_walk_fails", head: map[string]string{"x/x_walk_test.go": root, tablesDir + "walks.tsv": "x\tx_walk_test.go\tdocs\ttree\t*\n"},
-			changed: []string{"contracts/auth/v1/x.json"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_walk_test.go\t.\ttree"}},
-		{name: "missing_row_for_a_root_walk_fails", head: map[string]string{"x/x_walk_test.go": root},
-			changed: []string{"contracts/auth/v1/x.json"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_walk_test.go\t.\ttree"}},
-		{name: "root_walk_selects_its_walker", head: map[string]string{"x/x_walk_test.go": root, tablesDir + "walks.tsv": "x\tx_walk_test.go\t.\ttree\t*\n"},
-			changed: []string{"contracts/auth/v1/x.json"}, want: "AFFECTED 3", keys: []string{"b", "c", "x"}},
-		{name: "wide_row_for_a_docs_walk_fails", head: map[string]string{"x/x_walk_test.go": docs, tablesDir + "reads.tsv": withReads("x\ttest\tdocs\n"), tablesDir + "walks.tsv": "x\tx_walk_test.go\t.\ttree\t*\n"},
-			changed: []string{"contracts/auth/v1/x.json"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_walk_test.go\tdocs\ttree"}},
-		{name: "docs_walk_skips_a_contracts_change", head: map[string]string{"x/x_walk_test.go": docs, tablesDir + "reads.tsv": withReads("x\ttest\tdocs\n"), tablesDir + "walks.tsv": "x\tx_walk_test.go\tdocs\ttree\t*\n"},
-			changed: []string{"contracts/auth/v1/x.json"}, want: "AFFECTED 2", keys: []string{"b", "c"}},
+		{name: "root_walk_selects_its_walker", head: map[string]string{"x/x_walk_test.go": root},
+			changed: []string{"contracts/auth/v1/x.json"}, want: "AFFECTED 3", keys: []string{"b", "c", "x"}, readsWant: []string{"walks.tsv\tx\tx_walk_test.go\t.\ttree\t*"}},
+		{name: "docs_walk_skips_a_contracts_change", head: map[string]string{"x/x_walk_test.go": docs, tablesDir + "reads.tsv": withReads("x\ttest\tdocs\n")},
+			changed: []string{"contracts/auth/v1/x.json"}, want: "AFFECTED 2", keys: []string{"b", "c"}, readsWant: []string{"walks.tsv\tx\tx_walk_test.go\tdocs\ttree\t*"}},
 	})
 }
 
@@ -177,12 +166,10 @@ func TestNonGoPlanReproModuleWalkOfEveryTestFile(t *testing.T) {
 	const scan = "package %s\n\nimport (\n\t\"io/fs\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"strings\"\n\t\"testing\"\n)\n\n" + repoRootFunc +
 		"\nfunc ScanHandTables(t *testing.T) int {\n\tn := 0\n\troot := repoRootDir(t)\n\terr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {\n\t\tif err != nil || d.IsDir() || !strings.HasSuffix(path, \"_test.go\") {\n\t\t\treturn err\n\t\t}\n\t\traw, err := os.ReadFile(path)\n\t\tn += len(raw)\n\t\treturn err\n\t})\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\treturn n\n}\n"
 	runNongo(t, []nongoCase{
-		{name: "test_walker_runs_for_another_packages_test_file", head: map[string]string{"x/x_ddl_test.go": fmt.Sprintf(scan, "x"),
-			tablesDir + "walks.tsv": "x\tx_ddl_test.go\t.\ttree\t*\n"},
-			changed: []string{"a/a_test.go"}, want: "AFFECTED 2", keys: []string{"a", "x"}},
-		{name: "code_walker_runs_its_importers", head: map[string]string{"b/b_ddl.go": fmt.Sprintf(scan, "b"),
-			tablesDir + "walks.tsv": "b\tb_ddl.go\t.\ttree\t*\n"},
-			changed: []string{"a/a_test.go"}, want: "AFFECTED 3", keys: []string{"a", "b", "c"}},
+		{name: "test_walker_runs_for_another_packages_test_file", head: map[string]string{"x/x_ddl_test.go": fmt.Sprintf(scan, "x")},
+			changed: []string{"a/a_test.go"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"walks.tsv\tx\tx_ddl_test.go\t.\ttree\t*"}},
+		{name: "code_walker_runs_its_importers", head: map[string]string{"b/b_ddl.go": fmt.Sprintf(scan, "b")},
+			changed: []string{"a/a_test.go"}, want: "AFFECTED 3", keys: []string{"a", "b", "c"}, readsWant: []string{"walks.tsv\tb\tb_ddl.go\t.\ttree\t*"}},
 	})
 }
 
@@ -191,10 +178,8 @@ func TestNonGoPlanReproGoRunFromTheRepositoryRoot(t *testing.T) {
 	const run = "package x\n\nimport (\n\t\"os/exec\"\n\t\"testing\"\n)\n\n" + repoRootFunc +
 		"\nfunc dump(t *testing.T, root string) []byte {\n\tcommand := exec.Command(\"go\", \"run\", \"./cmd/tool\", \"-file\", \"x/x.go\")\n\tcommand.Dir = root\n\tout, err := command.Output()\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\treturn out\n}\n\nfunc TestDump(t *testing.T) { _ = dump(t, repoRootDir(t)) }\n"
 	runNongo(t, []nongoCase{
-		{name: "command_dependency_selects_the_runner", head: map[string]string{"x/x_dump_test.go": run, tablesDir + "edges.tsv": "x\tx_dump_test.go\tcmd/tool\n"},
-			changed: []string{"a/a.go"}, want: "AFFECTED 2", keys: []string{"a", "x"}},
-		{name: "missing_edge_row_fails", head: map[string]string{"x/x_dump_test.go": run},
-			changed: []string{"a/a.go"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_dump_test.go\tcmd/tool"}},
+		{name: "command_dependency_selects_the_runner", head: map[string]string{"x/x_dump_test.go": run},
+			changed: []string{"a/a.go"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"edges.tsv\tx\tx_dump_test.go\tcmd/tool"}},
 	})
 }
 
@@ -202,9 +187,9 @@ func TestNonGoPlanReproGoRunFromTheRepositoryRoot(t *testing.T) {
 func TestNonGoPlanReproGoRunRelativeToThePackage(t *testing.T) {
 	const run = "package x\n\nimport (\n\t\"os/exec\"\n\t\"testing\"\n)\n\nfunc TestMigrate(t *testing.T) {\n\tmigrate := exec.Command(\"go\", \"run\", \"../cmd/tool\", \"migrate\")\n\tif out, err := migrate.CombinedOutput(); err != nil {\n\t\tt.Fatalf(\"%v %s\", err, out)\n\t}\n}\n"
 	runNongo(t, []nongoCase{
-		{name: "command_dependency_selects_the_runner", head: map[string]string{"x/x_migrate_test.go": run, tablesDir + "edges.tsv": "x\tx_migrate_test.go\tcmd/tool\n"},
-			changed: []string{"a/a.go"}, want: "AFFECTED 2", keys: []string{"a", "x"}},
-		{name: "command_itself_selects_the_runner", head: map[string]string{"x/x_migrate_test.go": run, tablesDir + "edges.tsv": "x\tx_migrate_test.go\tcmd/tool\n"},
+		{name: "command_dependency_selects_the_runner", head: map[string]string{"x/x_migrate_test.go": run},
+			changed: []string{"a/a.go"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"edges.tsv\tx\tx_migrate_test.go\tcmd/tool"}},
+		{name: "command_itself_selects_the_runner", head: map[string]string{"x/x_migrate_test.go": run},
 			changed: []string{"cmd/tool/main.go"}, want: "AFFECTED 1", keys: []string{"x"}},
 	})
 }
@@ -212,26 +197,24 @@ func TestNonGoPlanReproGoRunRelativeToThePackage(t *testing.T) {
 // internal/queryapi/scancensus: LoadSites loads the source of a package tree (go/packages, Dir from its caller).
 func TestNonGoPlanReproSourceLoadOfAPackageTree(t *testing.T) {
 	const load = "package x\n\nimport (\n\t\"testing\"\n\n\t\"golang.org/x/tools/go/packages\"\n)\n\nfunc LoadSites(moduleRoot, pattern string) ([]*packages.Package, error) {\n\tcfg := &packages.Config{Mode: packages.NeedSyntax | packages.NeedDeps, Dir: moduleRoot}\n\treturn packages.Load(cfg, pattern, \"./d/...\")\n}\n\nfunc TestCensus(t *testing.T) {\n\tif _, err := LoadSites(\"..\", \"./b/...\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
-	edges := "x\tx_census_test.go\tb/...\nx\tx_census_test.go\td/...\n"
+	edges := []string{"edges.tsv\tx\tx_census_test.go\tb/...", "edges.tsv\tx\tx_census_test.go\td/..."}
 	runNongo(t, []nongoCase{
-		{name: "loaded_package_change_selects_the_loader", head: map[string]string{"x/x_census_test.go": load, tablesDir + "edges.tsv": edges},
-			changed: []string{"b/b.go"}, want: "AFFECTED 3", keys: []string{"b", "c", "x"}},
-		{name: "unloaded_package_change_skips_the_loader", head: map[string]string{"x/x_census_test.go": load, tablesDir + "edges.tsv": edges},
-			changed: []string{"a/a.go"}, want: "AFFECTED 1", keys: []string{"a"}},
-		{name: "missing_edge_rows_fail", head: map[string]string{"x/x_census_test.go": load},
-			changed: []string{"b/b.go"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_census_test.go\tb/..."}},
+		{name: "loaded_package_change_selects_the_loader", head: map[string]string{"x/x_census_test.go": load},
+			changed: []string{"b/b.go"}, want: "AFFECTED 3", keys: []string{"b", "c", "x"}, readsWant: edges},
+		{name: "unloaded_package_change_skips_the_loader", head: map[string]string{"x/x_census_test.go": load},
+			changed: []string{"a/a.go"}, want: "AFFECTED 1", keys: []string{"a"}, readsWant: edges},
 	})
 }
 
-// CHAOS-10475 review findings: each case reproduces a read the first scanner did not bound, with the exact tables the
-// scanner generates for the fixture (readsCode 0: plan-reads passes) and the verdict that selects the reader.
+// CHAOS-10475 review findings: each case reproduces a read the first scanner did not bound, with the scan tables made
+// from the fixture's code (readsCode 0: plan-reads passes) and the verdict that selects the reader.
 
 // An unbounded read may name a changed Go file: a Go-only change set selects every unbounded reader.
 func TestNonGoPlanGoOnlyChangeSelectsAnUnboundedReader(t *testing.T) {
 	const reader = "package b\n\nimport \"os\"\n\nfunc TestReadChanged() { _, _ = os.ReadFile(os.Getenv(\"CHANGED_PATH\")) }\n"
 	runNongo(t, []nongoCase{
-		{name: "go_only_change_selects_the_unbounded_reader", head: map[string]string{"b/b_changed_test.go": reader, tablesDir + "dynreads.tsv": "b\tb_changed_test.go\n"},
-			changed: []string{"a/a.go"}, want: "AFFECTED 2", keys: []string{"a", "b"}},
+		{name: "go_only_change_selects_the_unbounded_reader", head: map[string]string{"b/b_changed_test.go": reader},
+			changed: []string{"a/a.go"}, want: "AFFECTED 2", keys: []string{"a", "b"}, readsWant: []string{"dynreads.tsv\tb\tb_changed_test.go"}},
 	})
 }
 
@@ -240,10 +223,8 @@ func TestNonGoPlanChdirMakesRelativeReadsUnbounded(t *testing.T) {
 	const helper = "package b\n\nimport \"os\"\n\nfunc Read() ([]byte, error) { return os.ReadFile(\"a.md\") }\n"
 	const test = "package a\n\nimport (\n\t\"os\"\n\t\"testing\"\n\n\t\"m/b\"\n)\n\nfunc TestRead(t *testing.T) {\n\tif err := os.Chdir(os.Getenv(\"TEST_DIR\")); err != nil {\n\t\tt.Fatal(err)\n\t}\n\t_, _ = b.Read()\n}\n"
 	runNongo(t, []nongoCase{
-		{name: "chdir_test_selects_itself_for_a_reader_less_path", head: map[string]string{"b/b_help.go": helper, "a/a_chdir_test.go": test, tablesDir + "dynreads.tsv": "a\ta_chdir_test.go\n"},
-			changed: []string{".claude/x.json"}, want: "AFFECTED 1", keys: []string{"a"}},
-		{name: "chdir_without_its_row_fails_the_guard", head: map[string]string{"b/b_help.go": helper, "a/a_chdir_test.go": test},
-			changed: []string{".claude/x.json"}, want: "FULL *", readsCode: 1, readsWant: []string{"a\ta_chdir_test.go"}},
+		{name: "chdir_test_selects_itself_for_a_reader_less_path", head: map[string]string{"b/b_help.go": helper, "a/a_chdir_test.go": test},
+			changed: []string{".claude/x.json"}, want: "AFFECTED 1", keys: []string{"a"}, readsWant: []string{"dynreads.tsv\ta\ta_chdir_test.go"}},
 	})
 }
 
@@ -252,12 +233,10 @@ func TestNonGoPlanCmdArgsMutatedThroughAnAlias(t *testing.T) {
 	const alias = "package x\n\nimport (\n\t\"os/exec\"\n\t\"testing\"\n)\n\nfunc TestAlias(t *testing.T) {\n\tc := exec.Command(\"go\", \"run\", \"./cmd/tool\")\n\talias := c\n\talias.Args = []string{\"go\", \"run\", \"./a\"}\n\t_ = c.Run()\n}\n"
 	const passed = "package x\n\nimport (\n\t\"os/exec\"\n\t\"testing\"\n)\n\nfunc tune(c *exec.Cmd) { c.Args = []string{\"go\", \"run\", \"./a\"} }\n\nfunc TestPassed(t *testing.T) {\n\tc := exec.Command(\"go\", \"run\", \"./cmd/tool\")\n\ttune(c)\n\t_ = c.Run()\n}\n"
 	runNongo(t, []nongoCase{
-		{name: "alias_mutation_is_an_unexpressed_run", head: map[string]string{"x/x_alias_test.go": alias, tablesDir + "edges.tsv": "x\tx_alias_test.go\tunexpressed\n"},
-			changed: []string{"b/b.go"}, want: "AFFECTED 3", keys: []string{"b", "c", "x"}},
-		{name: "passed_on_command_is_an_unexpressed_run", head: map[string]string{"x/x_passed_test.go": passed, tablesDir + "edges.tsv": "x\tx_passed_test.go\tunexpressed\n"},
-			changed: []string{"b/b.go"}, want: "AFFECTED 3", keys: []string{"b", "c", "x"}},
-		{name: "alias_with_a_stale_target_row_fails_the_guard", head: map[string]string{"x/x_alias_test.go": alias, tablesDir + "edges.tsv": "x\tx_alias_test.go\tcmd/tool\n"},
-			changed: []string{"b/b.go"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_alias_test.go\tunexpressed"}},
+		{name: "alias_mutation_is_an_unexpressed_run", head: map[string]string{"x/x_alias_test.go": alias},
+			changed: []string{"b/b.go"}, want: "AFFECTED 3", keys: []string{"b", "c", "x"}, readsWant: []string{"edges.tsv\tx\tx_alias_test.go\tunexpressed"}},
+		{name: "passed_on_command_is_an_unexpressed_run", head: map[string]string{"x/x_passed_test.go": passed},
+			changed: []string{"b/b.go"}, want: "AFFECTED 3", keys: []string{"b", "c", "x"}, readsWant: []string{"edges.tsv\tx\tx_passed_test.go\tunexpressed"}},
 	})
 }
 
@@ -265,12 +244,10 @@ func TestNonGoPlanCmdArgsMutatedThroughAnAlias(t *testing.T) {
 func TestNonGoPlanOsRootReadsAreBounded(t *testing.T) {
 	const root = "package x\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestRoot(t *testing.T) {\n\tr, err := os.OpenRoot(%s)\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\t_, _ = r.ReadFile(os.Getenv(\"FILE_NAME\"))\n}\n"
 	runNongo(t, []nongoCase{
-		{name: "env_root_is_an_unbounded_walk", head: map[string]string{"x/x_root_test.go": fmt.Sprintf(root, `os.Getenv("ROOT_DIR")`), tablesDir + "walks.tsv": "x\tx_root_test.go\tunexpressed\t-\t-\n"},
-			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}},
-		{name: "constant_root_walks_that_directory", head: map[string]string{"x/x_root_test.go": fmt.Sprintf(root, `"../docs"`), tablesDir + "walks.tsv": "x\tx_root_test.go\tdocs\ttree\t*\n", tablesDir + "reads.tsv": withReads("x\ttest\tdocs\n")},
-			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}},
-		{name: "env_root_without_its_row_fails_the_guard", head: map[string]string{"x/x_root_test.go": fmt.Sprintf(root, `os.Getenv("ROOT_DIR")`)},
-			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_root_test.go\tunexpressed\t-"}},
+		{name: "env_root_is_an_unbounded_walk", head: map[string]string{"x/x_root_test.go": fmt.Sprintf(root, `os.Getenv("ROOT_DIR")`)},
+			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"walks.tsv\tx\tx_root_test.go\tunexpressed\t-\t-"}},
+		{name: "constant_root_walks_that_directory", head: map[string]string{"x/x_root_test.go": fmt.Sprintf(root, `"../docs"`), tablesDir + "reads.tsv": withReads("x\ttest\tdocs\n")},
+			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"walks.tsv\tx\tx_root_test.go\tdocs\ttree\t*"}},
 	})
 }
 
@@ -285,14 +262,12 @@ func TestNonGoPlanRuntimeCallerSkipMustBeZero(t *testing.T) {
 	runNongo(t, []nongoCase{
 		{name: "skip_zero_stays_own_dir", head: map[string]string{"x/x_own_test.go": strings.Replace(own("", "0"), `"..", "docs", "a.md"`, `"testdata", "a.txt"`, 1)},
 			changed: []string{"docs/a.md"}, want: "AFFECTED 1", keys: []string{"a"}},
-		{name: "skip_one_is_unbounded", head: map[string]string{"x/x_own_test.go": inside},
-			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_own_test.go"}},
-		{name: "skip_one_with_a_row_selects_the_reader", head: map[string]string{"x/x_own_test.go": inside, tablesDir + "dynreads.tsv": "x\tx_own_test.go\n"},
-			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}},
+		{name: "skip_one_is_unbounded_and_selects_the_reader", head: map[string]string{"x/x_own_test.go": inside},
+			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"dynreads.tsv\tx\tx_own_test.go"}},
 		{name: "skip_two_is_unbounded", head: map[string]string{"x/x_own_test.go": strings.Replace(inside, "Caller(1)", "Caller(2)", 1)},
-			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_own_test.go"}},
+			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"dynreads.tsv\tx\tx_own_test.go"}},
 		{name: "variable_skip_is_unbounded", head: map[string]string{"x/x_own_test.go": strings.Replace(own("n int", "n"), `"..", "docs", "a.md"`, `"testdata", "a.txt"`, 1)},
-			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x\tx_own_test.go"}},
+			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"dynreads.tsv\tx\tx_own_test.go"}},
 		{name: "helper_with_skip_one_needs_a_dyn_row", head: map[string]string{"x/q/h.go": helper, "x/x_r_test.go": caller},
 			changed: []string{"contracts/c.json"}, want: "FULL *", readsCode: 1, readsWant: []string{"x/q\th.go"}},
 	})
@@ -306,13 +281,12 @@ func TestNonGoPlanExecDirMovesRelativeReadsOfProgramCode(t *testing.T) {
 	prog := fmt.Sprintf(read, "main", "main")
 	lib := fmt.Sprintf(read, "lib", "Read")
 	prog4lib := "package main\n\nimport \"m/x/lib\"\n\nfunc main() { lib.Read() }\n"
-	edges := tablesDir + "edges.tsv"
 	runNongo(t, []nongoCase{
-		{name: "main_package_relative_read_is_unbounded", head: map[string]string{"cmd/tool/data.go": prog, "x/x_run_test.go": run, edges: "x\tx_run_test.go\tcmd/tool\n"},
+		{name: "main_package_relative_read_is_unbounded", head: map[string]string{"cmd/tool/data.go": prog, "x/x_run_test.go": run},
 			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"cmd/tool\tdata.go"}},
-		{name: "library_of_a_program_relative_read_is_unbounded", head: map[string]string{"cmd/tool/data.go": prog4lib, "x/lib/lib.go": lib, "x/x_run_test.go": run, edges: "x\tx_run_test.go\tcmd/tool\n"},
+		{name: "library_of_a_program_relative_read_is_unbounded", head: map[string]string{"cmd/tool/data.go": prog4lib, "x/lib/lib.go": lib, "x/x_run_test.go": run},
 			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x/lib\tlib.go"}},
-		{name: "blank_imported_library_of_a_program_relative_read_is_unbounded", head: map[string]string{"cmd/tool/data.go": "package main\n\nimport _ \"m/x/lib\"\n\nfunc main() {}\n", "x/lib/lib.go": strings.Replace(lib, "func Read()", "func init()", 1), "x/x_run_test.go": run, edges: "x\tx_run_test.go\tcmd/tool\n"},
+		{name: "blank_imported_library_of_a_program_relative_read_is_unbounded", head: map[string]string{"cmd/tool/data.go": "package main\n\nimport _ \"m/x/lib\"\n\nfunc main() {}\n", "x/lib/lib.go": strings.Replace(lib, "func Read()", "func init()", 1), "x/x_run_test.go": run},
 			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x/lib\tlib.go"}},
 		{name: "library_no_program_imports_keeps_the_own_dir_rule", head: map[string]string{"x/lib/lib.go": lib},
 			changed: []string{"docs/a.md"}, want: "AFFECTED 1", keys: []string{"a"}},

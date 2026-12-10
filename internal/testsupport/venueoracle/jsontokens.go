@@ -1,9 +1,10 @@
 package venueoracle
 
 import (
+	"encoding/json"
 	"fmt"
-	"math/big"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -72,6 +73,12 @@ func scanJSONTokens(body []byte) ([]jsonToken, error) {
 // A body that is not JSON is equal only byte for byte. The text names the first
 // difference.
 func EqualJSONTokens(a, b []byte) (bool, string) {
+	if !json.Valid(a) || !json.Valid(b) {
+		if string(a) == string(b) {
+			return true, ""
+		}
+		return false, "not valid JSON, bytes differ"
+	}
 	left, errLeft := scanJSONTokens(a)
 	right, errRight := scanJSONTokens(b)
 	if errLeft != nil || errRight != nil {
@@ -105,6 +112,48 @@ func clip(token []byte) string {
 	return string(token)
 }
 
+// maxDecimalDigits bounds the digits sameNumber reads; a longer number
+// compares byte for byte.
+const maxDecimalDigits = 10000
+
+// decimal is sign * digits * 10^scale, with no leading or trailing zero in
+// digits; zero has no digits.
+type decimal struct {
+	negative bool
+	digits   string
+	scale    int64
+}
+
+func parseDecimal(token string) (decimal, bool) {
+	var d decimal
+	if strings.HasPrefix(token, "-") {
+		d.negative = true
+		token = token[1:]
+	}
+	var exponent int64
+	if at := strings.IndexAny(token, "eE"); at >= 0 {
+		digits := strings.TrimLeft(token[at+1:], "+-")
+		if len(digits) > 15 {
+			return d, false
+		}
+		exponent, _ = strconv.ParseInt(token[at+1:], 10, 64)
+		token = token[:at]
+	}
+	whole, fraction, _ := strings.Cut(token, ".")
+	if len(whole)+len(fraction) > maxDecimalDigits {
+		return d, false
+	}
+	digits := strings.TrimLeft(whole+fraction, "0")
+	d.scale = exponent - int64(len(fraction))
+	trimmed := strings.TrimRight(digits, "0")
+	d.scale += int64(len(digits) - len(trimmed))
+	d.digits = trimmed
+	if d.digits == "" {
+		d.negative, d.scale = false, 0
+	}
+	return d, true
+}
+
 func sameNumber(x, y string) bool {
 	if !strings.ContainsAny(x, ".eE") && !strings.ContainsAny(y, ".eE") {
 		return x == y
@@ -112,12 +161,7 @@ func sameNumber(x, y string) bool {
 	if x == y {
 		return true
 	}
-	for _, token := range []string{x, y} {
-		if at := strings.IndexAny(token, "eE"); at >= 0 && len(strings.TrimLeft(token[at+1:], "+-0")) > 3 {
-			return false
-		}
-	}
-	left, okLeft := new(big.Rat).SetString(x)
-	right, okRight := new(big.Rat).SetString(y)
-	return okLeft && okRight && left.Cmp(right) == 0
+	left, okLeft := parseDecimal(x)
+	right, okRight := parseDecimal(y)
+	return okLeft && okRight && left == right
 }

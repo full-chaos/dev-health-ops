@@ -266,7 +266,7 @@ func assertCHAOS8169HomeNoDataLedger(t *testing.T, key chaos8169HomeNoDataLedger
 		}
 	}
 	for _, root := range ledger.StrictRoots {
-		if got, want := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, root.Path)), chaos8169JSONText(t, chaos8169HomeValue(t, python, root.Path)); got != want {
+		if got, want := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, root.Path)), chaos8169JSONText(t, chaos8169HomeValue(t, python, root.Path)); !chaos8509SameJSON(got, want) {
 			t.Errorf("%s %s changed outside the ledger: Go %s, Python %s", chaos8169HomeNoDataLedgerTicket, root.Path, got, want)
 		}
 		chaos8169HomeStrictRoot(t, python, root)

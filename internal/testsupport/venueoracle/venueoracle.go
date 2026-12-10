@@ -727,7 +727,9 @@ func Compare(request Request, python, goResponse Response, options DiffOptions) 
 	if options.Normalize != nil {
 		py.Body, gr.Body = options.Normalize(request, py.Body), options.Normalize(request, gr.Body)
 	}
+	lengthSkipped := false
 	if py.Body != python.Body || gr.Body != goResponse.Body || (options.SkipContentLength != nil && options.SkipContentLength(request)) {
+		lengthSkipped = true
 		skip = map[string]bool{"content-length": true}
 		for key := range Volatile {
 			skip[key] = true
@@ -746,20 +748,24 @@ func Compare(request Request, python, goResponse Response, options DiffOptions) 
 	pyBody := py.Body
 	py.Body = pydanticecho.Strip(py.Body)
 	if py.Body != pyBody {
+		lengthSkipped = true
 		skip = map[string]bool{"content-length": true}
 		for key := range Volatile {
 			skip[key] = true
 		}
 	}
 	bodiesSame, _ := EqualJSONTokens([]byte(py.Body), []byte(gr.Body))
-	if bodiesSame && py.Body != gr.Body {
-		// Equal by value in another float spelling: the lengths differ too.
+	lengthsOK := true
+	if bodiesSame && py.Body != gr.Body && !lengthSkipped {
+		// Equal by value in another float spelling: the lengths differ, so each must be its own body's and both
+		// planes must send one or neither.
+		lengthsOK = contentLengthIsItsBodys(py) && contentLengthIsItsBodys(gr) && hasContentLength(py) == hasContentLength(gr)
 		skip = map[string]bool{"content-length": true}
 		for key := range Volatile {
 			skip[key] = true
 		}
 	}
-	same := py.Status == gr.Status && bodiesSame
+	same := py.Status == gr.Status && bodiesSame && lengthsOK
 	if py.Status == http.StatusInternalServerError && pydanticecho.GenericPython500(pyBody) && (gr.Status == http.StatusUnprocessableEntity || gr.Status == http.StatusBadRequest) &&
 		strings.Contains(gr.Body, `"loc"`) && pydanticecho.Strip(gr.Body) == gr.Body {
 		// Python's 500 comes from its server-error middleware, outside the
@@ -1247,4 +1253,20 @@ func WriteGoOnlyProof(t *testing.T, reason string) {
 		t.Fatal("WriteGoOnlyProof needs a one-line reason naming what the test measures instead of a Python response")
 	}
 	writeProofText(t, "go-only: "+reason)
+}
+
+func hasContentLength(response Response) bool {
+	_, ok := response.Headers["content-length"]
+	return ok
+}
+
+// contentLengthIsItsBodys is true when the response has no content-length, or
+// one that is the byte length of its own body.
+func contentLengthIsItsBodys(response Response) bool {
+	value, ok := response.Headers["content-length"]
+	if !ok {
+		return true
+	}
+	n, err := strconv.Atoi(value)
+	return err == nil && n == len(response.Body)
 }

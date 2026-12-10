@@ -354,7 +354,7 @@ func ifOperandParens(a string) string {
 			continue
 		}
 		for i, p := range parts {
-			for strings.HasPrefix(p, "(") && ifCloseOf(p, 0) == len(p)-1 && !strings.ContainsAny(p[1:len(p)-1], "=!<>&|") {
+			for strings.HasPrefix(p, "(") && ifCloseOf(p, 0) == len(p)-1 && !strings.ContainsAny(ifUnquoted(p[1:len(p)-1]), "=!<>&|") {
 				p = strings.TrimSpace(p[1 : len(p)-1])
 			}
 			parts[i] = p
@@ -362,6 +362,22 @@ func ifOperandParens(a string) string {
 		return parts[0] + op + parts[1]
 	}
 	return a
+}
+
+// ifUnquoted drops the single-quoted strings of s, so an operator character inside a string literal is data.
+func ifUnquoted(s string) string {
+	var b strings.Builder
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\'' {
+			inQuote = !inQuote
+			continue
+		}
+		if !inQuote {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
 }
 
 // ifSpaceCmp puts one space each side of ==, !=, <=, >=, < and > outside quotes.

@@ -62,39 +62,11 @@ func runIsCommand(run, want string) bool {
 	return n == 1
 }
 
-// printLineInert reports whether a line is a lone echo or printf: its quotes close on the line, it does not end in a
-// continuation, and outside a trailing comment it has no ; & | < > (unquoted) and no backtick or $( (anywhere).
-func printLineInert(l string) bool {
-	f := strings.Fields(l)
-	if len(f) == 0 || (f[0] != "echo" && f[0] != "printf") || strings.HasSuffix(l, "\\") {
-		return false
-	}
-	var q byte
-	for i := 0; i < len(l); i++ {
-		c := l[i]
-		switch {
-		case q == '\'':
-			if c == '\'' {
-				q = 0
-			}
-		case c == '\\':
-			i++
-		case c == '`' || (c == '$' && i+1 < len(l) && l[i+1] == '('):
-			return false
-		case q == '"':
-			if c == '"' {
-				q = 0
-			}
-		case c == '\'' || c == '"':
-			q = c
-		case c == '#' && (l[i-1] == ' ' || l[i-1] == '\t'):
-			return true
-		case strings.IndexByte(";&|<>", c) >= 0:
-			return false
-		}
-	}
-	return q == 0
-}
+// printLineInert reports whether a line is an echo of one literal: a single- or double-quoted string, or bare words,
+// with no backslash, $, %, backtick or quote inside, so it cannot fail, chain, assign or open a quote over lines.
+func printLineInert(l string) bool { return inertEcho.MatchString(l) }
+
+var inertEcho = regexp.MustCompile(`^echo +('[^'\\$%\x60"]*'|"[^"\\$%\x60']*"|[A-Za-z0-9 .,:_/+-]*)$`)
 
 func isGhcrLogin(step yamlMap) bool {
 	return isDockerLoginAction(step) && withString(step, "registry") == "ghcr.io"

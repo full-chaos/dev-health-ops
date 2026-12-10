@@ -204,3 +204,23 @@ func TestResolveSymbolFailsOnAStaleOrAmbiguousSymbolOrAnchor(t *testing.T) {
 		t.Errorf("a file that does not parse: %v", err)
 	}
 }
+
+// TestScanFindsAPatternSetByFieldAssignment: a route literal with no Pattern key whose Pattern a later field assignment
+// sets is still a registration, at the line of the assigned expression.
+func TestScanFindsAPatternSetByFieldAssignment(t *testing.T) {
+	dir := t.TempDir()
+	source := "package p\n\nconst prefix = \"/api/v1/auth\"\n\nfunc late(h Handler) Route {\n\tr := Route{Method: http.MethodGet, Handler: h}\n\tr.Pattern = prefix + \"/late\"\n\treturn r\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "late.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	regs, err := Scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reg := range regs {
+		if reg.Pattern == "/api/v1/auth/late" && reg.Line == 7 {
+			return
+		}
+	}
+	t.Errorf("Scan found %+v, want a registration of /api/v1/auth/late at line 7 (the field assignment)", regs)
+}

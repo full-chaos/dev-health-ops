@@ -1026,3 +1026,35 @@ func (b *syncBuffer) Bytes() []byte {
 	defer b.mu.Unlock()
 	return append([]byte(nil), b.buf.Bytes()...)
 }
+
+// TestSSOUnmountedCensusCountsImplicitConstants plants, in one overlay load, a constant with no initializer after
+// PathSSODomainDelete in ssodomain.go: it inherits the delete path, so the census must count it (x3, not x2).
+func TestSSOUnmountedCensusCountsImplicitConstants(t *testing.T) {
+	root, loaded := loadListenerScope(t, nil)
+	path := filepath.Join(root, "internal", "api", "authprovision", "ssodomain.go")
+	var source bytes.Buffer
+	for _, pkg := range loaded {
+		for _, file := range pkg.Syntax {
+			if pkg.Fset.Position(file.Package).Filename == path {
+				if err := (&printer.Config{Mode: printer.UseSpaces | printer.TabIndent, Tabwidth: 8}).Fprint(&source, pkg.Fset, file); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	anchor := "PathSSODomainDelete = \"/internal/v1/sso/domains/delete\"\n"
+	if count := strings.Count(source.String(), anchor); count != 1 {
+		t.Fatalf("the printed %s holds the anchor %q %d times, want 1", path, anchor, count)
+	}
+	overlay := map[string][]byte{path: []byte(strings.Replace(source.String(), anchor, anchor+"\tPathSSODomainDeleteAgain\n", 1))}
+	_, domainValues, _, _ := listenerTypedCensus(t, overlay)
+	want := slices.Clone(goAPIDomainValues)
+	for i, value := range want {
+		if value == "internal/api/authprovision/ssodomain.go: /internal/v1/sso/domains/delete x2" {
+			want[i] = strings.TrimSuffix(value, "x2") + "x3"
+		}
+	}
+	if got := strings.Join(domainValues, "\n"); got != strings.Join(want, "\n") {
+		t.Errorf("with the implicit constant planted the census values are:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+	}
+}

@@ -343,7 +343,7 @@ func selectedTeams(input *model.CapacityForecastInput) ([]string, *string) {
 	seen := make(map[string]struct{}, len(input.TeamIds))
 	ids := make([]string, 0, len(input.TeamIds))
 	for _, id := range input.TeamIds {
-		if _, dup := seen[id]; id == "" || dup {
+		if _, dup := seen[id]; strings.TrimSpace(id) == "" || dup {
 			continue
 		}
 		seen[id] = struct{}{}

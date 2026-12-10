@@ -29,6 +29,7 @@ func TestSelectedTeams(t *testing.T) {
 		{"two teams carry no label", model.CapacityForecastInput{TeamIds: []string{"a", "b"}}, []string{"a", "b"}, nil},
 		{"teamIds wins over teamId", model.CapacityForecastInput{TeamID: strPtr("z"), TeamIds: []string{"a", "b"}}, []string{"a", "b"}, nil},
 		{"repeats and empties collapse, order kept", model.CapacityForecastInput{TeamIds: []string{"b", "", "a", "b"}}, []string{"b", "a"}, nil},
+		{"whitespace-only ids are dropped beside a real id", model.CapacityForecastInput{TeamIds: []string{"  ", "a"}}, []string{"a"}, strPtr("a")},
 		{"repeats of one team are that team", model.CapacityForecastInput{TeamIds: []string{"a", "a"}}, []string{"a"}, strPtr("a")},
 	}
 	for _, tc := range cases {

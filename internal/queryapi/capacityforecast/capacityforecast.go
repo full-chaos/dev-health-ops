@@ -85,6 +85,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/activeteams"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 )
 
 // QueryClient is the read-only ClickHouse query boundary this package needs --
@@ -151,8 +152,9 @@ func randomSeed() (int64, error) {
 
 // ResolveForecast ports resolve_capacity_forecast.
 //
-// Returns (nil, nil) for the two tolerated empties -- no history, or no
-// positive item target -- exactly as Python returns None for them.
+// Returns (nil, nil) for the tolerated empties -- no history, no positive item
+// target, or a teamIds list of only blank ids -- the first two exactly as
+// Python returns None for them.
 func ResolveForecast(
 	ctx context.Context,
 	client QueryClient,
@@ -224,6 +226,16 @@ func ResolveForecast(
 				"cap":   maxSimulations,
 			},
 		}
+	}
+
+	if input != nil && teamscope.BlankOnly(input.TeamIds) {
+		slog.WarnContext(ctx, "query_api.capacity_forecast.empty",
+			"org_id", orgID,
+			"team_ids", "blank-only",
+			"reason", "teamIds names only blank ids: no team is selected, so no rows are read",
+			"duration_ms", time.Since(started).Milliseconds(),
+		)
+		return nil, nil
 	}
 
 	history, doublySeen, err := loadThroughput(ctx, client, orgID, teamIDs, workScopeID, historyDays, now)
@@ -332,7 +344,7 @@ func selectedTeams(input *model.CapacityForecastInput) ([]string, *string) {
 	seen := make(map[string]struct{}, len(input.TeamIds))
 	ids := make([]string, 0, len(input.TeamIds))
 	for _, id := range input.TeamIds {
-		if _, dup := seen[id]; id == "" || dup {
+		if _, dup := seen[id]; strings.TrimSpace(id) == "" || dup {
 			continue
 		}
 		seen[id] = struct{}{}

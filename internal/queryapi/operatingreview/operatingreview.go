@@ -1514,7 +1514,7 @@ func selectTeams(teamIDs []string) teamSelection {
 	seen := make(map[string]bool, len(teamIDs))
 	var out teamSelection
 	for _, id := range teamIDs {
-		if lowerTrim(id) == "" || seen[id] {
+		if strings.TrimSpace(id) == "" || seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -2325,30 +2325,6 @@ func investmentUnits(rows []investmentRow) map[string]float64 {
 	return out
 }
 
-func lowerTrim(s string) string {
-	start, end := 0, len(s)
-	for start < end && isSpace(s[start]) {
-		start++
-	}
-	for end > start && isSpace(s[end-1]) {
-		end--
-	}
-	s = s[start:end]
-	out := make([]byte, len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		out[i] = c
-	}
-	return string(out)
-}
-
-func isSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
-}
-
 // computeReview ports compute_operating_review and its six _xxx_section
 // builders (metrics/operating_review.py:371-673) verbatim.
 func computeReview(orgID string, teamID *string, weekStart time.Time, current, prior periodRows) *model.OperatingReview {
@@ -2630,7 +2606,13 @@ var ErrBothTeamArguments = errors.New("give teamId or teamIds, not both")
 // organisation() are not narrowed: their tables hold no team.
 //
 // Rows with no team are in the all-teams review only: no id selects them.
+// A teamIds list of only blank ids is neither: it names ids and selects none, so
+// the answer is the no-data review, never all teams and never the teamId team.
 func ResolveInput(ctx context.Context, client QueryClient, orgID string, teamID *string, teamIDs []string, weekStart graphqldate.Date) (*model.OperatingReview, error) {
+	if teamscope.BlankOnly(teamIDs) {
+		empty := periodRows{investmentSized: sizedInvestmentRequested(ctx)}
+		return computeReview(orgID, nil, weekStart.Time(), empty, empty), nil
+	}
 	teams := selectTeams(teamIDs)
 	switch {
 	case teamID != nil && len(teams) > 0:

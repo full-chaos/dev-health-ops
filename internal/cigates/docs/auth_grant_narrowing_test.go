@@ -23,38 +23,96 @@ func TestAuthGrantNarrowingDocsMatchThePinAndRetryGuard(t *testing.T) {
 	}
 }
 
-// grantNarrowingPlain returns the section (or, for the chart, the acknowledgement comment) of a page as plain text:
-// backticks removed, white space collapsed.
-func grantNarrowingPlain(d docTree, path, heading string) (string, error) {
+var htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// grantNarrowingPlainText removes backticks and collapses white space.
+func grantNarrowingPlainText(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "")), " ")
+}
+
+var grantParagraphStart = regexp.MustCompile(`^\s*(?:[-*] |[0-9]+\. |\|)`)
+
+// grantNarrowingParagraphs splits a section into paragraphs: a blank line, a list item or a table row starts a new one.
+func grantNarrowingParagraphs(section string) []string {
+	var out []string
+	var cur []string
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, grantNarrowingPlainText(strings.Join(cur, "\n")))
+			cur = nil
+		}
+	}
+	for _, l := range strings.Split(section, "\n") {
+		if strings.TrimSpace(l) == "" {
+			flush()
+			continue
+		}
+		if grantParagraphStart.MatchString(l) {
+			flush()
+		}
+		cur = append(cur, l)
+	}
+	flush()
+	return out
+}
+
+// grantNarrowingHas reports whether plain holds want; a want that is a 16-hex digest must not touch another hex char.
+func grantNarrowingHas(plain, want string) bool {
+	if regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(want) {
+		return regexp.MustCompile(`(?:^|[^0-9a-f])` + want + `(?:$|[^0-9a-f])`).MatchString(plain)
+	}
+	return strings.Contains(" "+plain, " "+want)
+}
+
+// grantNarrowingRead reads a page with its HTML comments removed.
+func grantNarrowingRead(d docTree, path string) (string, error) {
 	page, err := d.read(path)
 	if err != nil {
 		return "", err
 	}
-	var section string
-	if path == grantChartValues {
-		_, comment, found := strings.Cut(page, "    # -- Acknowledges ONE deliberate narrowing")
-		if !found {
-			return "", fmt.Errorf("missing acknowledgement comment in %s", path)
-		}
-		section, _, found = strings.Cut(comment, "\n    acknowledgeGrantNarrowing:")
-		if !found {
-			return "", fmt.Errorf("missing acknowledgeGrantNarrowing in %s", path)
-		}
-		section = strings.ReplaceAll(section, "\n    #", "\n")
-	} else {
-		var found bool
-		section, found = sectionOf(page, heading)
-		if !found {
-			return "", fmt.Errorf("%s: missing section %q", path, heading)
+	return htmlComment.ReplaceAllString(page, ""), nil
+}
+
+// grantNarrowingChartComment returns the acknowledgement comment of the chart values.
+func grantNarrowingChartComment(page string) (string, error) {
+	_, comment, found := strings.Cut(page, "    # -- Acknowledges ONE deliberate narrowing")
+	if !found {
+		return "", fmt.Errorf("missing acknowledgement comment in %s", grantChartValues)
+	}
+	section, _, found := strings.Cut(comment, "\n    acknowledgeGrantNarrowing:")
+	if !found {
+		return "", fmt.Errorf("missing acknowledgeGrantNarrowing in %s", grantChartValues)
+	}
+	return strings.ReplaceAll(section, "\n    #", "\n"), nil
+}
+
+// grantNarrowingHelperComment returns the {{/* */}} block of _helpers.tpl that holds the anchor.
+func grantNarrowingHelperComment(page, anchor string) (string, error) {
+	for _, block := range strings.Split(page, "{{/*") {
+		body, _, closed := strings.Cut(block, "*/}}")
+		if closed && strings.Contains(body, anchor) {
+			return body, nil
 		}
 	}
-	return strings.Join(strings.Fields(strings.ReplaceAll(section, "`", "")), " "), nil
+	return "", fmt.Errorf("%s: missing the comment block that holds %q", grantHelpers, anchor)
 }
 
 func authGrantNarrowingProblems(d docTree) []string {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
-	const retry = "whole pass loses zero grants"
+	digestOf := func(path, name string) string {
+		source, err := d.read(path)
+		if err != nil {
+			add("%v", err)
+			return ""
+		}
+		m := regexp.MustCompile(`(?m)^\s*(?:const\s+)?` + name + `\s*=\s*"([0-9a-f]{16})"`).FindStringSubmatch(source)
+		if m == nil {
+			add("%s: missing digest const %s", path, name)
+			return ""
+		}
+		return m[1]
+	}
 
 	source, err := d.read(grantPinTest)
 	if err != nil {
@@ -65,53 +123,86 @@ func authGrantNarrowingProblems(d docTree) []string {
 		return append(problems, grantPinTest+": missing ssoProvidersOffLostRows count")
 	}
 	netLosses := fmt.Sprintf("%s net losses; UPDATE(updated_at) survives", count[1])
+	ssoDigest := digestOf(grantPinTest, "ssoProvidersOffAckDigest")
+	orgDigest := digestOf(grantOrgPinTest, "orgWritesOffAckDigest")
+	for _, name := range []string{"TestThePlatformRolesOffAckDigest", "TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader"} {
+		if !strings.Contains(source, "func "+name+"(") {
+			add("%s: missing pin test %s", grantPinTest, name)
+		}
+	}
 
-	for _, c := range []struct{ name, path, heading, want string }{
-		{"sso_provider_routes", authConfigPage, "### SSO provider routes", netLosses},
-		{"users_owned", authConfigPage, "### Users owned", netLosses},
-		{"chart_acknowledgement", grantChartValues, "", netLosses},
-		{"platform_roles_retry", grantRunbook, "## Before the flip", retry},
-		{"workload_reader_retry", authConfigPage, "## auth-migrate", retry},
-		{"acr_migration_retry", grantAcrMigration, "## Prerequisites", retry},
-		{"acr_authority_retry", grantAcrAuthority, "## Settings", retry},
+	const (
+		criterion = "equals the digest of the whole loss set of the grants pass"
+		retryPass = "retry clears the narrowing guard only if the whole pass loses zero grants that the guard counts"
+		retryRoll = "the guard refuses and rolls back the grant changes"
+		ackAnchor = "acknowledgeGrantNarrowing"
+	)
+
+	// Each case binds its phrases to ONE paragraph of the section: the one that names the anchor.
+	for _, c := range []struct {
+		name, path, heading, anchor string
+		wants                       []string
+	}{
+		{"sso_provider_routes", authConfigPage, "### SSO provider routes", ackAnchor, []string{netLosses, ssoDigest, criterion}},
+		{"org_write_routes", authConfigPage, "### Organization write routes", ackAnchor, []string{orgDigest, criterion}},
+		{"users_owned", authConfigPage, "### Users owned", ackAnchor, []string{netLosses, criterion}},
+		{"chart_acknowledgement", grantChartValues, "", "-ack-grant-narrowing", []string{netLosses, criterion}},
+		{"platform_roles_retry", grantRunbook, "## Before the flip", ackAnchor, []string{retryPass, retryRoll}},
+		{"workload_reader_retry", authConfigPage, "## auth-migrate", "AUTH_WORKLOAD_READER_ROLES | Optional", []string{retryPass, retryRoll}},
+		{"acr_migration_retry", grantAcrMigration, "## Prerequisites", "AUTH_WORKLOAD_READER_ROLES", []string{retryPass, retryRoll}},
+		{"acr_authority_retry", grantAcrAuthority, "## Settings", "AUTH_WORKLOAD_READER_ROLES", []string{retryPass, retryRoll}},
+		{"platform_roles_rollback", grantRunbook, "## Rollback", ackAnchor, []string{
+			criterion, "the lost list decides", "TestThePlatformRolesOffAckDigest", "TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader",
+		}},
 	} {
-		plain, err := grantNarrowingPlain(d, c.path, c.heading)
+		page, err := grantNarrowingRead(d, c.path)
 		if err != nil {
 			add("%s: %v", c.name, err)
 			continue
 		}
-		if !strings.Contains(" "+plain, " "+c.want) {
-			add("%s: %s: missing %q", c.name, c.path, c.want)
+		var paragraphs []string
+		if c.path == grantChartValues {
+			comment, err := grantNarrowingChartComment(page)
+			if err != nil {
+				add("%s: %v", c.name, err)
+				continue
+			}
+			paragraphs = []string{grantNarrowingPlainText(comment)}
+		} else {
+			section, found := sectionOf(page, c.heading)
+			if !found {
+				add("%s: %s: missing section %q", c.name, c.path, c.heading)
+				continue
+			}
+			paragraphs = grantNarrowingParagraphs(section)
+		}
+		anchored := false
+		for _, p := range paragraphs {
+			if !strings.Contains(p, c.anchor) {
+				continue
+			}
+			anchored = true
+			for _, want := range c.wants {
+				if want != "" && !grantNarrowingHas(p, want) {
+					add("%s: %s: the paragraph that names %s misses %q", c.name, c.path, c.anchor, want)
+				}
+			}
+		}
+		if !anchored {
+			add("%s: %s: no paragraph of %q names %s", c.name, c.path, c.heading, c.anchor)
 		}
 	}
 
-	const criterion = "equals the digest of the whole loss set of the grants pass"
-	for _, c := range []struct{ name, path, heading string }{
-		{"criterion_sso_provider_routes", authConfigPage, "### SSO provider routes"},
-		{"criterion_org_write_routes", authConfigPage, "### Organization write routes"},
-		{"criterion_users_owned", authConfigPage, "### Users owned"},
-		{"criterion_chart_acknowledgement", grantChartValues, ""},
-		{"criterion_platform_roles_rollback", grantRunbook, "## Rollback"},
-	} {
-		plain, err := grantNarrowingPlain(d, c.path, c.heading)
-		if err != nil {
-			add("%s: %v", c.name, err)
-			continue
-		}
-		if !strings.Contains(plain, criterion) {
-			add("%s: %s: missing the pin criterion %q", c.name, c.path, criterion)
-		}
-		if c.path == grantRunbook && strings.Contains(plain, "a roll that also changes the workload reader list") {
-			add("%s: %s: blanket workload reader list exception: a roll that changes the list can keep the pinned loss set", c.name, c.path)
-		}
-	}
-
-	helpers, err := d.read(grantHelpers)
+	helpers, err := grantNarrowingRead(d, grantHelpers)
 	if err != nil {
 		return append(problems, err.Error())
 	}
-	if strings.Contains(strings.Join(strings.Fields(helpers), " "), "the role holds none of them") {
-		add("%s: the SSO switch comment says the role holds none of the grants: UPDATE(updated_at) stays through the sign-in write grant", grantHelpers)
+	block, err := grantNarrowingHelperComment(helpers, "authService.ssoProvidersOwned is on")
+	if err != nil {
+		return append(problems, err.Error())
+	}
+	if !strings.Contains(grantNarrowingPlainText(block), "UPDATE(updated_at) stays through the sign-in write grant") {
+		add("%s: the SSO switch comment misses %q", grantHelpers, "UPDATE(updated_at) stays through the sign-in write grant")
 	}
 	return problems
 }

@@ -343,7 +343,25 @@ func ifParseNorm(s string) *ifNode {
 	if strings.HasPrefix(s, "!(") && ifCloseOf(s, 1) == len(s)-1 {
 		s = "!(" + ifCanonNode(ifParseNorm(strings.TrimSpace(s[2:len(s)-1]))) + ")"
 	}
-	return &ifNode{atom: ifSpaceCmp(s)}
+	return &ifNode{atom: ifOperandParens(ifSpaceCmp(s))}
+}
+
+// ifOperandParens drops parentheses that wrap a whole operand of one comparison when the operand holds no operator.
+func ifOperandParens(a string) string {
+	for _, op := range []string{" == ", " != ", " <= ", " >= ", " < ", " > "} {
+		parts := ifSplit(a, op)
+		if len(parts) != 2 {
+			continue
+		}
+		for i, p := range parts {
+			for strings.HasPrefix(p, "(") && ifCloseOf(p, 0) == len(p)-1 && !strings.ContainsAny(p[1:len(p)-1], "=!<>&|") {
+				p = strings.TrimSpace(p[1 : len(p)-1])
+			}
+			parts[i] = p
+		}
+		return parts[0] + op + parts[1]
+	}
+	return a
 }
 
 // ifSpaceCmp puts one space each side of ==, !=, <=, >=, < and > outside quotes.

@@ -165,10 +165,12 @@ publish_cleared() { # stage directory, cleared list, destination directory
 }
 
 # resolve_dir prints the physical path of a directory that may not exist yet: the deepest existing ancestor is resolved
-# (symlinks included) and the missing names are appended. A missing name of "." or ".." cannot be resolved: status 1.
+# (symlinks included, physically: cd -P) and the missing names are appended; repeated separators count as one. A missing
+# name of "." or ".." cannot be resolved: status 1.
 resolve_dir() { # path
   local p="$1" tail="" base
   [[ -n "$p" ]] || return 1
+  while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
   while [[ "$p" == */ && "$p" != "/" ]]; do p="${p%/}"; done
   while [[ "$p" != "/" && ! -e "$p" ]]; do
     base="${p##*/}"
@@ -177,7 +179,7 @@ resolve_dir() { # path
     if [[ "$p" == */* ]]; then p="${p%/*}"; else p="."; fi
     [[ -n "$p" ]] || p="/"
   done
-  p="$(cd -- "$p" 2>/dev/null && pwd -P)" || return 1
+  p="$(cd -P -- "$p" 2>/dev/null && pwd -P)" || return 1
   [[ "$p" == "/" ]] && p=""
   printf '%s\n' "$p$tail"
 }

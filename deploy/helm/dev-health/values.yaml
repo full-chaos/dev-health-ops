@@ -647,23 +647,17 @@ authService:
     #    TestTheSSOProvidersOffAckDigest; platform roles:
     #    TestThePlatformRolesOffAckDigest with workloadReaderRoles
     #    [devhealth_api], TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader
-    #    with workloadReaderRoles empty). A pin holds only when that roll's
-    #    exact loss set is known: the org writes pin when the runtime role
-    #    held the switch's grants before the roll and they are the only loss;
-    #    the SSO providers pin when it held them and the whole pass has exactly
-    #    the pinned 30 net losses; UPDATE(updated_at) survives through the sign-in
-    #    write grant. The platform roles pins hold only when
-    #    devhealth_api and devhealth_query_api are the session readers before and
-    #    after the roll and both held the platform role reads before it, and the
-    #    roll's protected losses are exactly the pinned set (a platform-only
-    #    loss; a roll that also adds devhealth_api to workloadReaderRoles can
-    #    still give the pinned set, so check its lost list). The acknowledgement
-    #    must match the digest of the exact set of protected losses of the roll:
-    #    a switch-on roll needs none unless it has another protected loss (SSO
-    #    on with org writes off needs the org writes digest 5c191787d01f4a5a);
-    #    otherwise leave it empty: if the grants pass succeeds, proceed; use
-    #    the digest a narrowing refusal prints only after that refusal and a
-    #    check of its lost list (never edit a pin by hand).
+    #    with workloadReaderRoles empty). The one pin criterion: the
+    #    acknowledgement equals the digest of the whole loss set of the grants pass
+    #    (runtime role losses, session, projection and former workload reader
+    #    losses together). Decide by that pass's lost list, not by which
+    #    switches or reader lists the roll changes: exactly a pin's list, use
+    #    that pin; empty, leave it empty; any other list, run once with it
+    #    empty, read the digest and the lost list from the refusal (log line
+    #    and error), confirm the list holds only the grants the roll means to
+    #    remove, then pass that digest. Never edit a pin by hand. The SSO
+    #    providers pin is its 30 net losses; UPDATE(updated_at) survives
+    #    through the sign-in write grant.
     acknowledgeGrantNarrowing: ""
     hookEvents: [pre-install, pre-upgrade]
     # -- CHAOS-10581: the grants-only pass (`auth-migrate grants`) after the ops

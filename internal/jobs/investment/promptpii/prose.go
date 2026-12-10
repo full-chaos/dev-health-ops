@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const proseMaxFillers = 5
@@ -14,7 +15,7 @@ const proseLongestCredentialWord = len("private_keys")
 
 const proseOpenMarks = "\"'`“‘«(<*"
 
-const proseCloseMarks = "\"'`”’»)>*"
+var proseWrapperPairs = [][2]string{{"\"", "\""}, {"'", "'"}, {"`", "`"}, {"(", ")"}, {"<", ">"}, {"*", "*"}, {"“", "”"}, {"‘", "’"}, {"«", "»"}}
 
 const proseSentenceEnd = ".,;:!?"
 
@@ -45,16 +46,16 @@ var proseExemptions = []*regexp.Regexp{
 	regexp.MustCompile(`^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[T_]\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$`),
 	regexp.MustCompile(`^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$`),
 	regexp.MustCompile(`^\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?$`),
-	regexp.MustCompile(`^[vV]?\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`),
+	regexp.MustCompile(`^[vV]?\d+(?:\.\d+)+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`),
 	regexp.MustCompile(`^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$`),
-	regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*://|www\.)\S+$`),
+	regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*://|www\.)[A-Za-z0-9.-]+(?::\d+)?(?:[/?#][A-Za-z0-9._~:/?#@!$&()*+=%\[\]-]*)?$`),
 	regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*-\d+$`),
 	regexp.MustCompile(`^[\w.-]+/[\w.-]+#\d+$`),
 	regexp.MustCompile(`^(?:/|~/|\.\.?/|[A-Za-z]:\\)[\w./\\-]*$`),
 	regexp.MustCompile(`^(?:[\w.-]+/)*[\w.-]+\.(?i:go|mod|sum|py|pyi|ipynb|js|mjs|cjs|ts|tsx|jsx|vue|svelte|java|kt|rb|rs|c|h|cc|cpp|hpp|cs|swift|php|sh|bash|zsh|ps1|sql|graphql|gql|md|txt|rst|json|jsonl|yaml|yml|toml|ini|cfg|conf|xml|html|htm|css|scss|csv|tsv|log|lock|proto|tf|tfvars|tpl|tmpl|mk|png|jpg|jpeg|gif|svg|pdf|zip|tar|gz|tgz|whl|jar|wasm|bin|exe|dll|so|dylib|patch|diff|bak|tmp|out)$`),
 	regexp.MustCompile(`^(?:[\w.-]+/)+$`),
 	regexp.MustCompile(`^[A-Za-z][A-Za-z_-]*(?:\.[A-Za-z_-]+)*\.v\d+$`),
-	regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*[_.][\w.]*=\S`),
+	regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*[_.][\w.]*=\$?\w[\w.-]*$`),
 	regexp.MustCompile(`(?i)^` + proseTechTerm + `(?:[-/+]` + proseTechTerm + `)*$`),
 }
 
@@ -91,9 +92,8 @@ func redactProseCredentials(text string) (string, int) {
 		if n := strings.IndexFunc(text[start:], unicode.IsSpace); n >= 0 {
 			end = start + n
 		}
-		coreStart := end - len(strings.TrimLeft(text[start:end], proseOpenMarks))
-		coreEnd := coreStart + len(strings.TrimRight(text[coreStart:end], proseCloseMarks+proseSentenceEnd))
-		if coreEnd <= coreStart || !proseValueShaped(text[coreStart:coreEnd]) {
+		coreStart, coreEnd := proseCore(text, start, end)
+		if coreEnd <= coreStart || !proseValueShaped(text[coreStart:coreEnd]) || ownedByAnotherClass(text[coreStart:coreEnd]) {
 			continue
 		}
 		out.WriteString(text[written:coreStart])
@@ -166,31 +166,101 @@ func isProseCredentialWord(text string, words []proseWord, i int) bool {
 	return false
 }
 
-func isProseFiller(word string) bool {
-	lower := strings.ToLower(word)
-	if proseFillerWords[lower] {
-		return true
-	}
-	return len(lower) > 1 && strings.HasSuffix(lower, ":") && proseFillerWords[lower[:len(lower)-1]]
-}
-
 // proseValueStart needs a filler: a bare "secret x" is left to platform/logging, which keeps JSON keys out.
 func proseValueStart(text string, words []proseWord, j int) int {
 	for fillers := 0; j < len(words); j++ {
 		word := text[words[j].start:words[j].end]
-		if fillers < proseMaxFillers && isProseFiller(word) && (fillers > 0 || !proseLinkWords[strings.ToLower(word)]) {
-			fillers++
-			continue
+		head, tail, glued := strings.Cut(word, ":")
+		head = strings.ToLower(head)
+		if fillers >= proseMaxFillers || !proseFillerWords[head] || (fillers == 0 && proseLinkWords[head]) {
+			if fillers == 0 {
+				return -1
+			}
+			return proseWordStart(text, words, j)
 		}
-		if c := strings.IndexByte(word, ':'); c > 0 && c < len(word)-1 && proseFillerWords[strings.ToLower(word[:c])] {
-			return words[j].start + c + 1
+		fillers++
+		if glued && tail != "" {
+			return words[j].end - len(tail)
 		}
-		if fillers == 0 {
-			return -1
-		}
-		return words[j].start
 	}
 	return -1
+}
+
+// proseWordStart keeps a zero-width rune that follows a real space inside the value.
+func proseWordStart(text string, words []proseWord, j int) int {
+	gap := text[words[j-1].end:words[j].start]
+	if n := strings.LastIndexFunc(gap, unicode.IsSpace); n >= 0 {
+		_, size := utf8.DecodeRuneInString(gap[n:])
+		return words[j-1].end + n + size
+	}
+	return words[j].start
+}
+
+// proseCore peels exterior marks, then paired wrappers; bytes inside a wrapper stay value bytes.
+func proseCore(text string, start, end int) (int, int) {
+	line := text[strings.LastIndexByte(text[:start], '\n')+1 : start]
+	for {
+		end = start + len(strings.TrimRight(text[start:end], proseSentenceEnd))
+		run := proseExteriorCloser(line, text[start:end])
+		if run == 0 {
+			break
+		}
+		end -= run
+	}
+	for peeled := true; peeled; {
+		peeled = false
+		for _, pair := range proseWrapperPairs {
+			value := text[start:end]
+			if len(value) > len(pair[0])+len(pair[1]) && strings.HasPrefix(value, pair[0]) && strings.HasSuffix(value, pair[1]) {
+				start, end, peeled = start+len(pair[0]), end-len(pair[1]), true
+				break
+			}
+		}
+	}
+	return start, end
+}
+
+// proseExteriorCloser returns the length of a trailing closing mark whose opener is open earlier on the line.
+func proseExteriorCloser(line, value string) int {
+	for _, pair := range proseWrapperPairs {
+		if !strings.HasSuffix(value, pair[1]) {
+			continue
+		}
+		if pair[0] != pair[1] {
+			if strings.Count(line, pair[0]) > strings.Count(line, pair[1]) && len(value) > len(pair[1]) {
+				return len(pair[1])
+			}
+			continue
+		}
+		run := len(value) - len(strings.TrimRight(value, pair[1]))
+		if run < len(value) && strings.Count(line, value[len(value)-run:])%2 == 1 {
+			return run
+		}
+	}
+	return 0
+}
+
+// ownedByAnotherClass: a value that is wholly an address, a package pin, a mention or a phone number keeps that class.
+func ownedByAnotherClass(value string) bool {
+	for _, pattern := range []*regexp.Regexp{emailPattern, scopedPinPattern, jiraMentionPattern, mentionPattern} {
+		if matchesWhole(pattern, value) {
+			return true
+		}
+	}
+	for _, pattern := range phonePatterns {
+		if matchesWhole(pattern, value) && countDigits(value) >= 8 && countDigits(value) <= 15 {
+			return true
+		}
+	}
+	if strings.Contains(value, "@") && isPackagePin(value) {
+		return true
+	}
+	return len(value) == plainPhoneDigits && countDigits(value) == plainPhoneDigits
+}
+
+func matchesWhole(pattern *regexp.Regexp, value string) bool {
+	loc := pattern.FindStringIndex(value)
+	return loc != nil && loc[0] == 0 && loc[1] == len(value)
 }
 
 func proseValueShaped(value string) bool {
@@ -198,8 +268,10 @@ func proseValueShaped(value string) bool {
 	if len(rest) < proseValueMinBytes || strings.IndexFunc(rest, unicode.IsDigit) < 0 {
 		return false
 	}
+	// A later pass can put a placeholder inside an exempt value; "x" keeps its form for the next pass.
+	shape := placeholderPattern.ReplaceAllString(value, "x")
 	for _, exempt := range proseExemptions {
-		if exempt.MatchString(value) {
+		if exempt.MatchString(shape) {
 			return false
 		}
 	}

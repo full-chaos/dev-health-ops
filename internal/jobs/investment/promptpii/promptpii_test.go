@@ -106,6 +106,10 @@ func TestTextIsIdempotent(t *testing.T) {
 		"plain text with nothing to hide",
 		"lodash@latest and @scope/pkg@beta.3; mail bob@corp.example",
 		"the pwd is abcd1234, the token is x:alice@corp.example and the api key was provided: wxyz5678.",
+		"the token is /job2026/4155550132",
+		"the token is /job2026/4155550132 and https://example.com/a/4155550132 and a_b=4155550132",
+		"the token is alice1@corp.example, cc bob@corp.example; the passcode is 4155550132",
+		`the password is "abcd1234!" and the pwd is db_conn=;abc1234`,
 	}
 	for _, in := range inputs {
 		once := NewFilter().Text(in)
@@ -341,5 +345,60 @@ func TestProseValueExemptionTable(t *testing.T) {
 		if got := proseValueShaped(tc.value); got != tc.shaped {
 			t.Errorf("proseValueShaped(%q) = %v, want %v", tc.value, got, tc.shaped)
 		}
+	}
+}
+
+func TestProseSpanDecisions(t *testing.T) {
+	cases := []struct {
+		name   string
+		in     string
+		want   string
+		counts Counts
+	}{
+		// Class 1: one span on the original text, counted once.
+		{"comma tail after a long run", "the password is aB7kQ1mV8sN6pL2xD4rT,xy9", "the password is [REDACTED]", Counts{Credentials: 1}},
+		{"long tail after a long run", "the password is aB7kQ1mV8sN6pL2xD4rT,tail1234", "the password is [REDACTED]", Counts{Credentials: 1}},
+		// Class 2: paired wrappers; bytes inside are value bytes.
+		{"mark inside quotes", `the password is "abcd1234!"`, `the password is "[REDACTED]"`, Counts{Credentials: 1}},
+		{"eight bytes with the mark", `the password is "abc1234!"`, `the password is "[REDACTED]"`, Counts{Credentials: 1}},
+		{"leading star inside quotes", `the password is "*abc1234"`, `the password is "[REDACTED]"`, Counts{Credentials: 1}},
+		{"date with a mark inside quotes", `the password is "2026-10-13!"`, `the password is "[REDACTED]"`, Counts{Credentials: 1}},
+		{"unpaired closer is a value byte", "the password is abc1234)", "the password is [REDACTED]", Counts{Credentials: 1}},
+		// Class 3: a value another recognizer owns keeps its result.
+		{"email value", "the token is alice1@corp.example, cc bob@corp.example", "the token is [email-1], cc [email-2]", Counts{Emails: 2}},
+		{"phone value", "the passcode is 4155550132; call 2125550198", "the passcode is [phone-1]; call [phone-2]", Counts{Phones: 2}},
+		{"package pin value", "the token is vite@beta.3", "the token is vite@beta.3", Counts{}},
+		{"scoped pin value", "the token is @scope/pkg@v18.3.1", "the token is @scope/pkg@v18.3.1", Counts{}},
+		{"mention value", "the token is @alice12345 now", "the token is [user-1] now", Counts{Mentions: 1}},
+		{"version pin value", "the token is lodash@4.17.21.", "the token is lodash@4.17.21.", Counts{}},
+		{"closing quote of an outer string", `"why": "the asymmetric token is access-token.v2."`, `"why": "the asymmetric token is access-token.v2."`, Counts{}},
+		{"closing bold of an outer phrase", "**platform tokens are Ed25519/EdDSA**, not RS256", "**platform tokens are Ed25519/EdDSA**, not RS256", Counts{}},
+		{"outer quote peeled, value still redacted", `note: "the password is abcd1234."`, `note: "the password is [REDACTED]."`, Counts{Credentials: 1}},
+		// Class 5: exemptions match the whole named form.
+		{"assignment with a bad right side", "the pwd is db_conn=;abc1234", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"url with a quote tail", `the pwd is https://example.com/a1234";def56789`, "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"www url with a semicolon tail", "the pwd is www.example.com;abcd1234", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"empty build identifier", "the pwd is v1.2.3+build9..abcd1234", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		{"empty pre-release identifier", "the pwd is 1.2.3-rc..abcd1234", "the pwd is [REDACTED]", Counts{Credentials: 1}},
+		// Class 6: one filler check for both colon forms.
+		{"link word with a colon first", "Rewrite the passcode as: ABCD1234", "Rewrite the passcode as: ABCD1234", Counts{}},
+		{"link word glued to the value first", "Rewrite the passcode as:ABCD1234", "Rewrite the passcode as:ABCD1234", Counts{}},
+		{"glued filler past the cap", "the password has now been reset to is:abcd1234", "the password has now been reset to [REDACTED]", Counts{Credentials: 1}},
+		// Class 7: a zero-width rune after the space is part of the value.
+		{"word joiner starts the value", "the password is \u2060abcd1", "the password is [REDACTED]", Counts{Credentials: 1}},
+		{"zero-width space starts the value", "the password is \u200babcd1", "the password is [REDACTED]", Counts{Credentials: 1}},
+		{"byte order mark starts the value", "the password is \ufeffabcd1", "the password is [REDACTED]", Counts{Credentials: 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFilter()
+			got := f.Text(tc.in)
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			if f.Counts() != tc.counts {
+				t.Fatalf("counts = %+v, want %+v", f.Counts(), tc.counts)
+			}
+		})
 	}
 }

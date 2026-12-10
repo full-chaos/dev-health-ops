@@ -131,10 +131,14 @@ func (f *Filter) Text(text string) string {
 	if text == "" {
 		return text
 	}
-	// Credentials first: a "user:secret@host" URL must be gone before the
+	// Prose spans first, on the original text: an earlier partial match would split a value.
+	filtered, prose := redactProseCredentials(text)
+	f.counts.Credentials += prose
+	// Credentials next: a "user:secret@host" URL must be gone before the
 	// e-mail pattern reads "secret@host.example" as an address.
-	filtered := logging.RedactCredentialShapes(text)
-	f.counts.Credentials += strings.Count(filtered, credentialMarker) - strings.Count(text, credentialMarker)
+	logged := logging.RedactCredentialShapes(filtered)
+	f.counts.Credentials += strings.Count(logged, credentialMarker) - strings.Count(filtered, credentialMarker)
+	filtered = logged
 
 	filtered = labeledSecretPattern.ReplaceAllStringFunc(filtered, func(m string) string {
 		sub := labeledSecretPattern.FindStringSubmatch(m)
@@ -156,9 +160,6 @@ func (f *Filter) Text(text string) string {
 			return sub[1] + credentialMarker
 		})
 	}
-
-	filtered, prose := redactProseCredentials(filtered)
-	f.counts.Credentials += prose
 
 	filtered = emailPattern.ReplaceAllStringFunc(filtered, func(m string) string {
 		if isPackagePin(m) {

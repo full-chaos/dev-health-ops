@@ -598,7 +598,7 @@ usage() {
          the Go tooling checks.
          `venue-oracles SHARD COUNT` (CHAOS-6574) runs the SHARD-th of COUNT
          slices of the registry rows marked run, cost-balanced by the measured
-         seconds in ci/venue_oracle_weights.d/ (ci/venue_oracle_shard.awk, the
+         seconds in ci/venue_oracle_weights.d/ (internal/cigates/venueplan, the
          longest-processing-time assignment; CHAOS-6891), so the tests of one
          package spread over all slices; the hosted job runs COUNT matrix legs.
          A slice that selects zero rows fails; no arguments runs every row.
@@ -616,7 +616,7 @@ usage() {
          temp directory, never committed (CHAOS-13101). No row selected is a loud no-op. With --list print the selected rows
          (SELECT, package, test, tab-separated) and run nothing.
          With SHARD COUNT (D6039a, CHAOS-9935) only the SHARD-th of COUNT
-         cost-balanced slices of the SELECTED rows (ci/venue_oracle_shard.awk,
+         cost-balanced slices of the SELECTED rows (internal/cigates/venueplan,
          weights ci/venue_oracle_weights.d/): the hosted job runs COUNT matrix
          legs, each within its time limit however many rows a change selects. A
          leg whose slice is empty is a plain no-op.
@@ -2442,7 +2442,7 @@ check_ci_leg_warm_all() {
 # the sorted registry, blind to what a row costs: the legs' test time ranged 1677s
 # to 2207s in the last green run against a 2400s job cap with ~200s of setup, the
 # worst leg finished at 39:59, and three new rows pushed two other legs over. The
-# legs are now cost-balanced (ci/venue_oracle_shard.awk, the longest-processing-time
+# legs are now cost-balanced (internal/cigates/venueplan, the longest-processing-time
 # assignment ci/go_race_shard.awk uses) by the measured seconds in
 # ci/venue_oracle_weights.d/ (edit a row by hand from a run log). A wrong or
 # missing weight costs balance, never coverage: the legs always partition the run
@@ -2451,53 +2451,20 @@ check_ci_leg_warm_all() {
 # The weights are a DIRECTORY of per-package row files named like the registry's
 # (CHAOS-6926), so two PRs that add venue rows in different packages do not conflict.
 VENUE_ORACLE_WEIGHTS="${ROOT}/ci/venue_oracle_weights.d"
-VENUE_ORACLE_DEFAULT_WEIGHT=60
 # venue_oracle_run_rows prints every registry `run` row as "<package dir>\t<test>",
 # sorted by (package, test).
 venue_oracle_run_rows() {
   venue_oracle_registry_rows | LC_ALL=C sort -k1,1 -k2,2 | awk '$3 == "run" { printf "%s\t%s\n", $1, $2 }'
 }
-# venue_oracle_assign SHARD COUNT [plan]: the shard's rows ("<package dir>\t<test>"),
-# or with `plan` every row with its shard and weight plus one "#leg" line per shard.
-venue_oracle_assign() {
-  venue_oracle_run_rows | venue_oracle_assign_stdin "$@"
-}
-# venue_oracle_assign_stdin SHARD COUNT [plan]: the same assignment over the "<package dir>\t<test>" rows on stdin
-# (the rows a change set selected, for `--changed FILE SHARD COUNT`).
-venue_oracle_assign_stdin() {
-  local shard="$1" count="$2" plan="${3:-}"
-  awk -v shard="${shard}" -v count="${count}" -v plan="${plan:+1}" \
-    -v weights=<(venue_oracle_weight_rows) -v defw="${VENUE_ORACLE_DEFAULT_WEIGHT}" -f "${ROOT}/ci/venue_oracle_shard.awk"
-}
-# venue_oracle_weight_rows prints every weight row (the concatenation of the weights
-# directory's *.tsv files in C-locale order; a single file is accepted too). A missing
-# weights path is an error, not "no weights": silently planning every row at the
-# default would unbalance the legs without a word.
-venue_oracle_weight_rows() {
-  if [ -d "${VENUE_ORACLE_WEIGHTS}" ]; then
-    (
-      LC_ALL=C
-      local file found=0
-      for file in "${VENUE_ORACLE_WEIGHTS}"/*.tsv; do
-        [ -e "${file}" ] || continue
-        found=1
-        cat "${file}"
-      done
-      [ "${found}" -eq 1 ] || { echo "venue-oracles: no *.tsv weight files in ${VENUE_ORACLE_WEIGHTS}" >&2; exit 1; }
-    )
-  elif [ -f "${VENUE_ORACLE_WEIGHTS}" ]; then
-    cat "${VENUE_ORACLE_WEIGHTS}"
-  else
-    echo "venue-oracles: weights not found: ${VENUE_ORACLE_WEIGHTS}" >&2
-    return 1
-  fi
-}
-# venue-oracle-plan COUNT: print the cost-balanced plan of COUNT legs (rows, predicted
-# seconds). Needs neither Go, containers nor Python.
-check_venue_oracle_plan() {
-  local count="${1:-}"
-  case "${count}" in ""|*[!0-9]*|0) die "venue-oracle-plan COUNT must be a positive integer, got '${count}'" ;; esac
-  venue_oracle_assign 0 "${count}" plan || die "venue-oracle-plan: the registry could not be read (see above)"
+# venue_plan plan COUNT | slice SHARD COUNT: the leg planner (internal/cigates/venueplan, standard library only, so it
+# compiles alone) over the "<package dir>\t<test>" rows on stdin: `plan` prints every row with its leg and weight plus
+# one "#leg" line per leg, `slice` the rows of one leg. VENUE_PLAN_MODULE names the module to run it from when ROOT
+# holds none (the scratch trees of the script tests).
+venue_plan() {
+  local verb="$1"
+  shift
+  (cd "${VENUE_PLAN_MODULE:-${ROOT}}" && "${GO_ENV_OFF[@]}" GOWORK=off go run -mod=readonly -trimpath ./internal/cigates/venueplan/cmd/venueplan \
+    "${verb}" --weights "${VENUE_ORACLE_WEIGHTS}" "$@")
 }
 
 # check_venue_oracles [SHARD COUNT] (CHAOS-6574). With no arguments it runs every
@@ -2747,7 +2714,7 @@ check_venue_oracles() {
     local sel_count
     sel_count="$(printf '%s' "${changed_slice}" | awk 'NF' | wc -l | tr -d ' ')"
     if [ -n "${changed_slice}" ]; then
-      changed_slice="$(printf '%s' "${changed_slice}" | venue_oracle_assign_stdin "${shard}" "${shard_count}")" \
+      changed_slice="$(printf '%s' "${changed_slice}" | venue_plan slice "${shard}" "${shard_count}")" \
         || die "venue-oracles --changed: could not plan the legs (see above)"
     fi
     printf 'venue-oracles: leg %s/%s of the change set takes %d of %d selected row(s)\n' "${shard}" "${shard_count}" \
@@ -2791,9 +2758,9 @@ check_venue_oracles() {
   elif [ -n "${shard}" ]; then
     # This leg's rows, from the cost-balanced plan; and what the plan predicts for it.
     slice_file="${proof_dir}/slice.tsv"
-    venue_oracle_assign "${shard}" "${shard_count}" > "${slice_file}" \
+    venue_oracle_run_rows | venue_plan slice "${shard}" "${shard_count}" > "${slice_file}" \
       || { rm -rf -- "${proof_dir}"; die "venue-oracles: could not plan the legs (see above)"; }
-    read -r _ predicted_seconds < <(venue_oracle_assign 0 "${shard_count}" plan \
+    read -r _ predicted_seconds < <(venue_oracle_run_rows | venue_plan plan "${shard_count}" \
       | awk -F'\t' -v shard="${shard}" '$1 == "#leg" && $2 == shard { print $3, $4 }')
   fi
 
@@ -5987,7 +5954,8 @@ case "${1:-all}" in
     ;;
   venue-oracle-plan)
     [ "$#" -eq 2 ] || die "venue-oracle-plan accepts COUNT"
-    check_venue_oracle_plan "$2"
+    case "$2" in ""|*[!0-9]*|0) die "venue-oracle-plan COUNT must be a positive integer, got '$2'" ;; esac
+    venue_oracle_run_rows | venue_plan plan "$2" || die "venue-oracle-plan: the registry could not be read (see above)"
     ;;
   ci-leg)
     { [ "$#" -eq 2 ] || [ "$#" -eq 4 ]; } || die "ci-leg accepts LEG, or 'test|race SHARD COUNT'"

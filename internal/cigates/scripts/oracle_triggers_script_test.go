@@ -321,7 +321,7 @@ func runSelectStep(t *testing.T, o *otree) (cmdResult, string) {
 	o.write("github_output.txt", "")
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Dir = o.dir
-	cmd.Env = inheritedEnv(nil, "BASE_SHA="+base, "HEAD_SHA="+head, "GITHUB_OUTPUT="+out, "VENUE_LEG=1", "VENUE_LEGS=1")
+	cmd.Env = inheritedEnv(nil, "BASE_SHA="+base, "HEAD_SHA="+head, "GITHUB_OUTPUT="+out, "VENUE_LEG=1", "VENUE_LEGS=1", "VENUE_PLAN_MODULE="+rootOf(t))
 	stdout, err := cmd.Output()
 	res := cmdResult{stdout: string(stdout)}
 	if err != nil {

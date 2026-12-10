@@ -104,3 +104,51 @@ func TestIfWellFormedReadsTokensAndNestedOperands(t *testing.T) {
 		t.Error("ifCanon must keep sorting plain terms")
 	}
 }
+
+// r1 of #7581: a compact nested case, a failure gate under || or in index syntax, quoted or escaped heredoc openers,
+// a brace inside a heredoc, and fromJSON in any letter case.
+func TestHelpersReadCompactShellAndFailureGates(t *testing.T) {
+	root := repoRoot(t)
+	const cg = "ci/check_go.sh"
+	files := []string{cg, ".github/workflows/go-quality.yml", "ci/go_quality_legs.json"}
+	const tail = "    check_multi_replica_workers\n    ;;\n  all)\n"
+	compact := "    check_multi_replica_workers\n    case \"${2:-}\" in --verbose) set -x ;;\n    esac\n    check_integration\n    ;;\n  all)\n"
+	t.Run("compact nested case", func(t *testing.T) {
+		tree := plantTree(t, root, files, mutation{cg, tail, compact})
+		expectViolation(t, qualityLegViolations(t, tree), "check_integration")
+	})
+	brace := plantTree(t, root, files, mutation{cg, "check_ci_leg() {\n", "check_ci_leg() {\n  cat <<'RESULT'\n}\nRESULT\n"})
+	if b, _ := funcBody(shellCode(readFile(t, brace+"/"+cg)), ciLegHead); !strings.Contains(b, "ci_leg_stage") {
+		t.Error("funcBody ended at a } inside a heredoc")
+	}
+	if runHasLine("cat <<< 'example <<FAKE'\ncat <<-'PLAN'\nFAKE\n\tbash x.sh\n\tPLAN\n", "bash x.sh") {
+		t.Error("runHasLine read a quoted <<FAKE as a heredoc and the real body as code")
+	}
+	if runHasLine("cat <<\\PLAN\nbash x.sh\nPLAN\n", "bash x.sh") {
+		t.Error("runHasLine missed a backslash-quoted heredoc delimiter")
+	}
+	if ifSame("true || fromJson('')", "fromJson('') || true") {
+		t.Error("ifSame reorders an || that holds fromJson")
+	}
+	if ifValueSame("${{ false && fromJson('') && 'ok' || 'fallback' }}", "${{ fromJson('') && false && 'ok' || 'fallback' }}") {
+		t.Error("ifValueSame reorders an && that holds fromJson")
+	}
+	rr := rootOf(t)
+	for _, cond := range []string{
+		"matrix.platform == 'linux/amd64' && (steps.build.outcome == 'failure' || steps.build_retry.outcome == 'failure')",
+		"matrix.platform == 'linux/amd64' && steps['build'].outcome == 'failure'",
+	} {
+		doc := loadWf(t, rr, "docker-images.yml")
+		for _, jn := range sortedKeys(jobsOf(doc)) {
+			for _, s := range stepsOf(jobsOf(doc)[jn]) {
+				if asString(s["id"]) == "ca_check" {
+					s["if"] = cond
+				}
+			}
+		}
+		t.Run(cond, func(t *testing.T) {
+			tree := plantDoc(t, ".github/workflows/docker-images.yml", doc)
+			expectViolation(t, buildPushRetryDefects(t, tree), "ca_check")
+		})
+	}
+}

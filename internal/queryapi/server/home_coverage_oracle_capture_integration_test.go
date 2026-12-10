@@ -204,7 +204,6 @@ func captureCHAOS8509HomePair(t *testing.T, key chaos8169HomeNoDataLedgerKey, py
 func chaos8509ExistingStrictRoot(t *testing.T, python, goResponse *pyjson.Object, pythonBody, goBody string, root chaos8169HomeNoDataStrictRoot) bool {
 	t.Helper()
 	pythonValue := chaos8169HomeValue(t, python, root.Path)
-	goValue := chaos8169HomeValue(t, goResponse, root.Path)
 	if got, want := chaos8169HomeRaw(t, goBody, root.Path), chaos8169HomeRaw(t, pythonBody, root.Path); !chaos8509SameJSON(got, want) {
 		t.Errorf("CHAOS-8509 capture existing strict root %s changed: Go %s, Python %s", root.Path, got, want)
 		return false

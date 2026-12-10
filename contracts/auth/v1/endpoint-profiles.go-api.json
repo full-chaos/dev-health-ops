@@ -6534,7 +6534,7 @@
       ],
       "action": null,
       "classification": "protected",
-      "current_state_cache_behavior": "none: per-request read (internal/api/externalingest/auth.go:153): the push token row is read on every request, no cache; the feature decisions are read in the handler on every request (internal/api/externalingest/handlers.go:81)",
+      "current_state_cache_behavior": "none: per-request read (internal/api/externalingest/auth.go:153): the push token row is read on every request, no cache; the feature decisions are read in the handler on every request (internal/api/externalingest/handlers.go:82)",
       "disclosure_behavior": "no path resource id, behaviour today: the route acts only in the push token's organization; a missing, unknown, expired or revoked token answers 401 (internal/api/externalingest/auth.go:103; internal/api/externalingest/auth.go:124), a token without the route's scope answers 403 (internal/api/externalingest/auth.go:191)",
       "gaps": [
         "action: no catalog action is proven to equal the push token scope check (schema:read) (this leaf does not extend the vocabulary)",
@@ -6653,7 +6653,7 @@
       "action": null,
       "classification": "protected",
       "current_state_cache_behavior": "none: per-request read (internal/api/externalingest/auth.go:153): the push token row is read on every request, no cache; the customer push feature decision is read on every request (internal/api/externalingest/auth.go:195)",
-      "disclosure_behavior": "by-id route, behaviour today: a batch id that is unknown or belongs to another organization answers 404 (internal/api/externalingest/handlers.go:564), because the batch lookup is scoped to the push token's organization (internal/api/externalingest/status.go:183); a token without the ingest:status scope answers 403 (internal/api/externalingest/auth.go:191)",
+      "disclosure_behavior": "by-id route, behaviour today: a batch id that is unknown or belongs to another organization answers 404 (internal/api/externalingest/handlers.go:565), because the batch lookup is scoped to the push token's organization (internal/api/externalingest/status.go:183); a token without the ingest:status scope answers 403 (internal/api/externalingest/auth.go:191)",
       "gaps": [
         "action: no catalog action is proven to equal the push token scope check (ingest:status) (this leaf does not extend the vocabulary)",
         "impersonation_policy: the organization comes from the push token row, not from the session; the Principal step leaves the caller anonymous on this row (internal/api/policy/principalonce.go:135; internal/api/policy/principalonce.go:139), so the organization-scope and impersonation middlewares set no organization and the handler reads none; exempt_no_org_context records that"

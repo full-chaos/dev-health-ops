@@ -69,7 +69,7 @@ func TestFlameAggregatedCycleBreakdownOnTheMigratedSchema(t *testing.T) {
 	}
 
 	// An empty window answers the empty Cycle Time tree, not 503.
-	const emptyTree = `{"mode":"cycle_breakdown","unit":"hours","root":{"name":"Cycle Time","value":0.0,"children":[]},"meta":{"window_start":"2026-01-01","window_end":"2026-01-08","filters":{},"notes":[],"approximation":{"used":false,"method":null}}}`
+	const emptyTree = `{"mode":"cycle_breakdown","unit":"hours","root":{"name":"Cycle Time","value":0,"children":[]},"meta":{"window_start":"2026-01-01","window_end":"2026-01-08","filters":{},"notes":[],"approximation":{"used":false,"method":null}}}`
 	empty := get("/api/v1/flame/aggregated?mode=cycle_breakdown&start_date=2026-01-01&end_date=2026-01-08")
 	t.Logf("CELL-OUTPUT: empty window -> %d %s", empty.Code, empty.Body.String())
 	if empty.Code != http.StatusOK || empty.Body.String() != emptyTree {

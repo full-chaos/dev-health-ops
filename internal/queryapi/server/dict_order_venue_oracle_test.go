@@ -418,6 +418,7 @@ func TestVenueOracleQueryAPIDictOrder(t *testing.T) {
 		}
 		goBody := golden.Project(t, venueoracle.Response{Status: recorder.Code, Body: goWritten}).Body
 		pythonBody := golden.Project(t, venueoracle.Response{Status: answer.Status, Body: answerBody}).Body
+		goBody, pythonBody = venueoracle.GoFloatSpelling(goBody), venueoracle.GoFloatSpelling(pythonBody)
 		if tc.Kind == "people_summary" && recorder.Code == http.StatusOK && answer.Status == http.StatusOK {
 			// The person summary is compared on its freshness object only
 			// (it holds sources, the dict under test). Its other lists

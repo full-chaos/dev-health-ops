@@ -727,6 +727,7 @@ func Compare(request Request, python, goResponse Response, options DiffOptions) 
 	if options.Normalize != nil {
 		py.Body, gr.Body = options.Normalize(request, py.Body), options.Normalize(request, gr.Body)
 	}
+	py.Body, gr.Body = GoFloatSpelling(py.Body), GoFloatSpelling(gr.Body)
 	if py.Body != python.Body || gr.Body != goResponse.Body || (options.SkipContentLength != nil && options.SkipContentLength(request)) {
 		skip = map[string]bool{"content-length": true}
 		for key := range Volatile {

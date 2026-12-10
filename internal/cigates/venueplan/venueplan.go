@@ -4,12 +4,13 @@
 package venueplan
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -59,12 +60,13 @@ func ReadWeights(path string) (Weights, []string) {
 	st, err := os.Stat(path)
 	switch {
 	case err == nil && st.IsDir():
-		files, _ := filepath.Glob(filepath.Join(path, "*.tsv"))
+		entries, _ := os.ReadDir(path)
 		found := false
-		for _, f := range files {
-			if strings.HasPrefix(filepath.Base(f), ".") {
+		for _, e := range entries {
+			if !strings.HasSuffix(e.Name(), ".tsv") || strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
+			f := filepath.Join(path, e.Name())
 			found = true
 			b, err := os.ReadFile(f)
 			if err != nil {
@@ -176,11 +178,13 @@ type Plan struct {
 	Load   []float64
 }
 
-// Assign hands each row, heaviest first (ties by package, then test, then input order), to the leg with the least load so
-// far (the lowest index on a tie). The legs partition the rows whatever the weights say.
+// Assign hands each row, heaviest first (ties by package, then test, compared as awk compares two input fields, then
+// input order), to the leg with the least load so far (the lowest index on a tie). The legs partition the rows whatever
+// the weights say. A count of 0 (the shell verb took "00") puts every row on leg 1 and plans no leg.
 func Assign(rows []Row, w Weights, count int) Plan {
+	legs := max(count, 1) + 1
 	p := Plan{Rows: rows, Weight: make([]float64, len(rows)), Leg: make([]int, len(rows)), Count: count,
-		Size: make([]int, count+1), Load: make([]float64, count+1)}
+		Size: make([]int, legs), Load: make([]float64, legs)}
 	for i, r := range rows {
 		if secs, ok := w[r]; ok {
 			p.Weight[i] = secs
@@ -188,20 +192,30 @@ func Assign(rows []Row, w Weights, count int) Plan {
 			p.Weight[i] = DefaultWeight
 		}
 	}
+	after := func(x, y int) bool {
+		if p.Weight[x] != p.Weight[y] {
+			return p.Weight[x] < p.Weight[y]
+		}
+		if c := awkCompare(rows[x].Pkg, rows[y].Pkg); c != 0 {
+			return c > 0
+		}
+		return awkCompare(rows[x].Test, rows[y].Test) > 0
+	}
+	// The insertion sort of the awk planner, step for step: awk's field comparison is not a total order (a number and a
+	// word compare as strings), so another sort can order such rows differently.
 	order := make([]int, len(rows))
 	for i := range order {
 		order[i] = i
 	}
-	sort.SliceStable(order, func(a, b int) bool {
-		x, y := order[a], order[b]
-		if p.Weight[x] != p.Weight[y] {
-			return p.Weight[x] > p.Weight[y]
+	for i := 1; i < len(order); i++ {
+		v := order[i]
+		j := i - 1
+		for j >= 0 && after(order[j], v) {
+			order[j+1] = order[j]
+			j--
 		}
-		if rows[x].Pkg != rows[y].Pkg {
-			return rows[x].Pkg < rows[y].Pkg
-		}
-		return rows[x].Test < rows[y].Test
-	})
+		order[j+1] = v
+	}
 	for _, k := range order {
 		best := 1
 		for s := 2; s <= count; s++ {
@@ -214,6 +228,45 @@ func Assign(rows []Row, w Weights, count int) Plan {
 		p.Leg[k] = best
 	}
 	return p
+}
+
+// awkCompare compares two input fields as awk does: as numbers when both look like numbers, else as strings.
+func awkCompare(a, b string) int {
+	x, aNum := awkFieldNumber(a)
+	y, bNum := awkFieldNumber(b)
+	switch {
+	case !aNum || !bNum:
+		return strings.Compare(a, b)
+	case x < y:
+		return -1
+	case x > y:
+		return 1
+	}
+	return 0
+}
+
+// awkNumeric is awk's grammar of a field that looks like a number: an optional sign, decimal digits with an optional
+// point, an optional exponent. Other forms Go reads as numbers (1_0, 0x10, 0b1, Inf, NaN) are words to awk.
+var awkNumeric = regexp.MustCompile(`^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
+
+// awkFieldNumber is the value of an input field that looks like a decimal number (white space around it allowed).
+func awkFieldNumber(s string) (float64, bool) {
+	start, end := 0, len(s)
+	for start < end && isSpace(s[start]) {
+		start++
+	}
+	for end > start && isSpace(s[end-1]) {
+		end--
+	}
+	t := s[start:end]
+	if !awkNumeric.MatchString(t) {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(t, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		return v, true
+	}
+	return v, err == nil
 }
 
 // WriteSlice prints the rows of one leg, in input order, as "<package dir>\t<test>".

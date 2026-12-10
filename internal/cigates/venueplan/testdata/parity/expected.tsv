@@ -7,6 +7,10 @@
 # a fractional, a suffixed, an exponent, a missing and a repeated weight, comment lines, rows without a weight and an
 # empty leg; its cases are ci/venue_oracle_shard.awk of f3ed0e22. Every case was recorded under macOS awk 20200816 and
 # GNU Awk 5.4.2 with the same bytes.
+# The numeric set (hand-written) has package and test fields that look like numbers: awk compares two such fields as
+# numbers, a number and a word as strings, so its ties fall unlike a byte order. The synthetic plan-00 is a count of
+# "00", which the shell accepted (it refused only "0"): every row on leg 1 and no "#leg" line. The gosyntax set (hand-
+# written) has fields Go reads as numbers and awk as words (1_0, 3_0, 0b1): awk compares them as strings.
 139a3431d364	f3ed0e22b2aa,637480b500d8	plan-1	9646	1b337ac2f91d20bc58af683a5904d28c70b4da97ed4c4fdc5526122fec16fac8
 139a3431d364	f3ed0e22b2aa,637480b500d8	plan-6	9719	81fc0d46800a027d9aad9598eb13be4f33db5f5a70495f44aa26beb52abacfcd
 139a3431d364	f3ed0e22b2aa,637480b500d8	plan-8	9749	89bc3debf2c6cb6a1d404f45f4b4837d8d526078ea220cf55d28131a1a115add
@@ -42,3 +46,13 @@ synthetic	-	slice-1-3	36	97b2f24daeeb35e34e40ff7cd74631099460ea31fc005bd84f63c84
 synthetic	-	slice-2-3	54	dfe1530da8d0aa203c1869640165c70eb5ebe49f4a844123a288cb265f3e6396
 synthetic	-	slice-3-3	54	5203a8d825b2442b17cb4c702443ccde37d0b92d96e525e59eac808540246434
 synthetic	-	slice-4-4	54	565769c10eccfc130eb4f120f2f3e844f86db824d82c6d3e34a1f17e7fb79a95
+synthetic	-	plan-00	184	35181127f79d46650451efedc2a310a0b77930eaf0ffcb6d0371a927c12e0be2
+numeric	-	plan-1	196	d8f0f9391b7eccd2486003e41f695f9203e66d5fa103d290e251b4a3b735a9e5
+numeric	-	plan-2	208	59b3ac552263412bb2a243054d425f73bb2c038e7c2abfdfa1f255a6d97cfc92
+numeric	-	plan-3	221	6eb614174071d755fec0003cb9c8bf1404cb9e22d0cbee7c8fa4c8d36c2249f5
+numeric	-	plan-5	247	cf580b3ef22a8fa1fea8ebfd0d55955b222338091923e8271bfb446d718ac72a
+numeric	-	slice-2-3	38	3b3ac16f365133b6caa4cb1ed626d8ae974e1c3ed3ee53e2be16ae7edf080d6c
+gosyntax	-	plan-1	107	d60d3696359ace261f51e86739f9ff87d8b13f4071f6c86ddf067d83c6af2bfd
+gosyntax	-	plan-2	120	70643437de427a6f0202d1ef111dd30a0f0f04b9eec910a44f15a5d6c1e16c20
+gosyntax	-	plan-3	133	b44e474774af496b0fe88ddc6afa1979ca59c62012415c89934b5cf94846645e
+gosyntax	-	slice-1-2	35	2dd59d3953e1aff299e4688663d16120725a5cdcd4417189fc31c5e13dc2caab

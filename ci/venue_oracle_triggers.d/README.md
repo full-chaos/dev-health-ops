@@ -13,7 +13,7 @@ Row (TAB separated): `<package dir>	<Test function>	<repo path>`
   must lie outside the package of the test.
 - Rows sorted (LC_ALL=C) by test, then path, and unique within the file.
 
-`bash ci/check_venue_oracle_registry.sh` checks it (no Go toolchain needed).
+`bash ci/check_go.sh venue-oracle-registry` checks it (no containers or Python).
 
 This list is declared by hand: it holds the paths a venue test is KNOWN to depend on that are
 not Go packages of its test binary (a ClickHouse migration, a fixture tree, a contract file).

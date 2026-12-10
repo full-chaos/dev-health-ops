@@ -15,7 +15,7 @@
 #
 #   vet              bash ci/check_go.sh vet              (go vet ./... in every Go module)
 #   integration-vet  bash ci/check_go.sh integration-vet  (the -tags=integration build, whole tree)
-#   registry         bash ci/check_venue_oracle_registry.sh (every venue test is registered)
+#   registry         bash ci/check_go.sh venue-oracle-registry (every venue test is registered)
 #
 # It runs EVERY stage even after one fails, so one run reports all the breaks,
 # and prints one final line:  merge-tree-vet: OK|FAIL pr=<n|-> head=<sha> base=<sha> tree=<oid>
@@ -141,7 +141,7 @@ run_stage() { # run_stage <name> <script relative to the tree> [args...]
 
 run_stage vet ci/check_go.sh vet
 run_stage integration-vet ci/check_go.sh integration-vet
-run_stage registry ci/check_venue_oracle_registry.sh
+run_stage registry ci/check_go.sh venue-oracle-registry
 
 if [ "${failed}" -ne 0 ]; then
   final FAIL "${tree}"

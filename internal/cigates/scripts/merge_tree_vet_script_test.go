@@ -17,10 +17,8 @@ import (
 // script on a scratch git repository holding a tiny Go module and the real ci scripts, and each guard is proved against a
 // planted defect: the same repository with the defect absent passes.
 
-var mergeTreeVetCIFiles = []string{
-	"ci/check_go.sh", "ci/check_venue_oracle_registry.sh", "ci/venue_oracle_discovery.awk", "ci/venue_oracle_names.awk",
-	"ci/venue_oracle_proof.awk", "ci/lib/venue_oracle_registry.sh", "ci/merge-tree-vet.sh",
-}
+// The registry stage runs the Go registry check of this module (VENUE_PLAN_MODULE): the scratch module holds none.
+var mergeTreeVetCIFiles = []string{"ci/check_go.sh", "ci/merge-tree-vet.sh"}
 
 const (
 	mtvStore     = "package store\n\ntype Store interface{ Get() int }\n\ntype Real struct{}\n\nfunc (Real) Get() int { return 1 }\n"
@@ -102,7 +100,7 @@ func (e *mtvEnv) run(t *testing.T, args ...string) cmdResult {
 	if e.repo.err != nil {
 		t.Fatal(e.repo.err)
 	}
-	env := inheritedEnv(nil, "TMPDIR="+e.tmp, "DEV_HEALTH_GO_CACHE="+e.goCache, "GIT_CONFIG_GLOBAL="+os.DevNull)
+	env := inheritedEnv(nil, "TMPDIR="+e.tmp, "DEV_HEALTH_GO_CACHE="+e.goCache, "GIT_CONFIG_GLOBAL="+os.DevNull, "VENUE_PLAN_MODULE="+e.root)
 	return freeSpec{dir: e.repo.dir, env: env}.run("bash", append([]string{filepath.Join(e.repo.dir, "ci", "merge-tree-vet.sh")}, args...)...)
 }
 
@@ -194,11 +192,11 @@ func TestMergeTreeVetScript(t *testing.T) {
 		t.Parallel()
 		e := newMTV(t)
 		e.makeMainAndPRs()
-		e.branch("pr-no-registry-script", "main0")
-		e.repo.git("rm", "-q", "ci/check_venue_oracle_registry.sh")
-		e.repo.git("commit", "-q", "-m", "delete the registry script")
-		r := e.run(t, "--base", "main1", "--head", "pr-no-registry-script")
-		must(t, r.code == 1 && has(r.stderr, "check_venue_oracle_registry.sh is missing"), r, "missing stage script")
+		e.branch("pr-no-stage-script", "main0")
+		e.repo.git("rm", "-q", "ci/check_go.sh")
+		e.repo.git("commit", "-q", "-m", "delete the stage script")
+		r := e.run(t, "--base", "main1", "--head", "pr-no-stage-script")
+		must(t, r.code == 1 && has(r.stderr, "FAIL vet: ci/check_go.sh is missing", "FAIL registry: ci/check_go.sh is missing"), r, "missing stage script")
 	})
 	for i, args := range [][]string{{}, {"--head"}, {"abc"}, {"--head", "nope-not-a-rev", "--base", "main0"}, {"1", "2"}} {
 		t.Run(fmt.Sprintf("usage error %d exits two", i), func(t *testing.T) {

@@ -22,11 +22,13 @@ import (
 // venue tests by name.
 
 var oracleCIFiles = []string{
-	"ci/check_go.sh", "ci/reap-testcontainers-session.sh", "ci/check_venue_oracle_registry.sh", "ci/venue_oracle_discovery.awk", "ci/venue_oracle_names.awk",
-	"ci/venue_oracle_proof.awk", "ci/lib/venue_oracle_registry.sh",
+	"ci/check_go.sh", "ci/reap-testcontainers-session.sh",
 }
 
 const oracleStandInGo = `#!/usr/bin/env bash
+if [ "$1" = run ] && [ -n "${FAKE_PLAN_FAIL:-}" ]; then
+  case " $* " in *" plan "*) cat > /dev/null; printf '#leg\t1\t1\t60\n'; exit 1 ;; esac
+fi
 if [ "$1" != "test" ]; then exec "%s" "$@"; fi
 allargs="$*"
 pattern=""; pkg=""

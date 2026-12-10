@@ -566,7 +566,7 @@ run_providersync_bounded() {
 usage() {
   # Backticks in the literal help text document commands; they are not substitutions.
   # shellcheck disable=SC2016
-  printf '%s\n' 'Usage: ci/check_go.sh [auth [STAGE]|fmt|vet|test|race|venue-oracles [SHARD COUNT]|venue-oracle-skips JSON_LOG LEDGER NAME...|venue-oracle-plan COUNT|ci-leg LEG [SHARD COUNT]|ci-leg-warm all build|race|test-shard-plan SHARD COUNT|test-shard-split-list SHARD COUNT|race-shard-plan SHARD COUNT|race-excluded-shard-plan SHARD COUNT|race-excluded-receipts JSON...|test-shard-wall-guard SHARD COUNT WALL LOGFILE|test-shard-unweighted-guard SHARD COUNT LOGFILE|security-fresh-receipt RAN JSON...|security-fresh-split PKG...|build|contract|ratchets|race-weights-rows|multi-replica-workers|job-timeout MINUTES|job-start|integration-vet|integration-coverage|integration-shard-plan|integration-prepull|integration-shard|integration|fast|ci|all]
+  printf '%s\n' 'Usage: ci/check_go.sh [auth [STAGE]|fmt|vet|test|race|venue-oracles [SHARD COUNT]|venue-oracle-skips JSON_LOG LEDGER NAME...|venue-oracle-plan COUNT|venue-oracle-registry|ci-leg LEG [SHARD COUNT]|ci-leg-warm all build|race|test-shard-plan SHARD COUNT|test-shard-split-list SHARD COUNT|race-shard-plan SHARD COUNT|race-excluded-shard-plan SHARD COUNT|race-excluded-receipts JSON...|test-shard-wall-guard SHARD COUNT WALL LOGFILE|test-shard-unweighted-guard SHARD COUNT LOGFILE|security-fresh-receipt RAN JSON...|security-fresh-split PKG...|build|contract|ratchets|race-weights-rows|multi-replica-workers|job-timeout MINUTES|job-start|integration-vet|integration-coverage|integration-shard-plan|integration-prepull|integration-shard|integration|fast|ci|all]
 
   auth   (CHAOS-4887) The Auth Control Plane gates over the auth packages ALONE: gofmt, vet, test,
          -race, the production-middleware stack test (G-69, must log its marker), one fuzz run per
@@ -593,9 +593,9 @@ usage() {
          package since CHAOS-6724): the verb
          validates it against discovery and against every Test*VenueOracle*
          by name before starting anything.
-         The static half of that validation is ci/check_venue_oracle_registry.sh
-         (no Go toolchain, containers or Python), run on every PR by
-         the Go tooling checks.
+         The static half of that validation is the registry verb of
+         internal/cigates/venueplan (no containers or Python), run on every PR
+         by its Go unit cells.
          `venue-oracles SHARD COUNT` (CHAOS-6574) runs the SHARD-th of COUNT
          slices of the registry rows marked run, cost-balanced by the measured
          seconds in ci/venue_oracle_weights.d/ (internal/cigates/venueplan, the
@@ -629,6 +629,12 @@ usage() {
          Print the cost-balanced plan of COUNT legs: every run row with its leg
          and weight, then one "#leg" line per leg (rows, predicted seconds).
          Needs no Go, containers or Python.
+  venue-oracle-registry
+         The static venue-oracles registry check (internal/cigates/venueplan):
+         every venue test found by structure or by name is in
+         ci/venue_oracle_registry.d/, every row names a real test, every run row
+         can write a proof, and every trigger row is sound. Needs no containers
+         or Python.
   ci-leg LEG [SHARD COUNT]
          One parallel slice of `ci` for the go-quality workflow (CHAOS-6690).
          GO_QUALITY_SELECTION_FILE (the go-quality-plan verdict) narrows the test
@@ -2375,7 +2381,7 @@ check_ci_leg_warm_all() {
 # per venue test. Discovery (below) is the CROSS-CHECK that keeps the registry
 # honest: the verb fails before running anything when a test found by
 # structure or by a Test*VenueOracle* name is not registered, or a registered
-# test does not exist (ci/lib/venue_oracle_registry.sh).
+# test does not exist (internal/cigates/venueplan, the registry verb).
 #
 # Discovery is by the harness, never by a test's name or a hardcoded list:
 # in every package that has a *_test.go importing
@@ -2391,7 +2397,7 @@ check_ci_leg_warm_all() {
 # wrapped signatures and cross-file helpers). The match is by name within
 # the package, so it can only err towards discovering too much, and a
 # wrongly discovered test fails the verb loudly (no proof), never silently.
-# The one opt-out is VENUE_ORACLE_LOCAL_ONLY_MARKER directly above a test,
+# The one opt-out is the local-only marker (//venueoracle:local-only) directly above a test,
 # logged by name and counted in the summary; a harness package that runs
 # no test at all fails the verb. Tests run one `go test` invocation per
 # package.
@@ -2427,16 +2433,13 @@ check_ci_leg_warm_all() {
 # has a legitimate reason to skip under it. Each package also gets its own
 # proof subdirectory, not one shared namespace, so two DIFFERENT packages
 # with a same-named test can't let one satisfy the other's check.
-# VENUE_ORACLE_LOCAL_ONLY_MARKER, on the line directly above a test
+# The local-only marker (//venueoracle:local-only), on the line directly above a test
 # function, keeps that one test out of this verb: it is for a test that
 # needs something hosted CI does not hold (a real Stripe test-mode key) and
 # skips without it. The marker is named in the log, never silent.
-# The registry functions (VENUE_ORACLE_LOCAL_ONLY_MARKER, discovery,
-# check_venue_oracle_registry) live in ci/lib/venue_oracle_registry.sh so the
-# static check runs on a host with no Go toolchain (ci/check_venue_oracle_
-# registry.sh, called by the Go tooling checks).
-# shellcheck source=ci/lib/venue_oracle_registry.sh
-. "${ROOT}/ci/lib/venue_oracle_registry.sh"
+# The registry (its rows, the trigger rows, discovery and the cross-check) is
+# read by internal/cigates/venueplan (venue_registry below), standard library
+# only, so it compiles alone.
 
 # The venue-oracles shard plan (CHAOS-6891). A leg used to be every COUNT-th row of
 # the sorted registry, blind to what a row costs: the legs' test time ranged 1677s
@@ -2454,7 +2457,7 @@ VENUE_ORACLE_WEIGHTS="${ROOT}/ci/venue_oracle_weights.d"
 # venue_oracle_run_rows prints every registry `run` row as "<package dir>\t<test>",
 # sorted by (package, test).
 venue_oracle_run_rows() {
-  venue_oracle_registry_rows | LC_ALL=C sort -k1,1 -k2,2 | awk '$3 == "run" { printf "%s\t%s\n", $1, $2 }'
+  venue_registry rows | LC_ALL=C sort -k1,1 -k2,2 | awk '$3 == "run" { printf "%s\t%s\n", $1, $2 }'
 }
 # venue_plan plan COUNT | slice SHARD COUNT: the leg planner (internal/cigates/venueplan, standard library only, so it
 # compiles alone) over the "<package dir>\t<test>" rows on stdin: `plan` prints every row with its leg and weight plus
@@ -2465,6 +2468,14 @@ venue_plan() {
   shift
   (cd "${VENUE_PLAN_MODULE:-${ROOT}}" && "${GO_ENV_OFF[@]}" GOWORK=off go run -mod=readonly -trimpath ./internal/cigates/venueplan/cmd/venueplan \
     "${verb}" --weights "${VENUE_ORACLE_WEIGHTS}" "$@")
+}
+# venue_registry rows | triggers | registry: the registry of this tree (internal/cigates/venueplan): `rows` prints every
+# row as "<package dir> <test> <run|local>" in file order (callers sort), `triggers` every trigger row tab-separated, and
+# `registry` checks the registry against discovery, the proof reach and the trigger rows. Each fails on a file it
+# refuses, naming it on stderr.
+venue_registry() {
+  (cd "${VENUE_PLAN_MODULE:-${ROOT}}" && "${GO_ENV_OFF[@]}" GOWORK=off go run -mod=readonly -trimpath ./internal/cigates/venueplan/cmd/venueplan \
+    "$1" --root "${ROOT}")
 }
 
 # check_venue_oracles [SHARD COUNT] (CHAOS-6574). With no arguments it runs every
@@ -2689,7 +2700,7 @@ check_venue_oracles() {
     # The package directory of every changed path (a path under .../testdata belongs to the package
     # above it), for the closure rule of venue_oracle_changed_selects.
     VENUE_CHANGED_DIRS="$(venue_oracle_changed_dirs "${changed}")"
-    VENUE_TRIGGER_ROWS="$(venue_oracle_trigger_rows)" \
+    VENUE_TRIGGER_ROWS="$(venue_registry triggers)" \
       || die "venue-oracles --changed: ci/venue_oracle_triggers.d/ could not be read (see above)"
   fi
   if [ -n "${shard}${shard_count}" ]; then
@@ -2727,7 +2738,7 @@ check_venue_oracles() {
     local list_dir list_name list_kind list_rows
     # The rows are read first, so a registry that cannot be read (or holds no run row) is an error: a loop fed by a process
     # substitution cannot see the failure of its producer and read it as "nothing selected".
-    list_rows="$(venue_oracle_registry_rows | LC_ALL=C sort -k1,1 -k2,2)" \
+    list_rows="$(venue_registry rows | LC_ALL=C sort -k1,1 -k2,2)" \
       || die "venue-oracles --changed: the registry ci/venue_oracle_registry.d/ could not be read (see above)"
     [ -n "$(printf '%s\n' "${list_rows}" | awk '$3 == "run"')" ] \
       || die "venue-oracles --changed: ci/venue_oracle_registry.d/ holds no run row, so nothing could ever be selected"
@@ -2745,7 +2756,7 @@ check_venue_oracles() {
   # The registry is what runs (CHAOS-6584): validate it against discovery and
   # against every Test*VenueOracle* by name FIRST, so a venue test nothing
   # registers fails here, before any container starts.
-  check_venue_oracle_registry >&2 || die "venue-oracles: ci/venue_oracle_registry.d/ disagrees with the tree (see above)"
+  venue_registry registry >&2 || die "venue-oracles: ci/venue_oracle_registry.d/ disagrees with the tree (see above)"
 
   local proof_dir dir kind name file names="" total=0 prev_pkg="" index
   local pkg_has_run=0 registered_runs=0 slice_file="" predicted_seconds="" leg_started
@@ -2760,8 +2771,14 @@ check_venue_oracles() {
     slice_file="${proof_dir}/slice.tsv"
     venue_oracle_run_rows | venue_plan slice "${shard}" "${shard_count}" > "${slice_file}" \
       || { rm -rf -- "${proof_dir}"; die "venue-oracles: could not plan the legs (see above)"; }
-    read -r _ predicted_seconds < <(venue_oracle_run_rows | venue_plan plan "${shard_count}" \
-      | awk -F'\t' -v shard="${shard}" '$1 == "#leg" && $2 == shard { print $3, $4 }')
+    # The plan's whole output is read after its exit status: a planner (or registry read) that fails after printing
+    # a "#leg" line must fail the leg, not leave it a prediction.
+    local plan_out
+    plan_out="$(venue_oracle_run_rows | venue_plan plan "${shard_count}")" \
+      || { rm -rf -- "${proof_dir}"; die "venue-oracles: could not plan the legs (see above)"; }
+    predicted_seconds="$(awk -F'\t' -v shard="${shard}" '$1 == "#leg" && $2 == shard { print $4 }' <<< "${plan_out}")"
+    [ -n "${predicted_seconds}" ] \
+      || { rm -rf -- "${proof_dir}"; die "venue-oracles: the plan of ${shard_count} legs has no #leg line for leg ${shard}"; }
   fi
 
   # Registry rows are sorted by package, so one package's rows are adjacent.
@@ -2807,7 +2824,7 @@ check_venue_oracles() {
         local_only+=("${name}")
         ;;
     esac
-  done < <(venue_oracle_registry_rows | LC_ALL=C sort -k1,1 -k2,2; printf '\001 \001 end\n')
+  done < <(venue_registry rows | LC_ALL=C sort -k1,1 -k2,2; printf '\001 \001 end\n')
 
   if [ "${registered_runs}" -eq 0 ]; then
     rm -rf -- "${proof_dir}"
@@ -5951,6 +5968,10 @@ case "${1:-all}" in
     [ -z "${skips_out}" ] || printf '%s\n' "${skips_out}"
     printf '%s\n' "${skips_out}" | venue_oracle_known_summary
     exit "${skips_rc}"
+    ;;
+  venue-oracle-registry)
+    [ "$#" -eq 1 ] || { printf 'venue-oracle-registry accepts no arguments\n' >&2; exit 2; }
+    venue_registry registry
     ;;
   venue-oracle-plan)
     [ "$#" -eq 2 ] || die "venue-oracle-plan accepts COUNT"

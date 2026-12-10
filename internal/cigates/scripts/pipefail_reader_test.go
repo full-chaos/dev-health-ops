@@ -388,7 +388,7 @@ func TestCiScriptsPipefailHaveNoEarlyExitReader(t *testing.T) {
 	root := repoRoot(t)
 	entries := pipefailReaderEntriesUnder(t, root)
 	scope := pipefailReaderScope(t, root, entries)
-	for _, want := range []string{"ci/check_go.sh", "ci/lib/venue_oracle_registry.sh", "ci/lib/e2e_fixture.sh", "ci/retry_test.sh", "ci/pull_base_image_test.sh", "ci/venue-main-alert.sh"} {
+	for _, want := range []string{"ci/check_go.sh", "ci/lib/e2e_fixture.sh", "ci/retry_test.sh", "ci/pull_base_image_test.sh", "ci/venue-main-alert.sh"} {
 		if _, ok := scope[want]; !ok {
 			t.Errorf("pipefail reader guard scans no %s: the scope is wrong (pipefail no longer set, or the source line moved)", want)
 		}

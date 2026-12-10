@@ -6,11 +6,27 @@ import (
 	"strconv"
 )
 
-const usage = "usage: venueplan plan --weights PATH COUNT | venueplan slice --weights PATH SHARD COUNT (rows \"<package dir>\\t<test>\" on stdin)"
+const usage = "usage: venueplan plan --weights PATH COUNT | venueplan slice --weights PATH SHARD COUNT (rows \"<package dir>\\t<test>\" on stdin) | venueplan registry|rows|triggers --root DIR"
 
-// Run is the venueplan command: "plan" prints the whole plan of COUNT legs, "slice" the rows of leg SHARD of COUNT. The
-// rows come on stdin. It returns the exit code: 0 done, 1 the rows could not be read or written, 2 a usage error.
+// registryVerbs are the verbs over the venue-oracles registry of the tree at --root.
+var registryVerbs = map[string]func(root string, stdout, stderr io.Writer) int{
+	"registry": CheckRegistry,
+	"rows":     WriteRegistryRows,
+	"triggers": WriteTriggerRows,
+}
+
+// Run is the venueplan command: "plan" prints the whole plan of COUNT legs, "slice" the rows of leg SHARD of COUNT (the
+// rows come on stdin); "registry" checks the venue-oracles registry against the tree, "rows" prints its rows and
+// "triggers" its trigger rows. It returns the exit code: 0 done, 1 a refusal or the rows could not be read or written,
+// 2 a usage error.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if verb := registryVerbs[firstArg(args)]; verb != nil {
+		if len(args) != 3 || args[1] != "--root" || args[2] == "" {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		return verb(args[2], stdout, stderr)
+	}
 	if len(args) < 3 || args[1] != "--weights" {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -19,8 +35,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	shard, count := 0, 0
 	switch {
 	case verb == "plan" && len(pos) == 1:
-		n, ok := positive(pos[0])
-		if !ok {
+		// The shell verb refused "", a non-digit and "0", so "00" plans every row on leg 1 and no leg.
+		n, ok := digits(pos[0])
+		if !ok || pos[0] == "0" {
 			fmt.Fprintf(stderr, "ERROR: venue-oracle-plan COUNT must be a positive integer, got '%s'\n", pos[0])
 			return 2
 		}
@@ -78,7 +95,9 @@ func digits(s string) (int, bool) {
 	return n, err == nil
 }
 
-func positive(s string) (int, bool) {
-	n, ok := digits(s)
-	return n, ok && n > 0
+func firstArg(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	return args[0]
 }

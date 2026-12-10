@@ -498,3 +498,11 @@ func TestGoQualityGatesReadTheirExpressionsAsTerms(t *testing.T) {
 		})
 	}
 }
+
+// A command line continued from a print line is an argument of the print, not the command.
+func TestLegsCommandIsNotAContinuationLine(t *testing.T) {
+	root := repoRoot(t)
+	const cmd = "          bash ci/go_quality_legs.sh \"${EVENT_NAME}\""
+	tree := plantTree(t, root, []string{legsWorkflow, legsScript, legsFile}, mutation{legsWorkflow, cmd, "          echo \"Planning matrix\" \\\n  " + cmd})
+	expectViolation(t, legSelectionViolations(t, tree), "step legs must run exactly")
+}

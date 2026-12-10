@@ -208,3 +208,19 @@ func TestIfMalformedExpressionsNeverMatch(t *testing.T) {
 		t.Errorf("ifHoldsGate refuses a well-formed expression")
 	}
 }
+
+// A blank inside a token or an operator, or an empty operand inside a negated group, is malformed, never a match.
+func TestIfMalformedTokensAndNestedOperandsNeverMatch(t *testing.T) {
+	if ifHoldsGate("matrix.name = = 'static'", "matrix.name == 'static'") {
+		t.Error("ifHoldsGate accepts a split == operator")
+	}
+	if ifValueSame("${{ github.event_na me }}", "${{ github.event_name }}") {
+		t.Error("ifValueSame accepts a blank inside a property name")
+	}
+	if ifHoldsGate("matrix.name == 'static' && !(true || )", "matrix.name == 'static'") {
+		t.Error("ifHoldsGate accepts an empty operand inside a negated group")
+	}
+	if !ifHoldsGate("matrix.name == 'static' && !(a || b) && contains(x, 'a = = b')", "matrix.name == 'static'") {
+		t.Error("ifHoldsGate must keep reading blanks inside quotes and after commas")
+	}
+}

@@ -260,3 +260,13 @@ func TestGoQualityLegsPlantedDefects(t *testing.T) {
 		})
 	}
 }
+
+// A nested case inside the ci arm ends at its own ;; and leaves the outer arm's later stages in the arm.
+func TestCiArmReadsPastANestedCase(t *testing.T) {
+	root := repoRoot(t)
+	const cg = "ci/check_go.sh"
+	const tail = "    check_multi_replica_workers\n    ;;\n  all)\n"
+	nested := "    check_multi_replica_workers\n    case \"${2:-}\" in\n      --verbose) set -x\n        ;;\n    esac\n    check_integration\n    ;;\n  all)\n"
+	tree := plantTree(t, root, []string{cg, ".github/workflows/go-quality.yml", "ci/go_quality_legs.json"}, mutation{cg, tail, nested})
+	expectViolation(t, qualityLegViolations(t, tree), "differ from `check_go.sh ci`", "check_integration")
+}

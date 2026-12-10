@@ -189,3 +189,12 @@ func TestMirrorIfGuardsAcceptReorderedTerms(t *testing.T) {
 		t.Fatalf("%s", strings.Join(d, "\n"))
 	}
 }
+
+// A control edits the command, never a comment line that names it.
+func TestReplaceInRunSkipsCommentLines(t *testing.T) {
+	j := yamlMap{"steps": []any{yamlMap{"run": "# Local command: bash x.sh\nbash x.sh"}}}
+	replaceInRun("bash x.sh", "true")(j)
+	if got := asString(stepsOf(j)[0]["run"]); got != "# Local command: bash x.sh\ntrue" {
+		t.Errorf("replaceInRun gave %q", got)
+	}
+}

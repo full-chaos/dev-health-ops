@@ -461,3 +461,31 @@ func plantWorkflow(t *testing.T, root, wf string, muts ...mutation) string {
 	t.Helper()
 	return plantTree(t, root, []string{wf}, muts...)
 }
+
+// A second retry after the paired one is a build-push action no first try consumes: it must be reported.
+func TestBuildPushRetryCensusRefusesAnUnpairedRetry(t *testing.T) {
+	root := rootOf(t)
+	const wf = ".github/workflows/docker-images.yml"
+	doc := loadWf(t, root, "docker-images.yml")
+	job := ""
+	for _, jn := range sortedKeys(jobsOf(doc)) {
+		for _, s := range stepsOf(jobsOf(doc)[jn]) {
+			if asString(s["id"]) == "build_retry" {
+				job = jn
+			}
+		}
+	}
+	doc = editJob(t, doc, job, func(j yamlMap) {
+		var steps []any
+		for _, s := range asList(j["steps"]) {
+			steps = append(steps, s)
+			if asString(asMap(s)["id"]) == "build_retry" {
+				again := deepCopyYAML(s).(yamlMap)
+				again["id"], again["if"] = "build_retry_again", "${{ steps.build.outcome=='failure' }}"
+				steps = append(steps, again)
+			}
+		}
+		j["steps"] = steps
+	})
+	expectViolation(t, buildPushRetryDefects(t, plantDoc(t, wf, doc)), "build_retry_again")
+}

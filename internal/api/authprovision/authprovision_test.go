@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -424,6 +425,83 @@ func TestA429CarriesItsRetryAfter(t *testing.T) {
 			}
 			if refused.RetryAfter != tc.want {
 				t.Fatalf("RetryAfter = %v, want %v", refused.RetryAfter, tc.want)
+			}
+		})
+	}
+}
+
+// serveCut answers every request with status and a chunked body that holds one complete chunk of body, then drops the
+// connection before the terminating chunk: the reader sees the whole text and then a read fault.
+func serveCut(t *testing.T, status int, body string) *Client {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		defer conn.Close()
+		_, _ = buf.WriteString("HTTP/1.1 " + strconv.Itoa(status) + " " + http.StatusText(status) + "\r\n" +
+			"Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n" +
+			strconv.FormatInt(int64(len(body)), 16) + "\r\n" + body + "\r\n")
+		_ = buf.Flush()
+	}))
+	t.Cleanup(server.Close)
+	base, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newWorkloadClient(t, base, time.Second)
+}
+
+func TestABodyReadFaultIsUnavailableWhateverTheStatus(t *testing.T) {
+	const body = `{"reason_code":"sso_domain_proof_not_found"}`
+	client := serveCut(t, http.StatusNotFound, body)
+	err := client.Deprovision(context.Background(), uuid.New(), uuid.New())
+	if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrRefused) {
+		t.Fatalf("a 404 cut before its last chunk = %v, want ErrUnavailable and no refusal", err)
+	}
+}
+
+func TestACompleteRefusalBodyIsStillARefusal(t *testing.T) {
+	client, _ := newClient(t, func(w http.ResponseWriter, _ seen) {
+		writeJSON(w, http.StatusNotFound, `{"reason_code":"sso_domain_proof_not_found"}`)
+	})
+	err := client.Deprovision(context.Background(), uuid.New(), uuid.New())
+	var refused *Refused
+	if !errors.As(err, &refused) || refused.Status != http.StatusNotFound || refused.Reason != "sso_domain_proof_not_found" {
+		t.Fatalf("a complete 404 = %v, want a Refused 404 sso_domain_proof_not_found", err)
+	}
+}
+
+func TestAReasonCodeWithADigitIsKept(t *testing.T) {
+	client, _ := newClient(t, func(w http.ResponseWriter, _ seen) {
+		writeJSON(w, http.StatusNotFound, `{"reason_code":"sso_domain_v2_not_found"}`)
+	})
+	err := client.Deprovision(context.Background(), uuid.New(), uuid.New())
+	if got := ReasonOf(err); got != "sso_domain_v2_not_found" {
+		t.Fatalf("ReasonOf = %q, want sso_domain_v2_not_found", got)
+	}
+}
+
+func TestAReasonCodeOffTheWirePatternIsEmptied(t *testing.T) {
+	for name, code := range map[string]string{
+		"uppercase":     "Sso_domain",
+		"leading digit": "2sso_domain",
+		"dash":          "sso-domain",
+		"one char":      "a",
+		"two chars":     "ab",
+		"too long":      "a" + strings.Repeat("b", 64),
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, _ := newClient(t, func(w http.ResponseWriter, _ seen) {
+				writeJSON(w, http.StatusConflict, `{"reason_code":"`+code+`"}`)
+			})
+			err := client.Deprovision(context.Background(), uuid.New(), uuid.New())
+			var refused *Refused
+			if !errors.As(err, &refused) || refused.Status != http.StatusConflict || refused.Reason != "" {
+				t.Fatalf("code %q = %v, want a Refused 409 with no reason", code, err)
 			}
 		})
 	}

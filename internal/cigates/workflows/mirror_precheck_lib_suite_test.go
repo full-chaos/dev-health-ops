@@ -125,7 +125,10 @@ func TestMirrorPrecheckLibSuiteRunsOnItsTrigger(t *testing.T) {
 	if d := mirrorSuiteDefects(loadWf(t, root, "mirror-test-images.yml")); len(d) > 0 {
 		t.Fatalf("%s", strings.Join(d, "\n"))
 	}
-	const pushLine = "  push:\n    branches: [main]\n    paths:\n"
+	const (
+		pushLine = "  push:\n    branches: [main]\n    paths:\n"
+		refGuard = "github.ref == 'refs/heads/main' &&"
+	)
 	for _, c := range []struct {
 		m    mutation
 		want string
@@ -150,7 +153,7 @@ func TestMirrorPrecheckLibSuiteRunsOnItsTrigger(t *testing.T) {
 	}{
 		{"precheck-lib-test", replaceInRun("bash ci/run_shell_tests.sh mirror-precheck-lib", "true"), "does not run"},
 		{"precheck-lib-test", func(j yamlMap) { j["needs"] = "precheck" }, "must not wait on another job"},
-		{"mirror", func(j yamlMap) { j["if"] = strings.Replace(asString(j["if"]), "github.ref == 'refs/heads/main' &&", "", 1) }, "publisher if differs from the base"},
+		{"mirror", func(j yamlMap) { j["if"] = strings.Replace(asString(j["if"]), refGuard, "", 1) }, "publisher if differs from the base"},
 		{"precheck-lib-test", func(j yamlMap) { asMap(j["permissions"])["packages"] = "write" }, "permissions must be exactly contents: read"},
 		{"precheck-lib-test", func(j yamlMap) { j["timeout-minutes"] = 6 }, "timeout-minutes of exactly 5"},
 		{"precheck-lib-test", func(j yamlMap) { j["timeout-minutes"] = 10 }, "timeout-minutes of exactly 5"},

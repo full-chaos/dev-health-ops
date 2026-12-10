@@ -277,6 +277,7 @@ func TestMirrorPublishGuardPlantedDefects(t *testing.T) {
 	ifReplace := func(from, to string) func(yamlMap) {
 		return func(j yamlMap) { j["if"] = strings.Replace(asString(j["if"]), from, to, 1) }
 	}
+	loginStep := yamlMap{"uses": "docker/login-action@v3"}
 	for _, c := range []struct {
 		name, job string
 		edit      func(yamlMap)
@@ -286,7 +287,7 @@ func TestMirrorPublishGuardPlantedDefects(t *testing.T) {
 		{"the mirror publishes on a pull_request again", "mirror", ifReplace("github.event_name == 'push'", "github.event_name == 'pull_request'"), "the mirror if must be the ref guard"},
 		{"the mirror job loses its own write", "mirror", func(j yamlMap) { j["permissions"] = yamlMap{"contents": "read"} }, "job mirror permissions must be exactly"},
 		{"the dry-run job gains write", "dry-run", func(j yamlMap) { asMap(j["permissions"])["packages"] = "write" }, "job dry-run holds packages: write"},
-		{"the dry-run job logs in", "dry-run", func(j yamlMap) { j["steps"] = append([]any{yamlMap{"uses": "docker/login-action@v3"}}, asList(j["steps"])...) }, "job dry-run must use no login action"},
+		{"the dry-run job logs in", "dry-run", func(j yamlMap) { j["steps"] = append([]any{loginStep}, asList(j["steps"])...) }, "job dry-run must use no login action"},
 		{"the dry-run job pushes", "dry-run", replaceInRun(`bash ci/verify_base_sources.sh "${OWNER}"`, "docker buildx imagetools create --tag ghcr.io/x/y:z docker.io/library/z"), "job dry-run runs a command that pushes"},
 		{"the dry-run job is gone from pull_request", "dry-run", func(j yamlMap) { j["if"] = "github.event_name == 'push'" }, "job dry-run must run on a pull_request only"},
 		{"another job gains write", "ratelimit-probe", func(j yamlMap) { j["permissions"] = yamlMap{"contents": "read", "packages": "write"} }, "job ratelimit-probe holds packages: write"},

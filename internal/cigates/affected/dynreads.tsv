@@ -321,7 +321,6 @@ internal/cigates/scripts	e2e_fixture_lib_test.go
 internal/cigates/scripts	golden_drift_test.go
 internal/cigates/scripts	heredoc_budget_test.go
 internal/cigates/scripts	local_validate_clickhouse_test.go
-internal/cigates/scripts	merge_tree_vet_script_test.go
 internal/cigates/scripts	oracle_selection_helpers_test.go
 internal/cigates/scripts	ported_contract_guards_test.go
 internal/cigates/scripts	posture_integration_test.go

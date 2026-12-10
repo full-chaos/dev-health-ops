@@ -276,7 +276,6 @@ internal/cigates/scripts	TestAuthCorpusQueueLiveClosureOnTheRealTree	9
 internal/cigates/scripts	TestAuthCorpusQueueRelevance	2
 internal/cigates/scripts	TestCiScriptsPipefailHaveNoEarlyExitReader	6
 internal/cigates/scripts	TestLocalValidateClickhouseGuardsFirePerPlantedDefect	3
-internal/cigates/scripts	TestMergeTreeVetScript	16
 internal/cigates/scripts	TestNoAbsoluteToolchainPathsInCIScripts	3
 internal/cigates/scripts	TestOracleChangedLegs	7
 internal/cigates/scripts	TestOracleLegPlan	3

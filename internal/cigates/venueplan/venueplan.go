@@ -110,7 +110,9 @@ func ParseWeights(text string) Weights {
 	return w
 }
 
-func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' }
+func isSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+}
 
 func blankOrComment(line string) bool {
 	i := 0

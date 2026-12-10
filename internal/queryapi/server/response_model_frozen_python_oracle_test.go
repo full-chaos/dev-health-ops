@@ -29,6 +29,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/sankey"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/workunitexplain"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/programoracle"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
 )
 
 // responseModelOracleRoute is one response_model route's Go response type
@@ -185,7 +186,7 @@ func TestInvestmentResponseIsThePythonResponsePlusTheDeclaredGoOnlyFields(t *tes
 		t.Fatalf("writeModelResponse: %v", err)
 	}
 	full.WriteString(recorder.Body.String())
-	if !strings.HasSuffix(strings.TrimSpace(full.String()), `"edges":[],"measure":"COUNT","denominator":23.0}`) {
+	if !strings.HasSuffix(strings.TrimSpace(full.String()), `"edges":[],"measure":"COUNT","denominator":23}`) {
 		t.Errorf("investment body = %s, want measure then denominator after the Python fields", full.String())
 	}
 	recorder = httptest.NewRecorder()
@@ -472,7 +473,7 @@ func TestExplainResponseIsThePythonResponsePlusTheDeclaredGoOnlyFields(t *testin
 		parts    []string
 	}{
 		{explain.Response{Drivers: []explain.Contributor{}, Contributors: []explain.Contributor{}, Repositories: &repositories, SourceURL: &sourceURL, HasData: true, HasPriorData: true}, []string{
-			`"repositories":[{"id":"repo-a","name":"webapp","value":3.0,"source_url":"https://github.com/acme/webapp"},{"id":"repo-b","name":null,"value":1.0,"source_url":null}]`,
+			`"repositories":[{"id":"repo-a","name":"webapp","value":3,"source_url":"https://github.com/acme/webapp"},{"id":"repo-b","name":null,"value":1,"source_url":null}]`,
 			`"source_url":"https://github.com/acme/webapp","has_data":true,"has_prior_data":true,"source":null,"link_tier":null,"rate_state":null,"evidence_basis":null}`,
 		}},
 		{explain.Response{Drivers: []explain.Contributor{}, Contributors: []explain.Contributor{}}, []string{`"repositories":null,"source_url":null,"has_data":false,"has_prior_data":false,"source":null,"link_tier":null,"rate_state":null,"evidence_basis":null}`}},
@@ -1073,7 +1074,7 @@ func TestQueryAPIResponseModelsMatchFrozenPython(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(item.goBody, want) {
+		if !sameJSONInOrder(item.goBody, want) {
 			at := 0
 			for at < len(item.goBody) && at < len(want) && item.goBody[at] == want[at] {
 				at++
@@ -1088,7 +1089,17 @@ func TestQueryAPIResponseModelsMatchFrozenPython(t *testing.T) {
 	if same == 0 {
 		t.Fatalf("no body compared equal")
 	}
-	t.Logf("%d routes, %d bodies byte-identical to FastAPI's response_model path", len(keys), same)
+	t.Logf("%d routes, %d bodies equal to FastAPI's response_model path in keys, key order and values", len(keys), same)
+}
+
+// sameJSONInOrder reports whether two JSON bodies are equal token by token
+// (venueoracle.EqualJSONTokens): keys, key order, strings and integers are
+// exact; a number with a fraction or an exponent compares by exact decimal
+// value, because the Go writer spells floats as encoding/json does and
+// pydantic-core as Python does.
+func sameJSONInOrder(goBody, pythonBody []byte) bool {
+	same, _ := venueoracle.EqualJSONTokens(goBody, pythonBody)
+	return same
 }
 
 func truncateOracleBody(text string) string {

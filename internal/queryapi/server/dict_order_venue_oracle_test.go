@@ -368,7 +368,7 @@ func TestVenueOracleQueryAPIDictOrder(t *testing.T) {
 			// ({"metric": "churn_loc", "value": 10.0}); Go serves the work-unit count. Both are replaced by one
 			// placeholder, and the seeded unit must be served as one work unit, so the comparison still reads every
 			// other key and the key order.
-			const goEffort = `"effort":{"metric":"work_units","value":1.0}`
+			const goEffort = `"effort":{"metric":"work_units","value":1}`
 			if !strings.Contains(goWritten, goEffort) {
 				t.Fatalf("%s: the seeded unit is not served as one work unit (%s): %s", tc.Name, goEffort, goWritten)
 			}
@@ -445,8 +445,8 @@ func TestVenueOracleQueryAPIDictOrder(t *testing.T) {
 			ledgerValidated++
 			continue
 		}
-		if recorder.Code != answer.Status || goBody != pythonBody {
-			t.Errorf("%s: DIFF\n python %d %s %s\n go     %d %s", tc.Name, answer.Status, pythonBody, answer.Error, recorder.Code, goBody)
+		if same, why := venueoracle.EqualJSONTokens([]byte(goBody), []byte(pythonBody)); recorder.Code != answer.Status || !same {
+			t.Errorf("%s: DIFF (%s)\n python %d %s %s\n go     %d %s", tc.Name, why, answer.Status, pythonBody, answer.Error, recorder.Code, goBody)
 			continue
 		}
 		if tc.Kind == "aggflame" && !strings.Contains(pythonBody, "Team A") {

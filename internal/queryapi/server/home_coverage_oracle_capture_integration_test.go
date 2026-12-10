@@ -13,7 +13,15 @@ import (
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
 )
+
+// chaos8509SameJSON compares two JSON texts token by token (venueoracle.EqualJSONTokens): a pin written from
+// a Python capture (0.0) and a served leaf (0) are equal by value; strings, keys and key order are exact.
+func chaos8509SameJSON(left, right string) bool {
+	same, _ := venueoracle.EqualJSONTokens([]byte(left), []byte(right))
+	return same
+}
 
 // chaos8509HomeCaptureDirEnv is set only by the venue workflow. It names an
 // existing, runner-private directory where the failing fixture pairs are kept
@@ -90,11 +98,11 @@ func captureCHAOS8509HomePair(t *testing.T, key chaos8169HomeNoDataLedgerKey, py
 	wantLeaves := chaos8509HomeCaptureDifferenceLeaves(policy, ledger)
 	legacyLeaves := 0
 	for _, entry := range ledger.Entries {
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); got != entry.Python {
+		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("CHAOS-8509 capture existing Python ledger %s = %s, want %s", entry.Path, got, entry.Python)
 			return
 		}
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); got != entry.Go {
+		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("CHAOS-8509 capture existing Go ledger %s = %s, want %s", entry.Path, got, entry.Go)
 			return
 		}
@@ -150,11 +158,11 @@ func captureCHAOS8509HomePair(t *testing.T, key chaos8169HomeNoDataLedgerKey, py
 			t.Errorf("CHAOS-8509 capture %s/%s path %s is absent", key.Oracle, key.Case, entry.Path)
 			return
 		}
-		if got := chaos8169JSONText(t, pythonValue); got != entry.Python {
+		if got := chaos8169JSONText(t, pythonValue); !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("CHAOS-8509 capture Python %s = %s, want %s", entry.Path, got, entry.Python)
 			return
 		}
-		if got := chaos8169JSONText(t, goValue); got != entry.Go {
+		if got := chaos8169JSONText(t, goValue); !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("CHAOS-8509 capture Go %s = %s, want %s", entry.Path, got, entry.Go)
 			return
 		}
@@ -198,7 +206,7 @@ func chaos8509ExistingStrictRoot(t *testing.T, python, goResponse *pyjson.Object
 	t.Helper()
 	pythonValue := chaos8169HomeValue(t, python, root.Path)
 	goValue := chaos8169HomeValue(t, goResponse, root.Path)
-	if got, want := chaos8169JSONText(t, goValue), chaos8169JSONText(t, pythonValue); got != want {
+	if got, want := chaos8169JSONText(t, goValue), chaos8169JSONText(t, pythonValue); !chaos8509SameJSON(got, want) {
 		t.Errorf("CHAOS-8509 capture existing strict root %s changed: Go %s, Python %s", root.Path, got, want)
 		return false
 	}

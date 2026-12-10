@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/jsonbody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
@@ -90,7 +91,7 @@ func parseEnvelope(raw []byte) (*BatchEnvelope, error) {
 			}
 			details[index] = item.PublicDict()
 		}
-		if _, err := pyjson.Marshal(details); err != nil {
+		if _, err := jsonbody.Marshal(details); err != nil {
 			return nil, unhandledError()
 		}
 		failure := newIngestError(http.StatusBadRequest, "invalid_envelope", "Malformed batch envelope")

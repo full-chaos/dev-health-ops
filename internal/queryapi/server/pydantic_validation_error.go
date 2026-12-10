@@ -43,6 +43,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/jsonbody"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
@@ -86,7 +87,7 @@ func writePydanticValidationError(w http.ResponseWriter, r *http.Request, orgID 
 	}
 	body := pyjson.NewObject()
 	body.Set("detail", list)
-	if _, err := pyjson.Marshal(body); err != nil {
+	if _, err := jsonbody.Marshal(body); err != nil {
 		log.Printf("query-api: validation-error response is not renderable, answering 500 as FastAPI does: org_id=%s request_id=%s err=%v",
 			orgID, logSafeRequestID(envelopeRequestID(r)), err)
 		policy.WriteDetail(w, http.StatusInternalServerError, "Internal Server Error", nil)

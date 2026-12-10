@@ -207,7 +207,7 @@ func chaos8169HomeDifferenceLeaves(left pyjson.Value, leftOK bool, right pyjson.
 		return out
 	}
 
-	if chaos8169JSONTextNoFail(left) != chaos8169JSONTextNoFail(right) {
+	if !chaos8509SameJSON(chaos8169JSONTextNoFail(left), chaos8169JSONTextNoFail(right)) {
 		return []string{path}
 	}
 	return nil
@@ -258,15 +258,15 @@ func assertCHAOS8169HomeNoDataLedger(t *testing.T, key chaos8169HomeNoDataLedger
 	goResponse := chaos8169HomeObject(t, goBody)
 
 	for _, entry := range ledger.Entries {
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); got != entry.Python {
+		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("%s ledger Python %s = %s, want %s", chaos8169HomeNoDataLedgerTicket, entry.Path, got, entry.Python)
 		}
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); got != entry.Go {
+		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("%s ledger Go %s = %s, want %s", chaos8169HomeNoDataLedgerTicket, entry.Path, got, entry.Go)
 		}
 	}
 	for _, root := range ledger.StrictRoots {
-		if got, want := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, root.Path)), chaos8169JSONText(t, chaos8169HomeValue(t, python, root.Path)); got != want {
+		if got, want := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, root.Path)), chaos8169JSONText(t, chaos8169HomeValue(t, python, root.Path)); !chaos8509SameJSON(got, want) {
 			t.Errorf("%s %s changed outside the ledger: Go %s, Python %s", chaos8169HomeNoDataLedgerTicket, root.Path, got, want)
 		}
 		chaos8169HomeStrictRoot(t, python, root)

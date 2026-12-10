@@ -15,6 +15,7 @@ import (
 	chdriver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/jsonbody"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
@@ -85,7 +86,7 @@ func object(pairs ...pyjson.Value) *pyjson.Object {
 }
 
 func write(w http.ResponseWriter, status int, body *pyjson.Object) {
-	payload, _ := pyjson.Marshal(body) // string values only; cannot fail
+	payload, _ := jsonbody.Marshal(body) // string values only; cannot fail
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 	w.WriteHeader(status)

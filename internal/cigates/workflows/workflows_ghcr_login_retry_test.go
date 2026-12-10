@@ -227,3 +227,20 @@ func TestGhcrRetryShapeCheckerCatchesPlantedDefects(t *testing.T) {
 		}
 	}
 }
+
+func TestGhcrRetryShapeCheckerAcceptsReflowedForms(t *testing.T) {
+	variants := []func(s []any){
+		func(s []any) { asMap(s[2])["if"] = "${{ steps.ghcr_login.outcome=='failure' }}" },
+		func(s []any) { asMap(s[2])["if"] = "(steps.ghcr_login.outcome == 'failure')\n" },
+		func(s []any) { asMap(s[2])["run"] = "# retried with backoff\n" + ghcrFallbackRun + "\n" },
+		func(s []any) { asMap(s[4])["if"] = "${{ always() }}" },
+		func(s []any) { asMap(s[4])["run"] = "echo logging out\n" + ghcrLogoutRun + " # always\n" },
+	}
+	for i, mutate := range variants {
+		job := goodGhcrJob()
+		mutate(job["steps"].([]any))
+		if got := ghcrRetryOffenders(job); len(got) != 0 {
+			t.Errorf("variant %d: want no offender, got %v", i, got)
+		}
+	}
+}

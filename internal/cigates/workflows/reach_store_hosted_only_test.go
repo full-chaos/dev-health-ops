@@ -14,7 +14,17 @@ import (
 
 const reachStoreHostedIf = "steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted' && matrix.name == 'plan-reads'"
 
+// CHAOS-15209: the store is also uploaded as the artifact reach-store, by a push to main on the GitHub-hosted plan-reads
+// leg only, so a plan job can read the store of the newest main push when actions/cache has evicted it.
+const uploadActionSHA = "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+
 const reachKeyOutput = "${{ steps.reach-key.outputs.key }}"
+
+const reachStorePath = "${{ runner.temp }}/plan-reads-reach"
+
+// The save and the upload run on one exact condition: a push to main that passed so far, on the GitHub-hosted plan-reads
+// leg of this repository. A census of its parts would pass an added "|| always()" or "&& false".
+const reachStorePushIf = "success() && " + reachStoreHostedIf + " && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'"
 
 func reachStoreViolations(t *testing.T, root string) []string {
 	t.Helper()
@@ -22,7 +32,7 @@ func reachStoreViolations(t *testing.T, root string) []string {
 	add := func(f string, a ...any) { out = append(out, "go-quality.yml: "+fmt.Sprintf(f, a...)) }
 	steps := stepsOf(jobsOf(loadWf(t, root, "go-quality.yml"))["go-quality-leg"])
 	var restore, save, hash yamlMap
-	exports, hashes := 0, 0
+	exports, hashes, uploads := 0, 0, 0
 	for _, s := range steps {
 		w := asMap(s["with"])
 		path := asString(w["path"])
@@ -46,6 +56,43 @@ func reachStoreViolations(t *testing.T, root string) []string {
 			if strings.Contains(path, "/mnt/") || strings.Contains(path, "go-cache") {
 				add("the reach store path %q is on the pool's shared hostPath", path)
 			}
+			kind := "restore"
+			if usesAction(s, "actions/cache/save") {
+				kind = "save"
+			}
+			if path != reachStorePath {
+				add("the reach store %s path %q must be %s", kind, path, reachStorePath)
+			}
+		}
+		if usesAction(s, "actions/upload-artifact") && (strings.Contains(path, "plan-reads-reach") || strings.Contains(asString(w["name"]), "reach-store")) {
+			uploads++
+			if path != reachStorePath {
+				add("the reach store upload path %q must be %s", path, reachStorePath)
+			}
+			if ifc != reachStorePushIf {
+				add("the reach store upload condition must be exactly %q, got %q", reachStorePushIf, ifc)
+			}
+			want := "actions/upload-artifact@" + uploadActionSHA
+			if got := asString(s["uses"]); got != want {
+				add("the reach store upload step must be pinned to %s (got %q)", want, got)
+			}
+			if got := asString(w["name"]); got != "reach-store" {
+				add("the reach store upload must name the artifact reach-store (got %q)", got)
+			}
+			if got := fmt.Sprint(w["retention-days"]); got != "30" {
+				add("the reach store upload must keep the artifact 30 days (got %q)", got)
+			}
+			if got := asString(w["if-no-files-found"]); got != "error" {
+				add("the reach store upload must fail on an empty store (if-no-files-found: error, got %q)", got)
+			}
+			for _, part := range []string{"success()", reachStoreHostedIf, "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "github.repository == 'full-chaos/dev-health-ops'"} {
+				if !strings.Contains(ifc, part) {
+					add("the reach store upload condition %q does not hold %s", ifc, part)
+				}
+			}
+			if strings.Contains(ifc, "pull_request") || strings.Contains(ifc, "merge_group") {
+				add("the reach store upload condition %q lets a pull request or the merge queue write it", ifc)
+			}
 		}
 		if strings.Contains(asString(s["run"]), "PLAN_READS_REACH_CACHE=") {
 			exports++
@@ -67,8 +114,26 @@ func reachStoreViolations(t *testing.T, root string) []string {
 	if _, ok := asMap(asMap(jobsOf(loadWf(t, root, "go-quality.yml"))["go-quality-leg"])["env"])["PLAN_READS_REACH_CACHE"]; ok {
 		add("PLAN_READS_REACH_CACHE is set at job level: every leg, the self-hosted ones too, would use a store")
 	}
-	if restore == nil || save == nil || hash == nil || exports != 1 || hashes != 1 {
-		add("want one key/export step, one restore and one save of the reach store (got restore=%v save=%v export=%v exports=%d keys=%d)", restore != nil, save != nil, hash != nil, exports, hashes)
+	// Exactly one step of all workflows uploads an artifact named reach-store: the go-quality-leg upload above.
+	producers := 0
+	for _, name := range workflowNames(t, root) {
+		for job, jv := range jobsOf(loadWf(t, root, name)) {
+			for _, st := range stepsOf(jv) {
+				if !usesAction(st, "actions/upload-artifact") || !strings.Contains(asString(asMap(st["with"])["name"]), "reach-store") {
+					continue
+				}
+				producers++
+				if name != "go-quality.yml" || job != "go-quality-leg" {
+					add("step %q of %s:%s uploads an artifact named reach-store: only the go-quality-leg upload may", asString(st["name"]), name, job)
+				}
+			}
+		}
+	}
+	if producers != 1 {
+		add("want one step that uploads an artifact named reach-store in all workflows, got %d", producers)
+	}
+	if restore == nil || save == nil || hash == nil || exports != 1 || hashes != 1 || uploads != 1 {
+		add("want one key/export step, one restore, one save and one artifact upload of the reach store (got restore=%v save=%v export=%v exports=%d keys=%d uploads=%d)", restore != nil, save != nil, hash != nil, exports, hashes, uploads)
 		return out
 	}
 	// A merge-queue run and a push to main must not read a store: the restore is pull_request only, and the tool is told to
@@ -96,6 +161,9 @@ func reachStoreViolations(t *testing.T, root string) []string {
 		}
 	}
 	cond := asString(save["if"])
+	if got := strings.Join(strings.Fields(cond), " "); got != reachStorePushIf {
+		add("the reach store save condition must be exactly %q, got %q", reachStorePushIf, got)
+	}
 	for _, part := range []string{"success()", "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "runner.environment == 'github-hosted'"} {
 		if !strings.Contains(cond, part) {
 			add("the reach store save condition %q does not hold %s", cond, part)
@@ -119,10 +187,10 @@ func reachStoreViolations(t *testing.T, root string) []string {
 					continue
 				}
 				id := asString(st["id"])
-				if name == "go-quality.yml" && job == "go-quality-leg" && (id == "reach-key" || id == "reach-store" || usesAction(st, "actions/cache/save")) {
+				if name == "go-quality.yml" && job == "go-quality-leg" && (id == "reach-key" || id == "reach-store" || usesAction(st, "actions/cache/save") || usesAction(st, "actions/upload-artifact")) {
 					continue
 				}
-				add("step %q of %s:%s names the reach store: only the key step, the restore and the save may", asString(st["name"]), name, job)
+				add("step %q of %s:%s names the reach store: only the key step, the restore, the save and the artifact upload may", asString(st["name"]), name, job)
 			}
 		}
 	}
@@ -139,6 +207,7 @@ func TestReachStorePlantedDefectsAreCaught(t *testing.T) {
 	files := []string{gq}
 	const prOnly = " && github.event_name == 'pull_request'"
 	const looseHosted = "steps.relevance.outputs.relevant == 'true' && matrix.name == 'plan-reads'"
+	const uploadIf = "          success() && steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted' && matrix.name == 'plan-reads'\n          && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'\n        continue-on-error: true\n        uses: actions/upload-artifact"
 	const restoreTail = "          key: ${{ steps.reach-key.outputs.key }}\n\n      - name: Set up Helm"
 	cases := []struct {
 		name string
@@ -161,6 +230,21 @@ func TestReachStorePlantedDefectsAreCaught(t *testing.T) {
 		{"the save pinned to another sha", mutation{gq, "actions/cache/save@" + cacheActionSHA + " # v6.1.0\n        with:\n          path: ${{ runner.temp }}/plan-reads-reach", "actions/cache/save@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        with:\n          path: ${{ runner.temp }}/plan-reads-reach"}, "must be pinned to"},
 		{"the save names no repository", mutation{gq, " && github.repository == 'full-chaos/dev-health-ops'\n        uses: actions/cache/save", "\n        uses: actions/cache/save"}, "does not name the repository"},
 		{"the coarse key has no version prefix", mutation{gq, "REACH_KEY: plan-reads-reach-v3-", "REACH_KEY: "}, "plan-reads-reach-v<N>"},
+		{"the upload also on pull requests", mutation{gq, uploadIf, strings.Replace(uploadIf, "          && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository", "          && github.repository", 1)}, "github.event_name == 'push'"},
+		{"the upload not on main", mutation{gq, uploadIf, strings.Replace(uploadIf, " && github.ref == 'refs/heads/main'", "", 1)}, "github.ref == 'refs/heads/main'"},
+		{"the upload also on the pool", mutation{gq, uploadIf, strings.Replace(uploadIf, " && matrix.name == 'plan-reads'", "", 1)}, "does not hold"},
+		{"the upload without the repository guard", mutation{gq, uploadIf, strings.Replace(uploadIf, " && github.repository == 'full-chaos/dev-health-ops'", "", 1)}, "github.repository == 'full-chaos/dev-health-ops'"},
+		{"the upload without the success guard", mutation{gq, uploadIf, strings.Replace(uploadIf, "success() && ", "", 1)}, "success()"},
+		{"the upload pinned to a tag", mutation{gq, "actions/upload-artifact@" + uploadActionSHA + " # v7\n        with:\n          name: reach-store", "actions/upload-artifact@v7\n        with:\n          name: reach-store"}, "upload step must be pinned"},
+		{"the upload under another name", mutation{gq, "          name: reach-store\n", "          name: reach-store-x\n"}, "must name the artifact reach-store"},
+		{"the upload with a short retention", mutation{gq, "          path: ${{ runner.temp }}/plan-reads-reach\n          retention-days: 30", "          path: ${{ runner.temp }}/plan-reads-reach\n          retention-days: 1"}, "30 days"},
+		{"the upload tolerating an empty store", mutation{gq, "          retention-days: 30\n          if-no-files-found: error", "          retention-days: 30\n          if-no-files-found: warn"}, "fail on an empty store"},
+		{"the upload also on every event", mutation{gq, uploadIf, strings.Replace(uploadIf, "'full-chaos/dev-health-ops'\n        continue-on-error", "'full-chaos/dev-health-ops' || always()\n        continue-on-error", 1)}, "upload condition must be exactly"},
+		{"the upload never runs", mutation{gq, uploadIf, strings.Replace(uploadIf, "'full-chaos/dev-health-ops'\n        continue-on-error", "'full-chaos/dev-health-ops' && false\n        continue-on-error", 1)}, "upload condition must be exactly"},
+		{"the upload of another directory", mutation{gq, "          path: ${{ runner.temp }}/plan-reads-reach\n          retention-days: 30", "          path: ${{ runner.temp }}/plan-reads-reach-old\n          retention-days: 30"}, "upload path"},
+		{"the save of another directory", mutation{gq, "          path: ${{ runner.temp }}/plan-reads-reach\n          key: ${{ steps.reach-key.outputs.key }}\n\n      - name: Upload the plan-reads", "          path: ${{ runner.temp }}/plan-reads-reach-old\n          key: ${{ steps.reach-key.outputs.key }}\n\n      - name: Upload the plan-reads"}, "save path"},
+		{"a second reach-store upload in the leg", mutation{gq, "        run: bash ci/check_go.sh ci-leg ${{ matrix.args }}\n", "        run: bash ci/check_go.sh ci-leg ${{ matrix.args }}\n\n      - name: extra\n        uses: actions/upload-artifact@" + uploadActionSHA + "\n        with:\n          name: reach-store\n          path: go.mod\n"}, "artifact named reach-store"},
+		{"a reach-store upload in another job", mutation{gq, "      - name: Save the Go module and build caches (main pushes and the merge queue only)\n", "      - name: extra\n        uses: actions/upload-artifact@" + uploadActionSHA + "\n        with:\n          name: reach-store\n          path: go.mod\n\n      - name: Save the Go module and build caches (main pushes and the merge queue only)\n"}, "artifact named reach-store"},
 		{"the variable at job level", mutation{gq, "      # The default 600 s per-package go test timeout is too small for the pool.\n", "      PLAN_READS_REACH_CACHE: /mnt/go-cache/plan-reads\n      # The default 600 s per-package go test timeout is too small for the pool.\n"}, "set at job level"},
 	}
 	for _, c := range cases {

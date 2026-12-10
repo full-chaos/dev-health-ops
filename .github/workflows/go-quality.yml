@@ -607,6 +607,21 @@ jobs:
           path: ${{ runner.temp }}/plan-reads-reach
           key: ${{ steps.reach-key.outputs.key }}
 
+      - name: Upload the plan-reads call-graph store as an artifact (main pushes, GitHub-hosted plan-reads leg)
+        # CHAOS-15209: actions/cache evicts the entry within hours (the repo is over its cache cap). The plan jobs read the
+        # artifact of the newest main push by first-parent ancestry (ci/reach_store_fetch.sh, a later slice). Same condition
+        # as the cache save; a failed upload must not fail the leg (a miss only costs a recompute).
+        if: >-
+          success() && steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted' && matrix.name == 'plan-reads'
+          && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: reach-store
+          path: ${{ runner.temp }}/plan-reads-reach
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Install pinned shellcheck
         if: steps.relevance.outputs.relevant == 'true' && matrix.name == 'static'
         # CHAOS-4915. Installed, not assumed: the runner image ships its own

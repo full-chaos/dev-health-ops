@@ -114,6 +114,8 @@ FILES=(
   "${ROOT}/ci/check_venue_oracle_registry.sh"
   # executed-vs-skipped verdict of the main venue runs.
   "${ROOT}/ci/last-venue-run.sh"
+  # CHAOS-15209: fetches the plan-reads call-graph store artifact of the nearest main push.
+  "${ROOT}/ci/reach_store_fetch.sh"
   # CHAOS-9597: opens/updates/closes the one issue for the main venue state.
   "${ROOT}/ci/venue-main-alert.sh"
   "${ROOT}/ci/lib/venue_oracle_registry.sh"

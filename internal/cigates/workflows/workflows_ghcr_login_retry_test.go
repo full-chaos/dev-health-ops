@@ -315,3 +315,21 @@ func TestGhcrRetryShapeCheckerAcceptsReflowedForms(t *testing.T) {
 		}
 	}
 }
+
+// Bash splits words on space and tab only: a no-break space (U+00A0) is part of a word, so a line that starts with
+// one before # or echo is a command, and a command with one inside is another command.
+func TestRunIsCommandReadsBashBlanksOnly(t *testing.T) {
+	const want = "docker logout ghcr.io"
+	for _, run := range []string{
+		"docker\u00a0logout ghcr.io",
+		"\u00a0# note\ndocker logout ghcr.io",
+		"\u00a0echo done\ndocker logout ghcr.io",
+	} {
+		if runIsCommand(run, want) {
+			t.Errorf("runIsCommand(%q) = true: Bash reads U+00A0 as part of a word", run)
+		}
+	}
+	if !runIsCommand("\t docker  logout\tghcr.io \n# note\necho done", want) {
+		t.Error("runIsCommand must still read spaces and tabs as blanks")
+	}
+}

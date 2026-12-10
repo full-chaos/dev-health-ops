@@ -268,39 +268,60 @@ func TestAuthGrantNarrowingGuardCatchesEachPlant(t *testing.T) {
 
 	for _, p := range []struct {
 		name string
+		want []string
 		tree func(t *testing.T, d docTree) docTree
 	}{
-		{"G1_sso_digest_changed", func(t *testing.T, d docTree) docTree {
+		{"G1_sso_digest_changed", []string{"sso_provider_routes: ", "misses \"" + ssoDigest + "\""}, func(t *testing.T, d docTree) docTree {
 			return d.edit(t, authConfigPage, ssoDigest, grantPlantFlip(ssoDigest))
 		}},
-		{"G1b_org_writes_digest_changed", func(t *testing.T, d docTree) docTree {
+		{"G1b_org_writes_digest_changed", []string{"org_write_routes: ", "misses \"" + orgDigest + "\""}, func(t *testing.T, d docTree) docTree {
 			return d.edit(t, authConfigPage, orgDigest, grantPlantFlip(orgDigest))
 		}},
-		{"G2_retry_platform_roles_runbook", retryPlant(grantRunbook)},
-		{"G2_retry_workload_reader_config", retryPlant(authConfigPage)},
-		{"G2_retry_acr_migration", retryPlant(grantAcrMigration)},
-		{"G2_retry_acr_authority", retryPlant(grantAcrAuthority)},
-		{"G3_heading_and_section_in_html_comment", func(t *testing.T, d docTree) docTree {
+		{"G2_retry_platform_roles_runbook", []string{"platform_roles_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantRunbook)},
+		{"G2_retry_workload_reader_config", []string{"workload_reader_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(authConfigPage)},
+		{"G2_retry_acr_migration", []string{"acr_migration_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantAcrMigration)},
+		{"G2_retry_acr_authority", []string{"acr_authority_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantAcrAuthority)},
+		{"G3_heading_and_section_in_html_comment", []string{"sso_provider_routes: ", "missing section \"### SSO provider routes\""}, func(t *testing.T, d docTree) docTree {
 			d = d.edit(t, authConfigPage, "### SSO provider routes\n", "<!--\n### SSO provider routes\n")
 			return d.edit(t, authConfigPage, "### Organization write routes\n", "-->\n### Organization write routes\n")
 		}},
-		{"G3_old_text_in_comment_visible_text_loses_count", func(t *testing.T, d docTree) docTree {
+		{"G3_old_text_in_comment_visible_text_loses_count", []string{"sso_provider_routes: ", "net losses; UPDATE(updated_at) survives\""}, func(t *testing.T, d docTree) docTree {
 			d = d.edit(t, authConfigPage, "the digest of these 30 net losses", "the digest of these net losses")
 			return d.edit(t, authConfigPage, "### SSO provider routes\n", "### SSO provider routes\n\n<!-- 30 net losses; `UPDATE(updated_at)` survives -->\n")
 		}},
-		{"G4_rollback_step_2_reworded", func(t *testing.T, d docTree) docTree {
-			return grantPlantLine(t, d, grantRunbook, "2. Set `authService.platformRolesOwned: false`",
-				"2. Whenever authService.migrate.workloadReaderRoles changes, leave the acknowledgement empty.")
+		{"G4_rollback_rule_reworded", []string{"platform_roles_rollback: ", "misses \"the lost list decides\""}, func(t *testing.T, d docTree) docTree {
+			return d.edit(t, grantRunbook, "can give either pin's list or another list; the lost list decides.",
+				"can give either pin's list or another list, so leave the acknowledgement empty whenever the workload reader list changes.")
 		}},
-		{"G4_helper_comment_reworded", func(t *testing.T, d docTree) docTree {
+		{"G4_helper_comment_reworded", []string{"the SSO switch comment misses"}, func(t *testing.T, d docTree) docTree {
 			return d.edit(t, grantHelpers, "Off (the default) the role holds none of those route grants;\nUPDATE(updated_at) stays through the sign-in write grant.",
 				"With the switch off, the role retains no SSO provider grants.")
 		}},
+		{"G5_sso_digest_extended", []string{"sso_provider_routes: ", "misses \"" + ssoDigest + "\""}, func(t *testing.T, d docTree) docTree {
+			return d.edit(t, authConfigPage, ssoDigest, ssoDigest+"A")
+		}},
+		{"G5b_org_writes_digest_extended", []string{"org_write_routes: ", "misses \"" + orgDigest + "\""}, func(t *testing.T, d docTree) docTree {
+			return d.edit(t, authConfigPage, orgDigest, orgDigest+"A")
+		}},
+		{"G5c_platform_pin_test_name_extended", []string{"platform_roles_rollback: ", "misses \"TestThePlatformRolesOffAckDigest\""}, func(t *testing.T, d docTree) docTree {
+			return d.edit(t, grantRunbook, "`TestThePlatformRolesOffAckDigest` pins", "`TestThePlatformRolesOffAckDigest2` pins")
+		}},
 	} {
 		t.Run("plant/"+p.name, func(t *testing.T) {
-			if got := authGrantNarrowingProblems(p.tree(t, real)); len(got) == 0 {
+			got := authGrantNarrowingProblems(p.tree(t, real))
+			if len(got) == 0 {
 				t.Fatalf("planted defect %q: the guard found nothing", p.name)
 			}
+			for _, problem := range got {
+				matched := true
+				for _, w := range p.want {
+					matched = matched && strings.Contains(problem, w)
+				}
+				if matched {
+					return
+				}
+			}
+			t.Fatalf("planted defect %q: no problem names %q; got:\n%s", p.name, p.want, strings.Join(got, "\n"))
 		})
 	}
 }

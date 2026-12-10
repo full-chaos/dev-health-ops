@@ -410,7 +410,7 @@ func buildPushRetryDefects(t *testing.T, root string) []string {
 	for _, jn := range sortedKeysOf(jobs) {
 		steps := stepsOf(jobs[jn])
 		for i, s := range steps {
-			if !strings.HasPrefix(asString(s["uses"]), "docker/build-push-action@") || strings.Contains(asString(s["if"]), ".outcome == 'failure'") {
+			if !strings.HasPrefix(asString(s["uses"]), "docker/build-push-action@") || strings.Contains(ifCanon(asString(s["if"])), ".outcome == 'failure'") {
 				continue
 			}
 			seen++
@@ -425,7 +425,7 @@ func buildPushRetryDefects(t *testing.T, root string) []string {
 			}
 			n := steps[i+1]
 			if !strings.HasPrefix(asString(n["uses"]), "docker/build-push-action@") || asString(n["uses"]) != asString(s["uses"]) ||
-				!strings.HasPrefix(squash(asString(n["if"])), "steps."+id+".outcome == 'failure'") || boolish(n["continue-on-error"]) {
+				!ifHoldsGate(asString(n["if"]), "steps."+id+".outcome == 'failure'") || boolish(n["continue-on-error"]) {
 				out = append(out, fmt.Sprintf("%s step %q: the next step is not the same action gated on steps.%s.outcome == 'failure' without continue-on-error", jn, asString(s["name"]), id))
 				continue
 			}

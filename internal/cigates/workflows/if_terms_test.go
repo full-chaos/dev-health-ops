@@ -152,6 +152,7 @@ func TestIfSameIgnoresParenthesesAroundAComparisonOperand(t *testing.T) {
 		{"github.event_name == ('pull_request')", "github.event_name == 'pull_request'"},
 		{"${{ (github.ref) == 'refs/heads/main' && x }}", "x && github.ref == 'refs/heads/main'"},
 		{"((a)) != ( 'b' )", "a != 'b'"},
+		{"github.event.pull_request.title == ('A > B')", "github.event.pull_request.title == 'A > B'"},
 	}
 	for _, c := range same {
 		if !ifSame(c[0], c[1]) {

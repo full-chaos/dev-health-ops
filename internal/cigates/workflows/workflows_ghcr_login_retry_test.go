@@ -296,6 +296,22 @@ func TestGhcrRetryShapeCheckerCatchesPlantedDefects(t *testing.T) {
 			asMap(s[2])["run"] = "echo 'Dry run' <<'# EOF'\n" + ghcrFallbackRun + "\n# EOF\n"
 			return s
 		}, "no fallback step"},
+		{"logout after a printf whose format fails", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "printf 'Logging out of GHCR (100%)\\n'\n" + ghcrLogoutRun + "\n"
+			return s
+		}, "last step is not"},
+		{"fallback after a printf -v that clears its user", func(s []any) []any {
+			asMap(s[2])["run"] = "printf -v GHCR_USER '%s' ''\n" + ghcrFallbackRun + "\n"
+			return s
+		}, "no fallback step"},
+		{"logout after an escaped-space comment that chains", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "echo Logging\\ #1 && false &&\n" + ghcrLogoutRun + "\n"
+			return s
+		}, "last step is not"},
+		{"fallback inside an ANSI-C quoted echo", func(s []any) []any {
+			asMap(s[2])["run"] = "echo $'Retrying GHCR\\'\n" + ghcrFallbackRun + "\n# end of message'\n"
+			return s
+		}, "no fallback step"},
 		{"token in the logout run", func(s []any) []any {
 			asMap(s[len(s)-1])["run"] = "echo \"Registry token is ${{ secrets.GITHUB_TOKEN }}\"\n" + ghcrLogoutRun + "\n"
 			return s

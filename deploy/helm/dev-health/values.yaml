@@ -650,9 +650,9 @@ authService:
     #    with workloadReaderRoles empty). A pin holds only when that roll's
     #    exact loss set is known: the org writes pin when the runtime role
     #    held the switch's grants before the roll and they are the only loss;
-    #    the SSO providers pin when it held them and the loss is exactly the
-    #    30 it covers (all but UPDATE updated_at, which the sign-in write grant
-    #    keeps); the platform roles pins only when
+    #    the SSO providers pin when it held them and the whole pass has exactly
+    #    the pinned 30 net losses; UPDATE(updated_at) survives through the sign-in
+    #    write grant. The platform roles pins hold only when
     #    devhealth_api and devhealth_query_api are the session readers before and
     #    after the roll and both held the platform role reads before it, with an
     #    unchanged workloadReaderRoles and a platform-only loss in that roll;

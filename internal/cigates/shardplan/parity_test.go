@@ -132,7 +132,7 @@ func bashArray(t *testing.T, script, name string) []string {
 }
 
 // runAwk runs ci/<script> under awk in the C locale, as ci/check_go.sh runs it.
-func runAwk(root string, pc parityCase, summary string) (parityRun, error) {
+func runAwk(script string, pc parityCase, summary string) (parityRun, error) {
 	args := []string{}
 	for _, v := range pc.vars {
 		value := v[1]
@@ -141,7 +141,7 @@ func runAwk(root string, pc parityCase, summary string) (parityRun, error) {
 		}
 		args = append(args, "-v", v[0]+"="+value)
 	}
-	args = append(args, "-f", filepath.Join(root, "ci", pc.script))
+	args = append(args, "-f", script)
 	if pc.file != "" {
 		args = append(args, pc.file)
 	}
@@ -280,11 +280,41 @@ type parityInputs struct {
 // newParityInputs derives the package list from ci/go_race_weights.d: the race weights census (check_go.sh race-weights-rows,
 // TestEveryPackageOfTheRootModuleHasAWeightsRow) keeps exactly one file per package of the root module, so its keys are the
 // go list ./... of the root module, without running go list. The weights stream is race_weights_rows: every row of every file.
+// Each ci file has its own literal path, so the go.yml path filters see every file a case reads (TestGoWorkflowPathFilters).
 func newParityInputs(t *testing.T) parityInputs {
 	t.Helper()
 	root := repoRootHere(t)
 	in := parityInputs{root: root, tmp: t.TempDir()}
-	in.ci = func(name string) string { return filepath.Join(root, "ci", name) }
+	files := map[string]string{}
+	files["auth_race_integration_split_weights.tsv"] = filepath.Join(root, "ci", "auth_race_integration_split_weights.tsv")
+	files["auth_race_integration_splits.tsv"] = filepath.Join(root, "ci", "auth_race_integration_splits.tsv")
+	files["auth_race_integration_weights.tsv"] = filepath.Join(root, "ci", "auth_race_integration_weights.tsv")
+	files["auth_race_split_weights.tsv"] = filepath.Join(root, "ci", "auth_race_split_weights.tsv")
+	files["auth_race_splits.tsv"] = filepath.Join(root, "ci", "auth_race_splits.tsv")
+	files["check_go.sh"] = filepath.Join(root, "ci", "check_go.sh")
+	files["go_providersync_race_shard.awk"] = filepath.Join(root, "ci", "go_providersync_race_shard.awk")
+	files["go_providersync_race_weights.tsv"] = filepath.Join(root, "ci", "go_providersync_race_weights.tsv")
+	files["go_race_apart.tsv"] = filepath.Join(root, "ci", "go_race_apart.tsv")
+	files["go_race_missing_rows.awk"] = filepath.Join(root, "ci", "go_race_missing_rows.awk")
+	files["go_race_shard.awk"] = filepath.Join(root, "ci", "go_race_shard.awk")
+	files["go_race_solo.tsv"] = filepath.Join(root, "ci", "go_race_solo.tsv")
+	files["go_race_split_weights.tsv"] = filepath.Join(root, "ci", "go_race_split_weights.tsv")
+	files["go_race_splits.tsv"] = filepath.Join(root, "ci", "go_race_splits.tsv")
+	files["go_race_unweighted_slow.awk"] = filepath.Join(root, "ci", "go_race_unweighted_slow.awk")
+	files["go_race_weights.d"] = filepath.Join(root, "ci", "go_race_weights.d")
+	files["go_test_apart.tsv"] = filepath.Join(root, "ci", "go_test_apart.tsv")
+	files["go_test_pins.tsv"] = filepath.Join(root, "ci", "go_test_pins.tsv")
+	files["go_test_split_weights.tsv"] = filepath.Join(root, "ci", "go_test_split_weights.tsv")
+	files["go_test_splits.tsv"] = filepath.Join(root, "ci", "go_test_splits.tsv")
+	files["go_test_weights.tsv"] = filepath.Join(root, "ci", "go_test_weights.tsv")
+	files["race_excluded_packages.tsv"] = filepath.Join(root, "ci", "race_excluded_packages.tsv")
+	in.ci = func(name string) string {
+		path, ok := files[name]
+		if !ok {
+			t.Fatalf("the parity cell reads no ci file %s: add its literal path", name)
+		}
+		return path
+	}
 	dir := in.ci("go_race_weights.d")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -397,7 +427,7 @@ func (in parityInputs) planCases(t *testing.T) []parityCase {
 			{"pin", in.ci("go_test_pins.tsv")}, {"serial", "internal/gqlgenguard"}, {"serialx", "2"}, {"defw", "1"}}
 		cases = append(cases, shardCase(fmt.Sprintf("test %d/5 pins serialx no chain", s), v, all))
 	}
-		authPatterns := bashArray(t, in.ci("check_go.sh"), "AUTH_PACKAGES")
+	authPatterns := bashArray(t, in.ci("check_go.sh"), "AUTH_PACKAGES")
 	var auth []string
 	for _, p := range in.allPkgs {
 		key := strings.TrimPrefix(p, repoModule+"/")
@@ -536,6 +566,7 @@ func (in parityInputs) plantedCases(t *testing.T) []parityCase {
 	}
 	return cases
 }
+
 // scriptCases are the providersync slices, the missing-rows census and the unweighted-slow guard on the real tables.
 func (in parityInputs) scriptCases(t *testing.T) []parityCase {
 	t.Helper()
@@ -557,12 +588,12 @@ func (in parityInputs) scriptCases(t *testing.T) []parityCase {
 		cases = append(cases, parityCase{name: name, script: "go_providersync_race_shard.awk", vars: vars, input: listing})
 	}
 	for _, count := range []int{16, 3} {
-		for s := 1; s <= count; s++ {
-			ps(fmt.Sprintf("providersync %d/%d", s, count), [2]string{"shard", strconv.Itoa(s)}, [2]string{"count", strconv.Itoa(count)}, [2]string{"weights", psWeights})
+		for leg := 1; leg <= count; leg++ {
+			ps(fmt.Sprintf("providersync %d/%d", leg, count), [2]string{"shard", strconv.Itoa(leg)}, [2]string{"count", strconv.Itoa(count)}, [2]string{"weights", psWeights})
 		}
 	}
-	for s := 1; s <= 4; s++ {
-		ps(fmt.Sprintf("providersync %d/4 defw 7", s), [2]string{"shard", strconv.Itoa(s)}, [2]string{"count", "4"}, [2]string{"weights", psWeights}, [2]string{"defw", "7"})
+	for leg := 1; leg <= 4; leg++ {
+		ps(fmt.Sprintf("providersync %d/4 defw 7", leg), [2]string{"shard", strconv.Itoa(leg)}, [2]string{"count", "4"}, [2]string{"weights", psWeights}, [2]string{"defw", "7"})
 	}
 	empty := in.write(t, "empty.tsv", "# no row\n\n")
 	ps("providersync no weights", [2]string{"shard", "1"}, [2]string{"count", "2"})
@@ -577,13 +608,6 @@ func (in parityInputs) scriptCases(t *testing.T) []parityCase {
 	missing("missing rows no weights", withNew, [2]string{"mod", repoModule})
 	missing("missing rows empty weights", withNew, [2]string{"mod", repoModule}, [2]string{"weights", empty})
 
-	event := func(action, test, elapsed string) string {
-		s := `{"Time":"2026-12-10T00:00:00Z","Action":"` + action + `","Package":"p","Test":"` + test + `"`
-		if elapsed != "" {
-			s += `,"Elapsed":` + elapsed
-		}
-		return s + "}"
-	}
 	weighted := names[0]
 	mixed := in.write(t, "mixed.json", linesOf([]string{
 		event("run", "TestWarnA", ""), event("pass", "TestWarnA", "30"), event("pass", "TestWarnB", "44.99"),
@@ -660,7 +684,7 @@ func TestShardPlanMatchesTheAwk(t *testing.T) {
 						summary = filepath.Join(in.tmp, "summary-"+strconv.Itoa(i))
 					}
 				}
-				a, err := runAwk(in.root, pc, summary)
+				a, err := runAwk(in.ci(pc.script), pc, summary)
 				if err != nil {
 					outcomes[i].err = err
 					continue

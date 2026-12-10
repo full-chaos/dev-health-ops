@@ -43,23 +43,47 @@ var (
 	}
 )
 
-// caseBlock returns script from the first line start matches up to the next non-blank line indented no deeper.
-func caseBlock(script string, start *regexp.Regexp) (string, bool) {
+// caseArm returns a case arm from the line start matches through its own ;; (a nested case ... esac inside it is
+// skipped); an arm that falls through (;& or ;;&) is refused, since the next arm's commands run with it.
+func caseArm(script string, start *regexp.Regexp) (string, bool) {
 	a := start.FindStringIndex(script)
 	if a == nil {
 		return "", false
 	}
-	head := script[a[0]:a[1]]
-	indent := len(head) - len(strings.TrimLeft(head, " \t"))
-	off := a[1]
+	depth, off := 0, a[1]
 	for _, l := range strings.Split(script[a[1]:], "\n")[1:] {
 		off += len(l) + 1
-		if t := strings.TrimLeft(l, " \t"); t != "" && len(l)-len(t) <= indent {
-			return script[a[0] : off-len(l)-1], true
+		switch t := strings.Trim(l, " \t"); {
+		case caseOpen.MatchString(t):
+			depth++
+		case t == "esac" || strings.HasPrefix(t, "esac "):
+			depth--
+		case depth == 0 && strings.HasSuffix(t, ";&"):
+			return "", false
+		case depth == 0 && strings.HasSuffix(t, ";;"):
+			return script[a[0] : off-1], true
 		}
 	}
 	return "", false
 }
+
+// funcBody returns a function from the line start matches up to its closing brace at the start of a line.
+func funcBody(script string, start *regexp.Regexp) (string, bool) {
+	a := start.FindStringIndex(script)
+	if a == nil {
+		return "", false
+	}
+	b := funcEnd.FindStringIndex(script[a[1]:])
+	if b == nil {
+		return "", false
+	}
+	return script[a[0] : a[1]+b[0]], true
+}
+
+var (
+	caseOpen = regexp.MustCompile(`^case[ \t].*[ \t]in$`)
+	funcEnd  = regexp.MustCompile(`(?m)^\}[ \t]*$`)
+)
 
 func qualityLegViolations(t *testing.T, root string) []string {
 	t.Helper()
@@ -67,8 +91,8 @@ func qualityLegViolations(t *testing.T, root string) []string {
 	add := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
 	script := shellCode(readFile(t, filepath.Join(root, "ci/check_go.sh")))
 
-	ciBlock, ok1 := caseBlock(script, ciArm)
-	legBlock, ok2 := caseBlock(script, ciLegHead)
+	ciBlock, ok1 := caseArm(script, ciArm)
+	legBlock, ok2 := funcBody(script, ciLegHead)
 	if !ok1 || !ok2 {
 		add("could not read the `ci` case or check_ci_leg of ci/check_go.sh")
 	} else {
@@ -213,7 +237,7 @@ func qualityLegViolations(t *testing.T, root string) []string {
 		}
 	}
 
-	if !strings.Contains(func() string { b, _ := caseBlock(script, shardHead); return b }(), "check_race_excluded_receipts") {
+	if !strings.Contains(func() string { b, _ := funcBody(script, shardHead); return b }(), "check_race_excluded_receipts") {
 		add("check_test_shard no longer runs check_race_excluded_receipts: tests compiled out of the race leg would run nowhere")
 	}
 	var goEnvOff string

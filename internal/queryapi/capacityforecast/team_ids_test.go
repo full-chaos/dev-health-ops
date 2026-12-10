@@ -2,9 +2,12 @@ package capacityforecast
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/vektah/gqlparser/v2/gqlerror"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 )
@@ -29,6 +32,7 @@ func TestSelectedTeams(t *testing.T) {
 		{"two teams carry no label", model.CapacityForecastInput{TeamIds: []string{"a", "b"}}, []string{"a", "b"}, nil},
 		{"teamIds wins over teamId", model.CapacityForecastInput{TeamID: strPtr("z"), TeamIds: []string{"a", "b"}}, []string{"a", "b"}, nil},
 		{"repeats and empties collapse, order kept", model.CapacityForecastInput{TeamIds: []string{"b", "", "a", "b"}}, []string{"b", "a"}, nil},
+		{"whitespace-only ids are dropped beside a real id", model.CapacityForecastInput{TeamIds: []string{"  ", "a"}}, []string{"a"}, strPtr("a")},
 		{"repeats of one team are that team", model.CapacityForecastInput{TeamIds: []string{"a", "a"}}, []string{"a"}, strPtr("a")},
 	}
 	for _, tc := range cases {
@@ -126,12 +130,84 @@ func TestResolveForecastOneTeamKeepsTheSingleBind(t *testing.T) {
 	}
 }
 
-func TestResolveForecastNoTeamIsOrgWide(t *testing.T) {
-	_, client := runWith(t, &model.CapacityForecastInput{TeamIds: []string{"", ""}})
-	for index, statement := range client.statements {
-		if strings.Contains(statement, "{team_id") {
-			t.Errorf("statement %d filters on a team for an empty selection:\n%s", index, statement)
+func TestResolveForecastBlankOnlyTeamIDsReadNothing(t *testing.T) {
+	for name, input := range map[string]*model.CapacityForecastInput{
+		"empty strings":      {TeamIds: []string{"", ""}},
+		"one empty string":   {TeamIds: []string{""}},
+		"whitespace only":    {TeamIds: []string{"", " ", "\t"}},
+		"blank beats teamId": {TeamID: strPtr("team-z"), TeamIds: []string{""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input.HistoryDays, input.Simulations = 30, 50
+			client := &fakeClient{responses: []*fakeRowScanner{throughputRows(t, 2, 4, 6, 8, 10), backlogRows(30)}}
+			got, err := ResolveForecast(context.Background(), client, "org-7", input, day(t, "2026-09-01"))
+			if err != nil {
+				t.Fatalf("ResolveForecast: %v", err)
+			}
+			if got != nil {
+				t.Errorf("got a forecast %+v, want null: a blank-only selection names no team", got)
+			}
+			if len(client.statements) != 0 {
+				t.Errorf("a blank-only selection ran %d queries, want none:\n%v", len(client.statements), client.statements)
+			}
+		})
+	}
+}
+
+func TestResolveForecastBlankOnlyTeamIDsStillValidateSimulations(t *testing.T) {
+	scopes := map[string][]string{
+		"empty string":    {""},
+		"whitespace only": {"\t", " "},
+	}
+	for scopeName, teamIDs := range scopes {
+		for _, withTeamID := range []bool{false, true} {
+			for _, simulations := range []int{0, -1, maxSimulations + 1} {
+				name := fmt.Sprintf("%s teamId=%v simulations=%d", scopeName, withTeamID, simulations)
+				t.Run(name, func(t *testing.T) {
+					input := &model.CapacityForecastInput{TeamIds: teamIDs, HistoryDays: 30, Simulations: simulations}
+					if withTeamID {
+						input.TeamID = strPtr("team-z")
+					}
+					client := &fakeClient{responses: []*fakeRowScanner{throughputRows(t, 2, 4, 6, 8, 10), backlogRows(30)}}
+					got, err := ResolveForecast(context.Background(), client, "org-7", input, day(t, "2026-09-01"))
+					if got != nil {
+						t.Errorf("got a forecast %+v, want a rejection", got)
+					}
+					gqlErr, ok := err.(*gqlerror.Error)
+					if !ok {
+						t.Fatalf("error is %T (%v), want *gqlerror.Error", err, err)
+					}
+					if code, _ := gqlErr.Extensions["code"].(string); code != "BAD_USER_INPUT" {
+						t.Errorf("extensions.code = %v, want BAD_USER_INPUT", gqlErr.Extensions["code"])
+					}
+					if field, _ := gqlErr.Extensions["field"].(string); field != "simulations" {
+						t.Errorf("extensions.field = %v, want simulations", gqlErr.Extensions["field"])
+					}
+					if len(client.statements) != 0 {
+						t.Errorf("ran %d queries, want none:\n%v", len(client.statements), client.statements)
+					}
+				})
+			}
 		}
+	}
+}
+
+func TestResolveForecastNoTeamIsOrgWide(t *testing.T) {
+	for name, input := range map[string]*model.CapacityForecastInput{
+		"absent":    {},
+		"null":      {TeamIds: nil},
+		"empty":     {TeamIds: []string{}},
+		"blank mix": {TeamIds: []string{"", "team-a"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, client := runWith(t, input)
+			wantTeam := name == "blank mix"
+			for index, statement := range client.statements {
+				if got := strings.Contains(statement, "{team_id"); got != wantTeam {
+					t.Errorf("statement %d filters on a team: got %v, want %v:\n%s", index, got, wantTeam, statement)
+				}
+			}
+		})
 	}
 }
 

@@ -33,3 +33,11 @@ func TestTransportEscapesDoNotRelaxAnythingElse(t *testing.T) {
 		t.Error("an escaped & in a key was accepted")
 	}
 }
+
+func TestTransportEscapesMakeBothGraphQLEdgeBodiesAgree(t *testing.T) {
+	goBody := LiteralTransportEscapes([]byte(`{"subtitle":"Coverage \u0026 freshness"}`))
+	pythonBody := LiteralTransportEscapes([]byte(`{"subtitle":"Coverage & freshness"}`))
+	if same, why := EqualJSONTokens(goBody, pythonBody); !same {
+		t.Errorf("the two GraphQL-edge bodies differ after the rewrite: %s", why)
+	}
+}

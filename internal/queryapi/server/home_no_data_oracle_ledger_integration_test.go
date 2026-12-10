@@ -88,6 +88,8 @@ func chaos8169HomeValue(t *testing.T, object *pyjson.Object, path string) pyjson
 	return value
 }
 
+// chaos8169GraphQLHomeBody is data.home of a GraphQL-edge body, Python or Go. The GraphQL-edge transport writes & < >
+// in strings as escapes, so those three read as the characters (jsonraw.LiteralTransportEscapes); every other byte stays exact.
 func chaos8169GraphQLHomeBody(t *testing.T, body string) string {
 	t.Helper()
 	chaos8169HomeObject(t, body)
@@ -95,14 +97,7 @@ func chaos8169GraphQLHomeBody(t *testing.T, body string) string {
 	if !ok {
 		t.Fatalf("%s GraphQL response data.home is absent", chaos8169HomeNoDataLedgerTicket)
 	}
-	return string(home)
-}
-
-// chaos8169GraphQLPythonHomeBody is chaos8169GraphQLHomeBody for the recorded Python body, which the GraphQL transport
-// wrote with & < > as escapes; the pins hold the characters. The Go body and every REST body stay exact.
-func chaos8169GraphQLPythonHomeBody(t *testing.T, body string) string {
-	t.Helper()
-	return string(jsonraw.LiteralTransportEscapes([]byte(chaos8169GraphQLHomeBody(t, body))))
+	return string(jsonraw.LiteralTransportEscapes(home))
 }
 
 // chaos8169HomeRaw is the exact bytes of the value at a ledger path (/a/b/0), read from the body as written.

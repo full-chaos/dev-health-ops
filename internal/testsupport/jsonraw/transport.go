@@ -4,9 +4,9 @@ import "strings"
 
 // LiteralTransportEscapes rewrites the escapes u0026, u003c and u003e (any hex
 // case) inside the string VALUES of a JSON body to the characters & < >; every
-// other byte, member names included, stays. The GraphQL transport escapes & < >
-// in strings and the REST plane does not; apply it only to a GraphQL-edge
-// Python capture. A body that is not valid JSON is returned unchanged.
+// other byte, member names included, stays. The GraphQL-edge transport escapes & < >
+// in strings and the REST plane does not; apply it only to GraphQL-edge bodies,
+// both planes. A body that is not valid JSON is returned unchanged.
 func LiteralTransportEscapes(body []byte) []byte {
 	toks, err := scanJSONTokens(body)
 	if err != nil {

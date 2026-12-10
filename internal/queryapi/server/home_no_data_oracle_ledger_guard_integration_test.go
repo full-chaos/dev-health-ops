@@ -207,7 +207,7 @@ func chaos8169GraphQLEdgeHomeCapturedBodies(t *testing.T, name string) (string, 
 		if !json.Valid([]byte(response.Python)) || !json.Valid([]byte(response.Go)) {
 			t.Fatalf("hosted GraphQL %s capture is not valid JSON", name)
 		}
-		return chaos8169GraphQLPythonHomeBody(t, response.Python), chaos8169GraphQLHomeBody(t, response.Go)
+		return chaos8169GraphQLHomeBody(t, response.Python), chaos8169GraphQLHomeBody(t, response.Go)
 	}
 	t.Fatalf("hosted GraphQL Home capture has no %s pair", name)
 	return "", ""

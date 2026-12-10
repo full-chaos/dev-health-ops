@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
@@ -31,6 +32,7 @@ import (
 // disagreeing in its last bit is a row that can never be confirmed, on every
 // re-run, forever.
 func Percentile(values []float64, percentile float64) *float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.WorkItemPercentile)
 	if len(values) == 0 {
 		return nil
 	}

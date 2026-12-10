@@ -53,7 +53,6 @@ internal/testsupport/cacheinputs	repoinputs.go	deploy/helm/dev-health
 internal/testsupport/cacheinputs	repoinputs.go	internal/auth/authorization
 internal/testsupport/cacheinputs	repoinputs.go	internal/auth/authruntime
 internal/testsupport/cacheinputs	repoinputs.go	internal/auth/delegationinput
-internal/testsupport/cacheinputs	repoinputs.go	internal/auth/entitlement
 internal/testsupport/cacheinputs	repoinputs.go	internal/authzenforce
 internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/affected
 internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/affectedmatrix
@@ -68,7 +67,6 @@ internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/docmaketargets
 internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/docs
 internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/docstools
 internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/integrationshards
-internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/nopython
 internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/racescope
 internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/raceunweighted
 internal/testsupport/cacheinputs	repoinputs.go	internal/cigates/releasetag

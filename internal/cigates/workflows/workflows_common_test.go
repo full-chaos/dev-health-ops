@@ -343,7 +343,41 @@ func ifParseNorm(s string) *ifNode {
 	if strings.HasPrefix(s, "!(") && ifCloseOf(s, 1) == len(s)-1 {
 		s = "!(" + ifCanonNode(ifParseNorm(strings.TrimSpace(s[2:len(s)-1]))) + ")"
 	}
-	return &ifNode{atom: ifSpaceCmp(s)}
+	return &ifNode{atom: ifOperandParens(ifSpaceCmp(s))}
+}
+
+// ifOperandParens drops parentheses that wrap a whole operand of one comparison when the operand holds no operator.
+func ifOperandParens(a string) string {
+	for _, op := range []string{" == ", " != ", " <= ", " >= ", " < ", " > "} {
+		parts := ifSplit(a, op)
+		if len(parts) != 2 {
+			continue
+		}
+		for i, p := range parts {
+			for strings.HasPrefix(p, "(") && ifCloseOf(p, 0) == len(p)-1 && !strings.ContainsAny(ifUnquoted(p[1:len(p)-1]), "=!<>&|") {
+				p = strings.TrimSpace(p[1 : len(p)-1])
+			}
+			parts[i] = p
+		}
+		return parts[0] + op + parts[1]
+	}
+	return a
+}
+
+// ifUnquoted drops the single-quoted strings of s, so an operator character inside a string literal is data.
+func ifUnquoted(s string) string {
+	var b strings.Builder
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\'' {
+			inQuote = !inQuote
+			continue
+		}
+		if !inQuote {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
 }
 
 // ifSpaceCmp puts one space each side of ==, !=, <=, >=, < and > outside quotes.

@@ -44,22 +44,29 @@ func boolish(v any) bool {
 
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// runIsCommand reports whether a run value, comments and echo/printf lines aside, is the one command want: no
-// other command line and no line continuation, so a conditional, a heredoc or printf arguments never count.
+// runIsCommand reports whether a run value is the one command want: every other non-blank line is a comment or a lone
+// echo/printf whose arguments cannot run, chain, redirect or open a quote or heredoc that spans lines.
 func runIsCommand(run, want string) bool {
-	var cmds []string
-	for _, l := range strings.Split(shellCode(run), "\n") {
-		if strings.HasSuffix(strings.TrimRight(l, " \t"), "\\") {
+	n := 0
+	for _, raw := range strings.Split(run, "\n") {
+		l := strings.TrimSpace(raw)
+		switch {
+		case l == "" || strings.HasPrefix(l, "#"):
+		case printLineInert(l):
+		case squash(shellCode(l)) == want:
+			n++
+		default:
 			return false
 		}
 	}
-	for _, l := range strings.Split(shellCommands(run), "\n") {
-		if s := squash(l); s != "" {
-			cmds = append(cmds, s)
-		}
-	}
-	return len(cmds) == 1 && cmds[0] == want
+	return n == 1
 }
+
+// printLineInert reports whether a line is an echo of one literal: a single- or double-quoted string, or bare words,
+// with no backslash, $, %, backtick or quote inside, so it cannot fail, chain, assign or open a quote over lines.
+func printLineInert(l string) bool { return inertEcho.MatchString(l) }
+
+var inertEcho = regexp.MustCompile(`^echo +('[^'\\$%\x60"]*'|"[^"\\$%\x60']*"|[A-Za-z0-9 .,:_/+-]*)$`)
 
 func isGhcrLogin(step yamlMap) bool {
 	return isDockerLoginAction(step) && withString(step, "registry") == "ghcr.io"
@@ -125,6 +132,9 @@ func ghcrRetryOffenders(job yamlMap) []string {
 		}
 	}
 	last := steps[len(steps)-1]
+	if strings.Contains(asString(last["run"]), "${{") {
+		out = append(out, "the logout run text holds an expression; a logout needs none")
+	}
 	if !runIsCommand(asString(last["run"]), ghcrLogoutRun) {
 		out = append(out, "the last step is not `"+ghcrLogoutRun+"`")
 	} else if !ifSame(asString(last["if"]), "always()") {
@@ -246,6 +256,38 @@ func TestGhcrRetryShapeCheckerCatchesPlantedDefects(t *testing.T) {
 			asMap(s[2])["run"] = "cat <<'EOF'\n" + ghcrFallbackRun + "\nEOF\n"
 			return s
 		}, "no fallback step"},
+		{"logout after an echo that chains a condition", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "echo \"Logging out\" && [ \"${RUNNER_DEBUG:-0}\" = 1 ] &&\n  " + ghcrLogoutRun + "\n"
+			return s
+		}, "last step is not"},
+		{"fallback inside a quoted echo over lines", func(s []any) []any {
+			asMap(s[2])["run"] = "echo 'To retry GHCR, run:\n" + ghcrFallbackRun + "\n# Then rerun the job'\n"
+			return s
+		}, "no fallback step"},
+		{"fallback after a heredoc opener", func(s []any) []any {
+			asMap(s[2])["run"] = "echo 'Dry run' <<'# EOF'\n" + ghcrFallbackRun + "\n# EOF\n"
+			return s
+		}, "no fallback step"},
+		{"logout after a printf whose format fails", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "printf 'Logging out of GHCR (100%)\\n'\n" + ghcrLogoutRun + "\n"
+			return s
+		}, "last step is not"},
+		{"fallback after a printf -v that clears its user", func(s []any) []any {
+			asMap(s[2])["run"] = "printf -v GHCR_USER '%s' ''\n" + ghcrFallbackRun + "\n"
+			return s
+		}, "no fallback step"},
+		{"logout after an escaped-space comment that chains", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "echo Logging\\ #1 && false &&\n" + ghcrLogoutRun + "\n"
+			return s
+		}, "last step is not"},
+		{"fallback inside an ANSI-C quoted echo", func(s []any) []any {
+			asMap(s[2])["run"] = "echo $'Retrying GHCR\\'\n" + ghcrFallbackRun + "\n# end of message'\n"
+			return s
+		}, "no fallback step"},
+		{"token in the logout run", func(s []any) []any {
+			asMap(s[len(s)-1])["run"] = "echo \"Registry token is ${{ secrets.GITHUB_TOKEN }}\"\n" + ghcrLogoutRun + "\n"
+			return s
+		}, "logout run text holds an expression"},
 	}
 	for _, c := range cases {
 		job := goodGhcrJob()

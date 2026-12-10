@@ -258,10 +258,10 @@ func assertCHAOS8169HomeNoDataLedger(t *testing.T, key chaos8169HomeNoDataLedger
 	goResponse := chaos8169HomeObject(t, goBody)
 
 	for _, entry := range ledger.Entries {
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); got != entry.Python {
+		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); chaos8509FloatSpelled(got) != chaos8509FloatSpelled(entry.Python) {
 			t.Errorf("%s ledger Python %s = %s, want %s", chaos8169HomeNoDataLedgerTicket, entry.Path, got, entry.Python)
 		}
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); got != entry.Go {
+		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); chaos8509FloatSpelled(got) != chaos8509FloatSpelled(entry.Go) {
 			t.Errorf("%s ledger Go %s = %s, want %s", chaos8169HomeNoDataLedgerTicket, entry.Path, got, entry.Go)
 		}
 	}

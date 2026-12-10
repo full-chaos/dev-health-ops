@@ -44,10 +44,10 @@ const WorkloadAudience = "auth-service"
 const (
 	maxAnswerBytes = 64 << 10
 	defaultTimeout = 10 * time.Second
+	// maxRetryAfter bounds the Refused.RetryAfter a 429 can carry here; a caller bounds its own wait below it.
+	maxRetryAfter = time.Hour
 	// maxRequestMetadataBytes is the routes' bound on request_metadata.
 	maxRequestMetadataBytes = 2048
-	// maxRetryAfter bounds the Retry-After a 429 can carry here; a caller bounds its own wait below it.
-	maxRetryAfter = time.Hour
 )
 
 var (
@@ -62,11 +62,15 @@ var (
 // Refused is a 4xx answer: its status and its error.v1 reason_code ("" when
 // the answer named none, or named something that is not a plain code).
 // RetryAfter is a 429's Retry-After in whole seconds (at most maxRetryAfter),
-// zero on any other answer or when the header is not delta-seconds.
+// zero on any other answer or when the header is not delta-seconds: a caller that waits uses it.
+// RetryAfterHeader is the same header exactly as auth-service sent it when it is a valid RFC 9110 value
+// (delta-seconds, or an HTTP-date in any of the three forms), "" on any other answer or when the value is not
+// valid: a caller that forwards the 429 writes it as it is.
 type Refused struct {
-	Status     int
-	Reason     string
-	RetryAfter time.Duration
+	Status           int
+	Reason           string
+	RetryAfter       time.Duration
+	RetryAfterHeader string
 }
 
 func (r *Refused) Error() string {
@@ -84,7 +88,7 @@ func ReasonOf(err error) string {
 	return ""
 }
 
-var reasonPattern = regexp.MustCompile(`^[a-z][a-z_]{0,63}$`)
+var reasonPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{2,63}$`)
 
 // Core posts JSON to one auth-service with the go-api workload token: no
 // environment proxy, no redirect followed, a bounded answer, and no credential
@@ -152,12 +156,12 @@ func (c *Core) PostExpecting(ctx context.Context, path string, request, answer a
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswerBytes+1))
 	switch {
-	case response.StatusCode >= 400 && response.StatusCode < 500:
-		return &Refused{Status: response.StatusCode, Reason: reasonIn(body), RetryAfter: retryAfterIn(response)}
-	case !slices.Contains(statuses, response.StatusCode):
-		return fmt.Errorf("%w: status %d", ErrUnavailable, response.StatusCode)
 	case err != nil:
 		return fmt.Errorf("%w: reading the answer", ErrUnavailable)
+	case response.StatusCode >= 400 && response.StatusCode < 500:
+		return &Refused{Status: response.StatusCode, Reason: reasonIn(body), RetryAfter: retryAfterIn(response), RetryAfterHeader: retryAfterHeaderIn(response)}
+	case !slices.Contains(statuses, response.StatusCode):
+		return fmt.Errorf("%w: status %d", ErrUnavailable, response.StatusCode)
 	case len(body) > maxAnswerBytes:
 		return fmt.Errorf("%w: answer over %d bytes", ErrUnavailable, maxAnswerBytes)
 	}
@@ -190,6 +194,30 @@ func retryAfterIn(response *http.Response) time.Duration {
 		}
 	}
 	return time.Duration(seconds) * time.Second
+}
+
+// retryAfterHeaderIn is a 429's Retry-After as received when it is a valid RFC 9110 10.2.3 value: delta-seconds (1*DIGIT,
+// so "0" and "003" are valid) or an HTTP-date (IMF-fixdate, or the obsolete rfc850-date and asctime-date of 5.6.7). Any
+// other value, and any other status, is "". The value is not clamped and not rewritten.
+func retryAfterHeaderIn(response *http.Response) string {
+	value := response.Header.Get("Retry-After")
+	if response.StatusCode != http.StatusTooManyRequests || value == "" {
+		return ""
+	}
+	digits := true
+	for _, c := range value {
+		if c < '0' || c > '9' {
+			digits = false
+			break
+		}
+	}
+	if digits {
+		return value
+	}
+	if _, err := http.ParseTime(value); err != nil {
+		return ""
+	}
+	return value
 }
 
 func reasonIn(body []byte) string {

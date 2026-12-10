@@ -67,7 +67,7 @@ func (e *RefusedError) Error() string {
 func (e *RefusedError) Unwrap() error { return ErrUnavailable }
 
 // reasonCodePattern is an error.v1 reason code.
-var reasonCodePattern = regexp.MustCompile(`^[a-z][a-z_]{0,63}$`)
+var reasonCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{2,63}$`)
 
 // refusalIn is the refusal of a non-200 answer when its body is the error.v1
 // document for that status, else nil. A body that names a member twice is not

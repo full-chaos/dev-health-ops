@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -258,7 +257,7 @@ func TestSSODomainRefusalsPassThroughStatusAndReason(t *testing.T) {
 		{Status: http.StatusConflict, Reason: "organization_conflict"},
 		{Status: http.StatusBadRequest, Reason: "sso_domain_not_public"},
 		{Status: http.StatusBadRequest, Reason: "malformed"},
-		{Status: http.StatusTooManyRequests, Reason: "rate_limited", RetryAfter: 3 * time.Second},
+		{Status: http.StatusTooManyRequests, Reason: "rate_limited", RetryAfterHeader: "3"},
 		{Status: http.StatusTeapot, Reason: "a_reason_go_api_never_heard_of"},
 	} {
 		f := newDomainFixture(t, true)

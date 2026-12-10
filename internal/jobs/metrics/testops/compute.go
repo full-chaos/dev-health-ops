@@ -692,16 +692,21 @@ func finishPipelineBucket(repoID uuid.UUID, k pipelineKey, b *pipelineBucket) Pi
 		metric.CancelRate = float64(b.cancelled) / n
 		metric.RerunRate = float64(b.reruns) / n
 	}
-	if len(b.durations) > 0 {
-		m := median(b.durations)
-		p95 := percentile(b.durations, 95.0)
+	// Check for a sample after normalization, with drops recorded under each kernel's label.
+	if durations := percentileinput.DropNonFinite(b.durations, percentileinput.TestopsMedian); len(durations) > 0 {
+		m := median(durations)
 		metric.MedianDurationSeconds = &m
+	}
+	if durations := percentileinput.DropNonFinite(b.durations, percentileinput.TestopsPercentile); len(durations) > 0 {
+		p95 := percentile(durations, 95.0)
 		metric.P95DurationSeconds = &p95
 	}
 	if len(b.queues) > 0 {
 		avg := mean(b.queues)
-		p95 := percentile(b.queues, 95.0)
 		metric.AvgQueueSeconds = &avg
+	}
+	if queues := percentileinput.DropNonFinite(b.queues, percentileinput.TestopsPercentile); len(queues) > 0 {
+		p95 := percentile(queues, 95.0)
 		metric.P95QueueSeconds = &p95
 	}
 	if k.teamID != "" {
@@ -963,7 +968,6 @@ func (accumulator *TestAccumulator) Finish(historicalFailedNames map[string]stru
 	failedCount := accumulator.failedCount
 	skippedCount := accumulator.skippedCount
 	quarantinedCount := accumulator.quarantinedCount
-	suiteDurations := accumulator.suiteDurations
 	caseStatuses := accumulator.caseStatuses
 	currentFailedNames := accumulator.currentFailedNames
 
@@ -1005,10 +1009,12 @@ func (accumulator *TestAccumulator) Finish(historicalFailedNames map[string]stru
 		metric.FlakeRate = float64(flakeCases) / float64(distinctCases)
 		metric.RetryDependencyRate = float64(retryDependentCases) / float64(distinctCases)
 	}
-	if len(suiteDurations) > 0 {
-		p50 := median(suiteDurations)
-		p95 := percentile(suiteDurations, 95.0)
+	if durations := percentileinput.DropNonFinite(accumulator.suiteDurations, percentileinput.TestopsMedian); len(durations) > 0 {
+		p50 := median(durations)
 		metric.SuiteDurationP50Seconds = &p50
+	}
+	if durations := percentileinput.DropNonFinite(accumulator.suiteDurations, percentileinput.TestopsPercentile); len(durations) > 0 {
+		p95 := percentile(durations, 95.0)
 		metric.SuiteDurationP95Seconds = &p95
 	}
 	if len(currentFailedNames) > 0 {

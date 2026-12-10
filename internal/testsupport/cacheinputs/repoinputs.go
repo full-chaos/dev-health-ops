@@ -93,6 +93,8 @@ func TrackRepoHere(t *testing.T) {
 func OpenedByTestRun(t *testing.T, args ...string) map[string]bool {
 	t.Helper()
 	logfile := filepath.Join(t.TempDir(), "testlog")
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
+	// The program is this test binary (os.Args[0]); args are the calling test's own literals.
 	cmd := exec.Command(os.Args[0], append(append([]string{}, args...), "-test.testlogfile="+logfile)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %v\n%s", args, err, out)

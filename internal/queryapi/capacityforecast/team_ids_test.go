@@ -126,12 +126,46 @@ func TestResolveForecastOneTeamKeepsTheSingleBind(t *testing.T) {
 	}
 }
 
+func TestResolveForecastBlankOnlyTeamIDsReadNothing(t *testing.T) {
+	for name, input := range map[string]*model.CapacityForecastInput{
+		"empty strings":      {TeamIds: []string{"", ""}},
+		"one empty string":   {TeamIds: []string{""}},
+		"whitespace only":    {TeamIds: []string{"", " ", "\t"}},
+		"blank beats teamId": {TeamID: strPtr("team-z"), TeamIds: []string{""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input.HistoryDays, input.Simulations = 30, 50
+			client := &fakeClient{responses: []*fakeRowScanner{throughputRows(t, 2, 4, 6, 8, 10), backlogRows(30)}}
+			got, err := ResolveForecast(context.Background(), client, "org-7", input, day(t, "2026-09-01"))
+			if err != nil {
+				t.Fatalf("ResolveForecast: %v", err)
+			}
+			if got != nil {
+				t.Errorf("got a forecast %+v, want null: a blank-only selection names no team", got)
+			}
+			if len(client.statements) != 0 {
+				t.Errorf("a blank-only selection ran %d queries, want none:\n%v", len(client.statements), client.statements)
+			}
+		})
+	}
+}
+
 func TestResolveForecastNoTeamIsOrgWide(t *testing.T) {
-	_, client := runWith(t, &model.CapacityForecastInput{TeamIds: []string{"", ""}})
-	for index, statement := range client.statements {
-		if strings.Contains(statement, "{team_id") {
-			t.Errorf("statement %d filters on a team for an empty selection:\n%s", index, statement)
-		}
+	for name, input := range map[string]*model.CapacityForecastInput{
+		"absent":    {},
+		"null":      {TeamIds: nil},
+		"empty":     {TeamIds: []string{}},
+		"blank mix": {TeamIds: []string{"", "team-a"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, client := runWith(t, input)
+			wantTeam := name == "blank mix"
+			for index, statement := range client.statements {
+				if got := strings.Contains(statement, "{team_id"); got != wantTeam {
+					t.Errorf("statement %d filters on a team: got %v, want %v:\n%s", index, got, wantTeam, statement)
+				}
+			}
+		})
 	}
 }
 

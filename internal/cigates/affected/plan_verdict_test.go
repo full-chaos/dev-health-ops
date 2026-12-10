@@ -448,6 +448,42 @@ func TestPrintTablesRefusesWhatThePlannerRefuses(t *testing.T) {
 	}
 }
 
+// A diagnostic (--print-tables, --print-reach-key, --list-unresolved-spreads) prints and exits before any check: with
+// --write or --reach, whose checks it would skip, it refuses to run. --reach-cache and --reach-cache-fresh act only under
+// --reach, and --reach-cache-fresh only with a --reach-cache store: a flag that would be ignored is refused too.
+func TestPlanReadsRefusesAFlagPairThatSkipsACheck(t *testing.T) {
+	f, err := newVerdictFixture(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := t.TempDir()
+	const needReach = "plan-reads: --reach-cache and --reach-cache-fresh need --reach"
+	type flagCase struct {
+		args []string
+		want string
+	}
+	var cases []flagCase
+	for _, diag := range []string{"--print-tables", "--print-reach-key", "--list-unresolved-spreads"} {
+		for _, check := range []string{"--write", "--reach"} {
+			cases = append(cases, flagCase{[]string{check, diag}, "plan-reads: " + diag + " runs no check: drop " + check})
+		}
+		for _, cache := range []string{"--reach-cache=" + store, "--reach-cache-fresh"} {
+			cases = append(cases, flagCase{[]string{cache, diag}, needReach})
+		}
+	}
+	cases = append(cases,
+		flagCase{[]string{"--reach-cache=" + store}, needReach},
+		flagCase{[]string{"--reach-cache-fresh"}, needReach},
+		flagCase{[]string{"--reach", "--reach-cache-fresh"}, "plan-reads: --reach-cache-fresh needs --reach-cache"},
+	)
+	for _, c := range cases {
+		res := cmdSpec{dir: f.root, env: gitEnv}.run(cigate(t), append([]string{"plan-reads", "--root", f.root}, c.args...)...)
+		if out := res.stdout + res.stderr; res.code != 2 || !strings.Contains(out, c.want) {
+			t.Errorf("plan-reads %s: exit %d, want 2 and %q:\n%s", strings.Join(c.args, " "), res.code, c.want, out)
+		}
+	}
+}
+
 const (
 	plantedLiteralReader = "package p\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\nfunc read() ([]byte, error) {\n\treturn os.ReadFile(filepath.Join(\"..\", \"docs\", \"a.md\"))\n}\n"
 	plantedSlashReader   = "package s\n\nvar doc = \"../../docs/a.md\"\n"

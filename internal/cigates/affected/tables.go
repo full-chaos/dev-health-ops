@@ -351,10 +351,18 @@ func (t *tables) setGenerated(reads []Read) error {
 				if v == "" || strings.TrimSpace(v) != v {
 					return fmt.Errorf("%s:%d: empty or padded field (%s)", file, i+1, gen[file][row])
 				}
-				// A table row was one line: a line break in a field split it, and the loader refused the parts.
-				if strings.ContainsAny(v, "\r\n") {
+				// A table row was one line: a line feed in a field split it, and the loader refused the parts. A carriage
+				// return inside a field stayed in its line (one at a field's end is padding, refused above).
+				if strings.Contains(v, "\n") {
 					return fmt.Errorf("%s:%d: a field holds a line break (%s)", file, i+1, gen[file][row])
 				}
+			}
+			// The loader's bufio.Scanner refused a line (and its newline) over 64 KiB and skipped a line that began with "#".
+			if len(row) >= bufio.MaxScanTokenSize {
+				return fmt.Errorf("%s:%d: the row is over the %d-byte line limit of a table (%s)", file, i+1, bufio.MaxScanTokenSize-1, gen[file][row])
+			}
+			if strings.HasPrefix(row, "#") {
+				return fmt.Errorf("%s:%d: the row begins with #, the comment mark of a table (%s)", file, i+1, gen[file][row])
 			}
 			s, err := loadSite(file, i+1, r[0], r[1])
 			if err != nil {

@@ -196,10 +196,42 @@ func TestSetGeneratedBuildsTheScanTablesFromTheReads(t *testing.T) {
 		{"padded_pattern", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: " *.md"}, "patterns.tsv:1: empty or padded field"},
 		{"pattern_with_a_tab", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: "a\tb.md"}, "patterns.tsv:1: want 3 tab-separated fields, got 4"},
 		{"walk_root_with_a_newline", Read{Package: "w", File: "w/w_test.go", Kind: ReadWalk, Root: "docs/a\nb", Depth: depthTree, Filter: "*"}, "walks.tsv:1: a field holds a line break"},
-		{"pattern_with_a_carriage_return", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: "a\rb.md"}, "patterns.tsv:1: a field holds a line break"},
 	} {
 		if err := (&tables{}).setGenerated([]Read{c.read}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want an error holding %q", c.name, err, c.want)
 		}
+	}
+}
+
+// The table loader read each row as one bufio.Scanner line: it refused a line over the scanner's 64 KiB limit and
+// skipped a line that began with "#" as a comment, so either row failed the drift check. setGenerated refuses both.
+func TestSetGeneratedKeepsTheLoaderLineRefusals(t *testing.T) {
+	// "p<TAB>p_test.go<TAB>" is 12 bytes: a pattern of 65523 bytes makes a row of 65535 bytes, which a line of a table held.
+	if err := (&tables{}).setGenerated([]Read{{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: strings.Repeat("a", 65523)}}); err != nil {
+		t.Errorf("a row of 65535 bytes: %.300s", err.Error())
+	}
+	for _, c := range []struct {
+		name string
+		read Read
+		want string
+	}{
+		{"row_of_65536_bytes", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: strings.Repeat("a", 65524)}, "patterns.tsv:1: the row is over the 65535-byte line limit of a table"},
+		{"row_that_begins_with_a_comment_mark", Read{Package: "#examples", File: "#examples/read_test.go", Kind: ReadDyn}, "dynreads.tsv:1: the row begins with #, the comment mark of a table"},
+		{"field_that_ends_in_a_carriage_return", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: "a.md\r"}, "patterns.tsv:1: empty or padded field"},
+	} {
+		err := (&tables{}).setGenerated([]Read{c.read})
+		if err == nil {
+			t.Errorf("%s: accepted, want an error holding %q", c.name, c.want)
+		} else if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %.300s, want an error holding %q", c.name, err.Error(), c.want)
+		}
+	}
+	// The loader kept a carriage return inside a line: bufio.ScanLines drops only one at the line's end.
+	tb := &tables{}
+	walk := Read{Package: "x", File: "x/x_walk_test.go", Kind: ReadWalk, Root: "docs/a\rb", Depth: depthDir, Filter: "*"}
+	if err := tb.setGenerated([]Read{walk}); err != nil {
+		t.Errorf("a walk root with a carriage return inside: %v", err)
+	} else if len(tb.walks) != 1 || tb.walks[0].root != "docs/a\rb" {
+		t.Errorf("walks %+v, want one row of root %q", tb.walks, "docs/a\rb")
 	}
 }

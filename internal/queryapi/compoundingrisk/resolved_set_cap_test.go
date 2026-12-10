@@ -212,7 +212,7 @@ func sweepAnswer(t *testing.T, world sweepWorld, filter *model.CompoundingRiskFi
 
 // repoIds over maxRows is refused before the team scope resolves it; 500
 // entries are served. teamIds is not limited: every named team answers its
-// row, as on main. An explicit empty repoIds keeps its answer of main.
+// row, as on main. An explicit empty repoIds is no repository filter.
 func TestARepoIdsListOver500IsRefusedBeforeTheTeamScopeResolvesIt(t *testing.T) {
 	now := sweepNow()
 	d := time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC)

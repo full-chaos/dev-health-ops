@@ -458,3 +458,49 @@ func TestDraftSkipExprMustBeTheWholeScalar(t *testing.T) {
 		}
 	}
 }
+
+
+// Reflowed spacing, regrouped terms, an expression wrapper and a reflowed function head read alike; a value-yielding
+// expression keeps the order that decides its value, and a static-only step keeps its gate as an && term.
+func TestGoQualityGatesReadTheirExpressionsAsTerms(t *testing.T) {
+	root := repoRoot(t)
+	const cg = "ci/check_go.sh"
+	files := []string{cg, legsWorkflow, legsScript, legsFile}
+	const gated = "${{ needs.go-quality-plan.outputs.draft_skip == 'true' && 'success' || needs.go-quality-leg.result }}"
+	const staticIf = "if: steps.relevance.outputs.relevant == 'true' && matrix.name == 'static'\n"
+	reflowed := plantTree(t, root, files,
+		mutation{legsWorkflow, gated, "${{ (needs.go-quality-plan.outputs.draft_skip=='true' && 'success') || needs.go-quality-leg.result }}"},
+		mutation{legsWorkflow, "go-quality-plan|unconditional|${{ needs.go-quality-plan.result }}", "go-quality-plan|unconditional|${{needs.go-quality-plan.result}}"},
+		mutation{legsWorkflow, "if: always() && needs.go-quality-plan.outputs.race_policy != ''", "if: needs.go-quality-plan.outputs.race_policy != '' && always()"},
+		mutation{legsWorkflow, "if: always() && needs.go-quality-plan.outputs.draft_skip == 'true'", "if: ${{ needs.go-quality-plan.outputs.draft_skip == 'true' && always() }}"},
+		mutation{legsWorkflow, "\n    if: always()\n    needs: [go-quality-plan, go-quality-leg]", "\n    if: ${{ always() }}\n    needs: [go-quality-plan, go-quality-leg]"},
+		mutation{legsWorkflow, staticIf, "if: matrix.name=='static' && steps.relevance.outputs.relevant == 'true'\n"},
+		mutation{legsWorkflow, "if: steps.relevance.outputs.relevant == 'true' && matrix.name == 'plan-reads'\n", "if: matrix.name == ( 'plan-reads' ) && steps.relevance.outputs.relevant == 'true'\n"},
+		mutation{legsWorkflow, "EVENT_NAME: ${{ github.event_name }}\n          CI_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && 'true' || 'false' }}", "EVENT_NAME: ${{github.event_name}}\n          CI_FULL: ${{ contains(github.event.pull_request.labels.*.name,'ci:full') && 'true' || 'false' }}"},
+		mutation{legsWorkflow, `bash ci/go_quality_legs.sh "${EVENT_NAME}" "${CI_FULL}" "" "${DRAFT_SKIP}" > "${out}"`, `bash ci/go_quality_legs.sh "${EVENT_NAME}"  "${CI_FULL}" "" "${DRAFT_SKIP}" >  "${out}"  # the one call`},
+		mutation{legsWorkflow, `printf 'legs=%s\n' "$(sed -n 1p "${out}")"`, `printf  'legs=%s\n'  "$(sed -n 1p "${out}")"`},
+		mutation{cg, "check_ci_leg() {", "check_ci_leg () {"},
+		mutation{cg, "\n  ci)\n", "\n  ci)  # every stage of the legs\n"},
+		mutation{cg, "check_test_shard() {", "check_test_shard()  {"},
+	)
+	expectNoViolations(t, legSelectionViolations(t, reflowed))
+	expectNoViolations(t, qualityLegViolations(t, reflowed))
+
+	for _, c := range []struct {
+		name     string
+		m        mutation
+		sel, leg string
+	}{
+		{"the leg result comes first", mutation{legsWorkflow, gated, "${{ needs.go-quality-leg.result || needs.go-quality-plan.outputs.draft_skip == 'true' && 'success' }}"}, "GATED_JOB_1", "judge the legs `unconditional`"},
+		{"the && yields the draft test, not 'success'", mutation{legsWorkflow, gated, "${{ 'success' && needs.go-quality-plan.outputs.draft_skip == 'true' || needs.go-quality-leg.result }}"}, "GATED_JOB_1", "judge the legs `unconditional`"},
+		{"a static-only step gate is an || term", mutation{legsWorkflow, staticIf, "if: steps.relevance.outputs.relevant == 'true' || matrix.name == 'static'\n"}, "", "static-only step"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tree := plantTree(t, root, files, c.m)
+			if c.sel != "" {
+				expectViolation(t, legSelectionViolations(t, tree), c.sel)
+			}
+			expectViolation(t, qualityLegViolations(t, tree), c.leg)
+		})
+	}
+}

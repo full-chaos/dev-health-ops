@@ -2,7 +2,8 @@
 # ci/check_auth_pitr_drill.sh -- run the fenced auth PITR drill (scripts/drill-auth-pitr.sh) on a CI runner and decide a verdict.
 #
 # Needs DRILL_DIR (a new directory the drill fills) and DRILL_ARTIFACT_DIR (a fresh, empty directory the job uploads; a
-# non-empty one is refused). The drill console goes to a private work directory, never to the job log and never to the upload
+# non-empty one is refused). The two resolved physical paths (symlinks and ".." followed) must not overlap: equal or nested
+# paths are refused before the drill runs. The drill console goes to a private work directory, never to the job log and never to the upload
 # directory. The console and the evidence result files (never a *secrets* file) are staged, the stage is scanned for a drill
 # secret value, a DSN with a password, a keyword or query password and a JWT, and only the clean files and the VERDICT are
 # copied into DRILL_ARTIFACT_DIR. A file with a hit, or one the scanner could not read, is dropped: the run prints only
@@ -163,6 +164,42 @@ publish_cleared() { # stage directory, cleared list, destination directory
   [[ "$saw_end" -eq 1 ]] || return 2
 }
 
+# resolve_dir prints the physical path of a directory that may not exist yet: the deepest existing ancestor is resolved
+# (symlinks included) and the missing names are appended. A missing name of "." or ".." cannot be resolved: status 1.
+resolve_dir() { # path
+  local p="$1" tail="" base
+  [[ -n "$p" ]] || return 1
+  while [[ "$p" == */ && "$p" != "/" ]]; do p="${p%/}"; done
+  while [[ "$p" != "/" && ! -e "$p" ]]; do
+    base="${p##*/}"
+    case "$base" in "" | . | ..) return 1 ;; esac
+    tail="/$base$tail"
+    if [[ "$p" == */* ]]; then p="${p%/*}"; else p="."; fi
+    [[ -n "$p" ]] || p="/"
+  done
+  p="$(cd -- "$p" 2>/dev/null && pwd -P)" || return 1
+  [[ "$p" == "/" ]] && p=""
+  printf '%s\n' "$p$tail"
+}
+
+# paths_overlap returns 0 when two resolved paths are equal or one holds the other.
+paths_overlap() { # resolved path a, resolved path b
+  [[ "$1" == "$2" || "$1" == "$2"/* || "$2" == "$1"/* ]]
+}
+
+# has_repeated_member returns 0 when a JSON file repeats an object member name at any depth (jq keeps the last value of a
+# repeated key, so a value check alone reads only that one), or holds more than one document. It walks the jq event stream:
+# once a value is complete, no later event may sit at or under its path.
+has_repeated_member() { # JSON file
+  ! jq -n -e --stream '
+    def under($a; $b): $b[0:($a | length)] == $a;
+    reduce inputs as $e ({done: [], dup: false};
+      if (.dup) then .
+      elif ($e | length) == 2 then (if any(.done[]; under(.; $e[0])) then .dup = true else .done += [$e[0]] end)
+      else .done += [$e[0][:-1]] end)
+    | .dup | not' "$1" >/dev/null 2>&1
+}
+
 # drill_verdict prints PASS, or FAIL and the reason, and returns 0 only for PASS. It fails closed: each wanted console line
 # exactly once and no other line of its kind, the evidence file exactly one object with the ordered attempts and the count.
 drill_verdict() { # drill exit status, console file, evidence directory
@@ -191,12 +228,12 @@ drill_verdict() { # drill exit status, console file, evidence directory
     echo "FAIL: the console has other or repeated AUTH PASSWORD lines, want exactly this one: $want_password"
     return 1
   fi
-  if ! jq -s -e --argjson names "$want_attempt_names" --argjson hash_null "$want_hash_null" '
+  if has_repeated_member "$evidence/attempt-password-T-pitr.json" || ! jq -s -e --argjson names "$want_attempt_names" --argjson hash_null "$want_hash_null" '
     length == 1 and (.[0] | type) == "object"
     and (.[0].attempts | type) == "array" and (.[0].attempts | map(type)) == ["object", "object"]
     and (.[0].attempts | map(.name)) == $names
     and (.[0].hash_null_rows | type) == "number" and .[0].hash_null_rows == $hash_null' "$evidence/attempt-password-T-pitr.json" >/dev/null 2>&1; then
-    echo "FAIL: attempt-password-T-pitr.json must be one object with attempts named $want_attempt_names in order and hash_null_rows=$want_hash_null"
+    echo "FAIL: attempt-password-T-pitr.json must be one object (no repeated member name) with attempts named $want_attempt_names in order and hash_null_rows=$want_hash_null"
     return 1
   fi
   echo PASS
@@ -210,6 +247,15 @@ main() {
   local scan_state=failed inventory_failed=0 pub="" pub_rc pub_fails="" committed=0 art="${DRILL_ARTIFACT_DIR%/}"
   if [[ -e "$DRILL_ARTIFACT_DIR" && -n "$(ls -A "$DRILL_ARTIFACT_DIR" 2>/dev/null)" ]]; then
     echo "FAIL: $DRILL_ARTIFACT_DIR is not empty: the artifact directory is fresh for each run"
+    return 1
+  fi
+  local res_drill res_art
+  if ! res_drill="$(resolve_dir "$DRILL_DIR")" || ! res_art="$(resolve_dir "$art")"; then
+    echo "FAIL: cannot resolve DRILL_DIR or DRILL_ARTIFACT_DIR to a physical path"
+    return 1
+  fi
+  if paths_overlap "$res_drill" "$res_art"; then
+    echo "FAIL: DRILL_DIR and DRILL_ARTIFACT_DIR overlap: the artifact directory must be outside the drill directory and must not hold it"
     return 1
   fi
   if ! work="$(mktemp -d)"; then

@@ -19,6 +19,8 @@ import (
 
 const authPitrDrillWorkflow = ".github/workflows/drill-auth-pitr.yml"
 
+const authPitrUploadName = "auth-pitr-drill-${{ github.run_id }}-${{ github.run_attempt }}"
+
 const authPitrUploadIf = "always() && steps.drill.outputs.scan_complete == 'true'"
 
 var authPitrExprAllowed = []string{
@@ -107,8 +109,8 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 				if st["if"] != authPitrUploadIf {
 					add("the upload step must run if: %s (an incomplete scan uploads nothing), got %v", authPitrUploadIf, st["if"])
 				}
-				if name := fmt.Sprint(authPitrMap(st["with"])["name"]); !strings.Contains(name, "github.run_id") || !strings.Contains(name, "github.run_attempt") {
-					add("the upload name must carry the run id and the run attempt (a re-run uploads again and a same-name upload is refused), got %q", name)
+				if name := fmt.Sprint(authPitrMap(st["with"])["name"]); name != authPitrUploadName {
+					add("the upload name must be exactly %q: the run id and the run attempt as expressions (a re-run uploads again and a same-name upload is refused), got %q", authPitrUploadName, name)
 				}
 				if p := fmt.Sprint(authPitrMap(st["with"])["path"]); strings.Contains(strings.ToLower(p), "secret") || !strings.Contains(p, "drill-artifact-") {
 					add("the upload path must be the artifact directory only, got %q", p)

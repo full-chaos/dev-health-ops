@@ -584,8 +584,7 @@ func loadEstimateCoverage(
 	// zero", D4376). A scope WITH rows whose backlog_size is 0 keeps its null
 	// ratio below.
 	if !seen || grains == 0 {
-		zero := 0.0
-		return &estimateCoverage{ratio: &zero, newest: newestDayRead{state: model.NewestDayStateNoRows}}, nil
+		return zeroEstimateCoverage(), nil
 	}
 
 	estimatedCount, err := countFromAggregate("estimated_count", estimated)
@@ -627,6 +626,12 @@ func loadEstimateCoverage(
 		grainCount:       grainCount,
 		newest:           newest,
 	}, nil
+}
+
+// zeroEstimateCoverage is the coverage of a scope with no coverage row: all zero, ratio 0 included.
+func zeroEstimateCoverage() *estimateCoverage {
+	zero := 0.0
+	return &estimateCoverage{ratio: &zero, newest: newestDayRead{state: model.NewestDayStateNoRows}}
 }
 
 // loadReviewOverlay ports _load_review_overlay.

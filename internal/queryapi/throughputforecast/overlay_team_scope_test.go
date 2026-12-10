@@ -105,8 +105,8 @@ func overlayTeamScopeReadsFor(t *testing.T, teamIDs []string) map[string]overlay
 	return out
 }
 
-// The team scope only narrows the overlays: no team is the org statement of main, a blank-only team list matches nothing
-// (CHAOS-14660, as for hotspots), and a team set binds every team once.
+// The team scope only narrows the overlays: no team is the org statement of main, a blank-only team list reads nothing
+// (the no-history payload), and a team set binds every team once.
 func TestThroughputForecastOverlayTeamScopeEqualitySweep(t *testing.T) {
 	org := overlayTeamScopeReadsFor(t, nil)
 	for table, want := range overlayTeamScopeStatementsAtMain {
@@ -119,15 +119,9 @@ func TestThroughputForecastOverlayTeamScopeEqualitySweep(t *testing.T) {
 			t.Errorf("no team, %s: carries a team condition or extra bindings %v", table, read.bindings)
 		}
 	}
-	for _, blank := range [][]string{{""}, {"", ""}} {
-		got := overlayTeamScopeReadsFor(t, blank)
-		for table := range overlayTeamScopeStatementsAtMain {
-			if got[table].statement == org[table].statement || strings.Contains(got[table].statement, teamscope.Marker) || !strings.Contains(got[table].statement, teamscope.NoMatchCondition) {
-				t.Errorf("teamIds %q, %s: want the no-match condition and no ownership subquery", blank, table)
-			}
-			if strings.Join(got[table].bindings, ";") != strings.Join(org[table].bindings, ";") {
-				t.Errorf("teamIds %q, %s: bindings differ from the org read", blank, table)
-			}
+	for _, blank := range [][]string{{""}, {"", ""}, {" "}} {
+		if got := overlayTeamScopeReadsFor(t, blank); len(got) != 0 {
+			t.Errorf("teamIds %q: %d overlay statements read, want none", blank, len(got))
 		}
 	}
 	set := overlayTeamScopeReadsFor(t, []string{"team-synthetic-a", "team-synthetic-b", "team-synthetic-a"})

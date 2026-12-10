@@ -12,6 +12,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
+	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 )
 
 // noHistoryForecastID is the literal Python puts in forecast_id when a scope has
@@ -51,7 +52,20 @@ func Resolve(
 	// The team selection is a SET (CHAOS-14376): each id once, in the order of its first use, compared as the team_id
 	// predicate compares ids (exact strings). Every read, the one-team view gate and the label below take that set, so
 	// [t, t] is the one team t and [t, u, t] the team set [t, u].
+	blankOnly := teamscope.BlankOnly(input.TeamIds)
 	input.TeamIds = distinctTeamIDs(input.TeamIds)
+	if blankOnly {
+		// A list of only blank ids names teams and selects none: no row is read, and it is never the whole org.
+		backlog := backlogRead{state: model.ThroughputBacklogStateNoRows}
+		if input.BacklogSize != nil {
+			backlog = backlogRead{size: *input.BacklogSize, state: model.ThroughputBacklogStateSupplied}
+		}
+		if backlog.size < 0 {
+			return nil, fmt.Errorf("throughputForecast: backlog_size must be non-negative")
+		}
+		return noHistoryForecast(ctx, orgID, input, now, started, nil, backlog, zeroEstimateCoverage(), nil,
+			"teams=blank-only", "teamIds names only blank ids: no team is selected, so no rows are read")
+	}
 
 	// Single-team scopes carry the team on the result so the UI can label the
 	// scope; multi-team and org-wide ones leave it null. Not a filter -- the
@@ -102,47 +116,8 @@ func Resolve(
 	}
 
 	if len(history) == 0 {
-		windows, err := computeRollingWindows(nil)
-		if err != nil {
-			return nil, err
-		}
-		primary, wip, review, incident := computeRiskOverlays(0, 0, 0, 0)
-		// A structured payload, NOT null: "no data yet" and "the query failed"
-		// are different answers, and a null would make a new team indistinguish-
-		// able from a broken one.
-		empty := forecastResult{
-			teamID:              resultTeamID,
-			workScopeID:         input.WorkScopeID,
-			backlogSize:         backlogSize,
-			historyWeeks:        input.HistoryWeeks,
-			rollingWindows:      windows,
-			primaryRisk:         primary,
-			wipCongestion:       wip,
-			reviewBottleneck:    review,
-			incidentLoad:        incident,
-			insufficientHistory: true,
-		}
-		// The silently-empty result gets its reason in the log. Without this a
-		// scope that has simply never reported is indistinguishable, in the
-		// process log, from one whose predicate is wrong.
-		slog.WarnContext(ctx, "query_api.throughput_forecast.empty",
-			"org_id", orgID,
-			"scope", scopeLabel(input),
-			"history_weeks", input.HistoryWeeks,
-			"backlog_size", backlogSize,
-			"reason", "no throughput history in the requested window",
-			"duration_ms", time.Since(started).Milliseconds(),
-		)
-		// staleWip is deliberately NOT loaded on this path: Python passes only
-		// estimate_coverage into _result_to_output here, so the field is absent
-		// rather than merely empty.
-		// No current WIP is read on this path either: the overlay is computed from zeros, so it is NO_ROWS.
-		// Nor is a review or incident read: those two are NO_ROWS as well.
-		forecast := toModel(noHistoryForecastID, now, empty, backlog, newestDayRead{state: model.NewestDayStateNoRows},
-			nil, nil, newestDayRead{}, coverage,
-			overlayRead{state: model.NewestDayStateNoRows}, overlayRead{state: model.NewestDayStateNoRows})
-		forecast.DoublySeen = doublySeen
-		return forecast, nil
+		return noHistoryForecast(ctx, orgID, input, now, started, resultTeamID, backlog, coverage, doublySeen,
+			scopeLabel(input), "no throughput history in the requested window")
 	}
 
 	currentWIP, averageWIP, current, err := loadWorkItemOverlay(
@@ -209,12 +184,68 @@ func Resolve(
 	return forecast, nil
 }
 
-// distinctTeamIDs is a team selection as a set: each id once, in the order of its first use.
+// noHistoryForecast is the structured no-history answer: insufficientHistory, never null.
+func noHistoryForecast(
+	ctx context.Context,
+	orgID string,
+	input model.ThroughputForecastInput,
+	now, started time.Time,
+	resultTeamID *string,
+	backlog backlogRead,
+	coverage *estimateCoverage,
+	doublySeen []model.DoublySeenDay,
+	scope, reason string,
+) (*model.ThroughputForecast, error) {
+	backlogSize := backlog.size
+	windows, err := computeRollingWindows(nil)
+	if err != nil {
+		return nil, err
+	}
+	primary, wip, review, incident := computeRiskOverlays(0, 0, 0, 0)
+	// A structured payload, NOT null: "no data yet" and "the query failed"
+	// are different answers, and a null would make a new team indistinguish-
+	// able from a broken one.
+	empty := forecastResult{
+		teamID:              resultTeamID,
+		workScopeID:         input.WorkScopeID,
+		backlogSize:         backlogSize,
+		historyWeeks:        input.HistoryWeeks,
+		rollingWindows:      windows,
+		primaryRisk:         primary,
+		wipCongestion:       wip,
+		reviewBottleneck:    review,
+		incidentLoad:        incident,
+		insufficientHistory: true,
+	}
+	// The silently-empty result gets its reason in the log. Without this a
+	// scope that has simply never reported is indistinguishable, in the
+	// process log, from one whose predicate is wrong.
+	slog.WarnContext(ctx, "query_api.throughput_forecast.empty",
+		"org_id", orgID,
+		"scope", scope,
+		"history_weeks", input.HistoryWeeks,
+		"backlog_size", backlogSize,
+		"reason", reason,
+		"duration_ms", time.Since(started).Milliseconds(),
+	)
+	// staleWip is deliberately NOT loaded on this path: Python passes only
+	// estimate_coverage into _result_to_output here, so the field is absent
+	// rather than merely empty.
+	// No current WIP is read on this path either: the overlay is computed from zeros, so it is NO_ROWS.
+	// Nor is a review or incident read: those two are NO_ROWS as well.
+	forecast := toModel(noHistoryForecastID, now, empty, backlog, newestDayRead{state: model.NewestDayStateNoRows},
+		nil, nil, newestDayRead{}, coverage,
+		overlayRead{state: model.NewestDayStateNoRows}, overlayRead{state: model.NewestDayStateNoRows})
+	forecast.DoublySeen = doublySeen
+	return forecast, nil
+}
+
+// distinctTeamIDs is a team selection as a set: each id once, in the order of its first use. Blank ids are not teams.
 func distinctTeamIDs(ids []string) []string {
 	var out []string
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
-		if _, repeated := seen[id]; repeated {
+		if _, repeated := seen[id]; repeated || strings.TrimSpace(id) == "" {
 			continue
 		}
 		seen[id] = struct{}{}

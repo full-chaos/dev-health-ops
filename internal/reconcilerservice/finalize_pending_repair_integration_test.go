@@ -83,7 +83,11 @@ func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 	}
 	recorder.mu.Unlock()
 	if stall {
+		enteredLive := ctx.Err() == nil
 		<-ctx.Done()
+		recorder.mu.Lock()
+		recorder.stalled = stallRecord{ran: true, enteredLive: enteredLive, leftOn: ctx.Err()}
+		recorder.mu.Unlock()
 	}
 	return ctx
 }

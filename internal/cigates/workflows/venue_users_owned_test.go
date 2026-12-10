@@ -346,3 +346,23 @@ func TestEveryVenueAuthServiceStartSetsUsersOwned(t *testing.T) {
 		}
 	}
 }
+
+func TestComposeUsersOwnedParsesLikeComposeAndTheRuntime(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		want        bool
+	}{
+		{"default without a colon is true", `${AUTH_USERS_OWNED-true}`, true},
+		{"colon default is true", `${AUTH_USERS_OWNED:-true}`, true},
+		{"literal quotes in the value are not true: the runtime rejects them", `'"true"'`, false},
+	} {
+		path := filepath.Join(t.TempDir(), "compose.yml")
+		if err := os.WriteFile(path, []byte("services:\n  auth-service:\n    environment:\n      AUTH_USERS_OWNED: "+tc.value+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env := mergedServiceEnv(readEnvCompose(t, path), nil)["auth-service"]
+		if got := composeUsersOwned(env); got != tc.want {
+			t.Errorf("%s: AUTH_USERS_OWNED: %s reads as owned=%v, want %v", tc.name, tc.value, got, tc.want)
+		}
+	}
+}

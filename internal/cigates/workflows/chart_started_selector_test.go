@@ -68,6 +68,21 @@ type chartStartedWorkflowFile struct {
 	} `yaml:"jobs"`
 }
 
+// chartGoTestSteps returns the index of every step whose run holds a whole-line `go test -run` command. The guard and
+// the plants both select the step through it.
+func chartGoTestSteps(runs []string) []int {
+	var idx []int
+	for i, run := range runs {
+		for _, line := range strings.Split(run, "\n") {
+			if chartRunLine.MatchString(line) {
+				idx = append(idx, i)
+				break
+			}
+		}
+	}
+	return idx
+}
+
 func chartIgnoresFailure(v any) bool { return v != nil && fmt.Sprint(v) != "false" }
 
 // chartStartedViolations returns one line per defect found in the chart-started job of the workflow at
@@ -96,9 +111,16 @@ func chartStartedViolations(t *testing.T, root string) []string {
 	if chartIgnoresFailure(j.ContinueOnError) {
 		out = append(out, "job "+chartStartedJob+" sets continue-on-error: its failure would not fail the check")
 	}
+	runs := make([]string, len(j.Steps))
+	for i, s := range j.Steps {
+		runs[i] = s.Run
+	}
 	found := false
 	var selector, pkg, tags string
-	for _, s := range j.Steps {
+	switch cand := chartGoTestSteps(runs); len(cand) {
+	case 0:
+	case 1:
+		s := j.Steps[cand[0]]
 		for _, line := range strings.Split(s.Run, "\n") {
 			m := chartRunLine.FindStringSubmatch(line)
 			if m == nil || found {
@@ -125,6 +147,8 @@ func chartStartedViolations(t *testing.T, root string) []string {
 				out = append(out, "the started-chart step sets continue-on-error: its failure would not fail the job")
 			}
 		}
+	default:
+		return append(out, fmt.Sprintf("job %s has a go test run line in more than one step (steps %v): the guard cannot tell which one runs the chart", chartStartedJob, cand))
 	}
 	if !found {
 		return append(out, "job "+chartStartedJob+" has no line that is exactly `go test ... -run '<selector>' ./<package>` (a comment, an echo, `|| true` or a pipeline does not count)")
@@ -184,13 +208,16 @@ func TestChartStartedSelectorNamesExactlyOneRealTest(t *testing.T) {
 // chartPlantStep returns the go test step of the chart-started job of the parsed workflow.
 func chartPlantStep(t *testing.T, doc yamlMap) yamlMap {
 	t.Helper()
-	for _, s := range stepsOf(jobsOf(doc)[chartStartedJob]) {
-		if strings.Contains(asString(s["run"]), "go test") {
-			return s
-		}
+	steps := stepsOf(jobsOf(doc)[chartStartedJob])
+	runs := make([]string, len(steps))
+	for i, s := range steps {
+		runs[i] = asString(s["run"])
 	}
-	t.Fatal("the workflow has no go test step in job " + chartStartedJob + ": the plant measures nothing")
-	return nil
+	cand := chartGoTestSteps(runs)
+	if len(cand) != 1 {
+		t.Fatalf("job %s has %d go test steps (%v): the plant needs exactly one, the one the guard selects", chartStartedJob, len(cand), cand)
+	}
+	return steps[cand[0]]
 }
 
 // chartRunEdit replaces old by repl in the run of the go test step.
@@ -204,6 +231,27 @@ func chartRunEdit(old, repl string) func(*testing.T, yamlMap) {
 		}
 		step["run"] = strings.Replace(run, old, repl, 1)
 	}
+}
+
+func TestChartStartedPlantLandsOnTheGuardedStep(t *testing.T) {
+	doc := parseYAML(t, readFile(t, filepath.Join(repoRoot(t), chartStartedWorkflow)), chartStartedWorkflow)
+	planted := false
+	for _, s := range stepsOf(jobsOf(doc)[chartStartedJob]) {
+		if asString(s["name"]) == "Locate the Go module and build caches" {
+			s["run"] = asString(s["run"]) + "# go test caches live here\n"
+			planted = true
+		}
+	}
+	if !planted {
+		t.Fatal("the decoy did not land: the workflow has no step named Locate the Go module and build caches")
+	}
+	step := chartPlantStep(t, doc)
+	for _, line := range strings.Split(asString(step["run"]), "\n") {
+		if chartRunLine.MatchString(line) {
+			return
+		}
+	}
+	t.Errorf("the plant selected step %q, which holds no go test run line the guard selects", asString(step["name"]))
 }
 
 func TestChartStartedSelectorGuardFiresPerPlantedDefect(t *testing.T) {
@@ -227,6 +275,10 @@ func TestChartStartedSelectorGuardFiresPerPlantedDefect(t *testing.T) {
 		{label: "test renamed", testFileEdit: [2]string{"func " + name + "(", "func TestClickHouseConfigdStarts("}, want: "matches 0 tests"},
 		{label: "selector unanchored", workflowEdit: chartRunEdit("'^"+name+"$'", "'ClickHouseConfigdStarts'"), want: "not anchored"},
 		{label: "selector widened to two tests", workflowEdit: chartRunEdit("'^"+name+"$'", "'^TestClickHouseConfigd.*$'"), want: "matches 2 tests"},
+		{label: "two go test steps", workflowEdit: func(t *testing.T, doc yamlMap) {
+			steps := asList(asMap(jobsOf(doc)[chartStartedJob])["steps"])
+			asMap(jobsOf(doc)[chartStartedJob])["steps"] = append(steps, chartPlantStep(t, doc))
+		}, want: "more than one step"},
 		{label: "required env dropped", workflowEdit: func(t *testing.T, doc yamlMap) {
 			env := asMap(chartPlantStep(t, doc)["env"])
 			if _, ok := env["CHART_STARTED_TEST_REQUIRED"]; !ok {

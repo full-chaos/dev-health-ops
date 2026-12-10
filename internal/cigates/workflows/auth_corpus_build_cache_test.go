@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -25,6 +26,27 @@ var (
 )
 
 const seedIf = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'"
+
+// seedIfPlant is seedIf with only the event term widened: the repository term stays, so the guard must catch the event.
+var seedIfPlant = "github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'"
+
+func TestAuthCorpusSeedIfPlantWidensOnlyTheEventTerm(t *testing.T) {
+	want := strings.Replace(seedIf, "github.event_name == 'push'", "github.event_name != 'merge_group'", 1)
+	if seedIfPlant != want {
+		t.Errorf("the seed-if plant is %q, want %q: it must keep the repository term", seedIfPlant, want)
+	}
+}
+
+// corpusBakeSteps returns every docker/bake-action step of a job: the guard and the plants select the bake step through it.
+func corpusBakeSteps(steps []yamlMap) []yamlMap {
+	var out []yamlMap
+	for _, s := range steps {
+		if strings.HasPrefix(asString(s["uses"]), "docker/bake-action@") {
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
 func authCorpusCacheViolations(doc yamlMap, hcl string) []string {
 	var out []string
@@ -66,19 +88,21 @@ func authCorpusCacheViolations(doc yamlMap, hcl string) []string {
 
 	jobs := jobsOf(doc)
 	for _, jobName := range []string{"auth-corpus-queue", "auth-corpus-image-cache"} {
-		var b yamlMap
 		for _, s := range stepsOf(jobs[jobName]) {
-			if strings.HasPrefix(asString(s["uses"]), "docker/bake-action@") {
-				b = s
-			}
 			if r := asString(s["run"]); strings.Contains(r, "ACTIONS_RUNTIME_TOKEN") || strings.Contains(r, "ACTIONS_CACHE_URL") || strings.Contains(r, "ACTIONS_RESULTS_URL") {
 				add("%s: a shell step reads the actions cache token or URL", jobName)
 			}
 		}
-		if b == nil {
+		bakes := corpusBakeSteps(stepsOf(jobs[jobName]))
+		if len(bakes) == 0 {
 			add("%s has no docker/bake-action step", jobName)
 			continue
 		}
+		if len(bakes) > 1 {
+			add("%s has more than one docker/bake-action step (%d): the guard cannot tell which one builds the corpus images", jobName, len(bakes))
+			continue
+		}
+		b := bakes[0]
 		if !strings.HasPrefix(asString(b["uses"]), bakeAction) {
 			add("%s: the bake step must use %s, got %q", jobName, bakeAction, asString(b["uses"]))
 		}
@@ -160,7 +184,12 @@ func corpusStep(t *testing.T, doc yamlMap, job string, match func(yamlMap) bool)
 }
 
 func corpusBake(t *testing.T, doc yamlMap, job string) yamlMap {
-	return corpusStep(t, doc, job, func(s yamlMap) bool { return strings.HasPrefix(asString(s["uses"]), "docker/bake-action@") })
+	t.Helper()
+	bakes := corpusBakeSteps(stepsOf(jobsOf(doc)[job]))
+	if len(bakes) != 1 {
+		t.Fatalf("planted defect did not land: job %s has %d docker/bake-action steps, want exactly 1", job, len(bakes))
+	}
+	return bakes[0]
 }
 
 func corpusScriptStep(t *testing.T, doc yamlMap) yamlMap {
@@ -180,8 +209,19 @@ func TestAuthCorpusBuildCachePlantedDefectsAreCaught(t *testing.T) {
 		{name: "the bake file writes unconditionally", hclOld: `cache-to   = AUTH_CORPUS_CACHE_WRITE == "1" ? ["type=gha,scope=authcorpus-smtpsink,mode=max"] : []`, hclNew: `cache-to   = ["type=gha,scope=authcorpus-smtpsink,mode=max"]`, want: "only when AUTH_CORPUS_CACHE_WRITE is 1"},
 		{name: "a target reads another scope", hclOld: `cache-from = ["type=gha,scope=authcorpus-go-api"]`, hclNew: `cache-from = ["type=gha,scope=authcorpus-auth-service"]`, want: "only its own scope"},
 		{name: "the seed job runs on pull requests", edit: func(t *testing.T, doc yamlMap) {
-			asMap(jobsOf(doc)["auth-corpus-image-cache"])["if"] = "github.event_name != 'merge_group' && github.ref == 'refs/heads/main'"
+			asMap(jobsOf(doc)["auth-corpus-image-cache"])["if"] = seedIfPlant
 		}, want: "only on a push to main"},
+		{name: "a disabled duplicate bake step precedes the real one", edit: func(t *testing.T, doc yamlMap) {
+			steps := asList(asMap(jobsOf(doc)["auth-corpus-queue"])["steps"])
+			real := corpusBake(t, doc, "auth-corpus-queue")
+			decoy := yamlMap{}
+			for k, v := range real {
+				decoy[k] = v
+			}
+			decoy["if"] = "false"
+			at := slices.IndexFunc(steps, func(s any) bool { return asString(asMap(s)["uses"]) == asString(real["uses"]) })
+			asMap(jobsOf(doc)["auth-corpus-queue"])["steps"] = slices.Insert(steps, at, any(decoy))
+		}, want: "more than one docker/bake-action step"},
 		{name: "the seed job gets a wider token", edit: func(t *testing.T, doc yamlMap) {
 			asMap(asMap(jobsOf(doc)["auth-corpus-image-cache"])["permissions"])["actions"] = "write"
 		}, want: "exactly contents: read"},

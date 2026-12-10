@@ -41,7 +41,7 @@ func (e *composeEnv) UnmarshalYAML(node *yaml.Node) error {
 				out[k] = nil
 				continue
 			}
-			s := strings.TrimSpace(strings.Trim(yamlScalar(v), `"`))
+			s := strings.TrimSpace(yamlScalar(v))
 			out[k] = &s
 		}
 	case yaml.SequenceNode:

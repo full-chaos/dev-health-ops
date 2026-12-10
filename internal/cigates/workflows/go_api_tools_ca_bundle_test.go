@@ -32,12 +32,75 @@ func TestGoAPIToolsRuntimeStageInstallsCACertificates(t *testing.T) {
 	}
 }
 
-func TestDockerImagesWorkflowChecksTheCABundleInTheBuiltImage(t *testing.T) {
-	root := rootOf(t)
-	for _, step := range stepsOf(jobsOf(loadWf(t, root, "docker-images.yml"))["go-api-tools-build"]) {
-		if strings.Contains(asString(step["run"]), "/etc/ssl/certs/ca-certificates.crt") {
-			return
+// caBundleTestLine is a whole shell line that runs `test -s` (or -f) on the bundle inside the built image.
+var caBundleTestLine = regexp.MustCompile(`^\s*docker run .*--entrypoint test\s+\S+\s+-[sf]\s+/etc/ssl/certs/ca-certificates\.crt\s*$`)
+
+// dockerImagesChecksCABundle reports whether go-api-tools-build has the step "Assert CA bundle exists" and that step
+// runs a file test of the bundle in the built image; a step that only names the path does not count.
+func dockerImagesChecksCABundle(doc yamlMap) bool {
+	for _, step := range stepsOf(jobsOf(doc)["go-api-tools-build"]) {
+		if asString(step["name"]) != "Assert CA bundle exists" {
+			continue
+		}
+		for _, line := range strings.Split(asString(step["run"]), "\n") {
+			if caBundleTestLine.MatchString(line) {
+				return true
+			}
 		}
 	}
-	t.Fatal("job go-api-tools-build of docker-images.yml no longer checks /etc/ssl/certs/ca-certificates.crt in the built image")
+	return false
+}
+
+func TestDockerImagesWorkflowChecksTheCABundleInTheBuiltImage(t *testing.T) {
+	doc := loadWf(t, rootOf(t), "docker-images.yml")
+	if !dockerImagesChecksCABundle(doc) {
+		t.Fatal("job go-api-tools-build of docker-images.yml no longer checks /etc/ssl/certs/ca-certificates.crt in the built image")
+	}
+}
+
+func TestDockerImagesCABundleGuardFiresPerPlantedDefect(t *testing.T) {
+	const assertStep = "Assert CA bundle exists"
+	for _, tc := range []struct {
+		name string
+		edit func(steps []any) []any
+	}{
+		{"the assert step is gone and another step only echoes the path", func(steps []any) []any {
+			var out []any
+			for _, s := range steps {
+				if asString(asMap(s)["name"]) == assertStep {
+					continue
+				}
+				out = append(out, s)
+			}
+			asMap(out[len(out)-1])["run"] = asString(asMap(out[len(out)-1])["run"]) + "\necho \"CA path is /etc/ssl/certs/ca-certificates.crt\"\n"
+			return out
+		}},
+		{"the assert step only echoes the path", func(steps []any) []any {
+			for _, s := range steps {
+				if asString(asMap(s)["name"]) == assertStep {
+					asMap(s)["run"] = `echo "/etc/ssl/certs/ca-certificates.crt"`
+				}
+			}
+			return steps
+		}},
+		{"the assert step runs a different file test", func(steps []any) []any {
+			for _, s := range steps {
+				if asString(asMap(s)["name"]) == assertStep {
+					asMap(s)["run"] = "docker run --rm --entrypoint test ghcr.io/full-chaos/go-api-tools-ca-check:local -s /etc/ssl/certs/other.crt # /etc/ssl/certs/ca-certificates.crt"
+				}
+			}
+			return steps
+		}},
+	} {
+		doc := loadWf(t, rootOf(t), "docker-images.yml")
+		job := asMap(jobsOf(doc)["go-api-tools-build"])
+		steps := asList(job["steps"])
+		if len(steps) == 0 || !dockerImagesChecksCABundle(doc) {
+			t.Fatalf("%s: the real workflow has no CA bundle check to plant against", tc.name)
+		}
+		job["steps"] = tc.edit(steps)
+		if dockerImagesChecksCABundle(doc) {
+			t.Errorf("%s: the guard accepted a workflow with no step that asserts the CA bundle exists", tc.name)
+		}
+	}
 }

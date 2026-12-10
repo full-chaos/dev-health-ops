@@ -1,6 +1,7 @@
 package prove
 
 import (
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -190,25 +191,37 @@ func TestRunbookEdgeURLIsQueryAPIGraphQL(t *testing.T) {
 		t.Fatalf("chart values carry no queryApi.port: %v", err)
 	}
 
-	seen := 0
-	for _, invocation := range documentedInvocations(t, "dho goapi prove") {
-		for _, arg := range invocation.args {
-			value, ok := strings.CutPrefix(arg, "-edge-url=")
-			if !ok {
-				continue
-			}
-			seen++
-			parsed, err := url.Parse(value)
-			if err != nil {
-				t.Errorf("%s: -edge-url %q does not parse: %v", invocation.doc, value, err)
-				continue
-			}
-			if parsed.Hostname() != "dev-health-query-api" || parsed.Port() != fmt.Sprint(values.QueryAPI.Port) || parsed.Path != "/graphql" {
-				t.Errorf("%s: -edge-url is %q, want http://dev-health-query-api:%d/graphql", invocation.doc, value, values.QueryAPI.Port)
-			}
-		}
+	documented := documentedInvocations(t, "dho goapi prove")
+	if len(documented) == 0 {
+		t.Fatal("docs carry no dho goapi prove invocation")
 	}
-	if seen == 0 {
-		t.Fatal("docs carry no dho goapi prove -edge-url argument")
+	for _, invocation := range documented {
+		// The real flag set reads both "-edge-url=X" and "-edge-url X". An
+		// invocation that leaves it out runs against the flag's localhost
+		// default, which is not query-api.
+		fs, _ := registerFlags()
+		fs.SetOutput(io.Discard)
+		if err := fs.Parse(invocation.args); err != nil {
+			t.Errorf("%s: the documented dho goapi prove command does not parse: %v", invocation.doc, err)
+			continue
+		}
+		value, named := "", false
+		fs.Visit(func(set *flag.Flag) {
+			if set.Name == "edge-url" {
+				value, named = set.Value.String(), true
+			}
+		})
+		if !named {
+			t.Errorf("%s: a dho goapi prove invocation names no -edge-url, so it runs against the localhost default; want http://dev-health-query-api:%d/graphql", invocation.doc, values.QueryAPI.Port)
+			continue
+		}
+		parsed, err := url.Parse(value)
+		if err != nil {
+			t.Errorf("%s: -edge-url %q does not parse: %v", invocation.doc, value, err)
+			continue
+		}
+		if parsed.Hostname() != "dev-health-query-api" || parsed.Port() != fmt.Sprint(values.QueryAPI.Port) || parsed.Path != "/graphql" {
+			t.Errorf("%s: -edge-url is %q, want http://dev-health-query-api:%d/graphql", invocation.doc, value, values.QueryAPI.Port)
+		}
 	}
 }

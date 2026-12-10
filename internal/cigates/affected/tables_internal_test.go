@@ -203,3 +203,28 @@ func TestSetGeneratedBuildsTheScanTablesFromTheReads(t *testing.T) {
 		}
 	}
 }
+
+
+// The table loader read each row as one bufio.Scanner line: it refused a line over the scanner's 64 KiB limit and
+// skipped a line that began with "#" as a comment, so either row failed the drift check. setGenerated refuses both.
+func TestSetGeneratedKeepsTheLoaderLineRefusals(t *testing.T) {
+	// "p<TAB>p_test.go<TAB>" is 12 bytes: a pattern of 65523 bytes makes a row of 65535 bytes, which a line of a table held.
+	if err := (&tables{}).setGenerated([]Read{{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: strings.Repeat("a", 65523)}}); err != nil {
+		t.Errorf("a row of 65535 bytes: %.300s", err.Error())
+	}
+	for _, c := range []struct {
+		name string
+		read Read
+		want string
+	}{
+		{"row_of_65536_bytes", Read{Package: "p", File: "p/p_test.go", Kind: ReadPattern, Path: strings.Repeat("a", 65524)}, "patterns.tsv:1: the row is over the 65535-byte line limit of a table"},
+		{"row_that_begins_with_a_comment_mark", Read{Package: "#examples", File: "#examples/read_test.go", Kind: ReadDyn}, "dynreads.tsv:1: the row begins with #, the comment mark of a table"},
+	} {
+		err := (&tables{}).setGenerated([]Read{c.read})
+		if err == nil {
+			t.Errorf("%s: accepted, want an error holding %q", c.name, c.want)
+		} else if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %.300s, want an error holding %q", c.name, err.Error(), c.want)
+		}
+	}
+}

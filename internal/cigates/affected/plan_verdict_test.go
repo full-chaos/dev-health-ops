@@ -448,6 +448,21 @@ func TestPrintTablesRefusesWhatThePlannerRefuses(t *testing.T) {
 	}
 }
 
+// --print-tables prints the scan tables and exits before any check: with --write or --reach, whose checks it would
+// skip, it refuses to run.
+func TestPrintTablesRefusesACheckFlag(t *testing.T) {
+	f, err := newVerdictFixture(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range []string{"--write", "--reach"} {
+		res := cmdSpec{dir: f.root, env: gitEnv}.run(cigate(t), "plan-reads", "--root", f.root, arg, "--print-tables")
+		if out := res.stdout + res.stderr; res.code != 2 || !strings.Contains(out, "plan-reads: --print-tables runs no check: drop "+arg) {
+			t.Errorf("plan-reads %s --print-tables: exit %d, want 2 and the refusal:\n%s", arg, res.code, out)
+		}
+	}
+}
+
 const (
 	plantedLiteralReader = "package p\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\nfunc read() ([]byte, error) {\n\treturn os.ReadFile(filepath.Join(\"..\", \"docs\", \"a.md\"))\n}\n"
 	plantedSlashReader   = "package s\n\nvar doc = \"../../docs/a.md\"\n"

@@ -604,9 +604,17 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 	reachFresh := fs.Bool("reach-cache-fresh", false, "with --reach-cache: never read the store; compute, and store a green result (merge queue and main pushes)")
 	listSpreads := fs.Bool("list-unresolved-spreads", false, "print file:line of every exec whose spread arguments the scan cannot resolve, and exit")
 	printKey := fs.Bool("print-reach-key", false, "print the input hash of the call graph and exit")
-	printTables := fs.Bool("print-tables", false, "print the scan tables the code calls for (table<TAB>row, sorted: walks.tsv, dynreads.tsv, edges.tsv, patterns.tsv) and exit")
+	printTables := fs.Bool("print-tables", false, "print the scan tables the code calls for (table<TAB>row, sorted: walks.tsv, dynreads.tsv, edges.tsv, patterns.tsv) and exit; runs no check, so not with --write or --reach")
 	budget := fs.Int64("reach-budget-mib", reachBudgetMiB, "fail when a reach computation's peak RSS is over this many MiB")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *printTables && (*write || *checkCallGraph) {
+		other := "--write"
+		if !*write {
+			other = "--reach"
+		}
+		fmt.Fprintf(stderr, "plan-reads: --print-tables runs no check: drop %s, or run %s without --print-tables\n", other, other)
 		return 2
 	}
 	if *root == "" {

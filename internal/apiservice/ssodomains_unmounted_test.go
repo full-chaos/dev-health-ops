@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/constant"
 	"go/printer"
+	"go/token"
 	"go/types"
 	"log/slog"
 	"net/http"
@@ -743,7 +744,7 @@ func listenerTypedCensus(t *testing.T, overlay map[string][]byte) (sites, domain
 // censusListenerScope reads the loaded listener scope. sites names each function (or package-level initializer) that
 // refers to httpapi.NewServer or health.NewServer, by the object the reference resolves to, whatever name the file imports
 // the package under. domainValues counts every constant string expression holding "sso/domains" (a literal, a constant or
-// a folded concatenation), and every constant declared with an implicit initializer that holds it, as "file: value xN".
+// a folded concatenation; a constant group's inherited initializer counts once per constant), as "file: value xN".
 // valueUses names each use of a tracked function (the two constructors and the four site functions) that is not the
 // function of a call, as "file:line: pkg.Func is used as a value in site": an alias called twice is one identifier use, so
 // the site counts cannot see it.
@@ -764,25 +765,47 @@ func censusListenerScope(t *testing.T, root string, loaded []*packages.Package) 
 	found, values := map[string]int{}, map[string]int{}
 	mounted := map[string]string{"newServer": "", "NewInternalServer": "", "NewEdgeServer": ""}
 	for _, pkg := range loaded {
-		for expr, tv := range pkg.TypesInfo.Types {
-			if tv.Value != nil && tv.Value.Kind() == constant.String && strings.Contains(constant.StringVal(tv.Value), "sso/domains") {
-				file, _ := filepath.Rel(root, pkg.Fset.Position(expr.Pos()).Filename)
-				values[file+": "+constant.StringVal(tv.Value)]++
-			}
-		}
+		// An implicit initializer repeats the previous spec's expression node, which Types holds once with the last
+		// inheritor's value: count those constants by name, the inherited expressions not at all.
+		inherited := map[ast.Expr]bool{}
+		var named []*ast.Ident
 		for _, file := range pkg.Syntax {
-			// An implicit initializer repeats the previous spec's expression node, which Types holds once.
 			ast.Inspect(file, func(n ast.Node) bool {
-				if spec, ok := n.(*ast.ValueSpec); ok && len(spec.Values) == 0 {
-					for _, name := range spec.Names {
-						if c, ok := pkg.TypesInfo.Defs[name].(*types.Const); ok && c.Val().Kind() == constant.String && strings.Contains(constant.StringVal(c.Val()), "sso/domains") {
-							rel, _ := filepath.Rel(root, pkg.Fset.Position(name.Pos()).Filename)
-							values[rel+": "+constant.StringVal(c.Val())]++
+				decl, ok := n.(*ast.GenDecl)
+				if !ok || decl.Tok != token.CONST {
+					return true
+				}
+				var last *ast.ValueSpec
+				for _, spec := range decl.Specs {
+					spec := spec.(*ast.ValueSpec)
+					if len(spec.Values) > 0 {
+						last = spec
+						continue
+					}
+					named = append(named, spec.Names...)
+					if last != nil && !inherited[last.Values[0]] {
+						for _, value := range last.Values {
+							inherited[value] = true
 						}
+						named = append(named, last.Names...)
 					}
 				}
 				return true
 			})
+		}
+		for expr, tv := range pkg.TypesInfo.Types {
+			if !inherited[expr] && tv.Value != nil && tv.Value.Kind() == constant.String && strings.Contains(constant.StringVal(tv.Value), "sso/domains") {
+				file, _ := filepath.Rel(root, pkg.Fset.Position(expr.Pos()).Filename)
+				values[file+": "+constant.StringVal(tv.Value)]++
+			}
+		}
+		for _, name := range named {
+			if c, ok := pkg.TypesInfo.Defs[name].(*types.Const); ok && c.Val().Kind() == constant.String && strings.Contains(constant.StringVal(c.Val()), "sso/domains") {
+				file, _ := filepath.Rel(root, pkg.Fset.Position(name.Pos()).Filename)
+				values[file+": "+constant.StringVal(c.Val())]++
+			}
+		}
+		for _, file := range pkg.Syntax {
 			callees := map[*ast.Ident]bool{}
 			ast.Inspect(file, func(n ast.Node) bool {
 				if call, ok := n.(*ast.CallExpr); ok {
@@ -1069,5 +1092,26 @@ func TestSSOUnmountedCensusCountsImplicitConstants(t *testing.T) {
 	}
 	if got := strings.Join(domainValues, "\n"); got != strings.Join(want, "\n") {
 		t.Errorf("with the implicit constant planted the census values are:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+	}
+}
+
+// TestSSOUnmountedCensusCountsIotaInheritedValues plants, in one overlay load, an explicit initializer that depends on iota
+// and a constant that inherits it: each constant's own value counts once.
+func TestSSOUnmountedCensusCountsIotaInheritedValues(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plant := "package authprovision\n\nconst (\n\tzzIotaDomainA = \"/internal/v1/sso/domains/zz-\" + string(rune('a'+iota))\n\tzzIotaDomainB\n)\n"
+	overlay := map[string][]byte{filepath.Join(root, "internal", "api", "authprovision", "zz_iota_plant.go"): []byte(plant)}
+	_, domainValues, _, _ := listenerTypedCensus(t, overlay)
+	want := slices.Clone(goAPIDomainValues)
+	for _, value := range []string{"zz- x1", "zz-a x1", "zz-b x1"} {
+		want = append(want, "internal/api/authprovision/zz_iota_plant.go: /internal/v1/sso/domains/"+value)
+	}
+	key := func(line string) string { return line[:strings.LastIndex(line, " x")] }
+	sort.Slice(want, func(i, j int) bool { return key(want[i]) < key(want[j]) })
+	if got := strings.Join(domainValues, "\n"); got != strings.Join(want, "\n") {
+		t.Errorf("with the iota constants planted the census values are:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
 	}
 }

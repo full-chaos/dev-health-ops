@@ -13,10 +13,11 @@ import (
 
 const ssoSource = "internal/api/sso/sso.go"
 
-// Every go-api row whose source is internal/api/sso/sso.go names exactly one mounted route, no other row names it, and it
-// cites the file and line of the registration that mounts it; every route registered in sso.go has such a row. Every
-// mounted route resolves to a registration, and one that sso.go may register resolves to exactly one. The history check
-// accepts a stale cite whose old text is unique at both revisions, and the row check only counts line drift.
+// Every go-api row whose source is internal/api/sso/sso.go names exactly one mounted route, no other row (whatever file
+// it cites) names it, and it cites the file and line of the registration that mounts it; every route registered in sso.go
+// has such a row. Every mounted route resolves to a registration, and one that sso.go may register resolves to exactly
+// one. The history check accepts a stale cite whose old text is unique at both revisions, and the row check only counts
+// line drift.
 func TestSSORowsCiteTheirRegistrationLine(t *testing.T) {
 	failures, cited, registered := ssoRowCiteFailures(t, scanRegistrations(t, "../api", "."), mountedRoutes(t), loadGoAPIRows(t))
 	for _, failure := range failures {
@@ -36,6 +37,10 @@ func ssoRowCiteFailures(t *testing.T, regs []registration, routes []mountedRoute
 	for _, route := range routes {
 		mounted[route.key()] = append(mounted[route.key()], route)
 	}
+	rowsByKey := map[string]int{}
+	for _, row := range rows {
+		rowsByKey[rowKey(t, row)]++
+	}
 	citedKeys := map[string]bool{}
 	for _, row := range rows {
 		source := row["source"].(map[string]any)
@@ -44,10 +49,13 @@ func ssoRowCiteFailures(t *testing.T, regs []registration, routes []mountedRoute
 		}
 		key := rowKey(t, row)
 		if citedKeys[key] {
-			failures = append(failures, fmt.Sprintf("%s: cited by 2 rows of %s, want 1", key, ssoSource))
 			continue
 		}
 		citedKeys[key] = true
+		if count := rowsByKey[key]; count != 1 {
+			failures = append(failures, fmt.Sprintf("%s: cited by %d rows, want 1", key, count))
+			continue
+		}
 		routes := mounted[key]
 		if len(routes) != 1 {
 			failures = append(failures, fmt.Sprintf("%s: cites %s but names %d mounted routes, want 1", key, ssoSource, len(routes)))
@@ -72,7 +80,9 @@ func ssoRowCiteFailures(t *testing.T, regs []registration, routes []mountedRoute
 			continue
 		}
 		registered++
-		if !citedKeys[key] {
+		if count := rowsByKey[key]; count > 1 && !citedKeys[key] {
+			failures = append(failures, fmt.Sprintf("%s: cited by %d rows, want 1", key, count))
+		} else if !citedKeys[key] {
 			failures = append(failures, fmt.Sprintf("%s: registered at %s:%d but no row cites %s", key, ssoSource, reg.Line, ssoSource))
 		}
 	}
@@ -175,4 +185,41 @@ func TestSSORowCitesCatchPlantedDefects(t *testing.T) {
 	twinSource := "package zzplant\n\nvar _ = httpapi.Route{Method: http.MethodGet, Pattern: \"/api/v1/auth/sso/providers\"}\n"
 	twinRegs := append(append([]registration{}, regs...), ssoPlantRegistrations(t, "../api/zzplant/plant.go", twinSource)...)
 	arm("ambiguous_provenance", twinRegs, routes, rows, "GET /api/v1/auth/sso/providers@api: provenance ambiguous")
+
+	var providersRow map[string]any
+	for _, row := range rows {
+		if rowKey(t, row) == "GET /api/v1/auth/sso/providers@api" {
+			providersRow = row
+		}
+	}
+	if providersRow == nil {
+		t.Fatal("no row for GET /api/v1/auth/sso/providers@api")
+	}
+	elsewhere := map[string]any{}
+	for k, v := range providersRow {
+		elsewhere[k] = v
+	}
+	elsewhere["source"] = map[string]any{"file": "internal/apiservice/service.go", "line": float64(238)}
+	arm("second_row_citing_another_file", regs, routes, append(append([]map[string]any{}, rows...), elsewhere), "GET /api/v1/auth/sso/providers@api: cited by 2 rows")
+
+	// The GET route of /sso/providers rebuilt as a literal plus a Pattern assignment, at the line the row cites.
+	getSource := "package sso\n\nfunc providers(h http.Handler) []httpapi.Route {\n\tconst prefix = \"/api/v1/auth\"\n\tget := httpapi.Route{Method: http.MethodGet, Handler: g.Wrap(policy.Authenticated, h)}\n\tget.Pattern = prefix + \"/sso/providers\"\n\treturn []httpapi.Route{get}\n}\n"
+	var getRegs []registration
+	getLine := 0
+	for _, reg := range regs {
+		if treePath(reg.File) == ssoSource && reg.Method == "GET" && reg.Pattern == "/api/v1/auth/sso/providers" {
+			getLine = reg.Line
+			continue
+		}
+		getRegs = append(getRegs, reg)
+	}
+	for _, reg := range ssoPlantRegistrations(t, "../api/sso/sso.go", getSource) {
+		reg.Line = getLine
+		getRegs = append(getRegs, reg)
+	}
+	t.Run("assignment_leaves_post_unambiguous", func(t *testing.T) {
+		if failures, _, _ := ssoRowCiteFailures(t, getRegs, routes, rows); getLine == 0 || len(failures) != 0 {
+			t.Errorf("the GET route set by a Pattern assignment (line %d) fails %q, want nothing", getLine, failures)
+		}
+	})
 }

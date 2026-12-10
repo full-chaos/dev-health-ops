@@ -224,3 +224,99 @@ func TestScanFindsAPatternSetByFieldAssignment(t *testing.T) {
 	}
 	t.Errorf("Scan found %+v, want a registration of /api/v1/auth/late at line 7 (the field assignment)", regs)
 }
+
+func scanSources(t *testing.T, sources map[string]string) ([]Registration, string) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, source := range sources {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	regs, err := Scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return regs, filepath.ToSlash(dir)
+}
+
+func hasPattern(regs []Registration, pattern string) bool {
+	for _, reg := range regs {
+		if reg.Pattern == pattern {
+			return true
+		}
+	}
+	return false
+}
+
+const tiedSource = `package p
+
+func Routes(h Handler) []Route {
+	get := Route{Method: http.MethodGet, Handler: guard.Wrap(policy.AdminOrg, h)}
+	get.Pattern = "/api/v1/admin/teams"
+	return []Route{get, {Method: http.MethodPost, Pattern: "/api/v1/admin/teams", Handler: guard.BodyFirst(policy.Admin, h)}}
+}
+
+func list(search string) {
+	options := ListOptions{Membership: true}
+	options.Pattern = "/api/v1/zz-options"
+	_ = options
+}
+
+func renamed(h Handler) Route {
+	r := Route{Method: http.MethodDelete, Handler: h}
+	r.Pattern = "/api/v1/zz-old"
+	r.Pattern = "/api/v1/zz-new"
+	return r
+}
+`
+
+// TestScanTiesAPatternAssignmentToItsRoute: a Pattern assignment registers only the Route literal it sets, with that
+// literal's method and handler; a write to another type's Pattern field, or one a later write replaces, registers nothing.
+func TestScanTiesAPatternAssignmentToItsRoute(t *testing.T) {
+	regs, dir := scanSources(t, map[string]string{"routes.go": tiedSource})
+	file := dir + "/routes.go"
+	t.Run("post_literal_keeps_its_registration", func(t *testing.T) {
+		if reg, err := Resolve(regs, file, "POST", "/api/v1/admin/teams"); err != nil || reg.Line != 6 || reg.Level != "Admin" {
+			t.Errorf("POST /api/v1/admin/teams: %+v, %v; want the literal at line 6, level Admin", reg, err)
+		}
+	})
+	t.Run("assignment_takes_the_literal_method", func(t *testing.T) {
+		if reg, err := Resolve(regs, file, "GET", "/api/v1/admin/teams"); err != nil || reg.Line != 5 || reg.Method != "GET" || reg.Level != "AdminOrg" {
+			t.Errorf("GET /api/v1/admin/teams: %+v, %v; want the assignment at line 5, method GET, level AdminOrg", reg, err)
+		}
+	})
+	t.Run("unrelated_pattern_field", func(t *testing.T) {
+		if hasPattern(regs, "/api/v1/zz-options") {
+			t.Errorf("Scan registers the ListOptions Pattern write: %+v", regs)
+		}
+	})
+	t.Run("superseded_write", func(t *testing.T) {
+		if hasPattern(regs, "/api/v1/zz-old") {
+			t.Errorf("Scan registers a Pattern write the next statement replaces: %+v", regs)
+		}
+		if reg, err := Resolve(regs, file, "DELETE", "/api/v1/zz-new"); err != nil || reg.Line != 18 {
+			t.Errorf("DELETE /api/v1/zz-new: %+v, %v; want line 18", reg, err)
+		}
+	})
+}
+
+// TestScanResolvesConstantsLexically: a constant resolves whatever file of the package declares what it depends on, and
+// a local of the same name in another function does not replace it.
+func TestScanResolvesConstantsLexically(t *testing.T) {
+	late := "package p\n\nconst latePath = latePrefix + \"/zz-late-14979\"\n\nfunc late(h Handler) Route {\n\tr := Route{Method: http.MethodGet, Handler: h}\n\tr.Pattern = latePath\n\treturn r\n}\n"
+	t.Run("declared_in_a_later_file", func(t *testing.T) {
+		regs, dir := scanSources(t, map[string]string{"a_late.go": late, "z_late.go": "package p\n\nconst latePrefix = \"/api/v1\"\n"})
+		if reg, err := Resolve(regs, dir+"/a_late.go", "GET", "/api/v1/zz-late-14979"); err != nil || reg.Line != 7 {
+			t.Errorf("GET /api/v1/zz-late-14979: %+v, %v; want line 7", reg, err)
+		}
+	})
+	t.Run("shadowed_in_another_function", func(t *testing.T) {
+		direct := strings.Replace(late, "latePrefix + \"/zz-late-14979\"", "\"/api/v1/zz-late-14979\"", 1)
+		shadow := "package p\n\nfunc other() {\n\tlatePath := \"/api/v1/zz-shadow\"\n\t_ = latePath\n}\n"
+		regs, dir := scanSources(t, map[string]string{"a_late.go": direct, "z_late.go": shadow})
+		if reg, err := Resolve(regs, dir+"/a_late.go", "GET", "/api/v1/zz-late-14979"); err != nil || reg.Line != 7 || hasPattern(regs, "/api/v1/zz-shadow") {
+			t.Errorf("GET /api/v1/zz-late-14979: %+v, %v; want line 7 and no /api/v1/zz-shadow in %+v", reg, err, regs)
+		}
+	})
+}

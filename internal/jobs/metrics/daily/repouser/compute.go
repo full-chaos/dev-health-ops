@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
 )
 
 // CommitSizeBucket mirrors commit_size_bucket (compute.py:22).
@@ -26,6 +28,7 @@ func utcDayWindow(day time.Time) (time.Time, time.Time) {
 }
 
 func median(values []float64) float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.RepoUserMedian)
 	if len(values) == 0 {
 		return 0
 	}
@@ -55,6 +58,10 @@ func mean(values []float64) float64 {
 // different kernels in Python (compute.py._percentile vs
 // compute_capacity._percentile) and must stay different here too.
 func percentile(values []float64, pct float64) float64 {
+	return percentileFinite(percentileinput.DropNonFinite(values, percentileinput.RepoUserPercentile), pct)
+}
+
+func percentileFinite(values []float64, pct float64) float64 {
 	if len(values) == 0 {
 		return 0
 	}
@@ -687,10 +694,11 @@ func Compute(
 }
 
 func percentileOrNil(values []float64, pct float64) *float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.RepoUserPercentileOrNil)
 	if len(values) == 0 {
 		return nil
 	}
-	return ptr(percentile(values, pct))
+	return ptr(percentileFinite(values, pct))
 }
 
 // isRevertTitle mirrors: title.strip().lower(); startswith("revert") or "revert" in title.
@@ -715,4 +723,6 @@ func minInt(a, b int) int {
 
 // Percentile is the percentile of the pr_*_p50/p90 columns of this family, for
 // a reader that computes the same quantity over another window.
-func Percentile(values []float64, pct float64) float64 { return percentile(values, pct) }
+func Percentile(values []float64, pct float64) float64 {
+	return percentileFinite(percentileinput.DropNonFinite(values, percentileinput.RepoUserExportedPercentile), pct)
+}

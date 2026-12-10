@@ -13,6 +13,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/finite"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/testops"
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/testopspooled"
 )
@@ -318,6 +319,7 @@ WHERE p.started_at >= {start:DateTime64(3, 'UTC')} AND p.started_at < {end:DateT
 // test/coverage compute itself (including its own median/percentile use)
 // lives in internal/jobs/metrics/testops now.
 func median(values []float64) float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.TestopsRiskMedian)
 	if len(values) == 0 {
 		return 0
 	}
@@ -849,6 +851,8 @@ func computePipelineStability(repoID uuid.UUID, day time.Time, dayEntries []test
 			durations = append(durations, *m.MedianDurationSeconds)
 		}
 	}
+	// All-invalid durations have the same absent recovery time as an empty series.
+	durations = percentileinput.DropNonFinite(durations, percentileinput.TestopsRiskMedian)
 	var medianRecovery *float64
 	if len(durations) > 0 {
 		v := median(durations)
@@ -874,11 +878,7 @@ func computePipelineStability(repoID uuid.UUID, day time.Time, dayEntries []test
 		ComputedAt:             computedAt,
 	}
 	if medianRecovery != nil {
-		// CHAOS-4806 / ruling R73, codex round chaos-4806-r2 P1: median()
-		// over durations pulled straight from ci_pipeline_runs.
-		// median_duration_seconds (unconstrained Nullable(Float64)) can
-		// itself be non-finite -- this column was ALREADY Nullable, but
-		// nothing validated the computed value before taking its address.
+		// The median of finite durations can still overflow during interpolation.
 		row.MedianRecoveryTimeSeconds = nullablePyRound("testops_pipeline_stability", "median_recovery_time_seconds", *medianRecovery, 2)
 	}
 	return row

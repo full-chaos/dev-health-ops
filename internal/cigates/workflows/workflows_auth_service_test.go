@@ -160,8 +160,13 @@ func authViolations(t *testing.T, root string) []string {
 		if !reflect.DeepEqual(asList(j["needs"]), []any{"auth-changes"}) {
 			out = append(out, fmt.Sprintf("%s.needs must be [auth-changes], got %v", key, j["needs"]))
 		}
-		if got := asString(j["if"]); got != "needs.auth-changes.outputs.relevant == 'true'" {
-			out = append(out, fmt.Sprintf("%s.if must be exactly needs.auth-changes.outputs.relevant == 'true', got %q", key, got))
+		// CHAOS-15211: only auth-race also needs the event rule (race=true); every other job runs on every relevant change.
+		wantIf := "needs.auth-changes.outputs.relevant == 'true'"
+		if key == "auth-race" {
+			wantIf += " && needs.auth-changes.outputs.race == 'true'"
+		}
+		if got := asString(j["if"]); got != wantIf {
+			out = append(out, fmt.Sprintf("%s.if must be exactly %s, got %q", key, wantIf, got))
 		}
 	}
 	gate := asMap(jobs["auth-gate"])
@@ -195,7 +200,7 @@ func authViolations(t *testing.T, root string) []string {
 		job, pair, env, run string
 		pre                 []string
 	}{
-		{"auth-race", `"auth-race=${RACE}"`, "RACE", `bash ci/check_go.sh auth race-leg "${{ matrix.leg }}" 3`, nil},
+		{"auth-race", `"auth-race=${race_result}"`, "RACE", `bash ci/check_go.sh auth race-leg "${{ matrix.leg }}" 3`, nil},
 		// CHAOS-13779: the pre-pull warms the test images before the leg starts Testcontainers.
 		{"auth-race-integration", `"auth-race-integration=${RACE_INTEGRATION}"`, "RACE_INTEGRATION", `bash ci/check_go.sh auth race-integration-leg "${{ matrix.leg }}" 4`, []string{"bash " + prepullCommand}},
 	} {
@@ -306,6 +311,104 @@ func authViolations(t *testing.T, root string) []string {
 	return out
 }
 
+// CHAOS-15211: the event rule of auth-race lives in the auth-changes step "race"; the gate accepts the skip under the same rule only.
+func authWorkflowScripts(t *testing.T, root string) (raceStep, gateStep string) {
+	t.Helper()
+	jobs := jobsOf(parseYAML(t, readFile(t, filepath.Join(root, ".github/workflows/go-auth-service.yml")), "go-auth-service.yml"))
+	for _, st := range stepsOf(jobs["auth-changes"]) {
+		if asString(st["id"]) == "race" {
+			raceStep = str(st["run"])
+		}
+	}
+	if raceStep == "" {
+		t.Fatal("auth-changes has no step with id race")
+	}
+	if got := asString(asMap(asMap(jobs["auth-changes"])["outputs"])["race"]); got != "${{ steps.race.outputs.race }}" {
+		t.Fatalf("auth-changes must output race from steps.race, got %q", got)
+	}
+	gs := stepsOf(jobs["auth-gate"])
+	if len(gs) == 0 {
+		t.Fatal("auth-gate has no step")
+	}
+	return raceStep, str(gs[0]["run"])
+}
+
+func runScriptEnv(t *testing.T, script string, env map[string]string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", script)
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestAuthRaceEventRuleStep(t *testing.T) {
+	raceStep, _ := authWorkflowScripts(t, repoRoot(t))
+	for _, c := range []struct{ event, ciFull, want string }{
+		{"pull_request", "false", "race=false"},
+		{"pull_request", "true", "race=true"},
+		{"push", "false", "race=true"},
+		{"merge_group", "false", "race=true"},
+		{"workflow_dispatch", "false", "race=true"},
+	} {
+		t.Run(c.event+"/ci:full="+c.ciFull, func(t *testing.T) {
+			outFile := filepath.Join(t.TempDir(), "out")
+			if out, err := runScriptEnv(t, raceStep, map[string]string{"EVENT": c.event, "CI_FULL": c.ciFull, "GITHUB_OUTPUT": outFile}); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			got := readFile(t, outFile)
+			if strings.TrimSpace(got) != c.want {
+				t.Fatalf("GITHUB_OUTPUT = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAuthGateSkippedRaceRule(t *testing.T) {
+	_, gate := authWorkflowScripts(t, repoRoot(t))
+	base := map[string]string{"RELEVANT": "true", "CORPUS_RELEVANT": "false", "CORPUS": "skipped", "CHANGES": "success",
+		"QUALITY": "success", "TEST": "success", "RACE": "success", "RACE_INTEGRATION": "success", "FUZZ": "success",
+		"EVENT_NAME": "pull_request", "CI_FULL": "false"}
+	for _, c := range []struct {
+		name string
+		set  map[string]string
+		pass bool
+	}{
+		{"pull_request no label skipped race passes", map[string]string{"RACE": "skipped"}, true},
+		{"pull_request no label green race passes", nil, true},
+		{"pull_request no label failed race fails", map[string]string{"RACE": "failure"}, false},
+		{"pull_request no label cancelled race fails", map[string]string{"RACE": "cancelled"}, false},
+		{"pull_request ci:full skipped race fails", map[string]string{"RACE": "skipped", "CI_FULL": "true"}, false},
+		{"push skipped race fails", map[string]string{"RACE": "skipped", "EVENT_NAME": "push"}, false},
+		{"merge_group skipped race fails", map[string]string{"RACE": "skipped", "EVENT_NAME": "merge_group"}, false},
+		{"workflow_dispatch skipped race fails", map[string]string{"RACE": "skipped", "EVENT_NAME": "workflow_dispatch"}, false},
+		{"skipped race-integration fails on an unlabelled pull request", map[string]string{"RACE": "skipped", "RACE_INTEGRATION": "skipped"}, false},
+		{"skipped test fails on an unlabelled pull request", map[string]string{"RACE": "skipped", "TEST": "skipped"}, false},
+		{"not relevant is unchanged", map[string]string{"RELEVANT": "false", "RACE": "skipped", "TEST": "skipped", "FUZZ": "skipped", "QUALITY": "skipped", "RACE_INTEGRATION": "skipped"}, true},
+		{"not relevant on push is unchanged", map[string]string{"RELEVANT": "false", "RACE": "skipped", "TEST": "skipped", "FUZZ": "skipped", "QUALITY": "skipped", "RACE_INTEGRATION": "skipped", "EVENT_NAME": "push"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := map[string]string{}
+			for k, v := range base {
+				env[k] = v
+			}
+			for k, v := range c.set {
+				env[k] = v
+			}
+			out, err := runScriptEnv(t, gate, env)
+			if c.pass && err != nil {
+				t.Fatalf("gate must pass: %v\n%s", err, out)
+			}
+			if !c.pass && err == nil {
+				t.Fatalf("gate must fail; output:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestAuthServiceWorkflow(t *testing.T) {
 	expectNoViolations(t, authViolations(t, repoRoot(t)))
 }
@@ -341,6 +444,8 @@ func TestAuthServiceWorkflowPlantedDefects(t *testing.T) {
 		{"go-quality static may be skipped", []mutation{{quality, "the static leg runs on every change set", "the static leg may be skipped"}}, []string{"static leg no longer runs on every change set"}},
 		{"go-quality static drops vet", []mutation{{cg, "      ci_leg_stage vet check_vet\n", ""}}, []string{"static ci-leg no longer runs"}},
 		{"the auth race step gains a pull request guard", []mutation{{wf, "      - name: go test -race (auth packages, leg ${{ matrix.leg }} of 3)\n", "      - name: go test -race (auth packages, leg ${{ matrix.leg }} of 3)\n        if: github.event_name == 'pull_request'\n"}}, []string{"must run on every event"}},
+		{"auth-race loses the pull request skip", []mutation{{wf, " && needs.auth-changes.outputs.race == 'true'\n", "\n"}}, []string{"auth-race.if must be exactly"}},
+		{"auth-race-integration gains the race skip", []mutation{{wf, "    name: auth-race-integration (${{ matrix.leg }}/4)\n    needs: [auth-changes]\n    if: needs.auth-changes.outputs.relevant == 'true'\n", "    name: auth-race-integration (${{ matrix.leg }}/4)\n    needs: [auth-changes]\n    if: needs.auth-changes.outputs.relevant == 'true' && needs.auth-changes.outputs.race == 'true'\n"}}, []string{"auth-race-integration.if must be exactly"}},
 		{"closure check stops covering arm64", []mutation{{cg, "for arch in amd64 arm64", "for arch in amd64"}}, []string{"no longer covers cgo"}},
 	}
 	for _, c := range cases {

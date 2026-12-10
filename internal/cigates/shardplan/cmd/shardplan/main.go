@@ -1,0 +1,204 @@
+// Command shardplan runs the shard planners of internal/cigates/shardplan, one verb per former awk script, with flags
+// named like the script's awk variables:
+//
+//	shardplan plan [flags] < packages              ci/go_race_shard.awk (names mode too, with -cutkey)
+//	shardplan cut -cutkey K -cutparts N [flags] < names
+//	shardplan providersync [flags] < test names    ci/go_providersync_race_shard.awk
+//	shardplan missing-rows -mod M -weights F < packages
+//	shardplan unweighted-slow [flags] JSON         ci/go_race_unweighted_slow.awk
+//
+// A table flag names a file; a missing file reads as empty, as awk's getline reads it. The program imports the standard
+// library and shardplan only (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow [flags]"
+
+// readTable is the table a flag names: its text, or empty when the file cannot be read.
+func readTable(path string) shardplan.Table {
+	if path == "" {
+		return shardplan.Table{}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return shardplan.Table{Path: path}
+	}
+	return shardplan.Table{Path: path, Text: string(b)}
+}
+
+func emit(r shardplan.Result, stdout, stderr io.Writer) int {
+	if _, err := io.WriteString(stdout, r.Stdout); err != nil {
+		fmt.Fprintln(stderr, "shardplan:", err)
+		return 2
+	}
+	if _, err := io.WriteString(stderr, r.Stderr); err != nil {
+		return 2
+	}
+	return r.Code
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	verb := args[0]
+	fs := flag.NewFlagSet("shardplan "+verb, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	switch verb {
+	case "plan", "cut":
+		return runPlan(verb, fs, args[1:], stdin, stdout, stderr)
+	case "providersync":
+		return runProvidersync(fs, args[1:], stdin, stdout, stderr)
+	case "missing-rows":
+		return runMissingRows(fs, args[1:], stdin, stdout, stderr)
+	case "unweighted-slow":
+		return runUnweightedSlow(fs, args[1:], stdout, stderr)
+	}
+	fmt.Fprintf(stderr, "shardplan: unknown verb %q\n%s\n", verb, usage)
+	return 2
+}
+
+// parse parses the flags of a verb that reads stdin: no argument may follow them.
+func parse(fs *flag.FlagSet, args []string, stderr io.Writer) bool {
+	if err := fs.Parse(args); err != nil {
+		return false
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "%s: unexpected argument %q\n", fs.Name(), fs.Arg(0))
+		return false
+	}
+	return true
+}
+
+func readInput(stdin io.Reader, stderr io.Writer) (string, bool) {
+	b, err := io.ReadAll(stdin)
+	if err != nil {
+		fmt.Fprintln(stderr, "shardplan: stdin:", err)
+		return "", false
+	}
+	return string(b), true
+}
+
+func runPlan(verb string, fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var c shardplan.Config
+	for _, v := range []struct {
+		name string
+		dst  *string
+	}{
+		{"mod", &c.Mod}, {"shard", &c.Shard}, {"count", &c.Count}, {"defw", &c.Defw}, {"part", &c.Part},
+		{"serial", &c.Serial}, {"serialx", &c.Serialx}, {"chain", &c.Chain}, {"rserial", &c.Rserial}, {"rk", &c.Rk},
+		{"rcap", &c.Rcap}, {"cutkey", &c.Cutkey}, {"cutparts", &c.Cutparts}, {"cutpart", &c.Cutpart}, {"restpart", &c.Restpart},
+	} {
+		fs.StringVar(v.dst, v.name, "", "the awk variable "+v.name)
+	}
+	tables := map[string]*string{}
+	for _, name := range []string{"weights", "solo", "pin", "splits", "tests", "apart", "tapart"} {
+		tables[name] = fs.String(name, "", "the file of the awk variable "+name)
+	}
+	if !parse(fs, args, stderr) {
+		return 2
+	}
+	if verb == "cut" && c.Cutkey == "" {
+		fmt.Fprintln(stderr, "shardplan cut: -cutkey is required")
+		return 2
+	}
+	c.Weights = readTable(*tables["weights"])
+	c.Solo = readTable(*tables["solo"])
+	c.Pin = readTable(*tables["pin"])
+	c.Splits = readTable(*tables["splits"])
+	c.Tests = readTable(*tables["tests"])
+	c.Apart = readTable(*tables["apart"])
+	c.Tapart = readTable(*tables["tapart"])
+	input, ok := readInput(stdin, stderr)
+	if !ok {
+		return 2
+	}
+	return emit(shardplan.Plan(c, input), stdout, stderr)
+}
+
+func runProvidersync(fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var c shardplan.ProvidersyncConfig
+	fs.StringVar(&c.Shard, "shard", "", "the shard, 1-based")
+	fs.StringVar(&c.Count, "count", "", "the number of shards")
+	fs.StringVar(&c.Defw, "defw", "", "the weight of a test with no row (default 20)")
+	weights := fs.String("weights", "", "the weights file")
+	if !parse(fs, args, stderr) {
+		return 2
+	}
+	c.Weights = readTable(*weights)
+	input, ok := readInput(stdin, stderr)
+	if !ok {
+		return 2
+	}
+	return emit(shardplan.Providersync(c, input), stdout, stderr)
+}
+
+func runMissingRows(fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	mod := fs.String("mod", "", "the module path")
+	weights := fs.String("weights", "", "the weights file")
+	if !parse(fs, args, stderr) {
+		return 2
+	}
+	input, ok := readInput(stdin, stderr)
+	if !ok {
+		return 2
+	}
+	return emit(shardplan.MissingRows(*mod, readTable(*weights), input), stdout, stderr)
+}
+
+func runUnweightedSlow(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
+	var c shardplan.SlowConfig
+	fs.StringVar(&c.Thresh, "thresh", "", "the warn threshold in seconds (default 30)")
+	fs.StringVar(&c.Failthresh, "failthresh", "", "the fail threshold in whole seconds (default 45)")
+	fs.StringVar(&c.Label, "label", "", "the name of the weights in messages (default the weights path)")
+	fs.StringVar(&c.Rowprefix, "rowprefix", "", "the text before the test name in a suggested row")
+	fs.StringVar(&c.Rowunit, "rowunit", "", "ms (default) or s")
+	weights := fs.String("weights", "", "the weights file")
+	summary := fs.String("summary", "", "a file the warnings are appended to")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "shardplan unweighted-slow: want one go test -json file")
+		return 2
+	}
+	stream, err := os.ReadFile(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintln(stderr, "shardplan unweighted-slow:", err)
+		return 2
+	}
+	c.Weights = readTable(*weights)
+	r, text := shardplan.UnweightedSlow(c, string(stream))
+	if *summary != "" && text != "" {
+		if err := appendFile(*summary, text); err != nil {
+			fmt.Fprintln(stderr, "shardplan unweighted-slow:", err)
+			return 2
+		}
+	}
+	return emit(r, stdout, stderr)
+}
+
+func appendFile(path, text string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(text); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}

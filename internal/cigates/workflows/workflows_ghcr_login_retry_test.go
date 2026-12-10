@@ -44,14 +44,21 @@ func boolish(v any) bool {
 
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// runHasLine reports whether one command line of a run value, comments and echo lines aside, is want.
-func runHasLine(run, want string) bool {
-	for _, l := range strings.Split(shellCommands(run), "\n") {
-		if squash(l) == want {
-			return true
+// runIsCommand reports whether a run value, comments and echo/printf lines aside, is the one command want: no
+// other command line and no line continuation, so a conditional, a heredoc or printf arguments never count.
+func runIsCommand(run, want string) bool {
+	var cmds []string
+	for _, l := range strings.Split(shellCode(run), "\n") {
+		if strings.HasSuffix(strings.TrimRight(l, " \t"), "\\") {
+			return false
 		}
 	}
-	return false
+	for _, l := range strings.Split(shellCommands(run), "\n") {
+		if s := squash(l); s != "" {
+			cmds = append(cmds, s)
+		}
+	}
+	return len(cmds) == 1 && cmds[0] == want
 }
 
 func isGhcrLogin(step yamlMap) bool {
@@ -90,7 +97,7 @@ func ghcrRetryOffenders(job yamlMap) []string {
 	}
 	fb := -1
 	for i, s := range steps {
-		if runHasLine(asString(s["run"]), ghcrFallbackRun) {
+		if runIsCommand(asString(s["run"]), ghcrFallbackRun) {
 			fb = i
 			break
 		}
@@ -118,7 +125,7 @@ func ghcrRetryOffenders(job yamlMap) []string {
 		}
 	}
 	last := steps[len(steps)-1]
-	if !runHasLine(asString(last["run"]), ghcrLogoutRun) {
+	if !runIsCommand(asString(last["run"]), ghcrLogoutRun) {
 		out = append(out, "the last step is not `"+ghcrLogoutRun+"`")
 	} else if !ifSame(asString(last["if"]), "always()") {
 		out = append(out, "the final logout step is not `if: always()`")

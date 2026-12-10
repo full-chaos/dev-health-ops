@@ -671,6 +671,22 @@ ART="$root/c-o5/run-art" run_ci o5
 [[ "$rc" -eq 0 && "$(cat "$root/c-o5/run-art/VERDICT" 2>/dev/null)" == PASS ]] && r=ok || r=bad
 check "O5 a sibling directory whose name starts with the drill directory name is no overlap" "$r"
 
+# CHAOS-14980 review V1 / V3: resolve_dir follows a symlinked parent physically before "..", and squeezes repeated separators
+rd_fn="$(awk '/^resolve_dir\(\) \{/{p=1} p{print} p&&/^\}/{exit}' "$ci")"
+[[ -n "$rd_fn" ]] || { echo "drill-auth-pitr_test: the resolve_dir() helper was not found" >&2; exit 1; }
+eval "$rd_fn"
+rdt="$root/rd"
+mkdir -p "$rdt/physical/child"
+ln -s "$rdt/physical/child" "$rdt/alias"
+want_v1="$(resolve_dir "$rdt/physical/run")/art"
+got_v1="$(resolve_dir "$rdt/alias/../run/art")" || got_v1=""
+[[ -n "$got_v1" && "$got_v1" == "$want_v1" ]] && r=ok || r=bad
+check "V1 a missing path under a symlinked parent's .. resolves physically (inside the drill directory)" "$r"
+want_v3="$(resolve_dir "$rdt")/drill-runs/today"
+got_v3="$(resolve_dir "$rdt/drill-runs//today")" || got_v3=""
+[[ -n "$got_v3" && "$got_v3" == "$want_v3" ]] && r=ok || r=bad
+check "V3 repeated separators in a missing tail resolve like single ones" "$r"
+
 # CHAOS-14980 item 2: a repeated member of the attempt json (jq keeps the last value) is refused before the value checks
 mkfix dupkey_attempts "$good_result" "$good_pw" '{"attempts":[{"name":"auth-new"},{"name":"auth-old"}],"attempts":[{"name":"auth-old"},{"name":"auth-new"}],"hash_null_rows":1}'
 [[ "$(verdict_of dupkey_attempts 0)" == FAIL*"must be one object"*rc=1 ]] && r=ok || r=bad

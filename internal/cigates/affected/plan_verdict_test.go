@@ -448,17 +448,38 @@ func TestPrintTablesRefusesWhatThePlannerRefuses(t *testing.T) {
 	}
 }
 
-// --print-tables prints the scan tables and exits before any check: with --write or --reach, whose checks it would
-// skip, it refuses to run.
-func TestPrintTablesRefusesACheckFlag(t *testing.T) {
+// A diagnostic (--print-tables, --print-reach-key, --list-unresolved-spreads) prints and exits before any check: with
+// --write or --reach, whose checks it would skip, it refuses to run. --reach-cache and --reach-cache-fresh act only under
+// --reach, and --reach-cache-fresh only with a --reach-cache store: a flag that would be ignored is refused too.
+func TestPlanReadsRefusesAFlagPairThatSkipsACheck(t *testing.T) {
 	f, err := newVerdictFixture(t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, arg := range []string{"--write", "--reach"} {
-		res := cmdSpec{dir: f.root, env: gitEnv}.run(cigate(t), "plan-reads", "--root", f.root, arg, "--print-tables")
-		if out := res.stdout + res.stderr; res.code != 2 || !strings.Contains(out, "plan-reads: --print-tables runs no check: drop "+arg) {
-			t.Errorf("plan-reads %s --print-tables: exit %d, want 2 and the refusal:\n%s", arg, res.code, out)
+	store := t.TempDir()
+	const needReach = "plan-reads: --reach-cache and --reach-cache-fresh need --reach"
+	type flagCase struct {
+		args []string
+		want string
+	}
+	var cases []flagCase
+	for _, diag := range []string{"--print-tables", "--print-reach-key", "--list-unresolved-spreads"} {
+		for _, check := range []string{"--write", "--reach"} {
+			cases = append(cases, flagCase{[]string{check, diag}, "plan-reads: " + diag + " runs no check: drop " + check})
+		}
+		for _, cache := range []string{"--reach-cache=" + store, "--reach-cache-fresh"} {
+			cases = append(cases, flagCase{[]string{cache, diag}, needReach})
+		}
+	}
+	cases = append(cases,
+		flagCase{[]string{"--reach-cache=" + store}, needReach},
+		flagCase{[]string{"--reach-cache-fresh"}, needReach},
+		flagCase{[]string{"--reach", "--reach-cache-fresh"}, "plan-reads: --reach-cache-fresh needs --reach-cache"},
+	)
+	for _, c := range cases {
+		res := cmdSpec{dir: f.root, env: gitEnv}.run(cigate(t), append([]string{"plan-reads", "--root", f.root}, c.args...)...)
+		if out := res.stdout + res.stderr; res.code != 2 || !strings.Contains(out, c.want) {
+			t.Errorf("plan-reads %s: exit %d, want 2 and %q:\n%s", strings.Join(c.args, " "), res.code, c.want, out)
 		}
 	}
 }
